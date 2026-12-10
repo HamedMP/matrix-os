@@ -25,6 +25,11 @@ export function createBotGithubDeveloperTools(deps: {
   service: GithubDeveloperService;
   transact: BotStateTransactions;
   authorizeManaged(binding: ManagedPiRuntimeBinding, request: Request, plan: GithubDeveloperPlan, signal: AbortSignal): Promise<void>;
+  /**
+   * Final effect guard (rabbit deny and pause), read last at each of the service's rechecks; the one after its
+   * repository re-read has only the push or pull request after it. It refuses with a BotBrokerActionError.
+   */
+  assertEffect?: (binding: PiRuntimeBinding, request: Request, signal: AbortSignal) => Promise<void>;
   now?: () => Date;
 }) {
   const now = () => deps.now?.() ?? new Date();
@@ -84,7 +89,9 @@ export function createBotGithubDeveloperTools(deps: {
       const receipt = receipts.get(key); receipts.delete(key);
       if (!receipt || receipt.hash !== digest(binding, request.args, receipt.plan)) throw new BotBrokerActionError("denied");
       await assertCurrent();
-      const result = await deps.service.execute(root, request.args, signal, request.args.action === "status" ? undefined : { plan: receipt.plan, assertCurrent });
+      // The owner may deny the action or pause the rabbit while the service inspects and re-reads the repository.
+      const assertBeforeEffect = async () => { await assertCurrent(); await deps.assertEffect?.(binding, request, signal); };
+      const result = await deps.service.execute(root, request.args, signal, request.args.action === "status" ? undefined : { plan: receipt.plan, assertCurrent: assertBeforeEffect });
       return { ok: true as const, content: [{ type: "text" as const, text: JSON.stringify(result) }] };
     },
     closeRun(runId: string) { for (const [key, receipt] of receipts) if (receipt.runId === runId) receipts.delete(key); },

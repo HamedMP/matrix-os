@@ -1,11 +1,11 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmod, lstat, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { CODEX_VERIFIED_VERSION } from "@matrix-os/contracts";
 import { codexChatRunnerModelOptions } from "../../packages/gateway/src/chat/codex-chat-speed.js";
-import { createCodexControlClient } from "../../packages/gateway/src/coding-agents/codex-control-client.js";
+import { codexProviderControlPath, createCodexControlClient } from "../../packages/gateway/src/coding-agents/codex-control-client.js";
 import { buildAgentLaunch } from "../../packages/gateway/src/agent-launcher.js";
 import { codexProviderEventPath } from "../../packages/gateway/src/coding-agents/codex-event-bridge.js";
 import { parseCodexExecJsonLine } from "../../packages/gateway/src/coding-agents/codex-events.js";
@@ -98,7 +98,8 @@ describe("Codex app-server control runtime", () => {
     await chmod(fakeCodexPath, 0o700);
     const runnerPath = join(process.cwd(), "packages/gateway/src/coding-agents/codex-app-server-runner.mjs");
     const config = Buffer.from(JSON.stringify({
-      prompt: "Run two commands.",
+      controlPath: eventPath.replace(/\.jsonl$/, ".sock"),
+      prompt:"Run two commands.",
       approvalPolicy: "on-request",
       sandbox: "workspace-write",
       writableRoots: [homePath],
@@ -165,7 +166,8 @@ describe("Codex app-server control runtime", () => {
     await chmod(fakeCodexPath, 0o700);
     const runnerPath = join(process.cwd(), "packages/gateway/src/coding-agents/codex-app-server-runner.mjs");
     const config = Buffer.from(JSON.stringify({
-      prompt: "Continue the task.",
+      controlPath: eventPath.replace(/\.jsonl$/, ".sock"),
+      prompt:"Continue the task.",
       providerThreadId: "native-thread-persisted",
       approvalPolicy: "on-request",
       sandbox: "workspace-write",
@@ -224,7 +226,8 @@ describe("Codex app-server control runtime", () => {
     await chmod(fakeCodexPath, 0o700);
     const runnerPath = join(process.cwd(), "packages/gateway/src/coding-agents/codex-app-server-runner.mjs");
     const config = Buffer.from(JSON.stringify({
-      prompt: "Create media.",
+      controlPath: eventPath.replace(/\.jsonl$/, ".sock"),
+      prompt:"Create media.",
       approvalPolicy: "on-request",
       sandbox: "workspace-write",
       writableRoots: [homePath],
@@ -273,6 +276,73 @@ describe("Codex app-server control runtime", () => {
     }
   });
 
+  // Codex always saves generated images under its own home, never in the
+  // run's working folder. Without this, no generated image reaches Chat.
+  it.each([
+    { name: "CODEX_HOME", codexHomeEnv: true },
+    { name: "the default HOME/.codex", codexHomeEnv: false },
+  ])("captures images Codex saves under $name/generated_images and nothing else there", async ({ codexHomeEnv }) => {
+    const homePath = await mkdtemp(join("/tmp", "codex-gen-"));
+    const workspacePath = join(homePath, "workspace");
+    const codexHome = join(homePath, ".codex");
+    const generatedPath = join(codexHome, "generated_images", "thread-1", "exec-1.png");
+    const privatePath = join(codexHome, "auth.png");
+    const fakeCodexPath = join(homePath, "fake-codex-generated.mjs");
+    const eventPath = codexProviderEventPath(homePath, "sess_generated_1");
+    await mkdir(join(codexHome, "generated_images", "thread-1"), { recursive: true });
+    await mkdir(workspacePath, { recursive: true });
+    await writeFile(generatedPath, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    await writeFile(privatePath, Buffer.from("private"));
+    await writeFile(fakeCodexPath, [
+      "#!/usr/bin/env node",
+      "import { createInterface } from 'node:readline';",
+      "const input = createInterface({ input: process.stdin, crlfDelay: Infinity });",
+      "for await (const line of input) {",
+      "  const message = JSON.parse(line);",
+      "  if (message.method === 'initialize') console.log(JSON.stringify({ id: message.id, result: { userAgent: 'fake', platformFamily: 'unix', platformOs: 'linux', codexHome: '/private/codex' } }));",
+      "  else if (message.method === 'thread/start') console.log(JSON.stringify({ id: message.id, result: { thread: { id: 'native-thread-generated' }, modelProvider: 'openai', cwd: '/private/project', approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: {} } }));",
+      "  else if (message.method === 'turn/start') {",
+      "    const turnId = 'native-turn-generated';",
+      "    console.log(JSON.stringify({ id: message.id, result: { turn: { id: turnId } } }));",
+      `    console.log(JSON.stringify({ method: 'item/completed', params: { turnId, item: { id: 'generated-image', type: 'imageGeneration', status: 'completed', result: '', savedPath: ${JSON.stringify(generatedPath)} } } }));`,
+      `    console.log(JSON.stringify({ method: 'item/completed', params: { turnId, item: { id: 'viewed-image', type: 'imageView', path: ${JSON.stringify(generatedPath)} } } }));`,
+      `    console.log(JSON.stringify({ method: 'item/completed', params: { turnId, item: { id: 'viewed-private', type: 'imageView', path: ${JSON.stringify(privatePath)} } } }));`,
+      "    console.log(JSON.stringify({ method: 'turn/completed', params: { turn: { id: turnId, status: 'completed', items: [] } } }));",
+      "    process.exit(0);",
+      "  }",
+      "}",
+    ].join("\n"), "utf8");
+    await chmod(fakeCodexPath, 0o700);
+    const runnerPath = join(process.cwd(), "packages/gateway/src/coding-agents/codex-app-server-runner.mjs");
+    const config = Buffer.from(JSON.stringify({
+      controlPath: eventPath.replace(/\.jsonl$/, ".sock"),
+      prompt:"Generate an image.",
+      approvalPolicy: "on-request",
+      sandbox: "workspace-write",
+      writableRoots: [workspacePath],
+    }), "utf8").toString("base64");
+    const env: NodeJS.ProcessEnv = { ...process.env, HOME: homePath };
+    if (codexHomeEnv) env.CODEX_HOME = codexHome;
+    else delete env.CODEX_HOME;
+    const child = spawn(process.execPath, [
+      runnerPath, eventPath, process.version.slice(1), process.execPath, fakeCodexPath, config,
+    ], { cwd: workspacePath, env, stdio: ["ignore", "pipe", "pipe"] });
+
+    try {
+      await expect(waitForExit(child)).resolves.toBe(0);
+      const transcript = await readFile(eventPath, "utf8");
+      const artifacts = transcript.trim().split("\n").map((line) => JSON.parse(line))
+        .filter((entry) => entry.type === "matrix.codex.artifact.available");
+      expect(artifacts.map((entry) => entry.providerItemId)).toEqual(["generated-image", "viewed-image"]);
+      expect(artifacts[0]).toMatchObject({ label: "exec-1.png", mimeType: "image/png", sizeBytes: 8 });
+      expect(await readFile(join(homePath, artifacts[0].ownerReference)))
+        .toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    } finally {
+      child.kill("SIGTERM");
+      await rm(homePath, { recursive: true, force: true });
+    }
+  });
+
   it("durably publishes a safe approval before accepting one idempotent decision", async () => {
     const homePath = await mkdtemp(join("/tmp", "codex-appr-"));
     const fakeCodexPath = join(homePath, "fake-codex-app-server.mjs");
@@ -309,7 +379,8 @@ describe("Codex app-server control runtime", () => {
       "packages/gateway/src/coding-agents/codex-app-server-runner.mjs",
     );
     const config = Buffer.from(JSON.stringify({
-      prompt: "Fix the route.",
+      controlPath: eventPath.replace(/\.jsonl$/, ".sock"),
+      prompt:"Fix the route.",
       approvalPolicy: "on-request",
       sandbox: "workspace-write",
       writableRoots: [homePath],
@@ -403,7 +474,8 @@ describe("Codex app-server control runtime", () => {
 
     const runnerPath = join(process.cwd(), "packages/gateway/src/coding-agents/codex-app-server-runner.mjs");
     const config = Buffer.from(JSON.stringify({
-      prompt: "Ask before continuing.",
+      controlPath: eventPath.replace(/\.jsonl$/, ".sock"),
+      prompt:"Ask before continuing.",
       approvalPolicy: "on-request",
       sandbox: "workspace-write",
       writableRoots: [homePath],
@@ -491,7 +563,8 @@ describe("Codex app-server control runtime", () => {
     await chmod(fakeCodexPath, 0o700);
     const runnerPath = join(process.cwd(), "packages/gateway/src/coding-agents/codex-app-server-runner.mjs");
     const config = Buffer.from(JSON.stringify({
-      prompt: "Exercise the request cap.",
+      controlPath: eventPath.replace(/\.jsonl$/, ".sock"),
+      prompt:"Exercise the request cap.",
       approvalPolicy: "on-request",
       sandbox: "workspace-write",
       writableRoots: [homePath],
@@ -564,7 +637,8 @@ describe("Codex app-server control runtime", () => {
     await chmod(fakeCodexPath, 0o700);
     const runnerPath = join(process.cwd(), "packages/gateway/src/coding-agents/codex-app-server-runner.mjs");
     const config = Buffer.from(JSON.stringify({
-      prompt: "Inspect the repository.",
+      controlPath: eventPath.replace(/\.jsonl$/, ".sock"),
+      prompt:"Inspect the repository.",
       approvalPolicy: "on-request",
       sandbox: "workspace-write",
       writableRoots: [homePath],
@@ -727,7 +801,8 @@ describe("Codex app-server control runtime", () => {
     await chmod(fakeCodexPath, 0o700);
     const runnerPath = join(process.cwd(), "packages/gateway/src/coding-agents/codex-app-server-runner.mjs");
     const config = Buffer.from(JSON.stringify({
-      prompt: "First turn.",
+      controlPath: eventPath.replace(/\.jsonl$/, ".sock"),
+      prompt:"First turn.",
       approvalPolicy: "on-request",
       sandbox: "workspace-write",
       writableRoots: [homePath],
@@ -737,13 +812,14 @@ describe("Codex app-server control runtime", () => {
     }), "utf8").toString("base64");
     const launch = resume ? buildAgentLaunch({
       agent: "codex", cwd: homePath, providerEventPath: eventPath,
+      providerControlPath: await codexProviderControlPath(homePath, sessionId, { create: true }),
       codexExecutable: fakeCodexPath, providerThreadId: "native-thread-turns",
       sandbox: { enabled: true, mode: "read-only" },
       prompt: "First turn.", model: "openai/gpt-5.6-sol",
       modelOptions: codexChatRunnerModelOptions([
         { id: "effort", value: "low" }, { id: "service_tier", value: "priority" },
       ]),
-    }) : {
+    }, CODEX_VERIFIED_VERSION) : {
       command: process.execPath,
       args: [runnerPath, eventPath, process.version.slice(1), process.execPath, fakeCodexPath, config],
     };
@@ -820,7 +896,8 @@ describe("Codex app-server control runtime", () => {
     await chmod(fakeCodexPath, 0o700);
     const runnerPath = join(process.cwd(), "packages/gateway/src/coding-agents/codex-app-server-runner.mjs");
     const config = Buffer.from(JSON.stringify({
-      prompt: "First turn.",
+      controlPath: eventPath.replace(/\.jsonl$/, ".sock"),
+      prompt:"First turn.",
       approvalPolicy: "on-request",
       sandbox: "workspace-write",
       writableRoots: [homePath],
@@ -885,7 +962,8 @@ describe("Codex app-server control runtime", () => {
     await chmod(fakeCodexPath, 0o700);
     const runnerPath = join(process.cwd(), "packages/gateway/src/coding-agents/codex-app-server-runner.mjs");
     const config = Buffer.from(JSON.stringify({
-      prompt: "First turn.",
+      controlPath: eventPath.replace(/\.jsonl$/, ".sock"),
+      prompt:"First turn.",
       approvalPolicy: "on-request",
       sandbox: "workspace-write",
       writableRoots: [homePath],
@@ -951,7 +1029,8 @@ describe("Codex app-server control runtime", () => {
     await chmod(fakeCodexPath, 0o700);
     const runnerPath = join(process.cwd(), "packages/gateway/src/coding-agents/codex-app-server-runner.mjs");
     const config = Buffer.from(JSON.stringify({
-      prompt: "First turn.",
+      controlPath: eventPath.replace(/\.jsonl$/, ".sock"),
+      prompt:"First turn.",
       approvalPolicy: "on-request",
       sandbox: "workspace-write",
       writableRoots: [homePath],
@@ -1015,7 +1094,8 @@ describe("Codex app-server control runtime", () => {
     await chmod(fakeCodexPath, 0o700);
     const runnerPath = join(process.cwd(), "packages/gateway/src/coding-agents/codex-app-server-runner.mjs");
     const config = Buffer.from(JSON.stringify({
-      prompt: "First turn.",
+      controlPath: eventPath.replace(/\.jsonl$/, ".sock"),
+      prompt:"First turn.",
       approvalPolicy: "on-request",
       sandbox: "workspace-write",
       writableRoots: [homePath],
@@ -1078,7 +1158,8 @@ describe("Codex app-server control runtime", () => {
     await chmod(fakeCodexPath, 0o700);
     const runnerPath = join(process.cwd(), "packages/gateway/src/coding-agents/codex-app-server-runner.mjs");
     const config = Buffer.from(JSON.stringify({
-      prompt: "Stream an answer.",
+      controlPath: eventPath.replace(/\.jsonl$/, ".sock"),
+      prompt:"Stream an answer.",
       approvalPolicy: "on-request",
       sandbox: "workspace-write",
       writableRoots: [homePath],
@@ -1125,7 +1206,8 @@ describe("Codex app-server control runtime", () => {
     await chmod(fakeCodexPath, 0o700);
     const runnerPath = join(process.cwd(), "packages/gateway/src/coding-agents/codex-app-server-runner.mjs");
     const config = Buffer.from(JSON.stringify({
-      prompt: "Start a turn.",
+      controlPath: eventPath.replace(/\.jsonl$/, ".sock"),
+      prompt:"Start a turn.",
       approvalPolicy: "on-request",
       sandbox: "workspace-write",
       writableRoots: [homePath],

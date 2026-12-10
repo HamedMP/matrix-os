@@ -1,0 +1,149 @@
+import { randomUUID } from 'node:crypto';
+import { sql } from 'kysely';
+import {
+  STORE_ORG_PENDING_MAX,
+  STORE_ORG_REQUEST_TTL_MS,
+  StoreError,
+  classifyStoreRisk,
+  orgInstallDecision,
+  type StoreOrgPolicy,
+  type StoreOrgStore,
+} from '@matrix-os/contracts/store';
+import type { PlatformDB } from '../db.js';
+
+/**
+ * swarm-stub: resolveOrgRole from WS-11 (interfaces.md). Reads the Clerk-mirrored
+ * organization_memberships table on main: active membership in an active org, admin for org:admin.
+ */
+async function orgTablesPresent(db: PlatformDB): Promise<boolean> {
+  const row = await sql<{ present: boolean }>`SELECT to_regclass('organization_memberships') IS NOT NULL AS present`.execute(db.executor);
+  return row.rows[0]?.present === true;
+}
+
+export async function resolveOrgRole(db: PlatformDB, userId: string, orgId: string): Promise<'admin' | 'member' | null> {
+  // Organizations are bootstrapped by their own module; without them nobody is an org member.
+  if (!await orgTablesPresent(db)) return null;
+  const row = await sql<{ role: string }>`
+    SELECT m.role FROM organization_memberships m JOIN organizations o ON o.organization_id = m.organization_id
+    WHERE m.organization_id = ${orgId} AND m.actor_id = ${userId} AND m.state = 'active' AND o.lifecycle = 'active'`.execute(db.executor);
+  const role = row.rows[0]?.role;
+  return role === undefined ? null : role === 'org:admin' ? 'admin' : 'member';
+}
+
+export async function listUserOrgs(db: PlatformDB, userId: string): Promise<{ id: string; name: string; role: 'admin' | 'member' }[]> {
+  if (!await orgTablesPresent(db)) return [];
+  const rows = await sql<{ organization_id: string; name: string; role: string }>`
+    SELECT o.organization_id, o.name, m.role FROM organization_memberships m JOIN organizations o ON o.organization_id = m.organization_id
+    WHERE m.actor_id = ${userId} AND m.state = 'active' AND o.lifecycle = 'active' ORDER BY o.name LIMIT 20`.execute(db.executor);
+  return rows.rows.map(r => ({ id: r.organization_id, name: r.name, role: r.role === 'org:admin' ? 'admin' as const : 'member' as const }));
+}
+
+async function requireRole(db: PlatformDB, userId: string, orgId: string, needAdmin: boolean): Promise<'admin' | 'member'> {
+  const role = await resolveOrgRole(db, userId, orgId);
+  if (!role || (needAdmin && role !== 'admin')) throw new StoreError('forbidden');
+  return role;
+}
+
+function parseScopes(raw: unknown): string[] {
+  const value = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  return Array.isArray(value) ? value.filter((s): s is string => typeof s === 'string').slice(0, 32) : [];
+}
+
+function capabilitiesOf(raw: unknown): { id: string; actions: string[] }[] {
+  return ((typeof raw === 'string' ? JSON.parse(raw) : raw) ?? []) as { id: string; actions: string[] }[];
+}
+
+export async function getOrgStore(db: PlatformDB, userId: string, orgId: string, now = new Date()): Promise<StoreOrgStore> {
+  const role = await requireRole(db, userId, orgId, false);
+  // Requests expire after 14 days, whether or not their admins remain (deadlock freedom).
+  await db.executor.updateTable('org_store_requests').set({ status: 'expired', revision: sql`revision + 1` })
+    .where('org_id', '=', orgId).where('status', '=', 'pending').where('created_at', '<', new Date(now.getTime() - STORE_ORG_REQUEST_TTL_MS).toISOString()).execute();
+  const org = (await sql<{ name: string }>`SELECT name FROM organizations WHERE organization_id = ${orgId}`.execute(db.executor)).rows[0];
+  const members = await sql<{ n: number }>`SELECT count(*)::integer AS n FROM organization_memberships WHERE organization_id = ${orgId} AND state = 'active'`.execute(db.executor);
+  const policy = await db.executor.selectFrom('org_store_policies').selectAll().where('org_id', '=', orgId).executeTakeFirst();
+  let queueQuery = db.executor.selectFrom('org_store_requests as r').innerJoin('store_listings as l', 'l.id', 'r.listing_id')
+    .select(['r.id', 'r.listing_id', 'l.name', 'r.requester_name', 'r.requester_clerk_id', 'r.reason', 'r.scopes', 'r.status', 'r.revision', 'r.created_at'])
+    .where('r.org_id', '=', orgId).where('r.status', '=', 'pending');
+  if (role !== 'admin') queueQuery = queueQuery.where('r.requester_clerk_id', '=', userId);
+  const queue = await queueQuery.orderBy('r.created_at', 'asc').limit(20).execute();
+  const approved = await db.executor.selectFrom('org_store_listing_approvals as a').innerJoin('store_listings as l', 'l.id', 'a.listing_id')
+    .select(['a.listing_id', 'l.name', 'a.enabled', 'a.revision']).where('a.org_id', '=', orgId).orderBy('l.name').limit(100).execute();
+  return {
+    org: { id: orgId, name: org?.name ?? orgId }, role, memberCount: members.rows[0]?.n ?? 0,
+    policy: policy?.install_policy ?? 'low_risk_instant', policyRevision: policy?.revision ?? 1,
+    queue: queue.map(r => ({ id: r.id, listingId: r.listing_id, listingName: r.name, requester: r.requester_name || 'A member', reason: r.reason,
+      scopes: parseScopes(r.scopes), status: r.status, revision: r.revision, createdAt: r.created_at })),
+    approved: approved.map(a => ({ listingId: a.listing_id, name: a.name, enabled: a.enabled, revision: a.revision })),
+  };
+}
+
+/** Policy changes are admin-only and revision-checked in the write (R-OR-2). */
+export async function setOrgPolicy(db: PlatformDB, userId: string, orgId: string, policy: StoreOrgPolicy, baseRevision: number): Promise<number> {
+  await requireRole(db, userId, orgId, true);
+  return db.transaction(async trx => {
+    await trx.executor.insertInto('org_store_policies').values({ org_id: orgId }).onConflict(oc => oc.column('org_id').doNothing()).execute();
+    const row = await trx.executor.updateTable('org_store_policies').set({ install_policy: policy, revision: sql`revision + 1` })
+      .where('org_id', '=', orgId).where('revision', '=', baseRevision).returning('revision').executeTakeFirst();
+    if (!row) throw new StoreError('conflict');
+    return row.revision;
+  });
+}
+
+/** R-OR-5: a member's request is unique while pending; more than 200 pending per org is busy. */
+export async function requestOrgApproval(db: PlatformDB, input: { userId: string; userName: string; orgId: string; listingId: string; reason: string; now?: Date }): Promise<{ id: string; created: boolean }> {
+  await requireRole(db, input.userId, input.orgId, false);
+  return db.transaction(async trx => {
+    await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`org-store:${input.orgId}`}, 0))`.execute(trx.executor);
+    const listing = await trx.executor.selectFrom('store_listings as l').innerJoin('store_listing_versions as v', 'v.id', 'l.live_version_id')
+      .select(['v.capabilities']).where('l.id', '=', input.listingId).where('l.status', '=', 'live').executeTakeFirst();
+    if (!listing) throw new StoreError('not_found');
+    const pending = await sql<{ n: number }>`SELECT count(*)::integer AS n FROM org_store_requests WHERE org_id = ${input.orgId} AND status = 'pending'`.execute(trx.executor);
+    if ((pending.rows[0]?.n ?? 0) >= STORE_ORG_PENDING_MAX) throw new StoreError('busy');
+    const scopes = capabilitiesOf(listing.capabilities).flatMap(c => c.actions.map(a => `${c.id}.${a}`)).slice(0, 32);
+    const id = randomUUID();
+    const inserted = await trx.executor.insertInto('org_store_requests').values({
+      id, org_id: input.orgId, requester_clerk_id: input.userId, requester_name: input.userName.slice(0, 80), listing_id: input.listingId,
+      reason: input.reason, scopes: JSON.stringify(scopes), decided_by: null, created_at: (input.now ?? new Date()).toISOString(), decided_at: null,
+    }).onConflict(oc => oc.columns(['org_id', 'requester_clerk_id', 'listing_id']).where('status', '=', 'pending').doNothing()).returning('id').executeTakeFirst();
+    if (inserted) return { id, created: true };
+    const existing = await trx.executor.selectFrom('org_store_requests').select('id').where('org_id', '=', input.orgId)
+      .where('requester_clerk_id', '=', input.userId).where('listing_id', '=', input.listingId).where('status', '=', 'pending').executeTakeFirstOrThrow();
+    return { id: existing.id, created: false };
+  });
+}
+
+/** An admin decision is applied exactly once with the request status and, on approval, the approval row (R-OR-4/R-OR-5). */
+export async function decideOrgRequest(db: PlatformDB, input: { userId: string; orgId: string; requestId: string; baseRevision: number; decision: 'approved' | 'declined'; now?: Date }): Promise<{ status: string }> {
+  await requireRole(db, input.userId, input.orgId, true);
+  return db.transaction(async trx => {
+    const updated = await trx.executor.updateTable('org_store_requests')
+      .set({ status: input.decision, decided_by: input.userId, decided_at: (input.now ?? new Date()).toISOString(), revision: sql`revision + 1` })
+      .where('id', '=', input.requestId).where('org_id', '=', input.orgId).where('status', '=', 'pending').where('revision', '=', input.baseRevision)
+      .returning(['listing_id']).executeTakeFirst();
+    if (!updated) throw new StoreError('conflict');
+    if (input.decision === 'approved') {
+      await trx.executor.insertInto('org_store_listing_approvals').values({ org_id: input.orgId, listing_id: updated.listing_id, enabled: true })
+        .onConflict(oc => oc.columns(['org_id', 'listing_id']).doUpdateSet({ enabled: true, revision: sql`org_store_listing_approvals.revision + 1` })).execute();
+    }
+    return { status: input.decision };
+  });
+}
+
+export async function setOrgApproval(db: PlatformDB, userId: string, orgId: string, listingId: string, enabled: boolean): Promise<void> {
+  await requireRole(db, userId, orgId, true);
+  await db.executor.insertInto('org_store_listing_approvals').values({ org_id: orgId, listing_id: listingId, enabled })
+    .onConflict(oc => oc.columns(['org_id', 'listing_id']).doUpdateSet({ enabled, revision: sql`org_store_listing_approvals.revision + 1` })).execute();
+}
+
+/** The install gate for a member (S-C1): instant, or approval_required with the broad scopes. */
+export async function orgInstallGate(db: PlatformDB, userId: string, orgId: string, listingId: string): Promise<{ decision: 'instant' | 'approval_required'; risk: 'low' | 'broad'; reasons: string[] }> {
+  await requireRole(db, userId, orgId, false);
+  const listing = await db.executor.selectFrom('store_listings as l').leftJoin('store_listing_versions as v', 'v.id', 'l.live_version_id')
+    .select(['v.capabilities', 'l.first_party', 'l.works_with']).where('l.id', '=', listingId).executeTakeFirst();
+  if (!listing) throw new StoreError('not_found');
+  const capabilities = capabilitiesOf(listing.capabilities ?? listing.works_with);
+  const { risk, reasons } = classifyStoreRisk(capabilities);
+  const policy = (await db.executor.selectFrom('org_store_policies').select('install_policy').where('org_id', '=', orgId).executeTakeFirst())?.install_policy ?? 'low_risk_instant';
+  const approval = await db.executor.selectFrom('org_store_listing_approvals').select('enabled').where('org_id', '=', orgId).where('listing_id', '=', listingId).executeTakeFirst();
+  return { decision: orgInstallDecision(policy, risk, approval?.enabled === true), risk, reasons };
+}

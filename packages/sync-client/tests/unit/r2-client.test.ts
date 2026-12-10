@@ -267,6 +267,28 @@ describe("daemon/r2-client", () => {
     ).toEqual([]);
   });
 
+  it("downloads a file whose name is 200 characters long", async () => {
+    const name = `${"n".repeat(196)}.txt`;
+    const body = Buffer.from("long name");
+    const hash = `sha256:${createHash("sha256").update(body).digest("hex")}`;
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(body, { status: 200 }));
+
+    await downloadFile("https://example.test/get", join(tempDir, name), hash);
+
+    expect(await readFile(join(tempDir, name), "utf8")).toBe("long name");
+    expect(await readdir(tempDir)).toEqual([name]);
+  });
+
+  it("writes a fresh staging target directly and removes it when the hash is wrong", async () => {
+    const staged = join(tempDir, ".mx-0123456789abcdef.tmp");
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(Buffer.from("tampered"), { status: 200 }));
+
+    await expect(downloadFile("https://example.test/get", staged, HASH_A, { freshTarget: true }))
+      .rejects.toThrow(/hash/i);
+
+    expect(await readdir(tempDir)).toEqual([]);
+  });
+
   it("streams downloads without requiring arrayBuffer", async () => {
     const finalPath = join(tempDir, "notes", "streamed.md");
     const body = Buffer.from("hello streamed world");

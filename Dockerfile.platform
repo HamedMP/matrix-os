@@ -10,11 +10,13 @@ COPY patches/ patches/
 COPY packages/clerk-sync/package.json packages/clerk-sync/package.json
 COPY packages/contracts/package.json packages/contracts/package.json
 COPY packages/gateway/package.json packages/gateway/package.json
+COPY packages/herdr-core-client/package.json packages/herdr-core-client/package.json
 COPY packages/scope-runtime/package.json packages/scope-runtime/package.json
 COPY packages/terminal-runtime/package.json packages/terminal-runtime/package.json
 COPY packages/kernel/package.json packages/kernel/package.json
 COPY packages/mcp-browser/package.json packages/mcp-browser/package.json
 COPY packages/observability/package.json packages/observability/package.json
+COPY packages/office/package.json packages/office/package.json
 COPY packages/brand/package.json packages/brand/package.json
 COPY packages/ui/package.json packages/ui/package.json
 COPY packages/platform/package.json packages/platform/package.json
@@ -57,7 +59,9 @@ ENV MATRIX_PLATFORM_AUTH_SHELL=1
 RUN pnpm --filter '@matrix-os/observability' build
 RUN pnpm --filter '@matrix-os/brand' build
 RUN pnpm --filter '@matrix-os/kernel' build
-RUN pnpm --filter '@matrix-os/gateway' build
+# Gateway's connected TypeScript graph is close to V8's default ~2 GiB heap.
+# Scope the larger heap to this build step so it never enters the runtime image.
+RUN NODE_OPTIONS=--max-old-space-size=4096 pnpm --filter '@matrix-os/gateway' build
 RUN pnpm --filter '@matrix-os/platform' build
 RUN pnpm --dir shell exec next build --webpack
 
@@ -78,6 +82,7 @@ COPY --from=prod-deps --chown=matrix-platform:matrix-platform /app/node_modules 
 COPY --from=prod-deps --chown=matrix-platform:matrix-platform /app/packages/clerk-sync/package.json ./packages/clerk-sync/package.json
 COPY --from=prod-deps --chown=matrix-platform:matrix-platform /app/packages/contracts/package.json ./packages/contracts/package.json
 COPY --from=prod-deps --chown=matrix-platform:matrix-platform /app/packages/gateway/package.json ./packages/gateway/package.json
+COPY --from=prod-deps --chown=matrix-platform:matrix-platform /app/packages/herdr-core-client/package.json ./packages/herdr-core-client/package.json
 COPY --from=prod-deps --chown=matrix-platform:matrix-platform /app/packages/scope-runtime/package.json ./packages/scope-runtime/package.json
 COPY --from=prod-deps --chown=matrix-platform:matrix-platform /app/packages/terminal-runtime/package.json ./packages/terminal-runtime/package.json
 COPY --from=prod-deps --chown=matrix-platform:matrix-platform /app/packages/kernel/package.json ./packages/kernel/package.json
@@ -90,6 +95,7 @@ COPY --from=prod-deps --chown=matrix-platform:matrix-platform /app/packages/sync
 COPY --from=prod-deps --chown=matrix-platform:matrix-platform /app/shell/package.json ./shell/package.json
 COPY --from=builder --chown=matrix-platform:matrix-platform /app/packages/clerk-sync/src ./packages/clerk-sync/src
 COPY --from=builder --chown=matrix-platform:matrix-platform /app/packages/contracts/src ./packages/contracts/src
+COPY --from=builder --chown=matrix-platform:matrix-platform /app/packages/herdr-core-client/src ./packages/herdr-core-client/src
 COPY --from=builder --chown=matrix-platform:matrix-platform /app/packages/scope-runtime/src ./packages/scope-runtime/src
 COPY --from=builder --chown=matrix-platform:matrix-platform /app/packages/terminal-runtime/dist ./packages/terminal-runtime/dist
 COPY --from=builder --chown=matrix-platform:matrix-platform /app/packages/sync-client/src ./packages/sync-client/src
@@ -99,6 +105,8 @@ COPY --from=builder --chown=matrix-platform:matrix-platform /app/packages/observ
 COPY --from=builder --chown=matrix-platform:matrix-platform /app/packages/brand/dist ./packages/brand/dist
 COPY --from=builder --chown=matrix-platform:matrix-platform /app/packages/platform/dist ./packages/platform/dist
 COPY --from=builder --chown=matrix-platform:matrix-platform /app/shell ./shell
+# Matrix Store first-party seed (spec 2786): the bundled Made by Matrix catalog.
+COPY --from=builder --chown=matrix-platform:matrix-platform /app/home/system/app-gallery.json ./home/system/app-gallery.json
 COPY --chown=matrix-platform:matrix-platform distro/customer-vps ./distro/customer-vps
 COPY --chown=matrix-platform:matrix-platform scripts/start-platform-cloud-run.sh ./scripts/start-platform-cloud-run.sh
 
@@ -114,6 +122,8 @@ ENV CUSTOMER_VPS_CLOUD_INIT_PATH=distro/customer-vps/cloud-init.yaml
 ENV AUTH_SHELL_HOST=127.0.0.1
 ENV AUTH_SHELL_PORT=3200
 ENV MATRIX_PLATFORM_AUTH_SHELL=1
+ARG MATRIX_BUILD_SHA
+ENV NEXT_PUBLIC_MATRIX_BUILD_SHA=$MATRIX_BUILD_SHA
 
 EXPOSE 8080
 EXPOSE 3200

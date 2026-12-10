@@ -1,6 +1,6 @@
 import type { CanonicalChatModelSelection, CanonicalProviderCatalog } from "@matrix-os/contracts";
-import { useState } from "react";
-import { Text, View, useWindowDimensions } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Platform, Text, View, useWindowDimensions } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 
 import {
@@ -30,6 +30,7 @@ export function ModelPicker({
   catalogLoading = false,
   permissionMode = null,
   onPermissionModeChange,
+  openRequests = 0,
 }: {
   catalog: CanonicalProviderCatalog | null;
   catalogLoading?: boolean;
@@ -39,6 +40,8 @@ export function ModelPicker({
   permissionMode?: string | null;
   /** Chooses the permission mode. Left out, none is offered. */
   onPermissionModeChange?: (mode: string) => void;
+  /** Each increase opens the sheet, as when something else on screen asks the person to choose (M5.10). */
+  openRequests?: number;
 }) {
   const { width } = useWindowDimensions();
   const { theme } = useUnistyles();
@@ -47,6 +50,12 @@ export function ModelPicker({
   // one, so every opening starts on the selection's engine. Between openings
   // it stays, drawn as it was, while the sheet slides away.
   const [sheet, setSheet] = useState({ open: false, openings: 0 });
+  const answeredOpenRequests = useRef(openRequests);
+  useEffect(() => {
+    if (answeredOpenRequests.current === openRequests) return;
+    answeredOpenRequests.current = openRequests;
+    setSheet((current) => ({ open: true, openings: current.openings + 1 }));
+  }, [openRequests]);
   const trigger = modelTrigger(catalog, selection, catalogLoading);
   const notices = modelNotices(catalog, selection, catalogLoading);
   const optionGroups = modelOptionGroups(catalog, selection);
@@ -109,7 +118,14 @@ export function ModelPicker({
       ))}
       {notices.reserved.length > 0 ? <Text style={styles.note}>Your credit is reserved while usage is confirmed.</Text> : null}
       {notices.recovery ? <Text accessibilityRole="alert" style={styles.note}>{notices.recovery}</Text> : null}
-      <Sheet visible={sheet.open} onClose={closeSheet} testID="model-picker-sheet">
+      {/* Expo's full snap point fills the Android viewport. A tall, auto-sized sheet
+          can draw its expanded content without receiving touches. */}
+      <Sheet
+        visible={sheet.open}
+        onClose={closeSheet}
+        snapPoints={Platform.OS === "android" ? ["half", "full"] : undefined}
+        testID="model-picker-sheet"
+      >
         {sheet.openings > 0 ? (
           <ModelSheetWithCredit
             key={sheet.openings}

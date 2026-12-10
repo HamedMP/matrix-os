@@ -2,11 +2,56 @@ import { isAppGalleryInventoryIdentity } from "@matrix-os/contracts/app-gallery-
 import {
   CollaborationParticipantSchema,
   CollaborativeAppParticipantSchema,
+  APP_BRIDGE_STORED_VALUE_PREFIX,
   MAX_APP_CAPABILITY_BYTES,
   MAX_APP_DATABASE_REQUEST_BYTES,
   MAX_APP_KV_REQUEST_BYTES,
   type CollaborationParticipant,
 } from "@matrix-os/contracts";
+import { APP_FILES_BRIDGE_PATH, MAX_APP_FILE_REQUEST_BYTES } from "@matrix-os/contracts/app-files";
+import { buildFilesBridgeSource } from "./os-bridge-files";
+import { buildOfficeHomeBridgeSource, MAX_OFFICE_HOME_REQUEST_BYTES, OFFICE_HOME_BRIDGE_PATH } from "./os-bridge-office";
+import { createMatrixClient, type MatrixClient } from "@matrix-os/client";
+import { STUDIO_V2_FLAG_NAMES, type StudioV2Flag } from "@matrix-os/contracts/public-api";
+
+/**
+ * `MatrixOS.features` (spec 2773 F2, WS-10): a read-only snapshot of the
+ * owner's Studio v2 flags for sandboxed apps, from the same `system.describe`
+ * the SDK reads. Off until the first read succeeds.
+ */
+export type BridgeFeatures = Readonly<Record<StudioV2Flag, boolean>>;
+export const BRIDGE_FEATURES_REFRESH_MS = 60_000;
+const allOff = (): Record<StudioV2Flag, boolean> =>
+  Object.fromEntries(STUDIO_V2_FLAG_NAMES.map((flag) => [flag, false])) as Record<StudioV2Flag, boolean>;
+let bridgeFeatures: Record<StudioV2Flag, boolean> = allOff();
+let bridgeFeaturesReadAt = Number.NEGATIVE_INFINITY;
+let bridgeClient: MatrixClient | null = null;
+
+export function sanitizeBridgeFeatures(input: unknown): BridgeFeatures {
+  const out = allOff();
+  if (input && typeof input === "object") {
+    for (const flag of STUDIO_V2_FLAG_NAMES) out[flag] = (input as Record<string, unknown>)[flag] === true;
+  }
+  return out;
+}
+
+async function refreshBridgeFeatures(): Promise<void> {
+  try {
+    bridgeClient ??= createMatrixClient({ platformUrl: "", gatewayUrl: "", auth: { kind: "session" } });
+    bridgeFeatures = { ...sanitizeBridgeFeatures((await bridgeClient.describe({ timeoutMs: 5_000 })).flags) };
+  } catch (err: unknown) {
+    console.warn("[os-bridge] feature snapshot unavailable", err instanceof Error ? err.name : "UnknownError");
+  }
+}
+
+/** The last snapshot; starts a background refresh when it is older than a minute. */
+export function readBridgeFeatures(): BridgeFeatures {
+  if (typeof window !== "undefined" && Date.now() - bridgeFeaturesReadAt >= BRIDGE_FEATURES_REFRESH_MS) {
+    bridgeFeaturesReadAt = Date.now();
+    void refreshBridgeFeatures();
+  }
+  return bridgeFeatures;
+}
 
 export type BridgeMessage =
   | { type: "os:generate"; app: string; payload: { context: string } }
@@ -67,37 +112,11 @@ const THEME_VAR_ALIASES: Record<string, string> = {
 
 export type ThemeVars = Record<string, string>;
 
-const BRIDGE_STORED_VALUE_PREFIX = "__matrix_os_value_v1__:";
-
 /**
- * Persist bridge values in an explicit envelope. This preserves ordinary
- * strings (including JSON-looking strings) while allowing structured values
- * to round-trip through the string-backed app KV endpoint.
+ * Values are stored in the envelope shared with Electron Desktop
+ * (`@matrix-os/contracts/app-data`), so either host reads the other's writes.
  */
-export function encodeBridgeStoredValue(value: unknown): string {
-  const envelope = value === undefined ? { undefined: true } : { value };
-  return `${BRIDGE_STORED_VALUE_PREFIX}${JSON.stringify(envelope)}`;
-}
-
-export function decodeBridgeStoredValue(stored: unknown): unknown {
-  if (typeof stored !== "string" || !stored.startsWith(BRIDGE_STORED_VALUE_PREFIX)) return stored;
-  try {
-    const envelope = JSON.parse(stored.slice(BRIDGE_STORED_VALUE_PREFIX.length)) as unknown;
-    if (!envelope || typeof envelope !== "object") return stored;
-    if ((envelope as { undefined?: unknown }).undefined === true) return undefined;
-    if (Object.prototype.hasOwnProperty.call(envelope, "value")) {
-      return (envelope as { value: unknown }).value;
-    }
-  } catch (err: unknown) {
-    // A malformed or legacy value that happens to share the prefix remains a
-    // string. The bridge must never corrupt persisted data while decoding it.
-    console.warn(
-      "[os-bridge] stored value envelope could not be decoded:",
-      err instanceof Error ? err.message : String(err),
-    );
-  }
-  return stored;
-}
+export { encodeAppDataValue as encodeBridgeStoredValue, decodeAppDataValue as decodeBridgeStoredValue } from "@matrix-os/contracts/app-data";
 
 function replyToDataRequest(event: MessageEvent, request: () => unknown | Promise<unknown>): void {
   const port = event.ports[0];
@@ -243,7 +262,9 @@ export function buildBridgeScript(
   themeVars?: ThemeVars,
   design?: string,
   participant?: CollaborationParticipant | null,
+  features: unknown = readBridgeFeatures(),
 ): string {
+  const featuresJson = JSON.stringify(sanitizeBridgeFeatures(features));
   const inventoryIdentity = appName.replace(/^apps\//, "");
   const useOwnerInventory = isAppGalleryInventoryIdentity(inventoryIdentity);
   const designId = sanitizeDesignId(design);
@@ -261,7 +282,8 @@ export function buildBridgeScript(
   var app = ${JSON.stringify(appName)};
   var currentTheme = ${themeJson};
   var currentDesign = ${JSON.stringify(designId)};
-  var storedValuePrefix = ${JSON.stringify(BRIDGE_STORED_VALUE_PREFIX)};
+  var currentFeatures = Object.freeze(${featuresJson});
+  var storedValuePrefix = ${JSON.stringify(APP_BRIDGE_STORED_VALUE_PREFIX)};
 
   var pendingFetches = [];
   window.addEventListener("pagehide", function() { pendingFetches.slice().forEach(function(cancel) { cancel(); }); post("os:bridge-dispose", {}); });
@@ -293,9 +315,16 @@ export function buildBridgeScript(
 	    window.parent.postMessage({ type: type, app: app, payload: payload }, "*");
 	  }
 
-	  function parentFetch(url, init, timeoutMs) {
+	  function employeeMailRows(data, field) {
+      if (data && Array.isArray(data[field])) return data[field];
+      var failure = new Error("Mailbox unavailable");
+      failure.status = 400;
+      throw failure;
+    }
+
+    function parentFetch(url, init, timeoutMs) {
 	    return new Promise(function(resolve, reject) {
-        var dataLimit = url === "/api/bridge/query" ? ${MAX_APP_DATABASE_REQUEST_BYTES} : url === "/api/bridge/data" ? ${MAX_APP_KV_REQUEST_BYTES} : 0;
+        var dataLimit = url === "/api/bridge/query" ? ${MAX_APP_DATABASE_REQUEST_BYTES} : url === "/api/bridge/data" ? ${MAX_APP_KV_REQUEST_BYTES} : url === ${JSON.stringify(APP_FILES_BRIDGE_PATH)} ? ${MAX_APP_FILE_REQUEST_BYTES} : url === ${JSON.stringify(OFFICE_HOME_BRIDGE_PATH)} ? ${MAX_OFFICE_HOME_REQUEST_BYTES} : 0;
         var frame = JSON.stringify({url:url, init:init || {}});
 	      if (pendingFetches.length >= 32 || (dataLimit
           ? !init || typeof init.body !== "string" || utf8Bytes(init.body) > dataLimit || utf8Bytes(frame) > dataLimit * 2 + ${MAX_APP_CAPABILITY_BYTES}
@@ -317,7 +346,9 @@ export function buildBridgeScript(
 	            json: function() { return Promise.resolve(e.data.body); }
 	          });
 	        } else {
-	          reject(new Error("MatrixOS bridge fetch failed"));
+          var failure = new Error("MatrixOS bridge fetch failed");
+          if (e.data && typeof e.data.status === "number") failure.status = e.data.status;
+	          reject(failure);
 	        }
 	      };
 	      window.parent.postMessage(
@@ -520,7 +551,13 @@ export function buildBridgeScript(
 
     design: currentDesign,
 
+    features: currentFeatures,
+
     app: { name: app },
+
+    files: ${buildFilesBridgeSource()},
+
+    officeHome: ${buildOfficeHomeBridgeSource()},
 
     collaboration: {
       participant: ${participantJson === "null" ? "null" : `Object.freeze(${participantJson})`},
@@ -577,6 +614,15 @@ export function buildBridgeScript(
       }
       return parentFetch("/api/bridge/capabilities", { method: "POST", body: JSON.stringify({ kind: "integrations.list" }) }, 35000)
         .then(function(r) { return r.json(); }).then(function(d) { return d.services || []; });
+    },
+
+    employeeMailboxes: function() {
+      return parentFetch("/api/bridge/capabilities", { method: "POST", body: JSON.stringify({ kind: "employeeMail.list" }) }, 35000)
+        .then(function(r) { return r.json(); }).then(function(d) { return employeeMailRows(d, "mailboxes"); });
+    },
+    employeeInbox: function(rabbitId, revision) {
+      return parentFetch("/api/bridge/capabilities", { method: "POST", body: JSON.stringify({ kind: "employeeMail.inbox", rabbitId: rabbitId, revision: revision }) }, 35000)
+        .then(function(r) { return r.json(); }).then(function(d) { return employeeMailRows(d, "messages"); });
     },
 
     describeService: function(service) {

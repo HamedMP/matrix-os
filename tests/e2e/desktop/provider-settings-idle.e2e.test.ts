@@ -43,7 +43,10 @@ suite("Electron Desktop idle provider Settings (synthetic gateway)", () => {
   let forcedReads = 0;
   let capabilityReads = 0;
   let mutations = 0;
-  const settings = () => page.locator(".matrix-agents-providers");
+  // Chat usage shares these style tokens; target the actual provider settings view.
+  const settings = () => page.locator(".matrix-agents-providers").filter({
+    has: page.getByRole("heading", { name: "Agents & providers", exact: true }),
+  });
   const refresh = () => settings().getByRole("button", { name: "Refresh provider status", exact: true });
   const hermes = () => settings().locator(".matrix-ap-rail-item").filter({ hasText: "Hermes" }).first();
 
@@ -239,7 +242,7 @@ suite("Electron Desktop combined signup fixes (synthetic gateway)", () => {
       await claude().click();
       await settings().getByRole("button", { name: /Claude account.*Use your Claude plan/ }).waitFor();
       expect(await settings().getByRole("button", { name: "Change account", exact: true }).count()).toBe(0);
-      expect(await settings().getByText("Chat credit unavailable", { exact: true }).count()).toBe(0);
+      expect(await settings().getByText("Credit unavailable", { exact: true }).count()).toBe(0);
       expect(mutations).toBe(0);
       expect(gateway.workflowEvents).toEqual(["agent-enabled"]);
       await page.screenshot({ path: join(captures.path, "01-legacy-claude-slow-clock-credit.png") });

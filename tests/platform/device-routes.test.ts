@@ -9,6 +9,7 @@ import { createOrchestrator } from "../../packages/platform/src/orchestrator.js"
 import { createApp } from "../../packages/platform/src/main.js";
 import { createAuthRoutes } from "../../packages/platform/src/auth-routes.js";
 import { createClerkAuth } from "../../packages/platform/src/clerk-auth.js";
+import { createDeviceFlow } from "../../packages/platform/src/device-flow.js";
 import { issueSyncJwt, verifySyncJwt } from "../../packages/platform/src/sync-jwt.js";
 import { desktopFonts, desktopPalette } from "@matrix-os/brand/tokens";
 import { createHmac } from "node:crypto";
@@ -91,7 +92,7 @@ describe("device routes", () => {
       });
     });
 
-    it("includes a validated native callback for the macOS client", async () => {
+    it("no longer signs a native callback for the retired macOS client", async () => {
       const res = await app.request("/api/auth/device/code", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -104,10 +105,8 @@ describe("device routes", () => {
       expect(res.status).toBe(200);
       const body = await res.json();
       const verificationUri = new URL(body.verificationUri);
-      expect(verificationUri.searchParams.get("redirect_uri")).toBe(
-        "matrixos://auth?status=approved",
-      );
-      expect(verificationUri.searchParams.get("redirect_sig")).toEqual(expect.any(String));
+      expect(verificationUri.searchParams.has("redirect_uri")).toBe(false);
+      expect(verificationUri.searchParams.has("redirect_sig")).toBe(false);
     });
 
     it("includes a signed canonical native callback for the Electron desktop client", async () => {
@@ -216,7 +215,7 @@ describe("device routes", () => {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          clientId: "matrix-os-macos",
+          clientId: "matrix-os-desktop",
           redirectUri: "matrixos://auth?status=approved",
         }),
       });
@@ -245,7 +244,7 @@ describe("device routes", () => {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          clientId: "matrix-os-macos",
+          clientId: "matrix-os-desktop",
           redirectUri: "https://evil.example/callback",
         }),
       });
@@ -463,12 +462,17 @@ describe("device routes", () => {
       errorSpy.mockRestore();
     });
 
-    it("returns 200 with a valid sync JWT after approval", async () => {
+    it.each([
+      { clientId: "matrix-os-desktop", verifiedClient: "matrix-os-desktop" },
+      { clientId: "matrix-os-macos", verifiedClient: "matrix-os-macos" },
+      { clientId: "matrixos-cli", verifiedClient: undefined },
+      { clientId: "other-client", verifiedClient: undefined },
+    ])("issues and proxies only Clerk-approved desktop provenance for $clientId", async ({ clientId, verifiedClient }) => {
       const code = await app
         .request("/api/auth/device/code", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ clientId: "matrixos-cli" }),
+          body: JSON.stringify({ clientId }),
         })
         .then((r) => r.json());
 
@@ -506,7 +510,7 @@ describe("device routes", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           deviceCode: code.deviceCode,
-          clientId: "matrixos-cli",
+          clientId: "matrix-os-desktop",
         }),
       });
 
@@ -522,6 +526,80 @@ describe("device routes", () => {
       const claims = await verifySyncJwt(body.accessToken, { secret: JWT_SECRET });
       expect(claims.sub).toBe("user_alice");
       expect(claims.handle).toBe("alice");
+      expect(claims.session_provenance).toBe("clerk-device");
+      expect(claims.verified_human_browser).toBeUndefined();
+      expect(claims.client).toBe(verifiedClient);
+      expect(claims.verified_human_device).toBe(verifiedClient ? true : undefined);
+
+      const { docker } = createMockDocker();
+      const platformSecret = "test-platform-secret";
+      const proxy = createApp({
+        db,
+        orchestrator: createOrchestrator({ db, docker: docker as any }),
+        env: { ...process.env, MATRIX_LEGACY_CONTAINER_ROUTING_ENABLED: "true" },
+        platformSecret,
+      });
+      const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("ok"));
+      try {
+        const headers = { host: "app.matrix-os.com", authorization: `Bearer ${body.accessToken}` };
+        expect((await proxy.request("/api/ping", { headers })).status).toBe(200);
+        expect(fetchMock.mock.calls[0]?.[0]).toBe("http://matrixos-alice:4000/api/ping");
+
+        await insertUserMachine(db, {
+          machineId: "device-route-vps",
+          clerkUserId: "user_alice",
+          handle: "alice",
+          publicIPv4: "203.0.113.59",
+          hetznerServerId: 123,
+          status: "running",
+          provisionedAt: new Date().toISOString(),
+        });
+        for (const path of ["/api/ping", "/vm/alice/api/ping"]) {
+          expect((await proxy.request(path, { headers })).status, path).toBe(200);
+        }
+        expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+          "http://matrixos-alice:4000/api/ping",
+          "https://203.0.113.59:443/api/ping",
+          "https://203.0.113.59:443/api/ping",
+        ]);
+        for (const [, init] of fetchMock.mock.calls) {
+          const forwarded = new Headers(init?.headers);
+          const runtimeKey = createHmac("sha256", platformSecret).update("alice").digest("hex");
+          const userId = forwarded.get("x-platform-user-id");
+          expect(userId).toBe(claims.sub);
+          expect(forwarded.get("x-matrix-native-app-session")).toBe("1");
+          const digest = createHmac("sha256", runtimeKey)
+            .update(`matrix-human-device:v1\0${userId}\0${verifiedClient}\0${claims.exp}`).digest("hex");
+          expect(forwarded.get("x-matrix-verified-human-device")).toBe(
+            verifiedClient ? `${verifiedClient}.${claims.exp}.${digest}` : null,
+          );
+        }
+      } finally {
+        fetchMock.mockRestore();
+      }
+    });
+
+    it("does not grant desktop provenance to a device code approved outside the Clerk route", async () => {
+      const created = await app.request("/api/auth/device/code", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ clientId: "matrix-os-desktop" }),
+      });
+      expect(created.status).toBe(200);
+      const code = await created.json();
+      await createDeviceFlow({ db, verificationBase: "https://app.matrix-os.com" })
+        .approveDeviceCode(code.userCode, "user_alice");
+      const response = await app.request("/api/auth/device/token", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ deviceCode: code.deviceCode }),
+      });
+      expect(response.status).toBe(200);
+      const { accessToken } = await response.json();
+      const claims = await verifySyncJwt(accessToken, { secret: JWT_SECRET });
+      expect(claims.session_provenance).toBe("clerk-device");
+      expect(claims.client).toBeUndefined();
+      expect(claims.verified_human_device).toBeUndefined();
     });
 
     it("returns a token for VPS-native users stored only in user_machines", async () => {
@@ -1093,10 +1171,10 @@ describe("device routes", () => {
       expect(html).toContain('id="identity-email"');
       expect(html).toContain('id="computer-select"');
       expect(html).toContain("Approve and connect");
-      expect(html).toContain("fetchWithTimeout('/api/auth/computers'");
+      expect(html).toContain("fetchWithTimeout('/api/auth/computers?include=owned'");
       expect(html).toContain("body.set('runtimeSlot', selectedRuntimeSlot)");
       expect(html).toContain("return 'auth';");
-      expect(html).toContain("return renderComputers(await response.json()) ? 'ok' : 'empty';");
+      expect(html).toContain("return !deviceDenied && renderComputers(payload) ? 'ok' : 'empty';");
       expect(html).toContain("if (computerState === 'error') {");
       expect(html).toContain("showSignedInRecoveryState();");
       const continueStart = html.indexOf("async function continueDeviceOnboarding");
@@ -1124,8 +1202,9 @@ describe("device routes", () => {
       expect(html).not.toContain("fetchWithTimeout('/billing/checkout'");
       expect(html).not.toContain("Provision Matrix computer");
       expect(html).not.toContain("Start checkout");
-      expect(html).toContain("confirm.disabled = true;");
-      expect(html).toContain("button.disabled = isBusy || !runtimeReady;");
+      expect(html).toContain(
+        "approve.disabled = actionsDisabled || !runtimeReady || form?.style.display === 'none';",
+      );
       expect(html).toContain("delete signin.dataset.mounted;");
       const continueStart = html.indexOf("async function continueDeviceOnboarding");
       expect(html.indexOf("var token = await clerkTokenOrNull();", continueStart)).toBeLessThan(
@@ -1153,12 +1232,12 @@ describe("device routes", () => {
       expect(html).not.toContain("showRuntimeSetupState()");
     });
 
-    it("renders native macOS approval copy with a signed app redirect", async () => {
+    it("renders native desktop approval copy with a signed app redirect", async () => {
       const codeRes = await app.request("/api/auth/device/code", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          clientId: "matrix-os-macos",
+          clientId: "matrix-os-desktop",
           redirectUri: "matrixos://auth?status=approved",
         }),
       });
@@ -1229,10 +1308,14 @@ describe("device routes", () => {
       expect(html).toContain("new URLSearchParams");
       expect(html).toContain("userCode");
       expect(html).toContain("csrf");
-      expect(html).toContain("if (!window.Clerk) return;");
-      expect(html.indexOf("if (!window.Clerk) return;")).toBeLessThan(
-        html.indexOf("event.preventDefault();"),
+      // The form never falls through to a native POST: an in-flight approval or a denial
+      // must not submit a second time, so preventDefault runs before every guard.
+      const guard = "if (!window.Clerk || deviceAction !== null || deviceDenied) return;";
+      const submitStart = html.indexOf("async function submitApproval");
+      expect(html.indexOf("event.preventDefault();", submitStart)).toBeLessThan(
+        html.indexOf(guard, submitStart),
       );
+      expect(html.indexOf(guard, submitStart)).toBeGreaterThan(submitStart);
       expect(html).toContain(
         '<form id="confirm-area" method="POST" action="/auth/device/approve" style="display:none">',
       );

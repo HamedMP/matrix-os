@@ -6,6 +6,7 @@ import { serveStaticFileWithin } from "../../../packages/gateway/src/app-runtime
 
 function mockContext(): any {
   return {
+    get: () => undefined,
     req: {
       header: () => undefined,
     },

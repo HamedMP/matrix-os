@@ -15,10 +15,14 @@ import { resolveUpdateFeedConfig } from "./update-config";
 export type UpdateStatus = DesktopUpdateStatus;
 
 interface UpdateEvents {
+  drainForUpdate?: () => Promise<void> | undefined;
+  resumeAfterUpdateFailure?: () => void;
   onAvailable: (version: string) => void;
   onReady: (version: string) => void;
   onStateChanged?: (snapshot: DesktopUpdateSnapshot) => void;
   onReleaseReady?: (release: DesktopReleaseNotes) => Promise<void> | void;
+  /** Linux: the update replaced the running AppImage under a new name; runs before the relaunch. */
+  onAppImageRenamed?: (path: string) => void;
 }
 
 const UPDATER_EVENT_NAMES = [
@@ -27,6 +31,7 @@ const UPDATER_EVENT_NAMES = [
   "update-downloaded",
   "update-not-available",
   "error",
+  "appimage-filename-updated",
 ] as const;
 
 type ElectronAutoUpdater = typeof import("electron-updater")["autoUpdater"];
@@ -217,6 +222,7 @@ export function createUpdater(events: UpdateEvents, options: { previewContext?: 
           );
           setSnapshot({ status: "error" });
         });
+        autoUpdater.on("appimage-filename-updated", (path) => events.onAppImageRenamed?.(path));
         const result = await autoUpdater.checkForUpdates();
         verifiedVersion = readVersion(result?.updateInfo);
         if (staged?.version === verifiedVersion && current.status === "checking") {
@@ -247,9 +253,11 @@ export function createUpdater(events: UpdateEvents, options: { previewContext?: 
         await pendingReleaseSave;
         const installable = activeAutoUpdater ?? await loadAutoUpdater();
         activeAutoUpdater = installable;
+        await events.drainForUpdate?.();
         installable.quitAndInstall(false, true);
         return true;
       } catch (error: unknown) {
+        events.resumeAfterUpdateFailure?.();
         installStarted = false;
         throw error;
       } finally {

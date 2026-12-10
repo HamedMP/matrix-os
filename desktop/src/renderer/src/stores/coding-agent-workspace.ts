@@ -5,8 +5,6 @@ import {
   type ApprovalDecisionRequest,
   type AgentThreadSnapshot,
   type AgentThreadComposerDraft,
-  type CodingAgentNotificationPreferences,
-  type CodingAgentNotificationPreferencesUpdate,
   type FileReadRequest,
   type FileReadResponse,
   type FileWriteRequest,
@@ -41,11 +39,9 @@ type FileReadStatus = "idle" | "loading" | "ready" | "error";
 type FileWriteStatus = "idle" | "saving" | "saved" | "error";
 type SourceCommitStatus = "idle" | "preparing" | "prepared" | "error";
 type SourcePullRequestStatus = "idle" | "creating" | "ready" | "error";
-type NotificationPreferencesStatus = "idle" | "loading" | "ready" | "saving" | "error";
 type CreateStatus = "idle" | "submitting";
 type TurnStatus = "idle" | "submitting" | "error";
 type ActionStatus = "idle" | "submitting";
-type AttentionPushPreferences = CodingAgentNotificationPreferences["attentionPush"];
 type TurnRetry = { threadId: string; message: string; attachments?: AgentAttachment[]; clientRequestId: string };
 type ReviewSummaryList = {
   items: ReviewSummary[];
@@ -74,9 +70,6 @@ interface CodingAgentWorkspaceState {
   // clears the previous scope's data before anything new loads, so a prior
   // account's summary is never shown under a new one.
   runtimeScope: string | null;
-  notificationPreferencesStatus: NotificationPreferencesStatus;
-  notificationPreferences: CodingAgentNotificationPreferences | null;
-  notificationPreferencesError: string | null;
   reviewsStatus: ReviewStatus;
   reviews: ReviewSummaryList | null;
   reviewsError: string | null;
@@ -123,8 +116,6 @@ interface CodingAgentWorkspaceState {
   createdThreadHandles: AgentThreadSummary[];
   ensureRuntimeScope: (scope: string) => void;
   refresh: () => Promise<void>;
-  loadNotificationPreferences: () => Promise<void>;
-  updateNotificationPreferences: (request: { attentionPush: Partial<AttentionPushPreferences> }) => Promise<void>;
   selectReview: (reviewId: string) => Promise<void>;
   loadFileContent: (request: FileReadRequest) => Promise<void>;
   saveFileContent: (request: Omit<FileWriteRequest, "encoding" | "clientRequestId">) => Promise<void>;
@@ -154,9 +145,6 @@ let reviewsSeq = 0;
 let reviewSnapshotSeq = 0;
 let fileReadSeq = 0;
 let threadSnapshotSeq = 0;
-let notificationPreferencesSeq = 0;
-let notificationPreferencesSaveActive = false;
-let pendingNotificationPreferencePatch: Partial<AttentionPushPreferences> = {};
 let createRequestSeq = 0;
 let actionRequestSeq = 0;
 let activeThreadEventSubscription: (() => void) | null = null;
@@ -276,7 +264,6 @@ export function clearCodingAgentRuntimeSelection(): void {
   reviewSnapshotSeq += 1;
   fileReadSeq += 1;
   threadSnapshotSeq += 1;
-  notificationPreferencesSeq += 1;
   createRequestSeq += 1;
   actionRequestSeq += 1;
   useCodingAgentWorkspace.setState({
@@ -291,13 +278,9 @@ export function clearCodingAgentRuntimeSelection(): void {
     reviewsStatus: "idle",
     reviews: null,
     reviewsError: null,
-    // One-shot focus signals and the previous computer's notification
-    // preferences must not leak across runtimes.
+    // One-shot focus signals must not leak across runtimes.
     reviewFocusRequestId: 0,
     reviewFocusConsumedId: 0,
-    notificationPreferencesStatus: "idle",
-    notificationPreferences: null,
-    notificationPreferencesError: null,
     ...clearReviewSelectionState(),
   });
 }
@@ -353,59 +336,12 @@ export function codingAgentInputActionKey(threadId: string, inputRequestId: stri
   return `${threadId}:${inputRequestId}`;
 }
 
-async function flushNotificationPreferenceUpdates(): Promise<void> {
-  if (notificationPreferencesSaveActive) return;
-  notificationPreferencesSaveActive = true;
-  try {
-    while (Object.keys(pendingNotificationPreferencePatch).length > 0) {
-      const patch = pendingNotificationPreferencePatch;
-      pendingNotificationPreferencePatch = {};
-      const previous = useCodingAgentWorkspace.getState().notificationPreferences;
-      useCodingAgentWorkspace.setState({
-        notificationPreferencesStatus: "saving",
-        notificationPreferencesError: null,
-      });
-      try {
-        const latest = await invoke("runtime:get-notification-preferences", {});
-        const preferences = await invoke("runtime:update-notification-preferences", {
-          attentionPush: {
-            ...latest.attentionPush,
-            ...patch,
-          },
-        } satisfies CodingAgentNotificationPreferencesUpdate);
-        useCodingAgentWorkspace.setState({
-          notificationPreferencesStatus: "ready",
-          notificationPreferences: preferences,
-          notificationPreferencesError: null,
-        });
-      } catch {
-        console.warn("[coding-agents] notification preferences update failed");
-        pendingNotificationPreferencePatch = {};
-        useCodingAgentWorkspace.setState({
-          notificationPreferencesStatus: "error",
-          notificationPreferences: previous,
-          notificationPreferencesError: "Notification settings could not be saved. Try again.",
-        });
-        return;
-      }
-    }
-  } finally {
-    notificationPreferencesSaveActive = false;
-  }
-  if (Object.keys(pendingNotificationPreferencePatch).length > 0) {
-    await flushNotificationPreferenceUpdates();
-  }
-}
-
 export const useCodingAgentWorkspace = create<CodingAgentWorkspaceState>()((set) => ({
   status: "idle",
   summary: null,
   summaryRevision: 0,
   error: null,
   runtimeScope: null,
-  notificationPreferencesStatus: "idle",
-  notificationPreferences: null,
-  notificationPreferencesError: null,
   reviewsStatus: "idle",
   reviews: null,
   reviewsError: null,
@@ -546,51 +482,6 @@ export const useCodingAgentWorkspace = create<CodingAgentWorkspaceState>()((set)
         ...clearThreadSnapshotState(),
       });
     }
-  },
-
-  loadNotificationPreferences: async () => {
-    const seq = ++notificationPreferencesSeq;
-    set((state) => ({
-      notificationPreferencesStatus: state.notificationPreferences ? "ready" : "loading",
-      notificationPreferencesError: null,
-    }));
-    try {
-      const preferences = await invoke("runtime:get-notification-preferences", {});
-      if (seq !== notificationPreferencesSeq) return;
-      set({
-        notificationPreferencesStatus: "ready",
-        notificationPreferences: preferences,
-        notificationPreferencesError: null,
-      });
-    } catch {
-      console.warn("[coding-agents] notification preferences refresh failed");
-      if (seq !== notificationPreferencesSeq) return;
-      set({
-        notificationPreferencesStatus: "error",
-        notificationPreferencesError: "Notification settings unavailable",
-      });
-    }
-  },
-
-  updateNotificationPreferences: async (request) => {
-    pendingNotificationPreferencePatch = {
-      ...pendingNotificationPreferencePatch,
-      ...request.attentionPush,
-    };
-    set((state) => ({
-      notificationPreferencesStatus: "saving",
-      notificationPreferences: state.notificationPreferences
-        ? {
-            ...state.notificationPreferences,
-            attentionPush: {
-              ...state.notificationPreferences.attentionPush,
-              ...request.attentionPush,
-            },
-          }
-        : state.notificationPreferences,
-      notificationPreferencesError: null,
-    }));
-    await flushNotificationPreferenceUpdates();
   },
 
   selectReview: async (reviewId) => {

@@ -1,6 +1,5 @@
 import { getOptionalRequestPrincipal } from "./request-principal.js";
-import { createProjectFilesLocationService, createProjectMetadataService } from "./project-metadata.js";
-import { registerProjectMetadataRoutes } from "./project-metadata-routes.js";
+import { registerWorkspaceProjectMetadataRoutes } from "./project-metadata-routes.js";
 import { createProjectDeletionCleanup, type ProjectChatCleanup } from "./project-deletion-cleanup.js";
 import type { BackgroundAgentRuntime } from "./background-agent-runtime.js";
 import { Hono, type Context } from "hono";
@@ -21,7 +20,6 @@ import { createSessionRuntimeBridge } from "./session-runtime-bridge.js";
 import { TerminalRuntimeSocketClient } from "@matrix-os/terminal-runtime";
 import { approveReview, createReviewLoopRecord, startNextReviewRound, stopReview } from "./review-loop.js";
 import { createReviewStore } from "./review-store.js";
-import { createTaskManager } from "./task-manager.js";
 import { createPreviewManager } from "./preview-manager.js";
 import { createWorkspaceEventStore } from "./workspace-events.js";
 import { isRequestPrincipalError, mapRequestPrincipalError, ownerScopeFromPrincipal, requireRequestPrincipal } from "./request-principal.js";
@@ -46,7 +44,6 @@ type AgentSessionManager = ReturnType<typeof createAgentSessionManager>;
 type AgentSandbox = ReturnType<typeof createAgentSandbox>;
 type SessionRuntimeBridge = ReturnType<typeof createSessionRuntimeBridge>;
 type ReviewStore = ReturnType<typeof createReviewStore>;
-type TaskManager = ReturnType<typeof createTaskManager>;
 type PreviewManager = ReturnType<typeof createPreviewManager>;
 type WorkspaceEventStore = ReturnType<typeof createWorkspaceEventStore>;
 type ProjectLifecycleService = ReturnType<typeof createProjectLifecycleService>;
@@ -60,6 +57,7 @@ const CreateProjectSchema = z.object({
   description: z.string().trim().max(1_000).optional(),
   path: z.string().min(1).max(4096).optional(),
   branch: GitBranchSchema.optional(),
+  worktreePerTask: z.boolean().optional(),
   clientRequestId: z.string().min(5).max(132).regex(/^req_[A-Za-z0-9_-]+$/).optional(),
   mode: z.enum(["scratch", "github", "folder"]).optional(),
   ownerScope: z.object({
@@ -103,6 +101,7 @@ const CloneProjectSchema = z.object({
   displayName: z.string().trim().min(1).max(128).optional(),
   description: z.string().trim().max(1_000).optional(),
   branch: GitBranchSchema.optional(),
+  worktreePerTask: z.boolean().optional(),
   clientRequestId: z.string().min(5).max(132).regex(/^req_[A-Za-z0-9_-]+$/),
 });
 
@@ -172,20 +171,6 @@ const CreateReviewSchema = z.object({
   verificationCommands: z.array(z.string().min(1).max(500)).max(20).default([]),
 });
 
-const CreateTaskSchema = z.object({
-  title: z.string().min(1).max(200),
-  description: z.string().max(10_000).optional(),
-  status: z.enum(["todo", "running", "waiting", "blocked", "complete", "archived"]).optional(),
-  priority: z.enum(["low", "normal", "high", "urgent"]).optional(),
-  order: z.number().finite().optional(),
-  parentTaskId: z.string().min(1).max(128).optional(),
-  dueAt: z.string().min(1).max(64).optional(),
-  linkedSessionId: z.string().min(1).max(128).optional(),
-  linkedWorktreeId: z.string().min(1).max(128).optional(),
-  previewIds: z.array(z.string().min(1).max(128)).max(20).optional(),
-});
-
-const UpdateTaskSchema = CreateTaskSchema.partial();
 
 const CreatePreviewSchema = z.object({
   taskId: z.string().min(1).max(128).optional(),
@@ -245,7 +230,6 @@ export function createWorkspaceRoutes(options: {
   terminalRuntime?: TerminalRuntimeSocketClient;
   sessionRuntimeBridge?: SessionRuntimeBridge;
   reviewStore?: ReviewStore;
-  taskManager?: TaskManager;
   previewManager?: PreviewManager;
   eventStore?: WorkspaceEventStore;
   eventPublisher?: WorkspaceEventPublisher;
@@ -257,6 +241,7 @@ export function createWorkspaceRoutes(options: {
   deleteProjectChats?: ProjectChatCleanup;
   codingAgentThreadStore?: Pick<CodingAgentThreadStore, "getProjectLifecycleState" | "deleteProjectThreads">;
   getOwnerScope?: (c: Context) => OwnerScope;
+  folderRuntimeOwnerId?: string;
   listChatBoundSessionIds?: (
     ownerScope: OwnerScope,
     terminalSessionIds: readonly string[],
@@ -282,7 +267,6 @@ export function createWorkspaceRoutes(options: {
   const agentSandbox = options.agentSandbox ?? createAgentSandbox({ homePath: options.homePath });
   const sessionRuntimeBridge = options.sessionRuntimeBridge ?? createSessionRuntimeBridge();
   const reviewStore = options.reviewStore ?? createReviewStore({ homePath: options.homePath });
-  const taskManager = options.taskManager ?? createTaskManager({ homePath: options.homePath });
   const previewManager = options.previewManager ?? createPreviewManager({ homePath: options.homePath });
   const eventStore = options.eventStore ?? createWorkspaceEventStore({ homePath: options.homePath });
   const eventPublisher = options.eventPublisher ?? createWorkspaceEventPublisher({ eventStore });
@@ -398,10 +382,9 @@ export function createWorkspaceRoutes(options: {
     }
   }
 
-  registerProjectMetadataRoutes(app, {
-    filesLocation: createProjectFilesLocationService({ homePath: options.homePath, projectManager }),
-    update: createProjectMetadataService({ homePath: options.homePath, projectManager }),
-    getOwnerScope, principalError, admit: withLegacyProjectOperation,
+  registerWorkspaceProjectMetadataRoutes(app, {
+    homePath: options.homePath, manager: projectManager, folders: projectFolders, getOwnerScope, principalError,
+    runtimeOwnerId: options.folderRuntimeOwnerId, admit: withLegacyProjectOperation,
   });
 
   app.get("/api/github/status", async (c) => c.json(await projectManager.getGithubStatus()));
@@ -452,6 +435,7 @@ export function createWorkspaceRoutes(options: {
       description: body.value.description || undefined,
       path: body.value.path,
       branch: body.value.branch,
+      worktreePerTask: body.value.worktreePerTask,
       clientRequestId: body.value.clientRequestId,
       mode: body.value.mode ?? (body.value.url ? "github" : "scratch"),
       ownerScope,
@@ -479,6 +463,7 @@ export function createWorkspaceRoutes(options: {
       name: body.value.displayName,
       description: body.value.description || undefined,
       branch: body.value.branch,
+      worktreePerTask: body.value.worktreePerTask,
       clientRequestId: body.value.clientRequestId,
       ownerScope,
     });
@@ -662,86 +647,6 @@ export function createWorkspaceRoutes(options: {
         confirmDirtyDelete,
         ownerScope,
       }),
-    });
-    if (!admitted.ok) return c.json(admitted.body, status(admitted.status));
-    const result = admitted.value;
-    if (!result.ok) return c.json({ error: result.error }, status(result.status));
-    return c.json({ ok: true });
-  });
-
-  app.post("/api/projects/:slug/tasks", limited, async (c) => {
-    const body = await parseJson(c, CreateTaskSchema);
-    if (!body.ok) return c.json(errorBody(body.code, body.message), status(body.status));
-    const projectSlug = c.req.param("slug");
-    let ownerScope: OwnerScope;
-    try { ownerScope = getOwnerScope(c); } catch (err: unknown) { return principalError(c, err); }
-    const admitted = await withLegacyProjectOperation({
-      ownerScope,
-      projectSlug,
-      kind: "write",
-      operation: async () => {
-        const result = await taskManager.createTask(projectSlug, body.value, ownerScope);
-        if (result.ok) await eventPublisher.publishTaskCreated(result.task);
-        return result;
-      },
-    });
-    if (!admitted.ok) return c.json(admitted.body, status(admitted.status));
-    const result = admitted.value;
-    if (!result.ok) return c.json({ error: result.error }, status(result.status));
-    return c.json({ task: result.task }, status(result.status ?? 201));
-  });
-
-  app.get("/api/projects/:slug/tasks", async (c) => {
-    let ownerScope: OwnerScope;
-    try { ownerScope = getOwnerScope(c); } catch (err: unknown) { return principalError(c, err); }
-    const limitRaw = c.req.query("limit");
-    const result = await taskManager.listTasks(c.req.param("slug"), {
-      includeArchived: c.req.query("includeArchived") === "true",
-      limit: limitRaw ? Number.parseInt(limitRaw, 10) : undefined,
-      cursor: c.req.query("cursor"),
-    }, ownerScope);
-    if (!result.ok) return c.json({ error: result.error }, status(result.status));
-    return c.json({ tasks: result.tasks, nextCursor: result.nextCursor });
-  });
-
-  app.patch("/api/projects/:slug/tasks/:taskId", limited, async (c) => {
-    const body = await parseJson(c, UpdateTaskSchema);
-    if (!body.ok) return c.json(errorBody(body.code, body.message), status(body.status));
-    const projectSlug = c.req.param("slug");
-    let ownerScope: OwnerScope;
-    try { ownerScope = getOwnerScope(c); } catch (err: unknown) { return principalError(c, err); }
-    const admitted = await withLegacyProjectOperation({
-      ownerScope,
-      projectSlug,
-      kind: "write",
-      operation: async () => {
-        const result = await taskManager.updateTask(projectSlug, c.req.param("taskId"), body.value, ownerScope);
-        if (result.ok) await eventPublisher.publishTaskUpdated(result.task);
-        return result;
-      },
-    });
-    if (!admitted.ok) return c.json(admitted.body, status(admitted.status));
-    const result = admitted.value;
-    if (!result.ok) return c.json({ error: result.error }, status(result.status));
-    return c.json({ task: result.task });
-  });
-
-  app.delete("/api/projects/:slug/tasks/:taskId", limited, async (c) => {
-    const body = await parseJson(c, EmptyObjectSchema);
-    if (!body.ok) return c.json(errorBody(body.code, body.message), status(body.status));
-    const projectSlug = c.req.param("slug");
-    const taskId = c.req.param("taskId");
-    let ownerScope: OwnerScope;
-    try { ownerScope = getOwnerScope(c); } catch (err: unknown) { return principalError(c, err); }
-    const admitted = await withLegacyProjectOperation({
-      ownerScope,
-      projectSlug,
-      kind: "write",
-      operation: async () => {
-        const result = await taskManager.deleteTask(projectSlug, taskId, ownerScope);
-        if (result.ok) await eventPublisher.publishTaskDeleted(projectSlug, taskId);
-        return result;
-      },
     });
     if (!admitted.ok) return c.json(admitted.body, status(admitted.status));
     const result = admitted.value;

@@ -1,6 +1,7 @@
 import {
   CanonicalChatIdSchema,
   CanonicalOwnerScopeSchema,
+  type CanonicalChatApprovalOutcomeResponse,
   type CanonicalChatMessage,
   type CanonicalChatRun,
   type CanonicalChatRunActivity,
@@ -15,6 +16,11 @@ import {
   toMessage,
   toRun,
   toTurn,
+  visibleChatMessagePredicate,
+  visibleRunActivityPredicate,
+  visibleRunEventColumns,
+  visibleRunPredicate,
+  withChatFollowUpSuggestion,
   type ChatOwner,
   type ChatRecord,
 } from "./records.js";
@@ -36,6 +42,22 @@ export class ChatDetailRepository {
     private readonly getRecord: (owner: ChatOwner, chatId: string) => Promise<ChatRecord | null>,
   ) {}
 
+  async getApprovalOutcome(owner: ChatOwner, chatId: string, runId: string, approvalId: string): Promise<CanonicalChatApprovalOutcomeResponse | null> {
+    const outcome = await this.kysely.selectFrom("chat_approval_outcomes as outcome")
+      .innerJoin("chats as chat", "chat.id", "outcome.chat_id")
+      .innerJoin("chat_runs as run", (join) => join.onRef("run.id", "=", "outcome.run_id").onRef("run.chat_id", "=", "chat.id"))
+      .leftJoin("chat_run_events as activity", (join) => join.onRef("activity.id", "=", "outcome.activity_id")
+        .onRef("activity.run_id", "=", "run.id").onRef("activity.chat_id", "=", "chat.id"))
+      .select(["outcome.decision", sql<string | null>`activity.event ->> 'reason'`.as("reason")])
+      .where("chat.id", "=", chatId)
+      .where("chat.owner_type", "=", owner.type)
+      .where("chat.owner_id", "=", owner.ownerId)
+      .where("outcome.run_id", "=", runId)
+      .where("outcome.approval_id", "=", approvalId)
+      .executeTakeFirst();
+    return outcome ? { decision: outcome.decision, ...(outcome.reason === "expired" ? { reason: "expired" } : {}) } : null;
+  }
+
   async getDetailPage(ownerInput: ChatOwner, chatId: string, input: {
     beforeSeq?: number;
     limit: number;
@@ -51,6 +73,9 @@ export class ChatDetailRepository {
     const messageRows = await this.kysely.selectFrom("chat_messages").selectAll()
       .where("chat_id", "=", parsedChatId)
       .where("seq", "<", beforeSeq)
+      // Apply the private-run boundary before pagination, even if the matching
+      // Run would fall outside this page's bounded run projection.
+      .where(visibleChatMessagePredicate())
       .orderBy("seq", "desc")
       .limit(limit + 1)
       .execute();
@@ -74,14 +99,18 @@ export class ChatDetailRepository {
         ...(runTurnIds.length > 0 ? [eb("turn_id", "in", runTurnIds)] : []),
         ...(selectedRunIds.length > 0 ? [eb("id", "in", selectedRunIds)] : []),
       ]))
+      // Rewind cuts (spec 2783 R2) apply before the bound, like the message visibility predicate. Export applies
+      // the same Run and activity predicates.
+      .where(visibleRunPredicate())
       .orderBy("created_at", "desc")
       .limit(100)
       .execute();
     runRows.reverse();
     const runIds = runRows.map((row) => row.id);
-    const activityRows = runIds.length === 0 ? [] : await this.kysely.selectFrom("chat_run_events").selectAll()
+    const activityRows = runIds.length === 0 ? [] : await this.kysely.selectFrom("chat_run_events").select(visibleRunEventColumns())
       .where("chat_id", "=", parsedChatId)
       .where("run_id", "in", runIds)
+      .where(visibleRunActivityPredicate())
       .orderBy("occurred_at", "desc")
       .orderBy("run_id", "desc")
       .orderBy("run_seq", "desc")
@@ -96,6 +125,7 @@ export class ChatDetailRepository {
       .selectAll("controls")
       .where("controls.chat_id", "=", parsedChatId)
       .where("controls.run_id", "in", activeRunIds)
+      .where(visibleRunActivityPredicate("controls"))
       .where(sql<string>`controls.event ->> 'type'`, "in", ["input.requested", "approval.requested"])
       .where(sql<boolean>`NOT EXISTS (
         SELECT 1 FROM chat_run_events newer
@@ -150,7 +180,7 @@ export class ChatDetailRepository {
       .execute();
     return {
       record,
-      messages: selectedMessageRows.map(toMessage),
+      messages: selectedMessageRows.map(row => withChatFollowUpSuggestion(toMessage(row), row.follow_up_suggestion)),
       turns: turnRows.map(toTurn),
       runs: runRows.map(toRun),
       activities: toActivities(boundedActivityRows),

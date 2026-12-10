@@ -1,5 +1,6 @@
 import { z } from "zod/v4";
 import {
+  MATRIX_FREE_PLAN_SLUG,
   MATRIX_HOSTED_BILLING_PLAN_SLUGS,
   MATRIX_HOSTED_BILLING_REGION_SLUGS,
   type MatrixHostedBillingPlanSlug,
@@ -7,10 +8,11 @@ import {
 import { IsoTimestampSchema } from "#contract-primitives";
 
 export const MatrixBillingPublicEntitlementSchema = z.object({
-  source: z.enum(["stripe", "override"]),
+  source: z.enum(["stripe", "override", "free"]),
   planSlug: z.union([
     z.enum(MATRIX_HOSTED_BILLING_PLAN_SLUGS),
     z.literal("internal"),
+    z.literal(MATRIX_FREE_PLAN_SLUG),
   ]),
   status: z.enum([
     "active",
@@ -59,8 +61,12 @@ export const MatrixBillingPublicEntitlementSchema = z.object({
   updatedAt: IsoTimestampSchema,
 }).strict();
 
+/** Opt in to the catalog's checkout default while retaining the legacy strict status response. */
+export const MATRIX_BILLING_DEFAULT_PLAN_HEADER = "x-matrix-billing-default-plan";
+
 export const MatrixBillingTrialOfferSchema = z.object({
   eligible: z.boolean(),
+  defaultPlanSlug: z.enum(MATRIX_HOSTED_BILLING_PLAN_SLUGS).optional(),
   durationDays: z.number().int().min(1).max(30),
   // Omission preserves offers from older servers; an empty list offers no plans.
   eligiblePlanSlugs: z.array(z.enum(MATRIX_HOSTED_BILLING_PLAN_SLUGS))
@@ -91,9 +97,13 @@ export function getMatrixBillingTrialDurationDays(
 }
 
 export function getMatrixBillingDefaultPlanSlug(
-  offer: { eligible: boolean; eligiblePlanSlugs?: readonly MatrixHostedBillingPlanSlug[] } | null | undefined,
+  offer: {
+    eligible: boolean;
+    eligiblePlanSlugs?: readonly MatrixHostedBillingPlanSlug[];
+    defaultPlanSlug?: MatrixHostedBillingPlanSlug;
+  } | null | undefined,
 ): MatrixHostedBillingPlanSlug {
-  return (offer?.eligible ? offer.eligiblePlanSlugs?.[0] : undefined) ?? "matrix_builder";
+  return offer?.defaultPlanSlug ?? (offer?.eligible ? offer.eligiblePlanSlugs?.[0] : undefined) ?? "matrix_builder";
 }
 
 export const MatrixBillingActiveCheckoutSchema = z.strictObject({

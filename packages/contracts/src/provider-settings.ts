@@ -1,8 +1,16 @@
+import { MatrixOpenAiConnectionSchema } from "#matrix-openai-connection";
+import { ProviderHarnessDiscoverySchema } from "#provider-harness-discovery";
 import { z } from "zod/v4";
 import { canonicalReferenceId, canonicalSafeLabel } from "#canonical-chat-primitives";
 import { IsoTimestampSchema, ProviderModelReferenceSchema } from "#contract-primitives";
-import { AiProviderLocalObservationSchema } from "#ai-provider";
-import { FundedAiChatAvailabilitySchema, PreviewRequestQuotaSchema, isManagedWorkersAiModel } from "#funded-ai";
+import { AiProviderLocalObservationSchema, isEffectiveBedrockModel } from "#ai-provider";
+import {
+  FundedAiChatAvailabilitySchema,
+  FundedAiUpstreamPreferenceValueSchema,
+  FundedAiUpstreamPreferenceViewSchema,
+  PreviewRequestQuotaSchema,
+  isManagedWorkersAiModel,
+} from "#funded-ai";
 import { MatrixAnthropicConnectionSchema } from "#matrix-anthropic-connection";
 import { MATRIX_CHATGPT_PLAN_INSTANCE_ID } from "#bots/model-choice";
 
@@ -136,9 +144,18 @@ export const ProviderManagedBudgetSchema = z.object({
   }
 });
 
+export const ProviderAllowanceWindowSchema = z.strictObject({
+  id: z.string().min(1).max(40).regex(/^[A-Za-z0-9][A-Za-z0-9_.-]*$/),
+  label: z.string().min(1).max(40),
+  usedBasisPoints: z.number().int().min(0).max(10_000),
+  resetsAt: IsoTimestampSchema.nullable(),
+});
+export type ProviderAllowanceWindow = z.infer<typeof ProviderAllowanceWindowSchema>;
+
 export const ProviderUsageSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("managed_credit"),
+    spentTodayMicrousd: MicrousdSchema.optional(),
     authority: z.literal("matrix_ledger"),
     state: UsageStateSchema,
     scope: z.enum(["access_source", "owner_entitlement"]),
@@ -189,6 +206,7 @@ export const ProviderUsageSchema = z.discriminatedUnion("kind", [
     usedBasisPoints: z.number().int().min(0).max(10_000),
     resetsAt: IsoTimestampSchema.nullable(),
     asOf: IsoTimestampSchema,
+    windows: z.array(ProviderAllowanceWindowSchema).min(1).max(12).optional(),
   }).strict(),
   z.object({
     kind: z.literal("unavailable"),
@@ -397,6 +415,7 @@ export const ProviderSettingsSupportedActionSchema = z.enum([
   "reassign_account",
   "set_gateway_budget",
   "set_gateway_allowlist",
+  "set_gateway_upstream",
   "add_credit",
   "submit_api_key",
 ]);
@@ -406,6 +425,7 @@ export const ProviderSettingsSnapshotSchema = z.object({
   contractVersion: z.literal(1),
   /** Returned only to clients opting into extended runtime capabilities. */
   atomicConnectSupported: z.boolean().optional(),
+  matrixOpenAiConnection: MatrixOpenAiConnectionSchema.optional(),
   matrixAnthropicConnection: MatrixAnthropicConnectionSchema.optional(),
   projectionOf: z.object({
     contract: z.literal("AiProviderSnapshotV3"),
@@ -415,9 +435,10 @@ export const ProviderSettingsSnapshotSchema = z.object({
   revision: RevisionSchema,
   refreshedAt: IsoTimestampSchema,
   access: ProviderSettingsAccessSchema,
-  supportedActions: z.array(ProviderSettingsSupportedActionSchema).max(15),
+  supportedActions: z.array(ProviderSettingsSupportedActionSchema).max(16),
   configurationHarnessKinds: z.array(ProviderHarnessKindSchema).max(6).optional(),
   harnessCatalog: z.array(ProviderHarnessCatalogEntrySchema).length(4),
+  harnessDiscovery: ProviderHarnessDiscoverySchema.optional(),
   modelProviders: z.array(ProviderModelProviderSchema).max(32),
   accessSources: z.array(ProviderAccessSourceSchema).max(64),
   accounts: z.array(ProviderAccountSchema).max(128),
@@ -427,6 +448,7 @@ export const ProviderSettingsSnapshotSchema = z.object({
     providerId: ProviderIdSchema, accessSourceId: ReferenceIdSchema,
   })).max(256).optional(),
   gatewayPolicy: ProviderGatewayPolicySchema.nullable(),
+  upstreamPreference: FundedAiUpstreamPreferenceViewSchema.optional(),
 }).strict().superRefine((snapshot, ctx) => {
   const collections = [
     ["modelProviders", snapshot.modelProviders.map((value) => value.id)],
@@ -467,6 +489,9 @@ export const ProviderSettingsSnapshotSchema = z.object({
     || snapshot.supportedActions.includes("set_gateway_allowlist"))
     && snapshot.gatewayPolicy === null) {
     ctx.addIssue({ code: "custom", path: ["supportedActions"], message: "Gateway policy mutations require a gateway policy" });
+  }
+  if (snapshot.supportedActions.includes("set_gateway_upstream") && !snapshot.upstreamPreference) {
+    ctx.addIssue({ code: "custom", path: ["supportedActions"], message: "Upstream mutation requires platform preference truth" });
   }
   for (const [key, ids] of collections) {
     if (!unique(ids)) ctx.addIssue({ code: "custom", path: [key], message: `Duplicate ${key} id` });
@@ -598,6 +623,10 @@ export const ProviderSettingsMutationSchema = z.discriminatedUnion("type", [
     allowedModelIds: z.array(ProviderModelReferenceSchema).max(256) }).strict().superRefine((value, ctx) => {
       if (!unique(value.allowedModelIds)) ctx.addIssue({ code: "custom", path: ["allowedModelIds"], message: "Duplicate allowed model" });
     }),
+  z.object({ type: z.literal("set_gateway_upstream"), ...MutationBase,
+    expectedUpstreamRevision: RevisionSchema,
+    selectedUpstream: FundedAiUpstreamPreferenceValueSchema,
+  }).strict(),
 ]);
 
 export const ProviderConnectionAttemptActionSchema = z.discriminatedUnion("kind", [
@@ -665,7 +694,8 @@ export type ProviderSettingsMutationResponse = z.infer<typeof ProviderSettingsMu
 
 /**
  * Returns whether a generic coding harness can receive the selected access
- * source as explicit Anthropic-compatible process credentials.
+ * source as explicit portable process credentials. Matrix Bedrock models
+ * run through the separate managed Matrix Pi worker.
  *
  * Claude subscription/OAuth profiles are intentionally excluded: those are
  * valid for Claude Code, but they do not yield a portable API key that Pi or
@@ -678,6 +708,7 @@ export function isPortableGenericHarnessCredentialRoute(
     ProviderAccessSource,
     "id" | "kind" | "fundingKind" | "providerId" | "accountId"
   > | null | undefined,
+  snapshot?: Pick<ProviderSettingsSnapshot, "upstreamPreference">,
 ): boolean {
   if ((harness.harness !== "pi" && harness.harness !== "opencode")
     || harness.route.kind !== "configurable"
@@ -693,6 +724,7 @@ export function isPortableGenericHarnessCredentialRoute(
       || (source.id === "matrix_cloudflare" && source.providerId === "cloudflare"
         && isManagedWorkersAiModel(harness.route.modelId)))
       && source.accountId === null
+      && !isEffectiveBedrockModel(snapshot, source.id, harness.route.modelId)
       && (source.fundingKind === "matrix_included" || source.fundingKind === "matrix_addon");
   }
   return source.kind === "provider_account"
@@ -729,8 +761,9 @@ export function isRunnableGenericHarnessCredentialRoute(
     ProviderAccessSource,
     "id" | "kind" | "fundingKind" | "providerId" | "accountId" | "harness"
   > | null | undefined,
+  snapshot?: Pick<ProviderSettingsSnapshot, "upstreamPreference">,
 ): boolean {
-  return isPortableGenericHarnessCredentialRoute(harness, source)
+  return isPortableGenericHarnessCredentialRoute(harness, source, snapshot)
     || isNativeGenericHarnessCredentialRoute(harness, source);
 }
 
@@ -738,6 +771,7 @@ export function isRunnableGenericHarnessCredentialRoute(
 export function isSupportedGenericHarnessCredentialRoute(
   harness: Pick<ProviderHarnessInstance, "harness" | "accessSourceId" | "route">,
   source: ProviderAccessSource | null | undefined,
+  snapshot?: Pick<ProviderSettingsSnapshot, "upstreamPreference">,
 ): boolean {
   // Paired-device authority is executable only through its managed route adapter.
   if (source?.id === MATRIX_CHATGPT_PLAN_INSTANCE_ID) return false;
@@ -746,20 +780,65 @@ export function isSupportedGenericHarnessCredentialRoute(
       || isNativeGenericHarnessCredentialRoute(harness, source);
   }
   if (harness.harness === "pi" || harness.harness === "opencode") {
-    return isRunnableGenericHarnessCredentialRoute(harness, source);
+    return isRunnableGenericHarnessCredentialRoute(harness, source, snapshot);
   }
   return true;
 }
 
-/** A bound local profile permits an owner-initiated attempt, never remote-auth readiness. */
+/** OpenCode's built-in provider: its free (Zen) models run with no sign-in; only those are listed without a key. */
+export const KEYLESS_OPENCODE_PROVIDER_ID = "opencode";
+
+/**
+ * A route on OpenCode's built-in provider for a model its live catalog lists, observed as needing no sign-in.
+ * Runnable without auth.json or a fresh observation, and labelled free: it carries no funding claim.
+ */
+export function isKeylessNativeHarnessRoute(
+  harness: Pick<ProviderHarnessInstance, "harness" | "accessSourceId" | "route">,
+  source: ProviderAccessSource | null | undefined,
+): boolean {
+  return harness.harness === "opencode" && isNativeGenericHarnessCredentialRoute(harness, source) && !!source
+    && source.providerId === KEYLESS_OPENCODE_PROVIDER_ID && source.eligibleModelIds.includes(harness.route.modelId)
+    && source.readiness.state === "unknown" && source.localObservation?.state === "not_required";
+}
+
+/**
+ * A bound local profile permits an owner-initiated attempt, never remote-auth readiness. One predicate for
+ * Settings enablement, the Chat catalog and execution: a keyless route always qualifies; a credentialed one
+ * needs a fresh local observation.
+ */
 export function isLocallyObservedNativeHarnessRoute(
   harness: Pick<ProviderHarnessInstance, "harness" | "accessSourceId" | "route">,
   source: ProviderAccessSource | null | undefined, now: Date = new Date(),
 ): boolean {
+  if (isKeylessNativeHarnessRoute(harness, source)) return true;
   if (!isNativeGenericHarnessCredentialRoute(harness, source) || !source
-    || !source.eligibleModelIds.includes(harness.route.modelId)
-    || source.readiness.state !== "unknown" || source.localObservation?.state !== "present_unverified") return false;
+    || !source.eligibleModelIds.includes(harness.route.modelId)) return false;
+  return hasFreshUnverifiedCredential(source, now);
+}
+
+/** A locally saved owner key permits Pi to try the selected route. Provider readiness remains unverified. */
+export function isLocallyObservedPiOwnerKeyRoute(
+  harness: Pick<ProviderHarnessInstance, "harness" | "accessSourceId" | "selectedAccountId" | "route">,
+  source: ProviderAccessSource | null | undefined, now: Date = new Date(),
+): boolean {
+  return harness.harness === "pi" && harness.selectedAccountId === "owner_anthropic"
+    && source?.id === "owner_anthropic_key" && source.accountId === harness.selectedAccountId
+    && isPortableGenericHarnessCredentialRoute(harness, source)
+    && source.eligibleModelIds.includes(harness.route.modelId) && hasFreshUnverifiedCredential(source, now);
+}
+
+function hasFreshUnverifiedCredential(source: ProviderAccessSource, now: Date): boolean {
+  if (source.readiness.state !== "unknown" || source.localObservation?.state !== "present_unverified") return false;
   const checkedAt = Date.parse(source.localObservation.checkedAt ?? "");
   const staleAfter = Date.parse(source.localObservation.staleAfter ?? "");
   return Number.isFinite(checkedAt) && Number.isFinite(staleAfter) && checkedAt <= now.getTime() && staleAfter > now.getTime();
+}
+
+/** Discovery hint only. Connecting the account requires private native proof. */
+export function hasFreshCodexLocalSignIn(source: ProviderAccessSource | undefined, now: number): boolean {
+  const observation = source?.localObservation;
+  return source?.id === "owner_openai_profile" && source.kind === "provider_account"
+    && source.providerId === "openai" && source.fundingKind === "owner_account"
+    && source.accountId === "owner_codex" && observation?.state === "present_unverified"
+    && Date.parse(observation.checkedAt ?? "") <= now && Date.parse(observation.staleAfter ?? "") > now;
 }

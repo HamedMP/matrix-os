@@ -13,6 +13,12 @@ export const SITE_ACCESS_LINK_CLAIM_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const SITE_VIEWER_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const SITE_MANAGEMENT_CONTRACT_VERSION_HEADER = "x-matrix-sites-contract-version";
 export const SITE_MANAGEMENT_CONTRACT_VERSION = "3";
+/**
+ * Sent only on the owner readiness read: this Gateway can show allowlist mode
+ * (`emailDelivery: "none"`). Ordinary Sites calls stay on contract 3 so a Platform
+ * that predates allowlist mode keeps accepting publish and metadata edits.
+ */
+export const SITE_ALLOWLIST_READINESS_VERSION = "4";
 /** Matrix.page top-level routes a friendly path can never claim. */
 export const SITE_RESERVED_SLUGS = ["api", "public", "assets", "frame", "forms", "preview", "admin", "auth", "health", "robots", "favicon", "index", "sites", "www"] as const;
 const reserved: ReadonlySet<string> = new Set(SITE_RESERVED_SLUGS);
@@ -130,13 +136,39 @@ export const SiteDeploymentSchema = z.object({
   .refine((d) => new Set(d.files.map((f) => f.path)).size === d.files.length, "Duplicate asset")
   .refine((d) => d.files.reduce((sum, f) => sum + f.body.length / 4 * 3 - (f.body.endsWith("==") ? 2 : f.body.endsWith("=") ? 1 : 0), 0) <= SITE_MAX_BUNDLE_BYTES, "App is too large");
 export type SiteDeployment = z.infer<typeof SiteDeploymentSchema>;
+/** Raster types social crawlers render; SVG and GIF are excluded on purpose. */
+export const SITE_SOCIAL_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
+export const SiteSocialImagePathSchema = SiteAssetPathSchema.refine((p) => /\.(?:png|jpe?g|webp)$/i.test(p), "Unsupported preview image");
+/** Root build files used as the preview image, in order, when the owner has not chosen one that the build has (1200x630 recommended). */
+export const SITE_DEFAULT_SOCIAL_IMAGE_PATHS = ["og-image.png", "og-image.jpg"] as const;
+/** Owner link-preview overrides; null falls back to the site title/description or the default image. */
+export const SiteSocialUpdateSchema = z.object({
+  title: title.nullable(),
+  description: z.string().trim().min(1).max(1000).nullable(),
+  imagePath: SiteSocialImagePathSchema.nullable(),
+}).strict();
+export type SiteSocialUpdate = z.infer<typeof SiteSocialUpdateSchema>;
+export const SiteSocialSettingsSchema = SiteSocialUpdateSchema.extend({
+  imageOptions: z.array(SiteSocialImagePathSchema).max(SITE_MAX_FILES),
+}).strict();
+export type SiteSocialSettings = z.infer<typeof SiteSocialSettingsSchema>;
 export const SiteVersionSchema = z.object({ id: SiteIdSchema, createdAt: z.string().datetime() }).strict();
+/** Embedded in every SiteRecord; never add fields here (older strict parsers would reject all site records). */
 export const SiteEmailInvitationsCapabilitySchema = z.object({ privateEmailInvitations: z.boolean() }).strict();
+/**
+ * Owner readiness endpoint only. `emailDelivery: "none"` is allowlist mode (no email is sent).
+ * Bundles that predate it parse with the strict schema above and fail closed.
+ */
+export const SiteEmailInvitationReadinessSchema = z.object({
+  privateEmailInvitations: z.boolean(), emailDelivery: z.enum(["none"]).optional(),
+}).strict();
 export const SiteRecordSchema = z.object({
   id: SiteIdSchema, appSlug: SiteAppSlugSchema, title, description,
   slug: SiteSlugSchema.nullable(), url: SiteUrlSchema, revision: baseRevision,
   status: z.enum(["published", "unpublished"]), activeVersion: SiteIdSchema.nullable(),
   accessMode: SiteAccessModeSchema.default("public"),
+  /** 2694: the owner published this public link after visitor data shipped, so visitors may read app data. */
+  publicData: z.boolean().optional(),
   capabilities: SiteEmailInvitationsCapabilitySchema.optional(),
   versions: z.array(SiteVersionSchema).max(50), config: SitePublishingSchema,
 }).strict();
@@ -228,6 +260,7 @@ export type SiteEmailInvitationSummary = z.infer<typeof SiteEmailInvitationSumma
 export type SiteEmailInvitationInputResult = z.infer<typeof SiteEmailInvitationInputResultSchema>;
 export type SiteEmailInvitationPage = z.infer<typeof SiteEmailInvitationPageSchema>;
 export type SiteEmailInvitationsCapability = z.infer<typeof SiteEmailInvitationsCapabilitySchema>;
+export type SiteEmailInvitationReadiness = z.infer<typeof SiteEmailInvitationReadinessSchema>;
 export const SiteInvitationAuditEventTypeSchema = z.enum([
   "invitation_created", "invitation_resent", "invitation_accepted", "invitation_revoked",
   "delivery_sent", "delivery_failed", "grant_revoked", "mode_changed", "unpublished",
@@ -280,4 +313,81 @@ export type SiteSubmissionsResponse = z.infer<typeof SiteSubmissionsResponseSche
 export const SITE_SAFE_ERRORS = ["Site unavailable", "Site URL unavailable", "Site changed; reload and try again", "App needs a public build", "Invalid submission", "Submission unavailable", "Invitation unavailable", "Too many requests"] as const;
 export function siteSafeError(value: unknown, fallback = "Site unavailable"): string {
   return typeof value === "string" && SITE_SAFE_ERRORS.some((s) => s === value) ? value : fallback;
+}
+
+/** 2694: anonymous public-site visitors use the owner app bridge for exactly one app. */
+export const SITE_PUBLIC_DATA_REQUEST_MAX_BYTES = 64 * 1024;
+export const SITE_PUBLIC_DATA_RESPONSE_MAX_BYTES = 1024 * 1024;
+export const SITE_PUBLIC_DATA_MAX_ROWS = 500;
+export const SITE_PUBLIC_DATA_MAX_BULK = 50;
+export const SITE_PUBLIC_DATA_READ_ONLY = "Public app data is read-only";
+export const SITE_PUBLIC_DATA_SAFE_ERRORS = ["Shared data is unavailable", "Try again later", "Invalid change", SITE_PUBLIC_DATA_READ_ONLY] as const;
+const SitePublicDataNameSchema = z.string().regex(/^[a-z][a-z0-9_-]{0,62}$/);
+const SitePublicDataIdSchema = z.string().min(1).max(512);
+const SitePublicDataComparableSchema = z.union([z.string().max(4000), z.number().finite(), z.boolean(), z.null()]);
+const SitePublicDataOrderedSchema = z.union([z.string().max(4000), z.number().finite()]);
+const SitePublicDataOperatorSchema = z.object({
+  $eq: SitePublicDataComparableSchema.optional(), $ne: SitePublicDataComparableSchema.optional(),
+  $lt: SitePublicDataOrderedSchema.optional(), $lte: SitePublicDataOrderedSchema.optional(),
+  $gt: SitePublicDataOrderedSchema.optional(), $gte: SitePublicDataOrderedSchema.optional(),
+  $in: z.array(SitePublicDataComparableSchema).max(200).optional(),
+  $like: z.string().max(4000).optional(), $ilike: z.string().max(4000).optional(),
+}).strict().refine((value) => Object.keys(value).length > 0, "Empty filter operator");
+const SitePublicDataFilterSchema = z.record(SitePublicDataNameSchema, z.union([SitePublicDataComparableSchema, SitePublicDataOperatorSchema]))
+  .refine((value) => Object.keys(value).length <= 32, "Too many filters");
+const SitePublicDataRowSchema = z.record(SitePublicDataNameSchema, z.json())
+  .refine((value) => Object.keys(value).length > 0 && Object.keys(value).length <= 64, "Invalid row");
+const table = { table: SitePublicDataNameSchema };
+export const SitePublicDbActionSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("find"), ...table, filter: SitePublicDataFilterSchema.optional(),
+    orderBy: z.record(SitePublicDataNameSchema, z.enum(["asc", "desc"])).refine((value) => Object.keys(value).length <= 4, "Too many sort keys").optional(),
+    limit: z.number().int().min(0).max(SITE_PUBLIC_DATA_MAX_ROWS).optional(),
+    offset: z.number().int().min(0).max(100_000).optional(),
+  }).strict(),
+  z.object({ action: z.literal("findOne"), ...table, id: SitePublicDataIdSchema }).strict(),
+  z.object({ action: z.literal("count"), ...table, filter: SitePublicDataFilterSchema.optional() }).strict(),
+  z.object({ action: z.literal("insert"), ...table, data: SitePublicDataRowSchema }).strict(),
+  z.object({ action: z.literal("bulkInsert"), ...table, rows: z.array(SitePublicDataRowSchema).min(1).max(SITE_PUBLIC_DATA_MAX_BULK) }).strict(),
+  z.object({ action: z.literal("update"), ...table, id: SitePublicDataIdSchema, data: SitePublicDataRowSchema }).strict(),
+  z.object({
+    action: z.literal("bulkUpdate"), ...table,
+    updates: z.array(z.object({ id: SitePublicDataIdSchema, data: SitePublicDataRowSchema }).strict()).min(1).max(SITE_PUBLIC_DATA_MAX_BULK)
+      .refine((updates) => new Set(updates.map((update) => update.id)).size === updates.length, "Duplicate row"),
+  }).strict(),
+  z.object({
+    action: z.literal("compareAndSwap"), ...table, id: SitePublicDataIdSchema,
+    expectedPayload: z.record(z.string().max(128), z.json()), data: SitePublicDataRowSchema,
+  }).strict(),
+  z.object({ action: z.literal("delete"), ...table, id: SitePublicDataIdSchema }).strict(),
+  z.object({ action: z.literal("appInfo") }).strict(),
+  z.object({ action: z.literal("schema") }).strict(),
+]);
+export type SitePublicDbAction = z.infer<typeof SitePublicDbActionSchema>;
+export const SitePublicDataKeySchema = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+export const SitePublicDataRequestSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("db"), action: SitePublicDbActionSchema }).strict(),
+  z.object({ kind: z.literal("kvRead"), key: SitePublicDataKeySchema }).strict(),
+  z.object({ kind: z.literal("kvWrite"), key: SitePublicDataKeySchema, value: z.string().max(32 * 1024) }).strict(),
+]);
+export type SitePublicDataRequest = z.infer<typeof SitePublicDataRequestSchema>;
+/** Platform-signed request to the owner gateway; the visitor never names the app. */
+export const SitePublicDataCapabilitySchema = z.object({
+  siteId: SiteIdSchema, appSlug: SiteAppSlugSchema, versionId: SiteIdSchema,
+  visitor: z.string().regex(/^[a-f0-9]{64}$/), request: SitePublicDataRequestSchema,
+}).strict();
+export type SitePublicDataCapability = z.infer<typeof SitePublicDataCapabilitySchema>;
+/** Whether a visitor request changes owner data (write admission, rate class, write log). */
+export function isSitePublicDataWrite(request: SitePublicDataRequest): boolean {
+  if (request.kind === "kvRead") return false;
+  if (request.kind !== "db") return true;
+  return !["find", "findOne", "count", "appInfo", "schema"].includes(request.action.action);
+}
+
+/** Visitor writes stay disabled until the public app data permission model is defined. */
+export function publicSiteDataWritesEnabled(): boolean {
+  return false;
+}
+export function sitePublicDataSafeError(value: unknown): (typeof SITE_PUBLIC_DATA_SAFE_ERRORS)[number] {
+  return SITE_PUBLIC_DATA_SAFE_ERRORS.find((error) => error === value) ?? "Shared data is unavailable";
 }

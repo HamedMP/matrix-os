@@ -222,6 +222,151 @@ describe("BootSequence", () => {
     );
   });
 
+  it("lets a free owner in a device sign-in start their build and reach device approval", async () => {
+    const requests: Array<{ url: string; init?: RequestInit }> = [];
+    let started = false;
+    const deviceReturn = "/?device_return=%2Fauth%2Fdevice%3Fuser_code%3DBCDF-GHJK";
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      requests.push({ url, init });
+      if (url.startsWith("/api/journey")) {
+        const state: JourneyState = started
+          ? { phase: "ready", detail: "Your Matrix computer is ready.", nextAction: { kind: "open_shell" } }
+          : { phase: "install_choices_required", detail: "Set up your free Matrix computer.", nextAction: { kind: "start_provision" } };
+        return Response.json(state);
+      }
+      if (url === "/api/auth/provision-runtime") {
+        started = true;
+        return Response.json({ runtime: "metal", status: "provisioning" }, { status: 202 });
+      }
+      if (url === "/api/auth/app-session") return Response.json({ ok: true });
+      return Response.json({}, { status: 500 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <BootSequence completionRedirect={deviceReturn} passivePostCheckout>
+        <div data-testid="shell">SHELL</div>
+      </BootSequence>,
+    );
+
+    // The passive device path must not wait forever: it offers the free start.
+    expect(await screen.findByText("Set up your free Matrix computer.")).toBeTruthy();
+    expect(screen.queryByText("Finishing your Matrix computer")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Set up" }));
+    await waitFor(() => expect(requests.some(({ url }) => url === "/api/auth/provision-runtime")).toBe(true));
+    const provision = requests.find(({ url }) => url === "/api/auth/provision-runtime");
+    // The free plan names no tools: the server preinstalls its fixed set.
+    expect(JSON.parse(String(provision?.init?.body))).toEqual({});
+    // Once the build is ready, the app session carries the device return so sign-in reaches device approval.
+    await waitFor(() => expect(onboardingNavigation.navigate).toHaveBeenCalledWith(deviceReturn));
+    const session = requests.find(({ url }) => url === "/api/auth/app-session");
+    expect(JSON.parse(String(session?.init?.body))).toEqual({ redirectTo: deviceReturn });
+    expect(screen.queryByTestId("shell")).toBeNull();
+  });
+
+  it("calls a free owner's computer a computer, not a VPS, on the web install step", async () => {
+    mockJourney({
+      phase: "install_choices_required",
+      detail: "Set up your free Matrix computer.",
+      nextAction: { kind: "start_provision" },
+    });
+
+    render(<BootSequence><div data-testid="shell">SHELL</div></BootSequence>);
+
+    fireEvent.click(await screen.findByRole("radio", { name: "TikTok" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByRole("button", { name: "Set up" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Build VPS" })).toBeNull();
+    expect(screen.getByText(/after your computer is ready\.$/)).toBeTruthy();
+    expect(screen.queryByText(/VPS/)).toBeNull();
+  });
+
+  it("shows a free owner the fixed preinstalls instead of the agent selector and starts with no tools named", async () => {
+    const fetchMock = mockJourney({
+      phase: "install_choices_required",
+      detail: "Set up your free Matrix computer.",
+      nextAction: { kind: "start_provision" },
+    });
+
+    render(<BootSequence><div data-testid="shell">SHELL</div></BootSequence>);
+
+    fireEvent.click(await screen.findByRole("radio", { name: "TikTok" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByRole("button", { name: "Set up" });
+    expect(screen.queryByRole("list", { name: "Coding agents" })).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByText(/any combination, including none/)).toBeNull();
+    expect(screen.getByText(
+      "Claude Code and Codex come preinstalled on your free computer. You can install OpenCode or Pi later from the Terminal’s + menu.",
+    )).toBeTruthy();
+    // Number keys do not toggle a hidden selection.
+    fireEvent.keyDown(window, { key: "3" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Set up" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url) === "/api/auth/provision-runtime")).toBe(true));
+    const provision = fetchMock.mock.calls.find(([url]) => String(url) === "/api/auth/provision-runtime");
+    expect(JSON.parse(String(provision?.[1]?.body))).toEqual({});
+  });
+
+  it("tells a free owner their computer sleeps when idle (ENG-520)", async () => {
+    mockJourney({
+      phase: "install_choices_required",
+      detail: "Set up your free Matrix computer.",
+      nextAction: { kind: "start_provision" },
+    });
+    const { FREE_PLAN_COPY } = await import("../../packages/contracts/src/free-plan-copy.js");
+
+    render(<BootSequence><div data-testid="shell">SHELL</div></BootSequence>);
+
+    fireEvent.click(await screen.findByRole("radio", { name: "TikTok" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByRole("button", { name: "Set up" });
+    expect(screen.getByText(FREE_PLAN_COPY.sleep)).toBeTruthy();
+  });
+
+  it.each([
+    ["a full free plan", () => Response.json({ error: "Free capacity is full", code: "busy" }, { status: 503 }), "capacityFull"],
+    ["another refusal", () => new Response("upstream provider secret", { status: 503 }), "setupRetry"],
+  ] as const)("explains %s to a free owner without calling it a VPS (ENG-520)", async (_label, provision, message) => {
+    const journeyState: JourneyState = {
+      phase: "install_choices_required",
+      detail: "Set up your free Matrix computer.",
+      nextAction: { kind: "start_provision" },
+    };
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/journey")) {
+        return new Response(JSON.stringify(journeyState), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (url === "/api/auth/provision-runtime") return provision();
+      return new Response("{}", { status: 500 });
+    }));
+    const { FREE_PLAN_COPY } = await import("../../packages/contracts/src/free-plan-copy.js");
+
+    render(<BootSequence><div data-testid="shell">SHELL</div></BootSequence>);
+    fireEvent.click(await screen.findByRole("radio", { name: "TikTok" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Set up" }));
+
+    expect((await screen.findByRole("alert")).textContent).toBe(FREE_PLAN_COPY[message]);
+    expect(screen.queryByText(/VPS|upstream provider secret/)).toBeNull();
+  });
+
+  it("keeps the paid VPS wording on the web install step", async () => {
+    mockJourney({
+      phase: "install_choices_required",
+      detail: "Choose default installs before building your Matrix computer.",
+      nextAction: { kind: "choose_default_installs" },
+    });
+
+    render(<BootSequence><div data-testid="shell">SHELL</div></BootSequence>);
+
+    await answerAcquisitionSource();
+    expect(screen.getByText("Choose command-line agents to preinstall on this VPS.")).toBeTruthy();
+    expect(screen.getByText(/after the VPS is ready\.$/)).toBeTruthy();
+  });
+
   it("stops automatic app-session retries on a permanent client error", async () => {
     let appSessionAttempts = 0;
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
@@ -310,6 +455,8 @@ describe("BootSequence", () => {
       ),
     );
     expect(await screen.findByText("Building your Matrix computer")).toBeTruthy();
+    expect(screen.getByText("Creating your Matrix computer")).toBeTruthy();
+    expect(screen.queryByText("Creating your server")).toBeNull();
     expect(fetchMock.mock.calls.some(([url]) => String(url) === "/api/auth/app-session")).toBe(false);
     expect(onboardingNavigation.navigate).not.toHaveBeenCalled();
     expect(timeoutSpy.mock.calls.some(([, delay]) => delay === 8_000)).toBe(false);
@@ -558,5 +705,147 @@ describe("BootSequence", () => {
     expect(screen.getByText("Contact support")).toBeTruthy();
     expect(screen.queryByTestId("redirect-to-sign-in")).toBeNull();
     expect(screen.queryByTestId("shell")).toBeNull();
+  });
+
+  describe("after the build request is accepted (ENG-520)", () => {
+    const freeInstalls: JourneyState = {
+      phase: "install_choices_required",
+      detail: "Set up your free Matrix computer.",
+      nextAction: { kind: "start_provision" },
+    };
+    const paidInstalls: JourneyState = {
+      phase: "install_choices_required",
+      detail: "Choose default installs before building your Matrix computer.",
+      nextAction: { kind: "choose_default_installs" },
+    };
+    const provisioning: JourneyState = {
+      phase: "provisioning",
+      detail: "Building your Matrix computer…",
+      nextAction: { kind: "wait" },
+      progress: { stage: "booting", startedAt: "2026-11-30T12:00:00.000Z" },
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    // The platform accepted the build (202) but its journey still reads
+    // install_choices_required: a slow free metal start.
+    function slowJourneyFetch(installs: JourneyState) {
+      const state = { journey: installs };
+      const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/journey")) return Response.json(state.journey);
+        if (url === "/api/auth/provision-runtime") return Response.json({ status: "provisioning" }, { status: 202 });
+        return Response.json({}, { status: 500 });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      return { fetchMock, state };
+    }
+    const journeyCalls = (fetchMock: ReturnType<typeof vi.fn>) =>
+      fetchMock.mock.calls.filter(([url]) => String(url).includes("/api/journey")).length;
+    const provisionBodies = (fetchMock: ReturnType<typeof vi.fn>) =>
+      fetchMock.mock.calls.filter(([url]) => String(url) === "/api/auth/provision-runtime").map(([, init]) => String(init?.body));
+
+    it.each([
+      ["a free owner", freeInstalls, "Set up", "{}"],
+      ["a paid owner", paidInstalls, "Build VPS", JSON.stringify({ developerTools: ["codex", "claude-code", "opencode", "pi"] })],
+    ] as const)("keeps %s on the build screen while the journey is slow, never back on the acquisition question", async (_who, installs, buildLabel, body) => {
+      const { fetchMock, state } = slowJourneyFetch(installs);
+
+      render(<BootSequence><div data-testid="shell">SHELL</div></BootSequence>);
+      fireEvent.click(await screen.findByRole("radio", { name: "TikTok" }));
+      fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+      fireEvent.click(await screen.findByRole("button", { name: buildLabel }));
+
+      expect(await screen.findByText("Building your Matrix computer")).toBeTruthy();
+      const callsBeforeWait = journeyCalls(fetchMock);
+
+      // Past the old 30 s window: still building, still polling, no error.
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(screen.queryByRole("heading", { name: "How did you hear about Matrix?" })).toBeNull();
+      expect(screen.queryByRole("button", { name: buildLabel })).toBeNull();
+      expect(screen.getByText("Building your Matrix computer")).toBeTruthy();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(journeyCalls(fetchMock)).toBeGreaterThan(callsBeforeWait);
+
+      // A real stall: a visible, generic, retryable error on the same screen.
+      await vi.advanceTimersByTimeAsync(120_000);
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toContain("Matrix has not started your computer yet.");
+      expect(screen.queryByText(/VPS/)).toBeNull();
+      expect(screen.queryByRole("heading", { name: "How did you hear about Matrix?" })).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(provisionBodies(fetchMock)).toEqual([body, body]));
+      await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+
+      // The journey catches up: the stage shows, with no question in between.
+      state.journey = provisioning;
+      await vi.advanceTimersByTimeAsync(4_500);
+      expect(await screen.findByText("Booting your computer")).toBeTruthy();
+      expect(screen.queryByRole("heading", { name: "How did you hear about Matrix?" })).toBeNull();
+    });
+
+    it("does not ask the acquisition question twice if the install step is shown again", async () => {
+      let provisionCalls = 0;
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/journey")) return Response.json(freeInstalls);
+        if (url === "/api/auth/provision-runtime") {
+          provisionCalls += 1;
+          // First start times out with no answer; the owner then gets the step again.
+          if (provisionCalls === 1) throw new DOMException("The operation timed out", "TimeoutError");
+          return Response.json({ error: "Free capacity is full", code: "busy" }, { status: 503 });
+        }
+        return Response.json({}, { status: 500 });
+      }));
+
+      render(<BootSequence><div data-testid="shell">SHELL</div></BootSequence>);
+      fireEvent.click(await screen.findByRole("radio", { name: "TikTok" }));
+      fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Set up" }));
+      expect(await screen.findByText("Building your Matrix computer")).toBeTruthy();
+
+      await vi.advanceTimersByTimeAsync(151_000);
+      fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+
+      // A refused retry returns to the install step with its error, not to the question.
+      const { FREE_PLAN_COPY } = await import("../../packages/contracts/src/free-plan-copy.js");
+      expect((await screen.findByRole("alert")).textContent).toBe(FREE_PLAN_COPY.capacityFull);
+      expect(screen.queryByRole("heading", { name: "How did you hear about Matrix?" })).toBeNull();
+    });
+  });
+
+  it("gives a full free plan a Try again action that starts setup again (ENG-520)", async () => {
+    let provisionCalls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/journey")) {
+        return Response.json(provisionCalls > 1
+          ? { phase: "provisioning", detail: "Building your Matrix computer…", nextAction: { kind: "wait" } }
+          : { phase: "install_choices_required", detail: "Set up your free Matrix computer.", nextAction: { kind: "start_provision" } });
+      }
+      if (url === "/api/auth/provision-runtime") {
+        provisionCalls += 1;
+        return provisionCalls === 1
+          ? Response.json({ error: "Free capacity is full", code: "busy" }, { status: 503 })
+          : Response.json({ status: "provisioning" }, { status: 202 });
+      }
+      return Response.json({}, { status: 500 });
+    }));
+
+    render(<BootSequence><div data-testid="shell">SHELL</div></BootSequence>);
+    fireEvent.click(await screen.findByRole("radio", { name: "TikTok" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Set up" }));
+    await screen.findByRole("alert");
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Building your Matrix computer")).toBeTruthy();
+    expect(provisionCalls).toBe(2);
   });
 });

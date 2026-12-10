@@ -9,7 +9,14 @@ import type { LocalChatgptPlanClient } from "./local-chatgpt-plan-client.js";
 import { MatrixAnthropicConnectionCard } from "./MatrixAnthropicConnectionCard.js";
 import type { MatrixAnthropicConnectionClient } from "./matrix-anthropic-connection-client.js";
 
+import type { ReportAccountTarget } from "./studio-account-target.js";
+
 type Props = {
+  accountRefs?: {
+    chatgpt: ReportAccountTarget;
+    anthropic: ReportAccountTarget;
+    openai: ReportAccountTarget;
+  };
   snapshot: ProviderSettingsSnapshot;
   capabilities: readonly ProviderWorkflowUICapability[];
   client?: ProviderWorkflowClient;
@@ -26,15 +33,17 @@ type Props = {
 };
 
 /** Personal Matrix connections retain their own payment and execution authority. */
-export function YourSubscriptions({snapshot, capabilities, client, localChatgptClient, matrixAnthropicClient, localChatgptRefreshRevision, operationIds, workflowStatus, forbidden, disabled, onOpen, onRefresh, onLocalChatgptChanged}: Props) {
+export function YourSubscriptions({accountRefs, snapshot, capabilities, client, localChatgptClient, matrixAnthropicClient, localChatgptRefreshRevision, operationIds, workflowStatus, forbidden, disabled, onOpen, onRefresh, onLocalChatgptChanged}: Props) {
   const title = matrixAnthropicClient ? "Your connections" : "Your subscriptions";
   return <section className="matrix-ap-subscriptions" aria-label={title}>
     <h3>{title}</h3>
-    <p className="matrix-ap-help">{matrixAnthropicClient ? "Connect ChatGPT or add a Claude API key for chats and Matrix Bots."
-      : "Connect your accounts on this Computer. Subscription usage is separate from Matrix AI credit."}</p>
+    <p className="matrix-ap-help">{matrixAnthropicClient ? "ChatGPT sign-in or API keys."
+      : "Subscriptions are billed separately from Matrix AI credit."}</p>
     <div className="matrix-ap-subscription-list">
-      <LocalChatgptSubscription client={localChatgptClient} refreshRevision={localChatgptRefreshRevision} disabled={disabled} readOnly={forbidden || snapshot.access.mode === "read_only"} onChanged={onLocalChatgptChanged ?? onRefresh}/>
-      {matrixAnthropicClient ? <MatrixAnthropicConnectionCard client={matrixAnthropicClient} initialStatus={snapshot.matrixAnthropicConnection ?? null} refreshRevision={localChatgptRefreshRevision}
+      <LocalChatgptSubscription actionRef={accountRefs?.chatgpt} client={localChatgptClient} refreshRevision={localChatgptRefreshRevision} disabled={disabled} readOnly={forbidden || snapshot.access.mode === "read_only"} onChanged={onLocalChatgptChanged ?? onRefresh}/>
+      {client?.matrixOpenAi ? <MatrixAnthropicConnectionCard actionRef={accountRefs?.openai} provider="openai" client={client.matrixOpenAi} initialStatus={snapshot.matrixOpenAiConnection ?? null} refreshRevision={localChatgptRefreshRevision}
+        disabled={disabled} readOnly={forbidden || snapshot.access.mode === "read_only"} onChanged={onRefresh}/> : null}
+      {matrixAnthropicClient ? <MatrixAnthropicConnectionCard actionRef={accountRefs?.anthropic} client={matrixAnthropicClient} initialStatus={snapshot.matrixAnthropicConnection ?? null} refreshRevision={localChatgptRefreshRevision}
         disabled={disabled} readOnly={forbidden || snapshot.access.mode === "read_only"} onChanged={onRefresh}/> : null}
       {(["codex"] as const).flatMap(kind => {
         // Native Codex key/account shortcuts remain a separate route. Never
@@ -74,16 +83,16 @@ export function YourSubscriptions({snapshot, capabilities, client, localChatgptC
           const usage = source?.fundingKind === "owner_subscription" && source.usage.kind === "subscription_allowance" ? usageLines(source.usage) : null;
           return <article className="matrix-ap-subscription" key={`${kind}:${id}`}>
             <div className="matrix-ap-subscription-head"><strong>{nativeName}{rows.length > 1 ? ` · ${harness?.displayName ?? capability?.displayName}` : ""}</strong>
-              <span className="matrix-ap-status-chip" data-state={connected ? "ready" : "attention"}><i aria-hidden="true"/>{continuing ? status === "Not connected" ? "Connecting" : status : connected ? "Connected" : retained ? "Saved connection" : account ? "Saved account" : installState === "missing" ? "Not installed" : "Not connected"}</span>
+              <span className="matrix-ap-status-chip" data-state={connected ? "ready" : "attention"}><i aria-hidden="true"/>{continuing ? status === "Not connected" ? "Connecting" : status : connected ? "Connected" : status === "Needs sign-in" ? status : retained ? "Saved connection" : account ? "Saved account" : installState === "missing" ? "Not installed" : "Not connected"}</span>
             </div>
-            <p className="matrix-ap-help">Native Codex uses its own account on this Computer, independently of Matrix AI. Subscription usage does not use Matrix AI credit.</p>
+            <p className="matrix-ap-help">Native Codex uses its own account on this computer, independently of Matrix AI. Subscription usage does not use Matrix AI credit.</p>
             {canKey ? <p className="matrix-ap-help">Connect with an OpenAI API key, billed per request by OpenAI. Matrix AI credit is separate.</p> : null}
             {account || source ? <p className="matrix-ap-help">{account?.connectionDetails?.email ?? account?.displayName ?? source?.displayName}</p> : null}
             {connected || retained ? <p className="matrix-ap-help">{source?.fundingKind === "owner_api_key" ? "API key connected · billed by your provider" : usage?.primary ?? "Usage unavailable"}{usage?.secondary ? ` · ${usage.secondary}` : ""}</p> : null}
             {action ? <div className="matrix-ap-workflow-actions matrix-ap-subscription-actions">
               <button type="button" className="matrix-ap-button" disabled={disabled} aria-controls={`matrix-ap-details-${id}`}
                 onClick={() => onOpen(id, kind)}>{action}</button>
-            </div> : <p className="matrix-ap-help">{forbidden || snapshot.access.mode === "read_only" ? "Only this Computer’s owner can manage connections." : `${nativeName} connection is unavailable on this Computer. Refresh or update this Computer to check supported sign-in methods.`}</p>}
+            </div> : writable ? <p className="matrix-ap-help">{nativeName} connection is unavailable on this computer. Refresh or update this computer to check supported sign-in methods.</p> : null}
           </article>;
         });
       })}

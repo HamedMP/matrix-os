@@ -1,3 +1,4 @@
+import { randomUUID } from "@matrix-os/ui/random-uuid";
 export type TerminalLaunchAction =
   | "claude-login"
   | "codex-login"
@@ -6,7 +7,8 @@ export type TerminalLaunchAction =
   | "hermes-restart"
   | "openclaw-install"
   | "openclaw-restart"
-  | "openclaw-model-auth";
+  | "openclaw-model-auth"
+  | "shell";
 
 export interface TerminalLaunchConfig {
   action: TerminalLaunchAction;
@@ -59,6 +61,12 @@ const TERMINAL_ACTIONS: Record<TerminalLaunchAction, TerminalLaunchConfig> = {
     action: "openclaw-model-auth",
     label: "OpenClaw provider setup",
     command: "openclaw models auth add",
+  },
+  // A plain new terminal (Studio's New terminal): no command, a generated name.
+  shell: {
+    action: "shell",
+    label: "Shell",
+    command: "",
   },
 };
 
@@ -120,7 +128,7 @@ function isTerminalLaunchAction(value: unknown): value is TerminalLaunchAction {
 }
 
 function terminalTabId(): string {
-  return `tt_${globalThis.crypto.randomUUID().replaceAll("-", "")}`;
+  return `tt_${randomUUID().replaceAll("-", "")}`;
 }
 
 function isTerminalTabId(value: unknown): value is string {

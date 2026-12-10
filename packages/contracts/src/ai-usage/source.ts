@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { MatrixCreditUsageSchema } from "./credit.js";
 import type { UsageHistory } from "./history-report.js";
 import { readLocalChatJsonl } from "../local-chat-import/jsonl.js";
 import { parseUsageRecords } from "./parser.js";
@@ -14,6 +15,7 @@ export const usageEventSchema = z.object({
   cachedInput: count,
   cacheWrite: count,
   output: count,
+  observedSpeed: z.enum(["standard", "fast", "other"]).optional(),
   cacheWrite5m: count.optional(),
   cacheWrite1h: count.optional(),
   sourceKind: z.enum(["response", "cumulative"]).optional(),
@@ -43,6 +45,15 @@ export const historySchema = z.object({
         endDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
         days: z.number().int().min(1).max(20000),
         summary: totalsSchema.extend({
+          costByType: z.object({
+            inputUsd: sum,
+            cacheReadUsd: sum,
+            cacheWriteUsd: sum,
+            outputUsd: sum,
+            cacheSavingsUsd: z.number().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER),
+            requests: sum,
+          }).optional(),
+          bySpeed: z.array(z.object({ speed: z.enum(["standard", "fast"]), requests: count, estimatedUsd: sum.nullable(), unpriced: count })).max(2).optional(),
           sessions: sum,
           activeDays: sum,
           daily: z
@@ -120,6 +131,7 @@ export const UsageExportSchema = z.object({
   events: z.array(usageEventSchema).max(MAX_USAGE_EVENTS),
   issues: z.number().int().nonnegative().max(1e9).default(0),
   history: historySchema.optional(),
+  matrixCredit: MatrixCreditUsageSchema.nullable().optional(),
 });
 /** Portable full-history export; consumers must match the authenticated owner before display. */
 export const AiUsageBackupSchema = z.object({

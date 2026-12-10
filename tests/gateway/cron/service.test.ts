@@ -27,19 +27,35 @@ describe("T120a: Cron service", () => {
   let homePath: string;
   let service: CronService;
   let onTrigger: ReturnType<typeof vi.fn>;
+  let runWrites: Promise<void>[];
+
+  function createStore() {
+    const store = createCronStore(join(homePath, "system", "cron.json"));
+    const { recordRun } = store;
+    store.recordRun = (jobId, startedAt) => {
+      const write = recordRun(jobId, startedAt);
+      runWrites.push(write);
+      return write;
+    };
+    return store;
+  }
 
   beforeEach(() => {
     vi.useFakeTimers();
     homePath = tmpHome();
-    const store = createCronStore(join(homePath, "system", "cron.json"));
+    runWrites = [];
     onTrigger = vi.fn();
-    service = createCronService({ store, onTrigger });
+    service = createCronService({ store: createStore(), onTrigger });
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     service.stop();
     vi.useRealTimers();
-    rmSync(homePath, { recursive: true, force: true });
+    try {
+      await Promise.all(runWrites);
+    } finally {
+      rmSync(homePath, { recursive: true, force: true });
+    }
   });
 
   it("adds a job and lists it", () => {
@@ -124,17 +140,42 @@ describe("T120a: Cron service", () => {
   });
 
   it("loads existing jobs from store on start", () => {
-    const store = createCronStore(join(homePath, "system", "cron.json"));
+    const store = createStore();
     store.add(makeJob({
       id: "j1",
       schedule: { type: "interval", intervalMs: 2000 },
     }));
 
-    const svc2 = createCronService({ store, onTrigger });
-    svc2.start();
+    service = createCronService({ store, onTrigger });
+    service.start();
 
     vi.advanceTimersByTime(2000);
     expect(onTrigger).toHaveBeenCalledTimes(1);
-    svc2.stop();
+  });
+  it("reports no next run without jobs", () => {
+    service.start();
+    expect(service.nextRunAt()).toBeNull();
+  });
+
+  it("reports the earliest next run across interval, once and cron jobs", () => {
+    vi.setSystemTime(new Date("2026-11-21T12:00:00.000Z"));
+    service.start();
+    service.addJob(makeJob({ id: "cron", schedule: { type: "cron", cron: "*/25 * * * *" } }));
+    expect(service.nextRunAt()?.toISOString()).toBe("2026-11-21T12:25:00.000Z");
+    service.addJob(makeJob({ id: "once", schedule: { type: "once", at: "2026-11-21T12:20:00.000Z" } }));
+    expect(service.nextRunAt()?.toISOString()).toBe("2026-11-21T12:20:00.000Z");
+    service.addJob(makeJob({ id: "interval", schedule: { type: "interval", intervalMs: 10 * 60_000 } }));
+    expect(service.nextRunAt()?.toISOString()).toBe("2026-11-21T12:10:00.000Z");
+    vi.advanceTimersByTime(10 * 60_000);
+    expect(service.nextRunAt()?.toISOString()).toBe("2026-11-21T12:20:00.000Z");
+    service.removeJob("once");
+    expect(service.nextRunAt()?.toISOString()).toBe("2026-11-21T12:20:00.000Z");
+    service.removeJob("interval");
+    expect(service.nextRunAt()?.toISOString()).toBe("2026-11-21T12:25:00.000Z");
+  });
+
+  it("does not report jobs while stopped", () => {
+    service.addJob(makeJob({ id: "interval", schedule: { type: "interval", intervalMs: 60_000 } }));
+    expect(service.nextRunAt()).toBeNull();
   });
 });

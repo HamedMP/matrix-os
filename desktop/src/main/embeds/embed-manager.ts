@@ -20,6 +20,8 @@ export interface EmbedViewLike {
   setScale(factor: number): void;
   loadUrl(url: string): Promise<void>;
   captureSnapshot?(): Promise<string | null>;
+  /** Present only on app views with the app preload: re-sends the stored theme presentation. */
+  sendPresentation?(): void;
   attach(): void;
   detach(): void;
   destroy(): void;
@@ -33,6 +35,7 @@ type EmbedOriginOptions =
 
 export type EmbedManagerOptions = {
   createView: (opts: {
+    id: string;
     partition: string;
     kind: EmbedKind;
     slug: string | null;
@@ -40,6 +43,7 @@ export type EmbedManagerOptions = {
     allowedOrigins: string[];
     resolveNavigation?: (url: string) => RuntimeBrowserNavigationDecision;
     allowPublicNavigation?: boolean;
+    routedNavigation?: boolean;
     sharedAppTarget?: CollaborativeAppDirectoryItem;
     ownerAppParticipant?: import("@matrix-os/contracts").CollaborativeAppParticipant | null;
     onState: (state: "loading" | "ready" | "failed") => void;
@@ -51,6 +55,14 @@ export const MAX_TOTAL_EMBEDS = 12;
 const DEFAULT_MAX_LIVE = 3;
 const EMBED_SNAPSHOT_TIMEOUT_MS = 400;
 const SAFE_SLUG = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
+
+/** Persistent per-app session partition for embedded app views (installed apps use installed-app partitions). */
+export function appEmbedPartition(slug: string | null): string {
+  if (!slug || !SAFE_SLUG.test(slug)) {
+    throw new Error("invalid app slug for embed partition");
+  }
+  return `persist:app-${slug}`;
+}
 const ERR_ABORTED = -3;
 
 interface EmbedRecord {
@@ -113,9 +125,12 @@ export class EmbedManager {
       allowedOrigins?: string[];
       resolveNavigation?: (url: string) => RuntimeBrowserNavigationDecision;
       allowPublicNavigation?: boolean;
+      routedNavigation?: boolean;
       sharedAppTarget?: CollaborativeAppDirectoryItem;
       ownerAppParticipant?: import("@matrix-os/contracts").CollaborativeAppParticipant | null;
       retainOnFailure?: boolean;
+      /** Browser only: a routed computer partition (WS-9); otherwise `persist:browser`. */
+      partition?: string;
       onState?: (state: "loading" | "ready" | "failed") => void;
       onDispose?: () => void;
     },
@@ -132,7 +147,7 @@ export class EmbedManager {
         : kind === "code-editor"
           ? "persist:code-editor"
         : kind === "browser"
-          ? "persist:browser"
+          ? options?.partition ?? "persist:browser"
           : kind === "shared-app"
             ? this.sharedAppPartition(slug, id)
           : this.appPartition(options?.routeSlug ?? slug);
@@ -154,6 +169,7 @@ export class EmbedManager {
       onState(state);
     };
     const view = this.createView({
+      id,
       partition,
       kind,
       slug,
@@ -161,6 +177,7 @@ export class EmbedManager {
       allowedOrigins,
       resolveNavigation: options?.resolveNavigation,
       allowPublicNavigation: options?.allowPublicNavigation,
+      routedNavigation: options?.routedNavigation,
       sharedAppTarget: options?.sharedAppTarget,
       ownerAppParticipant: options?.ownerAppParticipant,
       onState: emitState,
@@ -200,6 +217,14 @@ export class EmbedManager {
     const record = this.records.get(embedId);
     if (!record || !Number.isFinite(factor) || factor < 0.5 || factor > 2) return false;
     record.view.setScale(factor);
+    return true;
+  }
+
+  /** False when the embed is unknown or its view does not take theme presentations. */
+  sendPresentation(embedId: string): boolean {
+    const view = this.records.get(embedId)?.view;
+    if (!view?.sendPresentation) return false;
+    view.sendPresentation();
     return true;
   }
 
@@ -329,10 +354,7 @@ export class EmbedManager {
   }
 
   private appPartition(slug: string | null): string {
-    if (!slug || !SAFE_SLUG.test(slug)) {
-      throw new Error("invalid app slug for embed partition");
-    }
-    return `persist:app-${slug}`;
+    return appEmbedPartition(slug);
   }
 
   private sharedAppPartition(scopeId: string | null, embedId: string): string {

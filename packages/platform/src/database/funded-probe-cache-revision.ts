@@ -1,4 +1,4 @@
 export const FUNDED_PROBE_CACHE_REVISION = {
-  generation: 2,
-  fingerprint: "ba53d2b496d04c21eb96fd30c01523665ff1e73baf9e7b4d1470f35da7dcd235",
+  generation: 4,
+  fingerprint: "97360a84c5be860e4baff2206c718cdc0114ceb7fa158dac09ae96600025eeab",
 } as const;

@@ -9,6 +9,7 @@ import {
   buildGatewayRequestUrl,
   fetchAuthenticatedJson,
   fetchAuthenticatedResponse,
+  type RequestToken,
 } from "@/lib/requests/http";
 
 const TERMINALS_UNAVAILABLE_ERROR = "Terminals unavailable. Try again.";
@@ -116,8 +117,9 @@ export function isValidTerminalSessionName(value: string): boolean {
 }
 
 export function fetchTerminalSessions(
-  clerkToken: string,
+  clerkToken: RequestToken,
   computerGatewayUrl: string,
+  signal?: AbortSignal,
 ): Promise<TerminalSession[]> {
   let url: string;
   try {
@@ -131,32 +133,44 @@ export function fetchTerminalSessions(
     token: clerkToken,
     schema: TerminalWorkspacesResponseSchema,
     errorMessage: TERMINALS_UNAVAILABLE_ERROR,
+    signal,
   }).then((response) => toTerminalSessions(response.workspaces));
 }
 
-/** Create a tab in the computer's main workspace and return its serialized TerminalRef. */
+/**
+ * Create a tab and return its serialized TerminalRef: in `inWorkspace` when
+ * given (M3.5 New tab beside a session), else in the computer's main workspace.
+ */
 export async function createTerminalSession(
-  clerkToken: string,
+  clerkToken: RequestToken,
   computerGatewayUrl: string,
   name: string,
+  inWorkspace?: string,
 ): Promise<string> {
   if (!isValidTerminalSessionName(name)) throw new Error(TERMINAL_CREATE_ERROR);
-  let ensureUrl: string;
-  try {
-    ensureUrl = buildGatewayRequestUrl(computerGatewayUrl, "/api/terminal/workspaces/ensure");
-  } catch {
-    throw new Error(TERMINAL_CREATE_ERROR);
+  let workspaceId: string;
+  if (inWorkspace !== undefined) {
+    const given = TerminalWorkspaceIdSchema.safeParse(inWorkspace);
+    if (!given.success) throw new Error(TERMINAL_CREATE_ERROR);
+    workspaceId = given.data;
+  } else {
+    let ensureUrl: string;
+    try {
+      ensureUrl = buildGatewayRequestUrl(computerGatewayUrl, "/api/terminal/workspaces/ensure");
+    } catch {
+      throw new Error(TERMINAL_CREATE_ERROR);
+    }
+    const ensured = await fetchAuthenticatedJson({
+      url: ensureUrl,
+      token: clerkToken,
+      schema: TerminalWorkspaceEnsureResponseSchema,
+      errorMessage: TERMINAL_CREATE_ERROR,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    workspaceId = ensured.workspace.id;
   }
-  const ensured = await fetchAuthenticatedJson({
-    url: ensureUrl,
-    token: clerkToken,
-    schema: TerminalWorkspaceEnsureResponseSchema,
-    errorMessage: TERMINAL_CREATE_ERROR,
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: "{}",
-  });
-  const workspaceId = ensured.workspace.id;
   const created = await fetchAuthenticatedJson({
     url: buildGatewayRequestUrl(computerGatewayUrl, `/api/terminal/workspaces/${workspaceId}/tabs`),
     token: clerkToken,
@@ -170,7 +184,7 @@ export async function createTerminalSession(
 }
 
 export async function renameTerminalSession(
-  clerkToken: string,
+  clerkToken: RequestToken,
   computerGatewayUrl: string,
   session: TerminalSessionRef & Pick<TerminalSession, "revision">,
   nextName: string,
@@ -199,7 +213,7 @@ export async function renameTerminalSession(
 }
 
 export async function deleteTerminalSession(
-  clerkToken: string,
+  clerkToken: RequestToken,
   computerGatewayUrl: string,
   session: TerminalSessionRef,
 ): Promise<void> {

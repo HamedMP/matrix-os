@@ -4,7 +4,7 @@ import { shouldOpenChatOnStartup } from "@matrix-os/ui";
 import { useTabs } from "../../stores/tabs";
 import { useDesktopSurfaces } from "../../stores/desktop-surfaces";
 import type { MatrixApp } from "../apps/apps.api";
-import { nativeTabOsViewPath } from "./native-os-view-persistence";
+import { nativeTabOsViewPath, openNativeTabFromOsViewPath } from "./native-os-view-persistence";
 
 /** Capture live navigation separately from our own restoration writes. */
 export function useNativeStartupNavigation(entryKey: string) {
@@ -78,7 +78,11 @@ export function useNativeChatStartup(input: {
             || initialTabs.tabs.some((tab) => nativeTabOsViewPath(tab, input.installedApps) === app.path)) continue;
           const destinationPath = app.path.startsWith("__terminal__:") ? "__terminal__" : app.path;
           const destination = input.destinations.find((candidate) => candidate.path === destinationPath);
-          if (!destination) continue;
+          if (!destination) {
+            // Registered surfaces (Studio builtins) reopen through their adapter.
+            if (openNativeTabFromOsViewPath(app.path)) opened = true;
+            continue;
+          }
           destination.open();
           opened = true;
           if (app.path.startsWith("__terminal__:") && app.path.length > "__terminal__:".length) {

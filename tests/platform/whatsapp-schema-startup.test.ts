@@ -7,13 +7,16 @@ import { runPlatformMigration } from '../../packages/platform/src/migration-runn
 import { migratePlatformSchema } from '../../packages/platform/src/database/migrate.js';
 import { PLATFORM_SCHEMA_REVISION } from '../../packages/platform/src/database/migration-revision.js';
 import { runPlatformStartupMigrations } from '../../packages/platform/src/database/run-migrations.js';
+import { SITES_SCHEMA_REVISION } from '../../packages/platform/src/sites/migration.js';
 import { FUNDED_CONSERVATIVE_FENCE_REVISION } from '../../packages/platform/src/database/funded-conservative-fence-revision.js';
 import { FUNDED_PROBE_CACHE_REVISION } from '../../packages/platform/src/database/funded-probe-cache-revision.js';
 import { FUNDED_PRICING_REVIEW_REVISION } from '../../packages/platform/src/database/funded-pricing-review-revision.js';
 import { WHATSAPP_SCHEMA_REVISION } from '../../packages/platform/src/database/whatsapp-migration-revision.js';
 import { GOOGLE_TRACKING_REVISION } from '../../packages/platform/src/billing/google-tracking-revision.js';
+import { OWNED_MACHINES_SCHEMA_REVISION } from '../../packages/platform/src/owned-machines/migration.js';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { MESSAGING_V2_SCHEMA_REVISION } from '../../packages/platform/src/database/messaging-v2-migration-revision.js';
 
 describe('WhatsApp schema startup', () => {
   it('upgrades existing public sites to explicit public access without changing their publication state',async()=>{
@@ -85,11 +88,15 @@ describe('WhatsApp schema startup', () => {
       expect(revisions.rows).toEqual([
         { scope: 'billing-google-purchases', ...GOOGLE_TRACKING_REVISION },
         { scope: 'core', ...PLATFORM_SCHEMA_REVISION },
+        { scope: 'discovery-public', generation: 1, fingerprint: 'discovery-public-links-v1' },
         { scope: 'funded-conservative-fence', ...FUNDED_CONSERVATIVE_FENCE_REVISION },
         { scope: 'funded-pricing-review', ...FUNDED_PRICING_REVIEW_REVISION },
         { scope: 'funded-probe-cache', ...FUNDED_PROBE_CACHE_REVISION },
+        { scope: 'messaging-v2', ...MESSAGING_V2_SCHEMA_REVISION },
+        { scope: 'owned-machines', ...OWNED_MACHINES_SCHEMA_REVISION },
         { scope: 'preview-pairs', generation: 5, fingerprint: 'collaboration-preview-pair-publisher-v5' },
-        { scope: 'sites', generation: 3, fingerprint: 'public-app-sites-email-invitations-v3' },
+        { scope: 'sites', ...SITES_SCHEMA_REVISION },
+        { scope: 'sites-social', generation: 1, fingerprint: 'public-app-sites-social-previews-v1' },
         { scope: 'whatsapp', ...WHATSAPP_SCHEMA_REVISION },
       ]);
       await runPlatformStartupMigrations(db);

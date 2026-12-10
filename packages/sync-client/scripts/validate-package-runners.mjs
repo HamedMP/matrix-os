@@ -82,6 +82,9 @@ try {
     "src/lib/node-runtime-guard.mjs",
     "node_modules/@matrix-os/contracts/package.json",
     "node_modules/@matrix-os/contracts/src/collaboration.ts",
+    // Spec 2773: the API commands and `matrix mcp` reach Matrix through the SDK.
+    "node_modules/@matrix-os/client/package.json",
+    "node_modules/@matrix-os/client/src/index.ts",
   ]) {
     if (!files.has(required)) {
       throw new Error(`Packed package is missing ${required}`);
@@ -123,6 +126,24 @@ try {
   const globalOutput = globalRun.stdout + globalRun.stderr;
   if (!globalOutput.includes(packInfo.version)) {
     throw new Error(`npm install -g did not print ${packInfo.version}: ${globalOutput}`);
+  }
+
+  // npm prunes files it does not know about on the next install in a project,
+  // so the bundled contracts must still be there after a second install.
+  const projectDir = join(tempRoot, "npm-project");
+  await mkdir(projectDir, { recursive: true });
+  const projectHomes = {
+    cwd: projectDir,
+    home: join(tempRoot, "npm-project-home"),
+    pnpmHome: join(tempRoot, "npm-project-pnpm-home"),
+  };
+  await run("npm", ["init", "--yes"], projectHomes);
+  await run("npm", ["install", tarball], projectHomes);
+  await run("npm", ["install", "is-number"], projectHomes);
+  const projectRun = await run(join(projectDir, "node_modules", ".bin", "matrix"), ["--version"], projectHomes);
+  const projectOutput = projectRun.stdout + projectRun.stderr;
+  if (!projectOutput.includes(packInfo.version)) {
+    throw new Error(`project install did not print ${packInfo.version} after a second install: ${projectOutput}`);
   }
 
   console.log(`Package-runner validation: ok (${packInfo.name}@${packInfo.version})`);

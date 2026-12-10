@@ -21,6 +21,7 @@ import {
   drainExistingTerminalSessionQueueWithRetry,
   enqueueExistingTerminalRef,
   hasQueuedExistingTerminalSession,
+  terminalRefDisplayName,
   PROVIDER_TERMINAL_SESSION_EVENT,
 } from "@/lib/provider-terminal-session";
 import { useTerminalSettings, type TerminalThemeId } from "@/stores/terminal-settings";
@@ -52,16 +53,29 @@ import {
   removeSessionFromPaneTree,
   renameSessionInTree,
   setPaneSessionId,
+  splitPaneWithPane,
   terminalSessionName,
   type Tab,
   type TerminalLayout,
 } from "./terminal-layout";
 import { formatShellDisplayName } from "./TerminalSidebarItems";
+import { parkEphemeralTerminal, reclaimEphemeralTerminal } from "./parked-ephemeral-terminals";
+import { useWindowManager } from "@/hooks/useWindowManager";
 import { TERMINAL_UI_FONT_FAMILY } from "./terminal-typography";
 import { DesktopTerminalEmptyState, DesktopTerminalSessionHeader } from "./DesktopTerminalWorkspace";
+import { findEndedHerdrRefs, isHerdrRefKey } from "./herdr-shell-session";
 import { useDesktopTerminalSessionState } from "./useDesktopTerminalSessionState";
 import { useTerminalSessionCreate } from "./useTerminalSessionCreate";
 import { ShellSharedTerminal } from "./ShellSharedTerminal";
+import { useTerminalAddressOpen } from "./terminal-address-links";
+import { TerminalAddressHoverLayer } from "./TerminalAddressHoverLayer";
+import { TerminalQuickSearch } from "./TerminalQuickSearch";
+import { requestTerminalLineReveal } from "./terminal-line-reveal";
+import { TerminalAccountAppearanceSync } from "./TerminalAccountAppearance";
+import type { TerminalPaneOwnership } from "./terminal-pane-types";
+import { useStudioClientPanes } from "./studio-client-panes";
+import { usePublishPaneSnapshot } from "./studio-pane-snapshot";
+import { StudioClientPaneActionsContext } from "./studio-pane-chrome";
 
 export { TERMINAL_INPUT_EVENT };
 export type { TerminalInputEventDetail };
@@ -257,6 +271,8 @@ interface TerminalAppProps {
   initialSessionId?: string;
   launchTargetId?: string;
   mobile?: boolean;
+  /** Watch the existing terminal until the viewer explicitly takes control. */
+  ownership?: TerminalPaneOwnership;
   windowControls?: TerminalWindowControls;
   /**
    * Render without the terminal's own dark title bar (traffic lights +
@@ -278,6 +294,8 @@ interface TerminalAppProps {
   suspended?: boolean;
   /** Use the native Desktop session workspace inside a web OS window. */
   desktopParity?: boolean;
+  /** Studio lists terminals in its own sidebar (Figma 3b.1), so the Terminal's session list stays hidden there. */
+  sessionList?: boolean;
   /** Stable owner ID for this ordinary Terminal window's independent layout. */
   layoutId?: string;
   /** Setup/login terminals never read or write durable window layouts. */
@@ -296,7 +314,7 @@ export function TerminalApp(props: TerminalAppProps = {}) {
 }
 
 // react-doctor-disable-next-line react-doctor/no-giant-component, react-doctor/no-high-complexity-react-function, react-doctor/prefer-useReducer -- no-giant-component/no-high-complexity-react-function: cohesive core terminal shell component whose extraction is tracked separately; splitting it during a retry-idempotency fix would be broad and behavior-changing. prefer-useReducer: the 6 useState fields are independent, not one related cluster: tabs/activeTabId/focusedPaneId are mutated through many distinct code paths (split, close, rename, reorder, session-attach) using nested functional updaters that read prev and call sibling setters, while sidebarOpen/sidebarSelectedPath are sidebar UI and initialized is a one-time bootstrap gate; a single reducer would not be a mechanical, behavior-identical change.
-function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = false, initialSessionId, launchTargetId, mobile = false, windowControls, embeddedChrome = false, canvasZoom = 1, suspended = false, desktopParity = false, layoutId, persistence = "durable" }: TerminalAppProps = {}) {
+function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = false, initialSessionId, launchTargetId, mobile = false, ownership, windowControls, embeddedChrome = false, canvasZoom = 1, suspended = false, desktopParity = false, sessionList = true, layoutId, persistence = "durable" }: TerminalAppProps = {}) {
   const theme = useTheme();
   const themeId = useTerminalSettings((s) => s.themeId);
   const setThemeId = useTerminalSettings((s) => s.setThemeId);
@@ -337,6 +355,8 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
   const [desktopSessionState, handleDesktopSessionStateChange] = useDesktopTerminalSessionState();
   const [unavailableSessionIds, setUnavailableSessionIds] = useState<string[]>([]);
 
+  // Sidebar option A slice 2: the Studio sidebar shows this window's split tabs with their panes (read-only copy).
+  usePublishPaneSnapshot(tabStripInstanceId, tabs);
   const containerRef = useRef<HTMLDivElement>(null);
   const tabsRef = useRef<Tab[]>(tabs);
   // react-doctor-disable-next-line react-hooks-js/refs -- latest-value mirror of `tabs`, read synchronously inside stable callbacks/effects that must not re-subscribe when tabs change; writing in render keeps the mirror current
@@ -516,7 +536,13 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
     return () => {
       mountedRef.current = false;
       if (persistence === "ephemeral") {
-        destroyTerminalTabs(tabsRef.current.flatMap((tab) => getSessionIds(tab.paneTree)));
+        const sessionIds = tabsRef.current.flatMap((tab) => getSessionIds(tab.paneTree));
+        // A view switch unmounts the Terminal while its window stays open: park instead of ending setup.
+        if (launchTargetId && sessionIds.length > 0 && useWindowManager.getState().windows.some((w) => w.id === launchTargetId)) {
+          parkEphemeralTerminal(launchTargetId, { tabs: tabsRef.current, activeTabId: activeTabIdRef.current }, () => destroyTerminalTabs(sessionIds));
+          return;
+        }
+        destroyTerminalTabs(sessionIds);
         return;
       }
       if (!terminalLayoutDirtyRef.current) return;
@@ -549,6 +575,28 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
     ));
     setFocusRequestId((current) => current + 1);
   };
+
+  // Address links (spec 2772 C1): focus the pane already showing that terminal, else attach a new tab to it.
+  // Only the Terminal app whose window holds the clicked link sees the event.
+  // ⌘Enter opens beside the focused pane; "open at line" scrolls once the text shows.
+  useTerminalAddressOpen(containerRef, ({ sessionId, entry, split, revealLine }) => {
+    const showing = tabsRef.current.find((tab) => getPaneIdsForSession(tab.paneTree, sessionId).length > 0);
+    const active = tabsRef.current.find((tab) => tab.id === activeTabIdRef.current);
+    if (showing) {
+      setActiveTabId(showing.id);
+      requestPaneFocus(getPaneIdsForSession(showing.paneTree, sessionId)[0] ?? getFirstPaneId(showing.paneTree));
+    } else if (split && active) {
+      const beside = focusedPaneId && hasPaneId(active.paneTree, focusedPaneId) ? focusedPaneId : getFirstPaneId(active.paneTree);
+      const pane = { type: "pane" as const, id: genId(), cwd: entry.cwd, sessionId, compatMode: compatModeForShellSession(sessionId) };
+      const nextTabs = tabsRef.current.map((tab) => (tab.id === active.id
+        ? { ...tab, paneTree: splitPaneWithPane(tab.paneTree, beside, "horizontal", pane) }
+        : tab));
+      tabsRef.current = nextTabs;
+      setTabs(nextTabs);
+      requestPaneFocus(pane.id);
+    } else addTab(entry.cwd, entry.name, false, undefined, sessionId);
+    if (revealLine) requestTerminalLineReveal(sessionId, revealLine);
+  });
 
   const addTab = (cwd: string, label?: string, claude?: boolean, startupCommand?: string, sessionId?: string) => {
     const id = genId();
@@ -609,7 +657,11 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
     try {
       const workspace = await ensureWorkspaceForCwd(requestedCwd);
       if (!workspace) return null;
-      const name = terminalSessionName(label);
+      // Clashes are checked against the names this computer's workspace and this Terminal's tabs already show.
+      const name = terminalSessionName(label, requestedCwd, [
+        ...workspace.tabs.map((tab) => tab.name),
+        ...tabsRef.current.map((tab) => tab.label),
+      ]);
       const res = await fetch(`${getGatewayUrl()}/api/terminal/workspaces/${workspace.id}/tabs`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -715,6 +767,13 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
       }
 
       if (persistence === "ephemeral") {
+        const parked = launchTargetId ? reclaimEphemeralTerminal(launchTargetId) : null;
+        if (parked && !cancelled) {
+          const nextActiveTab = parked.tabs.find((tab) => tab.id === parked.activeTabId) ?? parked.tabs[0];
+          setTabs(parked.tabs);
+          setActiveTabId(nextActiveTab?.id ?? null);
+          requestPaneFocus(nextActiveTab ? getFirstPaneId(nextActiveTab.paneTree) : null);
+        }
         if (!cancelled) setInitialized(true);
         return;
       }
@@ -744,7 +803,10 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
           }
           if (!cancelled && Array.isArray(data.tabs) && data.tabs.length > 0) {
             if (layoutUsesOnlyCanonicalShellSessions(data)) {
-              const sessions = await sessionsPromise;
+              const savedIds = getCanonicalShellSessionIds(data);
+              // Herdr refs are judged by the Herdr list: workspace lists never include them.
+              const [sessions, endedHerdrList] = await Promise.all([sessionsPromise, findEndedHerdrRefs(savedIds)]);
+              const endedHerdrIds = new Set(endedHerdrList);
               if (cancelled) return;
               if (sessions) {
                 const activeNames = new Set(sessions.flatMap((session) => (
@@ -752,9 +814,11 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
                     ? [session.name]
                     : []
                 )));
-                setUnavailableSessionIds(
-                  getCanonicalShellSessionIds(data).filter((name) => !activeNames.has(name)),
-                );
+                setUnavailableSessionIds(savedIds.filter((name) => (
+                  isHerdrRefKey(name) ? endedHerdrIds.has(name) : !activeNames.has(name)
+                )));
+              } else if (endedHerdrList.length > 0) {
+                setUnavailableSessionIds(endedHerdrList);
               }
               const nextActiveTabId = data.activeTabId ?? data.tabs[0].id;
               const nextActiveTab = data.tabs.find((tab) => tab.id === nextActiveTabId) ?? data.tabs[0];
@@ -856,7 +920,7 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
           setActiveTabId(existingTab.id);
           requestPaneFocus(getPaneIdsForSession(existingTab.paneTree, sessionId)[0] ?? getFirstPaneId(existingTab.paneTree));
         } else {
-          addSessionTab(formatShellDisplayName(sessionId), sessionId);
+          addSessionTab(terminalRefDisplayName(sessionId) ?? formatShellDisplayName(sessionId), sessionId);
         }
       }
     })();
@@ -1084,9 +1148,17 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
     return pendingPaneSessionsRef.current!.get(paneId) ?? true;
   };
 
+  // A Herdr terminal that ends while shown gets the same ended state as one found
+  // ended on restore. Matrix tabs keep their own exit and reconnect handling.
+  const markHerdrSessionEnded = (sessionId: string) => {
+    if (!isHerdrRefKey(sessionId)) return;
+    setUnavailableSessionIds((current) => (current.includes(sessionId) ? current : [...current, sessionId]));
+  };
+
   const recoverShellSession = async (sessionId: string, cwd: string): Promise<boolean> => {
     const ref = parseTerminalRefKey(sessionId);
-    if (!ref) return false;
+    // A Herdr terminal is owned by herdr-core; Matrix never creates a tab in its workspace.
+    if (!ref || isHerdrRefKey(sessionId)) return false;
     try {
       const res = await fetch(`${getGatewayUrl()}/api/terminal/workspaces/${encodeURIComponent(ref.workspaceId)}/tabs`, {
         method: "POST",
@@ -1155,6 +1227,9 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
     createSession: () => createShellSessionTab("Shell", DEFAULT_CWD),
     onCreated: () => handleDesktopSessionStateChange({ count: 1, ready: true }),
   });
+
+  // Studio: split, close, zoom and focus run on this pane tree (spec 2706 "Panes").
+  const studioPanes = useStudioClientPanes({ tabsRef, setTabs, requestPaneFocus, markDirty: markTerminalLayoutDirty, launchTargetId, activeTabId, setActiveTabId, focusedPaneId });
 
   // Construct store-compatible interface for child components
   const storeApi = {
@@ -1230,23 +1305,28 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
       data-terminal-input-active={mobileInputActive ? "true" : "false"}
       onKeyDown={handleKeyDown}
     >
-      <TerminalAppContext.Provider value={storeApi}>
+      <TerminalAppContext.Provider value={storeApi}><StudioClientPaneActionsContext.Provider value={studioPanes.run}>
+        {mobile ? null : <TerminalAddressHoverLayer containerRef={containerRef} />}
+        {mobile ? null : <TerminalQuickSearch containerRef={containerRef} />}
+        <TerminalAccountAppearanceSync />
         {mobile ? (embeddedChrome ? <TerminalEmbeddedToolbar /> : <TerminalWorkspaceChrome />) : null}
         {terminalDesign && !mobile ? <TerminalDesignTabStrip design={terminalDesign} instanceId={tabStripInstanceId} /> : null}
         <div
           className={mobile ? "relative flex flex-1 min-h-0 flex-col" : "relative flex flex-1 min-h-0"}
           style={{ background: "var(--terminal-app-body-bg)" }}
         >
-          <div
-            className={desktopParity && desktopSessionState.count === 0 ? "hidden" : "contents"}
-            aria-hidden={desktopParity && desktopSessionState.count === 0 ? "true" : undefined}
-          >
-            <LocalTerminalSidebar
-              canvasZoom={canvasZoom}
-              desktopParity={desktopParity}
-              onDesktopSessionStateChange={desktopParity ? handleDesktopSessionStateChange : undefined}
-            />
-          </div>
+          {sessionList ? (
+            <div
+              className={desktopParity && desktopSessionState.count === 0 ? "hidden" : "contents"}
+              aria-hidden={desktopParity && desktopSessionState.count === 0 ? "true" : undefined}
+            >
+              <LocalTerminalSidebar
+                canvasZoom={canvasZoom}
+                desktopParity={desktopParity}
+                onDesktopSessionStateChange={desktopParity ? handleDesktopSessionStateChange : undefined}
+              />
+            </div>
+          ) : null}
           {desktopParity && desktopSessionState.count === 0 ? (
             <DesktopTerminalEmptyState
               ready={desktopSessionState.ready}
@@ -1282,6 +1362,7 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
                 {!suspended ? (
                   <PaneGrid
                     paneTree={activeTab.paneTree}
+                    zoomedPaneId={studioPanes.zoomedIn(activeTab.paneTree)}
                     theme={designTheme}
                     focusedPaneId={focusedPaneId}
                     focusRequestId={focusRequestId}
@@ -1289,10 +1370,12 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
                     onSessionAttached={handleSessionAttached}
                     unavailableSessionIds={unavailableSessionIds}
                     onRecoverSession={recoverShellSession}
+                    onSessionEnded={markHerdrSessionEnded}
                     shouldCachePane={shouldCachePane}
                     shouldDestroyPane={shouldDestroyPane}
                     allowRemoteResize={!mobile}
                     suppressNativeKeyboard={mobile}
+                    ownership={ownership}
                     canvasZoom={canvasZoom}
                   />
                 ) : null}
@@ -1340,7 +1423,7 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
             </div>
           )}
         </div>
-      </TerminalAppContext.Provider>
+      </StudioClientPaneActionsContext.Provider></TerminalAppContext.Provider>
     </div>
   );
 }

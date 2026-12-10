@@ -34,7 +34,7 @@ it("refreshes changed share previews and requires confirmation again before crea
   fireEvent.click(screen.getByRole("button", { name: "Create link" }));
   expect(await screen.findByText("New reply")).toBeTruthy();
   expect(post).not.toHaveBeenCalled();
-  expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(false);
+  expect(screen.getByRole("checkbox").getAttribute("aria-checked")).toBe("false");
   fireEvent.click(screen.getByRole("checkbox"));
   fireEvent.click(screen.getByRole("button", { name: "Create link" }));
   expect(await screen.findByRole("textbox", { name: "Shared Chat link" })).toBeTruthy();
@@ -56,9 +56,9 @@ it("refreshes a reply committed between preflight and share creation without ret
   fireEvent.click(screen.getByRole("button", { name: "Create link" }));
   expect(await screen.findByText("Racing reply")).toBeTruthy();
   expect(post).toHaveBeenCalledOnce();
-  const updatedCheckbox = screen.getByRole("checkbox") as HTMLInputElement;
+  const updatedCheckbox = screen.getByRole("checkbox");
   expect(updatedCheckbox.closest("dialog")).toBe(dialog);
-  expect(updatedCheckbox.checked).toBe(false);
+  expect(updatedCheckbox.getAttribute("aria-checked")).toBe("false");
   expect(screen.getByText("This Chat changed. Review the updated preview and confirm again.")).toBeTruthy();
 });
 
@@ -71,4 +71,21 @@ it("renders readable Markdown in the consent preview without active HTML or remo
   expect(screen.getByText("const ready = true;").closest("pre")).toBeTruthy();
   expect(document.querySelector("script, img")).toBeNull();
   expect(screen.getByText("Private file").closest("a")).toBeNull();
+});
+
+// Studio row menu Share… (Figma L10.1) opens the chat and asks its Share control for the snapshot preview.
+// Faults detected: Share… from the sidebar opens nothing, or opens another chat's share preview.
+it("opens the share preview when the row menu asked for this chat, and only this chat", async () => {
+  const { ChatSharingButton } = await import("../../packages/ui/src/chat/ChatSharingButton");
+  const { requestChatAction } = await import("../../packages/ui/src/chat/chat-action-request");
+  const preview = { title: "Example", revision: 1, fingerprint: "a".repeat(64), messages: [{ role: "user", text: "Hello" }] };
+  const get = vi.fn().mockResolvedValueOnce(preview).mockResolvedValueOnce({ shares: [] });
+  requestChatAction("chat_other", "share");
+  const { unmount } = render(<ChatSharingButton api={{ baseUrl: "https://matrix.test", get, post: vi.fn(), delete: vi.fn() }} chatId="chat_test" handle="example" runtimeSlot="primary" platformHost="https://matrix.test" copyText={vi.fn()} />);
+  expect(get).not.toHaveBeenCalled();
+  unmount();
+  requestChatAction("chat_test", "share");
+  render(<ChatSharingButton api={{ baseUrl: "https://matrix.test", get, post: vi.fn(), delete: vi.fn() }} chatId="chat_test" handle="example" runtimeSlot="primary" platformHost="https://matrix.test" copyText={vi.fn()} />);
+  expect(await screen.findByRole("checkbox")).toBeTruthy();
+  expect(get).toHaveBeenCalledWith("/api/chats/chat_test/shares/preview");
 });

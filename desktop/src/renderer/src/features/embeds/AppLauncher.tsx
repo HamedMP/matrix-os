@@ -13,8 +13,14 @@ import { Button, EmptyState } from "../../design/primitives";
 import { appIconUrl, useAppsQuery, type MatrixApp } from "../apps/apps.api";
 import { useConnection } from "../../stores/connection";
 import { useTabs } from "../../stores/tabs";
+import { useStudioShell } from "../../stores/studio/studio-shell";
+import { useDesktopStudioGate } from "../studio/use-desktop-studio-flags";
+import { StudioLauncherIcon } from "../studio/StudioLauncherIcon";
 import { trackDesktopEvent } from "../../lib/desktop-analytics";
 import { FIXED_DESKTOP_APPS, type DesktopAppConfig } from "../desktop-shell/desktop-apps";
+import { MATRIX_STORE_DESKTOP_APP, openMatrixStoreFromLauncher, withMatrixStoreApp, withoutLegacyGallery } from "../store/store-desktop-app";
+import { useElectronStoreEnabled } from "../store/use-electron-store-enabled";
+import { useInstallAppFlow } from "../installed-apps/use-install-app-flow";
 import { countGridColumns, isLauncherGridKey, launcherGridKeyNavigates, nextLauncherGridIndex } from "./launcher-grid-navigation";
 import {
   OS_VIEW_DESTINATION_PATHS,
@@ -23,7 +29,7 @@ import {
   clampOsViewContextMenuPoint,
   osViewFixedAppAppearanceForPath,
   osViewUsesBundledArtworkForLegacyIcon,
-  otherOsViewMode,
+  OS_VIEW_MODES,
   type OsViewMode,
   type OsViewDesktopAddResult,
   type OsViewDesktopBounds,
@@ -32,6 +38,7 @@ import {
 type LauncherEntry =
   | { type: "create"; key: "__create-app__"; name: "Create app" }
   | { type: "os-view"; key: string; name: string; mode: OsViewMode }
+  | { type: "studio-view"; key: "__studio__"; name: "Studio" }
   | { type: "fixed"; key: string; name: string; app: DesktopAppConfig }
   | { type: "shared"; key: string; name: string; target: CollaborativeAppDirectoryItem }
   | { type: "installed"; key: string; name: string; app: MatrixApp };
@@ -115,6 +122,9 @@ export default function AppLauncher({
   const platformHost = useConnection((s) => s.platformHost);
   const runtimeSlot = useConnection((s) => s.runtimeSlot);
   const openTab = useTabs((s) => s.openTab);
+  const storeEnabled = useElectronStoreEnabled();
+  // The shared gate (one subscription for the renderer), not a new PostHog subscription per launcher.
+  const studioAvailable = useDesktopStudioGate((s) => s.shell) === true && presentation === "launchpad";
   const shared = useSharedLauncherApps(launcherActive);
   // Re-read memberships each time the launcher opens so a newly joined org gets its badge and chip.
   const organizationListing = useDesktopOrganizations(useOpenCount(launcherActive));
@@ -137,6 +147,7 @@ export default function AppLauncher({
   const [contextMenu, setContextMenu] = useState<{ entry: LauncherEntry; x: number; y: number } | null>(null);
   const [contextError, setContextError] = useState<string | null>(null);
   const [placementPending, setPlacementPending] = useState(false);
+  const installFlow = useInstallAppFlow();
   const inputRef = useRef<HTMLInputElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const gridId = useId();
@@ -170,11 +181,13 @@ export default function AppLauncher({
   }, [contextMenu, launcherActive, onCloseLauncher, presentation]);
 
   const entries = useMemo<LauncherEntry[]>(() => {
+    const shownApps = withoutLegacyGallery(apps, storeEnabled);
     if (presentation !== "launchpad") {
-      return apps.map((app) => ({ type: "installed", key: `installed:${app.slug}`, name: app.name, app }));
+      const installed = shownApps.map((app) => ({ type: "installed" as const, key: `installed:${app.slug}`, name: app.name, app }));
+      return storeEnabled ? [{ type: "fixed", key: MATRIX_STORE_DESKTOP_APP.path, name: MATRIX_STORE_DESKTOP_APP.name, app: MATRIX_STORE_DESKTOP_APP }, ...installed] : installed;
     }
     const fixedNames = new Set(FIXED_DESKTOP_APPS.map((app) => app.name.toLowerCase()));
-    const destinationMode = osViewMode ? otherOsViewMode(osViewMode) : null;
+    const destinationMode = osViewMode ? OS_VIEW_MODES.find((mode) => mode !== osViewMode) ?? null : null;
     return [
       { type: "create", key: "__create-app__", name: "Create app" },
       ...(destinationMode ? [{
@@ -183,7 +196,8 @@ export default function AppLauncher({
         name: OS_VIEW_LABELS[destinationMode],
         mode: destinationMode,
       }] : []),
-      ...FIXED_DESKTOP_APPS.map((app) => {
+      ...(studioAvailable ? [{ type: "studio-view" as const, key: "__studio__" as const, name: "Studio" as const }] : []),
+      ...withMatrixStoreApp(FIXED_DESKTOP_APPS, storeEnabled).map((app) => {
         const installed = apps.find((candidate) => candidate.name.toLowerCase() === app.name.toLowerCase());
         const appearance = osViewFixedAppAppearanceForPath(app.path);
         return {
@@ -195,11 +209,11 @@ export default function AppLauncher({
             : app,
         };
       }),
-      ...apps
+      ...shownApps
         .filter((app) => !fixedNames.has(app.name.toLowerCase()))
         .map((app) => ({ type: "installed" as const, key: `installed:${app.slug}`, name: app.name, app })),
     ];
-  }, [apps, osViewMode, platformHost, presentation, runtimeSlot]);
+  }, [apps, osViewMode, platformHost, presentation, runtimeSlot, storeEnabled, studioAvailable]);
 
   const allEntries = useMemo<LauncherEntry[]>(() => [...entries, ...shared.items.map((target) => ({
     type: "shared" as const, key: `shared:${target.scopeId}`, name: sharedAppTargetName(target), target,
@@ -216,6 +230,16 @@ export default function AppLauncher({
     && (!q || entry.name.toLowerCase().includes(q) || (entry.type === "installed" && entry.app.slug.toLowerCase().includes(q))));
 
   const activeIndex = filtered.length === 0 ? 0 : Math.min(active, filtered.length - 1);
+  const contextEntry = contextMenu?.entry;
+  // Notes and Whiteboard are fixed launchpad entries backed by a catalog app.
+  const contextApp = contextEntry?.type === "installed" ? contextEntry.app
+    : contextEntry?.type === "fixed" ? apps.find((app) => contextEntry.app.path.startsWith(`apps/${app.slug}/`)) : null;
+  const installAction = contextApp ? installFlow.actionFor({
+    slug: contextApp.slug,
+    name: contextApp.name,
+    ...(contextApp.path ? { path: contextApp.path } : {}),
+    iconUrl: appIconUrl(platformHost, contextApp, runtimeSlot),
+  }) : null;
 
   const openInstalled = (app: MatrixApp) => {
     trackDesktopEvent({ name: "desktop_app_opened", appKind: "installed_app" });
@@ -244,7 +268,13 @@ export default function AppLauncher({
       onSwitchOsView?.(entry.mode);
       return;
     }
+    if (entry.type === "studio-view") {
+      onCloseLauncher?.();
+      useStudioShell.getState().setView("studio");
+      return;
+    }
     if (entry.type === "fixed") {
+      if (presentation === "surface" && entry.app === MATRIX_STORE_DESKTOP_APP) return openMatrixStoreFromLauncher();
       onOpenDesktopApp?.(entry.app);
       return;
     }
@@ -377,7 +407,7 @@ export default function AppLauncher({
                   }}
                   onMouseEnter={() => setActive(i)}
                   onContextMenu={(event) => {
-                    if (entry.type === "create" || entry.type === "os-view" || entry.type === "shared") return;
+                    if (entry.type === "create" || entry.type === "os-view" || entry.type === "studio-view" || entry.type === "shared") return;
                     if (placementPending) return;
                     event.preventDefault();
                     const point = clampOsViewContextMenuPoint(
@@ -404,6 +434,8 @@ export default function AppLauncher({
                     </span>
                   ) : entry.type === "os-view" ? (
                     <OsViewDestinationIcon path={entry.key} />
+                  ) : entry.type === "studio-view" ? (
+                    <StudioLauncherIcon />
                   ) : entry.type === "fixed" ? (
                     <span className="flex size-16 items-center justify-center rounded-[18px]" style={{ background: entry.app.iconUrl ? "transparent" : entry.app.color, color: entry.app.iconColor }}>
                       <BundledIcon url={entry.app.iconUrl} fallback={<entry.app.icon size={32} aria-hidden="true" />} />
@@ -412,7 +444,8 @@ export default function AppLauncher({
                     <AppIcon url={appIconUrl(platformHost, entry.app, runtimeSlot)} name={entry.name} large={presentation === "launchpad"} />
                   )}
                   <span
-                    className="w-full truncate text-center text-sm font-medium"
+                    title={entry.name}
+                    className="w-full line-clamp-2 break-words text-center text-sm font-medium leading-tight"
                     style={{ color: "var(--text-primary)", textShadow: presentation === "launchpad" ? "0 1px 2px var(--bg-app)" : undefined }}
                   >
                     {entry.type === "shared" && seen.isNew(entry.target.scopeId) ? <NewAppDot /> : null}{entry.name}
@@ -422,7 +455,7 @@ export default function AppLauncher({
             })}
           </div>
         )}
-        {contextMenu && contextMenu.entry.type !== "os-view" && contextMenu.entry.type !== "shared" && onAddToDesktop ? (
+        {contextMenu && contextMenu.entry.type !== "os-view" && contextMenu.entry.type !== "studio-view" && contextMenu.entry.type !== "shared" && (onAddToDesktop || installAction) ? (
           <div
             role="menu"
             data-launchpad-interactive
@@ -430,7 +463,7 @@ export default function AppLauncher({
             className="fixed z-50 min-w-48 max-w-64 rounded-xl border bg-[var(--bg-surface)] p-1 shadow-[var(--shadow-3)]"
             style={{ left: contextMenu.x, top: contextMenu.y }}
           >
-            <button
+            {onAddToDesktop ? <button
               type="button"
               role="menuitem"
               disabled={placementPending}
@@ -439,7 +472,7 @@ export default function AppLauncher({
               onClick={async () => {
                 if (placementPending) return;
                 const entry = contextMenu.entry;
-                if (entry.type === "create" || entry.type === "os-view" || entry.type === "shared") return;
+                if (entry.type === "create" || entry.type === "os-view" || entry.type === "studio-view" || entry.type === "shared") return;
                 const path = entry.app.path;
                 if (!path) {
                   setContextError("Could not add the app. Please try again.");
@@ -468,11 +501,30 @@ export default function AppLauncher({
               }}
             >
               Add {contextMenu.entry.name} to Desktop
-            </button>
+            </button> : null}
+            {installAction ? (
+              <button
+                type="button"
+                role="menuitem"
+                disabled={placementPending}
+                className="w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-[var(--bg-hover)]"
+                style={installAction.danger ? { color: "var(--danger-text)" } : undefined}
+                onClick={() => {
+                  setContextMenu(null);
+                  setContextError(null);
+                  // The sheet outlives the launcher, which stays mounted while hidden.
+                  onCloseLauncher?.();
+                  installAction.onSelect();
+                }}
+              >
+                {installAction.label}
+              </button>
+            ) : null}
             {contextError ? <p role="alert" className="max-w-60 px-3 pb-2 text-xs">{contextError}</p> : null}
           </div>
         ) : null}
       </div>
+      {installFlow.dialog}
     </div>
   );
 }

@@ -231,7 +231,7 @@ describe("ShellSocket URL building", () => {
     const h = createHarness();
     h.socket.connect();
     expect(h.latest().url).toBe(
-      `wss://app.matrix-os.com/ws/terminal/tab?workspaceId=${WORKSPACE_ID}&tabId=${TAB_ID}&client=electron&fromSeq=${LIVE_TAIL_FROM_SEQ}&lease=exclusive&inputCapability=binary-input-v1&scrollCapability=native-scroll-v1`,
+      `wss://app.matrix-os.com/ws/terminal/tab?workspaceId=${WORKSPACE_ID}&tabId=${TAB_ID}&client=electron&fromSeq=${LIVE_TAIL_FROM_SEQ}&lease=exclusive&inputCapability=binary-input-v1&scrollCapability=native-scroll-v1&creditCapability=credit-v1`,
     );
     expect(LIVE_TAIL_FROM_SEQ).toBe(9_007_199_254_740_991);
   });
@@ -251,11 +251,20 @@ describe("ShellSocket URL building", () => {
     expect(h.latest().url).toContain("&chat=chat_selected-one");
   });
 
+  it("attaches a Herdr terminal through the Herdr socket with the same query", () => {
+    const herdrWorkspace = "tws_00000000000000000000006865726472";
+    const h = createHarness({ sessionName: `${herdrWorkspace}:${TAB_ID}` });
+    h.socket.connect();
+    expect(h.latest().url).toBe(
+      `wss://app.matrix-os.com/ws/terminal/herdr?workspaceId=${herdrWorkspace}&tabId=${TAB_ID}&client=electron&fromSeq=${LIVE_TAIL_FROM_SEQ}&lease=exclusive&inputCapability=binary-input-v1&scrollCapability=native-scroll-v1&creditCapability=credit-v1`,
+    );
+  });
+
   it("keeps standalone workspace-tab URLs free of Chat context", () => {
     const h = createHarness();
     h.socket.connect();
     expect(h.latest().url).toBe(
-      `wss://app.matrix-os.com/ws/terminal/tab?workspaceId=${WORKSPACE_ID}&tabId=${TAB_ID}&client=electron&fromSeq=${LIVE_TAIL_FROM_SEQ}&lease=exclusive&inputCapability=binary-input-v1&scrollCapability=native-scroll-v1`,
+      `wss://app.matrix-os.com/ws/terminal/tab?workspaceId=${WORKSPACE_ID}&tabId=${TAB_ID}&client=electron&fromSeq=${LIVE_TAIL_FROM_SEQ}&lease=exclusive&inputCapability=binary-input-v1&scrollCapability=native-scroll-v1&creditCapability=credit-v1`,
     );
     expect(h.latest().url).not.toContain("chat=");
   });
@@ -326,7 +335,7 @@ describe("ShellSocket URL building", () => {
     const h = createHarness({ baseUrl: "http://localhost:3001/" });
     h.socket.connect();
     expect(h.latest().url).toBe(
-      `ws://localhost:3001/ws/terminal/tab?workspaceId=${WORKSPACE_ID}&tabId=${TAB_ID}&client=electron&fromSeq=${LIVE_TAIL_FROM_SEQ}&lease=exclusive&inputCapability=binary-input-v1&scrollCapability=native-scroll-v1`,
+      `ws://localhost:3001/ws/terminal/tab?workspaceId=${WORKSPACE_ID}&tabId=${TAB_ID}&client=electron&fromSeq=${LIVE_TAIL_FROM_SEQ}&lease=exclusive&inputCapability=binary-input-v1&scrollCapability=native-scroll-v1&creditCapability=credit-v1`,
     );
   });
 
@@ -370,7 +379,7 @@ describe("ShellSocket URL building", () => {
     h.timers.advance(500);
     expect(h.sockets).toHaveLength(2);
     expect(h.latest().url).toBe(
-      `wss://app.matrix-os.com/ws/terminal/tab?workspaceId=${WORKSPACE_ID}&tabId=${TAB_ID}&client=electron&fromSeq=42&lease=exclusive&inputCapability=binary-input-v1&scrollCapability=native-scroll-v1`,
+      `wss://app.matrix-os.com/ws/terminal/tab?workspaceId=${WORKSPACE_ID}&tabId=${TAB_ID}&client=electron&fromSeq=42&lease=exclusive&inputCapability=binary-input-v1&scrollCapability=native-scroll-v1&creditCapability=credit-v1`,
     );
   });
 
@@ -381,7 +390,7 @@ describe("ShellSocket URL building", () => {
     h.timers.advance(500);
     expect(h.sockets).toHaveLength(2);
     expect(h.latest().url).toBe(
-      `wss://app.matrix-os.com/ws/terminal/tab?workspaceId=${WORKSPACE_ID}&tabId=${TAB_ID}&client=electron&fromSeq=${LIVE_TAIL_FROM_SEQ}&lease=exclusive&inputCapability=binary-input-v1&scrollCapability=native-scroll-v1`,
+      `wss://app.matrix-os.com/ws/terminal/tab?workspaceId=${WORKSPACE_ID}&tabId=${TAB_ID}&client=electron&fromSeq=${LIVE_TAIL_FROM_SEQ}&lease=exclusive&inputCapability=binary-input-v1&scrollCapability=native-scroll-v1&creditCapability=credit-v1`,
     );
   });
 
@@ -750,7 +759,7 @@ describe("ShellSocket server frames", () => {
     h.timers.advance(500);
     expect(h.sockets).toHaveLength(2);
     expect(h.latest().url).toBe(
-      `wss://app.matrix-os.com/ws/terminal/tab?workspaceId=${WORKSPACE_ID}&tabId=${TAB_ID}&client=electron&fromSeq=${LIVE_TAIL_FROM_SEQ}&lease=exclusive&inputCapability=binary-input-v1&scrollCapability=native-scroll-v1`,
+      `wss://app.matrix-os.com/ws/terminal/tab?workspaceId=${WORKSPACE_ID}&tabId=${TAB_ID}&client=electron&fromSeq=${LIVE_TAIL_FROM_SEQ}&lease=exclusive&inputCapability=binary-input-v1&scrollCapability=native-scroll-v1&creditCapability=credit-v1`,
     );
   });
 
@@ -1346,5 +1355,49 @@ describe("ShellSocket detach and dispose", () => {
     disposed.socket.dispose();
     disposed.socket.connect();
     expect(disposed.sockets).toHaveLength(1);
+  });
+});
+
+// Detects: Electron never acknowledging credit-v1 output (the gateway would stop
+// after 256 KiB) or acking before the terminal drew it (spec 2772 P7).
+describe("ShellSocket credit-v1", () => {
+  it("acks each drawn frame's cumulative end for the offered attachment, and restarts on resync", async () => {
+    const written: Array<() => void> = [];
+    const h = createHarness({
+      events: {
+        onState: () => undefined,
+        onOutput: (_data, _seq, done) => { if (done) written.push(done); },
+        onGap: () => undefined,
+        onExit: () => undefined,
+      },
+    });
+    h.socket.connect();
+    h.latest().open();
+    h.latest().raw(JSON.stringify({
+      type: "attached", terminalRef: TERMINAL_REF, revision: 1, canonicalSize: { cols: 120, rows: 40 }, nextSeq: 0,
+      capabilities: ["credit-v1"], credit: { attachment: "attach-12345678", window: 262_144, bufferBytes: 1_048_576, repaintAfterBytes: 4_194_304 },
+    }));
+    h.latest().raw(JSON.stringify({ type: "output", terminalRef: TERMINAL_REF, revision: 1, seq: 0, data: "hi", end: 2 }));
+    h.latest().raw(JSON.stringify({ type: "output", terminalRef: TERMINAL_REF, revision: 1, seq: 1, data: "yo", end: 4 }));
+    const credits = () => h.latest().sentFrames().filter((frame) => frame.type === "credit");
+    expect(credits()).toEqual([]);
+    for (const done of written.splice(0)) done();
+    await vi.waitFor(() => expect(credits()).toEqual([
+      { type: "credit", terminalRef: TERMINAL_REF, attachment: "attach-12345678", generation: 0, consumed: 4 },
+    ]));
+
+    h.latest().raw(JSON.stringify({ type: "resync", terminalRef: TERMINAL_REF, revision: 2, generation: 1, reason: "behind" }));
+    h.latest().raw(JSON.stringify({ type: "output", terminalRef: TERMINAL_REF, revision: 2, seq: 9, data: "z", end: 1 }));
+    for (const done of written.splice(0)) done();
+    await vi.waitFor(() => expect(credits().at(-1)).toMatchObject({ generation: 1, consumed: 1 }));
+  });
+
+  it("sends no acks to a gateway that did not offer credit", async () => {
+    const written: Array<() => void> = [];
+    const h = createHarness({ events: { onState: () => undefined, onOutput: (_d, _s, done) => { if (done) written.push(done); }, onGap: () => undefined, onExit: () => undefined } });
+    connectAndAttach(h);
+    h.latest().frame({ type: "output", seq: 0, data: "hi" });
+    expect(written).toEqual([]);
+    expect(h.latest().sentFrames().some((frame) => frame.type === "credit")).toBe(false);
   });
 });

@@ -1,9 +1,11 @@
+import { MemoryIdSchema } from "#memory";
 import { ChatRunContextSchema } from "#chat-agent-context";
 import { BrowserApprovalIntentSchema, browserCanonicalDecision } from "#browser-chat-approval";
 import { z } from "zod/v4";
 import {
   CanonicalChatMessagePartSchema,
   CanonicalChatMessageSchema,
+  CanonicalChatMessageIdSchema,
   CanonicalChatApprovalDecisionSchema,
   CanonicalChatActionDigestSchema,
   CanonicalChatModelSelectionSchema,
@@ -59,7 +61,14 @@ export const CanonicalChatOutboxEventTypeSchema = z.enum([
   "bot.task.updated",
   "bot.authority.changed",
   "bot.memory.remembered",
+  "chat.memory.remembered",
 ]);
+
+export const CanonicalChatMemoryRememberedPayloadSchema = z.object({
+  chatId: CanonicalChatSchema.shape.id,
+  memoryId: MemoryIdSchema,
+}).strict();
+export type CanonicalChatMemoryRememberedPayload = z.infer<typeof CanonicalChatMemoryRememberedPayloadSchema>;
 
 export const CanonicalChatStreamEventSchema = z.object({
   cursor: CanonicalChatEventCursorSchema,
@@ -67,7 +76,10 @@ export const CanonicalChatStreamEventSchema = z.object({
   revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   eventType: CanonicalChatOutboxEventTypeSchema,
   createdAt: IsoTimestampSchema,
-}).strict();
+  memoryId: MemoryIdSchema.optional(),
+}).strict().refine((event) => (event.eventType === "chat.memory.remembered") === (event.memoryId !== undefined), {
+  path: ["memoryId"], message: "Invalid memory event metadata",
+});
 
 export const CanonicalChatStreamServerFrameSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("chat.stream.attached") }).strict(),
@@ -100,10 +112,55 @@ export const CanonicalCreateChatRequestSchema = z.object({
   currentSelection: CanonicalChatModelSelectionSchema.optional(),
 }).strict();
 
+export const ProjectFolderTargetPathSchema = z.string().min(1).max(4096).refine(path =>
+  !path.startsWith("/") && !path.includes("\\") && !path.includes("\0") && !path.split("/").includes("..")
+);
+
+/** The folder is resolved on the selected computer before canonical Chat creation. */
+export const CanonicalCreateChatTargetRequestSchema = CanonicalCreateChatRequestSchema.extend({
+  folderPath: ProjectFolderTargetPathSchema.optional(),
+}).refine(input => input.folderPath === undefined || input.projectId === undefined);
+
 export const CanonicalUpdateChatProjectRequestSchema = z.object({
   baseRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   projectId: canonicalReferenceId(160).nullable(),
 }).strict();
+
+export const CanonicalUpdateChatLifecycleRequestSchema = z.object({
+  baseRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  lifecycle: z.enum(["active", "archived"]),
+}).strict();
+export type CanonicalUpdateChatLifecycleRequest = z.infer<typeof CanonicalUpdateChatLifecycleRequestSchema>;
+
+export const CanonicalDeleteArchivedChatRequestSchema = z.object({
+  clientRequestId: CanonicalChatRequestIdSchema,
+  baseRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+}).strict();
+
+export const CanonicalSideChatTurnRequestSchema = z.object({
+  clientRequestId: CanonicalChatRequestIdSchema,
+  text: z.string().trim().min(1).max(8_000),
+}).strict();
+export const CanonicalSideChatSnapshotSchema = z.object({
+  threadId: z.string().regex(/^side_[a-f0-9]{32}$/).nullable(),
+  messages: z.array(z.object({
+    seq: z.number().int().min(1), role: z.enum(["user", "assistant"]),
+    content: z.string().max(64_000), createdAt: IsoTimestampSchema,
+  }).strict()).max(200),
+  /** WS-5 A5: the side chat reads the main chat only up to this message ("forked from turn N"). */
+  forkedFrom: z.object({ seq: z.number().int().min(1), turn: z.number().int().min(1) }).strict().optional(),
+}).strict();
+/**
+ * WS-5 A5: create the side chat or choose its anchor. `forkedFromMessageId` cuts the main chat context at
+ * that message, `null` reads the whole chat, and leaving it out keeps the current anchor. Each anchor keeps
+ * its own side conversation; choosing another one never deletes messages.
+ */
+export const CanonicalCreateSideChatRequestSchema = z.object({
+  forkedFromMessageId: CanonicalChatMessageIdSchema.nullable().optional(),
+}).strict();
+export type CanonicalCreateSideChatRequest = z.infer<typeof CanonicalCreateSideChatRequestSchema>;
+export type CanonicalSideChatTurnRequest = z.infer<typeof CanonicalSideChatTurnRequestSchema>;
+export type CanonicalSideChatSnapshot = z.infer<typeof CanonicalSideChatSnapshotSchema>;
 
 export const CanonicalUpdateChatTitleRequestSchema = z.object({
   expectedTitleVersion: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
@@ -155,6 +212,8 @@ export const CanonicalCreateChatTurnRequestSchema = z.object({
   permissionMode: canonicalReferenceId(80),
   executionRoot: CanonicalChatExecutionRootRefSchema.optional(),
   routineCreation: z.literal("matrix").optional(),
+  /** WS-5 A3: reply to an earlier message; the gateway resolves the quoted excerpt itself. */
+  replyTo: z.object({ messageId: CanonicalChatMessageIdSchema }).strict().optional(),
 }).strict();
 
 export const CanonicalChatQueuedTurnIdSchema = canonicalReferenceId(128)
@@ -167,11 +226,14 @@ export const CanonicalChatQueuedTurnIdSchema = canonicalReferenceId(128)
  * request key fence the write separately and are intentionally excluded.
  */
 export function canonicalChatTurnRequestIdentity(input: Pick<CanonicalCreateChatTurnRequest,
-  "parts" | "selection" | "interactionMode" | "permissionMode" | "executionRoot" | "routineCreation">): string {
+  "parts" | "selection" | "interactionMode" | "permissionMode" | "executionRoot" | "routineCreation"> & { replyTo?: { messageId: string } }): string {
+  // The reply target is part of the request: reusing a request id with another reply target is a different request.
+  // Omitted when absent, so identities stored before replies existed still match.
   return JSON.stringify({ parts: input.parts, selection: input.selection,
     interactionMode: input.interactionMode, permissionMode: input.permissionMode,
     executionRoot: input.executionRoot ?? null,
-    ...(input.routineCreation ? { routineCreation: input.routineCreation } : {}) });
+    ...(input.routineCreation ? { routineCreation: input.routineCreation } : {}),
+    ...(input.replyTo ? { replyTo: input.replyTo.messageId } : {}) });
 }
 
 export const CanonicalQueueChatTurnRequestSchema = CanonicalCreateChatTurnRequestSchema;
@@ -340,7 +402,7 @@ export const CanonicalUpdateChatReadStateRequestSchema = z.discriminatedUnion("t
 export type CanonicalChatReadState = z.infer<typeof CanonicalChatReadStateSchema>;
 export type CanonicalUpdateChatReadStateRequest = z.infer<typeof CanonicalUpdateChatReadStateRequestSchema>;
 
-export const CanonicalChatImportSourceSchema = z.object({ harness: z.enum(["claude", "codex"]) }).strict();
+export const CanonicalChatImportSourceSchema = z.object({ harness: z.enum(["claude", "codex", "chatgpt", "claude_ai", "gemini"]) }).strict();
 export type CanonicalChatImportSource = z.infer<typeof CanonicalChatImportSourceSchema>;
 
 export const CanonicalChatRecordSchema = z.object({
@@ -423,6 +485,12 @@ export const CanonicalChatApprovalSubmissionResponseSchema = z.object({
   submission: z.literal("accepted"),
 }).strict();
 
+export const CanonicalChatApprovalOutcomeResponseSchema = z.object({
+  decision: CanonicalChatApprovalDecisionSchema,
+  reason: z.literal("expired").optional(),
+}).strict();
+export type CanonicalChatApprovalOutcomeResponse = z.infer<typeof CanonicalChatApprovalOutcomeResponseSchema>;
+
 export const CanonicalChatRunAdmissionResponseSchema = z.object({
   record: CanonicalChatRecordSchema,
   turn: CanonicalChatTurnSchema,
@@ -436,6 +504,7 @@ export const CanonicalChatRunAdmissionResponseSchema = z.object({
   }
 });
 
+export type CanonicalCreateChatTargetRequest = z.infer<typeof CanonicalCreateChatTargetRequestSchema>;
 export type CanonicalCreateChatRequest = z.infer<typeof CanonicalCreateChatRequestSchema>;
 export type CanonicalChatEventCursor = z.infer<typeof CanonicalChatEventCursorSchema>;
 export type CanonicalChatOutboxEventType = z.infer<typeof CanonicalChatOutboxEventTypeSchema>;

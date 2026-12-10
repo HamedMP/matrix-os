@@ -78,7 +78,7 @@ export interface BotTurnResult {
   status: BotRunStatus;
   blockedReason?: BotBlockedReason;
   inputUnavailable?: boolean;
-  /** Server proof: admission refused capacity before a worker was started. */
+  /** Server proof: the turn was refused before a worker was started (no capacity, or a definition still behind its saved source). */
   retryableBeforeDispatch?: true;
 }
 
@@ -126,7 +126,14 @@ export function createBotTaskOrchestrator(deps: {
   routineProposals?: import("./routine-cli-proposals.js").RoutineCliProposalRuntime;
   memory?: Pick<BotMemoryService, "admitted">;
   agents: Pick<ChatAgentStore, "get">;
+  /**
+   * Brings the bot's saved definition up to date before this turn reads it (a rabbit whose character edit has not
+   * reached its instructions yet). A rejection means the definition is known to be behind: the turn is refused as
+   * retryable and no prompt is built from it. Must be bounded; Stop interrupts the wait.
+   */
+  beforeRun?(bot: { ownerId: string; botId: string }): Promise<void>;
   recipes: BotRecipeCatalog;
+  mailboxes?: Pick<import("../rabbits/mailboxes.js").EmployeeMailboxes, "current">;
   resolveProcedure?(ownerId: string, agent: ChatAgent): Promise<import("./recipe-catalog.js").BotRecipe>;
   resolveRoute(selection?: import("@matrix-os/contracts").CanonicalChatModelSelection, requestClass?: "interactive" | "background" | "routine"): Promise<ResolvedBotRoute>;
   executorReady?(ownerId: string, botId: string): Promise<boolean>;
@@ -311,6 +318,16 @@ export function createBotTaskOrchestrator(deps: {
       }
     }
     const botId = chatBinding.botId;
+    // Before the definition is read below, so the agent this turn loads is the settled one.
+    let definitionBehind = false;
+    if (botId && deps.beforeRun) {
+      try { await setup(() => deps.beforeRun!({ ownerId: input.ownerId, botId })); }
+      catch (error: unknown) {
+        if (error instanceof BotSetupStepError && error.code === "aborted") return { status: interruptedStatus() };
+        console.warn("[bots] bot definition is behind its saved source:", error instanceof Error ? error.name : "UnknownError");
+        definitionBehind = true;
+      }
+    }
     let agent: ChatAgent | null;
     try { agent = botId ? await setup(() => deps.agents.get(owner, botId)) : null; }
     catch (error: unknown) {
@@ -319,9 +336,21 @@ export function createBotTaskOrchestrator(deps: {
     }
     if (!botId || !agent || agent.archived || !agent.recipeRef) return { status: "failed" };
     let recipe;
+    let mailboxInstructions = "";
     try {
       if (isManagedCustomBot(agent) && (!deps.resolveProcedure || !sameCustomCoordinatorSelection(input.selection, agent.selection))) return { status: "failed" };
       recipe = deps.resolveProcedure ? await setup(() => deps.resolveProcedure!(input.ownerId, agent)) : deps.recipes.resolve(agent.recipeRef);
+      if (!group && !input.backgroundTaskId && deps.mailboxes) {
+        const state = await setup(() => deps.mailboxes!.current(input.ownerId, botId).catch((error: unknown) => {
+          console.warn("[bots] delegated mailbox unavailable:", error instanceof Error ? error.name : "UnknownError");
+          return null;
+        }));
+        if (state?.binding) {
+          const mailbox = state.binding;
+          recipe = { ...recipe, capabilities: [...new Set([...recipe.capabilities, "integration.call" as const])] };
+          mailboxInstructions = `\nYour delegated mailbox is ${mailbox.address}. Use integration.call with service ${mailbox.service}, connectionId employee_mailbox_${state.revision}, action list_messages and empty params to read it.${mailbox.send ? " Use send_employee_mail with to, subject and body for an owner-approved send." : " This mailbox is read-only."}`;
+        }
+      }
     } catch (error: unknown) {
       if (interrupted(error)) return { status: interruptedStatus() };
       if (error instanceof BotRecipeCatalogError || error instanceof BotRouteError) return { status: "failed" };
@@ -386,6 +415,14 @@ export function createBotTaskOrchestrator(deps: {
     const internalScheduleChat = isRoutineDirectChatId(input.chatId);
     if (internalScheduleChat && !input.backgroundTaskId && !routineProposalModel) return settle(task, "blocked", "policy_denied");
 
+    // Refused before a route, input or runtime is prepared, and reported the way a capacity refusal is: Chat offers
+    // a retry, and a routine occurrence is deferred instead of failed. The steps above build no prompt, so a reply
+    // that only confirms a schedule decision is not held back.
+    if (definitionBehind) {
+      const refused = await settle(task, "blocked", "capacity_unavailable");
+      return group ? refused : { ...refused, retryableBeforeDispatch: true };
+    }
+
     let resolved: ResolvedBotRoute;
     try {
       if (group) {
@@ -400,7 +437,7 @@ export function createBotTaskOrchestrator(deps: {
         resolved = await setup(() => input.backgroundTaskId ? deps.resolveRoute(requested, "routine") : deps.resolveRoute(requested));
         if (input.backgroundTaskId && (resolved.accessSourceId !== "matrix_chatgpt_plan" || !resolved.subscription)) throw new BotRouteError("model_unavailable");
         if (isolatedModel) {
-          if (resolved.accessSourceId !== "matrix_included" || resolved.subscription || resolved.anthropicApi
+          if (resolved.accessSourceId !== "matrix_included" || resolved.subscription || resolved.anthropicApi || resolved.openaiApi
             || !isolatedChatModelMatches(isolatedModel, resolved.route.modelId)) throw new BotRouteError("model_unavailable");
           resolved = { ...resolved, route: { ...resolved.route, maxOutputTokens: 256 } };
         }
@@ -449,7 +486,7 @@ export function createBotTaskOrchestrator(deps: {
       }
       run.spec = BotRunSpecSchema.parse({
         route: resolved.route,
-        systemPrompt: buildBotSystemPrompt({ botName: agent.name, instructions: isManagedCustomBot(agent) ? recipe.instructions : agent.instructions, recipe, memory, ownerSoul, reservedSuffix: !group && deps.routineExecution ? input.backgroundTaskId ? ROUTINE_OCCURRENCE_CONTEXT_SUFFIX : deps.routineExecution.describeChatPhase ? ROUTINE_CHAT_CONTEXT_RESERVATION : undefined : undefined, audience: group ? "group" : "personal", now: new Date(now()) }),
+        systemPrompt: buildBotSystemPrompt({ botName: agent.name, instructions: (isManagedCustomBot(agent) ? recipe.instructions : agent.instructions) + (isolatedModel ? "" : mailboxInstructions), recipe, memory, ownerSoul, reservedSuffix: !group && deps.routineExecution ? input.backgroundTaskId ? ROUTINE_OCCURRENCE_CONTEXT_SUFFIX : deps.routineExecution.describeChatPhase ? ROUTINE_CHAT_CONTEXT_RESERVATION : undefined : undefined, audience: group ? "group" : "personal", now: new Date(now()) }),
         capabilities,
         limits: isolatedModel ? { maxToolActions: 1, maxInferenceCalls: 1 } : limits,
         turn: { kind: "prompt", text: run.inputs.prompt(input.text), ...(run.inputs.imageCount ? { imageCount: run.inputs.imageCount } : {}) },
@@ -468,7 +505,7 @@ export function createBotTaskOrchestrator(deps: {
         ownerId: input.ownerId, botId, chatId: input.chatId, taskId: task.taskId, runId: input.runId,
         ...(isolatedModel ? { recipeRef: agent.recipeRef } : {}),
         ...(isManagedCustomBot(agent) ? { managedDefinitionRevision: agent.revision } : {}),
-        route: resolved.route, accessSourceId: resolved.accessSourceId, ...(resolved.subscription ? { subscription: resolved.subscription } : {}), ...(resolved.anthropicApi ? { anthropicApi: resolved.anthropicApi } : {}), capabilities, requestClass: input.backgroundTaskId ? "background" : "interactive",
+        route: resolved.route, accessSourceId: resolved.accessSourceId, ...(resolved.subscription ? { subscription: resolved.subscription } : {}), ...(resolved.anthropicApi ? { anthropicApi: resolved.anthropicApi } : {}), ...(resolved.openaiApi ? { openaiApi: resolved.openaiApi } : {}), capabilities, requestClass: input.backgroundTaskId ? "background" : "interactive",
         ...(group ? { group, expectedRootFingerprint: group.executionRootFingerprint, signal: run.signal } : {}),
       }), (lateRuntime) => deps.admission.release(lateRuntime.runtimeHandle));
     } catch (error: unknown) {

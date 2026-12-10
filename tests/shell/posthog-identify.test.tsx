@@ -33,12 +33,17 @@ const posthogClientMock = vi.hoisted(() => ({
 
 vi.mock("@/lib/posthog-client", () => posthogClientMock);
 
+const firstTouchMock = vi.hoisted(() => ({ captureFirstTouch: vi.fn() }));
+
+vi.mock("@/lib/first-touch-attribution", () => firstTouchMock);
+
 import { PostHogIdentify } from "@/components/PostHogIdentify";
 
 describe("PostHogIdentify", () => {
   beforeEach(() => {
     posthogClientMock.identifyPostHogUser.mockReset();
     posthogClientMock.resetPostHogIdentity.mockReset();
+    firstTouchMock.captureFirstTouch.mockReset();
     clerkState.isLoaded = true;
     clerkState.isSignedIn = true;
     clerkState.user = {
@@ -67,6 +72,24 @@ describe("PostHogIdentify", () => {
 
     expect(posthogClientMock.identifyPostHogUser).not.toHaveBeenCalled();
     expect(posthogClientMock.resetPostHogIdentity).toHaveBeenCalledTimes(1);
+  });
+
+  // Fault detected: a signed-out visitor landing on any page other than
+  // /sign-up (the proxy sends them to /sign-in first) lost the campaign that
+  // brought them, so their new account had no first-touch source.
+  it("records the first touch for a signed-out visitor on any page", () => {
+    clerkState.isSignedIn = false;
+    clerkState.user = null;
+
+    render(<PostHogIdentify />);
+
+    expect(firstTouchMock.captureFirstTouch).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not record a first touch for a signed-in user", () => {
+    render(<PostHogIdentify />);
+
+    expect(firstTouchMock.captureFirstTouch).not.toHaveBeenCalled();
   });
 
   it("does nothing while Clerk is still loading", () => {

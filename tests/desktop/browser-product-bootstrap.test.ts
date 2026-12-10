@@ -54,7 +54,7 @@ describe("Browser canonical launch renewal", () => {
         return Response.json({ ...minted, launchUrl: path + "?session=" + minted.token });
       }
       const u = new URL(String(url));
-      expect(tokens.consume("browser-lab", u.searchParams.get("session")!, Date.now() + clockSkewMs)).toBe(true);
+      expect(tokens.consume("browser-lab", u.searchParams.get("session")!, Date.now() + clockSkewMs)).toEqual({ native: false });
       return new Response(null, { status: 302, headers: headers(undefined, clockSkewMs) });
     });
     const requester = createNativeAppGatewayRequester({ getGatewayOrigin: () => origin, getToken: () => "synthetic",
@@ -104,7 +104,7 @@ describe("Browser canonical launch renewal", () => {
       expect(u.origin).toBe(origin); expect(u.pathname).toBe(path);
       expect(init).toMatchObject({ method: "GET", redirect: "manual", credentials: "omit" });
       expect(init?.headers).toBeUndefined(); expect(init?.signal).toBeInstanceOf(AbortSignal);
-      expect(tokens.consume("browser-lab", u.searchParams.get("session")!)).toBe(true);
+      expect(tokens.consume("browser-lab", u.searchParams.get("session")!)).toEqual({ native: false });
       return new Response(null, { status: 302, headers: headers() });
     });
     const requester = createNativeAppGatewayRequester({ getGatewayOrigin: () => origin, getToken: () => "synthetic", getAuthGeneration: () => 7,

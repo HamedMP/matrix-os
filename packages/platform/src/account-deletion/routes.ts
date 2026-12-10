@@ -5,14 +5,17 @@ import { z } from 'zod/v4';
 import { verifyClerkWebhookSignature } from '../organizations/webhook-signature.js';
 import { getAccountDeletionPage } from './page.js';
 import { AccountDeletionConflictError } from './repository.js';
+import { AccountOwnerIdSchema as Owner } from './owner-id.js';
 import { AccountDeletionOwnershipError, type AccountDeletionService } from './types.js';
+import { errorNameOf, logEvent } from '../structured-log.js';
 
-const Owner = z.string().regex(/^user_[A-Za-z0-9_-]{1,150}$/);
 const Confirm = z.object({ confirm: z.literal(true) }).strict();
 const DeletedEvent = z.object({type:z.literal('user.deleted'),data:z.object({id:Owner,deleted:z.literal(true)})});
 const UpdatedEvent = z.object({type:z.literal('user.updated'),data:z.object({
   id:Owner,banned:z.boolean().optional(),locked:z.boolean().optional(),deprovisioned:z.boolean().optional(),
 })});
+const CreatedEvent = z.object({type:z.literal('user.created'),data:z.object({id:Owner,
+  created_at:z.number().int().positive().max(8.64e15).optional().catch(undefined)})});
 const SessionEvent = z.object({ type:z.enum(['session.ended','session.revoked']),
   data:z.object({id:z.string().regex(/^sess_[A-Za-z0-9_-]{1,200}$/),user_id:Owner}) });
 export interface AccountDeletionExport {
@@ -27,10 +30,11 @@ export function createAccountDeletionRoutes(options: {
   webhookSecret?: string;
   publishableKey?: string;
   exportData?(owner: string, cursor?: string): Promise<AccountDeletionExport>;
-  exportPlatformData?(owner:string): Promise<unknown>;
+  exportPlatformData?(owner:string, waitlistCursor?: string): Promise<unknown>;
   registerAppleAuthorization?(owner:string,code:string):Promise<void>;
   recordRecipientLifecycle?(event:{userId:string;state:'active'|'inactive'|'deleted';eventId:string;eventAt:Date}):Promise<void>;
   recordSessionTermination?(sessionId:string):Promise<void>;
+  onUserCreated?(owner:string,now:Date):Promise<void>;
   newRequestsEnabled:boolean;
 }): Hono {
   const app = new Hono();
@@ -61,7 +65,13 @@ export function createAccountDeletionRoutes(options: {
           if(!query.success)return c.json({error:'Invalid request'},422);
           const status=await options.service.get(owner);
           if (status.status==='processing'||status.status==='completed'||(status.status==='scheduled'&&status.erasesAfter&&Date.parse(status.erasesAfter)<=Date.now())) return c.json({error:'Data is no longer available for download.'},409);
-          if(path.endsWith('/platform')){if(!options.exportPlatformData)return c.json(unavailable(),503);c.header('Content-Disposition','attachment; filename="matrix-account.json"');return c.json(await options.exportPlatformData(owner));}
+          if (path.endsWith('/platform')) {
+            const cursor = z.uuid().optional().safeParse(query.data.cursor);
+            if (!cursor.success) return c.json({error:'Invalid request'},422);
+            if (!options.exportPlatformData) return c.json(unavailable(),503);
+            c.header('Content-Disposition','attachment; filename="matrix-account.json"');
+            return c.json(await options.exportPlatformData(owner, cursor.data));
+          }
           if (!options.exportData) return c.json(unavailable(),503);
           return c.json(await options.exportData(owner,query.data.cursor));
         }
@@ -102,7 +112,8 @@ export function createAccountDeletionRoutes(options: {
     catch(error:unknown){console.error('[account-deletion] Apple authorization capture failed',error instanceof Error?error.name:'UnknownError');return c.json(unavailable(),503);}
   });
   app.post('/webhooks/clerk/users',hookLimit,async c=> {
-    if (!options.webhookSecret||!options.service) return c.json(unavailable(),503);
+    // Signup events only need the signing secret; deletion and session events also need the deletion service.
+    if (!options.webhookSecret) return c.json(unavailable(),503);
     const body=await c.req.text();
     const verified=verifyClerkWebhookSignature({signingSecret:options.webhookSecret,body,headers:c.req.header()});
     if (!verified.ok) return c.json({error:'Invalid webhook'},401);
@@ -111,14 +122,26 @@ export function createAccountDeletionRoutes(options: {
     catch(error:unknown) { if (!(error instanceof SyntaxError)) throw error; return c.json({error:'Invalid webhook'},400); }
     const kind=z.object({type:z.string().max(128)}).safeParse(payload);
     if (!kind.success) return c.json({error:'Invalid webhook'},422);
+    const service=options.service;
+    if (!service && kind.data.type!=='user.created') return c.json(unavailable(),503);
     if (kind.data.type==='session.ended' || kind.data.type==='session.revoked') {
       const session=SessionEvent.safeParse(payload);
       if (!session.success) return c.json({error:'Invalid webhook'},422);
       try { await options.recordSessionTermination?.(session.data.data.id); return c.json({received:true}); }
-      catch(error:unknown) { console.error('[account-deletion] session webhook failed',
-        error instanceof Error ? error.name:'UnknownError'); return c.json(unavailable(),503); }
+      catch(error:unknown) { logEvent('ERROR','clerk.session_webhook_failed',{clerkUserId:session.data.data.user_id,
+        errorName:errorNameOf(error)}); return c.json(unavailable(),503); }
+    }
+    if (kind.data.type==='user.created') {
+      const created=CreatedEvent.safeParse(payload);
+      if (!created.success) return c.json({error:'Invalid webhook'},422);
+      // Svix retries can arrive days late; the window starts at Clerk's signup time when it is earlier.
+      const now=Date.now(),signedUpAt=Math.min(now,created.data.data.created_at??now);
+      try { await options.onUserCreated?.(created.data.data.id,new Date(signedUpAt)); return c.json({received:true}); }
+      catch(error:unknown) { logEvent('ERROR','clerk.user_created_webhook_failed',{clerkUserId:created.data.data.id,
+        errorName:errorNameOf(error)}); return c.json(unavailable(),503); }
     }
     if (kind.data.type!=='user.deleted' && kind.data.type!=='user.updated') return c.json({received:true});
+    if (!service) return c.json(unavailable(),503);
     const event=kind.data.type==='user.deleted' ? DeletedEvent.safeParse(payload) : UpdatedEvent.safeParse(payload);
     if (!event.success) return c.json({error:'Invalid webhook'},422);
     const eventId=z.string().min(1).max(255).safeParse(c.req.header('svix-id'));
@@ -135,10 +158,10 @@ export function createAccountDeletionRoutes(options: {
         userId:event.data.data.id,state,eventId:eventId.data,
         eventAt:new Date(occurred.success ? occurred.data.timestamp : timestamp.data*1000),
       });
-      if (kind.data.type==='user.deleted') await options.service.schedule(event.data.data.id,true);
+      if (kind.data.type==='user.deleted') await service.schedule(event.data.data.id,true);
       return c.json({received:true});
     }
-    catch(error:unknown) { console.error('[account-deletion] webhook schedule failed',error instanceof Error ? error.name:'UnknownError'); return c.json(unavailable(),503); }
+    catch(error:unknown) { logEvent('ERROR','clerk.user_lifecycle_webhook_failed',{clerkUserId:event.data.data.id,clerkEventType:kind.data.type,errorName:errorNameOf(error)}); return c.json(unavailable(),503); }
   });
   return app;
 }

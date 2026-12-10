@@ -1,14 +1,18 @@
 import { chromeToSemanticVars } from "@matrix-os/brand/themes/desktop-theme";
 export { chromeToSemanticVars } from "@matrix-os/brand/themes/desktop-theme";
-import type { CustomTheme } from "./index";
-import { getThemeChrome, getUnifiedTheme } from "./index";
+import { paintStudioPalette, studioPaletteVars } from "@matrix-os/brand/themes/studio-palette";
+import type { ChromeColors, CustomTheme, UnifiedThemeVariant } from "./index";
+import { getThemeChrome, getThemeVariant, getUnifiedTheme } from "./index";
 
 // tokens.css supplies the first paint. Every selected theme uses this same
 // mapping so previews and the running interface remain consistent.
 
 export type ThemeMode = "dark" | "light" | "system";
+export type ResolvedThemeMode = Exclude<ThemeMode, "system">;
+/** `variant` is the full painted theme (chrome + editor), so editors use what the window paints. */
+export type PaintedTheme = { mode: ResolvedThemeMode; chrome: ChromeColors; paletteId: string; variant: UnifiedThemeVariant };
 
-export function resolveThemeMode(mode: ThemeMode): "dark" | "light" {
+export function resolveThemeMode(mode: ThemeMode): ResolvedThemeMode {
   if (mode !== "system") return mode;
   return window.matchMedia?.("(prefers-color-scheme: dark)")?.matches ? "dark" : "light";
 }
@@ -18,7 +22,7 @@ export function resolveThemeMode(mode: ThemeMode): "dark" | "light" {
  * variant and overrides the semantic variables with
  * the theme's chrome layer.
  */
-export function applyUnifiedTheme(themeId: string, mode: ThemeMode, custom?: CustomTheme | null): { color: string; symbolColor: string } {
+export function applyUnifiedTheme(themeId: string, mode: ThemeMode, custom?: CustomTheme | null): PaintedTheme {
   const root = document.documentElement;
   const theme = getUnifiedTheme(themeId);
   const requested = resolveThemeMode(mode);
@@ -37,5 +41,6 @@ export function applyUnifiedTheme(themeId: string, mode: ThemeMode, custom?: Cus
   for (const [name, value] of Object.entries(vars)) {
     root.style.setProperty(name, value);
   }
-  return { color: chrome.surface0, symbolColor: chrome.foreground };
+  paintStudioPalette(root.style, studioPaletteVars(chrome, effective));
+  return { mode: effective, chrome, paletteId, variant: getThemeVariant(themeId, effective, custom) };
 }

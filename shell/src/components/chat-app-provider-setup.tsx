@@ -11,6 +11,8 @@ import {
   FUNDED_AI_READINESS_TIMEOUTS,
   isChatgptPlanChatRoute,
   isMatrixAnthropicChatRoute,
+  isMatrixOpenAiChatRoute,
+  MATRIX_PI_OPENAI_API_INSTANCE_ID,
   MATRIX_PI_ANTHROPIC_API_INSTANCE_ID,
   MATRIX_PI_CHATGPT_PLAN_INSTANCE_ID,
   type CanonicalChatModelSelection,
@@ -26,9 +28,11 @@ import {
   canonicalChatSubscriptionSelectionMatches,
   canonicalProviderChoiceCanBeDefault,
   canonicalComposerSelectionIsAvailable,
+  resolveNewChatSelection,
 } from "@matrix-os/ui";
 import { getGatewayUrl } from "@/lib/gateway";
 import { PROVIDER_SETTINGS_CHANGED_EVENT } from "@/lib/canonical-provider-setup";
+import { useWebChatDefaults } from "./chat/use-web-chat-defaults";
 
 // Stable markup identity preserves a pressed SVG across catalog refreshes.
 const MATRIX_RABBIT_HTML = { __html: rabbitMarkSvg("matrix-chat-rabbit-mark") };
@@ -103,10 +107,22 @@ function applySavedSelection(
 export function useChatProviderState(
   currentSelection?: CanonicalChatModelSelection,
   boundInstanceId?: string,
-  context?: { chatId?: string; scopeKey?: string; executionControls?: CanonicalChatExecutionControls },
+  context?: {
+    chatId?: string;
+    scopeKey?: string;
+    executionControls?: CanonicalChatExecutionControls;
+    /** The project a new Chat draft belongs to; its project default applies before the owner's New chats default. */
+    projectId?: string | null;
+  },
 ) {
   const [catalog, setCatalog] = useState<CanonicalProviderCatalog | null>(null);
   const [savedChoice, setSavedChoice] = useState(readSavedChoice);
+  // Owner defaults apply to a new draft until the owner picks in it; opening another Chat, project or authority resets.
+  const draftScope = JSON.stringify([context?.scopeKey ?? "", context?.chatId ?? "", context?.projectId ?? ""]);
+  // A new draft re-reads the owner's defaults, so one saved on another device applies; an open Chat never does.
+  const chatDefaults = useWebChatDefaults(context?.scopeKey, context?.chatId || currentSelection ? null : draftScope);
+  const [draftPick, setDraftPick] = useState({ scope: draftScope, picked: false });
+  if (draftPick.scope !== draftScope) setDraftPick({ scope: draftScope, picked: false });
   const [boundDraft, setBoundDraft] = useState<{
     bindingKey: string;
     selection: SavedProviderSelection;
@@ -142,6 +158,18 @@ export function useChatProviderState(
           if (document.visibilityState === "visible" && isOnline()) void refresh();
         }, delay);
       }
+    };
+    // Without any catalog a new Chat has no route and Send stays disabled, so a failed first read (a gateway restart)
+    // retries on its own with backoff: 2, 4, 8, 16, then every 30 seconds while the window is visible and online.
+    let firstReadRetries = 0;
+    const scheduleFirstReadRetry = () => {
+      clearTimeout(observationTimer);
+      if (document.visibilityState !== "visible" || !isOnline()) return;
+      const delay = Math.min(30_000, 2_000 * 2 ** firstReadRetries);
+      firstReadRetries = Math.min(5, firstReadRetries + 1);
+      observationTimer = setTimeout(() => {
+        if (document.visibilityState === "visible" && isOnline()) void refresh();
+      }, delay);
     };
     async function refresh(force = false) {
       if (cancelled) return;
@@ -189,6 +217,7 @@ export function useChatProviderState(
           if (!cancelled && requestAuthorityGeneration === authorityGeneration) {
             setUnavailable(true);
             if (observedCatalog) scheduleObservationCheck(observedCatalog);
+            else scheduleFirstReadRetry();
           }
         }
       } while (!cancelled && pending && isOnline());
@@ -229,18 +258,31 @@ export function useChatProviderState(
   }, []);
 
   const choices = catalog ? deriveCanonicalProviderChoices(catalog, { allowUnavailableManagedModels: true }).filter(choice => catalog.instances.some(instance => instance.id === choice.instanceId && instance.supports.rootChat)
-    && (!unavailable || !(isChatgptPlanChatRoute(choice) || isMatrixAnthropicChatRoute(choice)))) : [];
+    && (!unavailable || !(isChatgptPlanChatRoute(choice) || (isMatrixAnthropicChatRoute(choice) || isMatrixOpenAiChatRoute(choice))))) : [];
   const bindingKey = currentSelection
     ? JSON.stringify([context?.scopeKey ?? "", context?.chatId ?? "", currentSelection, context?.executionControls?.runId ?? ""])
     : "";
   const restoredModes = context?.executionControls?.chatId === context?.chatId
     ? canonicalChatTurnModes(catalog, currentSelection, context?.executionControls) : null;
+  // A new Chat starts from the project default, then the owner's New chats default, when the catalog can run it;
+  // otherwise from this browser's last choice (localStorage), as before. Existing Chats keep their saved selection.
+  const deviceChoice = choices.find(choice => choiceKey(choice) === savedChoice.key);
+  const newChatDefault = catalog && !currentSelection && !context?.chatId && !draftPick.picked
+    ? resolveNewChatSelection({ catalog, defaults: chatDefaults, projectId: context?.projectId, deviceLast: deviceChoice ? {
+      instanceId: deviceChoice.instanceId, model: deviceChoice.modelId, options: savedChoice.options,
+      interactionMode: savedChoice.interactionMode, permissionMode: savedChoice.permissionMode,
+    } : null })
+    : null;
+  const ownerDefault = newChatDefault?.source === "project" || newChatDefault?.source === "new-chat" ? newChatDefault.selection : null;
   const effectiveSaved = currentSelection
     ? boundDraft?.bindingKey === bindingKey
       ? boundDraft.selection
       : { key: `${currentSelection.instanceId}:${currentSelection.model}`, options: currentSelection.options ?? [], ...restoredModes }
-    : savedChoice;
-  const retainedInstanceId = ["matrix_pi_default", MATRIX_PI_CHATGPT_PLAN_INSTANCE_ID, MATRIX_PI_ANTHROPIC_API_INSTANCE_ID]
+    : ownerDefault && (!boundInstanceId || ownerDefault.instanceId === boundInstanceId)
+      ? { key: `${ownerDefault.instanceId}:${ownerDefault.model}`, options: ownerDefault.options,
+        interactionMode: ownerDefault.interactionMode, permissionMode: ownerDefault.permissionMode }
+      : savedChoice;
+  const retainedInstanceId = ["matrix_pi_default", MATRIX_PI_CHATGPT_PLAN_INSTANCE_ID, MATRIX_PI_ANTHROPIC_API_INSTANCE_ID, MATRIX_PI_OPENAI_API_INSTANCE_ID]
     .find(instanceId => effectiveSaved.key.startsWith(`${instanceId}:`));
   const checkingInstance = catalog?.instances.find(instance => instance.observationState === "checking" && effectiveSaved.key.startsWith(`${instance.id}:`));
   const retainedIntent = retainedInstanceId
@@ -271,11 +313,7 @@ export function useChatProviderState(
     ? applySavedSelection(selectedBase, effectiveSaved)
     : null;
 
-  const save = (next: SavedProviderSelection) => {
-    if (currentSelection) {
-      setBoundDraft({ bindingKey, selection: next });
-      return;
-    }
+  const savePreference = (next: SavedProviderSelection) => {
     setSavedChoice(next);
     try {
       window.localStorage.setItem(PROVIDER_SELECTION_STORAGE_KEY, JSON.stringify(next));
@@ -284,18 +322,43 @@ export function useChatProviderState(
     }
   };
 
+  const save = (next: SavedProviderSelection) => {
+    if (currentSelection) setBoundDraft({ bindingKey, selection: next });
+    else {
+      savePreference(next);
+      setDraftPick({ scope: draftScope, picked: true });
+    }
+  };
+
   const select = (choice: CanonicalProviderChoice) => {
     if (boundInstanceId && choice.instanceId !== boundInstanceId) return;
-    if ((isChatgptPlanChatRoute(choice) || isMatrixAnthropicChatRoute(choice)) && !choices.some(current => current.instanceId === choice.instanceId
+    const openAiAccount = isMatrixOpenAiChatRoute(choice);
+    const accountBound = isChatgptPlanChatRoute(choice) || isMatrixAnthropicChatRoute(choice) || openAiAccount;
+    const instance = catalog?.instances.find(candidate => candidate.id === choice.instanceId);
+    if (accountBound && !choices.some(current => current.instanceId === choice.instanceId
       && current.modelId === choice.modelId
-      && canonicalChatSubscriptionSelectionMatches(catalog?.instances.find(instance => instance.id === choice.instanceId), choice.selectedOptions))) return;
+      && canonicalChatSubscriptionSelectionMatches(instance, choice.selectedOptions))) return;
     const preserveControls = selected?.instanceId === choice.instanceId;
+    const key = choiceKey(choice);
+    const options = preserveControls && (!accountBound || (openAiAccount
+      && canonicalChatSubscriptionSelectionMatches(instance, selected.selectedOptions)))
+      ? selected.selectedOptions : choice.selectedOptions;
     save({
-      key: choiceKey(choice),
+      key,
       interactionMode: preserveControls ? selected.interactionMode : choice.interactionMode,
       permissionMode: preserveControls ? selected.permissionMode : choice.permissionMode,
-      options: preserveControls && !(isChatgptPlanChatRoute(choice) || isMatrixAnthropicChatRoute(choice)) ? selected.selectedOptions : choice.selectedOptions,
+      options,
     });
+    if (currentSelection) {
+      // An explicit model pick also sets the next draft's model. Keep the
+      // draft's preferences independent of this Chat's execution controls.
+      const previousPreference = savedChoice.key.startsWith(`${choice.instanceId}:`) ? savedChoice : undefined;
+      savePreference({
+        ...previousPreference,
+        key,
+        options: accountBound ? options : previousPreference?.options,
+      });
+    }
   };
 
   const updateSelected = (patch: Partial<Omit<SavedProviderSelection, "key">>) => {

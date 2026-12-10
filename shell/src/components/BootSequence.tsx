@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useAuth, RedirectToSignIn } from "@clerk/nextjs";
 import { palette as c, fonts, lightFg } from "@matrix-os/brand";
+import { FREE_PLAN_COPY } from "@matrix-os/contracts/free-plan-copy";
 import {
   AlertCircleIcon,
   CheckCircle2Icon,
@@ -16,9 +17,14 @@ import { MatrixBootMark } from "@/components/MatrixBootMark";
 import { MatrixLoadingScreen } from "@/components/MatrixLoadingScreen";
 import {
   PROVISIONING_RETRY_ERROR,
+  freeProvisionFailureMessage,
   isAcceptedProvisionResponse,
   isAmbiguousProvisioningTimeout,
 } from "@/lib/provisioning-handoff";
+import { JOURNEY_STAGES, type JourneyStage } from "@matrix-os/contracts/lifecycle";
+import { useStudioLifecycleEnabled } from "@/lib/billing";
+import { StudioProvisioningSteps } from "./onboarding/StudioProvisioningSteps";
+import { ComputerReady } from "@matrix-os/ui/billing";
 import type { DeveloperToolId } from "@/components/onboarding/developer-tools";
 import { Settings } from "@/components/Settings";
 import { navigateForOnboarding } from "@/lib/onboarding-navigation";
@@ -26,7 +32,11 @@ import { navigateForOnboarding } from "@/lib/onboarding-navigation";
 // Phases where the shell (Desktop) takes over — first-run UI is owned by Desktop,
 // ready is the running shell. BootSequence only renders the billing/build steps.
 const PASSTHROUGH_PHASES = new Set<JourneyState["phase"]>(["first_run", "ready"]);
-const AMBIGUOUS_PROVISIONING_WINDOW_MS = 30_000;
+/**
+ * How long an accepted build may leave the journey at install_choices_required
+ * before the owner is offered a retry. Polling continues either way.
+ */
+const BUILD_STALL_MS = 120_000;
 const APP_SESSION_POLL_MS = 4_000;
 
 function isRetryableAppSessionStatus(status: number): boolean {
@@ -38,8 +48,12 @@ function isRetryableAppSessionStatus(status: number): boolean {
     || status >= 500;
 }
 
+function isJourneyStage(stage: string): stage is JourneyStage {
+  return (JOURNEY_STAGES as readonly string[]).includes(stage);
+}
+
 const STAGE_LABEL: Record<string, string> = {
-  creating_server: "Creating your server",
+  creating_server: "Creating your Matrix computer",
   booting: "Booting your computer",
   registering: "Connecting your computer",
   finalizing: "Finishing setup",
@@ -127,6 +141,51 @@ function BootShell({
 
 function Spinner() {
   return <Loader2Icon className="size-5 animate-spin text-ember" aria-hidden="true" />;
+}
+
+/**
+ * An accepted build the journey has not caught up with. It reads as the first
+ * build stage; once stalled it offers a retry of the same request.
+ */
+function BuildRequested({
+  stalled,
+  working,
+  onRetry,
+}: {
+  stalled: boolean;
+  working: boolean;
+  onRetry: () => void;
+}) {
+  if (!stalled) {
+    return (
+      <BootShell activeStep="computer">
+        <Spinner />
+        <h1 className="text-lg font-medium text-forest">Building your Matrix computer</h1>
+        <p className="max-w-sm text-sm">{STAGE_LABEL.creating_server}</p>
+      </BootShell>
+    );
+  }
+  return (
+    <BootShell activeStep="computer">
+      <AlertCircleIcon className="size-6 text-ember" aria-hidden="true" />
+      <h1 className="text-lg font-medium text-forest">Setup is taking longer than expected</h1>
+      <p role="alert" className="max-w-sm text-sm">
+        Matrix has not started your computer yet. Try again, or contact support if this keeps happening.
+      </p>
+      <div className="flex flex-wrap items-center justify-center gap-3">
+        <button
+          type="button"
+          disabled={working}
+          onClick={onRetry}
+          className="inline-flex items-center gap-2 rounded-md text-sm font-medium hover:opacity-90 disabled:opacity-60"
+          style={{ backgroundColor: c.deep, color: lightFg, padding: "0.5rem 1rem" }}
+        >
+          {working ? <Spinner /> : <RefreshCwIcon className="size-4" aria-hidden="true" />} Try again
+        </button>
+        <a href="mailto:support@matrix-os.com" className="text-sm underline">Contact support</a>
+      </div>
+    </BootShell>
+  );
 }
 
 function AppSessionHandoff({
@@ -296,15 +355,27 @@ function BootSequenceInner({
   billingGateActive: boolean;
 }) {
   const { isLoaded, isSignedIn, getToken } = useAuth();
-  const [provisioningOutcomeAmbiguous, setProvisioningOutcomeAmbiguous] = useState(false);
+  // A build the platform accepted (or may have accepted, after a timeout) that
+  // the journey has not reflected yet. Its tools are kept for a retry; the
+  // free plan names none.
+  const [pendingBuild, setPendingBuild] = useState<{ developerTools?: DeveloperToolId[] } | null>(null);
+  const [buildStalled, setBuildStalled] = useState(false);
+  // Asked once per visit: a remounted install step must not ask again.
+  const [acquisitionAnswered, setAcquisitionAnswered] = useState(false);
   const [sessionHandoffRequired, setSessionHandoffRequired] = useState(false);
   const { state, status, refreshJourney } = useJourney({
     enabled: isLoaded && isSignedIn,
-    keepPolling: provisioningOutcomeAmbiguous || passivePostCheckout,
+    keepPolling: pendingBuild !== null || passivePostCheckout,
     runtimeSlot,
   });
   const [working, setWorking] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
+  // Studio v2 L4.4: the ready doors follow a build seen in this session only.
+  const [sawBuild, setSawBuild] = useState(false);
+  const [readyDoorsShown, setReadyDoorsShown] = useState(false);
+  if (state?.phase === "provisioning" && !sawBuild) setSawBuild(true);
+  const studioLifecycle = useStudioLifecycleEnabled();
+  const readyDoorsDue = sawBuild && !readyDoorsShown && studioLifecycle;
 
   useEffect(() => {
     // BillingGate keeps this sequence mounted behind its billing UI. It already
@@ -316,27 +387,35 @@ function BootSequenceInner({
   }, [billingGateActive, isLoaded, isSignedIn, status, state?.phase, state?.nextAction.url]);
 
   useEffect(() => {
-    if (!provisioningOutcomeAmbiguous) return;
+    if (!pendingBuild) return;
     if (state?.phase !== "install_choices_required") {
-      // react-doctor-disable-next-line react-doctor/no-cascading-set-state -- authoritative journey state has resolved the previously ambiguous request outcome.
-      setProvisioningOutcomeAmbiguous(false);
+      // react-doctor-disable-next-line react-doctor/no-cascading-set-state, react-hooks-js/set-state-in-effect -- the authoritative journey has resolved the pending build request; this clears request state, it is not derivable during render.
+      setPendingBuild(null);
+      setBuildStalled(false);
       setWorking(false);
       return;
     }
-    const timeoutTimer = window.setTimeout(() => {
-      setProvisioningOutcomeAmbiguous(false);
+    if (buildStalled) return;
+    // The owner stays on the build screen and the journey keeps polling; after
+    // this window they are also offered a retry. They are never sent back to
+    // the install step, which would ask its questions again.
+    const stallTimer = window.setTimeout(() => {
+      setBuildStalled(true);
       setWorking(false);
-      setInstallError(PROVISIONING_RETRY_ERROR);
-    }, AMBIGUOUS_PROVISIONING_WINDOW_MS);
+    }, BUILD_STALL_MS);
     return () => {
-      window.clearTimeout(timeoutTimer);
+      window.clearTimeout(stallTimer);
     };
-  }, [provisioningOutcomeAmbiguous, state?.phase]);
+  }, [pendingBuild, buildStalled, state?.phase]);
 
-  async function startProvision(developerTools: DeveloperToolId[]): Promise<void> {
+  /** The free plan names no tools: the platform preinstalls its fixed set. */
+  async function startProvision(developerTools?: DeveloperToolId[]): Promise<void> {
+    const freePlan = developerTools === undefined;
     setWorking(true);
     setInstallError(null);
+    setBuildStalled(false);
     const finishProvision = (error: string | null = null): void => {
+      setPendingBuild(null);
       setWorking(false);
       setInstallError(error);
     };
@@ -354,23 +433,23 @@ function BootSequenceInner({
         return;
       }
       if (!await isAcceptedProvisionResponse(res)) {
-        finishProvision(PROVISIONING_RETRY_ERROR);
+        finishProvision(freePlan ? await freeProvisionFailureMessage(res) : PROVISIONING_RETRY_ERROR);
         return;
       }
       // 202 means provisioning was accepted, not that a runtime is ready for
       // an app session. Reconcile through the journey until authorization.
       setSessionHandoffRequired(true);
-      setProvisioningOutcomeAmbiguous(true);
+      setPendingBuild({ developerTools });
       refreshJourney();
     } catch (err: unknown) {
       console.warn("[boot] provision start failed", err instanceof Error ? err.name : typeof err);
       if (isAmbiguousProvisioningTimeout(err)) {
         setSessionHandoffRequired(true);
-        setProvisioningOutcomeAmbiguous(true);
+        setPendingBuild({ developerTools });
         refreshJourney();
         return;
       }
-      finishProvision(PROVISIONING_RETRY_ERROR);
+      finishProvision(freePlan ? FREE_PLAN_COPY.setupRetry : PROVISIONING_RETRY_ERROR);
     }
   }
 
@@ -439,6 +518,20 @@ function BootSequenceInner({
   }
 
   if (!state || PASSTHROUGH_PHASES.has(state.phase)) {
+    // Studio v2 (spec 2792 LC-8, L4.4): right after a build this session, once
+    // healthy, offer the three doors before the shell.
+    if (state && readyDoorsDue && state.readiness?.status !== "degraded") {
+      return (
+        <BootShell activeStep="computer">
+          <ComputerReady onDoor={(door) => {
+            const url = new URL(window.location.href);
+            url.searchParams.set("open", door);
+            window.history.replaceState(window.history.state, "", url);
+            setReadyDoorsShown(true);
+          }} />
+        </BootShell>
+      );
+    }
     // first_run/ready (or, defensively, no state): hand off to the shell, which
     // owns the first-run experience and the running desktop.
     return <>{children}</>;
@@ -465,7 +558,37 @@ function BootSequenceInner({
         </BootShell>
       );
     case "install_choices_required":
-      if (passivePostCheckout || provisioningOutcomeAmbiguous) {
+      // The free plan takes no install choices (its preinstalls are fixed): the
+      // journey asks for a direct start, which a device sign-in (passive path)
+      // must still be able to make.
+      if (pendingBuild) {
+        return (
+          <BuildRequested
+            stalled={buildStalled}
+            working={working}
+            onRetry={() => void startProvision(pendingBuild.developerTools)}
+          />
+        );
+      }
+      if (passivePostCheckout && state.nextAction.kind === "start_provision") {
+        return (
+          <BootShell activeStep="computer">
+            <h1 className="text-lg font-medium text-forest">Set up your Matrix computer</h1>
+            <p className="max-w-sm text-sm">{state.detail}</p>
+            {installError ? <p className="max-w-sm text-sm text-ember">{installError}</p> : null}
+            <button
+              type="button"
+              disabled={working}
+              onClick={() => void startProvision()}
+              className="inline-flex items-center gap-2 rounded-md text-sm font-medium hover:opacity-90 disabled:opacity-60"
+              style={{ backgroundColor: c.deep, color: lightFg, padding: "0.5rem 1rem" }}
+            >
+              {working ? <Spinner /> : null} Set up
+            </button>
+          </BootShell>
+        );
+      }
+      if (passivePostCheckout) {
         return (
           <BootShell activeStep="computer">
             <Spinner />
@@ -485,9 +608,12 @@ function BootSequenceInner({
           onboardingDefaultInstalls={{
             loading: working,
             error: installError,
-            collectAcquisitionSource: true,
+            collectAcquisitionSource: !acquisitionAnswered,
+            onAcquisitionSourceAnswered: () => setAcquisitionAnswered(true),
+            freePlan: state.nextAction.kind === "start_provision",
+            // The free plan's preinstalls are fixed server-side, so its request names no tools.
             onBuild: (tools) => {
-              void startProvision(tools);
+              void startProvision(state.nextAction.kind === "start_provision" ? undefined : tools);
             },
           }}
         />
@@ -497,9 +623,13 @@ function BootSequenceInner({
         <BootShell activeStep="computer">
           <Spinner />
           <h1 className="text-lg font-medium text-forest">Building your Matrix computer</h1>
-          <p className="max-w-sm text-sm">
-            {state.progress ? (STAGE_LABEL[state.progress.stage] ?? state.detail) : state.detail}
-          </p>
+          {studioLifecycle && state.progress && isJourneyStage(state.progress.stage) ? (
+            <StudioProvisioningSteps stage={state.progress.stage} startedAt={state.progress.startedAt} />
+          ) : (
+            <p className="max-w-sm text-sm">
+              {state.progress ? (STAGE_LABEL[state.progress.stage] ?? state.detail) : state.detail}
+            </p>
+          )}
         </BootShell>
       );
     case "provisioning_failed":

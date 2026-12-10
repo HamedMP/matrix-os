@@ -10,6 +10,7 @@ import NavigationHeader from "./NavigationHeader";
 import Composer from "../threads/Composer";
 import CommandPalette from "../palette/CommandPalette";
 import CreateProjectDialog from "../board/CreateProjectDialog";
+import { useStudioShell } from "../../stores/studio/studio-shell";
 import QuickOpen from "../files/QuickOpen";
 import { useGlobalShortcuts } from "./shortcuts";
 import { invoke } from "../../lib/operator";
@@ -19,12 +20,15 @@ import { RemoteTerminalAttention } from "../terminal/RemoteTerminalAttention";
 import { codingAgentRuntimeScope } from "../../../../shared/coding-agent-project-workspace";
 import { useShellSessionSync } from "../../lib/shell-session-sync";
 import { preloadAppIcons, useAppsQuery } from "../apps/apps.api";
-import NativeDesktopShell from "../desktop-shell/NativeDesktopShell";
+import DesktopViewHost from "../studio/DesktopViewHost";
+import { useDesktopAccountTerminalAppearance } from "../terminal/desktop-account-appearance";
 import { moveChatToCreatedProject, projectMoveAuthorityKey } from "../work/work-rail/new-project-chat-move";
 import { useNativeDesktopMode } from "../../stores/native-desktop-mode";
 
 export default function MissionControl() {
   const api = useConnection((s) => s.api);
+  // D42: the account terminal look, once for the signed-in window (Desktop, Canvas and Studio terminals).
+  useDesktopAccountTerminalAppearance(api);
   const platformHost = useConnection((s) => s.platformHost);
   const runtimeSlot = useConnection((s) => s.runtimeSlot);
   const runtimeScope = useConnection(codingAgentRuntimeScope);
@@ -34,6 +38,7 @@ export default function MissionControl() {
   const loadNativeDesktopMode = useNativeDesktopMode((s) => s.load);
   const createProjectOpen = useUi((s) => s.createProjectOpen);
   const setCreateProjectOpen = useUi((s) => s.setCreateProjectOpen);
+  const studioActive = useStudioShell((s) => s.active);
   const rendererOverlayOpen = useUi(
     (s) =>
       s.paletteOpen ||
@@ -144,9 +149,6 @@ export default function MissionControl() {
     workspace.ensureRuntimeScope(runtimeScope);
     void workspace.refresh().then(() => {
       const current = useCodingAgentWorkspace.getState();
-      if (current.notificationPreferencesStatus === "idle") {
-        void current.loadNotificationPreferences();
-      }
     });
   }, [api, runtimeScope, runtimeSlot]);
 
@@ -158,12 +160,16 @@ export default function MissionControl() {
       }}
     >
       <NavigationHeader />
-      <NativeDesktopShell overlayOpen={rendererOverlayOpen} />
+      <DesktopViewHost overlayOpen={rendererOverlayOpen} />
       <Composer />
       <CommandPalette />
       <QuickOpen />
       <RemoteTerminalAttention />
-      <CreateProjectDialog onProjectReady={moveChatToCreatedProject} open={createProjectOpen} onClose={() => setCreateProjectOpen(false)} />
+      {/* Studio has no New project dialog (Hamed 14:4x: projects are folders; the sidebar's inline row creates them).
+          Desktop and Canvas keep theirs. */}
+      {studioActive ? null : (
+        <CreateProjectDialog onProjectReady={moveChatToCreatedProject} open={createProjectOpen} onClose={() => setCreateProjectOpen(false)} />
+      )}
     </div>
   );
 }

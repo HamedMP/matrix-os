@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 
+import { wireDesktopNotificationRouting } from "../../desktop/src/renderer/src/lib/notification-routing";
+import type { DesktopNotificationOpen } from "../../desktop/src/shared/notification-ipc";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   switchKernelSession,
@@ -93,7 +95,7 @@ vi.mock("../../desktop/src/renderer/src/lib/kernel-socket", async (importOrigina
 });
 
 describe("kernel wiring", () => {
-  let notificationClick: ((payload: { threadId: string }) => void) | null = null;
+  let notificationClick: ((payload: DesktopNotificationOpen) => void) | null = null;
 
   beforeEach(() => {
     notificationClick = null;
@@ -132,7 +134,7 @@ describe("kernel wiring", () => {
       invoke: vi.fn().mockResolvedValue(undefined),
       on: vi.fn((channel: string, callback: (payload: unknown) => void) => {
         if (channel === "notification:clicked") {
-          notificationClick = callback as (payload: { threadId: string }) => void;
+          notificationClick = callback as (payload: DesktopNotificationOpen) => void;
         }
         return () => undefined;
       }),
@@ -182,10 +184,11 @@ describe("kernel wiring", () => {
     const loadThreadSnapshot = vi.fn().mockResolvedValue(undefined);
     useCodingAgentWorkspace.setState({ loadThreadSnapshot });
     useBoard.setState({ projects: [{ slug: "matrix-os", name: "Matrix OS" }] });
-    const cleanup = wireKernel();
+    useConnection.setState({ status: "signed-in" });
+    const cleanup = wireDesktopNotificationRouting();
 
     expect(notificationClick).not.toBeNull();
-    notificationClick?.({ threadId: "thread_alpha" });
+    notificationClick?.({ target: { type: "thread", threadId: "thread_alpha" } });
 
     // Routing now resolves the thread's project through the runtime when
     // nothing local knows it, so the tab lands on a later microtask.
@@ -196,6 +199,16 @@ describe("kernel wiring", () => {
     expect(useProjectView.getState().viewFor("matrix-os")).toBe("chats");
     expect(useProjectView.getState().selectedThreadFor("matrix-os")).toBe("thread_alpha");
 
+    cleanup();
+  });
+
+  it("opens the exact canonical notification target and drops clicks from another generation", () => {
+    useConnection.setState({ status: "signed-in", runtimeSlot: "qa", authGeneration: 3 });
+    const cleanup = wireDesktopNotificationRouting();
+    notificationClick?.({ target: { type: "chat", chatId: "chat_exact_approval" }, session: { runtimeSlot: "qa", authGeneration: 3 } });
+    notificationClick?.({ target: { type: "chat", chatId: "chat_stale" }, session: { runtimeSlot: "qa", authGeneration: 2 } });
+    const tabs = useTabs.getState();
+    expect(tabs.tabs.find(tab => tab.id === tabs.activeTabId)).toMatchObject({ workRoute: "chat", chatId: "chat_exact_approval", chatView: "conversation" });
     cleanup();
   });
 
@@ -219,9 +232,10 @@ describe("kernel wiring", () => {
       ],
       activeThreadId: null,
     });
-    const cleanup = wireKernel();
+    useConnection.setState({ status: "signed-in" });
+    const cleanup = wireDesktopNotificationRouting();
 
-    notificationClick?.({ threadId: "thread-1000-1" });
+    notificationClick?.({ target: { type: "thread", threadId: "thread-1000-1" } });
 
     expect(useThreads.getState().activeThreadId).toBe("thread-1000-1");
     expect(loadThreadSnapshot).not.toHaveBeenCalled();
@@ -351,9 +365,10 @@ describe("kernel wiring", () => {
   it("routes a stale kernel-format notification to the chat tab with no selection", () => {
     const loadThreadSnapshot = vi.fn().mockResolvedValue(undefined);
     useCodingAgentWorkspace.setState({ loadThreadSnapshot });
-    const cleanup = wireKernel();
+    useConnection.setState({ status: "signed-in" });
+    const cleanup = wireDesktopNotificationRouting();
 
-    notificationClick?.({ threadId: "thread-999-9" });
+    notificationClick?.({ target: { type: "thread", threadId: "thread-999-9" } });
 
     expect(useThreads.getState().activeThreadId).toBeNull();
     expect(loadThreadSnapshot).not.toHaveBeenCalled();

@@ -1504,7 +1504,9 @@ describe("createHomeMirror", () => {
     it("cleans up orphaned temp files on startup", async () => {
       await mkdir(join(tmpRoot, "notes"), { recursive: true });
       const orphanedTmp = join(tmpRoot, "notes", "stale.md.matrixos-0f8b3c7e-1a2b-4c3d-9e8f-0123456789ab.tmp");
+      const orphanedStaging = join(tmpRoot, "notes", ".mx-0123456789abcdef.tmp");
       const ownerTmp = join(tmpRoot, "notes", "report.12345.tmp");
+      await writeFile(orphanedStaging, "stale");
       await writeFile(orphanedTmp, "stale");
       await writeFile(ownerTmp, "owner tool output");
 
@@ -1520,6 +1522,7 @@ describe("createHomeMirror", () => {
       await mirror.start();
 
       await expect(stat(orphanedTmp)).rejects.toThrow(/ENOENT/);
+      await expect(stat(orphanedStaging)).rejects.toThrow(/ENOENT/);
       expect(await readFile(ownerTmp, "utf8")).toBe("owner tool output");
       await mirror.stop();
     });

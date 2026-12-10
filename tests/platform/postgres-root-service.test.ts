@@ -108,13 +108,15 @@ sudo() {
 reconcile_postgres_root_service
 `;
   try {
-    // Inlined updater libraries exceed Linux's 128 KiB single-argument cap.
-    // Stream the exact script to bash rather than passing it through argv.
-    const result = spawnSync('bash', ['-s'], {
-      input: `${syncAgentHarnessSource()}\n${invocation}`,
+    // The complete updater can exceed Linux's per-argument size limit.
+    const script = join(testRoot, 'reconcile.sh');
+    writeFileSync(script, `${syncAgentHarnessSource()}\n${invocation}`);
+    const result = spawnSync('bash', [script], {
       encoding: 'utf8',
       env: { ...process.env, TEST_ROOT: testRoot },
+      timeout: 10_000,
     });
+    if (result.error) throw result.error;
     const calls = existsSync(join(testRoot, 'calls')) ? readFileSync(join(testRoot, 'calls'), 'utf8') : '';
     const helperExists = existsSync(protectedHelper);
     const helper = helperExists && options.protectedHelper !== 'symlink' ? readFileSync(protectedHelper, 'utf8') : '';
@@ -150,14 +152,9 @@ describe('customer VPS PostgreSQL privilege boundary', () => {
     expect(cloudInit).toContain('/usr/local/libexec/matrix-postgres-start');
     expect(cloudInit).toContain('systemctl start matrix-postgres.service');
     expect(cloudInit).not.toMatch(/for required_bin in [^;]*matrix-postgres-start/);
-    // The inline restore unit applies only to bundles without shipped units,
-    // which also predate the root service; shipped units replace it otherwise.
-    const inlineRestoreUnit = cloudInit.slice(
-      cloudInit.indexOf('path: /etc/systemd/system/matrix-restore.service'),
-      cloudInit.indexOf('path: /etc/systemd/system/matrix-gateway.service'),
-    );
-    expect(inlineRestoreUnit).toContain('Requires=docker.service');
-    expect(inlineRestoreUnit).not.toContain('matrix-postgres.service');
+    // The shipped restore unit (Requires=matrix-postgres.service) is the only
+    // copy; a stale inline one in user data must not reappear.
+    expect(cloudInit).not.toContain('path: /etc/systemd/system/matrix-restore.service');
     const golden = read('distro/customer-vps/host-bin/matrix-golden-snapshot-activate');
     expect(golden).toContain('/usr/local/libexec/matrix-postgres-start');
     expect(golden).toContain('matrix-postgres.service.d/golden.conf');

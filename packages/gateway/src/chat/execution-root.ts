@@ -10,12 +10,17 @@ import {
   type CanonicalOwnerScope,
 } from "@matrix-os/contracts";
 import { PROJECT_SLUG_REGEX } from "../project-registry.js";
+import { projectSetupInterviewProject, type ProjectSetupInterviewProject } from "./project-setup-interview-context.js";
 import type { OwnerScope } from "../state-ops.js";
 
 export interface ChatExecutionRootProject {
   id: string;
   slug: string;
   localPath: string;
+  name?: string;
+  description?: string;
+  kind?: string;
+  github?: { owner: string; repo: string };
 }
 
 export interface ChatExecutionRootWorktree {
@@ -57,6 +62,7 @@ export interface ResolvedChatExecutionRoot extends ChatExecutionRootProvenance {
   primaryWorkspaceRoot: string;
   /** Gateway-only legacy workspace Provider key derived from ProjectConfig; absent for bot workspaces. */
   projectSlug?: string;
+  projectSetupInterview?: ProjectSetupInterviewProject;
 }
 
 export interface ChatExecutionRootResolver {
@@ -71,7 +77,8 @@ export interface ChatExecutionRootResolver {
 }
 
 export class ChatExecutionRootError extends Error {
-  constructor(readonly code: "invalid_root" | "root_changed" | "validation_unavailable") {
+  // `missing`: the root was confirmed removed (record or checkout gone), never a permission or safety rejection.
+  constructor(readonly code: "invalid_root" | "root_changed" | "validation_unavailable", readonly missing = false) {
     super(code);
     this.name = "ChatExecutionRootError";
   }
@@ -177,7 +184,7 @@ async function canonicalManagedWorktreeDirectory(input: {
   } catch (error: unknown) {
     if (error instanceof ChatExecutionRootError) throw error;
     if (isInvalidDirectoryError(error)) {
-      throw new ChatExecutionRootError("invalid_root");
+      throw new ChatExecutionRootError("invalid_root", (error as NodeJS.ErrnoException).code !== "EACCES");
     }
     throw new ChatExecutionRootError("validation_unavailable");
   }
@@ -251,7 +258,7 @@ export function createChatExecutionRootResolver<
       if (error instanceof ChatExecutionRootError) throw error;
       throw new ChatExecutionRootError("validation_unavailable");
     }
-    if (!worktreeResult.ok) throw dependencyError(worktreeResult.status);
+    if (!worktreeResult.ok) throw worktreeResult.status === 404 ? new ChatExecutionRootError("invalid_root", true) : dependencyError(worktreeResult.status);
     const worktree = worktreeResult.worktree;
     if (
       worktree.id !== worktreeId
@@ -301,6 +308,7 @@ export function createChatExecutionRootResolver<
         ref,
         primaryWorkspaceRoot: projectRoot,
         projectSlug: currentProject.slug,
+        ...(currentProject.name ? { projectSetupInterview: projectSetupInterviewProject(currentProject) } : {}),
         fingerprint: fingerprint({ owner, ref, project: currentProject, projectRoot }),
       };
     }

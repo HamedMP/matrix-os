@@ -255,14 +255,7 @@ export function findOpenOsViewDesktopSlot(
   icons: readonly Pick<OsViewDesktopIcon, "x" | "y">[],
   bounds: OsViewDesktopBounds,
 ): Pick<OsViewDesktopIcon, "x" | "y"> | null {
-  const rows = Math.max(0, Math.floor(
-    (bounds.height - DEFAULT_DESKTOP_GRID.startY - OS_VIEW_DESKTOP_GRID.iconHeight)
-      / DEFAULT_DESKTOP_GRID.rowHeight,
-  ) + 1);
-  const columns = Math.max(0, Math.floor(
-    (bounds.width - DEFAULT_DESKTOP_GRID.startX - OS_VIEW_DESKTOP_GRID.iconWidth)
-      / DEFAULT_DESKTOP_GRID.columnWidth,
-  ) + 1);
+  const { rows, columns } = desktopGridSize(bounds);
   for (let column = 0; column < columns; column += 1) {
     for (let row = 0; row < rows; row += 1) {
       const candidate = {
@@ -273,6 +266,118 @@ export function findOpenOsViewDesktopSlot(
     }
   }
   return null;
+}
+
+function desktopGridSize(bounds: OsViewDesktopBounds): { rows: number; columns: number } {
+  return {
+    rows: Math.max(0, Math.floor(
+      (bounds.height - DEFAULT_DESKTOP_GRID.startY - OS_VIEW_DESKTOP_GRID.iconHeight) / DEFAULT_DESKTOP_GRID.rowHeight,
+    ) + 1),
+    columns: Math.max(0, Math.floor(
+      (bounds.width - DEFAULT_DESKTOP_GRID.startX - OS_VIEW_DESKTOP_GRID.iconWidth) / DEFAULT_DESKTOP_GRID.columnWidth,
+    ) + 1),
+  };
+}
+
+function desktopSlot(column: number, row: number): Pick<OsViewDesktopIcon, "x" | "y"> {
+  return {
+    x: DEFAULT_DESKTOP_GRID.startX + column * DEFAULT_DESKTOP_GRID.columnWidth,
+    y: DEFAULT_DESKTOP_GRID.startY + row * DEFAULT_DESKTOP_GRID.rowHeight,
+  };
+}
+
+/** The free grid slot nearest to where an icon was dropped, or null when none is free. */
+export function snapOsViewDesktopIcon(
+  icons: readonly OsViewDesktopIcon[],
+  path: string,
+  point: Pick<OsViewDesktopIcon, "x" | "y">,
+  bounds: OsViewDesktopBounds,
+): Pick<OsViewDesktopIcon, "x" | "y"> | null {
+  const others = icons.filter((icon) => icon.path !== path);
+  const { rows, columns } = desktopGridSize(bounds);
+  let best: Pick<OsViewDesktopIcon, "x" | "y"> | null = null;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (let column = 0; column < columns; column += 1) {
+    for (let row = 0; row < rows; row += 1) {
+      const slot = desktopSlot(column, row);
+      const distance = (slot.x - point.x) ** 2 + (slot.y - point.y) ** 2;
+      if (distance >= bestDistance || others.some((icon) => desktopSlotsCollide(icon, slot))) continue;
+      best = slot;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+// Overflow stays within this many columns past the screen, so saved coordinates stay in range.
+const MAX_TIDY_OVERFLOW_COLUMNS = 100;
+
+/**
+ * Every icon lined up on the grid from the left. Icons stay in the order of
+ * their nearest columns, empty columns close up, and each packs to its top; a full column spills to the first free slot, then to columns
+ * past the right edge, so none is lost on a small screen.
+ */
+export function tidyOsViewDesktopIcons(
+  icons: readonly OsViewDesktopIcon[],
+  bounds: OsViewDesktopBounds,
+): OsViewDesktopIcon[] {
+  const { rows, columns } = desktopGridSize(bounds);
+  const overflowRows = Math.max(1, rows, Math.ceil(icons.length / MAX_TIDY_OVERFLOW_COLUMNS));
+  const columnOf = (icon: OsViewDesktopIcon) =>
+    Math.max(0, Math.round((icon.x - DEFAULT_DESKTOP_GRID.startX) / DEFAULT_DESKTOP_GRID.columnWidth));
+  const ordered = [...icons].sort((left, right) => columnOf(left) - columnOf(right)
+    || left.y - right.y || left.x - right.x || (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
+  // Bounded by the icons passed in (at most OS_VIEW_DESKTOP_GRID.maxIcons).
+  const usedColumns = [...new Set(ordered.map(columnOf))];
+  const taken = new Set<string>();
+  const firstFree = (from: number, to: number, height: number): string | null => {
+    for (let column = from; column < to; column += 1) {
+      for (let row = 0; row < height; row += 1) {
+        const key = `${column},${row}`;
+        if (!taken.has(key)) return key;
+      }
+    }
+    return null;
+  };
+  return ordered.map((icon) => {
+    // Empty columns close up, so the columns line up from the left in their order.
+    const column = usedColumns.indexOf(columnOf(icon));
+    const key = (column < columns ? firstFree(column, column + 1, rows) : null)
+      ?? firstFree(0, columns, rows)
+      ?? firstFree(columns, columns + icons.length, overflowRows)!;
+    taken.add(key);
+    const [slotColumn, slotRow] = key.split(",").map(Number) as [number, number];
+    return { ...icon, ...desktopSlot(slotColumn, slotRow) };
+  });
+}
+
+/**
+ * Every saved icon after tidying the ones on screen, from where they are drawn
+ * now. An icon whose app is missing is not drawn, so it keeps its place and
+ * never takes a slot from a visible one. The saved order does not change.
+ */
+export function tidyShownOsViewDesktopIcons(
+  icons: readonly OsViewDesktopIcon[],
+  shownPaths: ReadonlySet<string>,
+  bounds: OsViewDesktopBounds,
+): OsViewDesktopIcon[] {
+  const shown = fitOsViewDesktopIconsToViewport(icons.filter((icon) => shownPaths.has(icon.path)), bounds);
+  // Bounded by the icons passed in (at most OS_VIEW_DESKTOP_GRID.maxIcons).
+  const tidied = new Map(tidyOsViewDesktopIcons(shown, bounds).map((icon) => [icon.path, icon]));
+  return icons.map((icon) => ({ ...(tidied.get(icon.path) ?? icon) }));
+}
+
+/** Undoes a tidy for the icons still where it put them; later moves and additions stay. */
+export function restoreTidiedOsViewDesktopIcons(
+  current: readonly OsViewDesktopIcon[],
+  previous: readonly OsViewDesktopIcon[],
+  tidied: readonly OsViewDesktopIcon[],
+): OsViewDesktopIcon[] {
+  return current.map((icon) => {
+    const put = tidied.find((candidate) => candidate.path === icon.path);
+    const before = previous.find((candidate) => candidate.path === icon.path);
+    return put && before && put.x === icon.x && put.y === icon.y ? { ...before } : { ...icon };
+  });
 }
 
 /** Derive render-only safe positions; callers must keep the canonical coordinates unchanged. */
@@ -319,10 +424,6 @@ export function fitOsViewDesktopIconsToViewport(
 
 export function normalizeOsViewMode(value: unknown): OsViewMode {
   return value === "canvas" ? "canvas" : "desktop";
-}
-
-export function otherOsViewMode(mode: OsViewMode): OsViewMode {
-  return mode === "canvas" ? "desktop" : "canvas";
 }
 
 export function isOsViewDestinationPath(path: string): boolean {

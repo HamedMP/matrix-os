@@ -1,0 +1,319 @@
+#!/usr/bin/python3 -I
+"""Run nginx.service on the bundle's nginx (post-quantum OpenSSL) or on apt's (ENG-694).
+
+The apt package stays installed and owns the unit and configuration. A drop-in
+selects the bundled copy, and every failure returns to the apt binary.
+/usr/local/libexec/matrix-nginx/nginx exists only while it is selected, so code
+that validates the nginx configuration runs that file when present.
+"""
+import argparse
+import fcntl
+import os
+import re
+import secrets
+import socket
+import ssl
+import stat
+import subprocess
+import sys
+import time
+
+SOURCE = "/opt/matrix/bin/matrix-nginx"
+DIRECTORY = "/usr/local/libexec/matrix-nginx"
+BUNDLED, APT = DIRECTORY + "/nginx", "/usr/sbin/nginx"
+HELPER = "/usr/local/libexec/matrix-nginx-switch"
+DROP_IN = "/etc/systemd/system/nginx.service.d/matrix-nginx.conf"
+FALLBACK = "/etc/systemd/system/matrix-nginx-fallback.service"
+# Present from the start of a return to apt until apt nginx serves HTTPS.
+PENDING = DIRECTORY + "/return-to-apt"
+OPTIONS = "daemon on; master_process on;"
+MAX_BYTES = 64 * 1024 * 1024
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C", "LC_ALL": "C"}
+UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
+
+DROP_IN_TEXT = f"""\
+# Written by matrix-nginx-switch. `{HELPER} apt` returns to the apt binary.
+[Unit]
+OnFailure=matrix-nginx-fallback.service
+
+[Service]
+ExecStartPre=
+ExecStartPre={BUNDLED} -t -q -g '{OPTIONS}'
+ExecStart=
+ExecStart={BUNDLED} -g '{OPTIONS}'
+ExecReload=
+ExecReload={BUNDLED} -g '{OPTIONS}' -s reload
+"""
+# Not part of the bundle's systemd/ directory: an updater that predates the
+# switch would remove it on rollback and leave the drop-in without its fallback.
+FALLBACK_TEXT = f"""\
+[Unit]
+Description=Return nginx to the apt binary after the Matrix OS build failed
+StartLimitIntervalSec=3600
+StartLimitBurst=20
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I {HELPER} fallback
+TimeoutStartSec=240
+Restart=on-failure
+RestartSec=30
+"""
+
+
+class SwitchError(Exception):
+    """A safe message and the exit status to report."""
+
+    def __init__(self, message, status=1):
+        super().__init__(message)
+        self.status = status
+
+
+def log(message):
+    print("matrix-nginx-switch: " + message, file=sys.stderr, flush=True)
+
+
+def read_file(path, limit, owned):
+    """Bytes of a bounded regular file, or None when missing."""
+    try:
+        source = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(source, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit or (owned and (info.st_uid != 0 or info.st_mode & 0o022)):
+            raise SwitchError("unsafe file: " + path)
+        return stream.read(limit + 1)
+
+
+def write_file(path, data, mode):
+    temporary = os.path.join(os.path.dirname(path), ".matrix-nginx-" + secrets.token_hex(8))
+    out = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(out, "wb") as stream:
+            os.fchmod(stream.fileno(), mode)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        os.unlink(temporary)
+        raise
+
+
+def remove(path):
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        return
+
+
+class Host:
+    def __init__(self, root, port):
+        self.root, self.port, self.production = root.rstrip("/"), port, root == "/"
+
+    def path(self, absolute):
+        return self.root + absolute
+
+    def run(self, *arguments, accepted=(0,)):
+        result = subprocess.run([self.path(arguments[0]), *arguments[1:]], env=ENV, stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=30, check=False)
+        if accepted is not None and result.returncode not in accepted:
+            raise SwitchError(os.path.basename(arguments[0]) + " " + arguments[1] + " failed")
+        return result.stdout.decode("utf-8", "replace").strip()
+
+    def systemctl(self, *arguments, accepted=(0,)):
+        return self.run("/usr/bin/systemctl", *arguments, accepted=accepted)
+
+    def test(self, binary):
+        self.run(binary, "-t", "-q", "-g", OPTIONS)
+
+    def managed(self):
+        """Self-hosted installs and golden snapshot builders keep apt nginx."""
+        data = read_file(self.path("/opt/matrix/env/host.env"), 64 * 1024, False)
+        values = dict(re.findall(r"""(?m)^([A-Z][A-Z0-9_]*)=["']?([^"'\n]*)["']?$""", (data or b"").decode("utf-8", "replace")))
+        return (values.get("MATRIX_SELF_HOSTED", "0") in ("", "0") and bool(UUID.fullmatch(values.get("MATRIX_MACHINE_ID", "")))
+                and not os.path.lexists(self.path("/etc/matrix/golden-snapshot-builder")))
+
+    def running(self, binary):
+        pid = self.systemctl("show", "--property=MainPID", "--value", "nginx")
+        if not re.fullmatch(r"[1-9][0-9]*", pid):
+            return False
+        try:
+            return os.readlink(self.path("/proc/" + pid + "/exe")) == os.path.realpath(self.path(binary))
+        except FileNotFoundError:
+            return False
+
+    def serves_https(self):
+        """A TLS handshake and any HTTP answer. The apps behind nginx may be restarting."""
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        try:
+            with socket.create_connection(("127.0.0.1", self.port), timeout=5) as plain:
+                with context.wrap_socket(plain) as secure:
+                    secure.sendall(b"HEAD /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                    return secure.recv(16).startswith(b"HTTP/1.")
+        except OSError:
+            return False
+
+    def restart(self, binary):
+        self.systemctl("daemon-reload")
+        self.systemctl("reset-failed", "nginx", accepted=None)
+        self.systemctl("restart", "nginx")
+        for _ in range(10):
+            if self.serves_https() and self.running(binary):
+                return
+            time.sleep(0.5)
+        raise SwitchError("nginx does not serve HTTPS after the restart")
+
+
+def lock(host, wait):
+    """One command at a time, held until exit. The fallback waits for a running
+    switch and then decides from what it left; a timeout fails, so systemd retries."""
+    os.makedirs(host.path(DIRECTORY), 0o755, exist_ok=True)
+    fd = os.open(host.path(DIRECTORY), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                os.close(fd)
+                raise SwitchError("another nginx switch is running", 75) from None
+            time.sleep(1)
+    for name in os.listdir(fd):
+        if name.startswith(".matrix-nginx-"):
+            os.unlink(name, dir_fd=fd)
+    return fd
+
+
+def use_apt(host):
+    """Recovery state stays until apt nginx serves HTTPS, so an interrupted or
+    failed return is finished by the fallback unit or the next host update."""
+    write_file(host.path(PENDING), b"", 0o644)
+    remove(host.path(DROP_IN))
+    try:
+        host.restart(APT)
+    except (SwitchError, OSError, subprocess.SubprocessError):
+        if os.path.lexists(host.path(FALLBACK)):
+            host.systemctl("start", "--no-block", "matrix-nginx-fallback.service", accepted=None)
+        raise
+    remove(host.path(BUNDLED))
+    remove(host.path(FALLBACK))
+    host.systemctl("daemon-reload")
+    remove(host.path(PENDING))
+    log("nginx runs the apt binary")
+
+
+def install_recovery(host):
+    """This helper and its fallback unit, also on a machine an older release switched."""
+    with open(os.path.abspath(__file__), "rb") as source:
+        helper = source.read()
+    changed = False
+    for path, data, mode in ((HELPER, helper, 0o755), (FALLBACK, FALLBACK_TEXT.encode(), 0o644)):
+        if read_file(host.path(path), MAX_BYTES, host.production) != data:
+            write_file(host.path(path), data, mode)
+            changed = True
+    return changed
+
+
+def use_bundled(host, binary, recovering=lambda: False):
+    """`recovering`: nginx is down through a failed switch, so HTTPS has nothing to lose."""
+    if binary == read_file(host.path(BUNDLED), MAX_BYTES, host.production) and host.running(BUNDLED) \
+            and read_file(host.path(DROP_IN), 64 * 1024, host.production) == DROP_IN_TEXT.encode():
+        if install_recovery(host):
+            host.systemctl("daemon-reload")
+        remove(host.path(PENDING))
+        return
+    if not host.serves_https() and not recovering():
+        # Nothing to compare the new binary with, and possibly an operator's choice.
+        log("switch skipped: nginx does not serve HTTPS")
+        return
+    candidate = DIRECTORY + "/.matrix-nginx-candidate"
+    write_file(host.path(candidate), binary, 0o755)
+    try:
+        host.test(candidate)
+    except (SwitchError, OSError, subprocess.SubprocessError):
+        remove(host.path(candidate))
+        raise SwitchError("the bundled nginx rejects this configuration; nginx is unchanged") from None
+    try:
+        os.replace(host.path(candidate), host.path(BUNDLED))
+        install_recovery(host)
+        os.makedirs(os.path.dirname(host.path(DROP_IN)), 0o755, exist_ok=True)
+        write_file(host.path(DROP_IN), DROP_IN_TEXT.encode(), 0o644)
+        host.restart(BUNDLED)
+    except (SwitchError, OSError, subprocess.SubprocessError) as error:
+        log("returning to the apt binary: " + (str(error) if isinstance(error, SwitchError) else type(error).__name__))
+        use_apt(host)
+        raise SwitchError("the bundled nginx was not kept") from None
+    remove(host.path(PENDING))
+    log("nginx runs the bundled binary")
+
+
+def main(action, host):
+    if host.production and os.geteuid() != 0:
+        raise SwitchError("root is required", 64)
+    if not host.managed():
+        log("skipped: not a platform-managed machine")
+        return
+    held = lock(host, 200 if action == "fallback" else 0)
+    try:
+        selected = os.path.lexists(host.path(DROP_IN))
+        binary = read_file(host.path(SOURCE), MAX_BYTES, host.production) if action == "update" else None
+        pending = os.path.lexists(host.path(PENDING))
+
+        def recovering():
+            # Down through a failure of ours, not an operator's stop or mask (those leave it inactive).
+            return pending or (selected and host.systemctl("is-active", "nginx", accepted=None) == "failed")
+
+        if pending:
+            # An earlier return to apt did not finish.
+            try:
+                host.test(APT)
+                use_apt(host)
+                selected = pending = False
+            except (SwitchError, OSError, subprocess.SubprocessError):
+                if binary is None:
+                    raise
+                log("apt nginx did not take over; trying the installed bundle's nginx")
+        if action == "update":
+            if binary is not None:
+                use_bundled(host, binary, recovering)
+            elif selected:
+                if not host.serves_https() and not recovering():
+                    log("return to apt deferred: nginx is off")
+                    return
+                # A rollback to a bundle without nginx keeps the binary that serves
+                # HTTPS until apt's nginx accepts the configuration.
+                try:
+                    host.test(APT)
+                except (SwitchError, OSError, subprocess.SubprocessError):
+                    raise SwitchError("apt nginx rejects this configuration; nginx is unchanged") from None
+                use_apt(host)
+        elif selected and (action == "apt" or host.systemctl("is-active", "nginx", accepted=None) == "failed"):
+            # When apt's nginx rejects the configuration too, the binary is not the cause.
+            host.test(APT)
+            use_apt(host)
+    finally:
+        os.close(held)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("update", "apt", "fallback"),
+                        help="update: follow the installed bundle; apt: use the apt binary until the next host update")
+    parser.add_argument("--root", default="/")
+    parser.add_argument("--https-port", type=int, default=443)
+    options = parser.parse_args()
+    try:
+        if not os.path.isabs(options.root):
+            raise SwitchError("--root must be absolute", 64)
+        main(options.action, Host(options.root, options.https_port))
+    except SwitchError as error:
+        log(str(error))
+        sys.exit(error.status)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        log("failed: " + type(error).__name__)
+        sys.exit(1)

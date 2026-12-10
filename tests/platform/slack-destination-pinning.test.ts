@@ -19,4 +19,15 @@ describe("production Slack durable destination routing",()=>{
   await expect(options.dispatch({...input as object,destination,signal:AbortSignal.timeout(1000)} as never)).rejects.toThrow(/Slack (?:destination changed|home unavailable)/);
   expect(fetchImpl).not.toHaveBeenCalled();
  });
+ it("keeps Slack API credentials off the customer VPS connection pool",async()=>{
+  const calls:unknown[]=[];
+  vi.stubGlobal("fetch",vi.fn(async(_input:unknown,init?:{dispatcher?:unknown})=>{calls.push(init?.dispatcher);return Response.json({allowed:true});}));
+  try{
+   const vpsPool={} as never;
+   await bootstrapPlatformSlack({env,db:{kysely:{}} as never,platformSecret:"a".repeat(64),platformJwtSecret:"j".repeat(64),collaboration:{organizations:{},repository:{}} as never,customerVpsProxyDispatcher:vpsPool});
+   const apiFetch=(createSlackApp.mock.calls[0][0] as {fetchImpl?:typeof fetch}).fetchImpl??fetch;
+   await apiFetch("https://slack.com/api/oauth.v2.access",{method:"POST",signal:AbortSignal.timeout(1000)});
+   expect(calls).toEqual([undefined]);
+  }finally{vi.unstubAllGlobals();}
+ });
 });

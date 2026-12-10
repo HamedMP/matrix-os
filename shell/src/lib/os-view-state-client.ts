@@ -1,9 +1,11 @@
+import { randomUUID } from "@matrix-os/ui/random-uuid";
 import {
   LegacyDesktopImportSchema,
   OsViewStateResponseSchema,
   createDefaultOsViewDocument,
   mergeOsViewStatePatch,
   rebaseOsViewStatePatch,
+  type OsViewDesktopIcon,
   type OsViewStatePatch,
   type OsViewStateResponse,
   type OsViewMode,
@@ -25,7 +27,7 @@ export class OsViewStateConflictExhaustedError extends Error {
 }
 
 function mutationId(): string {
-  return `osvm_${crypto.randomUUID().replaceAll("-", "")}`;
+  return `osvm_${randomUUID().replaceAll("-", "")}`;
 }
 
 async function requestState(gatewayUrl: string, signal?: AbortSignal): Promise<OsViewStateResponse> {
@@ -116,15 +118,25 @@ async function sendPatch(
 export function patchWebOsViewState(
   gatewayUrl: string,
   patch: OsViewStatePatch,
+  /** The desktop icons `patch.desktop.icons` was made from. Only the change from them is saved,
+   *  so icons another client saved meanwhile survive even when the write meets no conflict. */
+  desktopIconsMadeFrom?: OsViewDesktopIcon[],
 ): Promise<void> {
   const id = mutationId();
   const write = async () => {
-    let base = cached?.gatewayUrl === gatewayUrl ? cached.state : {
+    const known = cached?.gatewayUrl === gatewayUrl;
+    let base = known && cached ? cached.state : {
       revision: 1,
       document: createDefaultOsViewDocument(),
       updatedAt: new Date(0).toISOString(),
     };
-    let pendingPatch = patch;
+    let pendingPatch = known && desktopIconsMadeFrom && patch.desktop?.icons
+      ? rebaseOsViewStatePatch(
+        { ...base.document, desktop: { ...base.document.desktop, icons: desktopIconsMadeFrom } },
+        base.document,
+        patch,
+      )
+      : patch;
     let conflictRebaseAttempts = 0;
     while (true) {
       const result = await sendPatch(gatewayUrl, base, pendingPatch, id);
@@ -151,6 +163,11 @@ export function patchWebOsViewState(
     console.warn("[os-view-state] mutation queue recovered:", error instanceof Error ? error.name : "UnknownError");
   });
   return pending;
+}
+
+/** The desktop icons the gateway last confirmed for this computer, or null when none are known. */
+export function confirmedWebOsViewDesktopIcons(gatewayUrl: string): OsViewStateResponse["document"]["desktop"]["icons"] | null {
+  return cached?.gatewayUrl === gatewayUrl ? cached.state.document.desktop.icons.map((icon) => ({ ...icon })) : null;
 }
 
 export function resetWebOsViewStateClientForTests(): void {

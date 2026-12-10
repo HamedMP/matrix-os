@@ -11,6 +11,18 @@ const scripts = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'ut
 const runs = (job: Job) => job.steps.map(step => step.run ?? '').join('\n');
 
 describe('fast CI preserves validation while removing serialized work', () => {
+  it('routes the required archive journey to built Electron instead of the general web lane', () => {
+    const steps = workflow.jobs.e2e.steps;
+    const file = 'tests/e2e/desktop/chat-archive-feedback.e2e.test.ts';
+    const general = steps.find(step => step.name === 'Run E2E tests')!;
+    expect(general.if).toContain("matrix.lane == 'general'");
+    expect(general.run).toContain(`--exclude ${file}`);
+    const build = steps.findIndex(step => step.name === 'Build Desktop for Electron E2E');
+    const journey = steps.findIndex(step => step.run?.includes(file) && step.if?.includes("matrix.lane == 'electron'"));
+    expect(journey).toBeGreaterThan(build);
+    expect(steps[journey]?.env?.MATRIX_DESKTOP_E2E_REQUIRED).toBe('1');
+    expect(steps[journey]?.run).toContain('xvfb-run --auto-servernum bun run test:e2e:run');
+  });
   it('installs browsers on the prepared pool or a supported pinned Ubuntu release', () => {
     // Browser installs must never fall through to ubuntu-latest's unsupported
     // image. The pool selector and its actual emitted fallback are exercised
@@ -53,7 +65,7 @@ describe('fast CI preserves validation while removing serialized work', () => {
     for (const id of ['unit', 'e2e', 'sync-client', 'shell-production-build', 'funded-postgres', 'funded-host-root']) {
       expect(gate.needs).toContain(id);
     }
-    expect(workflow.concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' }}");
+    expect(workflow.concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') }}");
   });
 
   it('builds prerequisites once in each funded and E2E job before direct test execution', () => {
@@ -97,6 +109,16 @@ describe('fast CI preserves validation while removing serialized work', () => {
     expect(steps[sharing]?.if).toContain("matrix.lane == 'electron'");
     expect(steps[sharing]?.env?.MATRIX_DESKTOP_E2E_REQUIRED).toBe('1');
     expect(steps[sharing]?.run).toBe('xvfb-run --auto-servernum bun run test:e2e:run -- tests/e2e/desktop/app-org-sharing.e2e.test.ts');
+  });
+
+  it('runs the built installed app window journey in Electron CI', () => {
+    const steps = workflow.jobs.e2e.steps;
+    const build = steps.findIndex(step => step.name === 'Build Desktop for Electron E2E');
+    const installed = steps.findIndex(step => step.name === 'Run required Desktop installed app windows');
+    expect(installed).toBeGreaterThan(build);
+    expect(steps[installed]?.if).toContain("matrix.lane == 'electron'");
+    expect(steps[installed]?.env?.MATRIX_DESKTOP_E2E_REQUIRED).toBe('1');
+    expect(steps[installed]?.run).toBe('xvfb-run --auto-servernum bun run test:e2e:run -- tests/e2e/desktop/installed-app-window.e2e.test.ts');
   });
 
   it('allows browser setup and general E2E execution to finish within the job budget', () => {

@@ -7,6 +7,7 @@ import appServerContract from "../../packages/gateway/src/coding-agents/codex-ap
 import { codexContractStatus } from "../../packages/gateway/src/coding-agents/codex-contract-version.js";
 import { codexTerminalFailureReason } from "../../packages/gateway/src/coding-agents/codex-terminal-failure.mjs";
 import { codexProtocolMethodDigest, verifyCodexProviderContracts } from "../../scripts/lib/codex-provider-contract-check.mjs";
+import { codex0172ServerDigests } from "../fixtures/codex-0172/server-protocol-digests.js";
 
 const execBytes = readFileSync(new URL("../fixtures/codex-0158/exec-events.rs", import.meta.url));
 const schemaBytes = gunzipSync(readFileSync(new URL("../fixtures/codex-0165/app-server-schema-0165.json.gz", import.meta.url)));
@@ -20,6 +21,7 @@ const historicalAppServerContract = {
   latestVerifiedVersion: "0.165.0",
   requiredServerProtocolSchemaDigests: {
     ...appServerContract.requiredServerProtocolSchemaDigests,
+    "item/tool/call": codex0172ServerDigests["item/tool/call"],
     "item/commandExecution/requestApproval": "ef803ac64161397389bc35428803c3ec8dcc94757c93d758a9fdf0ae6b5a944f",
     "mcpServer/elicitation/request": "d164b1519690cfb0b5f353c8e6eb37087f720e7dcd81df4c145bc964f9416d05",
     "item/started": "554ed510ef9adc011a14b1d0045b2741c536a0f6a4728b07723537c31f088cb5",

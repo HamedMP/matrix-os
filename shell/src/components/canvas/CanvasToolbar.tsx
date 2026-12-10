@@ -2,8 +2,9 @@
 
 import { useCanvasTransform, ZOOM_MIN, ZOOM_MAX } from "@/hooks/useCanvasTransform";
 import type { GettingStartedDestination } from "../onboarding/GettingStartedPopover";
-import { useWindowManager } from "@/hooks/useWindowManager";
 import { useCanvasLabels } from "@/stores/canvas-labels";
+import { addCanvasLabelAtViewportCenter, fitAllCanvasWindows } from "./canvas-view-actions";
+import { CanvasStudioTools, type CanvasStudioActions } from "./CanvasStudioControls";
 import { Minus, Plus, Maximize, Type, LayoutGrid, Grid3X3, MousePointer, Hand, Eye, EyeOff, EllipsisIcon, CheckIcon } from "@/lib/hugeicons";
 import { useDotGrid } from "../DotGrid";
 import { useCanvasSettings } from "@/stores/canvas-settings";
@@ -19,17 +20,61 @@ interface CanvasToolbarProps {
   onOpenSettings?: (section: WebDesktopSettingsSection) => void;
   onOpenFirstWork?: (destination?: GettingStartedDestination) => void;
   onOpenCommandPalette?: () => void;
+  /** Figma 8.6 (WS-9, `studio_v2_ws9`): canvas tools and zoom move onto the board; the top bar keeps the switcher and shell controls. */
+  studio?: boolean;
 }
 
-export function CanvasToolbar({ onOpenSettings = () => {}, onOpenFirstWork = () => {}, onOpenCommandPalette = () => {} }: CanvasToolbarProps = {}) {
+export function CanvasToolbar({ onOpenSettings = () => {}, onOpenFirstWork = () => {}, onOpenCommandPalette = () => {}, studio = false }: CanvasToolbarProps = {}) {
   const mode = useDesktopMode(state => state.mode);
   const setMode = useDesktopMode(state => state.setMode);
+  const controls = (
+    <WebDesktopControls onOpenSettings={onOpenSettings} onOpenCommandPalette={onOpenCommandPalette} onOpenFirstWork={onOpenFirstWork} onOpenSupport={() => { void openShellSupport(); }} />
+  );
+  if (studio) {
+    return (
+      <>
+        <DesktopViewMenu mode={mode} onModeChange={setMode} onShowDesktop={() => showWebDesktop()} />
+        <div className="min-w-0 flex-1" />
+        {controls}
+      </>
+    );
+  }
+  return <CanvasTopBarTools mode={mode} setMode={setMode} controls={controls} />;
+}
+
+/** Figma 8.6 tool pill on the board, fed from the canvas settings and labels stores. */
+export function CanvasStudioBoardTools(actions: CanvasStudioActions) {
+  const navMode = useCanvasSettings((s) => s.navMode);
+  const toggleNavMode = useCanvasSettings((s) => s.toggleNavMode);
+  const showTitles = useCanvasSettings((s) => s.showTitles);
+  const toggleShowTitles = useCanvasSettings((s) => s.toggleShowTitles);
+  const createLabel = useCanvasLabels((s) => s.createLabel);
+  return (
+    <CanvasStudioTools
+      {...actions}
+      panning={navMode === "grab"}
+      onToggleNavMode={toggleNavMode}
+      showTitles={showTitles}
+      onToggleShowTitles={toggleShowTitles}
+      onAddLabel={() => addCanvasLabelAtViewportCenter(createLabel)}
+    />
+  );
+}
+
+function CanvasTopBarTools({
+  mode,
+  setMode,
+  controls,
+}: {
+  mode: ReturnType<typeof useDesktopMode.getState>["mode"];
+  setMode: ReturnType<typeof useDesktopMode.getState>["setMode"];
+  controls: React.ReactNode;
+}) {
   const zoom = useCanvasTransform((s) => s.zoom);
   const zoomIn = useCanvasTransform((s) => s.zoomIn);
   const zoomOut = useCanvasTransform((s) => s.zoomOut);
   const setZoom = useCanvasTransform((s) => s.setZoom);
   const resetZoom = useCanvasTransform((s) => s.resetZoom);
-  const fitAll = useCanvasTransform((s) => s.fitAll);
   const gridEnabled = useDotGrid((s) => s.enabled);
   const toggleGrid = useDotGrid((s) => s.toggle);
   const navMode = useCanvasSettings((s) => s.navMode);
@@ -37,26 +82,9 @@ export function CanvasToolbar({ onOpenSettings = () => {}, onOpenFirstWork = () 
   const showTitles = useCanvasSettings((s) => s.showTitles);
   const toggleShowTitles = useCanvasSettings((s) => s.toggleShowTitles);
 
-  const onFitAll = () => {
-    const windows = useWindowManager.getState().windows.filter((w) => !w.minimized);
-    const cRect = useCanvasTransform.getState().containerRect;
-    fitAll(
-      windows.map((w) => ({ x: w.x, y: w.y, width: w.width, height: w.height })),
-      cRect?.width ?? window.innerWidth,
-      cRect?.height ?? window.innerHeight,
-    );
-  };
-
   const createLabel = useCanvasLabels((s) => s.createLabel);
-  const screenToCanvas = useCanvasTransform((s) => s.screenToCanvas);
-
-  const onAddLabel = () => {
-    const cRect = useCanvasTransform.getState().containerRect;
-    const cx = (cRect?.left ?? 0) + (cRect?.width ?? window.innerWidth) / 2;
-    const cy = (cRect?.top ?? 0) + (cRect?.height ?? window.innerHeight) / 2;
-    const center = screenToCanvas(cx, cy);
-    createLabel("Label", center.x, center.y);
-  };
+  const onFitAll = fitAllCanvasWindows;
+  const onAddLabel = () => addCanvasLabelAtViewportCenter(createLabel);
 
   const onSliderChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setZoom(parseFloat(e.target.value));
@@ -243,7 +271,7 @@ export function CanvasToolbar({ onOpenSettings = () => {}, onOpenFirstWork = () 
 
       <div className="h-4 w-px shrink-0 bg-border" />
       </div>
-      <WebDesktopControls onOpenSettings={onOpenSettings} onOpenCommandPalette={onOpenCommandPalette} onOpenFirstWork={onOpenFirstWork} onOpenSupport={() => { void openShellSupport(); }} />
+      {controls}
     </>
   );
 }

@@ -2,7 +2,8 @@
 // app consumes (specs/094-electron-macos-shell/contracts/gateway-contract.md).
 // Device auth approves instantly; one project with tasks; one fake zellij echo
 // session with sequence-numbered output; scripted kernel stream.
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { randomUUID } from "node:crypto";
+import { createServer, type IncomingMessage, type RequestListener, type Server, type ServerResponse } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import { resolve } from "node:path";
 import { readBuildSource } from "../../../../scripts/release/build-source.mjs";
@@ -48,6 +49,10 @@ export interface StubGateway {
 }
 
 export interface StubGatewayOptions {
+  /** Serve one app through the owner launch path: catalog path, session token, and its page. */
+  installedApp?: { slug: string; title: string };
+  /** Serve real Files endpoints behind the isolated fixture's bearer check. */
+  ownerFiles?: RequestListener;
   appSharing?: {
     appId: string;
     organizationId: string;
@@ -666,7 +671,8 @@ export async function startStubGateway(options: StubGatewayOptions = {}): Promis
     deletedConversationIds: [],
     kernelConnections: 0,
   };
-  let currentToken = TOKEN;
+  const initialToken = options.ownerFiles ? randomUUID() : TOKEN;
+  let currentToken = initialToken;
   const organizationManagement = options.organizationManagement ? structuredClone(options.organizationManagement) : null;
   let appReadinessChecked = false;
   let appShareActive = false;
@@ -674,7 +680,7 @@ export async function startStubGateway(options: StubGatewayOptions = {}): Promis
   const terminalOutputSequences: Record<string, number> = {};
   let createdHermesConversation = false;
   const hermesConversationContexts = new Map<string, Map<string, string>>([
-    [TOKEN, new Map()],
+    [initialToken, new Map()],
     [REVIEW_TOKEN, new Map()],
   ]);
   const busyHermesConversations = new Set<string>();
@@ -717,7 +723,7 @@ export async function startStubGateway(options: StubGatewayOptions = {}): Promis
       state.tokenRequests += 1;
       await readBody(req);
       json(res, 200, {
-        accessToken: TOKEN,
+        accessToken: initialToken,
         expiresAt: Date.now() + 3_600_000,
         userId: options.identity?.userId ?? "user-1",
         handle: options.identity?.handle ?? "neo",
@@ -748,10 +754,23 @@ export async function startStubGateway(options: StubGatewayOptions = {}): Promis
       return;
     }
 
+    // The launch URL is a session-token capability, not a bearer route.
+    if (options.installedApp && req.method === "GET" && path === `/apps/${options.installedApp.slug}/`) {
+      if (url.searchParams.get("launch") !== "stub-launch") { json(res, 403, { error: "forbidden" }); return; }
+      html(res, 200, `<!doctype html><html><head><title>${options.installedApp.title} page</title></head>`
+        + `<body><h1>${options.installedApp.title} app</h1></body></html>`);
+      return;
+    }
+
     // Everything below requires the bearer header (verifies header injection).
     const syntheticOrganizationRoute = organizationManagement && path.startsWith("/api/organizations");
     if (req.headers.authorization !== `Bearer ${currentToken}` && !syntheticOrganizationRoute) {
       json(res, 401, { error: "unauthorized" });
+      return;
+    }
+
+    if (options.ownerFiles && path.startsWith("/api/files/")) {
+      options.ownerFiles(req, res);
       return;
     }
 
@@ -1433,12 +1452,21 @@ export async function startStubGateway(options: StubGatewayOptions = {}): Promis
       });
       return;
     }
+    if (options.installedApp && req.method === "POST" && path === `/api/apps/${options.installedApp.slug}/session-token`) {
+      await readBody(req);
+      json(res, 200, { launchUrl: `/apps/${options.installedApp.slug}/?launch=stub-launch`, expiresAt: Date.now() + 120_000 });
+      return;
+    }
     if (path === "/api/apps") {
+      const apps: Array<Record<string, unknown>> = [
+        { slug: "notes", name: "Notes", category: "productivity" },
+        { slug: "pomodoro", name: "Pomodoro", category: "productivity" },
+        // An app the owner built: Matrix default apps cannot start sharing.
+        { slug: "team-tracker", name: "Team Tracker", category: "productivity" },
+      ];
       json(res, 200, {
-        apps: [
-          { slug: "notes", name: "Notes", category: "productivity" },
-          { slug: "pomodoro", name: "Pomodoro", category: "productivity" },
-        ],
+        apps: apps.map((app) => app.slug === options.installedApp?.slug
+          ? { ...app, path: `/files/apps/${app.slug}/index.html` } : app),
       });
       return;
     }

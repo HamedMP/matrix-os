@@ -3,7 +3,9 @@ import React from "react";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import type {BotInteraction,RoutineChatOriginView} from "@matrix-os/contracts";
-import type {ChatAgentClient} from "@matrix-os/ui";
+import type {CanonicalChatInvalidation,ChatAgentClient} from "@matrix-os/ui";
+import { createApiClient } from "@desktop/renderer/src/lib/api";
+import { createCanonicalChatClient } from "@desktop/renderer/src/lib/canonical-chat-client";
 import {nativeScheduledMessageFixture} from "../helpers/native-scheduled-message-fixture";
 beforeEach(() => vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }));
 afterEach(()=>{cleanup();vi.clearAllMocks();vi.unstubAllGlobals();});
@@ -24,6 +26,56 @@ it("keeps ordinary Electron scheduling conversational without a persistent creat
  const {SourceChatRoutines}=await import("../../desktop/src/renderer/src/features/chat/SourceChatRoutines");const {chat,client,get}=fixture();
  render(<SourceChatRoutines client={client} chat={chat} ordinary revision={0} {...transcript}/>);await waitFor(()=>expect(get).toHaveBeenCalled());
  expect(screen.queryByRole("button",{name:"Persistent task"})).toBeNull();expect(desktopHandoff.destination).not.toHaveBeenCalled();
+});
+it("keeps the Electron source-read cooldown when the same Chat temporarily loses eligibility", async () => {
+ const { SourceChatRoutines } = await import("../../desktop/src/renderer/src/features/chat/SourceChatRoutines");
+ const { chat, client, get } = fixture();
+ get.mockRejectedValueOnce(Object.assign(new Error("limited"), { httpStatus: 429 }));
+ const identity = { computer: "fixture", owner: "owner" };
+ vi.useFakeTimers();
+ try {
+  const card = render(<SourceChatRoutines client={client} chat={chat} ordinary revision={0} identity={identity} {...transcript} />);
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(get).toHaveBeenCalledTimes(1);
+  card.rerender(<SourceChatRoutines client={client} chat={chat} ordinary={false} revision={1} identity={identity} {...transcript} />);
+  card.rerender(<SourceChatRoutines client={client} chat={chat} ordinary revision={2} identity={identity} {...transcript} />);
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(get).toHaveBeenCalledTimes(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(get).toHaveBeenCalledTimes(2);
+ } finally { cleanup(); vi.useRealTimers(); }
+});
+it("shows the first approval after Electron loses the response body without a second event", async () => {
+ const { SourceChatRoutines } = await import("../../desktop/src/renderer/src/features/chat/SourceChatRoutines");
+ const { chat, get } = fixture(true);
+ const pending = await get();
+ const interrupted = new Response(new ReadableStream<Uint8Array>({
+  start: controller => controller.enqueue(new TextEncoder().encode('{"pending":[')),
+  pull: controller => controller.error(new TypeError("connection lost during body read")),
+ }), { headers: { "content-type": "application/json" } });
+ const fetchFn = vi.fn().mockResolvedValueOnce(Response.json({ ...pending, pending: [] }))
+  .mockResolvedValueOnce(interrupted).mockResolvedValueOnce(Response.json(pending));
+ const api = createApiClient({ baseUrl: "https://fixture.test", getRuntimeSlot: () => "primary", fetchFn });
+ const client = createCanonicalChatClient(api).agents;
+ let invalidate!: (event: CanonicalChatInvalidation) => void;
+ const events = { subscribe: (listener: typeof invalidate) => { invalidate = listener; return { dispose() {} }; } };
+ vi.useFakeTimers();
+ try {
+  render(<SourceChatRoutines client={client} chat={chat} ordinary events={events} {...transcript} />);
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+  expect(fetchFn).toHaveBeenCalledTimes(1);
+  await act(async () => {
+   invalidate({ type: "chat.changed", chatId: chat.id, cursor: 1, revision: 1, eventType: "interaction.requested" });
+   await vi.advanceTimersByTimeAsync(4_999);
+  });
+  expect(fetchFn).toHaveBeenCalledTimes(2);
+  expect(interrupted.bodyUsed).toBe(true);
+  expect(screen.queryByRole("region", { name: "Schedule Morning brief" })).toBeNull();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(screen.getByRole("region", { name: "Schedule Morning brief" })).toBeTruthy();
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(fetchFn).toHaveBeenCalledTimes(3);
+ } finally { cleanup(); vi.useRealTimers(); }
 });
 it("does not open the old source browser if the Electron approval unmounts during Computer lookup",async()=>{
  const {SourceChatRoutines}=await import("../../desktop/src/renderer/src/features/chat/SourceChatRoutines");

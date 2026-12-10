@@ -37,13 +37,19 @@ function fixture(child = new IdleChild(), settings = {}) {
 }
 
 describe("private native Claude idle recovery", () => {
-  it("marks a protected phase checkpoint and only resumes it on the same live protected child", async () => {
+  it.each(["current", "eng-567", "original"] as const)("marks a %s protected phase checkpoint and resumes only its exact child", async version => {
     const f = fixture();
     const spawnFn = vi.fn(() => new NativeChild());
     const adapter = createClaudeChatProviderAdapter({
       homePath: "/owner", nativeSessions: f.pool, spawnFn,
       resolveNativeProtocol: async () => ({ command: "/qualified/claude", qualified: true }),
-      resolveSessionSource: async () => ({ fingerprint: "source_a", schedulingAllowed: true }),
+      resolveSessionSource: async () => ({
+        fingerprint: version === "current" ? "source_a" : "source_current", schedulingAllowed: true,
+        legacy: [
+          { fingerprint: version === "eng-567" ? "source_a" : "source_eng567", args: [] },
+          { fingerprint: version === "original" ? "source_a" : "source_original", args: [] },
+        ],
+      }),
       resolveCredentialEnv: async () => ({ HOME: "/owner", ANTHROPIC_API_KEY: "key" }),
     });
     const turn = input("run_followup");
@@ -218,9 +224,23 @@ describe("private native Claude idle recovery", () => {
     }
   });
 
-  it("stops an adjacent native version even if it acknowledges hooks and MCP", async () => {
+  it.each(["2.1.334", "2.1.400"])("restores an idle session on later reviewed-family build %s", async version => {
     const f = fixture();
-    f.child.version = "2.1.316";
+    f.child.version = version;
+    try {
+      await f.pool.restoreIdle(f.restore);
+      f.child.prompt("due", tickId, prompt);
+      await ready();
+      expect(f.child.kill).not.toHaveBeenCalled();
+      expect(f.admitRecoveredPhase).toHaveBeenCalledOnce();
+    } finally {
+      await f.pool.close();
+    }
+  });
+
+  it.each(["2.1.316", "2.2.0", "garbage"])("stops native version %s even if it acknowledges hooks and MCP", async version => {
+    const f = fixture();
+    f.child.version = version;
     try {
       await expect(f.pool.restoreIdle(f.restore)).rejects.toThrow();
       expect(f.child.kill).toHaveBeenCalledWith("SIGTERM");

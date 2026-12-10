@@ -11,9 +11,11 @@ on:
     types: [opened, ready_for_review, synchronize, reopened]
 
 concurrency:
-  # A new PR head cancels its older run. Main, merge-queue and manual runs each keep their own group.
-  group: ci-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # A new PR head cancels its older run, and a new manual run on a branch other than main cancels
+  # that branch's older manual run. PR refs (refs/pull/N/merge) never equal branch refs, so the two
+  # never cancel each other. Main pushes, main manual runs and merge-queue runs keep a group per SHA.
+  group: ci-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') && 'dispatch' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') }}
 
 permissions:
   actions: read
@@ -129,6 +131,8 @@ jobs:
         id: runner
         env:
           POOL_HEARTBEAT: ${{ vars.MATRIX_CI_POOL_HEARTBEAT }}
+          # Reads this run attempt's start time, when `vars` was resolved.
+          GITHUB_TOKEN: ${{ github.token }}
           # Fork PR code never reaches the self-hosted pool.
           EVENT_NAME: ${{ github.event_name }}
           HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
@@ -325,7 +329,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ needs.changes.outputs.source_sha }}
+          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -333,6 +337,15 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
+
+      - name: Verify the individual PR layer base
+        id: layer-base
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REVIEW_BASE_SHA: ${{ needs.changes.outputs.review_base_sha }}
+        run: node scripts/ci/pr-size-base.mjs
 
       - name: Enforce the 50-file / 3000-addition PR limit
         env:
@@ -433,6 +446,8 @@ jobs:
           node-version: 20
           cache: pnpm
 
+      # This Node 20 package lane never launches Electron. Electron 42+ has no
+      # install-time download, so the install stays binary-free by default.
       - run: pnpm install --frozen-lockfile
         if: needs.changes.outputs.should_run == 'true'
 
@@ -569,7 +584,7 @@ jobs:
     if: always() && !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.should_run == 'true')
     runs-on: ubuntu-latest
     # Leave room for the remaining PostgreSQL runner's 240s cap and cleanup
-    # after the funded, routine CLI, and built process tests.
+    # after the funded tests. The routine suites run in routine-postgres.
     timeout-minutes: 30
     services:
       postgres:
@@ -627,6 +642,11 @@ jobs:
           : "${MATRIX_TEST_POSTGRES_URL:?Disposable PostgreSQL test URL required}"
           pnpm exec vitest run tests/gateway/bots/integration-grant-source-postgres.test.ts tests/gateway/bots/instantiation.test.ts tests/gateway/bots/matrix-bot-personality.test.ts tests/gateway/bots/funded-inference-timeout.test.ts tests/platform/canonical-phase-catalog-readiness.test.ts tests/platform/canonical-funding-expiry-projection.test.ts tests/gateway/canonical-phase-discovery.test.ts tests/platform/canonical-phase-postgres-cleanup.test.ts tests/gateway/company-brain-owner-data.test.ts --maxWorkers=1 --no-file-parallelism
 
+      - name: Agents orchestration races (approvals, wait graph, inbox, decisions, review cap)
+        run: |
+          : "${MATRIX_TEST_POSTGRES_URL:?Disposable PostgreSQL test URL required}"
+          pnpm exec vitest run tests/gateway/agents/postgres-concurrency.test.ts --maxWorkers=1 --no-file-parallelism
+
       - name: Preview Drive revocation and admission races
         run: |
           : "${MATRIX_TEST_POSTGRES_URL:?Disposable PostgreSQL test URL required}"
@@ -637,6 +657,75 @@ jobs:
           : "${MATRIX_TEST_POSTGRES_URL:?Disposable PostgreSQL test URL required}"
           pnpm exec vitest run tests/gateway/browser-approval-repository.test.ts --maxWorkers=1 --no-file-parallelism
 
+      - name: Gmail processing and qualified inference PostgreSQL races
+        run: node scripts/ci/gmail-postgres.mjs
+
+      - name: Verify metal background pass singleton on PostgreSQL
+        run: |
+          set -euo pipefail
+          : "${MATRIX_TEST_POSTGRES_URL:?Disposable PostgreSQL test URL required}"
+          pnpm exec vitest run tests/platform/metal-singleton.test.ts --maxWorkers=1 --no-file-parallelism
+
+      - name: Metal preview admission PostgreSQL races
+        run: |
+          set -euo pipefail
+          : "${MATRIX_TEST_POSTGRES_URL:?Disposable PostgreSQL test URL required}"
+          pnpm exec vitest run tests/platform/metal-preview-admission-postgres.test.ts --maxWorkers=1 --no-file-parallelism
+
+      - name: Qualify remaining real PostgreSQL suites
+        run: node scripts/ci/remaining-postgres.mjs
+
+      - name: Upload remaining PostgreSQL qualification
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: remaining-postgres-qualification
+          path: output/ci/remaining-postgres/*.json
+          if-no-files-found: error
+          retention-days: 7
+
+  routine-postgres:
+    name: Routine PostgreSQL
+    needs: changes
+    if: always() && !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.should_run == 'true')
+    runs-on: ubuntu-latest
+    # Routine CLI, lifecycle and built-process suites, split from funded-postgres
+    # so both PostgreSQL lanes run at once (about 10 minutes each on hosted).
+    timeout-minutes: 25
+    services:
+      postgres:
+        # ECR Public anonymous pulls hit "toomanyrequests: Data limit exceeded" on shared runner IPs,
+        # and a service container cannot fall back; Google's Docker Hub mirror is not pull-limited.
+        image: mirror.gcr.io/library/postgres:16
+        env:
+          POSTGRES_USER: matrix_test
+          POSTGRES_PASSWORD: matrix_test
+          POSTGRES_DB: matrix_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U matrix_test -d matrix_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      # Disposable service only; never use owner or production database secrets.
+      MATRIX_TEST_POSTGRES_URL: postgresql://matrix_test:matrix_test@127.0.0.1:5432/matrix_test
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.changes.outputs.source_sha }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.3"
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build test prerequisites once
+        run: bun run test:prepare
       - name: Routine migration and deployed-history PostgreSQL contracts
         run: |
           : "${MATRIX_TEST_POSTGRES_URL:?Disposable PostgreSQL test URL required}"
@@ -650,9 +739,11 @@ jobs:
       - name: Routine CLI PostgreSQL qualification
         env:
           MATRIX_ROUTINE_CLI_TEST_POSTGRES_URL: ${{ env.MATRIX_TEST_POSTGRES_URL }}
+        # One worker: with three on a 4-vCPU runner, about a third of runs failed
+        # on routine timing races (ENG-591). This lane runs beside funded-postgres.
         run: |
           : "${MATRIX_TEST_POSTGRES_URL:?Disposable PostgreSQL test URL required}"
-          pnpm exec vitest run --config vitest.routine-cli-integration.config.ts tests/gateway/bots/routine-cli-*.postgres.integration.ts --maxWorkers=1 --no-file-parallelism
+          pnpm exec vitest run --config vitest.routine-cli-integration.config.ts tests/gateway/bots/routine-cli-*.postgres.integration.ts --maxWorkers=1
 
       - name: Routine acceptance capture and preflight contracts
         run: node --test tests/gateway/bots/routine-acceptance-capture.test.mjs tests/gateway/bots/routine-acceptance-preflight.test.mjs
@@ -667,18 +758,6 @@ jobs:
           : "${MATRIX_TEST_POSTGRES_URL:?Disposable PostgreSQL test URL required}"
           : "${MATRIX_ROUTINE_PROCESS_BUILD:?Exact-source process artifact required}"
           pnpm exec vitest run tests/gateway/bots/routine-process-postgres.test.ts --maxWorkers=1 --no-file-parallelism
-
-      - name: Qualify remaining real PostgreSQL suites
-        run: node scripts/ci/remaining-postgres.mjs
-
-      - name: Upload remaining PostgreSQL qualification
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: remaining-postgres-qualification
-          path: output/ci/remaining-postgres/*.json
-          if-no-files-found: error
-          retention-days: 7
 
   collaboration-postgres:
     name: Collaboration PostgreSQL
@@ -764,7 +843,7 @@ jobs:
 
       - name: Run docs contract tests
         if: needs.changes.outputs.docs_contract_tests == 'true'
-        run: pnpm exec vitest run tests/repository/site-extraction.test.ts
+        run: pnpm exec vitest run tests/repository/site-extraction.test.ts tests/platform/matrix-dev-plugin.test.ts
 
   os-view-parity:
     name: OS View Parity
@@ -894,9 +973,16 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ runner.arch }}-node24-pnpm10.33.4-${{ hashFiles('pnpm-lock.yaml') }}
 
+      # Electron 42+ downloads its binary on first launch instead of in
+      # postinstall. Fetch it once here so parallel E2E files do not race the
+      # lazy download and a download failure is reported as its own step.
+      - name: Install Electron binary
+        if: needs.changes.outputs.should_run == 'true'
+        run: pnpm --dir desktop exec install-electron --no
+
       - name: Run E2E tests
         if: needs.changes.outputs.should_run == 'true' && matrix.lane == 'general'
-        run: bun run test:e2e:run
+        run: bun run test:e2e:run -- --exclude tests/e2e/desktop/chat-archive-feedback.e2e.test.ts
 
       - name: Qualify shared Browser profile persistence
         if: needs.changes.outputs.should_run == 'true' && matrix.lane == 'general'
@@ -945,6 +1031,18 @@ jobs:
           MATRIX_DESKTOP_E2E_REQUIRED: "1"
         run: xvfb-run --auto-servernum bun run test:e2e:run -- tests/e2e/desktop/app-org-sharing.e2e.test.ts
 
+      - name: Run required Desktop installed app windows
+        if: needs.changes.outputs.should_run == 'true' && matrix.lane == 'electron'
+        env:
+          MATRIX_DESKTOP_E2E_REQUIRED: "1"
+        run: xvfb-run --auto-servernum bun run test:e2e:run -- tests/e2e/desktop/installed-app-window.e2e.test.ts
+
+      - name: Run required Desktop installed app install
+        if: needs.changes.outputs.should_run == 'true' && matrix.lane == 'electron'
+        env:
+          MATRIX_DESKTOP_E2E_REQUIRED: "1"
+        run: xvfb-run --auto-servernum bun run test:e2e:run -- tests/e2e/desktop/installed-app-install.e2e.test.ts
+
       - name: Run required collaboration preview pair
         if: needs.changes.outputs.should_run == 'true' && matrix.lane == 'electron'
         env:
@@ -977,7 +1075,17 @@ jobs:
         if: needs.changes.outputs.should_run == 'true' && matrix.lane == 'electron'
         env:
           MATRIX_DESKTOP_E2E_REQUIRED: "1"
-        run: xvfb-run --auto-servernum bun run test:e2e:run -- tests/e2e/desktop/chat-large-transcript.e2e.test.ts
+          MATRIX_ROUTINE_ORIGIN_EVIDENCE_DIR: ${{ runner.temp }}/routine-origin-evidence
+        run: xvfb-run --auto-servernum bun run test:e2e:run -- tests/e2e/desktop/chat-large-transcript.e2e.test.ts tests/e2e/desktop/routine-origin-reliability.e2e.test.ts --maxWorkers=1 --no-file-parallelism
+
+      - name: Upload Electron Desktop routine source evidence
+        if: always() && needs.changes.outputs.should_run == 'true' && matrix.lane == 'electron'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: desktop-routine-origin-evidence
+          path: ${{ runner.temp }}/routine-origin-evidence
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload Electron Desktop large Chat evidence
         if: always() && needs.changes.outputs.should_run == 'true' && matrix.lane == 'electron'
@@ -1066,6 +1174,22 @@ jobs:
           MATRIX_DESKTOP_E2E_REQUIRED: "1"
         run: xvfb-run --auto-servernum bun run test:e2e:run -- tests/e2e/desktop/chat-title-layout.e2e.test.ts
 
+      - name: Run required Desktop Chat archive regression
+        if: needs.changes.outputs.should_run == 'true' && matrix.lane == 'electron'
+        env:
+          MATRIX_DESKTOP_E2E_REQUIRED: "1"
+          MATRIX_ARCHIVE_EVIDENCE_DIR: ${{ github.workspace }}/output/chat-archive-feedback
+        run: xvfb-run --auto-servernum bun run test:e2e:run -- tests/e2e/desktop/chat-archive-feedback.e2e.test.ts --maxWorkers=1
+
+      - name: Upload Desktop Chat archive evidence
+        if: always() && needs.changes.outputs.should_run == 'true' && matrix.lane == 'electron'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: desktop-chat-archive-evidence
+          path: output/chat-archive-feedback/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Upload Desktop Chat title evidence
         if: always() && needs.changes.outputs.should_run == 'true' && matrix.lane == 'electron'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
@@ -1128,6 +1252,8 @@ jobs:
             --env MATRIX_FUNDED_REPAIR_EXPECT_ARCH=x64 \
             --mount "type=bind,src=$PWD,dst=/work,readonly" \
             "$image" node /work/tests/deploy/customer-vps/funded-config-linux.mjs
+      - name: Execute support login repair scenarios without skipped cases
+        run: timeout --kill-after=10s 120s scripts/ci/run-support-login-repair-tests.sh sudo -n unshare -m
 
   native-stdout-linux:
     name: Native Stdout Linux
@@ -1149,10 +1275,41 @@ jobs:
       - name: Build real addons and exercise Linux native stdout
         run: timeout --kill-after=5s 120s bash scripts/ci/run-native-stdout-linux.sh
 
+  support-login-install:
+    name: Support Login Install (isolated)
+    needs: changes
+    if: always() && !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.should_run == 'true')
+    # Hosted on purpose: self-hosted pool containers cannot create the user and
+    # mount namespace this fixture needs, and the unit shards skip it there.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.changes.outputs.source_sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Allow user namespaces for the isolated install fixture
+        run: |
+          set -euo pipefail
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          unshare -Ur -m mount -t tmpfs tmpfs /etc
+      - name: Run fresh-boot support-login install scenarios without skips
+        env:
+          MATRIX_REQUIRE_ISOLATED_INSTALL_TESTS: "1"
+        run: pnpm exec vitest run tests/platform/support-access-bootstrap.test.ts
+
   ci-results:
     # The only required check. Drafts rename it so GitHub never treats a draft suite as passing.
     name: ${{ (github.event_name == 'pull_request' && github.event.pull_request.draft == true) && 'CI Draft (ignored)' || 'CI Results' }}
-    needs: [changes, typecheck, shell-production-build, patterns, pr-size, react-doctor, sync-client, agent-sdk-compatibility, unit, funded-postgres, collaboration-postgres, funded-host-root, native-stdout-linux, docs-contract, os-view-parity, e2e]
+    needs: [changes, typecheck, shell-production-build, patterns, pr-size, react-doctor, sync-client, agent-sdk-compatibility, unit, funded-postgres, routine-postgres, collaboration-postgres, funded-host-root, support-login-install, native-stdout-linux, docs-contract, os-view-parity, e2e]
     if: always() && !(github.event_name == 'pull_request' && github.event.pull_request.draft == true)
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -1173,8 +1330,10 @@ jobs:
           AGENT_SDK_COMPATIBILITY_RESULT: ${{ needs.agent-sdk-compatibility.result }}
           UNIT_RESULT: ${{ needs.unit.result }}
           FUNDED_POSTGRES_RESULT: ${{ needs.funded-postgres.result }}
+          ROUTINE_POSTGRES_RESULT: ${{ needs.routine-postgres.result }}
           COLLABORATION_POSTGRES_RESULT: ${{ needs.collaboration-postgres.result }}
           FUNDED_HOST_ROOT_RESULT: ${{ needs.funded-host-root.result }}
+          SUPPORT_LOGIN_INSTALL_RESULT: ${{ needs.support-login-install.result }}
           NATIVE_STDOUT_LINUX_RESULT: ${{ needs.native-stdout-linux.result }}
           DOCS_CONTRACT_RESULT: ${{ needs.docs-contract.result }}
           OS_VIEW_PARITY_RESULT: ${{ needs.os-view-parity.result }}
@@ -1202,8 +1361,10 @@ jobs:
             echo "| Agent SDK 0.3.251 Compatibility | $AGENT_SDK_COMPATIBILITY_RESULT |"
             echo "| Unit Tests | $UNIT_RESULT |"
             echo "| Funded Settlement PostgreSQL | $FUNDED_POSTGRES_RESULT |"
+            echo "| Routine PostgreSQL | $ROUTINE_POSTGRES_RESULT |"
             echo "| Collaboration PostgreSQL | $COLLABORATION_POSTGRES_RESULT |"
             echo "| Protected Funded Host Root Contracts | $FUNDED_HOST_ROOT_RESULT |"
+            echo "| Support Login Install | $SUPPORT_LOGIN_INSTALL_RESULT |"
             echo "| Native Stdout Linux | $NATIVE_STDOUT_LINUX_RESULT |"
             echo "| Docs Contract Tests | $DOCS_CONTRACT_RESULT |"
             echo "| OS View Parity | $OS_VIEW_PARITY_RESULT |"
@@ -1216,7 +1377,7 @@ jobs:
           fi
 
           failed=false
-          for result in "$CHANGES_RESULT" "$TYPECHECK_RESULT" "$SHELL_PRODUCTION_BUILD_RESULT" "$PATTERNS_RESULT" "$PR_SIZE_RESULT" "$REACT_DOCTOR_RESULT" "$SYNC_CLIENT_RESULT" "$AGENT_SDK_COMPATIBILITY_RESULT" "$UNIT_RESULT" "$FUNDED_POSTGRES_RESULT" "$COLLABORATION_POSTGRES_RESULT" "$FUNDED_HOST_ROOT_RESULT" "$NATIVE_STDOUT_LINUX_RESULT" "$DOCS_CONTRACT_RESULT" "$OS_VIEW_PARITY_RESULT" "$E2E_RESULT"; do
+          for result in "$CHANGES_RESULT" "$TYPECHECK_RESULT" "$SHELL_PRODUCTION_BUILD_RESULT" "$PATTERNS_RESULT" "$PR_SIZE_RESULT" "$REACT_DOCTOR_RESULT" "$SYNC_CLIENT_RESULT" "$AGENT_SDK_COMPATIBILITY_RESULT" "$UNIT_RESULT" "$FUNDED_POSTGRES_RESULT" "$ROUTINE_POSTGRES_RESULT" "$COLLABORATION_POSTGRES_RESULT" "$FUNDED_HOST_ROOT_RESULT" "$SUPPORT_LOGIN_INSTALL_RESULT" "$NATIVE_STDOUT_LINUX_RESULT" "$DOCS_CONTRACT_RESULT" "$OS_VIEW_PARITY_RESULT" "$E2E_RESULT"; do
             case "$result" in
               success|skipped) ;;
               *) failed=true ;;
@@ -1225,7 +1386,7 @@ jobs:
 
           # These lanes never skip for a source change, so a skip means it did not run.
           if [ "${SHOULD_RUN:-false}" = "true" ]; then
-            for result in "$FUNDED_POSTGRES_RESULT" "$COLLABORATION_POSTGRES_RESULT" "$FUNDED_HOST_ROOT_RESULT" "$NATIVE_STDOUT_LINUX_RESULT" "$UNIT_RESULT"; do
+            for result in "$FUNDED_POSTGRES_RESULT" "$ROUTINE_POSTGRES_RESULT" "$COLLABORATION_POSTGRES_RESULT" "$FUNDED_HOST_ROOT_RESULT" "$SUPPORT_LOGIN_INSTALL_RESULT" "$NATIVE_STDOUT_LINUX_RESULT" "$UNIT_RESULT"; do
               [ "$result" = "success" ] || failed=true
             done
           fi

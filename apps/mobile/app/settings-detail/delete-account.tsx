@@ -30,7 +30,10 @@ import {
   isDeletionScheduled,
   type AccountDeletionAction,
 } from "@/lib/account-deletion";
+import { accountDeletionGraceWords } from "@matrix-os/contracts/account-deletion-grace";
 import { saveAccountRecords } from "@/lib/account-records-file";
+
+const GRACE = accountDeletionGraceWords();
 import { useAccountDeletion, useAccountExport } from "@/lib/queries/use-account-deletion";
 import type { AccountDeletionStatus } from "@/lib/requests";
 
@@ -104,7 +107,7 @@ function DeletionDetails({ status, deletion }: { status: AccountDeletionStatus; 
     if (busy) return;
     Alert.alert(
       "Delete your account?",
-      "Your account, computers and personal data will be permanently removed after five days. Billing stops now and does not restart if you cancel.",
+      `Your account, computers and personal data will be permanently removed after ${GRACE.days}. Billing stops now and does not restart if you cancel.`,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -174,7 +177,7 @@ function StatusNotice({ status }: { status: AccountDeletionStatus }) {
         <NativeText style={styles.noticeBody}>
           {deadline
             ? `Your account, computers and personal data will be permanently removed after ${deadline}.`
-            : "Your account, computers and personal data will be permanently removed when the five-day grace period ends."}
+            : `Your account, computers and personal data will be permanently removed when the ${GRACE.adjective} grace period ends.`}
         </NativeText>
         <Spacer size="sm" />
         <NativeText style={styles.noticeBody}>
@@ -235,7 +238,7 @@ function Consequences() {
     <View style={styles.card}>
       <Consequence
         icon={Clock01Icon}
-        title="Deletion starts after five days"
+        title={`Deletion starts after ${GRACE.days}`}
         body="Your account, computers and personal data are then permanently removed. Final backup cleanup can take one more day."
       />
       <Consequence
@@ -245,7 +248,7 @@ function Consequences() {
       />
       <Consequence
         icon={ArrowTurnBackwardIcon}
-        title="You can cancel within five days"
+        title={`You can cancel within ${GRACE.days}`}
         body="Cancelling keeps your account, but it does not restart your subscription."
       />
       <Consequence

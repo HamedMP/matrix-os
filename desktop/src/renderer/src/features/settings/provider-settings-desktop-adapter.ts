@@ -8,12 +8,15 @@ import {
   TerminalWorkspaceIdSchema,
   FUNDED_AI_READINESS_TIMEOUTS,
   FUNDED_AI_CHECKOUT_TIMEOUT_MS,
+  FreeAiCreditUnavailableError,
+  MATRIX_FREE_AI_CREDIT_UNAVAILABLE,
   type ProviderSettingsMutation,
   type ProviderSettingsMutationResponse,
   type ProviderSettingsSnapshot,
   type ProviderHarnessKind,
+  type ProviderTerminalSignIn,
 } from "@matrix-os/contracts";
-import { githubDeveloperDisconnectCommand, openProviderAgentSetup, canonicalChatProviderCatalogPath, providerSettingsSnapshotPath, providerSettingsActionsPath, providerSettingsManagedCreditPath } from "@matrix-os/ui";
+import { readProviderSettingsStream, githubDeveloperDisconnectCommand, openProviderAgentSetup, canonicalChatProviderCatalogPath, providerSettingsSnapshotPath, providerSettingsActionsPath, managedCreditReadPath } from "@matrix-os/ui";
 import type {
   ProviderSettingsTransport,
   ProviderSettingsTransportErrorCode,
@@ -60,9 +63,18 @@ export function createDesktopProviderSettingsTransport(api: ApiClient): Omit<Pro
   mutate(mutation: ProviderSettingsMutation, signal: AbortSignal): Promise<ProviderSettingsMutationResponse>;
 } {
   return {
-    async getManagedCredit(signal) {
+    ...(typeof api.openStream === "function" && {
+      async getProgressiveSnapshot(signal: AbortSignal, show: (preview: ProviderSettingsSnapshot) => void) {
+        const lifetime = AbortSignal.any([signal, AbortSignal.timeout(150_000)]);
+        const response = await api.openStream(providerSettingsSnapshotPath(), {
+          accept: "text/event-stream", timeoutMs: 150_000, signal: lifetime,
+        });
+        return readProviderSettingsStream(response, lifetime, show);
+      },
+    }),
+    async getManagedCredit(signal, includeDailyCreditSpend = false) {
       try {
-        const value = await api.get<unknown>(providerSettingsManagedCreditPath, {
+        const value = await api.get<unknown>(managedCreditReadPath(includeDailyCreditSpend), {
           maxBytes: 16 * 1024, signal, timeoutMs: 10_000, cache: "no-store", omitErrorBody: true,
         });
         const parsed = ProviderManagedCreditObservationSchema.safeParse(value);
@@ -79,7 +91,7 @@ export function createDesktopProviderSettingsTransport(api: ApiClient): Omit<Pro
     async getSnapshot(signal, options = {}) {
       try {
         const value = await api.get<unknown>(providerSettingsSnapshotPath(options.refresh), {
-          maxBytes: MAX_RESPONSE_BYTES,
+          maxBytes: MAX_RESPONSE_BYTES, headers: { Accept: "application/json" },
           signal,
           timeoutMs: FUNDED_AI_READINESS_TIMEOUTS.rendererRequestMs,
         });
@@ -182,9 +194,11 @@ export async function openDesktopProviderAgentSetup(
   api: ApiClient,
   harness: ProviderHarnessKind,
   isIdentityCurrent: () => boolean,
+  terminalSignIn?: ProviderTerminalSignIn,
 ): Promise<boolean> {
   return openProviderAgentSetup({
     harness,
+    terminalSignIn,
     getCatalog: () => api.get(canonicalChatProviderCatalogPath(true, true), {
       maxBytes: MAX_RESPONSE_BYTES, timeoutMs: FUNDED_AI_READINESS_TIMEOUTS.rendererRequestMs,
       signal: AbortSignal.timeout(FUNDED_AI_READINESS_TIMEOUTS.rendererRequestMs),
@@ -242,6 +256,7 @@ export async function openAiCreditCheckout(input: {
   signal?: AbortSignal;
   isIdentityCurrent?: () => boolean;
 }): Promise<boolean> {
+  // Resolves false for any failure except a free owner's refusal, which rejects with FreeAiCreditUnavailableError.
   const timeout = AbortSignal.timeout(FUNDED_AI_CHECKOUT_TIMEOUT_MS);
   const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
   try {
@@ -260,6 +275,10 @@ export async function openAiCreditCheckout(input: {
     await openExternal(url);
     return true;
   } catch (error) {
+    // A free owner's refusal is a typed error the shared panel shows with fixed copy.
+    if (error instanceof AppError && error.httpStatus === 409 && error.detail === MATRIX_FREE_AI_CREDIT_UNAVAILABLE.code) {
+      throw new FreeAiCreditUnavailableError();
+    }
     console.warn("[ai-credit] Checkout unavailable:", error instanceof Error ? error.name : typeof error);
     return false;
   }

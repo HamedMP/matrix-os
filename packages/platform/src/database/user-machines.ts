@@ -1,4 +1,5 @@
 import { sql } from 'kysely';
+import type { SubstrateKind } from '@matrix-os/contracts';
 import { ordinaryMachinePredicate } from '../customer-vps-ordinary-machines.js';
 import type { NewUserMachine, PlatformDB, UserMachineRecord } from '../db.js';
 import {
@@ -37,6 +38,11 @@ export async function getUserMachine(db: PlatformDB, machineId: string): Promise
   return row ? mapUserMachine(row) : undefined;
 }
 
+// Applied only to owner-scoped default routing. Explicit slot and machine-token
+// lookups keep their original binding.
+const electedHostFirst = sql`EXISTS (SELECT 1 FROM workspace_hosts h
+  WHERE h.clerk_user_id = user_machines.clerk_user_id AND h.machine_id = user_machines.machine_id)`;
+
 export async function getActiveUserMachineByClerkId(
   db: PlatformDB,
   clerkUserId: string,
@@ -52,6 +58,7 @@ export async function getActiveUserMachineByClerkId(
     query = query.where('runtime_slot', '=', runtimeSlot);
   } else {
     query = query
+      .orderBy(electedHostFirst, 'desc')
       .orderBy(sql`CASE WHEN runtime_slot = 'primary' THEN 0 ELSE 1 END`)
       .orderBy('provisioned_at', 'desc');
   }
@@ -87,6 +94,7 @@ export async function getAccessibleActiveUserMachineByClerkId(
     query = query.where('runtime_slot', '=', runtimeSlot);
   } else {
     query = query
+      .orderBy(electedHostFirst, 'desc')
       .orderBy(sql`CASE WHEN clerk_user_id = ${clerkUserId} AND runtime_slot = 'primary' THEN 0 ELSE 1 END`)
       .orderBy('provisioned_at', 'desc');
   }
@@ -112,6 +120,29 @@ export async function getActiveUserMachineByHandle(
       .orderBy(sql`CASE WHEN runtime_slot = 'primary' THEN 0 ELSE 1 END`)
       .orderBy('provisioned_at', 'desc');
   }
+  const row = await query.executeTakeFirst();
+  return row ? mapUserMachine(row) : undefined;
+}
+
+/** The running machine an integration bearer belongs to: exactly the owned machine it matched, or a hosted one. */
+export async function getRunningUserMachineForBearer(
+  db: PlatformDB,
+  handle: string,
+  ownedMachineId: string | null,
+): Promise<UserMachineRecord | undefined> {
+  await db.ready;
+  let query = db.executor
+    .selectFrom('user_machines')
+    .selectAll()
+    .where('handle', '=', handle)
+    .where('status', '=', 'running')
+    .where('activation_state', '=', 'authorized')
+    .where('deleted_at', 'is', null);
+  query = ownedMachineId
+    ? query.where('substrate', '=', 'owned').where('machine_id', '=', ownedMachineId)
+    : query.where('substrate', '!=', 'owned')
+      .orderBy(sql`CASE WHEN runtime_slot = 'primary' THEN 0 ELSE 1 END`)
+      .orderBy('provisioned_at', 'desc');
   const row = await query.executeTakeFirst();
   return row ? mapUserMachine(row) : undefined;
 }
@@ -317,6 +348,8 @@ export async function listRunningUserMachines(
     .selectAll()
     .where('status', '=', 'running')
     .where('deleted_at', 'is', null);
+  // Spec 2707: owned machines are not Hetzner fleet members; fleet jobs opt in explicitly.
+  if (filters.provisioningClass !== 'owned') query = query.where('substrate', '<>', 'owned');
   if (filters.handle !== undefined) {
     query = query.where('handle', '=', filters.handle);
   }
@@ -352,6 +385,7 @@ export async function* iterateRunningUserMachinePages(
   while (true) {
     let query = db.executor.selectFrom('user_machines').selectAll()
       .where('status', '=', 'running').where('deleted_at', 'is', null);
+    if (filters.provisioningClass !== 'owned') query = query.where('substrate', '<>', 'owned');
     if (filters.handle !== undefined) query = query.where('handle', '=', filters.handle);
     if (filters.provisioningClass !== undefined) {
       query = query.where('provisioning_class', '=', filters.provisioningClass);
@@ -378,6 +412,7 @@ export async function listAllUserMachines(
     .selectAll()
     .where('status', '!=', 'deleted')
     .where('deleted_at', 'is', null)
+    .where('substrate', '<>', 'owned')
     .orderBy('last_seen_at', 'desc')
     .limit(limit)
     .execute();
@@ -389,7 +424,7 @@ export async function listStaleUserMachines(
   statuses: string[],
   olderThanIso: string,
   limit: number,
-  options: { ordinaryOnly?: boolean } = {},
+  options: { ordinaryOnly?: boolean; substrate?: SubstrateKind } = {},
 ): Promise<UserMachineRecord[]> {
   await db.ready;
   if (statuses.length === 0) return [];
@@ -398,8 +433,10 @@ export async function listStaleUserMachines(
     .selectAll()
     .where('status', 'in', statuses)
     .where('provisioned_at', '<', olderThanIso)
-    .where('deleted_at', 'is', null);
+    .where('deleted_at', 'is', null)
+    .where('substrate', '<>', 'owned');
   if (options.ordinaryOnly) query = query.where(ordinaryMachinePredicate);
+  if (options.substrate) query = query.where('substrate', '=', options.substrate);
   const rows = await query.orderBy('provisioned_at')
     .limit(limit)
     .execute();

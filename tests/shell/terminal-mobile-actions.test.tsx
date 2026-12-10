@@ -35,6 +35,8 @@ vi.mock("@/stores/terminal-settings", () => {
   const state = {
     appThemeId: "matrix-dark",
     themeId: "system",
+    account: null,
+    setAccount: () => undefined,
     fontSize: 13,
     fontFamily: "JetBrains Mono",
     ligatures: true,

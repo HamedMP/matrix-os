@@ -13,9 +13,16 @@ export class ChatConflictError extends Error {
 }
 
 export class ChatBusyError extends Error {
-  constructor(readonly chatId: string) {
+  constructor(readonly chatId: string, readonly activeRunId?: string) {
     super("Chat is busy");
     this.name = "ChatBusyError";
+  }
+}
+
+export class ChatBulkArchiveLimitError extends Error {
+  constructor() {
+    super("Project archive exceeds the bounded Undo response");
+    this.name = "ChatBulkArchiveLimitError";
   }
 }
 

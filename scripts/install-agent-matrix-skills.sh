@@ -23,6 +23,7 @@ skills=(
   app-ui-patterns
   apple-design
   browser-admin
+  build-matrix-view
   chat-import
   collaborative-app-builder
   css-animations
@@ -34,6 +35,10 @@ skills=(
   integrations
   jev-email-triage
   landing-design
+  mac-verification
+  matrix-agents
+  matrix-ui
+  office-documents
   personal-daily-brief
   review-animations
   shadcn

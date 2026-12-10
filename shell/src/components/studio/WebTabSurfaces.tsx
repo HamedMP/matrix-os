@@ -1,0 +1,95 @@
+"use client";
+
+import { useCallback, useContext, useMemo, useState } from "react";
+import { StudioPaneChromeContext } from "@/components/terminal/studio-pane-chrome";
+import { EmptyState, isMacPlatform, PaneErrorBoundary, resolveTabSurface, StudioPaneHints, tabSurfaces, useRegistry, useStudioPageBack } from "@matrix-os/ui/studio";
+import { webStudioTerminalHints } from "./web-studio-terminal-keys";
+import { isStudioBuiltinPath } from "@matrix-os/contracts/studio";
+import { LayoutGrid } from "lucide-react";
+import { AppViewer } from "@/components/AppViewer";
+import { FileBrowser } from "@/components/file-browser/FileBrowser";
+import { PreviewWindow } from "@/components/preview-window/PreviewWindow";
+import { TerminalApp } from "@/components/terminal/TerminalApp";
+import { ActivityMonitorApp } from "@/components/system-activity/ActivityMonitorApp";
+import type { ChatState } from "@/hooks/useChatState";
+import { useWindowManager, type AppWindow } from "@/hooks/useWindowManager";
+import { normalizeAppBridgeLaunchPath, routeAppBridgeLaunch } from "@/lib/builtin-apps";
+import { OS_VIEW_DESTINATION_PATHS } from "@matrix-os/contracts";
+import { STUDIO_DESTINATION_PATH } from "@/lib/web-desktop-app-launch";
+import { useWebStudioShell } from "@/stores/studio/studio-shell";
+import { WebChatSurface } from "./WebChatSurface";
+import { useShellFlagLookup } from "./use-shell-studio-flags";
+import { webWindowRef } from "./web-studio-model";
+import { remoteBrowserSurfaceForPath } from "@matrix-os/contracts";
+
+function RegisteredSurface({ win, active }: { win: AppWindow; active: boolean }) {
+  const surfaces = useRegistry(tabSurfaces);
+  const isFlagOn = useShellFlagLookup();
+  const back = useStudioPageBack();
+  // The ref this window was opened with keeps its params (Factory run ticketId, Team organizationId).
+  const ref = webWindowRef(win.path, "local") ?? { kind: "builtin" as const, computerId: "local", path: win.path };
+  const surface = resolveTabSurface(ref, surfaces);
+  if (!surface || (surface.flag && !isFlagOn(surface.flag))) {
+    return <EmptyState icon={LayoutGrid} title="This page isn't available" description="It may be turned off for your account, or not installed in this version." />;
+  }
+  const Surface = surface.component;
+  return <PaneErrorBoundary name={`tab:${surface.id}`}><Surface tabId={win.id} tabRef={ref} active={active} onBack={surface.page ? back ?? undefined : undefined} /></PaneErrorBoundary>;
+}
+
+/**
+ * One Web Studio tab body. Built-in paths render through their surface (the four core built-ins here,
+ * any other `__name__` through the registry), never `AppViewer` (R25).
+ */
+/** `warm`: a recent Terminal tab that stays attached while inactive, so switching back is instant (6.5). */
+export function WebTabSurface({ win, chat, active, warm = false, computerLabel }: {
+  win: AppWindow;
+  chat?: ChatState;
+  active: boolean;
+  warm?: boolean;
+  /** The computer this Studio runs on, for the Chat's context row and approval caption. */
+  computerLabel?: string;
+}) {
+  const openWindow = useWindowManager((s) => s.openWindow);
+  // Figma 3b.1 hint row summary ("2 panes · fix-ci"): the panes fill it once they know their count.
+  const [summarySlot, setSummarySlot] = useState<HTMLElement | null>(null);
+  const outerChrome = useContext(StudioPaneChromeContext);
+  const terminalChrome = useMemo(() => (outerChrome ? { ...outerChrome, summarySlot, windowId: win.id } : null), [outerChrome, summarySlot, win.id]);
+  const onOpenApp = useCallback((name: string, path: string) => {
+    // View destinations leave Studio through its own store; the shared bridge only knows Desktop/Canvas modes.
+    const target = normalizeAppBridgeLaunchPath(path);
+    if (target === STUDIO_DESTINATION_PATH) return;
+    if (target === OS_VIEW_DESTINATION_PATHS.desktop) { useWebStudioShell.getState().setView("desktop"); return; }
+    if (target === OS_VIEW_DESTINATION_PATHS.canvas) { useWebStudioShell.getState().setView("canvas"); return; }
+    routeAppBridgeLaunch(name, path, (n, p) => openWindow(n, p, 0));
+  }, [openWindow]);
+  if (win.path.startsWith("__terminal__")) {
+    return (
+      <div className="st-terminal-pane">
+      <div className="st-terminal-pane-body">
+      <StudioPaneChromeContext.Provider value={terminalChrome}>
+      <TerminalApp
+        sharedScopeId={win.sharedTerminalScopeId ?? null}
+        launchTargetId={win.id}
+        layoutId={win.terminalLayoutId}
+        persistence={win.terminalPersistence ?? "durable"}
+        embeddedChrome
+        sessionList={false}
+        // A tab that isn't shown keeps its layout but no panes, so it opens no /ws/terminal/tab until shown.
+        suspended={!active && !warm}
+      />
+      </StudioPaneChromeContext.Provider>
+      </div>
+      {/* Figma 3b.1 pane hints: the Herdr pane keys under the panes. */}
+      <StudioPaneHints extra={webStudioTerminalHints(isMacPlatform())} summarySlot={setSummarySlot} />
+      </div>
+    );
+  }
+  if (win.path === "__file-browser__") return <FileBrowser windowId={win.id} />;
+  if (win.path === "__preview-window__") return <PreviewWindow />;
+  if (win.path === "__activity-monitor__") return <ActivityMonitorApp />;
+  if (win.path === "__chat__") return chat ? <WebChatSurface chat={chat} active={active} visible={active} computerLabel={computerLabel} /> : null;
+  // Remote browser surfaces (Browser, Cloud desktop) render through AppViewer's RemoteBrowserView.
+  if (remoteBrowserSurfaceForPath(win.path)) return <AppViewer path={win.path} active={active} onOpenApp={onOpenApp} visible={active} />;
+  if (isStudioBuiltinPath(win.path)) return <RegisteredSurface win={win} active={active} />;
+  return <AppViewer path={win.path} active={active} sharedAppTarget={win.sharedAppTarget} onOpenApp={onOpenApp} visible={active} />;
+}

@@ -102,12 +102,12 @@ describe("scope runtime systemd launcher", () => {
     const verified = createSystemdScopeRuntimeLauncher({
       ...paths,
       runCommand: vi.fn(async (command) => ({
-        stdout: command === paths.codexBinary ? "codex-cli 0.162.1\n" : "",
+        stdout: command === paths.codexBinary ? "codex-cli 0.171.0\n" : "",
       })),
     });
     await expect(verified.supportedAdapters?.()).resolves.toEqual([
       { adapterId: "claude-code", harnessVersion: "2.1.301", workloads: ["chat_ai"] },
-      { adapterId: "codex", harnessVersion: "0.162.1", workloads: ["chat_ai"] },
+      { adapterId: "codex", harnessVersion: "0.171.0", workloads: ["chat_ai"] },
     ]);
 
     const changed = createSystemdScopeRuntimeLauncher({
@@ -190,6 +190,11 @@ describe("scope runtime systemd launcher", () => {
       if (args[0] === "list-units") {
         return { stdout: "matrix-scope-runtime-33333333333333333333333333333333.service loaded active running\n" };
       }
+      if (args[0] === "show") return { stdout: [
+        "Id=matrix-scope-runtime-22222222222222222222222222222222.service",
+        "LoadState=loaded", "ActiveState=inactive", "SubState=dead", "MainPID=0",
+        "ControlPID=0", "TasksCurrent=0", "ControlGroup=", "Job=",
+      ].join("\n") + "\n" };
       if (command === "/usr/bin/systemd-run") {
         await writeFile(join(
           paths.stateRoot,
@@ -198,7 +203,10 @@ describe("scope runtime systemd launcher", () => {
       }
       return { stdout: "active\n" };
     });
-    const launcher = createSystemdScopeRuntimeLauncher({ ...paths, runCommand });
+    const cgroupRoot = join(paths.stateRoot, "cgroup");
+    await mkdir(cgroupRoot, { recursive: true });
+    await writeFile(join(cgroupRoot, "cgroup.controllers"), "cpu memory pids\n");
+    const launcher = createSystemdScopeRuntimeLauncher({ ...paths, runCommand, stopInspection: { cgroupRoot } });
 
     await expect(launcher.list()).resolves.toEqual([{
       runtimeHandle: "runtime_33333333333333333333333333333333",

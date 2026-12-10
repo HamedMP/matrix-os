@@ -32,6 +32,17 @@ function setup() {
   const controller = new ProviderSettingsController({ identityKey: "owner/runtime", transport, onCatalogChanged });
   return { original, transport, getSnapshot, getManagedCredit, onCatalogChanged, controller };
 }
+it("keeps an opted-in daily amount current on a quiet refresh", async () => {
+  const t = setup();
+  Object.assign(t.original.accessSources[0]!.usage, { spentTodayMicrousd: 0 });
+  const next = observation();
+  next.usage.spentTodayMicrousd = 250;
+  t.getManagedCredit.mockResolvedValue(next);
+  await t.controller.refresh({ refresh: false });
+  await t.controller.refreshManagedCredit();
+  expect(t.getManagedCredit).toHaveBeenCalledWith(expect.any(AbortSignal), true);
+  expect(t.controller.getState().snapshot?.accessSources[0]?.usage).toHaveProperty("spentTodayMicrousd", 250);
+});
 it("quietly replaces only authoritative credit and budget, without discovery callbacks or busy", async () => {
   const t = setup(); await t.controller.refresh({ refresh: false });
   const before = t.controller.getState().snapshot!;
@@ -93,7 +104,7 @@ it("retains a real view's budget draft/disclosure and fresh display through comm
     return state.snapshot ? <AgentsProvidersView workflowClient={workflow} snapshot={state.snapshot} selectedHarnessId={state.selectedHarnessId} busy={state.busy} onSelectHarness={state.onSelectHarness} onRefresh={() => void state.refresh()} onMutate={state.mutate} /> : null;
   }
   render(<Settings />); await act(async () => {});
-  fireEvent.click(screen.getByText("Advanced Matrix AI settings"));
+  fireEvent.click(screen.getByText("Workspace controls"));
   const input = screen.getByRole("textbox", { name: "Monthly budget in USD" });
   fireEvent.change(input, { target: { value: "17" } });
   const row = screen.getByRole("button", { name: /^Claude Code/ }); fireEvent.click(row);
@@ -105,7 +116,7 @@ it("retains a real view's budget draft/disclosure and fresh display through comm
   });
   for (let index = 0; index < 8; index++) await act(async () => { await vi.advanceTimersByTimeAsync(45_000); });
   expect(screen.getByText("$3.00")).toBeVisible();
-  expect.soft(frames.some(text => text.includes("Chat credit unavailable"))).toBe(false);
+  expect.soft(frames.some(text => text.includes("Credit unavailable"))).toBe(false);
   expect(screen.getByRole("textbox", { name: "Monthly budget in USD" })).toBe(input);
   expect(input).toHaveValue("17"); expect(row).toHaveAttribute("aria-expanded", "true");
   expect(workflow.capabilities).toHaveBeenCalledOnce();

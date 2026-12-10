@@ -151,6 +151,7 @@ export const CanonicalChatSchema = z.object({
   titleVersion: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
   activityAt: IsoTimestampSchema.optional(),
   lifecycle: z.enum(["active", "archived"]),
+  archivedAt: IsoTimestampSchema.optional(),
   attention: CanonicalChatAttentionSchema,
   revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   messageCount: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
@@ -358,6 +359,26 @@ export const CanonicalChatStoredMessagePartSchema = z.union([
   CanonicalChatMessagePartSchema, CanonicalChatAssistantTextPartSchema,
 ]);
 
+export const CHAT_FOLLOW_UP_MAX_LENGTH = 360;
+
+const suggestionText = z.string().trim().min(1).max(CHAT_FOLLOW_UP_MAX_LENGTH)
+  .refine(text => !/^[/@]/.test(text) && !/[<>\u0000-\u0008\u000b-\u001f\u007f]/u.test(text));
+
+export const ChatFollowUpSuggestionPartSchema = z.object({
+  type: z.literal("follow_up_suggestion"),
+  text: suggestionText,
+  // Gateway projection only. HTTP and SSE omit the marker from client responses.
+  grounded: z.literal(true).optional(),
+}).strict();
+
+const CanonicalChatResponseMessagePartSchema = z.union([
+  CanonicalChatStoredMessagePartSchema, ChatFollowUpSuggestionPartSchema,
+]);
+
+export function chatMessageContentParts(parts: CanonicalChatMessage["parts"]): CanonicalChatMessagePart[] {
+  return parts.filter(part => part.type !== "follow_up_suggestion");
+}
+
 export const CanonicalChatMessageSchema = z.object({
   id: CanonicalChatMessageIdSchema,
   chatId: CanonicalChatIdSchema,
@@ -368,7 +389,7 @@ export const CanonicalChatMessageSchema = z.object({
   purpose: z.enum(["discussion", "ai_request", "assistant", "system"]).optional(),
   turnId: CanonicalChatTurnIdSchema.optional(),
   runId: CanonicalChatRunIdSchema.optional(),
-  parts: z.array(CanonicalChatStoredMessagePartSchema).min(1).max(64),
+  parts: z.array(CanonicalChatResponseMessagePartSchema).min(1).max(64),
   createdAt: IsoTimestampSchema,
 }).strict().superRefine((message, ctx) => {
   if (canonicalEncodedByteLength(message) > 128 * 1024) {
@@ -376,6 +397,11 @@ export const CanonicalChatMessageSchema = z.object({
   }
   if (message.parts.some(part => part.type === "routine_receipt") && (message.role !== "system" || message.state !== "committed" || message.runId !== undefined || message.turnId !== undefined)) {
     ctx.addIssue({ code: "custom", path: ["parts"], message: "Routine receipts require a committed server system message" });
+  }
+  const suggestions = message.parts.filter(part => part.type === "follow_up_suggestion");
+  if (suggestions.length && (suggestions.length > 1 || message.role !== "assistant" || message.state !== "committed"
+    || !message.runId || !message.turnId || !message.parts.some(part => part.type === "text" && part.text.trim()))) {
+    ctx.addIssue({ code: "custom", path: ["parts"], message: "A follow-up draft requires a committed assistant reply" });
   }
   if (message.role === "user") {
     message.parts.forEach((part, index) => {
@@ -556,6 +582,8 @@ export const CanonicalChatRunActivitySchema = z.discriminatedUnion("type", [
   CanonicalChatRunActivityBaseSchema.extend({
     type: z.literal("agent.activity"),
     ...CanonicalChatAgentActivityPayloadSchema.shape,
+    /** One row per step, updated in place: occurredAt stays its start; this records when it settled (3b.3 duration). */
+    settledAt: z.iso.datetime().optional(),
   }).strict(),
   CanonicalChatRunActivityBaseSchema.extend({
     type: z.literal("review.ready"),

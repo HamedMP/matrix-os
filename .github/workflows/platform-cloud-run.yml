@@ -13,12 +13,14 @@ on:
       - "shell/**"
       - "distro/customer-vps/**"
       - "scripts/start-platform-cloud-run.sh"
+      - "scripts/ci/platform-funded-upstream-env.sh"
       - "scripts/ci/platform-funded-pricing-env.sh"
       - "scripts/ci/platform-account-deletion-env.sh"
       - "scripts/ci/platform-sites-env.sh"
       - "scripts/ci/platform-whatsapp-env.sh"
       - "scripts/ci/platform-google-analytics-env.sh"
       - "scripts/ci/platform-slack-env.sh"
+      - "scripts/ci/platform-metal-env.sh"
       - "scripts/render-platform-worker-service.mjs"
       - "scripts/select-legacy-platform-worker-tags.mjs"
       - "scripts/ci/remove-legacy-platform-worker-tags.mjs"
@@ -41,6 +43,11 @@ on:
         required: true
         default: false
         type: boolean
+      expected_sha:
+        description: Approved commit SHA (40 characters); the run stops before building if the ref has moved
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -79,6 +86,13 @@ jobs:
       MATRIX_PUBLIC_SITES_ENABLED: ${{ vars.MATRIX_PUBLIC_SITES_ENABLED || 'true' }}
       SITES_EDGE_SECRET_VERSION: ${{ vars.SITES_EDGE_SECRET_VERSION }}
       SITES_EDGE_SECRET_PREVIOUS_VERSION: ${{ vars.SITES_EDGE_SECRET_PREVIOUS_VERSION }}
+      # Matrix.page email allowlist (spec 2691 amendment). Set the two *_VERIFIED
+      # switches only after their documented checks; ENABLED is the kill switch.
+      MATRIX_PAGE_EMAIL_INVITATIONS_ENABLED: ${{ vars.MATRIX_PAGE_EMAIL_INVITATIONS_ENABLED || 'false' }}
+      MATRIX_PAGE_EMAIL_EDGE_VERIFIED: ${{ vars.MATRIX_PAGE_EMAIL_EDGE_VERIFIED || 'false' }}
+      MATRIX_PAGE_EMAIL_CLERK_SATELLITE_VERIFIED: ${{ vars.MATRIX_PAGE_EMAIL_CLERK_SATELLITE_VERIFIED || 'false' }}
+      GMAIL_PIPEDREAM_ATTEMPTS_ENABLED: ${{ vars.GMAIL_PIPEDREAM_ATTEMPTS_ENABLED || 'false' }}
+      GMAIL_PIPEDREAM_CALLBACK_LOGGING_EXCLUDED: ${{ vars.GMAIL_PIPEDREAM_CALLBACK_LOGGING_EXCLUDED || 'false' }}
       WHATSAPP_ENABLED: ${{ vars.WHATSAPP_ENABLED || 'false' }}
       SLACK_ENABLED: ${{ vars.SLACK_ENABLED || 'false' }}
       SLACK_TOKEN_ENCRYPTION_KEY_VERSION: ${{ vars.SLACK_TOKEN_ENCRYPTION_KEY_VERSION || '1' }}
@@ -96,11 +110,20 @@ jobs:
       MCP_OAUTH_CALLBACK_URL: ${{ vars.MCP_OAUTH_CALLBACK_URL }}
       MCP_OAUTH_CLIENT_ID: ${{ vars.MCP_OAUTH_CLIENT_ID }}
       MCP_CREDENTIAL_ENCRYPTION_KEY_VERSION: ${{ vars.MCP_CREDENTIAL_ENCRYPTION_KEY_VERSION || '1' }}
+      # Disable consent/mailbox calls with false; retain registration variables for grant cleanup.
+      GMAIL_OAUTH_ENABLED: ${{ vars.GMAIL_OAUTH_ENABLED || 'false' }}
+      # Private immutable account IDs; an empty list admits nobody to the direct pilot.
+      GMAIL_OAUTH_INTERNAL_CLERK_IDS: ${{ secrets.GMAIL_OAUTH_INTERNAL_CLERK_IDS }}
+      GMAIL_OAUTH_CLIENT_ID: ${{ vars.GMAIL_OAUTH_CLIENT_ID }}
+      GMAIL_OAUTH_CALLBACK_URL: ${{ vars.GMAIL_OAUTH_CALLBACK_URL }}
+      GMAIL_OAUTH_CLIENT_SECRET_VERSION: ${{ vars.GMAIL_OAUTH_CLIENT_SECRET_VERSION || '1' }}
+      GMAIL_CREDENTIAL_ENCRYPTION_KEY_VERSION: ${{ vars.GMAIL_CREDENTIAL_ENCRYPTION_KEY_VERSION || '1' }}
       MATRIX_MCP_ENABLED: ${{ vars.MATRIX_MCP_ENABLED || 'false' }}
       MATRIX_MCP_RESOURCE_URL: ${{ vars.MATRIX_MCP_RESOURCE_URL }}
       MATRIX_MCP_OAUTH_ISSUER: ${{ vars.MATRIX_MCP_OAUTH_ISSUER }}
       MATRIX_MCP_OAUTH_JWKS_URL: ${{ vars.MATRIX_MCP_OAUTH_JWKS_URL }}
       MATRIX_MCP_ALLOWED_ORIGINS: ${{ vars.MATRIX_MCP_ALLOWED_ORIGINS }}
+      MATRIX_MCP_REQUIRED_SCOPES: ${{ vars.MATRIX_MCP_REQUIRED_SCOPES }}
       MATRIX_COLLABORATION_TICKET_ACTIVE_KEY_ID: ${{ vars.MATRIX_COLLABORATION_TICKET_ACTIVE_KEY_ID || 'collaboration-v1' }}
       MATRIX_COLLABORATION_ALLOWED_ORIGINS: ${{ vars.MATRIX_APP_URL }}
       # Environment configuration takes precedence over the repository variable.
@@ -125,6 +148,9 @@ jobs:
       MATRIX_PREBILLING_PROVISIONING_MAX_ACTIVE: ${{ vars.MATRIX_PREBILLING_PROVISIONING_MAX_ACTIVE || '4' }}
       POSTHOG_PUBLIC_HOST: ${{ vars.NEXT_PUBLIC_POSTHOG_HOST || 'https://eu.posthog.com' }}
       POSTHOG_PUBLIC_API_HOST: ${{ vars.NEXT_PUBLIC_POSTHOG_API_HOST || '/relay' }}
+      # Server-side PostHog runtime switches (ENG-608, docs/dev/feature-flags.md). 'true' binds the
+      # feature-flags secure API key; without it every switch keeps its env behavior.
+      POSTHOG_SERVER_FLAGS_ENABLED: ${{ vars.POSTHOG_SERVER_FLAGS_ENABLED || 'false' }}
       PLATFORM_SPEECH_ENABLED: ${{ vars.PLATFORM_SPEECH_ENABLED || 'false' }}
       PLATFORM_SPEECH_PROVIDER: ${{ vars.PLATFORM_SPEECH_PROVIDER || 'openai' }}
       PLATFORM_SPEECH_MODEL: ${{ vars.PLATFORM_SPEECH_MODEL }}
@@ -149,6 +175,9 @@ jobs:
       MATRIX_FUNDED_AI_PRICING_LINEAR_OPEN_STATE_ID: ${{ vars.MATRIX_FUNDED_AI_PRICING_LINEAR_OPEN_STATE_ID }}
       MATRIX_FUNDED_AI_PRICING_LINEAR_COMPLETED_STATE_ID: ${{ vars.MATRIX_FUNDED_AI_PRICING_LINEAR_COMPLETED_STATE_ID }}
       MATRIX_FUNDED_AI_PRICING_LINEAR_TOKEN_VERSION: ${{ vars.MATRIX_FUNDED_AI_PRICING_LINEAR_TOKEN_VERSION }}
+      AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED: ${{ inputs.environment == 'staging' && vars.AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED || 'false' }}
+      AI_FUNDED_BEDROCK_MODEL_IDS: ${{ inputs.environment == 'staging' && vars.AI_FUNDED_BEDROCK_MODEL_IDS || '' }}
+      AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH: ${{ vars.AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH }}
       MATRIX_FUNDED_AI_ADDON_CHECKOUT_ENABLED: ${{ vars.MATRIX_FUNDED_AI_ADDON_CHECKOUT_ENABLED || 'false' }}
       MATRIX_PREVIEW_RUNTIME_ACCESS_ENABLED: ${{ vars.MATRIX_PREVIEW_RUNTIME_ACCESS_ENABLED || 'false' }}
       MATRIX_PREVIEW_RUNTIME_TTL_MS: ${{ vars.MATRIX_PREVIEW_RUNTIME_TTL_MS || '21600000' }}
@@ -159,6 +188,14 @@ jobs:
       STRIPE_PRICE_AI_CREDIT_USD_5: ${{ vars.STRIPE_PRICE_AI_CREDIT_USD_5 }}
       STRIPE_PRICE_AI_CREDIT_USD_10: ${{ vars.STRIPE_PRICE_AI_CREDIT_USD_10 }}
       STRIPE_PRICE_AI_CREDIT_USD_25: ${{ vars.STRIPE_PRICE_AI_CREDIT_USD_25 }}
+      # Metal hosts and the free tier (spec 2691, ENG-520): off unless an operator sets these.
+      # hostd credentials are Secret Manager bindings; see docs/dev/metal-hosts.md.
+      METAL_HOSTS_ENABLED: ${{ vars.METAL_HOSTS_ENABLED || '0' }}
+      METAL_GOLDEN_VERSION: ${{ vars.METAL_GOLDEN_VERSION }}
+      MATRIX_FREE_TIER_ENABLED: ${{ vars.MATRIX_FREE_TIER_ENABLED || '0' }}
+      MATRIX_FREE_TIER_MAX_RUNTIMES: ${{ vars.MATRIX_FREE_TIER_MAX_RUNTIMES }}
+      MATRIX_FREE_TIER_DAILY_FUNDED_SPEND_MICROUSD: ${{ vars.MATRIX_FREE_TIER_DAILY_FUNDED_SPEND_MICROUSD }}
+      MATRIX_FREE_TIER_SLEEP_ENABLED: ${{ vars.MATRIX_FREE_TIER_SLEEP_ENABLED || '0' }}
       DEPLOY_ENVIRONMENT: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'production' }}
     steps:
       - name: Checkout
@@ -167,6 +204,13 @@ jobs:
         with:
           # Source ancestry must survive squash merges and ordinary main deployments.
           fetch-depth: 0
+
+      # First real step: a moved ref stops the run before any image is built or
+      # any traffic is switched.
+      - name: Require the approved commit
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: bash scripts/ci/assert-expected-sha.sh
 
       - name: Validate funded pricing review configuration
         run: bash scripts/ci/platform-funded-pricing-env.sh >> "$GITHUB_ENV"
@@ -188,8 +232,57 @@ jobs:
         run: |
           set -euo pipefail
           missing=()
+          for name in GMAIL_OAUTH_ENABLED GMAIL_OAUTH_CLIENT_ID GMAIL_OAUTH_CALLBACK_URL GMAIL_OAUTH_CLIENT_SECRET_VERSION GMAIL_CREDENTIAL_ENCRYPTION_KEY_VERSION PLATFORM_PUBLIC_URL MATRIX_API_ORIGIN; do
+            if [[ "${!name:-}" == *"|"* || "${!name:-}" == *$'\n'* || "${!name:-}" == *$'\r'* ]]; then
+              echo "Gmail configuration cannot contain deployment delimiters or line breaks." >&2
+              exit 1
+            fi
+          done
+          case "${GMAIL_OAUTH_ENABLED:-false}" in
+            true|false) ;;
+            *)
+              echo "GMAIL_OAUTH_ENABLED must be true or false." >&2
+              exit 1
+              ;;
+          esac
+          if [ "${GMAIL_OAUTH_ENABLED:-false}" = "true" ]; then
+            node <<'NODE'
+          const raw = process.env.GMAIL_OAUTH_INTERNAL_CLERK_IDS ?? '';
+          const ids = raw.trim() ? raw.split(',').map(id => id.trim()) : [];
+          if (raw.length > 12899 || ids.length > 100 || new Set(ids).size !== ids.length
+            || ids.some(id => id.length > 128 || !/^user_[A-Za-z0-9]+$/.test(id))) {
+            console.error('Gmail pilot requires a bounded list of unique immutable account IDs.');
+            process.exit(1);
+          }
+          NODE
+          fi
+          # Existing grants still need revocation when consent and mailbox execution are disabled.
+          if [ "${GMAIL_OAUTH_ENABLED:-false}" = "true" ] || [ -n "${GMAIL_OAUTH_CLIENT_ID:-}" ] || [ -n "${GMAIL_OAUTH_CALLBACK_URL:-}" ]; then
+            if ! [[ "${GMAIL_OAUTH_CLIENT_ID:-}" =~ ^[A-Za-z0-9._-]+$ ]] || [ "${#GMAIL_OAUTH_CLIENT_ID}" -gt 512 ]; then
+              echo "Gmail OAuth requires a registered client ID." >&2
+              exit 1
+            fi
+            for name in GMAIL_OAUTH_CLIENT_SECRET_VERSION GMAIL_CREDENTIAL_ENCRYPTION_KEY_VERSION; do
+              if ! [[ "${!name:-}" =~ ^[1-9][0-9]{0,8}$ ]]; then
+                echo "Gmail OAuth secrets must use pinned positive numeric versions." >&2
+                exit 1
+              fi
+            done
+            node <<'NODE'
+          try {
+            const origin = new URL(process.env.PLATFORM_PUBLIC_URL);
+            const callback = new URL(process.env.GMAIL_OAUTH_CALLBACK_URL);
+            if (origin.protocol !== 'https:' || origin.username || origin.password || origin.search || origin.hash || origin.pathname !== '/'
+              || callback.protocol !== 'https:' || callback.username || callback.password || callback.search || callback.hash
+              || process.env.GMAIL_OAUTH_CALLBACK_URL !== `${process.env.PLATFORM_PUBLIC_URL.replace(/\/$/, '')}/api/integrations/gmail/oauth/callback`) throw new Error();
+          } catch {
+            console.error('Gmail callback must use the exact HTTPS public platform origin and /api/integrations/gmail/oauth/callback path.');
+            process.exit(1);
+          }
+          NODE
+          fi
           # gcloud uses | as the separator so comma-separated browser origins remain one value.
-          for name in CUSTOM_MCP_ENABLED MCP_OAUTH_CALLBACK_URL MCP_OAUTH_CLIENT_ID MCP_CREDENTIAL_ENCRYPTION_KEY_VERSION MATRIX_MCP_ENABLED MATRIX_MCP_RESOURCE_URL MATRIX_MCP_OAUTH_ISSUER MATRIX_MCP_OAUTH_JWKS_URL MATRIX_MCP_ALLOWED_ORIGINS MATRIX_COLLABORATION_TICKET_ACTIVE_KEY_ID MATRIX_COLLABORATION_ALLOWED_ORIGINS; do
+          for name in CUSTOM_MCP_ENABLED MCP_OAUTH_CALLBACK_URL MCP_OAUTH_CLIENT_ID MCP_CREDENTIAL_ENCRYPTION_KEY_VERSION MATRIX_MCP_ENABLED MATRIX_MCP_RESOURCE_URL MATRIX_MCP_OAUTH_ISSUER MATRIX_MCP_OAUTH_JWKS_URL MATRIX_MCP_ALLOWED_ORIGINS MATRIX_MCP_REQUIRED_SCOPES MATRIX_COLLABORATION_TICKET_ACTIVE_KEY_ID MATRIX_COLLABORATION_ALLOWED_ORIGINS; do
             if [[ "${!name:-}" == *"|"* ]]; then
               echo "MCP configuration cannot contain the deployment delimiter" >&2
               exit 1
@@ -265,6 +358,7 @@ jobs:
             exit 1
           fi
           scripts/ci/platform-slack-env.sh validate
+          scripts/ci/platform-metal-env.sh validate
           if ! [[ "$MATRIX_CARD_TRIAL_DAYS" =~ ^(0*[1-9]|0*[12][0-9]|0*30)$ ]]; then
             echo "MATRIX_CARD_TRIAL_DAYS must be an integer from 1 to 30." >&2
             exit 1
@@ -296,6 +390,7 @@ jobs:
             echo "Funded AI runtime provisioning requires the control plane." >&2
             exit 1
           fi
+          scripts/ci/platform-funded-upstream-env.sh env-bindings "$DEPLOY_ENVIRONMENT" >/dev/null
           # Control-only deployment supports operator canary acceptance before
           # customer provisioning. Its paid probes still need bounded budgets.
           if [ "$MATRIX_FUNDED_AI_CONTROL_PLANE_ENABLED" = "true" ]; then
@@ -406,6 +501,28 @@ jobs:
             echo "Custom MCP encryption secret must grant secretAccessor to the Cloud Run runtime identity." >&2
             exit 1
           fi
+
+      - name: Verify Gmail OAuth secrets
+        if: ${{ env.GMAIL_OAUTH_ENABLED == 'true' || env.GMAIL_OAUTH_CLIENT_ID != '' || env.GMAIL_OAUTH_CALLBACK_URL != '' }}
+        run: |
+          set -euo pipefail
+          # Inspect metadata only. Registration and encryption-key rotation happen out of band.
+          for entry in "gmail-oauth-client-secret:${GMAIL_OAUTH_CLIENT_SECRET_VERSION}" "gmail-credential-encryption-key:${GMAIL_CREDENTIAL_ENCRYPTION_KEY_VERSION}"; do
+            secret_name="${entry%:*}"
+            secret_version="${entry##*:}"
+            state="$(gcloud secrets versions describe "$secret_version" --secret "$secret_name" \
+              --project "$GCP_PROJECT_ID" --quiet --format='value(state)')"
+            if [ "$state" != "ENABLED" ]; then
+              echo "Gmail OAuth requires enabled pinned secret versions." >&2
+              exit 1
+            fi
+            if ! gcloud secrets get-iam-policy "$secret_name" --quiet --project "$GCP_PROJECT_ID" --format=json \
+              | jq -e --arg member "serviceAccount:${CLOUD_RUN_SERVICE_ACCOUNT}" \
+                'any(.bindings[]?; .role == "roles/secretmanager.secretAccessor" and .condition == null and (.members | index($member)) != null)' >/dev/null; then
+              echo "Gmail OAuth secrets must grant unconditional secretAccessor to the Cloud Run runtime identity." >&2
+              exit 1
+            fi
+          done
 
       - name: Verify collaboration ticket secret
         run: |
@@ -570,6 +687,46 @@ jobs:
       - name: Verify production speech secrets
         run: scripts/ci/platform-speech-production-env.sh preflight-secrets
 
+      - name: Verify opted-in PostHog feature flags secret
+        run: |
+          set -euo pipefail
+          case "$POSTHOG_SERVER_FLAGS_ENABLED" in
+            true|false) ;;
+            *) echo "POSTHOG_SERVER_FLAGS_ENABLED must be true or false." >&2; exit 1 ;;
+          esac
+          [ "$POSTHOG_SERVER_FLAGS_ENABLED" = "true" ] || exit 0
+          secret_name=posthog-feature-flags-secure-api-key
+          gcloud secrets describe "$secret_name" --project "$GCP_PROJECT_ID" >/dev/null
+          state="$(gcloud secrets versions describe latest --secret "$secret_name" \
+            --project "$GCP_PROJECT_ID" --format='value(state)')"
+          if [ "$state" != "ENABLED" ]; then
+            echo "$secret_name must have an enabled latest version." >&2
+            exit 1
+          fi
+          # The runtime identity needs a grant on this secret, or an unconditional
+          # project-level secretAccessor. Read the project policy only without a direct grant.
+          runtime_member="serviceAccount:${CLOUD_RUN_SERVICE_ACCOUNT}"
+          accessor_member="$(
+            gcloud secrets get-iam-policy "$secret_name" \
+              --project "$GCP_PROJECT_ID" \
+              --flatten='bindings[].members' \
+              --filter="bindings.role:roles/secretmanager.secretAccessor AND bindings.members:${runtime_member}" \
+              --format='value(bindings.members)' \
+              | head -1
+          )"
+          project_grants=0
+          if [ "$accessor_member" != "$runtime_member" ]; then
+            project_grants="$(
+              gcloud projects get-iam-policy "$GCP_PROJECT_ID" --format=json \
+                | jq --arg member "$runtime_member" \
+                  '[.bindings[] | select(.role == "roles/secretmanager.secretAccessor" and .condition == null and (.members | index($member)))] | length'
+            )"
+          fi
+          if [ "$accessor_member" != "$runtime_member" ] && [ "$project_grants" = "0" ]; then
+            echo "$secret_name must be readable by the Cloud Run runtime identity (${CLOUD_RUN_SERVICE_ACCOUNT})." >&2
+            exit 1
+          fi
+
       - name: Verify opted-in WhatsApp secrets
         run: scripts/ci/platform-whatsapp-env.sh preflight-secrets
 
@@ -579,6 +736,9 @@ jobs:
 
       - name: Verify opted-in native Slack secrets
         run: scripts/ci/platform-slack-env.sh preflight-secrets
+
+      - name: Verify opted-in metal host secrets
+        run: scripts/ci/platform-metal-env.sh preflight-secrets
 
       - name: Verify golden snapshot operator secret
         run: |
@@ -919,7 +1079,7 @@ jobs:
             --substitutions "_IMAGE=$image,_CACHE_IMAGE=$cache_image,_NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=$next_public_clerk_publishable_key,_NEXT_PUBLIC_POSTHOG_KEY=$next_public_posthog_key,_NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN=$next_public_posthog_project_token,_NEXT_PUBLIC_POSTHOG_HOST=$POSTHOG_PUBLIC_HOST,_NEXT_PUBLIC_POSTHOG_API_HOST=$POSTHOG_PUBLIC_API_HOST,_NEXT_PUBLIC_MATRIX_APP_URL=$MATRIX_APP_URL,_MATRIX_BUILD_SHA=$GITHUB_SHA" \
             --async \
             --format 'value(metadata.build.id)' \
-            --timeout=1200s)
+            --timeout=1800s)
           if [ -z "$build_id" ]; then
             build_id=$(gcloud builds list \
               --project "$GCP_PROJECT_ID" \
@@ -943,15 +1103,31 @@ jobs:
             echo "- cache_image: \`${cache_image}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
+          report_cloud_build_timings() {
+            {
+              echo
+              echo '#### Cloud Build phase timings'
+              echo '```yaml'
+              if ! timeout 30s gcloud builds describe "$build_id" \
+                --project "$GCP_PROJECT_ID" \
+                --region "$GCP_REGION" \
+                --format='yaml(startTime,finishTime,timing,steps.timing,results.images)'; then
+                echo 'Could not read Cloud Build phase timings.'
+              fi
+              echo '```'
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+          }
+
           print_cloud_build_diagnostics() {
             echo "::group::Cloud Build diagnostics ($build_id)"
-            if ! gcloud builds describe "$build_id" \
+            if ! timeout 30s gcloud builds describe "$build_id" \
               --project "$GCP_PROJECT_ID" \
               --region "$GCP_REGION" \
               --format='yaml(status,statusDetail,failureInfo,logUrl)'; then
               echo "Could not read Cloud Build failure metadata." >&2
             fi
-            if ! gcloud builds log "$build_id" \
+            report_cloud_build_timings
+            if ! timeout 60s gcloud builds log "$build_id" \
               --project "$GCP_PROJECT_ID" \
               --region "$GCP_REGION"; then
               echo "Could not read Cloud Build logs; use the build URL above." >&2
@@ -959,11 +1135,21 @@ jobs:
             echo "::endgroup::"
           }
 
-          for attempt in $(seq 1 240); do
-            status=$(gcloud builds describe "$build_id" \
+          poll_deadline=$((SECONDS + 35 * 60))
+          status=''
+          while (( (remaining = poll_deadline - SECONDS) > 0 )); do
+            status=$(timeout "${remaining}s" gcloud builds describe "$build_id" \
               --project "$GCP_PROJECT_ID" \
               --region "$GCP_REGION" \
-              --format 'value(status)')
+              --format 'value(status)') || {
+              poll_exit=$?
+              if [ "$poll_exit" -eq 124 ]; then
+                break
+              fi
+              echo "Could not read Cloud Build status for $build_id (exit $poll_exit)." >&2
+              print_cloud_build_diagnostics
+              exit 1
+            }
             case "$status" in
               SUCCESS)
                 break
@@ -974,21 +1160,27 @@ jobs:
                 exit 1
                 ;;
             esac
-            sleep 5
+            remaining=$((poll_deadline - SECONDS))
+            if (( remaining > 0 )); then
+              sleep "$((remaining < 5 ? remaining : 5))"
+            fi
           done
           if [ "$status" != "SUCCESS" ]; then
             echo "Timed out waiting for Cloud Build $build_id" >&2
             print_cloud_build_diagnostics
             exit 1
           fi
+          report_cloud_build_timings
           digest="$(gcloud artifacts docker images describe "$image" \
             --project "$GCP_PROJECT_ID" \
             --format='value(image_summary.digest)')"
-          if [ -z "$digest" ]; then
+          if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
             echo "Could not resolve the immutable platform image digest." >&2
             exit 1
           fi
-          echo "IMAGE_DIGEST=${image%:*}@${digest}" >> "$GITHUB_ENV"
+          image_digest="${image%:*}@${digest}"
+          echo "IMAGE_DIGEST=$image_digest" >> "$GITHUB_ENV"
+          echo "- image_digest: \`${image_digest}\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Recheck default-serving source before candidate startup
         run: node scripts/ci/platform-source-compatibility.mjs
@@ -1015,6 +1207,10 @@ jobs:
           ats_env_bindings=""
           ats_secret_bindings=""
           reddit_secret_bindings=""
+          posthog_flags_secret_bindings=""
+          if [ "$POSTHOG_SERVER_FLAGS_ENABLED" = "true" ]; then
+            posthog_flags_secret_bindings=",POSTHOG_FEATURE_FLAGS_SECURE_API_KEY=posthog-feature-flags-secure-api-key:latest"
+          fi
           google_env_bindings="$(bash scripts/ci/platform-google-analytics-env.sh env-bindings)"
           google_secret_bindings="$(bash scripts/ci/platform-google-analytics-env.sh secret-bindings)"
           if [ -n "$GOOGLE_ANALYTICS_MEASUREMENT_ID" ]; then
@@ -1026,6 +1222,15 @@ jobs:
             fi
           fi
           custom_mcp_secret_bindings=""
+          gmail_env_bindings="|GMAIL_OAUTH_ENABLED=${GMAIL_OAUTH_ENABLED:-false}"
+          gmail_secret_bindings=""
+          if [ "${GMAIL_OAUTH_ENABLED:-false}" = "true" ] || [ -n "${GMAIL_OAUTH_CLIENT_ID:-}" ] || [ -n "${GMAIL_OAUTH_CALLBACK_URL:-}" ]; then
+            gmail_env_bindings="${gmail_env_bindings}|GMAIL_OAUTH_CLIENT_ID=${GMAIL_OAUTH_CLIENT_ID}|GMAIL_OAUTH_CALLBACK_URL=${GMAIL_OAUTH_CALLBACK_URL}"
+            gmail_secret_bindings=",GMAIL_OAUTH_CLIENT_SECRET=gmail-oauth-client-secret:${GMAIL_OAUTH_CLIENT_SECRET_VERSION},GMAIL_CREDENTIAL_ENCRYPTION_KEY=gmail-credential-encryption-key:${GMAIL_CREDENTIAL_ENCRYPTION_KEY_VERSION}"
+          fi
+          if [ "${GMAIL_OAUTH_ENABLED:-false}" = "true" ]; then
+            gmail_env_bindings="${gmail_env_bindings}|GMAIL_OAUTH_INTERNAL_CLERK_IDS=${GMAIL_OAUTH_INTERNAL_CLERK_IDS:-}"
+          fi
           if [ "$CUSTOM_MCP_ENABLED" = "true" ]; then
             custom_mcp_secret_bindings=",MCP_CREDENTIAL_ENCRYPTION_KEY=mcp-credential-encryption-key:${MCP_CREDENTIAL_ENCRYPTION_KEY_VERSION}"
           fi
@@ -1050,6 +1255,8 @@ jobs:
             funded_ai_env_bindings="${funded_ai_env_bindings}|MATRIX_FUNDED_AI_MODEL_PROBE_DAILY_LIMIT=${MATRIX_FUNDED_AI_MODEL_PROBE_DAILY_LIMIT}|MATRIX_FUNDED_AI_MODEL_PROBE_MINUTE_LIMIT=${MATRIX_FUNDED_AI_MODEL_PROBE_MINUTE_LIMIT}"
             funded_ai_secret_bindings=",AI_RELAY_CONTROL_TOKEN=ai-relay-control-token:latest,AI_FUNDED_CREDENTIAL_HASH_SECRET=ai-funded-credential-hash-secret:latest"
           fi
+          funded_ai_env_bindings="${funded_ai_env_bindings}$(scripts/ci/platform-funded-upstream-env.sh env-bindings "$DEPLOY_ENVIRONMENT")"
+          funded_ai_secret_bindings="${funded_ai_secret_bindings}$(scripts/ci/platform-funded-upstream-env.sh secret-bindings "$DEPLOY_ENVIRONMENT")"
           if [ "$MATRIX_PREVIEW_RUNTIME_ACCESS_ENABLED" = "true" ]; then
             funded_ai_env_bindings="${funded_ai_env_bindings}|MATRIX_PREVIEW_RUNTIME_TTL_MS=${MATRIX_PREVIEW_RUNTIME_TTL_MS}|MATRIX_PREVIEW_AI_BUDGET_MICROUSD=${MATRIX_PREVIEW_AI_BUDGET_MICROUSD}|MATRIX_PREVIEW_AI_REQUEST_LIMIT=${MATRIX_PREVIEW_AI_REQUEST_LIMIT}|MATRIX_PREVIEW_SPEECH_REQUEST_LIMIT=${MATRIX_PREVIEW_SPEECH_REQUEST_LIMIT}|MATRIX_PREVIEW_MAX_CONCURRENCY=${MATRIX_PREVIEW_MAX_CONCURRENCY}"
             funded_ai_secret_bindings="${funded_ai_secret_bindings},MATRIX_PREVIEW_RUNTIME_SECRET=matrix-preview-runtime-secret:latest"
@@ -1063,6 +1270,8 @@ jobs:
           account_deletion_secret_bindings="$(scripts/ci/platform-account-deletion-env.sh secret-bindings)"
           slack_secret_bindings="$(scripts/ci/platform-slack-env.sh secret-bindings)"
           sites_secret_bindings="$(scripts/ci/platform-sites-env.sh secret-bindings)"
+          metal_env_bindings="$(scripts/ci/platform-metal-env.sh env-bindings)"
+          metal_secret_bindings="$(scripts/ci/platform-metal-env.sh secret-bindings)"
           whatsapp_env_bindings="$(scripts/ci/platform-whatsapp-env.sh env-bindings)"
           if [ "$PLATFORM_SPEECH_ENABLED" = "true" ]; then
             speech_secret_bindings=",PLATFORM_SPEECH_OPENAI_API_KEY=platform-speech-openai-api-key:latest,PLATFORM_SPEECH_SECRET=platform-speech-secret:latest"
@@ -1086,8 +1295,8 @@ jobs:
             --ingress all \
             --allow-unauthenticated \
             "${traffic_flags[@]}" \
-            --set-env-vars "^|^PLATFORM_RUNTIME_MODE=cloud_run|PLATFORM_BACKGROUND_WORKERS_ENABLED=false|PLATFORM_PORT=8080|PLATFORM_PUBLIC_URL=${PLATFORM_PUBLIC_URL}|MATRIX_PUBLIC_SITES_ENABLED=${MATRIX_PUBLIC_SITES_ENABLED}|MATRIX_API_ORIGIN=${MATRIX_API_ORIGIN}|CUSTOMER_VPS_ENABLED=true|MATRIX_INTERNAL_CLERK_ORG_ID=${MATRIX_INTERNAL_CLERK_ORG_ID:-}|CUSTOMER_VPS_TLS_VERIFY=false|CUSTOMER_VPS_IMAGE_VERSION=${CUSTOMER_VPS_IMAGE_VERSION}|CUSTOMER_VPS_CLOUD_INIT_PATH=distro/customer-vps/cloud-init.yaml|MATRIX_LEGACY_CONTAINER_ROUTING_ENABLED=false|AUTH_SHELL_HOST=127.0.0.1|AUTH_SHELL_PORT=3200|MATRIX_APP_DOMAIN_HOSTS=${MATRIX_APP_DOMAIN_HOSTS}|MATRIX_CODE_DOMAIN_HOSTS=${MATRIX_CODE_DOMAIN_HOSTS}|NEXT_PUBLIC_MATRIX_APP_URL=${MATRIX_APP_URL}|MATRIX_BILLING_PROVIDER=stripe|MATRIX_CARD_TRIALS_ENABLED=${MATRIX_CARD_TRIALS_ENABLED}|MATRIX_CARD_TRIAL_DAYS=${MATRIX_CARD_TRIAL_DAYS}|MATRIX_STARTER_TRIAL_DAYS=${MATRIX_STARTER_TRIAL_DAYS}|MATRIX_PREBILLING_PROVISIONING_ENABLED=${MATRIX_PREBILLING_PROVISIONING_ENABLED}|MATRIX_PREBILLING_PROVISIONING_ROLLOUT_PERCENT=${MATRIX_PREBILLING_PROVISIONING_ROLLOUT_PERCENT}|MATRIX_PREBILLING_PROVISIONING_MAX_ACTIVE=${MATRIX_PREBILLING_PROVISIONING_MAX_ACTIVE}|ACCOUNT_DELETION_CONFIGURED=${ACCOUNT_DELETION_CONFIGURED}|ACCOUNT_DELETION_ENABLED=${ACCOUNT_DELETION_ENABLED}|POSTHOG_HOST=https://eu.i.posthog.com|POSTHOG_API_HOST=https://eu.i.posthog.com|NEXT_PUBLIC_POSTHOG_HOST=${POSTHOG_PUBLIC_HOST}|NEXT_PUBLIC_POSTHOG_API_HOST=${POSTHOG_PUBLIC_API_HOST}|R2_PREFIX_ROOT=matrixos-sync|GOLDEN_SNAPSHOT_BUILDS_ENABLED=${GOLDEN_SNAPSHOT_BUILDS_ENABLED}|GOLDEN_SNAPSHOTS_ENABLED=${GOLDEN_SNAPSHOTS_ENABLED}|GOLDEN_SNAPSHOT_ROLLOUT_PERCENT=${GOLDEN_SNAPSHOT_ROLLOUT_PERCENT}|CUSTOM_MCP_ENABLED=${CUSTOM_MCP_ENABLED}|MCP_OAUTH_CALLBACK_URL=${MCP_OAUTH_CALLBACK_URL}|MCP_OAUTH_CLIENT_ID=${MCP_OAUTH_CLIENT_ID}|MATRIX_MCP_ENABLED=${MATRIX_MCP_ENABLED}|MATRIX_MCP_RESOURCE_URL=${MATRIX_MCP_RESOURCE_URL}|MATRIX_MCP_OAUTH_ISSUER=${MATRIX_MCP_OAUTH_ISSUER}|MATRIX_MCP_OAUTH_JWKS_URL=${MATRIX_MCP_OAUTH_JWKS_URL}|MATRIX_MCP_ALLOWED_ORIGINS=${MATRIX_MCP_ALLOWED_ORIGINS}|MATRIX_COLLABORATION_TICKET_ACTIVE_KEY_ID=${MATRIX_COLLABORATION_TICKET_ACTIVE_KEY_ID}|MATRIX_COLLABORATION_ALLOWED_ORIGINS=${MATRIX_COLLABORATION_ALLOWED_ORIGINS}|REDDIT_PIXEL_ID=a2_jo0odxapssmi${ats_env_bindings}${funded_ai_env_bindings}${FUNDED_PRICING_ENV_BINDINGS:-}${speech_env_bindings}${whatsapp_env_bindings}${google_env_bindings}" \
-            --set-secrets "PLATFORM_DATABASE_URL=platform-database-url:latest,PLATFORM_SECRET=platform-secret:latest,GOLDEN_SNAPSHOT_OPERATOR_SECRET=golden-snapshot-operator-secret:latest,PLATFORM_JWT_SECRET=platform-jwt-secret:latest,EDGE_ROUTER_SECRET=edge-router-secret:latest,CLERK_SECRET_KEY=clerk-secret-key:latest,STRIPE_SECRET_KEY=stripe-secret-key:latest,STRIPE_WEBHOOK_SECRET=stripe-webhook-secret:latest,STRIPE_PRICE_MATRIX_STARTER_MONTHLY=stripe-price-matrix-starter-monthly-2026-08-31:1,STRIPE_PRICE_MATRIX_STARTER_ANNUAL=stripe-price-matrix-starter-annual:latest,STRIPE_PRICE_MATRIX_BUILDER_MONTHLY=stripe-price-matrix-builder-monthly-2026-08-31:1,STRIPE_PRICE_MATRIX_BUILDER_ANNUAL=stripe-price-matrix-builder-annual:latest,STRIPE_PRICE_MATRIX_MAX_MONTHLY=stripe-price-matrix-max-monthly-2026-08-31:1,STRIPE_PRICE_MATRIX_MAX_ANNUAL=stripe-price-matrix-max-annual:latest,STRIPE_LEGACY_PRICE_CATALOG_JSON=stripe-legacy-price-catalog-json:latest,PIPEDREAM_CLIENT_ID=pipedream-client-id:latest,PIPEDREAM_CLIENT_SECRET=pipedream-client-secret:latest,PIPEDREAM_PROJECT_ID=pipedream-project-id:latest,PIPEDREAM_ENVIRONMENT=pipedream-environment:latest,R2_ACCOUNT_ID=r2-account-id:latest,R2_BUCKET=r2-bucket:latest,R2_ENDPOINT=r2-endpoint:latest,R2_ACCESS_KEY_ID=r2-access-key-id:latest,R2_SECRET_ACCESS_KEY=r2-secret-access-key:latest,R2_BUNDLES_ACCOUNT_ID=r2-bundles-account-id:latest,R2_BUNDLES_BUCKET=r2-bundles-bucket:latest,R2_BUNDLES_ENDPOINT=r2-bundles-endpoint:latest,R2_BUNDLES_ACCESS_KEY_ID=r2-bundles-access-key-id:latest,R2_BUNDLES_SECRET_ACCESS_KEY=r2-bundles-secret-access-key:latest,HETZNER_API_TOKEN=hetzner-api-token:latest,MATRIX_SUPPORT_SSH_PUBLIC_KEY=matrix-support-ssh-public-key:latest,POSTHOG_TOKEN=posthog-token:latest,POSTHOG_PROJECT_TOKEN=posthog-project-token:latest,POSTHOG_CONVERSATIONS_IDENTITY_SECRET=posthog-conversations-identity-secret:latest,NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=next-public-clerk-publishable-key:latest,NEXT_PUBLIC_POSTHOG_KEY=next-public-posthog-key:latest,NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN=next-public-posthog-project-token:latest,MATRIX_COLLABORATION_TICKET_KEYS=collaboration-ticket-keys:latest,CLERK_ORGANIZATION_WEBHOOK_SIGNING_SECRET=clerk-organization-webhook-signing-secret:latest${ats_secret_bindings}${reddit_secret_bindings}${custom_mcp_secret_bindings}${funded_ai_secret_bindings}${FUNDED_PRICING_SECRET_BINDINGS:-}${speech_secret_bindings}${whatsapp_secret_bindings}${slack_secret_bindings}${google_secret_bindings}${account_deletion_secret_bindings}${sites_secret_bindings}" \
+            --set-env-vars "^|^PLATFORM_RUNTIME_MODE=cloud_run|PLATFORM_BACKGROUND_WORKERS_ENABLED=false|PLATFORM_PORT=8080|PLATFORM_PUBLIC_URL=${PLATFORM_PUBLIC_URL}|MATRIX_PUBLIC_SITES_ENABLED=${MATRIX_PUBLIC_SITES_ENABLED}|MATRIX_PAGE_EMAIL_INVITATIONS_ENABLED=${MATRIX_PAGE_EMAIL_INVITATIONS_ENABLED}|MATRIX_PAGE_EMAIL_EDGE_VERIFIED=${MATRIX_PAGE_EMAIL_EDGE_VERIFIED}|MATRIX_PAGE_EMAIL_CLERK_SATELLITE_VERIFIED=${MATRIX_PAGE_EMAIL_CLERK_SATELLITE_VERIFIED}|MATRIX_API_ORIGIN=${MATRIX_API_ORIGIN}|GMAIL_PIPEDREAM_ATTEMPTS_ENABLED=${GMAIL_PIPEDREAM_ATTEMPTS_ENABLED}|GMAIL_PIPEDREAM_CALLBACK_LOGGING_EXCLUDED=${GMAIL_PIPEDREAM_CALLBACK_LOGGING_EXCLUDED}|CUSTOMER_VPS_ENABLED=true|MATRIX_INTERNAL_CLERK_ORG_ID=${MATRIX_INTERNAL_CLERK_ORG_ID:-}|CUSTOMER_VPS_TLS_VERIFY=false|CUSTOMER_VPS_IMAGE_VERSION=${CUSTOMER_VPS_IMAGE_VERSION}|CUSTOMER_VPS_CLOUD_INIT_PATH=distro/customer-vps/cloud-init.yaml|MATRIX_LEGACY_CONTAINER_ROUTING_ENABLED=false|AUTH_SHELL_HOST=127.0.0.1|AUTH_SHELL_PORT=3200|MATRIX_APP_DOMAIN_HOSTS=${MATRIX_APP_DOMAIN_HOSTS}|MATRIX_CODE_DOMAIN_HOSTS=${MATRIX_CODE_DOMAIN_HOSTS}|NEXT_PUBLIC_MATRIX_APP_URL=${MATRIX_APP_URL}|MATRIX_BILLING_PROVIDER=stripe|MATRIX_CARD_TRIALS_ENABLED=${MATRIX_CARD_TRIALS_ENABLED}|MATRIX_CARD_TRIAL_DAYS=${MATRIX_CARD_TRIAL_DAYS}|MATRIX_STARTER_TRIAL_DAYS=${MATRIX_STARTER_TRIAL_DAYS}|MATRIX_PREBILLING_PROVISIONING_ENABLED=${MATRIX_PREBILLING_PROVISIONING_ENABLED}|MATRIX_PREBILLING_PROVISIONING_ROLLOUT_PERCENT=${MATRIX_PREBILLING_PROVISIONING_ROLLOUT_PERCENT}|MATRIX_PREBILLING_PROVISIONING_MAX_ACTIVE=${MATRIX_PREBILLING_PROVISIONING_MAX_ACTIVE}|ACCOUNT_DELETION_CONFIGURED=${ACCOUNT_DELETION_CONFIGURED}|ACCOUNT_DELETION_ENABLED=${ACCOUNT_DELETION_ENABLED}|POSTHOG_HOST=https://eu.i.posthog.com|POSTHOG_API_HOST=https://eu.i.posthog.com|NEXT_PUBLIC_POSTHOG_HOST=${POSTHOG_PUBLIC_HOST}|NEXT_PUBLIC_POSTHOG_API_HOST=${POSTHOG_PUBLIC_API_HOST}|R2_PREFIX_ROOT=matrixos-sync|GOLDEN_SNAPSHOT_BUILDS_ENABLED=${GOLDEN_SNAPSHOT_BUILDS_ENABLED}|GOLDEN_SNAPSHOTS_ENABLED=${GOLDEN_SNAPSHOTS_ENABLED}|GOLDEN_SNAPSHOT_ROLLOUT_PERCENT=${GOLDEN_SNAPSHOT_ROLLOUT_PERCENT}|CUSTOM_MCP_ENABLED=${CUSTOM_MCP_ENABLED}|MCP_OAUTH_CALLBACK_URL=${MCP_OAUTH_CALLBACK_URL}|MCP_OAUTH_CLIENT_ID=${MCP_OAUTH_CLIENT_ID}|MATRIX_MCP_ENABLED=${MATRIX_MCP_ENABLED}|MATRIX_MCP_RESOURCE_URL=${MATRIX_MCP_RESOURCE_URL}|MATRIX_MCP_OAUTH_ISSUER=${MATRIX_MCP_OAUTH_ISSUER}|MATRIX_MCP_OAUTH_JWKS_URL=${MATRIX_MCP_OAUTH_JWKS_URL}|MATRIX_MCP_ALLOWED_ORIGINS=${MATRIX_MCP_ALLOWED_ORIGINS}|MATRIX_MCP_REQUIRED_SCOPES=${MATRIX_MCP_REQUIRED_SCOPES}|MATRIX_COLLABORATION_TICKET_ACTIVE_KEY_ID=${MATRIX_COLLABORATION_TICKET_ACTIVE_KEY_ID}|MATRIX_COLLABORATION_ALLOWED_ORIGINS=${MATRIX_COLLABORATION_ALLOWED_ORIGINS}|REDDIT_PIXEL_ID=a2_jo0odxapssmi${ats_env_bindings}${gmail_env_bindings}${funded_ai_env_bindings}${FUNDED_PRICING_ENV_BINDINGS:-}${speech_env_bindings}${whatsapp_env_bindings}${google_env_bindings}${metal_env_bindings}" \
+            --set-secrets "PLATFORM_DATABASE_URL=platform-database-url:latest,PLATFORM_SECRET=platform-secret:latest,GOLDEN_SNAPSHOT_OPERATOR_SECRET=golden-snapshot-operator-secret:latest,PLATFORM_JWT_SECRET=platform-jwt-secret:latest,EDGE_ROUTER_SECRET=edge-router-secret:latest,CLERK_SECRET_KEY=clerk-secret-key:latest,STRIPE_SECRET_KEY=stripe-secret-key:latest,STRIPE_WEBHOOK_SECRET=stripe-webhook-secret:latest,STRIPE_PRICE_MATRIX_STARTER_MONTHLY=stripe-price-matrix-starter-monthly-2026-08-31:1,STRIPE_PRICE_MATRIX_STARTER_ANNUAL=stripe-price-matrix-starter-annual:latest,STRIPE_PRICE_MATRIX_BUILDER_MONTHLY=stripe-price-matrix-builder-monthly-2026-08-31:1,STRIPE_PRICE_MATRIX_BUILDER_ANNUAL=stripe-price-matrix-builder-annual:latest,STRIPE_PRICE_MATRIX_MAX_MONTHLY=stripe-price-matrix-max-monthly-2026-08-31:1,STRIPE_PRICE_MATRIX_MAX_ANNUAL=stripe-price-matrix-max-annual:latest,STRIPE_LEGACY_PRICE_CATALOG_JSON=stripe-legacy-price-catalog-json:latest,PIPEDREAM_CLIENT_ID=pipedream-client-id:latest,PIPEDREAM_CLIENT_SECRET=pipedream-client-secret:latest,PIPEDREAM_PROJECT_ID=pipedream-project-id:latest,PIPEDREAM_ENVIRONMENT=pipedream-environment:latest,R2_ACCOUNT_ID=r2-account-id:latest,R2_BUCKET=r2-bucket:latest,R2_ENDPOINT=r2-endpoint:latest,R2_ACCESS_KEY_ID=r2-access-key-id:latest,R2_SECRET_ACCESS_KEY=r2-secret-access-key:latest,R2_BUNDLES_ACCOUNT_ID=r2-bundles-account-id:latest,R2_BUNDLES_BUCKET=r2-bundles-bucket:latest,R2_BUNDLES_ENDPOINT=r2-bundles-endpoint:latest,R2_BUNDLES_ACCESS_KEY_ID=r2-bundles-access-key-id:latest,R2_BUNDLES_SECRET_ACCESS_KEY=r2-bundles-secret-access-key:latest,HETZNER_API_TOKEN=hetzner-api-token:latest,MATRIX_SUPPORT_SSH_PUBLIC_KEY=matrix-support-ssh-public-key:latest,POSTHOG_TOKEN=posthog-token:latest,POSTHOG_PROJECT_TOKEN=posthog-project-token:latest,POSTHOG_CONVERSATIONS_IDENTITY_SECRET=posthog-conversations-identity-secret:latest,NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=next-public-clerk-publishable-key:latest,NEXT_PUBLIC_POSTHOG_KEY=next-public-posthog-key:latest,NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN=next-public-posthog-project-token:latest,MATRIX_COLLABORATION_TICKET_KEYS=collaboration-ticket-keys:latest,CLERK_ORGANIZATION_WEBHOOK_SIGNING_SECRET=clerk-organization-webhook-signing-secret:latest${ats_secret_bindings}${reddit_secret_bindings}${custom_mcp_secret_bindings}${gmail_secret_bindings}${funded_ai_secret_bindings}${FUNDED_PRICING_SECRET_BINDINGS:-}${speech_secret_bindings}${whatsapp_secret_bindings}${slack_secret_bindings}${google_secret_bindings}${account_deletion_secret_bindings}${sites_secret_bindings}${metal_secret_bindings}${posthog_flags_secret_bindings}" \
             --format=json); then
             exit 1
           fi
@@ -1121,6 +1330,7 @@ jobs:
             echo "candidate source label is $actual_source_sha, expected $GITHUB_SHA" >&2
             exit 1
           fi
+          printf '%s\n' "$revision_json" | scripts/ci/platform-funded-upstream-env.sh verify-revision "$DEPLOY_ENVIRONMENT"
           required_provisioning_env=(
             CUSTOMER_VPS_IMAGE_VERSION
             MATRIX_PREBILLING_PROVISIONING_ENABLED
@@ -1194,6 +1404,9 @@ jobs:
 
       - name: Verify deployed Sites contract
         run: scripts/ci/platform-sites-env.sh verify-revision "$CANDIDATE_REVISION"
+
+      - name: Verify deployed metal host contract
+        run: scripts/ci/platform-metal-env.sh verify-revision "$CANDIDATE_REVISION"
 
       - name: Smoke candidate revision
         run: |
@@ -1361,7 +1574,7 @@ jobs:
             --min-instances "$min_instances" \
             --max-instances "$PLATFORM_MAX_INSTANCES" \
             --no-cpu-throttling \
-            --update-env-vars "PLATFORM_BACKGROUND_WORKERS_ENABLED=false,CUSTOMER_VPS_IMAGE_VERSION=${CUSTOMER_VPS_IMAGE_VERSION},MATRIX_CARD_TRIALS_ENABLED=${MATRIX_CARD_TRIALS_ENABLED},MATRIX_CARD_TRIAL_DAYS=${MATRIX_CARD_TRIAL_DAYS},MATRIX_STARTER_TRIAL_DAYS=${MATRIX_STARTER_TRIAL_DAYS},MATRIX_PREBILLING_PROVISIONING_ENABLED=${MATRIX_PREBILLING_PROVISIONING_ENABLED},MATRIX_PREBILLING_PROVISIONING_ROLLOUT_PERCENT=${MATRIX_PREBILLING_PROVISIONING_ROLLOUT_PERCENT},MATRIX_PREBILLING_PROVISIONING_MAX_ACTIVE=${MATRIX_PREBILLING_PROVISIONING_MAX_ACTIVE},ACCOUNT_DELETION_CONFIGURED=${ACCOUNT_DELETION_CONFIGURED},ACCOUNT_DELETION_ENABLED=${ACCOUNT_DELETION_ENABLED},GOLDEN_SNAPSHOT_BUILDS_ENABLED=${GOLDEN_SNAPSHOT_BUILDS_ENABLED},GOLDEN_SNAPSHOTS_ENABLED=${GOLDEN_SNAPSHOTS_ENABLED},GOLDEN_SNAPSHOT_ROLLOUT_PERCENT=${GOLDEN_SNAPSHOT_ROLLOUT_PERCENT}" \
+            --update-env-vars "PLATFORM_BACKGROUND_WORKERS_ENABLED=false,CUSTOMER_VPS_IMAGE_VERSION=${CUSTOMER_VPS_IMAGE_VERSION},MATRIX_PAGE_EMAIL_INVITATIONS_ENABLED=${MATRIX_PAGE_EMAIL_INVITATIONS_ENABLED},MATRIX_PAGE_EMAIL_EDGE_VERIFIED=${MATRIX_PAGE_EMAIL_EDGE_VERIFIED},MATRIX_PAGE_EMAIL_CLERK_SATELLITE_VERIFIED=${MATRIX_PAGE_EMAIL_CLERK_SATELLITE_VERIFIED},MATRIX_CARD_TRIALS_ENABLED=${MATRIX_CARD_TRIALS_ENABLED},MATRIX_CARD_TRIAL_DAYS=${MATRIX_CARD_TRIAL_DAYS},MATRIX_STARTER_TRIAL_DAYS=${MATRIX_STARTER_TRIAL_DAYS},MATRIX_PREBILLING_PROVISIONING_ENABLED=${MATRIX_PREBILLING_PROVISIONING_ENABLED},MATRIX_PREBILLING_PROVISIONING_ROLLOUT_PERCENT=${MATRIX_PREBILLING_PROVISIONING_ROLLOUT_PERCENT},MATRIX_PREBILLING_PROVISIONING_MAX_ACTIVE=${MATRIX_PREBILLING_PROVISIONING_MAX_ACTIVE},ACCOUNT_DELETION_CONFIGURED=${ACCOUNT_DELETION_CONFIGURED},ACCOUNT_DELETION_ENABLED=${ACCOUNT_DELETION_ENABLED},GOLDEN_SNAPSHOT_BUILDS_ENABLED=${GOLDEN_SNAPSHOT_BUILDS_ENABLED},GOLDEN_SNAPSHOTS_ENABLED=${GOLDEN_SNAPSHOTS_ENABLED},GOLDEN_SNAPSHOT_ROLLOUT_PERCENT=${GOLDEN_SNAPSHOT_ROLLOUT_PERCENT}" \
             --remove-env-vars "MATRIX_PREBILLING_PROVISIONING_MAX_HOURLY_COST_MICROS,MATRIX_PREBILLING_PROVISIONING_COSTS" \
             --format=json)"
           production_revision="$(printf '%s\n' "$deploy_json" | jq -r '.status.traffic[]? | select(.tag == "production-candidate") | .revisionName // empty' | head -1)"
@@ -1384,6 +1597,7 @@ jobs:
             echo "production source label is $actual_source_sha, expected $GITHUB_SHA" >&2
             exit 1
           fi
+          printf '%s\n' "$revision_json" | scripts/ci/platform-funded-upstream-env.sh verify-revision "$DEPLOY_ENVIRONMENT"
           actual_max_instances="$(printf '%s\n' "$revision_json" | jq -r '.metadata.annotations["autoscaling.knative.dev/maxScale"] // empty')"
           if [ "$actual_max_instances" != "$PLATFORM_MAX_INSTANCES" ]; then
             echo "production revision maximum instances is $actual_max_instances, expected $PLATFORM_MAX_INSTANCES" >&2
@@ -1450,6 +1664,10 @@ jobs:
         if: ${{ github.event_name == 'push' || inputs.promote }}
         run: scripts/ci/platform-sites-env.sh verify-revision "$PRODUCTION_REVISION"
 
+      - name: Verify production metal host contract
+        if: ${{ github.event_name == 'push' || inputs.promote }}
+        run: scripts/ci/platform-metal-env.sh verify-revision "$PRODUCTION_REVISION"
+
       - name: Recheck default-serving source before worker startup
         if: ${{ github.event_name == 'push' || inputs.promote }}
         env:
@@ -1458,16 +1676,25 @@ jobs:
 
       - name: Deploy dedicated platform worker
         if: ${{ github.event_name == 'push' || inputs.promote }}
+        env:
+          # Off until enabled: 'true' runs the worker as PLATFORM_ROLE=worker
+          # (background workers only, health endpoint only; spec 2691 metal
+          # sleeper, reaper and drainer included).
+          PLATFORM_WORKER_ROLE_ENABLED: ${{ vars.PLATFORM_WORKER_ROLE_ENABLED || 'false' }}
         run: |
           set -euo pipefail
           worker_service="${CLOUD_RUN_SERVICE}-worker"
           worker_manifest="$(mktemp --suffix=.yaml)"
           trap 'rm -f "$worker_manifest"' EXIT
+          role_flag=()
+          if [ "$PLATFORM_WORKER_ROLE_ENABLED" = "true" ]; then
+            role_flag=(--role-worker)
+          fi
           gcloud run revisions describe "$CANDIDATE_REVISION" \
             --project "$GCP_PROJECT_ID" \
             --region "$GCP_REGION" \
             --format=json \
-            | node scripts/render-platform-worker-service.mjs "$worker_service" > "$worker_manifest"
+            | node scripts/render-platform-worker-service.mjs "$worker_service" "${role_flag[@]}" > "$worker_manifest"
           if gcloud run services describe "$worker_service" \
             --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json >/dev/null 2>&1; then
             existing_iam="$(gcloud run services get-iam-policy "$worker_service" \
@@ -1486,6 +1713,8 @@ jobs:
 
       - name: Verify dedicated platform worker
         if: ${{ github.event_name == 'push' || inputs.promote }}
+        env:
+          PLATFORM_WORKER_ROLE_ENABLED: ${{ vars.PLATFORM_WORKER_ROLE_ENABLED || 'false' }}
         run: |
           set -euo pipefail
           worker_json="$(gcloud run services describe "$CLOUD_RUN_WORKER_SERVICE" \
@@ -1509,6 +1738,14 @@ jobs:
             echo "Dedicated platform worker revision does not match the verified candidate image and worker contract." >&2
             exit 1
           fi
+          worker_role="$(printf '%s\n' "$revision_json" | jq -r '[.spec.containers[0].env[]? | select(.name == "PLATFORM_ROLE") | .value] | first // empty')"
+          expected_role=""
+          if [ "$PLATFORM_WORKER_ROLE_ENABLED" = "true" ]; then expected_role="worker"; fi
+          if [ "$worker_role" != "$expected_role" ] || \
+             [ -n "$(printf '%s\n' "$revision_json" | jq -r '.spec.containers[0].env[]? | select(.name == "PLATFORM_WORKER_SCOPE") | .value')" ]; then
+            echo "Dedicated platform worker role does not match PLATFORM_WORKER_ROLE_ENABLED, or it is scoped." >&2
+            exit 1
+          fi
           worker_iam="$(gcloud run services get-iam-policy "$CLOUD_RUN_WORKER_SERVICE" \
             --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json)"
           if printf '%s\n' "$worker_iam" | jq -e \
@@ -1520,6 +1757,7 @@ jobs:
           scripts/ci/platform-account-deletion-env.sh verify-revision "$worker_revision" worker
           scripts/ci/platform-slack-env.sh verify-revision "$worker_revision"
           scripts/ci/platform-sites-env.sh verify-revision "$worker_revision"
+          scripts/ci/platform-metal-env.sh verify-revision "$worker_revision"
 
       - name: Set up pnpm for Matrix.page Worker
         if: ${{ (github.event_name == 'push' || inputs.promote) && env.DEPLOY_ENVIRONMENT == 'production' && env.MATRIX_PUBLIC_SITES_ENABLED == 'true' }}

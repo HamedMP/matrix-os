@@ -114,9 +114,18 @@ jobs:
       MATRIX_FUNDED_AI_RELAY_URL: ${{ vars.MATRIX_FUNDED_AI_RELAY_URL }}
       MATRIX_FUNDED_AI_MODEL_PROBE_DAILY_LIMIT: ${{ vars.MATRIX_FUNDED_AI_MODEL_PROBE_DAILY_LIMIT || '0' }}
       MATRIX_FUNDED_AI_MODEL_PROBE_MINUTE_LIMIT: ${{ vars.MATRIX_FUNDED_AI_MODEL_PROBE_MINUTE_LIMIT || '0' }}
+      AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED: ${{ vars.AI_FUNDED_UPSTREAM_PREFERENCE_ENABLED || 'false' }}
+      AI_FUNDED_BEDROCK_MODEL_IDS: ${{ vars.AI_FUNDED_BEDROCK_MODEL_IDS }}
+      AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH: ${{ vars.AI_FUNDED_UPSTREAM_PREFERENCE_VALID_THROUGH }}
       # Preview-only name, so a production key id can never be inherited from a repository variable.
       MATRIX_COLLABORATION_TICKET_ACTIVE_KEY_ID: ${{ vars.PREVIEW_COLLABORATION_TICKET_ACTIVE_KEY_ID || 'collaboration-preview-v1' }}
       MATRIX_INTERNAL_CLERK_ORG_ID: ${{ vars.MATRIX_INTERNAL_CLERK_ORG_ID }}
+      # Spec 2707: owned machines. The token and zone id are the preview-only
+      # Secret Manager secrets cloudflare-tunnel-{api-token,zone-id}-preview.
+      PREVIEW_OWNED_MACHINES_ENABLED: ${{ vars.PREVIEW_OWNED_MACHINES_ENABLED || 'false' }}
+      PREVIEW_OWNED_CF_ACCOUNT_ID: ${{ vars.PREVIEW_OWNED_CF_ACCOUNT_ID }}
+      PREVIEW_OWNED_HOST_SUFFIX: ${{ vars.PREVIEW_OWNED_HOST_SUFFIX }}
+      PREVIEW_OWNED_HOST_PREFIX: ${{ vars.PREVIEW_OWNED_HOST_PREFIX || 'eng524-preview-' }}
       CONNECT_COLLABORATION_PREVIEW: ${{ github.event_name == 'workflow_dispatch' && inputs.connect_collaboration_preview && 'true' || 'false' }}
       CONNECT_SLACK_PILOT: ${{ github.event_name == 'workflow_dispatch' && inputs.connect_slack_pilot && 'true' || 'false' }}
       CONNECT_SHARE_PREVIEW: ${{ github.event_name == 'workflow_dispatch' && inputs.connect_share_preview && 'true' || 'false' }}
@@ -511,8 +520,46 @@ jobs:
           funded_ai_secret_bindings=""
           if [ "$MATRIX_FUNDED_AI_CONTROL_PLANE_ENABLED" = "true" ]; then
             funded_ai_env_bindings="${funded_ai_env_bindings}|MATRIX_FUNDED_AI_RELAY_URL=${MATRIX_FUNDED_AI_RELAY_URL}"
+            # Pin the reviewed preview funded-AI pair (spec 2691) only when the deployed public origin
+            # (guests' PLATFORM_INTERNAL_URL) and the relay are both reviewed. Any other preview, such as a
+            # per-PR origin or a collaboration pair, keeps the production pair. Production never pins.
+            # BEGIN funded-preview-pin (tests/platform/managed-feature-activation-metal.test.ts runs this block)
+            preview_funded_relay='https://matrix-ai-relay-preview-jqxkjdhtkq-ey.a.run.app'
+            preview_funded_platforms='https://preview.matrix-os.com https://metal-preview.matrix-os.com https://matrix-platform-preview-jqxkjdhtkq-ey.a.run.app'
+            funded_preview_pin=""
+            for preview_funded_platform in $preview_funded_platforms; do
+              if [ "${PREVIEW_PUBLIC_URL%/}" = "$preview_funded_platform" ] && [ "${MATRIX_FUNDED_AI_RELAY_URL%/}" = "$preview_funded_relay" ]; then
+                funded_preview_pin="|MATRIX_FUNDED_AI_PREVIEW_PIN=1"
+              fi
+            done
+            # END funded-preview-pin
+            funded_ai_env_bindings="${funded_ai_env_bindings}${funded_preview_pin}"
             funded_ai_env_bindings="${funded_ai_env_bindings}|MATRIX_FUNDED_AI_MODEL_PROBE_DAILY_LIMIT=${MATRIX_FUNDED_AI_MODEL_PROBE_DAILY_LIMIT}|MATRIX_FUNDED_AI_MODEL_PROBE_MINUTE_LIMIT=${MATRIX_FUNDED_AI_MODEL_PROBE_MINUTE_LIMIT}"
             funded_ai_secret_bindings=",AI_RELAY_CONTROL_TOKEN=ai-relay-control-token:latest,AI_FUNDED_CREDENTIAL_HASH_SECRET=ai-funded-credential-hash-secret:latest"
+          fi
+          funded_ai_env_bindings="${funded_ai_env_bindings}$(scripts/ci/platform-funded-upstream-env.sh env-bindings preview)"
+          funded_ai_secret_bindings="${funded_ai_secret_bindings}$(scripts/ci/platform-funded-upstream-env.sh secret-bindings preview)"
+          owned_env_bindings=""
+          owned_secret_bindings=""
+          if [ "${PREVIEW_OWNED_MACHINES_ENABLED:-false}" = "true" ]; then
+            if ! [[ "${PREVIEW_OWNED_CF_ACCOUNT_ID:-}" =~ ^[0-9a-f]{32}$ && "${PREVIEW_OWNED_HOST_SUFFIX:-}" =~ ^[a-z0-9.-]+$ \
+              && "${PREVIEW_OWNED_HOST_PREFIX:-}" =~ ^[a-z][a-z0-9-]{0,39}-$ ]]; then
+              echo "Owned machine preview settings are incomplete." >&2
+              exit 1
+            fi
+            for secret_name in cloudflare-tunnel-api-token-preview cloudflare-tunnel-zone-id-preview; do
+              gcloud secrets versions describe latest --secret "$secret_name" --project "$GCP_PROJECT_ID" >/dev/null
+              accessor_member="$(gcloud secrets get-iam-policy "$secret_name" --project "$GCP_PROJECT_ID" \
+                --flatten='bindings[].members' \
+                --filter="bindings.role:roles/secretmanager.secretAccessor AND bindings.members:serviceAccount:${CLOUD_RUN_SERVICE_ACCOUNT}" \
+                --format='value(bindings.members)' | head -1)"
+              if [ "$accessor_member" != "serviceAccount:${CLOUD_RUN_SERVICE_ACCOUNT}" ]; then
+                echo "$secret_name must grant roles/secretmanager.secretAccessor to ${CLOUD_RUN_SERVICE_ACCOUNT}." >&2
+                exit 1
+              fi
+            done
+            owned_env_bindings="|MATRIX_OWNED_MACHINES_ENABLED=true|CLOUDFLARE_ACCOUNT_ID=${PREVIEW_OWNED_CF_ACCOUNT_ID}|MATRIX_OWNED_HOST_SUFFIX=${PREVIEW_OWNED_HOST_SUFFIX}|MATRIX_OWNED_HOST_PREFIX=${PREVIEW_OWNED_HOST_PREFIX}|MATRIX_OWNED_UPDATE_CHANNEL=dev"
+            owned_secret_bindings=",CLOUDFLARE_TUNNEL_API_TOKEN=cloudflare-tunnel-api-token-preview:latest,CLOUDFLARE_TUNNEL_ZONE_ID=cloudflare-tunnel-zone-id-preview:latest"
           fi
           PREVIEW_SPEECH_NOT_AFTER="$(date -u -d '+24 hours' '+%Y-%m-%dT%H:%M:%S.000Z')"
           deploy_preview() {
@@ -544,8 +591,8 @@ jobs:
               --tag "pr-${PR_NUMBER}" \
               --no-traffic \
               --allow-unauthenticated \
-              --set-env-vars "^|^PLATFORM_RUNTIME_MODE=cloud_run|PLATFORM_PORT=8080|PLATFORM_PREVIEW=true|CUSTOMER_VPS_ENABLED=true|MATRIX_INTERNAL_CLERK_ORG_ID=${MATRIX_INTERNAL_CLERK_ORG_ID:-}|CUSTOMER_VPS_IMAGE_VERSION=dev|CUSTOMER_VPS_CLOUD_INIT_PATH=distro/customer-vps/cloud-init.yaml|AUTH_SHELL_HOST=127.0.0.1|AUTH_SHELL_PORT=3200|MATRIX_LEGACY_CONTAINER_ROUTING_ENABLED=false|MATRIX_STRIPE_BILLING_ENABLED=true|MATRIX_CARD_TRIALS_ENABLED=${MATRIX_CARD_TRIALS_ENABLED}|MATRIX_CARD_TRIAL_DAYS=${MATRIX_CARD_TRIAL_DAYS}|MATRIX_STARTER_TRIAL_DAYS=${MATRIX_STARTER_TRIAL_DAYS}|PLATFORM_PUBLIC_URL=${PREVIEW_PUBLIC_URL}|MATRIX_API_ORIGIN=${api_origin}|MATRIX_APP_URL=${PREVIEW_PUBLIC_URL}|MATRIX_APP_ORIGIN=${PREVIEW_PUBLIC_URL}|MATRIX_APP_DOMAIN_HOSTS=${app_domain_hosts}|CUSTOMER_VPS_TLS_VERIFY=false|CUSTOM_MCP_ENABLED=${CUSTOM_MCP_ENABLED}|MCP_OAUTH_CALLBACK_URL=${api_origin}/api/mcp-servers/oauth/callback|MATRIX_PLATFORM_SPEECH_RUNTIME_ENABLED=true|PLATFORM_SPEECH_ENABLED=true|PLATFORM_SPEECH_PROVIDER=openai|PLATFORM_SPEECH_MODEL=gpt-4o-mini-transcribe|PLATFORM_SPEECH_POLICY_REVISION=preview-speech-v1|PLATFORM_SPEECH_PREVIEW_NO_CHARGE=true|PLATFORM_SPEECH_PREVIEW_MAX_OPERATIONS_PER_RUNTIME=25|PLATFORM_SPEECH_PREVIEW_NOT_AFTER=${PREVIEW_SPEECH_NOT_AFTER}|PLATFORM_SPEECH_OWNER_AUDIO_ENABLED=false${collaboration_env_bindings}${funded_ai_env_bindings}${SLACK_PREVIEW_ENV_BINDINGS:-}" \
-              --set-secrets "PLATFORM_DATABASE_URL=${SLACK_PREVIEW_DATABASE_SECRET_BINDING:-platform-database-url-staging:latest},PLATFORM_SECRET=${platform_secret_binding},MATRIX_SUPPORT_SSH_PUBLIC_KEY=matrix-support-ssh-public-key-preview:latest,GOLDEN_SNAPSHOT_OPERATOR_SECRET=golden-snapshot-operator-secret-preview:latest,PLATFORM_JWT_SECRET=platform-preview-jwt-secret:latest,EDGE_ROUTER_SECRET=edge-router-preview-secret:latest,CLERK_SECRET_KEY=clerk-secret-key:latest,NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=next-public-clerk-publishable-key:latest,R2_BUNDLES_ACCOUNT_ID=r2-bundles-account-id:latest,R2_BUNDLES_BUCKET=r2-bundles-bucket:latest,R2_BUNDLES_ENDPOINT=r2-bundles-endpoint:latest,R2_BUNDLES_ACCESS_KEY_ID=r2-bundles-access-key-id:latest,R2_BUNDLES_SECRET_ACCESS_KEY=r2-bundles-secret-access-key:latest,STRIPE_SECRET_KEY=stripe-secret-key-test:latest,STRIPE_WEBHOOK_SECRET=stripe-webhook-secret-test:latest,STRIPE_PRICE_MATRIX_STARTER_MONTHLY=stripe-price-matrix-starter-monthly-test:latest,STRIPE_PRICE_MATRIX_STARTER_ANNUAL=stripe-price-matrix-starter-annual-test:latest,STRIPE_PRICE_MATRIX_BUILDER_MONTHLY=stripe-price-matrix-builder-monthly-test:latest,STRIPE_PRICE_MATRIX_BUILDER_ANNUAL=stripe-price-matrix-builder-annual-test:latest,STRIPE_PRICE_MATRIX_MAX_MONTHLY=stripe-price-matrix-max-monthly-test:latest,STRIPE_PRICE_MATRIX_MAX_ANNUAL=stripe-price-matrix-max-annual-test:latest,STRIPE_LEGACY_PRICE_CATALOG_JSON=stripe-legacy-price-catalog-json-test:latest,PLATFORM_SPEECH_OPENAI_API_KEY=platform-speech-openai-api-key-preview:latest,PLATFORM_SPEECH_SECRET=platform-speech-secret-preview:latest,MATRIX_COLLABORATION_TICKET_KEYS=collaboration-ticket-keys-preview:latest${custom_mcp_secret_bindings}${funded_ai_secret_bindings}${SLACK_PREVIEW_SECRET_BINDINGS:-}" \
+              --set-env-vars "^|^PLATFORM_RUNTIME_MODE=cloud_run|PLATFORM_PORT=8080|PLATFORM_PREVIEW=true|CUSTOMER_VPS_ENABLED=true|MATRIX_INTERNAL_CLERK_ORG_ID=${MATRIX_INTERNAL_CLERK_ORG_ID:-}|CUSTOMER_VPS_IMAGE_VERSION=dev|CUSTOMER_VPS_CLOUD_INIT_PATH=distro/customer-vps/cloud-init.yaml|AUTH_SHELL_HOST=127.0.0.1|AUTH_SHELL_PORT=3200|MATRIX_LEGACY_CONTAINER_ROUTING_ENABLED=false|MATRIX_STRIPE_BILLING_ENABLED=true|MATRIX_CARD_TRIALS_ENABLED=${MATRIX_CARD_TRIALS_ENABLED}|MATRIX_CARD_TRIAL_DAYS=${MATRIX_CARD_TRIAL_DAYS}|MATRIX_STARTER_TRIAL_DAYS=${MATRIX_STARTER_TRIAL_DAYS}|PLATFORM_PUBLIC_URL=${PREVIEW_PUBLIC_URL}|MATRIX_API_ORIGIN=${api_origin}|MATRIX_APP_URL=${PREVIEW_PUBLIC_URL}|MATRIX_APP_ORIGIN=${PREVIEW_PUBLIC_URL}|MATRIX_APP_DOMAIN_HOSTS=${app_domain_hosts}|CUSTOMER_VPS_TLS_VERIFY=false|CUSTOM_MCP_ENABLED=${CUSTOM_MCP_ENABLED}|MCP_OAUTH_CALLBACK_URL=${api_origin}/api/mcp-servers/oauth/callback|MATRIX_PLATFORM_SPEECH_RUNTIME_ENABLED=true|PLATFORM_SPEECH_ENABLED=true|PLATFORM_SPEECH_PROVIDER=openai|PLATFORM_SPEECH_MODEL=gpt-4o-mini-transcribe|PLATFORM_SPEECH_POLICY_REVISION=preview-speech-v1|PLATFORM_SPEECH_PREVIEW_NO_CHARGE=true|PLATFORM_SPEECH_PREVIEW_MAX_OPERATIONS_PER_RUNTIME=25|PLATFORM_SPEECH_PREVIEW_NOT_AFTER=${PREVIEW_SPEECH_NOT_AFTER}|PLATFORM_SPEECH_OWNER_AUDIO_ENABLED=false${collaboration_env_bindings}${funded_ai_env_bindings}${owned_env_bindings}${SLACK_PREVIEW_ENV_BINDINGS:-}" \
+              --set-secrets "PLATFORM_DATABASE_URL=${SLACK_PREVIEW_DATABASE_SECRET_BINDING:-platform-database-url-staging:latest},PLATFORM_SECRET=${platform_secret_binding},MATRIX_SUPPORT_SSH_PUBLIC_KEY=matrix-support-ssh-public-key-preview:latest,GOLDEN_SNAPSHOT_OPERATOR_SECRET=golden-snapshot-operator-secret-preview:latest,PLATFORM_JWT_SECRET=platform-preview-jwt-secret:latest,EDGE_ROUTER_SECRET=edge-router-preview-secret:latest,CLERK_SECRET_KEY=clerk-secret-key:latest,NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=next-public-clerk-publishable-key:latest,R2_BUNDLES_ACCOUNT_ID=r2-bundles-account-id:latest,R2_BUNDLES_BUCKET=r2-bundles-bucket:latest,R2_BUNDLES_ENDPOINT=r2-bundles-endpoint:latest,R2_BUNDLES_ACCESS_KEY_ID=r2-bundles-access-key-id:latest,R2_BUNDLES_SECRET_ACCESS_KEY=r2-bundles-secret-access-key:latest,STRIPE_SECRET_KEY=stripe-secret-key-test:latest,STRIPE_WEBHOOK_SECRET=stripe-webhook-secret-test:latest,STRIPE_PRICE_MATRIX_STARTER_MONTHLY=stripe-price-matrix-starter-monthly-test:latest,STRIPE_PRICE_MATRIX_STARTER_ANNUAL=stripe-price-matrix-starter-annual-test:latest,STRIPE_PRICE_MATRIX_BUILDER_MONTHLY=stripe-price-matrix-builder-monthly-test:latest,STRIPE_PRICE_MATRIX_BUILDER_ANNUAL=stripe-price-matrix-builder-annual-test:latest,STRIPE_PRICE_MATRIX_MAX_MONTHLY=stripe-price-matrix-max-monthly-test:latest,STRIPE_PRICE_MATRIX_MAX_ANNUAL=stripe-price-matrix-max-annual-test:latest,STRIPE_LEGACY_PRICE_CATALOG_JSON=stripe-legacy-price-catalog-json-test:latest,PLATFORM_SPEECH_OPENAI_API_KEY=platform-speech-openai-api-key-preview:latest,PLATFORM_SPEECH_SECRET=platform-speech-secret-preview:latest,MATRIX_COLLABORATION_TICKET_KEYS=collaboration-ticket-keys-preview:latest${custom_mcp_secret_bindings}${funded_ai_secret_bindings}${owned_secret_bindings}${SLACK_PREVIEW_SECRET_BINDINGS:-}" \
               --cpu 1 --memory 1Gi --concurrency 10 --timeout 300 --min-instances 0 --max-instances 2 \
               --quiet
           }
@@ -621,6 +668,12 @@ jobs:
             --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
             verify_collaboration_revision; then
             echo "PR-tagged preview revision is missing its preview collaboration configuration." >&2
+            exit 1
+          fi
+          if ! gcloud run revisions describe "$revision" \
+            --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json |
+            scripts/ci/platform-funded-upstream-env.sh verify-revision preview; then
+            echo "PR-tagged preview revision is missing its funded upstream preference configuration." >&2
             exit 1
           fi
           curl --fail --silent --show-error --retry 5 --retry-all-errors \

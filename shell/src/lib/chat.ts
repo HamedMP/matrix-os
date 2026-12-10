@@ -32,6 +32,7 @@ export interface ChatMessage {
   id: string;
   role: "user" | "assistant" | "system";
   content: string;
+  suggestedFollowUp?: string;
   tool?: string;
   toolInput?: Record<string, unknown>;
   toolDisplay?: import("@matrix-os/contracts").CanonicalToolActivity;

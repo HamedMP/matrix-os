@@ -8,6 +8,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CanonicalProviderCatalogSchema, type CanonicalChatQueuedTurn } from "@matrix-os/contracts";
 import { ChatApp } from "../../shell/src/components/ChatApp.js";
+import { createCanonicalShellChatClient } from "../../shell/src/lib/canonical-chat-client.js";
 
 vi.mock("../../shell/src/components/chat-provider-onboarding", () => ({
   ChatProviderOnboarding: ({ children }: { children: React.ReactNode }) => <>{children}</>,
@@ -99,6 +100,62 @@ describe("Web Chat composer matches Electron Desktop", () => {
     await waitFor(() => expect(within(toolbar()).getByRole("button", { name: "Permission mode" })).toHaveTextContent("Full Access"));
   });
 
+  it.each([true, false])("negotiates follow-up drafts only for a capable Chat client (%s)", async followUpSuggestions => {
+    const fetchFn = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({}, { status: 403 }));
+    const client = createCanonicalShellChatClient({ gatewayUrl: "https://matrix.test", fetchFn, followUpSuggestions });
+    const input = {
+      clientRequestId: "req_follow_up", baseRevision: 0, selection: { instanceId: "codex_default", model: "gpt-5.6-sol" },
+      parts: [{ type: "text" as const, text: "Check my draft" }], permissionMode: "supervised", interactionMode: "default",
+    };
+    await expect(client.admitTurn("chat_shell_test", input)).rejects.toMatchObject({ status: 403 });
+    const [url, request] = fetchFn.mock.calls[0]!;
+    expect(new URL(url).pathname).toBe("/api/chats/chat_shell_test/turns");
+    expect(new URL(url).searchParams.get("followUpSuggestions")).toBe(followUpSuggestions ? "1" : null);
+    expect(new URL(url).searchParams.get("messageVersion")).toBe("2");
+    expect(JSON.parse(String(request?.body))).toEqual(input);
+  });
+
+  it("fills the whole follow-up on Tab and leaves it editable before Send", async () => {
+    const onSubmit = vi.fn();
+    const text = "先检查预览。\n再总结结果和下一步。";
+    const messages = [...conversation, {
+      id: "msg_answer", role: "assistant" as const, content: "预览已启动。",
+      timestamp: 2000, suggestedFollowUp: text,
+    }];
+    render(<ChatApp {...base} onSubmit={onSubmit} messages={messages} />);
+    const editor = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Message chat" });
+    expect(await screen.findByRole("button", { name: "Use suggested reply" })).toBeVisible();
+    expect(editor).toHaveValue("");
+    expect(fireEvent.keyDown(editor, { key: "Tab", shiftKey: true })).toBe(true);
+    expect(fireEvent.keyDown(editor, { key: "Tab", keyCode: 229 })).toBe(true);
+    expect(fireEvent.keyDown(editor, { key: "Tab" })).toBe(false);
+    expect(editor).toHaveValue(text);
+    expect(editor.selectionStart).toBe(text.length);
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.change(editor, { target: { value: text + " 也附上链接。" } });
+    fireEvent.keyDown(editor, { key: "Enter" });
+    await waitFor(() => expect(onSubmit.mock.calls[0]?.[0]).toBe(text + " 也附上链接。"));
+  });
+
+  it("protects a typed draft, dismisses a suggestion, and accepts a different reply by click", async () => {
+    const first = { id: "msg_answer", role: "assistant" as const, content: "Ready.",
+      timestamp: 2000, suggestedFollowUp: "Check the build." };
+    const second = { ...first, id: "msg_next", suggestedFollowUp: "Report the results." };
+    const view = render(<ChatApp {...base} messages={[...conversation, first]} />);
+    const editor = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Message chat" });
+    await screen.findByRole("button", { name: "Use suggested reply" });
+    fireEvent.change(editor, { target: { value: "my draft" } });
+    expect(screen.queryByRole("button", { name: "Use suggested reply" })).toBeNull();
+    expect(fireEvent.keyDown(editor, { key: "Tab" })).toBe(true);
+    expect(editor).toHaveValue("my draft");
+    fireEvent.change(editor, { target: { value: "" } });
+    expect(fireEvent.keyDown(editor, { key: "Escape" })).toBe(false);
+    expect(screen.queryByRole("button", { name: "Use suggested reply" })).toBeNull();
+    view.rerender(<ChatApp {...base} sessionId="chat_other" messages={[...conversation, second]} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Use suggested reply" }));
+    expect(await screen.findByRole("textbox", { name: "Message chat" })).toHaveValue("Report the results.");
+  });
+
   it("uses Electron's placeholders for a conversation and a new Chat", async () => {
     const view = render(<ChatApp {...base} messages={conversation} />);
     expect(await screen.findByRole("textbox", { name: "Message chat" })).toHaveAttribute("placeholder", "Reply to chat…");
@@ -188,7 +245,7 @@ describe("Web Chat composer matches Electron Desktop", () => {
     fireEvent.click(within(header).getByRole("button", { name: "Close Chat sidebar" }));
     expect(sidebar.className).toContain("w-0");
     fireEvent.click(within(header).getByRole("button", { name: "Open Chat sidebar" }));
-    expect(sidebar.className).toContain("w-[260px]");
+    expect(sidebar.className).toContain("w-[240px]");
   });
 
   it("renders Chat text antialiased like Electron Desktop", () => {
@@ -212,13 +269,13 @@ describe("Web Chat composer matches Electron Desktop", () => {
 
   it("marks a Chat's missing project as unavailable and hides the picker without a handler", async () => {
     const view = render(<ChatApp {...base} messages={conversation} chatProjectId="proj_gone" onSetChatProject={vi.fn()} />);
-    expect(within(toolbar()).getByRole("button", { name: "Project proj_gone, unavailable" })).toBeInTheDocument();
+    expect(within(toolbar()).getByRole("button", { name: "Project Project, unavailable" })).toBeInTheDocument();
     view.rerender(<ChatApp {...base} messages={conversation} />);
     expect(within(toolbar()).queryByRole("button", { name: /project/i })).toBeNull();
   });
 
   it("wires the project picker in Web Desktop, Web Canvas and Web Mobile", () => {
-    for (const [file, state] of [["desktop/DesktopWindow.tsx", "chat"], ["canvas/CanvasWindow.tsx", "chatState"], ["mobile/MobileShell.tsx", "chat"]] as const) {
+    for (const [file, state] of [["desktop/DesktopWindow.tsx", "chat"], ["canvas/CanvasWindow.tsx", "chatState"], ["mobile/MobileChatApp.tsx", "chat"]] as const) {
       const source = readFileSync(path.resolve(import.meta.dirname, "../../shell/src/components", file), "utf8");
       expect(source, file).toContain(`chatProjectId={${state}.chatProjectId}`);
       expect(source, file).toContain(`onSetChatProject={${state}.setChatProject}`);

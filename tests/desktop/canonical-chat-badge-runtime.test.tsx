@@ -15,7 +15,8 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); });
 it("wires the native Dock to Chat history and refreshes after read-state events", async () => {
   const invoke = vi.fn(async () => undefined);
   window.operator = { invoke, on: vi.fn(() => () => undefined) };
-  useConnection.setState({ status: "signed-in", api: { baseUrl: "https://example.test" } as never });
+  const session = { runtimeSlot: "my-computer", authGeneration: 2 };
+  useConnection.setState({ status: "signed-in", ...session, api: { baseUrl: "https://example.test" } as never });
   let refresh!: () => void;
   mocks.subscribe.mockImplementation((listener) => {
     refresh = () => listener({ type: "chat.full_refresh" });
@@ -25,9 +26,9 @@ it("wires the native Dock to Chat history and refreshes after read-state events"
     readState: { unread: true, markedUnread: true, latestIncomingSeq: 0, readThroughSeq: 0, version: 1 },
   }] });
   const view = render(<NativeChatBadge />);
-  await waitFor(() => expect(invoke).toHaveBeenLastCalledWith("badge:set", { count: 1 }));
+  await waitFor(() => expect(invoke).toHaveBeenLastCalledWith("badge:set", { count: 1, session }));
   mocks.list.mockResolvedValue({ items: [] });
   act(() => refresh());
-  await waitFor(() => expect(invoke).toHaveBeenLastCalledWith("badge:set", { count: 0 }));
+  await waitFor(() => expect(invoke).toHaveBeenLastCalledWith("badge:set", { count: 0, session }));
   view.unmount();
 });

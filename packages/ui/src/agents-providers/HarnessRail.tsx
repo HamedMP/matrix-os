@@ -1,8 +1,13 @@
 import { useLocalObservationExpiry } from "../local-observation-expiry.js";
-import { capabilityRowStatus, resolvedWorkflowRowStatus } from "./workflow-row-status.js";
+import { capabilityRowStatus } from "./workflow-row-status.js";
 import { AgentRow } from "./AgentRow.js";
-import { resolveHarnessConnection } from "./harness-connection.js";
-import {nativeClaudeConnection, nativeClaudeAuthenticationExpiry} from "./legacy-claude-connection.js";
+import { StudioRoutesTable, type HarnessRow } from "./StudioRoutesTable.js";
+import { HarnessCatalogTable } from "./HarnessCatalogTable.js";
+import { harnessCatalogFacts, harnessCatalogRows, type HarnessCatalogFacts } from "./harness-catalog-rows.js";
+import { studioCatalogStatus } from "./studio-route-presentation.js";
+import { gatewayCreditStaleAfter } from "./utils.js";
+import { harnessRowStatus, settledHarnessStatus } from "./harness-row-status.js";
+import {nativeClaudeAuthenticationExpiry} from "./legacy-claude-connection.js";
 import type {NativeObservationTime} from "./use-native-observation-clock.js";
 import type { ReactNode } from "react";
 import type {
@@ -29,7 +34,22 @@ export function HarnessRail({
   renderInventory,
   catalog = [],
   renderCatalog,
+  studioSnapshot,
+  studioActions,
+  catalogView = false,
+  onCatalogRefresh,
+  catalogRefreshing,
+  onCatalogSetPath,
 }: {
+  /** 93.7 Set path for a harness not on PATH (only where the computer allows it). */
+  onCatalogSetPath?: (id: string, path: string) => void;
+  /** 93.7 header Refresh (re-reads the snapshot). */
+  onCatalogRefresh?: () => void;
+  catalogRefreshing?: boolean;
+  studioSnapshot?: ProviderSettingsSnapshot;
+  studioActions?: ReactNode;
+  /** Figma 93.7 'All harnesses': the same rows as the 93.6 table, with Found and Models columns. */
+  catalogView?: boolean;
   harnesses: ProviderHarnessInstance[];
   inventory?: ProviderWorkflowCapability[];
   catalog?: ProviderSettingsSnapshot["harnessCatalog"];
@@ -47,81 +67,65 @@ export function HarnessRail({
   onEnable: (harness: ProviderHarnessInstance) => void;
   renderDetails: (harness: ProviderHarnessInstance) => ReactNode;
 }) {
-  useLocalObservationExpiry([...sources.map(item => item.localObservation?.staleAfter), ...harnesses.map(item => item.localObservation?.staleAfter), ...accounts.map(nativeClaudeAuthenticationExpiry)]);
+  const now = useLocalObservationExpiry([
+    ...sources.map(item => item.localObservation?.staleAfter), ...harnesses.map(item => item.localObservation?.staleAfter),
+    ...accounts.map(nativeClaudeAuthenticationExpiry),
+    ...(studioSnapshot ? sources.flatMap(source => [source.readiness.staleAfter, gatewayCreditStaleAfter(source)]) : []),
+  ]);
+  const facts = new Map<string, HarnessCatalogFacts>();
+  const rows: HarnessRow[] = harnesses.map(harness => {
+    facts.set(harness.id, harnessCatalogFacts(harness, studioSnapshot));
+    // The shared rule (harness-row-status) so Web Mobile and Native Mobile show the same status (ws17).
+    const presentation = harnessRowStatus(harness, { sources, accounts, studioSnapshot,
+      statusOverride: statusOverride?.[harness.id], nativeObservation: nativeObservationTime }, now ?? Date.now());
+    return {
+      id: harness.id, harness: harness.harness,
+      name: harness.harness === "claude" && harness.displayName === "Claude" ? "Claude Code" : harness.displayName,
+      ...presentation,
+      accent: harness.accentColor ?? "none",
+      expanded: harness.id === selectedId,
+      onToggle: () => onSelect(harness.id),
+      children: renderDetails(harness),
+    };
+  });
+  const observed = [
+    ...inventory.map(item => ({ item, id: item.harnessInstanceId, details: renderInventory?.(item) })),
+    ...catalog.map(item => ({ item, id: `catalog:${item.harness}`, details: renderCatalog?.(item) })),
+  ];
+  for (const { item, id, details } of observed) {
+    const entry = studioSnapshot?.harnessCatalog?.find(candidate => candidate.harness === item.harness);
+    facts.set(id, { installState: item.installState, modelCount: null });
+    rows.push({
+      id, harness: item.harness, name: item.displayName,
+      status: entry ? studioCatalogStatus(entry, statusOverride?.[id]) : capabilityRowStatus(item.installState, statusOverride?.[id]),
+      expanded: id === selectedId, onToggle: () => onSelect(id),
+      children: entry?.available && entry.setupAction === "open_terminal" && !("runnable" in item)
+        ? <>{renderCatalog?.(entry)}{details}</> : details,
+    });
+  }
+  const groups: { name: string; kinds: ProviderHarnessKind[] }[] = [
+    { name: "Coding agents", kinds: ["claude", "codex", "opencode", "pi"] },
+    { name: "General agents", kinds: ["hermes", "openclaw"] },
+  ];
+  const order = groups.flatMap(group => group.kinds);
+  const position = (kind: ProviderHarnessKind) => order.includes(kind) ? order.indexOf(kind) : order.length;
+  rows.sort((a, b) => position(a.harness) - position(b.harness));
+  // Inventory and catalog rows settle by the same rule harnessRowStatus applies to configured harnesses.
+  if (studioSnapshot) for (const row of rows) row.status = settledHarnessStatus(row.status, row.harness, studioSnapshot);
+  if (studioSnapshot && catalogView) {
+    return <HarnessCatalogTable rows={harnessCatalogRows(rows, facts, studioSnapshot.harnessDiscovery, { checking: catalogRefreshing })}
+      onSetPath={onCatalogSetPath} onRefresh={onCatalogRefresh} refreshing={catalogRefreshing} />;
+  }
+  if (studioSnapshot) return <StudioRoutesTable rows={rows} actions={studioActions} />;
   return (
     <section className="matrix-ap-agent-groups" aria-label="Installed agents">
-      {(["Coding agents", "General agents"] as const).map((group) => {
-        const order: ProviderHarnessKind[] =
-          group === "Coding agents"
-            ? ["claude", "codex", "opencode", "pi"]
-            : ["hermes", "openclaw"];
-        const items = [
-          ...harnesses.map((item) => ({
-            id: item.id,
-            harness: item.harness,
-            instance: item,
-            inventory: null,
-            catalog: null,
-          })),
-          ...inventory.map((item) => ({
-            id: item.harnessInstanceId,
-            harness: item.harness,
-            instance: null,
-            inventory: item,
-            catalog: null,
-          })),
-          ...catalog.map((entry) => ({ id: `catalog:${entry.harness}`, harness: entry.harness, instance: null, inventory: null, catalog: entry })),
-        ]
-          .filter((item) => order.includes(item.harness))
-          .sort((a, b) => order.indexOf(a.harness) - order.indexOf(b.harness));
+      {groups.map(({name, kinds}) => {
+        const items = rows.filter(row => kinds.includes(row.harness));
         if (!items.length) return null;
-        return (
-          <section
-            key={group}
-            className="matrix-ap-agent-list"
-            aria-label={group}
-          >
-            <div className="matrix-ap-list-heading">
-              <h2>{group}</h2>
-            </div>
-            {items.map((item) => {
-              const expanded = item.id === selectedId;
-              if (item.inventory || item.catalog) {
-                const observed = item.inventory ?? item.catalog!;
-                return (
-                  <AgentRow
-                    key={item.id}
-                    id={item.id}
-                    harness={observed.harness}
-                    name={observed.displayName}
-                    status={capabilityRowStatus(observed.installState, statusOverride?.[item.id])}
-                    expanded={expanded}
-                    onToggle={() => onSelect(item.id)}
-                  >
-                    {item.inventory ? renderInventory?.(item.inventory) : renderCatalog?.(item.catalog!)}
-                  </AgentRow>
-                );
-              }
-              const harness = item.instance!;
-              const source = resolveHarnessConnection(harness, accounts, sources).source;
-              const observedNative = nativeClaudeConnection(harness, accounts, sources, nativeObservationTime?.now, nativeObservationTime?.observedAt);
-              return (
-                <AgentRow
-                  key={harness.id}
-                  id={harness.id}
-                  harness={harness.harness}
-                  name={harness.harness === "claude" && harness.displayName === "Claude" ? "Claude Code" : harness.displayName}
-                  status={observedNative ? "Connected" : resolvedWorkflowRowStatus(harness, source, statusOverride?.[harness.id])}
-                  accent={harness.accentColor ?? "none"}
-                  expanded={expanded}
-                  onToggle={() => onSelect(harness.id)}
-                >
-                  {renderDetails(harness)}
-                </AgentRow>
-              );
-            })}
-          </section>
-        );
+        return <section key={name} className={name === "Coding agents" ? "matrix-ap-agent-list matrix-ap-coding-agents" : "matrix-ap-agent-list"} aria-label={name}>
+          <div className="matrix-ap-list-heading"><h2>{name}</h2></div>
+          {items.map(row => <AgentRow key={row.id} {...row} />)}
+        </section>;
       })}
     </section>
   );

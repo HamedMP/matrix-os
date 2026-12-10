@@ -2,9 +2,26 @@ import { z } from "zod/v4";
 
 export const SAFE_SLUG = /^[a-z0-9][a-z0-9_-]{0,79}$/;
 
+export const MatrixComputerHandleSchema = z.string()
+  .min(2)
+  .max(63)
+  .regex(/^[a-z0-9][a-z0-9-]{1,62}$/, "Invalid Matrix computer handle");
+
 /** Canonical Matrix runtime slot, including private Preview handles. */
 export const MatrixComputerRuntimeSlotSchema = z.string().min(1).max(32)
   .regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/, "Invalid Matrix computer runtime slot");
+
+/** An unlinked installation's identity is delivered on the private bootstrap descriptor. */
+export const LocalComputerRuntimeSlotSchema = z.literal("local");
+const LocalOwnerUuidSchema = z.uuidv4();
+export const LocalComputerOwnerIdSchema = z.string().length(42).refine(
+  value => value.startsWith("local-") && LocalOwnerUuidSchema.safeParse(value.slice(6)).success,
+  "Invalid local computer owner",
+);
+export const LocalComputerBootstrapIdentitySchema = z.strictObject({
+  ownerId: LocalComputerOwnerIdSchema,
+  runtimeSlot: LocalComputerRuntimeSlotSchema,
+});
 
 export const ProviderModelReferenceSchema = z.string()
   .min(1)

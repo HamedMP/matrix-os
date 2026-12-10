@@ -1,0 +1,13 @@
+/* Status-bar spend segment and popover (Figma 11.2 `3077:27160`). Studio tokens only. */
+.st-usage-segment { position: relative; display: inline-flex; }
+.st-usage-popover { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 30; box-sizing: border-box; display: flex; flex-direction: column; width: 304px; padding: 14px; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-xl, 12px); background: var(--studio-surface-raised); color: var(--studio-text-primary); box-shadow: var(--studio-shadow-float); }
+.st-usage-popover-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; font: var(--studio-text-body-medium); letter-spacing: var(--studio-text-body-medium-tracking); }
+.st-usage-popover p.st-usage-popover-total { margin: 0; color: var(--studio-text-primary); font: var(--studio-text-title); letter-spacing: var(--studio-text-title-tracking); }
+.st-usage-popover p.st-usage-popover-sub { margin: 2px 0 10px; font: var(--studio-text-small); color: var(--studio-text-muted); }
+.st-usage-spark { width: 100%; height: 30px; margin-bottom: 12px; color: var(--studio-text-primary); }
+.st-usage-popover-list { display: flex; flex-direction: column; gap: 0; margin: 0 0 8px; padding: 4px 0 0; list-style: none; border-top: 1px solid var(--studio-border-default); }
+.st-usage-popover-list li { display: flex; align-items: center; gap: 8px; min-height: var(--studio-size-row, 28px); font: var(--studio-text-body); font-variant-numeric: tabular-nums; }
+.st-usage-popover-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-usage-popover-open { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; margin-top: 4px; padding: 6px 0 0; border: 0; background: none; cursor: pointer; font: var(--studio-text-body-medium); color: var(--studio-text-primary); }
+.st-usage-popover-open:hover { text-decoration: underline; text-underline-offset: 3px; }
+.st-usage-popover-open:focus-visible { outline: var(--studio-focus-outline, 1px solid currentColor); outline-offset: 2px; }

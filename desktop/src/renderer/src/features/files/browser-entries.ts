@@ -1,3 +1,5 @@
+import { FilePathSchema } from "@matrix-os/contracts";
+
 // Entry model for the computer file browser. The gateway `/api/files/list`
 // route returns more than name/type (size, modified, children); the shared
 // file-tree store intentionally drops those fields, so the browser parses its
@@ -40,6 +42,16 @@ export function isProtectedFolderPickerPath(path: string): boolean {
   const normalized = path.replaceAll("\\", "/").replace(/^\/+/, "").replace(/\/+$/, "");
   return isProtectedFolderCreationParentPath(normalized)
     || normalized === "data";
+}
+
+export function isBrowserFilePath(path: string): boolean {
+  return FilePathSchema.safeParse(path).success && !path.includes("//")
+    && !/[\\\u0000-\u001f\u007f]/.test(path);
+}
+
+export function canMutateBrowserEntry(path: string): boolean {
+  return isBrowserFilePath(path) && !isProtectedFolderPickerPath(path)
+    && path !== "data/app-gallery-staging" && !path.startsWith("data/app-gallery-staging/");
 }
 
 export function parseBrowserEntries(value: unknown): BrowserEntry[] {

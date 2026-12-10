@@ -123,7 +123,7 @@ and read the returned `{ text }`. Guard for the API being absent on older hosts;
 catch failures and show an app-safe error. Do not use `gatewayFetch` or raw fetch
 for model calls, and never embed credentials in app code.
 
-The owner grants the exact app identity in `system/app-ai.json`. Discover runnable
+The owner grants the exact app identity in `system/app-ai.json` (until one exists, only the shipped first-party calendar, docs and sheets apps have AI by default). Discover runnable
 routes with `MatrixOS.ai.routes()` and pass the selected exact
 `{ harnessId, accountId, accessSourceId, modelId }` to `ai.generate({ prompt, route })`.
 A fixed policy `route` cannot be overridden by app code. Historical `apps` + `model`
@@ -187,6 +187,8 @@ Record a short `DESIGN.md` in the app: user's main job, visual direction, refere
 ~/apps/counter/matrix.json:
 {
   "name": "Counter",
+  "slug": "counter",
+  "version": "1.0.0",
   "description": "Simple click counter",
   "category": "utility",
   "runtime": "vite",
@@ -208,8 +210,17 @@ Record a short `DESIGN.md` in the app: user's main job, visual direction, refere
 ~/apps/bookmarks/matrix.json:
 {
   "name": "Bookmarks",
+  "slug": "bookmarks",
+  "version": "1.0.0",
   "description": "Save and organize bookmarks",
   "category": "productivity",
+  "runtime": "vite",
+  "runtimeVersion": "^1.0.0",
+  "build": {
+    "install": "pnpm install --frozen-lockfile",
+    "command": "pnpm build",
+    "output": "dist"
+  },
   "storage": {
     "tables": {
       "bookmarks": {
@@ -230,16 +241,21 @@ Record a short `DESIGN.md` in the app: user's main job, visual direction, refere
 
 ```
 ~/apps/
-  calculator/
-    matrix.json
-    index.html
   notes/
     matrix.json
     index.html
+    vite.config.ts
+    package.json
+    src/
+      main.tsx
   my-game/
     matrix.json
     index.html
-    assets/
+    vite.config.ts
+    package.json
+    src/
+      main.tsx
+    public/
       sprites.png
 ```
 

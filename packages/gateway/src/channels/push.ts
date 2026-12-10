@@ -1,8 +1,16 @@
 import type { ChannelAdapter, ChannelConfig, ChannelMessage, ChannelReply } from "./types.js";
 import { z } from "zod/v4";
-import { MatrixComputerHandleSchema } from "@matrix-os/contracts";
-import type { PushTokenStore } from "../notifications/push-tokens.js";
+import {
+  MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema, MAX_NOTIFICATION_DISMISS_IDS,
+  NotificationBadgeSchema, NotificationDismissDataSchema,
+} from "@matrix-os/contracts";
+import type { PushRegistrationStatus, PushTokenStore } from "../notifications/push-tokens.js";
 import { SAFE_PRINCIPAL_USER_ID } from "../request-principal.js";
+import { AttentionPushSchema, AttentionPhoneDataSchema, type AttentionPush } from "../notifications/copy.js";
+import type { PushDeliveryReceipts } from "../notifications/delivery-receipts.js";
+import type { NotificationDismissal } from "../notifications/dismissal-worker.js";
+import { NotificationDeferredError } from "../notifications/copy.js";
+import { createHash } from "node:crypto";
 
 const EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send";
 const RATE_LIMIT_WINDOW_MS = 60_000;
@@ -24,10 +32,13 @@ export class PushTokenStorageUnavailableError extends Error {
 }
 
 export interface PushAdapterOptions {
+  attentionReceipts?: PushDeliveryReceipts;
   /** Owner Postgres token storage, resolved once at startup; null when the owner database is missing. */
   tokens: PushTokenStore | null;
   /** This computer's MATRIX_HANDLE. Every push names it so the phone can switch to this computer. */
   handle?: string;
+  /** Explicit boot-provisioned MATRIX_RUNTIME_SLOT. An absent value cannot identify a runtime. */
+  runtimeSlot?: string;
   /**
    * This computer's owner (MATRIX_USER_ID, else MATRIX_CLERK_USER_ID). A push that names no owner,
    * such as a scheduled message, goes only to this owner's tokens, and to nobody when it is unset.
@@ -39,9 +50,21 @@ export interface PushAdapterOptions {
   tokenTtlMs?: number;
 }
 
+/** Per-device decoration of an attention push (spec 2794 `mobile.decoratePush`); never throws. */
+export type PushDecoratorHook = (input: { ownerId: string; pushToken: string; attention: AttentionPush }) =>
+  Promise<{ categoryId?: string; threadId?: string; mobileAction?: Record<string, unknown> }>;
+
 export interface PushAdapter extends ChannelAdapter {
-  registerToken(token: string, platform: string, ownerId: string): Promise<void>;
-  removeToken(token: string, ownerId: string): Promise<void>;
+  /** Installs the Studio v2 mobile decorator; null removes it. */
+  setDecorator(decorator: PushDecoratorHook | null): void;
+  sendAttention(notification: AttentionPush, badge?: number, canSend?: () => Promise<boolean>): Promise<void | false>;
+  sendDismiss(ownerId: string, deliveries: readonly NotificationDismissal[], badge: number): Promise<readonly string[]>;
+  registerToken(token: string, platform: string, ownerId: string, identity?: string): Promise<void>;
+  registerLegacyToken(token: string, platform: string, ownerId: string, identity?: string): Promise<boolean>;
+  refreshToken(token: string, platform: string, ownerId: string, identity?: string): Promise<boolean>;
+  removeToken(token: string, ownerId: string, deliveryToken?: string): Promise<void>;
+  unregisterToken(identity: string, ownerId: string, deliveryToken?: string): Promise<void>;
+  getRegistrationStatus(identity: string, ownerId: string): Promise<PushRegistrationStatus>;
   /** Deletes tokens unseen for the TTL. Runs hourly until `dispose()`. */
   sweepExpiredTokens(): Promise<number>;
   dispose(): void;
@@ -60,6 +83,8 @@ const ExpoTicketsSchema = z.object({
     details: z.object({ error: z.string().optional() }).optional(),
   })).max(DEFAULT_MAX_FANOUT_TOKENS * 8),
 });
+const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
+const PERMANENT_DISMISS_ERRORS = ["DeviceNotRegistered", "MessageTooBig", "MismatchSenderId", "InvalidCredentials"];
 
 function clampInteger(value: number | undefined, fallback: number, min: number, max: number): number {
   if (!Number.isFinite(value) || value === undefined) return fallback;
@@ -104,9 +129,12 @@ function safePushData(reply: ChannelReply, handle: string | undefined): Record<s
 export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
   const tokens = options.tokens;
   const handle = resolvePushHandle(options.handle);
+  const runtimeSlot = MatrixComputerRuntimeSlotSchema.safeParse(options.runtimeSlot).data;
   const computerOwnerId = resolvePushOwner(options.ownerId);
   const sendTimestamps: number[] = [];
+  const dismissTimestamps: number[] = [];
   let messageHandler: (msg: ChannelMessage) => void = () => {};
+  let decorator: PushDecoratorHook | null = null;
   const now = options.now ?? (() => Date.now());
   const maxRegisteredTokens = clampInteger(options.maxRegisteredTokens, DEFAULT_MAX_REGISTERED_TOKENS, 1, 64);
   const maxFanoutTokens = clampInteger(options.maxFanoutTokens, DEFAULT_MAX_FANOUT_TOKENS, 1, 256);
@@ -141,13 +169,13 @@ export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
     : null;
   sweepTimer?.unref?.();
 
-  function isRateLimited(): boolean {
+  function isRateLimited(timestamps = sendTimestamps): boolean {
     const currentTime = now();
     const cutoff = currentTime - RATE_LIMIT_WINDOW_MS;
-    while (sendTimestamps.length > 0 && sendTimestamps[0] < cutoff) {
-      sendTimestamps.shift();
+    while (timestamps.length > 0 && timestamps[0] < cutoff) {
+      timestamps.shift();
     }
-    return sendTimestamps.length >= RATE_LIMIT_MAX;
+    return timestamps.length >= RATE_LIMIT_MAX;
   }
 
   async function removeUnregisteredDevices(store: PushTokenStore, sent: readonly string[], body: unknown): Promise<void> {
@@ -162,27 +190,43 @@ export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
     }
   }
 
-  async function sendPush(store: PushTokenStore, pushTokens: string[], body: string, data: Record<string, unknown>): Promise<void> {
-    const messages = pushTokens.map((token) => ({
+  async function postExpo(messages: readonly object[]) {
+    return fetch(EXPO_PUSH_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(messages),
+      signal: AbortSignal.timeout(10_000),
+    });
+  }
+
+  async function sendPush(store: PushTokenStore, pushTokens: string[], body: string,
+    data: Record<string, unknown>, attention?: AttentionPush, badge?: number): Promise<void> {
+    const decorations = attention && decorator
+      ? await Promise.all(pushTokens.map((token) => decorator!({ ownerId: attention.ownerId, pushToken: token, attention })))
+      : [];
+    const messages = pushTokens.map((token, index) => ({
       to: token,
       title: "Matrix OS",
       body: body.length > 200 ? body.slice(0, 197) + "..." : body,
       sound: "default" as const,
       data,
       channelId: "default",
+      ...(attention ? { title: attention.title, sound: attention.sound ? "default" : null,
+        channelId: attention.kind === "reply_finished" || attention.kind === "run_failed" ? "replies" : "attention",
+        interruptionLevel: attention.timeSensitive ? "time-sensitive" : "active",
+        collapseId: attention.kind === "reply_finished"
+          ? (attention.target.type === "chat" ? attention.target.chatId : attention.target.type === "thread" ? attention.target.threadId : attention.target.itemId) : attention.id,
+        priority: "high", ttl: Math.max(0, Math.floor((Date.parse(attention.expiresAt) - now()) / 1000)) } : {}),
+      ...(badge === undefined ? {} : { badge: NotificationBadgeSchema.parse(badge) }),
+      ...(decorations[index]?.categoryId ? { categoryId: decorations[index]!.categoryId } : {}),
+      ...(decorations[index]?.threadId ? { threadId: decorations[index]!.threadId } : {}),
+      ...(decorations[index]?.mobileAction ? { data: { ...data, mobileAction: decorations[index]!.mobileAction } } : {}),
     }));
 
-    const res = await fetch(EXPO_PUSH_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify(messages),
-      signal: AbortSignal.timeout(10_000),
-    });
+    const res = await postExpo(messages);
 
     if (!res.ok) {
+      if (attention) throw new Error("Push transport unavailable");
       console.warn(`[push] Expo push request failed with HTTP ${res.status}`);
       return;
     }
@@ -191,17 +235,86 @@ export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
       return null;
     });
     await removeUnregisteredDevices(store, pushTokens, tickets);
+    if (attention) {
+      const parsed = ExpoTicketsSchema.safeParse(tickets);
+      if (!parsed.success || parsed.data.data.length !== pushTokens.length) throw new Error("Push transport unavailable");
+      const accepted = pushTokens.filter((_, index) => parsed.data.data[index]!.status === "ok");
+      // Persist known accepts before retrying any rejected device; tokens themselves never enter the journal.
+      await options.attentionReceipts?.remember(attention.id, attention.ownerId, accepted.map(tokenHash));
+      if (parsed.data.data.some(ticket => ticket.status !== "ok" && ticket.details?.error !== "DeviceNotRegistered")) throw new Error("Push transport unavailable");
+    }
   }
 
   return {
     id: "push",
 
-    async registerToken(token: string, platform: string, ownerId: string) {
-      await requireTokens().register({ token, platform, ownerId, seenAt: new Date(now()), maxPerOwner: maxRegisteredTokens });
+    async sendAttention(input, badge, canSend) {
+      const notification = AttentionPushSchema.parse(input);
+      const data = AttentionPhoneDataSchema.parse({ v: 1, notificationId: notification.id, handle, runtimeSlot,
+        target: notification.target });
+      if (computerOwnerId !== notification.ownerId) throw new Error("Push owner unavailable");
+      if (Date.parse(notification.expiresAt) <= now()) return false;
+      if (isRateLimited()) throw new NotificationDeferredError(sendTimestamps[0]! + RATE_LIMIT_WINDOW_MS + 1);
+      const store = requireTokens();
+      const delivered = await options.attentionReceipts?.delivered(notification.id, notification.ownerId) ?? [];
+      const recipients = (await store.listRecent({ ownerId: notification.ownerId, seenSince: tokenCutoff(), limit: maxFanoutTokens }))
+        .filter(token => !delivered.includes(tokenHash(token)));
+      if (!recipients.length) return;
+      if ((canSend && !await canSend()) || Date.parse(notification.expiresAt) <= now()) return false;
+      sendTimestamps.push(now());
+      await sendPush(store, recipients, notification.body, data, notification, badge);
     },
 
-    async removeToken(token: string, ownerId: string) {
-      await requireTokens().remove({ token, ownerId });
+    async sendDismiss(ownerId, deliveries, badge) {
+      if (computerOwnerId !== ownerId || !handle) throw new Error("Push owner unavailable");
+      if (deliveries.length > MAX_NOTIFICATION_DISMISS_IDS) throw new Error("Push dismissal batch too large");
+      if (isRateLimited(dismissTimestamps)) throw new NotificationDeferredError(dismissTimestamps[0]! + RATE_LIMIT_WINDOW_MS + 1);
+      const store = requireTokens();
+      const recipients = await store.listRecent({ ownerId, seenSince: tokenCutoff(), limit: maxFanoutTokens });
+      const jobs = recipients.flatMap(to => {
+        const hash = tokenHash(to);
+        const notificationIds = deliveries.filter(delivery => delivery.tokenHash === hash).map(delivery => delivery.notificationId);
+        if (!notificationIds.length) return [];
+        // Expo prefers contentAvailable and still accepts the compatibility alias.
+        return [{ hash, message: { to, contentAvailable: true, _contentAvailable: true, priority: "normal", ttl: 120,
+          data: NotificationDismissDataSchema.parse({ v: 1, type: "dismiss", handle, runtimeSlot, notificationIds, badge }) } }];
+      });
+      if (!jobs.length) return [];
+      dismissTimestamps.push(now());
+      const response = await postExpo(jobs.map(job => job.message));
+      if (!response.ok) throw new Error("Push transport unavailable");
+      const tickets: unknown = await response.json();
+      const parsed = ExpoTicketsSchema.safeParse(tickets);
+      if (!parsed.success || parsed.data.data.length !== jobs.length) throw new Error("Push transport unavailable");
+      await removeUnregisteredDevices(store, jobs.map(job => job.message.to), tickets);
+      return jobs.filter((_, index) => {
+        const ticket = parsed.data.data[index]!;
+        return ticket.status !== "ok" && !PERMANENT_DISMISS_ERRORS.includes(ticket.details?.error ?? "");
+      }).map(job => job.hash);
+    },
+
+    async registerToken(token: string, platform: string, ownerId: string, identity = token) {
+      await requireTokens().register({ token, identity, platform, ownerId, seenAt: new Date(now()), maxPerOwner: maxRegisteredTokens });
+    },
+
+    async registerLegacyToken(token: string, platform: string, ownerId: string, identity = token) {
+      return requireTokens().registerLegacy({ token, identity, platform, ownerId, seenAt: new Date(now()), maxPerOwner: maxRegisteredTokens });
+    },
+
+    async refreshToken(token: string, platform: string, ownerId: string, identity = token) {
+      return requireTokens().refresh({ token, identity, platform, ownerId, seenAt: new Date(now()), maxPerOwner: maxRegisteredTokens });
+    },
+
+    async removeToken(token: string, ownerId: string, deliveryToken?: string) {
+      await requireTokens().remove({ token, ownerId, ...(deliveryToken ? { deliveryToken } : {}), seenAt: new Date(now()) });
+    },
+
+    async unregisterToken(identity: string, ownerId: string, deliveryToken?: string) {
+      await requireTokens().unregister({ identity, ownerId, deliveryToken });
+    },
+
+    async getRegistrationStatus(identity: string, ownerId: string) {
+      return requireTokens().status({ identity, ownerId, seenSince: tokenCutoff() });
     },
 
     sweepExpiredTokens,
@@ -214,7 +327,12 @@ export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
       // Tokens are owner data in Postgres: stopping the channel must not forget devices.
     },
 
+    setDecorator(next) {
+      decorator = next;
+    },
+
     dispose() {
+      decorator = null;
       if (sweepTimer) clearInterval(sweepTimer);
       sweepTimer = null;
     },

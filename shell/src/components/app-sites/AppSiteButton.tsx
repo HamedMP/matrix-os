@@ -1,6 +1,6 @@
 "use client";
 import { useState, type RefObject } from "react";
-import { SharePanel, ShareTriggerLabel, createSiteEmailInvitationAdapter, useShareController } from "@matrix-os/ui/share";
+import { SharePanel, ShareTriggerLabel, useShareDialogRequests, createSiteEmailInvitationAdapter, isShareableAppSlug, shareEntryVisible, useShareController, SocialPreviewSection } from "@matrix-os/ui/share";
 import { SHELL_Z_INDEX } from "../../lib/shell-layering";
 import { Button } from "../ui/button";
 import { AppSiteSharePopover } from "./AppSiteSharePopover";
@@ -26,8 +26,10 @@ export function AppSiteButton({
   const [open, setOpen] = useState(false);
   const ownerIdentity = useAppSiteOwnerIdentity();
   const name = appDisplayName(appSlug, appName);
-  const share = useShareController({ appSlug, appName: name, client: webSiteClient, emailInvites });
-  const organization = useWebShareOrganization(appSlug, name);
+  // Matrix default apps can only stop sharing that already exists.
+  const allowNewSharing = isShareableAppSlug(appSlug);
+  const share = useShareController({ appSlug, appName: name, client: webSiteClient, emailInvites, allowNewSharing });
+  const organization = useWebShareOrganization(appSlug, name, allowNewSharing);
   const [resolvedPortalContainer, setResolvedPortalContainer] = useState<HTMLElement | null>(portalContainer ?? null);
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen) {
@@ -37,6 +39,12 @@ export function AppSiteButton({
     }
     setOpen(nextOpen);
   };
+  useShareDialogRequests({ kind: "app", appSlug }, () => handleOpenChange(true)); // WS-11 sharing.openDialog (spec 2789 B1)
+  if (!shareEntryVisible(allowNewSharing, share, organization.shared, open)) {
+    // Reset so the popover does not reopen by itself if this default app is shared again.
+    if (open) setOpen(false);
+    return null;
+  }
   return (
     <AppSiteSharePopover
       open={open}
@@ -65,7 +73,7 @@ export function AppSiteButton({
           organization={organization.slot}
           // Shown for apps with forms, or while responses saved by an earlier version remain.
           submissions={share.site
-            ? <SiteSubmissionsSection appSlug={appSlug} client={webSiteClient} formsDeclared={share.site.config.forms.length > 0} /> : null}
+            ? <><SocialPreviewSection appSlug={appSlug} client={webSiteClient} site={share.site} /><SiteSubmissionsSection appSlug={appSlug} client={webSiteClient} formsDeclared={share.site.config.forms.length > 0} /></> : null}
         />
       ) : null}
     </AppSiteSharePopover>

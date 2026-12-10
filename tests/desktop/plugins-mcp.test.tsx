@@ -8,6 +8,12 @@ import { useIntegrations } from "../../desktop/src/renderer/src/features/integra
 import { createApiClient } from "../../desktop/src/renderer/src/lib/api";
 import type { ApiClient } from "../../desktop/src/renderer/src/lib/api";
 
+// jsdom lacks the pointer-capture and scroll APIs Radix Select calls.
+Element.prototype.scrollIntoView ??= vi.fn();
+Element.prototype.hasPointerCapture ??= vi.fn(() => false);
+Element.prototype.setPointerCapture ??= vi.fn();
+Element.prototype.releasePointerCapture ??= vi.fn();
+
 /** The section also reads the preset catalog and legacy connected apps; route those away from the server-list sequence. */
 function routeServerList(api: ApiClient, ...lists: unknown[]) {
   vi.mocked(api.get).mockImplementation(async (path: string) => {
@@ -44,6 +50,13 @@ describe("desktop Custom MCP management", () => {
   });
   afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
+/** Connected MCP rows keep their tools collapsed; open every row before touching tool policy or diagnostics. */
+async function expandTools(): Promise<void> {
+  for (const toggle of await screen.findAllByRole("button", { name: /^\d+ tools? for / })) {
+    if (toggle.getAttribute("aria-expanded") !== "true") fireEvent.click(toggle);
+  }
+}
+
   it("keeps the session and form values while unavailable, then recovers on retry", async () => {
     const onUnauthorized = vi.fn();
     const listResponses = [Response.json({ error: "custom_mcp_unavailable" }, { status: 503 }), Response.json([])];
@@ -58,7 +71,7 @@ describe("desktop Custom MCP management", () => {
     render(<McpServersSection />);
     fireEvent.change(screen.getByLabelText("MCP server name"), { target: { value: "Research" } });
     fireEvent.change(screen.getByLabelText("MCP server URL"), { target: { value: "https://example.com/mcp" } });
-    expect((await screen.findByRole("alert")).textContent).toContain("MCP servers are currently unavailable.");
+    expect((await screen.findByRole("alert")).textContent).toContain("MCP servers are unavailable right now.");
     expect(screen.getByRole("button", { name: "Add MCP server" }).matches(":disabled")).toBe(true);
     expect(onUnauthorized).not.toHaveBeenCalled();
     expect(useConnection.getState().status).toBe("signed-in");
@@ -80,7 +93,9 @@ describe("desktop Custom MCP management", () => {
     render(<McpServersSection />);
     fireEvent.change(screen.getByLabelText("MCP server name"), { target: { value: "Research" } });
     fireEvent.change(screen.getByLabelText("MCP server URL"), { target: { value: "https://mcp.acme.tools/mcp" } });
-    fireEvent.change(screen.getByLabelText("Authentication mode"), { target: { value: "none" } });
+    // Sign-in is the shared shadcn Select (lead 3g.19): open it and pick the option, as a user does.
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Authentication mode" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("option", { name: "No authentication" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Add MCP server" }).matches(":disabled")).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: "Add MCP server" }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/api/mcp-servers", {
@@ -123,7 +138,7 @@ describe("desktop Custom MCP management", () => {
     });
     useConnection.setState({ status: "signed-in", handle: "operator", api: api as never });
     render(<McpServersSection />);
-    const checkboxes = await screen.findAllByRole("checkbox");
+    const checkboxes = (await expandTools(), await screen.findAllByRole("checkbox"));
 
     fireEvent.click(checkboxes[0]!);
     fireEvent.click(checkboxes[1]!);
@@ -159,7 +174,7 @@ describe("desktop Custom MCP management", () => {
     useConnection.setState({ status: "signed-in", handle: "operator", api: api as never });
     render(<McpServersSection />);
 
-    fireEvent.click((await screen.findAllByRole("checkbox"))[0]!);
+    fireEvent.click((await expandTools(), await screen.findAllByRole("checkbox"))[0]!);
 
     await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2));
     expect(vi.mocked(api.patch).mock.calls[1]?.[1]).toMatchObject({
@@ -198,7 +213,7 @@ describe("desktop Custom MCP management", () => {
     useConnection.setState({ status: "signed-in", handle: "operator", api: api as never });
     render(<McpServersSection />);
 
-    fireEvent.click((await screen.findAllByRole("checkbox"))[0]!);
+    fireEvent.click((await expandTools(), await screen.findAllByRole("checkbox"))[0]!);
     await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2));
     fireEvent.change(screen.getByLabelText("search approval"), { target: { value: "allow" } });
     releaseRetry();
@@ -270,5 +285,32 @@ describe("desktop MCP inventory with competing connected-app loads", () => {
     await act(async () => { gates[0]!(); });
     await act(async () => { gates[1]!(); await competing; });
     expect(await screen.findByText(/Carol work/)).not.toBeNull();
+  });
+});
+
+describe("desktop MCP gallery initial state", () => {
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+  // Fault: an empty MCP-server list arrives before connected apps, so the gallery stays open for a user who already has connections.
+  it("waits for connected apps before choosing whether the gallery starts open", async () => {
+    let releaseApps!: () => void;
+    const appsGate = new Promise<void>((resolve) => { releaseApps = resolve; });
+    const api = makeApi();
+    vi.mocked(api.get).mockImplementation(async (path: string) => {
+      if (path === "/api/mcp-servers/catalog") return { presets: [] } as never;
+      if (path === "/api/integrations/available") return [{ id: "gmail", name: "Gmail", category: "google" }] as never;
+      if (path === "/api/integrations") {
+        await appsGate;
+        return [{ id: "conn-1", service: "gmail", account_label: "Dana work", status: "active" }] as never;
+      }
+      return [] as never;
+    });
+    useIntegrations.setState({ connections: [], connectionsSource: null });
+    useConnection.setState({ status: "signed-in", handle: "dana", api: api as never });
+    render(<McpServersSection />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add MCP" }).matches(":disabled")).toBe(false));
+    await act(async () => { releaseApps(); });
+    expect(await screen.findByText(/Dana work/)).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Add MCP" }).getAttribute("aria-expanded")).toBe("false");
   });
 });

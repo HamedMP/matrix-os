@@ -149,7 +149,7 @@ describe('new customer managed-feature provisioning', () => {
     if (imageSource === 'snapshot') await readySnapshot(fixture.settings);
     await fixture.service.provision({ clerkUserId: ownerId, handle, runtimeSlot: 'primary' });
     const create = vi.mocked(fixture.hetzner.createServer).mock.calls[0]![0];
-    expect(create.image).toBe(imageSource === 'snapshot' ? 302 : undefined);
+    expect(create.image).toBe(imageSource === 'snapshot' ? 302 : 'ubuntu-24.04');
     const env = hostEnv(create.userData);
     expectManagedFeatures(env, machineId);
     expect(env.MATRIX_IMAGE_SOURCE).toBe(imageSource);
@@ -172,7 +172,7 @@ describe('new customer managed-feature provisioning', () => {
     const recovered = await fixture.service.recover({ clerkUserId: ownerId, runtimeSlot: 'primary' });
     expect(recovered.machineId).toBe(replacementId);
     const create = vi.mocked(fixture.hetzner.createServer).mock.calls[1]![0];
-    expect(create.image).toBe(imageSource === 'snapshot' ? 302 : undefined);
+    expect(create.image).toBe(imageSource === 'snapshot' ? 302 : 'ubuntu-24.04');
     const env = hostEnv(create.userData);
     expectManagedFeatures(env, replacementId, 7);
     expect(env.MATRIX_IMAGE_SOURCE).toBe(imageSource);

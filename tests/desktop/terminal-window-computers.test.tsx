@@ -106,6 +106,8 @@ describe("Terminal window computers", () => {
   const requests = () => fetchMock.mock.calls.map(([url, init]) => `${(init as RequestInit | undefined)?.method ?? "GET"} ${String(url)}`)
     .filter((request) => !request.includes("/api/collaboration/"));
   const sidebar = () => screen.getByRole("navigation", { name: "Terminals" });
+  // Each listing also asks that computer's gateway for its Herdr sessions (spec 2701).
+  const tabRequests = () => requests().filter((request) => request.includes("/api/terminal/workspaces"));
 
   it("streams each available computer's terminals into the status sections, with no listing requests", async () => {
     render(<TerminalWindowApp />);
@@ -149,6 +151,17 @@ describe("Terminal window computers", () => {
   });
 
   // Hamed, 2026-11-22 (navigation model): Ctrl+1…9 switch space in the sidebar's order, Ctrl+0 is All.
+  // Fault detected (Greptile, #3641): Ctrl+1…9 kept the unfiltered order after a kind was hidden.
+  it("numbers the spaces for Ctrl+digits as the filtered Spaces show them", async () => {
+    window.localStorage.setItem("matrix.terminal-window.sidebar.v1", JSON.stringify({ hiddenSpaceGroups: ["this"] }));
+    render(<TerminalWindowApp />);
+    await stream("primary", [tabFacts(TAB_1, "build")]);
+    await stream("extra", [tabFacts(TAB_2, "deploy")]);
+    const chip = () => screen.queryByRole("button", { name: /Show all machines/ })?.getAttribute("aria-label");
+    act(() => emit("terminal-window:command", { command: "space", index: 1 }));
+    await waitFor(() => expect(chip()).toBe("Show all machines (now neo)"));
+  });
+
   it("switches the active space with Ctrl+digits and back to All with Ctrl+0", async () => {
     render(<TerminalWindowApp />);
     await stream("primary", [tabFacts(TAB_1, "build"), { ...tabFacts(`tt_${"3".repeat(32)}`, "site"), projectId: "web" }]);
@@ -216,7 +229,7 @@ describe("Terminal window computers", () => {
     act(() => emit("terminal-window:command", { command: "new-terminal" }));
     await waitFor(() => expect(requests()).toContain(`POST ${HOST}/api/terminal/workspaces/${WEB_WS}/tabs`));
     const createCall = fetchMock.mock.calls.find(([url, init]) => String(url).endsWith("/tabs") && (init as RequestInit).method === "POST")!;
-    expect(JSON.parse(String((createCall[1] as RequestInit).body))).toEqual({ name: "Terminal", cwd: "/srv/web" });
+    expect(JSON.parse(String((createCall[1] as RequestInit).body))).toEqual({ name: "web", cwd: "/srv/web" });
 
     // A computer is a space itself: its chip names it, and Cmd+T starts the terminal on it (its main workspace).
     act(() => emit("terminal-window:command", { command: "space", index: 2 }));
@@ -260,6 +273,19 @@ describe("Terminal window computers", () => {
     expect(screen.getByTestId("terminal-view").textContent).toBe(`${WEB_WS}:${TAB_4}`);
   });
 
+  // Spec 2706: the overview previews a Matrix terminal's screen through its gateway.
+  it("previews a computer terminal's screen in the overview", async () => {
+    fetchMock.mockImplementation(async (url: string) => (String(url).includes("/read")
+      ? json({ screen: "deploying…\nstep 3/5 done\n", history: "", lines: 0 })
+      : json(workspace([]))));
+    render(<TerminalWindowApp />);
+    await stream("primary", [tabFacts(TAB_1, "deploy")]);
+    act(() => emit("terminal-window:command", { command: "overview" }));
+    const overview = await screen.findByRole("main", { name: "Overview" });
+    await waitFor(() => expect(within(overview).getByLabelText("deploy preview").textContent).toBe("deploying…\nstep 3/5 done"));
+    expect(requests()).toContain(`GET ${HOST}/api/terminal/workspaces/${WS}/tabs/${TAB_1}/read?lines=0`);
+  });
+
   it("attaches the chosen tab on its own computer without touching the app-wide selection, and marks it seen", async () => {
     render(<TerminalWindowApp />);
     await stream("primary", []);
@@ -291,7 +317,7 @@ describe("Terminal window computers", () => {
     expect(requests()).toContain(`POST ${HOST}/api/terminal/workspaces/ensure`);
     expect(requests()).toContain(`POST ${HOST}/api/terminal/workspaces/${WS}/tabs`);
     const createCall = fetchMock.mock.calls.find(([url, init]) => String(url).endsWith("/tabs") && (init as RequestInit).method === "POST")!;
-    expect(JSON.parse(String((createCall[1] as RequestInit).body))).toEqual({ name: "Terminal", cwd: "" });
+    expect(JSON.parse(String((createCall[1] as RequestInit).body))).toEqual({ name: "home", cwd: "" });
   });
 
   it("keeps a computer's terminals when starting another one fails", async () => {
@@ -299,8 +325,29 @@ describe("Terminal window computers", () => {
     render(<TerminalWindowApp />);
     await stream("primary", [tabFacts(TAB_1, "build")]);
     fireEvent.click(await screen.findByRole("button", { name: "New terminal on neo" }));
-    expect(await screen.findByText("Couldn't start a terminal. Try again.")).toBeTruthy();
+    // ENG-521 canary report: the row says what kind of failure it was (here the computer's 503),
+    // never what the computer said.
+    expect(await screen.findByText("Couldn't start a terminal: the computer had an error (503). Try again.")).toBeTruthy();
     expect(within(sidebar()).getByRole("button", { name: /build/ })).toBeTruthy();
+  });
+
+  // Fault detected (Greptile, #3639): a successful answer that was not JSON lost its reason.
+  it("says when a computer answers a new terminal with something that is not JSON", async () => {
+    fetchMock.mockImplementation(async (url: string) => (String(url).endsWith("/ensure")
+      ? new Response("<html>gateway</html>", { status: 200, headers: { "content-type": "text/html" } })
+      : json(workspace([]))));
+    render(<TerminalWindowApp />);
+    await stream("primary", [tabFacts(TAB_1, "build")]);
+    fireEvent.click(await screen.findByRole("button", { name: "New terminal on neo" }));
+    expect(await screen.findByText("Couldn't start a terminal: the computer's answer wasn't understood. It may need an update.")).toBeTruthy();
+  });
+
+  it("says when a computer's answer to a new terminal is not understood", async () => {
+    fetchMock.mockImplementation(async (url: string) => (String(url).endsWith("/ensure") ? json({ workspace: { id: "not-a-workspace-id" } }) : json(workspace([]))));
+    render(<TerminalWindowApp />);
+    await stream("primary", [tabFacts(TAB_1, "build")]);
+    fireEvent.click(await screen.findByRole("button", { name: "New terminal on neo" }));
+    expect(await screen.findByText("Couldn't start a terminal: the computer's answer wasn't understood. It may need an update.")).toBeTruthy();
   });
 
   // Fault detected (Greptile, #3567): a refused credential while starting a terminal failed silently.
@@ -410,10 +457,10 @@ describe("Terminal window computers", () => {
     await stream("primary", [tabFacts(TAB_1, "build", { agentStatus: "working" }), tabFacts(TAB_2, "old", { state: "finished", exitCode: 0 })]);
     fireEvent.click(await within(sidebar()).findByRole("button", { name: /build/ }));
     act(() => emit("terminal-window:command", { command: "close-terminal" }));
-    const dialog = await screen.findByRole("dialog", { name: "End terminal" });
-    expect(requests()).toEqual([]);
+    const dialog = await screen.findByRole("alertdialog", { name: /^End “/ });
+    expect(tabRequests()).toEqual([]);
     fireEvent.click(within(dialog).getByRole("button", { name: "End terminal" }));
-    await waitFor(() => expect(requests()).toEqual([`DELETE ${HOST}/api/terminal/workspaces/${WS}/tabs/${TAB_1}`]));
+    await waitFor(() => expect(tabRequests()).toEqual([`DELETE ${HOST}/api/terminal/workspaces/${WS}/tabs/${TAB_1}`]));
     await waitFor(() => expect(screen.queryByTestId("terminal-view")).toBeNull());
 
     fireEvent.click(within(sidebar()).getByRole("button", { name: /old/ }));
@@ -434,7 +481,7 @@ describe("Terminal window computers", () => {
     await waitFor(() => expect(requests()).toContain(`POST ${HOST}/api/terminal/workspaces/${WS}/tabs`));
     expect(requests()).not.toContain(`POST ${HOST}/api/terminal/workspaces/ensure`);
     const create = fetchMock.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === "POST")!;
-    expect(JSON.parse(String((create[1] as RequestInit).body))).toEqual({ name: "Terminal", cwd: "projects/app" });
+    expect(JSON.parse(String((create[1] as RequestInit).body))).toEqual({ name: "app", cwd: "projects/app" });
   });
 
   it("refreshes a newly committed listing when focus arrives before passive effects", async () => {
@@ -459,6 +506,6 @@ describe("Terminal window computers", () => {
     expect(await screen.findByRole("button", { name: "started on my phone" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "build" })).toBeTruthy();
     expect(screen.queryByText("Loading terminals…")).toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(tabRequests()).toHaveLength(2);
   });
 });

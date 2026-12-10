@@ -82,6 +82,9 @@ export function createClaudeNativeJobs(
   const verified = new Map(initialEvidence.map(job => [job.id, copyEvidence(job)]));
   const tools = new Map<string, Tool>(); // Max128 in-flight; each tool result removes its entry.
   const observed = new Map<string, ObservedTool>(); // Max512/LRU; cleared by beginPhase. Evicted callbacks fail closed.
+  // Max128 background agents rooted in this phase; task_notification/terminal task_updated removes, beginPhase clears.
+  // An untracked overflow agent only loses its after-result tool window, never a phase boundary.
+  const runningAgents = new Set<string>();
   function observe(id: string, name: string, frame: NativeRecord, input?: unknown) {
     const session = nativeRef.safeParse(frame.session_id), parent = nativeRef.safeParse(frame.parent_tool_use_id);
     const previous = observed.get(id), command = nativeRecord(input)?.command;
@@ -106,10 +109,15 @@ export function createClaudeNativeJobs(
     }
     return false; // Missing ancestors, cycles and evicted roots never become new phase roots.
   }
+  function delegatedAgent(agentId: string, sessionId: string) {
+    for (const [id, tool] of observed) if (tool.agentId === agentId && ["Agent", "Task"].includes(tool.name)) return rooted(id, sessionId);
+    return false;
+  }
   return {
     get size() { return jobs.size; },
+    get runningAgents() { return runningAgents.size; },
     verifiedSnapshot() { return [...verified.values()].map(copyEvidence); },
-    beginPhase() { tools.clear(); observed.clear(); },
+    beginPhase() { tools.clear(); observed.clear(); runningAgents.clear(); },
     observes(toolId: string, name: string) { return observed.get(toolId)?.name === name; },
     acceptsFrame(frame: NativeRecord, sessionId: string) {
       if (frame.session_id !== sessionId) return false;
@@ -119,12 +127,20 @@ export function createClaudeNativeJobs(
     },
     ownsTool(toolId: string, name: string, sessionId: string, agentId?: string) {
       const tool = observed.get(toolId), parent = tool?.parentId ? observed.get(tool.parentId) : undefined;
-      return tool?.name === name && rooted(toolId, sessionId) && (tool.root ? agentId === undefined : agentId !== undefined && parent?.agentId === agentId);
+      // Native 2.1.317 can send a delegated PreToolUse before that agent's assistant frame.
+      // The hook's agent_id must still name an Agent/Task rooted in this phase.
+      if (!tool) return agentId !== undefined && delegatedAgent(agentId, sessionId);
+      return tool.name === name && rooted(toolId, sessionId) && (tool.root ? agentId === undefined : agentId !== undefined && parent?.agentId === agentId);
     },
     observesDelegatedBash(toolId: string, agentId: string, sessionId: string, input: unknown) {
       const tool = observed.get(toolId), parent = tool?.parentId ? observed.get(tool.parentId) : undefined;
       return rooted(toolId, sessionId) && tool?.name === "Bash" && tool.sessionId === sessionId && tool.command !== undefined && tool.command === nativeRecord(input)?.command
         && parent?.sessionId === sessionId && ["Agent", "Task"].includes(parent.name) && parent.agentId === agentId;
+    },
+    /** True until a full assistant frame records this Bash call's command; a stream start alone carries no command. */
+    awaitsBashCommand(toolId: string) {
+      const tool = observed.get(toolId);
+      return !tool || tool.name === "Bash" && tool.command === undefined;
     },
     matches(prompt: string): ClaudeNativeScheduleJob | undefined {
       const digest = promptDigest(prompt);
@@ -154,7 +170,16 @@ export function createClaudeNativeJobs(
       if (frame.type === "system" && frame.subtype === "task_started" && frame.task_type === "local_agent") {
         const id = nativeRef.safeParse(frame.tool_use_id), agent = nativeRef.safeParse(frame.task_id), session = nativeRef.safeParse(frame.session_id);
         const parent = id.success ? observed.get(id.data) : undefined;
-        if (id.success && parent && agent.success && session.success && rooted(id.data, session.data) && ["Agent", "Task"].includes(parent.name)) parent.agentId = agent.data;
+        if (id.success && parent && agent.success && session.success && rooted(id.data, session.data) && ["Agent", "Task"].includes(parent.name)) {
+          parent.agentId = agent.data;
+          // Foreground agents finish inside their turn; only background agents outlive its result.
+          if (frame.is_backgrounded === true && runningAgents.size < 128) runningAgents.add(agent.data);
+        }
+      }
+      if (frame.type === "system" && (frame.subtype === "task_notification"
+        || frame.subtype === "task_updated" && !["running", "pending", undefined].includes(nativeRecord(frame.patch)?.status as string | undefined))) {
+        const task = nativeRef.safeParse(frame.task_id);
+        if (task.success) runningAgents.delete(task.data);
       }
       const event = nativeRecord(frame.event), block = nativeRecord(event?.content_block);
       if (frame.type === "stream_event" && event?.type === "content_block_start" && block?.type === "tool_use") {

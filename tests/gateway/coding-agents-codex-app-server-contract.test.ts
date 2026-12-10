@@ -7,10 +7,10 @@ import {
 
 describe("Codex app-server contract", () => {
   it("pins the bounded server requests used by Matrix", () => {
-    expect(CODEX_VERIFIED_VERSION).toBe("0.162.1");
+    expect(CODEX_VERIFIED_VERSION).toBe("0.171.0");
     expect(CODEX_APP_SERVER_CONTRACT).toMatchObject({
       packageName: "@openai/codex",
-      latestVerifiedVersion: "0.171.0",
+      latestVerifiedVersion: "0.174.0",
       experimental: true,
       verifiedVersions: {
         "0.144.3": {
@@ -89,7 +89,7 @@ describe("Codex app-server contract", () => {
         "item/tool/requestUserInput": expect.stringMatching(/^[a-f0-9]{64}$/),
         "item/permissions/requestApproval": expect.stringMatching(/^[a-f0-9]{64}$/),
         "mcpServer/elicitation/request": expect.stringMatching(/^[a-f0-9]{64}$/),
-        "item/tool/call": "931064a4a120a47dc72bfcefa4c1ce3edb737b7faaf99a317bb4a6bc82dade19",
+        "item/tool/call": "b0b8f072c179b351bd8bca1e86896bc584d36e9a4744b72b0ac13d0cecb17495",
         "item/started": expect.stringMatching(/^[a-f0-9]{64}$/),
         "item/completed": expect.stringMatching(/^[a-f0-9]{64}$/),
         "item/agentMessage/delta": expect.stringMatching(/^[a-f0-9]{64}$/),
@@ -263,14 +263,20 @@ describe("Codex app-server contract", () => {
     expect(codexAppServerContractStatus("codex-cli 0.167.99")).toEqual({
       status: "unverified_older", version: "0.167.99",
     });
-    for (const version of ["0.169.1", "0.170.0", "0.171.0"]) {
+    for (const version of ["0.169.1", "0.170.0", "0.171.0", "0.172.0", "0.174.0"]) {
       expect(codexAppServerContractStatus(`codex-cli ${version}`)).toEqual({ status: "verified", version });
     }
     expect(codexAppServerContractStatus("codex-cli 0.170.1")).toEqual({
       status: "unverified_older", version: "0.170.1",
     });
     expect(codexAppServerContractStatus("codex-cli 0.171.1")).toEqual({
-      status: "unverified_newer", version: "0.171.1",
+      status: "unverified_older", version: "0.171.1",
+    });
+    expect(codexAppServerContractStatus("codex-cli 0.173.0")).toEqual({
+      status: "unverified_older", version: "0.173.0",
+    });
+    expect(codexAppServerContractStatus("codex-cli 0.174.1")).toEqual({
+      status: "unverified_newer", version: "0.174.1",
     });
     expect(codexAppServerContractStatus("codex-cli 0.143.9")).toEqual({
       status: "unverified_older",

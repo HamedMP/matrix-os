@@ -5,6 +5,7 @@ import { captureRuntimeGeneration } from "../../stores/runtime-generation";
 import type { ApiClient } from "../../lib/api";
 import { Dialog } from "../../design/primitives";
 import { OSWindowSafeView } from "../desktop-shell/OSWindow";
+import { InstalledAppWindowMenu } from "../installed-apps/InstalledAppWindowMenu";
 import NoteEditor from "./NoteEditor";
 import { NotesController, registerActiveNotesController } from "./notes-controller";
 
@@ -97,6 +98,7 @@ function NotesSession({ api, active }: { api: ApiClient; active: boolean }) {
             <div className="flex items-center gap-1">
               <button type="button" aria-label="Search notes" className="notes-tool flex items-center justify-center rounded-md hover:bg-[var(--bg-hover)]" onClick={() => setSearchOpen(!searchOpen)}><Search size={15} /></button>
               <button type="button" aria-label="New note" title="New note" disabled={state.creating || state.loading} className="notes-tool notes-primary flex items-center justify-center rounded-md disabled:opacity-40" onClick={() => { setQuery(""); void controller.create(); }}><Plus size={16} /></button>
+              <InstalledAppWindowMenu slug="notes" />
             </div>
           </header>
           {searchOpen && <div className="mx-3 my-2 flex h-8 shrink-0 items-center gap-2 rounded-lg border px-2" style={{ borderColor: "var(--border-default)" }}>

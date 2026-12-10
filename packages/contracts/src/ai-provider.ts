@@ -1,3 +1,4 @@
+import { MatrixOpenAiConnectionSchema } from "#matrix-openai-connection";
 import { z } from "zod/v4";
 import { canonicalReferenceId, canonicalSafeLabel } from "#canonical-chat-primitives";
 import { IsoTimestampSchema, ProviderModelReferenceSchema } from "#contract-primitives";
@@ -5,6 +6,7 @@ import {
   MatrixAnthropicConnectionSchema,
   MatrixAnthropicCredentialGenerationSchema,
 } from "#matrix-anthropic-connection";
+import { FundedAiUpstreamPreferenceViewSchema } from "#funded-ai";
 
 function unique(values: readonly string[]): boolean {
   return new Set(values).size === values.length;
@@ -20,6 +22,10 @@ export const AiProviderVendorSchema = z.enum([
   "openai",
   "baseten",
   "cloudflare",
+  "google",
+  "moonshotai",
+  "alibaba",
+  "amazon",
 ]);
 
 export const AiProviderReadinessStateSchema = z.enum([
@@ -83,9 +89,12 @@ export const AiProviderReadinessSchema = z.object({
   }
 });
 
-/** Evidence of local CLI configuration only. It never establishes remote access. */
+/**
+ * Evidence of local CLI configuration only. It never establishes remote access. `not_required`: the provider
+ * needs no sign-in (OpenCode's built-in free models), so there is nothing to observe and no funding to claim.
+ */
 export const AiProviderLocalObservationSchema = z.object({
-  state: z.enum(["present_unverified", "absent", "unknown"]),
+  state: z.enum(["present_unverified", "absent", "unknown", "not_required"]),
   checkedAt: NullableTimestampSchema,
   staleAfter: NullableTimestampSchema,
 }).strict();
@@ -270,7 +279,9 @@ export const AiNativeHarnessCatalogSchema = z.object({
 export const AiProviderSnapshotV3Schema = z.object({
   contractVersion: z.literal(3),
   nativeHarnessCatalog: AiNativeHarnessCatalogSchema.optional(),
+  matrixOpenAiConnection: MatrixOpenAiConnectionSchema.optional(),
   matrixAnthropicConnection: MatrixAnthropicConnectionSchema.optional(),
+  upstreamPreference: FundedAiUpstreamPreferenceViewSchema.optional(),
   revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   refreshedAt: IsoTimestampSchema,
   accessSources: z.array(AiAccessSourceViewSchema).max(16),
@@ -368,3 +379,27 @@ export type AiProviderDriverView = z.infer<typeof AiProviderDriverViewSchema>;
 export type AiProviderInstanceView = z.infer<typeof AiProviderInstanceViewSchema>;
 export type AiModelDescriptorView = z.infer<typeof AiModelDescriptorViewSchema>;
 export type AiProviderSnapshotV3 = z.infer<typeof AiProviderSnapshotV3Schema>;
+
+export const MATRIX_BEDROCK_SOURCE_ID = "matrix_bedrock";
+export const MATRIX_BEDROCK_DISCLOSURE_KEY = "matrix-aws-bedrock";
+
+/** Platform routing for an exact Matrix model on the OpenAI-compatible Bedrock relay. */
+export function isEffectiveBedrockModel(
+  snapshot: (Pick<AiProviderSnapshotV3, "upstreamPreference"> & {
+    accessSources?: readonly Pick<AiAccessSourceView, "id" | "eligibleModelIds">[];
+    models?: readonly Pick<AiModelDescriptorView, "id" | "dataPolicies">[];
+  }) | undefined,
+  accessSourceId: string,
+  modelId: string,
+): boolean {
+  if (accessSourceId !== "matrix_included" && accessSourceId !== MATRIX_BEDROCK_SOURCE_ID) return false;
+  const leafModelId = modelId.replace(/^anthropic\//, "");
+  if (accessSourceId === MATRIX_BEDROCK_SOURCE_ID && snapshot?.accessSources?.some(source =>
+    source.id === MATRIX_BEDROCK_SOURCE_ID && source.eligibleModelIds.includes(leafModelId))) return true;
+  if (snapshot?.models?.find(model => model.id === leafModelId)?.dataPolicies?.some(policy =>
+    policy.accessSourceId === accessSourceId && policy.route === "matrix_relay"
+      && policy.disclosureKey === MATRIX_BEDROCK_DISCLOSURE_KEY)) return true;
+  if (snapshot?.upstreamPreference?.effectiveUpstream !== "aws_bedrock") return false;
+  return (snapshot.upstreamPreference.effectiveBedrockModelIds ?? [])
+    .some((candidate) => candidate.replace(/^anthropic\//, "") === leafModelId);
+}

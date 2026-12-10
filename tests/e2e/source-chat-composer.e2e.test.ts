@@ -161,3 +161,32 @@ it.each(["empty", "error"])("shows a compact picker %s state", async (state) => 
     await picker.waitFor({ state: "hidden" });
   } finally { await page.close(); }
 });
+
+it.each([false, true])("inserts a complete follow-up draft and sends only on request (mobile=%s)", async mobile => {
+  const page = await browser.newPage({ viewport: { width: mobile ? 390 : 1024, height: 800 }, hasTouch: mobile, isMobile: mobile });
+  try {
+    await page.route("https://source-chat-layout.test/**", route => route.fulfill({ contentType: "text/html", body:
+      `<!doctype html><html><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}:root{--text-primary:#222;--text-secondary:#666;--text-tertiary:#777;--bg-surface:#fff;--bg-overlay:#fff;--bg-hover:#eee;--border-subtle:#ddd}body{margin:0;font:14px Arial}#root{height:100vh;width:100%}</style><div id="root"></div></html>` }));
+    const text = "请验证新版预览。\n记录通过的场景、发现的问题和下一步。";
+    const query = new URLSearchParams({ followUp: text, mobile: String(mobile) });
+    await page.goto(`https://source-chat-layout.test/?${query}`);
+    await page.addScriptTag({ content: script });
+    const suggestion = page.getByRole("button", { name: "Use suggested reply" });
+    const editor = page.getByRole("textbox", { name: "Message chat" });
+    await suggestion.waitFor();
+    expect(await editor.inputValue()).toBe("");
+    await page.locator(".prompt-card").screenshot({ path: join(output, `follow-up-${mobile ? "mobile" : "desktop"}.png`) });
+    if (mobile) await suggestion.tap();
+    else {
+      await editor.focus();
+      await page.keyboard.press("Tab");
+    }
+    await expect.poll(() => editor.inputValue()).toBe(text);
+    expect(await editor.evaluate(input => input === document.activeElement)).toBe(true);
+    expect(await page.locator("#root").getAttribute("data-last-submit")).toBeNull();
+    const edited = text + " 附上链接。";
+    await editor.fill(edited);
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect.poll(() => page.locator("#root").getAttribute("data-last-submit")).toBe(JSON.stringify({ text: edited }));
+  } finally { await page.close(); }
+});

@@ -110,9 +110,11 @@ export function UserMessage({
             timestamp={message.timestamp}
             role={message.scheduledMessage ? "Scheduled task" : "User"}
             copyText={callbacks.copyText}
+            actions={callbacks.renderMessageActions?.(message)}
           />
         </MessageContent>
       </Message>
+      {callbacks.renderMessageAfter?.(message)}
     </ConversationItem>
   );
 }

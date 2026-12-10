@@ -1,9 +1,14 @@
 // Transient overlay state (dialogs, palette). Navigation lives in the tabs
 // store; this only tracks ephemeral open/closed flags.
 import { create } from "zustand";
+import type { SettingsConnectService } from "@matrix-os/contracts";
+import type { StudioSettingsOptions } from "@matrix-os/ui/studio";
 
 function normalizeRequestedSettingsSection(section: string): string {
-  return section === "agent" || section === "providers" ? "agents-providers" : section;
+  if (section === "agent" || section === "providers") return "agents-providers";
+  // D29 names Connect Apps "integrations" (the Web section id); Electron's section is "services".
+  if (section === "integrations") return "services";
+  return section;
 }
 
 export type PendingProjectChatMove = {chatId: string; baseRevision: number; authorityKey: string};
@@ -32,6 +37,9 @@ interface UiState {
   // One-shot request for which Settings section the next Settings render
   // should select (consumed and cleared by SettingsView).
   requestedSettingsSection: string | null;
+  requestedSettingsOptions?: StudioSettingsOptions;
+  /** D29: the Connect Apps service an app asked to preselect; WS-15's section reads and clears it. */
+  requestedSettingsConnect: SettingsConnectService | null;
   setCreateProjectOpen: (open: boolean) => void;
   openCreateProject: () => void;
   setComposerOpen: (open: boolean) => void;
@@ -43,8 +51,11 @@ interface UiState {
   setSupportPanelOpen: (open: boolean) => void;
   requestHomeRefresh: () => void;
   requestDesktopBackgroundRefresh: () => void;
-  requestSettingsSection: (section: string) => void;
+  requestSettingsSection: (section: string, options?: StudioSettingsOptions) => void;
   clearRequestedSettingsSection: () => void;
+  consumeSettingsOptions: (options: StudioSettingsOptions) => void;
+  requestSettingsConnect: (service: SettingsConnectService) => void;
+  clearRequestedSettingsConnect: () => void;
 }
 
 export const useUi = create<UiState>()((set) => ({
@@ -64,6 +75,7 @@ export const useUi = create<UiState>()((set) => ({
   homeRefreshRequest: 0,
   desktopBackgroundRefreshRequest: 0,
   requestedSettingsSection: null,
+  requestedSettingsConnect: null,
   setCreateProjectOpen: (open) => set({ createProjectOpen: open, ...(open ? {} : {pendingProjectChatMove:null}) }),
   openCreateProject: () => set({ createProjectOpen: true, pendingProjectChatMove:null, projectChatMoveError:null }),
   setComposerOpen: (open) => set({ composerOpen: open }),
@@ -83,8 +95,13 @@ export const useUi = create<UiState>()((set) => ({
   requestDesktopBackgroundRefresh: () => set((state) => ({
     desktopBackgroundRefreshRequest: (state.desktopBackgroundRefreshRequest + 1) % 1_000_000,
   })),
-  requestSettingsSection: (section) => set({
+  requestSettingsSection: (section, options) => set({
     requestedSettingsSection: normalizeRequestedSettingsSection(section),
+    requestedSettingsOptions: options,
   }),
   clearRequestedSettingsSection: () => set({ requestedSettingsSection: null }),
+  consumeSettingsOptions: (options) => set(state => state.requestedSettingsOptions === options
+    ? { requestedSettingsOptions: undefined } : state),
+  requestSettingsConnect: (service) => set({ requestedSettingsConnect: service }),
+  clearRequestedSettingsConnect: () => set({ requestedSettingsConnect: null }),
 }));

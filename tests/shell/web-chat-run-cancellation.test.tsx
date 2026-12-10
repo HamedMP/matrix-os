@@ -6,6 +6,8 @@ import { ChatApp } from "@/components/ChatApp";
 import { DesktopWindow } from "@/components/desktop/DesktopWindow";
 import { MobileShell } from "@/components/mobile/MobileShell";
 import { CanvasWindow } from "@/components/canvas/CanvasWindow";
+import { createNotificationChatPresence, NotificationChatPresenceContext } from "@/components/notifications/NotificationChatPresence";
+import { ShellOwnerNotifications } from "@/components/notifications/WebNotifications";
 import { ChatProvider } from "@/stores/chat-context";
 import { useWindowManager, type AppWindow } from "@/hooks/useWindowManager";
 import type { ChatState } from "@/hooks/useChatState";
@@ -42,14 +44,18 @@ function chatState(): ChatState {
     },
   };
 }
-function renderWindow(surface: "Web Desktop" | "Web Canvas", chat: ChatState) {
+function chatWindow(surface: "Web Desktop" | "Web Canvas" | "Web Mobile", chat: ChatState) {
+  if (surface === "Web Mobile") return <ChatProvider value={chat}><MobileShell launchAppPath="__chat__" /></ChatProvider>;
   const noop = vi.fn();
-  return render(surface === "Web Canvas"
+  return surface === "Web Canvas"
     ? <ChatProvider value={chat}><CanvasWindow win={win} /></ChatProvider>
     : <DesktopWindow win={win} chat={chat} dockPosition="bottom" fullscreenWindowId={null}
         interacting={false} minimizingIds={new Set()} onAnimateMinimize={noop}
         onCloseWindow={noop} onDragEnd={noop} onDragMove={noop} onDragStart={noop}
-        onFocusWindow={noop} onOpenWindow={noop} onResizeInteractionChange={noop} onToggleFullscreen={noop} />);
+        onFocusWindow={noop} onOpenWindow={noop} onResizeInteractionChange={noop} onToggleFullscreen={noop} />;
+}
+function renderWindow(surface: "Web Desktop" | "Web Canvas", chat: ChatState) {
+  return render(chatWindow(surface, chat));
 }
 function renderChat(chat: ChatState, mobile = false) {
   return render(<ChatApp messages={chat.messages} sessionId={chat.sessionId} busy={chat.busy}
@@ -68,6 +74,102 @@ beforeEach(() => {
   }));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+describe("Web Chat notification presence", () => {
+  it.each(["Web Desktop", "Web Canvas", "Web Mobile"] as const)("%s reports only the rendered matching Chat while a run is active", async (surface) => {
+    const watches = createNotificationChatPresence();
+    const updatePresence = vi.fn();
+    const unsubscribe = watches.subscribe(updatePresence);
+    const scene = (chat: ChatState) => (
+      <NotificationChatPresenceContext value={watches}>{chatWindow(surface, chat)}</NotificationChatPresenceContext>
+    );
+    try {
+      const current = chatState();
+      const loading = { ...current, messages: [], activeRunId: undefined };
+      const view = render(scene(loading));
+      await screen.findByRole("textbox", { name: "Message chat" });
+      expect(updatePresence).toHaveBeenLastCalledWith(null);
+
+      await act(async () => view.rerender(scene({ ...current, loadedChatId: current.sessionId })));
+      await screen.findByText("Original request", { exact: true });
+      expect(updatePresence).toHaveBeenLastCalledWith({ chatId: current.sessionId, runActive: true });
+
+      await act(async () => view.rerender(scene({ ...loading, sessionId: "chat_next", loadedChatId: current.sessionId })));
+      expect(updatePresence).toHaveBeenLastCalledWith(null);
+      await act(async () => view.rerender(scene({ ...loading, sessionId: "chat_next", busy: false,
+        messages: [{ id: "load_error", role: "system", content: "Chat could not be loaded. Try again.", timestamp: 0 }] })));
+      expect(updatePresence).toHaveBeenLastCalledWith(null);
+    } finally { unsubscribe(); }
+  });
+});
+
+describe("Web Chat notification handoff", () => {
+  const id = "cf4f2e93-af30-4c08-9b1d-3e58dc5a413f";
+  const path = `/vm/alice?runtime=review&chat=chat_original&notification=${id}`;
+
+  function setup() {
+    window.history.replaceState({}, "", path);
+    const gateway = location.origin + "/vm/alice/~runtime/review";
+    const opened = vi.fn(async (_url: string, _init?: RequestInit) => new Response(null, { status: 204 }));
+    const fakeGateway = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((input, init) => String(input).endsWith("/opened")
+      ? opened(String(input), init)
+      : fakeGateway(input, init));
+    const watches = createNotificationChatPresence();
+    const loaded = { ...chatState(), loadedChatId: "chat_original" };
+    const loading = { ...loaded, messages: [], loadedChatId: undefined, activeRunId: undefined };
+    return { gateway, opened, watches, loaded, loading };
+  }
+
+  afterEach(() => window.history.replaceState({}, "", "/"));
+
+  it.each(["Web Desktop", "Web Canvas", "Web Mobile"] as const)(
+    "%s confirms only an opened notification whose Chat rendered", async (surface) => {
+      const { gateway, opened, watches, loaded, loading } = setup();
+      const scene = (chat: ChatState) => <NotificationChatPresenceContext value={watches}>
+        <ShellOwnerNotifications userId="user_alice" authority="alice-review" gatewayUrl={gateway} isMobile={surface === "Web Mobile"} />
+        {chatWindow(surface, chat)}
+      </NotificationChatPresenceContext>;
+      const view = render(scene(loading));
+      await act(async () => {});
+      expect(opened).not.toHaveBeenCalled();
+      expect(new URLSearchParams(location.search).get("notification")).toBe(id);
+
+      await act(async () => view.rerender(scene(loaded)));
+      await screen.findByText("Original request", { exact: true });
+      expect(opened).toHaveBeenCalledExactlyOnceWith(
+        gateway + "/api/notifications/" + id + "/opened",
+        expect.objectContaining({ method: "POST" }),
+      );
+      expect(new URLSearchParams(location.search).get("notification")).toBeNull();
+      expect(new URLSearchParams(location.search).get("chat")).toBe("chat_original");
+    },
+  );
+
+  it("preserves the pending reminder after a failed, unrelated, or abandoned Chat load", async () => {
+    const { gateway, opened, watches, loaded, loading } = setup();
+    const scene = (chat: ChatState, userId: string | null = "user_alice") => <NotificationChatPresenceContext value={watches}>
+      <ShellOwnerNotifications userId={userId} authority="alice-review" gatewayUrl={gateway} isMobile={false} />
+      {chatWindow("Web Desktop", chat)}
+    </NotificationChatPresenceContext>;
+    const view = render(scene(loading));
+    await act(async () => view.rerender(scene({ ...loading, busy: false })));
+    expect(opened).not.toHaveBeenCalled();
+    expect(new URLSearchParams(location.search).get("notification")).toBe(id);
+
+    await act(async () => view.rerender(scene({ ...loaded, sessionId: "chat_other", loadedChatId: "chat_other" })));
+    expect(opened).not.toHaveBeenCalled();
+    window.history.replaceState({}, "", "/vm/alice?runtime=review&chat=chat_other");
+    await act(async () => view.rerender(scene(loaded)));
+    expect(opened).not.toHaveBeenCalled();
+
+    window.history.replaceState({}, "", path);
+    await act(async () => view.rerender(scene(loading, null)));
+    await act(async () => view.rerender(scene(loaded, null)));
+    expect(opened).not.toHaveBeenCalled();
+    expect(new URLSearchParams(location.search).get("notification")).toBe(id);
+  });
+});
 
 describe("shared Web Chat run cancellation", () => {
   it.each(["Web Desktop", "Web Canvas"] as const)("%s stops the active run once without submitting or clearing the draft", async (surface) => {

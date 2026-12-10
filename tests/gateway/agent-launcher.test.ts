@@ -401,12 +401,13 @@ describe("agent-launcher", () => {
     const launcher = createAgentLauncher({ runCommand, codexExecutable });
 
     await launcher.detectAgentCredentials();
-    const launch = launcher.buildLaunch({
+    const launch = await launcher.buildLaunch({
       agent: "codex",
       cwd: "/home/matrix/home/projects/repo",
       prompt: "fix tests",
       sandbox: { enabled: true, mode: "workspace-write" },
       providerEventPath: "/home/matrix/home/system/coding-agents/provider-events/sess_bound.jsonl",
+      providerControlPath: "/home/matrix/home/system/coding-agents/provider-events/sess_bound.sock",
     });
 
     expect(runCommand).toHaveBeenCalledWith(codexExecutable, ["--version"], expect.any(Object));
@@ -620,10 +621,10 @@ describe("agent-launcher", () => {
     });
   });
 
-  it("launches agents with the Matrix runtime home so CLI auth files are visible", () => {
+  it("launches agents with the Matrix runtime home so CLI auth files are visible", async () => {
     const launcher = createAgentLauncher({ runtimeHome: "/home/matrix/home" });
 
-    const launch = launcher.buildLaunch({
+    const launch = await launcher.buildLaunch({
       agent: "codex",
       cwd: "/home/matrix/home/projects/repo/worktrees/wt_123",
       prompt: "fix tests",
@@ -747,12 +748,25 @@ describe("agent-launcher", () => {
       prompt: "continue the task",
       providerThreadId: "native_thread_persisted_1",
       providerEventPath: "/tmp/codex-events.jsonl",
+      providerControlPath: "/run/user/1000/matrix-codex/codex-0123456789ab-0123456789abcdef.sock",
       sandbox: { enabled: true, mode: "workspace-write", writableRoots: [] },
-    });
+    }, CODEX_VERIFIED_VERSION);
 
     expect(codexAppServerSettings(launch.args)).toMatchObject({
       providerThreadId: "native_thread_persisted_1",
+      controlPath: "/run/user/1000/matrix-codex/codex-0123456789ab-0123456789abcdef.sock",
     });
+  });
+
+  it("refuses a runner launch without a bindable gateway-resolved control socket", () => {
+    const input = {
+      agent: "codex" as const, cwd: "/home/matrixos/home/projects/repo", prompt: "continue the task",
+      providerEventPath: "/tmp/codex-events.jsonl", sandbox: { enabled: true, mode: "workspace-write" as const, writableRoots: [] },
+    };
+    expect(() => buildAgentLaunch(input, CODEX_VERIFIED_VERSION)).toThrow();
+    for (const providerControlPath of ["relative.sock", "/tmp/codex-events.jsonl", `/tmp/${"x".repeat(120)}.sock`]) {
+      expect(() => buildAgentLaunch({ ...input, providerControlPath }, CODEX_VERIFIED_VERSION)).toThrow();
+    }
   });
 
   it("maps Codex review and plan modes into launch controls", () => {
@@ -866,8 +880,10 @@ describe("agent-launcher", () => {
       "mcp__matrix-integrations__list_services",
       "mcp__matrix-integrations__search_tools",
       "mcp__matrix-integrations__describe_tool",
+      "mcp__matrix-integrations__memory_recall",
       "mcp__matrix-integrations__call_tool",
       "mcp__matrix-integrations__get_approval",
+      "mcp__matrix-integrations__memory_remember",
     ]);
   });
 
@@ -914,6 +930,7 @@ describe("agent-launcher", () => {
         "mcp__matrix-integrations__list_services",
         "mcp__matrix-integrations__search_tools",
         "mcp__matrix-integrations__describe_tool",
+        "mcp__matrix-integrations__memory_recall",
       ]);
     }
     const directReadOnly = buildAgentLaunch({
@@ -933,6 +950,7 @@ describe("agent-launcher", () => {
         "mcp__matrix-integrations__list_services",
         "mcp__matrix-integrations__search_tools",
         "mcp__matrix-integrations__describe_tool",
+        "mcp__matrix-integrations__memory_recall",
       ]);
   });
 

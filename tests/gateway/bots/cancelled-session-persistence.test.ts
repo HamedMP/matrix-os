@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import { fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai";
+import { createExecutionAdmissionFence } from "../../../packages/gateway/src/execution-admission-fence.js";
+import { createManagedFeatureRestartCoordinator } from "../../../packages/gateway/src/managed-feature-restart.js";
 import { createBotWorker } from "../../../packages/bot-runtime/src/worker.js";
 import { BotBrokerError } from "../../../packages/bot-runtime/src/broker-client.js";
 import { createBotBrokerActions } from "../../../packages/gateway/src/bots/broker-actions.js";
@@ -129,6 +131,13 @@ it.each(["recipe", "managed"] as const)("preserves the %s worker's terminal chec
   expect(inferenceSignal.aborted).toBe(true);
   await expect(runs.loadRunSpec(binding)).rejects.toMatchObject({ code: "stale_generation" });
   await expect(events.publish(binding, { seq: 999, event: { type: "assistant_delta", text: "LATE_SUCCESS" } })).rejects.toMatchObject({ code: "stale_generation" });
+  // The canonical turn has ended; its worker is still writing the final session.
+  const fence = createExecutionAdmissionFence();
+  const restart = createManagedFeatureRestartCoordinator({
+    fence, isIdle: () => true, hasBoundScopeWorker: () => registry.size > 0,
+  });
+  const drained = restart.drain();
+  expect(fence.blocked).toBe(false);
   const stoppedWorker = workerDone;
   const next = startAgain();
   // Let the next turn reach admission while the stopped worker is still saving.
@@ -143,4 +152,7 @@ it.each(["recipe", "managed"] as const)("preserves the %s worker's terminal chec
   expect(JSON.stringify(saved.messages)).toContain("NEXT_REPLY");
   await vi.waitFor(() => expect(registry.lookupRun(binding)).toBeNull());
   expect(release).toHaveBeenCalledTimes(2);
+  await drained;
+  expect(fence.blocked).toBe(true);
+  await restart.close();
 });

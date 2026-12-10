@@ -255,12 +255,14 @@ maybe_reconcile_hermes_release() {
 
 stop_runtime_services() {
   local service state
+  # Keep the shell and independent services available while a turn is draining.
+  sudo systemctl stop matrix-gateway || return 1
   # Do not replace host code while a previous Browser reconciliation is running.
   # Native Chrome/display services keep running; only the bounded installer waits.
   if sudo systemctl cat matrix-browser-runtime.service >/dev/null 2>&1; then
     sudo flock -w 1800 /run/matrix-browser-runtime.lock /usr/bin/systemctl stop matrix-browser-runtime.service || return 1
   fi
-  local runtime_services=(matrix-gateway matrix-shell)
+  local runtime_services=(matrix-shell)
   if sudo systemctl cat matrix-symphony.service >/dev/null 2>&1; then
     runtime_services+=(matrix-symphony)
   fi
@@ -276,7 +278,7 @@ stop_runtime_services() {
     log "ERROR: systemd could not stop all runtime services"
     return 1
   fi
-  for service in "${runtime_services[@]}"; do
+  for service in matrix-gateway "${runtime_services[@]}"; do
     if ! state="$(sudo systemctl show --property=ActiveState --value "$service")"; then
       log "ERROR: systemd could not inspect $service after stopping it"
       return 1
@@ -622,6 +624,7 @@ prepare_update_transaction() {
   sudo rm -rf -- "$UPDATE_TRANSACTION_DIR" || return 1
   mkdir -p "$UPDATE_TRANSACTION_DIR" || return 1
   printf '%s\n' "$version" >"$UPDATE_TRANSACTION_DIR/candidate-version" || return 1
+  record_nginx_https_baseline || return 1
   : >"$UPDATE_TRANSACTION_DIR/systemd.enablement"
   : >"$UPDATE_TRANSACTION_DIR/systemd.activity"
   record_update_payload_directory "$extract_dir/bin" "$BIN_DIR" bin || return 1
@@ -633,6 +636,7 @@ prepare_update_transaction() {
   record_update_file /usr/local/libexec/matrix-postgres-start postgres-helper || return 1
   record_update_file /usr/local/libexec/matrix-support-access support-helper || return 1
   record_update_file /usr/local/libexec/matrix-browser-runtime.py browser-helper || return 1
+  record_update_file /usr/local/libexec/matrix-tls-identity tls-identity-helper || return 1
   record_update_file /usr/local/libexec/matrix-claude-native-recovery/launch.py claude-native-recovery-helper || return 1
 
   if [ -L "$TERMINAL_RUNTIME_ROOT/current" ]; then
@@ -746,6 +750,9 @@ restore_update_transaction() {
   if [ -f "$UPDATE_TRANSACTION_DIR/browser-helper.present" ] || [ -f "$UPDATE_TRANSACTION_DIR/browser-helper.missing" ]; then
     restore_update_file /usr/local/libexec/matrix-browser-runtime.py browser-helper || return 1
   fi
+  if [ -f "$UPDATE_TRANSACTION_DIR/tls-identity-helper.present" ] || [ -f "$UPDATE_TRANSACTION_DIR/tls-identity-helper.missing" ]; then
+    restore_update_file /usr/local/libexec/matrix-tls-identity tls-identity-helper || return 1
+  fi
   if [ -f "$UPDATE_TRANSACTION_DIR/claude-native-recovery-helper.present" ] || [ -f "$UPDATE_TRANSACTION_DIR/claude-native-recovery-helper.missing" ]; then
     restore_update_file /usr/local/libexec/matrix-claude-native-recovery/launch.py claude-native-recovery-helper || return 1
   fi
@@ -767,6 +774,11 @@ restore_update_transaction() {
   fi
 
   sudo systemctl daemon-reload || return 1
+  # Follow the restored bundle's nginx, or apt's when that bundle ships none.
+  if [ -f /usr/local/libexec/matrix-nginx-switch ]; then
+    sudo /usr/bin/timeout --kill-after=5 180 /usr/bin/python3 -I /usr/local/libexec/matrix-nginx-switch update \
+      || log "WARN: nginx was not switched to the restored bundle"
+  fi
   reload_terminal_user_manager || return 1
   while IFS=: read -r name state; do
     [ -n "$name" ] || continue
@@ -1645,14 +1657,16 @@ apply_update() {
   sudo systemctl start --no-block matrix-vps-registration.service || true
   log "Running health check..."
   write_update_phase health || return 1
-  local healthy=false gateway_reached=false gateway_version_matched=false observed_running_version=""
+  local healthy=false gateway_reached=false gateway_version_matched=false observed_running_version="" https_failed=false
   for _ in $(seq 1 18); do
     if observed_running_version="$(running_gateway_version)"; then
       gateway_reached=true
       if [ "$observed_running_version" = "$version" ]; then
         gateway_version_matched=true
+        https_failed=false
         if terminal_runtime_is_healthy; then
-          healthy=true; break
+          nginx_https_is_healthy && { healthy=true; break; }
+          https_failed=true
         fi
       fi
     fi
@@ -1710,7 +1724,11 @@ apply_update() {
     fi
   else
     local verification_error_code verification_error_message
-    if [ "$gateway_version_matched" = true ]; then
+    if [ "$https_failed" = true ]; then
+      log "ERROR: nginx stopped serving HTTPS after the update — rolling back"
+      verification_error_code="post_install_health_failed"
+      verification_error_message="Customer HTTPS stopped answering after the update and the previous release was restored."
+    elif [ "$gateway_version_matched" = true ]; then
       log "ERROR: terminal runtime health check failed — rolling back"
       verification_error_code="post_install_terminal_health_failed"
       verification_error_message="The updated terminal runtime failed its health check and the previous release was restored."

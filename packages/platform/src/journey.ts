@@ -1,6 +1,9 @@
+import { isWaitingForBuilderCapacity } from './substrates/metal-build-contract.js';
+import { neverRegistered } from './substrates/metal-registration-window.js';
+import { takesOnDemandPath } from './substrates/substrate-wake.js';
 import { randomUUID } from 'node:crypto';
 import {
-  appendJourneyEvent,
+  appendJourneyTransition,
   getActiveUserMachineByClerkId,
   getSettlingCheckoutAttempt,
   getLatestJourneyEvent,
@@ -14,12 +17,15 @@ import {
 } from './db.js';
 import { getRuntimeAccessDecision, type BillingEntitlement } from './billing.js';
 import { resolveEffectiveBillingEntitlementForSlot } from './billing-entitlement-resolver.js';
+import { errorNameOf, logEvent } from './structured-log.js';
 import {
   getActivePrebillingIntent,
   type PrebillingProvisioningIntent,
 } from './prebilling-provisioning-store.js';
 
 export const DEFAULT_SETTLING_WINDOW_MS = 10 * 60 * 1000;
+/** Shown while a paid Builder waits for metal capacity (Hamed 2026-12-08). */
+export const BUILDER_WAITING_DETAIL = "Available soon, you're in line.";
 
 export type JourneyPhase =
   | 'account_required'
@@ -50,12 +56,18 @@ export interface JourneyReadinessAnnotation {
 }
 
 export interface JourneyState {
+  ownHostSetup?: true;
   phase: JourneyPhase;
   detail: string;
   nextAction: { kind: JourneyActionKind; url?: string };
   progress?: { stage: ProvisioningStage; startedAt: string };
   failure?: { retryable: boolean; attempt: number };
   settling?: { since: string; delayed: boolean };
+  /**
+   * Paid for, and in line until Matrix bare metal has room (a Studio v2
+   * Builder, spec 2792 LC-3). The platform builds it without another request.
+   */
+  waiting?: { reason: 'capacity'; since: string };
   readiness?: JourneyReadinessAnnotation;
 }
 
@@ -74,6 +86,12 @@ export interface JourneyDerivationInputs {
   appOrigin: string;
   /** Optional readiness annotation supplied by a caller (Phase C); omitted in Phase B. */
   readiness?: JourneyReadinessAnnotation;
+  /**
+   * The owner can take the free plan (spec 2691): invited or already admitted,
+   * with no paid entitlement and no non-metal runtime in the slot. They skip
+   * plans and checkout and build their free metal runtime instead.
+   */
+  freePlanEligible?: boolean;
 }
 
 function plansUrl(appOrigin: string): string {
@@ -125,9 +143,18 @@ export function deriveJourneyPhase(inputs: JourneyDerivationInputs): JourneyStat
     maxProvisionAttempts,
     appOrigin,
   } = inputs;
-  const access = getRuntimeAccessDecision(entitlement, now);
+  // A free entitlement allows only a metal runtime, so the decision names the slot's runtime.
+  const access = getRuntimeAccessDecision(entitlement, now, liveMachine?.substrate);
 
-  if (!access.runtimeProxyAllowed) {
+  // Free eligibility already excludes a current paid checkout that is still settling.
+  const freePlan = Boolean(inputs.freePlanEligible)
+    && (!liveMachine || liveMachine.substrate === 'metal');
+
+  const owned = liveMachine?.substrate === 'owned' && liveMachine.provisioningClass === 'owned';
+  if (owned && liveMachine.status !== 'running') {
+    return { phase: 'provisioning', detail: 'Waiting for your computer to connect.', nextAction: { kind: 'wait' } };
+  }
+  if (!owned && !access.runtimeProxyAllowed && !freePlan) {
     // Billing branch. Settling only applies pre-activation; a lapsed entitlement
     // falls straight through to plan_required.
     if (isPreActivationEntitlement(entitlement) && checkoutAttempt) {
@@ -155,6 +182,15 @@ export function deriveJourneyPhase(inputs: JourneyDerivationInputs): JourneyStat
   }
 
   // Entitled branch.
+  if (!liveMachine && freePlan && !access.runtimeProxyAllowed) {
+    // Free VMs take no install choices, so clients that cannot show them
+    // (Native Mobile) start the build directly; the web shows its usual step.
+    return {
+      phase: 'install_choices_required',
+      detail: 'Set up your free Matrix computer.',
+      nextAction: { kind: 'start_provision' },
+    };
+  }
   if (!liveMachine) {
     if (prebillingIntent) {
       if (prebillingIntent.state === 'preparation_failed') {
@@ -179,6 +215,35 @@ export function deriveJourneyPhase(inputs: JourneyDerivationInputs): JourneyStat
     };
   }
 
+  // The authenticated runtime route wakes a provisioned metal VM. Let clients
+  // reach that route instead of polling a journey response that cannot wake it.
+  if (liveMachine.status === 'running'
+    || (liveMachine.substrate === 'metal' && liveMachine.metalVmId && takesOnDemandPath(liveMachine))) {
+    if (!firstRun) {
+      return {
+        phase: 'first_run',
+        detail: 'Finish setting up your Matrix computer.',
+        nextAction: { kind: 'begin_first_run' },
+      };
+    }
+    return {
+      phase: 'ready',
+      detail: 'Your Matrix computer is ready.',
+      nextAction: { kind: 'open_shell', url: shellUrl(appOrigin) },
+      ...(inputs.readiness ? { readiness: inputs.readiness } : {}),
+    };
+  }
+
+  if (isWaitingForBuilderCapacity(liveMachine)) {
+    // No progress steps: nothing is being built yet, so nothing can stall.
+    return {
+      phase: 'provisioning',
+      detail: BUILDER_WAITING_DETAIL,
+      nextAction: { kind: 'wait' },
+      waiting: { reason: 'capacity', since: liveMachine.provisionedAt },
+    };
+  }
+
   switch (liveMachine.status) {
     case 'provisioning':
     case 'recovering':
@@ -198,7 +263,12 @@ export function deriveJourneyPhase(inputs: JourneyDerivationInputs): JourneyStat
         progress: { stage: deriveProvisioningStage(liveMachine), startedAt: liveMachine.provisionedAt },
       };
     case 'failed': {
-      const retryable = liveMachine.attempt < maxProvisionAttempts;
+      // A computer that once ran is not retried from onboarding: the retry
+      // would retire its server. Only a first build that never registered is.
+      // A failed free metal row's attempt count binds only the next free build;
+      // an owner now on a paid plan rebuilds on the paid path with its own count.
+      const paidRebuild = liveMachine.substrate === 'metal' && entitlement?.source !== 'free' && access.runtimeProxyAllowed;
+      const retryable = (paidRebuild || liveMachine.attempt < maxProvisionAttempts) && neverRegistered(liveMachine);
       return {
         phase: 'provisioning_failed',
         detail: retryable
@@ -208,20 +278,6 @@ export function deriveJourneyPhase(inputs: JourneyDerivationInputs): JourneyStat
         failure: { retryable, attempt: liveMachine.attempt },
       };
     }
-    case 'running':
-      if (!firstRun) {
-        return {
-          phase: 'first_run',
-          detail: 'Finish setting up your Matrix computer.',
-          nextAction: { kind: 'begin_first_run' },
-        };
-      }
-      return {
-        phase: 'ready',
-        detail: 'Your Matrix computer is ready.',
-        nextAction: { kind: 'open_shell', url: shellUrl(appOrigin) },
-        ...(inputs.readiness ? { readiness: inputs.readiness } : {}),
-      };
     default:
       // Unknown/terminal status (e.g. deleted shouldn't appear here): treat as start.
       return {
@@ -243,6 +299,8 @@ export interface LoadJourneyDeps {
   readiness?: JourneyReadinessAnnotation;
   /** Records a telemetry event when the phase changes. Defaults to true. */
   recordTransition?: boolean;
+  /** Free-plan eligibility (spec 2691); absent when the free tier is not configured. */
+  resolveFreePlanEligibility?: (clerkUserId: string, runtimeSlot: string) => Promise<boolean>;
 }
 
 /**
@@ -260,6 +318,13 @@ export async function loadJourney(clerkUserId: string, deps: LoadJourneyDeps): P
     getOnboardingFirstRun(deps.db, clerkUserId),
   ]);
 
+  // Only owners without paid access are asked; a paid journey never consults the free tier.
+  const freePlanEligible = deps.resolveFreePlanEligibility
+    && liveMachine?.substrate !== 'owned'
+    && !getRuntimeAccessDecision(entitlement, now, liveMachine?.substrate).runtimeProxyAllowed
+    ? await deps.resolveFreePlanEligibility(clerkUserId, deps.runtimeSlot ?? 'primary')
+    : false;
+
   const state = deriveJourneyPhase({
     entitlement,
     checkoutAttempt: checkoutAttempt ?? null,
@@ -271,12 +336,17 @@ export async function loadJourney(clerkUserId: string, deps: LoadJourneyDeps): P
     maxProvisionAttempts: deps.maxProvisionAttempts,
     appOrigin: deps.appOrigin,
     readiness: deps.readiness,
+    freePlanEligible,
   });
 
+  if (deps.env?.MATRIX_OWNED_MACHINES_ENABLED === 'true' && !liveMachine
+    && (state.phase === 'plan_required' || state.phase === 'install_choices_required')) {
+    state.ownHostSetup = true;
+  }
   if (deps.recordTransition !== false) {
     await recordJourneyTransition(deps.db, clerkUserId, state, now).catch((err: unknown) => {
       // Telemetry is non-authoritative: never fail the read on a write error.
-      console.warn('[journey] transition record failed:', err instanceof Error ? err.name : typeof err);
+      logEvent('WARNING', 'journey.transition_record_failed', { clerkUserId, errorName: errorNameOf(err) });
     });
   }
 
@@ -309,10 +379,13 @@ export async function backfillFirstRunRecords(
     } catch (err: unknown) {
       // Unreachable / transient probe failure — log so systematic failures are
       // visible, then skip and retry on a later reconciler pass.
-      console.warn(
-        `[journey] first-run backfill probe failed machine=${machine.machineId}`,
-        err instanceof Error ? err.name : typeof err,
-      );
+      // INFO: the next pass retries, so a brief outage must not open a Guardian case.
+      logEvent('INFO', 'journey.first_run_backfill_probe_failed', {
+        clerkUserId: machine.clerkUserId,
+        handle: machine.handle,
+        machineId: machine.machineId,
+        errorName: errorNameOf(err),
+      });
       continue;
     }
     if (!result) continue;
@@ -334,14 +407,23 @@ export async function recordJourneyTransition(
   state: JourneyState,
   now: Date,
 ): Promise<void> {
+  // Unlocked fast path for the common unchanged read; the locked recheck below is authoritative.
   const last = await getLatestJourneyEvent(db, clerkUserId);
   if (last && last.toPhase === state.phase) return;
-  await appendJourneyEvent(db, {
+  const detail = state.settling?.delayed ? 'confirmation_delayed' : state.failure ? `attempt_${state.failure.attempt}` : null;
+  const accepted = await appendJourneyTransition(db, {
     id: randomUUID(),
     clerkUserId,
-    fromPhase: last?.toPhase ?? null,
     toPhase: state.phase,
-    detail: state.settling?.delayed ? 'confirmation_delayed' : state.failure ? `attempt_${state.failure.attempt}` : null,
+    detail,
     at: now.toISOString(),
+  });
+  if (!accepted) return;
+  logEvent('INFO', 'journey.phase', {
+    clerkUserId,
+    from: accepted.fromPhase ?? undefined,
+    to: state.phase,
+    phase: state.phase,
+    detail: detail ?? undefined,
   });
 }

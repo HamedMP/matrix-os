@@ -14,7 +14,7 @@ vi.mock("electron", () => ({
 
 import { createMenuRouter } from "@desktop/main/platform/menu-routing";
 import { createAppMenuTemplate } from "@desktop/main/platform/menu-template";
-import { installAppMenu, runShortcut } from "@desktop/main/platform/menu";
+import { installAppMenu, releaseShortcut, runShortcut } from "@desktop/main/platform/menu";
 
 const MAC_SHORTCUTS = resolveShortcuts(null, "mac");
 
@@ -65,6 +65,22 @@ describe("application menu routing", () => {
     expect(terminal.webContents.reload).toHaveBeenCalledTimes(1);
     expect(terminal.webContents.send).not.toHaveBeenCalled();
     expect(main.webContents.send).not.toHaveBeenCalled();
+    expect(main.webContents.reload).not.toHaveBeenCalled();
+  });
+
+  it("closes, minimizes, zooms and reloads the focused installed app; only other actions reach the main window", () => {
+    const { main, focusMain, restoreMain } = setup(false);
+    const app = fakeWindow();
+    const router = createMenuRouter({ mainWindow: () => main, terminalWindow: () => null, appWindow: () => app, focusMain, restoreMain });
+    for (const id of ["app.close", "tabs.close", "app.minimize", "nav.palette"]) router.send("shortcut:action", { id });
+    router.adjustZoom("in");
+    router.reload();
+    expect(app.close).toHaveBeenCalledTimes(2);
+    expect(app.minimize).toHaveBeenCalledOnce();
+    expect(app.webContents.setZoomFactor).toHaveBeenCalledWith(1.1);
+    expect(app.webContents.reload).toHaveBeenCalledOnce();
+    expect(focusMain).toHaveBeenCalledOnce();
+    expect(main.webContents.send).toHaveBeenCalledExactlyOnceWith("shortcut:action", { id: "nav.palette" });
     expect(main.webContents.reload).not.toHaveBeenCalled();
   });
 
@@ -135,6 +151,21 @@ describe("application menu routing", () => {
   it("does nothing when no window exists", () => {
     const router = createMenuRouter({ mainWindow: () => null, terminalWindow: () => null, focusMain: vi.fn(), restoreMain: vi.fn() });
     expect(() => { router.send("shortcut:action", { id: "nav.palette" }); router.adjustZoom("out"); router.reload(); }).not.toThrow();
+  });
+
+  it("delivers a key release to the main window without bringing it forward", () => {
+    const { main, terminal, focusMain, router } = setup(true);
+    router.sendToMain("shortcut:action", { id: "voice.talk", phase: "up" });
+    expect(main.webContents.send).toHaveBeenCalledExactlyOnceWith("shortcut:action", { id: "voice.talk", phase: "up" });
+    expect(focusMain).not.toHaveBeenCalled();
+    expect(terminal.webContents.send).not.toHaveBeenCalled();
+  });
+
+  it("drops a key release when the main window is closed, and does not reopen it", () => {
+    const restoreMain = vi.fn();
+    const router = createMenuRouter({ mainWindow: () => null, terminalWindow: () => null, focusMain: vi.fn(), restoreMain });
+    expect(() => router.sendToMain("shortcut:action", { id: "voice.talk", phase: "up" })).not.toThrow();
+    expect(restoreMain).not.toHaveBeenCalled();
   });
 });
 
@@ -214,6 +245,9 @@ describe("runShortcut before the menu is installed", () => {
     const fresh = await import("@desktop/main/platform/menu");
     fresh.runShortcut("app.next");
     expect(warn).toHaveBeenCalledTimes(1);
+    // The press was dropped, so its release has nothing to end.
+    expect(() => fresh.releaseShortcut("voice.talk")).not.toThrow();
+    expect(warn).toHaveBeenCalledTimes(1);
     warn.mockRestore();
   });
 });
@@ -248,6 +282,18 @@ describe("installAppMenu", () => {
       ["shortcut:action", { id: "app.next" }],
       ["shortcut:action", { id: "app.next" }],
     ]);
+  });
+
+  // Push-to-talk: the press is the plain action, the release the same action with phase "up".
+  it("tells the main window that a held talk key was released, also with the Terminal window focused", () => {
+    const { main, terminal } = installMenu({ terminalFocused: true });
+    runShortcut("voice.talk");
+    releaseShortcut("voice.talk");
+    expect(main.webContents.send.mock.calls).toEqual([
+      ["shortcut:action", { id: "voice.talk" }],
+      ["shortcut:action", { id: "voice.talk", phase: "up" }],
+    ]);
+    expect(terminal.webContents.send).not.toHaveBeenCalled();
   });
 
   it("routes runShortcut through the Terminal-window rules", () => {

@@ -1,10 +1,10 @@
-import { constants } from "node:fs";
+import { constants, type Stats } from "node:fs";
 import { lstat, mkdir, open, rename, rm, unlink } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod/v4";
 import { restoreWithoutReplacing } from "./trash-restore.js";
-import { withOwnerFileMutation } from "./owner-file-mutations.js";
+import { withOwnerFileMutation, withOwnerFilePublishLock, type OwnerFileLockHandle } from "./owner-file-mutations.js";
 import {
   isDeniedFileApiMutationPath,
   isProtectedHomeSubpath,
@@ -26,6 +26,7 @@ function isStoredTrashPath(path: string): boolean {
 }
 
 const TrashManifestSchema = z.array(z.object({
+  entryId: z.uuid().optional(),
   name: z.string().min(1).max(4096),
   originalPath: z.string().min(1).max(4096),
   deletedAt: z.string().min(1).max(128),
@@ -107,17 +108,76 @@ function unavailable(operation: string, error: unknown) {
   return { ok: false as const, error: "Trash is unavailable", status: 503 };
 }
 
+/** The bytes a conditional trash expects the file to hold: the revision its caller copied. */
+export interface ExpectedFileRevision { size: number; sha256: string }
+/** Same cap as a relay copy (`RELAY_MAX_FILE_BYTES`): nothing larger was ever copied whole. */
+export const CONDITIONAL_TRASH_MAX_BYTES = 10 * 1024 * 1024;
+const SOURCE_CHANGED = { ok: false as const, error: "Source changed", status: 409 };
+
+/**
+ * Hashes a regular file through one handle. Returns its identity as read, or
+ * null when it is not the expected revision or changed while being read.
+ */
+async function readExpectedRevision(path: string, expected: ExpectedFileRevision): Promise<Stats | null> {
+  let file;
+  try {
+    file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    if (isMissing(error) || (error instanceof Error && "code" in error && error.code === "ELOOP")) return null;
+    throw error;
+  }
+  try {
+    const before = await file.stat();
+    if (!before.isFile() || before.size !== expected.size || before.size > CONDITIONAL_TRASH_MAX_BYTES) return null;
+    const hash = createHash("sha256");
+    const chunk = Buffer.alloc(64 * 1024);
+    let total = 0;
+    for (;;) {
+      const { bytesRead } = await file.read(chunk, 0, chunk.length, total);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > expected.size) return null;
+      hash.update(chunk.subarray(0, bytesRead));
+    }
+    const after = await file.stat();
+    if (total !== expected.size || hash.digest("hex") !== expected.sha256 || !sameRevision(before, after)) return null;
+    return after;
+  } finally {
+    await file.close();
+  }
+}
+
+function sameRevision(left: Stats, right: Stats): boolean {
+  return left.dev === right.dev && left.ino === right.ino && left.size === right.size
+    && left.mtimeMs === right.mtimeMs && left.ctimeMs === right.ctimeMs;
+}
+
+/**
+ * Moves a file or folder to Trash. With `expect` (a relay move's removal step)
+ * it trashes only a regular file whose bytes are that revision, and answers 409
+ * otherwise. The bytes are hashed inside this home's mutation queue, so no File
+ * API write can land between the comparison and the rename; the rename itself
+ * runs under the file's cross-process publish lock after re-checking that the
+ * inode, size and change time are still the ones hashed, so a sync-daemon or app
+ * write is seen too. A process that writes the file without that lock in the
+ * instant between the re-check and the rename is the remaining window.
+ */
+const TRASH_OTHER_DRIVE = { ok: false, error: "This can't go to Trash because it's on another drive.", status: 409, code: "trash_other_drive" } as const;
+
 export async function fileDelete(
   homePath: string,
   requestedPath: string,
-): Promise<{ ok: boolean; trashPath?: string; error?: string; status?: number }> {
+  options?: { withUndo: boolean; expect?: ExpectedFileRevision; trashHome?: string },
+): Promise<{ ok: boolean; trashPath?: string; entryId?: string; error?: string; status?: number; code?: string }> {
   const lexicalPath = resolveWithinHome(homePath, requestedPath);
-  if (!lexicalPath || isDeniedFileApiMutationPath(homePath, requestedPath)) return { ok: false, error: "Invalid path" };
+  if (!lexicalPath) return { ok: false, error: "Invalid path" };
   if (isProtectedHomeSubpath(homePath, lexicalPath)) {
     return { ok: false, error: "Protected path cannot be deleted", status: 403 };
   }
+  if (isDeniedFileApiMutationPath(homePath, requestedPath)) return { ok: false, error: "Invalid path" };
 
-  const trashDir = join(homePath, ".trash");
+  const trashHome = options?.trashHome ?? homePath;
+  const trashDir = join(trashHome, ".trash");
   try {
     return await withOwnerFileMutation(trashDir, async () => {
       const resolved = resolveWritableFileApiPath(homePath, requestedPath);
@@ -125,35 +185,60 @@ export async function fileDelete(
       const info = await statIfPresent(resolved);
       if (!info) return { ok: false, error: "Not found", status: 404 };
       if (!info.isFile() && !info.isDirectory()) return { ok: false, error: "Invalid path" };
+      const expected = options?.expect;
+      const hashed = expected ? await readExpectedRevision(resolved, expected) : null;
+      if (expected && (!hashed || hashed.ino !== info.ino || hashed.dev !== info.dev)) return SOURCE_CHANGED;
       await mkdir(trashDir, { recursive: true, mode: 0o700 });
 
       const name = basename(resolved);
-      const entries = await trashList(homePath);
+      const entries = await trashList(homePath, trashHome);
       const manifest = entries.entries.map(({ type: _type, size: _size, ...entry }) => entry);
       // Never reuse restore tokens, even if the same source is moved again.
       const trashPath = `.trash/${randomUUID()}`;
-      const entry = { name, originalPath: relative(homePath, resolved), deletedAt: new Date().toISOString(), trashPath };
+      const entryId = options?.withUndo ? randomUUID() : undefined;
+      const entry = {
+        ...(entryId ? { entryId } : {}),
+        name, originalPath: relative(homePath, resolved), deletedAt: new Date().toISOString(), trashPath,
+      };
       // Recovery is recorded first. A stopped operation with no destination
       // file leaves an invisible reservation that the next mutation drops.
       await writeManifest(trashDir, [...manifest, entry]);
-      const liveSource = await statIfPresent(resolved);
-      if (liveSource?.ino !== info.ino || liveSource.dev !== info.dev
-        || resolveWritableFileApiPath(homePath, requestedPath) !== resolved) {
-        return { ok: false, error: "Source changed", status: 409 };
-      }
-      await rename(resolved, join(homePath, trashPath));
-      return { ok: true, trashPath };
+      // D46: every move publishes under the source's cross-process lock, so sync
+      // cannot replace the file between this final check and the rename.
+      const publish = async (lock: OwnerFileLockHandle) => {
+        const liveSource = await statIfPresent(resolved);
+        if (liveSource?.ino !== info.ino || liveSource.dev !== info.dev
+          || resolveWritableFileApiPath(homePath, requestedPath) !== resolved
+          || (hashed && !sameRevision(hashed, liveSource))) {
+          return SOURCE_CHANGED;
+        }
+        await lock.assertHeld();
+        try {
+          await rename(resolved, join(trashHome, trashPath));
+        } catch (error: unknown) {
+          // D9: an account-home Trash lives in MATRIX_HOME; an item on another drive can't be moved there. Nothing
+          // moved, and the unused reservation is dropped by the next mutation.
+          if ((error as NodeJS.ErrnoException).code === "EXDEV") return TRASH_OTHER_DRIVE;
+          throw error;
+        }
+        return { ok: true, trashPath, ...(entryId ? { entryId } : {}) };
+      };
+      return await withOwnerFilePublishLock(homePath, resolved, publish);
     });
   } catch (error) {
     return unavailable("Move to Trash", error);
   }
 }
 
-export async function trashList(homePath: string): Promise<{ entries: TrashListEntry[] }> {
-  const manifest = await readManifest(join(homePath, ".trash"));
+/**
+ * D9: `trashHome` is where `.trash` lives. It is the Files root itself, except for an account-home root, whose Trash
+ * is kept in MATRIX_HOME (system/files-trash/account-home) so nothing is written into the user's home.
+ */
+export async function trashList(homePath: string, trashHome: string = homePath): Promise<{ entries: TrashListEntry[] }> {
+  const manifest = await readManifest(join(trashHome, ".trash"));
   const entries: TrashListEntry[] = [];
   for (const entry of manifest) {
-    const stats = await statIfPresent(join(homePath, entry.trashPath));
+    const stats = await statIfPresent(join(trashHome, entry.trashPath));
     if (stats?.isDirectory()) entries.push({ ...entry, type: "directory" });
     if (stats?.isFile()) entries.push({ ...entry, size: stats.size, type: "file" });
   }
@@ -163,19 +248,25 @@ export async function trashList(homePath: string): Promise<{ entries: TrashListE
 export async function trashRestore(
   homePath: string,
   trashPath: string,
+  expectedEntryId?: string,
+  trashHome: string = homePath,
 ): Promise<{ ok: boolean; restoredTo?: string; error?: string; status?: number }> {
   const normalized = trashPath.replace(/^\/+/, "");
   if (!isStoredTrashPath(normalized)) return { ok: false, error: "Invalid trash path" };
-  const trashDir = join(homePath, ".trash");
+  const trashDir = join(trashHome, ".trash");
 
   try {
     return await withOwnerFileMutation(trashDir, async () => {
       const manifest = await readManifest(trashDir);
       const entry = manifest.find((item) => item.trashPath === normalized);
-      const source = join(homePath, normalized);
+      const source = join(trashHome, normalized);
       const sourceInfo = entry && await statIfPresent(source);
       if (!entry || (!sourceInfo?.isFile() && !sourceInfo?.isDirectory())) {
         return { ok: false, error: "Not found in trash", status: 404 };
+      }
+
+      if (expectedEntryId !== undefined && entry.entryId !== expectedEntryId) {
+        return { ok: false, error: "Trash entry changed", status: 409 };
       }
 
       const lexicalPath = resolveWithinHome(homePath, entry.originalPath);
@@ -192,10 +283,15 @@ export async function trashRestore(
         }
         return { ok: false, error: "Invalid restore path" };
       }
-      if (await statIfPresent(restorePath)
-        || !await restoreWithoutReplacing(resolve(homePath), basename(source), originalPath)) {
-        return { ok: false, error: "Destination already exists", status: 409 };
-      }
+      // D46: the final check and the no-replace move run under the destination's
+      // cross-process lock, so they serialize with sync. A conflict, a busy lock
+      // or a lost lock leaves the manifest, and with it the Undo entry, unchanged.
+      const moved = await withOwnerFilePublishLock(homePath, restorePath, async (lock) => {
+        if (await statIfPresent(restorePath)) return false;
+        await lock.assertHeld();
+        return restoreWithoutReplacing(resolve(homePath), basename(source), originalPath, trashHome === homePath ? undefined : resolve(trashDir));
+      });
+      if (!moved) return { ok: false, error: "Destination already exists", status: 409 };
       try {
         await writeManifest(trashDir, manifest.filter((item) => item.trashPath !== normalized));
       } catch (error) {
@@ -209,8 +305,8 @@ export async function trashRestore(
   }
 }
 
-export async function trashEmpty(homePath: string): Promise<{ ok: boolean; deleted: number }> {
-  const trashDir = join(homePath, ".trash");
+export async function trashEmpty(homePath: string, trashHome: string = homePath): Promise<{ ok: boolean; deleted: number }> {
+  const trashDir = join(trashHome, ".trash");
   return withOwnerFileMutation(trashDir, async () => {
     const manifest = await readManifest(trashDir);
     if (manifest.length === 0) return { ok: true, deleted: 0 };
@@ -218,7 +314,7 @@ export async function trashEmpty(homePath: string): Promise<{ ok: boolean; delet
     const remaining: TrashManifestEntry[] = [];
     for (const entry of manifest) {
       try {
-        const file = join(homePath, entry.trashPath);
+        const file = join(trashHome, entry.trashPath);
         if (!await statIfPresent(file)) continue;
         await rm(file, { recursive: true, force: true });
         deleted++;

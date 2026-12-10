@@ -7,6 +7,15 @@ approval usable through its existing deadline. A verified rate change blocks new
 requests for that model. Requests already sent to a provider settle using the
 price version they started with. Jev retains its independent review.
 
+Cloudflare confirmed that Workers AI GPT-OSS 120B, GPT-OSS 20B, and Gemma 4 26B
+A4B do not support prefix caching. All input tokens use the ordinary input
+rate. Each daily review still requires matching rates from the pricing table
+and the exact model page, plus current lifecycle evidence. A newly published
+cache rate requires review. Other models still require explicit cache-price
+evidence. Gemma uses version `cloudflare-2026-11-30-gemma-4-26b` for new
+admissions. The previous version is retained for settlement, and a legacy
+Workers bundle does not attest the updated Gemma rate.
+
 Review exceptions and missed runs create or update Engineering issues in Linear.
 The Engineering Slack integration delivers those events to `#alert-linear-eng`.
 The worker escalates the same issue at three days and one day before the

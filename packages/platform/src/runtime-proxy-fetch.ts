@@ -3,6 +3,9 @@ import {
   SPEECH_DICTATION_MAX_BYTES,
   SPEECH_TRANSCRIPTION_PROXY_TIMEOUT_MS,
 } from "@matrix-os/contracts";
+import { APP_FILES_BRIDGE_PATH, MAX_APP_FILE_REQUEST_BYTES } from "@matrix-os/contracts/app-files";
+import type { MiddlewareHandler } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { fetchWithStaleConnectionRetry } from "./customer-vps-dispatcher.js";
 
 /**
@@ -15,17 +18,9 @@ export async function fetchRuntimeProxy(
   timeoutMs: number,
   releaseTimeoutAfterHeaders: boolean,
 ): Promise<Response> {
-  // Sync commits include bounded staged-object validation/publication. Keep the
-  // proxy alive beyond the gateway's four-minute budget, but below the CLI's six.
   const path = new URL(targetUrl).pathname;
-  const operationTimeoutMs = init.method === "POST" && path === "/api/sync/commit"
-    ? 300_000 : init.method === "POST" && /^\/api\/apps\/[a-z0-9][a-z0-9-]{0,63}\/site$/.test(path)
-      ? SITE_PUBLISH_PROXY_TIMEOUT_MS
-      // A long dictation transcribes for longer than the default proxy budget.
-      : init.method === "POST" && path === "/api/speech/transcriptions"
-        ? SPEECH_TRANSCRIPTION_PROXY_TIMEOUT_MS : timeoutMs;
   if (!releaseTimeoutAfterHeaders) {
-    const deadline = AbortSignal.timeout(operationTimeoutMs);
+    const deadline = AbortSignal.timeout(runtimeProxyRequestTimeoutMs(init.method, path, timeoutMs));
     const upstreamSignal = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline;
     return fetchWithStaleConnectionRetry(fetch, targetUrl, { ...init, signal: upstreamSignal });
   }
@@ -40,20 +35,56 @@ export async function fetchRuntimeProxy(
 }
 
 export function shouldReleaseRuntimeProxyTimeout(method: string, path: string): boolean {
-  return method === "GET" && (path === "/api/files/media" || path === "/api/chats/events");
+  return method === "GET" && (
+    path === "/api/files/media" || path === "/api/chats/events" || path.startsWith("/api/v1/stream/")
+  );
+}
+
+function runtimeProxyRequestTimeoutMs(method: string | undefined, path: string, defaultMs: number): number {
+  if (method !== "POST") return defaultMs;
+  // Keep sync commits within the CLI's six-minute budget and beyond the gateway's four minutes.
+  if (path === "/api/sync/commit") return 300_000;
+  if (/^\/api\/apps\/[a-z0-9][a-z0-9-]{0,63}\/site$/.test(path)) return SITE_PUBLISH_PROXY_TIMEOUT_MS;
+  if (path === "/api/speech/transcriptions") return SPEECH_TRANSCRIPTION_PROXY_TIMEOUT_MS;
+  // Give the gateway's 55-second Git preview deadline time to return its result.
+  if (path === "/api/v1/views.install.preview") return 57_000;
+  return defaultMs;
 }
 
 // Bare, `/vm/<handle>`, and `/vm/<handle>/~runtime/<slot>` forms of the same upload.
-const SPEECH_UPLOAD_PATH =
-  /^(?:\/vm\/[a-z0-9][a-z0-9-]{0,62}(?:\/~runtime\/[a-z0-9][a-z0-9_-]{0,79})?)?\/api\/speech\/transcriptions$/;
+const RUNTIME_PREFIX = "(?:\\/vm\\/[a-z0-9][a-z0-9-]{0,62}(?:\\/~runtime\\/[a-z0-9][a-z0-9_-]{0,79})?)?";
+const SPEECH_UPLOAD_PATH = new RegExp(`^${RUNTIME_PREFIX}\\/api\\/speech\\/transcriptions$`);
+const APP_FILE_PATH = new RegExp(`^${RUNTIME_PREFIX}\\/api\\/bridge\\/files$`);
 
 /**
- * Largest request body the session proxy forwards. A ten-minute dictation is
- * larger than the general limit, so only its exact upload path gets more room;
- * the gateway and the speech service still enforce the recording policy.
+ * Largest request body the session proxy forwards. Two requests are larger
+ * than the general limit, and only their exact paths get more room: a
+ * ten-minute dictation, and the save of a document from Docs or Sheets (a
+ * file of up to 10 MiB as base64 in a JSON envelope). The gateway and the
+ * speech service still enforce the recording and file policies.
  */
 export function runtimeProxyBodyLimitBytes(method: string, path: string, defaultBytes: number): number {
-  return method === "POST" && SPEECH_UPLOAD_PATH.test(path)
-    ? Math.max(defaultBytes, SPEECH_DICTATION_MAX_BYTES + 64 * 1024)
-    : defaultBytes;
+  if (method !== "POST") return defaultBytes;
+  if (SPEECH_UPLOAD_PATH.test(path)) return Math.max(defaultBytes, SPEECH_DICTATION_MAX_BYTES + 64 * 1024);
+  if (APP_FILE_PATH.test(path)) return Math.max(defaultBytes, MAX_APP_FILE_REQUEST_BYTES);
+  return defaultBytes;
+}
+
+/**
+ * The body limit of the session proxy, as a middleware. Each exception to the
+ * general limit has its own bound, so a document save never gets the larger
+ * dictation limit.
+ */
+export function runtimeProxyBodyLimit(defaultBytes: number): MiddlewareHandler {
+  const general = bodyLimit({ maxSize: defaultBytes });
+  // One middleware per exception, built once: the set is fixed and small.
+  const exceptions = ["/api/speech/transcriptions", APP_FILES_BRIDGE_PATH].map((path) => {
+    const maxSize = runtimeProxyBodyLimitBytes("POST", path, defaultBytes);
+    return { maxSize, limit: bodyLimit({ maxSize }) };
+  });
+  return (context, next) => {
+    const maxSize = runtimeProxyBodyLimitBytes(context.req.method, context.req.path, defaultBytes);
+    const exception = maxSize > defaultBytes ? exceptions.find((candidate) => candidate.maxSize === maxSize) : undefined;
+    return (exception?.limit ?? general)(context, next);
+  };
 }

@@ -15,8 +15,23 @@ vi.mock("../../shell/src/components/preview-window/CodeEditor", () => ({
   }) => <textarea aria-label={filename} value={content} onChange={e => onChange(e.target.value)} />,
 }));
 
-const auth = vi.hoisted(() => ({ userId: "owner", sessionId: "session" }));
-vi.mock("@clerk/nextjs", () => ({ useAuth: () => auth }));
+// Like Clerk's useAuth (a context hook): a session switch re-renders its consumers. A mutated object with no
+// signal only "worked" while nothing between the root and the consumer was memoized (React Compiler).
+const auth = vi.hoisted(() => ({ userId: "owner", sessionId: "session", version: 0, listeners: new Set<() => void>() }));
+vi.mock("@clerk/nextjs", async () => {
+  const { useSyncExternalStore } = await import("react");
+  return {
+    useAuth: () => {
+      useSyncExternalStore((listener) => { auth.listeners.add(listener); return () => { auth.listeners.delete(listener); }; }, () => auth.version);
+      return { userId: auth.userId, sessionId: auth.sessionId };
+    },
+  };
+});
+function switchSession(sessionId: string): void {
+  auth.sessionId = sessionId;
+  auth.version += 1;
+  for (const listener of auth.listeners) listener();
+}
 
 const authority = organizationDriveNavigationIdentity("owner", "session", window.location.origin);
 const config: PreviewTab = { id: "config", path: "projects/example/.mcp.json", name: ".mcp.json", type: "code", authority };
@@ -152,7 +167,7 @@ it("aborts a pending old-authority save and never restores that draft into a new
   fireEvent.change(await screen.findByRole("textbox"), { target: { value: "old session draft" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-  auth.sessionId = "second-session";
+  act(() => switchSession("second-session"));
   rerender(<PreviewWindow />);
   expect(fetch.mock.calls[1]?.[1]?.signal.aborted).toBe(true);
   expect(screen.getByText("No files open")).toBeInTheDocument();

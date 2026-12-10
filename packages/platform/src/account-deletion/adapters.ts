@@ -1,3 +1,4 @@
+import { revokeOwnedMachine } from '../owned-machines/repository.js';
 import { z } from 'zod/v4';
 import { eraseOwnerSites } from '../sites/account-lifecycle.js';
 import { sql, type Transaction } from 'kysely';
@@ -13,6 +14,11 @@ import { readNativeAppleCredential } from './native-apple.js';
 import { projectAccountDeletionBillingCancellation } from './billing-projection.js';
 import { eraseOwnerStorage, type AccountDeletionObjectStore } from './storage.js';
 import { AccountDeletionOwnershipError, type AccountDeletionAdapters, type AccountDeletionContext } from './types.js';
+import { eraseMessagingV2Owner } from '../messaging-rabbit/account-deletion.js';
+import { eraseStudioRailOwner } from '../studio-rail/account-data.js';
+import { eraseStudioUiOwner } from '../studio-ui/account-data.js';
+import { eraseStudioAttentionOwner } from '../studio-attention/account-data.js';
+import { eraseComputerIdentitiesOwner } from '../computer-identities/account-data.js';
 
 export interface AccountDeletionAdapterOptions {
   db: PlatformDB;
@@ -28,6 +34,7 @@ export interface AccountDeletionAdapterOptions {
   credentialSecret?: string;
   matrixHomeserverUrl?: string;
   apple?: AppleDeletionConfig;
+  nativeGmail?: { revoke(input: { userId: string; connectionId: string }): Promise<boolean> };
   pipedream?: { listAccounts(externalUserId: string): Promise<Array<{ id: string }>>; revokeAccount(id: string): Promise<void> };
   customMcp?: { remove(userId: string, serverId: string): Promise<void> };
   twilio?: { accountSid: string; authToken: string; publicBaseUrl: string };
@@ -162,8 +169,13 @@ export function createAccountDeletionAdapters(options: AccountDeletionAdapterOpt
       const legacy = await db.executor.selectFrom('containers').select('handle').where('clerk_user_id','=',owner)
         .where('status','not in',['deleted','stopped']).limit(1).execute();
       if (legacy.length) throw new Error('Legacy runtime cleanup required');
-      const machineRows = await db.executor.selectFrom('user_machines').selectAll().where('clerk_user_id','=',owner).limit(1001).execute();
-      if (machineRows.length > 1000) throw new Error('Runtime cleanup capacity exceeded');
+      const allMachineRows = await db.executor.selectFrom('user_machines').selectAll().where('clerk_user_id','=',owner).limit(1001).execute();
+      if (allMachineRows.length > 1000) throw new Error('Runtime cleanup capacity exceeded');
+      // Spec 2707: owned machines are not Hetzner servers. Revoke them (which
+      // queues their tunnel deletion) without hosted-VPS settings, and wait until
+      // the tunnel worker has removed every tunnel.
+      await cleanupOwnedMachines(db, allMachineRows.filter((machine) => machine.substrate === 'owned'));
+      const machineRows = allMachineRows.filter((machine) => machine.substrate !== 'owned');
       // PostgreSQL returns BIGINT columns as strings. Normalize before calling
       // the provider or comparing the same ID from inventory and queued rows.
       const machines = machineRows.map(machine => ({ ...machine,
@@ -176,7 +188,8 @@ export function createAccountDeletionAdapters(options: AccountDeletionAdapterOpt
           lease_expires_at:null,revision:sql`revision + 1`}).where('clerk_user_id','=',owner).execute();
         return;
       }
-      if (!options.customerVpsService || !options.hetzner?.listServersByLabel) throw new Error('Runtime cleanup configuration unavailable');
+      if (!options.customerVpsService || (machines.some(machine => machine.substrate !== 'metal')
+        && !options.hetzner?.listServersByLabel)) throw new Error('Runtime cleanup configuration unavailable');
       if (machines.some((machine)=>machine.recovery_encrypted_payload && !machine.recovery_create_action_id
         && !machine.hetzner_server_id)) {
         // An empty label scan cannot prove an ambiguously accepted create never reached the provider.
@@ -190,7 +203,7 @@ export function createAccountDeletionAdapters(options: AccountDeletionAdapterOpt
           .map((machine)=>machine.recovery_create_action_id!)])];
       if (actionIds.length>1000) throw new Error('Runtime cleanup capacity exceeded');
       for (const actionId of actionIds) {
-        if (!options.hetzner.getAction) throw new Error('Runtime create reconciliation unavailable');
+        if (!options.hetzner?.getAction) throw new Error('Runtime create reconciliation unavailable');
         const action = await options.hetzner.getAction(actionId);
         if (!action || action.status==='running') throw new Error('Runtime provider create pending');
       }
@@ -212,20 +225,31 @@ export function createAccountDeletionAdapters(options: AccountDeletionAdapterOpt
             if (!(error instanceof CustomerVpsError && error.status === 404 && error.code === 'not_found')) throw error;
           }
         }
+        if (machine.substrate === 'metal') {
+          // A metal VM has no Hetzner server; only a completed hostd teardown of every generation proves it gone.
+          const open = await db.executor.selectFrom('metal_vm_deletions').select('id').where('machine_id','=',machine.machine_id)
+            .where('completed_at','is',null).limit(1).execute();
+          const done = await db.executor.selectFrom('metal_vm_deletions').select('id').where('machine_id','=',machine.machine_id)
+            .where('generation','=',machine.generation).limit(1).execute();
+          if (open.length || (machine.metal_host_id && !done.length)) throw new Error('Runtime cleanup pending');
+          continue;
+        }
+        const hetzner = options.hetzner;
+        if (!hetzner?.listServersByLabel) throw new Error('Runtime cleanup configuration unavailable');
         const queued = await db.executor.selectFrom('provider_deletion_queue').select('provider_server_id')
           .where('machine_id','=',machine.machine_id).limit(1001).execute();
         if (queued.length > 1000) throw new Error('Runtime cleanup capacity exceeded');
         const serverIds = [...new Set([machine.hetzner_server_id, machine.recovery_old_server_id,
           ...queued.map((row)=>parseNullableProviderActionId(row.provider_server_id))].filter((id): id is number => id !== null))];
-        const orphans = await options.hetzner.listServersByLabel(`machine_id=${machine.machine_id}`);
+        const orphans = await hetzner.listServersByLabel(`machine_id=${machine.machine_id}`);
         if (orphans.length > 100) throw new Error('Runtime cleanup capacity exceeded');
         for (const server of orphans) {
           if (server.labels?.clerk_user_id !== owner) throw new Error('Runtime ownership mismatch');
           if (!serverIds.includes(server.id)) serverIds.push(server.id);
         }
         for (const serverId of serverIds) {
-          if (await options.hetzner.getServer(serverId)) await options.hetzner.deleteServer(serverId);
-          if (await options.hetzner.getServer(serverId)) throw new Error('Runtime cleanup pending');
+          if (await hetzner.getServer(serverId)) await hetzner.deleteServer(serverId);
+          if (await hetzner.getServer(serverId)) throw new Error('Runtime cleanup pending');
         }
         await db.executor.updateTable('provider_deletion_queue').set({ completed_at: new Date().toISOString(), last_error: null })
           .where('machine_id','=',machine.machine_id).where('completed_at','is',null).execute();
@@ -238,10 +262,15 @@ export function createAccountDeletionAdapters(options: AccountDeletionAdapterOpt
       if(!servicesPresent && users.some((user)=>user.pipedream_external_id)) throw new Error('Integration inventory unavailable');
       if (servicesPresent) {
         for (const user of users) {
-          const services = await sql<{ pipedream_account_id: string }>`SELECT pipedream_account_id FROM connected_services
-            WHERE user_id = ${user.id} AND status <> 'revoked' LIMIT 1001`.execute(db.executor);
+          const services = await sql<{ id: string; pipedream_account_id: string }>`SELECT id, pipedream_account_id FROM connected_services
+            WHERE user_id = ${user.id} AND (status <> 'revoked' OR left(pipedream_account_id,6) = 'gmail_') LIMIT 1001`.execute(db.executor);
           if (services.rows.length > 1000) throw new Error('Integration cleanup capacity exceeded');
-          if ((services.rows.length || user.pipedream_external_id) && !options.pipedream) throw new Error('Integration cleanup configuration unavailable');
+          const native = services.rows.filter(row => row.pipedream_account_id.startsWith('gmail_'));
+          if (native.length && !options.nativeGmail) throw new Error('Gmail cleanup configuration unavailable');
+          for (const row of native) {
+            if (!await options.nativeGmail!.revoke({ userId: user.id, connectionId: row.id })) throw new Error('Gmail cleanup unavailable');
+          }
+          if ((services.rows.length !== native.length || user.pipedream_external_id) && !options.pipedream) throw new Error('Integration cleanup configuration unavailable');
           if (options.pipedream) {
             const accounts = await options.pipedream.listAccounts(user.pipedream_external_id ?? user.id);
             if (accounts.length > 1000) throw new Error('Integration cleanup capacity exceeded');
@@ -265,6 +294,11 @@ export function createAccountDeletionAdapters(options: AccountDeletionAdapterOpt
       }
       await revokeOwnerMatrixCredentials(db,owner,options.matrixHomeserverUrl,request);
       await revokeWhatsApp(db, owner);
+      await eraseMessagingV2Owner(db, owner);
+      await eraseStudioRailOwner(db.executor as never, owner);
+      await eraseStudioUiOwner(db.executor as never, owner);
+      await eraseStudioAttentionOwner(db.executor as never, owner);
+      await eraseComputerIdentitiesOwner(db.executor as never, owner);
       await revokeVoiceNumbers(options, owner, request);
     },
     async prepareAppleRevocation(context) {
@@ -372,4 +406,18 @@ async function revokeVoiceNumbers(options: AccountDeletionAdapterOptions, owner:
     path=next.toString();
   }
   throw new Error('Voice inventory capacity exceeded');
+}
+
+async function cleanupOwnedMachines(
+  db: PlatformDB, machines: ReadonlyArray<{ machine_id: string; deleted_at: string | null }>,
+): Promise<void> {
+  if (!machines.length) return;
+  for (const machine of machines) {
+    if (!machine.deleted_at) await revokeOwnedMachine(db, { machineId: machine.machine_id, now: new Date() });
+  }
+  const pending = await db.executor.selectFrom('owned_machine_links').select('machine_id')
+    .where('machine_id', 'in', machines.map((machine) => machine.machine_id))
+    .where('tunnel_state', 'not in', ['deleted', 'reclaimed'])
+    .limit(1).execute();
+  if (pending.length) throw new Error('Owned runtime tunnel cleanup pending');
 }

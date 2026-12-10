@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { GettingStartedVisibilityProvider, useGettingStartedVisibility } from "@matrix-os/ui";
+import { GettingStartedVisibilityProvider, OnboardingChatSlot, useGettingStartedVisibility } from "@matrix-os/ui";
+import { createMatrixAgentStore, MatrixAgentOverlay, MatrixAgentPanel, MatrixAgentStoreProvider } from "@matrix-os/ui/matrix-agent";
 import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingWidgetHost";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { CanonicalShellChatRequestError } from "@/lib/canonical-chat-client";
@@ -23,12 +24,15 @@ import { useShellOnboardingIntegrations } from "@/components/onboarding-widget/u
 vi.mock("@/hooks/useSocket", () => ({ useSocket: () => ({ connected: true, subscribe: () => () => undefined, send: () => undefined }) }));
 
 const GATEWAY = "https://app.example.test";
+const rabbitEnabled = vi.hoisted(() => ({ value: false }));
+vi.mock("@/components/matrix-agent/use-shell-matrix-agent-enabled", () => ({ useShellMatrixAgentEnabled: () => rabbitEnabled.value }));
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
 afterEach(() => {
+  rabbitEnabled.value = false;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -60,6 +64,42 @@ describe("web onboarding widget host", () => {
   function renderHost() {
     return render(hostScene(new QueryClient({ defaultOptions: { queries: { retry: false } } })));
   }
+
+  it("keeps the setup session in the single rabbit chat when it closes and reopens", async () => {
+    stubGateway();
+    rabbitEnabled.value = true;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const store = createMatrixAgentStore();
+    const port = { openChatTab: vi.fn(() => true) };
+    const onboardingContent = createElement(OnboardingChatSlot);
+    render(createElement(GettingStartedVisibilityProvider, {
+      scope: "user_a", children: [
+        createElement("div", { key: "session" }, hostScene(client)),
+        createElement(MatrixAgentStoreProvider, { key: "rabbit", store, children: [
+          createElement(MatrixAgentOverlay, { key: "overlay", port, onboardingContent, zIndex: 45 }),
+          createElement(MatrixAgentPanel, { key: "panel", port, onboardingContent }),
+        ] }),
+      ],
+    }));
+    await waitFor(() => expect(Object.keys(localStorage).some(key => key.includes("onboarding-widget"))).toBe(true));
+    expect(document.querySelector(".mxo-root")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pick up where we left off" })).toBeNull();
+    act(() => store.open());
+    const chat = within(screen.getByRole("dialog", { name: "Matrix" }));
+    fireEvent.change(chat.getByRole("textbox", { name: "Message Matrix" }), { target: { value: "my draft" } });
+    fireEvent.click(await chat.findByRole("button", { name: "Pick up where we left off" }));
+    fireEvent.click(chat.getByRole("button", { name: "Connect apps first" }));
+    fireEvent.change(chat.getByRole("textbox", { name: "Search apps" }), { target: { value: "calendar" } });
+    fireEvent.keyDown(chat.getByRole("textbox", { name: "Search apps" }), { key: "Escape" });
+    expect(document.querySelector(".mxo-root")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Search apps" })).toBeNull();
+    act(() => store.open());
+    act(() => store.setSurface("panel"));
+    const panel = within(screen.getByRole("region", { name: "Matrix" }));
+    expect((await panel.findByRole("textbox", { name: "Search apps" }) as HTMLInputElement).value).toBe("calendar");
+    expect((panel.getByRole("textbox", { name: "Message Matrix" }) as HTMLTextAreaElement).value).toBe("my draft");
+    expect(screen.getAllByRole("textbox", { name: "Message Matrix" })).toHaveLength(1);
+  });
 
   it("re-reads identity and keeps prefs apart when another account signs in", async () => {
     stubGateway();
@@ -128,6 +168,32 @@ describe("web onboarding widget host", () => {
     expect(screen.getByText("App connections aren't available on this computer")).toBeTruthy();
     act(() => screen.getByRole("button", { name: "Skip" }).click());
     expect(await screen.findByRole("button", { name: /portfolio/ })).toBeTruthy();
+  });
+
+  it("offers the Gmail method chooser from Connect apps first before opening consent", async () => {
+    HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) { this.open = true; });
+    HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement) { this.open = false; });
+    stubGateway();
+    const gateway = vi.mocked(fetch);
+    const answer = gateway.getMockImplementation()!;
+    gateway.mockImplementation(async (input) => {
+      if (String(input).endsWith("/api/integrations/available")) return json({ services: [{ id: "gmail", name: "Gmail", category: "personal" }] });
+      if (String(input).endsWith("/gmail/connection-options")) return json({ methods: ["matrix", "pipedream"], defaultMethod: "pipedream" });
+      return answer(input);
+    });
+    vi.spyOn(window, "open").mockReturnValue(null);
+    renderHost();
+    await screen.findByRole("button", { name: "Connect apps first" });
+    act(() => screen.getByRole("button", { name: "Connect apps first" }).click());
+    await screen.findByText("Gmail");
+    act(() => screen.getByRole("button", { name: "Connect" }).click());
+    expect(await screen.findByRole("dialog", { name: "Connect Gmail" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Connect with Matrix (internal preview)" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Connect with Pipedream" })).toBeTruthy();
+    expect(window.open).not.toHaveBeenCalled();
+    act(() => screen.getByRole("button", { name: "Cancel" }).click());
+    expect(screen.queryByRole("dialog", { name: "Connect Gmail" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Connect" }).hasAttribute("disabled")).toBe(false);
   });
 
   it("retries a failed identity read instead of keeping the fallback owner", async () => {
@@ -397,11 +463,11 @@ describe("web onboarding app connect", () => {
     const fetchFn = vi.fn(async () => json([]));
     const dispatch = vi.fn();
     const { result } = renderHook(() => useShellOnboardingIntegrations(dispatch, { gatewayUrl: GATEWAY, fetchFn, pollIntervals: [0] }));
-    await waitFor(() => expect(fetchFn).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(fetchFn).toHaveBeenCalledTimes(3));
 
     act(() => result.current.connectApp("github"));
     expect(dispatch).toHaveBeenCalledWith({ type: "connect.failed", service: "github" });
-    expect(fetchFn).toHaveBeenCalledTimes(2);
+    expect(fetchFn).toHaveBeenCalledTimes(3);
     expect(result.current.connectingService).toBeNull();
   });
 
@@ -410,12 +476,12 @@ describe("web onboarding app connect", () => {
     const fetchFn = vi.fn(async () => json([]));
     const dispatch = vi.fn();
     const { result } = renderHook(() => useShellOnboardingIntegrations(dispatch, { gatewayUrl: GATEWAY, fetchFn, pollIntervals: [0] }));
-    await waitFor(() => expect(fetchFn).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(fetchFn).toHaveBeenCalledTimes(3));
 
     act(() => result.current.connectApp("../admin"));
     expect(dispatch).toHaveBeenCalledWith({ type: "connect.failed", service: "../admin" });
     expect(window.open).not.toHaveBeenCalled();
-    expect(fetchFn).toHaveBeenCalledTimes(2);
+    expect(fetchFn).toHaveBeenCalledTimes(3);
   });
 
   it("closes the popup and fails when the consent URL is not HTTPS", async () => {
@@ -443,7 +509,7 @@ describe("web onboarding app connect", () => {
     expect(dispatch).toHaveBeenCalledWith({ type: "connect.unavailable", service: "github" });
     expect(dispatch).not.toHaveBeenCalledWith({ type: "connect.started" });
     expect(window.open).not.toHaveBeenCalled();
-    expect(fetchFn).toHaveBeenCalledTimes(2);
+    expect(fetchFn).toHaveBeenCalledTimes(3);
   });
 
   it("switches to unavailable when the connect request finds no integration service", async () => {
@@ -452,7 +518,7 @@ describe("web onboarding app connect", () => {
     const fetchFn = vi.fn(async (url: string) => (url.endsWith("/connect") ? json({ error: "Not Found" }, 404) : json({ error: "busy" }, 503)));
     const dispatch = vi.fn();
     const { result } = renderHook(() => useShellOnboardingIntegrations(dispatch, { gatewayUrl: GATEWAY, fetchFn, pollIntervals: [0] }));
-    await waitFor(() => expect(fetchFn).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(fetchFn).toHaveBeenCalledTimes(3));
     expect(result.current.appsUnavailable).toBe(false);
 
     act(() => result.current.connectApp("github"));
@@ -484,6 +550,7 @@ describe("web onboarding app connect", () => {
       [{ id: "conn_old", service: "gmail", status: "active" }, { id: "conn_new", service: "github", status: "active" }],
     ];
     const fetchFn = vi.fn(async (url: string) => {
+      if (url.endsWith("/gmail/connection-options")) return json({ methods: ["pipedream"], defaultMethod: "pipedream" });
       if (url.endsWith("/api/integrations/available")) return json(services);
       if (url.endsWith("/api/integrations")) return json([{ id: "conn_old", service: "gmail", status: "auth_required" }]);
       if (url.endsWith("/api/integrations/connect")) return json({ url: "https://consent.example.test/app" });
@@ -498,6 +565,7 @@ describe("web onboarding app connect", () => {
     await waitFor(() => expect(dispatch).toHaveBeenCalledWith({ type: "connect.succeeded", service: "github" }));
     expect(syncs).toHaveLength(1);
 
+    await waitFor(() => expect(result.current.gmailChoice.loading).toBe(false));
     act(() => result.current.connectApp("gmail"));
     await waitFor(() => expect(dispatch).toHaveBeenCalledWith({ type: "connect.succeeded", service: "gmail" }));
   });

@@ -119,7 +119,6 @@ export interface ZellijAdapter {
   closePane(name: string, pane: string): Promise<unknown>;
   applyLayout(name: string, layout: string): Promise<unknown>;
   dumpLayout(name: string): Promise<unknown>;
-  setShellTheme(themeId: MatrixZellijShellThemeId): Promise<void>;
 }
 
 const ZellijTabInfoSchema = z.object({
@@ -312,8 +311,7 @@ export function createZellijAdapter(deps: ZellijAdapterDeps = {}): ZellijAdapter
   }>();
   const zellijConfigPaths = deps.homePath ? matrixZellijConfigPaths(deps.homePath) : null;
   let ensureConfigPromise: Promise<void> | null = null;
-  let shellThemeUpdateQueue: Promise<void> = Promise.resolve();
-  let shellThemeId: MatrixZellijShellThemeId = "dark";
+  const shellThemeId: MatrixZellijShellThemeId = "dark";
 
   function cacheFocusedPaneRuntime(
     name: string,
@@ -702,18 +700,6 @@ export function createZellijAdapter(deps: ZellijAdapterDeps = {}): ZellijAdapter
     async dumpLayout(name) {
       const kdl = await run(["--session", name, "action", "dump-layout"]);
       return { kdl };
-    },
-    async setShellTheme(themeId) {
-      const update = shellThemeUpdateQueue.then(async () => {
-        shellThemeId = themeId;
-        ensureConfigPromise = null;
-        await ensureMatrixZellijConfig();
-      });
-      shellThemeUpdateQueue = update.then(
-        () => undefined,
-        () => undefined,
-      );
-      await update;
     },
   };
 }

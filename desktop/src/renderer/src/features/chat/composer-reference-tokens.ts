@@ -21,6 +21,12 @@ export interface SharedChatComposerSubmission {
   projectSkill?: { projectId: string; isCurrent(): boolean; onAccepted(): void };
   invocations: CanonicalChatInvocation[];
   resources: CanonicalChatResourceReference[];
+  /** WS-5 Approve plan: this turn runs in Act mode even before the selection state catches up. */
+  interactionMode?: string;
+  /** WS-5 A3: the message this turn replies to; the gateway quotes it. */
+  replyToMessageId?: string;
+  /** Figma 5.12 Steer now: queue behind the active run, then move the queued turn into it (same-run steering only). */
+  steerActiveRun?: boolean;
 }
 
 export function composerReferenceTokenKey(token: ComposerReferenceToken): string {

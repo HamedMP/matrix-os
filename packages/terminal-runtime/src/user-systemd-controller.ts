@@ -1,10 +1,12 @@
 import { validateTerminalClosureIfPresent } from "./generation-closure.mjs";
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { link, lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, link, lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod/v4";
+import { TerminalRuntimeStorageError } from "./errors.js";
 import { createTerminalCapacityAdmission } from "./user-systemd-capacity.js";
 import { probeKeeperReadiness } from "./user-systemd-readiness.js";
 import { createTerminalRuntimeEnvironment } from "./runtime-environment.js";
@@ -43,6 +45,11 @@ export type UserSystemdCommandRunner = (
   args: string[],
   options: UserSystemdCommandOptions,
 ) => Promise<{ stdout: string; stderr: string }>;
+
+/** `deadline` is an absolute epoch-ms time; every command and wait is capped to it. */
+export interface UserSystemdOperationOptions {
+  deadline?: number;
+}
 
 export interface CreateUserSystemdRuntimeInput {
   runtimeId: string;
@@ -259,9 +266,9 @@ async function writeDescriptorExclusive(
   descriptor: UserSystemdTerminalDescriptor,
 ): Promise<UserSystemdTerminalDescriptor> {
   const directory = dirname(path);
-  await mkdir(directory, { recursive: true, mode: 0o700 });
   const tempPath = join(directory, `.${randomUUID()}.tmp`);
   try {
+    await mkdir(directory, { recursive: true, mode: 0o700 });
     await writeFile(tempPath, `${JSON.stringify(descriptor, null, 2)}\n`, { flag: "wx", mode: 0o600 });
     try {
       await link(tempPath, path);
@@ -285,6 +292,9 @@ async function writeDescriptorExclusive(
       }
       return existing.data;
     }
+  } catch (error: unknown) {
+    if (error instanceof TerminalRuntimeIdentityExistsError) throw error;
+    throw new TerminalRuntimeStorageError(error);
   } finally {
     await rm(tempPath, { force: true }).catch((err: unknown) => {
       if (!isErrnoCode(err, "ENOENT")) {
@@ -299,9 +309,9 @@ async function writeDescriptorAtomic(
   descriptor: UserSystemdTerminalDescriptor,
 ): Promise<void> {
   const directory = dirname(path);
-  await mkdir(directory, { recursive: true, mode: 0o700 });
   const tempPath = join(directory, `.${randomUUID()}.tmp`);
   try {
+    await mkdir(directory, { recursive: true, mode: 0o700 });
     await writeFile(tempPath, `${JSON.stringify(descriptor, null, 2)}\n`, { flag: "wx", mode: 0o600 });
     await rename(tempPath, path);
   } catch (err: unknown) {
@@ -310,7 +320,7 @@ async function writeDescriptorAtomic(
         console.warn("[terminal-runtime] failed to remove descriptor temp file");
       }
     });
-    throw err;
+    throw new TerminalRuntimeStorageError(err);
   }
 }
 
@@ -320,6 +330,29 @@ function unitName(runtimeId: string): string {
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
+}
+
+/** A command timeout capped to the caller's deadline; an expired deadline fails before spawning. */
+function boundedTimeout(defaultMs: number, deadline?: number): number {
+  if (deadline === undefined) return defaultMs;
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw new TerminalRuntimeUnavailableError();
+  return Math.min(defaultMs, remaining);
+}
+
+async function waitWithinDeadline(wait: Promise<void>, deadline?: number): Promise<void> {
+  if (deadline === undefined) return wait;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      wait,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new TerminalRuntimeUnavailableError()), Math.max(0, deadline - Date.now()));
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function isMissingZellijSessionFailure(error: unknown): boolean {
@@ -339,7 +372,7 @@ export function createUserSystemdTerminalRuntime(options: {
   generation: string;
   terminalRuntimeRoot?: string;
   runCommand?: UserSystemdCommandRunner;
-  readinessProbe?: (descriptor: UserSystemdTerminalDescriptor) => Promise<boolean>;
+  readinessProbe?: (descriptor: UserSystemdTerminalDescriptor, options?: { timeoutMs?: number }) => Promise<boolean>;
   now?: () => string;
   readinessTimeoutMs?: number;
   readinessStabilityMs?: number;
@@ -368,9 +401,10 @@ export function createUserSystemdTerminalRuntime(options: {
     uid,
   });
 
-  async function withCrossProcessGenerationLock<T>(operation: () => Promise<T>): Promise<T> {
+  async function withCrossProcessGenerationLock<T>(operation: () => Promise<T>, deadline?: number): Promise<T> {
     if (!generationLockHelperPath) return operation();
     await ensureDescriptorRoot();
+    const lockTimeoutMs = boundedTimeout(SYSTEMCTL_TIMEOUT_MS, deadline);
     const child = spawn("python3", [generationLockHelperPath, "--lock", descriptorRoot], {
       cwd: homePath,
       env: systemdEnv,
@@ -383,7 +417,7 @@ export function createUserSystemdTerminalRuntime(options: {
     });
     try {
       await new Promise<void>((resolveReady, rejectReady) => {
-        const timeout = setTimeout(() => rejectReady(new TerminalRuntimeUnavailableError()), SYSTEMCTL_TIMEOUT_MS);
+        const timeout = setTimeout(() => rejectReady(new TerminalRuntimeUnavailableError()), lockTimeoutMs);
         timeout.unref?.();
         const cleanup = () => {
           clearTimeout(timeout);
@@ -413,10 +447,14 @@ export function createUserSystemdTerminalRuntime(options: {
       child.stdin.end();
       await new Promise<void>((resolveExit) => {
         if (child.exitCode !== null) return resolveExit();
+        // A bounded caller kills the helper at its deadline; the lock dies with it.
+        const exitTimeoutMs = deadline === undefined
+          ? SYSTEMCTL_TIMEOUT_MS
+          : Math.max(0, Math.min(SYSTEMCTL_TIMEOUT_MS, deadline - Date.now()));
         const timeout = setTimeout(() => {
           child.kill("SIGKILL");
           resolveExit();
-        }, SYSTEMCTL_TIMEOUT_MS);
+        }, exitTimeoutMs);
         timeout.unref?.();
         child.once("exit", () => {
           clearTimeout(timeout);
@@ -426,47 +464,55 @@ export function createUserSystemdTerminalRuntime(options: {
     }
   }
 
-  async function withMutationLock<T>(operation: () => Promise<T>): Promise<T> {
+  async function withMutationLock<T>(operation: () => Promise<T>, deadline?: number): Promise<T> {
     const previous = mutationTail;
     let release!: () => void;
-    mutationTail = new Promise<void>((resolveRelease) => {
+    const held = new Promise<void>((resolveRelease) => {
       release = resolveRelease;
     });
-    await previous;
+    // Later callers wait for both, so one that gives up at its deadline never
+    // lets the next one in while `previous` still holds the lock.
+    mutationTail = previous.then(() => held);
     try {
-      return await withCrossProcessGenerationLock(operation);
+      await waitWithinDeadline(previous, deadline);
+      return await withCrossProcessGenerationLock(operation, deadline);
     } finally {
       release();
     }
   }
 
   async function ensureDescriptorRoot(): Promise<void> {
-    await mkdir(descriptorRoot, { recursive: true, mode: 0o700 });
     try {
+      await mkdir(descriptorRoot, { recursive: true, mode: 0o700 });
       const [homeReal, descriptorReal, stats] = await Promise.all([
         realpath(homePath),
         realpath(descriptorRoot),
         lstat(descriptorRoot),
       ]);
       if (!stats.isDirectory() || stats.isSymbolicLink() || !pathIsWithin(homeReal, descriptorReal)) {
-        throw new InvalidTerminalRuntimeRequestError();
+        throw new TerminalRuntimeStorageError(undefined, "Invalid terminal runtime request");
       }
+      await access(descriptorRoot, constants.R_OK | constants.X_OK);
     } catch (err: unknown) {
-      if (err instanceof InvalidTerminalRuntimeRequestError) throw err;
-      throw new InvalidTerminalRuntimeRequestError();
+      if (err instanceof TerminalRuntimeStorageError) throw err;
+      throw new TerminalRuntimeStorageError(err);
     }
   }
 
-  async function defaultReadinessProbe(descriptor: UserSystemdTerminalDescriptor): Promise<boolean> {
+  async function defaultReadinessProbe(
+    descriptor: UserSystemdTerminalDescriptor,
+    probeOptions: { timeoutMs?: number } = {},
+  ): Promise<boolean> {
+    const timeoutMs = Math.min(2_000, probeOptions.timeoutMs ?? 2_000);
     const ready = await probeKeeperReadiness({ descriptor, terminalRuntimeRoot, homePath,
-      env: systemdEnv, runCommand });
+      env: systemdEnv, runCommand, timeoutMs });
     if (ready !== null) return ready;
     const zellijPath = join(terminalRuntimeRoot, "generations", descriptor.generation, "zellij");
     try {
       const { stdout } = await runCommand(zellijPath, ["list-sessions", "--no-formatting"], {
         cwd: descriptor.cwd,
         env: systemdEnv,
-        timeoutMs: 2_000,
+        timeoutMs,
       });
       return stdout.split(/\r?\n/).some((line) => line.trim().split(/\s+/)[0] === descriptor.sessionName);
     } catch (err: unknown) {
@@ -477,13 +523,17 @@ export function createUserSystemdTerminalRuntime(options: {
 
   const readinessProbe = options.readinessProbe ?? defaultReadinessProbe;
 
-  async function waitUntilReady(descriptor: UserSystemdTerminalDescriptor): Promise<void> {
-    const deadline = Date.now() + (options.readinessTimeoutMs ?? READINESS_TIMEOUT_MS);
+  async function waitUntilReady(descriptor: UserSystemdTerminalDescriptor, operationDeadline?: number): Promise<void> {
+    const deadline = Math.min(
+      Date.now() + (options.readinessTimeoutMs ?? READINESS_TIMEOUT_MS),
+      operationDeadline ?? Number.POSITIVE_INFINITY,
+    );
+    const probe = () => readinessProbe(descriptor, { timeoutMs: boundedTimeout(2_000, operationDeadline) });
     do {
-      if (await readinessProbe(descriptor)) {
+      if (await probe()) {
         if (readinessStabilityMs <= 0) return;
-        await delay(readinessStabilityMs);
-        if (await readinessProbe(descriptor)) return;
+        await delay(boundedTimeout(readinessStabilityMs, operationDeadline));
+        if (await probe()) return;
         throw new TerminalRuntimeUnavailableError();
       }
       await delay(READINESS_INTERVAL_MS);
@@ -491,12 +541,13 @@ export function createUserSystemdTerminalRuntime(options: {
     throw new TerminalRuntimeUnavailableError();
   }
 
-  async function runSystemctl(args: string[]): Promise<{ stdout: string; stderr: string }> {
+  async function runSystemctl(args: string[], deadline?: number): Promise<{ stdout: string; stderr: string }> {
+    const timeoutMs = boundedTimeout(SYSTEMCTL_TIMEOUT_MS, deadline);
     try {
       return await runCommand("systemctl", ["--user", ...args], {
         cwd: homePath,
         env: systemdEnv,
-        timeoutMs: SYSTEMCTL_TIMEOUT_MS,
+        timeoutMs,
       });
     } catch (err: unknown) {
       throw new TerminalRuntimeUnavailableError(err);
@@ -508,28 +559,24 @@ export function createUserSystemdTerminalRuntime(options: {
     if (!parsed.success) throw new InvalidTerminalRuntimeRequestError();
     await ensureDescriptorRoot();
     const path = join(descriptorRoot, `${parsed.data}.json`);
-    let stats;
     try {
-      stats = await lstat(path);
+      const stats = await lstat(path);
+      if (!stats.isFile() || stats.isSymbolicLink() || stats.size > 64 * 1024) {
+        throw new InvalidTerminalRuntimeRequestError();
+      }
+      const descriptor = DescriptorSchema.safeParse(JSON.parse(await readFile(path, "utf8")));
+      if (!descriptor.success || descriptor.data.runtimeId !== parsed.data) {
+        throw new InvalidTerminalRuntimeRequestError();
+      }
+      return descriptor.data;
     } catch (err: unknown) {
       if (isErrnoCode(err, "ENOENT")) return null;
-      throw new TerminalRuntimeUnavailableError(err);
-    }
-    if (!stats.isFile() || stats.isSymbolicLink() || stats.size > 64 * 1024) {
-      throw new InvalidTerminalRuntimeRequestError();
-    }
-    let rawDescriptor: unknown;
-    try {
-      rawDescriptor = JSON.parse(await readFile(path, "utf8"));
-    } catch (err: unknown) {
+      if (err instanceof InvalidTerminalRuntimeRequestError) throw err;
       if (err instanceof SyntaxError) throw new InvalidTerminalRuntimeRequestError();
+      // Recheck the shared root in case it changed during the descriptor read.
+      await ensureDescriptorRoot();
       throw new TerminalRuntimeUnavailableError(err);
     }
-    const descriptor = DescriptorSchema.safeParse(rawDescriptor);
-    if (!descriptor.success || descriptor.data.runtimeId !== parsed.data) {
-      throw new InvalidTerminalRuntimeRequestError();
-    }
-    return descriptor.data;
   }
 
   async function listDescriptors(): Promise<UserSystemdTerminalDescriptor[]> {
@@ -539,7 +586,7 @@ export function createUserSystemdTerminalRuntime(options: {
       entries = await readdir(descriptorRoot, { withFileTypes: true });
     } catch (err: unknown) {
       if (isErrnoCode(err, "ENOENT")) return [];
-      throw new TerminalRuntimeUnavailableError();
+      throw new TerminalRuntimeStorageError(err);
     }
     const descriptors: UserSystemdTerminalDescriptor[] = [];
     const descriptorEntries = entries
@@ -560,11 +607,11 @@ export function createUserSystemdTerminalRuntime(options: {
     return descriptors;
   }
 
-  async function isRunning(runtimeId: string): Promise<boolean> {
+  async function isRunning(runtimeId: string, deadline?: number): Promise<boolean> {
     const parsed = RuntimeIdSchema.safeParse(runtimeId);
     if (!parsed.success) throw new InvalidTerminalRuntimeRequestError();
     try {
-      const { stdout } = await runSystemctl(["is-active", unitName(parsed.data)]);
+      const { stdout } = await runSystemctl(["is-active", unitName(parsed.data)], deadline);
       return stdout.trim() === "active";
     } catch (err: unknown) {
       const code: unknown = err instanceof Error && "code" in err
@@ -575,27 +622,31 @@ export function createUserSystemdTerminalRuntime(options: {
     }
   }
 
-  async function startInterruptedRuntime(descriptor: UserSystemdTerminalDescriptor): Promise<void> {
+  /**
+   * A deadline kills the `systemctl` client at that time. systemd may still
+   * finish the queued start job; the next attempt observes its result.
+   */
+  async function startInterruptedRuntime(descriptor: UserSystemdTerminalDescriptor, deadline?: number): Promise<void> {
     try { await admitCapacity(descriptor.runtimeId); }
     catch (error: unknown) { throw new TerminalRuntimeUnavailableError(error); }
-    await runSystemctl(["start", unitName(descriptor.runtimeId)]);
+    await runSystemctl(["start", unitName(descriptor.runtimeId)], deadline);
     try {
-      await waitUntilReady(descriptor);
+      await waitUntilReady(descriptor, deadline);
       return;
     } catch (err: unknown) {
-      if (!(err instanceof TerminalRuntimeUnavailableError) || await isRunning(descriptor.runtimeId)) {
+      if (!(err instanceof TerminalRuntimeUnavailableError) || await isRunning(descriptor.runtimeId, deadline)) {
         throw err;
       }
     }
-    await deleteExactZellijSession(descriptor);
-    await delay(INACTIVE_RECOVERY_RETRY_DELAY_MS);
-    await runSystemctl(["start", unitName(descriptor.runtimeId)]);
-    await waitUntilReady(descriptor);
+    await deleteExactZellijSession(descriptor, deadline);
+    await delay(boundedTimeout(INACTIVE_RECOVERY_RETRY_DELAY_MS, deadline));
+    await runSystemctl(["start", unitName(descriptor.runtimeId)], deadline);
+    await waitUntilReady(descriptor, deadline);
   }
 
-  async function isSettledInactive(runtimeId: string): Promise<boolean> {
+  async function isSettledInactive(runtimeId: string, deadline?: number): Promise<boolean> {
     try {
-      const { stdout } = await runSystemctl(["is-active", unitName(runtimeId)]);
+      const { stdout } = await runSystemctl(["is-active", unitName(runtimeId)], deadline);
       return ["inactive", "failed", "unknown"].includes(stdout.trim());
     } catch (error: unknown) {
       // execFile rejects the normal systemctl inactive result (exit 3).
@@ -611,13 +662,14 @@ export function createUserSystemdTerminalRuntime(options: {
     }
   }
 
-  async function deleteExactZellijSession(descriptor: UserSystemdTerminalDescriptor): Promise<void> {
+  async function deleteExactZellijSession(descriptor: UserSystemdTerminalDescriptor, deadline?: number): Promise<void> {
     const zellijPath = join(terminalRuntimeRoot, "generations", descriptor.generation, "zellij");
+    const timeoutMs = boundedTimeout(SYSTEMCTL_TIMEOUT_MS, deadline);
     try {
       await runCommand(zellijPath, ["delete-session", descriptor.sessionName, "--force"], {
         cwd: descriptor.cwd,
         env: systemdEnv,
-        timeoutMs: SYSTEMCTL_TIMEOUT_MS,
+        timeoutMs,
       });
     } catch (err: unknown) {
       if (!isMissingZellijSessionFailure(err)) throw new TerminalRuntimeUnavailableError(err);
@@ -625,6 +677,25 @@ export function createUserSystemdTerminalRuntime(options: {
   }
 
   return {
+    /**
+     * Starts the owner's herdr-core unit (spec 2772 A1). Never required for
+     * Zellij terminals: a missing or failing unit only marks herdr unready.
+     * `restart` replaces a core left running by the previous bundle; the
+     * unit's KillMode=process leaves the terminals' holder units running.
+     */
+    async startHerdrCore(restart = false): Promise<void> {
+      await runSystemctl(restart ? ["restart", "matrix-herdr-core.service"] : ["start", "--no-block", "matrix-herdr-core.service"]);
+    },
+
+    async stopZellijUnits(): Promise<void> {
+      await withMutationLock(async () => {
+        const descriptors = await listDescriptors();
+        const units = descriptors.filter((descriptor) => descriptor.scope === "workspace")
+          .map((descriptor) => unitName(descriptor.runtimeId));
+        if (units.length > 0) await runSystemctl(["stop", ...units]);
+      });
+    },
+
     async assertInstallationReady(): Promise<void> {
       const { stdout } = await runSystemctl([
         "list-unit-files",
@@ -644,7 +715,11 @@ export function createUserSystemdTerminalRuntime(options: {
       }
     },
 
-    async create(input: CreateUserSystemdRuntimeInput, recovery: { replaceInactiveWorkspace?: boolean } = {}): Promise<UserSystemdRuntimeResult> {
+    async create(
+      input: CreateUserSystemdRuntimeInput,
+      recovery: { replaceInactiveWorkspace?: boolean } & UserSystemdOperationOptions = {},
+    ): Promise<UserSystemdRuntimeResult> {
+      const { deadline } = recovery;
       const parsed = z.object({
         runtimeId: RuntimeIdSchema,
         scope: RuntimeScopeSchema,
@@ -696,10 +771,10 @@ export function createUserSystemdTerminalRuntime(options: {
         if (recovery.replaceInactiveWorkspace && existing) {
           if (existing.scope !== "workspace" || descriptor.scope !== "workspace"
             || existing.displayName !== descriptor.displayName || existing.cwd !== descriptor.cwd
-            || existing.kind !== descriptor.kind || !await isSettledInactive(descriptor.runtimeId)) {
+            || existing.kind !== descriptor.kind || !await isSettledInactive(descriptor.runtimeId, deadline)) {
             throw new TerminalRuntimeUnavailableError();
           }
-          await deleteExactZellijSession(existing);
+          await deleteExactZellijSession(existing, deadline);
           await writeDescriptorAtomic(path, descriptor);
           // Superseded OS-generated launch files are no longer referenced by the durable descriptor.
           // Never remove user layouts, shared environment files, or any conversation/workspace data.
@@ -720,19 +795,20 @@ export function createUserSystemdTerminalRuntime(options: {
         } else {
           persisted = await writeDescriptorExclusive(path, descriptor);
         }
-        await startInterruptedRuntime(persisted);
+        await startInterruptedRuntime(persisted, deadline);
         return { ...persisted, lifecycle: "running" };
-      });
+      }, deadline);
     },
 
-    async start(runtimeId: string): Promise<UserSystemdRuntimeResult> {
+    async start(runtimeId: string, startOptions: UserSystemdOperationOptions = {}): Promise<UserSystemdRuntimeResult> {
+      const { deadline } = startOptions;
       return withMutationLock(async () => {
         const descriptor = await readDescriptor(runtimeId);
         if (!descriptor) throw new InvalidTerminalRuntimeRequestError();
         if (descriptor.hibernatedAt) throw new TerminalRuntimeUnavailableError();
-        await startInterruptedRuntime(descriptor);
+        await startInterruptedRuntime(descriptor, deadline);
         return { ...descriptor, lifecycle: "running" };
-      });
+      }, deadline);
     },
 
     get(runtimeId: string): Promise<UserSystemdTerminalDescriptor | null> {

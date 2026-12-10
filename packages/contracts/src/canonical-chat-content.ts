@@ -1,9 +1,9 @@
 import { z } from "zod/v4";
 import { CanonicalChatDetailResponseSchema, CanonicalChatRecordSchema, CanonicalChatStreamEventSchema, CanonicalChatStreamServerFrameSchema } from "#canonical-chat-api";
 import { CanonicalChatMessageSchema } from "#canonical-chat";
-import type { CanonicalChatMessage, CanonicalChatSafeError } from "#canonical-chat";
+import type { CanonicalChatMessage, CanonicalChatRun, CanonicalChatSafeError } from "#canonical-chat";
 export { canonicalChatApprovals, canonicalChatApprovalOutcome, canonicalChatApprovalTitle, type CanonicalChatApprovalView } from "#canonical-chat-approvals";
-export { supervisedToolApproval, supervisedToolApprovalCopy, supervisedToolRetryDraft, supervisedToolRetryPrompt, SUPERVISED_TOOL_APPROVAL_TTL_MS, type SupervisedToolApproval, type SupervisedToolApprovalSource } from "#supervised-tool-approval";
+export { supervisedToolApproval, supervisedToolApprovalContext, supervisedToolApprovalCopy, supervisedToolApprovalSubject, supervisedToolHarnessName, supervisedToolRetryDraft, supervisedToolRetryPrompt, SUPERVISED_TOOL_APPROVAL_TTL_MS, type SupervisedToolApproval, type SupervisedToolApprovalSource } from "#supervised-tool-approval";
 
 // Opt-in v2 frames. Never send these to an unversioned notification client.
 export const CanonicalChatContentSchema = z.object({
@@ -55,15 +55,21 @@ export type CanonicalChatContentFrame = z.infer<typeof CanonicalChatContentFrame
 export const CanonicalChatTransportFrameSchema = z.union([CanonicalChatStreamServerFrameSchema, CanonicalChatContentFrameSchema]);
 export type CanonicalChatTransportFrame = z.infer<typeof CanonicalChatTransportFrameSchema>;
 
-/** Acknowledge only committed incoming messages from the displayed Chat window. */
-export function canonicalChatDisplayedIncomingSeq(messages: readonly CanonicalChatMessage[]): number {
+/** Acknowledge only terminal incoming messages from the displayed Chat window. */
+export function canonicalChatDisplayedIncomingSeq(
+  messages: readonly CanonicalChatMessage[],
+  runs: readonly Pick<CanonicalChatRun, "id" | "status">[] = [],
+  { includeRoutineReceipts = true } = {},
+): number {
+  // The detail contract bounds runs. Require the exact failed run, since Stop can also finalize a draft as failed.
+  const failedRuns = new Set(runs.filter(run => run.status === "failed").map(run => run.id));
   let throughSeq = 0;
   for (const message of messages) {
-    if (message.state !== "committed") continue;
-    if (message.role === "assistant" || (message.role === "system"
-      && message.parts.some(part => part.type === "routine_receipt" && part.engine === "matrix"))) {
-      throughSeq = Math.max(throughSeq, message.seq);
-    }
+    const assistant = message.role === "assistant" && (message.state === "committed"
+      || (message.state === "failed" && message.runId && failedRuns.has(message.runId)));
+    const receipt = includeRoutineReceipts && message.role === "system" && message.state === "committed"
+      && message.parts.some(part => part.type === "routine_receipt" && part.engine === "matrix");
+    if (assistant || receipt) throughSeq = Math.max(throughSeq, message.seq);
   }
   return throughSeq;
 }
@@ -177,6 +183,49 @@ export function canonicalChatSafeFailureReason(code: unknown, reviewedDetail?: u
     : undefined;
 }
 
+type CanonicalChatRecoveryAction = NonNullable<CanonicalChatSafeError["recoveryActions"]>[number];
+export type CanonicalChatFailureActionKind = "retry" | "open_setup_terminal" | "select_provider" | "fork_chat" | "start_new_chat";
+export type CanonicalChatFailureAction = { kind: CanonicalChatFailureActionKind; label: string };
+export type CanonicalChatFailurePresentation = { title: string; message: string; actions: CanonicalChatFailureAction[] };
+
+// Fixed order and client-owned labels; server text never becomes a button.
+const FAILURE_ACTIONS: ReadonlyArray<CanonicalChatFailureAction & { from: readonly CanonicalChatRecoveryAction[] }> = [
+  { kind: "retry", label: "Retry", from: ["retry"] },
+  { kind: "open_setup_terminal", label: "Open Agents & providers", from: ["open_setup_terminal"] },
+  { kind: "select_provider", label: "Choose model", from: ["select_provider"] },
+  // A real Fork keeps the conversation under another model (spec 2783 R1); renderers without fork hide it,
+  // and New chat stays as the fallback.
+  { kind: "fork_chat", label: "Fork with another model", from: ["fork_chat"] },
+  { kind: "start_new_chat", label: "New chat", from: ["start_new_chat", "fork_chat"] },
+];
+const MAX_FAILURE_ACTIONS = 3;
+
+/**
+ * One failure notice for every renderer: reviewed copy, the harness that failed,
+ * and the recovery actions from the wire error plus the reviewed catalog.
+ * Retry keeps the existing gate: wire-retryable, offered by the server, not
+ * contradicted by a reviewed cause, and allowed by the renderer for that turn.
+ */
+export function canonicalChatFailurePresentation(
+  error: Partial<Pick<CanonicalChatSafeError, "code" | "safeMessage" | "retryable" | "recoveryActions">> | undefined,
+  { harnessLabel, allowRetry = true }: { harnessLabel?: string; allowRetry?: boolean } = {},
+): CanonicalChatFailurePresentation {
+  const reviewed = canonicalReviewedAgentFailure(error?.code, error?.safeMessage);
+  const wire = error?.recoveryActions ?? [];
+  const offered = new Set<CanonicalChatRecoveryAction>([...wire, ...(reviewed?.recoveryActions ?? [])]);
+  const retry = allowRetry && error?.retryable === true && (reviewed?.retryable ?? true) && wire.includes("retry");
+  const actions = FAILURE_ACTIONS
+    .filter((action) => action.kind === "retry" ? retry : action.from.some((source) => offered.has(source)))
+    .slice(0, MAX_FAILURE_ACTIONS)
+    .map(({ kind, label }) => ({ kind, label }));
+  const harness = harnessLabel?.trim();
+  return {
+    title: harness ? `${harness} could not finish` : "Agent work failed",
+    message: canonicalChatSafeFailureReason(error?.code, error?.safeMessage) ?? canonicalChatSafeFailureReason("run_failed")!,
+    actions,
+  };
+}
+
 /** Shared terminal outcome derivation; renderers only adapt placement and styling. */
 export function canonicalChatTerminalNotices(detail: z.infer<typeof CanonicalChatDetailResponseSchema>) {
   const inputs = detail.turns.map((turn) => ({ turn,
@@ -190,8 +239,9 @@ export function canonicalChatTerminalNotices(detail: z.infer<typeof CanonicalCha
     const runError = detail.activities.filter((activity) => activity.type === "run.error" && activity.runId === run.id)
       .reduce<(typeof detail.activities)[number] | undefined>((latest, activity) =>
         !latest || (activity.sequence ?? 0) >= (latest.sequence ?? 0) ? activity : latest, undefined);
-    return [{ id: `${run.id}:terminal`, runId: run.id,
-      ...(run.status === "failed" && runError?.type === "run.error" ? { code: runError.error.code } : {}),
+    return [{ id: `${run.id}:terminal`, runId: run.id, turnId: turn.id,
+      failed: run.status === "failed", instanceId: run.instanceId, driverKind: run.driverKind, latestTurn: index === inputs.length - 1,
+      ...(run.status === "failed" && runError?.type === "run.error" ? { code: runError.error.code, error: runError.error } : {}),
       beforeMessageId: inputs[index + 1]?.turn.inputMessageId,
       text: run.status === "failed"
         ? canonicalChatSafeFailureReason(runError?.type === "run.error" ? runError.error.code : undefined,

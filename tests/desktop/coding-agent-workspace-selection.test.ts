@@ -15,22 +15,4 @@ describe("clearCodingAgentRuntimeSelection", () => {
     expect(useCodingAgentWorkspace.getState().reviewFocusRequestId).toBe(0);
     expect(useCodingAgentWorkspace.getState().reviewFocusConsumedId).toBe(0);
   });
-
-  it("drops the previous computer's notification preferences", () => {
-    useCodingAgentWorkspace.setState({
-      notificationPreferencesStatus: "ready",
-      notificationPreferences: {
-        attentionPush: { approval: true, input: false, failed: true, completed: false },
-      },
-      notificationPreferencesError: null,
-    });
-
-    clearCodingAgentRuntimeSelection();
-
-    expect(useCodingAgentWorkspace.getState()).toMatchObject({
-      notificationPreferencesStatus: "idle",
-      notificationPreferences: null,
-      notificationPreferencesError: null,
-    });
-  });
 });

@@ -8,6 +8,7 @@ import {
   buildWorkspaceRequest,
 } from "../../bin/cli.js";
 import type { StatusInfo, DoctorCheck } from "../../bin/cli.js";
+import { ArchiveTaskBodySchema, CreateTaskBodySchema } from "@matrix-os/contracts/project-tasks";
 
 describe("T680a: CLI argument parser", () => {
   it("parseArgs(['start']) returns { command: 'start' }", () => {
@@ -255,16 +256,11 @@ describe("workspace CLI helpers", () => {
       path: "/api/reviews/rev_abc123/approve",
       body: {},
     });
-    expect(buildWorkspaceRequest(parseArgs(["task", "create", "Fix auth", "--project", "repo", "--priority", "high"]))).toEqual({
-      method: "POST",
-      path: "/api/projects/repo/tasks",
-      body: { title: "Fix auth", priority: "high" },
-    });
-    expect(buildWorkspaceRequest(parseArgs(["task", "archive", "task_abc123", "--project", "repo"]))).toEqual({
-      method: "PATCH",
-      path: "/api/projects/repo/tasks/task_abc123",
-      body: { status: "archived" },
-    });
+    // Fault detected: task create/archive bodies the board routes reject (missing clientRequestId, old PATCH status).
+    const create = buildWorkspaceRequest(parseArgs(["task", "create", "Fix auth", "--project", "repo", "--priority", "high"]));
+    expect(CreateTaskBodySchema.parse(create.body)).toMatchObject({ title: "Fix auth", priority: "high" });
+    const archive = buildWorkspaceRequest(parseArgs(["task", "archive", "task_abc123", "--project", "repo"]));
+    expect([archive.method, archive.path, ArchiveTaskBodySchema.safeParse(archive.body).success]).toEqual(["POST", "/api/projects/repo/tasks/task_abc123/archive", true]);
     expect(buildWorkspaceRequest(parseArgs(["task", "work", "task_abc123", "--project", "repo", "--agent", "codex"]))).toEqual({
       method: "POST",
       path: "/api/sessions",

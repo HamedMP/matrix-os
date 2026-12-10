@@ -100,6 +100,20 @@ describe("a sent message's attachments", () => {
     expect(flat(screen.getByTestId("message-photo-loading"))).toMatchObject({ width: 200, height: 200 });
   });
 
+  it("fills the reserved square for a computer image in an assistant reply", () => {
+    render(
+      <ComputerPhoto path={place} label="flowers.jpg" style={{ width: "100%", aspectRatio: 1 }} fit="contain" />,
+    );
+
+    const frame = screen.getByTestId("message-photo-frame");
+    expect(flat(frame)).toMatchObject({ width: "100%", aspectRatio: 1 });
+    fireEvent(frame, "layout", { nativeEvent: { layout: { width: 362, height: 0 } } });
+    expect(flat(screen.getByTestId("message-photo-frame"))).toMatchObject({ height: 362 });
+    const photo = within(frame).getByLabelText("flowers.jpg");
+    expect(flat(photo)).toMatchObject({ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 });
+    expect(photo.props.resizeMode).toBe("contain");
+  });
+
   it("names a photo it cannot show instead", () => {
     mockPreview = { isPending: false, preview: undefined };
     render(<UserMessage text="" attachments={[onComputer]} renderComputerPhoto={fromComputer} />);
@@ -110,6 +124,19 @@ describe("a sent message's attachments", () => {
     render(<UserMessage text="" attachments={[onComputer]} renderComputerPhoto={fromComputer} />);
     fireEvent(screen.getByLabelText("flowers.jpg"), "error");
     expect(within(screen.getByTestId("message-file")).getByText("flowers.jpg")).toBeTruthy();
+  });
+
+  it("makes a new attempt when the authorized image source refreshes after a failure", () => {
+    const message = <UserMessage text="" attachments={[onComputer]} renderComputerPhoto={fromComputer} />;
+    const view = render(message);
+    fireEvent(screen.getByLabelText("flowers.jpg"), "error");
+    expect(screen.getByTestId("message-file")).toBeTruthy();
+
+    mockPreview = { isPending: false, preview: { ...computerCopy, authorization: "Bearer refreshed-token" } };
+    view.rerender(<UserMessage text="" attachments={[onComputer]} renderComputerPhoto={fromComputer} />);
+
+    expect(screen.queryByTestId("message-file")).toBeNull();
+    expect(screen.getByLabelText("flowers.jpg").props.source.headers).toEqual({ Authorization: "Bearer refreshed-token" });
   });
 
   it("names a photo whose file is not one the app can show, without asking the computer for it", () => {

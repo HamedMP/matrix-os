@@ -8,7 +8,8 @@ afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { rec
 it("installed readiness validates the whole new closure and never treats a removed manifest as a legacy generation", async () => {
   const root = await mkdtemp("/tmp/t7ready-"); roots.push(root); const closure = await terminalClosureFixture(); roots.push(closure.dir);
   const terminalRuntimeRoot = join(root, "runtime"), generationDir = join(terminalRuntimeRoot, "generations", closure.generation), app = join(root, "app"), userUnitRoot = join(root, "units");
-  await mkdir(join(generationDir, ".."), { recursive: true }); await rename(closure.dir, generationDir); await mkdir(app); await mkdir(userUnitRoot);
+  await mkdir(join(terminalRuntimeRoot, "generations"), { recursive: true, mode: 0o755 });
+  await rename(closure.dir, generationDir); await mkdir(app); await mkdir(userUnitRoot);
   await writeFile(join(app, "TERMINAL_RUNTIME_GENERATION"), closure.generation + "\n");
   await symlink(join("generations", closure.generation), join(terminalRuntimeRoot, "current"));
   for (const name of ["matrix-zellij@.service", "matrix-terminal.slice"]) await writeFile(join(userUnitRoot, name), "unit\n");

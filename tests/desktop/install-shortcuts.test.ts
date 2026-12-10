@@ -38,6 +38,7 @@ function fakeWindow() {
   const webContents = fakeContents();
   return {
     isDestroyed: vi.fn(() => false),
+    isFocused: vi.fn(() => false),
     on: events.on,
     removeListener: events.removeListener,
     webContents,
@@ -71,6 +72,7 @@ async function setup(options: {
   let main = options.main === undefined ? fakeWindow() : options.main;
   const terminal = options.terminal === undefined ? fakeWindow() : options.terminal;
   const run = vi.fn();
+  const release = vi.fn();
   const installed = await installShortcuts({
     app: app as never,
     store: store as never,
@@ -78,8 +80,9 @@ async function setup(options: {
     mainWindow: () => main as never,
     terminalWindow: () => terminal as never,
     run,
+    release,
   });
-  return { app, store, main, terminal, run, installed, setMain(win: FakeWindow | null) { main = win; } };
+  return { app, store, main, terminal, run, release, installed, setMain(win: FakeWindow | null) { main = win; } };
 }
 
 const MAIN_FRAME_NAVIGATION = { isMainFrame: true, isSameDocument: false };
@@ -220,6 +223,19 @@ describe("installShortcuts", () => {
     expect(run).toHaveBeenCalledWith("app.next");
   });
 
+  // ENG-521: a key moved onto a Terminal window command in Shortcuts settings belongs to that window there.
+  it("follows the Terminal window's keys as set in Shortcuts settings", async () => {
+    const TILE_LEFT = { ...CTRL_TAB, key: "ArrowLeft", code: "ArrowLeft", shift: true };
+    const { app, run, terminal, installed } = await setup();
+    app.createContents(terminal!.webContents);
+    press(terminal!.webContents, TILE_LEFT);
+    expect(run).toHaveBeenLastCalledWith("app.tile-left");
+    run.mockClear();
+    await installed.service.set({ version: 1, overrides: { "terminal-window.focus-left": ["Ctrl+Shift+Left"] } });
+    expect(press(terminal!.webContents, TILE_LEFT)).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it("does not watch DevTools web contents", async () => {
     const { app, run } = await setup();
     const devtools = fakeContents("devtools");
@@ -338,6 +354,117 @@ describe("installShortcuts", () => {
       const { win, installed } = await claimed("main");
       installed.dispose();
       expect(installed.service.isTerminalClaimed(win.webContents, "Ctrl+Shift+Left")).toBe(false);
+    });
+  });
+
+  describe("hold to talk", () => {
+    const TALK = { ...CTRL_TAB, key: " ", code: "Space", control: false, meta: true, shift: true };
+    const TALK_UP = { ...TALK, type: "keyUp" };
+
+    async function holding(window: "main" | "terminal" = "main") {
+      const harness = await setup();
+      const win = harness[window]!;
+      harness.app.create(harness.main!);
+      harness.app.create(harness.terminal!);
+      harness.app.createContents(harness.main!.webContents);
+      harness.app.createContents(harness.terminal!.webContents);
+      press(win.webContents, TALK);
+      expect(harness.run).toHaveBeenCalledExactlyOnceWith("voice.talk");
+      return { ...harness, win };
+    }
+
+    it("reports the release of the held talk key, once, and keeps the key from the page", async () => {
+      const { win, run, release } = await holding();
+      expect(release).not.toHaveBeenCalled();
+      expect(press(win.webContents, TALK_UP)).toHaveBeenCalledTimes(1);
+      expect(release).toHaveBeenCalledExactlyOnceWith("voice.talk");
+      press(win.webContents, TALK_UP);
+      expect(release).toHaveBeenCalledTimes(1);
+      expect(run).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(["linux", "win32"] as const)("reports both phases of a saved Ctrl+G talk shortcut on %s unless the Terminal claims it", async (platform) => {
+      const { app, main, installed, run, release } = await setup({ platform });
+      const contents = main!.webContents;
+      app.create(main!);
+      app.createContents(contents);
+      await installed.service.set({ version: 1, overrides: { "voice.talk": ["Ctrl+G"] } });
+      const down = { ...CTRL_TAB, key: "g", code: "KeyG" };
+      const up = { ...down, type: "keyUp" };
+
+      installed.service.setTerminalClaims(contents, ["Ctrl+G"]);
+      expect(press(contents, down)).not.toHaveBeenCalled();
+      expect(press(contents, up)).not.toHaveBeenCalled();
+      expect(run).not.toHaveBeenCalled();
+      expect(release).not.toHaveBeenCalled();
+
+      installed.service.setTerminalClaims(contents, ["Ctrl+H"]);
+      expect(press(contents, down)).toHaveBeenCalledOnce();
+      expect(press(contents, { ...down, isAutoRepeat: true })).toHaveBeenCalledOnce();
+      expect(run).toHaveBeenCalledExactlyOnceWith("voice.talk");
+      expect(release).not.toHaveBeenCalled();
+      expect(press(contents, up)).toHaveBeenCalledOnce();
+      expect(release).toHaveBeenCalledExactlyOnceWith("voice.talk");
+    });
+
+    it("does not report the release of a key that is not a hold", async () => {
+      const { app, release } = await setup();
+      const contents = fakeContents();
+      app.createContents(contents);
+      press(contents, CTRL_TAB);
+      press(contents, { ...CTRL_TAB, type: "keyUp" });
+      expect(release).not.toHaveBeenCalled();
+    });
+
+    it("ends the hold when the window loses focus before the key is released", async () => {
+      const { win, release } = await holding();
+      win.emit("blur");
+      expect(release).toHaveBeenCalledExactlyOnceWith("voice.talk");
+      // The key-up that arrives after focus returns is not a second release.
+      expect(press(win.webContents, TALK_UP)).not.toHaveBeenCalled();
+      expect(release).toHaveBeenCalledTimes(1);
+    });
+
+    // A press in the Terminal window brings the main window forward; the key-up then arrives there.
+    it("keeps the hold when the press moved focus to the main window", async () => {
+      const { main, terminal, release } = await holding("terminal");
+      main!.isFocused.mockReturnValue(true);
+      terminal!.emit("blur");
+      expect(release).not.toHaveBeenCalled();
+      press(main!.webContents, TALK_UP);
+      expect(release).toHaveBeenCalledExactlyOnceWith("voice.talk");
+    });
+
+    // Where the blur fires inside the press, before the main window reports focus, the release must not overtake the press.
+    it("does not report a release when running the press itself blurs the window", async () => {
+      const { app, main, terminal, run, release } = await setup();
+      app.create(terminal!);
+      app.createContents(main!.webContents);
+      app.createContents(terminal!.webContents);
+      run.mockImplementationOnce(() => terminal!.emit("blur"));
+      press(terminal!.webContents, TALK);
+      expect(release).not.toHaveBeenCalled();
+      press(main!.webContents, TALK_UP);
+      expect(release).toHaveBeenCalledExactlyOnceWith("voice.talk");
+    });
+
+    it("ends a hold started in another window when focus leaves it and the main window is gone", async () => {
+      const { main, terminal, release, setMain } = await holding("terminal");
+      main!.isFocused.mockReturnValue(true);
+      main!.isDestroyed.mockReturnValue(true);
+      terminal!.emit("blur");
+      expect(release).toHaveBeenCalledTimes(1);
+      setMain(null);
+      press(terminal!.webContents, TALK);
+      terminal!.emit("blur");
+      expect(release).toHaveBeenCalledTimes(2);
+    });
+
+    it("reports nothing when a window loses focus with no key held", async () => {
+      const { app, main, release } = await setup();
+      app.create(main!);
+      main!.emit("blur");
+      expect(release).not.toHaveBeenCalled();
     });
   });
 

@@ -15,8 +15,6 @@ import { useConnection } from "../stores/connection";
 import { useHermesChat } from "../stores/hermes-chat";
 import { isWorkRoute, useTabs } from "../stores/tabs";
 import { useThreads } from "../stores/threads";
-import { openCodingAgentThread } from "./project-chat";
-import { routeThreadNotification } from "../stores/unified-threads";
 
 const KERNEL_CHAT_EVENT_TYPES = new Set([
   "kernel:init",
@@ -129,6 +127,7 @@ export function wireKernel(): () => void {
         title: notification.title.slice(0, 80),
         body: notification.body.slice(0, 200),
         kind: notification.kind,
+        session: { runtimeSlot, authGeneration },
       }).catch((err: unknown) => {
         console.warn(
           "[kernel-wiring] notify failed:",
@@ -173,22 +172,6 @@ export function wireKernel(): () => void {
     }
   });
 
-  // Clicking a native notification focuses the thread on its own surface:
-  // kernel threads render in the Chat tab, coding-agent threads open inside
-  // their project tab's Chats view. Never select across store namespaces.
-  const offNotificationClick = onEvent("notification:clicked", ({ threadId }) => {
-    const route = routeThreadNotification(
-      threadId,
-      useThreads.getState().threads.map((thread) => thread.id),
-    );
-    if (route.target === "chat") {
-      useThreads.getState().setActiveThread(route.select);
-      useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false });
-      return;
-    }
-    void openCodingAgentThread(route.select);
-  });
-
   const offAppGenerate = onEvent("app:generate", (request) => {
     // Events from a closing app must never reach a newly selected computer.
     const current = useConnection.getState();
@@ -210,12 +193,15 @@ export function wireKernel(): () => void {
     cleaned = true;
     unsubscribeMessages();
     unsubscribeState();
-    offNotificationClick();
     offAppGenerate();
     activeSocket.dispose();
     if (socket === activeSocket) socket = null;
     if (cleanupKernel === cleanup) cleanupKernel = null;
   };
   cleanupKernel = cleanup;
+  // App windows that outlive this one wait for this before sending app actions here.
+  void invoke("window:native-actions-ready", {}).catch((error: unknown) => {
+    console.warn("[kernel-wiring] native action readiness unavailable", error instanceof Error ? error.name : "UnknownError");
+  });
   return cleanup;
 }

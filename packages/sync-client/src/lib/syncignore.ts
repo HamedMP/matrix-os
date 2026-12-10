@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import picomatch from "picomatch";
+import { isMatrixosStagingFileName } from "./temp-files.js";
 
 export const DEFAULT_PATTERNS: readonly string[] = [
   "node_modules/",
@@ -74,6 +75,8 @@ export function isIgnored(
 ): boolean {
   const segments = filePath.split("/");
   const basename = segments[segments.length - 1] ?? "";
+  // Staging files are this client's own and never synced, whatever the rules say.
+  if (isMatrixosStagingFileName(basename)) return true;
 
   let ignored = false;
 

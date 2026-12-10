@@ -1,3 +1,4 @@
+import type { BeforeGmailSend } from "./gmail-send-admission.js";
 import { executeFinanceWriteAction } from "./finance-writes.js";
 import { isBoundedManagedAction, BoundedManagedActionError } from "./bounded-managed-action.js";
 import type { ServiceAction, ServiceDefinition } from "./types.js";
@@ -32,8 +33,14 @@ export async function executeIntegrationAction(opts: {
   serviceId: string;
   actionId: string;
   params?: Record<string, unknown>;
+  beforeSend?: BeforeGmailSend;
+  signal?: AbortSignal;
 }): Promise<{ data: unknown; summary?: string }> {
   const { pipedream, externalUserId, connection, def, actionDef, serviceId, actionId, params } = opts;
+  const beforeSend = serviceId === "gmail" ? opts.beforeSend : undefined;
+  const signal = serviceId === "gmail" ? opts.signal : undefined;
+  const control: [BeforeGmailSend?, AbortSignal?] = signal ? [beforeSend, signal] : beforeSend ? [beforeSend] : [];
+  const boundedControl: [AbortSignal?, BeforeGmailSend?] = beforeSend ? [signal, beforeSend] : signal ? [signal] : [];
 
   if (actionDef.paramsSchema && !validateActionParams(actionDef, params).valid) {
     throw new Error("Invalid action parameters");
@@ -53,10 +60,20 @@ export async function executeIntegrationAction(opts: {
     if (!pipedream.readDriveFile) throw new DriveContentError();
     return { data: await pipedream.readDriveFile({ ...params, externalUserId, accountId: connection.pipedream_account_id }) };
   }
+  if (serviceId === "gmail" && actionId === "delete_unused_label") {
+    if (!pipedream.deleteUnusedGmailLabel) throw new Error("Integration action unavailable");
+    return { data: await pipedream.deleteUnusedGmailLabel({ ...params, externalUserId,
+      accountId: connection.pipedream_account_id }, ...boundedControl) };
+  }
+  if (serviceId === "gmail" && actionId === "get_message_text") {
+    if (!pipedream.boundedGmailGet) throw new BoundedPipedreamReadError();
+    return { data: await pipedream.boundedGmailGet({ externalUserId, accountId: connection.pipedream_account_id,
+      kind: 'message-text', id: String(params?.messageId) }, ...boundedControl) };
+  }
   if (serviceId === "gmail" && actionId === "get_attachment") {
     if (!pipedream.boundedGmailGet) throw new BoundedPipedreamReadError();
     return { data: await pipedream.boundedGmailGet({ externalUserId, accountId: connection.pipedream_account_id,
-      kind: "attachment", id: String(params?.messageId), attachmentId: String(params?.attachmentId) }) };
+      kind: "attachment", id: String(params?.messageId), attachmentId: String(params?.attachmentId) }, ...boundedControl) };
   }
   // New thread discovery/ID actions always use a raw capped response, including
   // ordinary callers; a generic SDK parse is not a byte limit.
@@ -65,12 +82,13 @@ export async function executeIntegrationAction(opts: {
     const identity = { externalUserId, accountId: connection.pipedream_account_id };
     return { data: await pipedream.boundedGmailGet(actionId === "list_threads"
       ? { ...identity, kind: "threads", ...(params?.pageToken !== undefined ? { pageToken: String(params.pageToken) } : {}) }
-      : { ...identity, kind: "thread-ids", id: String(params?.threadId) }) };
+      : { ...identity, kind: "thread-ids", id: String(params?.threadId) }, ...boundedControl) };
   }
 
   // Discovered components have different parameter/cursor contracts.
   // Preserve reviewed direct mappings when both execution paths exist.
   if (actionDef.componentKey && !actionDef.directApi) {
+    if (beforeSend) throw new IntegrationActionNotImplementedError(serviceId, actionId);
     const safeParams = Object.fromEntries(
       Object.entries(params ?? {}).filter(([k]) => k !== def.pipedreamApp),
     );
@@ -94,6 +112,10 @@ export async function executeIntegrationAction(opts: {
     const api = actionDef.directApi;
     const url = typeof api.url === "function" ? api.url(params ?? {}) : api.url;
     const accountId = connection.pipedream_account_id;
+    const ifMatch = api.ifMatch?.(params ?? {});
+    const headers = api.staticHeaders || ifMatch
+      ? { ...api.staticHeaders, ...(ifMatch ? { "If-Match": ifMatch } : {}) }
+      : undefined;
 
     switch (api.method) {
       case "GET":
@@ -103,8 +125,8 @@ export async function executeIntegrationAction(opts: {
             accountId,
             url,
             params: api.mapParams ? api.mapParams(params ?? {}) : undefined,
-            ...(api.staticHeaders ? { headers: { ...api.staticHeaders } } : {}),
-          }),
+            ...(headers ? { headers } : {}),
+          }, ...control),
         };
       case "DELETE":
         return {
@@ -113,8 +135,8 @@ export async function executeIntegrationAction(opts: {
             accountId,
             url,
             params: api.mapParams ? api.mapParams(params ?? {}) : undefined,
-            ...(api.staticHeaders ? { headers: { ...api.staticHeaders } } : {}),
-          }),
+            ...(headers ? { headers } : {}),
+          }, ...control),
         };
       case "POST":
         return {
@@ -123,8 +145,8 @@ export async function executeIntegrationAction(opts: {
             accountId,
             url,
             body: api.mapBody ? api.mapBody(params ?? {}) : (params ?? {}),
-            ...(api.staticHeaders ? { headers: { ...api.staticHeaders } } : {}),
-          }),
+            ...(headers ? { headers } : {}),
+          }, ...control),
         };
       case "PUT":
         return {
@@ -133,8 +155,8 @@ export async function executeIntegrationAction(opts: {
             accountId,
             url,
             body: api.mapBody ? api.mapBody(params ?? {}) : (params ?? {}),
-            ...(api.staticHeaders ? { headers: { ...api.staticHeaders } } : {}),
-          }),
+            ...(headers ? { headers } : {}),
+          }, ...control),
         };
       case "PATCH":
         return {
@@ -143,8 +165,8 @@ export async function executeIntegrationAction(opts: {
             accountId,
             url,
             body: api.mapBody ? api.mapBody(params ?? {}) : (params ?? {}),
-            ...(api.staticHeaders ? { headers: { ...api.staticHeaders } } : {}),
-          }),
+            ...(headers ? { headers } : {}),
+          }, ...control),
         };
       default: {
         const _exhaustive: never = api.method;

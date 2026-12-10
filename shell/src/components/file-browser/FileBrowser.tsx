@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useWs9Flags } from "@matrix-os/ui/desktop";
+import { Ws9FilesExplorer } from "./Ws9FilesExplorer";
 import { useFileBrowser } from "@/hooks/useFileBrowser";
 import { usePreviewWindow } from "@/hooks/usePreviewWindow";
 import { useWindowManager } from "@/hooks/useWindowManager";
@@ -20,23 +22,45 @@ import { FileDownloadProvider } from "./FileDownloadProvider";
 import { XpExplorer } from "./XpExplorer";
 import { useOrganizationDriveNavigation } from "@/stores/organization-drive-navigation";
 import { OrganizationDrivesView } from "./OrganizationDrivesView";
+import { useWebEditor } from "@/components/editor/web-editor-store";
 import { ShellFileAuthority } from "./ShellFileAuthority";
 import { FileResourceSharing } from "./FileResourceSharing";
 import { useCollaborationOrganization } from "@/lib/collaboration-organization-state";
 import { endMatrixFileDrag, startMatrixFileDrag } from "@/lib/matrix-file-drag";
+import { canOpenWithDefaultApp } from "@matrix-os/contracts/office-open-with";
+import { isBinaryOfficeFile, openFileWithDefaultApp, openWithFailureMessage } from "@/lib/office-open-with";
+import { ShellNotificationPortal } from "../ShellNotificationPortal";
+import { ShellNotificationCard } from "../ShellNotificationCard";
 
 interface FileBrowserProps {
   windowId: string;
   mobile?: boolean;
   active?: boolean;
+  onOpenApp?: (name: string, path: string) => void;
 }
 
 export function FileBrowser(props: FileBrowserProps) {
-  return <ShellFileAuthority>{(identity, gatewayUrl) => <FileBrowserForAuthority key={identity} {...props} identity={identity} gatewayUrl={gatewayUrl} />}</ShellFileAuthority>;
+  return <ShellFileAuthority>{(identity, gatewayUrl) => <FileBrowserGate key={identity} {...props} identity={identity} gatewayUrl={gatewayUrl} />}</ShellFileAuthority>;
+}
+
+/** WS-9: the shared multi-computer explorer replaces this one while `studio_v2_ws9` is on. */
+function FileBrowserGate(props: FileBrowserProps & { identity: string; gatewayUrl: string }) {
+  const loadFlags = useCallback(async () => {
+    const response = await fetch(`${props.gatewayUrl}/api/ws9/flags`, { cache: "no-store", signal: AbortSignal.timeout(5_000) });
+    if (!response.ok) throw new Error(`ws9 flags ${response.status}`);
+    return response.json() as Promise<unknown>;
+  }, [props.gatewayUrl]);
+  const flags = useWs9Flags(props.gatewayUrl, loadFlags);
+  // Today's explorer stays until the (cached, fail-closed) flag answer says otherwise.
+  // Web Mobile keeps it too: the shared explorer has no phone layout yet (spec 2787 records this).
+  if (flags?.studio_v2_ws9 && !props.mobile) {
+    return <Ws9FilesExplorer gatewayUrl={props.gatewayUrl} identity={props.identity} mobile={false} windowId={props.windowId} active={props.active} transfersDisabled={flags.ws9_file_transfer_kill === true} />;
+  }
+  return <FileBrowserForAuthority {...props} />;
 }
 
 // react-doctor-disable-next-line react-doctor/no-high-complexity-react-function -- The browser coordinates keyboard shortcuts, trash, search and organization drives.
-function FileBrowserForAuthority({ windowId, mobile = false, active, identity, gatewayUrl }: FileBrowserProps & { identity: string; gatewayUrl: string }) {
+function FileBrowserForAuthority({ windowId, mobile = false, active, onOpenApp, identity, gatewayUrl }: FileBrowserProps & { identity: string; gatewayUrl: string }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const initialized = useRef(false);
   const [showingTrash, setShowingTrash] = useState(false);
@@ -92,12 +116,42 @@ function FileBrowserForAuthority({ windowId, mobile = false, active, identity, g
   // (flat/neumorphic/macos-glass/win11) keeps the classic chrome below.
   const isXpExplorer = themeStyle === "winxp" && !mobile;
 
-  const openFile = (path: string, options?: Omit<Parameters<typeof openFileTab>[1], "authority">) => {
+  const openInEditor = !mobile && onOpenApp ? (path: string) => {
+    const editor = useWebEditor.getState();
+    if (editor.scope?.identity !== identity) return;
+    void editor.openFile(path, identity);
+    onOpenApp("Editor", "__editor__");
+  } : undefined;
+  const [openWithNotice, setOpenWithNotice] = useState<string | null>(null);
+  const openInPreview = (path: string, options?: Omit<Parameters<typeof openFileTab>[1], "authority">) => {
     openFileTab(path, { ...options, authority: identity });
     const { windows, restoreAndFocusWindow, openWindow } = useWindowManager.getState();
     const preview = windows.find((window) => window.path === "__preview-window__");
     if (preview) restoreAndFocusWindow(preview.id);
     else openWindow("Preview", "__preview-window__", 0);
+  };
+  // Size from the current listing, when the file is in it; unknown otherwise.
+  const listedSize = (path: string): number | undefined => {
+    const slash = path.lastIndexOf("/");
+    if ((slash < 0 ? "" : path.slice(0, slash)) !== currentPath) return undefined;
+    const name = path.slice(slash + 1);
+    return entries.find((entry) => entry.type === "file" && entry.name === name)?.size;
+  };
+  // Files with a default app open there when the app can read them (not a
+  // protected subtree, within the app read cap); an explicit preview mode and
+  // every other file keep Preview. Mobile keeps Preview for every file: it
+  // shows its own foreground stack, not desktop windows, and does not ship
+  // the default apps.
+  const openFile = (path: string, options?: Omit<Parameters<typeof openFileTab>[1], "authority">) => {
+    if (mobile || options?.mode || !canOpenWithDefaultApp(path, listedSize(path))) { openInPreview(path, options); return; }
+    void openFileWithDefaultApp(path, { gatewayUrl }).then((result) => {
+      if (result.status === "opened") return;
+      if (result.status === "no-default-app") { openInPreview(path, options); return; }
+      // A binary document shown as text is unreadable, so only text tables fall back to Preview.
+      const previewed = !isBinaryOfficeFile(path);
+      if (previewed) openInPreview(path, options);
+      setOpenWithNotice(openWithFailureMessage(result.app, path, previewed));
+    });
   };
 
   // Handle project-folder and XP icon requests in the foreground Files view.
@@ -368,6 +422,7 @@ function FileBrowserForAuthority({ windowId, mobile = false, active, identity, g
           onStartRename={setRenamingPath}
           onCancelRename={() => setRenamingPath(null)}
           onOpenFile={openFile}
+          onOpenInEditor={openInEditor}
           showingTrash={showingTrash}
           onTrashClick={() => setShowingTrash(!showingTrash)}
           creationMenu={creationMenu}
@@ -382,7 +437,7 @@ function FileBrowserForAuthority({ windowId, mobile = false, active, identity, g
                 showingTrash={showingTrash}
               />
             )}
-            <FileContextMenu onOpenFile={openFile}>
+            <FileContextMenu onOpenFile={openFile} onOpenInEditor={!showingTrash ? openInEditor : undefined}>
               {/* ph-no-capture: the listing renders file names from the user home;
                   PostHog session replay blocks this element natively. */}
               <div className="ph-no-capture flex-1 min-w-0 overflow-auto">
@@ -406,6 +461,14 @@ function FileBrowserForAuthority({ windowId, mobile = false, active, identity, g
         </>
       )}
       <QuickLook gatewayUrl={gatewayUrl} onOpenFile={openFile} />
+      {openWithNotice ? (
+        <ShellNotificationPortal>
+          <ShellNotificationCard className="flex items-center gap-3 rounded-lg border border-destructive/20 bg-destructive/10 px-4 py-2 text-xs text-destructive shadow-lg backdrop-blur-md">
+            <span role="alert">{openWithNotice}</span>
+            <button type="button" className="ml-auto rounded px-2 py-1 hover:bg-destructive/10" onClick={() => setOpenWithNotice(null)}>Dismiss</button>
+          </ShellNotificationCard>
+        </ShellNotificationPortal>
+      ) : null}
       </FileDownloadProvider>
     </div>
   );

@@ -8,7 +8,7 @@ const deepSeekV41 = "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
 const models=[
  ['@cf/deepseek-ai/deepseek-v4-flash-0731',1718],['@cf/zai-org/glm-5.3',5686],
  ['@cf/moonshotai/kimi-k2.7-code',4874],['@cf/openai/gpt-oss-120b',1100],
- ['@cf/google/gemma-4-26b-a4b-it',395],['@cf/deepseek-ai/deepseek-v4-pro-0813',5153],
+ ['@cf/google/gemma-4-26b-a4b-it',400],['@cf/deepseek-ai/deepseek-v4-pro-0813',5153],
  ['@cf/qwen/qwen3.8-27b',3610],['@cf/openai/gpt-oss-20b',500],
  [deepSeekV41,1471],
 ] as const;
@@ -18,6 +18,9 @@ const credential=`sk-matrix-funded-credential_123.${'s'.repeat(43)}`;
 function config(){return resolveFundedRelayConfig({
  MATRIX_FUNDED_AI_ENABLED:'true',MATRIX_FUNDED_AI_RESERVATION_MODE:'usage',CLOUDFLARE_AI_GATEWAY_URL:'https://gateway.ai.cloudflare.com/v1/0123456789abcdef0123456789abcdef/test/anthropic',CLOUDFLARE_AI_GATEWAY_TOKEN:'g'.repeat(32),CLOUDFLARE_WORKERS_AI_TOKEN:'w'.repeat(32),PLATFORM_INTERNAL_URL:'https://platform.example.test',AI_RELAY_CONTROL_TOKEN:'c'.repeat(32),AI_RELAY_METADATA_SECRET:'m'.repeat(32),
  MATRIX_FUNDED_WORKERS_PRICING_REVIEW_VERSION:'cloudflare-2026-10-15-workers-eight',MATRIX_FUNDED_WORKERS_PRICING_REVIEWED_AT:'2026-10-15T00:00:00.000Z',MATRIX_FUNDED_WORKERS_PRICING_VALID_THROUGH:'2026-10-16T00:00:00.000Z',
+ MATRIX_FUNDED_GEMMA_4_PRICING_REVIEW_VERSION:'cloudflare-2026-11-30-gemma-4-26b',
+ MATRIX_FUNDED_GEMMA_4_PRICING_REVIEWED_AT:'2026-10-15T00:00:00.000Z',
+ MATRIX_FUNDED_GEMMA_4_PRICING_VALID_THROUGH:'2026-10-16T00:00:00.000Z',
  MATRIX_FUNDED_DEEPSEEK_V41_FLASH_PRICING_REVIEW_VERSION: 'cloudflare-2026-11-12-deepseek-v4.1-flash-1017',
  MATRIX_FUNDED_DEEPSEEK_V41_FLASH_PRICING_REVIEWED_AT: '2026-10-15T00:00:00.000Z',
  MATRIX_FUNDED_DEEPSEEK_V41_FLASH_PRICING_VALID_THROUGH: '2026-10-16T00:00:00.000Z',

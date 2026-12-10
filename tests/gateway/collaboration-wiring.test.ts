@@ -15,6 +15,7 @@ import {
   SCOPE_RUNTIME_SANDBOX_POLICY_DIGEST,
   SCOPE_RUNTIME_SANDBOX_POLICY_VERSION,
 } from "@matrix-os/scope-runtime/sandbox";
+import { gatewayCompositionSource } from "./helpers/gateway-composition-source.js";
 import type { CanonicalChatOrchestrator } from "../../packages/gateway/src/chat/orchestrator.js";
 import { bootstrapChatDatabase } from "../../packages/gateway/src/chat/database.js";
 import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
@@ -587,9 +588,9 @@ describe("gateway collaboration wiring", () => {
   });
 
   it("enables shared AI before the owner run reconcile loop so lost runs keep gateway_restart attribution", async () => {
-    const server = await readFile(new URL("../../packages/gateway/src/server.ts", import.meta.url), "utf8");
+    const server = gatewayCompositionSource();
     const enable = server.indexOf("await enableOwnerSharedAi({");
-    const reconcile = server.indexOf('await canonicalChatOrchestrator.reconcileActiveRuns({ type: "personal", ownerId });');
+    const reconcile = server.indexOf('await slots.canonicalChatOrchestrator.reconcileActiveRuns({ type: "personal", ownerId });');
     expect(enable).toBeGreaterThan(-1);
     expect(reconcile).toBeGreaterThan(-1);
     expect(enable).toBeLessThan(reconcile);

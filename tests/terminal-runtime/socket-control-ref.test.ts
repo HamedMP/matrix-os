@@ -18,6 +18,14 @@ describe("terminal control references", () => {
     const ref = { workspaceId: workspace.id, tabId: tab.id };
     const writeInput = vi.fn(async (inputRef) => { TerminalRefSchema.parse(inputRef); });
     const terminateTab = vi.fn(async (inputRef) => { TerminalRefSchema.parse(inputRef); });
+    const getSnapshot = vi.fn(async (inputRef, _incarnation?: string) => {
+      TerminalRefSchema.parse(inputRef);
+      return null;
+    });
+    const restartEndedTab = vi.fn(async (inputRef, _input: unknown) => {
+      TerminalRefSchema.parse(inputRef);
+      return tab;
+    });
     const resize = vi.fn(async (inputRef) => {
       TerminalRefSchema.parse(inputRef);
       return (await store.listWorkspaces())[0];
@@ -26,12 +34,14 @@ describe("terminal control references", () => {
       updateTabUiState: store.updateTabUiState.bind(store),
       writeInput,
       terminateTab,
+      getSnapshot,
+      restartEndedTab,
       resize,
     } as unknown as TerminalRuntimeControlApi;
     const socketPath = join(homePath, "runtime.sock");
     const server = new TerminalRuntimeSocketServer({ socketPath, runtime });
     await server.start();
-    return { homePath, store, tab, ref, writeInput, terminateTab, resize,
+    return { homePath, store, tab, ref, writeInput, terminateTab, resize, getSnapshot, restartEndedTab,
       client: new TerminalRuntimeSocketClient({ socketPath }),
       close: async () => { await server.close(); await rm(homePath, { recursive: true, force: true }); },
     };
@@ -55,6 +65,23 @@ describe("terminal control references", () => {
     try {
       await f.client.writeInput(f.ref, "echo check\r");
       expect(f.writeInput).toHaveBeenCalledWith(f.ref, "echo check\r");
+    } finally { await f.close(); }
+  });
+
+  it("passes the exact retained-snapshot incarnation separate from the terminal reference", async () => {
+    const f = await fixture();
+    try {
+      await f.client.getSnapshot(f.ref, f.tab.incarnation);
+      expect(f.getSnapshot).toHaveBeenCalledWith(f.ref, f.tab.incarnation);
+    } finally { await f.close(); }
+  });
+
+  it("passes the restart proof separately from the canonical ref", async () => {
+    const f = await fixture();
+    try {
+      const input = { expectedIncarnation: f.tab.incarnation!, requestId: "e123c027-eaeb-414c-ae73-e66e10625983" };
+      await expect(f.client.restartEndedTab(f.ref, input)).resolves.toEqual(f.tab);
+      expect(f.restartEndedTab).toHaveBeenCalledExactlyOnceWith(f.ref, input);
     } finally { await f.close(); }
   });
 

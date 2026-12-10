@@ -1,5 +1,16 @@
 import type { CanonicalProviderCatalog, CanonicalProviderDriverKind, CanonicalProviderInstanceDescriptor } from "@matrix-os/contracts";
-import { canonicalProviderModelCanBeSelected, canonicalProviderFundingState, isLegacyMatrixSdkProvider, isChatgptPlanBotRoute, isChatgptPlanChatRoute, isMatrixAnthropicBotRoute, isMatrixAnthropicChatRoute, MATRIX_PI_CHATGPT_PLAN_INSTANCE_ID } from "@matrix-os/contracts";
+import {
+  canonicalProviderModelCanBeSelected,
+  canonicalProviderFundingState,
+  isLegacyMatrixSdkProvider,
+  isChatgptPlanBotRoute,
+  isChatgptPlanChatRoute,
+  isMatrixAnthropicBotRoute,
+  isMatrixAnthropicChatRoute,
+  isMatrixOpenAiBotRoute,
+  isMatrixOpenAiChatRoute,
+  MATRIX_PI_CHATGPT_PLAN_INSTANCE_ID,
+} from "@matrix-os/contracts";
 import { canonicalChatSubscriptionSelectionMatches, canonicalProviderAvailabilityLabel, orderCanonicalProviderInstancesForDefault, type CanonicalProviderChoice } from "./canonical-provider-choice.js";
 
 export interface ChatPickerEntry {
@@ -18,9 +29,15 @@ function isEmptyBotPlaceholder(instance: CanonicalProviderInstanceDescriptor): b
 
 /** Matrix AI groups presentation only; each funding source retains its executable identity. */
 export function deriveChatPickerEntries(catalog: CanonicalProviderCatalog): ChatPickerEntry[] {
-  const visibleInstances = catalog.instances.filter(instance => !(isChatgptPlanBotRoute({ instanceId: instance.id, driverKind: instance.driverKind }) || isMatrixAnthropicBotRoute({ instanceId: instance.id, driverKind: instance.driverKind })) || instance.supports.rootChat);
-  const managed = visibleInstances.filter(instance => instance.driverKind === "matrix_pi" && (instance.id === "matrix_pi_default"
-    || isChatgptPlanChatRoute({ instanceId: instance.id, driverKind: instance.driverKind }) || isMatrixAnthropicChatRoute({ instanceId: instance.id, driverKind: instance.driverKind })));
+  const visibleInstances = catalog.instances.filter(instance => {
+    const route = { instanceId: instance.id, driverKind: instance.driverKind };
+    return instance.supports.rootChat || !(isChatgptPlanBotRoute(route) || isMatrixAnthropicBotRoute(route) || isMatrixOpenAiBotRoute(route));
+  });
+  const managed = visibleInstances.filter(instance => {
+    const route = { instanceId: instance.id, driverKind: instance.driverKind };
+    return instance.driverKind === "matrix_pi" && (instance.id === "matrix_pi_default"
+      || isChatgptPlanChatRoute(route) || isMatrixAnthropicChatRoute(route) || isMatrixOpenAiChatRoute(route));
+  });
   return [{ id: "matrix-ai", label: "Matrix AI", iconKind: "kernel", instances: managed, capabilityClass: "system_agent" },
     ...catalog.drivers.flatMap(driver => visibleInstances.filter(instance => instance.driverKind === driver.kind && !isLegacyMatrixSdkProvider(instance) && !isEmptyBotPlaceholder(instance)
       && !managed.some(candidate => candidate.id === instance.id))
@@ -81,8 +98,8 @@ export function deriveChatPickerModelRows(
   }));
 }
 
-export function chatPickerModelAvailabilityLabel(row: ChatPickerModelRow, instance?: CanonicalProviderInstanceDescriptor): string {
+export function chatPickerModelAvailabilityLabel(row: ChatPickerModelRow, instance?: CanonicalProviderInstanceDescriptor, now: number = Date.now()): string {
   if (!instance) return "Access not verified";
   if (instance.availability === "available" && row.modelAvailability !== "available") return "Model unavailable";
-  return canonicalProviderAvailabilityLabel(instance);
+  return canonicalProviderAvailabilityLabel(instance, now);
 }

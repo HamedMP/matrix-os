@@ -12,6 +12,8 @@ import {
   CanonicalChatSafeErrorSchema,
   CanonicalOwnerScopeSchema,
   CanonicalChatRunIdSchema,
+  CreateAgentThreadRequestSchema,
+  CreateAgentTurnRequestSchema,
   type CanonicalChatMessagePart,
   type CanonicalChatApprovalDecision,
   type CanonicalChatModelSelection,
@@ -24,6 +26,18 @@ import { AiTokenUsageSchema } from "../ai-analytics.js";
 import { SealedAssistantCredentialSchema } from "./assistant-credential-crypto.js";
 
 const SafeProviderRefSchema = z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/);
+/**
+ * When the provider says this step happened, for providers that report steps after the fact (OpenCode sends
+ * a finished tool's start and end together). Ingestion only: Chat dates the activity by it, bounded to the
+ * run, and never stores the field.
+ */
+const ObservedAtSchema = z.iso.datetime().optional();
+/** Window and reset exactly as the harness reported them; `resetsAt` is null unless parsed exactly. */
+export const ChatAccountLimitSchema = z.object({
+  window: z.enum(["5h", "week", "unknown"]),
+  resetsAt: z.iso.datetime().nullable(),
+}).strict();
+export type ChatAccountLimit = z.infer<typeof ChatAccountLimitSchema>;
 
 export const CanonicalProviderRunEventSchema = z.discriminatedUnion("type", [
   z.object({
@@ -41,12 +55,14 @@ export const CanonicalProviderRunEventSchema = z.discriminatedUnion("type", [
     type: z.literal("agent.activity"),
     // Ingestion remains coarse; complete owner commands arrive encrypted.
     preview: PlaintextToolPreviewSchema,
+    observedAt: ObservedAtSchema,
   }).strict(),
   z.object({
     type: z.literal("tool.progress"),
     toolCallId: SafeProviderRefSchema,
     label: z.string().trim().min(1).max(240),
     status: z.enum(["queued", "running", "completed", "failed", "cancelled"]),
+    observedAt: ObservedAtSchema,
   }).strict(),
   z.object({
     type: z.literal("tool.output"),
@@ -54,6 +70,7 @@ export const CanonicalProviderRunEventSchema = z.discriminatedUnion("type", [
     text: z.string().max(4_000),
     protectedOutput: ProtectedToolOutputSchema.optional(),
     truncated: z.boolean(),
+    observedAt: ObservedAtSchema,
   }).strict(),
   z.object({
     type: z.literal("terminal.bound"),
@@ -111,6 +128,8 @@ export const CanonicalProviderRunEventSchema = z.discriminatedUnion("type", [
     error: CanonicalChatSafeErrorSchema.optional(),
     provider: SafeProviderRefSchema.optional(),
     tokenUsage: AiTokenUsageSchema.optional(),
+    /** Internal only: the harness attested this failed Run stopped at an account usage limit. */
+    accountLimit: ChatAccountLimitSchema.optional(),
   }).strict(),
 ]);
 
@@ -142,6 +161,11 @@ export interface CanonicalProviderRunInput<State = unknown> {
   context?: import("@matrix-os/contracts").ChatRunContext;
   prompt: string;
   parts: CanonicalChatMessagePart[];
+  /**
+   * Run-only context (spec 2783 D3), present only for an adapter that declares `transientContext`. Give it to the
+   * model for this run; never write it to a transcript, thread store, resume state, log or activity.
+   */
+  ephemeralContext?: readonly { source: string; text: string }[];
   selection: CanonicalChatModelSelection;
   interactionMode: string;
   permissionMode: string;
@@ -179,6 +203,11 @@ export interface CanonicalChatProviderAdapter<State = unknown> {
   readonly stateSchemaVersion: number;
   /** Native execution survives a gateway restart; detach only after identity is durable. */
   readonly detachOnShutdown?: boolean;
+  /**
+   * The adapter has a model input channel that is written to no transcript or resume history, and uses it for
+   * `ephemeralContext`. Without it the Chat neither reads nor sends run-only context. No shipped harness has one yet.
+   */
+  readonly transientContext?: boolean;
   parseState(value: unknown): State;
   serializeState(value: State): unknown;
   /** Some checkpoints can continue only on a live, owned provider process. */
@@ -233,6 +262,17 @@ export interface CanonicalChatProviderAdapter<State = unknown> {
   }): Promise<void>;
 }
 
+const CanonicalProviderRunPromptSchema = z.string().min(1).max(96 * 1024);
+
+export function fitsCanonicalProviderPrompt(prompt: string, driver: CanonicalProviderDriverKind): boolean {
+  if (driver === "codex" || driver === "pi" || driver === "opencode") {
+    // A resumed coding thread can fall back to opening a new one.
+    return CreateAgentThreadRequestSchema.shape.prompt.safeParse(prompt).success
+      && CreateAgentTurnRequestSchema.shape.message.safeParse(prompt).success;
+  }
+  return CanonicalProviderRunPromptSchema.safeParse(prompt).success;
+}
+
 export function parseCanonicalProviderRunInput<State>(
   input: CanonicalProviderRunInput<State>,
 ): CanonicalProviderRunInput<State> {
@@ -241,7 +281,7 @@ export function parseCanonicalProviderRunInput<State>(
   CanonicalOwnerScopeSchema.parse(input.owner);
   CanonicalChatModelSelectionSchema.parse(input.selection);
   z.array(CanonicalChatMessagePartSchema).min(1).max(64).parse(input.parts);
-  z.string().min(1).max(96 * 1024).parse(input.prompt);
+  CanonicalProviderRunPromptSchema.parse(input.prompt);
   return input;
 }
 

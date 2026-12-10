@@ -6,7 +6,7 @@ import type { OwnerBotDatabase } from "./database.js";
 import type { BotRoutineApprovals } from "./routine-approval.js";
 import { directRoutineOriginLiveSql } from "./routine-direct-chat-lifecycle.js";
 import { routineSelection } from "./routine-authorization.js";
-import { createBotRoutinesRepository } from "./repositories/routines.js";
+import { createBotRoutinesRepository, type BotRoutinePauseHold } from "./repositories/routines.js";
 import { createBotTasksRepository } from "./repositories/tasks.js";
 import { createBotInteractionsRepository } from "./repositories/interactions.js";
 import { BotStateError, type BotExecutor } from "./repositories/shared.js";
@@ -20,7 +20,7 @@ import { assertCurrentRoutinePhase } from "./routine-phase.js";
 import { createBotRoutineManagement } from "./routine-management.js";
 import { describeRoutineChatPhase } from "./routine-chat-context.js";
 import { routineApprovalReply } from "./routine-approval-receipt.js";
-import { createBotStateTransactions, type BotStateTransaction, type BotStateTransactions } from "./events.js";
+import { createBotStateTransactions, publishBotInteractionResolved, type BotStateTransaction, type BotStateTransactions } from "./events.js";
 import { ChatRepository } from "../chat/repository.js";
 import type { ChatDatabase } from "../chat/database.js";
 import type { CanonicalChatOrchestrator } from "../chat/orchestrator.js";
@@ -39,10 +39,14 @@ export function createBotRoutineExecution(deps: {
   approvals: BotRoutineApprovals;
   transact?: BotStateTransactions;
   available?: () => boolean;
+  /** Whether the routine's bot is paused by its owner; the scheduler holds its due occurrences until resume. */
+  paused?: (ownerId: string, botId: string) => Promise<boolean>;
+  /** The same pause, read inside the scheduler's due and claimed scans and inside its dispatch transaction. */
+  pauseHold?: BotRoutinePauseHold;
   now?: () => Date;
 }) {
   const now = () => (deps.now?.() ?? new Date()).toISOString();
-  const repository = createBotRoutinesRepository(deps.db, { now }),
+  const repository = createBotRoutinesRepository(deps.db, { now, ...(deps.pauseHold ? { pause: deps.pauseHold } : {}) }),
     tasks = createBotTasksRepository(deps.db);
   const transact = deps.transact ?? createBotStateTransactions(new ChatRepository(deps.db as unknown as Kysely<ChatDatabase>));
   const readRun = (input: RunIdentity) => deps.db.selectFrom("chat_runs as run")
@@ -84,7 +88,7 @@ export function createBotRoutineExecution(deps: {
       for (const pending of await interactions.listPending({ ownerId: input.ownerId, chatId: routine.chatId, now: input.now }, tx.db)) {
         if (pending.taskId !== fire.taskId || !await interactions.cancel({ ownerId: input.ownerId, interactionId: pending.interactionId, now: input.now }, tx.db)) continue;
         const cancelled = await interactions.get({ ownerId: input.ownerId, interactionId: pending.interactionId }, tx.db);
-        if (cancelled) await tx.publish(routine.chatId, "interaction.resolved", { interactionId: cancelled.interactionId, chatId: routine.chatId, status: cancelled.status, revision: cancelled.revision });
+        if (cancelled) await publishBotInteractionResolved(tx, cancelled);
       }
       await tx.publish(routine.chatId, "bot.authority.changed", {
         agentId: routine.botId,
@@ -282,6 +286,7 @@ export function createBotRoutineExecution(deps: {
         },
         authorize: deps.approvals.authorize,
         run: createBotRoutineCanonicalRunner(value),
+        ...(deps.paused ? { paused: deps.paused } : {}),
         now: deps.now
       });
       await scheduler.start();

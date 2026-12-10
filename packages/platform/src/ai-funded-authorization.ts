@@ -1,5 +1,5 @@
 import { cleanupOwnerCustomerCharges } from "./ai-funded-customer-credit-cleanup.js";
-import { withAccountDeletionFundingLock } from './account-deletion/admission.js';
+import { withAccountDeletionFundingLock, withAccountDeletionOwnerLock } from './account-deletion/admission.js';
 /**
  * Funded AI authorization: the single owner-wide admission point before a
  * reservation. Under an owner advisory lock it checks the credential, runtime
@@ -16,6 +16,7 @@ import {
   FundedAiAuthorizationResponseSchema,
   type FundedAiAuthorizationResponse,
   type FundedAiPriorityReason,
+  type FundedAiUpstreamSelection,
 } from "@matrix-os/contracts";
 import { sql } from "kysely";
 import type { z } from "zod/v4";
@@ -24,6 +25,7 @@ import { AiFundedPolicyError } from "./ai-funded-policy-errors.js";
 import {
   FUNDED_TOKEN_PATTERN,
   FundedReferenceSchema,
+  advanceMonthWindow,
   exactInteger,
   fundingSummary,
   hashesEqual,
@@ -35,6 +37,11 @@ import { evaluateFundedPriority, findConflictingActiveReservation, type FundedBi
 import { loadLockedFundingSources, reconcileExpiredPromotionalCredit } from "./ai-funded-reservation-sources.js";
 import { previewRuntimeOperationBusy } from "./preview-runtime-admission.js";
 import { isBoundedPreviewProvisioningClass } from "./preview-runtime-access.js";
+import { enforceFreeOwnerDailyCap, getLiveFreeAiPolicy } from "./growth/free-ai-policy.js";
+import {
+  admitFreeDailySpend, assertFreeModel, grantFreeDailyAllowance, raiseEarlierFreeBudgetDefault, replaceRetiredFreeModelDefault, utcDayStart, type FreeAllowanceGrant, type FreeFundingConfig,
+} from "./free-tier/funded-policy.js";
+import { freeMetalMachine, isFreeMetalRuntime } from "./free-tier/free-runtime.js";
 
 type AuthorizeOutcome =
   | { kind: "authorized"; response: FundedAiAuthorizationResponse }
@@ -47,33 +54,68 @@ export interface FundedAuthorizeDependencies {
   reservationIdFactory(): string;
   reservationTtlMs: number;
   policyFreshnessMs: number;
+  /** Read once at startup; free runtimes are refused funded work without a daily ceiling. */
+  freeFunding?: FreeFundingConfig & { grantCreditInTransaction: FreeAllowanceGrant };
+  /**
+   * Called after a free runtime's admission was refused for its allowance (ENG-520 telemetry):
+   * `insufficient_credit` or `budget_exceeded`, after the transaction rolled back. Must not throw.
+   */
+  onFreeAllowanceRefused?: (input: { ownerId: string; code: "insufficient_credit" | "budget_exceeded"; at: Date }) => void;
+  /** Fixed server adapter only; never selected by an HTTP/body flag. Default legacy decoder is unchanged. */
+  protocol?: { decode(input: unknown): { request: z.infer<typeof FundedAiAuthorizationRequestSchema>; tokenId: string; routeDigest: string } };
+  verifyUpstream?: (input: {
+    ownerId: string;
+    modelId: string;
+    selection: FundedAiUpstreamSelection;
+  }) => Promise<boolean>;
 }
 
 export function createFundedAuthorize(deps: FundedAuthorizeDependencies) {
   return async function authorize(input: z.input<typeof FundedAiAuthorizationRequestSchema>): Promise<FundedAiAuthorizationResponse> {
-    const request = FundedAiAuthorizationRequestSchema.parse(input);
-    const tokenMatch = FUNDED_TOKEN_PATTERN.exec(request.credential);
-    if (!tokenMatch) throw new AiFundedPolicyError("unauthorized");
+    const decoded = deps.protocol?.decode(input);
+    const request = decoded?.request ?? FundedAiAuthorizationRequestSchema.parse(input);
+    const tokenId = decoded?.tokenId ?? FUNDED_TOKEN_PATTERN.exec(request.credential)?.[1];
+    if (!tokenId) throw new AiFundedPolicyError("unauthorized");
     const checked = deps.now();
     const checkedAt = checked.toISOString();
-    const periodStart = utcMonthStart(checked);
     const payloadHash = createHash("sha256").update(JSON.stringify({
-      tokenId: tokenMatch[1], requestId: request.requestId,
+      tokenId, requestId: request.requestId,
       modelId: request.modelId, maxCostMicrousd: request.maxCostMicrousd,
       ...(request.billingMode ? { billingMode: request.billingMode } : {}),
       ...(request.billingPolicy ? { billingPolicy: request.billingPolicy } : {}),
       ...(request.jevPricingVersion ? { jevPricingVersion: request.jevPricingVersion } : {}),
+      ...(decoded ? { qualifiedRouteDigest: decoded.routeDigest } : {}),
+      ...(request.upstream ? { upstream: request.upstream } : {}),
+      ...(request.upstreamSelection ? { upstreamSelection: request.upstreamSelection } : {}),
     })).digest("hex");
     await deps.db.ready;
+    // Set once admission knows the runtime is free, for the allowance refusal report after rollback.
+    let freeOwnerId: string | undefined;
+    const reportFreeAllowanceRefusal = (error: unknown): never => {
+      if (freeOwnerId && error instanceof AiFundedPolicyError
+        && (error.code === "insufficient_credit" || error.code === "budget_exceeded")) {
+        try {
+          deps.onFreeAllowanceRefused?.({ ownerId: freeOwnerId, code: error.code, at: checked });
+        } catch (hookError: unknown) {
+          console.warn("[funded-ai] free allowance refusal hook failed:", hookError instanceof Error ? hookError.name : typeof hookError);
+        }
+      }
+      throw error;
+    };
     const outcome = await deps.db.transaction(async (trx): Promise<AuthorizeOutcome> => {
       const credential = await trx.executor.selectFrom("ai_runtime_credentials")
-        .selectAll().where("token_id", "=", tokenMatch[1]).executeTakeFirst();
+        .selectAll().where("token_id", "=", tokenId).executeTakeFirst();
       if (!credential || !hashesEqual(credential.token_hash, deps.hashCredential(request.credential))
         || credential.revoked_at !== null || Date.parse(credential.expires_at) <= checked.getTime()
         || credential.audience !== FUNDED_AI_AUDIENCE || credential.scope !== FUNDED_AI_SCOPE) {
         throw new AiFundedPolicyError("unauthorized");
       }
-      await withAccountDeletionFundingLock(trx, credential.owner_id, async (_locked, admission) => {
+      // A free metal runtime (ENG-520 P7) may be granted its daily allowance below, and the grant
+      // takes the exclusive deletion fence. Take it first here so the fence is never upgraded from
+      // shared under the billing owner lock, which could deadlock two admissions for one owner.
+      const freeBeforeLock = await isFreeMetalRuntime(trx.executor, credential.machine_id);
+      const ownerFence = freeBeforeLock ? withAccountDeletionOwnerLock : withAccountDeletionFundingLock;
+      await ownerFence(trx, credential.owner_id, async (_locked, admission) => {
         if (!admission.newWorkAllowed) throw new AiFundedPolicyError("access_disabled");
       });
       // Serialize admission across every runtime/replica for this owner. The
@@ -91,11 +133,23 @@ export function createFundedAuthorize(deps: FundedAuthorizeDependencies) {
       const machine = await trx.executor.selectFrom("user_machines").select([
         "clerk_user_id", "runtime_slot", "runtime_token_epoch", "provisioning_class",
         "status", "activation_state", "deleted_at",
+        // Reread under the billing owner lock, which every entitlement write takes: the plan may have
+        // changed while admission waited for it.
+        freeMetalMachine("user_machines.machine_id").as("free_metal"),
       ]).where("machine_id", "=", credential.machine_id).forNoKeyUpdate().executeTakeFirst();
+      const free = machine?.free_metal === true;
+      // A runtime that became free needs the exclusive fence taken above; the caller retries.
+      if (free && !freeBeforeLock) throw new AiFundedPolicyError("busy");
+      const freeFunding = free ? deps.freeFunding : undefined;
+      if (free) freeOwnerId = credential.owner_id;
+      if (free && !freeFunding) throw new AiFundedPolicyError("access_disabled");
+      // A monthly allowance can lock the global policy. Take it before locking the runtime.
+      const selectedUpstream = request.upstream ?? null;
+      const globalQuery = trx.executor.selectFrom("ai_funded_global_policy").selectAll().where("policy_id", "=", "default");
+      const global = await (freeFunding ? globalQuery.forUpdate()
+        : selectedUpstream === "aws_bedrock" ? globalQuery.forShare() : globalQuery).executeTakeFirstOrThrow();
       const runtime = await trx.executor.selectFrom("ai_funded_runtime_policies")
         .selectAll().where("machine_id", "=", credential.machine_id).forUpdate().executeTakeFirst();
-      const global = await trx.executor.selectFrom("ai_funded_global_policy")
-        .selectAll().where("policy_id", "=", "default").executeTakeFirstOrThrow();
       const restriction = await trx.executor.selectFrom("ai_funded_credit_restrictions")
         .select(["debt_microusd", "frozen"]).where("machine_id", "=", credential.machine_id)
         .forUpdate().executeTakeFirst();
@@ -111,8 +165,20 @@ export function createFundedAuthorize(deps: FundedAuthorizeDependencies) {
         || (runtime.expires_at !== null && Date.parse(runtime.expires_at) <= checked.getTime())) {
         throw new AiFundedPolicyError("access_disabled");
       }
-      const allowedModelIds = intersectModels(parseModels(global.allowed_model_ids), parseModels(runtime.allowed_model_ids));
+      // Runtimes registered under a retired free default model hold only that model.
+      const runtimeModels = free
+        ? await replaceRetiredFreeModelDefault(trx.executor, credential.machine_id,
+          { allowedModelIds: runtime.allowed_model_ids, revision: runtime.revision,
+            systemDefault: runtime.uses_free_model_default }, checkedAt)
+        : { allowedModelIds: runtime.allowed_model_ids, revision: runtime.revision };
+      const allowedModelIds = intersectModels(parseModels(global.allowed_model_ids), parseModels(runtimeModels.allowedModelIds));
       if (!allowedModelIds.includes(request.modelId)) throw new AiFundedPolicyError("model_not_allowed");
+      if (free) assertFreeModel(request.modelId);
+      if (selectedUpstream === "aws_bedrock" && (!request.upstreamSelection || !deps.verifyUpstream
+        || !await deps.verifyUpstream({ ownerId: credential.owner_id, modelId: request.modelId,
+          selection: request.upstreamSelection }))) {
+        throw new AiFundedPolicyError("access_disabled");
+      }
 
       const identity = {
         ownerId: credential.owner_id,
@@ -120,14 +186,24 @@ export function createFundedAuthorize(deps: FundedAuthorizeDependencies) {
         runtimeSlot: credential.runtime_slot,
       };
       await reconcileExpiredPromotionalCredit(trx.executor, identity, checkedAt);
+      // Runtimes registered before the daily allowance may still hold an earlier default budget.
+      const runtimeBudget = free
+        ? await raiseEarlierFreeBudgetDefault(trx.executor, identity.machineId,
+          { budgetMicrousd: exactInteger(runtime.monthly_budget_microusd), revision: runtimeModels.revision,
+            systemDefault: runtime.uses_free_model_default }, checkedAt)
+        : { budgetMicrousd: exactInteger(runtime.monthly_budget_microusd), revision: runtime.revision };
+      const freeAiPolicy = freeFunding ? await getLiveFreeAiPolicy(trx.executor, identity.ownerId) : null;
+      if (freeFunding && freeAiPolicy) {
+        await grantFreeDailyAllowance(trx, identity, checked, freeFunding.grantCreditInTransaction, freeAiPolicy);
+      }
       const balance = await trx.executor.updateTable("ai_funded_runtime_balances").set({
-        month_period_start: periodStart,
-        month_spent_microusd: sql<number>`CASE WHEN month_period_start = ${periodStart} THEN month_spent_microusd ELSE 0 END`,
-        month_reserved_microusd: sql<number>`CASE WHEN month_period_start = ${periodStart} THEN month_reserved_microusd ELSE 0 END`,
+        ...advanceMonthWindow(utcMonthStart(checked)),
         updated_at: checkedAt,
       }).where("machine_id", "=", identity.machineId).where("owner_id", "=", identity.ownerId)
         .where("runtime_slot", "=", identity.runtimeSlot).returningAll().executeTakeFirst();
       if (!balance) throw new AiFundedPolicyError("access_disabled");
+      // The window this hold is counted in. It can be newer than this request's clock.
+      const periodStart = balance.month_period_start;
 
       const existing = await trx.executor.selectFrom("ai_funded_usage_reservations")
         .select(["payload_hash", "authorization_response", "terminal_outcome", "execution_admission_release", "charge_waiver", "customer_charge_release"])
@@ -142,9 +218,11 @@ export function createFundedAuthorize(deps: FundedAuthorizeDependencies) {
       if (machine.provisioning_class !== "customer" && !isBoundedPreviewProvisioningClass(machine.provisioning_class)) {
         throw new AiFundedPolicyError("access_disabled");
       }
+      // A free runtime is never charged after the fact: it pays from a prepaid usage hold.
+      if (free && request.billingPolicy === "postpaid") throw new AiFundedPolicyError("access_disabled");
 
       const billingMode: FundedBillingMode = request.billingMode === "usage" ? "usage" : "hold";
-      const monthlyBudget = exactInteger(runtime.monthly_budget_microusd);
+      const monthlyBudget = runtimeBudget.budgetMicrousd;
       // Upper bounds ignore active holds, which may still be released. A request that
       // cannot fit even then fails now and never takes a priority place.
       const sourceAvailability = await loadLockedFundingSources(trx.executor, identity, balance, checkedAt);
@@ -216,10 +294,20 @@ export function createFundedAuthorize(deps: FundedAuthorizeDependencies) {
         holdMicrousd = Math.min(holdMicrousd, credit, budget);
       }
       if (holdMicrousd > sourceAvailability.availableMicrousd) throw new AiFundedPolicyError("insufficient_credit");
+      const reservedAt = freeFunding
+        ? await admitFreeDailySpend(trx.executor, freeFunding, request.maxCostMicrousd, deps.now)
+        : checked;
+      // Retry if the free spend lock wait crossed midnight: the hold would draw on the day's
+      // allowance that just expired, and the month window may have moved too. Paid reservations
+      // use the window returned by the balance update.
+      if (free && (utcDayStart(reservedAt) !== utcDayStart(checked) || utcMonthStart(reservedAt) !== periodStart)) {
+        throw new AiFundedPolicyError("busy");
+      }
+      const reservedAtIso = reservedAt.toISOString();
       const reserved = await trx.executor.updateTable("ai_funded_runtime_balances").set({
         reserved_microusd: sql<number>`reserved_microusd + ${holdMicrousd}`,
         month_reserved_microusd: sql<number>`month_reserved_microusd + ${holdMicrousd}`,
-        updated_at: checkedAt,
+        updated_at: reservedAtIso,
       }).where("machine_id", "=", identity.machineId)
         .where(sql<boolean>`reserved_microusd <= ${Number.MAX_SAFE_INTEGER - holdMicrousd}`)
         .where(sql<boolean>`credit_balance_microusd - reserved_microusd - funding_shortfall_microusd >= ${holdMicrousd}`)
@@ -246,9 +334,14 @@ export function createFundedAuthorize(deps: FundedAuthorizeDependencies) {
       // The balance update changes aggregate holds. The underlying grants and
       // existing source allocations remain locked until the new hold is inserted.
       const fundingSources = sourceAvailability.allocate(holdMicrousd);
+      if (freeAiPolicy) await enforceFreeOwnerDailyCap(trx.executor, {
+        ownerId: identity.ownerId, promotionalMicrousd: fundingSources.promotionalReservedMicrousd,
+        addonBalanceMicrousd: exactInteger(reserved.addon_balance_microusd), at: reservedAt,
+        dailyOwnerCapMicrousd: freeAiPolicy.dailyOwnerCapMicrousd,
+      });
 
       const reservationId = FundedReferenceSchema.parse(deps.reservationIdFactory());
-      const expiresAt = new Date(checked.getTime() + deps.reservationTtlMs).toISOString();
+      const expiresAt = new Date(reservedAt.getTime() + deps.reservationTtlMs).toISOString();
       const response = FundedAiAuthorizationResponseSchema.parse({
         contractVersion: 1,
         authorized: true,
@@ -262,13 +355,13 @@ export function createFundedAuthorize(deps: FundedAuthorizeDependencies) {
         policy: {
           enabled: true,
           globalRevision: global.revision,
-          runtimeRevision: runtime.revision,
+          runtimeRevision: runtimeBudget.revision,
           allowedModelIds,
           monthlyBudgetMicrousd: monthlyBudget,
           checkedAt,
           staleAfter: new Date(checked.getTime() + deps.policyFreshnessMs).toISOString(),
         },
-        funding: fundingSummary(reserved, monthlyBudget, checkedAt),
+        funding: fundingSummary(reserved, monthlyBudget, reservedAtIso),
         reservation: {
           reservationId,
           requestId: request.requestId,
@@ -282,6 +375,9 @@ export function createFundedAuthorize(deps: FundedAuthorizeDependencies) {
           periodStart,
           expiresAt,
           status: "reserved",
+          ...(selectedUpstream ? { upstream: selectedUpstream } : {}),
+          ...(request.upstreamSelection?.bedrockRouteFingerprint
+            ? { bedrockRouteFingerprint: request.upstreamSelection.bedrockRouteFingerprint } : {}),
         },
       });
       await trx.executor.insertInto("ai_funded_usage_reservations").values({
@@ -308,11 +404,13 @@ export function createFundedAuthorize(deps: FundedAuthorizeDependencies) {
         promotional_reserved_microusd: fundingSources.promotionalReservedMicrousd,
         addon_reserved_microusd: fundingSources.addonReservedMicrousd,
         actual_microusd: null,
+        selected_upstream: selectedUpstream,
         resolved_model: null,
         pricing_version: null,
         period_start: periodStart,
         status: "reserved",
-        created_at: checkedAt,
+        free_funded: free,
+        created_at: reservedAtIso,
         started_at: null,
         expires_at: expiresAt,
         settled_at: null,
@@ -324,7 +422,7 @@ export function createFundedAuthorize(deps: FundedAuthorizeDependencies) {
             reservation_id: reservationId,
             grant_entry_id: allocation.grantEntryId,
             amount_microusd: allocation.amountMicrousd,
-            created_at: checkedAt,
+            created_at: reservedAtIso,
           })),
         ).execute();
       }
@@ -335,7 +433,7 @@ export function createFundedAuthorize(deps: FundedAuthorizeDependencies) {
         throw new AiFundedPolicyError("rate_limited", "slot_busy");
       }
       throw error;
-    });
+    }).catch(reportFreeAllowanceRefusal);
     if (outcome.kind === "rejected") throw new AiFundedPolicyError("rate_limited", outcome.reason);
     return outcome.response;
   }

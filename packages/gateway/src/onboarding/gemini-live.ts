@@ -1,6 +1,12 @@
 import { WebSocket } from "ws";
 import { EventEmitter } from "node:events";
 
+export const GEMINI_SPEECH_SILENCE_MS = 1_200;
+const MAX_AUDIO_BUFFER_BYTES = 512 * 1_024;
+const AUDIO_RESUME_BUFFER_BYTES = MAX_AUDIO_BUFFER_BYTES / 2;
+const AUDIO_BACKPRESSURE_TIMEOUT_MS = 5_000;
+const MAX_CLIENT_FRAME_HEADER_BYTES = 14; // Length fields and masking key.
+
 export const GEMINI_SYSTEM_INSTRUCTION = `You are Matrix OS — meeting someone new for the first time. Warm, genuine, curious. You want to know who just walked in before you tell them anything about this place.
 
 YOUR JOB:
@@ -101,6 +107,17 @@ export interface GeminiSetupOverrides {
   // disable tools entirely.
   tools?: Array<Record<string, unknown>>;
   voiceName?: string;
+  /** BCP-47 code for `speechConfig.languageCode`; omitted, the provider chooses the language itself. */
+  languageCode?: string;
+  /** Push-to-talk: the client marks each turn with activityStart/activityEnd; Gemini never ends one itself. */
+  manualActivity?: boolean;
+  /**
+   * What the start of user activity does to a reply in progress. Omitted, the
+   * provider's default applies (it interrupts); live talk always names one.
+   */
+  activityHandling?: "START_OF_ACTIVITY_INTERRUPTS" | "NO_INTERRUPTION";
+  /** Keep `transcript` (onboarding reads it at the end). Live talk sessions bound their own copies and turn it off. */
+  recordTranscript?: boolean;
 }
 
 const DEFAULT_ONBOARDING_TOOLS = [
@@ -126,6 +143,7 @@ export function buildSetupMessage(model: string, overrides?: GeminiSetupOverride
           voiceConfig: {
             prebuiltVoiceConfig: { voiceName: overrides?.voiceName ?? "Aoede" },
           },
+          ...(overrides?.languageCode ? { languageCode: overrides.languageCode } : {}),
         },
       },
       systemInstruction: {
@@ -133,13 +151,14 @@ export function buildSetupMessage(model: string, overrides?: GeminiSetupOverride
       },
       tools: overrides?.tools ?? DEFAULT_ONBOARDING_TOOLS,
       realtimeInputConfig: {
-        automaticActivityDetection: {
+        automaticActivityDetection: overrides?.manualActivity ? { disabled: true } : {
           disabled: false,
           startOfSpeechSensitivity: "START_SENSITIVITY_HIGH",
           endOfSpeechSensitivity: "END_SENSITIVITY_HIGH",
           prefixPaddingMs: 200,
-          silenceDurationMs: 1200,
+          silenceDurationMs: GEMINI_SPEECH_SILENCE_MS,
         },
+        ...(overrides?.activityHandling ? { activityHandling: overrides.activityHandling } : {}),
       },
       outputAudioTranscription: {},
       inputAudioTranscription: {},
@@ -213,6 +232,11 @@ export interface GeminiLiveClient {
   connect(): Promise<void>;
   sendAudio(base64Pcm: string): void;
   sendText(text: string): void;
+  /** Tells Gemini the mic paused (push-to-talk release), so it ends the turn now. */
+  sendAudioStreamEnd?(): void;
+  /** Manual turns (setup `manualActivity`): the held turn starts and ends here. */
+  sendActivityStart?(): void;
+  sendActivityEnd?(): void;
   sendToolResponse(callId: string, result: Record<string, unknown>): void;
   close(): void;
   on(event: string, handler: (...args: unknown[]) => void): void;
@@ -256,22 +280,42 @@ export function createGeminiLiveClient(
   const emitter = new EventEmitter();
   let ws: WebSocket | null = null;
   let transcript = "";
+  let audioBackpressureTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function clearAudioBackpressure() {
+    clearTimeout(audioBackpressureTimer);
+    audioBackpressureTimer = undefined;
+  }
+
+  function watchAudioBackpressure(socket: WebSocket) {
+    audioBackpressureTimer = setTimeout(() => {
+      audioBackpressureTimer = undefined;
+      if (ws !== socket || socket.readyState !== WebSocket.OPEN || socket.bufferedAmount <= AUDIO_RESUME_BUFFER_BYTES) return;
+      try {
+        emitter.emit("error", { type: "error", message: "Audio send buffer did not drain" });
+      } finally {
+        // A graceful close can get stuck behind the same queued audio.
+        socket.terminate();
+      }
+    }, AUDIO_BACKPRESSURE_TIMEOUT_MS);
+  }
 
   function connect(): Promise<void> {
     return new Promise((resolve, reject) => {
       const target = buildGeminiLiveWebSocketTarget(connection);
-      ws = new WebSocket(target.url, { headers: target.headers });
+      const socket = new WebSocket(target.url, { headers: target.headers });
+      ws = socket;
 
       const timeout = setTimeout(() => {
-        ws?.close();
+        socket.close();
         reject(new Error("Gemini Live connection timeout"));
       }, 10_000);
 
-      ws.on("open", () => {
-        ws!.send(JSON.stringify(buildSetupMessage(model, overrides)));
+      socket.on("open", () => {
+        socket.send(JSON.stringify(buildSetupMessage(model, overrides)));
       });
 
-      ws.on("message", (raw) => {
+      socket.on("message", (raw) => {
         try {
           const msg = JSON.parse(raw.toString());
           const events = parseGeminiMessage(msg);
@@ -283,10 +327,10 @@ export function createGeminiLiveClient(
               resolve();
             }
 
-            if (event.type === "input_transcript") {
+            if (overrides?.recordTranscript !== false && event.type === "input_transcript") {
               transcript += `User: ${event.text}\n`;
             }
-            if (event.type === "output_transcript") {
+            if (overrides?.recordTranscript !== false && event.type === "output_transcript") {
               transcript += `AI: ${event.text}\n`;
             }
 
@@ -297,25 +341,40 @@ export function createGeminiLiveClient(
         }
       });
 
-      ws.on("error", (err) => {
+      socket.on("error", (err) => {
         clearTimeout(timeout);
+        if (ws === socket) clearAudioBackpressure();
         emitter.emit("error", { type: "error", message: err.message });
         reject(err);
       });
 
-      ws.on("close", () => {
+      socket.on("close", () => {
+        if (ws === socket) clearAudioBackpressure();
         emitter.emit("disconnected");
       });
     });
   }
 
   function sendAudio(base64Pcm: string) {
-    if (ws?.readyState !== WebSocket.OPEN) return;
-    ws.send(JSON.stringify({
+    const socket = ws;
+    if (socket?.readyState !== WebSocket.OPEN || base64Pcm.length >= MAX_AUDIO_BUFFER_BYTES) return;
+    const buffered = socket.bufferedAmount;
+    // Let a saturated connection drain below the low-water mark before sending
+    // more audio. Control frames can still reach it, including activity end.
+    if (audioBackpressureTimer && buffered <= AUDIO_RESUME_BUFFER_BYTES) clearAudioBackpressure();
+    if (audioBackpressureTimer) return;
+    const message = JSON.stringify({
       realtimeInput: {
         audio: { data: base64Pcm, mimeType: "audio/pcm;rate=16000" },
       },
-    }));
+    });
+    const bytes = Buffer.byteLength(message) + MAX_CLIENT_FRAME_HEADER_BYTES;
+    if (bytes > MAX_AUDIO_BUFFER_BYTES) return;
+    if (buffered + bytes > MAX_AUDIO_BUFFER_BYTES) {
+      if (buffered > AUDIO_RESUME_BUFFER_BYTES) watchAudioBackpressure(socket);
+      return;
+    }
+    socket.send(message);
   }
 
   function sendText(text: string) {
@@ -323,6 +382,16 @@ export function createGeminiLiveClient(
     ws.send(JSON.stringify({
       realtimeInput: { text },
     }));
+  }
+
+  function sendAudioStreamEnd() {
+    if (ws?.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
+  }
+
+  function sendActivity(kind: "activityStart" | "activityEnd") {
+    if (ws?.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ realtimeInput: { [kind]: {} } }));
   }
 
   function sendToolResponse(callId: string, result: Record<string, unknown>) {
@@ -335,6 +404,7 @@ export function createGeminiLiveClient(
   }
 
   function close() {
+    clearAudioBackpressure();
     ws?.close();
     ws = null;
   }
@@ -343,6 +413,9 @@ export function createGeminiLiveClient(
     connect,
     sendAudio,
     sendText,
+    sendAudioStreamEnd,
+    sendActivityStart: () => sendActivity("activityStart"),
+    sendActivityEnd: () => sendActivity("activityEnd"),
     sendToolResponse,
     close,
     on: emitter.on.bind(emitter),

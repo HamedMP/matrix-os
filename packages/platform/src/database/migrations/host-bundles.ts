@@ -68,6 +68,12 @@ export async function migrateHostBundles(db: PlatformMigrationExecutor): Promise
       END IF;
     END $$
   `.execute(db);
+  // ENG-695: base images a bundle supports. Releases registered before this
+  // column predate Ubuntu 26.04 support, so they default to Ubuntu 24.04 only.
+  await sql`
+    ALTER TABLE host_bundle_releases
+    ADD COLUMN IF NOT EXISTS supported_images TEXT[] NOT NULL DEFAULT ARRAY['ubuntu-24.04']::text[]
+  `.execute(db);
   await sql`
     CREATE INDEX IF NOT EXISTS idx_host_bundle_releases_source_pr
     ON host_bundle_releases(source_pr, created_at DESC)

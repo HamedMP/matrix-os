@@ -4,7 +4,11 @@
 // tab; openTabInstance() is the explicit user gesture for a separate top-level
 // app tab with independent mounted UI state.
 import { create } from "zustand";
+import { leaves } from "@matrix-os/ui/terminal-pane-tree";
+import { useStudioPaneTrees } from "./studio/studio-pane-trees";
 import type { CollaborativeAppDirectoryItem } from "@matrix-os/contracts";
+import { studioTabKey, type StudioTabRef } from "@matrix-os/contracts/studio";
+import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../shared/local-terminals";
 
 export type TabKind =
   | "home"
@@ -23,7 +27,9 @@ export type TabKind =
   | "apps"
   | "app"
   | "settings"
-  | "shared";
+  | "shared"
+  // A surface registered through @matrix-os/ui/studio registerTabSurface (built-ins, WS-6/7/11 pages).
+  | "studio";
 
 export type WorkRoute = "chat" | "projects" | "project";
 
@@ -44,6 +50,8 @@ export interface Tab {
   slug?: string;
   appIdentity?: string;
   sharedAppTarget?: CollaborativeAppDirectoryItem;
+  /** Set for kind "studio": the registered surface's tab ref. */
+  studioRef?: StudioTabRef;
   closable: boolean;
 }
 
@@ -68,9 +76,10 @@ export const FILES_WORKSPACE_TAB_SPEC = {
 const MAX_TABS = 24;
 
 function identityKey(
-  spec: Pick<Tab, "kind" | "projectSlug" | "taskId" | "sessionName" | "slug" | "appIdentity" | "sharedAppTarget">,
+  spec: Pick<Tab, "kind" | "projectSlug" | "taskId" | "sessionName" | "slug" | "appIdentity" | "sharedAppTarget" | "studioRef">,
 ): string {
   if (spec.kind === "work") return "work";
+  if (spec.kind === "studio") return `studio|${spec.studioRef ? studioTabKey(spec.studioRef) : ""}`;
   return [
     spec.kind,
     spec.projectSlug ?? "",
@@ -139,6 +148,12 @@ interface TabsState {
   terminalSessionRequestSequence: number;
   openTab(spec: Omit<Tab, "id" | "closable"> & { closable?: boolean }): string;
   openTabInstance(spec: Omit<Tab, "id" | "closable"> & { closable?: boolean }): string;
+  /**
+   * Like openTab, but never changes the active tab: a tab that finished opening after the user moved on (a
+   * terminal that took seconds to start) appears behind their choice in one update. An identical open tab is
+   * returned as is.
+   */
+  openTabInBackground(spec: Omit<Tab, "id" | "closable"> & { closable?: boolean }): string;
   normalizeLegacyTabs(): void;
   updateChatRoute(
     id: string,
@@ -250,6 +265,19 @@ export const useTabs = create<TabsState>()((set, get) => ({
     return id;
   },
 
+  openTabInBackground: (spec) => {
+    get().normalizeLegacyTabs();
+    const normalizedSpec = normalizeWorkTabSpec(spec);
+    const key = identityKey(normalizedSpec);
+    const existing = get().tabs.find((t) => identityKey(t) === key);
+    if (existing) return existing.id;
+    counter += 1;
+    const id = `tab-${counter}`;
+    const tab: Tab = { ...normalizedSpec, id, closable: normalizedSpec.closable ?? true };
+    set((state) => ({ ...appendNewTab(state, tab), activeTabId: state.activeTabId }));
+    return id;
+  },
+
   normalizeLegacyTabs: () => set((state) => {
     const normalized = normalizeRestoredTabs(state.tabs, state.activeTabId);
     if (!normalized) return state;
@@ -349,10 +377,15 @@ export const useTabs = create<TabsState>()((set, get) => ({
 
   reconcileTerminalSessions: (liveSessionNames) => set((state) => {
     const liveNames = new Set(liveSessionNames);
+    // The device core owns both local and SSH sessions. The gateway lists neither.
+    const missingFromGateway = (name?: string) =>
+      !name || (!name.startsWith(LOCAL_TERMINAL_SESSION_PREFIX) && !liveNames.has(name));
     const removedIds: Record<string, true> = {};
     for (const tab of state.tabs) {
-      if (tab.kind === "terminal" && !tab.sharedScopeId
-        && (!tab.sessionName || !liveNames.has(tab.sessionName))) {
+      if (tab.kind === "terminal" && !tab.sharedScopeId && missingFromGateway(tab.sessionName)) {
+        // The gateway can observe a confirmed End before its reply reaches the pane.
+        const tree = useStudioPaneTrees.getState().trees[tab.id];
+        if (tree && tree.origin === tab.sessionName && leaves(tree.tab.root).some((leaf) => !missingFromGateway(leaf.terminal))) continue;
         removedIds[tab.id] = true;
       }
     }
@@ -376,7 +409,7 @@ export const useTabs = create<TabsState>()((set, get) => ({
 
     const terminalSessionRequest = state.terminalSessionRequest
       && state.terminalSessionRequest.sessionName !== null
-      && !liveNames.has(state.terminalSessionRequest.sessionName)
+      && missingFromGateway(state.terminalSessionRequest.sessionName)
       ? null
       : state.terminalSessionRequest;
     if (!hasRemovedTabs && terminalSessionRequest === state.terminalSessionRequest) {

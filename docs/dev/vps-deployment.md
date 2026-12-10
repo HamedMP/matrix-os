@@ -2,6 +2,8 @@
 
 Complete guide for deploying Matrix OS on Hetzner. Production Matrix OS is VPS-native: one VPS per user, host-level Matrix services, local owner-controlled Postgres, Cloudflare routing, R2 backups, and no user runtime containers.
 
+**Owned machines (spec 2707).** Owners may also connect up to three of their own Linux machines for free. They run the same host bundle, installed with `install-server.sh --connect`, and are reached only through a per-machine Cloudflare Tunnel that the platform creates at approval. Platform settings: `MATRIX_OWNED_MACHINES_ENABLED`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_TUNNEL_ZONE_ID`, `CLOUDFLARE_TUNNEL_API_TOKEN` (Tunnel edit + DNS edit on the zone), `MATRIX_OWNED_HOST_SUFFIX` (the zone, so each origin hostname `<prefix><16 hex>.<suffix>` is one label and covered by the zone's edge certificate), optional `MATRIX_OWNED_HOST_PREFIX` (environment label such as `eng524-preview-`; tunnel names carry it too, so environments sharing one account never reconcile each other's tunnels), and optional `MATRIX_OWNED_ACCESS_CLIENT_ID`/`MATRIX_OWNED_ACCESS_CLIENT_SECRET` (a Cloudflare Access service token, used only once Zero Trust is enabled with a Service Auth app for the origin hostnames). Without Access, the machine's tunnel-facing nginx and gateway still reject requests that lack its epoch-bound bearer. A partial configuration answers 503 on owned routes. The platform never SSHes into or pushes to an owned machine.
+
 ## Production Rule: VPS-Native Only
 
 Effective 2026-05-06, production user runtime is **per-user VPS only**.
@@ -64,6 +66,47 @@ Support SSH for new customer and recovery hosts requires a separate operator
 Ed25519 public key in protected platform configuration. See
 [Customer VPS support SSH access](support-vps-access.md) for login, owner-runtime
 access, rotation, and failure recovery.
+
+#### Customer VPS TLS identity
+
+The platform recognizes a VPS by the SHA-256 of its public key. On each managed
+VPS, the root-owned `matrix-tls-identity` helper keeps the key in
+`/opt/matrix/tls`, renews the certificate with the same key, and enrolls the key.
+It runs during host updates (local work only) and from the daily
+`matrix-tls-identity.timer`, which also enrolls about five minutes after an update.
+Self-hosted machines and golden snapshot builders are skipped.
+`matrix-tls-repair.service` runs before every nginx start and reissues a certificate
+left unmatched by a power loss. Every check also starts or reloads an enabled nginx
+that is not serving HTTPS.
+
+- Check or enroll now: `sudo /usr/local/libexec/matrix-tls-identity run`
+- Rotate the key (manual only): `sudo /usr/local/libexec/matrix-tls-identity rotate`.
+  If it is interrupted or reports an error, fix the cause and run it again: it
+  resumes with the same saved key, and the platform accepts both keys meanwhile.
+- `the platform expects a different TLS key` means a rotation is unfinished or the
+  key changed outside the helper. Investigate before resetting the platform pin.
+
+#### Bundled nginx
+
+Managed VPSes run an nginx built with a static OpenSSL 3.5, which negotiates
+`X25519MLKEM768`. Ubuntu 24.04's own nginx cannot. The apt package stays installed
+and owns the unit and configuration. Self-hosted installs keep the apt binary.
+
+- `scripts/host-nginx-pins.json` pins the sources and `scripts/build-host-nginx.sh`
+  builds them and tests both handshakes. `release.json` records both versions.
+- apt does not update this binary. When the daily `Host nginx Pins` workflow fails,
+  verify the upstream signatures, update the pins and release a host bundle
+  (`severity=security` for a security fix).
+- Host updates run `matrix-nginx-switch update`. It tests the configuration, switches
+  with a systemd drop-in and checks local HTTPS. Any failure, then or later, returns to
+  the apt binary until the next host update.
+- Return to apt by hand: `sudo /usr/local/libexec/matrix-nginx-switch apt`
+- Validate the configuration with `/usr/local/libexec/matrix-nginx/nginx -t` when that
+  file exists. It exists only while nginx runs it.
+- The binary has only the modules the managed site needs. A configuration that needs
+  another module stays on, or returns to, the apt binary.
+- A rollback by an updater that predates this feature leaves the bundled nginx running.
+  It keeps working, but gets no updates until the next newer bundle.
 
 ### Archived Legacy Shared-Container Mode
 
@@ -133,11 +176,23 @@ Legacy shared-container capacity math is no longer used for production planning.
 
 1. Hetzner Cloud Console > Servers > Add Server
 2. Location: Falkenstein (fsn1) or Helsinki (hel1) -- closest to your users
-3. Image: Ubuntu 24.04
+3. Image: Ubuntu 24.04 (default for customer VPSes too; `HETZNER_IMAGE=ubuntu-26.04` selects 26.04 for new customer VPSes, which is not yet approved for production)
 4. Type: CPX21 (start small, resize later)
 5. Networking: check "Private networks" (create one called `matrixos-internal`, e.g. `10.0.0.0/16`)
 6. SSH Keys: add your public key
 7. Name: `matrixos-cp-1` (control plane 1)
+
+### Ubuntu 26.04 sandboxing
+
+Ubuntu 26.04 confines `/usr/bin/bwrap` and removes capabilities from the programs inside it, so Claude's sandbox and nested sandboxes fail. Matrix leaves that profile loaded and runs `matrix-configure-bwrap`, which:
+
+- installs a `root:matrix` `0750` copy at `/usr/local/libexec/matrix-sandbox/bwrap` with its own `matrix-bwrap` AppArmor profile;
+- links `/usr/local/bin/bwrap` to it, because Claude and Codex find `bwrap` through `PATH`. Accounts outside the `matrix` group cannot execute the copy. An existing `/usr/local/bin/bwrap` is kept, and a warning is printed;
+- adds `/etc/apt/apt.conf.d/99matrix-bwrap`, which refreshes the copy after each apt package change, including unattended upgrades. Host prerequisites and every Gateway start also refresh it, which covers a direct `dpkg -i`.
+
+Programs that call `/usr/bin/bwrap` by absolute path stay restricted. Ubuntu 24.04 keeps its existing `bwrap` profile. Do not install host bundles older than this change on 26.04: they replace Ubuntu's profile.
+
+Older host bundles also install Ubuntu's PostgreSQL 18 client, which cannot restore backups into the PostgreSQL 16 server. Each release records the base images it supports (`supportedImages` in `release.json`; releases registered without it count as Ubuntu 24.04 only). The platform refuses to provision, recover, or build a golden snapshot on an image the resolved release does not list, before any server is created. On an already-prepared 26.04 host, host prerequisites reinstall the pinned PostgreSQL 16 client when `pg_dump` or `pg_restore` is not version 16, even if the readiness marker is present.
 
 ### Firewall
 
@@ -684,7 +739,7 @@ Operational rules:
 - Do not use `owner: root:matrix` in cloud-init `write_files` before the `matrix` group exists. Prefer `root:root` for env files unless the file must be group-readable.
 - During in-place refreshes, wrapper scripts in `/opt/matrix/bin` must be executable by the `matrix` service user. Either keep bundle wrapper mode `0755`, or set group to `matrix` and mode `0750` after extraction.
 - Global agent CLI packages under `/opt/matrix/runtime/node/lib/node_modules` and their shims under `/opt/matrix/runtime/node/bin` must be writable by the `matrix` group. Root-owned, non-writable global packages cause `EACCES: permission denied, rename ...`. Hermes installs for the `matrix` user through `/opt/matrix/bin/matrix-install-hermes`.
-- Codex retains the repository-qualified **0.162.1** baseline across fresh installation, native consumers and isolated scope. Boot/update reconciliation preserves healthy newer managed executables instead of downgrading them. To explicitly restore the qualified baseline, run `/opt/matrix/bin/matrix-install-tool-pack codex`; this uses runtime npm with an explicit prefix. For a healthy existing CLI, `/opt/matrix/bin/matrix-install-tool-pack codex --reconcile-only` repairs npm ownership without reinstalling it. Boot reconciliation uses this repair-only path before skipping an already healthy Codex, so a previous partial repair is retried. Installing a future CLI does not establish scope/protocol compatibility or model entitlement.
+- Fresh Terminal installs and isolated shared Chat use the repository-qualified Codex baseline **0.171.0**. Shared Chat uses the checksum-verified host-bundle binary at `/opt/matrix/bin/matrix-codex`, which the updater installs and rolls back with the release. Native Chat also selects this binary when the default Terminal installation is still on 0.162.1. It continues to check the compatibility of a later Terminal installation. To install the qualified Terminal version explicitly, run `/opt/matrix/bin/matrix-install-tool-pack codex`. Boot reconciliation uses the `--reconcile-only` option for a healthy CLI so a previous partial npm ownership repair can be retried without replacing the executable.
 - Runtime npm naturally derives its managed prefix; successful Codex/Hermes installation reconciles Hermes's npm global prefix to the same runtime directory. Hermes keeps its private Node and its `node`/`npm`/`npx` command links; its own explicit-prefix installs are unaffected. Owner `~/.npmrc`, project npm config and `NPM_CONFIG_PREFIX` overrides remain authoritative and are not changed. Diagnose those through `npm prefix -g` rather than printing credential-bearing npm configuration.
 - Hermes v0.22 PM verifies whole tool-entry digests, so its Node/npm packages and `tools/facts.json` must remain unchanged. For the canonical owner-local PM store, reconciliation writes `$HERMES_HOME/matrix-npm/npmrc`. Fresh non-root Matrix Terminal/gateway environments select this default through `matrix-owner-env`; existing environments need an idle restart. Explicit globalconfig environment variables (including empty values), an existing owner globalconfig choice, owner/project prefix settings, and explicit CLI flags retain precedence. A pre-existing PM/runtime default npmrc is treated as operator configuration and suppresses this default activation rather than being copied or masked. Root installer/control wrappers skip the PM probe; no owner-writable Node/npm executes as root. Custom sealed stores or `HERMES_RUNTIME_DIR` layouts require separate qualification.
 - A recognized npm-created `~/.local/bin/codex` link is redirected to the executable managed Codex after successful installation. The old package bytes and custom commands remain. The same local command path now works even with a shell command hash; open a new Terminal or run `hash -r`/`rehash` if an old shell still resolves another path. Compare `command -v codex`, `codex --version`, `npm prefix -g`, and `/opt/matrix/runtime/node/bin/codex --version`. A running Codex process continues using its already loaded executable and should be restarted when idle. This does not establish an account's access to a particular model, including sol 6.1.
@@ -692,7 +747,7 @@ Operational rules:
 - Installing updated terminal user-unit files requires only
   `systemctl --user daemon-reload`; never restart active `matrix-zellij@*`
   instances as part of a bundle refresh.
-- Host bundle sync may replace `/opt/matrix/app` only. It must not overwrite owner files under `/home/matrix/home`; protected template paths such as `system/desktop.json`, `system/theme.json`, `system/wallpapers/`, `system/icons/`, configs, layouts, sessions, logs, conversations, memory, and state are user data.
+- Host bundle sync may replace `/opt/matrix/app` only. It must not overwrite owner files under `/home/matrix/home`; protected template paths such as `system/desktop.json`, `system/theme.json`, `system/wallpapers/`, `system/icons/`, configs, layouts, sessions, logs, conversations, memory, and state are user data. Exceptions: the seven OS-bundled wallpapers, and OS-shipped icons in `system/icons/`, which are added when missing and replaced only while the home copy matches a version recorded in `home/.shipped-icons.json`.
 - Record the checksum/release version after publishing and mention which customer VPSes were refreshed.
 
 Verification after deploying a host bundle:
@@ -1047,6 +1102,10 @@ The gateway serves icon and image files with ETag headers. Bare icon URLs (`/ico
 `GET /api/apps` and `GET /api/shell/bootstrap` return the versioned URL as `iconUrl` for every app whose icon exists on disk, including generated custom-app logos. The shell binds that path to the current computer, persists it in the local shell snapshot, and the service worker keeps `/icons/` responses cache-first, so custom app logos render from the local cache on later opens instead of re-downloading.
 
 The platform proxy mirrors the same rule on `app.matrix-os.com`: version-matched icons get `private, max-age=31536000, immutable` and drop `Vary: Cookie`, because Clerk rotates the session cookie roughly every minute and a cookie-varied entry would otherwise be a cache miss on every shell open. Unversioned or stale-version icon responses keep the 24-hour `Vary: Cookie` policy.
+
+The service workers store a `private` response only for an image request whose `?v=` matches the ETag. They never store or answer documents under owner-controlled paths (apps, files, icons, modules). The gateway answers `304` only for inert content that still matches, without a `Content-Security-Policy`; content that can be a document is always sent in full.
+
+Each new worker version requests `/http-cache-reset.txt` once. The response carries `Clear-Site-Data: "cache"`, so the browser drops documents it stored before their current security headers (Chromium, Firefox 138+, Safari 17+; HTTPS or localhost only). The platform serves it on `app.matrix-os.com`, the shell on self-hosted installs. It reaches neither CDN entries nor later responses. If the reset fails, the worker retries it at its next start; until then a document stored before the update can still be used. A release that changes document headers therefore updates the gateways first, then purges those CDN paths, then ships a new `VERSION` in `packages/platform/src/app-domain-service-worker.ts` and `shell/public/service-worker.js`.
 
 ### Cloudflare Cache Behavior
 

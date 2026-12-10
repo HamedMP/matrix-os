@@ -1,0 +1,100 @@
+/* Studio Schedules (Figma 3e.1–3e.4) and the Tasks header (3e.5). Studio tokens only; Light and Dark follow [data-studio-v2]. */
+.sch-header { display: flex; flex-direction: column; gap: 10px; padding: 20px 28px 0; border-bottom: 1px solid var(--studio-border-default); }
+.sch-header-row { display: flex; align-items: center; gap: 10px; min-height: var(--studio-size-row, 28px); }
+.sch-header-tools { min-height: 32px; gap: 20px; }
+.sch-header-tools .st-page-tabs { border-bottom: 0; align-self: stretch; }
+.sch-header-spacer { flex: 1; min-width: 0; }
+/* Same title as the shared Studio page header (Agents, Figma 4.3). */
+.sch-header-title { margin: 0; font: var(--studio-text-heading); color: var(--studio-text-primary); white-space: nowrap; }
+.sch-header-count { font: var(--studio-text-body); color: var(--studio-text-faint); }
+.sch-header-subtitle { font: var(--studio-text-body); color: var(--studio-text-muted); }
+.sch-page { display: flex; flex-direction: column; color: var(--studio-text-primary); }
+.sch-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.sch-search { width: 220px; }
+.sch-page .st-btn[data-active="true"] { border-color: var(--studio-ring); color: var(--studio-text-primary); }
+
+/* List (3e.2): column x positions from 3045:8106 */
+.sch-table { width: calc(100% - 24px); margin: 8px 12px 0; border-collapse: collapse; table-layout: fixed; font: var(--studio-text-body); }
+.sch-table thead th { height: 32px; padding: 0 12px 0 0; text-align: left; font: var(--studio-text-caption); color: var(--studio-text-muted); border-bottom: 1px solid var(--studio-border-default); }
+.sch-table thead th:first-child { width: 56px; }
+.sch-table thead th:nth-child(3) { width: 162px; }
+.sch-table thead th:nth-child(4) { width: 172px; }
+.sch-table thead th:nth-child(5) { width: 202px; }
+.sch-table thead th:nth-child(6) { width: 132px; }
+.sch-table thead th:last-child { width: 40px; }
+.sch-row td, .sch-run td { height: 52px; padding: 0 12px 0 0; border-bottom: 1px solid var(--studio-border-default); vertical-align: middle; }
+.sch-row:hover, .sch-run:hover { background: var(--studio-surface-hover); }
+.sch-col-switch { padding-left: 16px !important; }
+.sch-col-name strong { display: block; font: var(--studio-text-body-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sch-col-name > span:not(.sch-inline-alert) { display: block; font: var(--studio-text-small); color: var(--studio-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sch-col-when, .sch-col-last { white-space: nowrap; }
+/* The shell resets svg to display:block; keep the clock inline with its text (3e.2). */
+.sch-col-when svg { display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -1px; color: var(--studio-text-muted); }
+.sch-col-last { display: table-cell; }
+.sch-col-last .st-status { margin-right: 6px; vertical-align: -2px; }
+.sch-col-next { color: var(--studio-text-muted); white-space: nowrap; }
+.sch-col-menu { text-align: right; padding-right: 16px !important; }
+[data-tone="failed"] { color: var(--studio-tint-text-failed); }
+.sch-row[data-enabled="false"] > td:not(.sch-col-switch):not(.sch-col-menu) { opacity: 0.55; }
+.sch-muted { color: var(--studio-text-faint); }
+.sch-inline-alert { display: flex; align-items: center; gap: 8px; margin-top: 4px; font: var(--studio-text-small); color: var(--studio-text-muted); }
+.sch-none { margin: 16px 28px; font: var(--studio-text-small); color: var(--studio-text-muted); }
+.sch-note { display: flex; align-items: center; gap: 8px; margin: 14px 28px; font: var(--studio-text-caption); color: var(--studio-text-faint); }
+.sch-note svg { width: 12px; height: 12px; }
+
+/* Runs (3e.4): columns from 3045:9270 */
+.sch-runs td { height: 44px; }
+.sch-run-status { width: 42px; padding-left: 16px !important; }
+.sch-run-name { width: 212px; }
+.sch-run-name strong { font: var(--studio-text-body-medium); }
+.sch-run-when { width: 122px; color: var(--studio-text-muted); white-space: nowrap; }
+.sch-run-duration { width: 102px; color: var(--studio-text-muted); white-space: nowrap; }
+.sch-run-computer { width: 172px; }
+.sch-run-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sch-run-open { width: 96px; text-align: right; padding-right: 16px !important; }
+
+/* Empty with templates (3e.1) */
+.sch-empty { display: flex; flex-direction: column; align-items: center; padding: 56px 24px; }
+.sch-empty h2 { margin: 0; font: var(--studio-text-body-medium); }
+.sch-empty > p { margin: 8px 0 0; font: var(--studio-text-small); color: var(--studio-text-muted); }
+.sch-empty h3 { align-self: center; width: min(560px, 100%); margin: 48px 0 10px; font: var(--studio-text-body-medium); }
+.sch-templates { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; width: min(560px, 100%); }
+.sch-template {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; padding: 14px; border: 1px solid var(--studio-border-default);
+  border-radius: var(--studio-radius-md); background: var(--studio-surface-base); color: var(--studio-text-primary); text-align: left; cursor: pointer;
+}
+.sch-template:hover { background: var(--studio-surface-hover); }
+.sch-template:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 2px; }
+.sch-template strong { font: var(--studio-text-body-medium); }
+.sch-template > span:last-child { font: var(--studio-text-small); color: var(--studio-text-muted); }
+.sch-template-category { font: var(--studio-text-overline); letter-spacing: var(--studio-text-overline-tracking); text-transform: uppercase; color: var(--studio-text-faint); }
+.sch-template-scratch { flex-direction: row; align-items: center; gap: 8px; padding: 10px 14px; font: var(--studio-text-body-medium); }
+
+/* New schedule (3e.3): 620 wide, header / body / footer */
+.st-dialog.sch-editor { width: min(620px, 92vw); padding: 0; }
+.sch-editor-head { display: flex; align-items: center; gap: 8px; padding: 18px 20px 8px; }
+.sch-editor-head h2 { flex: 1; margin: 0; font: var(--studio-text-heading); }
+.sch-editor-body { display: flex; flex-direction: column; gap: 14px; padding: 10px 20px 16px; }
+.sch-field { display: flex; flex-direction: column; min-width: 0; }
+.sch-prompt { height: 90px; padding: 8px 10px; resize: vertical; }
+.sch-row3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: end; }
+.sch-row3 .st-select { width: 100%; }
+.sch-at .st-input { width: 90px; font-variant-numeric: tabular-nums; }
+.sch-segmented { display: flex; padding: 2px; border-radius: var(--studio-radius-md); background: var(--studio-surface-hover); }
+.sch-segmented button {
+  flex: 1; height: 24px; border: 0; border-radius: var(--studio-radius-sm); background: transparent; color: var(--studio-text-muted); font: var(--studio-text-small); cursor: pointer;
+}
+.sch-segmented button[aria-selected="true"] { background: var(--studio-surface-base); color: var(--studio-text-primary); font: var(--studio-text-small-medium); box-shadow: var(--studio-shadow-card); }
+.sch-segmented button:focus-visible, .sch-day:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 1px; }
+.sch-days { display: flex; gap: 4px; }
+/* Unselected days are quiet (Figma 3e.3 shows the weekend chips nearly blank); selected ones are solid. */
+.sch-day {
+  width: 32px; height: 28px; border: 1px solid transparent; border-radius: var(--studio-radius-sm);
+  background: var(--studio-surface-hover); color: var(--studio-text-muted); font: var(--studio-text-small-medium); cursor: pointer;
+}
+.sch-day[aria-pressed="true"] { background: var(--studio-action-primary); border-color: var(--studio-action-primary); color: var(--studio-action-primary-fg); }
+.sch-next { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 10px; border-radius: var(--studio-radius-md); background: var(--studio-surface-sunken); font: var(--studio-text-small); color: var(--studio-text-muted); }
+.sch-next svg { width: 14px; height: 14px; flex: none; }
+.sch-notify { display: flex; align-items: center; justify-content: space-between; gap: 12px; font: var(--studio-text-body); }
+.sch-message { margin: 0; font: var(--studio-text-small); color: var(--studio-text-muted); }
+.sch-editor-foot { display: flex; align-items: center; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--studio-border-default); background: var(--studio-surface-sunken); border-radius: 0 0 var(--studio-radius-xl) var(--studio-radius-xl); }

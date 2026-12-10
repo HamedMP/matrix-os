@@ -8,11 +8,14 @@ import nativeInput from "../fixtures/claude-native-authenticated-off.json";
 const state = vi.hoisted(() => ({
   gateway: "http://owner.local", runtime: "primary", getSnapshot: vi.fn(), mutate: vi.fn(),
 }));
+// Provider discovery is independent of the owner-only Chat Usage sign-in boundary.
+vi.mock("@clerk/nextjs", () => ({ useAuth: () => ({ isLoaded: true, userId: null, sessionId: null }) }));
 vi.mock("@/lib/gateway", () => ({ getGatewayUrl: () => state.gateway }));
 vi.mock("@/lib/ai-credit-checkout", () => ({
   currentAiCreditRuntimeSlot: () => state.runtime, openWebAiCreditCheckout: vi.fn(),
 }));
-vi.mock("@/lib/provider-settings-transport", () => ({
+vi.mock("@/lib/provider-settings-transport", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/provider-settings-transport")>(),
   createProviderSettingsTransport: () => ({ getSnapshot: state.getSnapshot, mutate: state.mutate }),
   openWebProviderAgentSetup: vi.fn(),
 }));
@@ -50,6 +53,18 @@ it("invalidates an open Web Chat catalog when Settings first discovers an earlie
     expect(changed).toHaveBeenCalledOnce();
     expect(state.mutate).not.toHaveBeenCalled();
   } finally { window.removeEventListener(PROVIDER_SETTINGS_CHANGED_EVENT, changed); }
+});
+
+it("keeps Studio native authorization current when managed credit refresh is off", async () => {
+  state.getSnapshot.mockResolvedValue(snapshot("terminal@example.test"));
+  render(<AgentSection studioRoutes />);
+  await settle();
+  state.getSnapshot.mockClear();
+
+  await settle(20_000);
+
+  expect(state.getSnapshot).toHaveBeenCalledOnce();
+  expect(state.mutate).not.toHaveBeenCalled();
 });
 
 it("notifies Web Chat after external auth changes, ignores timestamp renewal and rejects a late other-Computer result", async () => {

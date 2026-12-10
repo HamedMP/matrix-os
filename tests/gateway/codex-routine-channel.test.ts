@@ -30,8 +30,25 @@ it("dispatches asynchronously, deduplicates a native call independently of JSON-
     expect(f.native).toHaveLength(2);
   } finally { f.channel.close(); }
 });
-it.each([{ threadId: "child_thread" }, { turnId: "wrong_turn" }, { turnId: undefined }, { namespace: "other" }, { tool: "shell" }, { arguments: { args: ["list"], ownerId: "foreign" } }, { arguments: { args: ["list"], stdin: "x".repeat(32769) } }])("denies malformed/cross-native scope without a host call: %j", override => {
+it.each([{ supportedResultFormat: "unknown" }, { threadId: "child_thread" }, { turnId: "wrong_turn" }, { turnId: undefined }, { namespace: "other" }, { tool: "shell" }, { arguments: { args: ["list"], ownerId: "foreign" } }, { arguments: { args: ["list"], stdin: "x".repeat(32769) } }])("denies malformed/cross-native scope without a host call: %j", override => {
   const f = fixture(); try { f.channel.handle(f.call(47, override)); expect(f.sent.filter(frame => frame.type === "shim.call")).toHaveLength(0); expect(f.native[0].result.success).toBe(false); } finally { f.channel.close(); }
+});
+it.each([null, "structuredContent"] as const)("accepts 0.174 result format hints without changing the routine call or reply (%s)", supportedResultFormat => {
+  const f = fixture();
+  try {
+    expect(f.channel.handle(f.call(47, { supportedResultFormat }))).toBe(true);
+    expect(f.channel.handle(f.call(48))).toBe(true);
+    expect(f.native).toHaveLength(0);
+    const calls = f.sent.filter(frame => frame.type === "shim.call");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ callId: "actual_native_call", intent: { args: ["list"] } });
+    expect(calls[0]).not.toHaveProperty("supportedResultFormat");
+    const text = '{"v":1,"ok":true,"data":{"kind":"list","routines":[]}}';
+    f.parent.emit("message", { type: "host.result", admissionId: uuid(2), actionId: calls[0].actionId, result: text });
+    expect(f.native).toEqual([47, 48].map(id => ({
+      id, result: { contentItems: [{ type: "inputText", text }], success: true },
+    })));
+  } finally { f.channel.close(); }
 });
 it("late A output cannot borrow B authority; source cancel and pipe loss fence synchronously", () => {
   const f = fixture();

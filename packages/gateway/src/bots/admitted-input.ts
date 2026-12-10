@@ -70,6 +70,7 @@ export async function prepareBotInputs(input: {
   parts: readonly CanonicalChatMessagePart[]; route: BotModelRoute; signal: AbortSignal; assertActive(): void;
 }) {
   const parts = input.parts.filter((part): part is Attachment => part.type === "attachment_reference");
+  const canReadHome = Boolean(input.homePath) && input.expectedOwnerId === input.ownerId;
   let disposed = false;
   let bound: Pick<PiRuntimeBinding, "ownerId" | "chatId" | "runId" | "runtimeHandle" | "executionGeneration"> | undefined;
   const images: Image[] = [];
@@ -87,7 +88,8 @@ export async function prepareBotInputs(input: {
   const dispose = () => { disposed = true; images.length = 0; for (const file of files) file.bytes.fill(0); files.length = 0; input.signal.removeEventListener("abort", dispose); };
   try {
     assertLive();
-    if ((parts.length || input.history) && (!input.homePath || input.expectedOwnerId !== input.ownerId)) throw stale();
+    // Canonical history validates its own Chat/actor/run; it grants no host-file access.
+    if (parts.length && !canReadHome) throw stale();
     if (botAttachmentInputError(parts, input.route.input.includes("image"), input.imageTotalMaximum)) throw invalid();
     const history = await input.history?.(input);
     assertLive();
@@ -104,7 +106,7 @@ export async function prepareBotInputs(input: {
       if (historical && (ids.has(part.attachmentId) || paths.has(part.ownerReference))) continue;
       ids.add(part.attachmentId); paths.add(part.ownerReference);
       const unavailable = () => { if (index.length < 40) index.push(`- history sequence ${seq}, ${JSON.stringify(part.label)}: unavailable for this request.`); };
-      if (historical && ((part.kind === "file" && input.historyFileRead === false)
+      if (historical && (!canReadHome || (part.kind === "file" && input.historyFileRead === false)
         || botAttachmentInputError([...selected, part], input.route.input.includes("image"), input.imageTotalMaximum))) { unavailable(); continue; }
       let bytes: Buffer;
       await assertCurrent?.(); assertLive();

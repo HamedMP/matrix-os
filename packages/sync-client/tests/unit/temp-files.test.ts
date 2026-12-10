@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtemp, mkdir, readdir, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { cleanupStaleMatrixosTempFiles } from "../../src/lib/temp-files.js";
+import { basename, join } from "node:path";
+import { cleanupStaleMatrixosTempFiles, stagingPathIn } from "../../src/lib/temp-files.js";
 
 describe("cleanupStaleMatrixosTempFiles", () => {
   let tempDir: string;
@@ -26,6 +26,28 @@ describe("cleanupStaleMatrixosTempFiles", () => {
     await cleanupStaleMatrixosTempFiles(tempDir, { olderThanMs: 60_000 });
 
     await expect(stat(staleTmp)).rejects.toThrow(/ENOENT/);
+  });
+
+  it("deletes stale short staging files left by an interrupted download", async () => {
+    const staleTmp = join(tempDir, ".mx-0123456789abcdef.tmp");
+    const ownerFile = join(tempDir, ".mx-notes.tmp");
+    await writeFile(staleTmp, "stale");
+    await writeFile(ownerFile, "keep");
+    const old = new Date(Date.now() - 120_000);
+    await utimes(staleTmp, old, old);
+    await utimes(ownerFile, old, old);
+
+    await cleanupStaleMatrixosTempFiles(tempDir, { olderThanMs: 60_000 });
+
+    expect(await readdir(tempDir)).toEqual([".mx-notes.tmp"]);
+  });
+
+  it("names staging files independently of the target, with a bounded length", () => {
+    const dir = join(tempDir, "docs");
+    const first = stagingPathIn(dir);
+    expect(first.startsWith(`${dir}/`)).toBe(true);
+    expect(basename(first)).toMatch(/^\.mx-[0-9a-f]{16}\.tmp$/);
+    expect(stagingPathIn(dir)).not.toBe(first);
   });
 
   it("keeps fresh temp files and unrelated files", async () => {

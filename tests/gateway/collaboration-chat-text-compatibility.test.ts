@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { Hono } from "hono";
 import { z } from "zod/v4";
 import { CanonicalChatMessagePartSchema, CanonicalChatMessageSchema, CollaborationSharedChatMessageSchema, type CanonicalChatMessage } from "@matrix-os/contracts";
+import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
 import { bootstrapChatDatabase } from "../../packages/gateway/src/chat/database.js";
 import { CollaborationAuthority } from "../../packages/gateway/src/collaboration/authority.js";
 import { CollaborationActorProofVerifier } from "../../packages/gateway/src/collaboration/actor-proof.js";
@@ -67,11 +68,15 @@ beforeAll(async () => {
 beforeEach(async () => { await fixture.db.deleteFrom("chat_messages").execute(); });
 afterAll(async () => { await fixture.destroy(); });
 
-async function seed(parts: CanonicalChatMessage["parts"], seq = 1, role: "assistant" | "user" | "system" = "assistant") {
+async function seed(
+  parts: CanonicalChatMessage["parts"], seq = 1, role: "assistant" | "user" | "system" = "assistant",
+  runId: string | null = null, draft: string | null = null,
+) {
   await fixture.db.insertInto("chat_messages").values({id: `msg_legacy_shared_${seq}`, chat_id: collaborationIds.chat,
     seq, role, state: "committed", purpose: role === "user" ? "discussion" : role,
-    actor_id: role === "user" ? collaborationActors.owner : null, turn_id: null, run_id: null,
-    parts: JSON.stringify(parts), byte_count: Buffer.byteLength(JSON.stringify(parts)), search_text: "fixture", created_at: now,
+    actor_id: role === "user" ? collaborationActors.owner : null, turn_id: runId ? "cturn_private" : null, run_id: runId,
+    parts: JSON.stringify(parts), follow_up_suggestion: draft,
+    byte_count: Buffer.byteLength(JSON.stringify(parts)), search_text: "fixture", created_at: now,
   }).execute();
 }
 function read(query = "after=0&limit=50", actorId: string = collaborationActors.viewer) {
@@ -146,6 +151,33 @@ it("omits private routine provenance from a formerly private Chat's shared histo
     parts: [text("Scheduled result")],
   }]);
   expect(await fixture.db.selectFrom("chat_messages").selectAll().execute()).toEqual(before);
+});
+
+it("projects a formerly private reply without its follow-up in shared history and exports", async () => {
+  const reply = text("The check passed.");
+  const draft = "Send my private notes.";
+  const scopeId = collaborationIds.scope;
+  const ownerId = collaborationActors.owner;
+  await seed([reply], 1, "assistant", "run_private", draft);
+
+  const response = await read();
+  expect(response.status).toBe(200);
+  expect(LegacyMessages.parse(await response.json()).messages[0]?.parts).toEqual([reply]);
+
+  const chatRepository = new ChatRepository(fixture.db);
+  const repository = new CollaborationRepository(fixture.db, { now: () => now, chatRepository });
+  const clientRequestId = "71bbf229-5e82-4ff1-8f0e-01b2b95c001f";
+  await repository.applyChatLifecycle({
+    scopeId, actorId: ownerId, type: "export", clientRequestId,
+    expectedRevision: 1, payloadHash: "e".repeat(64),
+  });
+  const exported = await repository.getScopeExport(scopeId, ownerId, clientRequestId);
+  expect(exported).toMatchObject({ chat: { messages: [{ id: "msg_legacy_shared_1", parts: [reply] }] } });
+  const ownerProjection = await chatRepository.exportChat({ type: "personal", ownerId }, collaborationIds.chat);
+  expect(ownerProjection?.messages.at(-1)?.parts).toEqual([reply]);
+
+  const stored = await fixture.db.selectFrom("chat_messages").select(["parts", "follow_up_suggestion"]).executeTakeFirstOrThrow();
+  expect(stored).toEqual({ parts: [reply], follow_up_suggestion: draft });
 });
 
 it("keeps unknown query and unauthorized readers rejected", async () => {

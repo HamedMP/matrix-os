@@ -9,9 +9,10 @@
  * Nothing in this module reads prompt text or run output.
  */
 import { createHash } from "node:crypto";
-import { lstat, readdir, realpath } from "node:fs/promises";
-import { dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { SCOPE_RUNTIME_PROFILE_LIMITS, type ScopeRuntimeSandboxManifest, type ScopeRuntimeWorkload } from "./protocol.js";
+import { constants, lstat, open, readdir, realpath } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { z } from "zod/v4";
+import { RegisteredFolderProjectSchema, SCOPE_RUNTIME_PROFILE_LIMITS, type ScopeRuntimeSandboxManifest, type ScopeRuntimeWorkload } from "./protocol.js";
 
 export const SCOPE_RUNTIME_SANDBOX_POLICY_VERSION = 2;
 export const SANDBOX_WORKSPACE_MOUNT = "/workspace/project";
@@ -113,6 +114,7 @@ export function managedPiSandboxRootsForHome(homePath: string): string[] {
 export interface SandboxMountSources {
   /** Canonical (realpath) host directory that is bound at `SANDBOX_WORKSPACE_MOUNT`. */
   worktreeHostPath: string;
+  workspaceIdentity?: string;
 }
 
 function assertTrustedHostPath(value: string): string {
@@ -121,6 +123,12 @@ function assertTrustedHostPath(value: string): string {
     throw new Error("Invalid sandbox worktree path");
   }
   return value;
+}
+
+/** Encode one source token for systemd-run's BindPaths property parser. */
+export function encodeSandboxBindSource(path: string): string {
+  const validated = assertTrustedHostPath(path);
+  return /[\s"'\\]/.test(validated) ? `"${validated.replace(/["\\]/g, "\\$&")}"` : validated;
 }
 
 /**
@@ -132,12 +140,13 @@ export function buildSandboxSystemdProperties(
   manifest: ScopeRuntimeSandboxManifest,
   sources: SandboxMountSources,
 ): string[] {
-  const worktree = assertTrustedHostPath(sources.worktreeHostPath);
-  const properties = SANDBOX_PROPERTY_TEMPLATE.map((property) => property.replace(WORKTREE_TOKEN, worktree));
+  const worktree = encodeSandboxBindSource(sources.worktreeHostPath);
+  const properties = SANDBOX_PROPERTY_TEMPLATE.map((property) => property.replace(WORKTREE_TOKEN, () => worktree));
   if (manifest.network === "broker_only") properties.push(...BROKER_LOOPBACK_PROPERTIES);
   if (manifest.worktree.mode === "ro") {
     properties[0] = `BindReadOnlyPaths=${worktree}:${SANDBOX_WORKSPACE_MOUNT}`;
   }
+  if (sources.workspaceIdentity) properties[0] += ":norbind";
   if (manifest.limits) {
     properties.push(
       `MemoryMax=${manifest.limits.memoryMaxBytes}`,
@@ -193,6 +202,57 @@ async function assertNoHardlinkedEntries(worktree: string): Promise<void> {
   }
 }
 
+const MAX_PROJECT_RECORD_BYTES = 256 * 1024;
+const ActiveFolderProjectSchema = RegisteredFolderProjectSchema.extend({
+  kind: z.literal("folder").optional(),
+  remote: z.string().optional(),
+  github: z.unknown().optional(),
+  localPath: z.string().min(1).max(4_096),
+  ownerScope: z.object({ type: z.literal("user"), id: z.string().min(1).max(128) }),
+  archivedAt: z.undefined().optional(),
+  deletingAt: z.undefined().optional(),
+}).strip();
+
+async function registeredFolderHome(
+  manifest: ScopeRuntimeSandboxManifest,
+  requested: string,
+  homePath: string,
+): Promise<string | undefined> {
+  const identity = RegisteredFolderProjectSchema.parse(manifest.registeredProject);
+  const home = assertTrustedHostPath(homePath);
+  await assertNoSymlinkComponents(home);
+  const rel = relative(home, requested);
+  const first = rel.split(sep)[0]!;
+  // Keep OS state, private bot workspaces, and service-owned data out of folder grants.
+  if (!rel || isAbsolute(rel) || first === ".." || first.startsWith(".")
+    || ["agents", "bots", "data", "system"].includes(first) || rel === "projects" || rel === "worktrees") {
+    return undefined;
+  }
+  const recordPath = join(home, "system", "projects", identity.slug, "config.json");
+  await assertNoSymlinkComponents(recordPath);
+  await assertNotSwappable(recordPath, home);
+  const file = await open(recordPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > MAX_PROJECT_RECORD_BYTES) return undefined;
+    const buffer = Buffer.alloc(stat.size + 1);
+    const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
+    const current = await lstat(recordPath);
+    if (bytesRead !== stat.size || current.dev !== stat.dev || current.ino !== stat.ino
+      || current.size !== stat.size || current.mtimeMs !== stat.mtimeMs) return undefined;
+    const parsed = ActiveFolderProjectSchema.safeParse(JSON.parse(buffer.subarray(0, bytesRead).toString("utf8")));
+    if (!parsed.success) return undefined;
+    const project = parsed.data;
+    // A legacy record outside the fixed Project roots is a folder unless it points to a Git remote.
+    const isFolder = project.kind === "folder" || (!project.kind && !project.remote && !project.github);
+    if (isFolder && project.id === identity.id && project.slug === identity.slug
+      && project.ownerScope.id === manifest.actorId && project.localPath === requested) return home;
+    return undefined;
+  } finally {
+    await file.close();
+  }
+}
+
 /**
  * Validates the manifest's mount sources against the host before launch:
  * absolute, under an allowed root, a real directory reached without symbolic
@@ -201,7 +261,7 @@ async function assertNoHardlinkedEntries(worktree: string): Promise<void> {
  */
 export async function validateSandboxMountSources(
   manifest: ScopeRuntimeSandboxManifest,
-  options: { allowedRoots: readonly string[] },
+  options: { allowedRoots: readonly string[]; managedPiProjectHome?: string },
 ): Promise<SandboxMountSources> {
   const requested = assertTrustedHostPath(manifest.worktree.hostPath);
   const roots = options.allowedRoots.map((root) => assertTrustedHostPath(root));
@@ -216,16 +276,21 @@ export async function validateSandboxMountSources(
       throw error;
     }
   }))).filter((root): root is string => root !== undefined);
-  const allowedRoot = canonicalRoots.find((root) => requested === root || requested.startsWith(`${root}${sep}`));
+  const allowedRoot = canonicalRoots.find((root) => requested === root || requested.startsWith(`${root}${sep}`))
+    ?? (options.managedPiProjectHome && manifest.registeredProject
+      ? await registeredFolderHome(manifest, requested, options.managedPiProjectHome) : undefined);
   if (!allowedRoot) throw new Error("Sandbox worktree is outside the allowed roots");
   await assertNoSymlinkComponents(requested);
   const canonical = await realpath(requested);
   if (canonical !== requested) throw new Error("Sandbox worktree path is not canonical");
-  const entry = await lstat(canonical);
+  const entry = await lstat(canonical, { bigint: true });
   if (!entry.isDirectory()) throw new Error("Sandbox worktree is not a directory");
   await assertNotSwappable(canonical, allowedRoot);
   await assertNoHardlinkedEntries(canonical);
-  return { worktreeHostPath: canonical };
+  return {
+    worktreeHostPath: canonical,
+    ...(options.managedPiProjectHome ? { workspaceIdentity: `${entry.dev}:${entry.ino}` } : {}),
+  };
 }
 
 export { SCOPE_RUNTIME_PROFILE_LIMITS };

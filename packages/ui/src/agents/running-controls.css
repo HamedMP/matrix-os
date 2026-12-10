@@ -1,0 +1,5 @@
+/* 3c.1 Group by (Figma 3039:4922): sunken track, 2 px inset; the chosen mode is a raised chip. */
+.agents-group-by { display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: var(--studio-radius-md); background: var(--studio-action-secondary); }
+.agents-group-by > .st-btn[data-size] { height: 24px; padding: 0 10px; border: 0; border-radius: var(--studio-radius-sm); background: transparent; color: var(--studio-text-muted); font: var(--studio-text-small-medium); letter-spacing: var(--studio-text-small-medium-tracking, normal); box-shadow: none; }
+.agents-group-by > .st-btn[aria-pressed="true"] { background: var(--studio-surface-raised); color: var(--studio-text-primary); box-shadow: var(--studio-shadow-card); }
+.agents-group-by > .st-btn[aria-pressed="false"]:hover:not(:disabled) { background: transparent; color: var(--studio-text-primary); }

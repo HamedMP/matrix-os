@@ -1,0 +1,64 @@
+/* Figma 5.12 Mid-run controls `3067:21821`.
+   Steer now / Queue switch (`3067:22234`): segmented on the sunken surface, the chosen option raised; caption muted. */
+.st-steer-switch { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.st-steer-segmented {
+  display: inline-flex; flex: 0 0 auto; gap: 2px; padding: 2px;
+  border: 1px solid var(--studio-border-default, #e5e5e5); border-radius: var(--studio-radius-md, 8px);
+  background: var(--studio-surface-sunken, #fafafa);
+}
+.st-steer-option {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; white-space: nowrap; cursor: pointer;
+  border: 1px solid transparent; border-radius: 6px; background: none;
+  font: 400 12px/16px var(--studio-font-sans, inherit); color: var(--studio-text-muted, #696969);
+}
+.st-steer-option[aria-checked="true"] {
+  background: var(--studio-surface-raised, #fff); border-color: var(--studio-border-default, #e5e5e5);
+  color: var(--studio-text-primary, #0a0a0a); font-weight: 500;
+}
+.st-steer-option:disabled { cursor: default; opacity: 0.45; }
+/* The "|" between the two choices and the "·" before the caption (Figma 5.12's one-line hint). */
+.st-steer-divider {
+  display: inline-flex; align-items: center; white-space: pre;
+  font: 400 12px/16px var(--studio-font-sans, inherit); color: var(--studio-text-muted, #696969);
+}
+.st-steer-option:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--accent, #2563eb)); outline-offset: var(--studio-focus-offset, 1px); }
+.st-steer-caption {
+  flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: 400 12px/16px var(--studio-font-sans, inherit); color: var(--studio-text-muted, #696969);
+}
+
+/* Queued turns (QueuedTurnsPanel) in Studio, `3067:22142`: a sunken card 40 px inside the composer, 12 px above it,
+   "Queued after this turn N" head, raised 30 px rows with ⋮⋮, label, Steer now and ×. The classic attached card
+   stays outside Studio; !important beats the panel's inline classic colours. */
+.st-queue-head { display: none; }
+[data-studio-active] .st-queue {
+  margin: 0 40px 12px !important; padding: 8px; display: flex; flex-direction: column; gap: 4px;
+  border-radius: 10px !important; border-color: var(--studio-border-default) !important;
+  background: var(--studio-surface-sunken) !important; box-shadow: none !important;
+}
+[data-studio-active] .st-queue-head {
+  display: flex; align-items: baseline; gap: 6px; padding: 2px 4px; white-space: nowrap;
+  font: var(--studio-text-small-medium, 500 12px/16px var(--studio-font-sans, inherit)); color: var(--studio-text-muted);
+}
+[data-studio-active] .st-queue-count { font: 400 11px/14px var(--studio-font-mono, ui-monospace, monospace); color: var(--studio-text-faint); }
+[data-studio-active] .st-queue-list { display: flex; flex-direction: column; gap: 4px; }
+[data-studio-active] .st-queue-list > * + * { border-top-width: 0; }
+[data-studio-active] .st-queue-row {
+  min-height: 30px; height: 30px; gap: 8px; padding: 0 8px;
+  border: 1px solid var(--studio-border-default); border-radius: 6px; background: var(--studio-surface-raised);
+}
+[data-studio-active] .st-queue-row[data-drag-target="true"] { background: var(--studio-surface-hover); }
+[data-studio-active] .st-queue-label { font: 400 12px/16px var(--studio-font-sans, inherit) !important; color: var(--studio-text-primary) !important; }
+[data-studio-active] .st-queue-grip { width: 14px; height: 24px; color: var(--studio-text-faint) !important; }
+[data-studio-active] .st-queue-grip svg { width: 12px; height: 12px; }
+[data-studio-active] .st-queue-steer {
+  height: 24px; padding: 0 8px; border-radius: var(--studio-radius-md, 8px);
+  font: var(--studio-text-small-medium, 500 12px/16px var(--studio-font-sans, inherit)); letter-spacing: 0.12px;
+  color: var(--studio-text-primary) !important;
+}
+[data-studio-active] .st-queue-icon { width: 24px; height: 24px; border-radius: var(--studio-radius-md, 8px); color: var(--studio-text-muted) !important; }
+[data-studio-active] .st-queue-icon svg { width: 14px; height: 14px; }
+[data-studio-active] :is(.st-queue-steer, .st-queue-icon, .st-queue-grip):hover:not(:disabled) { background: var(--studio-surface-hover); }
+[data-studio-active] :is(.st-queue-steer, .st-queue-icon, .st-queue-grip):focus-visible {
+  outline: var(--studio-focus-outline, 2px solid var(--accent)); outline-offset: var(--studio-focus-offset); box-shadow: none;
+}

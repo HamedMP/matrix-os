@@ -87,6 +87,7 @@ into a running `claude` session. Each person's keystrokes reach the PTY in arriv
 order. Avatars show who is typing. The pane header names who pressed Enter last
 ("Yuhan pressed Enter · 5s ago"); the content-free marks carry the output
 position so a later change can draw them as gutter decorations.
+The gutter design uses “Yuhan ↵” at the associated output position.
 *Check:* both prompts reach the agent; both clients show the same marks.
 
 **J4 Viewer is read-only (P1).** Sam (viewer) watches. Sam's input UI is disabled.

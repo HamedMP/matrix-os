@@ -2,6 +2,8 @@ import { z } from "zod/v4";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import {
+  CHAT_EXPECTED_TARGET_HEADER,
+  encodeChatExpectedTargetHeader,
   ProviderHarnessInstanceSchema,
   ProviderSettingsMutationResponseSchema,
   ProviderSettingsSnapshotSchema,
@@ -95,6 +97,7 @@ function createApp(options: {
   getSnapshot?: () => Promise<ProviderSettingsSnapshot>;
   mutate?: (input: ProviderSettingsMutation) => Promise<ProviderSettingsMutationResponse>;
   getPrincipal?: () => unknown;
+  canAccessUpstreamPreference?: () => boolean;
 } = {}) {
   const getSnapshot = vi.fn(options.getSnapshot ?? (async () => snapshot));
   const mutate = vi.fn(options.mutate ?? (async () => ({
@@ -106,11 +109,98 @@ function createApp(options: {
   app.route("/api/ai", createProviderSettingsRoutes({
     store: { getSnapshot, mutate },
     getPrincipal,
+    ...(options.canAccessUpstreamPreference
+      ? { canAccessUpstreamPreference: options.canAccessUpstreamPreference }
+      : {}),
   }));
   return { app, getSnapshot, mutate, getPrincipal };
 }
 
 describe("provider settings routes", () => {
+  it("writes provider configuration only on the computer and owner the bound Settings page displayed", async () => {
+    const { app, mutate } = createApp();
+    const target = { ownerId: "owner_123", machineId: "node-mac", runtimeSlot: "owned-1234abcd" };
+    const send = (header: string) => app.request("/api/ai/provider-settings/actions", {
+      method: "POST", headers: { "content-type": "application/json", [CHAT_EXPECTED_TARGET_HEADER]: header },
+      body: JSON.stringify({ type: "set_harness_enabled", harnessInstanceId: "harness_pi", enabled: true,
+        expectedRevision: 0, idempotencyKey: "enable_pi" }),
+    });
+    vi.stubEnv("MATRIX_MACHINE_ID", target.machineId);
+    vi.stubEnv("MATRIX_RUNTIME_SLOT", target.runtimeSlot);
+    try {
+      for (const mismatch of [{ ownerId: "other" }, { machineId: "main" }, { runtimeSlot: "primary" }]) {
+        expect((await send(encodeChatExpectedTargetHeader({ ...target, ...mismatch }))).status).toBe(409);
+      }
+      expect((await send("invalid!")).status).toBe(400);
+      vi.stubEnv("MATRIX_MACHINE_ID", "");
+      expect((await send(encodeChatExpectedTargetHeader(target))).status).toBe(503);
+      expect(mutate).not.toHaveBeenCalled();
+      vi.stubEnv("MATRIX_MACHINE_ID", target.machineId);
+      expect((await send(encodeChatExpectedTargetHeader(target))).status).toBe(200);
+      expect(mutate).toHaveBeenCalledOnce();
+    } finally { vi.unstubAllEnvs(); }
+  });
+  it("negotiates the upstream field and mutation together for mixed-version clients", async () => {
+    const preferenceSnapshot: ProviderSettingsSnapshot = {
+      ...snapshot,
+      supportedActions: [...snapshot.supportedActions, "set_gateway_upstream"],
+      upstreamPreference: {
+        selectedUpstream: "aws_bedrock", effectiveUpstream: "aws_bedrock",
+        effectiveBedrockModelIds: ["anthropic/claude-opus-5"], revision: 2,
+        updatedAt: "2026-08-30T09:59:00.000Z", validThrough: "2026-09-30T00:00:00.000Z",
+      },
+    };
+    const { app, mutate } = createApp({ getSnapshot: async () => preferenceSnapshot,
+      mutate: async () => ({ kind: "snapshot", snapshot: preferenceSnapshot }),
+      canAccessUpstreamPreference: () => true });
+    const legacy = await (await app.request("/api/ai/provider-settings")).json();
+    expect(legacy).not.toHaveProperty("upstreamPreference");
+    expect(legacy.supportedActions).not.toContain("set_gateway_upstream");
+    const modern = await (await app.request("/api/ai/provider-settings?includeUpstreamPreference=true")).json();
+    expect(modern.upstreamPreference).toEqual(preferenceSnapshot.upstreamPreference);
+    expect(modern.supportedActions).toContain("set_gateway_upstream");
+    const request = { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "set_gateway_upstream", selectedUpstream: "cloudflare",
+        expectedRevision: 0, expectedUpstreamRevision: 2, idempotencyKey: "preference" }) };
+    const mutated = await (await app.request("/api/ai/provider-settings/actions?includeUpstreamPreference=true", request)).json();
+    expect(mutated.snapshot.upstreamPreference).toEqual(preferenceSnapshot.upstreamPreference);
+    mutate.mockClear();
+    expect((await app.request("/api/ai/provider-settings/actions?includeUpstreamPreference=maybe", request)).status).toBe(400);
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
+  it("hides and rejects the owner preference for authenticated runtime guests", async () => {
+    const preferenceSnapshot: ProviderSettingsSnapshot = {
+      ...snapshot,
+      supportedActions: [...snapshot.supportedActions, "set_gateway_upstream"],
+      upstreamPreference: {
+        selectedUpstream: "aws_bedrock", effectiveUpstream: "aws_bedrock",
+        effectiveBedrockModelIds: ["anthropic/claude-opus-5"], revision: 2,
+        updatedAt: "2026-08-30T09:59:00.000Z", validThrough: "2026-09-30T00:00:00.000Z",
+      },
+    };
+    const { app, mutate } = createApp({ getSnapshot: async () => preferenceSnapshot,
+      mutate: async () => ({ kind: "snapshot", snapshot: preferenceSnapshot }),
+      getPrincipal: () => ({ userId: "reviewer_123" }), canAccessUpstreamPreference: () => false });
+
+    const read = await (await app.request(
+      "/api/ai/provider-settings?includeUpstreamPreference=true",
+    )).json();
+    expect(read).not.toHaveProperty("upstreamPreference");
+    expect(read.supportedActions).not.toContain("set_gateway_upstream");
+    const response = await app.request(
+      "/api/ai/provider-settings/actions?includeUpstreamPreference=true",
+      { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ type: "set_gateway_upstream", selectedUpstream: "cloudflare",
+          expectedRevision: 0, expectedUpstreamRevision: 2, idempotencyKey: "guest-preference" }) },
+    );
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({
+      error: { code: "not_found", message: "Provider settings item was not found." },
+    });
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
   it("negotiates atomic connection support without changing legacy snapshot responses", async () => {
     const enabledIntent: ProviderSettingsSnapshot = {
       ...snapshot,
@@ -197,6 +287,19 @@ describe("provider settings routes", () => {
     getSnapshot.mockClear();
     expect((await app.request("/api/ai/provider-settings?refresh=maybe")).status).toBe(400);
     expect(getSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("only opts into disabled OpenCode model discovery from the owner's explicit harness inventory request", async () => {
+    const getSnapshot = vi.fn(async () => structuredClone(snapshot));
+    const routes = (owner: boolean) => createProviderSettingsRoutes({ store: { getSnapshot, mutate: vi.fn() },
+      getPrincipal: () => ({ userId: "owner_123" }), canReadNativeAccountMetadata: () => owner, harnessDiscoveryEnabled: async () => true });
+    const owner = routes(true);
+    expect((await owner.request("/provider-settings?refresh=true")).status).toBe(200);
+    expect(getSnapshot).toHaveBeenLastCalledWith({ refresh: true, includeNativeAccountMetadata: true, recoverNativeConnection: true });
+    expect((await owner.request("/provider-settings?includeHarnessDiscovery=true")).status).toBe(200);
+    expect(getSnapshot).toHaveBeenLastCalledWith(expect.objectContaining({ includeDisabledOpenCodeDiscovery: true }));
+    expect((await routes(false).request("/provider-settings?includeHarnessDiscovery=true")).status).toBe(200);
+    expect(getSnapshot).toHaveBeenLastCalledWith({ refresh: false });
   });
 
   it("validates each revisioned action before mutation", async () => {
@@ -429,4 +532,54 @@ describe("provider Settings reserved-credit negotiation", () => {
     expect(f.getSnapshot).not.toHaveBeenCalled();
     expect(f.mutate).not.toHaveBeenCalled();
   });
+});
+
+it("returns detailed allowance windows only on an owner-negotiated Settings read", async () => {
+  const windows = [{ id: "seven_day", label: "Weekly", usedBasisPoints: 1200, resetsAt: null }];
+  const value = structuredClone(snapshot);
+  value.accessSources[0]!.usage = { kind: "subscription_allowance", authority: "provider_allowance", state: "current",
+    scope: "account", usedBasisPoints: 1200, resetsAt: null, asOf: snapshot.refreshedAt, windows };
+  let owner = true;
+  const app = createProviderSettingsRoutes({ store: {getSnapshot: async () => structuredClone(value),
+    mutate: async () => ({kind: "snapshot", snapshot: value})}, getPrincipal: () => ({userId: "owner"}),
+    canReadNativeAccountMetadata: () => owner });
+  const read = async (query: string) => (await (await app.request("/provider-settings" + query)).json()).accessSources[0].usage;
+  expect(await read("")).not.toHaveProperty("windows");
+  expect(await read("?includeAllowanceWindows=true")).toHaveProperty("windows", windows);
+  expect((await app.request("/provider-settings?includeAllowanceWindows=all")).status).toBe(400);
+  owner = false;
+  expect(await read("?includeAllowanceWindows=true")).not.toHaveProperty("windows");
+});
+
+it("shows today's settled Matrix credit only to an owner requesting the daily reading", async () => {
+  const funded = structuredClone(snapshot);
+  Object.assign(funded.accessSources[0]!.usage, { spentTodayMicrousd: 600 });
+  let owner = true;
+  const routes = createProviderSettingsRoutes({
+    store: { getSnapshot: async () => funded, mutate: vi.fn() },
+    getPrincipal: () => ({ userId: "owner_123" }), canReadNativeAccountMetadata: () => owner,
+  });
+  const usage = async (query: string) => (await (await routes.request("/provider-settings" + query)).json()).accessSources[0].usage;
+  expect(await usage("")).not.toHaveProperty("spentTodayMicrousd");
+  expect(await usage("?includeDailyCreditSpend=true")).toHaveProperty("spentTodayMicrousd", 600);
+  owner = false;
+  expect(await usage("?includeDailyCreditSpend=true")).not.toHaveProperty("spentTodayMicrousd");
+  expect((await routes.request("/provider-settings?includeDailyCreditSpend=all")).status).toBe(400);
+});
+
+it("negotiates owner OpenAI metadata on both read and mutation responses", async () => {
+ const connection = { connectionId: "matrix_openai_api" as const, providerId: "openai" as const, executionKind: "direct_pi" as const, billingKind: "api_key" as const,
+ revision: 0, enabled: false, credentialGeneration: null, sourceCredentialGeneration: null, state: "disconnected" as const,
+ models: [], actions: ["connect" as const], checkedAt: null, staleAfter: null, supports: { rootChat: true, recipeBots: true } };
+ const value = { ...snapshot, matrixOpenAiConnection: connection };
+ const app = createProviderSettingsRoutes({store: { getSnapshot: async () => value, mutate: async () => ({kind: "snapshot", snapshot: value}) }, getPrincipal: () => ({userId: "owner"}), canReadNativeAccountMetadata: () => true});
+ const legacy = await (await app.request("/provider-settings")).json();
+ expect(legacy).not.toHaveProperty("matrixOpenAiConnection");
+ expect(z.object(Object.fromEntries(Object.entries(ProviderSettingsSnapshotSchema.shape).filter(([key]) => key !== "matrixOpenAiConnection"))).strict().safeParse(legacy).success).toBe(true);
+ expect((await (await app.request("/provider-settings?includeMatrixOpenAiConnection=true")).json()).matrixOpenAiConnection).toEqual(connection);
+ expect((await app.request("/provider-settings?includeMatrixOpenAiConnection=invalid")).status).toBe(400);
+ const body = {type: "set_gateway_budget", expectedRevision: 0, idempotencyKey: "openai-projection", monthlyBudgetMicrousd: 0};
+ const request = {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)};
+ expect((await (await app.request("/provider-settings/actions", request)).json()).snapshot).not.toHaveProperty("matrixOpenAiConnection");
+ expect((await (await app.request("/provider-settings/actions?includeMatrixOpenAiConnection=true", request)).json()).snapshot.matrixOpenAiConnection).toEqual(connection);
 });

@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -122,9 +123,42 @@ describe("desktop release workflows", () => {
     ) as { scripts: Record<string, string> };
     const brandBuild = "pnpm --dir .. --filter @matrix-os/brand build";
 
-    expect(desktopPackage.scripts.dev).toBe(`${brandBuild} && electron-vite dev`);
-    expect(desktopPackage.scripts.build).toBe(`${brandBuild} && electron-vite build`);
+    expect(desktopPackage.scripts.dev).toBe(`${brandBuild} && install-electron --no && electron-vite dev`);
+    // Brand first, then the bundle, then the guard that fails a build whose main entry came out empty (0c770f3b6d).
+    expect(desktopPackage.scripts.build).toBe(`${brandBuild} && electron-vite build && node scripts/check-main-build.mjs`);
     expect(desktopPackage.scripts.package).toBe("pnpm run build && electron-builder --mac --publish never");
+  });
+
+  // Electron 42+ downloads its binary on first launch, but electron-vite reads
+  // the binary path directly and fails after a clean install without it.
+  it("provisions the Electron binary before every electron-vite launch", () => {
+    const desktopPackage = JSON.parse(
+      readFileSync(join(root, "desktop/package.json"), "utf8"),
+    ) as { scripts: Record<string, string> };
+
+    for (const [name, script] of Object.entries(desktopPackage.scripts)) {
+      const launch = script.search(/electron-vite (dev|preview)/);
+      if (launch === -1) continue;
+      const provision = script.indexOf("install-electron --no &&");
+      expect(provision, `${name} provisions Electron`).toBeGreaterThanOrEqual(0);
+      expect(provision, `${name} provisions Electron first`).toBeLessThan(launch);
+    }
+    expect(desktopPackage.scripts.preview).toBe("install-electron --no && electron-vite preview");
+  });
+
+  // Both lanes load Electron from parallel test files, and concurrent lazy
+  // downloads corrupt the shared dist directory.
+  it("provisions the Electron binary before E2E tests in every CI lane", () => {
+    const workflow = parse(readFileSync(join(root, ".github/workflows/ci.yml"), "utf8")) as {
+      jobs: Record<string, { steps?: { name?: string; if?: string; run?: string }[] }>;
+    };
+    const jobs = Object.values(workflow.jobs).filter((job) => job.steps?.some((step) => step.run?.includes("test:e2e:run")));
+    expect(jobs).toHaveLength(1);
+    const steps = jobs[0]!.steps!;
+    const install = steps.findIndex((step) => step.run?.includes("install-electron --no"));
+    expect(install).toBeGreaterThanOrEqual(0);
+    expect(install).toBeLessThan(steps.findIndex((step) => step.run?.includes("test:e2e:run")));
+    expect(steps[install]!.if).toBe("needs.changes.outputs.should_run == 'true'");
   });
 
   it("lets the mac matrix arch control electron-builder outputs", () => {
@@ -251,14 +285,16 @@ describe("desktop release workflows", () => {
   it("bundles runtime source dependencies into the Electron main process", () => {
     const config = readFileSync(join(root, "desktop/electron.vite.config.ts"), "utf8");
     const bundledMainDependencies = config.match(/main: \{[\s\S]*?externalizeDepsPlugin\(\{ exclude: \[([^\]]+)\]/)?.[1];
-    const bundledPreloadDependencies = config.match(
-      /externalizeDepsPlugin\(\{ exclude: \["zod", "@matrix-os\/contracts"\] \}\)/g,
-    );
+    const bundledPreloadDependencies = config.match(/preload: \{[\s\S]*?externalizeDepsPlugin\(\{ exclude: \[([^\]]+)\]/)?.[1];
 
-    for (const dependency of ["zod", "@matrix-os/contracts", "@matrix-os/ui", "@finnaai/matrix"]) {
+    for (const dependency of ["zod", "@matrix-os/contracts", "@matrix-os/herdr-core-client", "@matrix-os/ui", "@finnaai/matrix"]) {
       expect(bundledMainDependencies).toContain(`"${dependency}"`);
     }
-    expect(bundledPreloadDependencies).toHaveLength(1);
+    // The sandboxed preload reaches herdr-core-client's runtime schemas through
+    // operator-bridge -> ipc-contract -> local-terminals, and cannot require it.
+    for (const dependency of ["zod", "@matrix-os/contracts", "@matrix-os/herdr-core-client"]) {
+      expect(bundledPreloadDependencies).toContain(`"${dependency}"`);
+    }
   });
 
   it("keeps native macOS window controls in the reserved titlebar region", () => {
@@ -467,6 +503,43 @@ describe("desktop release workflows", () => {
       const merged = readFileSync(join(dir, "latest-mac.yml"), "utf8");
       expect(merged.indexOf("url: arm64.zip")).toBeLessThan(merged.indexOf("url: x64.zip"));
       expect(merged).toContain("path: arm64.zip");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("publishes the Darwin OS floor in merged mac manifests so older macOS clients skip the update", () => {
+    // Compare with the semver copy the pinned electron-updater itself uses.
+    const desktopRequire = createRequire(join(root, "desktop/package.json"));
+    const { lt } = createRequire(desktopRequire.resolve("electron-updater"))("semver") as { lt(a: string, b: string): boolean };
+    const dir = mkdtempSync(join(tmpdir(), "matrix-desktop-release-"));
+    try {
+      for (const arch of ["arm64", "x64"]) {
+        writeFileSync(
+          join(dir, `${arch}-mac.yml`),
+          `version: 1.2.3\nfiles:\n  - url: ${arch}.zip\n    sha512: ${arch}\n    size: 1\npath: ${arch}.zip\nsha512: ${arch}\n`,
+        );
+        writeFileSync(
+          join(dir, `${arch}-canary-mac.yml`),
+          `version: 1.2.4-canary.1\nfiles:\n  - url: c-${arch}.zip\n    sha512: c-${arch}\n    size: 1\npath: c-${arch}.zip\nsha512: c-${arch}\nminimumSystemVersion: 1.0.0\n`,
+        );
+      }
+      const script = join(root, ".github/actions/merge-mac-manifests/merge-mac-manifests.mjs");
+      execFileSync(process.execPath, [script], { env: { ...process.env, INPUT_DIRECTORY: dir } });
+      execFileSync(process.execPath, [script], {
+        env: { ...process.env, INPUT_DIRECTORY: dir, INPUT_OUTPUT: "canary-mac.yml", INPUT_CHANNEL: "canary" },
+      });
+
+      const builder = parse(readFileSync(join(root, "desktop/electron-builder.yml"), "utf8"));
+      const macosMajor = Number(String(builder.mac.minimumSystemVersion).split(".")[0]);
+      for (const name of ["latest-mac.yml", "canary-mac.yml"]) {
+        const manifest = parse(readFileSync(join(dir, name), "utf8"));
+        // electron-updater compares os.release() (the Darwin version) against this value.
+        expect(manifest.minimumSystemVersion).toBe(`${macosMajor + 9}.0.0`);
+        expect(lt("21.6.0", manifest.minimumSystemVersion)).toBe(true); // macOS 12 Monterey
+        expect(lt("22.1.0", manifest.minimumSystemVersion)).toBe(false); // macOS 13 Ventura
+        expect(manifest.files).toHaveLength(2);
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

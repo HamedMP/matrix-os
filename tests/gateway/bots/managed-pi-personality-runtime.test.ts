@@ -10,6 +10,12 @@ import type { ManagedPiRuntimeBinding } from "../../../packages/gateway/src/bots
 import type { ScopeRuntimeHost } from "../../../packages/gateway/src/scope-runtime-host/index.js";
 import type { CanonicalProviderRunInput } from "../../../packages/gateway/src/chat/provider-adapter.js";
 import { makeAiProviderSnapshot } from "../../fixtures/ai-provider-snapshot.js";
+import { createBotInputHistoryReader, type BotInputHistoryReader } from "../../../packages/gateway/src/bots/historical-input.js";
+import { ChatRepository } from "../../../packages/gateway/src/chat/repository.js";
+import type { ChatDatabase } from "../../../packages/gateway/src/chat/database.js";
+import type { Kysely } from "kysely";
+import { createBotStateDatabase, insertChat } from "./bot-state-support.js";
+import { admitSessionRun } from "./shared-session-run-support.js";
 
 let home: string;
 beforeEach(async () => { home = await mkdtemp(join(tmpdir(), "pi-soul-runtime-")); await mkdir(join(home, "system")); });
@@ -19,7 +25,7 @@ const defaults: CanonicalChatModelSelection = { instanceId: "matrix_pi_default",
 const custom: ChatRunContext = { version: 1, requestHash: "a".repeat(64), chats: [],
   agent: { id: "bot_0123456789abcdef", revision: 1, name: "Custom", instructions: "Custom instructions" } };
 
-function fixture(selection = defaults, isolated = false) {
+function fixture(selection = defaults, isolated = false, inputHistory?: BotInputHistoryReader) {
   const snapshot = makeAiProviderSnapshot();
   const funded = resolveManagedPiRoute(snapshot, defaults);
   const resolved: ResolvedBotRoute = selection.instanceId === "matrix_pi_chatgpt_plan" ? {
@@ -44,6 +50,7 @@ function fixture(selection = defaults, isolated = false) {
       startRenewal: () => ({ stop: async () => undefined }) },
     host: { client: { runBot } } as unknown as ScopeRuntimeHost,
     providers: { getSnapshot: async () => snapshot }, personality: { homePath: home, runtimeOwnerId: "user_owner" },
+    homePath: home, expectedOwnerId: "user_owner", inputHistory,
     chatgptPlan: { resolve: async () => resolved } as never, matrixAnthropic: { resolve: async () => resolved } as never,
     ...(isolated ? { isolatedChat: {
       select: () => true, targets: () => true,
@@ -96,11 +103,23 @@ it("does not load the owner's personality for custom Agent turns", async () => {
   expect(f.spec()?.systemPrompt).toBe(MANAGED_PI_BASE_PROMPT);
 });
 
-it("does not use the configured runtime owner's home for a foreign admitted owner", async () => {
+it("dispatches an admitted foreign owner's text with production history wiring without reading the host owner's home", async () => {
   await mkdir(soul());
-  const f = fixture();
-  expect((await f.start({ owner: { type: "personal", ownerId: "user_foreign" } })).at(-1)).toMatchObject({ outcome: "completed" });
-  expect(f.spec()?.systemPrompt).toBe(MANAGED_PI_BASE_PROMPT);
+  const { db, destroy } = await createBotStateDatabase({ migrate: false, routineAuthority: false });
+  const repository = new ChatRepository(db as unknown as Kysely<ChatDatabase>);
+  let f: ReturnType<typeof fixture> | undefined;
+  try {
+    await insertChat(db, "chat_soul", "user_foreign");
+    await admitSessionRun(db, "user_foreign", "chat_soul", "run_soul");
+    f = fixture(defaults, false, createBotInputHistoryReader(repository));
+    expect((await f.start({ owner: { type: "personal", ownerId: "user_foreign" }, turnId: "cturn_run_soul" })).at(-1))
+      .toMatchObject({ outcome: "completed" });
+    expect(f.runBot).toHaveBeenCalledOnce();
+    expect(f.spec()?.systemPrompt).toBe(MANAGED_PI_BASE_PROMPT);
+  } finally {
+    await f?.runtime.close();
+    await destroy();
+  }
 });
 
 it.each(["oversized", "directory", "symlink", "invalid"])("refuses %s SOUL before dispatch and logs only its category", async kind => {

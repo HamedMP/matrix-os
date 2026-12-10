@@ -12,6 +12,8 @@ import {
   findOpenOsViewDesktopSlot,
   normalizeOsViewDesktopAppPath,
   OsViewStateResponseSchema,
+  restoreTidiedOsViewDesktopIcons,
+  tidyShownOsViewDesktopIcons,
   type OsViewDesktopAddResult,
   type OsViewDesktopBounds,
 } from "@matrix-os/contracts";
@@ -65,6 +67,11 @@ export function defaultDesktopIcons(paths: readonly string[]): DesktopIconPlacem
   return icons;
 }
 
+export interface TidiedDesktopIcons {
+  previous: DesktopIconPlacement[];
+  tidied: DesktopIconPlacement[];
+}
+
 interface DesktopIconsState {
   icons: DesktopIconPlacement[];
   loaded: boolean;
@@ -74,6 +81,10 @@ interface DesktopIconsState {
   move(path: string, x: number, y: number, api: ApiClient): Promise<void>;
   remove(path: string, api: ApiClient): Promise<void>;
   add(path: string, api: ApiClient, bounds?: OsViewDesktopBounds): Promise<OsViewDesktopAddResult>;
+  /** Lines up the icons on screen in one saved change. Returns where they were and went, or null when it was not saved. */
+  tidy(api: ApiClient, bounds: OsViewDesktopBounds, shownPaths: ReadonlySet<string>): Promise<TidiedDesktopIcons | null>;
+  /** Undoes a tidy for the icons still where it put them; later moves and additions stay. */
+  restore(previous: DesktopIconPlacement[], tidied: DesktopIconPlacement[], api: ApiClient): Promise<boolean>;
 }
 
 let loadSequence = 0;
@@ -380,6 +391,18 @@ export const useDesktopIcons = create<DesktopIconsState>()((set, get) => ({
       ? { ...icon, x: Math.max(0, Math.min(MAX_COORDINATE, Math.round(x))), y: Math.max(0, Math.min(MAX_COORDINATE, Math.round(y))) }
       : icon);
     await applyOptimisticMutation(api, current, next, set);
+  },
+  tidy: async (api, bounds, shownPaths) => {
+    const current = get().icons;
+    const next = tidyShownOsViewDesktopIcons(current, shownPaths, bounds);
+    // Copied before the save, so a move made meanwhile is not taken for a tidied position.
+    const result = { previous: copyIcons(current), tidied: copyIcons(next) };
+    return await applyOptimisticMutation(api, current, next, set, true) ? result : null;
+  },
+  restore: async (previous, tidied, api) => {
+    const current = get().icons;
+    const next = restoreTidiedOsViewDesktopIcons(current, previous, tidied);
+    return await applyOptimisticMutation(api, current, next, set, true);
   },
   remove: async (path, api) => {
     const current = get().icons;

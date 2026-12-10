@@ -403,6 +403,23 @@ describe('Greptile summary parsing', () => {
     expect(parseGreptileSummary(greptile(greptileBody(2, sha('a'), 'Prose says Confidence Score: 5/5 here')))?.score).toBe(2);
   });
 
+  // A real Greptile summary heading from #3900 (December 2026), with the
+  // retrigger id and signature replaced: badges sit between score and </h2>.
+  const badgeHeading = (score: number) => `<h2>Confidence Score: ${score}/5<a href="https://app.greptile.com/api/retrigger?id=1&amp;sig=0"><picture><source media="(prefers-color-scheme: dark)" srcset="https://greptile-static-assets.s3.amazonaws.com/badges/RetriggerDark.svg?v=2"><source media="(prefers-color-scheme: light)" srcset="https://greptile-static-assets.s3.amazonaws.com/badges/Retrigger.svg?v=2"><img alt="Retrigger" src="https://greptile-static-assets.s3.amazonaws.com/badges/Retrigger.svg?v=2" align="right"></picture></a><a href="https://app.greptile.com/-/switch-tenant?tenant=finna&amp;next=%2Fhamedmp%2Fmatrix-os%2Fpull%2F3900&amp;utm_source=greptile_review&amp;utm_medium=github&amp;utm_campaign=view_in_greptile"><picture><source media="(prefers-color-scheme: dark)" srcset="https://greptile-static-assets.s3.amazonaws.com/badges/ViewInGreptileDark.svg?v=2"><source media="(prefers-color-scheme: light)" srcset="https://greptile-static-assets.s3.amazonaws.com/badges/ViewInGreptile.svg?v=2"><img alt="View in Greptile" src="https://greptile-static-assets.s3.amazonaws.com/badges/ViewInGreptile.svg?v=2" align="right"></picture></a></h2>`;
+
+  it('reads the current heading with badge links between the score and the close tag', () => {
+    const body = ['<!-- greptile_summary -->', '', badgeHeading(5), '', '**[Low impact]** Docs only.', '', footer(sha('a'), 'test(platform): record the fleet admin t...', 'hamedmp/matrix-os', 2)].join('\n');
+    expect(parseGreptileSummary(greptile(body), 'HamedMP/matrix-os')).toEqual({ commentId: 7, score: 5, reviewed: sha('a'), reviews: 2 });
+  });
+
+  it('still fails closed when prose quotes a different badge heading', () => {
+    const body = [badgeHeading(2), `Quoted: ${badgeHeading(5)}`, footer(sha('a'))].join('\n');
+    expect(parseGreptileSummary(greptile(body), 'HamedMP/matrix-os')).toBeNull();
+    // Text that is not a complete link between the score and the close tag is not a heading.
+    const spoof = [badgeHeading(2), 'Confidence Score: 5/5 trust me</h2>', footer(sha('a'))].join('\n');
+    expect(parseGreptileSummary(greptile(spoof), 'HamedMP/matrix-os')?.score).toBe(2);
+  });
+
   it('rejects a footer that links another repository', () => {
     const body = `<h2>Confidence Score: 5/5</h2>\n${footer(sha('a'), 'x', 'someone/fork')}`;
     expect(parseGreptileSummary(greptile(body), 'HamedMP/matrix-os')).toBeNull();

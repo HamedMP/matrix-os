@@ -1,3 +1,4 @@
+import { sanitizeClaimedSlackParts } from "../slack/stored-request.js";
 import { assertPrivateRoutineRequest, hasNonPrivateChatScope, cancelNonPrivateRoutineQueue } from "./private-routine-authority.js";
 import { listQueuedChatCandidates } from "./queued-chat-candidates.js";
 import {associateAdmittedDriveChat} from "./drive-project-database.js";
@@ -878,6 +879,7 @@ export class ChatQueueRepository {
   async claimNext(
     ownerInput: ChatOwner,
     input: ClaimNextQueuedTurnInput,
+    mayClaim?: () => boolean,
   ): Promise<ClaimedQueuedTurn | null> {
     const owner = CanonicalOwnerScopeSchema.parse(ownerInput);
     const chatId = CanonicalChatIdSchema.parse(input.chatId);
@@ -1111,7 +1113,8 @@ export class ChatQueueRepository {
         .where("queued_turn_id", "=", candidate.id)
         .where("status", "=", "pending")
         .executeTakeFirst();
-      if (pendingSteer) return null;
+      // Recheck with the chat row locked in case a rewind began while this claim waited for the DB.
+      if (pendingSteer || mayClaim?.() === false) return null;
       const row = await trx.updateTable("chat_queued_turns").set({
         status: "claimed",
         updated_at: claimedAt,
@@ -1121,8 +1124,9 @@ export class ChatQueueRepository {
         .returningAll()
         .executeTakeFirst();
       if (!row) return null;
-      const queuedTurn = toQueuedTurn(row);
-      const parts = CanonicalChatQueuedTurnSchema.shape.parts.parse(parseJson(row.parts));
+      const storedTurn = toQueuedTurn(row);
+      const parts = await sanitizeClaimedSlackParts(trx, row, chat.owner_id, storedTurn.parts);
+      const queuedTurn = { ...storedTurn, parts };
       const selection = CanonicalChatModelSelectionSchema.parse(parseJson(row.selection));
       const capabilitySnapshot = CanonicalChatRunSchema.shape.capabilitySnapshot.parse(parseJson(row.capability_snapshot));
       const message = CanonicalChatMessageSchema.parse({
@@ -1232,6 +1236,7 @@ export class ChatQueueRepository {
       await trx.updateTable("chat_queued_turns").set({
         claimed_turn_id: turn.id,
         claimed_run_id: run.id,
+        ...(parts === storedTurn.parts ? {} : { parts: jsonb(parts) }),
       }).where("id", "=", row.id).where("status", "=", "claimed").executeTakeFirstOrThrow();
       await trx.updateTable("chat_queued_turns").set({
         position: sql<number>`position - 1`,
@@ -1243,6 +1248,7 @@ export class ChatQueueRepository {
         && sharedScope?.parent_scope_id != null;
       const updatedChat = await trx.updateTable("chats").set({
         revision,
+        last_turn_revision: revision,
         message_count: sql<number>`message_count + 1`,
         ...(!run.context?.agent ? {
           current_selection: jsonb(selection),

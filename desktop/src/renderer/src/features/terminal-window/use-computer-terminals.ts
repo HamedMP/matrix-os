@@ -4,7 +4,7 @@ import { resetAttachManager } from "../terminal/terminal-runtime";
 import { onEvent } from "../../lib/operator";
 import { useConnection } from "../../stores/connection";
 import {
-  createComputerTab, listComputerTabs, terminalsFailure,
+  createComputerTab, createFailure, listComputerTabs, terminalsFailure, type ComputerCreateFailure,
   type ComputerTerminalTab, type ComputerTerminalsFailure,
 } from "./computer-terminals";
 
@@ -25,7 +25,7 @@ export function useComputerTerminals(platformHost: string | null, sessionKey: st
   const [active, setActive] = useState<ActiveTerminal | null>(null);
   const [creating, setCreating] = useState<string | null>(null);
   // The computer whose last "New terminal" did not take effect.
-  const [createFailed, setCreateFailed] = useState<string | null>(null);
+  const [createFailed, setCreateFailed] = useState<{ slot: string; failure: ComputerCreateFailure } | null>(null);
   const generations = useRef<Record<string, number>>({});
   const boundSlot = useRef<string | null>(null);
   // Counts signed-in sessions seen by this hook. Work started in one session
@@ -114,7 +114,9 @@ export function useComputerTerminals(platformHost: string | null, sessionKey: st
     setCreating(slot);
     setCreateFailed(null);
     try {
-      const refKey = await createComputerTab(client.forRuntime(slot), "Terminal");
+      const listing = terminals[slot];
+      const taken = listing?.status === "ready" ? listing.tabs.map((tab) => tab.name) : [];
+      const refKey = await createComputerTab(client.forRuntime(slot), undefined, taken);
       if (!current()) return;
       await load(slot);
       // Signed out, or signed in as someone else, while the computer answered:
@@ -131,13 +133,15 @@ export function useComputerTerminals(platformHost: string | null, sessionKey: st
       if (terminalsFailure(error) === "reconnect") {
         setTerminals((existing) => ({ ...existing, [slot]: { status: "failed", reason: "reconnect" } }));
       } else {
-        setCreateFailed(slot);
+        const failure = createFailure(error);
+        console.warn("[terminal-window] tab create failure:", failure.kind, "status" in failure ? failure.status : "");
+        setCreateFailed({ slot, failure });
       }
     } finally {
       // The session change already cleared this; do not clear the next session's.
       if (current()) setCreating(null);
     }
-  }, [client, creating, load, open]);
+  }, [client, creating, load, open, terminals]);
 
   // Showing something else (a local terminal) is a choice too: a cloud
   // terminal still being created must not replace it when it arrives.

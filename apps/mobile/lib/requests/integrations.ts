@@ -1,13 +1,17 @@
+import { parseIntegrationAttemptStatus, parseIntegrationConnectionMethod, type IntegrationAttemptStatus } from "@matrix-os/contracts";
 import { z } from "zod/v4";
+import { HOSTED_GATEWAY_URL } from "@/lib/hosted-origin";
+import { assertNativeCallbackTarget, MOBILE_INTEGRATIONS_REDIRECT_URI } from "@/lib/native-callback-target";
+export { MOBILE_INTEGRATIONS_REDIRECT_URI } from "@/lib/native-callback-target";
+import { GmailConnectionMethodSchema, GmailConnectionOptionsSchema, type GmailConnectionMethod, type GmailConnectionOptions } from "@matrix-os/contracts/integration-marketplace";
 
-import { buildGatewayRequestUrl, fetchAuthenticatedJson } from "@/lib/requests/http";
+import { buildGatewayRequestUrl, fetchAuthenticatedJson, fetchAuthenticatedResponse, type RequestToken } from "@/lib/requests/http";
 
 const INTEGRATIONS_UNAVAILABLE_ERROR = "Integrations unavailable. Try again.";
 const INTEGRATION_REFRESH_ERROR = "Could not refresh connection. Try again.";
 const INTEGRATION_DELETE_ERROR = "Could not delete connection. Try again.";
 const INTEGRATION_CONNECT_ERROR = "Could not start connection. Try again.";
 const INTEGRATION_SYNC_ERROR = "Could not sync connections. Try again.";
-export const MOBILE_INTEGRATIONS_REDIRECT_URI = "matrixos://integrations";
 const MAX_INTEGRATIONS = 100;
 const SERVICE_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const CONNECTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -36,15 +40,20 @@ const ConnectedIntegrationWireSchema = z.object({
   status: z.string().min(1).max(32),
   connected_at: z.string().min(1).max(64),
   last_used_at: z.string().max(64).nullable().optional(),
-}).transform((value) => ({
-  id: value.id,
-  service: value.service,
-  accountLabel: value.account_label,
-  accountEmail: value.account_email,
-  status: value.status,
-  connectedAt: value.connected_at,
-  lastUsedAt: value.last_used_at ?? null,
-}));
+  connection_method: z.unknown().optional(),
+}).transform((value) => {
+  const connectionMethod = parseIntegrationConnectionMethod(value.service, value.connection_method);
+  return {
+    id: value.id,
+    service: value.service,
+    accountLabel: value.account_label,
+    accountEmail: value.account_email,
+    status: value.status,
+    connectedAt: value.connected_at,
+    lastUsedAt: value.last_used_at ?? null,
+    ...(connectionMethod ? { connectionMethod } : {}),
+  };
+});
 
 const ConnectedIntegrationsSchema = z.union([
   z.array(ConnectedIntegrationWireSchema).max(MAX_INTEGRATIONS),
@@ -60,15 +69,19 @@ const RefreshConnectionResponseSchema = z.object({
 
 const DeleteConnectionResponseSchema = z.object({ ok: z.literal(true) });
 const ConnectIntegrationResponseSchema = z.object({
-  url: z.string().url().refine(isTrustedPipedreamConnectUrl),
+  url: z.string().max(4096).url().refine(isTrustedConnectUrl),
   service: z.string().regex(SERVICE_ID),
+  attemptId: z.uuid().optional(),
 });
 
-function isTrustedPipedreamConnectUrl(value: string): boolean {
+function isTrustedConnectUrl(value: string): boolean {
   try {
     const url = new URL(value);
-    return url.protocol === "https:"
-      && (url.hostname === "pipedream.com" || url.hostname.endsWith(".pipedream.com"));
+    if (url.protocol !== "https:" || url.username || url.password || url.hash) return false;
+    if (url.hostname === "pipedream.com" || url.hostname.endsWith(".pipedream.com")) return true;
+    return url.origin === HOSTED_GATEWAY_URL && url.pathname === "/auth/gmail"
+      && [...url.searchParams.keys()].length === 1
+      && /^[A-Za-z0-9_-]{43}$/.test(url.searchParams.get("state") ?? "");
   } catch {
     return false;
   }
@@ -82,7 +95,7 @@ export type IntegrationService = z.infer<typeof IntegrationServiceSchema>;
 export type ConnectedIntegration = z.output<typeof ConnectedIntegrationWireSchema>;
 
 export function fetchAvailableIntegrations(
-  clerkToken: string,
+  clerkToken: RequestToken,
   computerGatewayUrl: string,
 ): Promise<IntegrationService[]> {
   return fetchAuthenticatedJson({
@@ -94,7 +107,7 @@ export function fetchAvailableIntegrations(
 }
 
 export function fetchConnectedIntegrations(
-  clerkToken: string,
+  clerkToken: RequestToken,
   computerGatewayUrl: string,
 ): Promise<ConnectedIntegration[]> {
   return fetchAuthenticatedJson({
@@ -106,7 +119,7 @@ export function fetchConnectedIntegrations(
 }
 
 export async function refreshIntegrationConnection(
-  clerkToken: string,
+  clerkToken: RequestToken,
   computerGatewayUrl: string,
   connectionId: string,
 ): Promise<void> {
@@ -124,7 +137,7 @@ export async function refreshIntegrationConnection(
 }
 
 export async function deleteIntegrationConnection(
-  clerkToken: string,
+  clerkToken: RequestToken,
   computerGatewayUrl: string,
   connectionId: string,
 ): Promise<void> {
@@ -141,12 +154,30 @@ export async function deleteIntegrationConnection(
   });
 }
 
+export async function fetchGmailConnectionOptions(clerkToken: RequestToken, computerGatewayUrl: string): Promise<GmailConnectionOptions> {
+  return fetchAuthenticatedResponse({
+    url: integrationUrl(computerGatewayUrl, "/api/integrations/gmail/connection-options"),
+    token: clerkToken,
+    errorMessage: "Could not load Gmail connection options. Try again.",
+    expectedStatuses: [404],
+  }, async response => response.status === 404
+    ? { methods: ["pipedream"], defaultMethod: "pipedream" }
+    : GmailConnectionOptionsSchema.parse(await response.json()));
+}
+
+export interface IntegrationConnectOptions { connectionMethod?: GmailConnectionMethod; label?: string; onAttempt?: (attemptId: string) => void }
+
 export async function createIntegrationConnectUrl(
-  clerkToken: string,
+  clerkToken: RequestToken,
   computerGatewayUrl: string,
   serviceId: string,
+  options: IntegrationConnectOptions = {},
 ): Promise<string> {
+  assertNativeCallbackTarget();
   if (!SERVICE_ID.test(serviceId)) throw new Error(INTEGRATION_CONNECT_ERROR);
+  if (options.connectionMethod && (serviceId !== "gmail" || !GmailConnectionMethodSchema.safeParse(options.connectionMethod).success)) throw new Error(INTEGRATION_CONNECT_ERROR);
+  const label = options.label?.trim();
+  if (label && label.length > 100) throw new Error(INTEGRATION_CONNECT_ERROR);
   const response = await fetchAuthenticatedJson({
     url: integrationUrl(computerGatewayUrl, "/api/integrations/connect"),
     token: clerkToken,
@@ -157,13 +188,25 @@ export async function createIntegrationConnectUrl(
     body: JSON.stringify({
       service: serviceId,
       redirectUri: MOBILE_INTEGRATIONS_REDIRECT_URI,
+      ...(options.connectionMethod ? { connectionMethod: options.connectionMethod } : {}),
+      ...(label ? { label } : {}),
     }),
   });
+  if (response.attemptId) options.onAttempt?.(response.attemptId);
   return response.url;
 }
 
+export async function fetchIntegrationConnectionAttempt(clerkToken: string, computerGatewayUrl: string, attemptId: string): Promise<IntegrationAttemptStatus> {
+  if (!CONNECTION_ID.test(attemptId)) throw new Error(INTEGRATION_CONNECT_ERROR);
+  return fetchAuthenticatedJson({
+    url: integrationUrl(computerGatewayUrl, `/api/integrations/gmail/pipedream/attempts/${attemptId}`), token: clerkToken,
+    errorMessage: "Could not confirm connection. Try connecting again.",
+    schema: z.unknown().transform(value => { const receipt = parseIntegrationAttemptStatus(value); if (!receipt) throw new Error(INTEGRATION_CONNECT_ERROR); return receipt; }),
+  });
+}
+
 export async function syncIntegrationConnections(
-  clerkToken: string,
+  clerkToken: RequestToken,
   computerGatewayUrl: string,
 ): Promise<void> {
   await fetchAuthenticatedJson({

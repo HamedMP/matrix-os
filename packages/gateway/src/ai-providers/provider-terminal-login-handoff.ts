@@ -20,6 +20,7 @@ export function createProviderTerminalLoginHandoff(
     throw new Error("Provider login attempt resolver is required");
   }
   return {
+    ...(store.getDiscoveryPreview && { getDiscoveryPreview: store.getDiscoveryPreview.bind(store) }),
     // The production Settings route also uses this facade for quiet credit reads.
     ...(typeof store.getManagedCreditObservation === "function" ? {
       getManagedCreditObservation: (options) => store.getManagedCreditObservation!(options),
@@ -31,6 +32,12 @@ export function createProviderTerminalLoginHandoff(
     } : {}),
     ...(typeof store.completeClaudeKeyConnection === "function" ? {
       completeClaudeKeyConnection: (input: Parameters<NonNullable<ProviderSettingsStoreWriter["completeClaudeKeyConnection"]>>[0]) => store.completeClaudeKeyConnection!(input),
+    } : {}),
+    ...(typeof store.captureExistingCodexLoginProof === "function" ? {
+      captureExistingCodexLoginProof: () => store.captureExistingCodexLoginProof!(),
+    } : {}),
+    ...(typeof store.deferCodexNativeRecovery === "function" ? {
+      deferCodexNativeRecovery: () => store.deferCodexNativeRecovery!(),
     } : {}),
     ...(typeof store.completeCodexNativeLogin === "function" ? {
       completeCodexNativeLogin: (input: Parameters<NonNullable<ProviderSettingsStoreWriter["completeCodexNativeLogin"]>>[0]) => store.completeCodexNativeLogin!(input),

@@ -1,6 +1,6 @@
 import { boundProviderSettingsModels, retainFailedCatalogRoutes } from "./provider-settings-model-catalog.js";
 import { projectManagedCreditUsage } from "./provider-managed-credit-usage.js";
-import { nativeAccountPrincipalFingerprint } from "./native-account-metadata-binding.js";
+import { nativeAccountLegacyPrincipalFingerprint, nativeAccountPrincipalFingerprint } from "./native-account-metadata-binding.js";
 import { readLifecycleAccountDependencies } from "./provider-lifecycle-account-dependencies.js";
 import { projectClaudeNativeAccount } from "./claude-native-account-projection.js";
 import type { ClaudeNativeAccountMetadata } from "./claude-native-account-metadata.js";
@@ -11,7 +11,9 @@ import { projectMissingCredentialAuth } from "./provider-missing-credential-auth
 import { qualifyGeneratedNativeSource } from "./provider-generated-native-route.js";
 import {
   ProviderSettingsSnapshotSchema,
+  isEffectiveBedrockModel,
   isLocallyObservedNativeHarnessRoute,
+  isLocallyObservedPiOwnerKeyRoute,
   type AiProviderReadiness,
   type AiProviderSnapshotV3,
   type FundedAiEffectivePolicy,
@@ -28,6 +30,7 @@ import {
   type ProviderSettingsSnapshot,
 } from "@matrix-os/contracts";
 import type { HarnessConfiguration, ProviderSettingsConfiguration } from "./provider-settings-persistence.js";
+import { savedCodexConsentMatches, type CodexConsentAlias } from "../coding-agents/codex-consent-alias.mjs";
 import { resolveProviderSettingsDriverId } from "./provider-settings-driver-id.js";
 import type { GenericHarnessModelCatalog } from "./generic-harness-model-catalog.js";
 
@@ -136,6 +139,8 @@ function projectAccessSources(
 ) {
   const { sourceByAccount, sourceIds } = selectedCanonicalSources(canonical, config);
   const accountBySource = new Map([...sourceByAccount].map(([accountId, sourceId]) => [sourceId, accountId]));
+  const observedUntil = new Date(Date.parse(canonical.refreshedAt) + 30_000).toISOString();
+  const piInstalled = canonical.drivers.some(driver => driver.id === "pi" && driver.installState === "installed");
   const sources = canonical.accessSources.filter((source) => sourceIds.has(source.id)).map((source) => {
     const matrix = source.fundingKind === "matrix_included" || source.fundingKind === "matrix_addon";
     // Platform policy replaces the bundled Matrix allowlist. The canonical
@@ -161,6 +166,11 @@ function projectAccessSources(
           : [];
       })
       : null;
+    const savedPiKey = piInstalled && source.id === "owner_anthropic_key" && source.fundingKind === "owner_api_key"
+      && source.state === "unknown" && source.credentialGeneration && accountBySource.get(source.id) === "owner_anthropic";
+    const localObservation = savedPiKey
+      ? { state: "present_unverified" as const, checkedAt: canonical.refreshedAt, staleAfter: observedUntil }
+      : source.localObservation;
     return {
       id: source.id,
       kind: matrix ? "matrix_gateway" as const : "provider_account" as const,
@@ -168,7 +178,7 @@ function projectAccessSources(
       providerId: source.vendor,
       accountId: accountBySource.get(source.id) ?? null,
       displayName: source.displayName,
-      ...(source.localObservation ? { localObservation: source.localObservation } : {}),
+      ...(localObservation ? { localObservation } : {}),
       readiness: {
         state: source.state,
         checkedAt: source.checkedAt,
@@ -249,7 +259,9 @@ function projectHarness(input: {
   // Keep historical saved intent, but never project Matrix funding as native
   // Claude authentication or execution authority.
   const forbiddenNativeMatrix = input.stored.harness === "claude" && source?.kind === "matrix_gateway";
-  const sourceEligible = !forbiddenNativeMatrix && source?.providerId === input.stored.route.providerId
+  const unsupportedBedrockRoute = (input.stored.harness === "pi" || input.stored.harness === "opencode")
+    && source !== undefined && isEffectiveBedrockModel(input.canonical, source.id, input.stored.route.modelId);
+  const sourceEligible = !forbiddenNativeMatrix && !unsupportedBedrockRoute && source?.providerId === input.stored.route.providerId
     && source.eligibleModelIds.includes(input.stored.route.modelId)
     && (source.kind !== "harness_profile" || source.harness === input.stored.harness)
     && (source.kind !== "matrix_gateway" || input.allowedGatewayModels.has(input.stored.route.modelId));
@@ -258,7 +270,7 @@ function projectHarness(input: {
       || (input.stored.harness === "hermes" && source?.kind === "harness_profile"));
   const managedCatalogRoute = source?.kind === "matrix_gateway"
     && source.providerId === input.stored.route.providerId && !generatedNative;
-  const routeCatalogUnavailable = !routeAvailable
+  const routeCatalogUnavailable = !routeAvailable || unsupportedBedrockRoute
     || (input.catalogUnavailable && !managedCatalogRoute);
   const nativeCredentialRoute = input.stored.harness === "pi" || input.stored.harness === "opencode"
     || (input.stored.harness === "hermes" && source?.kind === "harness_profile");
@@ -266,7 +278,8 @@ function projectHarness(input: {
     && (source.kind === "matrix_gateway"
       ? isFreshReady(source.readiness, input.now)
       : !nativeCredentialRoute || isAuthenticatedProviderReady(source.readiness, input.now)
-        || isLocallyObservedNativeHarnessRoute(input.stored, source, input.now));
+        || isLocallyObservedNativeHarnessRoute(input.stored, source, input.now)
+        || isLocallyObservedPiOwnerKeyRoute(input.stored, source, input.now));
   const executionRouteAvailable = source?.kind === "matrix_gateway" || nativeCredentialRoute
     ? routeSourceEligible
     : !routeCatalogUnavailable;
@@ -352,9 +365,22 @@ function projectHarness(input: {
   };
 }
 
+/** Brand spelling for a model vendor id; unknown ids fall back to a capitalised id. */
+const MODEL_VENDOR_NAMES: Readonly<Record<string, string>> = {
+  alibaba: "Alibaba", amazon: "Amazon", anthropic: "Anthropic", cloudflare: "Cloudflare Workers AI", deepseek: "DeepSeek",
+  google: "Google", meta: "Meta", mistral: "Mistral", moonshotai: "Moonshot AI", openai: "OpenAI", opencode: "OpenCode",
+  openrouter: "OpenRouter", xai: "xAI", zai: "Z.ai",
+};
+
+function modelVendorName(id: string): string {
+  return MODEL_VENDOR_NAMES[id] ?? id.slice(0, 1).toUpperCase() + id.slice(1);
+}
+
 export async function projectProviderSettings(input: {
   claudeNativeAccountMetadata?: ClaudeNativeAccountMetadata | null;
   codexNativeAccountMetadata?: CodexNativeAccountMetadata | null;
+  /** Same-account upgrade alias for legacy token-bound consent (ENG-523). */
+  codexConsentAlias?: CodexConsentAlias | null;
   hermesNativeAccountMetadata?: CodexNativeAccountMetadata | null;
   canonical: AiProviderSnapshotV3;
   config: ProviderSettingsConfiguration;
@@ -438,7 +464,8 @@ export async function projectProviderSettings(input: {
     const saved = input.config.harnesses.find(row => row.harness === "codex" && row.accessSourceId === nativeSource.id);
     const fingerprint = metadataFresh && metadata?.authMethod === "terminal" ? nativeAccountPrincipalFingerprint(metadata) : null;
     const missingConsent = !saved?.nativeAccountGeneration || saved.nativeAccountConsentRevision === undefined;
-    const changedPrincipal = fingerprint !== null && saved?.nativeAccountGeneration !== fingerprint;
+    const changedPrincipal = fingerprint !== null && !savedCodexConsentMatches(saved?.nativeAccountGeneration, fingerprint, input.codexConsentAlias,
+      metadata ? nativeAccountLegacyPrincipalFingerprint(metadata) : null);
     if (missingConsent || changedPrincipal) {
       nativeSource.readiness = { state: "auth_required", action: "connect", safeReason: "auth", checkedAt: metadata?.checkedAt ?? null, staleAfter: metadata?.staleAfter ?? null };
     } else if (fingerprint !== null && nativeAuthenticatedAccountId) {
@@ -461,7 +488,7 @@ export async function projectProviderSettings(input: {
   }
   let modelProviders: ProviderSettingsSnapshot["modelProviders"] = [...modelsByVendor].map(([id, models]) => ({
     id,
-    displayName: id === "cloudflare" ? "Cloudflare Workers AI" : id[0]!.toUpperCase() + id.slice(1),
+    displayName: modelVendorName(id),
     models: models.map((model) => ({
       id: model.id,
       displayName: model.displayName,
@@ -533,6 +560,7 @@ export async function projectProviderSettings(input: {
   });
   return ProviderSettingsSnapshotSchema.parse({
     contractVersion: 1,
+    ...(input.canonical.matrixOpenAiConnection ? { matrixOpenAiConnection: input.canonical.matrixOpenAiConnection } : {}),
     ...(input.canonical.matrixAnthropicConnection ? { matrixAnthropicConnection: input.canonical.matrixAnthropicConnection } : {}),
     projectionOf: {
       contract: "AiProviderSnapshotV3",
@@ -553,10 +581,11 @@ export async function projectProviderSettings(input: {
     accounts,
     harnesses,
     gatewayPolicy,
+    ...(input.canonical.upstreamPreference ? { upstreamPreference: input.canonical.upstreamPreference } : {}),
   });
 }
 
-const GENERIC_HARNESS_CATALOG = [
+export const GENERIC_HARNESS_CATALOG = [
   { harness: "hermes", displayName: "Hermes", system: true },
   { harness: "openclaw", displayName: "OpenClaw", system: true },
   { harness: "pi", displayName: "Pi", system: false },

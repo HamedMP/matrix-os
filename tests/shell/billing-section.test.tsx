@@ -12,11 +12,13 @@ const clerkState = vi.hoisted(() => ({
   isSignedIn: true,
   userId: "user_123" as string | null,
   activePlan: null as string | null,
-  selectedPlan: null as string | null,
 }));
+const SelectedPlanContext = React.createContext<string | null>(null);
 const posthogClientMock = vi.hoisted(() => ({
   capturePostHogEvent: vi.fn(),
   capturePostHogLog: vi.fn(),
+  // No PostHog in these tests: rollout gates fall back to the capability.
+  getShellFeatureFlagSource: () => undefined,
 }));
 
 vi.mock("../../shell/src/lib/posthog-client.js", () => posthogClientMock);
@@ -29,7 +31,7 @@ function installClerkMock() {
       userId: clerkState.userId,
       has: ({ plan }: { plan: string }) => plan === clerkState.activePlan,
     }),
-    useUser: () => ({ user: { publicMetadata: { selectedPlan: clerkState.selectedPlan } } }),
+    useUser: () => ({ user: { publicMetadata: { selectedPlan: React.useContext(SelectedPlanContext) } } }),
   }));
 }
 
@@ -65,7 +67,6 @@ describe("BillingSection", () => {
     clerkState.isSignedIn = true;
     clerkState.userId = "user_123";
     clerkState.activePlan = null;
-    clerkState.selectedPlan = null;
     posthogClientMock.capturePostHogEvent.mockReset();
     posthogClientMock.capturePostHogLog.mockReset();
     vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
@@ -384,7 +385,7 @@ describe("BillingSection", () => {
     expect(screen.queryByText(/permanently deleted.*7 days after/)).toBeNull();
   });
 
-  it("switches from fourteen Starter days to three Builder and Max days", async () => {
+  it("switches from fourteen Starter days to three Builder days, and never offers Max", async () => {
     vi.mocked(globalThis.fetch).mockResolvedValue(new Response(JSON.stringify({
       access: { runtimeProxyAllowed: false },
       trialOffer: { eligible: true, durationDays: 3,
@@ -396,8 +397,8 @@ describe("BillingSection", () => {
     await screen.findByRole("button", { name: "Start 14-day trial" });
     fireEvent.click(screen.getByRole("button", { name: /Builder.*Recommended/ }));
     expect(screen.getByRole("button", { name: "Start 3-day trial" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /Max/ }));
-    expect(screen.getByRole("button", { name: "Start 3-day trial" })).toBeTruthy();
+    // Max is not sold (Hamed, 2026-12-08), even when an older offer lists it.
+    expect(screen.queryByRole("button", { name: /^Max\b/ })).toBeNull();
     expect(screen.getByText("$0 today")).toBeTruthy();
   });
 
@@ -411,9 +412,9 @@ describe("BillingSection", () => {
     expect(screen.getByRole("button", { name: /Builder.*Recommended/ }).getAttribute("aria-pressed")).toBe("true");
     view.rerender(<BillingPanel active={false} trialOffer={trialOffer} />);
     expect(screen.getByRole("button", { name: "Start 14-day trial" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /Max/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Builder.*Recommended/ }));
     view.rerender(<BillingPanel active={false} trialOffer={{ ...trialOffer }} />);
-    expect(screen.getByRole("button", { name: /Max/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: /Builder.*Recommended/ }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("button", { name: "Continue to pay" })).toBeTruthy();
   });
 
@@ -423,16 +424,20 @@ describe("BillingSection", () => {
     const trialOffer = { eligible: true, durationDays: 3,
       eligiblePlanSlugs: ["matrix_starter", "matrix_builder", "matrix_max"] as Array<"matrix_starter" | "matrix_builder" | "matrix_max">,
       durationDaysByPlan: { matrix_starter: 14, matrix_builder: 3, matrix_max: 3 } };
-    const view = render(<BillingPanel active={false} trialOffer={trialOffer} />);
+    const panel = (selectedPlan: string | null, offer = trialOffer) => (
+      <SelectedPlanContext.Provider value={selectedPlan}>
+        <BillingPanel active={false} trialOffer={offer} />
+      </SelectedPlanContext.Provider>
+    );
+    const view = render(panel(null));
     expect(screen.getByRole("button", { name: "Start 14-day trial" })).toBeTruthy();
-    clerkState.selectedPlan = "matrix_builder";
-    view.rerender(<BillingPanel active={false} trialOffer={trialOffer} />);
+    view.rerender(panel("matrix_builder"));
     expect(screen.getByRole("button", { name: /Builder.*Recommended/ }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("button", { name: "Start 3-day trial" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /Max/ }));
-    clerkState.selectedPlan = "matrix_starter";
-    view.rerender(<BillingPanel active={false} trialOffer={trialOffer} />);
-    expect(screen.getByRole("button", { name: /Max/ }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: /^Starter\b/ }));
+    view.rerender(panel("matrix_builder", { ...trialOffer }));
+    // The account plan arriving again never replaces the owner's own choice.
+    expect(screen.getByRole("button", { name: /^Starter\b/ }).getAttribute("aria-pressed")).toBe("true");
   });
 
   it("keeps the reserved three-day Builder offer instead of applying Starter policy", async () => {
@@ -602,7 +607,11 @@ describe("BillingSection", () => {
     render(<ScopedBillingProbe />);
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledWith(
       "/billing/status?runtimeSlot=studio&trialOfferVersion=2",
-      expect.objectContaining({ method: "GET", credentials: "include" }),
+      expect.objectContaining({
+        method: "GET",
+        credentials: "include",
+        headers: expect.objectContaining({ "x-matrix-billing-default-plan": "1" }),
+      }),
     ));
   });
 
@@ -988,25 +997,26 @@ describe("BillingSection", () => {
     expect(screen.queryByText("Computer power")).toBeNull();
     expect(screen.queryByRole("button", { name: "Change computer" })).toBeNull();
 
-    // All plans remain visible in one horizontal choice row.
+    // Starter and Builder, then the 64 GB contact tile, in one horizontal row (no Max plan, Hamed 2026-12-08).
     const starter = screen.getByRole("button", { name: /^Starter\b/i });
     const builder = screen.getByRole("button", { name: /^Builder\b/i });
-    const max = screen.getByRole("button", { name: /^Max\b/i });
+    const contact = screen.getByRole("link", { name: /Need 64 GB\?/ });
     expect(starter).toBeTruthy();
     expect(screen.getByText("$20")).toBeTruthy();
     expect(builder).toBeTruthy();
     expect(screen.getAllByText("$100").length).toBeGreaterThanOrEqual(1);
-    expect(max).toBeTruthy();
-    expect(screen.getByText("$200")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Max\b/i })).toBeNull();
+    expect(screen.queryByText("$200")).toBeNull();
+    expect(contact.getAttribute("href")).toMatch(/^mailto:support@matrix-os\.com/);
     expect(starter.parentElement).toBe(builder.parentElement);
-    expect(builder.parentElement).toBe(max.parentElement);
+    expect(builder.parentElement).toBe(contact.parentElement);
     expect(starter.parentElement?.className).toContain("grid-cols-3");
     expect(builder.className).toContain("border-[#0E3422]");
     expect(builder.className).toContain("bg-[#F4F7ED]");
     expect(builder.className).not.toContain("ember");
     expect(screen.getByText("For everyday use")).toBeTruthy();
     expect(screen.getByText("For technical work and building")).toBeTruthy();
-    expect(screen.getByText("For serious, demanding workloads")).toBeTruthy();
+    expect(screen.queryByText("For serious, demanding workloads")).toBeNull();
     expect(screen.queryByText(/CPX22|CPX42|CPX52/)).toBeNull();
 
     const planLabels = screen.getAllByText("Builder");

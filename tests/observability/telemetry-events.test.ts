@@ -53,6 +53,14 @@ describe("Matrix telemetry events", () => {
       MATRIX_PAGE_LINK_REVOKED: "matrix_page_link_revoked",
       MATRIX_PAGE_VIEWED: "matrix_page_viewed",
       MATRIX_PAGE_FORM_SUBMITTED: "matrix_page_form_submitted",
+      FREE_PLAN_ADMITTED: "free_plan_admitted",
+      FREE_ADMISSION_REFUSED: "free_admission_refused",
+      FREE_RUNTIME_BUILD_STARTED: "free_runtime_build_started",
+      FREE_RUNTIME_READY: "free_runtime_ready",
+      FREE_RUNTIME_FAILED: "free_runtime_failed",
+      FREE_RUNTIME_SLEPT: "free_runtime_slept",
+      FREE_RUNTIME_WOKE: "free_runtime_woke",
+      FREE_AI_ALLOWANCE_EXHAUSTED: "free_ai_allowance_exhausted",
     });
   });
 

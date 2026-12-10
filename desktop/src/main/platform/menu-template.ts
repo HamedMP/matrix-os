@@ -1,9 +1,9 @@
 import type { MenuItemConstructorOptions } from "electron";
 import type { EffectiveShortcuts, ShortcutActionId } from "@matrix-os/contracts/keyboard-shortcuts";
-import { isCarriedByMatcher } from "../shortcuts/input-matcher";
+import { isCarriedByMatcher, isHoldShortcut } from "../shortcuts/input-matcher";
 import { isShortcutActionAvailable } from "../shortcuts/shortcut-availability";
 import type { ZoomAction } from "./zoom";
-import type { TerminalWindowCommand } from "../../shared/terminal-window";
+import { terminalWindowKeys, type TerminalWindowCommand } from "../../shared/terminal-window";
 import { terminalWindowMenuItems } from "./terminal-menu-items";
 
 type MenuEventSender = (channel: string, payload: unknown) => void;
@@ -12,9 +12,8 @@ type ShortcutItemFactory = (id: ShortcutActionId, label: string) => MenuItemCons
 const SWITCH_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 
 /**
- * The visible item carries the first binding. Bindings 2-4 that the
- * before-input-event matcher does not carry (every one outside the Apps group,
- * and terminal control chords) get hidden items so their accelerators work.
+ * For press-only actions the visible item carries the first binding. Extra
+ * bindings the before-input-event matcher leaves to the menu get hidden items.
  */
 function createShortcutItems(
   shortcuts: EffectiveShortcuts,
@@ -22,6 +21,8 @@ function createShortcutItems(
   id: ShortcutActionId,
   label: string,
 ): MenuItemConstructorOptions[] {
+  // Only the matcher can send both phases and defer to a Terminal claim.
+  if (isHoldShortcut(id)) return [{ label, click }];
   const [first, ...rest] = shortcuts[id] ?? [];
   const hidden = rest
     .filter((binding) => !isCarriedByMatcher(id, binding))
@@ -58,6 +59,9 @@ function createAppsMenu(item: ShortcutItemFactory): MenuItemConstructorOptions {
   };
 }
 
+export const STOP_BACKGROUND_MAC_CHECKS_MENU_ID = "stop-background-mac-checks";
+export const RECENT_MAC_ACTIVITY_MENU_ID = "recent-mac-activity";
+
 interface AppMenuTemplateOptions {
   appName: string;
   isPackaged: boolean;
@@ -70,9 +74,13 @@ interface AppMenuTemplateOptions {
   reloadWindow?(): void;
   /** Opens or focuses the native Terminal window (macOS and Linux only). */
   openTerminalWindow?(): void;
+  stopBackgroundMacChecks?(): void;
+  openMacActivity?(): void;
+  openMacPairing?(): void;
+  openMacVerification?(): void;
   /** Opens the licence texts of bundled third-party components, when this build ships any. */
   openThirdPartyNotices?(): void;
-  /** Each registry action shows its first binding as its accelerator. */
+  /** Press-only menu items show their first binding as their accelerator. */
   shortcuts: EffectiveShortcuts;
   runShortcut(id: ShortcutActionId): void;
   /**
@@ -94,13 +102,25 @@ export function createAppMenuTemplate({
   quitApp,
   reloadWindow,
   openTerminalWindow,
+  stopBackgroundMacChecks,
+  openMacActivity,
+  openMacPairing,
+  openMacVerification,
   openThirdPartyNotices,
   shortcuts,
   runShortcut,
   terminalWindow,
 }: AppMenuTemplateOptions): MenuItemConstructorOptions[] {
   const isMac = platform === "darwin";
-  const item: ShortcutItemFactory = (id, label) => createShortcutItems(shortcuts, () => runShortcut(id), id, label);
+  // While the Terminal window has focus its own commands own their keys: a main-window item that
+  // shares one (Settings on a key moved onto New Terminal) keeps its place without the key.
+  const terminalKeys = terminalWindow ? terminalWindowKeys(shortcuts, isMac) : null;
+  const menuShortcuts: EffectiveShortcuts = terminalKeys
+    ? Object.fromEntries(Object.entries(shortcuts).map(([id, bindings]) => [
+      id, id.startsWith("terminal-window.") ? bindings : bindings.filter((binding) => !terminalKeys.has(binding)),
+    ])) as EffectiveShortcuts
+    : shortcuts;
+  const item: ShortcutItemFactory = (id, label) => createShortcutItems(menuShortcuts, () => runShortcut(id), id, label);
   const mainOnly = (items: MenuItemConstructorOptions[]) => (terminalWindow ? [] : items);
   const viewSubmenu: MenuItemConstructorOptions[] = [
     ...mainOnly([
@@ -148,16 +168,24 @@ export function createAppMenuTemplate({
   };
   // Quit takes the platform's quit key back once no action claims it.
   const quitKey = isMac ? "Cmd+Q" : "Ctrl+Q";
-  const quitKeyFree = !Object.values(shortcuts).some((bindings) => bindings?.includes(quitKey));
+  // Only the actions in the menu being built count: a Terminal window command on Cmd+Q holds it only there.
+  const quitKeyFree = !Object.entries(shortcuts).some(([id, bindings]) =>
+    (terminalWindow !== undefined || !id.startsWith("terminal-window.")) && bindings?.includes(quitKey));
   const quitAccelerator = quitKeyFree ? { accelerator: quitKey } : {};
   const settingsItems = item("nav.settings", "Settings…");
   const closeAppItems = item("app.close", "Close Selected App");
   const newItems: MenuItemConstructorOptions[] = terminalWindow
-    ? terminalWindowMenuItems(terminalWindow.command, terminalWindow.close, isMac)
+    ? terminalWindowMenuItems(shortcuts, terminalWindow.command, terminalWindow.close, isMac)
     : [
     ...item("tabs.new-context", "New"),
     ...item("chat.new-thread", "New Agent Thread"),
     ...item("chat.open", "Open Chat"),
+    // Studio v2 (Q41/D9). The menu accelerator is how Ctrl+J reaches agent.toggle off macOS,
+    // where the input matcher leaves terminal control chords to the page.
+    ...item("agent.toggle", "Matrix Agent"),
+    ...item("agent.side-panel", "Matrix Agent Side Panel"),
+    ...item("brain.capture", "Quick Capture"),
+    ...item("voice.talk", "Talk to Matrix"),
     { type: "separator" },
     ...item("tabs.new", "New Tab"),
     ...item("tabs.close", "Close Tab"),
@@ -172,6 +200,17 @@ export function createAppMenuTemplate({
             updateItem,
             { type: "separator" },
             ...settingsItems,
+            ...(openMacPairing ? [{ label: "Mac Pairing…", click: openMacPairing }] : []),
+            ...(openMacVerification ? [{ label: "Mac Verification…", click: openMacVerification }] : []),
+            ...(openMacActivity ? [{
+              id: RECENT_MAC_ACTIVITY_MENU_ID, label: "Recent Mac Activity…", enabled: false, click: openMacActivity,
+            }] : []),
+            ...(stopBackgroundMacChecks ? [{
+              id: STOP_BACKGROUND_MAC_CHECKS_MENU_ID,
+              label: "Stop Background Mac Terminal Checks",
+              visible: false,
+              click: stopBackgroundMacChecks,
+            }] : []),
             { type: "separator" },
             { role: "services" },
             { type: "separator" },

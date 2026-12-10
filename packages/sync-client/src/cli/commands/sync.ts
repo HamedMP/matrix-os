@@ -136,6 +136,7 @@ async function runStart(
   }
   if (
     live?.profile === profile.name &&
+    live.startupFailed !== true &&
     live.gatewayUrl === config.gatewayUrl &&
     live.platformUrl === config.platformUrl &&
     live.syncPath === syncPath &&

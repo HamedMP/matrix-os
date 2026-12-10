@@ -1,0 +1,12 @@
+[Unit]
+Description=Renew and enroll the Matrix OS customer VPS TLS identity
+After=network-online.target nginx.service
+Wants=network-online.target
+ConditionPathExists=/usr/local/libexec/matrix-tls-identity
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/matrix-tls-identity run
+TimeoutStartSec=180

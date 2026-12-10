@@ -10,6 +10,7 @@ import {
 } from "@matrix-os/contracts";
 import type { RequestPrincipal } from "../request-principal.js";
 import type { ChatOutboxEvent, ChatOwner } from "./records.js";
+import { metadataOnlyOutboxEvent } from "./outbox-projection.js";
 import type { ChatOutboxSink } from "./outbox-delivery.js";
 
 const DEFAULT_MAX_SUBSCRIBERS = 64;
@@ -61,6 +62,7 @@ function safeEvent(event: ChatOutboxEvent): CanonicalChatStreamEvent {
     revision: event.revision,
     eventType: event.eventType,
     createdAt: event.createdAt,
+    ...(event.eventType === "chat.memory.remembered" ? { memoryId: event.payload.memoryId } : {}),
   });
 }
 
@@ -200,7 +202,8 @@ export function createCanonicalChatEventStream(options: {
         if (subscriber.buffered.length >= maxAttachBuffer) {
           dead.push(subscriber.id);
         } else {
-          subscriber.buffered.push(event);
+          // Delayed delivery is metadata-only; do not retain copied content or a mutable event reference.
+          subscriber.buffered.push(metadataOnlyOutboxEvent(event));
         }
       } else if (!deliver(subscriber, event)) {
         dead.push(subscriber.id);

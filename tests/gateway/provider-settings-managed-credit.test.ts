@@ -15,17 +15,18 @@ async function fixture(saved = true, funded = true) {
   const root = await mkdtemp(join(tmpdir(), "managed-credit-")); homes.push(root);
   const funding = providerSettingsFundingSummaryFixture();
   const summary = { ...funding, chatAvailability: { contractVersion: 1 as const, asOf: funding.funding.asOf, eligibleBalanceMicrousd: 900_000, availableBalanceMicrousd: 800_000 } };
-  const getFundingSummary = vi.fn(async (options?: { signal?: AbortSignal }) => { void options; return summary; });
+  const getFundingSummary = vi.fn(async (options?: { signal?: AbortSignal; includeDailyCreditSpend?: boolean }) => { void options; return summary; });
   const getSnapshot = vi.fn(async () => providerSettingsCanonicalFixture());
   const native = vi.fn(); const catalog = vi.fn(); const recovery = vi.fn();
+  const isRecoveryReady = vi.fn(() => false);
   const store = new ProviderSettingsStore({ homePath: join(root, "home"), privateRootPath: join(root, "private"),
     providerSnapshotReader: { getSnapshot }, ...(funded ? { fundingSummaryReader: { getFundingSummary } } : {}), now: () => PROVIDER_SETTINGS_NOW,
     codexNativeAccountMetadataReader: native, genericModelCatalogReader: { getCatalog: catalog } as never,
-    runtimeCoordinator: { supportedActions: [], isRecoveryReady: () => false, reconcilePending: recovery, applyConfiguration: vi.fn(), rollbackConfiguration: vi.fn() },
+    runtimeCoordinator: { supportedActions: [], isRecoveryReady, reconcilePending: recovery, applyConfiguration: vi.fn(), rollbackConfiguration: vi.fn() },
   });
   const config = initialProviderSettingsConfiguration(providerSettingsCanonicalFixture(), undefined, PROVIDER_SETTINGS_NOW);
   if (saved) { await mkdir(dirname(store.configurationPath), { recursive: true }); await writeFile(store.configurationPath, JSON.stringify(config)); }
-  return { store, summary, getFundingSummary, getSnapshot, native, catalog, recovery, config };
+  return { store, summary, getFundingSummary, getSnapshot, native, catalog, recovery, config, isRecoveryReady };
 }
 
 describe("funding-only Settings observations", () => {
@@ -115,6 +116,38 @@ describe("managed-credit route", () => {
     const f = await fixture(); const app = createProviderSettingsRoutes({ store: f.store, getPrincipal: () => principal,
       ...(owner === null ? {} : { canReadManagedCredit: () => owner }) }); return { ...f, app };
   }
+  it("projects the funding reader's daily debit through the real Settings snapshot", async () => {
+    const f = await fixture();
+    f.isRecoveryReady.mockReturnValue(true);
+    f.native.mockResolvedValue(null);
+    f.getFundingSummary.mockImplementation(async options => ({
+      ...f.summary,
+      funding: { ...f.summary.funding,
+        ...(options?.includeDailyCreditSpend ? { spentTodayMicrousd: 600_000 } : {}) },
+    }));
+    const app = createProviderSettingsRoutes({ store: f.store, getPrincipal: () => ({ userId: "owner" }),
+      canReadNativeAccountMetadata: () => true });
+    const read = async (suffix: string) => {
+      const result = await app.request("/provider-settings" + suffix);
+      expect(result.status).toBe(200);
+      const data = await result.json();
+      return data.accessSources.find((source: { id: string }) => source.id === "matrix_included").usage;
+    };
+    expect(await read("?includeDailyCreditSpend=true")).toHaveProperty("spentTodayMicrousd", 600_000);
+    expect(await read("")).not.toHaveProperty("spentTodayMicrousd");
+  });
+  it("preserves the opted-in daily reading during a quiet credit refresh", async () => {
+    const f = await route();
+    Object.assign(f.summary.funding, { spentTodayMicrousd: 0 });
+    const read = async (suffix: string) => {
+      const result = await f.app.request("/provider-settings/managed-credit" + suffix);
+      expect(result.status).toBe(200);
+      return (await result.json()).usage;
+    };
+    expect(await read("?includeDailyCreditSpend=true")).toHaveProperty("spentTodayMicrousd", 0);
+    expect(f.getFundingSummary).toHaveBeenLastCalledWith({ signal: expect.any(AbortSignal), includeDailyCreditSpend: true });
+    expect(await read("")).not.toHaveProperty("spentTodayMicrousd");
+  });
   it("requires authenticated runtime owner and a trusted authorization dependency", async () => {
     for (const [principal, owner, status] of [[null, true, 401], [{ userId: "guest" }, false, 403], [{ userId: "owner" }, null, 503]] as const) {
       const f = await route(principal, owner); const response = await f.app.request("/provider-settings/managed-credit");
@@ -161,4 +194,6 @@ it("mounts the narrow route using trusted runtime owner authority, ignoring spoo
   expect(f.getFundingSummary).toHaveBeenCalledTimes(1);
   const mount = await readFile(new URL("../../packages/gateway/src/server/collaboration-chat-routes.ts", import.meta.url), "utf8");
   expect(mount).toContain("canReadManagedCredit: createManagedCreditOwnerAuthorization(options.runtimeOwnerId, requireRequestPrincipal)");
+  expect(mount.match(/canAccessUpstreamPreference: \(c\) => Boolean\(options\.runtimeOwnerId\)/g))
+    .toHaveLength(2);
 });

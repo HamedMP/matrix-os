@@ -46,6 +46,8 @@ describe("Button", () => {
     ["outline", { backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: "#E5E5E5" }, "#0A0A0A"],
     ["secondary", { backgroundColor: "#F5F5F5" }, "#171717"],
     ["text", {}, "#0A0A0A"],
+    // M12.10 Delete account: a soft coral fill with the danger label.
+    ["destructive", { backgroundColor: "#FAEEEB" }, "#BA5236"],
   ])("colours the %s style from the control tokens", (variant, surface, labelColor) => {
     render(<Button label="Go" variant={variant} onPress={jest.fn()} />);
 

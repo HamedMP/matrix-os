@@ -42,10 +42,10 @@ export function createBackgroundAgentRuntime(options: {
   withLock?: typeof withBackgroundRuntimeLock;
   /** Removes dead Codex runners' Browser bearer temp directories (startup + hourly). */
   sweepBrowserTokens?: () => Promise<number>;
-}): BackgroundAgentRuntime & { sweep(): Promise<void>; close(): Promise<void> } {
+}): BackgroundAgentRuntime & { sweep(): Promise<void>; close(): Promise<void>; anyRunning(): Promise<boolean> } {
   const home = resolve(options.homePath);
   const root = join(home, "system", "background-agents");
-  const maxJobs = z.number().int().min(1).max(128).parse(options.maxJobs ?? 32);
+  const maxJobs = z.number().int().min(1).max(128).parse(options.maxJobs ?? 64);
   const runCommand = options.runCommand ?? runDefault;
   const uid = process.getuid?.();
   const env = { ...process.env, XDG_RUNTIME_DIR: `/run/user/${uid}`, DBUS_SESSION_BUS_ADDRESS: `unix:path=/run/user/${uid}/bus` };
@@ -250,6 +250,8 @@ export function createBackgroundAgentRuntime(options: {
     async close() { closed = true; for (const channel of privateChannels) channel.close(); privateChannels.clear(); if (sweepTimer) clearInterval(sweepTimer); await tail; for (const channel of privateChannels) channel.close(); privateChannels.clear(); },
     withLock: (operation) => serial(() => operation(locked)),
     isRunning: (ref) => serial(() => isRunning(ref)),
+    /** One bounded systemctl query over every retained record (at most MAX_RECORDS). */
+    anyRunning: () => serial(async () => [...(await states(await records())).values()].some(Boolean)),
     stop: (ref) => serial(() => stop(ref)),
     start: (input) => serial(() => locked.start(input)),
   };

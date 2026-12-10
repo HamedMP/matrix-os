@@ -1,6 +1,10 @@
+import type { TerminalEngine } from "@matrix-os/contracts/terminal-engine";
+import { TerminalAgentWireFactsSchema, TerminalFolderPathSchema, TerminalFolderSampleSchema, type TerminalAgentWireFacts } from "@matrix-os/contracts/terminal-agent-status";
+import { tabSessionName } from "./engine-routing-adapter.js";
 import { lstat, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
-import { join } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
+import { terminalTabIncarnation } from "./incarnation.js";
 import type { TerminalRef } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import { workspaceRuntimeId } from "./user-systemd-workspace.js";
@@ -34,7 +38,14 @@ export interface TerminalAgentStatusEntry {
   ref: TerminalRef;
   status: TerminalAgentStatusWord;
   message?: string;
-  reportedAt: string;
+  /**
+   * When the source reported it. Absent when the source gave no time (an
+   * untimed herdr-core fact): never filled in with a read time, so repeated
+   * reads of one fact can never look newer than a later send (D58).
+   */
+  reportedAt?: string;
+  /** herdr-core's turn for the terminal: it goes up each time the program stops working. */
+  turn?: number;
   source: "reporter" | "hook" | "osc";
 }
 
@@ -42,7 +53,8 @@ export const TerminalAgentStatusEntrySchema = z.object({
   ref: z.object({ workspaceId: z.string(), tabId: z.string() }).strict(),
   status: TerminalAgentStatusWordSchema,
   message: z.string().max(MAX_MESSAGE_CHARS).optional(),
-  reportedAt: z.string().max(64),
+  reportedAt: z.string().max(64).optional(),
+  turn: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   source: z.enum(["reporter", "hook", "osc"]),
 }).strict();
 
@@ -124,12 +136,20 @@ export function agentStatusForHookEvent(event: string): TerminalAgentStatusWord 
   }
 }
 
+interface StatusIndexTab {
+  engine?: TerminalEngine | undefined;
+  status: string;
+  zellijPaneId: string | null;
+  zellijTabName?: string;
+  zellijPaneAssignedAt?: string | undefined;
+}
+
 interface StatusIndexStore {
   /** One consistent snapshot of all workspaces per refresh, not one read per workspace. */
   listRuntimeWorkspaces(): Promise<Array<{
     id: string;
     zellijSessionName: string;
-    tabs: Record<string, { status: string; zellijPaneId: string | null; zellijPaneAssignedAt?: string }>;
+    tabs: Record<string, StatusIndexTab>;
   }>>;
 }
 
@@ -154,18 +174,88 @@ async function readStatusFile(path: string): Promise<z.infer<typeof StatusFileSc
 }
 
 /** Status of every live tab that has reported one, read from its pane's status file. */
-export function createTerminalAgentStatusIndex(options: { homePath: string; store: StatusIndexStore }) {
+/** A herdr-core status fact for one Matrix terminal (spec 2772 A3, E3). */
+export interface HerdrStatusFact {
+  status: string;
+  message?: string;
+  /** The core's own report time; null when it gave none (D58: never a read time). */
+  reportedAt: string | null;
+  turn?: number;
+}
+
+export interface HerdrAgentFact {
+  facts: TerminalAgentWireFacts;
+  parentPaneId?: string;
+  // Carried only inside the runtime; these are the labels and raw OS path on the same core record.
+  directory?: { session: string; internalName: string; path: string };
+}
+
+export interface HerdrStatusSource {
+  /** Status of the Matrix-labelled terminals in these herdr workspaces, keyed by the store's pane id (`terminal_<n>`). */
+  statuses(sessionNames: readonly string[]): Promise<ReadonlyMap<string, HerdrStatusFact>>;
+  /** Herdr-style agent facts of the same terminals (spec 2772 agent-status S1), keyed by pane id. */
+  agentFacts?(sessionNames: readonly string[]): Promise<ReadonlyMap<string, HerdrAgentFact>>;
+}
+
+/** One live tab's agent facts (spec 2772 agent-status S1). */
+export interface TerminalAgentFactsEntry {
+  ref: TerminalRef;
+  facts: TerminalAgentWireFacts;
+  folder?: z.infer<typeof TerminalFolderSampleSchema> | undefined;
+}
+
+export const TerminalAgentFactsEntrySchema = z.object({
+  ref: z.object({ workspaceId: z.string(), tabId: z.string() }).strict(),
+  facts: TerminalAgentWireFactsSchema,
+  folder: TerminalFolderSampleSchema.optional(),
+}).strict();
+
+const HERDR_SESSION = /^matrix-h-[0-9a-f]{32}$/;
+
+async function zellijStatus(homePath: string, session: string, tab: StatusIndexTab, strict: boolean) {
+  if (!LOGICAL_SESSION_NAME.test(session) || tab.status === "exited" || tab.status === "failed" || !tab.zellijPaneId) return undefined;
+  const pane = tab.zellijPaneId.slice("terminal_".length);
+  let latest: z.infer<typeof StatusFileSchema> | undefined;
+  for (const name of [session, `matrix-${workspaceRuntimeId(session)}`]) {
+    try {
+      const file = await readStatusFile(terminalPaneStatusPath(homePath, name, pane));
+      if (file && (!latest || Date.parse(file.reportedAt) > Date.parse(latest.reportedAt))) latest = file;
+    } catch (error) {
+      if (strict) throw error;
+      console.warn("[terminal-runtime] terminal status unreadable", error instanceof Error ? error.name : "unknown_error");
+    }
+  }
+  // Pane numbers can be reused. Reports from an earlier program do not apply.
+  const assignedAt = Date.parse(tab.zellijPaneAssignedAt ?? "");
+  if (!latest || Date.parse(latest.reportedAt) < Math.floor(assignedAt / 1_000) * 1_000) return undefined;
+  return latest;
+}
+
+export function createTerminalAgentStatusIndex(options: {
+  homePath: string;
+  store: StatusIndexStore;
+  herdr?: HerdrStatusSource;
+  /**
+   * Herdr import (spec 2772 phase 3c): an adopted workspace's terminals live on the owner's own
+   * core. Pane ids are only unique per core, so facts are read and looked up per source.
+   */
+  herdrFor?: (sessionName: string) => HerdrStatusSource | undefined;
+}) {
+  // A failed read (timeout, core restart) keeps the last facts, so a blocked
+  // agent does not look idle for a moment. Ended tabs still drop out below.
+  // One entry per core (the runtime's and at most 16 owner sessions).
+  const lastHerdrFacts = new Map<HerdrStatusSource, ReadonlyMap<string, HerdrStatusFact>>();
+  const sourceOf = (sessionName: string): HerdrStatusSource | undefined => options.herdrFor?.(sessionName) ?? options.herdr;
   return {
     /** The live tab whose primary pane is `ZELLIJ_PANE_ID` `paneId` in `sessionName`. */
     async resolvePane(sessionName: string, paneId: string): Promise<TerminalRef | undefined> {
       if (!SESSION_NAME.test(sessionName) || !PANE_NUMBER.test(paneId)) return undefined;
       for (const workspace of await options.store.listRuntimeWorkspaces()) {
         const workspaceId = workspace.id;
-        // The caller's pane sees either the logical name or, on customer VPSes, the physical one.
-        if (!LOGICAL_SESSION_NAME.test(workspace.zellijSessionName)) continue;
-        if (workspace.zellijSessionName !== sessionName
-          && `matrix-${workspaceRuntimeId(workspace.zellijSessionName)}` !== sessionName) continue;
         for (const [tabId, tab] of Object.entries(workspace.tabs)) {
+          const logical = tabSessionName(workspace, tab);
+          if (!LOGICAL_SESSION_NAME.test(logical) || (logical !== sessionName
+            && `matrix-${workspaceRuntimeId(logical)}` !== sessionName)) continue;
           if (tab.zellijPaneId === `terminal_${paneId}` && tab.status !== "exited" && tab.status !== "failed") {
             return { workspaceId, tabId };
           }
@@ -174,34 +264,115 @@ export function createTerminalAgentStatusIndex(options: { homePath: string; stor
       return undefined;
     },
 
+    zellijStatus: (session: string, tab: StatusIndexTab) => zellijStatus(options.homePath, session, tab, true),
+
+    /**
+     * Agent facts of every live herdr tab: one bounded list per herdr workspace.
+     * A failed read throws, so the gateway keeps its last facts. Zellij tabs have
+     * none; their status still comes from `list`.
+     */
+    async agentFacts({ includeCwd }: { includeCwd?: boolean } = {}): Promise<TerminalAgentFactsEntry[]> {
+      const tabs: Array<{ ref: TerminalRef; paneId: string; source: HerdrStatusSource; session: string; internalName?: string }> = [];
+      const sessionsBySource = new Map<HerdrStatusSource, Set<string>>();
+      for (const workspace of await options.store.listRuntimeWorkspaces()) {
+        for (const [tabId, tab] of Object.entries(workspace.tabs)) {
+          const session = tabSessionName(workspace, tab);
+          if (!HERDR_SESSION.test(session) || tab.status === "exited" || tab.status === "failed" || !tab.zellijPaneId) continue;
+          const source = sourceOf(session);
+          if (!source?.agentFacts) continue;
+          let sessions = sessionsBySource.get(source);
+          if (!sessions) { sessions = new Set(); sessionsBySource.set(source, sessions); }
+          sessions.add(session);
+          tabs.push({
+            ref: { workspaceId: workspace.id, tabId }, paneId: tab.zellijPaneId, source, session,
+            ...(tab.zellijTabName ? { internalName: tab.zellijTabName } : {}),
+          });
+        }
+      }
+      if (tabs.length === 0) return [];
+      const factsBySource = new Map<HerdrStatusSource, ReadonlyMap<string, HerdrAgentFact>>();
+      for (const [source, sessions] of sessionsBySource) factsBySource.set(source, await source.agentFacts!([...sessions]));
+      // Parents are terminals on the same core: pane ids are looked up per source.
+      const keyByPane = new Map<HerdrStatusSource, Map<string, string>>();
+      for (const { ref, paneId, source } of tabs) {
+        let panes = keyByPane.get(source);
+        if (!panes) { panes = new Map(); keyByPane.set(source, panes); }
+        panes.set(paneId, `${ref.workspaceId}:${ref.tabId}`);
+      }
+      const entries: TerminalAgentFactsEntry[] = [];
+      for (const { ref, paneId, source, session, internalName } of tabs) {
+        if (entries.length >= TERMINAL_AGENT_STATUS_MAX_ENTRIES) break;
+        const fact = factsBySource.get(source)?.get(paneId);
+        if (!fact) continue;
+        const parentKey = fact.parentPaneId ? keyByPane.get(source)?.get(fact.parentPaneId) : undefined;
+        const directory = fact.directory;
+        const path = includeCwd && internalName && directory?.internalName === internalName && directory.session === session
+          && isAbsolute(directory.path) && !directory.path.endsWith(" (deleted)")
+          ? TerminalFolderPathSchema.safeParse(relative(options.homePath, directory.path)).data
+          : undefined;
+        const folder = path !== undefined && internalName
+          ? { cwd: path, incarnation: terminalTabIncarnation({ zellijTabName: internalName }) }
+          : undefined;
+        entries.push({ ref, facts: { ...fact.facts, ...(parentKey ? { parentKey } : {}) }, ...(folder ? { folder } : {}) });
+      }
+      return entries;
+    },
+
     async list(): Promise<TerminalAgentStatusEntry[]> {
       const entries: TerminalAgentStatusEntry[] = [];
-      for (const workspace of await options.store.listRuntimeWorkspaces()) {
+      // herdr reports status as facts: one bounded list call per herdr workspace, no status files.
+      const herdrFactsBySource = new Map<HerdrStatusSource, ReadonlyMap<string, HerdrStatusFact>>();
+      const workspaces = (await options.store.listRuntimeWorkspaces()).flatMap((workspace) => {
+        const tabs = Object.entries(workspace.tabs);
+        const groups = Map.groupBy(tabs, ([, tab]) => tabSessionName(workspace, tab));
+        return [...groups].map(([zellijSessionName, members]) => ({
+          ...workspace, zellijSessionName, tabs: Object.fromEntries(members),
+        }));
+      });
+      const herdrSessions = workspaces.map((workspace) => workspace.zellijSessionName)
+        .filter((sessionName) => HERDR_SESSION.test(sessionName));
+      const factsFor = async (source: HerdrStatusSource): Promise<ReadonlyMap<string, HerdrStatusFact>> => {
+        const known = herdrFactsBySource.get(source);
+        if (known) return known;
+        let facts: ReadonlyMap<string, HerdrStatusFact>;
+        try {
+          facts = await source.statuses(herdrSessions.filter((sessionName) => sourceOf(sessionName) === source));
+          lastHerdrFacts.set(source, facts);
+        } catch (error: unknown) {
+          console.warn("[terminal-runtime] herdr status unavailable", error instanceof Error ? error.name : "unknown_error");
+          facts = lastHerdrFacts.get(source) ?? new Map();
+        }
+        herdrFactsBySource.set(source, facts);
+        return facts;
+      };
+      for (const workspace of workspaces) {
         const workspaceId = workspace.id;
-        if (!LOGICAL_SESSION_NAME.test(workspace.zellijSessionName)) continue;
-        const sessionNames = [workspace.zellijSessionName, `matrix-${workspaceRuntimeId(workspace.zellijSessionName)}`];
+        if (HERDR_SESSION.test(workspace.zellijSessionName)) {
+          const source = sourceOf(workspace.zellijSessionName);
+          if (!source) continue;
+          const herdrFacts = await factsFor(source);
+          for (const [tabId, tab] of Object.entries(workspace.tabs)) {
+            if (entries.length >= TERMINAL_AGENT_STATUS_MAX_ENTRIES) return entries;
+            if (tab.status === "exited" || tab.status === "failed" || !tab.zellijPaneId) continue;
+            const fact = herdrFacts.get(tab.zellijPaneId);
+            const status = TerminalAgentStatusWordSchema.safeParse(fact?.status);
+            if (!fact || !status.success) continue;
+            const message = cleanMessage(fact.message);
+            entries.push({
+              ref: { workspaceId, tabId },
+              status: status.data,
+              ...(message ? { message } : {}),
+              ...(fact.reportedAt ? { reportedAt: fact.reportedAt } : {}),
+              ...(fact.turn !== undefined ? { turn: fact.turn } : {}),
+              source: "osc",
+            });
+          }
+          continue;
+        }
         for (const [tabId, tab] of Object.entries(workspace.tabs)) {
           if (entries.length >= TERMINAL_AGENT_STATUS_MAX_ENTRIES) return entries;
-          if (tab.status === "exited" || tab.status === "failed" || !tab.zellijPaneId) continue;
-          const pane = tab.zellijPaneId.slice("terminal_".length);
-          // The newer report wins if both the logical and physical names have one.
-          let file: z.infer<typeof StatusFileSchema> | undefined;
-          for (const sessionName of sessionNames) {
-            let candidate;
-            try {
-              candidate = await readStatusFile(terminalPaneStatusPath(options.homePath, sessionName, pane));
-            } catch (error: unknown) {
-              console.warn("[terminal-runtime] terminal status unreadable", error instanceof Error ? error.name : "unknown_error");
-              continue;
-            }
-            if (candidate && (!file || Date.parse(candidate.reportedAt) > Date.parse(file.reportedAt))) file = candidate;
-          }
+          const file = await zellijStatus(options.homePath, workspace.zellijSessionName, tab, false);
           if (!file) continue;
-          // Pane numbers are reused: a report from before this tab got its pane
-          // belongs to an earlier program. Reporters write whole seconds, so compare
-          // at that precision. Older state has no assignment time.
-          const assignedAt = tab.zellijPaneAssignedAt ? Date.parse(tab.zellijPaneAssignedAt) : Number.NaN;
-          if (Number.isFinite(assignedAt) && Date.parse(file.reportedAt) < Math.floor(assignedAt / 1_000) * 1_000) continue;
           const message = cleanMessage(file.message);
           entries.push({
             ref: { workspaceId, tabId },

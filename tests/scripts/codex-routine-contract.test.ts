@@ -7,6 +7,8 @@ import exec from "../../packages/gateway/src/coding-agents/codex-exec-contract.j
 import { CODEX_VERIFIED_VERSION } from "../../packages/contracts/src/index.js";
 import { verifyCodexProviderContracts } from "../../scripts/lib/codex-provider-contract-check.mjs";
 
+import { codex0172ServerDigests } from "../fixtures/codex-0172/server-protocol-digests.js";
+
 const execBytes = readFileSync(new URL("../fixtures/codex-0158/exec-events.rs", import.meta.url));
 const historicalServerDigests = {
   "item/commandExecution/requestApproval": "ef803ac64161397389bc35428803c3ec8dcc94757c93d758a9fdf0ae6b5a944f",
@@ -35,7 +37,7 @@ const historical0170ServerDigests = {
 };
 
 it("guards the native callback and the exact managed request and response schemas", () => {
-  expect(CODEX_VERIFIED_VERSION).toBe("0.162.1");
+  expect(CODEX_VERIFIED_VERSION).toBe("0.171.0");
   expect(app.requiredServerMethods).toContain("item/tool/call");
   const pin = JSON.parse(gunzipSync(readFileSync(new URL(
     "../fixtures/codex-0162/app-server-schema-0162.json.gz", import.meta.url,
@@ -61,18 +63,20 @@ const mutations = [
     mutate(value: Record<string, any>) {
       const definition = name.split("/").reduce((node, key) => node[key], value.definitions);
       if (name === "v2/DynamicToolSpec") definition.oneOf[0].properties.inputSchema = { type: "null" };
-      else definition.properties.unreviewedRoutineField = { type: "boolean" };
+      else if (definition.properties) definition.properties.unreviewedRoutineField = { type: "boolean" };
+      else definition.anyOf.pop();
     },
   })),
 ];
 
 const routineFixtures: Record<string, string> = {
   "0.166.0": "0166", "0.167.0": "0167", "0.167.1": "0167", "0.167.2": "0167",
-  "0.169.0": "0169", "0.169.1": "0169", "0.170.0": "0170", "0.171.0": "0171",
+  "0.169.0": "0169", "0.169.1": "0169", "0.170.0": "0170", "0.171.0": "0171", "0.172.0": "0172", "0.174.0": "0174",
 };
 const historicalDigestsByFixture: Record<string, Record<string, string>> = {
   "0166": historicalServerDigests, "0167": historical0167ServerDigests,
-  "0169": historical0169ServerDigests, "0170": historical0170ServerDigests, "0171": {},
+  "0169": historical0169ServerDigests, "0170": historical0170ServerDigests,
+  "0171": { "turn/completed": "b6bd55f1da742df68c275dd2e016f76152bd705b223ef4fc5652446b3be6b3df" },
 };
 
 it.each(Object.keys(routineFixtures))("rejects every changed routine payload in %s after a whole-schema digest refresh", version => {
@@ -80,10 +84,11 @@ it.each(Object.keys(routineFixtures))("rejects every changed routine payload in 
   const schemaBytes = gunzipSync(readFileSync(new URL(
     `../fixtures/codex-${fixture}/app-server-schema-${fixture}.json.gz`, import.meta.url,
   )));
+  const historical = fixture === "0174" ? {} : { ...codex0172ServerDigests, ...historicalDigestsByFixture[fixture] };
   const appServerContract = {
     ...app,
     latestVerifiedVersion: version,
-    requiredServerProtocolSchemaDigests: { ...app.requiredServerProtocolSchemaDigests, ...historicalDigestsByFixture[fixture] },
+    requiredServerProtocolSchemaDigests: { ...app.requiredServerProtocolSchemaDigests, ...historical },
   };
   const verify = (bytes: Buffer, contract: typeof appServerContract) => verifyCodexProviderContracts({
     version, execContract: { ...exec, latestVerifiedVersion: version }, appServerContract: contract,

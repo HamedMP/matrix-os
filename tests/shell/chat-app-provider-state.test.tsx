@@ -165,6 +165,104 @@ describe("Chat canonical provider state", () => {
     expect(container.querySelector(".is-user")?.children).toHaveLength(1);
   });
 
+  it("opens a standalone file preview on Web Mobile", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(providerCatalog())));
+    render(<ChatApp mobile messages={[{ id: "mobile-file", role: "user", content: "", timestamp: 1000,
+      attachments: [{ id: "mobile-attachment", kind: "file", label: "notes.txt", path: "temporary/notes.txt" }] }]}
+      sessionId="chat_mobile_file" busy={false} connected onSubmit={vi.fn()} conversations={[]}
+      onNewChat={vi.fn()} onSwitchConversation={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Preview notes.txt" }));
+    expect(screen.getByRole("complementary", { name: "Chat file preview" })).toBeTruthy();
+  });
+  it("closes a desktop file preview through its visible host control", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("/api/files/list")
+      ? Response.json({ entries: [] }) : Response.json(providerCatalog())));
+    render(<ChatApp messages={[{ id: "desktop-file", role: "user", content: "", timestamp: 1000,
+      attachments: [{ id: "desktop-attachment", kind: "file", label: "notes.txt", path: "temporary/notes.txt" }] }]}
+      sessionId="chat_desktop_file" busy={false} connected onSubmit={vi.fn()} conversations={[]}
+      onNewChat={vi.fn()} onSwitchConversation={vi.fn()}
+      sideChatClient={{ getSideChat: vi.fn(), createSideChat: vi.fn(), askSideChat: vi.fn() }} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Preview notes.txt" }));
+    expect(await screen.findByRole("button", { name: /^(?:Close preview|Toggle chat inspector)$/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^(?:Close preview|Toggle chat inspector)$/ }));
+    expect(screen.queryByRole("complementary", { name: "Chat file preview" })).toBeNull();
+  });
+  it("keeps an arriving answer unread until its transcript replaces the archive page", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(providerCatalog())));
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const onRead = vi.fn(async () => true);
+    const props = {
+      messages: [{ id: "question", role: "user" as const, content: "Inspect this answer", timestamp: 1000 }],
+      sessionId: "chat_unseen", busy: false, connected: true,
+      conversations: [{ id: "chat_unseen", title: "Selected chat", preview: "", messageCount: 1, updatedAt: 1000 }],
+      onNewChat: vi.fn(), onSwitchConversation: vi.fn(), onSubmit: vi.fn(), onUpdateReadState: onRead,
+      archiveClient: { list: vi.fn(async () => ({ items: [] })), search: vi.fn(async () => ({ items: [] })),
+        updateLifecycle: vi.fn(), delete: vi.fn() },
+    };
+    const seen = { unread: false, markedUnread: false, version: 1, readThroughSeq: 1, latestIncomingSeq: 1 };
+    const view = render(<ChatApp {...props} readState={seen} displayedThroughSeq={1} />);
+    fireEvent.click(screen.getByRole("button", { name: "Search chats" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Archived", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Open archived list" }));
+    expect(await screen.findByRole("region", { name: "Archived chats" })).toBeVisible();
+    expect(screen.getByText("Inspect this answer")).not.toBeVisible();
+    const unseen = { ...seen, unread: true, version: 2, latestIncomingSeq: 2 };
+    view.rerender(<ChatApp {...props} messages={[...props.messages,
+      { id: "answer", role: "assistant", content: "An unseen answer", timestamp: 2000 }]}
+      readState={unseen} displayedThroughSeq={2} />);
+    expect(screen.getByText("An unseen answer")).not.toBeVisible();
+    act(() => window.dispatchEvent(new Event("focus")));
+    expect(onRead).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Selected chat", exact: true }));
+    expect(await screen.findByText("An unseen answer")).toBeVisible();
+    await waitFor(() => expect(onRead).toHaveBeenCalledWith("chat_unseen", {
+      type: "mark_read", throughSeq: 2, baseVersion: 2,
+    }));
+  });
+  it("keeps archive Undo available if restoring the chat rejects", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(providerCatalog())));
+    const restore = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(true);
+    render(<ChatApp messages={[]} busy={false} connected
+      conversations={[{ id: "chat_undo", title: "Chat to archive", preview: "", messageCount: 0, updatedAt: Date.now() }]}
+      onNewChat={vi.fn()} onSwitchConversation={vi.fn()} onSubmit={vi.fn()}
+      onArchiveConversation={vi.fn(async () => ({ chatId: "chat_undo", revision: 2 }))}
+      onRestoreConversation={restore} />);
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Chat to archive" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Archive" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(restore).toHaveBeenCalledOnce());
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+    expect(await screen.findByText("Chats could not be restored. Try again.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(restore).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Undo" })).toBeNull());
+  });
+  it("does not show an old restore error on a newer archive", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(providerCatalog())));
+    let rejectFirstRestore: (error: Error) => void = () => {};
+    const restore = vi.fn().mockImplementationOnce(() => new Promise<boolean>((_resolve, reject) => {
+      rejectFirstRestore = reject;
+    })).mockResolvedValue(true);
+    render(<ChatApp messages={[]} busy={false} connected
+      conversations={[
+        { id: "chat_first", title: "First chat", preview: "", messageCount: 0, updatedAt: Date.now() },
+        { id: "chat_second", title: "Second chat", preview: "", messageCount: 0, updatedAt: Date.now() },
+      ]}
+      onNewChat={vi.fn()} onSwitchConversation={vi.fn()} onSubmit={vi.fn()}
+      onArchiveConversation={vi.fn(async (chatId: string) => ({ chatId, revision: 2 }))}
+      onRestoreConversation={restore} />);
+    fireEvent.contextMenu(screen.getByRole("button", { name: "First chat" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Archive" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(restore).toHaveBeenCalledOnce());
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Second chat" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Archive" }));
+    expect(await screen.findByText("Archived Second chat")).toBeTruthy();
+    await act(async () => rejectFirstRestore(new Error("offline")));
+    expect(screen.getByText("Archived Second chat")).toBeTruthy();
+    expect(screen.queryByText("Chats could not be restored. Try again.")).toBeNull();
+  });
   it("opens Agents & providers directly from Settings even while the model catalog is pending", () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
     const openSettings = vi.fn();
@@ -220,7 +318,7 @@ describe("Chat canonical provider state", () => {
     expect(screen.getByRole("textbox", { name: "Rename Old title" })).toBeVisible();
     fireEvent.change(headerEditor, { target: { value: "Header title" } });
     fireEvent.keyDown(headerEditor, { key: "Enter" });
-    await waitFor(() => expect(renameConversation).toHaveBeenCalledWith("chat_shared", "Header title"));
+    await waitFor(() => expect(renameConversation).toHaveBeenCalledWith("chat_shared", "Header title", expect.any(Function)));
 
     renameConversation.mockClear();
     rerender(<ChatApp
@@ -259,7 +357,7 @@ describe("Chat canonical provider state", () => {
     fireEvent.change(editor, { target: { value: "Renamed on mobile" } });
     fireEvent.keyDown(editor, { key: "Enter" });
 
-    await waitFor(() => expect(renameConversation).toHaveBeenCalledWith("chat_mobile", "Renamed on mobile"));
+    await waitFor(() => expect(renameConversation).toHaveBeenCalledWith("chat_mobile", "Renamed on mobile", expect.any(Function)));
   });
 
   it("does not let an earlier pending rename close a later editor", async () => {
@@ -289,57 +387,67 @@ describe("Chat canonical provider state", () => {
   it("coalesces a focus refresh that arrives while the provider catalog is in flight", async () => {
     let resolveFirst: ((response: Response) => void) | undefined;
     const first = new Promise<Response>((resolve) => { resolveFirst = resolve; });
-    const fetchMock = vi.fn()
+    const fetchMock = vi.fn<typeof fetch>()
       .mockImplementationOnce(() => first)
       .mockImplementation(async () => Response.json(providerCatalog()));
     vi.stubGlobal("fetch", fetchMock);
     render(<ChatApp
       messages={[]} sessionId={undefined} busy={false} connected conversations={[]}
-      onNewChat={vi.fn()} onSwitchConversation={vi.fn()} onSubmit={vi.fn()}
+      onNewChat={vi.fn<typeof fetch>()} onSwitchConversation={vi.fn<typeof fetch>()} onSubmit={vi.fn<typeof fetch>()}
     />);
 
     fireEvent(window, new Event("focus"));
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/api/chat-providers"))).toHaveLength(1);
     resolveFirst!(Response.json(providerCatalog()));
 
     // The composer toolbar names the harness once the catalog has loaded.
     await waitFor(() => expect(screen.getByRole("button", { name: "Choose model and provider" })).toHaveTextContent("Pi"));
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/api/chat-providers"))).toHaveLength(1);
   });
 
   it("retains trust after a routine failure and forces the next read while settings trust is suspended", async () => {
-    let finishRoutine!: (response: Response) => void;
-    let finishSettings!: (response: Response) => void;
-    const routineRefresh = new Promise<Response>((resolve) => { finishRoutine = resolve; });
-    const settingsRefresh = new Promise<Response>((resolve) => { finishSettings = resolve; });
-    let catalogReads = 0;
-    const fetchMock = vi.fn<typeof fetch>(async () => {
-      catalogReads += 1;
-      if (catalogReads === 1 || catalogReads === 4) return Response.json(providerCatalog());
-      if (catalogReads === 2) return routineRefresh;
-      if (catalogReads === 3) return settingsRefresh;
-      throw new Error("Unexpected provider catalog read");
-    });
-    vi.stubGlobal("fetch", fetchMock);
+    const initial = Promise.withResolvers<Response>();
+    const routine = Promise.withResolvers<Response>();
+    const settings = Promise.withResolvers<Response>();
+    const recovery = Promise.withResolvers<Response>();
+    const fetchCatalog = vi.fn<typeof fetch>(async () => { throw new Error("Unexpected provider catalog read"); })
+      .mockImplementationOnce(() => initial.promise)
+      .mockImplementationOnce(() => routine.promise)
+      .mockImplementationOnce(() => settings.promise)
+      .mockImplementationOnce(() => recovery.promise);
+    vi.stubGlobal("fetch", ((input, init) => {
+      const path = new URL(String(input), window.location.href).pathname;
+      // The shared WebSocket's credential retry can overlap this hook test.
+      if (!path.endsWith("/api/chat-providers")) return Promise.resolve(new Response(null, { status: 503 }));
+      return fetchCatalog(input, init);
+    }) satisfies typeof fetch);
     const { result } = renderHook(() => useChatProviderState());
-    await waitFor(() => expect(result.current.hasTrustedCatalog).toBe(true));
+    expect(fetchCatalog).toHaveBeenCalledTimes(1);
+    await act(async () => initial.resolve(Response.json(providerCatalog())));
+    expect(result.current.hasTrustedCatalog).toBe(true);
 
     act(() => window.dispatchEvent(new Event("focus")));
-    await waitFor(() => expect(catalogReads).toBe(2));
-    await act(async () => finishRoutine(new Response("{}", { status: 503 })));
-    await waitFor(() => expect(result.current.unavailable).toBe(true));
+    expect(fetchCatalog).toHaveBeenCalledTimes(2);
+    expect(String(fetchCatalog.mock.calls[1]?.[0])).not.toContain("refresh=true");
+    await act(async () => routine.resolve(new Response(null, { status: 503 })));
+    expect(result.current.unavailable).toBe(true);
     expect(result.current.hasTrustedCatalog).toBe(true);
 
     act(() => window.dispatchEvent(new CustomEvent(PROVIDER_SETTINGS_CHANGED_EVENT)));
-    await waitFor(() => expect(catalogReads).toBe(3));
+    expect(fetchCatalog).toHaveBeenCalledTimes(3);
+    expect(String(fetchCatalog.mock.calls[2]?.[0])).toContain("refresh=true");
     expect(result.current.hasTrustedCatalog).toBe(false);
-    await act(async () => finishSettings(new Response("{}", { status: 503 })));
+    await act(async () => settings.resolve(new Response(null, { status: 503 })));
     expect(result.current.hasTrustedCatalog).toBe(false);
 
     act(() => window.dispatchEvent(new Event("focus")));
-    await waitFor(() => expect(catalogReads).toBe(4));
-    await waitFor(() => expect(result.current.hasTrustedCatalog).toBe(true));
-    expect(String(fetchMock.mock.calls[3]?.[0])).toContain("refresh=true");
+    expect(fetchCatalog).toHaveBeenCalledTimes(4);
+    expect(String(fetchCatalog.mock.calls[3]?.[0])).toContain("refresh=true");
+    expect(result.current.hasTrustedCatalog).toBe(false);
+    await act(async () => recovery.resolve(Response.json(providerCatalog())));
+    expect(result.current.hasTrustedCatalog).toBe(true);
+    expect(result.current.unavailable).toBe(false);
+    expect(fetchCatalog).toHaveBeenCalledTimes(4);
   });
 
   it("refreshes the canonical catalog after provider settings change", async () => {
@@ -398,6 +506,8 @@ describe("Chat canonical provider state", () => {
         displayText: "Keep this draft",
         clientRequestId: expect.any(String),
         onAccepted: expect.any(Function),
+        onShown: expect.any(Function),
+        onAdmissionUnconfirmed: expect.any(Function),
         instanceId: "pi_default",
         model: "anthropic:claude-sonnet-5",
         interactionMode: "default",
@@ -616,6 +726,54 @@ it("retains a saved native Codex choice during checking rather than choosing ano
   expect(result.current.displaySelection).toEqual(selection);
   expect(result.current.selected).toBeNull();
   expect(result.current.selectionStatus).toBe("Checking Codex access…");
+});
+
+it("remembers the last explicit Matrix AI model for new Web chats while isolating bound chat controls", async () => {
+  const source = providerCatalog();
+  const base = source.instances[0]!;
+  const instanceId = "matrix_pi_default";
+  const deepSeek = "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
+  const glm = "@cf/zai-org/glm-5.3";
+  const catalog = CanonicalProviderCatalogSchema.parse({
+    revision: source.revision,
+    drivers: [{ kind: "matrix_pi", displayName: "Pi", adapterVersion: "1.0.0", capabilityClass: "system_agent" }],
+    instances: [{
+      ...base, id: instanceId, driverKind: "matrix_pi", displayName: "Matrix AI", connectionLabel: "Matrix AI",
+      connectionState: "ready", defaultSelection: { instanceId, model: deepSeek },
+      models: [
+        { ...base.models[0]!, id: deepSeek, displayName: "DeepSeek V4.1 Flash" },
+        { ...base.models[0]!, id: glm, displayName: "GLM 5.3" },
+      ],
+    }],
+  });
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json(catalog)));
+  const props = { messages: [], busy: false, connected: true, conversations: [], onNewChat: vi.fn(), onSwitchConversation: vi.fn(), onSubmit: vi.fn() };
+  const picker = () => screen.getByRole("button", { name: "Choose model and provider" });
+  const permission = () => screen.getByRole("button", { name: "Permission mode" });
+  const reasoning = () => screen.getByRole("button", { name: "Reasoning" });
+  const view = render(<ChatApp {...props} sessionId="chat_glm" providerSelection={{ instanceId, model: glm }} boundProviderInstanceId={instanceId} />);
+  await waitFor(() => expect(picker()).toHaveAttribute("data-model", glm));
+  view.rerender(<ChatApp {...props} />);
+  expect(picker()).toHaveAttribute("data-model", deepSeek);
+
+  view.rerender(<ChatApp {...props} sessionId="chat_deepseek" providerSelection={{ instanceId, model: deepSeek }} boundProviderInstanceId={instanceId} />);
+  fireEvent.click(permission());
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: "Full Access" }));
+  fireEvent.click(reasoning());
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: "High" }));
+  fireEvent.click(picker());
+  fireEvent.click(await screen.findByRole("option", { name: "GLM 5.3 via Matrix AI" }));
+  expect(picker()).toHaveAttribute("data-model", glm);
+  expect(permission()).toHaveTextContent("Full Access");
+  expect(reasoning()).toHaveTextContent("High");
+
+  view.rerender(<ChatApp {...props} />);
+  expect(picker()).toHaveAttribute("data-model", glm);
+  expect(permission()).toHaveTextContent("Supervised");
+  expect(reasoning()).toHaveTextContent("Low");
+  view.unmount();
+  render(<ChatApp {...props} />);
+  await waitFor(() => expect(picker()).toHaveAttribute("data-model", glm));
 });
 
 it.each([false, true])("keeps explicitly chosen unavailable Matrix models selectable and saved without enabling Web send (mobile=%s)", async mobile => {

@@ -3,7 +3,7 @@ import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SiteRecord } from "@matrix-os/contracts";
-import { SharePanel, ShareTriggerLabel, createInMemoryEmailInvitations, useShareController, type EmailInvitationAdapter, type ShareSiteClient } from "../../packages/ui/src/share/index";
+import { SharePanel, ShareTriggerLabel, createInMemoryEmailInvitations, useShareController, type EmailInvitationAdapter, type ShareController, type ShareSiteClient } from "../../packages/ui/src/share/index";
 
 // Outcome: an owner shares an app by email invite (preview) or publicly on
 // Matrix.page from one popover, and is warned before switching the single
@@ -34,16 +34,21 @@ function client(overrides: Partial<ShareSiteClient> = {}): ShareSiteClient & Rec
 }
 
 /** Mirrors the window-header host: it owns the controller and renders trigger + panel. */
-function Host({ api, emailInvites, organization }: { api: ShareSiteClient; emailInvites: EmailInvitationAdapter | null; organization: boolean }) {
-  const share = useShareController({ appSlug: "sales-crm", appName: "Sales CRM", client: api, emailInvites });
+function Host({ api, emailInvites, organization, allowNewSharing, onController }: {
+  api: ShareSiteClient; emailInvites: EmailInvitationAdapter | null; organization: boolean;
+  allowNewSharing?: boolean; onController?: (share: ShareController) => void;
+}) {
+  const share = useShareController({ appSlug: "sales-crm", appName: "Sales CRM", client: api, emailInvites, allowNewSharing });
+  onController?.(share);
   return <>
     <span data-testid="trigger"><ShareTriggerLabel pageMode={share.pageMode} orgShared={false} /></span>
     <SharePanel share={share} appSlug="sales-crm" appName="Sales CRM" client={api} ownerInitial="N" onClose={vi.fn()}
       organization={organization ? { shared: false, content: <p>Org content</p> } : null} />
   </>;
 }
-function renderPanel(api: ShareSiteClient, options: { emailInvites?: EmailInvitationAdapter | null; organization?: boolean } = {}) {
-  render(<Host api={api} emailInvites={options.emailInvites ?? null} organization={options.organization ?? false} />);
+function renderPanel(api: ShareSiteClient, options: { emailInvites?: EmailInvitationAdapter | null; organization?: boolean; allowNewSharing?: boolean; onController?: (share: ShareController) => void } = {}) {
+  render(<Host api={api} emailInvites={options.emailInvites ?? null} organization={options.organization ?? false}
+    allowNewSharing={options.allowNewSharing} onController={options.onController} />);
 }
 const inPanel = () => within(screen.getByRole("region", { name: "Share app" }));
 const publishButton = () => screen.getByRole("button", { name: /^Publish$/ });
@@ -90,7 +95,7 @@ describe("Share popover shell", () => {
     expect(publicTab.getAttribute("aria-selected")).toBe("true");
     expect(within(publicTab).getByRole("img", { name: "on" })).toBeTruthy();
     expect(screen.getByText("matrix.page/sales-crm")).toBeTruthy();
-    expect(inPanel().getByText("Live")).toBeTruthy();
+    expect(inPanel().getByText("Live · Anyone with the link can view")).toBeTruthy();
     expect(screen.getByTestId("trigger").textContent).toBe("Live");
   });
 
@@ -108,20 +113,20 @@ describe("Share popover shell", () => {
 });
 
 describe("Private tab · email invitations (stubbed adapter)", () => {
-  it("enables Invite only for a valid email, submits on Enter, and lists people with status, owner badge and revoke", async () => {
+  it("enables Add only for a valid email, submits on Enter, and lists people with status, owner badge and revoke", async () => {
     const emailInvites = createInMemoryEmailInvitations();
     renderPanel(client(), { emailInvites });
     await loaded();
     selectTab(/Private/);
     const input = screen.getByLabelText("Email address");
-    const invite = screen.getByRole("button", { name: "Invite" });
+    const invite = screen.getByRole("button", { name: "Add" });
     fireEvent.change(input, { target: { value: "sara@" } });
     expect(invite).toHaveProperty("disabled", true);
     fireEvent.change(input, { target: { value: "sara@finna.ai" } });
     expect(invite).toHaveProperty("disabled", false);
     fireEvent.keyDown(input, { key: "Enter" });
     expect(await screen.findByText("sara@finna.ai")).toBeTruthy();
-    expect(within(screen.getByRole("list", { name: "People with access" })).getByText("Pending")).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "People with access" })).getByText("Not opened yet")).toBeTruthy();
     expect(screen.getByText("You")).toBeTruthy();
     expect(screen.getByText("Owner")).toBeTruthy();
     // No Matrix.page record exists yet, so there is no permanent URL to copy.
@@ -130,11 +135,11 @@ describe("Private tab · email invitations (stubbed adapter)", () => {
     expect(screen.queryByRole("button", { name: "Stop sharing privately" })).toBeNull();
     expect(within(screen.getByRole("tab", { name: /Private/ })).getByRole("img", { name: "on" })).toBeTruthy();
     expect(emailInvites.active("sales-crm")).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Revoke invitation for sara@finna.ai" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove access for sara@finna.ai" }));
     await waitFor(() => expect(screen.queryByText("sara@finna.ai")).toBeNull());
   });
 
-  it("resends an expired invite from an icon button named for the person", async () => {
+  it("renews an expired entry from an icon button named for the person", async () => {
     const emailInvites = createInMemoryEmailInvitations();
     const resend = vi.spyOn(emailInvites, "resend");
     const list = emailInvites.list.bind(emailInvites);
@@ -146,8 +151,8 @@ describe("Private tab · email invitations (stubbed adapter)", () => {
     await loaded();
     selectTab(/Private/);
     fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "sara@finna.ai" } });
-    fireEvent.click(screen.getByRole("button", { name: "Invite" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Resend invitation to sara@finna.ai" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Renew access for sara@finna.ai" }));
     await waitFor(() => expect(resend).toHaveBeenCalledWith("sales-crm", expect.any(String), expect.anything(), expect.any(AbortSignal)));
   });
 });
@@ -177,7 +182,7 @@ describe("Mode switch confirm", () => {
     await loaded();
     selectTab(/Private/);
     fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "sara@finna.ai" } });
-    fireEvent.click(screen.getByRole("button", { name: "Invite" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
     const dialog = await screen.findByRole("dialog", { name: "Switch to invite-only?" });
     expect(within(dialog).getByText("The public link stops working for visitors. A Matrix.page app has one access mode at a time.")).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
@@ -185,7 +190,7 @@ describe("Mode switch confirm", () => {
     expect(api.unpublish).not.toHaveBeenCalled();
     expect(emailInvites.active("sales-crm")).toBe(false);
 
-    fireEvent.click(screen.getByRole("button", { name: "Invite" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Make invite-only" }));
     await waitFor(() => expect(api.unpublish).toHaveBeenCalledWith("sales-crm", 3, expect.any(AbortSignal)));
     expect(await screen.findByText("sara@finna.ai")).toBeTruthy();
@@ -200,7 +205,7 @@ describe("Mode switch confirm", () => {
     selectTab(/Private/);
     for (const email of ["sara@finna.ai", "leo@northwind.studio"]) {
       fireEvent.change(screen.getByLabelText("Email address"), { target: { value: email } });
-      fireEvent.click(screen.getByRole("button", { name: "Invite" }));
+      fireEvent.click(screen.getByRole("button", { name: "Add" }));
       expect(await screen.findByText(email)).toBeTruthy();
     }
     selectTab(/Public/);
@@ -210,7 +215,7 @@ describe("Mode switch confirm", () => {
     expect(screen.queryByRole("button", { name: /^Publish$/ })).toBeNull();
     expect(emailInvites.active("sales-crm")).toBe(true);
     fireEvent.click(within(dialog).getByRole("button", { name: "Make public" }));
-    await inPanel().findByText("Live");
+    await inPanel().findByText("Live · Anyone with the link can view");
     expect(emailInvites.active("sales-crm")).toBe(false);
     expect((await emailInvites.list("sales-crm", new AbortController().signal)).invitations).toEqual([]);
     expect(api.deploy).toHaveBeenCalledWith("sales-crm", expect.objectContaining({ accessMode: "public", slug: null }), expect.any(AbortSignal));
@@ -222,7 +227,7 @@ describe("Mode switch confirm", () => {
     renderPanel(api, { emailInvites });
     await loaded();
     fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "sara@finna.ai" } });
-    fireEvent.click(screen.getByRole("button", { name: "Invite" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
     const dialog = await screen.findByRole("dialog", { name: "Switch to invite-only?" });
     expect(within(dialog).getByText(/Existing one-time links stop working\./)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Make invite-only" }));
@@ -366,5 +371,63 @@ describe("review fixes: owner controls and stale state", () => {
     fireEvent.click(screen.getByRole("button", { name: "Update" }));
     expect(await screen.findByText("This changed somewhere else. Refresh and try again.")).toBeTruthy();
     await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  });
+});
+
+// Outcome: Matrix default apps (Calculator, Notes, games) never start sharing, yet an
+// owner who shared one earlier can still stop it. Faults detected: a stop-only app
+// offering new invites, resends, publish or detail edits, and a stray request
+// (stale button, script) creating a new publication for a default app.
+describe("Stop-only sharing for default apps", () => {
+  it("keeps Remove on an invite-only default app but offers no new invites or renewals", async () => {
+    const emailInvites = createInMemoryEmailInvitations();
+    const signal = new AbortController().signal;
+    await emailInvites.activate("sales-crm", signal);
+    await emailInvites.invite("sales-crm", { emailAddresses: ["sara@finna.ai"], baseRevision: 1 }, signal);
+    const api = client();
+    renderPanel(api, { emailInvites, allowNewSharing: false });
+    await loaded();
+    expect(await screen.findByText("sara@finna.ai")).toBeTruthy();
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Private"]);
+    expect(screen.queryByLabelText("Email address")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Renew access/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Remove access for sara@finna.ai" }));
+    await waitFor(() => expect(screen.queryByText("sara@finna.ai")).toBeNull());
+  });
+
+  it("keeps Stop sharing privately on a published invite-only default app", async () => {
+    const api = client({ get: vi.fn(async () => ({ ...base, accessMode: "private_email" as SiteRecord["accessMode"] })) });
+    renderPanel(api, { allowNewSharing: false });
+    await loaded();
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Private"]);
+    expect(screen.queryByLabelText("Email address")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Stop sharing privately" }));
+    await waitFor(() => expect(api.unpublish).toHaveBeenCalledWith("sales-crm", 3, expect.any(AbortSignal)));
+  });
+
+  it("refuses to publish, update or edit details when new sharing is not allowed", async () => {
+    let controller: ShareController | null = null;
+    const api = client({ get: vi.fn(async () => base) });
+    renderPanel(api, { allowNewSharing: false, onController: (share) => { controller = share; } });
+    await loaded();
+    expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
+    const metadata = { title: "Sales CRM", description: "", slug: "crm" };
+    expect(await controller!.request({ to: "private_email", email: "sara@finna.ai" })).toBe(false);
+    expect(await controller!.publishUpdate()).toBe(false);
+    expect(await controller!.saveDetails(metadata)).toBe(false);
+    expect(api.deploy).not.toHaveBeenCalled();
+    expect(api.update).not.toHaveBeenCalled();
+  });
+
+  it("shows no Publish form on a default app that is not published", async () => {
+    let controller: ShareController | null = null;
+    const api = client();
+    renderPanel(api, { allowNewSharing: false, onController: (share) => { controller = share; } });
+    await loaded();
+    expect(screen.queryByRole("button", { name: /^Publish$/ })).toBeNull();
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(await controller!.request({ to: "public", metadata: { title: "Sales CRM", description: "", slug: null } })).toBe(false);
+    expect(api.deploy).not.toHaveBeenCalled();
   });
 });

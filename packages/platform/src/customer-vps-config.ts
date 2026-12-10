@@ -1,3 +1,4 @@
+import { exportApiVerificationKey, readApiAccessKeys } from './api-tokens/access-keys.js';
 import {
   DEFAULT_GOLDEN_SNAPSHOT_CALLBACK_DEADLINE_MS,
   DEFAULT_GOLDEN_SNAPSHOT_FRESHNESS_MAX_AGE_MS,
@@ -5,6 +6,17 @@ import {
   GoldenSnapshotRuntimeConfigSchema,
   type GoldenSnapshotRuntimeConfig,
 } from './golden-snapshot-schema.js';
+
+/**
+ * How long a new runtime's first boot may take to register. Clean-image
+ * bootstrap allows 15 minutes for the host bundle download and 30 minutes for
+ * prerequisite preparation before Gateway can register, plus a bounded buffer
+ * for the remaining host setup and reconciliation.
+ */
+export const CUSTOMER_VPS_REGISTRATION_TOKEN_TTL_MS = 60 * 60 * 1000;
+
+/** Builds of one runtime slot before a failed first build is no longer rebuilt (`retry_exhausted`). */
+export const CUSTOMER_VPS_DEFAULT_MAX_PROVISION_ATTEMPTS = 3;
 
 export interface CustomerVpsConfig {
   hetznerApiToken: string;
@@ -16,6 +28,7 @@ export interface CustomerVpsConfig {
   sshKeyName?: string;
   /** Separate operator key used only for the matrix-support guest account. */
   supportPublicKey?: string;
+  apiPublicKey?: string;
   imageVersion: string;
   hostBundleUrl: string;
   hostBundleUrlOverride?: boolean;
@@ -125,10 +138,15 @@ export function loadCustomerVpsConfig(env: NodeJS.ProcessEnv = process.env): Cus
   const platformUrl = env.PLATFORM_PUBLIC_URL ?? `http://localhost:${env.PLATFORM_PORT ?? 9000}`;
   const imageVersion = env.CUSTOMER_VPS_IMAGE_VERSION ?? 'stable';
   const bundleBaseUrl = (env.MATRIX_HOST_BUNDLE_BASE_URL ?? platformUrl).replace(/\/$/, '');
+  const snapshotBaseImage = env.GOLDEN_SNAPSHOT_BASE_IMAGE || env.HETZNER_IMAGE || 'ubuntu-24.04';
   const snapshotArchitecture = GoldenSnapshotBuildArchitectureSchema.parse(
     env.GOLDEN_SNAPSHOT_ARCHITECTURE ?? 'x86',
   );
   const fundedAiRuntime = fundedAiRuntimeFromEnv(env);
+  const apiKeys = readApiAccessKeys(env, (error) => {
+    console.warn('[customer-vps] API verification key unavailable', error instanceof Error ? error.name : 'UnknownError');
+  });
+  const apiPublicKey = exportApiVerificationKey(apiKeys);
   return {
     hetznerApiToken: env.HETZNER_API_TOKEN ?? '',
     location: env.HETZNER_LOCATION ?? 'nbg1',
@@ -137,6 +155,7 @@ export function loadCustomerVpsConfig(env: NodeJS.ProcessEnv = process.env): Cus
     image: env.HETZNER_IMAGE ?? 'ubuntu-24.04',
     sshKeyName: env.HETZNER_SSH_KEY_NAME || undefined,
     supportPublicKey: env.MATRIX_SUPPORT_SSH_PUBLIC_KEY || undefined,
+    ...(apiPublicKey ? { apiPublicKey } : {}),
     imageVersion,
     hostBundleUrl:
       env.MATRIX_HOST_BUNDLE_URL ??
@@ -160,13 +179,10 @@ export function loadCustomerVpsConfig(env: NodeJS.ProcessEnv = process.env): Cus
     // Kill switch only: new computers are seeded by default and the PostHog flag decides who sees the wizard.
     getStartedEnabled: env.MATRIX_GET_STARTED_ENABLED !== 'false',
     provisionEtaSeconds: numberFromEnv(env.CUSTOMER_VPS_PROVISION_ETA_SECONDS, 90),
-    // Clean-image bootstrap allows 15 minutes for the host bundle download
-    // and 30 minutes for prerequisite preparation before Gateway can register.
-    // Keep a bounded buffer for the remaining host setup and reconciliation.
-    registrationTokenTtlMs: 60 * 60 * 1000,
+    registrationTokenTtlMs: CUSTOMER_VPS_REGISTRATION_TOKEN_TTL_MS,
     reconciliationBatchSize: numberFromEnv(env.CUSTOMER_VPS_RECONCILIATION_BATCH_SIZE, 50),
     reconciliationStaleAfterMs: numberFromEnv(env.CUSTOMER_VPS_RECONCILIATION_STALE_AFTER_MS, 10 * 60 * 1000),
-    maxProvisionAttempts: numberFromEnv(env.CUSTOMER_VPS_MAX_PROVISION_ATTEMPTS, 3),
+    maxProvisionAttempts: numberFromEnv(env.CUSTOMER_VPS_MAX_PROVISION_ATTEMPTS, CUSTOMER_VPS_DEFAULT_MAX_PROVISION_ATTEMPTS),
     previewProvisioningLimit: boundedIntegerFromEnv(
       env.CUSTOMER_VPS_PREVIEW_PROVISIONING_LIMIT,
       DEFAULT_PREVIEW_PROVISIONING_LIMIT,
@@ -186,8 +202,8 @@ export function loadCustomerVpsConfig(env: NodeJS.ProcessEnv = process.env): Cus
         provider: 'hetzner',
         architecture: snapshotArchitecture,
         region: env.GOLDEN_SNAPSHOT_REGION ?? 'eu-central',
-        baseImage: env.GOLDEN_SNAPSHOT_BASE_IMAGE || env.HETZNER_IMAGE || 'ubuntu-24.04',
-        baseGeneration: env.GOLDEN_SNAPSHOT_BASE_GENERATION ?? 'ubuntu-24.04-v1',
+        baseImage: snapshotBaseImage,
+        baseGeneration: env.GOLDEN_SNAPSHOT_BASE_GENERATION ?? `${snapshotBaseImage}-v1`,
         bootMode: env.GOLDEN_SNAPSHOT_BOOT_MODE ?? 'bios',
         activationAbi: env.GOLDEN_SNAPSHOT_ACTIVATION_ABI ?? 'host-v1',
         minimumDiskGb: boundedInteger(env.GOLDEN_SNAPSHOT_MINIMUM_DISK_GB, 40, 1, 2_048),

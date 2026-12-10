@@ -13,6 +13,8 @@ import { NATIVE_APP_GALLERY_BRIDGE_ARG, NATIVE_APP_INTEGRATIONS_BRIDGE_ARG, NATI
 import { nativeBrowserProduct } from "../../shared/browser-products";
 import { createBrowserProductLifecycle } from "./browser-product-lifecycle";
 import type { CollaborativeAppDirectoryItem } from "@matrix-os/contracts";
+import type { StudioPresentation } from "../../shared/studio-presentation";
+import { attachStudioPresentation } from "./studio-presentation";
 
 const MAX_PUBLIC_BROWSER_ORIGINS = 64;
 const MAX_EMBED_SNAPSHOT_BYTES = 3_000_000;
@@ -96,8 +98,12 @@ export function createWebContentsView(options: {
   allowedOrigins: string[];
   resolveNavigation?: (url: string) => RuntimeBrowserNavigationDecision;
   allowPublicNavigation?: boolean;
+  /** WS-9 routed tab: every http(s) destination goes through the computer's route, so all stay in the tab. */
+  routedNavigation?: boolean;
   onState: (state: "loading" | "ready" | "failed") => void;
   denyPermissions?: boolean;
+  /** Installed app windows run beside Matrix; they must not keep the machine awake. */
+  disableWakeLocks?: boolean;
   sharedAppAuth?: {
     target: CollaborativeAppDirectoryItem;
     getGatewayOrigin: () => string;
@@ -111,13 +117,16 @@ export function createWebContentsView(options: {
     register: (senderId: number, appIdentity: string, routeSlug: string) => void;
     unregister: (senderId: number) => void;
   };
-}): EmbedViewLike {
+  /** Theme presentation for app views; ignored without the app preload. */
+  presentation?: { read: () => StudioPresentation | undefined };
+}): EmbedViewLike & { getScale(): number } {
   const view = new WebContentsView({
     webPreferences: {
       partition: options.partition,
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
+      ...(options.disableWakeLocks ? { disableWakeLocks: true } : {}),
       ...(options.appBridge ? {
         preload: options.appBridge.preloadPath,
         additionalArguments: [
@@ -211,6 +220,15 @@ export function createWebContentsView(options: {
   };
   const isAllowedNavigation = (url: string): boolean => {
     if (isNavigationAllowed(url, options.allowedOrigins)) return true;
+    if (options.routedNavigation) {
+      try {
+        const protocol = new URL(url).protocol;
+        return protocol === "http:" || protocol === "https:";
+      } catch (error: unknown) {
+        if (error instanceof TypeError) return false;
+        throw error;
+      }
+    }
     if (!options.allowPublicNavigation) return false;
     try {
       return publicOrigins.has(new URL(url).origin);
@@ -233,6 +251,9 @@ export function createWebContentsView(options: {
       options.appBridge.routeSlug,
     );
   }
+  const sendPresentation = options.appBridge && options.presentation
+    ? attachStudioPresentation(contents, options.presentation.read)
+    : undefined;
 
   const loadResolvedNavigation = (decision: RuntimeBrowserNavigationDecision): boolean => {
     if (decision.disposition === "block") return true;
@@ -331,6 +352,7 @@ export function createWebContentsView(options: {
       // their rectangle because even rounded cutouts still capture clicks.
       view.setBorderRadius(cornerRadius);
     },
+    getScale: () => contents.getZoomFactor(),
     setScale(factor: number) {
       contents.setZoomFactor(factor);
     },
@@ -339,6 +361,7 @@ export function createWebContentsView(options: {
       else await contents.loadURL(url);
     },
     captureSnapshot,
+    ...(sendPresentation ? { sendPresentation } : {}),
     attach() {
       if (attached) return;
       options.window.contentView.addChildView(view);

@@ -20,9 +20,9 @@ import { buildTerminalEventsWsUrl } from "../../stores/terminal-agent-events";
 import type { LocalTerminalFact, LocalTerminalUnavailable } from "../../../../shared/local-terminals";
 
 const LOCAL_MACHINE_ID = "local";
-/** This device, named as Herdr names it on a Mac. */
-export function localMachine(isMac = typeof navigator !== "undefined" && navigator.platform.startsWith("Mac")): TerminalSidebarMachine {
-  return { id: LOCAL_MACHINE_ID, name: isMac ? "This Mac" : "This Computer", remote: false };
+/** This device: "This computer" on every OS (Hamed 15:2x). */
+export function localMachine(): TerminalSidebarMachine {
+  return { id: LOCAL_MACHINE_ID, name: "This computer", remote: false };
 }
 const COMPUTER_PREFIX = "computer:";
 
@@ -141,7 +141,7 @@ export function useComputerTerminalEvents(options: {
   return { states, markSeen };
 }
 
-/** Every terminal the sidebar shows: this Mac, its ssh machines, then each computer in inventory order. */
+/** Every terminal the sidebar shows: this computer, its ssh machines, then each computer in inventory order. */
 export function terminalStatusRows(
   local: LocalTerminalFactsState,
   computers: ReadonlyArray<Pick<MatrixComputer, "runtimeSlot" | "handle">>,

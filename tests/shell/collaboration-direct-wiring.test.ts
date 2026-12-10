@@ -46,6 +46,30 @@ describe("shell direct collaboration wiring", () => {
   });
 
 
+
+  it("closes earlier-page shell banners before completing explicit sign-out", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 204 }));
+    const shellBanner = vi.fn();
+    const unrelated = vi.fn();
+    const previous = Object.getOwnPropertyDescriptor(navigator, "serviceWorker");
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: {
+      getRegistration: async () => ({
+        getNotifications: async () => [
+          { data: { bannerKind: "matrix-shell-banner", bannerScope: "previous-owner-binding" }, close: shellBanner },
+          { data: null, close: unrelated },
+        ],
+      }),
+    } });
+    try {
+      await clearMatrixAppSession();
+      expect(shellBanner).toHaveBeenCalledOnce();
+      expect(unrelated).not.toHaveBeenCalled();
+    } finally {
+      if (previous) Object.defineProperty(navigator, "serviceWorker", previous);
+      else Reflect.deleteProperty(navigator, "serviceWorker");
+    }
+  });
+
   it("refreshes Clerk proof before clearing app and collaboration sessions", async () => {
     let finish!: (value: string) => void;
     const getToken = vi.fn(() => new Promise<string>(resolve => { finish = resolve; }));

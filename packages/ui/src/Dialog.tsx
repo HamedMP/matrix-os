@@ -1,5 +1,5 @@
 import { useGettingStartedBlocker } from "./getting-started-visibility.js";
-import { useEffect, useEffectEvent, useRef, type HTMLAttributes, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from "react";
 import { cn } from "./cn.js";
 
 export interface DialogProps extends HTMLAttributes<HTMLDivElement> {
@@ -8,6 +8,10 @@ export interface DialogProps extends HTMLAttributes<HTMLDivElement> {
   children?: ReactNode;
   /** Position an individual modal without changing the content surface. */
   overlayStyle?: React.CSSProperties;
+  /** Confine the visual backdrop and centering to an app, retaining native modal focus handling. */
+  boundary?: HTMLElement | null;
+  /** "studio": the Figma 03 Dialog `3032:415` surface and scrim. */
+  tone?: "studio";
 }
 
 const overlayStyle: React.CSSProperties = {
@@ -32,9 +36,28 @@ const contentStyle: React.CSSProperties = {
   boxShadow: "0 20px 60px rgba(0, 0, 0, 0.15)",
 };
 
-export function Dialog({ open, onClose, className, style, overlayStyle: positionedOverlay, children, "aria-label": ariaLabel, ...rest }: DialogProps) {
+export function Dialog({ open, onClose, className, style, overlayStyle: positionedOverlay, boundary, tone, children, "aria-label": ariaLabel, ...rest }: DialogProps) {
   useGettingStartedBlocker(open);
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const [bounds, setBounds] = useState<CSSProperties | null>(null);
+  useLayoutEffect(() => {
+    if (!open || !boundary) { setBounds(null); return; }
+    const measure = () => {
+      const rect = boundary.getBoundingClientRect();
+      setBounds({ left: rect.left, top: rect.top, width: rect.width, height: rect.height,
+        borderRadius: getComputedStyle(boundary).borderRadius });
+    };
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(boundary);
+    window.addEventListener("resize", measure);
+    window.addEventListener("scroll", measure, true);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("scroll", measure, true);
+    };
+  }, [open, boundary]);
 
   // Read the latest onClose from the listeners without re-subscribing them.
   const onDismiss = useEffectEvent(() => {
@@ -78,8 +101,14 @@ export function Dialog({ open, onClose, className, style, overlayStyle: position
   }, []);
 
   return (
-    <dialog ref={dialogRef} className="matrix-dialog-overlay" style={{ ...overlayStyle, ...positionedOverlay }} aria-label={ariaLabel}>
-      <div className={cn("matrix-dialog", className)} style={{ ...contentStyle, ...style }} {...rest}>
+    <dialog ref={dialogRef} className={cn("matrix-dialog-overlay", boundary && "matrix-dialog-overlay--bounded", tone === "studio" && "st-dialog-host")} style={{ ...overlayStyle, ...positionedOverlay,
+      ...(boundary ? { position: "fixed", margin: 0, maxWidth: "none", maxHeight: "none", overflow: "hidden",
+        display: open ? "flex" : undefined, alignItems: "center", justifyContent: "center",
+        background: "rgba(0, 0, 0, 0.4)", backdropFilter: "blur(4px)", WebkitBackdropFilter: "blur(4px)",
+        visibility: bounds ? "visible" : "hidden", ...bounds } : {}),
+    }} aria-label={ariaLabel}>
+      <div className={cn("matrix-dialog", tone === "studio" && "st-dialog", className)} style={{ ...(tone === "studio" ? {} : contentStyle),
+        ...(boundary ? { width: "calc(100% - 32px)", maxHeight: "calc(100% - 32px)" } : {}), ...style }} {...rest}>
         {children}
       </div>
     </dialog>

@@ -48,6 +48,7 @@ import {
 } from "react";
 import { diagnosticErrorKind } from "../../lib/errors";
 import { ComposerResourceGlyph } from "./ComposerResourceGlyph";
+import { captureDictationSelection, replaceDictationSelection, restoreDictationSelection, type ComposerDictationSelection } from "./composer-dictation-selection";
 import {
   CanonicalChatInvocationSchema,
   CanonicalChatResourceReferenceSchema,
@@ -346,16 +347,22 @@ function $selectAbsoluteOffset(offset: number): void {
 
 export interface ComposerPromptEditorHandle {
   focus: () => void;
+  insertText: (text: string, cursor: number) => void;
+  insertTextIfEmpty: (text: string) => boolean;
   insertToken: (token: ComposerReferenceToken, trigger?: string, cursor?: number) => void;
   removeTrigger: (trigger: string, cursor: number) => void;
   readValue: () => { value: string; tokens: ComposerReferenceToken[] };
+  /** Dictation (Figma 18.2): keep the selection while the editor is hidden, then replace or restore it. */
+  captureSelection: () => ComposerDictationSelection;
+  replaceSelection: (saved: ComposerDictationSelection, text: string) => ComposerDictationSelection;
+  restoreSelection: (saved: ComposerDictationSelection) => void;
 }
 
 interface ComposerPromptEditorProps {
   value: string;
   tokens: ComposerReferenceToken[];
   onChange: (value: string, tokens: ComposerReferenceToken[], cursor: number) => void;
-  onKeyDown: (event: Pick<globalThis.KeyboardEvent, "key" | "shiftKey" | "preventDefault">) => boolean | void;
+  onKeyDown: (event: Pick<globalThis.KeyboardEvent, "key" | "shiftKey" | "metaKey" | "ctrlKey" | "altKey" | "preventDefault">) => boolean | void;
   placeholder: string;
   ariaLabel: string;
   disabled?: boolean;
@@ -512,10 +519,31 @@ function ComposerPromptEditorInner({
 
   useImperativeHandle(editorRef, () => ({
     focus: focusEditor,
+    insertText: (text, cursor) => {
+      if (!editor.isEditable()) return;
+      focusEditor();
+      editor.update(() => {
+        $selectAbsoluteOffset(cursor);
+        const selection = $getSelection();
+        if ($isRangeSelection(selection)) selection.insertText(text);
+      }, { discrete: true, tag: SKIP_SCROLL_INTO_VIEW_TAG });
+    },
+    insertTextIfEmpty: (text) => {
+      if (!editor.isEditable() || editor.getEditorState().read(() => $serializePrompt()) !== "") return false;
+      focusEditor();
+      editor.update(() => {
+        $setPrompt(text, []);
+        $getRoot().selectEnd();
+      }, { discrete: true, tag: SKIP_SCROLL_INTO_VIEW_TAG });
+      return true;
+    },
     readValue: () => editor.getEditorState().read(() => ({
       value: $serializePrompt(),
       tokens: collectTokens($getRoot()),
     })),
+    captureSelection: () => captureDictationSelection(editor),
+    replaceSelection: (saved, text) => replaceDictationSelection(editor, saved, text),
+    restoreSelection: (saved) => restoreDictationSelection(editor, saved),
     removeTrigger: (trigger, cursor) => {
       focusEditor();
       editor.update(() => {

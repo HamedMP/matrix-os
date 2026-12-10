@@ -8,7 +8,7 @@ status, attention), [2697 chat and terminal agents](../2697-chat-terminal-agents
 ## Goal
 
 The Electron Desktop Terminal window should look, behave and feel as fast as the
-Herdr app, for terminals on this Mac and on Matrix computers:
+Herdr app, for terminals on this computer and on Matrix computers:
 
 - a left sidebar that sorts terminals by what they need from the person
   (Needs you, Done, Working, Idle), with collapsible sections;
@@ -37,7 +37,7 @@ to the network round trip and idle terminals send nothing.
 ## Decisions (2026-11-21, Hamed)
 
 1. Splits use **one terminal per pane**, as Herdr does: a herdr-core terminal on
-   this Mac, a Matrix tab on a computer, a Herdr session when the computer has
+   this computer, a Matrix tab on a computer, a Herdr session when the computer has
    one. Not Zellij panes. Web adopts the same model later.
 2. Remote speed comes from **fixing the gateway path first** (no Zellij polling
    repaints, kept attachments, binary frames, one connection per computer). A
@@ -114,7 +114,7 @@ bottom status bar.
 ### Sidebar
 
 - **Spaces** (top), as Herdr's: an **All** row (every terminal; the state with
-  no filter), then each machine (This Mac, ssh machines, then Matrix computers)
+  no filter), then each machine (This computer, ssh machines, then Matrix computers)
   as a space row: a colored rounded letter (or icon) badge, its name (or the
   name the person gave it), what it is and whether it can be used now, its
   terminal count, `+` (a new terminal on it) and a status dot. There are no
@@ -224,7 +224,7 @@ then retries.
 Added 2026-11-22 (Hamed):
 
 - **Custom ssh**: besides `user@host[:port]` and a `~/.ssh/config` alias, the
-  form takes a port, an identity file (a path on this Mac, never uploaded) and
+  form takes a port, an identity file (a path on this computer, never uploaded) and
   a jump host (ProxyJump). With any of them, the main process builds the
   core's `via` line itself: `ssh -o BatchMode=yes [-p port] [-i path]
   [-J jump] -- user@host`, every value checked against a strict pattern (no
@@ -243,28 +243,41 @@ Added 2026-11-22 (Hamed):
   there. Attachments end on a lost line; the window offers to attach again, and
   refreshes each machine's line state while visible.
 - **Core on added machines** (layer 8): adding a machine installs the same
-  pinned herdr-core the app ships, if it has none or an older one, and every
-  connect keeps it current. `machine.add` over RPC does not install (only the
-  CLI's `--install` copies its own binary), so the app does it:
-  - over the same ssh options, into `~/.local/bin` (no sudo), choosing the
-    build by `uname -sm` (linux and macOS, x64 and arm64) from the pinned
-    `desktop/herdr-core.json`, verifying its SHA-256 before it runs;
-  - an upgrade writes to a temporary file in that directory, verifies it, and
-    renames it into place, then asks the remote core to restart; herdr-core
-    keeps terminals across `server restart`, otherwise the person is asked
-    first because their sessions would end;
-  - the previous binary is kept beside it for rollback; nothing outside that
-    install directory is touched;
-  - each machine row shows its core version and update state, with a clear
-    error when install fails.
-  - Bounds and failures: the upload of the binary (scp over the same ssh
-    options) times out after 2 minutes and the whole install after 3; one
-    install or upgrade runs per machine at a time (a second request waits for
-    it, then sees the result); an interrupted upload leaves only
-    `~/.local/bin/.herdr-core.<random>.tmp`, which the next attempt removes
-    before writing, and the installed binary changes only by the final
-    rename. A failed install leaves the machine added and listed with the
-    error and a Retry.
+  pinned herdr-core the app ships, if it has none or an older one, and the
+  person can bring an older one up to date. herdr-core's own CLI already does
+  this over the same ssh line, so the app reuses it rather than copying
+  binaries itself (checked 2026-11-22: `machine add --install` copies its own
+  version when the machine has none or an older one, and `machine update`
+  replaces it and restarts it there while its terminals keep running):
+  - the app runs its bundled core's CLI against its private core:
+    `machine add --install --name <name> -- <target>` (or `--via <line>` from
+    the custom ssh fields), and `machine update -- <name>`; arguments are
+    separate argv elements, never a shell line;
+  - the version installed is the one the app bundles (pinned in
+    `desktop/herdr-core.json` and checked by SHA-256 when the app is built);
+    herdr-core chooses the build for the machine's OS and architecture and
+    installs it into the account's home, without sudo;
+  - each machine row shows its core version; an older one offers
+    **Update core**; the Add form offers **Install core there** when the
+    machine has no core or an incompatible one;
+  - updates require the selected core ID. A fresh private OpenSSH master owns
+    the identity read and every installer connection, including native Windows
+    SCP uploads. If the live ID is absent or different, nothing is written.
+    If the master disappears, `ProxyCommand=false` prevents a fresh dial; a
+    hostname change between verification and upload cannot redirect the update.
+    The master and temporary SSH/SCP shims are removed after success or failure.
+    Herdr's Unix discovery (`herdr-core` on PATH or in `~/.local/bin`, with `hc`
+    accepted too) and its native Windows path are supported. Tailscale's absolute
+    `via` command cannot join that master and is refused before writing.
+    Follow-up: [#3662](https://github.com/HamedMP/matrix-os/issues/3662), ENG-521.
+    Public docs deliverable: update the Terminal-window documentation in the
+    separate `FinnaAI/matrix-os-site` docs PR when this feature ships; no public
+    API or installer syntax changes here.
+  - one install or update runs per machine at a time, with a 3-minute limit;
+    a failure is logged in the main process and shown as a fixed message with
+    Try again; the machine stays listed.
+  - Rollback: herdr-core's update keeps terminals running; a person can run
+    `hc machine update` from an older app to return to its version.
 
 ### Remote speed
 
@@ -350,7 +363,7 @@ Seen (layer 4):
   `seen` frame naming its ref. Clients that do not know these frames ignore
   `attention`, and a client sends `seen` only after it has received an
   `attention` frame, so older gateways never see an unknown client frame.
-- This Mac and ssh machines: herdr-core's own `herdr.seen` label (the
+- This computer and ssh machines: herdr-core's own `herdr.seen` label (the
   terminal's `turn` when it was last looked at), as the Herdr app uses, so
   seen is shared with every client of that core.
 

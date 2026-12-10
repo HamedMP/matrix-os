@@ -32,7 +32,7 @@ describe("settings pages", () => {
 
   it("go back to Settings from a back arrow, as a page pushed from it", () => {
     render(<SettingsDetailLayout />);
-    const pages = ["system", "account", "app-settings", "connect-apps", "developer-access", "billing", "help"];
+    const pages = ["system", "computers", "account", "app-settings", "connect-apps", "developer-access", "billing", "help"];
     const buttons = pages.map(headerButton);
     mockScreens.length = 0;
     render(<>{buttons}</>);
@@ -46,10 +46,11 @@ describe("settings pages", () => {
 
   it("keeps the back of the pages opened from another page", () => {
     render(<SettingsDetailLayout />);
-    const buttons = ["support", "delete-account"].map(headerButton);
+    const buttons = ["support", "delete-account", "notifications"].map(headerButton);
     mockScreens.length = 0;
     render(<>{buttons}</>);
 
+    expect(screen.getByLabelText("Back to app settings")).toBeTruthy();
     expect(screen.getByLabelText("Back to help")).toBeTruthy();
     expect(screen.getByLabelText("Back")).toBeTruthy();
   });

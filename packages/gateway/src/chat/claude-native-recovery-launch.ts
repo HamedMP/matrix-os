@@ -1,4 +1,4 @@
-import { accessSync, constants, lstatSync, realpathSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
 import { Writable } from "node:stream";
 import { buildIsolatedProviderLaunch, spawnIsolatedProviderProcess } from "../coding-agents/provider-process-isolation.js";
@@ -6,7 +6,9 @@ import type { CanonicalCliProcess } from "./cli-process.js";
 import { NATIVE_SHARED_BROWSER_TOOL } from "./native-shared-browser-run.js";
 
 const PYTHON = "/usr/bin/python3";
-const BUBBLEWRAP = "/usr/bin/bwrap";
+// The helper makes the same choice: Ubuntu 26.04 hosts have the Matrix copy.
+const MATRIX_BUBBLEWRAP = "/usr/local/libexec/matrix-sandbox/bwrap";
+const SYSTEM_BUBBLEWRAP = "/usr/bin/bwrap";
 const HELPER = "/usr/local/libexec/matrix-claude-native-recovery/launch.py";
 const MAX_TRANSCRIPT_BYTES = 4 * 1024 * 1024;
 const ARGUMENT_FLAGS = new Set(["--strict-mcp-config", "--no-chrome", "--print", "--verbose", "--include-partial-messages"]);
@@ -36,8 +38,9 @@ export function canLaunchProtectedClaudeRecovery(): boolean {
   if (!buildIsolatedProviderLaunch({ command: PYTHON, args: [], env: {} }).isolated) return false;
   try {
     accessSync(PYTHON, constants.X_OK);
-    accessSync(BUBBLEWRAP, constants.X_OK);
-    return protectedRegularFile(HELPER) && protectedRegularFile(realpathSync(PYTHON)) && protectedRegularFile(realpathSync(BUBBLEWRAP));
+    const bubblewrap = existsSync(MATRIX_BUBBLEWRAP) ? MATRIX_BUBBLEWRAP : SYSTEM_BUBBLEWRAP;
+    accessSync(bubblewrap, constants.X_OK);
+    return protectedRegularFile(HELPER) && protectedRegularFile(realpathSync(PYTHON)) && protectedRegularFile(realpathSync(bubblewrap));
   } catch (error: unknown) {
     console.warn("[claude-native] Protected recovery assets unavailable", typeof error);
     return false;

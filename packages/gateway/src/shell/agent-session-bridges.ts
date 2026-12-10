@@ -3,6 +3,7 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod/v4";
 import { writeUtf8FileAtomic } from "./atomic-write.js";
+import { APPROVAL_HOOK_TIMEOUT_SECONDS } from "../agents/approval-bridge.js";
 import {
   AgentKindSchema,
   NormalizedAgentEventSchema,
@@ -287,7 +288,10 @@ export async function registerAgentBridges(
         "PostToolUseFailure",
         "Stop",
         "SessionEnd",
-      ], true),
+      ], true).then(() => registerJsonHooks(join(options.homePath, ".claude", "settings.json"), "claude", command, [
+        // Blocking: waits for a decision from any surface, up to the hold (spec 2782 APR-1).
+        "PermissionRequest",
+      ], false, { suffix: " approval", timeoutSeconds: APPROVAL_HOOK_TIMEOUT_SECONDS })),
     },
     {
       agent: "codex",
@@ -336,21 +340,23 @@ async function registerJsonHooks(
   command: string,
   events: string[],
   asynchronous: boolean,
+  variant: { suffix: string; timeoutSeconds: number } = { suffix: "", timeoutSeconds: 5 },
 ): Promise<void> {
   const current = await readJsonIfPresent(path);
   const config = HookConfigSchema.parse(current ?? {});
   const hooks = { ...(config.hooks ?? {}) };
   for (const eventName of events) {
     const entries = [...(hooks[eventName] ?? [])];
-    const hookCommand = `${command} ${agent} ${eventName}`;
-    if (!entries.some((entry) => JSON.stringify(entry).includes(hookCommand))) {
+    const hookCommand = `${command} ${agent} ${eventName}${variant.suffix}`;
+    // Exact command match (quoted), so the blocking variant and the status hook never shadow each other.
+    if (!entries.some((entry) => JSON.stringify(entry).includes(JSON.stringify(hookCommand)))) {
       entries.push({
         ...(eventName.includes("Tool") ? { matcher: "*" } : {}),
         hooks: [{
           type: "command",
           command: hookCommand,
           ...(asynchronous ? { async: true } : {}),
-          timeout: 5,
+          timeout: variant.timeoutSeconds,
         }],
       });
     }
@@ -376,7 +382,7 @@ async function writeOwnedBridgeFile(path: string, content: string): Promise<void
 }
 
 function bridgeEmitterSource(agent: AgentKind, command: string): string {
-  return `import { spawn } from "node:child_process";\n\nconst command = ${JSON.stringify(command)};\nfunction emit(eventName, payload) {\n  if (!process.env.ZELLIJ_SESSION_NAME) return;\n  try {\n    const child = spawn("/bin/sh", ["-c", 'exec ' + command + ' "$@"', "matrix-agent-bridge", ${JSON.stringify(agent)}, eventName], {\n      env: process.env,\n      stdio: ["pipe", "ignore", "ignore"],\n      detached: true,\n    });\n    child.on("error", () => undefined);\n    child.stdin.on("error", () => undefined);\n    const encoded = JSON.stringify(payload);\n    child.stdin.end(Buffer.byteLength(encoded, "utf8") <= 65536 ? encoded : "{}");\n    child.unref();\n  } catch (error) {\n    void error;\n    return;\n  }\n}\n`;
+  return `import { spawn } from "node:child_process";\n\nconst command = ${JSON.stringify(command)};\nfunction emit(eventName, payload) {\n  if (!process.env.ZELLIJ_SESSION_NAME && !process.env.HC_TERMINAL_ID) return;\n  try {\n    const child = spawn("/bin/sh", ["-c", 'exec ' + command + ' "$@"', "matrix-agent-bridge", ${JSON.stringify(agent)}, eventName], {\n      env: process.env,\n      stdio: ["pipe", "ignore", "ignore"],\n      // In a herdr-core terminal the bridge writes OSC 7501 to /dev/tty, so it keeps the terminal.\n      detached: !process.env.HC_TERMINAL_ID,\n    });\n    child.on("error", () => undefined);\n    child.stdin.on("error", () => undefined);\n    const encoded = JSON.stringify(payload);\n    child.stdin.end(Buffer.byteLength(encoded, "utf8") <= 65536 ? encoded : "{}");\n    child.unref();\n  } catch (error) {\n    void error;\n    return;\n  }\n}\n`;
 }
 
 function openCodePluginSource(command: string): string {

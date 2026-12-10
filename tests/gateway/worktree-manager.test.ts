@@ -112,7 +112,22 @@ describe("worktree-manager", () => {
     expect(result.ok).toBe(true);
     expect(runCommand).toHaveBeenNthCalledWith(1, "git", ["rev-parse", "--verify", "--quiet", "refs/heads/symphony/mat-1"], expect.any(Object));
     expect(runCommand).toHaveBeenNthCalledWith(2, "git", ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/symphony/mat-1"], expect.any(Object));
-    expect(runCommand).toHaveBeenNthCalledWith(3, "git", ["worktree", "add", "-b", "symphony/mat-1", "--", expect.any(String), "main"], expect.any(Object));
+    expect(runCommand).toHaveBeenLastCalledWith("git", ["worktree", "add", "-b", "symphony/mat-1", "--", expect.any(String), "main"], expect.any(Object));
+  });
+
+  // Fault detected: a clone made with `--branch other` has origin/HEAD -> origin/master but no local
+  // master, so creating a task branch from the bare `master` failed and the task could not start.
+  it.each([
+    ["refs/remotes/origin/master", ["--no-track", "-b", "bd-1-task", "--", expect.any(String), "origin/master"]],
+    ["refs/heads/master", ["-b", "bd-1-task", "--", expect.any(String), "master"]],
+  ])("creates a new branch from the base, using its remote when only %s exists", async (present, addArgs) => {
+    const runCommand = vi.fn(async (_command: string, args: string[]) => {
+      if (args[0] === "rev-parse" && args[3] !== present) throw new Error("missing ref");
+      await materializeAddedWorktree(args);
+      return { stdout: "", stderr: "" };
+    });
+    expect((await createWorktreeManager({ homePath, runCommand }).createWorktree({ projectSlug: "repo", branch: "bd-1-task", createBranch: true, baseRef: "master" })).ok).toBe(true);
+    expect(runCommand).toHaveBeenLastCalledWith("git", ["worktree", "add", ...addArgs], expect.any(Object));
   });
 
   it("tracks an existing remote branch when creating a missing local branch worktree", async () => {

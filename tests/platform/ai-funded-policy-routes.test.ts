@@ -1,5 +1,8 @@
+import { bindMatrixCreditReader } from "../../packages/gateway/src/ai-usage/credit-reader.js";
+import { createAiUsageRoutes } from "../../packages/gateway/src/ai-usage/routes.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  FUNDED_AI_READINESS_CATALOG,
   FUNDED_AI_READINESS_TIMEOUTS,
   FundedAiAuthorizationResponseSchema,
   JEV_MODEL_ID,
@@ -15,6 +18,7 @@ import {
   FundedAiRouteReadinessReceiptSchema,
   FundedAiSettlementResponseSchema,
   FundedAiStartResponseSchema,
+  FundedAiUpstreamPreferenceResponseSchema,
 } from "@matrix-os/contracts";
 import { AiFundedPolicyError, createAiFundedPolicyRepository } from "../../packages/platform/src/ai-funded-policy-repository.js";
 import {
@@ -31,11 +35,12 @@ import {
   buildPlatformSpeechRuntimeVerificationToken,
 } from "../../packages/platform/src/platform-token.js";
 import { createTestPlatformDb, destroyTestPlatformDb } from "./native-platform-db-test-helper.js";
-import { createFundedModelProbeService, type FundedModelProbeService } from "../../packages/platform/src/ai-funded-model-probes.js";
+import { createFundedModelProbeService, FUNDED_PROBE_MODELS, type FundedModelProbeService } from "../../packages/platform/src/ai-funded-model-probes.js";
 import { loadFundedAiRuntimeConfig } from "../../packages/gateway/src/funded-ai-credential-manager.js";
 import { createFundedAiFundingSummaryClient } from "../../packages/gateway/src/funded-ai-funding-summary-client.js";
 import { createFundedAiRouteReadinessClient } from "../../packages/gateway/src/funded-ai-route-readiness-client.js";
 import { createFundedAiReadinessReader } from "../../packages/gateway/src/funded-ai-readiness.js";
+import { createAiFundedUpstreamPreferenceRepository } from "../../packages/platform/src/ai-funded-upstream-preference.js";
 
 const platformSecret = "platform-secret-for-tests-123456789";
 const relayControlToken = "relay-control-token-for-tests-123456";
@@ -78,18 +83,46 @@ describe("funded AI policy routes", () => {
 
   async function createTestApp(options: {
     promotionalGrantEnabled?: boolean;
+    promotionalCreditMicrousd?: number;
     topUpEnabled?: boolean;
     routeProbes?: FundedModelProbeService;
     tokenIdFactory?: () => string;
     allowedModelIds?: string[];
+    upstreamPreferences?: boolean;
+    allowedModelIds?: string[];
+    bedrockModelIds?: string[];
+    bedrockCustomerDefault?: boolean;
+    readCachedBedrock?: (modelId: string) => Promise<{
+      ready: boolean;
+      checkedAt: string;
+      staleAfter: string;
+      priceValidThrough?: string;
+      bedrockRouteFingerprint?: string;
+    }>;
   } = {}) {
+    const upstreamPreferences = options.upstreamPreferences
+      ? createAiFundedUpstreamPreferenceRepository({
+          db,
+          featureFlags: { configured: true, evaluate: async () => true, onFlagChange: () => vi.fn(),
+            shutdown: async () => undefined },
+          config: { enabled: true,
+            ownerIds: [options.bedrockCustomerDefault ? "user_nima" : "user_alice", "user_hamed", "user_stefan", "user_yuhan"],
+            bedrockModelIds: options.bedrockModelIds ?? [modelId], validThrough: "2026-09-30T20:00:00.000Z" },
+          selectionSecret: "upstream-selection-secret-for-tests-123",
+          readCachedBedrock: options.readCachedBedrock ?? vi.fn(async () => ({ ready: true, checkedAt: now,
+            staleAfter: "2026-08-30T20:00:30.000Z", priceValidThrough: "2026-09-30T20:00:00.000Z", bedrockRouteFingerprint: "a".repeat(64) })),
+          now: () => new Date(now), eventIdFactory: () => "event_upstream_1",
+        })
+      : undefined;
     const repository = createAiFundedPolicyRepository({
       db, credentialHashSecret: hashSecret, now: () => new Date(now),
       tokenIdFactory: options.tokenIdFactory ?? (() => "credential_123"), tokenSecretFactory: () => "s".repeat(43),
       issueCooldownMs: 60_000,
+      verifyUpstream: upstreamPreferences?.verifyUpstream,
     });
     const allowedModelIds = options.allowedModelIds ?? [modelId];
-    await repository.updateGlobalPolicy({ expectedRevision: 0, enabled: true, allowedModelIds });
+    await repository.updateGlobalPolicy({ expectedRevision: 0, enabled: true, allowedModelIds,
+      ...(options.bedrockCustomerDefault ? { defaultUpstream: "aws_bedrock" } : {}) });
     await repository.setRuntimePolicy({
       identity: { ownerId: "user_alice", machineId: "machine_123", runtimeSlot: "primary" },
       expectedRevision: 0, enabled: true, allowedModelIds, expiresAt: null,
@@ -97,7 +130,7 @@ describe("funded AI policy routes", () => {
     });
     await repository.grantCredit({
       entryId: "grant_routes", identity: { ownerId: "user_alice", machineId: "machine_123", runtimeSlot: "primary" },
-      kind: "promotional_grant", amountMicrousd: 1_000, sourceReference: "route-fixture",
+      kind: "promotional_grant", amountMicrousd: options.promotionalCreditMicrousd ?? 1_000, sourceReference: "route-fixture",
     });
     await repository.grantCredit({
       entryId: "grant_routes_addon", identity: { ownerId: "user_alice", machineId: "machine_123", runtimeSlot: "primary" },
@@ -124,9 +157,10 @@ describe("funded AI policy routes", () => {
           topUpEnabled: options.topUpEnabled,
           promotionalGrant,
           routeProbes: options.routeProbes,
+          upstreamPreferences,
           now: () => new Date(now),
         }),
-        internalFundedAiRelayRoutes: createAiFundedRelayRoutes({ relayControlToken, repository }),
+        internalFundedAiRelayRoutes: createAiFundedRelayRoutes({ relayControlToken, repository, upstreamPreferences }),
         internalFundedAiOperatorRoutes: createAiFundedOperatorRoutes({
           db,
           operatorSecret: platformSecret,
@@ -135,8 +169,148 @@ describe("funded AI policy routes", () => {
           promotionalGrant,
         }),
       }),
+      upstreamPreferences,
     };
   }
+
+  it("hides the cohort preference unless entitled and binds the resolved upstream through authorization", async () => {
+    const { app } = await createTestApp({ upstreamPreferences: true });
+    await insertUserMachine(db, { machineId: "machine_bob", clerkUserId: "user_bobby", handle: "bob", runtimeSlot: "primary",
+      status: "running", imageVersion: "v1", provisionedAt: "2026-08-30T19:00:00.000Z", activationState: "authorized" });
+    const hidden = await app.request("/internal/containers/bob/ai/upstream-preference?runtimeSlot=primary", {
+      method: "POST", headers: { authorization: `Bearer ${bearerFor("bob", "machine_bob")}`, "content-type": "application/json" },
+      body: JSON.stringify({ idempotencyKey: "hidden_preference", expectedRevision: 0,
+        selectedUpstream: "aws_bedrock" }),
+    });
+    expect(hidden.status).toBe(404);
+    expect(JSON.stringify(await hidden.json())).not.toMatch(/bedrock|cloudflare|cohort|entitl/i);
+    const runtimeHeaders = { authorization: `Bearer ${bearerFor("alice")}`, "content-type": "application/json" };
+    const summary = await app.request("/internal/containers/alice/ai/funding-summary?runtimeSlot=primary", {
+      method: "POST", headers: runtimeHeaders,
+      body: JSON.stringify({ includeChatAvailability: true, includeUpstreamPreference: true }),
+    });
+    expect(summary.status).toBe(200);
+    expect(await summary.json()).toMatchObject({ upstreamPreference: {
+      selectedUpstream: "cloudflare", effectiveUpstream: "cloudflare", revision: 0,
+    } });
+    const updated = await app.request("/internal/containers/alice/ai/upstream-preference?runtimeSlot=primary", {
+      method: "POST", headers: runtimeHeaders,
+      body: JSON.stringify({ idempotencyKey: "upstream_preference_1", expectedRevision: 0,
+        selectedUpstream: "aws_bedrock" }),
+    });
+    expect(updated.status).toBe(200);
+    expect(FundedAiUpstreamPreferenceResponseSchema.parse(await updated.json()).preference).toMatchObject({
+      selectedUpstream: "aws_bedrock", effectiveUpstream: "aws_bedrock", revision: 1,
+    });
+    const issued = FundedAiRuntimeCredentialIssueResponseSchema.parse(await (await app.request(fundedCredentialPath(), {
+      method: "POST", headers: runtimeHeaders, body: "{}",
+    })).json());
+    const legacyCheck = await app.request("/internal/ai/funded/check", {
+      method: "POST", headers: { authorization: `Bearer ${relayControlToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ credential: issued.credential.token, modelId }),
+    });
+    expect(legacyCheck.status).toBe(200);
+    expect(await legacyCheck.json()).not.toHaveProperty("upstreamSelection");
+    const prePinCheck = await app.request("/internal/ai/funded/check", {
+      method: "POST", headers: { authorization: `Bearer ${relayControlToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ credential: issued.credential.token, modelId, upstreamSelectionVersion: 1 }),
+    });
+    expect(prePinCheck.status).toBe(200);
+    const prePin = await prePinCheck.json();
+    expect(prePin).toMatchObject({ upstreamSelectionVersion: 1 });
+    expect(prePin).not.toHaveProperty("upstreamSelection");
+    const check = await app.request("/internal/ai/funded/check", {
+      method: "POST", headers: { authorization: `Bearer ${relayControlToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ credential: issued.credential.token, modelId, upstreamSelectionVersion: 2 }),
+    });
+    const negotiatedCheck = FundedAiPolicyCheckResponseSchema.parse(await check.json());
+    expect(negotiatedCheck.upstreamSelectionVersion).toBe(2);
+    const selection = negotiatedCheck.upstreamSelection;
+    expect(selection).toMatchObject({ upstream: "aws_bedrock", preferenceRevision: 1 });
+    const authorized = await app.request("/internal/ai/funded/authorize", {
+      method: "POST", headers: { authorization: `Bearer ${relayControlToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ credential: issued.credential.token, requestId: "request_upstream_1", modelId,
+        maxCostMicrousd: 100, upstream: "aws_bedrock", upstreamSelection: selection }),
+    });
+    expect(authorized.status).toBe(200);
+    expect(FundedAiAuthorizationResponseSchema.parse(await authorized.json()).reservation.upstream).toBe("aws_bedrock");
+  });
+
+  it("uses cached Bedrock health for funding summaries without starting a live paid probe", async () => {
+    const probeBedrock = vi.fn(async () => {
+      throw new Error("live Bedrock probe must not run during a funding summary");
+    });
+    const readCached = vi.fn(async () => ({
+      ready: false,
+      checkedAt: now,
+      staleAfter: "2026-08-30T20:00:05.000Z",
+    }));
+    const created = await createTestApp({
+      upstreamPreferences: true,
+      routeProbes: { probe: probeBedrock, readCached },
+    });
+    await created.upstreamPreferences!.setPreference({
+      ownerId: "user_alice",
+      actorOwnerId: "user_alice",
+      idempotencyKey: "cached_summary_health",
+      expectedRevision: 0,
+      selectedUpstream: "aws_bedrock",
+    });
+
+    const response = await created.app.request(
+      "/internal/containers/alice/ai/funding-summary?runtimeSlot=primary",
+      {
+        method: "POST",
+        headers: { authorization: `Bearer ${bearerFor("alice")}`, "content-type": "application/json" },
+        body: JSON.stringify({ includeChatAvailability: true, includeUpstreamPreference: true }),
+      },
+    );
+
+    expect(response.status).toBe(200);
+    expect(FundedAiRuntimeChatFundingSummaryResponseSchema.parse(await response.json()).upstreamPreference)
+      .toMatchObject({ selectedUpstream: "aws_bedrock", effectiveUpstream: "cloudflare", revision: 1 });
+    expect(readCached).toHaveBeenCalledExactlyOnceWith(modelId, expect.objectContaining({
+      upstream: "aws_bedrock",
+      signal: expect.any(AbortSignal),
+      deadlineAtMs: expect.any(Number),
+    }));
+    expect(probeBedrock).not.toHaveBeenCalled();
+  });
+
+  it("uses bounded cached Bedrock health for preference writes and relay policy checks", async () => {
+    const probeBedrock = vi.fn(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return { ready: true, checkedAt: now, staleAfter: "2026-08-30T20:00:30.000Z",
+        priceValidThrough: "2026-09-30T20:00:00.000Z", bedrockRouteFingerprint: "a".repeat(64) };
+    });
+    const readCachedBedrock = vi.fn(async () => ({ ready: true, checkedAt: now,
+      staleAfter: "2026-08-30T20:00:30.000Z", priceValidThrough: "2026-09-30T20:00:00.000Z", bedrockRouteFingerprint: "a".repeat(64) }));
+    const created = await createTestApp({ upstreamPreferences: true, readCachedBedrock,
+      routeProbes: { probe: probeBedrock, readCached: readCachedBedrock } });
+    const runtimeHeaders = { authorization: `Bearer ${bearerFor("alice")}`, "content-type": "application/json" };
+
+    const updated = await created.app.request("/internal/containers/alice/ai/upstream-preference?runtimeSlot=primary", {
+      method: "POST", headers: runtimeHeaders,
+      body: JSON.stringify({ idempotencyKey: "cached_short_paths", expectedRevision: 0,
+        selectedUpstream: "aws_bedrock" }),
+    });
+    expect(updated.status).toBe(200);
+    expect(FundedAiUpstreamPreferenceResponseSchema.parse(await updated.json()).preference)
+      .toMatchObject({ selectedUpstream: "aws_bedrock", effectiveUpstream: "aws_bedrock" });
+
+    const issued = FundedAiRuntimeCredentialIssueResponseSchema.parse(await (await created.app.request(fundedCredentialPath(), {
+      method: "POST", headers: runtimeHeaders, body: "{}",
+    })).json());
+    const check = await created.app.request("/internal/ai/funded/check", {
+      method: "POST", headers: { authorization: `Bearer ${relayControlToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ credential: issued.credential.token, modelId, upstreamSelectionVersion: 2 }),
+    });
+    expect(check.status).toBe(200);
+    expect(FundedAiPolicyCheckResponseSchema.parse(await check.json()).upstreamSelection)
+      .toMatchObject({ upstream: "aws_bedrock" });
+    expect(readCachedBedrock).toHaveBeenCalledTimes(2);
+    expect(probeBedrock).not.toHaveBeenCalled();
+  });
 
   it("returns a model receipt only for healthy eligible models without claiming promotion credit", async () => {
     const probe = vi.fn(async (model: string) => ({
@@ -156,6 +330,182 @@ describe("funded AI policy routes", () => {
     }));
     const after = await repository.getCheckoutFundingSummary(identity, Date.now() + 6_000);
     expect(after.funding.creditBalanceMicrousd).toBe(before.funding.creditBalanceMicrousd);
+  });
+
+  it("probes a configured custom model through the owner's resolved Bedrock upstream", async () => {
+    const customModel = "anthropic/claude-opus-5";
+    const probe = vi.fn(async () => ({ ready: true, checkedAt: now,
+      staleAfter: "2026-08-30T20:00:30.000Z", priceValidThrough: "2026-09-30T20:00:00.000Z", bedrockRouteFingerprint: "a".repeat(64) }));
+    const created = await createTestApp({
+      upstreamPreferences: true,
+      allowedModelIds: [customModel],
+      bedrockModelIds: [customModel],
+      routeProbes: { probe },
+    });
+    await created.upstreamPreferences!.setPreference({
+      ownerId: "user_alice",
+      actorOwnerId: "user_alice",
+      idempotencyKey: "custom_bedrock_readiness",
+      expectedRevision: 0,
+      selectedUpstream: "aws_bedrock",
+    });
+    const legacy = await created.app.request("/internal/containers/alice/ai/route-readiness?runtimeSlot=primary", {
+      method: "POST",
+      headers: { authorization: `Bearer ${bearerFor("alice")}`, "content-type": "application/json",
+        [FUNDED_AI_READINESS_CATALOG.header]: FUNDED_AI_READINESS_CATALOG.version },
+      body: "{}",
+    });
+    expect(FundedAiRouteReadinessReceiptSchema.parse(await legacy.json()).readyModelIds).toEqual([]);
+    expect(probe).not.toHaveBeenCalled();
+    const response = await created.app.request("/internal/containers/alice/ai/route-readiness?runtimeSlot=primary", {
+      method: "POST",
+      headers: { authorization: `Bearer ${bearerFor("alice")}`, "content-type": "application/json",
+        [FUNDED_AI_READINESS_CATALOG.header]: FUNDED_AI_READINESS_CATALOG.version,
+        [FUNDED_AI_READINESS_CATALOG.bedrockHeader]: FUNDED_AI_READINESS_CATALOG.bedrockVersion },
+      body: "{}",
+    });
+    expect(response.status).toBe(200);
+    expect(FundedAiRouteReadinessReceiptSchema.parse(await response.json()).readyModelIds).toEqual([customModel]);
+    expect(probe).toHaveBeenCalledExactlyOnceWith(customModel, expect.objectContaining({
+      upstream: "aws_bedrock",
+      signal: expect.any(AbortSignal),
+      deadlineAtMs: expect.any(Number),
+    }));
+  });
+
+  it("returns the full Cloudflare catalog and a healthy entitled custom Bedrock model", async () => {
+    const customModel = "anthropic/claude-opus-5";
+    const staticModels = FUNDED_PROBE_MODELS;
+    const probe = vi.fn(async () => ({ ready: true, checkedAt: now,
+      staleAfter: "2026-08-30T20:00:30.000Z", priceValidThrough: "2026-09-30T20:00:00.000Z", bedrockRouteFingerprint: "a".repeat(64) }));
+    const created = await createTestApp({
+      upstreamPreferences: true,
+      allowedModelIds: [...staticModels, customModel],
+      bedrockModelIds: [customModel],
+      routeProbes: { probe },
+    });
+    await created.upstreamPreferences!.setPreference({
+      ownerId: "user_alice", actorOwnerId: "user_alice", idempotencyKey: "all_healthy_routes",
+      expectedRevision: 0, selectedUpstream: "aws_bedrock",
+    });
+
+    const response = await created.app.request("/internal/containers/alice/ai/route-readiness?runtimeSlot=primary", {
+      method: "POST",
+      headers: { authorization: `Bearer ${bearerFor("alice")}`, "content-type": "application/json",
+        [FUNDED_AI_READINESS_CATALOG.header]: FUNDED_AI_READINESS_CATALOG.version,
+        [FUNDED_AI_READINESS_CATALOG.bedrockHeader]: FUNDED_AI_READINESS_CATALOG.bedrockVersion },
+      body: "{}",
+    });
+
+    expect(response.status).toBe(200);
+    expect(FundedAiRouteReadinessReceiptSchema.parse(await response.json()).readyModelIds)
+      .toEqual([...staticModels, customModel]);
+  });
+
+  it("prefers only verified Bedrock routes for a negotiated customer-default receipt", async () => {
+    const customModel = "bedrock/amazon.nova-pro-v1:0";
+    const probe = vi.fn(async () => ({ ready: true, checkedAt: now,
+      staleAfter: "2026-08-30T20:00:30.000Z", priceValidThrough: "2026-09-30T20:00:00.000Z",
+      bedrockRouteFingerprint: "a".repeat(64) }));
+    const created = await createTestApp({ upstreamPreferences: true, bedrockCustomerDefault: true,
+      allowedModelIds: [modelId, customModel], bedrockModelIds: [customModel], routeProbes: { probe } });
+    const read = async (negotiated: boolean) => {
+      const response = await created.app.request("/internal/containers/alice/ai/route-readiness?runtimeSlot=primary", {
+        method: "POST",
+        headers: { authorization: `Bearer ${bearerFor("alice")}`, "content-type": "application/json",
+          [FUNDED_AI_READINESS_CATALOG.header]: FUNDED_AI_READINESS_CATALOG.version,
+          [FUNDED_AI_READINESS_CATALOG.bedrockHeader]: FUNDED_AI_READINESS_CATALOG.bedrockVersion,
+          ...(negotiated ? { [FUNDED_AI_READINESS_CATALOG.bedrockRoutingHeader]: FUNDED_AI_READINESS_CATALOG.bedrockRoutingVersion } : {}) },
+        body: "{}",
+      });
+      expect(response.status).toBe(200);
+      return FundedAiRouteReadinessReceiptSchema.parse(await response.json());
+    };
+    expect(await read(true)).toMatchObject({ readyModelIds: [customModel], bedrockReadyModelIds: [customModel] });
+    const legacy = await read(false);
+    expect(legacy.bedrockReadyModelIds).toBeUndefined();
+    expect(legacy.readyModelIds).toEqual([modelId]);
+    await expect(created.upstreamPreferences!.getPreferenceView("user_alice")).resolves.toBeNull();
+  });
+
+  it("requires a fresh inherited Bedrock selection after an operator changes the default", async () => {
+    const { app, repository } = await createTestApp({ upstreamPreferences: true, bedrockCustomerDefault: true });
+    const runtimeHeaders = { authorization: `Bearer ${bearerFor("alice")}`, "content-type": "application/json" };
+    const issued = FundedAiRuntimeCredentialIssueResponseSchema.parse(await (await app.request(fundedCredentialPath(), {
+      method: "POST", headers: runtimeHeaders, body: "{}",
+    })).json());
+    const relayRequest = (operation: "check" | "authorize", body: object) => app.request(`/internal/ai/funded/${operation}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${relayControlToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ credential: issued.credential.token, modelId, ...body }),
+    });
+    const selection = async () => FundedAiPolicyCheckResponseSchema.parse(
+      await (await relayRequest("check", { upstreamSelectionVersion: 2 })).json(),
+    ).upstreamSelection;
+    const authorize = (upstreamSelection: Awaited<ReturnType<typeof selection>>, requestId: string) =>
+      relayRequest("authorize", { requestId, maxCostMicrousd: 100, upstream: "aws_bedrock", upstreamSelection });
+
+    const superseded = await selection();
+    expect(superseded).toMatchObject({ upstream: "aws_bedrock", preferenceRevision: 0 });
+    for (const [expectedRevision, defaultUpstream] of [[1, "cloudflare"], [2, "aws_bedrock"]] as const) {
+      await repository.updateGlobalPolicy({ expectedRevision, defaultUpstream, enabled: true, allowedModelIds: [modelId] });
+    }
+    const denied = await authorize(superseded, "request_inherited_stale");
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toMatchObject({ error: { code: "access_disabled" } });
+    const fresh = await authorize(await selection(), "request_inherited_fresh");
+    expect(fresh.status).toBe(200);
+    expect(FundedAiAuthorizationResponseSchema.parse(await fresh.json()).reservation.upstream).toBe("aws_bedrock");
+  });
+
+  it("preserves Cloudflare readiness for Sonnet when the owner prefers Bedrock", async () => {
+    const probe = vi.fn(async (_model: string, call?: { upstream?: "aws_bedrock" }) => ({
+      ready: call?.upstream !== "aws_bedrock",
+      checkedAt: now,
+      staleAfter: "2026-08-30T20:00:30.000Z",
+      ...(call?.upstream === "aws_bedrock" ? {} : { priceValidThrough: "2026-09-30T20:00:00.000Z", bedrockRouteFingerprint: "a".repeat(64) }),
+    }));
+    const created = await createTestApp({ upstreamPreferences: true, routeProbes: { probe } });
+    await created.upstreamPreferences!.setPreference({
+      ownerId: "user_alice",
+      actorOwnerId: "user_alice",
+      idempotencyKey: "unhealthy_bedrock_fallback",
+      expectedRevision: 0,
+      selectedUpstream: "aws_bedrock",
+    });
+    const response = await created.app.request("/internal/containers/alice/ai/route-readiness?runtimeSlot=primary", {
+      method: "POST",
+      headers: { authorization: `Bearer ${bearerFor("alice")}`, "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(response.status).toBe(200);
+    expect(FundedAiRouteReadinessReceiptSchema.parse(await response.json()).readyModelIds).toEqual([modelId]);
+    expect(probe).toHaveBeenCalledExactlyOnceWith(modelId,
+      expect.not.objectContaining({ upstream: "aws_bedrock" }));
+  });
+
+  it("does not report Sonnet ready from Bedrock when its Cloudflare request path is unavailable", async () => {
+    const probe = vi.fn(async (_model: string, call?: { upstream?: "aws_bedrock" }) => ({
+      ready: call?.upstream === "aws_bedrock",
+      checkedAt: now,
+      staleAfter: "2026-08-30T20:00:30.000Z",
+      priceValidThrough: "2026-09-30T20:00:00.000Z", bedrockRouteFingerprint: "a".repeat(64),
+    }));
+    const created = await createTestApp({ upstreamPreferences: true, routeProbes: { probe } });
+    await created.upstreamPreferences!.setPreference({
+      ownerId: "user_alice", actorOwnerId: "user_alice", idempotencyKey: "sonnet_path_truth",
+      expectedRevision: 0, selectedUpstream: "aws_bedrock",
+    });
+
+    const response = await created.app.request("/internal/containers/alice/ai/route-readiness?runtimeSlot=primary", {
+      method: "POST",
+      headers: { authorization: `Bearer ${bearerFor("alice")}`, "content-type": "application/json" },
+      body: "{}",
+    });
+
+    expect(response.status).toBe(200);
+    expect(FundedAiRouteReadinessReceiptSchema.parse(await response.json()).readyModelIds).toEqual([]);
+    expect(probe).toHaveBeenCalledExactlyOnceWith(modelId, expect.not.objectContaining({ upstream: "aws_bedrock" }));
   });
 
   it.each(["disabled", "exhausted"])("rechecks %s owner policy while sharing older priced provider health", async (state) => {
@@ -377,6 +727,30 @@ describe("funded AI policy routes", () => {
       relayControlToken,
       repository: undefined as never,
     })).toThrow(/dependencies/i);
+  });
+
+  it("stores and audits the operator default while keeping the legacy global policy response compatible", async () => {
+    const { app } = await createTestApp();
+    const path = "/api/operator/ai/funded/global-policy";
+    const headers = { authorization: `Bearer ${platformSecret}`, "content-type": "application/json" };
+    const read = async (withDefault = false) => (await app.request(
+      withDefault ? `${path}?includeDefaultUpstream=1` : path, { headers },
+    )).json();
+    const update = (expectedRevision: number, defaultUpstream?: string) => app.request(path, {
+      method: "PUT", headers,
+      body: JSON.stringify({ expectedRevision, enabled: true, allowedModelIds: [modelId], defaultUpstream }),
+    });
+    expect((await read(true)).policy.defaultUpstream).toBe("cloudflare");
+    expect((await read()).policy).not.toHaveProperty("defaultUpstream");
+    expect((await update(1, "other")).status).toBe(400);
+    const changed = await update(1, "aws_bedrock");
+    expect(changed.status).toBe(200);
+    expect((await changed.json()).policy).toMatchObject({ revision: 2, defaultUpstream: "aws_bedrock" });
+    expect((await update(1, "cloudflare")).status).toBe(409);
+    expect((await (await update(2)).json()).policy).not.toHaveProperty("defaultUpstream");
+    expect((await read(true)).policy).toMatchObject({ revision: 3, defaultUpstream: "aws_bedrock" });
+    expect(await db.executor.selectFrom("ai_funded_global_upstream_audit").selectAll().execute())
+      .toEqual([{ revision: 2, previous_upstream: "cloudflare", selected_upstream: "aws_bedrock", created_at: now }]);
   });
 
   it("authenticates bounded operator policy changes and derives exact runtime identity", async () => {
@@ -929,7 +1303,7 @@ describe("funded AI policy routes", () => {
   });
 
   it("authorizes only through the dedicated timing-safe relay service credential", async () => {
-    const { app } = await createTestApp();
+    const { app } = await createTestApp({ promotionalCreditMicrousd: 25 });
     const issuedResponse = await app.request(fundedCredentialPath(), {
       method: "POST",
       headers: { authorization: `Bearer ${bearerFor("alice")}`, "content-type": "application/json" },
@@ -953,6 +1327,18 @@ describe("funded AI policy routes", () => {
     const authorization = FundedAiAuthorizationResponseSchema.parse(await authorized.json());
     expect(authorization).toMatchObject({ authorized: true, identity: { ownerId: "user_alice" } });
 
+    const config = loadFundedAiRuntimeConfig({
+      MATRIX_FUNDED_AI_ENABLED: "true", MATRIX_FUNDED_AI_RELAY_URL: "https://relay.example.test",
+      PLATFORM_INTERNAL_URL: "https://platform.example.test", MATRIX_HANDLE: "alice",
+      MATRIX_FUNDED_AI_RUNTIME_TOKEN: bearerFor("alice"), MATRIX_CLERK_USER_ID: "user_alice",
+      MATRIX_MACHINE_ID: "machine_123", MATRIX_RUNTIME_SLOT: "primary",
+    })!;
+    const summaryClient = createFundedAiFundingSummaryClient(config, {
+      fetchFn: async (url, init) => app.request(String(url), init),
+    });
+    const dailySpend = async () => (await summaryClient.getFundingSummary({ includeDailyCreditSpend: true })).funding.spentTodayMicrousd;
+    expect(await dailySpend()).toBe(0);
+
     const lifecycleBody = {
       reservationId: authorization.reservation.reservationId,
       tokenId: issued.credential.tokenId,
@@ -970,6 +1356,63 @@ describe("funded AI policy routes", () => {
     });
     expect(FundedAiSettlementResponseSchema.parse(await settle.json()))
       .toMatchObject({ status: "settled", actualCostMicrousd: 60 });
+
+    const range = { fromDay: "2026-08-29", throughDay: "2026-08-30", timeZone: "America/Los_Angeles" };
+    const ledgerUsage = (body: unknown = range, token: string | null = bearerFor("alice")) =>
+      app.request(fundedCredentialPath().replace("/funded-credential", "/credit-usage"), {
+        method: "POST", headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    expect((await ledgerUsage(range, null)).status).toBe(401);
+    expect((await ledgerUsage({ ...range, ownerId: "user_alice" })).status).toBe(400);
+    const usageResponse = await ledgerUsage();
+    expect(usageResponse.status).toBe(200);
+    expect(await usageResponse.json()).toMatchObject({ usage: { ...range, spentMicrousd: 60 } });
+    const readPlatform = (url: RequestInfo | URL, init?: RequestInit) => app.request(String(url), init);
+    const gateway = createAiUsageRoutes({
+      homePath: "/owner", runtimeOwnerId: "user_alice", getOwnerId: () => "user_alice",
+      history: { read: async () => ({ version: 1, events: [], issues: 0 }) },
+      matrixCredit: bindMatrixCreditReader(config, readPlatform),
+    });
+    const combined = await (await gateway.request("/api/ai-usage?creditFrom=2026-08-29&creditThrough=2026-08-30&timeZone=America%2FLos_Angeles")).json();
+    expect(combined.matrixCredit).toMatchObject({ ...range, spentMicrousd: 60 });
+    expect(JSON.stringify(combined)).not.toContain("user_alice");
+    const wrongMachine = bindMatrixCreditReader({ ...config, identity: { ...config.identity, machineId: "another_machine" } }, readPlatform)!;
+    await expect(wrongMachine.read(range, AbortSignal.timeout(5000))).rejects.toThrow();
+    expect(await dailySpend()).toBe(60);
+    expect((await summaryClient.getFundingSummary()).funding).not.toHaveProperty("spentTodayMicrousd");
+    // The two settled entries draw on different buckets. A foreign runtime, a previous-day
+    // charge and a charge after the observation time each fall outside this reading.
+    const addon = () => db.executor.updateTable("ai_funded_credit_ledger")
+      .where("reservation_id", "=", lifecycleBody.reservationId).where("kind", "=", "addon_debit");
+    await addon().set({ owner_id: "other_owner" }).execute();
+    expect(await (await ledgerUsage()).json()).toMatchObject({ usage: { spentMicrousd: 25 } });
+    expect(await dailySpend()).toBe(25);
+    await addon().set({ owner_id: "user_alice", runtime_slot: "other" }).execute();
+    expect(await (await ledgerUsage()).json()).toMatchObject({ usage: { spentMicrousd: 25 } });
+    expect(await dailySpend()).toBe(25);
+    await addon().set({ runtime_slot: "primary", created_at: "2026-08-31T00:00:00.000Z" }).execute();
+    expect(await dailySpend()).toBe(25);
+    // Just before and at local midnight belong to different reporting days.
+    await addon().set({ created_at: "2026-08-29T06:59:59.999Z" }).execute();
+    expect(await (await ledgerUsage()).json()).toMatchObject({ usage: { spentMicrousd: 25 } });
+    await addon().set({ created_at: "2026-08-29T07:00:00.000Z" }).execute();
+    expect(await (await ledgerUsage()).json()).toMatchObject({ usage: { spentMicrousd: 60 } });
+    // Midnight repeats in Havana. Both occurrences are part of the same reporting day.
+    const repeatedDay = { fromDay: "2025-11-02", throughDay: "2025-11-02", timeZone: "America/Havana" };
+    for (const [created_at, expected] of [
+      ["2025-11-02T03:59:59.999Z", 0], ["2025-11-02T04:30:00.000Z", 35], ["2025-11-02T05:30:00.000Z", 35],
+    ] as const) {
+      await addon().set({ created_at }).execute();
+      expect(await (await ledgerUsage(repeatedDay)).json()).toMatchObject({ usage: { spentMicrousd: expected } });
+    }
+    await addon().set({ created_at: "2025-11-01T20:00:00.000Z" }).execute();
+    expect(await (await ledgerUsage({ ...repeatedDay, timeZone: "+05" })).json()).toMatchObject({ usage: { spentMicrousd: 35 } });
+    await addon().set({ created_at: "2026-08-30T00:00:00.000Z" }).execute();
+    expect(await dailySpend()).toBe(60);
+    await db.executor.updateTable("ai_funded_credit_ledger").set({ created_at: "2026-08-29T23:59:59.999Z" })
+      .where("reservation_id", "=", lifecycleBody.reservationId).execute();
+    expect(await dailySpend()).toBe(0);
 
     const invalidRelease = await app.request("/internal/ai/funded/release", {
       method: "POST",

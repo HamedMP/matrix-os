@@ -1,29 +1,28 @@
 "use client";
 
 import { RemoteBrowserView } from "./RemoteBrowserView";
-import { remoteBrowserSurfaceForPath } from "@matrix-os/contracts";
+import { isSettingsDeepLink, parseSettingsConnectLink, remoteBrowserSurfaceForPath } from "@matrix-os/contracts";
 import { BrowserLabView } from "./BrowserLabView";
 import { resolveAppBridgeLaunch } from "@/lib/app-bridge-launch";
 import { prepareBridgeFetchRequest, resolveBridgeFetchUrl } from "./app-viewer-bridge-request";
 import { readAppBridgeResponse, appBridgeTimeoutMs } from "./app-capability-request";
 import {
   CollaborativeAppShareButton,
-  ReadinessSummary,
   SharedAppViewer,
   createSharedAppTransport,
-  useCollaborativeAppSharing,
 } from "@matrix-os/ui/collaborative-app-sharing";
+import { isShareableAppSlug } from "@matrix-os/ui/share";
 import { shellApi } from "@/api/http";
 import { useCollaborationOrganization } from "@/lib/collaboration-organization-state";
 import { useOwnerCollaborationParticipant } from "@/lib/owner-collaboration-participant";
 
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { useGatewayUrl } from "@/lib/use-gateway-url";
 import { useFileWatcher } from "@/hooks/useFileWatcher";
 import { useSocket } from "@/hooks/useSocket";
 import {
   handleBridgeMessage,
   buildBridgeScript,
-  getThemeVariables,
   type BridgeHandler,
   type ThemeVars,
 } from "@/lib/os-bridge";
@@ -34,6 +33,7 @@ import { createCoalescedBridgeDataHandler, type BridgeDataRequest } from "@/lib/
 import { MATRIX_TELEMETRY_EVENTS } from "@matrix-os/observability/events";
 import { MAX_APP_KV_REQUEST_BYTES, type CollaborativeAppDirectoryItem, type CollaborativeAppParticipant } from "@matrix-os/contracts";
 import { useBrowserOrigin } from "@/hooks/useBrowserOrigin";
+import { APP_VIEWER_THEME_ATTRIBUTES, readAppViewerTheme } from "./desktop/app-viewer-studio-theme";
 import { createShellCollaborationApi, releaseShellCollaborationApi } from "@/lib/collaboration";
 import {
   createOwnerCollaborativeAppTransport,
@@ -50,7 +50,6 @@ import {
 } from "./app-viewer-helpers";
 
 const GATEWAY_URL = getGatewayUrl();
-const COLLABORATION_API = shellApi;
 const SESSION_REFRESH_DEBOUNCE_MS = 2000;
 const BRIDGE_FETCH_TIMEOUT_MS = 10_000;
 const OwnerCollaborationRequestSchema = z.discriminatedUnion("kind", [
@@ -65,14 +64,35 @@ interface AppViewerProps {
   active?: boolean;
   sessionId?: string;
   onOpenApp?: (name: string, path: string) => void;
-  onShareApp?: (appId: string) => void;
+  /**
+   * Show organization sharing inside the app view. Only hosts without a title-bar
+   * Share (Web Mobile) set this; Desktop and Canvas use the Share popover.
+   */
+  inlineShareControls?: boolean;
   visible?: boolean;
 }
 
+// D41/D47: the Appearance palette, or Studio tokens while a Studio view is active.
+// swarm-stub: buildBridgeScript's 7th `studio` argument from WS-2 (6bdcc04801); until it lands the
+// marker reaches the app through the os:theme-update posted on load and on every change.
 function readCurrentTheme(): ThemeVars {
   if (typeof document === "undefined") return {};
-  const style = getComputedStyle(document.documentElement);
-  return getThemeVariables(style);
+  return readAppViewerTheme(document.documentElement).vars;
+}
+
+function postThemeUpdate(iframe: HTMLIFrameElement): void {
+  try {
+    const { vars, studio } = readAppViewerTheme(document.documentElement);
+    iframe.contentWindow?.postMessage(
+      { type: "os:theme-update", payload: vars, design: readCurrentDesign(), studio },
+      "*",
+    );
+  } catch (err) {
+    // Cross-origin postMessage can reject when the iframe is unloading.
+    if (!(err instanceof DOMException)) {
+      console.warn("[app-viewer] theme update failed:", err instanceof Error ? err.message : String(err));
+    }
+  }
 }
 
 function readCurrentDesign(): string {
@@ -91,8 +111,14 @@ async function handleBridgeFetch(appName: string, payload: unknown, port: Messag
       signal: AbortSignal.any([signal, AbortSignal.timeout(appBridgeTimeoutMs(bound.url))]),
       redirect: "error",
     });
+    // Even an empty or non-JSON refusal must retain its HTTP status across the frame boundary.
+    if (!response.ok) {
+      if (!signal.aborted) port.postMessage({ ok: false, status: response.status, body: null });
+      void response.body?.cancel().catch((error: unknown) => console.warn("[app-viewer] response cleanup failed", error instanceof Error ? error.name : "UnknownError"));
+      return;
+    }
     const body = await readAppBridgeResponse(response, bound);
-    if (!signal.aborted) port.postMessage({ ok: response.ok, status: response.status, body: response.ok ? body : null });
+    if (!signal.aborted) port.postMessage({ ok: true, status: response.status, body });
   } catch (err: unknown) {
     console.warn("[app-viewer] bridge fetch unavailable", err instanceof Error ? err.name : "UnknownError");
     if (!signal.aborted) port.postMessage({ ok: false, error: "App request unavailable" });
@@ -164,15 +190,16 @@ const requestBridgeData: BridgeDataRequest = async (action, app, key, value) => 
 const bridgeDataHandler = createCoalescedBridgeDataHandler(requestBridgeData);
 
 export function AppViewer(props: AppViewerProps) {
+  const gatewayUrl = useGatewayUrl();
   if (props.sharedAppTarget) return <SharedAppWebViewer target={props.sharedAppTarget} />;
   const surface = remoteBrowserSurfaceForPath(props.path);
-  if (surface) return <RemoteBrowserView key={`${getGatewayUrl()}:${surface}`} surface={surface} active={props.active ?? true}
+  if (surface) return <RemoteBrowserView key={`${gatewayUrl}:${surface}`} surface={surface} active={props.active ?? true}
     onOpenCloudDesktop={props.onOpenApp ? () => props.onOpenApp!("Cloud desktop", "__cloud-desktop__") : undefined}
     onOpenBrowser={props.onOpenApp ? () => props.onOpenApp!("Browser", "__browser__") : undefined} />;
 
   // This reserved diagnostic surface is compiled with Matrix. Owner HTML never
   // receives elevated iframe permissions; all other apps keep their sandbox.
-  if (extractSlug(props.path) === "browser-lab") return <BrowserLabView key={getGatewayUrl()} />;
+  if (extractSlug(props.path) === "browser-lab") return <BrowserLabView key={gatewayUrl} />;
   return <SandboxedAppViewer {...props} />;
 }
 
@@ -220,14 +247,13 @@ function SharedAppWebViewer({ target }: { target: CollaborativeAppDirectoryItem 
 }
 
 // react-doctor-disable-next-line react-doctor/no-giant-component -- Legacy app-viewer orchestration remains one surface, while collaboration policy and transport are extracted into focused modules; this change only wires those bounded adapters.
-function SandboxedAppViewer({ path, sessionId, onOpenApp, onShareApp, visible = true }: AppViewerProps) {
+function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = false }: AppViewerProps) {
   const [refreshKey, setRefreshKey] = useState(0);
   const [iframeHtml, setIframeHtml] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const { send, subscribe } = useSocket();
   const browserOrigin = useBrowserOrigin();
   const ownerParticipant = useOwnerCollaborationParticipant();
-  const collaborationOrganization = useCollaborationOrganization();
   // react-doctor-disable-next-line react-doctor/no-event-handler -- pure derived value computed from the `path` prop during render, not a DOM event handler or effect-driven side effect.
   const appName = appIdentityFromPath(path);
   const slug = extractSlug(path);
@@ -306,27 +332,19 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, onShareApp, visible = 
     const iframe = iframeRef.current;
     if (!iframe) return;
 
-    const observer = new MutationObserver(() => {
-      try {
-        const themeVars = readCurrentTheme();
-        iframe.contentWindow?.postMessage(
-          { type: "os:theme-update", payload: themeVars, design: readCurrentDesign() },
-          "*",
-        );
-      } catch (err) {
-        // Cross-origin postMessage can reject when the iframe is unloading.
-        if (!(err instanceof DOMException)) {
-          console.warn("[app-viewer] theme update failed:", err instanceof Error ? err.message : String(err));
-        }
-      }
-    });
-
+    const observer = new MutationObserver(() => postThemeUpdate(iframe));
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["style", "class", "data-theme-style"],
+      attributeFilter: [...APP_VIEWER_THEME_ATTRIBUTES],
     });
+    // The bridge script carries the palette; this load-time update also delivers the Studio marker.
+    const onLoad = () => postThemeUpdate(iframe);
+    iframe.addEventListener("load", onLoad);
 
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      iframe.removeEventListener("load", onLoad);
+    };
   }, [refreshKey]);
 
   // Handle bridge messages from iframe
@@ -340,6 +358,11 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, onShareApp, visible = 
       fetchData: bridgeDataHandler,
       openApp(name, requestedPath) {
         if (!onOpenApp || launches.size >= 8) return;
+        // D29: a Settings link isn't an app; only the exact Connect Apps link goes to the launch router.
+        if (isSettingsDeepLink(requestedPath)) {
+          if (parseSettingsConnectLink(requestedPath)) onOpenApp(name, requestedPath);
+          return;
+        }
         const controller = new AbortController();
         launches.add(controller);
         void resolveAppBridgeLaunch(name, requestedPath, controller.signal)
@@ -554,17 +577,14 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, onShareApp, visible = 
 
   return (
     <div className="relative isolate flex h-full w-full flex-col overflow-hidden">
-      {slug && visible && (onShareApp || (collaborationOrganization.status === "member" && collaborationOrganization.organizationId)) ? <div className="flex items-start justify-end gap-2 border-b px-3 py-1.5">
-        {onShareApp ? <CollaborativeAppReadinessControls appId={slug} buildEpoch={refreshKey} onShareApp={onShareApp} />
-          : <OwnerCollaborativeAppSharingControls appId={slug} buildEpoch={refreshKey} onShareChanged={async () => {
-            const participant = await ownerCollaborationRef.current?.refreshShare() ?? ownerParticipant;
-            try {
-              iframeRef.current?.contentWindow?.postMessage({ type: "os:collaboration-context", participant }, "*");
-            } catch (error: unknown) {
-              console.warn("[app-viewer] owner collaboration context update unavailable", error instanceof Error ? error.name : "UnknownError");
-            }
-          }} />}
-      </div> : null}
+      {inlineShareControls && slug && isShareableAppSlug(slug) ? <OwnerCollaborativeAppSharingControls appId={slug} buildEpoch={refreshKey} onShareChanged={async () => {
+        const participant = await ownerCollaborationRef.current?.refreshShare() ?? ownerParticipant;
+        try {
+          iframeRef.current?.contentWindow?.postMessage({ type: "os:collaboration-context", participant }, "*");
+        } catch (error: unknown) {
+          console.warn("[app-viewer] owner collaboration context update unavailable", error instanceof Error ? error.name : "UnknownError");
+        }
+      }} /> : null}
       <iframe
         ref={iframeRef}
         key={refreshKey}
@@ -585,32 +605,10 @@ function OwnerCollaborativeAppSharingControls({ appId, buildEpoch, onShareChange
 }) {
   const organization = useCollaborationOrganization();
   if (organization.status !== "member" || !organization.organizationId) return null;
-  return <CollaborativeAppShareButton appId={appId} api={COLLABORATION_API} buildEpoch={buildEpoch}
-    onShareChanged={onShareChanged}
-    organizationId={organization.organizationId}
-    organizationName={organization.organizationName ?? "your organization"} />;
-}
-
-function CollaborativeAppReadinessControls({ appId, buildEpoch, onShareApp }: {
-  appId: string;
-  buildEpoch: number;
-  onShareApp(appId: string): void;
-}) {
-  const sharing = useCollaborativeAppSharing({ appId, api: COLLABORATION_API, buildEpoch });
-  return <div className="flex items-start gap-2">
-    {sharing.readiness
-      ? <ReadinessSummary readiness={sharing.readiness} compact />
-      : <span role="status" className="py-1 text-xs text-muted-foreground">
-        {sharing.state === "loading" ? "Checking collaboration…"
-          : sharing.safeMessage ?? "Collaboration has not been checked."}
-      </span>}
-    <button
-      type="button"
-      className="rounded-md border px-2.5 py-1 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50"
-      disabled={!sharing.canShare}
-      onClick={() => { if (sharing.canShare) onShareApp(appId); }}
-    >
-      Share app
-    </button>
+  return <div className="flex items-start justify-end gap-2 border-b px-3 py-1.5">
+    <CollaborativeAppShareButton appId={appId} api={shellApi} buildEpoch={buildEpoch}
+      onShareChanged={onShareChanged}
+      organizationId={organization.organizationId}
+      organizationName={organization.organizationName ?? "your organization"} />
   </div>;
 }

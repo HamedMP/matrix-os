@@ -1,4 +1,5 @@
 import { readCustomerChargeRelease } from "../ai-funded-customer-charge-release.js";
+import { cleanupStoreAccountData } from '../store/account-deletion.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { eraseOwnerSiteRegistry, recordSiteRecipientLifecycle } from '../sites/account-lifecycle.js';
 import { sql } from 'kysely';
@@ -98,11 +99,20 @@ export async function eraseOwnerPlatformData(db: PlatformDB, owner: string,
     const machineIds = trx.executor.selectFrom('user_machines').select('machine_id').where('clerk_user_id','=',owner);
     const pending = await trx.executor.selectFrom('provider_deletion_queue').select('id')
       .where('machine_id','in',machineIds).where('completed_at','is',null).limit(1).execute();
-    if (pending.length) throw new Error('runtime_cleanup_pending');
+    const metalPending = await trx.executor.selectFrom('metal_vm_deletions').select('id')
+      .where('machine_id','in',machineIds).where('completed_at','is',null).limit(1).execute();
+    if (pending.length || metalPending.length) throw new Error('runtime_cleanup_pending');
     if (await hasTable(trx, 'preview_pair_members')) await eraseRetiredPreviewPairBindings(trx, owner);
+    // Host deletion and pending provider cleanup have been verified above. Erase private Google
+    // authority/transport metadata too; pending commands cannot be delivered to a destroyed host.
+    await sql`SELECT pg_advisory_xact_lock(5510356)`.execute(trx.executor);
+    for(const table of ['google_processing_requests','google_data_profiles','google_data_purge_commands','google_data_purge_runtime_pins']) {
+      if(await hasTable(trx,table)) await sql`DELETE FROM ${sql.table(table)} WHERE owner_id=${owner}`.execute(trx.executor);
+    }
     await trx.executor.deleteFrom('billing_runtime_actions').where('machine_id','in',machineIds).execute();
     await trx.executor.deleteFrom('provisioning_jobs').where('machine_id','in',machineIds).execute();
     await trx.executor.deleteFrom('provider_deletion_queue').where('machine_id','in',machineIds).execute();
+    await trx.executor.deleteFrom('metal_vm_deletions').where('machine_id','in',machineIds).execute();
     await trx.executor.deleteFrom('golden_snapshot_create_intents').where('machine_id','in',machineIds).execute();
     await trx.executor.deleteFrom('golden_snapshot_leases').where('machine_id','in',machineIds).execute();
     // Maintain counts on other people's surviving content before deleting this owner's edges.
@@ -137,6 +147,7 @@ export async function eraseOwnerPlatformData(db: PlatformDB, owner: string,
     }
     await sql`UPDATE apps_registry SET author_id = ${anonymous}, source_url = NULL
       WHERE author_id IN (${ids}) AND is_public = true`.execute(trx.executor);
+    await cleanupStoreAccountData(trx, owner, ids);
     if (await hasTable(trx,'collaboration_directory')) {
       await sql`DELETE FROM collaboration_connection_tickets WHERE actor_id = ${owner}`.execute(trx.executor);
       await sql`DELETE FROM collaboration_user_index WHERE actor_id = ${owner}`.execute(trx.executor);
@@ -151,9 +162,16 @@ export async function eraseOwnerPlatformData(db: PlatformDB, owner: string,
         (SELECT denial_id FROM collaboration_denials WHERE actor_id = ${owner})`.execute(trx.executor);
       await sql`DELETE FROM collaboration_denials WHERE actor_id = ${owner}`.execute(trx.executor);
     }
+    // Free plan invites (spec 2691) name the owner; consumed ones too.
+    await trx.executor.deleteFrom('free_tier_invites').where('clerk_user_id', '=', owner).execute();
+    await trx.executor.deleteFrom('free_tier_admission_refusals').where('clerk_user_id', '=', owner).execute();
     if (await hasTable(trx, 'slack_employee_links')) {
       await sql`DELETE FROM slack_employee_links WHERE actor_id = ${owner}`.execute(trx.executor);
     }
+    await trx.executor.deleteFrom('ai_funded_upstream_preference_audit')
+      .where('owner_id', '=', owner).execute();
+    await trx.executor.deleteFrom('ai_funded_upstream_preferences')
+      .where('owner_id', '=', owner).execute();
     await sql`DELETE FROM ai_funded_reservation_promotional_allocations WHERE reservation_id IN
       (SELECT reservation_id FROM ai_funded_usage_reservations WHERE owner_id = ${owner}) OR grant_entry_id IN
       (SELECT entry_id FROM ai_funded_credit_ledger WHERE owner_id = ${owner})`.execute(trx.executor);
@@ -185,9 +203,20 @@ export async function eraseOwnerPlatformData(db: PlatformDB, owner: string,
     }
     for (const table of ['billing_google_checkout_attribution','billing_google_purchases','billing_customers','billing_subscriptions','billing_entitlements','billing_entitlement_overrides',
       'prebilling_provisioning_intents','billing_checkout_attempts','billing_trial_accounts','onboarding_first_run',
-      'onboarding_journey_events','device_codes'] as const) {
+      'onboarding_journey_events','onboarding_guardian_state','onboarding_guardian_messages','onboarding_guardian_incidents',
+      'growth_outbox','growth_waitlist_holds','growth_waitlist_entries','growth_waitlist_rejoin_positions',
+      'ai_funded_promotion_claims','growth_owner_milestones','growth_milestone_receipts','growth_milestone_analytics_outbox',
+      'growth_run_shares','growth_referral_codes','growth_gmail_grants','device_codes'] as const) {
       await trx.executor.deleteFrom(table).where('clerk_user_id','=',owner).execute();
     }
+    // Academy (independent migration scope, spec 2796): guard for pre-Academy or partial schemas.
+    if (await hasTable(trx, 'academy_public_certificates')) {
+      await trx.executor.deleteFrom('academy_public_certificates').where('clerk_user_id','=',owner).execute();
+    }
+    if (await hasTable(trx, 'academy_org_assignees')) {
+      await trx.executor.deleteFrom('academy_org_assignees').where('actor_id','=',owner).execute();
+    }
+    await trx.executor.deleteFrom('growth_referrals').where((eb) => eb.or([eb('referee_clerk_user_id','=',owner), eb('referrer_clerk_user_id','=',owner)])).execute();
     await sql`UPDATE user_machines SET access_clerk_user_ids = array_remove(access_clerk_user_ids, ${owner})
       WHERE ${owner} = ANY(access_clerk_user_ids)`.execute(trx.executor);
     // Handle subqueries must run before deleting their source runtime records.

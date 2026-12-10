@@ -17,6 +17,7 @@ function harness() {
   let tabs: Array<Record<string, unknown>> = [tab(tabA)];
   let statuses = new Map<string, { status: string; message?: string }>();
   let now = 0;
+  let folders = new Map<string, { cwd: string; updatedAt: string; incarnation: string }>();
   const hub = createTerminalEventHub({
     runtime: {
       listWorkspaces: async () => [{
@@ -26,6 +27,7 @@ function harness() {
     },
     status: {
       get: async () => undefined,
+      agentFacts: async () => ({ entries: new Map(), fresh: true, folders }),
       list: async () => new Map([...statuses].map(([key, value]) => [key, {
         ref: { workspaceId, tabId: key.split(":")[1]! }, reportedAt: "2026-11-11T10:00:01.000Z", source: "reporter" as const,
         ...value,
@@ -34,18 +36,21 @@ function harness() {
     now: () => now,
     autoStart: false,
   });
-  const subscriber = (options: { backlog?: () => number } = {}) => {
+  const subscriber = (options: { includeCwd?: boolean; backlog?: () => number; visible?: (ref: { workspaceId: string; tabId: string }) => boolean } = {}) => {
     const frames: TerminalEventFrame[] = [];
     let closed = false;
     const handle = hub.subscribe({
       send: (frame) => { frames.push(frame); },
       close: () => { closed = true; },
+      includeCwd: options.includeCwd,
       ...(options.backlog ? { backlog: options.backlog } : {}),
+      ...(options.visible ? { visible: options.visible } : {}),
     });
     return { frames, handle, isClosed: () => closed };
   };
   return {
     hub, subscriber,
+    setFolder: (folder: { cwd: string; updatedAt: string; incarnation: string }) => { folders = new Map([[`${workspaceId}:${tabA}`, folder]]); },
     setTabs: (next: Array<Record<string, unknown>>) => { tabs = next; },
     setStatus: (tabId: string, status: string, message?: string) => {
       statuses = new Map(statuses);
@@ -87,6 +92,48 @@ describe("terminal event hub", () => {
     ]);
     const seqs = sub.frames.map((frame) => frame.seq);
     expect(seqs).toEqual([...seqs].sort((left, right) => left - right));
+  });
+
+  it("leaves tabs a subscriber may not see out of its snapshot and events only", async () => {
+    const h = harness();
+    const everyone = h.subscriber();
+    const limited = h.subscriber({ visible: (ref) => ref.tabId !== tabB });
+    await h.hub.tick();
+    h.setTabs([tab(tabA), tab(tabB)]);
+    h.setStatus(tabB, "blocked", "Allow?");
+    await h.hub.tick();
+    h.setTabs([tab(tabA, { name: "renamed" })]);
+    await h.hub.tick();
+    expect(JSON.stringify(limited.frames)).not.toContain(tabB);
+    expect(limited.frames.some((frame) => frame.type === "event" && frame.event.kind === "title")).toBe(true);
+    expect(JSON.stringify(everyone.frames)).toContain(tabB);
+  });
+
+  it("streams current directory changes to opted-in owners and clears them on pane replacement", async () => {
+    const h = harness();
+    const ref = { workspaceId, tabId: tabA };
+    const incarnation = `ti_${"1".repeat(32)}`;
+    h.setTabs([tab(tabA, { incarnation })]);
+    const initial = { cwd: "projects/current", updatedAt: "2026-11-11T10:00:02.000Z" };
+    h.setFolder({ ...initial, incarnation });
+    const owner = h.subscriber({ includeCwd: true });
+    const legacy = h.subscriber();
+    await h.hub.tick();
+    expect(owner.frames[0]).toMatchObject({ type: "snapshot", tabs: [{ cwd: "projects/app", currentFolder: initial }] });
+    expect(legacy.frames[0]).not.toMatchObject({ tabs: [{ currentFolder: expect.anything() }] });
+
+    const moved = { cwd: "", updatedAt: "2026-11-11T10:00:03.000Z" };
+    h.setFolder({ ...moved, incarnation });
+    await h.hub.tick();
+    await h.hub.tick();
+    h.setTabs([tab(tabA, { incarnation: `ti_${"2".repeat(32)}` })]);
+    await h.hub.tick();
+
+    expect(owner.frames.filter((frame) => frame.type === "event").map((frame) => frame.event)).toEqual([
+      { kind: "cwd", ref, currentFolder: { ...moved, incarnation } },
+      { kind: "cwd", ref, currentFolder: null },
+    ]);
+    expect(legacy.frames.map((frame) => frame.type)).toEqual(["snapshot"]);
   });
 
   it("leaves Chat-bound tabs out of the stream", async () => {

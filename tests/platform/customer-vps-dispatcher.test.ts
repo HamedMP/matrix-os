@@ -32,7 +32,7 @@ async function startServer(handler: Handler) {
 }
 
 function dispatcher() {
-  const created = createCustomerVpsProxyDispatcher({ verifyTls: true });
+  const created = createCustomerVpsProxyDispatcher({ tls: { mode: "ca", resolvePins: async () => [] } });
   dispatchers.push(created);
   return created;
 }

@@ -71,21 +71,37 @@ describe("sidebar computer menu", () => {
   it("shows the active computer and opens an upward list of owner computers", async () => {
     render(<RuntimeComputerMenu collapsed={false} />);
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "Change computer, currently Main Computer" })).not.toBeNull());
-    fireEvent.pointerDown(screen.getByRole("button", { name: "Change computer, currently Main Computer" }), { button: 0, ctrlKey: false });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Change computer, currently Main computer" })).not.toBeNull());
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Change computer, currently Main computer" }), { button: 0, ctrlKey: false });
 
     const menu = screen.getByRole("menu", { name: "Choose computer" });
     expect(menu.style.borderRadius).toBe("12px");
     expect(menu).not.toBeNull();
-    expect(screen.getByRole("menuitemradio", { name: /Main Computer.*Current/i }).getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByRole("menuitemradio", { name: /Additional Computer.*Available/i })).not.toBeNull();
-    expect(screen.getByRole("menuitemradio", { name: /Preview Computer.*Starting/i }).hasAttribute("data-disabled")).toBe(true);
+    expect(screen.getByRole("menuitemradio", { name: /Main computer.*Current/i }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("menuitemradio", { name: /Additional computer.*Available/i })).not.toBeNull();
+    expect(screen.getByRole("menuitemradio", { name: /Preview computer.*Starting/i }).hasAttribute("data-disabled")).toBe(true);
+  });
+
+  it("labels owned computers Offline and Connecting, like Settings and Web Desktop", async () => {
+    const owned = (runtimeSlot: string, availability: string) => ({
+      handle: "operator", runtimeSlot, label: "Own Computer", availability, kind: "owned",
+      gatewayPath: `/vm/operator?runtime=${runtimeSlot}`, capabilities: [],
+    });
+    const withOwned = { ...computers, items: [...computers.items, owned("owned-0a1b2c3d", "unavailable"), owned("owned-1b2c3d4e", "starting")] };
+    window.operator.invoke = vi.fn(async (channel: string) => (channel === "runtime:list-computers" ? withOwned : { ok: true }));
+    render(<RuntimeComputerMenu collapsed={false} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Change computer, currently Main computer" })).not.toBeNull());
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Change computer, currently Main computer" }), { button: 0, ctrlKey: false });
+    const rows = screen.getAllByRole("menuitemradio", { name: /Own computer/ }).map((row) => row.textContent ?? "");
+    expect(rows.some((text) => text.includes("Offline"))).toBe(true);
+    expect(rows.some((text) => text.includes("Connecting"))).toBe(true);
+    expect(rows.some((text) => text.includes("Unavailable") || text.includes("Starting"))).toBe(false);
   });
 
   it("keeps native embeds detached while the computer menu crosses the sidebar edge", async () => {
     render(<RuntimeComputerMenu collapsed={false} />);
 
-    const trigger = await screen.findByRole("button", { name: /Change computer, currently Main Computer/i });
+    const trigger = await screen.findByRole("button", { name: /Change computer, currently Main computer/i });
     fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
 
     await screen.findByRole("menu", { name: "Choose computer" });
@@ -100,7 +116,7 @@ describe("sidebar computer menu", () => {
     useConnection.setState({ selectRuntime });
     render(<RuntimeComputerMenu collapsed={false} />);
 
-    const trigger = await screen.findByRole("button", { name: /Change computer, currently Main Computer/i });
+    const trigger = await screen.findByRole("button", { name: /Change computer, currently Main computer/i });
     fireEvent.keyDown(trigger, { key: "ArrowDown" });
 
     const menu = await screen.findByRole("menu", { name: "Choose computer" });
@@ -121,9 +137,9 @@ describe("sidebar computer menu", () => {
     const selectRuntime = vi.fn(async () => undefined);
     useConnection.setState({ selectRuntime });
     render(<RuntimeComputerMenu collapsed={false} />);
-    await waitFor(() => expect(screen.getByText("Main Computer")).not.toBeNull());
+    await waitFor(() => expect(screen.getByText("Main computer")).not.toBeNull());
     fireEvent.pointerDown(screen.getByRole("button", { name: /Change computer/i }), { button: 0, ctrlKey: false });
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /Additional Computer.*Available/i }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Additional computer.*Available/i }));
 
     await waitFor(() => expect(selectRuntime).toHaveBeenCalledWith("review"));
     expect(screen.queryByRole("menu", { name: "Choose computer" })).toBeNull();
@@ -135,9 +151,9 @@ describe("sidebar computer menu", () => {
     });
     useConnection.setState({ selectRuntime });
     render(<RuntimeComputerMenu collapsed={false} />);
-    await waitFor(() => expect(screen.getByText("Main Computer")).not.toBeNull());
+    await waitFor(() => expect(screen.getByText("Main computer")).not.toBeNull());
     fireEvent.pointerDown(screen.getByRole("button", { name: /Change computer/i }), { button: 0, ctrlKey: false });
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /Additional Computer.*Available/i }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Additional computer.*Available/i }));
 
     expect(await screen.findByText("Couldn't switch computers. Try again.")).not.toBeNull();
     expect(screen.getByRole("menu", { name: "Choose computer" })).not.toBeNull();
@@ -174,9 +190,9 @@ describe("sidebar computer menu", () => {
     await act(async () => {
       resolveInventory?.({ ...computers, selectedSlot: "preview" });
     });
-    await waitFor(() => expect(screen.getByText("Preview Computer starting…")).not.toBeNull());
+    await waitFor(() => expect(screen.getByText("Preview computer starting…")).not.toBeNull());
     expect(screen.getByRole("button", {
-      name: "Change computer, currently Preview Computer, starting",
+      name: "Change computer, currently Preview computer, starting",
     })).not.toBeNull();
     view.unmount();
   });
@@ -184,7 +200,7 @@ describe("sidebar computer menu", () => {
   it("clears owner-scoped inventory across sign-out even when the visible identity is reused", async () => {
     const firstInvoke = window.operator.invoke;
     const view = render(<RuntimeComputerMenu collapsed={false} />);
-    await waitFor(() => expect(screen.getByText("Main Computer")).not.toBeNull());
+    await waitFor(() => expect(screen.getByText("Main computer")).not.toBeNull());
     view.unmount();
 
     act(() => {
@@ -227,7 +243,7 @@ describe("sidebar computer menu", () => {
       useConnection.setState({ authGeneration: 1 });
     });
     render(<RuntimeComputerMenu collapsed={false} />);
-    await waitFor(() => expect(screen.getByText("Main Computer")).not.toBeNull());
+    await waitFor(() => expect(screen.getByText("Main computer")).not.toBeNull());
 
     window.operator.invoke = vi.fn(async (channel: string) => {
       if (channel === "runtime:list-computers") {
@@ -263,11 +279,11 @@ describe("sidebar computer menu", () => {
     useConnection.setState({ selectRuntime });
 
     render(<RuntimeComputerMenu collapsed={false} />);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Change computer, currently Additional Computer" })).not.toBeNull());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Change computer, currently Additional computer" })).not.toBeNull());
     fireEvent.pointerDown(screen.getByRole("button", { name: /Change computer/i }), { button: 0, ctrlKey: false });
 
-    expect(screen.getByRole("menuitemradio", { name: /Additional Computer.*Current/i }).getAttribute("aria-checked")).toBe("true");
-    const staleProfileOption = screen.getByRole("menuitemradio", { name: /Main Computer.*Available/i });
+    expect(screen.getByRole("menuitemradio", { name: /Additional computer.*Current/i }).getAttribute("aria-checked")).toBe("true");
+    const staleProfileOption = screen.getByRole("menuitemradio", { name: /Main computer.*Available/i });
     expect(staleProfileOption.hasAttribute("data-disabled")).toBe(false);
     fireEvent.click(staleProfileOption);
     await waitFor(() => expect(selectRuntime).toHaveBeenCalledWith("primary"));
@@ -344,7 +360,7 @@ describe("sidebar computer menu", () => {
 
   it("keeps the ready inventory when a same-session refresh replaces the api client", async () => {
     render(<RuntimeComputerMenu collapsed={false} />);
-    await waitFor(() => expect(screen.getByText("Main Computer")).not.toBeNull());
+    await waitFor(() => expect(screen.getByText("Main computer")).not.toBeNull());
 
     // A failed switch refreshes auth status and constructs a new ApiClient
     // while the credential (and its generation) is unchanged; the ready
@@ -354,6 +370,6 @@ describe("sidebar computer menu", () => {
     });
 
     expect(useRuntimeComputers.getState().status).toBe("ready");
-    expect(screen.getByText("Main Computer")).not.toBeNull();
+    expect(screen.getByText("Main computer")).not.toBeNull();
   });
 });

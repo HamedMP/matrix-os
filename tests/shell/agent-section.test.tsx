@@ -8,6 +8,17 @@ import { AgentSection } from "../../shell/src/components/settings/sections/Agent
 import { IdentityPersonalitySection } from "../../shell/src/components/settings/sections/IdentityPersonalitySection.js";
 import * as checkoutActions from "../../shell/src/lib/ai-credit-checkout.js";
 import type { BrowserSpeechClient } from "../../packages/ui/src/speech/browser-client.js";
+import { ensureShellSettingsPages } from "../../shell/src/components/settings/studio-settings-pages";
+import { settingsPages } from "@matrix-os/ui/settings";
+import { HostedChatDefaultsSession } from "../../shell/src/components/settings/sections/chat-defaults-session";
+import type { AccountPoolClient } from "@matrix-os/ui/ai-accounts";
+
+// This suite isolates provider workflows; analytics has its own authenticated-panel coverage.
+vi.mock("../../shell/src/components/settings/sections/ChatUsageSettings", () => ({ WebChatUsageSettings: () => null }));
+vi.mock("@matrix-os/ui/ai-accounts", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@matrix-os/ui/ai-accounts")>(),
+  AccountPoolCard: ({ client }: { client: AccountPoolClient }) => <button onClick={() => void client.remove("fixture")}>Remove test account</button>,
+}));
 
 const providerControllerState = vi.hoisted(() => ({
   snapshot: {} as unknown,
@@ -16,19 +27,29 @@ const providerControllerState = vi.hoisted(() => ({
   refresh: vi.fn(),
   addCredit: null as null | ((source: string, packageId: "usd_5", requestId: string) => Promise<void>),
   speechClient: null as BrowserSpeechClient | null,
+  chat: null as null | { gatewayUrl: string; authorityKey: string; isCurrentAuthority: () => boolean },
+  transport: null as null | { getSnapshot(): Promise<unknown> },
 }));
+vi.mock("../../shell/src/stores/chat-context", () => ({ useChatContext: () => providerControllerState.chat }));
+const managedClerk = vi.hoisted(() => ({ user: { id: "owner" }, session: { id: "session", getToken: async () => "fixture-checkout" } }));
+vi.mock("@clerk/nextjs", () => ({ useClerk: () => managedClerk }));
 
 vi.mock("@matrix-os/ui", async () => ({
+  ...await import("../../packages/ui/src/provider-projection-paths.js"),
+  ...await import("../../packages/ui/src/agents-providers/ThisComputerCard.js"),
+  ...await import("../../packages/ui/src/agents-providers/harness-catalog-rows.js"),
   ...await import("../../packages/ui/src/agents-providers/provider-workflow-client.js"),
   ...await import("../../packages/ui/src/agents-providers/matrix-anthropic-connection-client.js"),
   ...await import("../../packages/ui/src/speech/browser-client.js"),
   AgentsProvidersView: ({
+    studioAccounts,
     onOpenTerminal,
     onOpenBrowser,
     onMutate,
     onAddCredit,
     speechClient,
   }: {
+    studioAccounts?: React.ReactNode;
     onOpenTerminal: (sessionId: string) => void;
     onOpenBrowser: (path: string) => void;
     onMutate: (intent: unknown) => Promise<boolean>;
@@ -40,6 +61,7 @@ vi.mock("@matrix-os/ui", async () => ({
     return (
     <div>
       <h2>Agents &amp; providers</h2>
+      {studioAccounts}
       <button onClick={() => onOpenTerminal("provider-login")}>Continue in Terminal</button>
       <button onClick={() => onOpenBrowser("/api/ai/providers/login-attempts/attempt-1/authorize")}>Continue in browser</button>
       <button onClick={() => void onMutate({ type: "start_login", harnessInstanceId: "claude", accountId: null, method: "terminal" })}>Sign in</button>
@@ -47,16 +69,19 @@ vi.mock("@matrix-os/ui", async () => ({
     );
   },
   sessionProviderSettingsSnapshotCache: undefined,
-  useProviderSettingsController: () => ({
-    snapshot: providerControllerState.snapshot,
-    selectedHarnessId: null,
-    connectionAttempt: null,
-    busy: false,
-    error: providerControllerState.error,
-    onSelectHarness: vi.fn(),
-    refresh: providerControllerState.refresh,
-    mutate: providerControllerState.mutate,
-  }),
+  useProviderSettingsController: (input: { transport: NonNullable<typeof providerControllerState.transport> }) => {
+    providerControllerState.transport = input.transport;
+    return {
+      snapshot: providerControllerState.snapshot,
+      selectedHarnessId: null,
+      connectionAttempt: null,
+      busy: false,
+      error: providerControllerState.error,
+      onSelectHarness: vi.fn(),
+      refresh: providerControllerState.refresh,
+      mutate: providerControllerState.mutate,
+    };
+  },
   ProviderSettingsTransportError: class ProviderSettingsTransportError extends Error {
     code: string;
     constructor(code: string) {
@@ -74,12 +99,64 @@ afterEach(() => {
   providerControllerState.refresh.mockReset();
   providerControllerState.addCredit = null;
   providerControllerState.speechClient = null;
+  providerControllerState.chat = null;
   window.history.replaceState({}, "", "/");
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 describe("Canvas settings sections", () => {
+  it("uses the displayed computer for checkout and pool changes despite a conflicting query slot", async () => {
+    window.history.replaceState({}, "", "/?runtime=review");
+    providerControllerState.chat = { gatewayUrl: window.location.origin, authorityKey: "owner-a", isCurrentAuthority: () => true };
+    const checkoutRequest = vi.fn<typeof fetch>(async () => Response.json({ url: "https://checkout.stripe.com/c/pay/cs_fixture" }));
+    const navigate = vi.fn();
+    const openCheckout = checkoutActions.openWebAiCreditCheckout;
+    vi.spyOn(checkoutActions, "openWebAiCreditCheckout").mockImplementation(input => openCheckout({ ...input, fetcher: checkoutRequest, navigate }));
+    let activeSlot = "primary";
+    const fetcher = vi.fn<typeof fetch>(async input => String(input).endsWith("/api/system/info")
+      ? Response.json({ runtime: { handle: "design", runtimeSlot: activeSlot, machineId: "machine_design" } }) : new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetcher);
+    ensureShellSettingsPages();
+    const Page = await settingsPages.get("agents-providers")!.load();
+    const view = render(<HostedChatDefaultsSession userId="owner" sessionId="session">
+      <Page context={{ open: true }} />
+    </HostedChatDefaultsSession>);
+    await screen.findByText("Remove test account");
+    window.history.replaceState({}, "", "/shared/project/demo");
+    view.rerender(<HostedChatDefaultsSession userId="owner" sessionId="session"><Page context={{ open: true }} /></HostedChatDefaultsSession>);
+    await providerControllerState.addCredit!("matrix", "usd_5", crypto.randomUUID());
+    expect(JSON.parse(String(checkoutRequest.mock.calls[0]?.[1]?.body))).toMatchObject({
+      runtimeSlot: "primary", expectedTarget: { ownerId: "owner", machineId: "machine_design" },
+    });
+    expect(new Headers(checkoutRequest.mock.calls[0]?.[1]?.headers).get("authorization")).toBe("Bearer fixture-checkout");
+    fireEvent.click(screen.getByText("Remove test account"));
+    await waitFor(() => expect(fetcher).toHaveBeenCalledWith(window.location.origin + "/vm/design/~runtime/primary/api/ai/accounts/pool/fixture",
+      expect.objectContaining({ method: "DELETE" })));
+    activeSlot = "review";
+    await expect(providerControllerState.addCredit!("matrix", "usd_5", crypto.randomUUID())).rejects.toThrow();
+    expect(checkoutRequest).toHaveBeenCalledOnce();
+    expect(navigate).toHaveBeenCalledOnce();
+    await screen.findByRole("button", { name: "Retry" });
+  });
+  it("uses Chat's mounted computer for the Studio route table and sign-in after shared navigation", async () => {
+    const base = window.location.origin + "/vm/design/~runtime/review";
+    providerControllerState.chat = { gatewayUrl: base, authorityKey: "owner-a", isCurrentAuthority: () => true };
+    window.history.replaceState({}, "", "/shared/project/demo");
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 503 }));
+    vi.stubGlobal("fetch", fetcher);
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const openTerminal = vi.fn();
+    try {
+      render(<AgentSection studioRoutes onOpenTerminal={openTerminal} />);
+      await expect(providerControllerState.transport!.getSnapshot()).rejects.toThrow();
+      expect(String(fetcher.mock.calls[0]?.[0])).toMatch(base + "/api/");
+      fireEvent.click(screen.getByRole("button", { name: "Continue in browser" }));
+      expect(open.mock.calls[0]?.[0]).toBe(base + "/api/ai/providers/login-attempts/attempt-1/authorize");
+      fireEvent.click(screen.getByRole("button", { name: "Continue in Terminal" }));
+      expect(openTerminal).toHaveBeenCalledWith("provider-login", { gateway: "/vm/design?runtime=review" });
+    } finally { open.mockRestore(); }
+  });
   it("keeps provider recovery in Agents & providers", () => {
     providerControllerState.snapshot = null;
     providerControllerState.error = "Provider settings are unavailable.";

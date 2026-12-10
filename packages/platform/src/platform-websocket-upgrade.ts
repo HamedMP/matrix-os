@@ -1,4 +1,8 @@
+import type { RuntimeUpstream } from './substrates/types.js';
+
+const OWNED_UPSTREAM_CONNECT_TIMEOUT_MS = 10_000;
 import { buildPreviewTerminalAccess } from "./preview-terminal-access.js";
+import { isPilotCohortMember, loadPilotCohortPolicy } from '@matrix-os/contracts';
 import { createConnection, type Socket } from 'node:net';
 import { connect as createTlsConnection } from 'node:tls';
 import type { IncomingMessage, Server } from 'node:http';
@@ -12,6 +16,7 @@ import {
   type PlatformDB,
   type UserMachineRecord,
   getAccessibleActiveUserMachineByClerkId,
+  getActiveUserMachineByHandle,
   getContainer,
   getAccessibleRunningUserMachineByClerkId,
   getRunningUserMachineByHandle,
@@ -27,11 +32,12 @@ import {
   isSessionRoutedHost,
   stripWebSocketUpgradeToken,
 } from './ws-upgrade.js';
-import { readRuntimeSlot } from './request-routing.js';
+import { readRuntimeSlotSelection } from './request-routing.js';
 import { EDGE_SECRET_HEADER } from './session-routing-proxy.js';
 import {
   buildExplicitVmWebSocketUpstreamPath,
   hasExplicitVmNativeAppStreamCapability,
+  isInternalRuntimeApiPath,
   isNativeAppStreamPath,
   readExplicitVmWebSocketRoute,
   resolveAppDomainIdentity,
@@ -46,9 +52,15 @@ import {
 import { resolveContainerEndpoint } from './container-endpoint.js';
 import { describeError } from './platform-route-utils.js';
 import { isRejectingWebSocketUpgrade, rejectWebSocketUpgrade, type WebSocketUpgradeRejectionStatus } from './websocket-upgrade-rejection.js';
-import { shouldVerifyCustomerVpsTls } from './customer-vps-tls.js';
+import { createCustomerVpsPinResolver, resolveCustomerVpsTlsMode, verifyCustomerVpsPeer, type CustomerVpsTlsPolicy } from './customer-vps-tls.js';
+import { loadCustomerVpsPins } from './database/user-machine-tls.js';
 import { handleInternalGeminiLiveProxyUpgrade } from './gemini-live-proxy.js';
 import { isCollaborationWebSocketCandidate, parseRelaySocketPath } from './collaboration/relay.js';
+import type { SubstrateRegistry } from './substrates/registry.js';
+import { takesOnDemandPath } from './substrates/substrate-wake.js';
+import { proxyOnDemandWebSocket } from './substrates/on-demand-websocket.js';
+import { APP_OS_SOCKET_PATH } from '@matrix-os/contracts/app-os';
+import { apiAccessBearer, readApiAccessKeys, verifyLiveApiAccessJwt } from './api-tokens/access-keys.js';
 
 interface PlatformWebSocketTelemetry {
   capturePlatformEvent(event: MatrixTelemetryEvent, properties: Record<string, unknown>): void;
@@ -64,6 +76,8 @@ export interface RegisterPlatformWebSocketUpgradeHandlerOpts {
   server: Server;
   app: PlatformWebSocketTelemetry;
   db: PlatformDB;
+  /** The policy shared with the HTTP pool; absent, one is built from the same environment and database. */
+  customerVpsTls?: CustomerVpsTlsPolicy;
   docker?: Dockerode;
   clerkAuth?: ClerkAuth;
   env: PlatformWebSocketEnv;
@@ -79,6 +93,8 @@ export interface RegisterPlatformWebSocketUpgradeHandlerOpts {
     runtimeSlot?: string,
     provisioningClass?: string,
   ): Promise<EntitlementAccessDecision>;
+  /** On-demand runtimes are woken and owned machines (spec 2707) are dialed through their substrate; absent, both are unavailable. */
+  substrates?: SubstrateRegistry;
   /** S05: runtime control-stream upgrade (`/internal/collaboration/control`); handled before session routing. */
   collaborationDirect?: {
     handleUpgrade(req: IncomingMessage, socket: Socket, head: Buffer): Promise<boolean>;
@@ -89,6 +105,7 @@ export interface RegisterPlatformWebSocketUpgradeHandlerOpts {
 export function registerPlatformWebSocketUpgradeHandler(
   opts: RegisterPlatformWebSocketUpgradeHandlerOpts,
 ): void {
+  const pilotCohortPolicy = loadPilotCohortPolicy(opts.env);
   const {
     server,
     app,
@@ -103,7 +120,15 @@ export function registerPlatformWebSocketUpgradeHandler(
     getRuntimeEntitlementDecision,
     getRuntimeEntitlementDecisionForUser,
     collaborationDirect,
+    substrates,
   } = opts;
+  const customerVpsTls = opts.customerVpsTls ?? {
+    mode: resolveCustomerVpsTlsMode(),
+    resolvePins: createCustomerVpsPinResolver({ load: (address) => loadCustomerVpsPins(db, address) }),
+  };
+  const apiAccessKeys = readApiAccessKeys(env, (error) => {
+    console.warn('[platform] websocket API signing key unavailable:', describeError(error));
+  });
 
   server.on('upgrade', async (req: IncomingMessage, socket, head) => {
     // Once the upstream has written its handshake response to the client, the client socket
@@ -152,7 +177,7 @@ export function registerPlatformWebSocketUpgradeHandler(
       env.EDGE_ROUTER_SECRET,
       path,
     );
-    if (!isSessionRoutedHost(host)) {
+    if (!isSessionRoutedHost(host) || isInternalRuntimeApiPath(path.split('?', 1)[0] ?? '/')) {
       refuse(404);
       return;
     }
@@ -185,23 +210,39 @@ export function registerPlatformWebSocketUpgradeHandler(
       return;
     }
 
-    const requestRuntimeSlot = previewHostHandle ?? explicitVmRoute?.runtimeSlot ?? readRuntimeSlot(webSocketProxyPath);
+    const runtimeSelection = readRuntimeSlotSelection(webSocketProxyPath);
+    const requestRuntimeSlot = previewHostHandle ?? explicitVmRoute?.runtimeSlot ?? runtimeSelection.slot;
     const wsToken = getWebSocketUpgradeToken(webSocketProxyPath);
+    const appOsUpgrade = req.method === 'GET' && explicitVmRoute?.upstreamPath === APP_OS_SOCKET_PATH;
+    const useQueryCredential = appOsUpgrade && wsToken !== null;
+    const scopedBearer = apiAccessBearer(wsToken === null ? req.headers.authorization : `Bearer ${wsToken}`);
+    if (scopedBearer && !appOsUpgrade) {
+      refuse(401);
+      return;
+    }
+
+    let accessClaims;
     let identity: AppDomainIdentity | null;
     try {
-      identity = await resolveAppDomainIdentity({
-        authHeader: req.headers.authorization as string | undefined,
-        cookieHeader: req.headers.cookie,
-        clerkAuth,
-        db,
-        platformJwtSecret,
-        legacyContainerRoutingEnabled,
-        allowUnroutedClerkIdentity: Boolean(explicitVmRoute),
-        requestedHandle: explicitVmRoute?.handle ?? previewHostHandle ?? undefined,
-        runtimeSlot: requestRuntimeSlot,
-        wsToken,
-        clerkPrincipalOnly: isDirectSocket,
-      });
+      if (scopedBearer && explicitVmRoute) {
+        accessClaims = await verifyLiveApiAccessJwt(db, scopedBearer, apiAccessKeys);
+        identity = accessClaims ? { handle: explicitVmRoute.handle, userId: accessClaims.sub, source: 'auth' } : null;
+      } else {
+        identity = await resolveAppDomainIdentity({
+          // A supplied App OS query credential is the only credential for this upgrade.
+          authHeader: useQueryCredential ? undefined : req.headers.authorization,
+          cookieHeader: useQueryCredential ? undefined : req.headers.cookie,
+          clerkAuth,
+          db,
+          platformJwtSecret,
+          legacyContainerRoutingEnabled,
+          allowUnroutedClerkIdentity: Boolean(explicitVmRoute),
+          requestedHandle: explicitVmRoute?.handle ?? previewHostHandle ?? undefined,
+          runtimeSlot: requestRuntimeSlot,
+          wsToken,
+          clerkPrincipalOnly: isDirectSocket,
+        });
+      }
       if (
         !identity
         && explicitVmRoute
@@ -241,6 +282,14 @@ export function registerPlatformWebSocketUpgradeHandler(
       return;
     }
 
+    if (pilotCohortPolicy.status !== 'disabled'
+      && !(identity.source === 'static-route' && explicitVmRoute
+        && hasExplicitVmNativeAppStreamCapability(req.method ?? '', explicitVmRoute))
+      && !isPilotCohortMember(pilotCohortPolicy, identity.userId)) {
+      refuse(pilotCohortPolicy.status === 'invalid' ? 503 : 403);
+      return;
+    }
+
     let directUpgrade: Awaited<ReturnType<NonNullable<typeof collaborationDirect>["relay"]["prepareSocket"]>> | undefined;
     let runtimeSlot = identity.runtimeSlot ?? requestRuntimeSlot;
     let requestedActiveMachine: UserMachineRecord | undefined;
@@ -276,14 +325,22 @@ export function registerPlatformWebSocketUpgradeHandler(
       runtimeSlot = authorityMachine.runtimeSlot;
       webSocketProxyPath = directUpgrade.upstreamPath;
     } else if (explicitVmRoute) {
-      const explicitMachine = await getRunningUserMachineByHandle(
-        db,
-        explicitVmRoute.handle,
-        explicitVmRoute.runtimeSlot,
+      // A sleeping on-demand runtime is not running yet; the owner's upgrade below may wake it.
+      const explicitSlot = explicitVmRoute.runtimeSlot ?? (
+        accessClaims && runtimeSelection.source === 'query' ? requestRuntimeSlot : undefined
       );
+      const explicitMachine = await getRunningUserMachineByHandle(db, explicitVmRoute.handle, explicitSlot)
+        ?? await getActiveUserMachineByHandle(db, explicitVmRoute.handle, explicitSlot)
+          .then((machine) => (machine && takesOnDemandPath(machine) ? machine : undefined));
       if (!explicitMachine || !canRouteMachineOnPreviewHost(host, explicitMachine)
-        || (identity.userId && !canClerkUserAccessMachine(explicitMachine, identity.userId))) {
+        || (accessClaims
+          ? explicitMachine.clerkUserId !== accessClaims.sub
+          : identity.userId && !canClerkUserAccessMachine(explicitMachine, identity.userId))) {
         refuse(404);
+        return;
+      }
+      if (accessClaims?.cmp && !accessClaims.cmp.includes(explicitMachine.runtimeSlot)) {
+        refuse(403);
         return;
       }
       runningMachine = explicitMachine;
@@ -294,7 +351,9 @@ export function registerPlatformWebSocketUpgradeHandler(
     }
     if (!runningMachine && identity.userId) {
       requestedActiveMachine = await getAccessibleActiveUserMachineByClerkId(db, identity.userId, runtimeSlot);
-      if (!requestedActiveMachine) {
+      if (requestedActiveMachine && takesOnDemandPath(requestedActiveMachine)) {
+        runningMachine = requestedActiveMachine;
+      } else if (!requestedActiveMachine) {
         const handleMachine = await getRunningUserMachineByHandle(db, identity.handle);
         if (handleMachine && canClerkUserAccessMachine(handleMachine, identity.userId)) {
           runningMachine = handleMachine;
@@ -317,6 +376,11 @@ export function registerPlatformWebSocketUpgradeHandler(
       ? await getContainer(db, identity.handle)
       : undefined;
     if (!runningMachine && !record) { refuse(404); return; }
+    if (pilotCohortPolicy.status === 'enabled' && !identity.userId
+      && !isPilotCohortMember(pilotCohortPolicy, runningMachine?.clerkUserId ?? record?.clerkUserId)) {
+      refuse(403);
+      return;
+    }
     const entitlement = runningMachine
       ? await getRuntimeEntitlementDecisionForUser(
         db,
@@ -362,18 +426,20 @@ export function registerPlatformWebSocketUpgradeHandler(
       return true;
     };
 
-    const buildUpgradeHeaders = (handle: string, includePlatformProof: boolean): string => (
+    const buildUpgradeHeaders = (handle: string, includePlatformProof: boolean, ownedUpstream?: RuntimeUpstream): string => (
       directUpgrade
         ? directUpgrade.headers
         : buildPlatformWebSocketUpgradeHeaders({
         incomingHeaders: req.headers,
         externalHost: host,
         handle,
+        ...(ownedUpstream && runningMachine ? { machine: runningMachine, upstreamHeaders: ownedUpstream.headers } : {}),
         userId: identity.userId,
         platformSecret,
-        includePlatformProof: includePlatformProof && identity.source !== 'static-route',
+        scopedBearer,
+        includePlatformProof: includePlatformProof && !scopedBearer && identity.source !== 'static-route',
         isCodeDomain,
-        previewTerminalAccess: runningMachine && identity.source !== 'static-route'
+        previewTerminalAccess: runningMachine && !scopedBearer && identity.source !== 'static-route'
           ? buildPreviewTerminalAccess({ machine: runningMachine, actorId: identity.userId,
               path: new URL(webSocketProxyPath, 'https://app.matrix-os.com').pathname, platformSecret })
           : undefined,
@@ -419,6 +485,41 @@ export function registerPlatformWebSocketUpgradeHandler(
         refuse(403);
         return;
       }
+      if (runningMachine.substrate === 'owned') {
+        const ownedMachine = runningMachine;
+        const resolution = substrates?.resolveUpstream(ownedMachine, { path: webSocketProxyPath });
+        if (isCodeDomain || directUpgrade || !resolution || resolution.kind !== 'upstream') {
+          refuse(503);
+          return;
+        }
+        const ownedHost = resolution.upstream.hostHeader;
+        const headers = buildUpgradeHeaders(ownedMachine.handle, true, resolution.upstream);
+        const upstream = createTlsConnection({ host: ownedHost, port: 443, servername: ownedHost, rejectUnauthorized: true }, () => {
+          clearTimeout(connectDeadline);
+          if (!adoptUpstream(upstream)) return;
+          writeUpgradeRequest(upstream, ownedHost, headers);
+        });
+        // The tunnel dial has a deadline, and a client that leaves while it is
+        // still pending takes the half-open upstream with it.
+        const connectDeadline = setTimeout(() => upstream.destroy(new Error('owned upstream connect timeout')),
+          OWNED_UPSTREAM_CONNECT_TIMEOUT_MS);
+        connectDeadline.unref?.();
+        const abandon = () => { clearTimeout(connectDeadline); if (activeUpstream !== upstream) upstream.destroy(); };
+        socket.once('close', abandon);
+        upstream.once('close', () => { clearTimeout(connectDeadline); socket.off('close', abandon); });
+        upstream.on('error', (err) => {
+          upstream.destroy();
+          console.warn(`[platform] websocket owned upstream failed handle=${ownedMachine.handle} pathClass=${pathClass} error=${describeError(err)}`);
+          refuse(502);
+        });
+        return;
+      }
+      if (runningMachine.substrate !== 'vps') {
+        await proxyOnDemandWebSocket({ db, substrates, machine: runningMachine, identity, req, socket: socket as Socket, head,
+          proxyPath: webSocketProxyPath, buildForwardedHeaders: (machine) => buildUpgradeHeaders(machine.handle, true),
+          refuse, adoptUpstream, onResponded: () => { upstreamResponded = true; } });
+        return;
+      }
       if (!runningMachine.publicIPv4) {
         console.warn(
           `[platform] websocket runtime proxy missing upstream address handle=${runningMachine.handle} pathClass=${pathClass}`,
@@ -426,17 +527,29 @@ export function registerPlatformWebSocketUpgradeHandler(
         refuse(503);
         return;
       }
+      const vpsAddress = runningMachine.publicIPv4;
       const upstreamHostHeader = isCodeDomain ? host : 'app.matrix-os.com';
       const headers = buildUpgradeHeaders(runningMachine.handle, true);
       const upstreamServerName = upstreamHostHeader.split(':')[0] ?? upstreamHostHeader;
       const upstream = createTlsConnection({
-        host: runningMachine.publicIPv4,
+        host: vpsAddress,
         port: 443,
         servername: upstreamServerName,
-        rejectUnauthorized: shouldVerifyCustomerVpsTls(),
+        rejectUnauthorized: customerVpsTls.mode === 'ca',
       }, () => {
-        if (!adoptUpstream(upstream)) return;
-        writeUpgradeRequest(upstream, upstreamHostHeader, headers);
+        const proceed = (): void => {
+          if (!adoptUpstream(upstream)) return;
+          writeUpgradeRequest(upstream, upstreamHostHeader, headers);
+        };
+        const verified = verifyCustomerVpsPeer(upstream, vpsAddress, customerVpsTls);
+        if (customerVpsTls.mode !== 'enforce') { proceed(); return; }
+        // Nothing, including the session headers, is written before the peer is verified.
+        verified.then(() => { if (upstream.destroyed) refuse(502); else proceed(); })
+          .catch((error: unknown) => {
+            // A home that already closed emits no further error, so answer here too.
+            if (!upstream.destroyed) upstream.destroy(error instanceof Error ? error : new Error('identity check failed'));
+            refuse(502);
+          });
       });
       upstream.on('error', (err) => {
         upstream.destroy();

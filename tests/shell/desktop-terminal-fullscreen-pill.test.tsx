@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
 import React from "react";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Desktop } from "../../shell/src/components/Desktop.js";
 import type { useDesktopMode } from "../../shell/src/stores/desktop-mode.js";
@@ -65,10 +66,6 @@ vi.mock("../../shell/src/components/canvas/CanvasRenderer.js", () => ({
 
 vi.mock("../../shell/src/components/canvas/CanvasToolbar.js", () => ({
   CanvasToolbar: () => null,
-}));
-
-vi.mock("../../shell/src/components/VocalPanel.js", () => ({
-  VocalPanel: () => null,
 }));
 
 vi.mock("../../shell/src/components/UserButton.js", () => ({
@@ -161,6 +158,11 @@ function resetStores(win: AppWindow, fullscreenWindowId: string | null = win.id)
     closedLayouts: new Map(),
     focusedWindowId: win.id,
     fullscreenWindowId,
+    canvasFullscreenWindowId: null,
+    desktopMaximizedWindowIds: [],
+    desktopHiddenWindowIds: [],
+    desktopRestoreTabId: null,
+    workspaceScope: null,
   });
 }
 
@@ -218,6 +220,7 @@ describe("Desktop terminal fullscreen chrome", () => {
   it("shows no global exit pill in Canvas mode (the window's own header handles exit)", async () => {
     resetStores(appWindow);
     desktopModeStore.setState({ mode: "canvas", previousMode: null, _hydrated: true });
+    windowManagerStore.setState({ fullscreenWindowId: null, canvasFullscreenWindowId: appWindow.id });
 
     renderDesktop();
 
@@ -253,29 +256,31 @@ describe("Desktop terminal fullscreen chrome", () => {
     expect(windowManagerStore.getState().fullscreenWindowId).toBe("win-terminal");
   });
 
-  it("exits fullscreen before Show desktop minimizes the active window", async () => {
-    resetStores(appWindow);
-    desktopModeStore.setState({ mode: "desktop", previousMode: null, _hydrated: true });
-
+  it("temporarily hides a maximized app and restores the same mounted window from Show desktop", async () => {
+    resetStores(appWindow, null);
     renderDesktop();
 
-    await screen.findByText("App content");
-    fireEvent.pointerDown(screen.getByRole("tab", { name: "Desktop" }), { button: 0, ctrlKey: false });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Show desktop" }));
+    const content = await screen.findByText("App content");
+    await waitFor(() => expect(windowManagerStore.getState().windows.some((win) => win.path === "__chat__")).toBe(true));
+    const app = content.closest<HTMLElement>("[data-window-id]")!;
+    fireEvent.click(within(app).getByRole("button", { name: "Fullscreen" }));
+    expect(screen.getByRole("tab", { name: "Notes", selected: true })).toBeTruthy();
+    const showDesktop = async () => {
+      fireEvent.keyDown(screen.getByRole("tab", { name: "Desktop" }), { key: "Enter" });
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Show desktop" }));
+      await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Show desktop" })).toBeNull());
+    };
 
-    expect(windowManagerStore.getState().fullscreenWindowId).toBeNull();
-    await waitFor(() => {
-      const windows = windowManagerStore.getState().windows.filter(win => win.id === appWindow.id);
-      expect(windows).toHaveLength(1);
-      expect(windows[0]).toMatchObject({
-        id: appWindow.id,
-        path: appWindow.path,
-        x: appWindow.x,
-        y: appWindow.y,
-        width: appWindow.width,
-        height: appWindow.height,
-        minimized: true,
-      });
-    });
+    await showDesktop();
+    expect(windowManagerStore.getState()).toMatchObject({ fullscreenWindowId: null, desktopRestoreTabId: appWindow.id });
+    expect(windowManagerStore.getState().getWindow(appWindow.id)).toMatchObject({ ...appWindow, zIndex: expect.any(Number) });
+    expect(content).not.toBeVisible();
+    expect(screen.getByRole("tab", { name: "Notes", selected: false })).toBeTruthy();
+
+    await showDesktop();
+    expect(windowManagerStore.getState().fullscreenWindowId).toBe(appWindow.id);
+    expect(screen.getByRole("tab", { name: "Notes", selected: true })).toBeTruthy();
+    expect(content).toBeVisible();
+    expect(screen.getByText("App content")).toBe(content);
   });
 });

@@ -1,20 +1,23 @@
+import type { McpBuiltinId } from "@matrix-os/contracts/public-api/mcp";
+import { ipcBuiltinGroup } from "./mcp-builtin-groups.js";
 import {
   closeSync,
-  existsSync,
   fstatSync,
   openSync,
-  readFileSync,
   readSync,
 } from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
 import type { MatrixDB } from "./db.js";
-import { createIpcServer } from "./ipc-server.js";
+import { buildIpcTools, createIpcServer } from "./ipc-server.js";
 import type { OsViewAgentTools } from "./ipc-server.js";
 import { TERMINAL_AGENT_IPC_TOOL_NAMES, type TerminalAgentKernelTools } from "./tools/terminal-agents.js";
+import { AGENT_ORCHESTRATION_IPC_TOOL_NAMES } from "./tools/agent-orchestration.js";
 import type { OwnerAudioTranscriber } from "./tools/transcribe-audio.js";
+import { DOCUMENT_APPROVAL_IPC_TOOL_NAMES, DOCUMENT_IPC_TOOL_NAMES, type DocumentKernelTools } from "./tools/documents.js";
 import { getCoreAgents, loadCustomAgents, loadCustomAgentMcpAllowlists } from "./agents.js";
 import { buildSystemPrompt } from "./prompt.js";
+import { liveKernelMemoryPort } from "./memory-port.js";
 import { ensureSdkSkillsMirror } from "./skills.js";
 import {
   safetyGuardHook,
@@ -26,6 +29,7 @@ import {
   notifyShellHook,
   preCompactHook,
   createIntegrationApprovalHook,
+  createDocumentApprovalHook,
   type RequestApprovalFn,
 } from "./hooks.js";
 import { createProtectedFilesHook } from "./evolution.js";
@@ -49,6 +53,8 @@ const IPC_TOOL_NAMES = [
   "mcp__matrix-os-ipc__fork_app",
   "mcp__matrix-os-ipc__list_integration_inventory",
   "mcp__matrix-os-ipc__describe_service",
+  "mcp__matrix-os-ipc__get_gmail_connection_options",
+  "mcp__matrix-os-ipc__get_connection_attempt",
   "mcp__matrix-os-ipc__connect_service",
   "mcp__matrix-os-ipc__call_service",
   "mcp__matrix-os-ipc__list_connected_services",
@@ -67,17 +73,10 @@ const BROWSER_TOOL_NAMES = [
   "mcp__matrix-os-browser__browser",
 ];
 
-function loadBrowserConfig(homePath: string): {
-  enabled: boolean;
-  headless: boolean;
-  timeout: number;
-  idleTimeout: number;
-  defaultProfile: string;
-} | null {
+function parseBrowserConfig(raw: string | undefined) {
   try {
-    const configPath = join(homePath, "system", "config.json");
-    if (!existsSync(configPath)) return null;
-    const config = JSON.parse(readFileSync(configPath, "utf-8"));
+    if (!raw) return null;
+    const config = JSON.parse(raw);
     if (!config.browser?.enabled) return null;
     return {
       enabled: true,
@@ -86,8 +85,17 @@ function loadBrowserConfig(homePath: string): {
       idleTimeout: config.browser.idleTimeout ?? 300000,
       defaultProfile: config.browser.defaultProfile ?? "default",
     };
-  } catch (err: unknown) {
-    console.warn("[kernel-options] Could not load browser config:", err instanceof Error ? err.message : String(err));
+  } catch (error: unknown) {
+    console.warn("[kernel-options] Could not decode browser config", error instanceof Error ? error.name : "UnknownError");
+    return null;
+  }
+}
+
+async function loadBrowserConfig(homePath: string) {
+  try {
+    return parseBrowserConfig(await readKernelConfigBounded(join(homePath, "system", "config.json")));
+  } catch (error: unknown) {
+    if (!isMissingKernelConfig(error)) console.warn("[kernel-options] Could not load browser config", error instanceof Error ? error.name : "UnknownError");
     return null;
   }
 }
@@ -231,6 +239,7 @@ export async function tryCreateBrowserServer(
 }
 
 export interface KernelConfig {
+  disabledMcpBuiltins?: readonly McpBuiltinId[];
   db: MatrixDB;
   homePath: string;
   /** Internal, gateway-validated execution root for this kernel turn. */
@@ -245,6 +254,19 @@ export interface KernelConfig {
   ownerAudioTranscriber?: OwnerAudioTranscriber;
   /** Persistent terminal and coding-agent tools, provided by the gateway. */
   terminalTools?: TerminalAgentKernelTools;
+  /** Document and sheet tools over the gateway document service, provided by the gateway. */
+  documentTools?: DocumentKernelTools;
+  /** WS-5 C4: Postgres memory for the remember/recall/forget/list_memories tools. */
+  memoryPort?: import("./memory-port.js").KernelMemoryPort;
+}
+
+export async function countKernelMcpTools(config: KernelConfig): Promise<Record<McpBuiltinId, number | null>> {
+  const tools = await buildIpcTools(config.db, config.homePath, config.osViewTools, config.ownerAudioTranscriber,
+    config.terminalTools, config.documentTools, config.memoryPort);
+  const counts = { "matrix-core": 0, "matrix-agents": 0,
+    "matrix-browser": await loadBrowserConfig(config.homePath) ? 1 : null, "matrix-memory": 0 };
+  for (const tool of tools) counts[ipcBuiltinGroup(tool.name)]++;
+  return { ...counts, "matrix-agents": counts["matrix-agents"] || null };
 }
 
 export async function kernelOptions(config: KernelConfig) {
@@ -267,12 +289,20 @@ export async function kernelOptions(config: KernelConfig) {
     config.osViewTools,
     config.ownerAudioTranscriber,
     config.terminalTools,
+    config.documentTools,
+    config.memoryPort,
+    ...(config.disabledMcpBuiltins ? [config.disabledMcpBuiltins] as const : []),
   );
   const coreAgents = getCoreAgents(homePath);
   const customAgents = loadCustomAgents(`${homePath}/agents/custom`, homePath);
   const customAgentMcpAllowlists = loadCustomAgentMcpAllowlists(`${homePath}/agents/custom`);
   const agents = { ...coreAgents, ...customAgents };
-  const systemPrompt = buildSystemPrompt(homePath, db);
+  // A failed cutover check or read gives the prompt no memories; it never falls back to the legacy SQLite copy.
+  const portMemories = config.memoryPort ? await liveKernelMemoryPort(config.memoryPort).then((port) => port?.list(20)).catch((error: unknown) => {
+    console.warn("[kernel] Memories unavailable for the prompt:", error instanceof Error ? error.name : "UnknownError");
+    return [];
+  }) : undefined;
+  const systemPrompt = buildSystemPrompt(homePath, db, portMemories);
   console.log("[kernel] System prompt length:", systemPrompt.length, "chars");
   console.log("[kernel] Contains app_data?", systemPrompt.includes("mcp__matrix-os-ipc__app_data"));
   const protectedFilesHook = createProtectedFilesHook(homePath);
@@ -281,8 +311,8 @@ export async function kernelOptions(config: KernelConfig) {
   const mcpServers: Record<string, unknown> = { "matrix-os-ipc": ipcServer };
   const browserToolNames: string[] = [];
 
-  const browserConfig = loadBrowserConfig(homePath);
-  if (browserConfig) {
+  const browserConfig = await loadBrowserConfig(homePath);
+  if (browserConfig && !config.disabledMcpBuiltins?.includes("matrix-browser")) {
     const browserServer = await tryCreateBrowserServer(homePath, browserConfig);
     if (browserServer) {
       mcpServers["matrix-os-browser"] = browserServer;
@@ -312,9 +342,13 @@ export async function kernelOptions(config: KernelConfig) {
       "TaskOutput",
       "WebSearch",
       "WebFetch",
-      ...IPC_TOOL_NAMES,
-      ...(config.osViewTools ? OS_VIEW_IPC_TOOL_NAMES : []),
-      ...(config.terminalTools ? TERMINAL_AGENT_IPC_TOOL_NAMES : []),
+      ...[
+        ...IPC_TOOL_NAMES,
+        ...(config.osViewTools ? OS_VIEW_IPC_TOOL_NAMES : []),
+        ...(config.terminalTools ? TERMINAL_AGENT_IPC_TOOL_NAMES : []),
+        ...(config.terminalTools?.orchestration ? AGENT_ORCHESTRATION_IPC_TOOL_NAMES : []),
+        ...(config.documentTools ? DOCUMENT_IPC_TOOL_NAMES : []),
+      ].filter(name => !config.disabledMcpBuiltins?.includes(ipcBuiltinGroup(name))),
       ...browserToolNames,
     ],
     skills: "all" as const,
@@ -329,6 +363,12 @@ export async function kernelOptions(config: KernelConfig) {
             customAgentMcpAllowlists,
           ) as (...args: unknown[]) => Promise<unknown>],
         },
+        ...(config.documentTools ? [{
+          matcher: DOCUMENT_APPROVAL_IPC_TOOL_NAMES.join("|"),
+          hooks: [createDocumentApprovalHook(
+            config.requestApproval ?? (async () => false),
+          ) as (...args: unknown[]) => Promise<unknown>],
+        }] : []),
         {
           matcher: "Bash|Write|Edit",
           hooks: [safetyGuardHook as (...args: unknown[]) => Promise<unknown>],

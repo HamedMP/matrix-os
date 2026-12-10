@@ -48,7 +48,6 @@ describe("T2101: attachments", () => {
     expect(mod.AttachmentItem).toBeDefined();
     expect(mod.AttachmentPreview).toBeDefined();
     expect(mod.AttachmentButton).toBeDefined();
-    expect(mod.useAttachments).toBeDefined();
   });
 
   it("fileToBase64 is exported as a function", async () => {
@@ -305,21 +304,5 @@ describe("T2104: task component", () => {
     );
     expect(parseTask('```task\n{"title":"Only title"}\n```')).toBeNull();
     expect(parseTask('```task\n{"status":"pending"}\n```')).toBeNull();
-  });
-});
-
-// T2105: Voice input
-describe("T2105: speech input", () => {
-  it("exports SpeechInput, useSpeechInput", async () => {
-    const mod = await import(
-      "../../shell/src/components/ai-elements/speech-input"
-    );
-    expect(mod.SpeechInput).toBeDefined();
-    expect(mod.useSpeechInput).toBeDefined();
-  });
-
-  it("existing useVoice hook is still available", async () => {
-    const mod = await import("../../shell/src/hooks/useVoice");
-    expect(mod.useVoice).toBeDefined();
   });
 });

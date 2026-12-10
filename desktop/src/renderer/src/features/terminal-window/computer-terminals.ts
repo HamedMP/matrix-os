@@ -2,12 +2,17 @@
 // gateway. The gateway is the only source of truth: nothing here is cached
 // beyond the last listing shown in the sidebar.
 import { z } from "zod/v4";
-import { TerminalTabIdSchema, TerminalWorkspaceIdSchema } from "@matrix-os/contracts";
+import { terminalNameForFolder, TerminalTabIdSchema, TerminalWorkspaceIdSchema } from "@matrix-os/contracts";
 import { AppError } from "../../../../shared/app-error";
 import type { ApiClient } from "../../lib/api";
 import { terminalRefKey } from "../../lib/terminal-workspaces";
+import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
+import { closeHerdrSession, herdrSessionRefKey, loadHerdrSessions, shouldShowHerdrSessions } from "@matrix-os/ui/herdr-sessions";
+import { herdrSessionsRequest } from "../terminal/herdr-desktop-session";
 
 const MAX_TABS_SHOWN = 200;
+// Herdr sessions have their own budget so Matrix tab history cannot hide the group.
+const MAX_HERDR_SESSIONS_SHOWN = 100;
 
 // Only the fields the sidebar shows are read; the gateway owns the full shape.
 const ListingSchema = z.object({
@@ -35,6 +40,38 @@ export interface ComputerTerminalTab {
 
 export type ComputerTerminalsFailure = "reconnect" | "unavailable";
 
+/**
+ * Why starting a terminal on a computer failed, bounded and safe to show: the
+ * kind of failure and, for an HTTP answer, only its status number. Nothing the
+ * computer said is passed on.
+ */
+export type ComputerCreateFailure =
+  | { kind: "timeout" | "offline" | "unexpected" | "unknown" }
+  | { kind: "refused" | "server"; status: number };
+
+export function createFailure(error: unknown): ComputerCreateFailure {
+  if (error instanceof z.ZodError) return { kind: "unexpected" };
+  if (!(error instanceof AppError)) return { kind: "unknown" };
+  // A successful answer whose body is not JSON: the API client wraps the parse error.
+  if (error.category === "server" && error.httpStatus === undefined && error.cause instanceof SyntaxError) return { kind: "unexpected" };
+  if (error.category === "timeout" || error.category === "offline") return { kind: error.category };
+  const status = error.httpStatus;
+  if (status === undefined || !Number.isInteger(status) || status < 400 || status > 599) return { kind: "unknown" };
+  return { kind: status < 500 ? "refused" : "server", status };
+}
+
+/** The row's line for a failed start: what happened, never the computer's own words. */
+export function createFailureText(failure: ComputerCreateFailure): string {
+  switch (failure.kind) {
+    case "timeout": return "Couldn't start a terminal: the computer did not answer in time. Try again.";
+    case "offline": return "Couldn't start a terminal: the computer can't be reached. Try again.";
+    case "unexpected": return "Couldn't start a terminal: the computer's answer wasn't understood. It may need an update.";
+    case "refused": return `Couldn't start a terminal: the computer refused it (${failure.status}). Try again.`;
+    case "server": return `Couldn't start a terminal: the computer had an error (${failure.status}). Try again.`;
+    default: return "Couldn't start a terminal. Try again.";
+  }
+}
+
 export function terminalsFailure(error: unknown): ComputerTerminalsFailure {
   return error instanceof AppError && (error.category === "unauthorized" || error.category === "fatalSession")
     ? "reconnect"
@@ -42,24 +79,48 @@ export function terminalsFailure(error: unknown): ComputerTerminalsFailure {
 }
 
 export async function listComputerTabs(api: ApiClient): Promise<ComputerTerminalTab[]> {
-  const listing = ListingSchema.parse(await api.get("/api/terminal/workspaces"));
-  return listing.workspaces.flatMap((workspace) => workspace.tabs.map((tab) => ({
+  const [listed, herdr] = await Promise.all([
+    api.get("/api/terminal/workspaces"),
+    // The computer's own Herdr sessions through its gateway (spec 2701); a
+    // gateway without the adapter lists none, and the SSH path still applies.
+    loadHerdrSessions(herdrSessionsRequest(api)).catch((error: unknown) => {
+      console.warn("[terminal-window] Herdr sessions unavailable:", error instanceof Error ? error.name : "unknown");
+      return null;
+    }),
+  ]);
+  const listing = ListingSchema.parse(listed);
+  const tabs = listing.workspaces.flatMap((workspace) => workspace.tabs.map((tab) => ({
     refKey: terminalRefKey({ workspaceId: workspace.id, tabId: tab.id }),
     name: tab.name,
     group: workspace.scope === "project" ? workspace.projectId ?? "project" : "main",
     ended: tab.status === "exited" || tab.status === "failed",
-  }))).slice(0, MAX_TABS_SHOWN);
+  })));
+  const herdrTabs = shouldShowHerdrSessions(herdr) ? herdr!.sessions.slice(0, MAX_HERDR_SESSIONS_SHOWN).map((session) => ({
+    refKey: herdrSessionRefKey(session), name: session.title, group: "herdr", ended: false,
+  })) : [];
+  return [...tabs.slice(0, MAX_TABS_SHOWN), ...herdrTabs];
 }
 
 /**
  * Creates a tab and returns its key: in the computer's unscoped `main`
  * workspace, or beside another tab (its workspace and folder) for a split.
  */
-export async function createComputerTab(api: ApiClient, name: string, beside?: { workspaceId: string; cwd: string }): Promise<string> {
-  const workspaceId = beside?.workspaceId
+/**
+ * Starts a terminal on a computer, beside another one (same workspace and folder) or at home in `main`. It is
+ * named after the folder it starts in, numbered past `takenNames` (the computer's terminals the caller lists).
+ */
+export async function createComputerTab(
+  api: ApiClient,
+  beside?: { workspaceId: string; cwd: string },
+  takenNames: readonly string[] = [],
+): Promise<string> {
+  // A Herdr terminal's workspace is herdr-core's, not Matrix's: a split beside one opens in `main`.
+  const near = beside?.workspaceId === HERDR_TERMINAL_WORKSPACE_ID ? undefined : beside;
+  const workspaceId = near?.workspaceId
     ?? EnsuredSchema.parse(await api.post("/api/terminal/workspaces/ensure", {})).workspace.id;
+  const cwd = near?.cwd ?? "";
   const { tab } = CreatedSchema.parse(
-    await api.post(`/api/terminal/workspaces/${encodeURIComponent(workspaceId)}/tabs`, { name, cwd: beside?.cwd ?? "" }),
+    await api.post(`/api/terminal/workspaces/${encodeURIComponent(workspaceId)}/tabs`, { name: terminalNameForFolder(cwd, takenNames), cwd }),
   );
   return terminalRefKey({ workspaceId, tabId: tab.id });
 }
@@ -83,5 +144,14 @@ export async function renameComputerTab(api: ApiClient, ref: { workspaceId: stri
 
 /** Ends a computer tab's program and removes the tab. */
 export async function closeComputerTab(api: ApiClient, ref: { workspaceId: string; tabId: string }): Promise<void> {
+  if (ref.workspaceId === HERDR_TERMINAL_WORKSPACE_ID) {
+    // herdr-core ends its own terminals, by its id; one no longer listed has already ended.
+    const request = herdrSessionsRequest(api);
+    const list = await loadHerdrSessions(request);
+    if (!list.available) throw new AppError("server");
+    const session = list.sessions.find((candidate) => candidate.tabId === ref.tabId);
+    if (session) await closeHerdrSession(request, session.id);
+    return;
+  }
   await api.delete(`/api/terminal/workspaces/${encodeURIComponent(ref.workspaceId)}/tabs/${encodeURIComponent(ref.tabId)}`);
 }

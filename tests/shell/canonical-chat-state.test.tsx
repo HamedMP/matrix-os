@@ -38,6 +38,40 @@ beforeEach(() => {
 });
 
 describe("canonical shell Chat state", () => {
+  it("keeps a changed archive intact through the state and client deletion wrappers", async () => {
+    const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "DELETE") {
+        if (url.includes("/archived?") && new URL(url).searchParams.get("baseRevision") === "3") {
+          return Response.json({ error: "Chat changed" }, { status: 409 });
+        }
+        return Response.json({ chatId: "chat_a", deletedAt: "2026-08-31T00:00:01.000Z" });
+      }
+      if (url.includes("/api/chats?")) return Response.json({ items: [record("chat_a", "Restored chat", 4)] });
+      if (url.includes("/api/chats/chat_a?")) return Response.json(detail("chat_a", "Restored chat", 4));
+      throw new Error("Unexpected archive deletion fixture request");
+    });
+    stubLegacyChatFetch(fetchFn);
+    const { result } = renderHook(() => useCanonicalChatState());
+    await waitFor(() => expect(result.current.conversations).toHaveLength(1));
+    await act(async () => { await expect(result.current.archiveClient.delete("chat_a", "req_guarded_delete", 3)).rejects.toThrow(); });
+    expect(result.current.conversations.map(chat => chat.id)).toContain("chat_a");
+    expect(fetchFn.mock.calls.filter(([, init]) => init?.method === "DELETE")).toHaveLength(1);
+  });
+  it.each(["running", "completed"] as const)("projects the %s canonical run's worktree into Web file scope", async stage => {
+    const { snapshot } = createCanonicalChatFixture(stage);
+    const { project: _project, providerBinding: _binding, activeRun, ...chat } = snapshot.chat;
+    const current = { chat, projectId: "project_test", ...(activeRun ? { activeRun } : {}) };
+    const details = { record: current, messages: snapshot.messages, turns: snapshot.turns, activities: snapshot.activities,
+      runs: snapshot.runs.map(run => ({ ...run, executionRoot: { kind: "worktree", projectId: "project_test", worktreeId: "wt_branch" } })) };
+    stubLegacyChatFetch(vi.fn(async (url: string) => {
+      if (url.includes("/api/chats?")) return Response.json({ items: [current] });
+      if (url.includes(`/api/chats/${chat.id}?`)) return Response.json(details);
+      throw new Error("Unexpected file-scope fixture request");
+    }));
+    const { result } = renderHook(() => useCanonicalChatState());
+    await waitFor(() => expect(result.current.messages.length).toBeGreaterThan(0));
+    expect(result.current.chatFileScope).toEqual({ kind: "project", projectId: "project_test", worktreeId: "wt_branch" });
+  });
   it("submits the digest from the displayed active approval in Web Chat", async () => {
     const actionDigest = "e".repeat(64);
     const { snapshot } = createCanonicalChatFixture("approval_required");
@@ -74,7 +108,7 @@ describe("canonical shell Chat state", () => {
     };
     let detailCalls = 0;
     const fetchFn = vi.fn(async (url: string) => {
-      if (url.endsWith("/api/chats/events?messageVersion=2&inputVersion=1&commandPreviewVersion=1&assistantTextVersion=1&questionDescriptionVersion=1&routineReceiptVersion=1&readStateVersion=1&eventVersion=1&fundingVersion=1&importSourceVersion=1")) return streamResponse;
+      if (url.endsWith("/api/chats/events?messageVersion=2&inputVersion=1&commandPreviewVersion=1&assistantTextVersion=1&questionDescriptionVersion=1&routineReceiptVersion=1&readStateVersion=1&eventVersion=2&fundingVersion=1&importSourceVersion=1")) return streamResponse;
       if (url.includes("/api/chats?")) return Response.json({ items: [runningRecord] });
       if (url.includes("/api/chats/chat_stream?")) {
         detailCalls += 1;
@@ -140,7 +174,7 @@ describe("canonical shell Chat state", () => {
     };
     let detailCalls = 0;
     stubLegacyChatFetch( vi.fn(async (url: string) => {
-      if (url.endsWith("/api/chats/events?messageVersion=2&inputVersion=1&commandPreviewVersion=1&assistantTextVersion=1&questionDescriptionVersion=1&routineReceiptVersion=1&readStateVersion=1&eventVersion=1&fundingVersion=1&importSourceVersion=1")) return streamResponse;
+      if (url.endsWith("/api/chats/events?messageVersion=2&inputVersion=1&commandPreviewVersion=1&assistantTextVersion=1&questionDescriptionVersion=1&routineReceiptVersion=1&readStateVersion=1&eventVersion=2&fundingVersion=1&importSourceVersion=1")) return streamResponse;
       if (url.includes("/api/chats?")) return Response.json({ items: [runningRecord] });
       if (url.includes("/api/chats/chat_fallback?")) {
         detailCalls += 1;
@@ -183,9 +217,11 @@ describe("canonical shell Chat state", () => {
 
     const { result } = renderHook(() => useCanonicalChatState());
     await waitFor(() => expect(result.current.conversations[0]?.title).toBe("Old title"));
+    const savedVersion = vi.fn();
     await act(async () => {
-      await expect(result.current.renameConversation?.("chat_a", "New title")).resolves.toBe(true);
+      await expect(result.current.renameConversation?.("chat_a", "New title", savedVersion)).resolves.toBe(true);
     });
+    expect(savedVersion).toHaveBeenCalledWith(4);
 
     expect(result.current.conversations[0]?.title).toBe("New title");
     expect(result.current.activeConversationTitle).toBe("New title");
@@ -251,6 +287,84 @@ describe("canonical shell Chat state", () => {
     expect(result.current.conversations.map((conversation) => conversation.id)).toEqual(["chat_a"]);
   });
 
+  it("archives a Chat with its current revision and offers a restore operation", async () => {
+    const lifecycleRequests: Array<{ lifecycle: string; baseRevision: number }> = [];
+    stubLegacyChatFetch(vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes("/api/chats?") && init?.method === undefined) return Response.json({ items: [record("chat_a", "Archive me")] });
+      if (url.includes("/api/chats/chat_a?") && init?.method === undefined) return Response.json(detail("chat_a", "Archive me"));
+      if (url.includes("/api/chats/chat_a/lifecycle?") && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body)) as { lifecycle: "active" | "archived"; baseRevision: number };
+        lifecycleRequests.push(body);
+        return Response.json({ ...record("chat_a", "Archive me", body.baseRevision + 1), chat: {
+          ...record("chat_a", "Archive me", body.baseRevision + 1).chat, lifecycle: body.lifecycle,
+        } });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const { result } = renderHook(() => useCanonicalChatState());
+    await waitFor(() => expect(result.current.conversations).toHaveLength(1));
+    await act(async () => { await expect(result.current.archiveConversation?.("chat_a")).resolves.toEqual({ chatId: "chat_a", revision: 1 }); });
+    expect(lifecycleRequests).toEqual([{ lifecycle: "archived", baseRevision: 0 }]);
+    expect(result.current.conversations).toHaveLength(0);
+  });
+  it.each([true, false])("restored Search chat Undo clears selection only after archive succeeds (%s)", async succeeds => {
+    let lifecycle = "archived";
+    const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes("/api/chats?") && !init?.method) return Response.json({ items: [] });
+      if (url.includes("/api/chats/chat_a?") && !init?.method) return Response.json(detail("chat_a", "Restored answer", 1));
+      if (url.includes("/api/chats/chat_a/lifecycle?") && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        if (body.lifecycle === "archived" && !succeeds) return Response.json({ error: { code: "chat_busy" } }, { status: 409 });
+        lifecycle = body.lifecycle;
+        return Response.json({ ...record("chat_a", "Restored answer", body.baseRevision + 1), chat: {
+          ...record("chat_a", "Restored answer", body.baseRevision + 1).chat, lifecycle,
+        } });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    stubLegacyChatFetch(fetchFn);
+    const { result } = renderHook(() => useCanonicalChatState());
+    await act(async () => { await result.current.archiveClient.updateLifecycle("chat_a", { lifecycle: "active", baseRevision: 0 }); });
+    act(() => result.current.switchConversation("chat_a"));
+    await waitFor(() => expect(result.current.messages[0]?.content).toBe("Restored answer"));
+    await act(async () => {
+      const operation = result.current.archiveClient.updateLifecycle("chat_a", { lifecycle: "archived", baseRevision: 1 });
+      if (succeeds) await operation;
+      else await expect(operation).rejects.toThrow();
+    });
+    expect(result.current.sessionId).toBe(succeeds ? undefined : "chat_a");
+    expect(result.current.messages).toHaveLength(succeeds ? 0 : 1);
+    expect(lifecycle).toBe(succeeds ? "archived" : "active");
+  });
+  it("archives a paged Chat absent from the initial rail list", async () => {
+    const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes("/api/chats?") && !init?.method) return Response.json({ items: [] });
+      if (url.includes("/api/chats/chat_paged?") && !init?.method) return Response.json(detail("chat_paged", "Older chat", 7));
+      if (url.includes("/api/chats/chat_paged/lifecycle?") && init?.method === "PATCH") return Response.json(record("chat_paged", "Older chat", 8));
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    stubLegacyChatFetch(fetchFn);
+    const { result } = renderHook(() => useCanonicalChatState());
+    await waitFor(() => expect(result.current.conversations).toHaveLength(0));
+    await act(async () => { await expect(result.current.archiveConversation?.("chat_paged")).resolves.toEqual({ chatId: "chat_paged", revision: 8 }); });
+    expect(fetchFn).toHaveBeenCalledWith(expect.stringContaining("/api/chats/chat_paged/lifecycle?"), expect.objectContaining({ method: "PATCH" }));
+  });
+  it("renames a paged Chat absent from the initial rail list", async () => {
+    const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes("/api/chats?") && !init?.method) return Response.json({ items: [] });
+      if (url.includes("/api/chats/chat_paged?") && !init?.method) return Response.json(detail("chat_paged", "Older chat", 7));
+      if (url.includes("/api/chats/chat_paged/title?") && init?.method === "PATCH") {
+        expect(JSON.parse(String(init.body))).toEqual({ expectedTitleVersion: 7, title: "Renamed" });
+        return Response.json(record("chat_paged", "Renamed", 8));
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    stubLegacyChatFetch(fetchFn);
+    const { result } = renderHook(() => useCanonicalChatState());
+    await waitFor(() => expect(result.current.conversations).toHaveLength(0));
+    await act(async () => { await expect(result.current.renameConversation?.("chat_paged", "Renamed")).resolves.toBe(true); });
+    expect(fetchFn).toHaveBeenCalledWith(expect.stringContaining("/api/chats/chat_paged/title?"), expect.objectContaining({ method: "PATCH" }));
+  });
   it("does not let an older rename response regress a newer canonical refresh", async () => {
     let resolveRename!: (response: Response) => void;
     const renameResponse = new Promise<Response>((resolve) => { resolveRename = resolve; });
@@ -645,6 +759,71 @@ it("only submits a selected skill to its bound project and requests that checkou
   });
 });
 
+it("keeps the selected Chat's checkout pending while its first detail loads", async () => {
+  const source = { ...record("chat_source", "Previous chat"), projectId: "proj_one" };
+  const destination = { ...record("chat_opening", "Project setup"), projectId: "proj_one" };
+  const detailResponse = Promise.withResolvers<Response>();
+  const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes("/api/chats?")) return Response.json({ items: [source] });
+    if (url.includes("/api/chats/chat_source?")) return Response.json({
+      ...detail("chat_source", "Previous chat"), record: source,
+    });
+    if (url.includes("/api/chats/chat_opening?")) return detailResponse.promise;
+    throw new Error(`Unexpected request: ${url} ${init?.method ?? "GET"}`);
+  });
+  stubLegacyChatFetch(fetchFn);
+  const { result } = renderHook(() => useCanonicalChatState());
+  await waitFor(() => expect(result.current.messages[0]?.content).toBe("Previous chat"));
+
+  act(() => result.current.switchConversation("chat_opening"));
+  try {
+    expect(result.current.sessionId).toBe("chat_opening");
+    expect(result.current.messages).toEqual([]);
+    expect(result.current.chatFileScope).toEqual({ kind: "unavailable" });
+    expect(result.current.projectSkillRootAvailable).toBe("pending");
+    await act(async () => {
+      expect(await result.current.submitMessage("Use the selected skill.", undefined, {
+        instanceId: "pi_default", model: "anthropic:claude-sonnet-5", interactionMode: "default", permissionMode: "supervised",
+        projectSkillProjectId: "proj_one",
+      })).toBe(false);
+    });
+    expect(fetchFn.mock.calls.some(([url, init]) => init?.method === "POST" && /\/(?:queued-)?turns$/.test(url))).toBe(false);
+  } finally {
+    await act(async () => {
+      detailResponse.resolve(Response.json({
+        ...detail("chat_opening", "Project setup"), record: destination,
+      }));
+    });
+  }
+  await waitFor(() => expect(result.current.messages[0]?.content).toBe("Project setup"));
+  expect(result.current.projectSkillRootAvailable).toBe(true);
+});
+
+it("keeps an unresolved streamed run root distinct from a different checkout", async () => {
+  const { snapshot } = createCanonicalChatFixture("running");
+  const { project, providerBinding: _binding, activeRun, ...chat } = snapshot.chat;
+  const projectId = project!.projectId;
+  const current = { chat, projectId, activeRun };
+  const fetchFn = vi.fn(async (url: string) => {
+    if (url.includes("/api/chats?")) return Response.json({ items: [current] });
+    if (url.includes(`/api/chats/${chat.id}?`)) return Response.json({
+      record: current, messages: snapshot.messages, turns: snapshot.turns, activities: [], runs: [],
+    });
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  stubLegacyChatFetch(fetchFn);
+  const { result } = renderHook(() => useCanonicalChatState());
+  await waitFor(() => expect(result.current.messages.length).toBeGreaterThan(0));
+  expect(result.current.projectSkillRootAvailable).toBe("pending");
+  await act(async () => {
+    expect(await result.current.submitMessage("Use the selected skill.", undefined, {
+      instanceId: "codex_fixture", model: "gpt-5.6-sol", interactionMode: "default", permissionMode: "supervised",
+      projectSkillProjectId: projectId,
+    })).toBe(false);
+  });
+  expect(fetchFn.mock.calls.some(([url]) => /\/(?:queued-)?turns$/.test(url))).toBe(false);
+});
+
 it.each(["primary checkout", "other project", "worktree"] as const)(
   "queues a skill-only draft only for the active run's primary checkout (%s)",
   async (scope) => {
@@ -707,7 +886,7 @@ it.each(["primary checkout", "other project", "worktree"] as const)(
   },
 );
 
-it("withholds primary checkout skills after a worktree run", async () => {
+it.each(["worktree", "foreign project"] as const)("withholds primary checkout skills after a %s run", async scope => {
   const { snapshot } = createCanonicalChatFixture("completed");
   const { project, providerBinding: _binding, activeRun: _active, ...chat } = snapshot.chat;
   const projectId = project!.projectId;
@@ -716,7 +895,9 @@ it("withholds primary checkout skills after a worktree run", async () => {
     if (url.includes("/api/chats?")) return Response.json({ items: [current] });
     if (url.includes(`/api/chats/${chat.id}?`)) return Response.json({
       record: current, messages: snapshot.messages, turns: snapshot.turns, activities: snapshot.activities,
-      runs: snapshot.runs.map(run => ({ ...run, executionRoot: { kind: "worktree", projectId, worktreeId: "worktree_one" } })),
+      runs: snapshot.runs.map(run => ({ ...run, executionRoot: scope === "worktree"
+        ? { kind: "worktree", projectId, worktreeId: "worktree_one" }
+        : { kind: "project", projectId: "proj_foreign" } })),
     });
     throw new Error(`Unexpected request: ${url}`);
   });
@@ -775,4 +956,19 @@ it("cleans an attachment uploaded before a project Skill's Chat moved", async ()
   expect(fetchFn.mock.calls.some(([url]) => url.includes("/turns"))).toBe(false);
   const deletion = fetchFn.mock.calls.find(([, init]) => init?.method === "DELETE");
   expect(deletion?.[0] && new URL(deletion[0]).searchParams.get("path")).toBe(uploadedPath);
+});
+it("publishes successful versioned read updates for older paged chats outside navigation", async () => {
+  const selected = record("chat_selected", "Selected");
+  const old = { ...record("chat_older", "Older"), readState: { unread: true, markedUnread: true, version: 2, readThroughSeq: 0, latestIncomingSeq: 1 } };
+  stubLegacyChatFetch(vi.fn(async (url: string) => {
+    if (url.includes("/read-state")) return Response.json(old);
+    if (url.includes("/api/chats?")) return Response.json({items:[selected]});
+    if (url.includes("/api/chats/chat_selected?")) return Response.json(detail("chat_selected","Selected"));
+    throw new Error("Unexpected read-state fixture request");
+  }));
+  const { result } = renderHook(() => useCanonicalChatState());
+  await waitFor(()=>expect(result.current.messages).toHaveLength(1));
+  await act(async()=>{ expect(await result.current.updateReadState?.("chat_older",{type:"mark_unread"})).toBe(true); });
+  expect(result.current.conversations.map(chat=>chat.id)).toEqual(["chat_selected"]);
+  expect(result.current.chatReadStateUpdates).toEqual([old]);
 });

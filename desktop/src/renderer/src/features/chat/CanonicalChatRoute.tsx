@@ -84,7 +84,7 @@ export function CanonicalChatRoute({
       delete<T>(path: string, body?: unknown, options?: JsonRequestOptions) {
         return options ? currentApi().delete<T>(path, body, options) : currentApi().delete<T>(path, body);
       },
-    });
+    }, { followUpSuggestions: true });
   }, [clientIdentity]);
   const client = scopedClient ?? localClient;
   const canonicalProjectId = useBoard((state) => {

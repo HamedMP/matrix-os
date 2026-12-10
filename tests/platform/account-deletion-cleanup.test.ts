@@ -34,6 +34,25 @@ describe('account deletion personal database cleanup', () => {
       await expect(eraseOwnerPlatformData(db, 'user_empty')).resolves.toBeUndefined();
     } finally { await db.destroy(); }
   });
+  it('erases the owner upstream preference and its audit history', async () => {
+    const db = await fixture();
+    try {
+      await db.executor.insertInto('ai_funded_upstream_preferences').values({
+        owner_id: 'user_owner', selected_upstream: 'aws_bedrock', revision: 1,
+        updated_at: '2026-10-01T00:00:00.000Z',
+      }).execute();
+      await db.executor.insertInto('ai_funded_upstream_preference_audit').values({
+        event_id: 'preference-event', owner_id: 'user_owner', actor_owner_id: 'user_owner',
+        previous_upstream: 'cloudflare', selected_upstream: 'aws_bedrock',
+        previous_revision: 0, revision: 1, created_at: '2026-10-01T00:00:00.000Z',
+      }).execute();
+
+      await eraseOwnerPlatformData(db, 'user_owner');
+
+      expect(await db.executor.selectFrom('ai_funded_upstream_preferences').selectAll().execute()).toEqual([]);
+      expect(await db.executor.selectFrom('ai_funded_upstream_preference_audit').selectAll().execute()).toEqual([]);
+    } finally { await db.destroy(); }
+  });
   it('blocks destruction of owner-hosted shared resources while retaining their data', async () => {
     const db = await fixture();
     try {
@@ -367,5 +386,66 @@ describe('live organization ownership recheck',()=> {
       await expect(adapters.clerk(ctx)).rejects.toThrow('ownership_transfer_required');
       expect(request.mock.calls).toHaveLength(4);
     }finally{await db.destroy();}
+  });
+});
+import { ensureGuardianState, getGuardianState, insertGuardianIncident, reserveGuardianMessage } from '../../packages/platform/src/database/onboarding-guardian.js';
+describe('onboarding guardian erasure',()=> {
+  it('removes the deleted owner guardian state, incidents and messages and keeps other owners',async()=> {
+    const db = await fixture();
+    try {
+      const now = new Date('2026-12-01T10:00:00.000Z');
+      for (const owner of ['user_gone','user_kept']) {
+        await ensureGuardianState(db, { clerkUserId: owner, now });
+        await insertGuardianIncident(db, { clerkUserId: owner, handle: null, source: 'vps', ruleId: 'gateway-crash-loop',
+          errorClass: 'crash_loop', phase: 'first_run', payload: { count: 3 }, dedupKey: `${owner}-crash`, receivedAt: now });
+        const [incident] = await db.executor.selectFrom('onboarding_guardian_incidents').select('id').where('clerk_user_id','=',owner).execute();
+        expect(await reserveGuardianMessage(db, { clerkUserId: owner, incidentId: incident!.id, surface: 'pre_vps', text: 'Still settling.', now }))
+          .toMatchObject({ ok: true });
+      }
+
+      await eraseOwnerPlatformData(db, 'user_gone');
+
+      expect(await getGuardianState(db, 'user_gone')).toBeUndefined();
+      for (const table of ['onboarding_guardian_incidents','onboarding_guardian_messages'] as const) {
+        expect(await db.executor.selectFrom(table).select('clerk_user_id').where('clerk_user_id','=','user_gone').execute()).toEqual([]);
+        expect(await db.executor.selectFrom(table).select('clerk_user_id').where('clerk_user_id','=','user_kept').execute()).toHaveLength(1);
+      }
+      expect(await getGuardianState(db, 'user_kept')).toBeDefined();
+    } finally { await db.destroy(); }
+  });
+});
+import { migrateAcademy } from '../../packages/platform/src/academy/migration.js';
+describe('academy erasure', () => {
+  it('removes the deleted owner certificates and org assignee rows when Academy tables exist and keeps other owners', async () => {
+    const db = await fixture();
+    try {
+      await migrateAcademy(db.kysely);
+      const assignmentId = '11111111-1111-4111-8111-111111111111';
+      await db.executor.insertInto('academy_public_certificates').values([
+        {
+          slug: 'GoneCertSlug1234567890', clerk_user_id: 'user_gone', holder_name: 'Gone User',
+          track_title: 'Agentic coding', track_version: 1, lesson_count: 6, issued_at: '2026-12-01T10:00:00.000Z',
+        },
+        {
+          slug: 'KeptCertSlug1234567890', clerk_user_id: 'user_kept', holder_name: 'Kept User',
+          track_title: 'Agentic coding', track_version: 1, lesson_count: 6, issued_at: '2026-12-01T10:00:00.000Z',
+        },
+      ]).execute();
+      await db.executor.insertInto('academy_org_assignments').values({
+        id: assignmentId, organization_id: 'org_acme', track_id: 'agentic-coding',
+        target_label: 'Engineers', due_at: null, note: '', created_by: 'user_admin',
+      }).execute();
+      await db.executor.insertInto('academy_org_assignees').values([
+        { assignment_id: assignmentId, actor_id: 'user_gone' },
+        { assignment_id: assignmentId, actor_id: 'user_kept' },
+      ]).execute();
+
+      await eraseOwnerPlatformData(db, 'user_gone');
+
+      expect(await db.executor.selectFrom('academy_public_certificates').select('clerk_user_id').execute())
+        .toEqual([{ clerk_user_id: 'user_kept' }]);
+      expect(await db.executor.selectFrom('academy_org_assignees').select('actor_id').execute())
+        .toEqual([{ actor_id: 'user_kept' }]);
+    } finally { await db.destroy(); }
   });
 });

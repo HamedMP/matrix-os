@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useId } from "react";
+import { StudioThemesBlock } from "./StudioThemesBlock";
 import { useTheme } from "@/hooks/useTheme";
 import { saveDesktopConfigPatch, useDesktopConfig, buildMeshGradient, BUNDLED_WALLPAPERS, wallpaperUrl, type DesktopConfig } from "@/hooks/useDesktopConfig";
 import { useDesktopConfigStore, type DockConfig } from "@/stores/desktop-config";
@@ -18,7 +19,8 @@ type BgMode = "pattern" | "solid" | "image";
 
 // react-doctor-disable-next-line react-doctor/prefer-useReducer -- background-mode/color/wallpaper inputs are independent appearance controls, not a single cohesive state machine; a reducer would not simplify them
 // react-doctor-disable-next-line react-doctor/no-giant-component -- cohesive single-purpose appearance panel (background, dock) whose JSX sections share local state and handlers; splitting would scatter that state across props/context without reducing complexity. Real decomposition is out of scope for this behavior-preserving pass.
-export function AppearanceSection() {
+/** `only="background-dock"`: just Background and Dock, for Studio Appearance's collapsed More (t14m 3g.13). */
+export function AppearanceSection({ only }: { only?: "background-dock" } = {}) {
   useTheme(); // keep theme applied
   const config = useDesktopConfig();
   const dock = useDesktopConfigStore((s) => s.dock);
@@ -156,12 +158,12 @@ export function AppearanceSection() {
   }
 
   return (
-    <div className="max-w-2xl mx-auto p-6 space-y-8">
-      <h2 className="text-lg font-semibold">Appearance</h2>
-
-      {/* ── Design ───────────────────────────── */}
-      <ThemeSettings />
-      <DesignPicker />
+    <div className="space-y-8">
+      {only ? null : <>
+        <h2 className="text-lg font-semibold">Appearance</h2>
+        <StudioThemesBlock>{(galleryReady) => <ThemeSettings showThemePickers={!galleryReady} />}</StudioThemesBlock>
+        <DesignPicker />
+      </>}
 
       {/* ── Background ─────────────────────────── */}
       <section className="space-y-3">

@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { mobileHostedStorage } from "@/lib/hosted-origin";
 import {
   CanonicalChatListResponseSchema,
   CanonicalProviderCatalogSchema,
@@ -11,6 +12,8 @@ import { createQueryPersistence, type PersistedQueryKind } from "@/lib/query-per
 import { ProjectSummaryListSchema } from "@/lib/requests/projects";
 import { mobileQueryKeys } from "@/lib/requests/query-keys";
 import { MobileSystemInfoSchema } from "@/lib/requests/settings";
+import { ComputerSummarySchema, StudioComputerListSchema } from "@/lib/studio/schemas";
+import { studioOwnerOf } from "@/lib/studio/cache-keys";
 
 function sameKey(left: QueryKey, right: QueryKey): boolean {
   return left.length === right.length && left.every((part, index) => part === right[index]);
@@ -59,10 +62,22 @@ const kinds: PersistedQueryKind[] = [
     ownerOf: (queryKey) => ownerOf(queryKey, 3, mobileQueryKeys.systemInfo),
     parse: (data) => MobileSystemInfoSchema.parse(data),
   },
+  // Studio v2 (spec 2794 MB-S5): a cold start paints the cached computers and
+  // the most recently refreshed computer's sessions first.
+  {
+    id: "studio-computers",
+    ownerOf: (queryKey) => studioOwnerOf(queryKey, "studio-computers"),
+    parse: (data) => StudioComputerListSchema.parse(data),
+  },
+  {
+    id: "studio-sessions",
+    ownerOf: (queryKey) => studioOwnerOf(queryKey, "studio-sessions"),
+    parse: (data) => ComputerSummarySchema.parse(data),
+  },
 ];
 
 export const mobileQueryPersistence = createQueryPersistence({
   queryClient: mobileQueryClient,
-  storage: AsyncStorage,
+  storage: mobileHostedStorage(AsyncStorage),
   kinds,
 });

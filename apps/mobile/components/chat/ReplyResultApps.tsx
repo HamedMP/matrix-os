@@ -1,3 +1,4 @@
+import { canonicalOsViewCatalogPath } from "@matrix-os/contracts";
 import { useMemo } from "react";
 
 import { getAppSlug } from "@/lib/apps";
@@ -33,7 +34,7 @@ function CatalogResultApps({ text, allowRelative, onOpen }: ReplyResultAppsProps
     const catalog = apps.map((app) => ({
       slug: installedAppSlug(app),
       runtimeSlug: getAppSlug(app),
-      path: app.path,
+      path: canonicalOsViewCatalogPath(app) ?? undefined,
       name: app.name,
       detail: resultAppDetail(app.category),
     }));

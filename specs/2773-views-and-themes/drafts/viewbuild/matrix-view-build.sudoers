@@ -1,0 +1,2 @@
+# DRAFT (spec 2773 B5 option a), not installed. Validate with visudo -cf before any use.
+matrix ALL=(root) NOPASSWD: /opt/matrix/app/bin/matrix-view-build

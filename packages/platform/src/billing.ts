@@ -1,10 +1,15 @@
 import {
+  MATRIX_FREE_PLAN_SLUG,
   MATRIX_HOSTED_BILLING_PLANS,
   MATRIX_HOSTED_BILLING_REGIONS,
   MATRIX_HOSTED_BILLING_REGION_SLUGS,
   MATRIX_HOSTED_MACHINE_PROFILES,
+  MATRIX_STUDIO_V2_MACHINE_PROFILES,
+  matrixServerTypesForPlan,
   type MatrixBillingPublicEntitlement,
+  type MatrixFreePlanSlug,
   type MatrixHostedBillingRegionSlug,
+  type SubstrateKind,
 } from '@matrix-os/contracts';
 
 export const BILLING_GRACE_PERIOD_MS = 3 * 24 * 60 * 60 * 1000;
@@ -12,7 +17,8 @@ export const BILLING_GRACE_PERIOD_MS = 3 * 24 * 60 * 60 * 1000;
 export type MatrixBillingPlanSlug = 'matrix_starter' | 'matrix_builder' | 'matrix_max';
 export type MatrixBillingInterval = 'monthly' | 'annual';
 export type RuntimeCatalogSku = 'starter' | 'builder' | 'max';
-export type BillingEntitlementSource = 'stripe' | 'override';
+export type BillingEntitlementSource = 'stripe' | 'override' | 'free';
+export type BillingEntitlementPlanSlug = MatrixBillingPlanSlug | 'internal' | MatrixFreePlanSlug;
 export type BillingEntitlementStatus =
   | 'active'
   | 'trialing'
@@ -84,7 +90,7 @@ export interface StripeSubscriptionProjection {
 export interface BillingEntitlement {
   clerkUserId: string;
   source: BillingEntitlementSource;
-  planSlug: MatrixBillingPlanSlug | 'internal';
+  planSlug: BillingEntitlementPlanSlug;
   status: BillingEntitlementStatus;
   maxRuntimeSlots: number;
   includedRuntimeSlots: number;
@@ -150,6 +156,7 @@ export function projectPublicBillingEntitlement(
   details: PublicBillingEntitlementDetails = {},
 ): MatrixBillingPublicEntitlement {
   const entitledPlan = entitlement.source === 'stripe' && entitlement.planSlug !== 'internal'
+    && entitlement.planSlug !== MATRIX_FREE_PLAN_SLUG
     ? getPlanDefinition(entitlement.planSlug)
     : undefined;
   const allowedServerTypes = new Set(entitlement.allowedServerTypes.map((serverType) => serverType.toLowerCase()));
@@ -208,36 +215,59 @@ export const DEFAULT_BILLING_PLAN_DEFINITIONS: BillingPlanDefinition[] =
     };
   });
 
-const DEFAULT_RUNTIME_CATALOG: RuntimeCatalog = {
-  profiles: MATRIX_HOSTED_MACHINE_PROFILES.map((profile) => ({
-    sku: profile.planSlug.replace('matrix_', ''),
-    label: MATRIX_HOSTED_BILLING_PLANS.find((plan) => plan.slug === profile.planSlug)?.label
-      ?? profile.planSlug,
-    provider: 'hetzner' as const,
-    serverType: profile.serverType,
-    vcpu: profile.vcpus,
-    memoryGb: profile.memoryGb,
-    diskGb: profile.diskGb,
-    regionSlug: profile.regionSlug,
-    active: true,
-  })),
-};
+function runtimeCatalogFrom(machineProfiles: readonly (typeof MATRIX_HOSTED_MACHINE_PROFILES)[number][]): RuntimeCatalog {
+  return {
+    profiles: machineProfiles.map((profile) => ({
+      sku: profile.planSlug.replace('matrix_', ''),
+      label: MATRIX_HOSTED_BILLING_PLANS.find((plan) => plan.slug === profile.planSlug)?.label
+        ?? profile.planSlug,
+      provider: 'hetzner' as const,
+      serverType: profile.serverType,
+      vcpu: profile.vcpus,
+      memoryGb: profile.memoryGb,
+      diskGb: profile.diskGb,
+      regionSlug: profile.regionSlug,
+      active: true,
+    })),
+  };
+}
+
+const DEFAULT_RUNTIME_CATALOG: RuntimeCatalog = runtimeCatalogFrom(MATRIX_HOSTED_MACHINE_PROFILES);
+/**
+ * Builder 32 GB and Max 64 GB (spec 2792 LC-3). Which Hetzner shapes a
+ * deployment sells is infrastructure config, not a rollout flag:
+ * `MATRIX_RUNTIME_CATALOG=studio-v2` selects it; unset keeps today's shapes.
+ */
+const STUDIO_V2_RUNTIME_CATALOG: RuntimeCatalog = runtimeCatalogFrom(MATRIX_STUDIO_V2_MACHINE_PROFILES);
+
+/** The catalog checkout sells on this deployment (spec 2792 LC-3); `/billing/offers` reports it to the plan cards. */
+export function selectedMachineCatalog(env: NodeJS.ProcessEnv): 'current' | 'studio-v2' {
+  return env.MATRIX_RUNTIME_CATALOG?.trim() === 'studio-v2' && !env.MATRIX_RUNTIME_CATALOG_JSON ? 'studio-v2' : 'current';
+}
 
 export function loadRuntimeCatalog(env: NodeJS.ProcessEnv): RuntimeCatalog {
+  const studio = env.MATRIX_RUNTIME_CATALOG?.trim() === 'studio-v2';
   const raw = env.MATRIX_RUNTIME_CATALOG_JSON;
-  if (!raw) return DEFAULT_RUNTIME_CATALOG;
+  if (raw === undefined) return studio ? STUDIO_V2_RUNTIME_CATALOG : DEFAULT_RUNTIME_CATALOG;
+
+  const invalidConfig = 'Invalid MATRIX_RUNTIME_CATALOG_JSON for studio-v2: expected JSON with at least one valid profile';
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(raw) as Partial<RuntimeCatalog>;
-    if (!Array.isArray(parsed.profiles)) return DEFAULT_RUNTIME_CATALOG;
+    parsed = JSON.parse(raw);
+  } catch (err: unknown) {
+    if (!(err instanceof SyntaxError)) throw err;
+    if (studio) throw new Error(invalidConfig);
+    return DEFAULT_RUNTIME_CATALOG;
+  }
+  if (parsed && typeof parsed === 'object' && 'profiles' in parsed && Array.isArray(parsed.profiles)) {
     const profiles = parsed.profiles.filter(isRuntimeCatalogProfile).map((profile) => ({
       ...profile,
       regionSlug: profile.regionSlug ?? null,
     }));
-    return profiles.length > 0 ? { profiles } : DEFAULT_RUNTIME_CATALOG;
-  } catch (err: unknown) {
-    if (err instanceof SyntaxError) return DEFAULT_RUNTIME_CATALOG;
-    throw err;
+    if (profiles.length > 0) return { profiles };
   }
+  if (studio) throw new Error(invalidConfig);
+  return DEFAULT_RUNTIME_CATALOG;
 }
 
 function isRuntimeCatalogProfile(
@@ -371,14 +401,21 @@ export function deriveStripeEntitlement(
     };
   }
 
-  const defaultServerType = resolveServerType(
+  const catalogServerType = resolveServerType(
     options.runtimeCatalog,
     selectedPlan.defaultCatalogSku,
     'region_fsn1',
   );
-  const allowedServerTypes = Array.from(new Set(
-    selectedPlan.allowedCatalogSkus.flatMap((sku) => resolveServerTypes(options.runtimeCatalog, sku)),
-  ));
+  // Entitlements supply Hetzner shapes. The metal catalog entry selects a
+  // substrate at checkout and must not replace an existing plan's Hetzner shape.
+  const defaultServerType = catalogServerType?.trim().toLowerCase() === 'metal'
+    ? resolveServerType(DEFAULT_RUNTIME_CATALOG, selectedPlan.defaultCatalogSku, 'region_fsn1')
+    : catalogServerType;
+  // Keep the Hetzner shapes from both catalogs available for recovery (spec 2792 LC-3).
+  const allowedServerTypes = Array.from(new Set([
+    ...selectedPlan.allowedCatalogSkus.flatMap((sku) => resolveServerTypes(options.runtimeCatalog, sku)),
+    ...selectedPlan.allowedCatalogSkus.flatMap((sku) => matrixServerTypesForPlan(`matrix_${sku}` as MatrixBillingPlanSlug)),
+  ].filter((serverType) => serverType.trim().toLowerCase() !== 'metal')));
   const gracePeriodEndsAt = getGracePeriodEnd(
     subscription.status,
     subscription.currentPeriodEnd,
@@ -426,16 +463,54 @@ function getPlanDefinition(slug: MatrixBillingPlanSlug): BillingPlanDefinition {
   return plan;
 }
 
+function resolveCatalogProfile(
+  catalog: RuntimeCatalog,
+  sku: string,
+  regionSlug: MatrixHostedBillingRegionSlug,
+): RuntimeCatalogProfile | null {
+  return catalog.profiles.find(
+    (profile) => profile.sku === sku && profile.active && profile.regionSlug === regionSlug,
+  ) ?? catalog.profiles.find(
+    (profile) => profile.sku === sku && profile.active && profile.regionSlug === null,
+  ) ?? null;
+}
+
 export function resolveServerType(
   catalog: RuntimeCatalog,
   sku: string,
   regionSlug: MatrixHostedBillingRegionSlug,
 ): string | null {
-  return catalog.profiles.find(
-    (profile) => profile.sku === sku && profile.active && profile.regionSlug === regionSlug,
-  )?.serverType ?? catalog.profiles.find(
-    (profile) => profile.sku === sku && profile.active && profile.regionSlug === null,
-  )?.serverType ?? null;
+  return resolveCatalogProfile(catalog, sku, regionSlug)?.serverType ?? null;
+}
+
+/** Prefer Starter when all offered Builder shapes require the metal waitlist. */
+export function catalogDefaultCheckoutPlan(catalog: RuntimeCatalog): MatrixBillingPlanSlug | undefined {
+  const builder = getPlanDefinition('matrix_builder');
+  const builderTypes = MATRIX_HOSTED_BILLING_REGIONS
+    .map((region) => resolveServerType(catalog, builder.defaultCatalogSku, region.slug))
+    .filter((serverType) => serverType !== null);
+  if (builderTypes.length > 0 && builderTypes.every((serverType) => serverType === 'metal')) {
+    return 'matrix_starter';
+  }
+  return undefined;
+}
+
+/**
+ * The memory checkout sells per plan and region (spec 2792 LC-3), resolved
+ * exactly as checkout resolves the server type, so `/billing/offers` and the
+ * plan cards agree with it for the bundled catalogs and for custom JSON.
+ * A plan and region with no sellable shape is left out.
+ */
+export function offeredMachines(catalog: RuntimeCatalog): Array<{
+  planSlug: MatrixBillingPlanSlug;
+  regionSlug: MatrixHostedBillingRegionSlug;
+  memoryGb: number;
+}> {
+  return DEFAULT_BILLING_PLAN_DEFINITIONS.flatMap((plan) => MATRIX_HOSTED_BILLING_REGIONS.flatMap((region) => {
+    const memoryGb = resolveCatalogProfile(catalog, plan.defaultCatalogSku, region.slug)?.memoryGb;
+    if (memoryGb === undefined || !Number.isFinite(memoryGb) || memoryGb <= 0 || memoryGb > 4096) return [];
+    return [{ planSlug: plan.slug, regionSlug: region.slug, memoryGb }];
+  }));
 }
 
 function resolveServerTypes(catalog: RuntimeCatalog, sku: string): string[] {
@@ -460,11 +535,21 @@ function getGracePeriodEnd(
   return null;
 }
 
+/**
+ * `substrate` names the runtime being decided. A free entitlement allows only
+ * a metal runtime (spec 2691), so a caller that names no substrate is denied.
+ */
 export function getRuntimeAccessDecision(
   entitlement: BillingEntitlement | null | undefined,
   now: Date,
+  substrate?: SubstrateKind,
 ): RuntimeAccessDecision {
   if (!entitlement) return { runtimeProxyAllowed: false, reason: 'no_entitlement' };
+  if (entitlement.source === 'free') {
+    return substrate === 'metal' && entitlement.status === 'active'
+      ? { runtimeProxyAllowed: true, reason: 'active', gracePeriodEndsAt: null }
+      : { runtimeProxyAllowed: false, reason: 'no_entitlement' };
+  }
   if (
     entitlement.trialEndsAt
     && !entitlement.trialConvertedAt
@@ -542,6 +627,7 @@ export function parseBillingEntitlementRecord(record: {
   if (!isEntitlementSource(record.source) || !isPlanSlug(record.planSlug) || !isEntitlementStatus(record.status)) {
     return null;
   }
+  if ((record.source === 'free') !== (record.planSlug === MATRIX_FREE_PLAN_SLUG)) return null;
   return {
     ...record,
     source: record.source,
@@ -567,7 +653,7 @@ export function parseBillingOverrideRecord(record: {
   createdAt: string;
 } | null | undefined): BillingEntitlementOverride | null {
   if (!record) return null;
-  if (!isPlanSlug(record.planSlug) || record.status !== 'active') {
+  if (!isPlanSlug(record.planSlug) || record.planSlug === MATRIX_FREE_PLAN_SLUG || record.status !== 'active') {
     return null;
   }
   return {
@@ -611,11 +697,12 @@ export function computeEffectiveEntitlement(input: {
 }
 
 function isEntitlementSource(value: string): value is BillingEntitlementSource {
-  return value === 'stripe' || value === 'override';
+  return value === 'stripe' || value === 'override' || value === 'free';
 }
 
 function isPlanSlug(value: string): value is BillingEntitlement['planSlug'] {
-  return value === 'matrix_starter' || value === 'matrix_builder' || value === 'matrix_max' || value === 'internal';
+  return value === 'matrix_starter' || value === 'matrix_builder' || value === 'matrix_max' || value === 'internal'
+    || value === MATRIX_FREE_PLAN_SLUG;
 }
 
 function isEntitlementStatus(value: string): value is BillingEntitlementStatus {

@@ -2,12 +2,151 @@ import { z } from "zod/v4";
 import { canonicalReferenceId } from "#canonical-chat-primitives";
 import { IsoTimestampSchema, ProviderModelReferenceSchema } from "#contract-primitives";
 import { JEV_MODEL_ID, JEV_PRICING_VERSION, JevProvenanceSchema } from "#jev";
-import { LEGACY_MANAGED_WORKERS_AI_MODEL_IDS } from "#funded-workers-models";
+import { PRIVATE_PREVIEW_HANDLE_PATTERN } from "#private-preview";
+import {
+  INKLING_2_SMALL_MODEL_ID, LEGACY_MANAGED_WORKERS_AI_MODEL_IDS, isManagedWorkersAiModel, type ManagedWorkersAiModelId,
+} from "#funded-workers-models";
 export * from "#funded-ai-execution-recovery";
 export * from "#funded-workers-models";
 
+export const GOOGLE_GEMINI_38_FLASH_MODEL_ID = "google/gemini-3.8-flash" as const;
+export const GOOGLE_GEMINI_38_FLASH_PREVIEW_MAX_OUTPUT_TOKENS = 2_048;
+export const MOONSHOT_KIMI_K31_PRO_MODEL_ID = "moonshotai/kimi-k3.1-pro" as const;
+export const MOONSHOT_KIMI_K31_PRO_PREVIEW_MAX_OUTPUT_TOKENS = 2_048;
+export const ALIBABA_QWEN_37_PLUS_MODEL_ID = "alibaba/qwen3.7-plus" as const;
+export const ALIBABA_QWEN_37_PLUS_PREVIEW_MAX_OUTPUT_TOKENS = 2_048;
+
+export type FundedThirdPartyPreviewModelId =
+  | typeof GOOGLE_GEMINI_38_FLASH_MODEL_ID
+  | typeof MOONSHOT_KIMI_K31_PRO_MODEL_ID
+  | typeof ALIBABA_QWEN_37_PLUS_MODEL_ID;
+
+export function isFundedThirdPartyPreviewModel(id: string): id is FundedThirdPartyPreviewModelId {
+  return id === GOOGLE_GEMINI_38_FLASH_MODEL_ID || id === MOONSHOT_KIMI_K31_PRO_MODEL_ID || id === ALIBABA_QWEN_37_PLUS_MODEL_ID;
+}
+
+export function isManagedFundedOpenAiModel(id: string): id is ManagedWorkersAiModelId | FundedThirdPartyPreviewModelId {
+  return isFundedThirdPartyPreviewModel(id) || isManagedWorkersAiModel(id);
+}
+
+export const FUNDED_CLOUDFLARE_PREVIEW_MODEL_IDS = [
+  INKLING_2_SMALL_MODEL_ID,
+  MOONSHOT_KIMI_K31_PRO_MODEL_ID,
+  GOOGLE_GEMINI_38_FLASH_MODEL_ID,
+  ALIBABA_QWEN_37_PLUS_MODEL_ID,
+] as const;
+
+// This allowlist is also the upstream dispatch boundary. Keep third-party
+// IDs in the catalog for saved references, but only admit a route once its
+// upstream transport and credentials are verified to enforce zero retention.
+export const FUNDED_CLOUDFLARE_PREVIEW_COHORT_MODEL_IDS = [
+  "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+  "@cf/zai-org/glm-5.3",
+  "@cf/qwen/qwen3.8-27b",
+  INKLING_2_SMALL_MODEL_ID,
+] as const;
+
+export type FundedCloudflarePreviewModelId = typeof FUNDED_CLOUDFLARE_PREVIEW_MODEL_IDS[number];
+
+export function isFundedCloudflarePreviewModel(id: string): id is FundedCloudflarePreviewModelId {
+  return (FUNDED_CLOUDFLARE_PREVIEW_MODEL_IDS as readonly string[]).includes(id);
+}
+
+export function isFundedCloudflarePreviewCohortModel(id: string): boolean {
+  return (FUNDED_CLOUDFLARE_PREVIEW_COHORT_MODEL_IDS as readonly string[]).includes(id);
+}
+
+export function loadFundedCloudflarePreviewBinding(env: Readonly<Record<string, string | undefined>>): FundedAiIdentity | undefined {
+  const raw = env.MATRIX_FUNDED_AI_CLOUDFLARE_PREVIEW_BINDING;
+  if (raw === undefined) return undefined;
+  if (raw.length > 1024) throw new Error("Cloudflare funded Preview binding is invalid");
+  let input: unknown;
+  try {
+    input = JSON.parse(raw) as unknown;
+  } catch (error: unknown) {
+    if (!(error instanceof SyntaxError)) throw error;
+    throw new Error("Cloudflare funded Preview binding is invalid");
+  }
+  const binding = FundedAiIdentitySchema.safeParse(input);
+  if (!binding.success || !PRIVATE_PREVIEW_HANDLE_PATTERN.test(binding.data.runtimeSlot)) {
+    throw new Error("Cloudflare funded Preview binding is invalid");
+  }
+  return binding.data;
+}
+
+export function matchesFundedCloudflarePreviewBinding(
+  binding: FundedAiIdentity | undefined, identity: FundedAiIdentity,
+): boolean {
+  return binding !== undefined && binding.ownerId === identity.ownerId
+    && binding.machineId === identity.machineId && binding.runtimeSlot === identity.runtimeSlot;
+}
+
 export const FUNDED_AI_AUDIENCE = "matrix-funded-relay" as const;
 export const FUNDED_AI_SCOPE = "ai:invoke" as const;
+export const FUNDED_AI_UPSTREAM_SELECTION_VERSION = 1 as const;
+export const FUNDED_AI_PINNED_BEDROCK_VERSION = 2 as const;
+const UpstreamSelectionVersionSchema = z.union([
+  z.literal(FUNDED_AI_UPSTREAM_SELECTION_VERSION), z.literal(FUNDED_AI_PINNED_BEDROCK_VERSION),
+]);
+export const FundedBedrockRouteFingerprintSchema = z.string().regex(/^[a-f0-9]{64}$/);
+export const FundedAiUpstreamPreferenceValueSchema = z.enum(["cloudflare", "aws_bedrock"]);
+export const FundedAiResolvedUpstreamSchema = z.enum([
+  "cloudflare_anthropic",
+  "cloudflare_workers_ai",
+  "aws_bedrock",
+]);
+
+export const FundedAiUpstreamSelectionSchema = z.object({
+  upstream: FundedAiUpstreamPreferenceValueSchema,
+  preferenceRevision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  checkedAt: IsoTimestampSchema,
+  staleAfter: IsoTimestampSchema,
+  proof: z.string().regex(/^[a-f0-9]{64}$/),
+  bedrockRouteFingerprint: FundedBedrockRouteFingerprintSchema.optional(),
+}).strict().superRefine((value, ctx) => {
+  if (value.upstream !== "aws_bedrock" && value.bedrockRouteFingerprint !== undefined) {
+    ctx.addIssue({ code: "custom", path: ["bedrockRouteFingerprint"], message: "Route fingerprint requires Bedrock" });
+  }
+  const checked = Date.parse(value.checkedAt);
+  const stale = Date.parse(value.staleAfter);
+  if (stale <= checked || stale - checked > 30_000) {
+    ctx.addIssue({ code: "custom", path: ["staleAfter"], message: "Upstream selection freshness is invalid" });
+  }
+});
+
+export const FundedAiUpstreamPreferenceSchema = z.object({
+  selectedUpstream: FundedAiUpstreamPreferenceValueSchema,
+  revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  updatedAt: IsoTimestampSchema.nullable(),
+  validThrough: IsoTimestampSchema,
+}).strict();
+
+export const FundedAiUpstreamPreferenceViewSchema = FundedAiUpstreamPreferenceSchema.extend({
+  effectiveUpstream: FundedAiUpstreamPreferenceValueSchema,
+  /** Exact platform-qualified models currently dispatching through Bedrock. Absent from legacy responses. */
+  effectiveBedrockModelIds: z.array(ProviderModelReferenceSchema).max(8)
+    .refine((models) => new Set(models).size === models.length, "Model IDs must be unique")
+    .optional(),
+}).strict().superRefine((value, ctx) => {
+  const modelIds = value.effectiveBedrockModelIds ?? [];
+  if (value.effectiveUpstream === "cloudflare" && modelIds.length > 0) {
+    ctx.addIssue({ code: "custom", path: ["effectiveBedrockModelIds"], message: "Cloudflare cannot expose effective Bedrock models" });
+  }
+  if (value.effectiveUpstream === "aws_bedrock" && value.effectiveBedrockModelIds !== undefined && modelIds.length === 0) {
+    ctx.addIssue({ code: "custom", path: ["effectiveBedrockModelIds"], message: "Effective Bedrock routing requires a model" });
+  }
+});
+
+export const FundedAiUpstreamPreferenceUpdateRequestSchema = z.object({
+  idempotencyKey: canonicalReferenceId(128),
+  expectedRevision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER - 1),
+  selectedUpstream: FundedAiUpstreamPreferenceValueSchema,
+}).strict();
+
+export const FundedAiUpstreamPreferenceResponseSchema = z.object({
+  contractVersion: z.literal(1),
+  preference: FundedAiUpstreamPreferenceViewSchema,
+}).strict();
 
 // Generic relay readiness includes scale-from-zero startup and the relay's
 // bounded 25s generation. Keep 2s for relay transport/startup, then leave time
@@ -55,6 +194,29 @@ const OpaqueCredentialSchema = z.string()
   .min(64)
   .max(256)
   .regex(/^sk-matrix-funded-[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}\.[A-Za-z0-9_-]{43}$/);
+const UpstreamReferenceSchema = z.string().min(1).max(2_048)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/);
+const ResolvedModelReferenceSchema = z.string().min(1).max(2_048)
+  .regex(/^@?[A-Za-z0-9][A-Za-z0-9._:/-]*$/);
+
+/** Content-free evidence attached by the trusted relay to exact settlement. */
+export const FundedAiUpstreamProvenanceSchema = z.object({
+  upstream: z.enum(["cloudflare_anthropic", "cloudflare_workers_ai", "aws_bedrock"]),
+  routeId: z.string().min(1).max(64).regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/),
+  resolvedModel: ResolvedModelReferenceSchema,
+  inferenceProfile: UpstreamReferenceSchema.optional(),
+  region: z.string().min(3).max(64).regex(/^[a-z0-9]+(?:-[a-z0-9]+){2,5}$/).optional(),
+  pricingVersion: z.string().min(1).max(80).regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/),
+  providerRequestId: UpstreamReferenceSchema.optional(),
+  bedrockRouteFingerprint: FundedBedrockRouteFingerprintSchema.optional(),
+}).strict().superRefine((value, ctx) => {
+  if (value.upstream !== "aws_bedrock" && value.bedrockRouteFingerprint !== undefined) {
+    ctx.addIssue({ code: "custom", path: ["bedrockRouteFingerprint"], message: "Route fingerprint requires Bedrock" });
+  }
+  if (value.upstream === "aws_bedrock" && (!value.inferenceProfile || !value.region)) {
+    ctx.addIssue({ code: "custom", message: "Bedrock provenance requires an inference profile and region" });
+  }
+});
 
 export const FundedAiIdentitySchema = z.object({
   ownerId: canonicalReferenceId(160),
@@ -67,12 +229,14 @@ export const FundedAiGlobalPolicySchema = z.object({
   revision: RevisionSchema,
   allowedModelIds: UniqueModelIdsSchema,
   updatedAt: IsoTimestampSchema,
+  defaultUpstream: FundedAiUpstreamPreferenceValueSchema.optional(),
 }).strict();
 
 export const FundedAiOperatorGlobalPolicyUpdateRequestSchema = z.object({
   expectedRevision: RevisionSchema.max(Number.MAX_SAFE_INTEGER - 1),
   enabled: z.boolean(),
   allowedModelIds: UniqueModelIdsSchema,
+  defaultUpstream: FundedAiUpstreamPreferenceValueSchema.optional(),
 }).strict();
 
 export const FundedAiOperatorGlobalPolicyResponseSchema = z.object({
@@ -182,6 +346,8 @@ export const FundedAiAuthorizationRequestSchema = z.object({
   jevPricingVersion: z.literal(JEV_PRICING_VERSION).optional(),
   /** Gateway-supplied turn identity for interactive priority ordering; never authority. */
   claimKey: FundedAiClaimKeySchema.optional(),
+  upstream: FundedAiResolvedUpstreamSchema.optional(),
+  upstreamSelection: FundedAiUpstreamSelectionSchema.optional(),
 }).strict().superRefine((value, ctx) => {
   if (value.billingPolicy === "postpaid" && value.billingMode !== "usage") {
     ctx.addIssue({ code: "custom", path: ["billingPolicy"], message: "Postpaid policy requires usage billing" });
@@ -190,16 +356,27 @@ export const FundedAiAuthorizationRequestSchema = z.object({
     && (value.modelId !== JEV_MODEL_ID || value.billingMode !== "usage")) {
     ctx.addIssue({ code: "custom", path: ["jevPricingVersion"], message: "Jev pricing requires Jev usage authorization" });
   }
+  if (value.upstream === "aws_bedrock" && (value.upstreamSelection?.upstream !== "aws_bedrock"
+    || !value.upstreamSelection.bedrockRouteFingerprint)) {
+    ctx.addIssue({ code: "custom", path: ["upstreamSelection"], message: "Bedrock authorization requires a pinned platform selection" });
+  }
+  if (value.upstream !== "aws_bedrock" && value.upstreamSelection?.upstream === "aws_bedrock") {
+    ctx.addIssue({ code: "custom", path: ["upstream"], message: "Bedrock selection cannot authorize another upstream" });
+  }
 });
 
 export const FundedAiPolicyCheckRequestSchema = z.object({
   credential: OpaqueCredentialSchema,
   modelId: ProviderModelReferenceSchema,
+  /** Opt-in keeps older strict platforms compatible with newer relays. */
+  upstreamSelectionVersion: UpstreamSelectionVersionSchema.optional(),
 }).strict();
 
 export const FundedAiPolicyCheckResponseSchema = z.object({
   contractVersion: z.literal(1),
   authorized: z.literal(true),
+  /** Set for runtimes that pay from a prepaid usage hold (free); absent means postpaid. */
+  customerBilling: z.literal("prepaid").optional(),
   identity: FundedAiIdentitySchema.extend({
     tokenId: TokenIdSchema,
     audience: z.literal(FUNDED_AI_AUDIENCE),
@@ -207,9 +384,23 @@ export const FundedAiPolicyCheckResponseSchema = z.object({
     expiresAt: IsoTimestampSchema,
   }).strict(),
   policy: FundedAiEffectivePolicySchema,
-}).strict();
+  /** Present only when the request advertised support for this projection. */
+  upstreamSelectionVersion: UpstreamSelectionVersionSchema.optional(),
+  upstreamSelection: FundedAiUpstreamSelectionSchema.optional(),
+}).strict().superRefine((value, ctx) => {
+  if (value.upstreamSelection && value.upstreamSelectionVersion === undefined) {
+    ctx.addIssue({ code: "custom", path: ["upstreamSelectionVersion"],
+      message: "Upstream selection requires negotiated support" });
+  }
+  if (value.upstreamSelection?.upstream === "aws_bedrock"
+    && (value.upstreamSelectionVersion === FUNDED_AI_PINNED_BEDROCK_VERSION) !== Boolean(value.upstreamSelection.bedrockRouteFingerprint)) {
+    ctx.addIssue({ code: "custom", path: ["upstreamSelection"], message: "Bedrock fingerprint must match the negotiated version" });
+  }
+});
 
 export const FundedAiFundingSummarySchema = z.object({
+  /** Settled promotional and add-on debits since UTC midnight for this runtime. */
+  spentTodayMicrousd: MicrousdSchema.optional(),
   /** Platform-authoritative capability; local runtime JSON cannot enable purchases. */
   topUpEnabled: z.boolean().optional(),
   asOf: IsoTimestampSchema,
@@ -282,6 +473,7 @@ export const FundedAiChatAvailabilitySchema = z.object({
 /** Negotiated separately: the legacy v1 response remains strict and unchanged. */
 export const FundedAiRuntimeChatFundingSummaryResponseSchema = FundedAiRuntimeFundingSummaryResponseSchema.safeExtend({
   chatAvailability: FundedAiChatAvailabilitySchema,
+  upstreamPreference: FundedAiUpstreamPreferenceViewSchema.optional(),
 }).superRefine((value, ctx) => {
   if (value.chatAvailability.asOf !== value.funding.asOf) {
     ctx.addIssue({ code: "custom", path: ["chatAvailability", "asOf"], message: "Chat and funding observations must match" });
@@ -291,7 +483,14 @@ export const FundedAiRuntimeChatFundingSummaryResponseSchema = FundedAiRuntimeFu
     ctx.addIssue({ code: "custom", path: ["chatAvailability"], message: "Chat availability must respect aggregate financial protection" });
   }
 });
-export const FundedAiRuntimeFundingSummaryRequestSchema = z.object({ includeChatAvailability: z.literal(true).optional() }).strict();
+export const FundedAiRuntimeFundingSummaryRequestSchema = z.object({
+  includeChatAvailability: z.literal(true).optional(),
+  includeUpstreamPreference: z.literal(true).optional(),
+}).strict().superRefine((value, ctx) => {
+  if (value.includeUpstreamPreference && !value.includeChatAvailability) {
+    ctx.addIssue({ code: "custom", path: ["includeChatAvailability"], message: "Preference projection requires the current settings contract" });
+  }
+});
 export type FundedAiChatAvailability = z.infer<typeof FundedAiChatAvailabilitySchema>;
 
 /** Separate from the v1 funding summary so older strict clients keep working. */
@@ -301,6 +500,11 @@ export const FUNDED_AI_READINESS_CATALOG = {
   header: "x-matrix-funded-readiness-catalog-version",
   version: "2",
   maxModels: 11,
+  bedrockHeader: "x-matrix-funded-bedrock-catalog-version",
+  bedrockVersion: "1",
+  bedrockRoutingHeader: "x-matrix-funded-bedrock-routing-receipt",
+  bedrockRoutingVersion: "1",
+  maxBedrockModels: 8,
 } as const;
 export const FUNDED_AI_LEGACY_READINESS_MODEL_IDS = [
   ...LEGACY_MANAGED_WORKERS_AI_MODEL_IDS,
@@ -312,9 +516,16 @@ export const FundedAiRouteReadinessReceiptSchema = z.object({
   runtimeRevision: RevisionSchema,
   checkedAt: IsoTimestampSchema,
   staleAfter: IsoTimestampSchema,
-  readyModelIds: z.array(ProviderModelReferenceSchema).max(FUNDED_AI_READINESS_CATALOG.maxModels)
+  readyModelIds: z.array(ProviderModelReferenceSchema)
+    .max(FUNDED_AI_READINESS_CATALOG.maxModels + FUNDED_AI_READINESS_CATALOG.maxBedrockModels)
     .refine((models) => new Set(models).size === models.length, "Model IDs must be unique"),
+  bedrockReadyModelIds: z.array(ProviderModelReferenceSchema)
+    .max(FUNDED_AI_READINESS_CATALOG.maxBedrockModels)
+    .refine((models) => new Set(models).size === models.length, "Model IDs must be unique").optional(),
 }).strict().superRefine((value, ctx) => {
+  if (value.bedrockReadyModelIds?.some(id => !value.readyModelIds.includes(id))) {
+    ctx.addIssue({ code: "custom", path: ["bedrockReadyModelIds"], message: "Bedrock routing requires current model readiness" });
+  }
   const checked = Date.parse(value.checkedAt);
   const stale = Date.parse(value.staleAfter);
   if (stale <= checked || stale - checked > 30_000) {
@@ -323,6 +534,11 @@ export const FundedAiRouteReadinessReceiptSchema = z.object({
 });
 
 export type FundedAiRouteReadinessReceipt = z.infer<typeof FundedAiRouteReadinessReceiptSchema>;
+export type FundedAiUpstreamPreferenceValue = z.infer<typeof FundedAiUpstreamPreferenceValueSchema>;
+export type FundedAiResolvedUpstream = z.infer<typeof FundedAiResolvedUpstreamSchema>;
+export type FundedAiUpstreamSelection = z.infer<typeof FundedAiUpstreamSelectionSchema>;
+export type FundedAiUpstreamPreference = z.infer<typeof FundedAiUpstreamPreferenceSchema>;
+export type FundedAiUpstreamPreferenceView = z.infer<typeof FundedAiUpstreamPreferenceViewSchema>;
 
 export const FundedAiAuthorizationResponseSchema = z.object({
   contractVersion: z.literal(1),
@@ -349,9 +565,14 @@ export const FundedAiAuthorizationResponseSchema = z.object({
     periodStart: IsoTimestampSchema,
     expiresAt: IsoTimestampSchema,
     status: z.literal("reserved"),
+    upstream: FundedAiResolvedUpstreamSchema.optional(),
+    bedrockRouteFingerprint: FundedBedrockRouteFingerprintSchema.optional(),
   }).strict(),
 }).strict().superRefine((value, ctx) => {
   const reservation = value.reservation;
+  if (reservation.upstream !== "aws_bedrock" && reservation.bedrockRouteFingerprint !== undefined) {
+    ctx.addIssue({ code: "custom", path: ["reservation", "bedrockRouteFingerprint"], message: "Route fingerprint requires Bedrock" });
+  }
   if (reservation.billingPolicy === "postpaid") {
     if (reservation.billingMode !== "usage" || reservation.reservedMicrousd !== 0) {
       ctx.addIssue({ code: "custom", path: ["reservation", "billingPolicy"],
@@ -404,7 +625,10 @@ export const FundedAiFinalizationRequestSchema = z.discriminatedUnion("mode", [
     jevProvenance: JevProvenanceSchema.optional(),
     /** Control-authenticated Relay failure; valid only for captured postpaid usage. */
     customerCharge: z.literal("waived").optional(),
-  }).strict(),
+    upstreamProvenance: FundedAiUpstreamProvenanceSchema.optional(),
+  }).strict().refine((value) => !(value.jevProvenance && value.upstreamProvenance), {
+    message: "Jev and generic upstream provenance are mutually exclusive",
+  }),
   z.object({
     reservationId: canonicalReferenceId(160),
     tokenId: TokenIdSchema,
@@ -501,6 +725,7 @@ export const FundedAiReleaseResponseSchema = z.object({
 
 /** Why an owner's funded slot refused a request; the gateway uses it only for waiting state. */
 export const FundedAiPriorityReasonSchema = z.enum(["slot_busy", "priority_hold", "priority_queue", "priority_full"]);
+export const FUNDED_AI_DAILY_LIMIT_MESSAGE = "You've used today's free credit.";
 
 const SafeErrorSchema = z.discriminatedUnion("code", [
   z.object({ code: z.literal("unauthorized"), message: z.literal("Unauthorized") }).strict(),
@@ -510,6 +735,16 @@ const SafeErrorSchema = z.discriminatedUnion("code", [
     code: z.literal("rate_limited"),
     message: z.literal("Try again later"),
     reason: FundedAiPriorityReasonSchema.optional(),
+  }).strict(),
+  z.object({
+    code: z.literal("busy"),
+    message: z.literal("Matrix AI is busy; try again later"),
+    retryAt: IsoTimestampSchema,
+  }).strict(),
+  z.object({
+    code: z.literal("daily_limit"),
+    message: z.literal(FUNDED_AI_DAILY_LIMIT_MESSAGE),
+    resetAt: IsoTimestampSchema,
   }).strict(),
   z.object({ code: z.literal("revision_conflict"), message: z.literal("Policy changed; refresh and try again") }).strict(),
   z.object({ code: z.literal("insufficient_credit"), message: z.literal("Not enough Matrix AI credit") }).strict(),

@@ -2,7 +2,7 @@ import { acceptedRoutineOriginTarget, beginOriginTransaction, hasAcceptedBinding
 import { directRoutineOriginLiveSql, isCurrentDirectRoutineOrigin } from "../bots/routine-direct-chat-lifecycle.js";
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely, type Transaction } from "kysely";
-import { BOT_OUTPUT_MAX_SEGMENTS, CanonicalChatMessageSchema, RoutineChatReceiptPartSchema, canonicalAssistantContinuationId, canonicalAssistantOutputMessages, canonicalAssistantOutputRootId, type CanonicalChatMessage, type CanonicalChatMessagePart, type RoutineChatReceiptPart } from "@matrix-os/contracts";
+import { BOT_OUTPUT_MAX_SEGMENTS, CanonicalChatMessageSchema, RoutineChatReceiptPartSchema, canonicalAssistantContinuationId, canonicalAssistantOutputMessages, canonicalAssistantOutputRootId, type CanonicalChatMessage, type RoutineChatReceiptPart } from "@matrix-os/contracts";
 import type { OwnerBotDatabase } from "../bots/database.js";
 import type { ChatDatabase } from "./database.js";
 import { RoutineCliSourceContextSchema } from "../bots/routine-cli-source-context.js";
@@ -62,14 +62,14 @@ export async function appendRoutineReceiptWithin(executor: Executor, ownerId: st
   if (existing) return null;
   const task = await db.selectFrom("bot_tasks").select("run_id").where("task_id", "=", record.task_id).where("owner_id", "=", ownerId)
     .where("bot_id", "=", record.bot_id).where("chat_id", "=", record.chat_id).executeTakeFirst();
-  let output: { id: string; run_id: string | null; parts: CanonicalChatMessagePart[] } | undefined;
+  let output: { id: string; run_id: string | null; parts: CanonicalChatMessage["parts"] } | undefined;
   if (input.kind === "output" && task?.run_id) {
     const committed = db.selectFrom("chat_messages as message").innerJoin("chat_runs as run", join => join.onRef("run.id", "=", "message.run_id").onRef("run.chat_id", "=", "message.chat_id"))
       .selectAll("message").where("run.id", "=", task.run_id).where("run.chat_id", "=", record.chat_id)
       .where("run.status", "in", ["completed", "failed", "aborted"]).where("message.role", "=", "assistant").where("message.state", "=", "committed");
     const latest = await committed.orderBy("message.seq", "desc").limit(1).executeTakeFirst();
     if (latest) {
-      let parts = parseJson<CanonicalChatMessagePart[]>(latest.parts);
+      let parts = parseJson<CanonicalChatMessage["parts"]>(latest.parts);
       const rootId = canonicalAssistantOutputRootId(latest.id);
       if (rootId !== latest.id && latest.turn_id) {
         // Match only the same bounded continuation group, then redact its joined text.

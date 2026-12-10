@@ -3,11 +3,15 @@ import { bodyLimit } from "hono/body-limit";
 import { AppCapabilityRequestSchema, MAX_APP_CAPABILITY_BYTES } from "@matrix-os/contracts";
 import { BotIntegrationError, type BotIntegrationClient } from "../bots/integration-client.js";
 import { validateActionParams } from "../integrations/parameter-validation.js";
-import { appCapabilityActionAllowed, appCapabilityIntegrationsAvailable, appCapabilityServiceAllowed, readAppCapabilityAccess } from "./policy.js";
+import { BotBrokerActionError } from "../bots/broker-actions.js";
+import { RabbitError } from "../rabbits/errors.js";
+import type { EmployeeMailboxes } from "../rabbits/mailboxes.js";
+import { isTrustedFirstPartyApp, appCapabilityActionAllowed, appCapabilityIntegrationsAvailable, appCapabilityServiceAllowed, readAppCapabilityAccess } from "./policy.js";
 
 interface Options {
   homePath: string;
   ownerIds: readonly string[];
+  employeeMail?: () => EmployeeMailboxes | undefined;
   resolveOwner: (context: Context) => string | null;
   integrations: Pick<BotIntegrationClient, "inventory" | "describe" | "callAppAction"> | null;
   aiAllowed: (app: string) => Promise<boolean>;
@@ -19,6 +23,7 @@ const failures = {
   denied: { error: "App integration access denied" },
   invalid: { error: "Invalid integration request" },
   unavailable: { error: "App integrations are unavailable" },
+  conflict: { error: "This item changed. Reload it and try again.", code: "conflict" },
 } as const;
 
 /** All shells use this owner-authorized app contract, including production VPSes. */
@@ -51,6 +56,23 @@ export function createAppCapabilityRoutes(options: Options): Hono {
         integrations: Boolean(options.integrations && appCapabilityIntegrationsAvailable(access)),
         ai: await options.aiAllowed(app),
       });
+      if (input.kind === "employeeMail.list" || input.kind === "employeeMail.inbox") {
+        if (app !== "mail" || !access || !await isTrustedFirstPartyApp(options.homePath, app)) return context.json(failures.denied, 403);
+        const mail = options.employeeMail?.();
+        if (!mail) return input.kind === "employeeMail.list" ? context.json({ mailboxes: [] }) : context.json(failures.unavailable, 503);
+        const allowed = (service: string, policy: typeof access) => ["mailbox_identities", ...(service === "gmail"
+          ? ["list_messages", "get_message"] : ["employee_inbox", "employee_sent"])].every(action => appCapabilityActionAllowed(policy, service, action));
+        if (input.kind === "employeeMail.list") return context.json({ mailboxes: (await mail.list(owner)).flatMap(row =>
+          row.binding && allowed(row.binding.service, access) ? [{ rabbitId: row.id, name: row.name, revision: row.revision, address: row.binding.address }] : []) });
+        const state = await mail.current(owner, input.rabbitId);
+        if (!state?.binding || !allowed(state.binding.service, access) || state.revision !== input.revision) return context.json(failures.denied, 403);
+        const service = state.binding.service;
+        const signal = AbortSignal.any([context.req.raw.signal, AbortSignal.timeout(30_000)]);
+        return context.json(await mail.execute(owner, input.rabbitId, state.revision, null, signal, async () => {
+          const current = await readAppCapabilityAccess(options.homePath, app);
+          if (!current || !allowed(service, current) || !await isTrustedFirstPartyApp(options.homePath, app)) throw new BotIntegrationError("denied");
+        }));
+      }
       if (!access || (input.kind !== "integrations.list" && !appCapabilityServiceAllowed(access, input.service))) return context.json(failures.denied, 403);
       if (!options.integrations) return context.json(failures.unavailable, 503);
       if (input.kind === "integrations.call" && !appCapabilityActionAllowed(access, input.service, input.action)) return context.json(failures.denied, 403);
@@ -91,8 +113,15 @@ export function createAppCapabilityRoutes(options: Options): Hono {
       }
     } catch (error: unknown) {
       console.warn("[app-capabilities] request failed", error instanceof Error ? error.name : "UnknownError");
+      if (error instanceof BotBrokerActionError && error.code === "not_granted"
+        || error instanceof RabbitError && ["forbidden", "not_found"].includes(error.code)) return context.json(failures.denied, 403);
       if (error instanceof BotIntegrationError) {
         if (error.effectUnknown) return context.json({ error: "Integration result is uncertain. Check the service before retrying." }, 502);
+        if (error.code === "resync_required") return context.json({
+          error: "Mailbox history expired. Run a bounded resync before continuing.",
+          code: "gmail_history_expired", resync_required: true,
+        }, 409);
+        if (error.code === "conflict") return context.json(failures.conflict, 412);
         const status = error.code === "ambiguous" ? 409 : error.code === "missing" ? 404
           : error.code === "denied" ? 403 : error.code === "invalid" ? 400 : 503;
         return context.json(failures[error.code], status);

@@ -1,9 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
-import { AccessibilityInfo, FlatList, StyleSheet as NativeStyleSheet, Share, Text, View } from "react-native";
+import { AccessibilityInfo, FlatList, ScrollView, StyleSheet as NativeStyleSheet, Share, Text, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { contentShape, shapes } from "@expo/ui/swift-ui/modifiers";
 
 import * as mockContextMenu from "./context-menu-test-utils";
+import type { ComputerPhotoRequest } from "../components/chat/MessageAttachments";
 import { MessageList } from "../components/chat/MessageList";
 import { messageEntering, messageEnteringReduced } from "../components/chat/message-motion";
 import { AnalyticsMask } from "../lib/analytics";
@@ -13,8 +14,6 @@ import { drawnTestIds } from "./chat-test-utils";
 import { CONTEXT_MENU_TEST_IDS, menuAround, menuItem, menuItemLabels } from "./context-menu-test-utils";
 import { flat, resetReduceMotion } from "./ui-test-utils";
 
-jest.mock("micromark", () => ({ micromark: jest.fn() }));
-jest.mock("micromark-extension-gfm", () => ({ gfm: jest.fn(), gfmHtml: jest.fn() }));
 // Jest resolves the iOS files, so each message sits in a native context menu.
 jest.mock("@expo/ui/swift-ui", () => mockContextMenu.swiftUiContextMenuModule());
 
@@ -27,6 +26,7 @@ const reply = message({
   id: "msg_reply", role: "assistant", text: "Done. It has a daily checklist.", elapsedSeconds: 12,
   activities: [{ id: "step_1", kind: "tool", state: "completed", label: "Created the app" }],
 });
+const textLayout = { nativeEvent: { layout: { x: 0, y: 0, width: 350, height: 100 } } };
 
 describe("MessageList", () => {
   beforeEach(() => jest.useFakeTimers());
@@ -47,6 +47,112 @@ describe("MessageList", () => {
     expect(content).toMatchObject({ paddingHorizontal: 20, paddingVertical: 20, gap: 14 });
     // A short chat rests on the composer, as drawn, rather than under the top bar.
     expect(content.justifyContent).toBeUndefined();
+  });
+
+  it("anchors the transcript above a growing reply through its final update", () => {
+    const working = { ...reply, text: "The opening line.", isRunning: true };
+    const scrollToOffset = jest.spyOn(FlatList.prototype, "scrollToOffset").mockImplementation(() => {});
+    const scrollToIndex = jest.spyOn(FlatList.prototype, "scrollToIndex").mockImplementation(() => {});
+    const view = render(<MessageList messages={[question]} chatId="chat_1" />);
+    const anchor = () => screen.UNSAFE_getByType(FlatList).props.maintainVisibleContentPosition;
+    expect(anchor()).toBeUndefined();
+
+    view.rerender(<MessageList messages={[{ ...working, text: "" }, question]} chatId="chat_1" />);
+    expect(anchor()).toBeUndefined();
+
+    view.rerender(<MessageList messages={[working, question]} chatId="chat_1" />);
+    fireEvent(screen.getByTestId("assistant-text"), "layout", textLayout);
+    expect(scrollToIndex).toHaveBeenCalledWith({ index: 0, viewPosition: 1, animated: false });
+    expect(anchor()).toEqual({ minIndexForVisible: 1 });
+
+    view.rerender(<MessageList messages={[{ ...working, text: "The opening line. More detail." }, question]} chatId="chat_1" />);
+    fireEvent(screen.getByTestId("assistant-text"), "layout", textLayout);
+    expect(scrollToIndex).toHaveBeenCalledTimes(1);
+
+    const final = { ...working, text: `${working.text}\n\n${"More detail. ".repeat(120)}`, isRunning: false };
+    view.rerender(<MessageList messages={[final, question]} chatId="chat_1" />);
+    expect(anchor()).toEqual({ minIndexForVisible: 1 });
+    expect(scrollToOffset).not.toHaveBeenCalled();
+
+    const nextQuestion = { ...question, id: "msg_next", delivery: "sending" as const };
+    view.rerender(<MessageList messages={[nextQuestion, final, question]} chatId="chat_1" />);
+    expect(anchor()).toBeUndefined();
+    expect(scrollToOffset).toHaveBeenCalledTimes(1);
+    expect(scrollToOffset).toHaveBeenCalledWith({ offset: 0, animated: false });
+  });
+
+  it("uses the preceding prompt as the native anchor across reply sections and a footer", () => {
+    const working = { ...reply, text: "The opening line.", isRunning: true };
+    const later = { ...working, id: "msg_later", text: "More details." };
+    const view = render(
+      <MessageList messages={[working, question]} chatId="chat_1" footer={<Text>Needs your approval</Text>} />,
+    );
+    fireEvent(screen.getByTestId("assistant-text"), "layout", textLayout);
+    view.rerender(
+      <MessageList messages={[later, working, question]} chatId="chat_1" footer={<Text>Needs your approval</Text>} />,
+    );
+
+    expect(screen.UNSAFE_getByType(ScrollView).props.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 3 });
+
+    view.rerender(<MessageList messages={[reply, question]} chatId="chat_2" />);
+    expect(screen.UNSAFE_getByType(ScrollView).props.maintainVisibleContentPosition).toBeUndefined();
+  });
+
+  it("keeps a reader's place when they start a drag before the reply has text", () => {
+    const scrollToIndex = jest.spyOn(FlatList.prototype, "scrollToIndex").mockImplementation(() => {});
+    const working = { ...reply, text: "", isRunning: true };
+    const view = render(<MessageList messages={[working, question]} chatId="chat_1" />);
+    fireEvent(screen.UNSAFE_getByType(ScrollView), "scrollBeginDrag", { nativeEvent: { contentOffset: { x: 0, y: 120 } } });
+
+    view.rerender(<MessageList messages={[{ ...working, text: "The opening line." }, question]} chatId="chat_1" />);
+    fireEvent(screen.getByTestId("assistant-text"), "layout", textLayout);
+    expect(scrollToIndex).not.toHaveBeenCalled();
+    expect(screen.UNSAFE_getByType(FlatList).props.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 1 });
+  });
+
+  it("positions the opening when a completed reply replaces a working placeholder", () => {
+    const scrollToIndex = jest.spyOn(FlatList.prototype, "scrollToIndex").mockImplementation(() => {});
+    const placeholder = { ...reply, id: "run-placeholder-1", text: "", isRunning: true };
+    const view = render(<MessageList messages={[placeholder, question]} chatId="chat_1" />);
+    expect(scrollToIndex).not.toHaveBeenCalled();
+
+    view.rerender(<MessageList messages={[{ ...reply, text: "The complete opening. ".repeat(120) }, question]} chatId="chat_1" />);
+    fireEvent(screen.getByTestId("assistant-text"), "layout", textLayout);
+
+    expect(scrollToIndex).toHaveBeenCalledTimes(1);
+    expect(scrollToIndex).toHaveBeenCalledWith({ index: 0, viewPosition: 1, animated: false });
+    expect(screen.UNSAFE_getByType(FlatList).props.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 1 });
+  });
+
+  it.each([
+    { text: "![Boat](~/data/images/boat.png)" },
+    { text: "", attachments: [{ id: "image", label: "Boat", kind: "image" as const, path: "data/images/boat.png" }] },
+  ])("anchors a completed image-only reply from its attachment layout", (imageReply) => {
+    const scrollToIndex = jest.spyOn(FlatList.prototype, "scrollToIndex").mockImplementation(() => {});
+    const placeholder = { ...reply, id: "run-placeholder-1", text: "", isRunning: true };
+    const renderComputerPhoto = () => <View testID="reply-image" />;
+    const view = render(<MessageList messages={[placeholder, question]} chatId="chat_1" renderComputerPhoto={renderComputerPhoto} />);
+    expect(scrollToIndex).not.toHaveBeenCalled();
+
+    view.rerender(<MessageList messages={[{ ...reply, ...imageReply }, question]} chatId="chat_1" renderComputerPhoto={renderComputerPhoto} />);
+    expect(screen.queryByTestId("assistant-text")).toBeNull();
+    fireEvent(screen.getByTestId("message-attachments"), "layout", textLayout);
+
+    expect(scrollToIndex).toHaveBeenCalledWith({ index: 0, viewPosition: 1, animated: false });
+    expect(screen.UNSAFE_getByType(FlatList).props.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 1 });
+  });
+
+  it("anchors a streaming reply to the successful prompt below a retained failed send", () => {
+    const scrollToIndex = jest.spyOn(FlatList.prototype, "scrollToIndex").mockImplementation(() => {});
+    const failed = message({ id: "msg_failed", role: "user", text: "An earlier send", delivery: "failed" });
+    const view = render(<MessageList messages={[failed, question]} chatId="chat_1" />);
+    const working = { ...reply, text: "The next opening line.", isRunning: true };
+    view.rerender(<MessageList messages={[failed, working, question]} chatId="chat_1" />);
+    fireEvent(screen.getByTestId("assistant-text"), "layout", textLayout);
+
+    expect(screen.getByText("An earlier send")).toBeTruthy();
+    expect(scrollToIndex).toHaveBeenCalledWith({ index: 1, viewPosition: 1, animated: false });
+    expect(screen.UNSAFE_getByType(ScrollView).props.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 2 });
   });
 
   it("draws a footer after the newest message, which an inverted list takes as its header", () => {
@@ -134,6 +240,114 @@ describe("MessageList", () => {
 
     expect(screen.queryByTestId("assistant-text")).toBeNull();
     expect(screen.getByText("Working…")).toBeTruthy();
+  });
+
+  it("draws a picture a reply made from the computer, whole, across the reply's width", () => {
+    const generated = {
+      id: "attachment_codex_1", label: "exec-1.png", kind: "image" as const,
+      path: "data/chat-artifacts/codex/sha256/0a1b.png",
+    };
+    const renderComputerPhoto = jest.fn(({ label, style, fit }: ComputerPhotoRequest) => (
+      <View testID={`computer-photo-${label}`} style={style} accessibilityHint={fit} />
+    ));
+    render(
+      <MessageList
+        messages={[message({ id: "msg_image", role: "assistant", text: "", attachments: [generated] })]}
+        chatId="chat_1"
+        renderComputerPhoto={renderComputerPhoto}
+      />,
+    );
+
+    expect(renderComputerPhoto).toHaveBeenCalledWith(expect.objectContaining({ path: generated.path, label: "exec-1.png" }));
+    const photo = screen.getByTestId("computer-photo-exec-1.png");
+    expect(flat(photo)).toMatchObject({ width: "100%", aspectRatio: 1 });
+    // A reply's picture is shown whole; a user's thumbnail may be cropped.
+    expect(photo.props.accessibilityHint).toBe("contain");
+    expect(flat(screen.getByTestId("message-attachments"))).toMatchObject({ maxWidth: "100%", justifyContent: "flex-start" });
+  });
+
+  it.each([
+    ["Matrix Dawn wallpaper", "~/system/wallpapers/matrix-dawn.webp", "system/wallpapers/matrix-dawn.webp"],
+    ["Generated boat", "/home/matrix/home/data/images/blue%20boat.png", "data/images/blue boat.png"],
+    ["Versioned boat", "~/data/images/blue(boat(1)).png", "data/images/blue(boat(1)).png"],
+  ])("draws %s from a Markdown image reference in an agent reply", (label, source, path) => {
+    const renderComputerPhoto = jest.fn(({ label: photoLabel }: ComputerPhotoRequest) => (
+      <View accessibilityLabel={photoLabel} testID="inline-reply-photo" />
+    ));
+    render(
+      <MessageList
+        messages={[message({ id: "msg_reference", role: "assistant", text: "Here it is.\n\n![" + label + "](" + source + ")\n\nThe full image." })]}
+        chatId="chat_1"
+        renderComputerPhoto={renderComputerPhoto}
+      />,
+    );
+
+    const photo = screen.getByTestId("inline-reply-photo");
+    expect(photo.props.accessibilityLabel).toBe(label);
+    expect(within(screen.getByTestId("assistant-text")).queryByTestId("inline-reply-photo")).toBeNull();
+    expect(renderComputerPhoto).toHaveBeenCalledWith(expect.objectContaining({ path, label, fit: "contain" }));
+    expect(screen.getByText("Here it is.")).toBeTruthy();
+    expect(screen.getByText("The full image.")).toBeTruthy();
+    expect(screen.queryByText("!" + label)).toBeNull();
+  });
+
+  it.each([
+    "Here is the boat: ![Boat](~/data/images/boat.png)",
+    "- Here is the boat: ![Boat](~/data/images/boat.png)",
+    "> Here is the boat: ![Boat](~/data/images/boat.png)",
+    "| Caption | Image |\n| --- | --- |\n| Here is the boat: | ![Boat](~/data/images/boat.png) |",
+  ])("displays an image referenced in reply text: %s", (text) => {
+    const renderComputerPhoto = jest.fn(({ label }: ComputerPhotoRequest) => <View accessibilityLabel={label} />);
+    render(
+      <MessageList
+        messages={[message({ id: "msg_reference", role: "assistant", text })]}
+        chatId="chat_1"
+        renderComputerPhoto={renderComputerPhoto}
+      />,
+    );
+
+    expect(screen.getByLabelText("Boat")).toBeTruthy();
+    expect(screen.getByText(/Here is the boat:/)).toBeTruthy();
+    expect(screen.queryByText("Boat")).toBeNull();
+  });
+
+  it.each(["*", "**", "***", "~~"])("removes %s wrappers that would be empty after displaying a reply image", (mark) => {
+    const renderComputerPhoto = jest.fn(({ label }: ComputerPhotoRequest) => <View accessibilityLabel={label} />);
+    const text = `See ${mark}![Boat](~/data/images/boat.png)${mark} for details.`;
+    render(
+      <MessageList
+        messages={[message({ id: "msg_reference", role: "assistant", text })]}
+        chatId="chat_1"
+        renderComputerPhoto={renderComputerPhoto}
+      />,
+    );
+
+    expect(screen.getByLabelText("Boat")).toBeTruthy();
+    expect(screen.getByText("See for details.")).toBeTruthy();
+  });
+
+  it("keeps image syntax in a code block or outside the computer scope out of the photo loader", () => {
+    const renderComputerPhoto = jest.fn(() => null);
+    render(
+      <MessageList
+        messages={[message({
+          id: "msg_example",
+          role: "assistant",
+          text: [
+            "```md", "![Sample](~/data/sample.png)", "```",
+            "`![Inline example](~/data/example.png)`",
+            "![Private file](file:///Users/alice/private.png)",
+            "![Traversal](~/data/../sample.png)",
+            "![Remote](https://external.invalid/remote.png)",
+          ].join("\n"),
+        })]}
+        chatId="chat_1"
+        renderComputerPhoto={renderComputerPhoto}
+      />,
+    );
+
+    expect(renderComputerPhoto).not.toHaveBeenCalled();
+    expect(screen.getByText("![Sample](~/data/sample.png)")).toBeTruthy();
   });
 
   it("writes system and tool messages in the subtle 13pt style, system ones centred", () => {

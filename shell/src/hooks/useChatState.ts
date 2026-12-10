@@ -32,8 +32,14 @@ export interface ChatState {
   navigationTruncated?:boolean;
   /** Changes on every Chat change except streamed run text. */
   chatChangeRevision?:number;
+  chatReadStateUpdates?: readonly import("@matrix-os/ui").ChatNavigationRecord[];
   /** The newest run start/end/wait changes, each tagged with its revision. */
   chatRunStatusChange?:import("@/hooks/useCanonicalChatState").ChatRunStatusChanges;
+  /** WS-5 Plan mode: the latest message is the reply of a completed Plan run (Approve plan). */
+  planAwaitingApproval?: boolean;
+  navigationPage?: import("@/lib/canonical-chat-client").CanonicalShellChatClient["navigationPage"];
+  searchConversations?: import("@/lib/canonical-chat-client").CanonicalShellChatClient["search"];
+  navigationUpdatedAt?: number;
   navigationClassifications?:readonly {chatId:string;classification:import("@matrix-os/contracts").CanonicalChatNavigationItem["classification"]}[];
   collaborationView?: ChatCollaborationView;
   openSharedChat?: (scopeId: string) => void;
@@ -52,6 +58,7 @@ export interface ChatState {
   composerIdentity?: object;
   isCurrentAuthority?: () => boolean;
   botEventRevision?: number;
+  routineOriginEvents?: import("@matrix-os/ui").CanonicalChatEventConsumer;
   routineOriginChat?: import("@matrix-os/ui/routine-origin").RoutineOriginChat;
   queuedTurns?: CanonicalChatQueuedTurn[];
   cancelQueuedTurn?: (id: string) => Promise<boolean>;
@@ -60,27 +67,44 @@ export interface ChatState {
   canSteerQueuedTurns?: boolean;
   /** The open Chat's project, or the project a new Chat will be created in. */
   chatProjectId?: string;
-  projectSkillRootAvailable?: boolean;
+  /** Verified active/latest-run scope; unavailable must never fall back to main. */
+  chatFileScope?: import("@matrix-os/contracts").CanonicalChatFileScope;
+  projectSkillRootAvailable?: boolean | "pending";
   /** Picks the project for a new Chat or moves the open Chat; resolves false when it was not saved. */
   setChatProject?: (projectId: string | null) => Promise<boolean>;
   messages: ChatMessage[];
   sessionId: string | undefined;
+  /** Identity of the matching detail currently available to render. */
+  loadedChatId?: string;
   busy: boolean;
   /** Cancellable run from the selected canonical Chat detail, separate from admission/loading. */
   activeRunId?: string;
   /** Name of the currently-running tool, or null when the agent is just
-      generating text. Drives the global AgentStatusCard's stage label. */
+      generating text. */
   currentTool: string | null;
   connected: boolean;
   queue: QueuedMessage[];
   providerSelection?: CanonicalChatModelSelection;
   executionControls?: import("@matrix-os/contracts").CanonicalChatExecutionControls;
   boundProviderInstanceId?: string;
+  /** The harness the open Chat is bound to (its first Turn locks it), for Studio's approval title. */
+  boundProviderDriverKind?: import("@matrix-os/contracts").CanonicalProviderDriverKind;
+  /** Settled replies by message id and the completed run behind each, for Studio's reply meta row (Figma 34.12). */
+  replyRuns?: ReadonlyMap<string, import("@matrix-os/ui").ChatReplyRun>;
   conversations: ReturnType<typeof useConversation>["conversations"];
   activeConversationTitle?: string;
   renameConversation?: (id: string, title: string) => Promise<boolean>;
   /** Permanently deletes a Chat; resolves false when the server refused it. */
   deleteConversation?: (id: string) => Promise<boolean>;
+  archiveConversation?: (id: string) => Promise<{ chatId: string; revision: number } | null>;
+  restoreConversation?: (id: string, revision: number) => Promise<boolean>;
+  listArchivedConversations?: (cursor?: string) => Promise<import("@matrix-os/contracts").CanonicalChatListResponse>;
+  archiveProjectChats?: (projectId: string) => Promise<{ archived: Array<{ chatId: string; revision: number }>; archivedCount: number; skippedCount: number } | null>;
+  restoreArchivedChats?: (chats: Array<{ chatId: string; revision: number }>) => Promise<readonly string[]>;
+  chatRowActions?: ReturnType<typeof import("@/lib/canonical-chat-client").createCanonicalChatRowActions>;
+  archiveClient?: import("@matrix-os/ui").ChatArchiveClient;
+  sideChatClient?: import("@matrix-os/ui").SideChatClient;
+  terminalSessionIds?: readonly string[];
   composerDraftRequest: { id: number; text: string; merge?: boolean } | null;
   /** `merge` keeps the owner's own text and adds the request below it. */
   requestComposerDraft: (text: string, options?: { merge?: boolean }) => void;
@@ -101,10 +125,17 @@ export interface ChatState {
     decision: CanonicalChatApprovalDecision,
     browserChoice?: BrowserPermissionChoice,
   ) => Promise<boolean>;
+  /** Retries a failed turn; resolves false when the retry was not admitted. */
+  retryTurn?: (turnId: string) => Promise<boolean>;
 }
 
 export interface ChatSubmitOptions {
-  onAccepted?: () => void;
+  /** Receives the new Chat ID when admission will open it from this draft. */
+  onAccepted?: (openedChatId?: string) => void;
+  /** The pending message is visible in the transcript; the composer may let the draft go. */
+  onShown?: () => void;
+  /** The gateway might have accepted the send even though acknowledgement was unavailable. */
+  onAdmissionUnconfirmed?: () => void;
   resources?: CanonicalChatResourceReference[];
   clientRequestId?: string;
   displayText?: string;
@@ -118,6 +149,13 @@ export interface ChatSubmitOptions {
   modelOptions?: Array<{ id: string; value: string | boolean }>;
   effort?: string;
   accessSourceId?: string;
+  /** WS-5 A3: the message this turn replies to; the gateway quotes it. */
+  replyToMessageId?: string;
+  /**
+   * Figma 5.12 Steer now: queue behind the active run, then move the queued turn into that run when it takes
+   * same-run steering. If steering is refused the turn stays queued.
+   */
+  steerActiveRun?: boolean;
 }
 
 export function useChatState(): ChatState {

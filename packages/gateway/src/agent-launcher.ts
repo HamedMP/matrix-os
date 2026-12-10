@@ -5,19 +5,20 @@ import { promisify } from "node:util";
 import { z } from "zod/v4";
 import {
   AgentModelOptionSchema,
-  CODEX_VERIFIED_VERSION,
   ProviderModelReferenceSchema,
   type AgentModelOption,
 } from "@matrix-os/contracts";
-import { CodexExecutableSchema } from "./coding-agents/codex-executable.js";
+import { CodexExecutableSchema, codexExecutableDependencies } from "./coding-agents/codex-executable.js";
 import { createDetectionCache, credentialFileFingerprint, executableFingerprint } from "./agent-detection-cache.js";
 import { homedir } from "node:os";
 import { nativeCodexLaunchPolicy, type NativeCodexSubscriptionLaunch } from "./coding-agents/native-codex-launch-policy.js";
-import { codexExecContractStatus } from "./coding-agents/codex-version.js";
-import { MATRIX_COMPANY_DRIVE_TOOLS, MATRIX_CORE_MCP_CALL_TOOLS, MATRIX_CORE_MCP_DISCOVERY_TOOLS, MATRIX_INTEGRATION_READ_TOOLS, MATRIX_CUSTOM_MCP_DISCOVERY_TOOLS, MATRIX_CUSTOM_MCP_TOOLS, MATRIX_MCP_RUN_TOKEN_ENV, codexMatrixMcpConfigArgs, matrixMcpConfig } from "./chat/matrix-mcp-launch.js";
+import { CODEX_APP_SERVER_CONTRACT, verifiedCodexWorkspaceVersion } from "./coding-agents/codex-app-server-version.js";
+import { CODEX_CONTROL_SOCKET_MAX_BYTES } from "./coding-agents/codex-control-path.mjs";
+import { MATRIX_COMPANY_DRIVE_TOOLS, MATRIX_CORE_MCP_CALL_TOOLS, MATRIX_CORE_MCP_DISCOVERY_TOOLS, MATRIX_MEMORY_REMEMBER_TOOLS, MATRIX_INTEGRATION_READ_TOOLS, MATRIX_CUSTOM_MCP_DISCOVERY_TOOLS, MATRIX_CUSTOM_MCP_TOOLS, MATRIX_MCP_RUN_TOKEN_ENV, codexMatrixMcpConfigArgs, matrixMcpConfig } from "./chat/matrix-mcp-launch.js";
 import { MATRIX_INTEGRATION_DISCOVERY_TOOLS, MATRIX_INTEGRATION_ACTION_TOOLS } from "./chat/integration-tool-authority.js";
 import { INTEGRATION_READ_GUIDANCE } from "./chat/integration-read-guidance.js";
-import { buildMatrixAgentOrientation } from "../../contracts/matrix-agent-orientation.mjs";
+import { buildClaudeChatOrientation, buildMatrixAgentOrientation } from "../../contracts/matrix-agent-orientation.mjs";
+import { openCodeExecutablePresent, openCodeOwnerDisabled } from "./ai-providers/opencode-discovery-policy.js";
 
 export const SupportedAgentSchema = z.enum(["claude", "codex", "opencode", "pi"]);
 export type SupportedAgent = z.infer<typeof SupportedAgentSchema>;
@@ -66,6 +67,8 @@ export interface AgentLaunchInput {
   approvalPolicy?: "untrusted" | "on-request" | "on-failure" | "never";
   runtimeHome?: string;
   providerEventPath?: string;
+  /** Required with providerEventPath: resolved once by codexProviderControlPath. */
+  providerControlPath?: string;
   providerThreadId?: string;
   /** Credential-free bootstrap nonce, supplied only by internal Chat admission. */
   codexBrowserAttemptId?: string;
@@ -97,7 +100,7 @@ export interface AgentLaunchSpec {
 type CommandRunner = (
   command: string,
   args: string[],
-  options: { cwd: string; timeout: number; env?: Record<string, string> },
+  options: { cwd: string; timeout: number; env?: Record<string, string>; inheritEnv?: false },
 ) => Promise<{ stdout: string; stderr: string }>;
 
 const execFileAsync = promisify(execFile);
@@ -123,6 +126,8 @@ const CodexAppServerConfigSchema = z.object({
     configurationFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
   }).strict().optional(),
   prompt: z.string().trim().min(1).max(64 * 1024),
+  controlPath: z.string().max(4096).refine(isAbsolute).regex(/^[^\u0000\r\n]+\.sock$/)
+    .refine((value) => Buffer.byteLength(value, "utf8") <= CODEX_CONTROL_SOCKET_MAX_BYTES),
   providerThreadId: z.string().trim().min(1).max(512).optional(),
   browserAttemptId: z.uuid().optional(),
   approvalPolicy: z.enum(["untrusted", "on-request", "never"]),
@@ -153,7 +158,7 @@ const defaultRunCommand: CommandRunner = async (command, args, options) => {
     timeout: options.timeout,
     encoding: "utf-8",
     maxBuffer: 1024 * 1024,
-    env: options.env ? { ...process.env, ...options.env } : process.env,
+    env: options.inheritEnv === false ? options.env : { ...process.env, ...options.env },
   });
   return { stdout, stderr };
 };
@@ -161,12 +166,6 @@ const defaultRunCommand: CommandRunner = async (command, args, options) => {
 function firstLine(value: string): string | undefined {
   const line = value.split("\n").map((part) => part.trim()).find(Boolean);
   return line || undefined;
-}
-
-function isExactVerifiedCodexVersion(version: string | undefined): boolean {
-  if (!version) return false;
-  const status = codexExecContractStatus(version);
-  return status.status === "verified" && status.version === CODEX_VERIFIED_VERSION;
 }
 
 function promptArgs(prompt?: string): string[] {
@@ -239,6 +238,7 @@ const ClaudeAllowRuleSchema = z.union([
   z.enum(MATRIX_CUSTOM_MCP_TOOLS),
   z.enum(MATRIX_CORE_MCP_DISCOVERY_TOOLS),
   z.enum(MATRIX_CORE_MCP_CALL_TOOLS),
+  z.enum(MATRIX_MEMORY_REMEMBER_TOOLS),
   z.enum(MATRIX_INTEGRATION_DISCOVERY_TOOLS),
   z.enum(MATRIX_COMPANY_DRIVE_TOOLS),
   z.enum(MATRIX_INTEGRATION_READ_TOOLS),
@@ -320,7 +320,10 @@ function claudeLaunchSettings(input: AgentLaunchInput): z.infer<typeof ClaudeLau
     ? [...(input.matrixIntegrationRead && !chatIntegrations ? MATRIX_INTEGRATION_READ_TOOLS : []), ...(!previewDrive && input.matrixDriveContext ? MATRIX_COMPANY_DRIVE_TOOLS : []), ...(previewDrive ? [MATRIX_INTEGRATION_DISCOVERY_TOOLS[0], MATRIX_INTEGRATION_DISCOVERY_TOOLS[2]]
       : chatIntegrations ? MATRIX_INTEGRATION_DISCOVERY_TOOLS : []), ...(previewDrive ? [] : mode === "read-only" || claudePermissionMode(input) === "default"
       ? [...MATRIX_CUSTOM_MCP_DISCOVERY_TOOLS, ...MATRIX_CORE_MCP_DISCOVERY_TOOLS]
-      : [...MATRIX_CUSTOM_MCP_TOOLS, ...MATRIX_CORE_MCP_DISCOVERY_TOOLS, ...MATRIX_CORE_MCP_CALL_TOOLS])]
+      : [...MATRIX_CUSTOM_MCP_TOOLS, ...MATRIX_CORE_MCP_DISCOVERY_TOOLS, ...MATRIX_CORE_MCP_CALL_TOOLS]),
+      // memory_remember only where the run's grant is an action grant; Plan, review and read-only runs never get it.
+      ...(previewDrive || mode === "read-only" || input.matrixCustomMcpScope === "discovery" || input.matrixCustomMcpScope === "chat_discovery"
+        ? [] : MATRIX_MEMORY_REMEMBER_TOOLS)]
     : [];
   if (mode === "read-only") {
     return ClaudeLaunchSettingsSchema.parse({
@@ -361,6 +364,13 @@ function claudeLaunchArgs(input: AgentLaunchInput): string[] {
   const effectiveMcpScope = input.matrixCustomMcpScope === "preview_drive_call" ? "preview_drive_call"
     : input.matrixCustomMcpScope?.startsWith("chat_") ? discoveryOnly ? "chat_discovery" : "chat_call"
     : discoveryOnly ? "discovery" : "call";
+  const orientationScope = input.matrixCustomMcp && effectiveMcpScope !== "preview_drive_call"
+    ? discoveryOnly ? "discovery" : "call" : "none";
+  const chatLaunch = effectiveMcpScope === "chat_call" || effectiveMcpScope === "chat_discovery" || effectiveMcpScope === "preview_drive_call";
+  const orientation = chatLaunch ? buildClaudeChatOrientation(orientationScope)
+    : buildMatrixAgentOrientation({ surface: "claude", customMcpScope: orientationScope });
+  const integrationReadGuidance = input.matrixCustomMcp && input.matrixIntegrationRead && !chatLaunch
+    ? `\n\n${INTEGRATION_READ_GUIDANCE}` : "";
   return [
     "--setting-sources",
     "",
@@ -369,10 +379,7 @@ function claudeLaunchArgs(input: AgentLaunchInput): string[] {
     "--permission-mode",
     permissionMode,
     "--strict-mcp-config",
-    ...(input.runtimeHome ? ["--append-system-prompt", buildMatrixAgentOrientation({
-      surface: "claude", customMcpScope: input.matrixCustomMcp
-        ? discoveryOnly ? "discovery" : "call" : "none",
-    }) + (input.matrixCustomMcp && input.matrixIntegrationRead && (effectiveMcpScope === "call" || effectiveMcpScope === "discovery") ? `\n\n${INTEGRATION_READ_GUIDANCE}` : "")] : []),
+    ...(input.runtimeHome ? ["--append-system-prompt", orientation + integrationReadGuidance] : []),
     ...(input.matrixCustomMcp ? ["--mcp-config", matrixMcpConfig(effectiveMcpScope, input.matrixDriveContext, input.matrixIntegrationRead)] : []),
     "--no-chrome",
     ...(input.model ? ["--model", input.model] : []),
@@ -423,7 +430,7 @@ function workspaceCompatibility(
   version: string | undefined,
 ): AgentWorkspaceCompatibility {
   if (id !== "codex") return "not_applicable";
-  return isExactVerifiedCodexVersion(version) ? "compatible" : "unsupported";
+  return verifiedCodexWorkspaceVersion(version) ? "compatible" : "unsupported";
 }
 
 function unavailableAgentStatus(
@@ -466,6 +473,7 @@ function codexAppServerConfig(input: AgentLaunchInput): z.infer<typeof CodexAppS
         harnessInstanceId: input.nativeCodexSubscription.expectedHarnessInstanceId, accountId: input.nativeCodexSubscription.expectedAccountId,
         configurationFingerprint: input.nativeCodexSubscription.expectedConfigurationFingerprint } } : {}),
     prompt: codexPrompt(input.prompt, input.mode),
+    controlPath: input.providerControlPath,
     ...(input.providerThreadId ? { providerThreadId: input.providerThreadId } : {}),
     ...(input.codexBrowserAttemptId ? { browserAttemptId: input.codexBrowserAttemptId } : {}),
     approvalPolicy: input.approvalPolicy === "on-failure"
@@ -493,13 +501,25 @@ function codexCoreMcp(input: AgentLaunchInput, env: Record<string, string>): str
   return codexMatrixMcpConfigArgs(core.scope);
 }
 
-export function buildAgentLaunch(input: AgentLaunchInput): AgentLaunchSpec {
+function prepareAgentLaunch(input: AgentLaunchInput) {
   const parsed = SupportedAgentSchema.parse(input.agent);
   const command = parsed === "codex" && input.codexExecutable
     ? CodexExecutableSchema.parse(input.codexExecutable)
     : AGENTS[parsed].command;
-  const nativePolicy = input.nativeCodexSubscription ? nativeCodexLaunchPolicy(input, buildAgentRuntimeEnvironment(input.runtimeHome)) : undefined;
-  const env = nativePolicy?.env ?? buildAgentRuntimeEnvironment(input.runtimeHome);
+  const baseEnv = buildAgentRuntimeEnvironment(input.runtimeHome);
+  const nativePolicy = input.nativeCodexSubscription ? nativeCodexLaunchPolicy(input, baseEnv) : undefined;
+  return { parsed, command, env: nativePolicy?.env ?? baseEnv, nativePolicy };
+}
+
+export function buildAgentLaunch(input: AgentLaunchInput, expectedCodexVersion?: string): AgentLaunchSpec {
+  return buildPreparedAgentLaunch(input, prepareAgentLaunch(input), expectedCodexVersion);
+}
+
+function buildPreparedAgentLaunch(
+  input: AgentLaunchInput,
+  { parsed, command, env, nativePolicy }: ReturnType<typeof prepareAgentLaunch>,
+  expectedCodexVersion?: string,
+): AgentLaunchSpec {
   const coreArgs = parsed === "codex" ? codexCoreMcp(input, env) : [];
   switch (parsed) {
     case "claude":
@@ -517,6 +537,7 @@ export function buildAgentLaunch(input: AgentLaunchInput): AgentLaunchSpec {
           ...promptArgs(codexPrompt(input.prompt, input.mode)),
         ];
         if (!input.providerEventPath) return { command, args, cwd: input.cwd, env };
+        if (!expectedCodexVersion) throw new Error("Codex provider version is not verified");
         const providerEventPath = ProviderEventPathSchema.parse(input.providerEventPath);
         const appServerConfig = Buffer.from(
           JSON.stringify(codexAppServerConfig(input)),
@@ -527,7 +548,7 @@ export function buildAgentLaunch(input: AgentLaunchInput): AgentLaunchSpec {
           args: [
             CODEX_APP_SERVER_RUNNER_PATH,
             providerEventPath,
-            CODEX_VERIFIED_VERSION,
+            expectedCodexVersion,
             command,
             ...(nativePolicy?.args ?? []),
             ...coreArgs,
@@ -551,10 +572,13 @@ export function createAgentLauncher(options: {
   runtimeHome?: string;
   codexExecutable?: string;
   now?: () => number;
+  openCodeDisabled?: () => Promise<boolean>;
 } = {}) {
   const runCommand = options.runCommand ?? defaultRunCommand;
   const cwd = options.cwd ?? process.cwd();
   const detectEnv = buildAgentRuntimeEnvironment(options.runtimeHome);
+  const runtimeHome = options.runtimeHome;
+  const openCodeDisabled = options.openCodeDisabled ?? (runtimeHome ? () => openCodeOwnerDisabled(runtimeHome) : undefined);
   const codexHome = process.env.CODEX_HOME;
   const now = options.now ?? Date.now;
   type DetectionResult = { agents: AgentStatus[] };
@@ -565,15 +589,24 @@ export function createAgentLauncher(options: {
       : AGENTS[id].command;
   }
 
+  async function readVersion(
+    command: string, directory: string, env: Record<string, string>, inheritEnv?: false,
+  ): Promise<string | undefined> {
+    const { stdout, stderr } = await runCommand(command, ["--version"], {
+      cwd: directory, timeout: DETECT_TIMEOUT_MS, env, inheritEnv,
+    });
+    return firstLine(stdout) ?? firstLine(stderr);
+  }
+
   async function probeInstallation(id: SupportedAgent): Promise<AgentStatus> {
     const config = AGENTS[id];
     try {
-      const result = await runCommand(commandFor(id), ["--version"], {
-        cwd,
-        timeout: DETECT_TIMEOUT_MS,
-        env: detectEnv,
-      });
-      const version = firstLine(result.stdout) ?? firstLine(result.stderr);
+      const command = commandFor(id);
+      const skipVersion = id === "opencode" && openCodeDisabled !== undefined && await openCodeDisabled();
+      if (skipVersion && !await openCodeExecutablePresent(command, detectEnv.PATH ?? process.env.PATH ?? "")) {
+        return unavailableAgentStatus(id, "missing");
+      }
+      const version = skipVersion ? undefined : await readVersion(command, cwd, detectEnv);
       const compatibility = workspaceCompatibility(id, version);
       return {
         id,
@@ -630,7 +663,8 @@ export function createAgentLauncher(options: {
   // (installed, missing, signed in, signed out) may be served while refreshing.
   const servableWhenStale = (result: DetectionResult) => result.agents.every(agent =>
     agent.installState !== "unknown" && agent.authState !== "error" && agent.workspaceCompatibility !== "unsupported");
-  const probedExecutables = () => executableFingerprint(SupportedAgentSchema.options.map(commandFor));
+  const codexDependencies = codexExecutableDependencies(options.codexExecutable ?? "", detectEnv.MATRIX_NODE_PREFIX);
+  const probedExecutables = () => executableFingerprint(SupportedAgentSchema.options.map(commandFor), codexDependencies);
   const installationScans = createDetectionCache<DetectionResult>({
     scan: () => Promise.all(SupportedAgentSchema.options.map(probeInstallation)).then((agents) => ({ agents })),
     now, freshMs: DETECT_CACHE_TTL_MS, staleMs: DETECT_STALE_WINDOW_MS, servableWhenStale,
@@ -646,7 +680,7 @@ export function createAgentLauncher(options: {
     // Executables plus credential files: never serve a stale "signed in" after a logout outside Matrix.
     fingerprint: async () => {
       const [executables, credentials] = await Promise.all([
-        executableFingerprint([commandFor("claude"), commandFor("codex")]), credentialFileFingerprint(credentialFiles()),
+        executableFingerprint([commandFor("claude"), commandFor("codex")], codexDependencies), credentialFileFingerprint(credentialFiles()),
       ]);
       return executables === null || credentials === null ? null : `${executables}#${credentials}`;
     },
@@ -723,12 +757,27 @@ export function createAgentLauncher(options: {
     /** @deprecated Use detectAgentInstallations for executable availability. */
     detectAgents: detectAgentInstallations,
 
-    buildLaunch(input: AgentLaunchInput): AgentLaunchSpec {
-      return buildAgentLaunch({
+    async buildLaunch(input: AgentLaunchInput): Promise<AgentLaunchSpec> {
+      const launchInput = {
         ...input,
         runtimeHome: input.runtimeHome ?? options.runtimeHome,
         codexExecutable: input.codexExecutable ?? options.codexExecutable,
-      });
+      };
+      const prepared = prepareAgentLaunch(launchInput);
+      if (prepared.parsed !== "codex" || !launchInput.providerEventPath) {
+        return buildPreparedAgentLaunch(launchInput, prepared);
+      }
+      // Use the environment the runner will inherit. The runner checks the
+      // same version again before spawning app-server.
+      const output = await readVersion(
+        prepared.command, launchInput.cwd, prepared.env, prepared.nativePolicy ? false : undefined,
+      );
+      const version = verifiedCodexWorkspaceVersion(output);
+      if (!version || (launchInput.codexRoutinePrivate &&
+        !Object.hasOwn(CODEX_APP_SERVER_CONTRACT.routineProtocolsByVersion, version))) {
+        throw new Error("Codex provider version is not verified");
+      }
+      return buildPreparedAgentLaunch(launchInput, prepared, version);
     },
   };
 }

@@ -16,11 +16,20 @@ export const ChatContextSnapshotSchema = z.object({
   truncated: z.boolean(),
 }).strict();
 
+const ProjectSetupMarkdownKindSchema = z.enum(["guidance", "skill"]);
+export type ProjectSetupMarkdownKind = z.infer<typeof ProjectSetupMarkdownKindSchema>;
+
 /** Written only by the gateway after owner-scoped resolution, never accepted from a client. */
 export const ChatRunContextSchema = z.object({
   version: z.literal(1),
   requestHash: z.string().regex(/^[a-f0-9]{64}$/),
   routineCreation: z.literal("matrix").optional(),
+  projectSetupDraft: z.object({
+    revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    mode: z.literal("interview").optional(),
+    // An empty list means the admitted turn received all eligible Markdown.
+    withheldMarkdown: z.array(ProjectSetupMarkdownKindSchema).max(2).optional(),
+  }).strict().refine(setup => setup.mode === "interview" || setup.withheldMarkdown === undefined).optional(),
   agent: z.object({
     id: ChatAgentIdSchema,
     revision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
@@ -31,6 +40,24 @@ export const ChatRunContextSchema = z.object({
   chats: z.array(ChatContextSnapshotSchema).max(3),
   drives: z.array(OrganizationDriveContextReferenceSchema).min(1).max(3).optional(),
   history: ChatContextSnapshotSchema.optional(),
+  /** WS-5 A3: the message this turn replies to, quoted by the gateway from the stored message. */
+  reply: z.object({
+    messageId: z.string().min(1).max(200),
+    role: z.enum(["user", "assistant"]),
+    excerpt: z.string().min(1).max(2_000),
+  }).strict().optional(),
+  /**
+   * WS-5 C3: what the owner asked Matrix to remember, pinned first; at most 24 items and about 2K tokens. Present
+   * only on the context of one provider call: the gateway resolves it at dispatch and never stores it on a run.
+   */
+  memory: z.object({
+    items: z.array(z.object({
+      content: z.string().min(1).max(4096),
+      kind: z.enum(["preference", "fact", "instruction", "episode"]),
+      pinned: z.boolean(),
+    }).strict()).min(1).max(24),
+    truncated: z.boolean(),
+  }).strict().optional(),
 }).strict().refine((value) => canonicalEncodedByteLength(value) <= 64 * 1024, {
   message: "Resolved Chat context exceeds its byte limit",
 });

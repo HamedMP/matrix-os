@@ -1,16 +1,18 @@
-import { canonicalChatToolActivities, canonicalChatInputs, canonicalChatApprovals, canonicalChatTerminalNotices, canonicalAssistantOutputMessages, type CanonicalChatDetailResponse } from "@matrix-os/contracts";
-import { routineReceiptMessage } from "@matrix-os/ui";
+import { canonicalChatFollowUp, canonicalChatToolActivities, canonicalChatInputs, canonicalChatApprovals, canonicalChatTerminalNotices, canonicalAssistantOutputMessages, type CanonicalChatDetailResponse, type CanonicalChatSafeError, type CanonicalProviderDriverKind, CanonicalChatSafeErrorSchema, CanonicalProviderDriverKindSchema } from "@matrix-os/contracts";
+import { projectSetupDetailPresentation, routineReceiptMessage } from "@matrix-os/ui";
 import type { ChatMessage } from "./chat";
 import { projectCanonicalMessages } from "./canonical-chat-client";
 import { nativeScheduledMessage } from "@matrix-os/ui/chat-scheduled-message";
 
 /** Keep terminal outcomes attached to their turn, using only safe fixed copy. */
 export function projectCanonicalTranscript(detail: CanonicalChatDetailResponse): ChatMessage[] {
-  detail = { ...detail, messages: canonicalAssistantOutputMessages(detail.messages) };
+  detail = projectSetupDetailPresentation({ ...detail, messages: canonicalAssistantOutputMessages(detail.messages) }, null);
   const messages = projectCanonicalMessages(detail.messages);
+  const followUp = canonicalChatFollowUp(detail);
   const contextsByTurn = Object.fromEntries(detail.runs.filter((run) => run.context).map((run) => [run.turnId, run.context]));
   const sourceById = Object.fromEntries(detail.messages.map((message) => [message.id, message]));
   for (const message of messages) {
+    if (followUp?.messageId === message.id) message.suggestedFollowUp = followUp.text;
     const source = sourceById[message.id];
     const scheduled = source && nativeScheduledMessage(source, { chatId: detail.record?.chat.id, turns: detail.turns, runs: detail.runs });
     if (scheduled) message.scheduledMessage = scheduled;
@@ -31,9 +33,13 @@ export function projectCanonicalTranscript(detail: CanonicalChatDetailResponse):
         tool: activity.label, toolDisplay: activity,
         content: `${activity.state === "running" ? "Using" : "Used"} ${activity.label}`,
         timestamp: Date.parse(run.startedAt ?? run.createdAt),
+        ...(run.completedAt ? { metadata: { runCompletedAt: Date.parse(run.completedAt) } } : {}),
       } satisfies ChatMessage,
     }));
+    // The tail of a run that hasn't finished is live work: its group reads "Working for …" between tool calls.
+    const markLive = (rows: ChatMessage[]) => { if (!run.completedAt) for (const row of rows) row.metadata = { ...row.metadata, runActive: true }; };
     if (runMessages.length === 0) {
+      markLive(tools.map((tool) => tool.message));
       const nextMessage = detail.messages.find((message) => message.role === "user" && message.seq > (detail.turns.find((turn) => turn.id === run.turnId)?.baseMessageSeq ?? 0) + 1);
       const index = nextMessage ? messages.findIndex((message) => message.id === nextMessage.id) : -1;
       messages.splice(index < 0 ? messages.length : index, 0, ...tools.map((tool) => tool.message));
@@ -54,6 +60,7 @@ export function projectCanonicalTranscript(detail: CanonicalChatDetailResponse):
     for (const [messageId, group] of before) {
       messages.splice(messages.findIndex((message) => message.id === messageId), 0, ...group);
     }
+    markLive(after);
     if (after.length) {
       messages.splice(messages.findIndex((message) => message.id === runMessages.at(-1)!.id) + 1, 0, ...after);
     }
@@ -84,10 +91,40 @@ export function projectCanonicalTranscript(detail: CanonicalChatDetailResponse):
     messages.splice(nextIndex < 0 ? messages.length : nextIndex, 0, {
       id: notice.id, role: "system", requestId: notice.runId,
       content: notice.text, timestamp: notice.timestamp,
-      ...(notice.code ? { metadata: { canonicalFailureCode: notice.code } } : {}),
+      ...(notice.failed ? { metadata: {
+        ...(notice.code ? { canonicalFailureCode: notice.code } : {}),
+        canonicalFailure: {
+          ...(notice.error ? { error: notice.error } : {}), turnId: notice.turnId,
+          instanceId: notice.instanceId, driverKind: notice.driverKind, allowRetry: notice.latestTurn,
+        } satisfies CanonicalFailureNoticeInput,
+      } } : {}),
     });
   }
   return messages;
+}
+
+/** Inputs a renderer needs to present a failed Run with the shared failure derivation. */
+export type CanonicalFailureNoticeInput = {
+  error?: CanonicalChatSafeError;
+  turnId: string;
+  instanceId: string;
+  driverKind: CanonicalProviderDriverKind;
+  /** Retry is offered only for the latest turn, as on Electron Desktop. */
+  allowRetry: boolean;
+};
+
+/** Reads the projected failure inputs back; anything malformed renders as the generic failure. */
+export function canonicalFailureInput(message: ChatMessage): CanonicalFailureNoticeInput | null {
+  const value = message.metadata?.canonicalFailure;
+  if (typeof value !== "object" || value === null) return null;
+  const candidate = value as Partial<Record<keyof CanonicalFailureNoticeInput, unknown>>;
+  const driverKind = CanonicalProviderDriverKindSchema.safeParse(candidate.driverKind);
+  if (typeof candidate.turnId !== "string" || typeof candidate.instanceId !== "string" || !driverKind.success) return null;
+  const error = CanonicalChatSafeErrorSchema.safeParse(candidate.error);
+  return {
+    turnId: candidate.turnId, instanceId: candidate.instanceId, driverKind: driverKind.data,
+    allowRetry: candidate.allowRetry === true, ...(error.success ? { error: error.data } : {}),
+  };
 }
 
 type ActivityAnchor = { sequence?: number; time: number };

@@ -2,14 +2,13 @@ import { join } from "node:path";
 import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getOptionalRequestPrincipal, hasVerifiedRuntimeBearer } from "../request-principal.js";
-import { registerBrowserLabRoutes, type BrowserLabOptions } from "../browser-lab/routes.js";
+import { appDocumentIsolation, isNativeClientRequest, isPageInitiatedRequest } from "../security/document-isolation.js";
+import { registerBrowserLabRoutes, type BrowserLabHandle, type BrowserLabOptions } from "../browser-lab/routes.js";
 import {
   createAppDispatcher,
   appSessionMiddleware,
   resolveAppBySlug,
   loadManifest,
-  computeDistributionStatus,
-  sandboxCapabilities,
   computeRuntimeState,
   deriveAppSessionKey,
   signAppSession,
@@ -21,6 +20,8 @@ import {
   PortPool,
   APP_PORT_RANGE,
 } from "../app-runtime/index.js";
+import { storeQuarantineGuard } from "../store/kill-list.js";
+import { appDistributionStatus } from "../store/runtime-trust.js";
 
 const APP_SESSION_BODY_LIMIT_BYTES = 4096;
 const HANDLE_PATTERN = /^[a-z][a-z0-9-]{2,30}$/;
@@ -29,7 +30,7 @@ export interface AppRuntimeRouteDeps {
   homePath: string;
   appSessionMasterSecret: string;
   devAppAuthBypass: boolean;
-  browserLab?: Omit<BrowserLabOptions, "deriveKey"> & { onRegistered?: (lab: { close(): void }) => void };
+  browserLab?: Omit<BrowserLabOptions, "deriveKey"> & { onRegistered?: (lab: BrowserLabHandle) => void };
   publicHost: string;
   onAppError: (event: { errorKind: string; appSlug?: string }) => void;
 }
@@ -82,10 +83,7 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
     if (!resolved.ok) return c.json({ error: "internal" }, 500);
     const appDir = resolved.entry.appDir;
     const runtimeState = await computeRuntimeState(result.manifest, appDir);
-    const distributionStatus = computeDistributionStatus(
-      result.manifest.listingTrust,
-      sandboxCapabilities(),
-    );
+    const distributionStatus = await appDistributionStatus(homePath, slug, result.manifest.listingTrust);
     return c.json({ manifest: result.manifest, runtimeState, distributionStatus });
   });
 
@@ -104,10 +102,7 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
     if (manifest.scope !== "personal") {
       return c.json({ error: "scope_mismatch" }, 409);
     }
-    const distributionStatus = computeDistributionStatus(
-      manifest.listingTrust,
-      sandboxCapabilities(),
-    );
+    const distributionStatus = await appDistributionStatus(homePath, slug, manifest.listingTrust);
     if (distributionStatus === "blocked") {
       return c.json({ error: "install_blocked_by_policy" }, 403);
     }
@@ -137,10 +132,8 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
       if (manifest.scope !== "personal") {
         return c.json({ error: "scope_mismatch" }, 409);
       }
-      const distributionStatus = computeDistributionStatus(
-        manifest.listingTrust,
-        sandboxCapabilities(),
-      );
+      // A verified Store install opens under the community tier (see appDistributionStatus).
+      const distributionStatus = await appDistributionStatus(homePath, slug, manifest.listingTrust);
       if (distributionStatus === "blocked") {
         return c.json({ error: "install_blocked_by_policy" }, 403);
       }
@@ -198,10 +191,8 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
       if (manifest.scope !== "personal") {
         return c.json({ error: "scope_mismatch" }, 409);
       }
-      const distributionStatus = computeDistributionStatus(
-        manifest.listingTrust,
-        sandboxCapabilities(),
-      );
+      // A verified Store install opens under the community tier (see appDistributionStatus).
+      const distributionStatus = await appDistributionStatus(homePath, slug, manifest.listingTrust);
       if (distributionStatus === "blocked") {
         return c.json({ error: "install_blocked_by_policy" }, 403);
       }
@@ -222,6 +213,7 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
     const routingHandle = process.env.MATRIX_HANDLE;
     const { token, expiresAt } = mobileSessionTokens.mint(slug, Date.now(), {
       routingKey: routingHandle && HANDLE_PATTERN.test(routingHandle) ? routingHandle : undefined,
+      native: isNativeClientRequest(c),
     });
     return c.json({
       token,
@@ -241,7 +233,8 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
       await next();
       return;
     }
-    if (!mobileSessionTokens.consume(slug, token)) {
+    const launch = mobileSessionTokens.consume(slug, token);
+    if (!launch) {
       return c.html("<!doctype html><title>Session expired</title><p>Session expired.</p>", 401, {
         "Cache-Control": "no-store",
         "Content-Type": "text/html; charset=utf-8",
@@ -258,6 +251,8 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
       scope: "personal" as const,
       iat: nowSec,
       exp: nowSec + maxAge,
+      // A native client opens the URL itself; a link or frame in a page does not count.
+      ...(launch.native && !isPageInitiatedRequest(c) ? { native: true as const } : {}),
     };
     const cookie = buildSetCookie(slug, signAppSession(key, payload), {
       maxAge,
@@ -279,6 +274,7 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
   const browserLab = registerBrowserLabRoutes(app, {
     enabled: deps.browserLab?.enabled ?? false,
     productUiPath: deps.browserLab?.productUiPath,
+    computerId: deps.browserLab?.computerId,
     setupOwnerId: deps.browserLab?.setupOwnerId,
     deriveKey: (slug) => deriveAppSessionKey(appSessionMasterSecret, slug),
     isAllowedOrigin: deps.browserLab?.isAllowedOrigin ?? (() => false),
@@ -287,6 +283,11 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
     sharedBrowser: deps.browserLab?.sharedBrowser,
   });
   deps.browserLab?.onRegistered?.(browserLab);
+
+  // Matrix Store kill list (spec 2786): a quarantined app's documents are refused, its data kept.
+  app.use("/apps/:slug/*", storeQuarantineGuard(homePath));
+  // Below this point every /apps/ response is app content, not an OS surface.
+  app.use("/apps/:slug/*", appDocumentIsolation((slug) => deriveAppSessionKey(appSessionMasterSecret, slug)));
 
   if (!devAppAuthBypass) {
     app.use(

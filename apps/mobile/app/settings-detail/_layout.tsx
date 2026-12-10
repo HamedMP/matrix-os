@@ -48,6 +48,7 @@ export default function SettingsDetailLayout() {
     >
       {[
         ["system", "System"],
+        ["computers", "Computers"],
         ["account", "Account"],
         ["app-settings", "App settings"],
         ["connect-apps", "Connect Apps"],
@@ -67,6 +68,7 @@ export default function SettingsDetailLayout() {
       ))}
       {[
         ["support", "Contact support", "Back to help"],
+        ["notifications", "Notifications", "Back to app settings"],
         // Also opened straight from the journey gate, where there is no
         // account screen behind it.
         ["delete-account", "Delete account", "Back"],

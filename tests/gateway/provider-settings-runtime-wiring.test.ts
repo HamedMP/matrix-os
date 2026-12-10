@@ -7,13 +7,15 @@ import {
   PROVIDER_SETTINGS_NOW,
   providerSettingsCanonicalFixture,
 } from "./provider-settings-test-support.js";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gatewayCompositionSource } from "./helpers/gateway-composition-source.js";
 
 describe("provider settings runtime capability wiring", () => {
   it("wires canonical driver probes and exact CLI lifecycle without dependency or route fiction", async () => {
-    const source = await readFile(new URL("../../packages/gateway/src/server.ts", import.meta.url), "utf8");
+    // server.ts with startup/canonical-chat.ts spliced in where it is awaited (the Chat adapters moved there).
+    const source = gatewayCompositionSource();
     expect(source).toContain("createProviderDriverInventoryReader({");
     expect(source).toContain("detectAgentInstallations: agentCredentialLauncher.detectAgentInstallations");
     expect(source).toContain("runtimeSource: agentRuntimeServices.source");

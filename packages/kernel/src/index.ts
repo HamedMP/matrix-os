@@ -6,6 +6,7 @@ export {
   DEFAULT_KERNEL_EFFORT,
   DEFAULT_KERNEL_MODEL,
   kernelOptions,
+  countKernelMcpTools,
   loadKernelConfigFile,
   loadKernelConfigFileAsync,
   resolveKernelConfigFile,
@@ -14,6 +15,7 @@ export {
 export type { KernelConfig, KernelEffort } from "./options.js";
 export type { OsViewAgentTools } from "./ipc-server.js";
 export type { TerminalAgentKernelTools } from "./tools/terminal-agents.js";
+export type { AgentOrchestrationKernelTools } from "./tools/agent-orchestration.js";
 export type { OwnerAudioTranscriber } from "./tools/transcribe-audio.js";
 export { createDB } from "./db.js";
 export type { MatrixDB } from "./db.js";
@@ -75,6 +77,7 @@ export { buildSafeModePrompt, safeModeAgentDef } from "./safe-mode.js";
 export { loadHandle, saveIdentity, deriveAiHandle } from "./identity.js";
 export type { Identity } from "./identity.js";
 export { createMemoryStore, extractMemories } from "./memory.js";
+export { kernelMemoryKind, type KernelMemoryPort, type KernelMemoryItem, type KernelMemoryKind } from "./memory-port.js";
 export type { MemoryStore, MemoryEntry, MemoryCandidate } from "./memory.js";
 export { createImageClient, DEFAULT_ICON_STYLE, loadIconStyle, buildIconPrompt, generateIconBatch } from "./image-gen.js";
 export type { ImageClient, ImageResult, IconBatchResult } from "./image-gen.js";
@@ -87,3 +90,4 @@ export type { AuditLogger, AuditEntry, AuditLogEntry } from "./audit.js";
 export { detectAppType, createReactScaffold, registerModule } from "./build-pipeline.js";
 export type { ModuleEntry } from "./build-pipeline.js";
 export { generateAppText } from "./app-ai.js";
+export { generateToolFreeText, ToolUseRefusedError, CLAUDE_BUILT_IN_TOOLS } from "./tool-free-text.js";

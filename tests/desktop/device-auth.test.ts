@@ -2,9 +2,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   requestDeviceCode,
   pollForToken,
+  desktopClientMetadata,
+  DeviceFlowError,
   DEVICE_CLIENT_ID,
   DEVICE_REDIRECT_URI,
 } from "@desktop/main/auth/device-auth";
+import { AuthService } from "@desktop/main/auth/auth-service";
+import { DeviceClientMetadataSchema } from "@matrix-os/contracts/lifecycle";
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -46,6 +50,27 @@ describe("requestDeviceCode", () => {
     await expect(
       requestDeviceCode({ fetchFn, baseUrl: "https://app.matrix-os.com" }),
     ).rejects.toMatchObject({ category: "server" });
+  });
+
+  // Spec 2792 LC-2 (Codex review P1): the approval page said nothing about an
+  // Electron Desktop sign-in, because the app sent no client metadata.
+  it("names Electron Desktop and this computer in the bounded client metadata the platform accepts", async () => {
+    const fetchFn = vi.fn().mockResolvedValue(
+      jsonResponse(200, { deviceCode: "dc1", userCode: "ABCD-1234", verificationUri: "https://app.matrix-os.com/activate", expiresIn: 600, interval: 5 }),
+    );
+    await requestDeviceCode({ fetchFn, baseUrl: "https://app.matrix-os.com", hostName: "ava-mbp.local" });
+    const body = JSON.parse((fetchFn.mock.calls[0]![1] as RequestInit).body as string);
+    expect(body.client).toEqual({ kind: "electron_desktop", label: "Matrix OS", hostLabel: "ava-mbp.local" });
+    expect(DeviceClientMetadataSchema.safeParse(body.client).success).toBe(true);
+  });
+
+  it("sanitizes and bounds the computer name, and leaves it out when nothing usable remains", () => {
+    const hostile = desktopClientMetadata(`<img src=x onerror=1>${"é".repeat(200)}`);
+    expect(DeviceClientMetadataSchema.safeParse(hostile).success).toBe(true);
+    expect(hostile.hostLabel!.length).toBeLessThanOrEqual(64);
+    expect(hostile.hostLabel).not.toMatch(/[<>="]/);
+    expect(desktopClientMetadata("<>\"'")).toEqual({ kind: "electron_desktop", label: "Matrix OS" });
+    expect(DeviceClientMetadataSchema.safeParse(desktopClientMetadata()).success).toBe(true);
   });
 });
 
@@ -186,6 +211,50 @@ describe("pollForToken", () => {
     await expect(
       pollForToken({ ...base, fetchFn, intervalSeconds: 5, expiresInSeconds: 600, sleep: async () => {} }),
     ).rejects.toMatchObject({ code: "expired" });
+  });
+
+  // Codex review P1: Deny reached Electron as a generic HTTP 400 failure.
+  it("ends with a denied outcome when the owner presses Deny, and polls no further", async () => {
+    const fetchFn = vi.fn().mockResolvedValue(jsonResponse(400, { error: "access_denied" }));
+    const sleep = vi.fn(async () => {});
+    const outcome = pollForToken({ ...base, fetchFn, intervalSeconds: 5, expiresInSeconds: 600, sleep });
+    await expect(outcome).rejects.toBeInstanceOf(DeviceFlowError);
+    await expect(outcome).rejects.toMatchObject({ code: "denied", message: "Sign-in was denied." });
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it("keeps any other 400 a request failure, not a denial", async () => {
+    for (const response of [jsonResponse(400, { error: "invalid_request" }), new Response("not json", { status: 400 })]) {
+      const fetchFn = vi.fn().mockResolvedValue(response);
+      const outcome = pollForToken({ ...base, fetchFn, intervalSeconds: 5, expiresInSeconds: 600, sleep: async () => {} });
+      await expect(outcome).rejects.not.toBeInstanceOf(DeviceFlowError);
+      await expect(outcome).rejects.toHaveProperty("category");
+    }
+  });
+
+  it("reports the denial to the sign-in screen as a finished request with reason denied", async () => {
+    const fetchFn = vi.fn(async (url: string) => url.endsWith("/device/code")
+      ? jsonResponse(200, { deviceCode: "dc1", userCode: "ABCD-1234", verificationUri: "https://app.matrix-os.com/auth/device", expiresIn: 600, interval: 1 })
+      : jsonResponse(400, { error: "access_denied" }));
+    const store = { load: vi.fn(async () => null), save: vi.fn(async () => undefined), clear: vi.fn(async () => undefined) };
+    const auth = new AuthService({
+      credentialStore: store, platformHost: "https://app.matrix-os.com", runtimeSelectionOrigin: "https://app.matrix-os.com",
+      loadProfile: async () => null, saveProfile: vi.fn(async () => undefined), clearProfile: vi.fn(async () => undefined),
+      onAuthChanged: vi.fn(), fetchFn,
+    });
+    await auth.init();
+    await auth.startDeviceFlow("sign-in");
+    for (let turn = 0; turn < 8; turn += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(auth.poll()).toEqual({ status: "expired", reason: "denied" });
+    expect(store.save).not.toHaveBeenCalled();
+    // A new attempt starts clean.
+    fetchFn.mockImplementation(async (url: string) => url.endsWith("/device/code")
+      ? jsonResponse(200, { deviceCode: "dc2", userCode: "WXYZ-1234", verificationUri: "https://app.matrix-os.com/auth/device", expiresIn: 600, interval: 1 })
+      : jsonResponse(428, { error: "authorization_pending" }));
+    await auth.startDeviceFlow("sign-in");
+    expect(auth.poll()).toEqual({ status: "pending" });
+    await auth.signOut?.();
   });
 
   it("gives up when the device code lifetime is exhausted", async () => {

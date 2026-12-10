@@ -1,8 +1,8 @@
 import { mkdir } from "node:fs/promises";
 import { join, dirname, extname, basename } from "node:path";
 import { merge } from "node-diff3";
-import { randomUUID } from "node:crypto";
 import { rename, unlink, writeFile } from "node:fs/promises";
+import { stagingPathIn } from "../lib/temp-files.js";
 
 const TEXT_EXTENSIONS = new Set([
   ".md", ".ts", ".tsx", ".js", ".jsx", ".json", ".txt",
@@ -93,7 +93,7 @@ export async function resolveBinaryConflict(
 
   const fullPath = join(options.syncRoot, conflictPath);
   await mkdir(dirname(fullPath), { recursive: true });
-  const tmpPath = `${fullPath}.matrixos-${randomUUID()}.tmp`;
+  const tmpPath = stagingPathIn(dirname(fullPath));
   try {
     await writeFile(tmpPath, options.remoteContent, { flag: "wx" });
     await rename(tmpPath, fullPath);

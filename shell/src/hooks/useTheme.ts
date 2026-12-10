@@ -1,8 +1,11 @@
 "use client";
 
+import { toast } from "sonner";
 import { legacyThemeMode } from "@matrix-os/brand/themes/customization";
-import { RETIRED_THEME_IDS } from "@matrix-os/brand/themes";
-import { buildWebTheme } from "@matrix-os/brand/themes/web-theme";
+import { isDataThemeId, RETIRED_THEME_IDS } from "@matrix-os/brand/themes";
+import { ThemeFileSchema, type ThemeFile } from "@matrix-os/contracts/theme-file";
+import { buildWebTheme, deriveEffectiveThemeVariant } from "@matrix-os/brand/themes/web-theme";
+import { paintStudioFonts, paintStudioPalette, studioFontVars, studioPaletteVars } from "@matrix-os/brand/themes/studio-palette";
 import { normalizeAppearance, type AppearancePreferences } from "@matrix-os/brand/themes/preferences";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useFileWatcher } from "./useFileWatcher";
@@ -15,12 +18,32 @@ import {
 
 export interface Theme {
   name: string;
+  revision?: number;
   appearance?: AppearancePreferences;
   mode?: "light" | "dark";
   style?: "flat" | "neumorphic" | "macos-glass" | "winxp" | "win11";
   colors: Record<string, string>;
   fonts: Record<string, string>;
   radius: string;
+  /** The applied `file:`/`app:` theme's data, written by `themes.apply` (spec 2773 T4). */
+  dataTheme?: ThemeFile;
+  /** Written by the gateway when the applied theme file disappeared and Matrix fell back (spec 2773 E7). */
+  notice?: { kind: "theme_missing"; at: string };
+}
+
+/** A fallback notice is news for 10 minutes; older ones are history, not a toast. */
+const THEME_NOTICE_FRESH_MS = 10 * 60 * 1000;
+const shownThemeNotices = new Set<string>();
+
+/** The toast text for a fresh, not yet shown fallback notice, or null. Marks it shown. */
+export function takeThemeNotice(theme: Theme, now: number = Date.now()): string | null {
+  const notice = theme.notice;
+  if (!notice || shownThemeNotices.has(notice.at)) return null;
+  const at = Date.parse(notice.at);
+  if (!Number.isFinite(at) || now - at > THEME_NOTICE_FRESH_MS || at - now > 60_000) return null;
+  if (shownThemeNotices.size >= 32) shownThemeNotices.clear();
+  shownThemeNotices.add(notice.at);
+  return "Your theme file is gone, so Matrix is showing.";
 }
 
 export const DEFAULT_THEME: Theme = buildWebTheme();
@@ -36,13 +59,17 @@ function stringEntries(value: unknown): Record<string, string> {
   );
 }
 
+function themeRevision(value: unknown): number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+}
+
 export function normalizeTheme(value: unknown, fallbackTheme: Theme = DEFAULT_THEME): Theme {
   if (!isRecord(value)) return fallbackTheme;
   if (Object.keys(value).length === 0) return fallbackTheme;
 
   if (typeof value.name === 'string' && (RETIRED_THEME_IDS as readonly string[]).includes(value.name) && !value.appearance) {
     const mode = value.mode === 'light' || value.mode === 'dark' ? value.mode : legacyThemeMode(String(stringEntries(value.colors).background ?? '#ffffff'));
-    return buildWebTheme({ ...normalizeAppearance({}), mode });
+    return { ...buildWebTheme({ ...normalizeAppearance({}), mode }), revision: themeRevision(value.revision) };
   }
   const colors = { ...fallbackTheme.colors, ...stringEntries(value.colors) };
   const savedColors = stringEntries(value.colors);
@@ -51,7 +78,11 @@ export function normalizeTheme(value: unknown, fallbackTheme: Theme = DEFAULT_TH
     if (!savedColors[key]) colors[key] = colors[fallback]!;
   }
   return {
+    revision: themeRevision(value.revision),
     ...(isRecord(value.appearance) ? { appearance: normalizeAppearance(value.appearance) } : {}),
+    ...(() => { const parsed = ThemeFileSchema.safeParse(value.dataTheme); return parsed.success ? { dataTheme: parsed.data } : {}; })(),
+    ...(isRecord(value.notice) && value.notice.kind === "theme_missing" && typeof value.notice.at === "string" && value.notice.at.length <= 40
+      ? { notice: { kind: "theme_missing" as const, at: value.notice.at } } : {}),
     name: typeof value.name === "string" && value.name.trim() ? value.name : fallbackTheme.name,
     ...(value.mode === "light" || value.mode === "dark" ? { mode: value.mode } : {}),
     ...(value.style === "flat" ||
@@ -73,7 +104,7 @@ export function normalizeTheme(value: unknown, fallbackTheme: Theme = DEFAULT_TH
 }
 
 function resolveTheme(saved: Theme, systemDark: boolean): Theme {
-  const derived = saved.appearance ? buildWebTheme(saved.appearance, systemDark) : null;
+  const derived = saved.appearance ? buildWebTheme(saved.appearance, systemDark, saved.dataTheme) : null;
   return derived ? { ...saved, ...derived, name: saved.name, colors: { ...saved.colors, ...derived.colors }, fonts: { ...saved.fonts, ...derived.fonts } } : saved;
 }
 
@@ -103,6 +134,14 @@ function applyTheme(saved: Theme) {
 
   // Set theme style attribute for CSS design-system overrides
   root.setAttribute("data-theme-style", theme.style ?? "flat");
+
+  // The chosen palette reaches Studio too, marked like Electron (a file theme paints over Matrix).
+  const appearance = saved.appearance;
+  if (appearance) root.setAttribute("data-theme-id", isDataThemeId(appearance.themeId) ? "matrix" : appearance.themeId);
+  else root.removeAttribute("data-theme-id");
+  const chrome = appearance ? deriveEffectiveThemeVariant(appearance, mode, saved.dataTheme).chrome : null;
+  paintStudioPalette(root.style, chrome ? studioPaletteVars(chrome, mode) : {});
+  paintStudioFonts(root.style, appearance ? studioFontVars(appearance.fontId, appearance.monoFontId) : {});
 }
 
 /** Infer light/dark mode from the background color luminance */
@@ -197,6 +236,11 @@ export function useThemeState(options: ShellCacheHookOptions = {}) {
   }, [fallbackTheme, cacheKey, cacheScope, gatewayUrl]);
 
   useEffect(() => {
+    const message = takeThemeNotice(theme);
+    if (message) toast(message);
+  }, [theme]);
+
+  useEffect(() => {
     rememberTheme(gatewayUrl, theme);
     applyTheme(theme);
     const media = window.matchMedia?.("(prefers-color-scheme: dark)");
@@ -244,11 +288,10 @@ export function useTheme(options: ShellCacheHookOptions = {}) {
   return useThemeState(options).theme;
 }
 
-export function saveTheme(theme: Theme): Promise<void>;
-export function saveTheme(theme: Theme, options: ShellCacheHookOptions): Promise<void>;
+export class AppearanceConflictError extends Error {}
 export async function saveTheme(
   theme: Theme,
-  options: ShellCacheHookOptions = {},
+  options: ShellCacheHookOptions & { appearancePatch?: Partial<AppearancePreferences> } = {},
 ): Promise<void> {
   const gatewayUrl = getGatewayUrl();
   if (themeWriteInFlight) throw new Error("Appearance update already in progress");
@@ -256,20 +299,23 @@ export async function saveTheme(
   themeWriteInFlight = admittedWrite;
   notifyThemeWrites();
   try {
+    const { appearancePatch } = options;
+    const body = appearancePatch ? { baseRevision: theme.revision ?? 0, appearance: appearancePatch } : theme;
     const res = await fetch(`${gatewayUrl}/api/settings/theme`, {
       signal: AbortSignal.timeout(10_000),
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(theme),
+      body: JSON.stringify(body),
     });
-    if (!res.ok) {
-      throw new Error("Failed to save theme");
-    }
-    saveShellSnapshot(options.cacheScope, { theme });
-    rememberTheme(gatewayUrl, theme);
+    if (res.status === 409) throw new AppearanceConflictError("Theme changed elsewhere");
+    if (!res.ok) throw new Error("Failed to save theme");
+    const result: unknown = await res.json?.();
+    const saved = isRecord(result) && isRecord(result.theme) ? normalizeTheme(result.theme) : theme;
+    saveShellSnapshot(options.cacheScope, { theme: saved });
+    rememberTheme(gatewayUrl, saved);
     if (typeof document !== "undefined") {
-      applyTheme(theme);
-      window.dispatchEvent(new CustomEvent("matrix-theme-saved", { detail: { gatewayUrl, theme } }));
+      applyTheme(saved);
+      window.dispatchEvent(new CustomEvent("matrix-theme-saved", { detail: { gatewayUrl, theme: saved } }));
     }
   } finally {
     if (themeWriteInFlight === admittedWrite) {
@@ -277,6 +323,20 @@ export async function saveTheme(
       notifyThemeWrites();
     }
   }
+}
+
+/**
+ * Re-reads system/theme.json now and publishes it like a save, so a Settings › Appearance gallery apply repaints at
+ * once instead of after the file-watcher round trip. A failed read changes nothing.
+ */
+export async function repaintThemeFromAccount(): Promise<void> {
+  const gatewayUrl = getGatewayUrl();
+  let ok = false;
+  const theme = await fetchTheme(DEFAULT_THEME, undefined, (read) => { ok = read; });
+  if (!ok || typeof document === "undefined") return;
+  rememberTheme(gatewayUrl, theme);
+  applyTheme(theme);
+  window.dispatchEvent(new CustomEvent("matrix-theme-saved", { detail: { gatewayUrl, theme } }));
 }
 
 /** Test hook: clear the module-local current-runtime theme snapshot. */

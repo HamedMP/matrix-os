@@ -8,7 +8,7 @@ import {
   getRunningUserMachineByHandle,
 } from './db.js';
 import { canClerkUserAccessMachine } from './customer-vps-preview.js';
-import { verifySyncJwt, type UserSessionProvenance } from './sync-jwt.js';
+import { verifySyncJwt, type TrustedNativeDeviceClient, type UserSessionProvenance } from './sync-jwt.js';
 import { RuntimeSlotSchema } from './customer-vps-schema.js';
 import {
   APP_ROUTE_COOKIE,
@@ -47,6 +47,7 @@ export interface AppDomainIdentity {
   sessionExpiresAt?: number;
   /** Server-only positive human evidence; separate from ordinary routing lifetime. */
   verifiedHumanBrowserExpiresAt?: number;
+  verifiedHumanDevice?: { client: TrustedNativeDeviceClient; expiresAt: number };
 }
 
 export interface SyncBearerIdentity {
@@ -160,6 +161,34 @@ export function readExplicitVmRoute(path: string): ExplicitVmRoute | null {
     ...(runtimeSlot ? { runtimeSlot } : {}),
     upstreamPath: rest ? `/${rest}` : '/',
   };
+}
+
+const INTERNAL_RUNTIME_API = /^\/api\/internal(?:\/|$)/;
+
+function targetsInternalRuntimeApi(path: string): boolean {
+  if (INTERNAL_RUNTIME_API.test(path)) return true;
+  const upstream = readExplicitVmRoute(path)?.upstreamPath;
+  return upstream !== undefined && (
+    INTERNAL_RUNTIME_API.test(upstream)
+    || INTERNAL_RUNTIME_API.test(new URL(upstream, 'https://app.matrix-os.com').pathname)
+  );
+}
+
+/** Reserve the namespace before adding runtime credentials, including paths an upstream may normalize. */
+export function isInternalRuntimeApiPath(path: string): boolean {
+  for (let pass = 0; pass < 4; pass += 1) {
+    const collapsed = ('/' + path).replace(/[/\\]+/g, '/');
+    const normalized = new URL(collapsed, 'https://app.matrix-os.com').pathname;
+    if (targetsInternalRuntimeApi(collapsed) || (normalized !== collapsed && targetsInternalRuntimeApi(normalized))) {
+      return true;
+    }
+    // Decode ASCII escapes on their own so an unrelated malformed escape cannot hide the prefix.
+    const decoded = path.replace(/%([0-7][a-f0-9])/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+    if (decoded === path) return false;
+    path = decoded;
+  }
+  // Refuse ambiguous paths that need more decoding passes.
+  return true;
 }
 
 export function readExplicitVmWebSocketRoute(path: string): ExplicitVmRoute | null {
@@ -291,8 +320,12 @@ export async function resolveAppDomainIdentity(opts: {
       const claims = await verifySyncJwt(bearerToken, { secret: opts.platformJwtSecret });
       // Ordinary auth retains its clock tolerance; expired sessions gain no new personal authority.
       const sessionProvenance = claims.exp > Math.floor(Date.now() / 1000) ? claims.session_provenance : undefined;
-      const verifiedHumanBrowser = claims.verified_human_browser === true && sessionProvenance === 'clerk-browser'
-        ? { verifiedHumanBrowserExpiresAt: claims.exp } : {};
+      const humanEvidence = {
+        ...(claims.verified_human_browser === true && sessionProvenance === 'clerk-browser'
+          ? { verifiedHumanBrowserExpiresAt: claims.exp } : {}),
+        ...(claims.verified_human_device === true && claims.client && sessionProvenance === 'clerk-device'
+          ? { verifiedHumanDevice: { client: claims.client, expiresAt: claims.exp } } : {}),
+      };
       const verifiedSyncBearer = opts.authHeader?.startsWith('Bearer ') === true;
       if (bearerToken === appSessionToken && opts.clerkAuth) {
         const clerkToken = opts.clerkAuth.extractToken(undefined, opts.cookieHeader);
@@ -326,7 +359,7 @@ export async function resolveAppDomainIdentity(opts: {
             verifiedSyncBearer,
             sessionProvenance,
             sessionExpiresAt: claims.exp,
-            ...verifiedHumanBrowser,
+            ...humanEvidence,
           };
         }
       }
@@ -339,7 +372,7 @@ export async function resolveAppDomainIdentity(opts: {
           verifiedSyncBearer,
           sessionProvenance,
           sessionExpiresAt: claims.exp,
-          ...verifiedHumanBrowser,
+          ...humanEvidence,
         };
       }
       const record = opts.legacyContainerRoutingEnabled === false
@@ -353,7 +386,7 @@ export async function resolveAppDomainIdentity(opts: {
           verifiedSyncBearer,
           sessionProvenance,
           sessionExpiresAt: claims.exp,
-          ...verifiedHumanBrowser,
+          ...humanEvidence,
         };
       }
       const machine = await getRunningUserMachineByHandle(opts.db, claims.handle, runtimeSlot);
@@ -366,7 +399,7 @@ export async function resolveAppDomainIdentity(opts: {
           verifiedSyncBearer,
           sessionProvenance,
           sessionExpiresAt: claims.exp,
-          ...verifiedHumanBrowser,
+          ...humanEvidence,
         };
       }
       const activeMachine = await getActiveUserMachineByHandle(opts.db, claims.handle, runtimeSlot);
@@ -381,7 +414,7 @@ export async function resolveAppDomainIdentity(opts: {
         verifiedSyncBearer,
         sessionProvenance,
         sessionExpiresAt: claims.exp,
-        ...verifiedHumanBrowser,
+        ...humanEvidence,
       };
     } catch (err: unknown) {
       if (!isSyncJwtAuthError(err)) {
@@ -479,9 +512,9 @@ export async function resolveAppDomainIdentity(opts: {
   };
 }
 
-/** JWT-derived personal authority must not outlive its original signed session. */
+/** Whatever is issued from a JWT must not outlive it, with or without a recorded provenance. */
 export function renewedUserSessionLifetime(identity: AppDomainIdentity, defaultLifetime: number, now = Math.floor(Date.now() / 1000)): number {
-  return !identity.sessionProvenance || identity.sessionExpiresAt === undefined ? defaultLifetime
+  return identity.sessionExpiresAt === undefined ? defaultLifetime
     : Math.max(0, Math.min(defaultLifetime, identity.sessionExpiresAt - now));
 }
 

@@ -86,6 +86,7 @@ describe("project clone and mkdir routes", () => {
         displayName: "My product",
         branch: "main",
         clientRequestId: "req_clone-123",
+        worktreePerTask: true,
       }));
 
       expect(res.status).toBe(201);
@@ -99,6 +100,7 @@ describe("project clone and mkdir routes", () => {
         description: undefined,
         branch: "main",
         clientRequestId: "req_clone-123",
+        worktreePerTask: true,
         ownerScope: expect.anything(),
       });
     });

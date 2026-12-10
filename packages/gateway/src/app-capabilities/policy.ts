@@ -3,8 +3,7 @@ import { join } from "node:path";
 import { z } from "zod/v4";
 import { AppIdentitySchema } from "@matrix-os/contracts";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
-import { listUniqueAppManifests, MAX_APP_MANIFEST_BYTES } from "../app-runtime/app-index.js";
-import { AppManifestSchema, type AppManifest } from "../app-runtime/manifest-schema.js";
+import { isTrustedFirstParty, resolveInstalledApp } from "../app-os/trust.js";
 
 const Name = z.string().min(1).max(128).regex(/^[a-z][a-z0-9_-]*$/);
 export const AppCapabilityPolicySchema = z.strictObject({
@@ -40,14 +39,18 @@ function intersectGrants(grants: AppCapabilityGrant[]): AppCapabilityGrant {
   return { services };
 }
 
-function hasImportedProvenance(value: unknown): boolean {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    && (Object.hasOwn(value, "installed_from") || Object.hasOwn(value, "forked_from"));
-}
-
 /** Read optional owner restrictions/explicit grants on every request. */
 export async function readAppCapabilityGrant(homePath: string, app: string): Promise<AppCapabilityGrant | null> {
   return (await readAppCapabilityPolicy(homePath))?.apps[app] ?? null;
+}
+
+/**
+ * True only for a visible, owner-local, first-party personal app that was not
+ * imported or forked. Imported/community apps with the same name fail closed.
+ */
+export async function isTrustedFirstPartyApp(homePath: string, app: string): Promise<boolean> {
+  const resolved = await resolveInstalledApp(homePath, app);
+  return resolved !== null && isTrustedFirstParty(resolved);
 }
 
 /**
@@ -57,33 +60,15 @@ export async function readAppCapabilityGrant(homePath: string, app: string): Pro
  */
 export async function readAppCapabilityAccess(homePath: string, app: string): Promise<AppCapabilityAccess | null> {
   const policy = await readAppCapabilityPolicy(homePath);
-  const manifests = await listUniqueAppManifests(join(homePath, "apps"));
-  const candidates = manifests.filter(candidate => candidate.relativePath === app || candidate.slug === app);
-  const matches: Array<{ manifest: AppManifest; relativePath: string; imported: boolean }> = [];
-  for (const candidate of candidates) {
-    // The index is bounded and briefly cached for discovery. Authorization
-    // always re-reads the exact manifest so a trust downgrade takes effect
-    // before a provider action, even while the discovery cache is warm.
-    const document = await readBoundedJsonFileWithIdentity(candidate.manifestPath, MAX_APP_MANIFEST_BYTES);
-    if (!document) continue;
-    const parsed = AppManifestSchema.safeParse(document.value);
-    if (!parsed.success || (candidate.relativePath !== app && parsed.data.slug !== app)) continue;
-    matches.push({
-      manifest: parsed.data,
-      relativePath: candidate.relativePath,
-      imported: hasImportedProvenance(document.value),
-    });
-  }
-  if (matches.length !== 1) {
+  const resolved = await resolveInstalledApp(homePath, app);
+  if (!resolved) {
     const exactGrant = policy?.apps[app];
     return exactGrant ? { kind: "policy", grant: exactGrant } : null;
   }
-  const { manifest, relativePath, imported } = matches[0]!;
-  const aliases = [...new Set([relativePath, manifest.slug])];
+  const aliases = [...new Set([resolved.relativePath, resolved.manifest.slug])];
   const grants = aliases.flatMap(alias => policy?.apps[alias] ? [policy.apps[alias]] : []);
   if (grants.length > 0) return { kind: "policy", grant: intersectGrants(grants) };
-  if (imported) return null;
-  if (manifest.listingTrust !== "first_party" || manifest.scope !== "personal" || manifest.hidden) return null;
+  if (!isTrustedFirstParty(resolved)) return null;
   return { kind: "trusted-default" };
 }
 

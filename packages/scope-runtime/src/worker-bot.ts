@@ -8,14 +8,16 @@
  * bundled bot worker cannot start a Chat worker by accident.
  */
 import type { IncomingMessage } from "node:http";
-import { chmod } from "node:fs/promises";
+import { chmod, lstat } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import { SCOPE_RUNTIME_BOT_ADAPTER_ID, SCOPE_RUNTIME_BOT_HARNESS_VERSION } from "./bot-profile.js";
+import { SANDBOX_WORKSPACE_MOUNT } from "./sandbox.js";
 import { inferenceActionForPath, startInferenceBridge } from "./inference-bridge.js";
 import {
   ScopeRuntimeBotCommandSchema,
   ScopeRuntimeBotWorkerReplySchema,
+  WorkspaceMountIdentitySchema,
   type ScopeRuntimeBotCommand,
   type ScopeRuntimeBotWorkerReply,
 } from "./protocol.js";
@@ -53,11 +55,13 @@ export interface ScopeRuntimeBotInvocation {
   adapterId: string;
   harnessVersion: string;
   executionGeneration: string;
+  workspaceIdentity?: string;
 }
 
 export function parseScopeRuntimeBotWorkerArguments(input: readonly string[]): ScopeRuntimeBotInvocation {
-  const [runtimeHandle, scopeHandle, workload, adapterId, harnessVersion, executionGeneration] = input;
-  if (input.length !== 6
+  const [runtimeHandle, scopeHandle, workload, adapterId, harnessVersion, executionGeneration, workspaceIdentity] = input;
+  if (input.length < 6 || input.length > 7
+    || (input.length === 7 && !WorkspaceMountIdentitySchema.safeParse(workspaceIdentity).success)
     || typeof runtimeHandle !== "string" || !SCOPE_RUNTIME_HANDLE_PATTERN.test(runtimeHandle)
     || typeof scopeHandle !== "string" || !SCOPE_HANDLE_PATTERN.test(scopeHandle)
     || workload !== "bot_agent"
@@ -66,7 +70,15 @@ export function parseScopeRuntimeBotWorkerArguments(input: readonly string[]): S
     || typeof executionGeneration !== "string" || !EXECUTION_GENERATION_PATTERN.test(executionGeneration)) {
     throw scopeRuntimeWorkerFailure("ScopeRuntimeInvocationError", "Invalid scope runtime worker invocation");
   }
-  return { runtimeHandle, scopeHandle, workload, adapterId, harnessVersion, executionGeneration };
+  return { runtimeHandle, scopeHandle, workload, adapterId, harnessVersion, executionGeneration,
+    ...(workspaceIdentity ? { workspaceIdentity } : {}) };
+}
+
+export async function verifyBotWorkspaceMountIdentity(identity: string, path = SANDBOX_WORKSPACE_MOUNT): Promise<void> {
+  const stat = await lstat(path, { bigint: true });
+  if (!stat.isDirectory() || `${stat.dev}:${stat.ino}` !== identity) {
+    throw scopeRuntimeWorkerFailure("ScopeRuntimeInvocationError", "Registered Project mount changed");
+  }
 }
 
 /** Thrown by a handler to refuse a command with an allowlisted reason. */
@@ -246,6 +258,7 @@ export async function runScopeRuntimeBotWorker(options: {
   }
   const invocation = parseScopeRuntimeBotWorkerArguments(environment.invocationArguments ?? []);
   await verifyScopeRuntimeBoundary();
+  if (invocation.workspaceIdentity) await verifyBotWorkspaceMountIdentity(invocation.workspaceIdentity);
   await removeScopeRuntimeCommandSocket(INFERENCE_SOCKET);
   const bridge = await startInferenceBridge({
     brokerSocket: BROKER_SOCKET,

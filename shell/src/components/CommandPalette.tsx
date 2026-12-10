@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useCommandStore, type Command } from "@/stores/commands";
+import { paletteMatchScore } from "@matrix-os/ui/studio/model";
 import {
   CommandDialog,
   CommandInput,
@@ -12,13 +13,36 @@ import {
   CommandShortcut,
 } from "@/components/ui/command";
 
+function isMacUserAgent(): boolean {
+  return typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent);
+}
+
 function formatShortcut(shortcut: string): string {
-  const isMac =
-    typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent);
+  const isMac = isMacUserAgent();
   return shortcut
-    .replace(/Cmd/gi, isMac ? "\u2318" : "Ctrl")
-    .replace(/Shift/gi, isMac ? "\u21E7" : "Shift")
-    .replace(/Alt/gi, isMac ? "\u2325" : "Alt");
+    .replace(/Cmd/gi, isMac ? "⌘" : "Ctrl")
+    .replace(/Shift/gi, isMac ? "⇧" : "Shift")
+    .replace(/Alt/gi, isMac ? "⌥" : "Alt");
+}
+
+type Category = "apps" | "actions" | "settings";
+interface Section { id: Category; heading: string; commands: Command[] }
+
+function commandValue(cmd: Command): string {
+  return [cmd.label, ...(cmd.keywords ?? [])].join(" ");
+}
+
+/**
+ * Sections in display order. cmdk sorts items within a group but never re-sorts groups, so with a query the
+ * group holding the best match goes first: an exact word in Actions ("Open Board") must not sit below a
+ * substring in Apps ("Whiteboard"), or Enter opens the weaker match.
+ */
+function orderSections(sections: readonly Section[], query: string): Section[] {
+  if (!query.trim()) return [...sections];
+  const best = (section: Section) => Math.max(0, ...section.commands.map((cmd) => paletteMatchScore(commandValue(cmd), query)));
+  return sections.map((section) => ({ section, score: best(section) }))
+    .sort((a, b) => b.score - a.score)
+    .map(({ section }) => section);
 }
 
 export function CommandPalette({
@@ -32,7 +56,7 @@ export function CommandPalette({
 
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const [category, setCategory] = useState<"all" | "apps" | "actions" | "settings">("all");
+  const [category, setCategory] = useState<"all" | Category>("all");
   const [query, setQuery] = useState("");
   const handleInputChange = () => {
     requestAnimationFrame(() => {
@@ -49,27 +73,35 @@ export function CommandPalette({
     return () => window.cancelAnimationFrame(frame);
   }, [open]);
 
-  const { apps, actions, settings } = (() => {
+  const sections = (() => {
     const apps: Command[] = [];
     const actions: Command[] = [];
     const settings: Command[] = [];
-    const grouped = { apps, actions, settings };
     for (const cmd of commands.values()) {
       if (cmd.group === "Apps") apps.push(cmd);
       else if (cmd.id.includes("settings") || cmd.keywords?.some((keyword) => keyword === "settings" || keyword === "preferences")) settings.push(cmd);
       else actions.push(cmd);
     }
-    apps.sort((a, b) => a.label.localeCompare(b.label));
-    actions.sort((a, b) => a.label.localeCompare(b.label));
-    settings.sort((a, b) => a.label.localeCompare(b.label));
-    return grouped;
+    for (const list of [apps, actions, settings]) list.sort((a, b) => a.label.localeCompare(b.label));
+    const all: Section[] = [
+      { id: "apps", heading: "Apps", commands: apps },
+      { id: "actions", heading: "Actions", commands: actions },
+      { id: "settings", heading: "Settings", commands: settings },
+    ];
+    return orderSections(all.filter((section) => (category === "all" || category === section.id) && section.commands.length > 0), query);
   })();
+
+  const select = (cmd: Command) => {
+    cmd.execute();
+    onOpenChange(false);
+  };
 
   return (
     <CommandDialog
       open={open}
       onOpenChange={onOpenChange}
       showCloseButton={false}
+      filter={paletteMatchScore}
       className="top-[8%] translate-y-0 z-[60] max-w-[760px] rounded-2xl"
     >
       <div className="relative">
@@ -83,7 +115,7 @@ export function CommandPalette({
             handleInputChange();
           }}
         />
-        <kbd className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 rounded-full border px-2.5 py-1 text-xs text-muted-foreground">⌘K</kbd>
+        <kbd className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 rounded-full border px-2.5 py-1 text-xs text-muted-foreground">{isMacUserAgent() ? "⌘K" : "Ctrl+K"}</kbd>
       </div>
       <div role="tablist" aria-label="Command categories" className="flex h-11 items-stretch gap-1 border-b px-4">
         {([
@@ -111,72 +143,26 @@ export function CommandPalette({
       </div>
       <CommandList ref={listRef} className="max-h-[min(560px,68vh)] p-2">
         <CommandEmpty>No commands found.</CommandEmpty>
-        {(category === "all" || category === "apps") && apps.length > 0 && (
-          <CommandGroup heading="Apps">
-            {apps.map((cmd) => (
-              <CommandItem
-                data-instant-list-hover
-                key={cmd.id}
-                value={[cmd.label, ...(cmd.keywords ?? [])].join(" ")}
-                onSelect={() => {
-                  cmd.execute();
-                  onOpenChange(false);
-                }}
-              >
-                {cmd.icon ? (
-                  // react-doctor-disable-next-line react-doctor/nextjs-no-img-element -- app icon served from a runtime gateway host (/icons/{slug}.png) that cannot be statically configured for next/image
-                  <img src={cmd.icon} alt="" className="size-7 rounded-lg object-cover shrink-0" />
-                ) : (
-                  <span className="size-7 rounded-lg bg-muted flex items-center justify-center text-xs font-semibold shrink-0">
-                    {cmd.label.charAt(0)}
-                  </span>
-                )}
-                <span>{cmd.label}</span>
-                {cmd.shortcut && (
-                  <CommandShortcut>{formatShortcut(cmd.shortcut)}</CommandShortcut>
-                )}
-              </CommandItem>
-            ))}
-          </CommandGroup>
-        )}
-        {(category === "all" || category === "actions") && actions.length > 0 && (
-          <CommandGroup heading="Actions">
-            {actions.map((cmd) => (
-              <CommandItem
-                data-instant-list-hover
-                key={cmd.id}
-                value={[cmd.label, ...(cmd.keywords ?? [])].join(" ")}
-                onSelect={() => {
-                  cmd.execute();
-                  onOpenChange(false);
-                }}
-              >
-                <span>{cmd.label}</span>
-                {cmd.shortcut && (
-                  <CommandShortcut>{formatShortcut(cmd.shortcut)}</CommandShortcut>
-                )}
-              </CommandItem>
-            ))}
-          </CommandGroup>
-        )}
-        {(category === "all" || category === "settings") && settings.length > 0 && (
-          <CommandGroup heading="Settings">
-            {settings.map((cmd) => (
-              <CommandItem
-                data-instant-list-hover
-                key={cmd.id}
-                value={[cmd.label, ...(cmd.keywords ?? [])].join(" ")}
-                onSelect={() => {
-                  cmd.execute();
-                  onOpenChange(false);
-                }}
-              >
+        {sections.map((section) => (
+          <CommandGroup key={section.id} heading={section.heading}>
+            {section.commands.map((cmd) => (
+              <CommandItem data-instant-list-hover key={cmd.id} value={commandValue(cmd)} onSelect={() => select(cmd)}>
+                {section.id === "apps" ? (
+                  cmd.icon ? (
+                    // react-doctor-disable-next-line react-doctor/nextjs-no-img-element -- app icon served from a runtime gateway host (/icons/{slug}.png) that cannot be statically configured for next/image
+                    <img src={cmd.icon} alt="" className="size-7 rounded-lg object-cover shrink-0" />
+                  ) : (
+                    <span className="size-7 rounded-lg bg-muted flex items-center justify-center text-xs font-semibold shrink-0">
+                      {cmd.label.charAt(0)}
+                    </span>
+                  )
+                ) : null}
                 <span>{cmd.label}</span>
                 {cmd.shortcut && <CommandShortcut>{formatShortcut(cmd.shortcut)}</CommandShortcut>}
               </CommandItem>
             ))}
           </CommandGroup>
-        )}
+        ))}
       </CommandList>
     </CommandDialog>
   );

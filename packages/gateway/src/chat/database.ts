@@ -1,6 +1,12 @@
+import { bootstrapProjectSetups, type ChatProjectSetupsTable } from "./project-setup-database.js";
+import { bootstrapMasterChats } from "./master-chat-database.js";
+import { bootstrapChatBranching, bootstrapChatRewoundColumn } from "./branching-database.js";
+import { bootstrapMemory } from "../memory/database.js";
+import { bootstrapChatDefaults } from "./chat-defaults-repository.js";
 import { bootstrapCompanyDriveSharingIndexes } from "./drive-sharing-guard.js";
 import { bootstrapBrowserApprovalMetadata } from "./browser-approval-database.js";
 import { bootstrapChatDriveProjects } from "./drive-project-database.js";
+import { bootstrapChatExecutionDefaults } from "./execution-defaults.js";
 import { bootstrapChatImports, type ChatImportDatabase } from "./import-database.js";
 export type { ChatImportJobsTable, ChatImportMessagesTable } from "./import-database.js";
 import { bootstrapChatMetadata } from "./metadata-schema.js";
@@ -36,8 +42,10 @@ export interface ChatsTable {
   title_manual: Generated<boolean>;
   activity_at: Timestamp;
   lifecycle: "active" | "archived";
+  archived_at: Timestamp | null;
   attention: "none" | "approval_required" | "input_required" | "failed";
   revision: ColumnType<number, number | undefined, number>;
+  last_turn_revision: Generated<number | null>;
   message_count: ColumnType<number, number | undefined, number>;
   collaboration: JsonValue | null;
   user_state: JsonValue | null;
@@ -84,9 +92,34 @@ export interface ChatMessagesTable {
   run_id: string | null;
   actor_id: string | null;
   parts: JsonValue;
+  follow_up_suggestion: ColumnType<string | null, string | null | undefined, string | null>;
   byte_count: number;
   search_text: string;
   created_at: Timestamp;
+  /** Assistant replies: the Run's latest activity sequence when the reply last changed. Added by `bootstrapChatRewoundColumn`. */
+  run_activity_seq?: string | number | null;
+}
+
+export interface ChatSideThreadsTable {
+  id: string;
+  chat_id: string;
+  owner_type: "personal" | "organization";
+  owner_id: string;
+  active_request_id: string | null;
+  busy_until: NullableTimestamp;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface ChatSideMessagesTable {
+  thread_id: string;
+  seq: number;
+  role: "user" | "assistant";
+  content: string;
+  client_request_id: string;
+  created_at: Timestamp;
+  /** The anchor this message was asked under (null: the whole chat). Added by `bootstrapChatBranching`. */
+  forked_from_seq?: string | number | null;
 }
 
 /** Encrypted assistant-prose values are never projected into normal Chat rows. */
@@ -146,7 +179,12 @@ export interface ChatRunsTable {
   history_boundary_seq: number;
   context_snapshot: Generated<unknown>;
   request_hash: Generated<string | null>;
+  follow_up_filtering: Generated<boolean>;
   capability_snapshot: JsonValue;
+  /** Admission-time snapshots (5.5 mid-task switch): set once on insert, never updated. */
+  account_ref: ColumnType<string | null, string | null | undefined, never>;
+  project_id: ColumnType<string | null, string | null | undefined, never>;
+  runtime_slot: ColumnType<string | null, string | null | undefined, never>;
   created_at: Timestamp;
   updated_at: Timestamp;
 }
@@ -205,6 +243,8 @@ export interface ChatRunEventsTable {
   chat_id: string;
   run_id: string;
   run_seq: Generated<number | null>;
+  /** Position in the Run's write order, moved by every insert and rewrite. Added by `bootstrapChatBranching`. */
+  write_seq?: string | number | null;
   event: JsonValue;
   occurred_at: Timestamp;
 }
@@ -243,6 +283,7 @@ export interface ChatOutboxTable {
   chat_id: string;
   revision: number;
   event_type: string;
+  revision_run_id: Generated<string | null>;
   payload: JsonValue;
   created_at: Timestamp;
 }
@@ -291,9 +332,12 @@ export interface ChatDatabase extends ChatImportDatabase {
     expires_at: Timestamp;
   };
   chats: ChatsTable;
+  chat_project_setups: ChatProjectSetupsTable;
   chat_members: ChatMembersTable;
   chat_user_state: ChatUserStateTable;
   chat_messages: ChatMessagesTable;
+  chat_side_threads: ChatSideThreadsTable;
+  chat_side_messages: ChatSideMessagesTable;
   chat_credentials: ChatCredentialsTable;
   chat_attachments: ChatAttachmentsTable;
   chat_turns: ChatTurnsTable;
@@ -323,6 +367,7 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
       project_id TEXT,
       title TEXT NOT NULL,
       lifecycle TEXT NOT NULL CHECK (lifecycle IN ('active', 'archived')),
+      archived_at TIMESTAMPTZ,
       attention TEXT NOT NULL CHECK (attention IN ('none', 'approval_required', 'input_required', 'failed')),
       revision BIGINT NOT NULL DEFAULT 0,
       message_count BIGINT NOT NULL DEFAULT 0,
@@ -340,6 +385,33 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
       UNIQUE (owner_type, owner_id, create_request_id)
     )
   `.execute(db);
+  await sql`ALTER TABLE chats ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ`.execute(db);
+  await sql`ALTER TABLE chats ADD COLUMN IF NOT EXISTS last_turn_revision BIGINT`.execute(db);
+  await sql`
+    CREATE TABLE IF NOT EXISTS chat_side_threads (
+      id TEXT PRIMARY KEY,
+      chat_id TEXT NOT NULL UNIQUE REFERENCES chats(id) ON DELETE CASCADE,
+      owner_type TEXT NOT NULL CHECK (owner_type IN ('personal', 'organization')),
+      owner_id TEXT NOT NULL,
+      active_request_id TEXT,
+      busy_until TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `.execute(db);
+  await sql`
+    CREATE TABLE IF NOT EXISTS chat_side_messages (
+      thread_id TEXT NOT NULL REFERENCES chat_side_threads(id) ON DELETE CASCADE,
+      seq BIGINT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+      content TEXT NOT NULL,
+      client_request_id TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (thread_id, seq),
+      UNIQUE (thread_id, client_request_id, role)
+    )
+  `.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_chat_side_messages_page ON chat_side_messages(thread_id, seq)`.execute(db);
   await sql`
     CREATE TABLE IF NOT EXISTS chat_members (
       chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
@@ -386,6 +458,7 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
   // can run before the columns exist.
   await sql`ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS actor_id TEXT`.execute(db);
   await bootstrapMessagePurpose(db);
+  await bootstrapChatRewoundColumn(db);
   await sql`
     CREATE TABLE IF NOT EXISTS chat_attachments (
       id TEXT PRIMARY KEY,
@@ -455,6 +528,9 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
   await sql`CREATE INDEX IF NOT EXISTS idx_chat_credentials_chat_message ON chat_credentials(chat_id, message_id)`.execute(db);
   await sql`ALTER TABLE chat_runs ADD COLUMN IF NOT EXISTS context_snapshot JSONB`.execute(db);
   await sql`ALTER TABLE chat_runs ADD COLUMN IF NOT EXISTS request_hash TEXT`.execute(db);
+  await sql`ALTER TABLE chat_runs ADD COLUMN IF NOT EXISTS follow_up_filtering BOOLEAN NOT NULL DEFAULT false`.execute(db);
+  await sql`ALTER TABLE chat_runs ADD COLUMN IF NOT EXISTS account_ref TEXT, ADD COLUMN IF NOT EXISTS project_id TEXT,
+    ADD COLUMN IF NOT EXISTS runtime_slot TEXT`.execute(db);
   await sql`
     ALTER TABLE chat_runs
     ADD COLUMN IF NOT EXISTS execution_root_fingerprint TEXT
@@ -718,6 +794,28 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )
   `.execute(db);
+  await sql`ALTER TABLE chat_outbox ADD COLUMN IF NOT EXISTS revision_run_id TEXT`.execute(db);
+  // Pre-release previews wrote draft parts into messages and captured outbox
+  // content. Remove those optional drafts once, keeping the reply and cursor.
+  // The column and cleanup commit together so a failed upgrade can retry.
+  await sql`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_attribute
+        WHERE attrelid = 'chat_messages'::regclass AND attname = 'follow_up_suggestion' AND NOT attisdropped
+      ) THEN
+        ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS follow_up_suggestion TEXT
+          CHECK (char_length(follow_up_suggestion) BETWEEN 1 AND 360);
+        UPDATE chat_messages
+        SET parts = jsonb_path_query_array(parts, '$[*] ? (@.type != "follow_up_suggestion")')
+        WHERE parts @> '[{"type":"follow_up_suggestion"}]'::jsonb;
+        UPDATE chat_outbox
+        SET payload = payload - 'streamContent'
+        WHERE payload @? '$.streamContent.messages[*].parts[*] ? (@.type == "follow_up_suggestion")';
+      END IF;
+    END $$;
+  `.execute(db);
   await sql`
     CREATE TABLE IF NOT EXISTS chat_deletions (
       owner_type TEXT NOT NULL CHECK (owner_type IN ('personal', 'organization')),
@@ -762,9 +860,11 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
   `.execute(db);
 
   await bootstrapChatMetadata(db);
+  await bootstrapProjectSetups(db);
   await bootstrapChatAttribution(db);
 
   await sql`CREATE INDEX IF NOT EXISTS idx_chats_owner_updated ON chats(owner_type, owner_id, lifecycle, updated_at DESC, id)`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_chats_owner_archived ON chats(owner_type, owner_id, archived_at DESC, id) WHERE lifecycle = 'archived'`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_chats_owner_project ON chats(owner_type, owner_id, project_id)`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_chat_messages_page ON chat_messages(chat_id, seq)`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_chat_run_events_run_occurred ON chat_run_events(run_id, occurred_at, id)`.execute(db);
@@ -776,10 +876,16 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
   `.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_chat_messages_search ON chat_messages USING GIN (to_tsvector('simple', search_text)) WHERE state = 'committed'`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_chat_outbox_owner_cursor ON chat_outbox(owner_type, owner_id, cursor)`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_chat_outbox_chat_revision ON chat_outbox(chat_id, revision)`.execute(db);
   await bootstrapChatReadState(db);
   await bootstrapChatDriveProjects(db);
+  await bootstrapChatExecutionDefaults(db);
   await bootstrapCompanyDriveSharingIndexes(db);
   await bootstrapBrowserApprovalMetadata(db);
+  await bootstrapMasterChats(db);
+  await bootstrapChatBranching(db);
+  await bootstrapMemory(db);
+  await bootstrapChatDefaults(db);
 }
 
 // Existing history starts read once on upgrade; subsequent bootstraps preserve user choices.

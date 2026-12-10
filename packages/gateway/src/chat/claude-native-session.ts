@@ -8,12 +8,16 @@ import type { ClaudeNativeRecoveryInput } from "./claude-native-recovery-store.j
 import type { NativeScheduledPhaseRequest } from "./native-scheduled-admission.js";
 import { createClaudeNativeJobs, nativeRecord, nativeRef, parseClaudeNativeRestoreJobs,
   type ClaudeNativeScheduleEvidence, type ClaudeNativeScheduleJob, type NativeRecord } from "./claude-native-session-jobs.js";
+import { createClaudeNativeHeldBash } from "./claude-native-held-bash.js";
 import { createClaudeNativeSessionControl, nativePhaseMcpServers, type NativeSessionControl } from "./claude-native-session-control.js";
+import { isNativeClaudeCodeVersion } from "./claude-code-version.js";
 
 export type ClaudeNativeSessionTurnOptions = Parameters<typeof runCanonicalCli>[0] & {
   input: CanonicalProviderRunInput;
   /** Current account/source/root/model/permission fingerprint; never a scoped Run token. */
   sourceFingerprint: string;
+  /** Verified compatibility for a protected child launched with an earlier Chat prompt. */
+  legacySourceFingerprints?: readonly string[];
   schedulingAllowed?: boolean;
   requireProtectedSession?: boolean;
   onProtectedSession?: (sessionId: string) => void;
@@ -51,6 +55,8 @@ interface Phase {
   promptId?: string;
   result: boolean;
   ending: boolean;
+  /** The adapter asked to end while delegated agents still ran; their tool hooks need native input open. */
+  awaitingAgents?: boolean;
   prepare?: Promise<void>;
   idlePaused: boolean;
   idleTimer?: ReturnType<typeof setTimeout>;
@@ -87,12 +93,22 @@ function reportNativeSessionFailure(error: unknown, operation: NativeFailureOper
   }
   console.warn(`[claude-native] ${operation}`, kind);
 }
+const toolDenied = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "Native tool phase unavailable." } };
 const sessionKey = (input: Pick<CanonicalProviderRunInput, "owner" | "chatId">) => JSON.stringify([input.owner.type, input.owner.ownerId, input.chatId]);
 const ownerKeyOf = (owner: CanonicalProviderRunInput["owner"]) => JSON.stringify([owner.type, owner.ownerId]);
 const privateNativeChat = (input: NativeSessionSource) => input.owner.type === "personal"
   && input.interactionMode === "default" && !input.sharedScopeId && !input.context?.agent;
 
 /** Owns a physical native child separately from each canonical Run. It never schedules a prompt. */
+type ReuseTurn = Pick<ClaudeNativeSessionTurnOptions, "input" | "sourceFingerprint" | "schedulingAllowed" | "legacySourceFingerprints">;
+/** One reuse rule for `runTurn` and `retainedVersion`: same source (or a protected legacy source) and same session. */
+function reuseOf(session: { fingerprint: string; hasProtectedSession(id: string | undefined): boolean } | undefined, turn: ReuseTurn) {
+  const resume = nativeRecord(turn.input.resumeState)?.sessionId;
+  const protectedResume = typeof resume === "string" && session?.hasProtectedSession(resume) === true;
+  const sourceMatches = !!session && (session.fingerprint === turn.sourceFingerprint
+    || (protectedResume && turn.schedulingAllowed === true && turn.legacySourceFingerprints?.includes(session.fingerprint) === true));
+  return { resume, protectedResume, sourceMatches };
+}
 export function createClaudeNativeSessionPool(options: PoolOptions = {}) {
   const sessions = new Map<string, Session>(); // Max160 physical children; actual close removes. Live children are never evicted.
   const restoring = new Map<string, string>(); // Constructor reservations share the same caps as live children.
@@ -131,6 +147,7 @@ export function createClaudeNativeSessionPool(options: PoolOptions = {}) {
     private rejectClosed!: (error: Error) => void;
     private termination?: Error;
     private writes = 0;
+    private readonly heldBash = createClaudeNativeHeldBash(id => { void this.control.respond(id, toolDenied).catch(reportNativeSessionFailure); });
     private deadline: number;
     private absoluteTimer?: ReturnType<typeof setTimeout>;
     private forceTimer?: ReturnType<typeof setTimeout>;
@@ -223,7 +240,7 @@ export function createClaudeNativeSessionPool(options: PoolOptions = {}) {
       this.absoluteTimer = setTimeout(() => { void this.stop(new CanonicalCliError("timeout")).catch(reportNativeSessionFailure); }, Math.max(1, this.deadline - Date.now())); this.absoluteTimer.unref?.();
     }
     private clearTimers() {
-      clearTimeout(this.absoluteTimer); clearTimeout(this.forceTimer); clearTimeout(this.confirmTimer);
+      clearTimeout(this.absoluteTimer); clearTimeout(this.forceTimer); clearTimeout(this.confirmTimer); this.heldBash.clear();
       if (this.pendingPrompt) clearTimeout(this.pendingPrompt.timer); this.pendingPrompt = undefined;
     }
     private async send(value: unknown) {
@@ -257,10 +274,14 @@ export function createClaudeNativeSessionPool(options: PoolOptions = {}) {
       try { phase.options.onSettled?.(); } catch (error: unknown) { reportNativeSessionFailure(error, "Phase settlement unavailable"); }
       if (error) phase.reject(error); else phase.resolve();
     }
-    private endPhase() {
-      const phase = this.phase; if (!phase || phase.ending) return; phase.ending = true;
-      if (phase.result && this.jobs.size > 0 && this.eligible() && capacity(this.ownerKey, this)) { this.reserved = true; this.finishPhase(); return; }
+    /** Returns true when delegated agents keep native input open past the result. */
+    private endPhase(): boolean {
+      const phase = this.phase; if (!phase || phase.ending) return false;
+      if (phase.result && this.jobs.runningAgents > 0) { phase.awaitingAgents = true; return true; }
+      phase.ending = true; this.heldBash.denyAll();
+      if (phase.result && this.jobs.size > 0 && this.eligible() && capacity(this.ownerKey, this)) { this.reserved = true; this.finishPhase(); return false; }
       this.child.stdin?.end?.();
+      return false;
     }
     hasProtectedSession(sessionId: string | undefined): boolean {
       return !!this.recoveredAdmission && sessionId !== undefined && this.sessionId === sessionId && !this.stopped && !this.qualifyingRecovery
@@ -324,7 +345,7 @@ export function createClaudeNativeSessionPool(options: PoolOptions = {}) {
       this.control.observeInit(frame); if (this.control.handle(frame)) return;
       if (frame.type === "system" && frame.subtype === "init") {
         if (typeof frame.session_id !== "string" || this.sessionId && this.sessionId !== frame.session_id) throw new Error("Native session changed");
-        if (this.recoveredAdmission && frame.claude_code_version !== undefined && frame.claude_code_version !== "2.1.317") throw new Error("Native idle protocol unavailable");
+        if (this.recoveredAdmission && frame.claude_code_version !== undefined && !isNativeClaudeCodeVersion(frame.claude_code_version)) throw new Error("Native idle protocol unavailable");
         this.sessionId = frame.session_id; this.initFrame = frame;
       }
       if (frame.type === "command_lifecycle" && (this.control.qualified || this.qualifyingRecovery)) {
@@ -338,6 +359,7 @@ export function createClaudeNativeSessionPool(options: PoolOptions = {}) {
           if (!this.phase) return;
         }
       }
+      if (frame.type === "control_cancel_request") this.heldBash.cancel(frame.request_id);
       const request = nativeRecord(frame.request);
       if (frame.type === "control_request" && request?.subtype === "can_use_tool") {
         const id = nativeRef.safeParse(frame.request_id), toolId = nativeRef.safeParse(request.tool_use_id), name = nativeRef.safeParse(request.tool_name);
@@ -369,8 +391,17 @@ export function createClaudeNativeSessionPool(options: PoolOptions = {}) {
       if (["assistant", "stream_event", "user"].includes(frame.type as string)
         && (!this.phase.promptId || !this.jobs.acceptsFrame(frame, this.sessionId!))) return;
       if (this.phase.promptId) this.jobs.handle(frame);
+      if (frame.type === "result" && this.phase.awaitingAgents) {
+        // The adapter already received this phase's result. Later results belong to blocked
+        // task-notification follow-ups; end once no delegated agent can still call a tool.
+        if (this.jobs.runningAgents === 0) { this.phase.awaitingAgents = false; this.endPhase(); }
+        return;
+      }
       if (frame.type === "result") this.phase.result = frame.is_error !== true && frame.subtype === "success";
       this.deliver(frame);
+      if (frame.type === "assistant") {
+        for (const held of this.heldBash.release(id => !this.jobs.awaitsBashCommand(id))) this.tool(held.frame, held.requestId);
+      }
     }
     private prompt(frame: NativeRecord, id: string) {
       const parsed = PromptInput.safeParse(nativeRecord(frame.request)?.input);
@@ -418,10 +449,12 @@ export function createClaudeNativeSessionPool(options: PoolOptions = {}) {
     }
     private tool(frame: NativeRecord, id: string) {
       const request = nativeRecord(frame.request), parsed = ToolInput.safeParse(request?.input), phase = this.phase;
-      const deny = () => this.control.respond(id, { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "Native tool phase unavailable." } });
+      const deny = () => this.control.respond(id, toolDenied);
       if (!parsed.success || !phase?.promptId || parsed.data.session_id !== this.sessionId || parsed.data.prompt_id !== phase.promptId
         || request?.tool_use_id !== parsed.data.tool_use_id || !this.jobs.ownsTool(parsed.data.tool_use_id, parsed.data.tool_name, this.sessionId!, parsed.data.agent_id)) { void deny().catch(reportNativeSessionFailure); return; }
       if (request.callback_id === this.control.bashCallbackId) {
+        if (parsed.data.tool_name === "Bash" && parsed.data.agent_id !== undefined && !phase.ending
+          && this.jobs.awaitsBashCommand(parsed.data.tool_use_id) && this.heldBash.hold(id, parsed.data.tool_use_id, frame)) return;
         if (parsed.data.tool_name !== "Bash" || parsed.data.agent_id !== undefined
           && !this.jobs.observesDelegatedBash(parsed.data.tool_use_id, parsed.data.agent_id, parsed.data.session_id, parsed.data.tool_input)) { void deny().catch(reportNativeSessionFailure); return; }
         const mapped = this.control.remapBash(frame);
@@ -444,6 +477,8 @@ export function createClaudeNativeSessionPool(options: PoolOptions = {}) {
     stop(error = new CanonicalCliError("aborted")): Promise<void> {
       if (this.physicalClosed) return this.closed;
       if (this.stopped) return this.closed;
+      // Deny before `stopped` closes the write path. The child is killed either way, so never exceed the write limit here.
+      if (this.writes <= 8) this.heldBash.denyAll(); else this.heldBash.clear();
       this.stopped = true; this.termination = error; this.control.close(); this.clearTimers();
       const kill = (signal: NodeJS.Signals) => {
         try { this.child.kill(signal); }
@@ -496,15 +531,15 @@ export function createClaudeNativeSessionPool(options: PoolOptions = {}) {
       if (closing || !turn.sourceFingerprint || turn.sourceFingerprint.length > 512) throw new Error("Native session unavailable");
       const key = sessionKey(turn.input); let session = sessions.get(key);
       if (restoring.has(key) || session?.qualifyingRecovery) throw new Error("Native session busy");
-      const resume = nativeRecord(turn.input.resumeState)?.sessionId;
+      const { resume, protectedResume, sourceMatches } = reuseOf(session, turn);
       if (turn.requireProtectedSession) {
-        if (!session || typeof resume !== "string" || !session.hasProtectedSession(resume)) throw new Error("Native protected session unavailable");
-        if (session.fingerprint !== turn.sourceFingerprint) {
+        if (!session || !protectedResume) throw new Error("Native protected session unavailable");
+        if (!sourceMatches) {
           await session.stop();
           throw new Error("Native protected session unavailable");
         }
       }
-      if (session && (session.fingerprint !== turn.sourceFingerprint || !resume || resume !== session.sessionId)) {
+      if (session && (!sourceMatches || !resume || resume !== session.sessionId)) {
         if (turn.input.nativeScheduled) {
           if (turn.input.nativeScheduled.sessionId === session.sessionId && turn.input.nativeScheduled.sourceRunId === session.lastInput.runId) await session.stop();
           throw new Error("Native scheduled source changed");
@@ -520,6 +555,16 @@ export function createClaudeNativeSessionPool(options: PoolOptions = {}) {
     async cancel(input: Pick<CanonicalProviderRunInput, "owner" | "chatId" | "runId">) {
       const session = sessions.get(sessionKey(input));
       if (session && (session.phase?.options.input.runId ?? session.lastInput.runId) === input.runId) await session.stop();
+    },
+    /** The qualified build of the live child that `runTurn` would reuse for this turn, if any:
+     * an idle or routine resume, a scheduled turn on its held child, or a resume of a recovered
+     * session. A turn that would replace the child (new turn, changed source, other session) gets
+     * undefined and runs the probed executable. Busy or recovering sessions make `runTurn` throw. */
+    retainedVersion(turn: ReuseTurn): string | undefined {
+      const key = sessionKey(turn.input), session = closing ? undefined : sessions.get(key);
+      if (!session || session.stopped || restoring.has(key) || session.qualifyingRecovery) return undefined;
+      const { resume, sourceMatches } = reuseOf(session, turn);
+      return sourceMatches && resume === session.sessionId ? session.control.version : undefined;
     },
     async retireIdle(input: Pick<CanonicalProviderRunInput, "owner" | "chatId">) {
       if (closing) throw new Error("Native session pool closed");

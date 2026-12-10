@@ -20,6 +20,7 @@ import {
   GoldenSnapshotValidationSummarySchema,
   type GoldenSnapshotRuntimeConfig,
 } from './golden-snapshot-schema.js';
+import { hostBundleSupportsImage } from './host-bundle-supported-images.js';
 
 const UuidSchema = z.string().uuid();
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
@@ -820,6 +821,14 @@ export function createGoldenSnapshotService(rawDeps: GoldenSnapshotServiceDeps):
     if (build.status !== 'running') throw new Error('Golden snapshot build is not claimed');
 
     if (build.phase === 'requested') {
+      // ENG-695: a bundle that predates a base image must not bake it, or every
+      // clone inherits the wrong PostgreSQL client and sandbox profile.
+      if (!hostBundleSupportsImage(
+        { supportedImages: release.supported_images },
+        snapshot.compatibility.baseImage,
+      )) {
+        throw new Error('Golden snapshot base image is not supported by its host bundle');
+      }
       const callbackToken = deps.tokenFactory();
       const callbackEventId = randomUUID();
       const builderBootEventId = randomUUID();

@@ -52,9 +52,10 @@ describe("Browser fullscreen minimize and launcher restore", () => {
     vi.useFakeTimers();
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));
     resetWindowManagerLayoutPersistenceForTests();
-    useWindowManager.setState({ windows: [], nextZ: 1, closedPaths: new Set(), closedLayouts: new Map(), focusedWindowId: null, fullscreenWindowId: null });
+    useDesktopMode.setState({ mode: "desktop" });
+    useWindowManager.setState(useWindowManager.getInitialState());
   });
-    it.each(["desktop", "canvas"] as const)("minimizes a fullscreen Browser and restores its existing window from the %s launcher", (mode) => {
+    it.each(["desktop", "canvas"] as const)("minimizes a fullscreen Browser and restores its original presentation from the %s launcher", (mode) => {
       useDesktopMode.setState({ mode });
       useWindowManager.getState().openWindow("Browser", "__browser__", 80);
       const original = useWindowManager.getState().windows[0];
@@ -68,7 +69,8 @@ describe("Browser fullscreen minimize and launcher restore", () => {
       expect(useWindowManager.getState()).toMatchObject({
         focusedWindowId: null,
         fullscreenWindowId: null,
-        windows: [{ ...original, minimized: true }],
+        canvasFullscreenWindowId: null,
+        windows: [{ ...original, minimized: true, zIndex: expect.any(Number) }],
       });
       unsubscribe();
 
@@ -76,7 +78,8 @@ describe("Browser fullscreen minimize and launcher restore", () => {
       expect(useWindowManager.getState().windows).toHaveLength(1);
       expect(useWindowManager.getState()).toMatchObject({
         focusedWindowId: original.id,
-        fullscreenWindowId: null,
+        fullscreenWindowId: mode === "desktop" ? original.id : null,
+        canvasFullscreenWindowId: null,
         windows: [{
           id: original.id,
           x: original.x,
@@ -100,13 +103,14 @@ describe("Browser fullscreen minimize and launcher restore", () => {
       const state = useWindowManager.getState();
       const cloud = state.windows.find(window => window.path === "__cloud-desktop__")!;
       expect(state.focusedWindowId).toBe(cloud.id);
-      expect(state.fullscreenWindowId).toBeNull();
-      expect(state.windows.find(window => window.id === browser.id)).toEqual(browser);
+      const fullscreenKey = mode === "desktop" ? "fullscreenWindowId" : "canvasFullscreenWindowId";
+      expect(state[fullscreenKey]).toBeNull();
+      expect(state.windows.find(window => window.id === browser.id)).toMatchObject({ ...browser, zIndex: expect.any(Number) });
       store.toggleFullscreen(cloud.id);
       routeAppBridgeLaunch("Cloud desktop", "__cloud-desktop__", (name, path) => {
         useWindowManager.getState().openWindow(name, path, 0);
       });
-      expect(useWindowManager.getState().fullscreenWindowId).toBe(cloud.id);
+      expect(useWindowManager.getState()[fullscreenKey]).toBe(cloud.id);
     });
     it("leaves another fullscreen window active when minimizing a background app", () => {
       useWindowManager.getState().openWindow("Browser", "__browser__", 80);
@@ -140,7 +144,8 @@ describe("Browser fullscreen minimize and launcher restore", () => {
         const state = useWindowManager.getState();
         const cloud = state.windows.find(win => win.path === "__cloud-desktop__")!;
         expect(changed).toHaveBeenCalledOnce();
-        expect(state).toMatchObject({ focusedWindowId: cloud.id, fullscreenWindowId: null });
+        const fullscreenKey = mode === "desktop" ? "fullscreenWindowId" : "canvasFullscreenWindowId";
+        expect(state).toMatchObject({ focusedWindowId: cloud.id, [fullscreenKey]: null });
         expect(state.windows).toHaveLength(2);
         if (original) expect(cloud).toMatchObject({
           x: original.x, y: original.y, width: original.width, height: original.height, minimized: false,
@@ -148,7 +153,7 @@ describe("Browser fullscreen minimize and launcher restore", () => {
         manager.toggleFullscreen(cloud.id);
         manager.restoreAndFocusWindow(cloud.id);
         manager.openWindow("Cloud desktop", "__cloud-desktop__", 0);
-        expect(useWindowManager.getState().fullscreenWindowId).toBe(cloud.id);
+        expect(useWindowManager.getState()[fullscreenKey]).toBe(cloud.id);
       } finally { unsubscribe(); }
     });
 

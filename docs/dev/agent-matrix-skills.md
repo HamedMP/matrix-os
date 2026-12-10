@@ -113,13 +113,15 @@ Clone this GitHub repo on Matrix and make a change.
 Run this command on my Matrix computer.
 ```
 
-The product bundles three focused skills:
+The product bundles these focused skills:
 
 | Skill | Purpose |
 | --- | --- |
 | `matrix-onboarding` | Matrix setup, authentication, diagnostics, and recovery. |
 | `matrix-cloud-run` | Bounded commands and sandboxed coding-agent tasks on Matrix. |
 | `matrix-github-project` | Collision-safe GitHub clone, checkout reuse, changes, and validation. |
+| `matrix-chat-import` | Import owner-selected Codex/Claude transcripts as private Matrix Chats. |
+| `vet-skill` | Review a skill, plugin, or MCP server for security red flags, and gate installs on that review. |
 
 All authentication happens through browser/device flows inside Matrix. The skills never require
 copying local credential files to the cloud computer. Every remote command creates a tab in the

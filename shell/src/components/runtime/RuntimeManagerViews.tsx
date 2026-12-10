@@ -1,7 +1,7 @@
 "use client";
 
 import { BrandCard, Eyebrow } from "@matrix-os/brand";
-import type { MatrixComputer } from "@matrix-os/contracts";
+import { matrixComputerAvailabilityLabel, type MatrixComputer } from "@matrix-os/contracts";
 import {
   ArrowLeftIcon,
   CheckCircle2Icon,
@@ -19,6 +19,7 @@ import type { ReactNode } from "react";
 
 import { platformShellAssetPath } from "@/lib/platform-shell-assets";
 import type { JourneyState, OverviewState } from "./RuntimeManager";
+import { displayComputerName } from "@matrix-os/ui/studio";
 import { runtimeSlotTitle } from "./runtime-name";
 
 const MATRIX_SHIMMER =
@@ -152,15 +153,22 @@ const COMPUTER_TONES = [
 
 function computerIdentity(computer: MatrixComputer): { emoji: string; tone: string } {
   if (computer.kind === "preview") return { emoji: "🧪", tone: "bg-[#E8E8E1]" };
+  if (computer.kind === "owned") return { emoji: "💻", tone: "bg-[#E2E6EA]" };
   if (computer.runtimeSlot === "primary") return { emoji: "🐇", tone: "bg-[#F4E4CF]" };
   const index = [...computer.runtimeSlot].reduce((total, character) => total + character.codePointAt(0)!, 0) % COMPUTER_EMOJIS.length;
   return { emoji: COMPUTER_EMOJIS[index]!, tone: COMPUTER_TONES[index]! };
 }
 
+function computerProfileStatus(computer: MatrixComputer): string {
+  if (computer.availability === "available") return "Ready";
+  if (computer.kind === "owned") return matrixComputerAvailabilityLabel(computer);
+  return computer.availability === "starting" ? "Building" : "Unavailable";
+}
+
 function ComputerProfile({ computer, current }: { computer: MatrixComputer; current: boolean }) {
-  const title = computer.runtimeSlot === "primary" ? "Main Computer" : runtimeSlotTitle(computer.runtimeSlot);
+  const title = computer.runtimeSlot === "primary" ? "Main computer" : runtimeSlotTitle(computer.runtimeSlot);
   const available = computer.availability === "available";
-  const status = available ? "Ready" : computer.availability === "starting" ? "Building" : "Unavailable";
+  const status = computerProfileStatus(computer);
   const identity = computerIdentity(computer);
 
   return (
@@ -180,7 +188,7 @@ function ComputerProfile({ computer, current }: { computer: MatrixComputer; curr
         <strong className="block text-[15px] font-medium leading-5 tracking-[-0.015em] text-deep">{title}</strong>
         {current ? <span className="mt-1 inline-flex rounded-full bg-ember/10 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-ember">Current</span> : null}
       </span>
-      <span className="mt-1 truncate text-xs text-forest/50">{computer.label} · {status}</span>
+      <span className="mt-1 truncate text-xs text-forest/50">{displayComputerName(computer.label)} · {status}</span>
       <span className="mt-1 truncate text-[11px] text-forest/40">{computer.versionLabel ?? "Version pending"}</span>
       <code className="mt-2 block max-w-full truncate rounded-full bg-white/35 px-2 py-1 text-[9px] text-forest/35" title={computer.gatewayPath}>{computer.gatewayPath}</code>
     </a>

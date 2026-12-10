@@ -1,7 +1,7 @@
 "use client";
 
-import { useGettingStartedBlocker, DesktopViewMenu } from "@matrix-os/ui";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useGettingStartedBlocker, DesktopTab, DesktopViewMenu } from "@matrix-os/ui";
+import { useEffect, useState, type ReactNode } from "react";
 import type { AppWindow } from "@/hooks/useWindowManager";
 import { PanelLeft, X } from "@/lib/hugeicons";
 import { useDesktopMode } from "@/stores/desktop-mode";
@@ -10,6 +10,7 @@ import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 interface WebDesktopHeaderProps {
   windows: AppWindow[];
   fullscreenWindowId: string | null;
+  desktopMaximizedWindowIds: readonly string[];
   renderWindowIcon: (windowRecord: AppWindow, large?: boolean) => ReactNode;
   onActivateWindow: (id: string) => void;
   onCloseWindow: (id: string) => void;
@@ -19,18 +20,10 @@ interface WebDesktopHeaderProps {
   leadingAction?: ReactNode;
 }
 
-function activeWindowId(windows: AppWindow[]): string | null {
-  let active: AppWindow | null = null;
-  for (const windowRecord of windows) {
-    if (windowRecord.minimized) continue;
-    if (!active || windowRecord.zIndex > active.zIndex) active = windowRecord;
-  }
-  return active?.id ?? null;
-}
-
 export function WebDesktopHeader({
   windows,
   fullscreenWindowId,
+  desktopMaximizedWindowIds,
   renderWindowIcon,
   onActivateWindow,
   onCloseWindow,
@@ -43,8 +36,9 @@ export function WebDesktopHeader({
   const setMode = useDesktopMode(state => state.setMode);
   const [previewsOpen, setPreviewsOpen] = useState(false);
   useGettingStartedBlocker(previewsOpen);
-  const activeId = useMemo(() => activeWindowId(windows), [windows]);
-  const fullscreenWindow = windows.find((windowRecord) => windowRecord.id === fullscreenWindowId);
+  const maximizedIds = new Set(desktopMaximizedWindowIds);
+  const tabs = windows.filter((windowRecord) => !windowRecord.minimized
+    && (maximizedIds.has(windowRecord.id) || windowRecord.id === fullscreenWindowId));
 
   useEffect(() => {
     if (!previewsOpen) return;
@@ -74,24 +68,23 @@ export function WebDesktopHeader({
           >
             <PanelLeft className="size-3.5" aria-hidden="true" />
           </button>
-          <DesktopViewMenu tab mode={mode} selected={activeId === null} onShowDesktop={onShowDesktop} onModeChange={setMode} />
+          <DesktopViewMenu tab mode={mode} selected={fullscreenWindowId === null} onShowDesktop={onShowDesktop} onModeChange={setMode} />
           {leadingAction ? <div role="presentation" className="flex shrink-0 items-center border-r border-border/70 px-2">{leadingAction}</div> : null}
-          {fullscreenWindow ? (
-            <button
-              type="button"
-              role="tab"
-              aria-label={fullscreenWindow.title}
-              aria-selected={true}
-              className="flex min-w-[132px] max-w-[220px] shrink-0 items-center gap-2 border-r border-border/70 px-3 text-left text-xs text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground aria-selected:bg-card aria-selected:text-foreground focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-primary"
-              onClick={() => onActivateWindow(fullscreenWindow.id)}
-              onDoubleClick={() => onToggleFullscreen(fullscreenWindow.id)}
-            >
-              <span className="flex size-4 shrink-0 items-center justify-center" aria-hidden="true">
-                {renderWindowIcon(fullscreenWindow)}
-              </span>
-              <span className="min-w-0 flex-1 truncate">{fullscreenWindow.title}</span>
-            </button>
-          ) : null}
+          {tabs.map((windowRecord, index) => (
+            <DesktopTab
+              key={windowRecord.id}
+              mode="full"
+              label={windowRecord.title}
+              icon={<span className="flex size-4 shrink-0 items-center justify-center" aria-hidden="true">{renderWindowIcon(windowRecord)}</span>}
+              selected={windowRecord.id === fullscreenWindowId}
+              isLast={index === tabs.length - 1}
+              canClose
+              onClick={() => onActivateWindow(windowRecord.id)}
+              onDoubleClick={() => onToggleFullscreen(windowRecord.id)}
+              onRestore={() => onToggleFullscreen(windowRecord.id)}
+              onClose={() => onCloseWindow(windowRecord.id)}
+            />
+          ))}
         </div>
         {rightActions ? (
           <div className="flex shrink-0 items-center border-l border-border/70 px-2">

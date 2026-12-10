@@ -8,7 +8,7 @@ import type {
   ProviderModelProvider,
   ProviderSettingsSnapshot,
 } from "@matrix-os/contracts";
-import { isSupportedGenericHarnessCredentialRoute } from "@matrix-os/contracts";
+import { isSupportedGenericHarnessCredentialRoute, retiredManagedWorkersAiModel } from "@matrix-os/contracts";
 import type { ProviderSettingsMutationIntent } from "./types.js";
 import { gatewayPolicyAllowsModel } from "./utils.js";
 
@@ -35,7 +35,7 @@ function sourceSupportsModel(
       ...harness,
       accessSourceId: source.id,
       route: { kind: "configurable", providerId: source.providerId, modelId },
-    }, source)) return false;
+    }, source, snapshot)) return false;
   if (source.kind !== "matrix_gateway") return true;
   return gatewayPolicyAllowsModel(snapshot.gatewayPolicy, modelId);
 }
@@ -79,9 +79,11 @@ export function HarnessEditor({
   }
   const provider = providerFor(snapshot, harness);
   const model = provider?.models.find((candidate) => candidate.id === harness.route.modelId) ?? null;
+  const savedModelRetired = harness.route.providerId === "cloudflare" && model?.enabled !== true
+    && retiredManagedWorkersAiModel(harness.route.modelId) !== undefined;
   const accessSource = snapshot.accessSources.find((source) => source.id === harness.accessSourceId) ?? null;
   useLocalObservationExpiry([accessSource?.localObservation?.staleAfter, harness.localObservation?.staleAfter]);
-  const savedSourceUnsupported = accessSource !== null && !isSupportedGenericHarnessCredentialRoute(harness, accessSource);
+  const savedSourceUnsupported = accessSource !== null && !isSupportedGenericHarnessCredentialRoute(harness, accessSource, snapshot);
   const account = snapshot.accounts.find((candidate) => candidate.id === harness.selectedAccountId) ?? null;
   const sources = snapshot.accessSources.filter((source) => source.providerId === harness.route.providerId
     && sourceSupportsModel(snapshot, source, harness.route.modelId, harness));
@@ -172,12 +174,13 @@ export function HarnessEditor({
             <span>Model</span>
             {canSetRoute && mutableRoute ? <select
               aria-label="Model"
-              value={harness.route.modelId}
+              value={savedModelRetired ? "" : harness.route.modelId}
               disabled={disabled || !canSetRoute || !mutableRoute}
               title={!canSetRoute ? "Changing the model route is not available" : undefined}
               onChange={(event) => changeModel(event.target.value)}
             >
-              {model === null ? (
+              {savedModelRetired ? <option value="" disabled>Choose an available model</option> : null}
+              {!savedModelRetired && model === null ? (
                 <option value={harness.route.modelId}>{unavailableRouteLabel(harness.route.modelId)} · Unavailable</option>
               ) : null}
               {provider?.models

@@ -138,6 +138,19 @@ async function pathEntryExists(path: string): Promise<boolean> {
   }
 }
 
+/** Create each managed directory only after its parent is known to be a real directory. */
+async function prepareTaskParent(home: string, slug: string): Promise<boolean> {
+  for (const dir of [join(home, "worktrees"), join(home, "worktrees", slug)]) {
+    try {
+      await mkdir(dir);
+    } catch (error: unknown) {
+      if (!isErrnoCode(error, "EEXIST")) throw error;
+    }
+    if (!(await lstat(dir)).isDirectory()) return false;
+  }
+  return true;
+}
+
 async function gitRefExists(runCommand: CommandRunner, cwd: string, ref: string): Promise<boolean> {
   try {
     await runCommand("git", ["rev-parse", "--verify", "--quiet", ref], {
@@ -370,6 +383,8 @@ export function createWorktreeManager(options: {
       ownerScope?: OwnerScope;
       branch?: string;
       createBranch?: boolean;
+      /** Isolated task checkout: bind to the admitted project and never adopt an unrelated branch. */
+      taskProjectId?: string;
       baseRef?: string;
       pr?: number;
     }): Promise<{ ok: true; status: 201 | 200; worktree: WorktreeRecord } | Failure> {
@@ -395,6 +410,12 @@ export function createWorktreeManager(options: {
           return failure(404, "not_found", "Project was not found");
         }
 
+        if (input.taskProjectId && (project.id !== input.taskProjectId || !project.worktreePerTask || project.archivedAt || project.deletingAt)) {
+          return failure(409, "project_changed", "Project configuration changed");
+        }
+        if (input.taskProjectId && !await prepareTaskParent(homePath, input.projectSlug)) {
+          return failure(409, "worktree_path_conflict", "Task checkout directory is unavailable");
+        }
         const source = typeof input.pr === "number" ? `pull/${input.pr}/head` : input.branch!;
         const id = worktreeId(input.projectSlug, source);
         const path = managedWorktreePath(homePath, input.projectSlug, id);
@@ -415,14 +436,21 @@ export function createWorktreeManager(options: {
             });
           }
           let addArgs = ["worktree", "add", "--", path, currentBranch];
-          if (input.branch && input.createBranch) {
+          if (input.taskProjectId) {
+            // Git refuses an existing branch atomically. Only a recorded checkout above is a valid retry.
+            addArgs = ["worktree", "add", "-b", currentBranch, "--", path, "HEAD"];
+          } else if (input.branch && input.createBranch) {
             const branchExists = await gitRefExists(runCommand, project.localPath, `refs/heads/${currentBranch}`);
             if (!branchExists) {
               const remoteRef = `refs/remotes/origin/${currentBranch}`;
               const remoteBranchExists = await gitRefExists(runCommand, project.localPath, remoteRef);
+              // A clone can know its remote default (origin/HEAD) without a local branch of that name.
+              const remoteBase = !remoteBranchExists && !await gitRefExists(runCommand, project.localPath, `refs/heads/${baseRef}`)
+                && await gitRefExists(runCommand, project.localPath, `refs/remotes/origin/${baseRef}`);
               addArgs = remoteBranchExists
                 ? ["worktree", "add", "-b", currentBranch, "--track", "--", path, `origin/${currentBranch}`]
-                : ["worktree", "add", "-b", currentBranch, "--", path, baseRef];
+                : remoteBase ? ["worktree", "add", "--no-track", "-b", currentBranch, "--", path, `origin/${baseRef}`]
+                  : ["worktree", "add", "-b", currentBranch, "--", path, baseRef];
             }
           }
           await runCommand("git", addArgs, {
@@ -580,6 +608,12 @@ export function createWorktreeManager(options: {
       projectSlug: string;
       worktreeId: string;
       confirmDirtyDelete?: boolean;
+      /**
+       * Remove only when no file can be lost: refuses a worktree with any uncommitted,
+       * untracked or ignored file, lets git itself refuse (no `--force`), and never deletes
+       * the folder when git did not. Overrides `confirmDirtyDelete`.
+       */
+      neverForce?: boolean;
       ownerScope?: OwnerScope;
     }): Promise<{ ok: true } | Failure> {
       if (!SlugSchema.safeParse(input.projectSlug).success || !WorktreeIdSchema.safeParse(input.worktreeId).success) {
@@ -606,6 +640,38 @@ export function createWorktreeManager(options: {
           lease = await recoverInvalidLeaseUnderLock(homePath, input.projectSlug, input.worktreeId);
         }
         if (lease) return failure(409, "worktree_locked", "Worktree is locked");
+
+        if (input.neverForce) {
+          try {
+            // Ignored files count: `git worktree remove` deletes them without asking.
+            const status = await runCommand("git", ["status", "--porcelain", "--ignored"], {
+              cwd: path,
+              timeout: DEFAULT_TIMEOUT_MS,
+            });
+            if (status.stdout.trim().length > 0) {
+              return failure(409, "dirty_worktree_confirmation_required", "Worktree still holds files that are not committed");
+            }
+          } catch (err: unknown) {
+            if (err instanceof Error) console.warn("[worktree-manager] Failed to inspect dirty state:", err.message);
+            return failure(409, "dirty_state_unknown", "Worktree state could not be read");
+          }
+          try {
+            // Straight after the check and without --force: git refuses a tree that changed in between.
+            await runCommand("git", ["worktree", "remove", "--", path], {
+              cwd: project.localPath,
+              timeout: DEFAULT_TIMEOUT_MS,
+            });
+          } catch (err: unknown) {
+            if (err instanceof Error) console.warn("[worktree-manager] Git kept the worktree:", err.message);
+            return failure(409, "worktree_remove_refused", "Worktree was kept");
+          }
+          if (await pathExists(path)) return failure(409, "worktree_remove_refused", "Worktree was kept");
+          await rm(join(createProjectRegistry({ homePath }).worktreesDir(input.projectSlug), input.worktreeId), {
+            recursive: true,
+            force: true,
+          });
+          return { ok: true };
+        }
 
         let dirtyCount = 0;
         try {

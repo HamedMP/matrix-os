@@ -4,6 +4,10 @@ import { completeRemotePaths } from "../file-transfer-client.js";
 import { resolveCliProfile } from "../profiles.js";
 
 const COMMANDS = [
+  "mac",
+  "join",
+  "node",
+  "open",
   "routines",
   "login",
   "logout",

@@ -24,7 +24,7 @@ export function NativeChatBadge() {
     });
     const disposeBadge = wireCanonicalChatBadge({
       client: createCanonicalChatClient(api), eventSource,
-      setBadge: async (count) => { await invoke("badge:set", { count }); },
+      setBadge: async (count) => { await invoke("badge:set", { count, session: { runtimeSlot, authGeneration } }); },
     });
     void eventSource.start();
     return () => { disposeBadge(); eventSource.dispose(); };

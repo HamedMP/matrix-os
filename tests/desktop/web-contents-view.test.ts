@@ -403,6 +403,14 @@ describe("createWebContentsView", () => {
     bridgedView.destroy();
     expect(unregister).toHaveBeenCalledWith(42);
   });
+  it("disables wake locks only for views that ask, such as installed app windows", () => {
+    const window = { contentView: { addChildView: vi.fn(), removeChildView: vi.fn() } } as never;
+    createWebContentsView({ window, partition: "persist:app-notes", allowedOrigins: ["https://gateway.test"], onState: vi.fn() });
+    createWebContentsView({ window, partition: "persist:app-notes", allowedOrigins: ["https://gateway.test"], onState: vi.fn(), disableWakeLocks: true });
+    const preferences = electronMock.viewOptions.map((options) => (options as { webPreferences: Record<string, unknown> }).webPreferences);
+    expect(preferences[0]).not.toHaveProperty("disableWakeLocks");
+    expect(preferences[1]).toEqual(expect.objectContaining({ disableWakeLocks: true, sandbox: true, contextIsolation: true }));
+  });
   it("blocks external server-side redirects", () => {
     createWebContentsView({
       window: {
@@ -477,6 +485,25 @@ describe("createWebContentsView", () => {
       "https://developer.mozilla.org/en-US/",
     );
     expect(electronMock.shell.openExternal).not.toHaveBeenCalled();
+  });
+
+  it("keeps any http(s) navigation inside a routed tab, and still refuses file:", () => {
+    createWebContentsView({
+      window: { contentView: { addChildView: vi.fn(), removeChildView: vi.fn() } } as never,
+      partition: "persist:computer-build",
+      allowedOrigins: ["http://localhost:5173"],
+      allowPublicNavigation: true,
+      routedNavigation: true,
+      onState: vi.fn(),
+    });
+    const navigate = electronMock.handlers.get("will-navigate");
+    const preventLocal = vi.fn();
+    navigate?.({ preventDefault: preventLocal }, "http://10.0.0.5:3000/admin");
+    expect(preventLocal).not.toHaveBeenCalled();
+    const preventFile = vi.fn();
+    navigate?.({ preventDefault: preventFile }, "file:///etc/passwd");
+    expect(preventFile).toHaveBeenCalledOnce();
+    expect(electronMock.webContents.loadURL).not.toHaveBeenCalledWith("file:///etc/passwd");
   });
 
   it("opens HTTPS links requested by the hosted Shell in the system browser", () => {

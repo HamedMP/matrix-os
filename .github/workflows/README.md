@@ -48,6 +48,12 @@ first push or unreachable base runs everything. A new PR head cancels that PR's
 older run through native `cancel-in-progress`. Title and body edits do not start
 CI; stack retargets arrive with a rebase push.
 
+A manual (`workflow_dispatch`) run on any ref other than `main` shares one group per
+ref (`ci-<ref>-dispatch`), so a newer dispatch on that branch cancels the older
+queued or running one. PR runs use the PR's merge ref, so they never cancel a
+branch dispatch or the reverse. Manual runs on `main` and merge-queue runs keep
+their per-SHA group like main pushes.
+
 ### Parallel validation and profiling
 
 Unit tests, sync-client validation, shell production builds and E2E lanes start
@@ -86,6 +92,13 @@ runners (Ubuntu 24.04 for E2E), including their normal OS dependency setup.
 `CI Results` requires the same assertions on either runner.
 
 ## Release Artifacts
+
+Native mobile beta releases run manually from `main`:
+`mobile-ios-testflight.yml` builds and submits to TestFlight, and
+`mobile-android-internal.yml` builds an AAB and submits to Google Play internal
+testing. Both use EAS cloud builds from Ubuntu GitHub runners, separate GitHub
+environments, and EAS-managed signing/submission credentials. See the
+[operator setup and recovery guide](../../docs/dev/mobile-shell.md#native-beta-releases).
 
 Matrix OS does not publish customer runtime Docker images. The customer runtime
 ships only as immutable VPS host bundles registered in platform Postgres.

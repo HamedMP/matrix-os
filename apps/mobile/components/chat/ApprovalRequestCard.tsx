@@ -23,6 +23,7 @@ export interface ApprovalRequestCardProps {
   waiting: boolean;
   label?: string;
   outcome?: { line: string; allowed: boolean };
+  submitting?: boolean;
   submitted?: boolean;
   actions?: ApprovalAction[];
   children?: ReactNode;
@@ -33,8 +34,9 @@ export interface ApprovalRequestCardProps {
 
 /** Shared presentation only. Each caller retains its own decision and authorization flow. */
 export function ApprovalRequestCard({ title, summary, details, waiting, label, outcome,
-  submitted = false, actions = [], children, error, testID, accessibilityLabel }: ApprovalRequestCardProps) {
+  submitting = false, submitted = false, actions = [], children, error, testID, accessibilityLabel }: ApprovalRequestCardProps) {
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const sending = waiting && submitting && !submitted;
   const stacked = actions.length > 2 || actions.some(action => action.label.length > 16);
   if (outcome && !children && !error) return <ApprovalOutcome {...outcome} testID={testID} />;
   const { action, subject } = approvalTitleParts(title);
@@ -42,7 +44,8 @@ export function ApprovalRequestCard({ title, summary, details, waiting, label, o
     action === supervisedToolApprovalCopy("WebSearch").title ? `“${subject}”` : <Text style={styles.code}>{subject}</Text>
   ) : null}</>;
   return <InteractionCard testID={testID} accessibilityLabel={accessibilityLabel}
-    waiting={waiting && !submitted} label={submitted ? "Decision submitted" : label ?? outcome?.line ?? "Needs your approval"}
+    waiting={waiting && !submitted && !sending}
+    label={submitted ? "Decision submitted" : sending ? "Submitting decision…" : label ?? outcome?.line ?? "Needs your approval"}
     title={titleContent} error={error}
     headerAccessory={details ? <Pressable accessibilityRole="button" accessibilityState={{ expanded: detailsOpen }}
       hitSlop={12} onPress={() => setDetailsOpen(open => !open)}>

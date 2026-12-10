@@ -12,7 +12,7 @@ import {
   createOpenCodeCodingAgentProvider,
   type OpenCodeSpawnFn,
 } from "../../packages/gateway/src/coding-agents/opencode-provider.js";
-import { createMatrixMcpCapabilityRegistry } from "../../packages/gateway/src/chat/matrix-mcp-launch.js";
+import { createGatewayMatrixMcpCapabilities } from "../../packages/gateway/src/startup/matrix-mcp-capabilities.js";
 import { createCodingHarnessCredentialResolver } from "../../packages/gateway/src/coding-agents/harness-credentials.js";
 import type { RequestPrincipal } from "../../packages/gateway/src/request-principal.js";
 import { providerSettingsCanonicalFixture } from "./provider-settings-test-support.js";
@@ -377,6 +377,35 @@ describe("OpenCode coding-agent provider", () => {
       expect.objectContaining({ type: "thread.completed", outcome: "failed" }),
     ]));
     expect(JSON.stringify(result)).not.toContain("secret upstream detail");
+  });
+
+  // Figma 3b.3 step durations: OpenCode reports a tool once it finished, with its own start and end times.
+  it("dates a tool's start and end by OpenCode's own times, ignoring ones that cannot be real", async () => {
+    const at = (offsetMs: number) => now.getTime() + offsetMs;
+    const tool = (id: string, time: unknown) => line("tool_use", {
+      part: { id: `part_${id}`, type: "tool", callID: id, tool: "read", state: { status: "completed", output: "ok", time } },
+    });
+    const fake = fakeSpawn([
+      tool("call_real", { start: at(-5_000), end: at(-1_500) }),
+      tool("call_epoch", { start: 1, end: 2 }),
+      tool("call_reversed", { start: at(-1_000), end: at(-2_000) }),
+      tool("call_future", { start: at(-1_000), end: at(3_600_000) }),
+      tool("call_text", { start: "soon", end: "later" }),
+    ]);
+    const result = await provider(fake.spawnFn).startThread({
+      principal, thread: thread(), request: request(), now: () => now, nextEventId: ids(),
+    });
+    const timesOf = (toolCallId: string) => Object.fromEntries(result.events
+      .filter((event) => "toolCallId" in event && event.toolCallId === toolCallId)
+      .map((event) => [event.type, event.occurredAt]));
+    expect(timesOf("call_real")).toEqual({
+      "tool.started": new Date(at(-5_000)).toISOString(),
+      "tool.output": new Date(at(-1_500)).toISOString(),
+      "tool.completed": new Date(at(-1_500)).toISOString(),
+    });
+    for (const id of ["call_epoch", "call_reversed", "call_future", "call_text"]) {
+      expect(new Set(Object.values(timesOf(id)))).toEqual(new Set([now.toISOString()]));
+    }
   });
 
   it("bounds oversized tool output before canonical contract parsing", async () => {
@@ -1019,27 +1048,30 @@ describe("OpenCode coding-agent provider", () => {
   });
 
   it("reports binary presence independently from credentials", async () => {
-    const runCommand = vi.fn(async () => ({ stdout: "1.16.0\n", stderr: "" }));
-    const adapter = provider(fakeSpawn([]).spawnFn, { runCommand });
-    await expect(adapter.getSummary!({ principal, now: () => now, signal: AbortSignal.timeout(1_000) }))
-      .resolves.toMatchObject({
-        id: "opencode",
-        kind: "opencode",
-        availability: "auth_required",
-        installStatus: "installed",
-        authStatus: "unknown",
-      });
-    expect(runCommand).toHaveBeenCalledWith(
-      "/opt/matrix/runtime/node/bin/opencode",
-      ["--version"],
-      expect.objectContaining({
-        timeout: 5_000,
-        env: expect.objectContaining({
-          MATRIX_NODE_PREFIX: "/opt/matrix/runtime/node",
-          PATH: expect.stringContaining("/opt/matrix/runtime/node/bin"),
+    const homePath = await mkdtemp(join(tmpdir(), "opencode-install-status-"));
+    try {
+      const runCommand = vi.fn(async () => ({ stdout: "1.16.0\n", stderr: "" }));
+      const adapter = provider(fakeSpawn([]).spawnFn, { homePath, runCommand });
+      await expect(adapter.getSummary!({ principal, now: () => now, signal: AbortSignal.timeout(1_000) }))
+        .resolves.toMatchObject({
+          id: "opencode",
+          kind: "opencode",
+          availability: "auth_required",
+          installStatus: "installed",
+          authStatus: "unknown",
+        });
+      expect(runCommand).toHaveBeenCalledWith(
+        "/opt/matrix/runtime/node/bin/opencode",
+        ["--version"],
+        expect.objectContaining({
+          timeout: 5_000,
+          env: expect.objectContaining({
+            MATRIX_NODE_PREFIX: "/opt/matrix/runtime/node",
+            PATH: expect.stringContaining("/opt/matrix/runtime/node/bin"),
+          }),
         }),
-      }),
-    );
+      );
+    } finally { await rm(homePath, { recursive: true, force: true }); }
   });
 
   it("reports the fixed owner-local OpenCode auth profile as authenticated without reading credentials", async () => {
@@ -1061,35 +1093,44 @@ describe("OpenCode coding-agent provider", () => {
     }
   });
 
-  it("launches each OpenCode run with a live run-scoped Matrix Core MCP capability and revokes it afterwards", async () => {
-    // Spec 2691 checkpoint: the OpenCode launch contains the scoped Core server,
-    // and the bearer the MCP child will present resolves only while the run lives.
-    const owner = { type: "personal" as const, ownerId: "owner_user" };
-    const registry = createMatrixMcpCapabilityRegistry({ configuredOwnerId: owner.ownerId });
-    const issued: string[] = [];
-    let liveDuringRun: unknown;
+  it("issues discovery-only Matrix Core grants for read-only OpenCode starts and resumes", async () => {
+    const { registry, issueOpenCodeCoreMcpRunCapability } = createGatewayMatrixMcpCapabilities({
+      MATRIX_CLERK_USER_ID: principal.userId, MATRIX_USER_ID: principal.userId,
+    });
+    const issued: unknown[] = [];
     const run = fakeSpawn([line("text", { part: { id: "part_core", type: "text", text: "done", time: { end: 1 } } })]);
     const spawnFn: OpenCodeSpawnFn = (command, args, options) => {
       const token = (options.env as Record<string, string>).MATRIX_AGENT_INTEGRATIONS_TOKEN!;
-      liveDuringRun = registry.resolveRunContext(token, "POST", "/api/mcp-servers/core/call");
+      issued.push({
+        recall: registry.resolveRunContext(token, "POST", "/api/memory/recall"),
+        remember: registry.resolve(token, "POST", "/api/memory/remember"),
+        call: registry.resolve(token, "POST", "/api/mcp-servers/core/call"),
+      });
       return run.spawnFn(command, args, options);
     };
-    const adapter = provider(spawnFn, {
-      issueMatrixCoreMcp: ({ runId }: { runId: string }) => {
-        issued.push(runId);
-        const grant = registry.issue({ owner, runId, scope: "call" });
-        return grant ? { token: grant.token, scope: "call" as const, revoke: grant.revoke } : null;
-      },
-    });
-    const result = await adapter.startThread({ principal, thread: thread(), request: request(), now: () => now, nextEventId: ids() });
-    expect(result.events).toContainEqual(expect.objectContaining({ type: "thread.completed", outcome: "completed" }));
-    expect(issued).toEqual([thread().id]);
-    expect(liveDuringRun).toMatchObject({ runId: thread().id, scope: "call" });
-    const env = run.calls[0]!.env;
-    expect(env.MATRIX_MCP_HARNESS).toBe("opencode");
-    expect(JSON.parse(env.OPENCODE_CONFIG_CONTENT!).mcp["matrix-integrations"].command).toContain("--harness=opencode");
-    expect(registry.resolve(env.MATRIX_AGENT_INTEGRATIONS_TOKEN!, "POST", "/api/mcp-servers/core/call")).toBeNull();
-    registry.close();
+    const adapter = provider(spawnFn, { issueMatrixCoreMcp: issueOpenCodeCoreMcpRunCapability });
+    try {
+      const start = await adapter.startThread({ principal, thread: thread(), request: request(), now: () => now, nextEventId: ids() });
+      expect(start.events).toContainEqual(expect.objectContaining({ type: "thread.completed", outcome: "completed" }));
+      const resume = await adapter.resumeTurn!({
+        principal, thread: thread(), turn: { turnId: "turn_open_readonly", message: "Continue", sandboxMode: "read_only" },
+        resumeState: start.resumeState!, signal: AbortSignal.timeout(1_000), now: () => now, nextEventId: ids(),
+      });
+      expect(resume.outcome).toBe("completed");
+      expect(issued).toMatchObject([thread().id, "turn_open_readonly"].map(runId => ({
+        recall: { runId, scope: "discovery" }, remember: null, call: null,
+      })));
+      for (const { env } of run.calls) {
+        expect(env.MATRIX_MCP_HARNESS).toBe("opencode");
+        const config = JSON.parse(env.OPENCODE_CONFIG_CONTENT!);
+        expect(config.mcp["matrix-integrations"].command).toContain("--harness=opencode");
+        expect(config.permission["matrix-integrations_memory_recall"]).toBe("allow");
+        expect(config.permission["matrix-integrations_memory_remember"]).not.toBe("allow");
+        expect(registry.resolve(env.MATRIX_AGENT_INTEGRATIONS_TOKEN!, "POST", "/api/memory/recall")).toBeNull();
+      }
+    } finally {
+      registry.close();
+    }
   });
 
   it("keeps a long OpenCode run's Core MCP capability renewed until the process ends", async () => {
@@ -1104,7 +1145,7 @@ describe("OpenCode coding-agent provider", () => {
     });
     const renew = vi.fn(() => true);
     const revoke = vi.fn();
-    const adapter = provider(spawnFn, { issueMatrixCoreMcp: () => ({ token: "a".repeat(64), scope: "call" as const, revoke, renew }) });
+    const adapter = provider(spawnFn, { issueMatrixCoreMcp: () => ({ token: "a".repeat(64), scope: "discovery" as const, revoke, renew }) });
     try {
       const pending = adapter.startThread({ principal, thread: thread(), request: request(), now: () => now, nextEventId: ids() });
       await vi.advanceTimersByTimeAsync(31 * 60_000);

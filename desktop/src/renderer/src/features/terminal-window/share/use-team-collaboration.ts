@@ -93,4 +93,3 @@ export async function computerRuntimeId(platformHost: string, slot: string): Pro
   const client = createApiClient({ baseUrl: platformHost, getRuntimeSlot: () => slot });
   return collaborationRuntimeIdFromSystemInfo(await client.get("/api/system/info"));
 }
-

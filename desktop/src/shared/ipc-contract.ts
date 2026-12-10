@@ -1,17 +1,27 @@
+import {
+  NotificationDeviceIdSchema, NotificationDevicePatchSchema, NotificationDeviceSchema, NotificationPreferencesSchema,
+  NotificationPreferencesWriteResultSchema, NotificationTestResultSchema,
+} from "@matrix-os/contracts/notifications";
 import { DesktopPreviewSummarySchema } from "./preview-pair";
 import { DesktopDevRunSummarySchema } from "./dev-run-label";
+import { DetectedGhosttyThemesSchema } from "./terminal-first-run-look";
 // Single source of truth for the renderer ↔ trusted-core IPC contract
 // (specs/094-electron-macos-shell/contracts/ipc-contract.md). Both main and
 // preload import this module; every channel is validated on both sides
 // (FR-081). The bearer credential never appears in any schema; Hermes provider
 // credentials are accepted only by the bounded write-only setter request.
 import { z } from "zod/v4";
+import { DesktopNotificationOpenSchema, DesktopNotificationSessionSchema, DesktopNotificationViewSchema } from "./notification-ipc";
 import { NAVIGATION_CACHE_INVOKE } from "./navigation-cache-ipc";
 import { CHATGPT_PLAN_INVOKE } from "./chatgpt-plan-ipc";
 import {AI_USAGE_INVOKE} from "./ai-usage-ipc";
 import { LOCAL_CHAT_IMPORT_INVOKE, LOCAL_CHAT_IMPORT_EVENTS } from "./local-chat-import-ipc";
+import { CHAT_ELECTRON_PREVIEW_INVOKE } from "./chat-electron-preview-ipc";
+import { MAC_TERMINAL_PROBE_INVOKE } from "./mac-terminal-probe-ipc";
 import { NativeAppOpenEventSchema } from "./native-app-open";
+import { SettingsConnectServiceSchema } from "@matrix-os/contracts";
 import { SHARED_APP_DEEP_LINK_EVENTS, SHARED_APP_DEEP_LINK_INVOKE } from "./shared-app-deep-link-ipc";
+import { OPEN_FOLDER_DEEP_LINK_EVENTS, OPEN_FOLDER_DEEP_LINK_INVOKE } from "./open-folder-deep-link-ipc";
 import { NativeAppChatCancellationSchema, NativeAppChatCompletionSchema, NativeAppOpenChatEventSchema } from "./native-app-chat";
 import {
   AppGenerateEventSchema,
@@ -23,8 +33,6 @@ import {
   ApprovalIdSchema,
   AgentThreadEventSchema,
   AgentThreadSnapshotSchema,
-  CodingAgentNotificationPreferencesSchema,
-  CodingAgentNotificationPreferencesUpdateSchema,
   CreateAgentThreadRequestSchema,
   CreateAgentTurnErrorSchema,
   CreateAgentTurnRequestSchema,
@@ -72,6 +80,9 @@ import { TerminalClipboardResultSchema } from "./terminal-clipboard";
 import { TERMINAL_WINDOW_EVENTS, TERMINAL_WINDOW_INVOKE } from "./terminal-window";
 import { LOCAL_TERMINAL_EVENTS, LOCAL_TERMINAL_INVOKE } from "./local-terminals";
 import { SHORTCUT_EVENTS, SHORTCUT_INVOKE } from "./shortcuts-ipc";
+import { INSTALLED_APPS_EVENTS, INSTALLED_APPS_INVOKE } from "./installed-apps-ipc";
+import { EMBED_PRESENTATION_INVOKE } from "./studio-presentation";
+import { WINDOW_APPEARANCE_INVOKE } from "./window-appearance";
 
 const Empty = z.object({}).strict();
 
@@ -142,9 +153,14 @@ const STATE_KEYS = [
   "appearance",
   "desktopShell",
   "terminalAppearance",
+  "terminalFirstRunLook",
+  "terminalFirstRunThemes",
   "recents",
   "projectViews",
   "providerPreferences",
+  // Studio (spec 2781): separate from desktopShell so a downgraded build ignores Studio.
+  "studioShell",
+  "firstRun",
   // keyboardShortcuts is deliberately absent: only shortcuts:set may write it.
 ] as const;
 
@@ -165,12 +181,18 @@ const BoundedJsonValue = z.unknown().refine(
 export const INVOKE_CHANNELS = {
   ...TERMINAL_WINDOW_INVOKE,
   ...SHARED_APP_DEEP_LINK_INVOKE,
+  ...OPEN_FOLDER_DEEP_LINK_INVOKE,
   ...LOCAL_TERMINAL_INVOKE,
   ...CHATGPT_PLAN_INVOKE,
   ...NAVIGATION_CACHE_INVOKE,
   ...LOCAL_CHAT_IMPORT_INVOKE,
+  ...CHAT_ELECTRON_PREVIEW_INVOKE,
+  ...MAC_TERMINAL_PROBE_INVOKE,
   ...AI_USAGE_INVOKE,
   ...SHORTCUT_INVOKE,
+  ...INSTALLED_APPS_INVOKE,
+  ...EMBED_PRESENTATION_INVOKE,
+  ...WINDOW_APPEARANCE_INVOKE,
   "terminal:read-clipboard-files": { request: Empty, response: TerminalClipboardResultSchema },
   "analytics:flush-complete": { request: Empty, response: Ok },
   "app:open-chat-complete": { request: NativeAppChatCompletionSchema, response: Ok },
@@ -189,7 +211,7 @@ export const INVOKE_CHANNELS = {
     response: z
       .object({
         status: z.enum(["pending", "authorized", "expired"]),
-        reason: z.literal("preview_account_mismatch").optional(),
+        reason: z.enum(["preview_account_mismatch", "denied"]).optional(),
         profile: ProfileSchema.optional(),
       })
       .strict(),
@@ -223,6 +245,8 @@ export const INVOKE_CHANNELS = {
   },
   "auth:sign-out": { request: Empty, response: Ok },
   "auth:session-expired": { request: Empty, response: Ok },
+  /** The user's 'Sign in again' after auth:session-rejected: drop the credential, keep the profile. */
+  "auth:reauthenticate": { request: Empty, response: Ok },
   "support:get-identity": { request: Empty, response: SupportIdentityResponseSchema },
   "runtime:list-computers": {
     request: Empty,
@@ -240,13 +264,25 @@ export const INVOKE_CHANNELS = {
     request: CodingAgentProjectWorkspaceRequestSchema,
     response: ProjectAgentWorkspaceSchema,
   },
-  "runtime:get-notification-preferences": {
-    request: Empty,
-    response: CodingAgentNotificationPreferencesSchema,
+  "notifications:get-preferences": {
+    request: DesktopNotificationSessionSchema,
+    response: NotificationPreferencesSchema,
   },
-  "runtime:update-notification-preferences": {
-    request: CodingAgentNotificationPreferencesUpdateSchema,
-    response: CodingAgentNotificationPreferencesSchema,
+  "notifications:update-preferences": {
+    request: DesktopNotificationSessionSchema.extend({ preferences: NotificationPreferencesSchema }).strict(),
+    response: NotificationPreferencesWriteResultSchema,
+  },
+  "notifications:list-devices": {
+    request: DesktopNotificationSessionSchema,
+    response: z.array(NotificationDeviceSchema).max(32),
+  },
+  "notifications:update-device": {
+    request: DesktopNotificationSessionSchema.extend({ deviceId: NotificationDeviceIdSchema, patch: NotificationDevicePatchSchema }).strict(),
+    response: NotificationDeviceSchema,
+  },
+  "notifications:send-test": {
+    request: DesktopNotificationSessionSchema.extend({ deviceId: NotificationDeviceIdSchema }).strict(),
+    response: NotificationTestResultSchema,
   },
   "runtime:get-hermes-configuration": {
     request: Empty,
@@ -383,12 +419,17 @@ export const INVOKE_CHANNELS = {
   "app:get-preview": { request: Empty, response: DesktopPreviewSummarySchema.nullable() },
   "app:get-dev-run": { request: Empty, response: DesktopDevRunSummarySchema.nullable() },
   "app:get-version": { request: Empty, response: NativeAppVersionResultSchema },
+  /** This computer's host name (allowed characters, ≤ 64), "" when unavailable: its default Studio name (Hamed 16:2x). */
+  "app:get-device-name": { request: Empty, response: z.strictObject({ deviceName: z.string().max(64) }) },
+  "terminal-look:detect-ghostty": { request: Empty, response: z.strictObject({ themes: DetectedGhosttyThemesSchema }) },
   "app:get-zoom": { request: Empty, response: ZoomFactorResultSchema },
   "app:set-zoom": {
     request: ZoomFactorResultSchema,
     response: ZoomFactorResultSchema,
   },
   "window:toggle-maximize": { request: Empty, response: Ok },
+  /** The main renderer is signed in with its app, Chat and task listeners attached. */
+  "window:native-actions-ready": { request: Empty, response: Ok },
   "window:set-titlebar-overlay": {
     request: z.strictObject({ color: z.string().regex(/^#[\da-f]{6}$/i), symbolColor: z.string().regex(/^#[\da-f]{6}$/i) }),
     response: Ok,
@@ -439,6 +480,7 @@ export const INVOKE_CHANNELS = {
       z.strictObject({
         kind: z.literal("browser"),
         url: z.string().min(1).max(2_048),
+        route: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/).optional(),
         bounds: BoundsSchema,
         active: z.boolean().optional(),
       }),
@@ -473,6 +515,18 @@ export const INVOKE_CHANNELS = {
     request: Empty,
     response: Ok,
   },
+  // WS-9 C3: routed browser network log and DevTools, per computer slot.
+  "browser:network-log": {
+    request: z.object({ slot: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/) }).strict(),
+    response: z.object({ entries: z.array(z.object({
+      at: z.number(), method: z.string().max(16), url: z.string().max(2048), status: z.number().int().nullable(),
+      error: z.string().max(120).optional(), resourceType: z.string().max(40).optional(), via: z.string().max(63),
+    })).max(500) }),
+  },
+  "browser:open-devtools": {
+    request: z.object({ slot: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/), url: z.string().max(2048) }).strict(),
+    response: Ok,
+  },
   "embed:reload": {
     request: z.object({ embedId: z.string().min(1).max(64) }).strict(),
     response: Ok,
@@ -485,19 +539,22 @@ export const INVOKE_CHANNELS = {
     request: z.object({ embedId: z.string().min(1).max(64) }).strict(),
     response: Ok,
   },
+  "notifications:view": { request: DesktopNotificationViewSchema, response: Ok },
+  "notifications:take-link": { request: Empty, response: z.strictObject({ link: DesktopNotificationOpenSchema.nullable() }) },
   notify: {
     request: z
       .object({
-        threadId: z.string().min(1).max(128),
+        threadId: z.string().regex(/^thread-\d{1,16}-\d{1,5}$/),
         title: z.string().min(1).max(80),
         body: z.string().max(200),
         kind: z.enum(["done", "failed", "attention", "connection"]),
+        session: DesktopNotificationSessionSchema,
       })
       .strict(),
     response: Ok,
   },
   "badge:set": {
-    request: z.object({ count: z.number().int().min(0).max(999) }).strict(),
+    request: z.strictObject({ count: z.number().int().min(0).max(999), session: DesktopNotificationSessionSchema }),
     response: Ok,
   },
   "shell:open-external": {
@@ -549,14 +606,25 @@ export const EVENT_CHANNELS = {
   ...LOCAL_TERMINAL_EVENTS,
   ...TERMINAL_WINDOW_EVENTS,
   ...SHARED_APP_DEEP_LINK_EVENTS,
+  ...OPEN_FOLDER_DEEP_LINK_EVENTS,
   ...LOCAL_CHAT_IMPORT_EVENTS,
   ...SHORTCUT_EVENTS,
+  ...INSTALLED_APPS_EVENTS,
   "app:generate": AppGenerateEventSchema,
   "app:open": NativeAppOpenEventSchema,
+  // D29: an app opened Settings › Connect Apps with one service preselected.
+  "app:open-settings": z.object({
+    section: z.literal("integrations"),
+    connect: SettingsConnectServiceSchema,
+    runtimeSlot: z.string().min(1).max(64),
+    authGeneration: z.number().int().min(0),
+  }).strict(),
   "app:open-chat": NativeAppOpenChatEventSchema,
   "app:open-chat-cancel": NativeAppChatCancellationSchema,
   "analytics:capture": DesktopAnalyticsDetailSchema,
   "analytics:flush-requested": Empty,
+  /** The computer keeps refusing a sign-in the platform still accepts (t22n P2): offer 'Sign in again'. */
+  "auth:session-rejected": z.strictObject({}),
   "auth:changed": z
     .object({
       signedIn: z.boolean(),
@@ -572,7 +640,7 @@ export const EVENT_CHANNELS = {
       state: EmbedStateSchema,
     })
     .strict(),
-  "notification:clicked": z.object({ threadId: z.string().min(1).max(128) }).strict(),
+  "notification:clicked": DesktopNotificationOpenSchema,
   "runtime:thread-event": z.object({
     threadId: ThreadIdSchema,
     event: AgentThreadEventSchema,

@@ -28,7 +28,7 @@ export const GATEWAY_ROUTE_GROUPS: GatewayRouteGroup[] = [
   {
     id: "shell-terminal",
     label: "Shell terminal HTTP and WebSocket routes",
-    paths: ["/api/terminal/workspaces", "/ws/terminal/tab", "/ws/terminal/events"],
+    paths: ["/api/terminal/workspaces", "/api/terminal/herdr", "/ws/terminal/tab", "/ws/terminal/herdr", "/ws/terminal/events"],
     plannedModule: "server/routes/shell-terminal.ts",
   },
   {
@@ -38,9 +38,15 @@ export const GATEWAY_ROUTE_GROUPS: GatewayRouteGroup[] = [
     plannedModule: "server/app-runtime-routes.ts",
   },
   {
+    id: "app-os",
+    label: "App OS API calls, streams and owner approvals",
+    paths: ["/api/app-os", "/api/app-grants", "/ws/app-os"],
+    plannedModule: "server/app-os-routes.ts",
+  },
+  {
     id: "websockets",
-    label: "Main, sync, forward, onboarding, and vocal WebSockets",
-    paths: ["/ws", "/ws/forward", "/ws/onboarding", "/ws/vocal"],
+    label: "Main, sync, forward, onboarding, and voice session WebSockets",
+    paths: ["/ws", "/ws/forward", "/ws/onboarding", "/ws/voice/session"],
     plannedModule: "server/websockets.ts",
   },
   {

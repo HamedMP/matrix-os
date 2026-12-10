@@ -35,8 +35,25 @@ export interface MobileTerminalConnectOptions {
   cols?: number;
   rows?: number;
   fromSeq?: number;
+  /** "observe" attaches without taking the writer lease (Studio v2 opens sessions this way). Default "exclusive". */
+  ownership?: "exclusive" | "observe";
+  /**
+   * What a reconnect after a dropped socket asks for. "observe" never takes the
+   * writer lease back by itself: the computer cannot tell this device whether
+   * another one wrote meanwhile (Studio v2 sessions reconnect this way).
+   * Default: whatever this connection held when it dropped.
+   */
+  reconnectOwnership?: "observe";
   onMessage: (frame: TerminalServerFrame) => void;
   onStatus?: (status: "connecting" | "open" | "closed" | "error") => void;
+}
+
+/** A reconnect stopped because its terminal was closed. */
+class TerminalConnectionClosedError extends Error {
+  constructor() {
+    super("Terminal connection closed");
+    this.name = "TerminalConnectionClosedError";
+  }
 }
 
 export class MobileTerminalClient {
@@ -60,8 +77,12 @@ export class MobileTerminalClient {
     if (!options.sessionId) return null;
     const token = await this.gateway.getWsToken();
     this.gateway.setWebSocketToken(token);
-    const ws = this.gateway.openTerminalWebSocket(token, options.sessionId, options.fromSeq, "exclusive");
-    const connection = new MobileTerminalConnection(ws, options, async (fromSeq, ownership) => {
+    const ws = this.gateway.openTerminalWebSocket(token, options.sessionId, options.fromSeq, options.ownership ?? "exclusive");
+    const connection = new MobileTerminalConnection(ws, options, async (fromSeq, ownership, signal) => {
+      // A sleeping computer refuses the upgrade; wait for its wake before reopening.
+      // Closing the terminal aborts `signal`, which ends the wait and skips the reopen.
+      await this.gateway.waitForRuntimeAwake(signal);
+      if (signal.aborted) throw new TerminalConnectionClosedError();
       const nextToken = await this.gateway.getWsToken();
       this.gateway.setWebSocketToken(nextToken);
       return this.gateway.openTerminalWebSocket(nextToken, options.sessionId, fromSeq, ownership);
@@ -75,6 +96,8 @@ export class MobileTerminalConnection {
   private attached = false;
   private readonly terminalRef: TerminalRef;
   private disposed = false;
+  // Aborted on close, so a reconnect still waiting for a wake stops.
+  private readonly lifetime = new AbortController();
   private reconnectAttempt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private heartbeatTimer: ReturnType<typeof setTimeout> | null = null;
@@ -90,7 +113,11 @@ export class MobileTerminalConnection {
   constructor(
     private ws: WebSocket,
     private readonly options: MobileTerminalConnectOptions,
-    private readonly reconnect?: (fromSeq: number, ownership: "exclusive" | "observe") => Promise<WebSocket>,
+    private readonly reconnect?: (
+      fromSeq: number,
+      ownership: "exclusive" | "observe",
+      signal: AbortSignal,
+    ) => Promise<WebSocket>,
   ) {
     const [workspaceId, tabId] = options.sessionId?.split(":") ?? [];
     if (!/^tws_[0-9a-f]{32}$/.test(workspaceId ?? "") || !/^tt_[0-9a-f]{32}$/.test(tabId ?? "")) {
@@ -98,6 +125,7 @@ export class MobileTerminalConnection {
     }
     this.terminalRef = { workspaceId: workspaceId!, tabId: tabId! };
     this.lastSeq = options.fromSeq ?? 0;
+    this.requestedOwnership = options.ownership ?? "exclusive";
     if (options.cols && options.rows) this.viewport = clampGridSize(options.cols, options.rows);
   }
 
@@ -161,6 +189,7 @@ export class MobileTerminalConnection {
       if (this.ws !== ws || this.disposed) return;
       this.attached = false;
       this.clearHeartbeat();
+      if (this.options.reconnectOwnership) this.requestedOwnership = this.options.reconnectOwnership;
       this.options.onStatus?.("closed");
       this.scheduleReconnect();
     };
@@ -224,6 +253,7 @@ export class MobileTerminalConnection {
 
   close(): void {
     this.disposed = true;
+    this.lifetime.abort();
     this.clearReconnect();
     this.clearHeartbeat();
     if (this.ws.readyState !== WS_CONNECTING && this.ws.readyState !== WS_OPEN) return;
@@ -245,7 +275,7 @@ export class MobileTerminalConnection {
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       if (this.disposed) return;
-      void this.reconnect!(this.lastSeq + 1, this.requestedOwnership).then((next) => {
+      void this.reconnect!(this.lastSeq + 1, this.requestedOwnership, this.lifetime.signal).then((next) => {
         if (this.disposed) {
           next.close();
           return;
@@ -254,6 +284,7 @@ export class MobileTerminalConnection {
         this.options.onStatus?.("connecting");
         this.bindSocket(next);
       }).catch((err: unknown) => {
+        if (this.disposed) return;
         console.warn("[mobile] terminal reconnect failed", err instanceof Error ? err.name : typeof err);
         this.options.onStatus?.("error");
         this.scheduleReconnect();

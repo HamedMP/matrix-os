@@ -5,6 +5,10 @@
  * transaction and are delivered only after commit. Payloads carry IDs and
  * allowlisted state only; clients refetch details through authorized reads.
  */
+import { sql } from "kysely";
+import { hasNonPrivateChatScopeSql } from "../chat/private-routine-authority.js";
+import { routineChatOriginForInteraction, type RoutineChatOrigin } from "./routine-chat-origin-map.js";
+import type { BotInteractionRecord } from "./repositories/interactions.js";
 import type { ChatRepository } from "../chat/repository.js";
 import { ownerBotExecutor } from "./instantiation.js";
 import { BotStateError, type BotExecutor } from "./repositories/shared.js";
@@ -43,4 +47,27 @@ export function createBotStateTransactions(chats: Pick<ChatRepository, "withTran
       },
     });
   });
+}
+
+/** Notify the original private Chat using only its own ID. The authorized GET
+ * still decides which approval, if any, is visible. */
+export async function publishRoutineOriginApprovalChange(
+  tx: BotStateTransaction, origin: RoutineChatOrigin | undefined, eventType: "interaction.requested" | "interaction.resolved",
+): Promise<void> {
+  if (!origin || origin.sourceChatId === origin.canonicalChatId) return;
+  const { ownerId, sourceChatId } = origin;
+  const source = await tx.db.selectFrom("chats").select("id")
+    .where("owner_type", "=", "personal").where("owner_id", "=", ownerId).where("id", "=", sourceChatId)
+    .where("lifecycle", "=", "active").where("collaboration", "is", null)
+    .where(sql<boolean>`NOT ${hasNonPrivateChatScopeSql(sql.val("personal"), sql.val(ownerId), sql.val(sourceChatId))}`)
+    .executeTakeFirst();
+  if (source) await tx.publish(sourceChatId, eventType, { chatId: sourceChatId });
+}
+
+export async function publishBotInteractionResolved(tx: BotStateTransaction, interaction: BotInteractionRecord): Promise<void> {
+  const { chatId, interactionId, status, revision } = interaction;
+  await tx.publish(chatId, "interaction.resolved", { interactionId, chatId, status, revision });
+  if (interaction.kind === "approval" && interaction.payload.tool === "routine.activate") {
+    await publishRoutineOriginApprovalChange(tx, await routineChatOriginForInteraction(tx.db, interaction), "interaction.resolved");
+  }
 }

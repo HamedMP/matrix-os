@@ -10,6 +10,7 @@ import {
   CollaborationHumanMessageSchema,
   CollaborationUserStatePatchSchema,
   CollaborationUserStateSchema,
+  chatMessageContentParts,
   type CanonicalChatMessage,
   type CanonicalChatMessagePart,
   type CollaborationHumanMessage,
@@ -24,6 +25,7 @@ import { CollaborationRepositoryError } from "./repository.js";
 import { lockSharedChatMembershipScope, fenceSharedChatAuthority } from "./shared-chat-authority.js";
 import { authorizedSharedChatBindingMatches } from "./shared-chat-binding.js";
 import { redactAssistantParts, redactSharedAssistantText } from "../chat/safe-activity-projection.js";
+import { visibleChatMessagePredicate } from "../chat/records.js";
 
 const OPERATION_RETENTION_MS = 7 * 24 * 60 * 60 * 1_000;
 
@@ -197,6 +199,8 @@ export class CollaborationChatAdapter {
         .selectAll()
         .where("chat_id", "=", current.resourceId)
         .where("seq", ">", Number(input.afterSequence))
+        // Rewound and private-interview rows never reach a collaborator; filter before the page is cut.
+        .where(visibleChatMessagePredicate())
         .orderBy("seq", "asc")
         .limit(input.limit)
         .execute();
@@ -246,6 +250,7 @@ export class CollaborationChatAdapter {
           .where("chat_id", "=", current.resourceId)
           .where("purpose", "=", "discussion")
           .where("seq", ">", Number(input.afterSequence))
+          .where(visibleChatMessagePredicate())
           .orderBy("seq", "asc")
           .limit(input.limit)
           .execute(),
@@ -253,6 +258,7 @@ export class CollaborationChatAdapter {
           .select(({ fn }) => fn.max("seq").as("sequence"))
           .where("chat_id", "=", current.resourceId)
           .where("purpose", "=", "discussion")
+          .where(visibleChatMessagePredicate())
           .executeTakeFirst(),
       ]);
       return { rows, latestSequence: Number(latest?.sequence ?? 0) };
@@ -557,8 +563,9 @@ function canonicalMessage(row: {
   });
 }
 
-function sanitizeParts(parts: CanonicalChatMessagePart[], role: SharedChatMessage["role"]): CanonicalChatMessagePart[] {
-  const source = role === "assistant" ? redactAssistantParts(parts) : parts;
+function sanitizeParts(parts: CanonicalChatMessage["parts"], role: SharedChatMessage["role"]): CanonicalChatMessagePart[] {
+  const source = role === "assistant" ? redactAssistantParts(parts)
+    : chatMessageContentParts(parts);
   return source.map((part) => {
     if (part.type === "attachment_reference") {
       const { ownerReference: _ownerReference, ...safe } = part;

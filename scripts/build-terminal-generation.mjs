@@ -9,7 +9,8 @@ import { builtinModules } from "node:module";
 import { createTerminalClosureManifest, terminalClosureGeneration, validateTerminalClosure } from "../packages/terminal-runtime/src/generation-closure.mjs";
 const exec = promisify(execFile), rootDefault = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const entries = { "terminal-host": "packages/gateway/src/terminal/host-entry.ts", "terminal-service": "packages/gateway/src/terminal/service-entry.ts",
-  "terminal-io-attach": "packages/gateway/src/terminal/io-attach-entry.ts", "terminal-protocol": "packages/gateway/src/coding-agents/terminal-launch-protocol.mjs" };
+  "terminal-io-attach": "packages/gateway/src/terminal/io-attach-entry.ts", "terminal-protocol": "packages/gateway/src/coding-agents/terminal-launch-protocol.mjs",
+  "terminal-claude-session-hook": "packages/gateway/src/terminal/claude-session-hook-entry.ts" };
 export async function bundleTerminalHostAssets(root, output) {
   // Reuse the existing pinned build dependency without relying on root hoisting.
   const buildRequire = createRequire(join(root, "packages/scope-runtime/package.json"));

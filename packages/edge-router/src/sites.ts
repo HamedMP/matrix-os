@@ -4,8 +4,10 @@ export interface SitesWorkerEnv {
 }
 const reference = '(?:[a-z][a-z0-9-]{1,62}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})';
 const read = new RegExp(`^/${reference}(?:/frame|/assets/[0-9a-f-]{36}/[A-Za-z0-9_./-]{1,240})?$`);
-const write = new RegExp(`^/${reference}/(?:forms/[a-z][a-z0-9_]{0,63}|access/claim)$`);
-const blocked = new Set(['api', 'public', 'assets', 'frame', 'forms', 'preview', 'admin', 'auth', 'health', 'robots', 'favicon', 'index', 'sites', 'www']);
+const write = new RegExp(`^/${reference}/(?:forms/[a-z][a-z0-9_]{0,63}|access/claim|data)$`);
+const blocked = new Set(['api', 'public', 'assets', 'frame', 'forms', 'preview', 'admin', 'auth', 'health', 'robots', 'favicon', 'index', 'sites', 'www', 's']);
+// Run share pages (spec 2793 R-SHR-5): GET only, the id alone is forwarded (no query, cookies or body).
+const runShare = /^\/s\/([a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?-[A-Za-z0-9]{10})$/;
 const siteIdPattern = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const emailExchange = new RegExp(`^/${siteIdPattern}/access/email$`, 'i');
 const emailSignOut = new RegExp(`^/${siteIdPattern}/access/email/sign-out$`, 'i');
@@ -36,10 +38,42 @@ function forwardedViewerCookies(raw: string | null, targetSiteId: string | null)
     if (matching.length > 1) return { value: null, invalid: true };
     return { value: matching.length ? matching.join('; ') : null, invalid: false };
 }
+async function handleRunShare(request: Request, url: URL, id: string, env: SitesWorkerEnv): Promise<Response> {
+        if (request.method !== 'GET' || url.origin !== 'https://matrix.page')
+            return new Response('Not found', { status: 404 });
+        let origin: URL;
+        try {
+            origin = new URL(env.SITES_PLATFORM_ORIGIN);
+            if (origin.protocol !== 'https:' || origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash || env.SITES_EDGE_SECRET.length < 32)
+                throw Error();
+        }
+        catch (error) {
+            console.warn('[sites] Run share unavailable', error instanceof Error ? error.name : 'UnknownError');
+            return new Response('Unavailable', { status: 503 });
+        }
+        try {
+            const response = await fetch(`${origin.origin}/public/run-shares/${id}`, {
+                method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(10000),
+                headers: { 'x-matrix-sites-edge': env.SITES_EDGE_SECRET, 'x-matrix-sites-source': request.headers.get('cf-connecting-ip') ?? 'unknown' },
+            });
+            if (response.status >= 300 && response.status < 400) throw new TypeError('Upstream redirect rejected');
+            const result = new Response(response.body, { status: response.status, headers: response.headers });
+            result.headers.delete('set-cookie');
+            result.headers.set('Cache-Control', 'no-store');
+            result.headers.set('CDN-Cache-Control', 'no-store');
+            return result;
+        }
+        catch (error) {
+            console.warn('[sites] Run share unavailable', error instanceof Error ? error.name : 'UnknownError');
+            return new Response('Unavailable', { status: 503 });
+        }
+}
 async function handleSiteRequest(request: Request, env: SitesWorkerEnv): Promise<Response> {
         const url = new URL(request.url);
         if (url.pathname === '/' && (request.method === 'GET' || request.method === 'HEAD'))
             return new Response(null, { status: 302, headers: { Location: 'https://matrix-os.com', 'Cache-Control': 'no-store' } });
+        const share = runShare.exec(url.pathname);
+        if (share) return handleRunShare(request, url, share[1]!, env);
         const edgeHealth = request.method === 'GET' && url.pathname === '/_edge-health';
         const emailAuth = request.method === 'POST' && (emailExchange.test(url.pathname) || emailSignOut.test(url.pathname));
         const valid = edgeHealth || (request.method === 'GET' ? read.test(url.pathname) : request.method === 'POST' && (write.test(url.pathname) || emailAuth));
@@ -64,7 +98,9 @@ async function handleSiteRequest(request: Request, env: SitesWorkerEnv): Promise
         if (url.search && request.method !== 'GET')
             return new Response('Site unavailable', { status: 400 });
         const claim = request.method === 'POST' && url.pathname.endsWith('/access/claim');
-        if ((claim || emailAuth) && request.headers.get('origin') !== url.origin)
+        // Visitor data (2694) is only callable by the Matrix-rendered page on this origin.
+        const data = request.method === 'POST' && /^\/[^/]+\/data$/.test(url.pathname);
+        if ((claim || emailAuth || data) && request.headers.get('origin') !== url.origin)
             return new Response('Site unavailable', { status: 404 });
         const bearer = emailAuth ? request.headers.get('authorization') : null;
         if (bearer && (bearer.length > 8192 || !/^Bearer [A-Za-z0-9._-]{1,8185}$/.test(bearer)))
@@ -74,7 +110,7 @@ async function handleSiteRequest(request: Request, env: SitesWorkerEnv): Promise
         const headers = new Headers({ 'x-matrix-sites-edge': env.SITES_EDGE_SECRET, 'x-matrix-sites-source': request.headers.get('cf-connecting-ip') ?? 'unknown' });
         if (request.method === 'POST')
             headers.set('content-type', 'application/json');
-        if (claim || emailAuth)
+        if (claim || emailAuth || data)
             headers.set('x-matrix-sites-origin', 'same-origin');
         if (bearer) headers.set('authorization', bearer);
         const targetSiteId = pathSiteId(url.pathname);
@@ -96,7 +132,7 @@ async function handleSiteRequest(request: Request, env: SitesWorkerEnv): Promise
                     if (chunk.done)
                         break;
                     size += chunk.value.length;
-                    if (size > (claim || emailAuth ? 2048 : 17 * 1024)) {
+                    if (size > (claim || emailAuth ? 2048 : data ? 64 * 1024 : 17 * 1024)) {
                         await reader.cancel();
                         return new Response('Invalid submission', { status: 413 });
                     }

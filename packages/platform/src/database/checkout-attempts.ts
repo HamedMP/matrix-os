@@ -15,12 +15,19 @@ import {
   type DeveloperToolId,
 } from '../developer-tools.js';
 import { mapCheckoutAttempt } from './billing-records.js';
+import { assertPaidCheckoutAllowed } from '../free-tier/free-checkout-guard.js';
 
 /** Extracted verbatim from packages/platform/src/db.ts (S01 / T007): billing checkout attempt claims and settlement. */
 
 const CHECKOUT_IDEMPOTENCY_RETRY_WINDOW_MS = 23 * 60 * 60 * 1000;
 
 const CHECKOUT_SESSION_MAX_LIFETIME_MS = 24 * 60 * 60 * 1000;
+
+/** Past the latest possible session expiry, with time for checkout setup and clock skew. */
+export function unattachedCheckoutExpiryCutoff(at: Date): string {
+  const recoveryWindowMs = CHECKOUT_IDEMPOTENCY_RETRY_WINDOW_MS + CHECKOUT_SESSION_MAX_LIFETIME_MS + 60 * 60 * 1000;
+  return new Date(at.getTime() - recoveryWindowMs).toISOString();
+}
 
 function isExpiredLegacyCheckoutAttempt(
   attempt: BillingCheckoutAttemptRecord,
@@ -93,7 +100,11 @@ export async function claimCheckoutAttempt(
   transactionAlreadyOpen = false,
 ): Promise<{ attempt: BillingCheckoutAttemptRecord; claimed: boolean; selectionMatches: boolean }> {
   if (!transactionAlreadyOpen) {
-    return withAccountDeletionAdmission(db, record.clerkUserId, (trx) => claimCheckoutAttempt(trx, record, true));
+    return withAccountDeletionAdmission(db, record.clerkUserId, async (trx) => {
+      // Under the owner lock free admission also takes (ENG-520 launch guard).
+      await assertPaidCheckoutAllowed(trx, record.clerkUserId);
+      return claimCheckoutAttempt(trx, record, true);
+    });
   }
   await db.ready;
   const row: BillingCheckoutAttemptsTable = {
@@ -202,6 +213,8 @@ export async function claimCardTrialCheckoutAttempt(
 ): Promise<{ attempt: BillingCheckoutAttemptRecord; claimed: boolean; selectionMatches: boolean }> {
   await db.ready;
   return withAccountDeletionAdmission(db, record.clerkUserId, async (trx) => {
+    // Under the owner lock free admission also takes, before any write (ENG-520 launch guard).
+    await assertPaidCheckoutAllowed(trx, record.clerkUserId);
     await trx.executor
       .insertInto('billing_trial_accounts')
       .values({
@@ -337,6 +350,22 @@ export async function finalizeCheckoutAttempt(
     && existing.checkout_url === checkoutUrl;
 }
 
+/**
+ * Called under the checkout owner lock. Lock the row before using the existing
+ * abandonment path so a concurrent session attachment either wins first or
+ * observes the abandonment and never hands out its URL.
+ */
+export async function abandonExpiredUnattachedCheckout(
+  db: PlatformDB, clerkUserId: string, runtimeSlot: string, at: Date,
+): Promise<void> {
+  const stale = await db.executor.selectFrom('billing_checkout_attempts').select('id')
+    .where('clerk_user_id', '=', clerkUserId).where('runtime_slot', '=', runtimeSlot)
+    .where('status', '=', 'creating').where('stripe_session_id', 'is', null)
+    .where('created_at', '<', unattachedCheckoutExpiryCutoff(at))
+    .forUpdate().executeTakeFirst();
+  if (stale) await abandonCreatingCheckoutAttempt(db, stale.id, at.toISOString());
+}
+
 export async function abandonCreatingCheckoutAttempt(
   db: PlatformDB,
   id: string,
@@ -419,8 +448,8 @@ export async function getSettlingCheckoutAttempt(
   return row ? mapCheckoutAttempt(row) : undefined;
 }
 
-/** Resolves an open checkout attempt by Stripe session id. Only transitions
- * `open` rows so a later/duplicate webhook cannot rewrite a terminal state. */
+/** Resolves a checkout attempt by Stripe session id. Confirmed completion
+ * can supersede expiry. Once paid, expiry and duplicate completions are no-ops. */
 
 export async function resolveCheckoutAttempt(
   db: PlatformDB,
@@ -435,7 +464,7 @@ export async function resolveCheckoutAttempt(
       .updateTable('billing_checkout_attempts')
       .set({ status, resolved_at: resolvedAt })
       .where('stripe_session_id', '=', stripeSessionId)
-      .where('status', '=', 'open')
+      .where('status', 'in', status === 'paid' ? ['open', 'expired'] : ['open'])
       .returning('id')
       .executeTakeFirst();
     if (status === 'expired' && updated) {

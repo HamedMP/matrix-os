@@ -30,6 +30,8 @@ RUN echo "shamefully-hoist=true" > .npmrc
 # Copy postinstall helper before install (package.json postinstall references it)
 COPY scripts/fix-node-pty-perms.mjs scripts/fix-node-pty-perms.mjs
 COPY scripts/build-default-apps.mjs scripts/build-default-apps.mjs
+# Generates home/apps/_shared/office-engine (git-ignored) from packages/office/src.
+COPY scripts/sync-office-engine.mjs scripts/sync-office-engine.mjs
 COPY scripts/build-typescript.mjs scripts/build-typescript.mjs
 COPY scripts/install-hermes-matrix-skills.sh scripts/install-hermes-matrix-skills.sh
 COPY scripts/sync-matrix-agent-skills.sh scripts/sync-matrix-agent-skills.sh
@@ -146,7 +148,7 @@ RUN apk add --no-cache \
 RUN corepack enable && corepack prepare pnpm@10.6.2 --activate
 
 # AI coding CLIs. Codex advances only after both provider protocols are verified.
-ARG CODEX_VERSION=0.162.1
+ARG CODEX_VERSION=0.171.0
 ARG OPENCODE_AI_VERSION=latest
 ARG PI_CODING_AGENT_VERSION=1.6.0
 RUN npm install -g \

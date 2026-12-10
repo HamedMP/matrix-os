@@ -124,9 +124,6 @@ function LegacyProjectChatsView({ projectId, active }: { projectId: string; acti
     if (current.status !== "idle" || current.summary) return;
     void current.refresh().then(() => {
       const after = useCodingAgentWorkspace.getState();
-      if (after.notificationPreferencesStatus === "idle") {
-        void after.loadNotificationPreferences();
-      }
     });
   }, [runtimeScope]);
 

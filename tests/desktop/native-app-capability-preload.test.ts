@@ -17,7 +17,7 @@ const electron = vi.hoisted(() => {
       else Reflect.deleteProperty(globalThis, "window");
     }
   });
-  return { contextBridge: { exposeInMainWorld, executeInMainWorld }, ipcRenderer: { invoke: vi.fn() },
+  return { contextBridge: { exposeInMainWorld, executeInMainWorld }, ipcRenderer: { invoke: vi.fn(), on: vi.fn() },
     resetMainWorld: () => { mainWorld = {}; } };
 });
 vi.mock("electron", () => electron);
@@ -34,6 +34,14 @@ it.each([false, true])("advertises Browser setup only for a Browser-authorized n
   await import("../../desktop/src/preload/index.js");
   const [, bridge] = electron.contextBridge.exposeInMainWorld.mock.calls[0];
   expect(bridge.browserSetup).toBe(enabled ? true : undefined);
+});
+
+it.each([true, false])("listens for host theme presentations only in a native app view: %s", async bridged => {
+  // Fault: native apps never receive the Matrix theme, or the main window starts accepting it.
+  vi.spyOn(process, "argv", "get").mockReturnValue(["electron", ...(bridged ? ["--matrix-app-bridge"] : [])]);
+  await import("../../desktop/src/preload/index.js");
+  const channels = electron.ipcRenderer.on.mock.calls.map(([channel]) => channel);
+  expect(channels.includes("embed:studio-presentation")).toBe(bridged);
 });
 
 it("exposes shared app capabilities while reserving activity access for Resource Manager", async () => {
@@ -215,5 +223,38 @@ it("runs the real integration preload -> IPC -> authenticated gateway request ch
   expect(JSON.stringify(bridge)).not.toContain("host-only-token");
   generation++;
   await expect(bridge.integrations()).rejects.toThrow("App integrations are unavailable");
+  expect(fetchFn).toHaveBeenCalledTimes(5);
+});
+
+it("keeps a safe integration status from the gateway through IPC to the calendar adapter in the page world", async () => {
+  const { NativeAppBridge } = await import("../../desktop/src/main/embeds/native-app-bridge");
+  const { createNativeAppCapabilityRequester } = await import("../../desktop/src/main/embeds/native-app-capabilities");
+  const { createGoogleCalendarProvider } = await import("../../home/apps/_shared/office-accounts/calendar/index");
+  vi.spyOn(process, "argv", "get").mockReturnValue(["electron", "--matrix-app-bridge"]);
+  const statuses = [404, 409, 429, 403, 503];
+  const fetchFn = vi.fn(async () => Response.json({ error: "upstream secret for tenant-42" }, { status: statuses.shift() }));
+  const frame = {};
+  const event = { senderFrame: frame, sender: { id: 9, mainFrame: frame, getURL: () => "https://gateway.test/apps/calendar/", isDestroyed: () => false } };
+  const native = new NativeAppBridge({ authGeneration: () => 0, gatewayOrigin: () => "https://gateway.test", generate: vi.fn(), aiRequest: vi.fn(), request: vi.fn(), gatewayRequest: vi.fn(),
+    capabilityRequest: createNativeAppCapabilityRequester({ getGatewayOrigin: () => "https://gateway.test", getToken: () => "host-only-token", fetchFn }),
+    aiRoutesRequest: vi.fn() });
+  native.register(9, "calendar");
+  const handlers = new Map<string, (...args: unknown[]) => unknown>();
+  native.registerIpc({ handle: (channel, handler) => handlers.set(channel, handler as never) });
+  electron.ipcRenderer.invoke.mockImplementation(async (channel, input) => handlers.get(channel)!(event, input));
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  await import("../../desktop/src/preload/index.js");
+  const [name, matrixOS] = electron.contextBridge.exposeInMainWorld.mock.calls[0];
+  expect(name).toBe("MatrixOS");
+  expect(Object.hasOwn(matrixOS, "capabilityResults")).toBe(false);
+  const provider = createGoogleCalendarProvider({
+    account: { id: "google:owner@example.com", provider: "google", address: "owner@example.com", displayName: "Work" }, label: "Work", bridge: matrixOS,
+  });
+
+  for (const code of ["not_connected", "multiple_accounts", "rate_limited", "not_supported", "failed"]) {
+    const error = await provider.listCalendars().catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ name: "ProviderError", code });
+    expect((error as Error).message).not.toContain("tenant");
+  }
   expect(fetchFn).toHaveBeenCalledTimes(5);
 });

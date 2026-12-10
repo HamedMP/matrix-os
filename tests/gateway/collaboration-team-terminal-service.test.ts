@@ -79,7 +79,7 @@ describe("TeamTerminalService (spec 2710)", () => {
     const fixture = setup();
     const hub = createTerminalEventHub({ runtime: { listWorkspaces: async () => [] }, status: { get: async () => undefined, list: async () => new Map() } as never, autoStart: false });
     const frames: unknown[] = [];
-    hub.subscribe({ send: (frame) => frames.push(frame), close: vi.fn() });
+    hub.subscribe({ send: (frame) => frames.push(frame), close: vi.fn(), includeTeam: true });
     await hub.tick();
     const stop = fixture.service.onOwnerEntries((entries) => hub.publishTeam(entries));
     fixture.observer().joined({ scopeId, connectionId: "c1", actorId: "user_yuhan", role: "editor", ownerId: "user_owner" });

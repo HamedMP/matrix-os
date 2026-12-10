@@ -7,19 +7,9 @@ import { useConnection } from "../../stores/connection";
 
 let manager: AttachManager | null = null;
 
-// The Terminal window registers factories for terminals that are not gateway
-// sockets (local ones, and teammates' shared ones). Sessions are matched by
-// name prefix; a handful of kinds exist, so the registry is small and capped.
 type SocketFactory = (sessionName: string, events: ShellSocketEvents) => SocketControl;
 const MAX_ALTERNATE_SOCKETS = 4;
 const alternateSockets = new Map<string, SocketFactory>();
-let legacyPrefix: string | null = null;
-
-export function setAlternateTerminalSockets(factory: { prefix: string; create: SocketFactory } | null): void {
-  if (legacyPrefix) alternateSockets.delete(legacyPrefix);
-  legacyPrefix = factory?.prefix ?? null;
-  if (factory) alternateSockets.set(factory.prefix, factory.create);
-}
 
 /** Adds sockets for one more session prefix; the returned function removes them. */
 export function registerAlternateTerminalSockets(prefix: string, create: SocketFactory): () => void {
@@ -28,7 +18,35 @@ export function registerAlternateTerminalSockets(prefix: string, create: SocketF
   return () => { if (alternateSockets.get(prefix) === create) alternateSockets.delete(prefix); };
 }
 
+let localSockets: {
+  prefix: string;
+  create: SocketFactory;
+  /** The source repaints the whole terminal on attach (herdr-core does). */
+  repaintsOnAttach?: boolean;
+} | null = null;
+
+// How many mounted consumers registered the current factory (Studio's terminals and
+// the Terminal window can both be mounted): it stays until the last one unregisters.
+let alternateSocketUsers = 0;
+
+/** Registers the local-terminal socket factory (`null` unregisters once). */
+export function setAlternateTerminalSockets(factory: typeof localSockets): void {
+  if (factory) {
+    alternateSocketUsers = localSockets === factory ? alternateSocketUsers + 1 : 1;
+    localSockets = factory;
+    return;
+  }
+  alternateSocketUsers = Math.max(0, alternateSocketUsers - 1);
+  if (alternateSocketUsers === 0) localSockets = null;
+}
+
+/** herdr-core repaints the whole terminal on attach: no saved screen is drawn under its paint. */
+function repaintsOnAttach(sessionName: string): boolean {
+  return localSockets?.repaintsOnAttach === true && sessionName.startsWith(localSockets.prefix);
+}
+
 function createSocket(sessionName: string, events: ShellSocketEvents, chatId?: string): SocketControl {
+  if (localSockets && sessionName.startsWith(localSockets.prefix)) return localSockets.create(sessionName, events);
   for (const [prefix, create] of alternateSockets) {
     if (sessionName.startsWith(prefix)) return create(sessionName, events);
   }
@@ -43,7 +61,7 @@ function createSocket(sessionName: string, events: ShellSocketEvents, chatId?: s
 }
 
 export function getAttachManager(): AttachManager {
-  manager ??= new AttachManager({ createSocket });
+  manager ??= new AttachManager({ createSocket, repaintsOnAttach });
   return manager;
 }
 
@@ -59,7 +77,7 @@ const paneScreens = new Map<string, string>();
  * pane, at most 16 per tab) and disposes each with its pane.
  */
 export function createPaneAttachManager(): AttachManager {
-  return new AttachManager({ createSocket, sharedBuffers: paneScreens, bufferCacheCap: PANE_SCREENS_CAP });
+  return new AttachManager({ createSocket, sharedBuffers: paneScreens, bufferCacheCap: PANE_SCREENS_CAP, repaintsOnAttach });
 }
 
 

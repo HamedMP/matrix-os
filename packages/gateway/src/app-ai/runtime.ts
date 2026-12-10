@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod/v4";
 import { generateAppText } from "@matrix-os/kernel";
 import type { AiProviderSnapshotV3, ProviderSettingsSnapshot } from "@matrix-os/contracts";
-import { AppAiRequestSchema, AppAiRouteSelectionSchema, type AppAiRequest, type AppAiRoutes, type AppAiRoute, type AppAiRouteSelection } from "@matrix-os/contracts";
+import { MATRIX_BEDROCK_SOURCE_ID, AppAiInputSchema, AppAiRequestSchema, AppAiResultSchema, AppAiRouteSelectionSchema, isEffectiveBedrockModel, type AppAiInput, type AppAiResult, type AppAiRoutes, type AppAiRoute, type AppAiRouteSelection } from "@matrix-os/contracts";
 import { buildKernelCredentialLaunch, resolveKernelCredentialSources } from "../kernel-credentials.js";
 import type { MatrixFundedCredentialProvider } from "../funded-ai-credential-manager.js";
 import type { FundedAdmissionQueue } from "../funded-ai/admission-queue.js";
@@ -11,6 +11,7 @@ import { requireRequestPrincipal } from "../request-principal.js";
 import { MATRIX_INCLUDED_MODEL_IDS } from "../ai-providers/model-catalog.js";
 import { KernelModelSchema } from "../kernel-settings.js";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
+import { isTrustedFirstPartyApp } from "../app-capabilities/policy.js";
 import { createAppAiRoutes } from "./routes.js";
 import { appAiHarness, projectAppAiAuthorizationRoutes, routeSelection, sameAppAiRoute } from "./connected-routes.js";
 import type { NativeProviderProfileGuard } from "../ai-providers/native-provider-profile-guard.js";
@@ -23,11 +24,68 @@ import type { ChatGptPlanAuthority } from "../bots/chatgpt-plan.js";
 import { CHATGPT_PLAN_SOURCE, projectChatGptPlanAppRoutes } from "./chatgpt-plan-projection.js";
 import { generateChatGptPlanAppText } from "./chatgpt-plan-completion.js";
 import type { ProviderSnapshotReadOptions } from "../ai-providers/snapshot-read-options.js";
+/**
+ * Built-in gateway features that use app AI for the owner. A built-in is not an installed app: its
+ * grant lives under `builtIn` in the policy, never in `apps`, and only in-process gateway code can
+ * name it (`createAppAiRouteRuntime`). The app bridge identifies a caller by its app slug and checks
+ * `apps` only, so no installed app, whatever its slug, can present a built-in identity.
+ */
+export const BUILT_IN_APP_AI_IDS = ["brain", "brain-onboarding"] as const;
+export type BuiltInAppAiId = (typeof BUILT_IN_APP_AI_IDS)[number];
+/**
+ * Owner app-AI policy, `~/system/app-ai.json` (strict: an unknown key makes the whole file invalid
+ * and every grant fails closed):
+ *
+ *   {
+ *     "apps": ["notes", "games/chess"],   // installed apps (by slug) allowed to use app AI
+ *     "builtIn": { "brain": false, "brain-onboarding": true }, // independent, default-on grants
+ *     "route": { harnessId, accountId, accessSourceId, modelId },  // optional fixed route for all grantees
+ *     "model": "..."                      // optional legacy fixed model for apps (no route)
+ *   }
+ *
+ * `builtIn.brain` is Brain Ask. It is default-on: with no file, no `builtIn` section, or no `brain`
+ * key, Ask may use the owner's selected app-AI route. Only an explicit `false` revokes it, and it is
+ * re-read before every send. `apps` and `builtIn` are separate namespaces: `"brain"` in `apps`
+ * grants an installed app with that slug and nothing to Brain Ask; `builtIn.brain` grants Brain Ask
+ * and nothing to any app. A legacy `model` without `route` names no owner-selected route, so
+ * built-ins have none under it. `builtIn["brain-onboarding"]` controls Her independently.
+ *
+ * A future Settings writer must preserve installed-app grants when editing a built-in grant.
+ * Preserve an existing `apps` list (including an explicit empty list). For the first policy
+ * file, initialize `apps` from the effective first-party defaults before saving the override.
+ */
 const PolicySchema = z.strictObject({
     apps: z.array(AppAiRequestSchema.shape.app).max(100),
+    builtIn: z.partialRecord(z.enum(BUILT_IN_APP_AI_IDS), z.boolean()).optional(),
     model: KernelModelSchema.optional(),
     route: AppAiRouteSelectionSchema.optional(),
 });
+type AppAiPolicy = z.infer<typeof PolicySchema>;
+/** Who a grant is checked for: an installed app by slug, or a built-in by its reserved id. */
+type AppAiGrantee = { kind: "app"; app: string } | { kind: "builtIn"; id: BuiltInAppAiId };
+const appGrantee = (app: string): AppAiGrantee => ({ kind: "app", app });
+function builtInGrantee(id: BuiltInAppAiId): AppAiGrantee {
+    // Typed callers cannot pass anything else; an untyped one must not reach a grant by guessing.
+    if (!BUILT_IN_APP_AI_IDS.includes(id))
+        throw new Error("App AI access denied");
+    return { kind: "builtIn", id };
+}
+function isGranted(policy: AppAiPolicy, grantee: AppAiGrantee): boolean {
+    if (grantee.kind === "app")
+        return policy.apps.includes(grantee.app);
+    return BUILT_IN_APP_AI_IDS.includes(grantee.id) && policy.builtIn?.[grantee.id] !== false;
+}
+/**
+ * Shipped first-party apps whose assistants need app AI out of the box. They
+ * receive it only while no owner policy exists and only when the installed
+ * copy is the visible, non-imported first-party app; an owner-written
+ * system/app-ai.json is authoritative and can revoke it.
+ */
+const FIRST_PARTY_AI_DEFAULT_APPS = ["calendar", "docs", "sheets"] as const;
+async function firstPartyDefaultPolicy(homePath: string): Promise<z.infer<typeof PolicySchema>> {
+    const trusted = await Promise.all(FIRST_PARTY_AI_DEFAULT_APPS.map(async app => (await isTrustedFirstPartyApp(homePath, app)) ? [app] : []));
+    return { apps: trusted.flat() };
+}
 async function readPolicy(homePath: string) {
     const path = join(homePath, "system/app-ai.json");
     try {
@@ -35,7 +93,7 @@ async function readPolicy(homePath: string) {
     }
     catch (error) {
         if (error instanceof Error && (error as NodeJS.ErrnoException).code === "ENOENT")
-            return null;
+            return firstPartyDefaultPolicy(homePath);
         throw error;
     }
     const document = await readBoundedJsonFileWithIdentity(join(homePath, "system/app-ai.json"), 32768);
@@ -43,8 +101,9 @@ async function readPolicy(homePath: string) {
         throw new Error("Invalid app AI policy");
     return PolicySchema.parse(document.value);
 }
+/** The installed-app grant (`apps`), as the app bridge checks it. Never consults `builtIn`. */
 export async function isAppAiAllowed(homePath: string, app: string): Promise<boolean> {
-    return (await readPolicy(homePath))?.apps.includes(app) ?? false;
+    return isGranted(await readPolicy(homePath), appGrantee(app));
 }
 interface RuntimeOptions {
     lifecycle?: NonNullable<Parameters<typeof createAppAiRoutes>[0]>['lifecycle'];
@@ -64,8 +123,33 @@ interface RuntimeOptions {
     hermesCompletion?: ReturnType<typeof createHermesAppCompletion>;
     chatGptPlanSource?: () => { ownerId: string; authority: ChatGptPlanAuthority } | undefined;
 }
+/** Stable identity of one app-AI route: harness, account, access source and model. */
+export function appAiRouteId(route: AppAiRouteSelection): string {
+    return JSON.stringify([route.harnessId, route.accountId, route.accessSourceId, route.modelId]);
+}
+/** The route an app's AI call would use right now, as shown to its owner. */
+export interface AppAiResolvedRoute {
+    id: string;
+    /** Harness display name and model, e.g. "Matrix AI · <model>". No credential or account detail. */
+    label: string;
+    selection: AppAiRouteSelection;
+}
+/**
+ * In-process app AI for built-in gateway features that act for the owner (Brain Ask). No HTTP, no
+ * state. It serves built-in grants only (`builtIn` in the policy); an app slug is refused.
+ */
+export interface AppAiRouteRuntime {
+    /** The built-in's selected, available route; null when the owner turned it off or no such route. */
+    resolveRoute(builtIn: BuiltInAppAiId, signal: AbortSignal): Promise<AppAiResolvedRoute | null>;
+    /**
+     * Generates on the built-in's selected route only while it is still `routeId`, the id
+     * `resolveRoute` returned. Grant, selection and availability are re-read here and again before
+     * the prompt is sent; any difference throws and nothing is sent.
+     */
+    generateOnRoute(input: { builtIn: BuiltInAppAiId; routeId: string; prompt: string; revalidateSources?: () => Promise<boolean> }, signal: AbortSignal): Promise<AppAiResult>;
+}
 /** Owner app grant + exact live V3-derived route, rechecked after credentials/queue waits. */
-export function createRuntimeAppAiRoutes(options: RuntimeOptions) {
+function createAppAiCore(options: RuntimeOptions) {
     function selectedRoute(settings: ProviderSettingsSnapshot | undefined, canonical: AiProviderSnapshotV3 | undefined, policyRoute: AppAiRouteSelection | undefined, routes: AppAiRoute[]) {
         // A default is selected only by explicit owner policy or their exact V3
         // active route. There is no first-ready/cheapest/provider fallback.
@@ -95,10 +179,10 @@ export function createRuntimeAppAiRoutes(options: RuntimeOptions) {
         }
         return selected;
     }
-    async function catalog(app: string, signal: AbortSignal, intent?: { route?: AppAiRouteSelection; verify?: boolean }) {
+    async function catalog(grantee: AppAiGrantee, signal: AbortSignal, intent?: { route?: AppAiRouteSelection; verify?: boolean }) {
         signal.throwIfAborted();
         const policy = await readPolicy(options.homePath);
-        if (!policy?.apps.includes(app))
+        if (!isGranted(policy, grantee))
             throw new Error("App AI access denied");
         if (policy.model && !policy.route) return {settings:undefined,canonical:undefined,policy,routes:{routes:[],defaultRoute:null},allRoutes:[],sdkRoutes:[] as AppAiRouteSelection[]};
         let [settings, canonical] = await Promise.all([
@@ -124,8 +208,14 @@ export function createRuntimeAppAiRoutes(options: RuntimeOptions) {
             if (route.availability !== "available")
                 continue;
             if (route.accessSourceId === CHATGPT_PLAN_SOURCE) continue;
-            if (route.accessSourceId === "matrix_cloudflare" || route.accessSourceId === "matrix_included") {
-                if (!options.fundedCredentialProvider?.enabled || !managedReadiness.some(entry=>entry.accessSourceId===route.accessSourceId && entry.modelId===route.modelId && entry.availability==="available")) {
+            if (route.accessSourceId === "matrix_cloudflare" || route.accessSourceId === "matrix_included"
+                || route.accessSourceId === MATRIX_BEDROCK_SOURCE_ID) {
+                // App AI currently consumes non-streaming JSON; the Bedrock relay
+                // deliberately accepts only bounded streaming chat completions.
+                if (route.accessSourceId === MATRIX_BEDROCK_SOURCE_ID
+                    || isEffectiveBedrockModel(canonical, route.accessSourceId, route.modelId)
+                    || !options.fundedCredentialProvider?.enabled
+                    || !managedReadiness.some(entry=>entry.accessSourceId===route.accessSourceId && entry.modelId===route.modelId && entry.availability==="available")) {
                     route.availability = "unavailable";
                     route.readiness = "unavailable";
                     route.reason = "completion_unavailable";
@@ -181,7 +271,7 @@ export function createRuntimeAppAiRoutes(options: RuntimeOptions) {
                     if (sdkChecks.length >= 128) throw new Error("App AI catalog unavailable");
                     const modelIds = [...new Set(routes.routes.filter(entry=>entry.availability==="available" && piSettings?.harnesses.some(candidate=>candidate.id===entry.harnessId && candidate.harness==="pi" && candidate.route.providerId===piProviderId && piSettings.accessSources.some(source=>source.id===candidate.accessSourceId && source.kind==="harness_profile"))).map(entry=>entry.modelId))];
                     let models: string[] = [];
-                    try { models = await options.piSdkCompletion.probe({providerId:harness.route.providerId,modelIds,signal,revalidate:()=>isAppAiAllowed(options.homePath,app)}); }
+                    try { models = await options.piSdkCompletion.probe({providerId:harness.route.providerId,modelIds,signal,revalidate:async()=>isGranted(await readPolicy(options.homePath),grantee)}); }
                     catch (error) { signal.throwIfAborted();console.warn("[app-ai] Pi SDK discovery unavailable",error instanceof Error?error.name:"UnknownError"); }
                     check={providerId:harness.route.providerId,models};sdkChecks.push(check);signal.throwIfAborted();
                 }
@@ -205,22 +295,27 @@ export function createRuntimeAppAiRoutes(options: RuntimeOptions) {
         if (exact && !publicRoutes.some(entry=>sameAppAiRoute(entry,exact))) publicRoutes[publicRoutes.length>=128?127:publicRoutes.length]=exact;
         return { settings, canonical, policy, sdkRoutes, allRoutes:authorizedRoutes, routes: { routes:publicRoutes, defaultRoute: exact ? routeSelection(exact) : null } satisfies AppAiRoutes };
     }
-    async function connected(request: AppAiRequest, signal: AbortSignal) {
-        const initial = await catalog(request.app, signal, { route: request.route });
+    async function connected(grantee: AppAiGrantee, request: AppAiInput, signal: AbortSignal, expectedRouteId?: string,
+        revalidateSources: () => boolean | Promise<boolean> = () => true) {
+        const initial = await catalog(grantee, signal, { route: request.route });
         const route = request.route ?? initial.routes.defaultRoute;
         if (!route || !initial.allRoutes.some(entry => entry.availability === "available" && sameAppAiRoute(entry, route)))
             throw new Error("App AI route is unavailable");
+        // A caller that already showed its owner a route generates on that one or not at all.
+        if (expectedRouteId !== undefined && appAiRouteId(route) !== expectedRouteId)
+            throw new Error("App AI route changed");
         const revalidate = async () => {
-            const current = await catalog(request.app, signal, { route, verify: false });
+            const current = await catalog(grantee, signal, { route, verify: false });
             return (!current.policy.model || current.policy.route!==undefined) && (!current.policy.route || sameAppAiRoute(current.policy.route,route)) && current.allRoutes.some(entry => entry.availability === "available" && sameAppAiRoute(entry, route))
-                && (request.route !== undefined || current.routes.defaultRoute !== null && sameAppAiRoute(current.routes.defaultRoute, route));
+                && (request.route !== undefined || current.routes.defaultRoute !== null && sameAppAiRoute(current.routes.defaultRoute, route))
+                && await revalidateSources();
         };
         if (route.accessSourceId === "matrix_cloudflare" || route.accessSourceId === "matrix_included" || route.accessSourceId === "owner_anthropic_key")
             return generateApiAppText({ ...options, route, prompt: request.prompt, signal, revalidate });
         if (route.accessSourceId === CHATGPT_PLAN_SOURCE) {
             const source = options.chatGptPlanSource?.();
             if (!source || !options.ownerIds.includes(source.ownerId) || !initial.canonical) throw new Error("App AI source unavailable");
-            return generateChatGptPlanAppText({...source,app:request.app,route,canonical:initial.canonical,prompt:request.prompt,signal,revalidate});
+            return generateChatGptPlanAppText({...source,app:grantee.kind==="app"?grantee.app:grantee.id,route,canonical:initial.canonical,prompt:request.prompt,signal,revalidate});
         }
         if (!initial.settings)
             throw new Error("App AI route unavailable");
@@ -231,10 +326,10 @@ export function createRuntimeAppAiRoutes(options: RuntimeOptions) {
                 throw new Error("App AI account unavailable");
             // Native Settings probes refuse competing writer leases. Under our own
             // lease, durable owner intent and the direct CLI identity proof are used.
-            const guardedRevalidate = async () => {
+            const savedIntentUnchanged = async () => {
                 signal.throwIfAborted();
                 const policy = await readPolicy(options.homePath);
-                if (!policy?.apps.includes(request.app))
+                if (!isGranted(policy, grantee))
                     return false;
                 if (policy.model !== initial.policy.model || JSON.stringify(policy.route) !== JSON.stringify(initial.policy.route))
                     return false;
@@ -244,12 +339,22 @@ export function createRuntimeAppAiRoutes(options: RuntimeOptions) {
                 const selected = saved.harnesses.find(entry => entry.id === route.harnessId);
                 return selected?.enabled === true && selected.selectedAccountId === route.accountId && selected.accessSourceId === route.accessSourceId && selected.route.modelId === initial.settings!.harnesses.find(entry => entry.id === route.harnessId)?.route.modelId;
             };
+            // An implicit selection is the owner's active route. The harness's own saved settings
+            // stay valid after the owner switches to another harness, so the canonical active
+            // selection is read again under the lease, at every check before the prompt is sent.
+            const stillSelected = async () => {
+                if (request.route || initial.policy.route)
+                    return true;
+                const current = await options.providerSnapshotReader?.getSnapshot({ includeNativeAccountMetadata: false, includeNativeAccountUsage: false, signal });
+                return JSON.stringify(current?.active) === JSON.stringify(initial.canonical?.active);
+            };
+            const guardedRevalidate = async () => await savedIntentUnchanged() && await stillSelected() && await revalidateSources();
             return generateClaudeProfileAppText({ homePath: options.homePath, route, prompt: request.prompt, accountEmail: email, signal, profileGuard: options.nativeProfileGuard, revalidate: guardedRevalidate });
         }
         if (harness.harness === "hermes") {
             // Read both authoritative receipts immediately before credential proof;
             // earlier route projection can outlive the native five-second window.
-            const current = await catalog(request.app, signal, { route, verify: false });
+            const current = await catalog(grantee, signal, { route, verify: false });
             if (!current.settings || !current.canonical || current.policy.model !== initial.policy.model
                 || JSON.stringify(current.policy.route) !== JSON.stringify(initial.policy.route)
                 || !current.allRoutes.some(entry => entry.availability === "available" && sameAppAiRoute(entry, route))
@@ -260,7 +365,7 @@ export function createRuntimeAppAiRoutes(options: RuntimeOptions) {
             const guardedRevalidate = async () => {
                 signal.throwIfAborted();
                 const policy=await readPolicy(options.homePath);
-                if(!policy?.apps.includes(request.app) || policy.model!==initial.policy.model || JSON.stringify(policy.route)!==JSON.stringify(initial.policy.route)) return false;
+                if(!isGranted(policy, grantee) || policy.model!==initial.policy.model || JSON.stringify(policy.route)!==JSON.stringify(initial.policy.route)) return false;
                 const saved=await readSavedProviderSettingsConfiguration(join(options.homePath,"system/ai-providers/settings.json"));
                 const selected=saved ? saved.harnesses.find(entry=>entry.id===route.harnessId) : (await options.providerSettingsReader?.getSnapshot({includeNativeAccountMetadata:false,includeNativeAccountUsage:false,signal}))?.harnesses.find(entry=>entry.id===route.harnessId);
                 if(!selected || !("configuredEnabled" in selected ? selected.configuredEnabled ?? selected.enabled : selected.enabled) || selected.harness!=="hermes" || selected.selectedAccountId!==null || selected.accessSourceId!==route.accessSourceId || selected.route.providerId!==harness.route.providerId || selected.route.modelId!==initial.settings!.harnesses.find(entry=>entry.id===route.harnessId)?.route.modelId) return false;
@@ -270,7 +375,7 @@ export function createRuntimeAppAiRoutes(options: RuntimeOptions) {
                 }
                 return true;
             };
-            return options.hermesCompletion.generate({harness:refreshedHarness,source,canonical:current.canonical,prompt:request.prompt,signal,revalidate:guardedRevalidate});
+            return options.hermesCompletion.generate({harness:refreshedHarness,source,canonical:current.canonical,prompt:request.prompt,signal,revalidate:guardedRevalidate,revalidateSources});
         }
         if (harness.harness === "pi" && options.piSdkCompletion && initial.sdkRoutes.some(entry=>sameAppAiRoute(entry,route))) {
             // A writer lease makes public discovery refuse competing work. Under
@@ -279,7 +384,7 @@ export function createRuntimeAppAiRoutes(options: RuntimeOptions) {
             const guardedRevalidate = async () => {
                 signal.throwIfAborted();
                 const policy = await readPolicy(options.homePath);
-                if (!policy?.apps.includes(request.app) || policy.model!==initial.policy.model || JSON.stringify(policy.route)!==JSON.stringify(initial.policy.route)) return false;
+                if (!isGranted(policy, grantee) || policy.model!==initial.policy.model || JSON.stringify(policy.route)!==JSON.stringify(initial.policy.route)) return false;
                 const saved = await readSavedProviderSettingsConfiguration(join(options.homePath,"system/ai-providers/settings.json"));
                 const selected = saved ? saved.harnesses.find(entry=>entry.id===route.harnessId) : (await options.providerSettingsReader?.getSnapshot({includeNativeAccountMetadata:false,includeNativeAccountUsage:false,signal}))?.harnesses.find(entry=>entry.id===route.harnessId);
                 if (!selected || selected.enabled!==true || selected.selectedAccountId!==route.accountId || selected.accessSourceId!==route.accessSourceId || selected.route.providerId!==harness.route.providerId || selected.route.modelId!==initial.settings!.harnesses.find(entry=>entry.id===route.harnessId)?.route.modelId) return false;
@@ -287,12 +392,49 @@ export function createRuntimeAppAiRoutes(options: RuntimeOptions) {
                     const current = await options.providerSnapshotReader?.getSnapshot({includeNativeAccountMetadata:false,includeNativeAccountUsage:false,signal});
                     if (JSON.stringify(current?.active)!==JSON.stringify(initial.canonical?.active)) return false;
                 }
-                return true;
+                return revalidateSources();
             };
             return options.piSdkCompletion.generate({providerId:harness.route.providerId,modelId:route.modelId,prompt:request.prompt,signal,revalidate:guardedRevalidate});
         }
         throw new Error("App AI completion unavailable");
     }
+    return { catalog, connected };
+}
+export function createAppAiRouteRuntime(options: RuntimeOptions): AppAiRouteRuntime {
+    const { catalog, connected } = createAppAiCore(options);
+    return {
+        async resolveRoute(builtIn, signal) {
+            signal.throwIfAborted();
+            const grantee = builtInGrantee(builtIn);
+            const policy = await readPolicy(options.homePath);
+            // A legacy fixed-model policy names no route: it runs on the kernel credential, which
+            // is not an owner-selected app-AI route, so there is nothing to show or bind to.
+            if (!isGranted(policy, grantee) || policy.model && !policy.route)
+                return null;
+            // Generation intent: only the selected route is checked, exactly as generate() does.
+            const current = await catalog(grantee, signal, {});
+            const selected = current.routes.defaultRoute;
+            const route = selected && current.allRoutes.find(entry => entry.availability === "available" && sameAppAiRoute(entry, selected));
+            if (!route)
+                return null;
+            const selection = routeSelection(route);
+            return { id: appAiRouteId(selection), label: `${route.displayName} · ${route.modelId}`.slice(0, 120), selection };
+        },
+        async generateOnRoute(input, signal) {
+            const grantee = builtInGrantee(input.builtIn);
+            const request = AppAiInputSchema.parse({ prompt: input.prompt });
+            const lifecycle = options.lifecycle;
+            const bounded = lifecycle ? AbortSignal.any([signal, lifecycle.signal]) : signal;
+            bounded.throwIfAborted();
+            // No explicit route: the built-in's selected route is resolved again and every
+            // revalidation requires it to stay the selection; `routeId` pins it to the shown one.
+            const run = async () => AppAiResultSchema.parse(await connected(grantee, request, bounded, input.routeId, input.revalidateSources));
+            return lifecycle ? lifecycle.track(run) : run();
+        },
+    };
+}
+export function createRuntimeAppAiRoutes(options: RuntimeOptions) {
+    const { catalog, connected } = createAppAiCore(options);
     return createAppAiRoutes({
         lifecycle: options.lifecycle,
         authorizeOwner(context) {
@@ -304,17 +446,18 @@ export function createRuntimeAppAiRoutes(options: RuntimeOptions) {
                 return false;
             return isAppAiAllowed(options.homePath, app);
         },
-        async discover(app, signal) { return (await catalog(app, signal)).routes; },
+        // Every identity that arrives over the bridge is an app slug: it is checked against `apps` only.
+        async discover(app, signal) { return (await catalog(appGrantee(app), signal)).routes; },
         async authorizeSelection(request) {
             const policy=await readPolicy(options.homePath);
-            return Boolean(policy?.apps.includes(request.app) && (!request.route || (policy.route ? sameAppAiRoute(policy.route,request.route) : !policy.model)));
+            return Boolean(isGranted(policy, appGrantee(request.app)) && (!request.route || (policy.route ? sameAppAiRoute(policy.route,request.route) : !policy.model)));
         },
         async generate(request, signal) {
             const policy = await readPolicy(options.homePath);
-            if (!policy?.apps.includes(request.app))
+            if (!isGranted(policy, appGrantee(request.app)))
                 throw new Error("App AI access denied");
             if (request.route || policy.route || !policy.model)
-                return connected(request, signal);
+                return connected(appGrantee(request.app), request, signal);
             // Historical policies preserve the exact Claude model and credential path.
             const sources = await resolveKernelCredentialSources(options.homePath, process.env, options.fundedCredentialProvider);
             if (sources.selectedAccessSourceId === "matrix_included" && !MATRIX_INCLUDED_MODEL_IDS.some(model => model === policy.model))
@@ -324,7 +467,7 @@ export function createRuntimeAppAiRoutes(options: RuntimeOptions) {
             if (!launch.env)
                 throw new Error("App AI credentials unavailable");
             const current = await readPolicy(options.homePath);
-            if (!current?.apps.includes(request.app) || current.model !== policy.model || current.route)
+            if (!isGranted(current, appGrantee(request.app)) || current.model !== policy.model || current.route)
                 throw new Error("App AI policy changed");
             return generateAppText({ prompt: request.prompt, model: policy.model, env: launch.env,
                 signal: launch.fundedRunTimeoutMs ? AbortSignal.any([signal, AbortSignal.timeout(launch.fundedRunTimeoutMs)]) : signal });

@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @source "../../../../../packages/ui/src/desktop-top-bar.tsx";
 @source "../../../../../packages/ui/src/desktop-agent-inbox.tsx";
+@source "../../../../../packages/ui/src/agents";
 @source "../../../../../packages/ui/src/getting-started-pill.tsx";
 @source "../../../../../packages/ui/src/integrations";
 @source "../../../../../packages/ui/src/chat-import";
@@ -9,8 +10,10 @@
 @source "../../../../../packages/ui/src/chat-agents";
 @source "../../../../../packages/ui/src/collaboration";
 @source "../../../../../packages/ui/src/share";
+@source "../../../../../packages/ui/src/project-board";
 @source "../../../../../packages/ui/src/terminal-status-sidebar";
 @source "../../../../../packages/ui/src/terminal-agents";
+@source "../../../../../packages/ui/src/owned-computers";
 @import "@fontsource/inter/400.css";
 @import "@fontsource/inter/500.css";
 @import "@fontsource/instrument-sans/400.css";
@@ -21,12 +24,19 @@
 @import "@fontsource/jetbrains-mono/500.css";
 @import "./tokens.css";
 @import "@matrix-os/ui/onboarding-widget.css";
+@import "@matrix-os/ui/matrix-agent.css";
+@import "@matrix-os/ui/voice-settings.css";
 @import "@matrix-os/ui/get-started.css";
 @import "./brand-fonts.css";
 @import "@matrix-os/ui/chat-agents.css";
+@import "@matrix-os/ui/rabbits.css";
 @import "@matrix-os/ui/styles.css";
 @import "@matrix-os/ui/chat-composer.css";
 @import "@matrix-os/ui/chat-import.css";
+@import "@matrix-os/ui/studio.css";
+@import "@matrix-os/ui/schedules.css";
+@import "@matrix-os/ui/tasks.css";
+@import "@matrix-os/ui/source-control.css";
 
 @keyframes native-desktop-window-hide {
   from { opacity: 1; transform: translate3d(0, 0, 0); }

@@ -15,7 +15,8 @@
   "packageManager": "pnpm@10.33.4",
   "scripts": {
     "postinstall": "node scripts/fix-node-pty-perms.mjs",
-    "dev": "pnpm --filter '@matrix-os/observability' --filter '@matrix-os/brand' --filter '@matrix-os/kernel' build && pnpm --parallel --filter '@matrix-os/gateway' --filter '@matrix-os/proxy' --filter './shell' dev",
+    "dev": "node scripts/sync-office-engine.mjs && pnpm --filter '@matrix-os/observability' --filter '@matrix-os/brand' --filter '@matrix-os/kernel' build && pnpm --parallel --filter '@matrix-os/gateway' --filter '@matrix-os/proxy' --filter './shell' dev",
+    "office-engine:sync": "node scripts/sync-office-engine.mjs",
     "dev:infra": "pnpm node scripts/dev-local.mjs infra",
     "dev:infra:stop": "pnpm node scripts/dev-local.mjs stop",
     "dev:source": "pnpm node scripts/dev-local.mjs full",
@@ -28,11 +29,11 @@
     "dev:parity:status": "pnpm node scripts/dev-production-parity.mjs status",
     "dev:parity:logs": "pnpm node scripts/dev-production-parity.mjs logs",
     "dev:kernel": "pnpm --filter '@matrix-os/kernel' dev",
-    "dev:gateway": "pnpm --filter '@matrix-os/observability' --filter '@matrix-os/kernel' build && pnpm --filter '@matrix-os/gateway' dev",
+    "dev:gateway": "node scripts/sync-office-engine.mjs && pnpm --filter '@matrix-os/observability' --filter '@matrix-os/kernel' build && pnpm --filter '@matrix-os/gateway' dev",
     "dev:speech": "node scripts/dev-speech-stack.mjs",
     "dev:speech:fixture": "node --import=tsx scripts/dev-speech-fixture.ts",
     "dev:shell": "pnpm --filter '@matrix-os/observability' --filter '@matrix-os/brand' build && pnpm --filter './shell' dev",
-    "dev:mobile-shell": "pnpm --filter '@matrix-os/observability' build && pnpm --filter '@matrix-os/kernel' build && echo 'Mobile shell: http://localhost:3000/?launch=__terminal__' && (MATRIX_AUTH_ALLOW_INSECURE_DEV=1 pnpm --filter '@matrix-os/gateway' dev & E2E_TEST_BYPASS=1 NEXT_PUBLIC_E2E_TEST_BYPASS=1 pnpm --filter './shell' dev)",
+    "dev:mobile-shell": "node scripts/sync-office-engine.mjs && pnpm --filter '@matrix-os/observability' build && pnpm --filter '@matrix-os/kernel' build && echo 'Mobile shell: http://localhost:3000/?launch=__terminal__' && (MATRIX_AUTH_ALLOW_INSECURE_DEV=1 pnpm --filter '@matrix-os/gateway' dev & E2E_TEST_BYPASS=1 NEXT_PUBLIC_E2E_TEST_BYPASS=1 pnpm --filter './shell' dev)",
     "dev:desktop": "pnpm --filter desktop dev",
     "build:desktop": "pnpm --filter desktop build",
     "generate:desktop-dmg-background": "node scripts/generate-desktop-dmg-background.mjs",
@@ -52,6 +53,7 @@
     "docker:build": "docker compose --env-file .env.docker -f docker-compose.dev.yml build --no-cache",
     "cleanup:local-artifacts": "node scripts/cleanup-local-artifacts.mjs",
     "observability:posthog-alerts": "node scripts/observability/setup-posthog-alerts.mjs",
+    "observability:posthog-funnel": "node scripts/observability/setup-posthog-funnel.mjs",
     "spike:agent-sdk": "node scripts/spikes/agent-sdk-gateway/run.mjs",
     "release:enqueue-golden-snapshot": "node scripts/enqueue-golden-snapshot.mjs",
     "release-notes:validate": "node scripts/release-notes/validate.mjs",
@@ -78,14 +80,14 @@
     "preview:pair:qualify": "bun scripts/preview-pair/qualify.ts",
     "preview:pair:open": "bun scripts/preview-pair/launch.ts",
     "preview:pair:report": "bun scripts/preview-pair/control.ts report",
-    "preview:pair:stop": "bun scripts/preview-pair/control.ts stop"
+    "preview:pair:stop": "bun scripts/preview-pair/control.ts stop",
+    "prepare:mac-verification-support": "node scripts/release/prepare-mac-verification-support.mjs"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
       "better-sqlite3",
       "node-pty",
       "esbuild",
-      "electron",
       "sharp",
       "unrs-resolver",
       "@next/swc-linux-arm64-musl",
@@ -102,14 +104,9 @@
           "@types/react": "^19.2.14"
         }
       },
-      "eslint-config-next@16.2.3": {
-        "dependencies": {
-          "next": "16.4.6"
-        }
-      },
       "electron-vite@*": {
         "dependencies": {
-          "electron": "^41.0.3"
+          "electron": "45.4.1"
         }
       },
       "node-pty@*": {
@@ -141,10 +138,16 @@
           "vscode-languageserver-protocol": "3.17.5",
           "vscode-languageserver-types": "3.17.5"
         }
+      },
+      "eslint-config-next@16.4.1": {
+        "dependencies": {
+          "next": "16.4.6"
+        }
       }
     },
     "patchedDependencies": {
-      "app-builder-lib@26.15.3": "patches/app-builder-lib@26.15.3.patch"
+      "app-builder-lib@26.15.3": "patches/app-builder-lib@26.15.3.patch",
+      "nanoid@4.0.2": "patches/nanoid@4.0.2.patch"
     },
     "overrides": {
       "@earendil-works/pi-ai": "1.0.0",
@@ -154,9 +157,6 @@
       "git-diff@>=2.0.0 <2.0.7": "2.0.7",
       "dompurify@>=3.0.0 <3.4.17": "3.4.17",
       "proxy-addr@>=2.0.0 <2.0.8": "2.0.8",
-      "tar@>=7.0.0 <7.5.21": "7.5.21",
-      "protobufjs@>=7.0.0 <7.6.5": "7.6.5",
-      "@clerk/shared@>=3.0.0 <3.47.5": "3.47.5",
       "undici@>=6.0.0 <6.29.1": "6.29.1",
       "undici@>=7.0.0 <7.30.1": "7.30.1",
       "vitest@>=4.0.0 <4.1.12": "4.1.12",
@@ -208,7 +208,20 @@
       "@modelcontextprotocol/sdk>hono": "^4.13.11",
       "@modelcontextprotocol/sdk>@hono/node-server": "^1.19.15",
       "lodash@>=4.0.0 <4.18.1": "4.18.1",
-      "lodash-es@>=4.0.0 <4.18.1": "4.18.1"
+      "lodash-es@>=4.0.0 <4.18.1": "4.18.1",
+      "@clerk/shared@>=3.0.0 <3.47.7": "3.47.7",
+      "protobufjs@>=7.0.0 <7.6.6": "7.6.6",
+      "tar@>=7.0.0 <7.5.22": "7.5.22",
+      "kysely@>=0.28.0 <0.28.17": "0.28.17",
+      "@clerk/clerk-expo@>=2.0.0 <2.19.36": "2.19.36",
+      "http-cache-semantics@>=4.0.0 <4.3.0": "4.3.0",
+      "@tiptap/core@>=3.0.0 <3.30.5": "3.32.0",
+      "@tiptap/pm@>=3.0.0 <3.30.5": "3.32.0",
+      "electron@>=41.0.0 <41.10.6": "41.10.6",
+      "@tiptap/react>@tiptap/extension-bubble-menu": "3.32.0",
+      "@tiptap/react>@tiptap/extension-floating-menu": "3.32.0",
+      "@matrix-os/edge-router>wrangler": "4.149.0",
+      "@matrix-os/neo-worker>wrangler": "4.149.0"
     }
   },
   "devDependencies": {
@@ -226,8 +239,9 @@
     "chess.js": "1.4.0",
     "codex-fixture-ajv": "npm:ajv@6.15.0",
     "drizzle-orm": "^0.45.2",
+    "fast-check": "^4.11.0",
     "fflate": "0.8.3",
-    "hono": "^4.12.25",
+    "hono": "^4.13.11",
     "lexical": "0.41.0",
     "lucide-react": "^0.563.0",
     "react": "^19.2.6",

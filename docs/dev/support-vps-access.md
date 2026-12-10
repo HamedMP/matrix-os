@@ -58,3 +58,36 @@ failure, correct prerequisites or the root-owned source, and rerun the helper
 as root before testing a fresh login. Do not relax account ownership or replace
 the key with a root/customer key. Existing customer VPSes are never modified
 by the new provisioning path.
+
+## Machines provisioned before the support login
+
+A host bundle built with `MATRIX_SUPPORT_SSH_PUBLIC_KEY` installs the login on a
+platform-managed VPS that never had it, without a reboot. The release workflow
+reads the key from the repository variable of the same name; while it is unset,
+bundles carry an empty key and the step does nothing. The variable may hold the
+`.pub` file as written by `ssh-keygen`: the build drops its final line break but
+still rejects a second key.
+
+Before it installs anything, or resumes an unfinished attempt, the VPS asks the
+platform which key it authorizes now (`GET /vps/<machine-id>/support-key`,
+authenticated with the machine's own `UPGRADE_TOKEN`). It installs the bundled
+key only when it matches that answer exactly, so an older release cannot bring
+back a rotated-out key. When the answer differs, or the platform authorizes no
+key, nothing is installed and the step is retried on a later update. An
+unfinished attempt that had already authorized a different key has that key, its
+source and its sudo rule removed. When the platform cannot be reached or answers
+anything unexpected, nothing changes.
+
+`matrix-ensure-support-login` runs as root during the update and records its
+result in `/etc/matrix/support/login-repair-state`:
+
+- `done`: the login was installed or already existed. Later updates leave it
+  alone, so a login that was removed afterwards stays removed.
+- `pending`: an attempt failed. The update itself continues, and the next update
+  tries again.
+
+Self-hosted computers are always skipped. Once the variable is set, every
+managed machine that installs such a release is repaired, including machines
+that update automatically. Verify on a disposable VPS and one reviewed machine
+before promoting the release to `stable`, and test a fresh `matrix-support`
+login after each reviewed deploy.

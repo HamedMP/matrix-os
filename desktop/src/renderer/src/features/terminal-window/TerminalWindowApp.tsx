@@ -3,6 +3,7 @@
 // terminal by status on the left, the terminal on screen on the right.
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Toaster } from "sonner";
+import { Button } from "@matrix-os/ui";
 import { SquareTerminal, X } from "lucide-react";
 import type { MatrixComputer } from "@matrix-os/contracts";
 import { invoke } from "../../lib/operator";
@@ -14,18 +15,22 @@ import { DesktopTerminalAgentLogo } from "../terminal/DesktopTerminalAgentLogo";
 import { TERMINAL_AGENT_OPTIONS, type TerminalAgentId } from "../terminal/terminal-agent-options";
 import type { TerminalSidebarRow } from "@matrix-os/ui/terminal-status-sidebar";
 import type { TerminalMachinesState } from "./use-terminal-machines";
-import { localSessionName, type LocalTerminalsNotice, type LocalTerminalsState } from "./use-local-terminals";
+import { localSessionName, type LocalTerminalsState } from "./use-local-terminals";
+import { LOCAL_CREATE_FAILURE, LOCAL_NOTICE } from "./local-terminal-notices";
 import { LocalTerminalAttention } from "./LocalTerminalAttention";
-import { TerminalWindowSidebar, type SidebarMachine } from "./TerminalWindowSidebar";
+import { TerminalWindowSidebar, filterRows, type SidebarMachine } from "./TerminalWindowSidebar";
 import { CloseTerminalDialog, RenameTerminalDialog, TerminalPicker } from "./TerminalWindowDialogs";
 import { useTerminalWindow, type TerminalWindowView } from "./use-terminal-window";
-import { isTerminalWindowShortcut } from "../../../../shared/terminal-window";
 import { computerMachineId, localRowKey, sshMachineId, terminalRowTarget } from "./use-terminal-status";
 import { AddMachineDialog, RemoveMachineDialog } from "./AddMachineDialog";
-import type { LocalMachine } from "../../../../shared/local-terminals";
+import { compareCoreVersions, LOCAL_TERMINAL_VERSION, type LocalMachine } from "../../../../shared/local-terminals";
 import { TerminalPaneTree, type PaneInfo } from "./TerminalPaneTree";
 import { TerminalTabBar, type ActiveSpaceChip } from "./TerminalTabBar";
+import { TerminalOverview } from "./TerminalOverview";
+import { useTerminalPreviews } from "./use-terminal-previews";
 import { defaultSpaceColor, spaceId } from "./SidebarSpaces";
+import { createFailureText } from "./computer-terminals";
+import { computerSpaceGroup } from "./spaces-filter";
 import { terminalRefKey } from "../../lib/terminal-workspaces";
 import type { PaneTab } from "@matrix-os/ui/terminal-pane-tree";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
@@ -49,13 +54,6 @@ const AVAILABILITY_COLOR: Record<MatrixComputer["availability"], string> = {
   starting: "var(--color-warning)",
   unavailable: "var(--text-tertiary, var(--color-muted-foreground))",
 };
-const LOCAL_NOTICE: Record<Exclude<LocalTerminalsNotice, null>, string> = {
-  "create-failed": "Couldn't start a terminal. Try again.",
-  "create-rate-limited": "Too many terminals started at once. Try again in a moment.",
-  "rename-failed": "Couldn't rename that terminal. Try again.",
-  "end-failed": "Couldn't end that terminal. Try again.",
-};
-
 const PANE_NOTICE = {
   "split-limit": "A tab holds at most 16 panes.",
   "split-failed": "Couldn't start a terminal for the new pane. Try again.",
@@ -135,20 +133,54 @@ const SSH_STATE_COLOR: Record<LocalMachine["state"], string> = {
 };
 
 /** What to do about an ssh machine the core cannot use now: log in or check its key in a terminal, or dial again. */
-function SshMachineStatus({ machine, view }: { machine: LocalMachine; view: TerminalWindowView }) {
-  if (machine.state === "connected" || machine.state === "connecting") return null;
+/** The line under a machine about its core: why the last update did not run, or how old it is. */
+function coreStatusText(state: { unsupported: boolean; changed: boolean; failed: boolean; version?: string }): string {
+  if (state.unsupported) return "Not updated: this SSH connection cannot safely update the core. Update it on the machine.";
+  if (state.changed) return "Not updated: this name now belongs to a different machine. Check it, then try again.";
+  if (state.failed) return "Couldn't update its core.";
+  return `Its core is ${state.version}; this app has ${LOCAL_TERMINAL_VERSION}.`;
+}
+
+/** The machine's core is older than the app's: offer to bring it up to date (spec 2706 layer 8). */
+function MachineCoreStatus({ machine, view }: { machine: LocalMachine; view: TerminalWindowView }) {
+  const busy = view.ssh.coreBusy.includes(machine.name);
+  const failed = view.ssh.coreFailed.includes(machine.name);
+  const changed = view.ssh.coreChanged.includes(machine.name);
+  const unsupported = view.ssh.coreUnsupported.includes(machine.name);
+  const older = machine.version ? (compareCoreVersions(machine.version, LOCAL_TERMINAL_VERSION) ?? 0) < 0 : false;
+  if (!busy && !failed && !older) return null;
   return (
+    <div role="status" className="flex flex-wrap items-center gap-1.5 px-3 pb-1.5 pl-9 text-[12px]">
+      {busy ? <span>Updating its core…</span> : (
+        <>
+          <span>{coreStatusText({ unsupported, changed, failed, version: machine.version })}</span>
+          <Button type="button" variant="secondary" size="sm" onClick={() => { void view.ssh.update(machine); }}>
+            {failed ? "Try again" : "Update core"}
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function SshMachineStatus({ machine, view }: { machine: LocalMachine; view: TerminalWindowView }) {
+  if (machine.state === "connected" || machine.state === "connecting") return <MachineCoreStatus machine={machine} view={view} />;
+  // A failed core update stays visible next to the connection actions.
+  return (
+    <>
+    <MachineCoreStatus machine={machine} view={view} />
     <div role="status" className="flex flex-wrap items-center gap-1.5 px-3 pb-1.5 pl-9">
       <button type="button" className={buttonClass} style={outlined} onClick={() => { void view.openMachineLogin(machine.name); }}>Open in terminal</button>
       {view.sshLoginFailed === machine.name ? <span role="alert" className="text-[12px]">Couldn't open a terminal. Try again.</span> : null}
       <button type="button" className={buttonClass} style={outlined} onClick={() => { void view.ssh.connect(machine.name); }}>Retry</button>
     </div>
+    </>
   );
 }
 
 function sidebarMachines(view: TerminalWindowView, onRemove: (name: string) => void): SidebarMachine[] {
   const local: SidebarMachine = {
-    id: view.here.id, name: view.here.name, kind: "local", detail: "Terminals on this device",
+    id: view.here.id, name: view.here.name, kind: "local", group: "this", detail: "Terminals on this device",
     available: view.local.state.status === "ready" || view.local.state.status === "loading",
     status: <LocalStatus state={view.local.state} onRetry={view.local.retry} />,
   };
@@ -157,6 +189,7 @@ function sidebarMachines(view: TerminalWindowView, onRemove: (name: string) => v
     // Led by its own name; the kind (Main, Preview, Additional) is the detail.
     name: computer.handle,
     kind: "computer",
+    group: computerSpaceGroup(computer),
     // An available computer whose stream has not connected says so, instead of looking empty.
     detail: `${computer.label} · ${computer.availability === "available" && !view.status.states[computer.runtimeSlot]?.connected
       ? "Connecting…" : AVAILABILITY_LABEL[computer.availability]}`,
@@ -169,14 +202,15 @@ function sidebarMachines(view: TerminalWindowView, onRemove: (name: string) => v
       // A refused credential or an unreachable computer, from starting a terminal there.
       ? { status: <ComputerFailure reason={(view.cloud.terminals[computer.runtimeSlot] as { reason: "reconnect" | "unavailable" }).reason}
           onRetry={() => { void view.cloud.load(computer.runtimeSlot); }} /> }
-      : view.cloud.createFailed === computer.runtimeSlot
-        ? { status: <p role="alert" className="px-3 pb-1 text-[12px]">Couldn't start a terminal. Try again.</p> } : {}),
+      : view.cloud.createFailed?.slot === computer.runtimeSlot
+        ? { status: <p role="alert" className="px-3 pb-1 text-[12px]">{createFailureText(view.cloud.createFailed.failure)}</p> } : {}),
   }));
   const ssh = (view.ssh.state.status === "ready" ? view.ssh.state.machines : []).map((machine): SidebarMachine => ({
     id: sshMachineId(machine.name),
     name: machine.name,
     kind: "ssh",
-    detail: `${machine.target} · ${SSH_STATE_LABEL[machine.state]}`,
+    group: "additional",
+    detail: `${machine.target} · ${SSH_STATE_LABEL[machine.state]}${machine.version ? ` · core ${machine.version}` : ""}`,
     dotColor: SSH_STATE_COLOR[machine.state],
     available: true,
     onCreate: () => view.createLocal({ machine: machine.name }),
@@ -204,8 +238,9 @@ function EmptyPane({ signedIn }: { signedIn: boolean }) {
  * streams live, not only the focused one. Disposed with its pane.
  */
 // Memoized: the window redraws on every status event, and a terminal must not redraw with it.
-const PaneTerminal = memo(function PaneTerminal({ sessionName, focused, findRequest, onPaneAction }: {
-  sessionName: string; focused: boolean; findRequest: number; onPaneAction(action: TerminalPaneAction): void;
+const PaneTerminal = memo(function PaneTerminal({ sessionName, snapshotKey, focused, findRequest, onPaneAction, reservedKeys }: {
+  sessionName: string; snapshotKey: string; focused: boolean; findRequest: number; onPaneAction(action: TerminalPaneAction): void;
+  reservedKeys(event: KeyboardEvent): boolean;
 }) {
   const [manager, setManager] = useState<AttachManager | null>(null);
   useEffect(() => {
@@ -215,8 +250,8 @@ const PaneTerminal = memo(function PaneTerminal({ sessionName, focused, findRequ
     return () => created.dispose();
   }, []);
   if (!manager) return null;
-  return <TerminalView sessionName={sessionName} attachManager={manager} active focused={focused} findRequest={findRequest}
-    onPaneAction={onPaneAction} reservedKeys={isTerminalWindowShortcut}
+  return <TerminalView sessionName={sessionName} snapshotKey={snapshotKey} attachManager={manager} active focused={focused} findRequest={findRequest}
+    onPaneAction={onPaneAction} reservedKeys={reservedKeys}
     // The pane header holds the pane buttons, so the terminal's own controls bar is not repeated.
     controlsHost={null} />;
 });
@@ -308,8 +343,11 @@ function Panes({ view, tab, team, onShare }: { view: TerminalWindowView; tab: Pa
         // A session change remounts each pane so it attaches again with the new credentials.
         return (
           <>
-            <PaneTerminal key={`${sessionName}|${view.cloud.attachEpoch}`} sessionName={sessionName} focused={focused}
-              findRequest={view.findRequestFor(leaf.terminal)} onPaneAction={paneAction} />
+            {/* Not focused while the overview covers it, so uncovering hands the keyboard back without reattaching. */}
+            {/* A Herdr terminal has the same session name on every computer: its saved screen is kept per row. */}
+            <PaneTerminal key={`${leaf.terminal}|${view.cloud.attachEpoch}`} sessionName={sessionName} snapshotKey={leaf.terminal}
+              focused={focused && !view.overview.open}
+              findRequest={view.findRequestFor(leaf.terminal)} onPaneAction={paneAction} reservedKeys={view.reservedKeys} />
             {ended && leaf.terminal === view.selectedKey ? <EndedNotice title={ended.title} onClose={view.dismissEndedLocal} /> : null}
           </>
         );
@@ -358,6 +396,8 @@ export default function TerminalWindowApp() {
   const machines = useMemo(() => sidebarMachines(view, setRemoving), [view]);
   const rowsByKey = useMemo(() => new Map(view.status.rows.map((row) => [row.key, row])), [view.status.rows]);
   const { prefs } = view.sidebar;
+  const overviewRows = useMemo(() => filterRows(view.status.rows, prefs.filter), [prefs.filter, view.status.rows]);
+  const previews = useTerminalPreviews({ rows: overviewRows, enabled: view.overview.open, api: view.cloud.api });
   const activeSpace = useMemo<ActiveSpaceChip | null>(() => {
     const filter = prefs.filter;
     if (!filter) return null;
@@ -377,7 +417,9 @@ export default function TerminalWindowApp() {
   useEffect(() => { document.title = "Terminal"; }, []);
 
   const failed = view.local.notice ?? view.computerNotice;
-  const noticeText = failed ? LOCAL_NOTICE[failed] : view.panes.notice ? PANE_NOTICE[view.panes.notice] : null;
+  const noticeText = failed === "create-failed" && view.local.notice === "create-failed" && view.local.createFailure
+    ? LOCAL_CREATE_FAILURE[view.local.createFailure]
+    : failed ? LOCAL_NOTICE[failed] : view.panes.notice ? PANE_NOTICE[view.panes.notice] : null;
   const notice = noticeText ? <p role="alert" className="px-2 py-1 text-[12px]">{noticeText}</p> : null;
   return (
     <div className="ph-no-capture flex h-screen w-screen flex-col" style={{ background: "var(--bg-app)", color: "var(--text-primary, var(--color-foreground))" }}>
@@ -427,11 +469,26 @@ export default function TerminalWindowApp() {
           onResize={view.sidebar.setWidth}
           notices={notice}
           onAddMachine={view.local.state.status === "ready" ? () => setAdding(true) : undefined}
+          hiddenSpaceGroups={prefs.hiddenSpaceGroups} onToggleSpaceGroup={view.sidebar.toggleSpaceGroup}
+          previewsOpen={view.previewsOpen} onTogglePreviews={view.togglePreviews}
+          spacesQuery={view.spacesQuery} onSpacesQuery={view.setSpacesQuery}
         />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <TerminalTabBar space={activeSpace} tabs={view.tabs} selectedKey={view.selectedKey} row={(key) => rowsByKey.get(key)}
+          <TerminalTabBar space={activeSpace} overview={{ open: view.overview.open, onToggle: view.overview.toggle }} tabs={view.tabs} selectedKey={view.selectedKey} row={(key) => rowsByKey.get(key)}
             icon={(row) => paneInfoFor(row, "Terminal").icon} onSelect={view.select} onClose={view.closeTab} onNew={view.newTerminal} />
-          <ActivePane view={view} team={team} onShare={setSharing} />
+          {/* The overview covers the panes instead of replacing them: their terminals stay attached and
+              keep their output (a finished terminal cannot be attached again), but take no input. */}
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col" inert={view.overview.open} data-covered={view.overview.open ? "" : undefined}>
+              <ActivePane view={view} team={team} onShare={setSharing} />
+            </div>
+            {view.overview.open ? (
+              <div className="absolute inset-0 flex min-h-0 min-w-0">
+                <TerminalOverview rows={overviewRows} previews={previews} selectedKey={view.selectedKey} now={view.now}
+                  spaceLabel={activeSpace?.label ?? null} onOpen={view.overview.openTerminal} onRename={view.rename} />
+              </div>
+            ) : null}
+          </div>
         </div>
       </div>
       <StatusBar view={view} />
@@ -439,7 +496,8 @@ export default function TerminalWindowApp() {
         onPick={(key) => { view.picker.close(); view.select(key); }} />
       <RenameTerminalDialog target={view.renaming} onRename={view.rename} onClose={() => view.setRenaming(null)} />
       <CloseTerminalDialog target={view.closing} onConfirm={view.close} onClose={() => view.setClosing(null)} />
-      <AddMachineDialog open={adding} onAdd={view.ssh.add} onOpenSsh={view.openSshLogin} loadPeers={view.ssh.tailscalePeers} onClose={() => setAdding(false)} />
+      <AddMachineDialog open={adding} onAdd={view.ssh.add} onOpenSsh={view.openSshLogin} loadPeers={view.ssh.tailscalePeers}
+        onInstall={view.ssh.install} onClose={() => setAdding(false)} />
       <RemoveMachineDialog name={removing} onConfirm={view.ssh.remove} onClose={() => setRemoving(null)} />
       <ShareTerminalDialog key={sharing?.terminalId ?? "closed"} target={sharing} platformHost={view.ready?.platformHost ?? null} team={team} onClose={() => setSharing(null)} />
     </div>

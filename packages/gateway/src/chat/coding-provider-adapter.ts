@@ -35,6 +35,7 @@ import { createAssistantTextStreamProjector, sanitizeAssistantText } from "./saf
 import { createAssistantCredentialEmitter } from "./assistant-credential-emitter.js";
 import { CodingChatStateSchema, recoveryState, recoverCodingRun, type CodingChatState } from "./coding-run-recovery.js";
 import { recordCodexRunnerLink } from "./send-timing.js";
+import { withMatrixMcpChatRun } from "./matrix-mcp-launch.js";
 import {
   CanonicalProviderRunEventSchema,
   parseCanonicalProviderRunInput,
@@ -79,13 +80,24 @@ function principal(ownerId: string) {
 function permissions(
   permissionMode: string,
   providerId: "codex" | "claude" | "opencode" | "pi",
+  setupDraft = false,
+  mode?: string,
 ): Pick<CreateAgentThreadRequest, "approvalPolicy" | "sandboxMode"> {
+  if (setupDraft) return { approvalPolicy: "never", sandboxMode: "read_only" };
   if (providerId === "pi" || providerId === "opencode") {
     if (permissionMode !== "supervised") {
       throw new Error(`Unsupported ${providerId === "pi" ? "Pi" : "OpenCode"} permission mode`);
     }
-    return { approvalPolicy: "on_request", sandboxMode: "read_only" };
+    // Supervised OpenCode and Pi ask the owner before shell and file changes
+    // (opencode-permissions.ts, pi-permissions.ts); Plan mode still changes nothing.
+    if (mode === "review") return { approvalPolicy: "on_request", sandboxMode: "read_only" };
+    return { approvalPolicy: "on_request", sandboxMode: "workspace_write" };
   }
+  if (!["full_access", "auto", "auto_accept_edits", "supervised"].includes(permissionMode)) {
+    throw new Error("Unsupported canonical coding Provider permission mode");
+  }
+  // Plan mode plans first and asks before changing anything: read-only whatever access the chat has saved.
+  if (mode === "review") return { approvalPolicy: "on_request", sandboxMode: "read_only" };
   if (permissionMode === "full_access") return { approvalPolicy: "never", sandboxMode: "full_access" };
   if (permissionMode === "auto" || permissionMode === "auto_accept_edits") {
     return { approvalPolicy: "on_failure", sandboxMode: "workspace_write" };
@@ -163,6 +175,9 @@ function normalizeEvent(
       status: status === "waiting" ? "running" : status === "unknown" ? "partial" : status,
     })];
   }
+  // OpenCode reports finished tools, start and end together: its own times date the steps (bounded to the run
+  // by the orchestrator). Live-streaming providers keep receipt time.
+  const observed = providerId === "opencode" ? { observedAt: event.occurredAt } : {};
   if (event.type === "tool.started") {
     const toolActivity = {
       ...projectCodingActivity(event),
@@ -182,11 +197,13 @@ function normalizeEvent(
       ...(toolActivity.preview ? { preview: toolActivity.preview, previewKind: toolActivity.previewKind } : {}),
       ...(toolActivity.detail ? { detail: toolActivity.detail } : {}),
       ...(toolActivity.protectedPreview ? { protectedPreview: toolActivity.protectedPreview } : {}),
+      ...observed,
     } : {
       type: "tool.progress",
       toolCallId: event.toolCallId,
       label: toolActivity.label,
       status: "running",
+      ...observed,
     })];
   }
   if (event.type === "tool.output") {
@@ -216,11 +233,13 @@ function normalizeEvent(
       ...(toolActivity.preview ? { preview: toolActivity.preview, previewKind: toolActivity.previewKind } : {}),
       ...(toolActivity.detail ? { detail: toolActivity.detail } : {}),
       ...(toolActivity.protectedPreview ? { protectedPreview: toolActivity.protectedPreview } : {}),
+      ...observed,
     } : {
       type: "tool.progress",
       toolCallId: event.toolCallId,
       label: toolActivity?.label ?? "Tool",
       status: event.outcome === "success" ? "completed" : event.outcome,
+      ...observed,
     })];
   }
   if (event.type === "terminal.bound") {
@@ -284,6 +303,10 @@ function normalizeEvent(
         recoveryActions: ["retry"],
         },
       ),
+      // Codex's typed `usageLimitExceeded` is the only verified account limit here; it names no window or reset.
+      // OpenCode and Pi runners report every failure as `provider_run_failed`: they attest no account limit.
+      ...(providerId === "codex" && event.error.code === "agent_usage_limit"
+        ? { accountLimit: { window: "unknown", resetsAt: null } } : {}),
     })];
   }
   if (event.type === "thread.completed") {
@@ -540,7 +563,9 @@ export function createCanonicalCodingChatProviderAdapter(options: {
       let releaseSteerRun: (() => void) | undefined;
       const browserAttempt = browsers.open(input);
       const { routine, endRoutineSource } = openRoutineSource(input, inbox);
-      const withSource = <T>(work: () => T) => routine ? routine.withContext(() => browserAttempt.withContext(work)) : browserAttempt.withContext(work);
+      // A Core MCP grant issued while this run launches is bound to this chat (memory switch, sharing).
+      const withSource = <T>(work: () => T) => withMatrixMcpChatRun({ ownerId: input.owner.ownerId, chatId: input.chatId },
+        () => routine ? routine.withContext(() => browserAttempt.withContext(work)) : browserAttempt.withContext(work));
       let sink: { dispose(): void } | undefined;
       try {
         sink = options.threads.registerEventSink((published) => {
@@ -572,7 +597,7 @@ export function createCanonicalCodingChatProviderAdapter(options: {
           mode,
           model: input.selection.model,
           modelOptions: chatModelOptions(input, options.providerId),
-          ...permissions(input.permissionMode, options.providerId),
+          ...permissions(input.permissionMode, options.providerId, Boolean(input.context?.projectSetupDraft), mode),
           attachments: attachments(input),
           clientRequestId: requestId,
         }));
@@ -614,7 +639,7 @@ export function createCanonicalCodingChatProviderAdapter(options: {
       }
     },
     async *resume(inputValue) {
-      const { input } = validate(inputValue);
+      const { input, mode } = validate(inputValue);
       const state = CodingChatStateSchema.parse(input.resumeState);
       const targetThreadId = state.conversationId;
       const inbox = new ThreadEventInbox(input.signal);
@@ -624,7 +649,9 @@ export function createCanonicalCodingChatProviderAdapter(options: {
       let restartFresh = false;
       const browserAttempt = browsers.open(input);
       const { routine, endRoutineSource } = openRoutineSource(input, inbox);
-      const withSource = <T>(work: () => T) => routine ? routine.withContext(() => browserAttempt.withContext(work)) : browserAttempt.withContext(work);
+      // A Core MCP grant issued while this run launches is bound to this chat (memory switch, sharing).
+      const withSource = <T>(work: () => T) => withMatrixMcpChatRun({ ownerId: input.owner.ownerId, chatId: input.chatId },
+        () => routine ? routine.withContext(() => browserAttempt.withContext(work)) : browserAttempt.withContext(work));
       let sink: { dispose(): void } | undefined;
       try {
         sink = options.threads.registerEventSink((published) => {
@@ -638,7 +665,7 @@ export function createCanonicalCodingChatProviderAdapter(options: {
           attachments: attachments(input),
           model: input.selection.model,
           modelOptions: chatModelOptions(input, options.providerId),
-          ...permissions(input.permissionMode, options.providerId),
+          ...permissions(input.permissionMode, options.providerId, Boolean(input.context?.projectSetupDraft), mode),
           clientRequestId: requestId,
         }));
         admittedTurnId = accepted.turnId;

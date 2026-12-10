@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -21,7 +22,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     try {
       await writeFile(temporary, updated, { flag: 'wx', mode: 0o644 });
       await rename(temporary, file);
-      try { await promisify(execFile)('/usr/sbin/nginx', ['-t'], { timeout: 10_000, maxBuffer: 4096 }); }
+      const bundled = '/usr/local/libexec/matrix-nginx/nginx';
+      try { await promisify(execFile)(existsSync(bundled) ? bundled : '/usr/sbin/nginx', ['-t'], { timeout: 10_000, maxBuffer: 4096 }); }
       catch (error) {
         await writeFile(temporary, source, { flag: 'wx', mode: 0o644 });
         await rename(temporary, file);

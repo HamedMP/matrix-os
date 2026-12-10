@@ -1,14 +1,21 @@
+import { TerminalThemeIdSchema } from "./terminal-themes.js";
+export * from "#notifications";
 export * from "#messaging-origin";
 export * from "#preview-pair";
-import { MatrixComputerRuntimeSlotSchema } from "#contract-primitives";
+import { MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema } from "#contract-primitives";
+import { OwnedMachineDisplayNameSchema } from "#owned-machine";
 export * from "#browser-chat-approval";
-export { MatrixComputerRuntimeSlotSchema } from "#contract-primitives";
-export { APP_CAPABILITY_CHANNEL, APP_CAPABILITY_TIMEOUT_MS, MAX_APP_CAPABILITY_BYTES, MAX_APP_BRIDGE_REPLY_BYTES, MAX_APP_RESPONSE_CHUNKS, MAX_APP_DATABASE_REPLY_BYTES, MAX_APP_DATABASE_REQUEST_BYTES, MAX_APP_KV_REQUEST_BYTES, appRuntimeSlugFromIdentity, appIntegrationReplyBytes, appCapabilityReplyBytes, AppIdentitySchema, AppCapabilityInputSchema, AppCapabilityRequestSchema, AppConnectedServiceSchema, AppCapabilitiesSchema, AppServiceDescriptionSchema, createAppCapabilityClient } from "#app-capabilities";
-export type { AppCapabilityInput, AppCapabilities, AppServiceDescription } from "#app-capabilities";
+export {
+  LocalComputerBootstrapIdentitySchema, LocalComputerOwnerIdSchema, LocalComputerRuntimeSlotSchema,
+  MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema,
+} from "#contract-primitives";
+export { APP_CAPABILITY_CHANNEL, APP_CAPABILITY_TIMEOUT_MS, MAX_APP_CAPABILITY_BYTES, MAX_APP_BRIDGE_REPLY_BYTES, MAX_APP_RESPONSE_CHUNKS, MAX_APP_DATABASE_REPLY_BYTES, MAX_APP_DATABASE_REQUEST_BYTES, MAX_APP_KV_REQUEST_BYTES, APP_BRIDGE_STORED_VALUE_PREFIX, appRuntimeSlugFromIdentity, appIntegrationReplyBytes, appCapabilityReplyBytes, AppIdentitySchema, AppCapabilityInputSchema, AppCapabilityRequestSchema, AppConnectedServiceSchema, AppCapabilitiesSchema, AppServiceDescriptionSchema, createAppCapabilityClient, settleAppCapabilityClient, appCapabilityFailureReply, AppCapabilityRequestError, APP_CAPABILITY_ERROR_KEY, APP_CAPABILITY_FAILURE_STATUSES } from "#app-capabilities";
+export type { AppCapabilityInput, AppCapabilities, AppServiceDescription, AppCapabilityClient, AppCapabilityResult, AppCapabilityFailureStatus } from "#app-capabilities";
 export * from "#sites";
 export * from "#chat-drive-project";
 import { TerminalScrollLineSchema, TerminalScrollStateSchema } from "#terminal-scroll";
 export * from "#terminal-scroll";
+export * from "#terminal-names";
 export * from "#private-preview";
 export { APP_GENERATE_CHANNEL, AppGenerateContextSchema, AppGenerateEventSchema, createAppGenerateClient } from "#app-ai";
 export { APP_AI_TIMEOUT_MS, APP_AI_CHANNEL, AppAiInputSchema, AppAiRequestSchema, AppAiResultSchema, createAppAiClient } from "#app-ai";
@@ -45,7 +52,7 @@ import {
   textEncoder,
 } from "#legacy-contract-primitives";
 
-export const CODEX_VERIFIED_VERSION = "0.162.1";
+export const CODEX_VERIFIED_VERSION = "0.171.0";
 export const CODEX_VERIFIED_NPM_PACKAGE = `@openai/codex@${CODEX_VERIFIED_VERSION}`;
 /** Keep Codex output in xterm's normal buffer so scrollback remains selectable. */
 export const CODEX_TERMINAL_LAUNCH_COMMAND = "codex --no-alt-screen";
@@ -56,11 +63,16 @@ export * from "#billing-public";
 export * from "#agent-runtime-config";
 export * from "#agent-thread-contracts";
 export * from "#canonical-chat";
+export * from "#desktop-pairing";
 export * from "#canonical-chat-execution-controls";
 export * from "#chat-agents";
 export * from "#chat-agent-context";
 export * from "#chat-agent-recipe";
 export * from "#canonical-chat-api";
+export * from "#chat-master";
+export * from "#chat-branching";
+export * from "#memory";
+export * from "#chat-defaults";
 export * from "#canonical-chat-content";
 export {
   CanonicalChatCompatibilityProjectionSchema,
@@ -84,6 +96,8 @@ export * from "#collaboration-resources";
 export * from "#organization-billing";
 export * from "#organization-drive";
 export * from "#organization-management";
+export * from "#team-org";
+export * from "#fleet";
 export * from "#organization-mcp";
 export * from "#core-repo";
 export * from "#custom-mcp-policy";
@@ -92,7 +106,9 @@ export * from "#jev-hermes-route";
 export * from "#kernel-result";
 export * from "#kernel-conversations";
 export * from "#provider-settings";
+export * from "#provider-harness-discovery";
 export * from "#provider-managed-credit";
+export * from "#provider-usage-lines";
 export * from "#funded-ai";
 export * from "#funded-ai-pricing";
 export * from "#jev";
@@ -184,6 +200,11 @@ export const TerminalRefSchema = z.object({
   workspaceId: TerminalWorkspaceIdSchema,
   tabId: TerminalTabIdSchema,
 }).strict();
+export const TerminalEndedTabRestartSchema = z.strictObject({
+  expectedIncarnation: z.string().regex(/^ti_[a-f0-9]{32}$/),
+  requestId: z.uuid(),
+});
+export type TerminalEndedTabRestart = z.infer<typeof TerminalEndedTabRestartSchema>;
 
 export type TerminalRef = z.infer<typeof TerminalRefSchema>;
 
@@ -215,6 +236,16 @@ export const TerminalNativeHostStateSchema = TerminalNativeHostRefSchema.extend(
 }).strict();
 export type TerminalNativeHostRef = z.infer<typeof TerminalNativeHostRefSchema>;
 
+export const TerminalTabUiStatePatchSchema = z.strictObject({
+  placement: z.enum(["active", "background"]).optional(),
+  lastSeenSeq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().optional(),
+  pinned: z.boolean().optional(),
+  themeOverrideId: TerminalThemeIdSchema.nullable().optional(),
+  expectedIncarnation: z.string().regex(/^ti_[a-f0-9]{32}$/).optional(),
+  baseRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+}).refine((patch) => patch.themeOverrideId === undefined || patch.expectedIncarnation !== undefined);
+export type TerminalTabUiStatePatch = z.infer<typeof TerminalTabUiStatePatchSchema>;
+
 export const TerminalTabSchema = z.object({
   id: TerminalTabIdSchema,
   workspaceId: TerminalWorkspaceIdSchema,
@@ -244,6 +275,7 @@ export const TerminalTabSchema = z.object({
     placement: z.enum(["active", "background"]).default("active"),
     lastSeenSeq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().default(null),
     pinned: z.boolean().optional(),
+    themeOverrideId: TerminalThemeIdSchema.optional(),
     layoutName: SafeDisplayStringSchema.optional(),
     legacyTabs: z.array(z.object({
       name: SafeDisplayStringSchema.optional(),
@@ -252,6 +284,8 @@ export const TerminalTabSchema = z.object({
     }).strict()).max(1_000).optional(),
   }).strict().optional(),
   exitCode: z.number().int().nullable().optional(),
+  /** An adopted Herdr terminal's native tab (spec 2772 herdr-import), for grouping inside its space. */
+  herdrTab: z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), name: SafeDisplayStringSchema.nullable() }).strict().optional(),
   createdAt: IsoTimestampSchema,
   updatedAt: IsoTimestampSchema,
   /** Stable across restart and different for every new incarnation, even if a tab ID is reused. */
@@ -275,6 +309,13 @@ export const TerminalWorkspaceSchema = z.discriminatedUnion("scope", [
   TerminalWorkspaceBaseSchema.extend({
     scope: z.literal("project"),
     projectId: ProjectIdSchema,
+  }).strict(),
+  // Herdr import (spec 2772): terminals adopted in place from one of the owner's own Herdr
+  // sessions, one workspace per Herdr space. Only clients that ask (`scopes=herdr`) get these.
+  TerminalWorkspaceBaseSchema.extend({
+    scope: z.literal("herdr"),
+    herdrSession: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/),
+    herdrSpace: z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), name: SafeDisplayStringSchema.nullable() }).strict(),
   }).strict(),
 ]).superRefine((workspace, context) => {
   workspace.tabs.forEach((tab, index) => {
@@ -333,13 +374,9 @@ export const AgentProfileSummarySchema = z.object({
 
 export type AgentProfileSummary = z.infer<typeof AgentProfileSummarySchema>;
 
-export const MatrixComputerHandleSchema = z.string()
-  .min(2)
-  .max(63)
-  .regex(/^[a-z0-9][a-z0-9-]{1,62}$/, "Invalid Matrix computer handle");
 export const MatrixComputerAvailabilitySchema = z.enum(["available", "starting", "unavailable"]);
-export const MatrixComputerKindSchema = z.enum(["customer", "preview"]);
-export const MatrixComputerLabelSchema = z.enum(["Main Computer", "Preview Computer", "Additional Computer"]);
+export const MatrixComputerKindSchema = z.enum(["customer", "preview", "owned"]);
+export const MatrixComputerLabelSchema = z.enum(["Main Computer", "Preview Computer", "Additional Computer", "Own Computer"]);
 export const MatrixComputerVersionLabelSchema = z.preprocess((value) => {
   if (typeof value !== "string" || value.length > 128) return value;
   const legacyChannel = value.match(/^matrix-os-host-(stable|dev|canary|beta)$/)?.[1];
@@ -370,13 +407,21 @@ export const MatrixComputerCapabilityIdSchema = z.string()
 export const MatrixComputerSchema = z.object({
   handle: MatrixComputerHandleSchema,
   runtimeSlot: MatrixComputerRuntimeSlotSchema,
-  label: MatrixComputerLabelSchema,
+  /** Fixed for hosted computers; an owned computer carries its owner-given name (spec 2707 G2). */
+  label: z.union([MatrixComputerLabelSchema, OwnedMachineDisplayNameSchema]),
   availability: MatrixComputerAvailabilitySchema,
   kind: MatrixComputerKindSchema,
+  hostedRegion: z.enum(["eu-central", "us-east", "us-west"]).optional(),
   versionLabel: MatrixComputerVersionLabelSchema.optional(),
   gatewayPath: z.string().min(6).max(108),
   capabilities: z.array(MatrixComputerCapabilityIdSchema).max(64),
 }).strict().superRefine((computer, ctx) => {
+  if (computer.kind === "owned" && computer.hostedRegion !== undefined) {
+    ctx.addIssue({ code: "custom", message: "Only hosted computers have a hosted region", path: ["hostedRegion"] });
+  }
+  if (computer.kind !== "owned" && !MatrixComputerLabelSchema.safeParse(computer.label).success) {
+    ctx.addIssue({ code: "custom", message: "Only owned computers carry a custom label", path: ["label"] });
+  }
   const expectedGatewayPath = computer.runtimeSlot === "primary"
     ? `/vm/${computer.handle}`
     : `/vm/${computer.handle}?runtime=${computer.runtimeSlot}`;
@@ -475,26 +520,6 @@ export const RuntimeLimitsSchema = z.object({
   maxTerminalInputBytes: z.number().int().min(1).max(256 * 1024),
   maxListItems: z.number().int().min(1).max(200),
 }).strict();
-
-export const CodingAgentAttentionNotificationKindSchema = z.enum(["approval", "input", "failed", "completed"]);
-
-export const CodingAgentNotificationPreferencesSchema = z.object({
-  attentionPush: z.object({
-    approval: z.boolean(),
-    input: z.boolean(),
-    failed: z.boolean(),
-    completed: z.boolean().default(true),
-  }).strict(),
-}).strict();
-
-export const CodingAgentNotificationPreferencesUpdateSchema = CodingAgentNotificationPreferencesSchema;
-
-export type CodingAgentAttentionNotificationKind =
-  z.infer<typeof CodingAgentAttentionNotificationKindSchema>;
-export type CodingAgentNotificationPreferences =
-  z.infer<typeof CodingAgentNotificationPreferencesSchema>;
-export type CodingAgentNotificationPreferencesUpdate =
-  z.infer<typeof CodingAgentNotificationPreferencesUpdateSchema>;
 
 export const ProviderKindSchema = z.enum(["claude", "codex", "opencode", "cursor", "pi", "custom"]);
 export const ProviderAvailabilitySchema = z.enum([
@@ -780,14 +805,32 @@ export const TerminalTabClientFrameSchema = z.discriminatedUnion("type", [
     type: z.literal("ping"),
     terminalRef: TerminalRefSchema,
   }).strict(),
+  // Credit flow control (spec 2772 P7): the viewer's cumulative consumed offset
+  // for one attachment and generation. Never reaches the terminal's input.
+  z.object({
+    type: z.literal("credit"),
+    terminalRef: TerminalRefSchema,
+    attachment: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+    generation: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    consumed: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  }).strict(),
 ]);
+
+/** What a credit-v1 attach offers the viewer (spec 2772 P7). */
+export const TerminalCreditOfferSchema = z.object({
+  attachment: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+  window: z.number().int().min(1).max(64 * 1024 * 1024),
+  bufferBytes: z.number().int().min(0).max(64 * 1024 * 1024),
+  repaintAfterBytes: z.number().int().min(0).max(1024 * 1024 * 1024),
+}).strict();
+export type TerminalCreditOffer = z.infer<typeof TerminalCreditOfferSchema>;
 
 const TerminalServerEventBaseSchema = z.object({
   terminalRef: TerminalRefSchema,
   revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
 });
 
-export const TerminalInputCapabilitySchema = z.enum(["binary-input-v1", "native-scroll-v1"]);
+export const TerminalInputCapabilitySchema = z.enum(["binary-input-v1", "native-scroll-v1", "credit-v1"]);
 export type TerminalInputCapability = z.infer<typeof TerminalInputCapabilitySchema>;
 
 export const TerminalTabServerFrameSchema = z.discriminatedUnion("type", [
@@ -797,6 +840,8 @@ export const TerminalTabServerFrameSchema = z.discriminatedUnion("type", [
     canonicalSize: TerminalGridSizeSchema,
     nextSeq: z.number().int().min(0),
     capabilities: z.array(TerminalInputCapabilitySchema).max(8).optional(),
+    /** Present with the `credit-v1` capability. */
+    credit: TerminalCreditOfferSchema.optional(),
     ownership: z.enum(["writer", "observer"]).optional(),
     leaseEpoch: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
   }).strict(),
@@ -817,6 +862,15 @@ export const TerminalTabServerFrameSchema = z.discriminatedUnion("type", [
     type: z.literal("output"),
     seq: z.number().int().min(0),
     data: z.string().min(1).max(64 * 1024),
+    /** credit-v1: cumulative UTF-8 bytes delivered in this generation, through this frame. Ack it once written. */
+    end: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  }).strict(),
+  // credit-v1: the viewer fell behind; an authoritative screen (replay-start,
+  // snapshot, replay-end) follows. Acks for earlier generations no longer count.
+  TerminalServerEventBaseSchema.extend({
+    type: z.literal("resync"),
+    generation: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+    reason: z.enum(["behind", "history-unavailable"]),
   }).strict(),
   TerminalServerEventBaseSchema.extend({
     type: z.literal("replay-start"),
@@ -1451,6 +1505,10 @@ export {
   canonicalOsViewCatalogPath,
   clampOsViewContextMenuPoint,
   findOpenOsViewDesktopSlot,
+  restoreTidiedOsViewDesktopIcons,
+  snapOsViewDesktopIcon,
+  tidyOsViewDesktopIcons,
+  tidyShownOsViewDesktopIcons,
   fitOsViewDesktopIconsToViewport,
   legacyDesktopImportFromConfig,
   normalizeOsViewMode,
@@ -1461,7 +1519,6 @@ export {
   osViewIconUrlForApp,
   normalizeOsViewDesktopAppPath,
   normalizeOsViewDesktopIcons,
-  otherOsViewMode,
   createDefaultOsViewDocument,
   createDefaultOsViewDesktopIcons,
   mergeOsViewStatePatch,
@@ -1496,10 +1553,17 @@ export type {
 
 export { resolveChatMessageLink, resolveChatAppReference } from "#chat-links";
 export * from "#messaging-settings";
+export * from "#messaging-v2";
 export { ShareSnapshotSchema, ShareTokenSchema, shareHtml, isPublicShareLink, type ShareSnapshot } from "#chat-sharing";
 export * from "#terminal-keyboard";
 
 export * from "#file-download";
+export * from "#desktop-extras";
+export * from "#files-api";
+export * from "#file-jobs";
+export * from "#settings-deep-link";
+export * from "#routed-browser";
+export * from "#desktop-events";
 
 export * from "#custom-mcp-availability";
 
@@ -1520,6 +1584,7 @@ export * from "#chat-navigation";
 
 export * from "#remote-browser";
 export * from "#shared-browser";
+export * from "#browser-agent-tabs";
 export { createBrowserGrantUndoTracker, reconcileBrowserGrantObservation, browserPermissionChoices, browserPermissionRequest, browserPermissionOutcome, browserPermissionErrorKind, type BrowserPermissionChoice } from "#browser-permission-presentation";
 export * from "#funded-host-activation";
 export * from "#routine-action";
@@ -1530,3 +1595,18 @@ export * from "#routine-chat-origin";
 export * from "#routine-origin-proof";
 
 export * from "#runtime-substrate";
+export * from "#hostd-api";
+
+export * from "#project-setup";
+export * from "#service-worker-retirement";
+
+export * from '#managed-google-route';
+export * from '#managed-google-route-control';
+export * from '#google-qualified-funded';
+export * from '#google-qualified-authorization';
+export * from '#gmail-consent-revocation';
+export * from '#pilot-cohort';
+export * from "#native-mobile-target";
+
+export * from "#matrix-openai-connection";
+export * from "#owned-machine";

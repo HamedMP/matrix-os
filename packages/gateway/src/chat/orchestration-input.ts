@@ -1,4 +1,4 @@
-import type { CanonicalCreateChatTurnRequest, CanonicalChatMessage } from "@matrix-os/contracts";
+import { chatMessageContentParts, type CanonicalCreateChatTurnRequest, type CanonicalChatMessage } from "@matrix-os/contracts";
 import {
   CanonicalChatOrchestrationError,
   canonicalChatSafeError as safeError,
@@ -41,7 +41,7 @@ export function promptFor(parts: CanonicalCreateChatTurnRequest["parts"]): strin
 }
 
 export function retryPromptFor(messages: CanonicalChatMessage[]): string {
-  return messages.map((message) => promptFor(message.parts)).join("\n\n");
+  return messages.map((message) => promptFor(chatMessageContentParts(message.parts))).join("\n\n");
 }
 
 function shellQuotedOwnerReference(ownerReference: string): string {

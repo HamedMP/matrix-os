@@ -1,3 +1,4 @@
+import { isCreditOut, type CreditOutCode, type MobileChatRewind } from "@matrix-os/contracts/mobile";
 import {routineReceiptMessage} from "@matrix-os/ui/routine-origin";
 import { canonicalChatToolActivities, canonicalReviewedAgentFailure, canonicalAssistantOutputMessages, type CanonicalToolActivity } from "@matrix-os/contracts";
 import type {RoutineOccurrence} from "@matrix-os/ui/bot-routine-transcript";
@@ -35,6 +36,10 @@ export interface TranscriptNotice {
    * Desktop applies, and the only turn the computer runs again.
    */
   retryTurnId?: string;
+  /** M5.10: the computer refused the turn for Matrix AI credit or budget. */
+  creditOut?: CreditOutCode;
+  /** The text of the message the failed turn was sent with, kept for sending again. */
+  inputText?: string;
 }
 
 export interface TranscriptMessage {
@@ -47,8 +52,12 @@ export interface TranscriptMessage {
   approval?: CanonicalChatApprovalView;
   /** Set on the line that says how a turn ended when it did not finish. */
   notice?: TranscriptNotice;
+  /** M5.8: the marker a rewind leaves after the message it went back to, with its Undo. */
+  rewind?: MobileChatRewind;
   id: string;
   role: "user" | "assistant" | "tool" | "system";
+  /** The prompt's identity across the local send and the computer's transcript. */
+  turnRequestId?: string;
   text: string;
   /** The photos and files sent with the message. Left out when there are none. */
   attachments?: TranscriptAttachment[];
@@ -146,6 +155,17 @@ function latestTurnId(detail: CanonicalChatDetailResponse): string | undefined {
  * as its recovery, and a failure whose reviewed copy says otherwise (such as
  * a timeout, where the agent may have done part of the work) is not retried.
  */
+/** The latest error the computer reported for a run, if any. */
+function runErrorCode(detail: CanonicalChatDetailResponse, run: CanonicalChatRun | undefined): string | undefined {
+  if (!run) return undefined;
+  const runError = detail.activities
+    .filter((activity) => activity.type === "run.error" && activity.runId === run.id)
+    .reduce<CanonicalChatDetailResponse["activities"][number] | undefined>((latest, activity) => (
+      !latest || (activity.sequence ?? 0) >= (latest.sequence ?? 0) ? activity : latest
+    ), undefined);
+  return runError?.type === "run.error" ? runError.error.code : undefined;
+}
+
 function retryableTurnId(
   detail: CanonicalChatDetailResponse,
   run: CanonicalChatRun | undefined,
@@ -169,6 +189,7 @@ export function buildTranscript(detail: CanonicalChatDetailResponse | null): Tra
   if (!detail) return [];
   detail = { ...detail, messages: canonicalAssistantOutputMessages(detail.messages) };
   const runsById = new Map(detail.runs.map((run) => [run.id, run]));
+  const promptRequestIds = new Map(detail.turns.map((turn) => [turn.inputMessageId, turn.clientRequestId]));
   const ordered = [...detail.messages].sort((left, right) => left.seq - right.seq);
 
   // Activities are run-level, but a run can produce more than one assistant
@@ -213,8 +234,10 @@ export function buildTranscript(detail: CanonicalChatDetailResponse | null): Tra
     const isRunsLastAssistantMessage = message.runId !== undefined
       && lastAssistantSeqByRun.get(message.runId) === message.seq;
     const attachments = messageAttachments(message);
+    const turnRequestId = message.role === "user" ? promptRequestIds.get(message.id) : undefined;
     return {
       id: message.id,
+      ...(turnRequestId ? { turnRequestId } : {}),
       ...(scheduledMessage ? { scheduledMessage } : {}),
       ...(receipt ? {routineReceipt:receipt} : {}),
       role: message.role,
@@ -279,10 +302,17 @@ export function buildTranscript(detail: CanonicalChatDetailResponse | null): Tra
     const run = runsById.get(notice.runId);
     const stopped = run?.status === "aborted";
     const retryTurnId = stopped ? undefined : retryableTurnId(detail, run, latestTurn);
+    const code = stopped ? undefined : runErrorCode(detail, run);
+    const inputId = detail.turns.find((turn) => turn.id === run?.turnId)?.inputMessageId;
+    const inputText = isCreditOut(code) ? transcript.find((message) => message.id === inputId)?.text : undefined;
     transcript.splice(index < 0 ? 0 : index + 1, 0, {
       id: notice.id, role: "system", text: notice.text, toolCalls: [], activities: [],
       isRunning: false, createdAt: notice.timestamp,
-      notice: { tone: stopped ? "stopped" : "failed", ...(retryTurnId ? { retryTurnId } : {}) },
+      notice: {
+        tone: stopped ? "stopped" : "failed",
+        ...(retryTurnId ? { retryTurnId } : {}),
+        ...(isCreditOut(code) ? { creditOut: code, ...(inputText ? { inputText } : {}) } : {}),
+      },
     });
   }
   return transcript;
@@ -323,6 +353,7 @@ export function optimisticTranscriptMessage(optimistic: OptimisticUserMessage): 
   return {
     id: optimistic.id,
     role: "user",
+    turnRequestId: optimistic.turnRequestId,
     text: optimistic.text,
     ...(attachments.length > 0 ? { attachments } : {}),
     toolCalls: [],

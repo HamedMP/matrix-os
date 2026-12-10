@@ -1,0 +1,51 @@
+/* Figma 99.1 `3613:6` folder page and 99.3 `3614:682` empty folder (fid-team). Studio tokens only. */
+.st-folder-page { display: flex; flex-direction: column; gap: 16px; height: 100%; min-height: 0; overflow: auto; padding: 24px 24px 32px; color: var(--studio-text-primary); }
+.st-folder-crumbs { display: flex; flex-wrap: wrap; gap: 4px; font: var(--studio-text-caption); color: var(--studio-text-muted); }
+.st-folder-crumb { display: inline-flex; align-items: center; gap: 4px; }
+.st-folder-crumb-sep { color: var(--studio-text-faint); }
+.st-folder-head { display: flex; align-items: center; gap: 12px; }
+.st-folder-tile { display: flex; flex: none; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--studio-radius-md); background: var(--studio-surface-hover); color: var(--studio-text-primary); }
+.st-folder-tile svg { width: 18px; height: 18px; }
+.st-folder-titles { flex: 1; min-width: 0; }
+.st-folder-title { margin: 0; font: var(--studio-text-heading); letter-spacing: var(--studio-text-title-tracking); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-folder-sub { margin: 2px 0 0; font: var(--studio-text-caption); color: var(--studio-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-folder-actions { display: flex; flex: none; gap: 8px; }
+.st-folder-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+.st-folder-body[data-with-aside="true"] { grid-template-columns: minmax(0, 1fr) 300px; }
+.st-folder-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.st-folder-aside { display: flex; flex-direction: column; gap: 16px; }
+.st-folder-card { padding: 14px 16px; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); background: var(--studio-surface-base); }
+.st-folder-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.st-folder-card-title { margin: 0; font: var(--studio-text-small-medium); color: var(--studio-text-primary); }
+.st-folder-card-count { margin-left: 4px; font: var(--studio-text-caption); color: var(--studio-text-muted); }
+.st-folder-card-link { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; font: var(--studio-text-caption); color: var(--studio-text-muted); cursor: pointer; }
+.st-folder-card-link:hover { color: var(--studio-text-primary); }
+.st-folder-card-link svg { width: 12px; height: 12px; }
+.st-folder-card-link:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 1px); }
+.st-folder-card-text { margin: 6px 0 0; font: var(--studio-text-small); color: var(--studio-text-muted); }
+.st-folder-card-fine { margin: 8px 0 0; font: var(--studio-text-caption); color: var(--studio-text-faint); }
+.st-folder-live { margin: 0; padding: 0; list-style: none; }
+.st-folder-live-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 4px 0; border: 0; border-radius: var(--studio-radius-md); background: none; color: inherit; text-align: left; cursor: pointer; }
+.st-folder-live-row:hover:not(:disabled) .st-folder-live-title { text-decoration: underline; }
+.st-folder-live-row:disabled { cursor: default; }
+.st-folder-live-row:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 1px); }
+.st-folder-live-icon { display: flex; flex: none; align-items: center; justify-content: center; width: 16px; height: 16px; color: var(--studio-text-muted); }
+.st-folder-live-icon svg { width: 16px; height: 16px; }
+.st-folder-live-text { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.st-folder-live-title { font: var(--studio-text-small); color: var(--studio-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-folder-live-detail { font: var(--studio-text-caption); color: var(--studio-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-folder-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 40px 24px; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); background: var(--studio-surface-base); text-align: center; }
+.st-folder-empty-title { margin: 8px 0 0; font: var(--studio-text-body-strong); color: var(--studio-text-primary); }
+.st-folder-empty-desc { margin: 0; font: var(--studio-text-small); color: var(--studio-text-muted); }
+.st-folder-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }
+.st-folder-empty-drop { margin: 4px 0 0; font: var(--studio-text-caption); color: var(--studio-text-faint); }
+.st-folder-note { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 12px; border-radius: var(--studio-radius-md); background: var(--studio-surface-sunken); font: var(--studio-text-caption); color: var(--studio-text-muted); }
+.st-folder-note svg { width: 14px; height: 14px; flex: none; }
+
+/* ENG-767 Share… (100.1): the registration or share error sits under the header actions. */
+.st-folder-share { position: relative; display: inline-flex; }
+.st-folder-share-alert {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 1; width: 18rem; padding: 10px 12px;
+  border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-md);
+  background: var(--studio-surface-raised); box-shadow: var(--studio-shadow-float); color: var(--studio-text-primary); font: var(--studio-text-small);
+}

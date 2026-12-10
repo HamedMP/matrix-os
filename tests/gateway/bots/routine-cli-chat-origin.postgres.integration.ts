@@ -14,6 +14,8 @@ beforeEach(async () => {
 });
 afterEach(async () => { await f?.close(); await data?.destroy(); });
 it("pins initial activation to the exact immutable accepted request, independently of standing approval replacement", async () => {
+  const { admitFixtureRun } = await import("./routine-chat-origin-support.js");
+  await admitFixtureRun(f);
   await f.submit(); await f.canonical.drain();
   const interaction = await f.db.selectFrom("bot_interactions").selectAll().executeTakeFirstOrThrow();
   await f.interactions.resolve(OWNER, interaction.chat_id, interaction.interaction_id, { kind: "approval", decision: "approve", baseRevision: 1 });
@@ -21,6 +23,9 @@ it("pins initial activation to the exact immutable accepted request, independent
   expect(routine).toMatchObject({ origin_computer_id: scope.computerId, origin_request_id: "de000000-0000-4000-8000-000000000100" });
   const edit = await f.approvals.requestEdit(OWNER, routine.routine_id, { baseRevision: 1, name: "Edited", prompt: "Edited prompt", schedule: { kind: "interval", everyMs: 60_000 } });
   await f.interactions.resolve(OWNER, interaction.chat_id, edit.interaction.interactionId, { kind: "approval", decision: "approve", baseRevision: 1 });
+  const events = await f.chats.replayOutbox({ type: "personal", ownerId: OWNER }, { afterCursor: 0, limit: 100 });
+  expect(events.filter(event => event.chatId === "chat_source" && event.eventType.startsWith("interaction."))
+    .map(event => event.eventType)).toEqual(["interaction.requested", "interaction.resolved", "interaction.requested", "interaction.resolved"]);
   expect(await f.db.selectFrom("bot_routines").selectAll().executeTakeFirstOrThrow()).toMatchObject({ origin_computer_id: scope.computerId, origin_request_id: routine.origin_request_id, revision: "2", approval_id: edit.interaction.interactionId });
 });
 it("presents the canonical pending interaction at its real source message without requiring the expired source tool grant", async () => {

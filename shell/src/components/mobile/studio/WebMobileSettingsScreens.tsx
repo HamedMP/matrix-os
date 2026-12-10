@@ -1,0 +1,297 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { harnessRowStatusFromSnapshot } from "@matrix-os/ui/provider-harness-status";
+import {
+  ACCOUNT_SCREEN,
+  accountUsageRows,
+  ageLabel,
+  signOutLabel,
+  harnessRowsFromSnapshot,
+  providerRowDetail,
+  settingsComputerDetail,
+  settingsComputerOf,
+  settingsComputersSubtitle,
+  settingsComputerStatus,
+  type SettingsComputerTone,
+  type StudioComputer,
+} from "@matrix-os/contracts/mobile";
+
+import { Button } from "@/components/ui/button";
+import { useAppearanceMode } from "@/hooks/use-appearance-mode";
+import { TerminalAgentLogo } from "@/components/terminal/TerminalAgentLogo";
+import { isTerminalAgentId } from "@/components/terminal/terminal-agent-options";
+import { createProviderSettingsTransport } from "@/lib/provider-settings-transport";
+import type { ShellAccount } from "@/lib/shell-account";
+import { useShellSignOut } from "@/lib/use-shell-sign-out";
+import { AddGlyph, BackGlyph, ChevronGlyph, DeleteGlyph, DownloadGlyph, SignOutGlyph } from "../m/icons";
+import { WebPushSettingsRow } from "../web-push/WebPushSettingsRow";
+import { PairComputer } from "./PairComputer";
+import { useNow } from "./use-now";
+import { WebSegmented } from "./WebSegmented";
+import { fleetQueryKey, WebFleetAccountCard } from "./WebFleetScreen";
+import { readFleet } from "./web-mobile-reach";
+
+export function ScreenHeader({ title, back, subtitle, onBack }: { title: string; back: string; subtitle?: string; onBack: () => void }) {
+  return (
+    <header className="px-4 pt-[max(env(safe-area-inset-top),12px)]">
+      <button type="button" aria-label="Back" onClick={onBack} className="-ml-2 flex min-h-11 items-center gap-1 text-sm">
+        <BackGlyph className="size-5" aria-hidden />
+        {back}
+      </button>
+      <h1 className="text-[30px] font-semibold leading-[41px]">{title}</h1>
+      {subtitle ? <p className="text-sm text-muted-foreground">{subtitle}</p> : null}
+    </header>
+  );
+}
+
+function SectionTitle({ children }: { children: string }) {
+  return <h2 className="px-4 pb-2 pt-4 text-xs font-medium text-muted-foreground">{children}</h2>;
+}
+
+// Theme status tokens, so Dark and custom themes follow.
+const DOT: Record<SettingsComputerTone, string> = { online: "bg-success", waiting: "bg-[var(--info)]", offline: "bg-muted-foreground/50" };
+const WORD: Record<SettingsComputerTone, string> = { online: "text-muted-foreground", waiting: "text-[var(--info-text)]", offline: "text-muted-foreground" };
+
+/** M12.4 Computers `3233:10646` on Web Mobile: the same rows as Native, then Add a computer with its code (M19). */
+export function ComputersScreen({ computers, onBack }: { computers: readonly StudioComputer[]; onBack: () => void }) {
+  const [pairing, setPairing] = useState(false);
+  const now = useNow(30_000);
+  if (pairing) return <PairComputer onBack={() => setPairing(false)} />;
+  const rows = computers.map(settingsComputerOf);
+  return (
+    <div className="flex flex-1 flex-col overflow-y-auto pb-4">
+      <ScreenHeader title="Computers" back="Settings" subtitle={settingsComputersSubtitle(rows)} onBack={onBack} />
+      <ul className="mt-2 flex flex-col">
+        {rows.map((computer) => {
+          const status = settingsComputerStatus(computer);
+          return (
+            <li key={computer.id} className={`flex min-h-[64px] items-center gap-3 px-4 ${computer.state === "offline" ? "opacity-60" : ""}`}>
+              <span aria-hidden="true" className="size-9 shrink-0 rounded-full bg-secondary" />
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-base">{computer.label}</span>
+                <span className="line-clamp-2 text-xs text-muted-foreground">{settingsComputerDetail(computer, (at) => ageLabel(at, now))}</span>
+              </span>
+              <span className={`flex items-center gap-1.5 text-sm ${WORD[status.tone]}`}>
+                <span aria-hidden="true" className={`size-2 rounded-full ${DOT[status.tone]}`} />
+                {status.word}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      <Button variant="secondary" className="mx-4 mt-3 min-h-12 text-base font-semibold" onClick={() => setPairing(true)}>
+        <AddGlyph className="size-5" aria-hidden />
+        Add a computer
+      </Button>
+    </div>
+  );
+}
+
+const THEME_OPTIONS = [
+  { id: "system", label: "System" },
+  { id: "light", label: "Light" },
+  { id: "dark", label: "Dark" },
+] as const;
+
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => setReduced(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  return reduced;
+}
+
+/**
+ * M12.7 Appearance `3233:10999` on Web Mobile: Theme and Motion. Terminal theme,
+ * Text size and App icon are Native rows (Dynamic Type, alternate app icons).
+ */
+export function AppearanceScreen({ onBack }: { onBack: () => void }) {
+  const appearance = useAppearanceMode();
+  const reducedMotion = usePrefersReducedMotion();
+  return (
+    <div className="flex flex-1 flex-col overflow-y-auto pb-4">
+      <ScreenHeader title="Appearance" back="Settings" onBack={onBack} />
+      <SectionTitle>Theme</SectionTitle>
+      <div className="px-4">
+        <WebSegmented label="Theme" options={THEME_OPTIONS} selected={appearance.value.mode} onSelect={(mode) => { if (!appearance.busy) void appearance.change({ mode }); }} />
+        {appearance.error ? <p role="alert" className="pt-2 text-sm text-destructive">{appearance.error}</p> : null}
+      </div>
+      <SectionTitle>Motion and text</SectionTitle>
+      <div className="mx-4 flex min-h-[60px] items-center justify-between rounded-[12px] border border-border px-4">
+        <span className="flex flex-col">
+          <span className="text-base">Reduce motion</span>
+          <span className="text-xs text-muted-foreground">Follows your device. Skips hatch, approve and winner animations</span>
+        </span>
+        <span className="text-sm text-muted-foreground">{reducedMotion ? "On" : "Off"}</span>
+      </div>
+    </div>
+  );
+}
+
+/** M12.6 on Web Mobile: this browser's push, then the shared notification settings. */
+export function NotificationsScreen({ onBack, onOpenAll }: { onBack: () => void; onOpenAll: () => void }) {
+  return (
+    <div className="flex flex-1 flex-col overflow-y-auto">
+      <ScreenHeader title="Notifications" back="Settings" onBack={onBack} />
+      <div className="px-4">
+        <WebPushSettingsRow />
+        <button type="button" onClick={onOpenAll} className="flex min-h-[52px] w-full items-center text-left text-base">All notification settings</button>
+      </div>
+    </div>
+  );
+}
+
+const providerTransport = createProviderSettingsTransport();
+
+/** This computer's V3 provider snapshot, the same data the desktop Agents & providers and Accounts pages read. */
+function useProviderSnapshot() {
+  return useQuery({
+    queryKey: ["web-mobile-provider-snapshot"],
+    queryFn: ({ signal }) => providerTransport.getSnapshot(signal),
+    staleTime: 30_000,
+  }).data ?? null;
+}
+
+/** The harness rows, shared with Native's M12.5 derivation. */
+export function useProviderRows() {
+  const snapshot = useProviderSnapshot();
+  return snapshot ? harnessRowsFromSnapshot(snapshot, (harness) => harnessRowStatusFromSnapshot(harness, snapshot)) : null;
+}
+
+/**
+ * Every account's usage, worded like the desktop Accounts page. Where mission
+ * control reports an account's 5-hour and weekly windows (the fleet), they follow.
+ * V3 carries one allowance per account; the windows come from `agents.fleet.get`.
+ */
+function UsageSection({ home }: { home: StudioComputer | null }) {
+  const snapshot = useProviderSnapshot();
+  const fleet = useQuery({
+    queryKey: fleetQueryKey(home?.id ?? ""),
+    queryFn: () => readFleet(home!),
+    enabled: home !== null,
+    retry: false,
+  });
+  const now = useNow(30_000);
+  const rows = snapshot ? accountUsageRows(snapshot) : null;
+  if (!rows || rows.length === 0) return null;
+  return (
+    <section aria-label="Usage">
+      <SectionTitle>Usage</SectionTitle>
+      <ul className="flex flex-col">
+        {rows.map((row) => (
+          <li key={row.id} aria-label={row.account} className="flex flex-col gap-1 px-4 py-2">
+            <span className="flex items-center justify-between">
+              <span className="text-base">{row.account}</span>
+              <span className="text-sm font-medium">{row.primary}</span>
+            </span>
+            {row.usedPct !== null ? (
+              <span role="meter" aria-label={` used`} aria-valuenow={row.usedPct} aria-valuemin={0} aria-valuemax={100} className="h-1.5 overflow-hidden rounded-full bg-secondary">
+                <span className={`block h-full rounded-full `} style={{ width: `%` }} />
+              </span>
+            ) : null}
+            <span className="text-xs text-muted-foreground">{[row.harness, row.secondary, row.stale ? "May be out of date" : null].filter(Boolean).join(" · ")}</span>
+          </li>
+        ))}
+      </ul>
+      {fleet.data && fleet.data.accounts.length > 0 ? (
+        <div className="flex flex-col gap-2 px-4 pt-2">
+          <p className="text-xs text-muted-foreground">5-hour and weekly windows</p>
+          {fleet.data.accounts.map((account) => <WebFleetAccountCard key={account.accountId} account={account} now={now} />)}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+/**
+ * M12.5 Agents and providers `3233:10782` on Web Mobile: each harness, its
+ * account and what pays for its runs. Sign in and every other change open the
+ * shared Agents & providers settings.
+ */
+export function ProvidersScreen({ home, onBack, onOpenSettings }: { home: StudioComputer | null; onBack: () => void; onOpenSettings: () => void }) {
+  const rows = useProviderRows();
+  return (
+    <div className="flex flex-1 flex-col overflow-y-auto pb-4">
+      <ScreenHeader title="Agents and providers" back="Settings" subtitle="Harnesses, accounts and what pays for each run" onBack={onBack} />
+      <SectionTitle>Harnesses</SectionTitle>
+      {rows === null ? <p className="px-4 text-sm text-muted-foreground">Loading…</p> : rows.length === 0 ? <p className="px-4 text-sm text-muted-foreground">No harnesses on this computer yet.</p> : (
+        <ul className="flex flex-col">
+          {rows.map((row) => (
+            <li key={row.id} aria-label={row.name} className="flex min-h-[60px] items-center gap-3 px-4">
+              {row.kind && isTerminalAgentId(row.kind) ? <TerminalAgentLogo agent={row.kind} /> : <span aria-hidden="true" className="size-[22px] rounded-[7px] bg-secondary" />}
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="text-base">{row.name}</span>
+                <span className="truncate text-xs text-muted-foreground">{providerRowDetail(row)}</span>
+              </span>
+              {row.paidThrough ? <span className="text-sm text-muted-foreground">{`Paid through ${row.paidThrough}`}</span> : row.canSignIn ? (
+                <Button variant="ghost" className="min-h-11 text-warning" onClick={onOpenSettings}>Sign in</Button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+      <UsageSection home={home} />
+      <button type="button" onClick={onOpenSettings} className="mx-4 mt-3 flex min-h-11 items-center text-left text-base">All agent and provider settings</button>
+    </div>
+  );
+}
+
+/**
+ * M12.10 Account `3233:11519` on Web Mobile: who is signed in, and Sign out.
+ * Export and delete are Native-only today (Web Desktop has neither).
+ */
+/** M12.11: export and deletion live on the platform's own page, the one Web Desktop's account menu opens. */
+const ACCOUNT_PAGE_URL = "https://app.matrix-os.com/account/delete";
+
+function AccountRow({ label, value, detail }: { label: string; value: string; detail?: string }) {
+  return (
+    <li className="flex min-h-[52px] items-center gap-3 border-b border-border px-4 py-2 last:border-b-0">
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="text-base">{label}</span>
+        {detail ? <span className="truncate text-xs text-muted-foreground">{detail}</span> : null}
+      </span>
+      <span className="truncate text-sm text-muted-foreground">{value}</span>
+    </li>
+  );
+}
+
+/** M12.10 Account `3233:11519`: who is signed in, export, sign out of this device, and a separate Delete account. */
+export function AccountScreen({ account, onBack }: { account: ShellAccount | null; onBack: () => void }) {
+  const signOut = useShellSignOut();
+  return (
+    <div className="flex flex-1 flex-col overflow-y-auto pb-4">
+      <ScreenHeader title={ACCOUNT_SCREEN.title} back="Settings" onBack={onBack} />
+      {account ? (
+        <ul aria-label={ACCOUNT_SCREEN.title} className="mx-4 mt-2 overflow-hidden rounded-[12px] border border-border">
+          {account.email ? <AccountRow label={ACCOUNT_SCREEN.email} value={account.email} /> : null}
+          <AccountRow label={ACCOUNT_SCREEN.signInMethods} value={account.signInMethods} />
+          {account.devices ? <AccountRow label={ACCOUNT_SCREEN.devices} value={String(account.devices.count)} detail={account.devices.detail} /> : null}
+        </ul>
+      ) : null}
+      <h2 className="px-4 pb-2 pt-6 text-xs font-medium text-muted-foreground">{ACCOUNT_SCREEN.yourData}</h2>
+      <a href={ACCOUNT_PAGE_URL} target="_blank" rel="noreferrer" className="mx-4 flex min-h-[60px] items-center gap-3 rounded-[12px] border border-border px-4 py-2">
+        <span aria-hidden="true" className="flex size-8 items-center justify-center rounded-md bg-secondary"><DownloadGlyph className="size-5" aria-hidden /></span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="text-base">{ACCOUNT_SCREEN.exportTitle}</span>
+          <span className="text-xs text-muted-foreground">{ACCOUNT_SCREEN.exportDetail}</span>
+        </span>
+        <ChevronGlyph className="size-4 text-muted-foreground" aria-hidden />
+      </a>
+      <Button variant="secondary" className="mx-4 mt-6 min-h-12 gap-2 text-base font-semibold" disabled={signOut.signingOut} onClick={() => void signOut.signOut()}>
+        <SignOutGlyph className="size-5" aria-hidden />
+        {signOut.signingOut ? "Signing out…" : signOutLabel("web")}
+      </Button>
+      {signOut.error ? <p role="alert" className="mx-4 mt-2 text-sm text-destructive">{signOut.error}</p> : null}
+      <a href={ACCOUNT_PAGE_URL} target="_blank" rel="noreferrer" className="mx-4 mt-2 flex min-h-12 items-center justify-center gap-2 rounded-md bg-destructive/10 text-base font-semibold text-destructive">
+        <DeleteGlyph className="size-5" aria-hidden />
+        {ACCOUNT_SCREEN.deleteAccount}
+      </a>
+    </div>
+  );
+}

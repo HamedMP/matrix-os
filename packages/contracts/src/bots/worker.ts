@@ -7,6 +7,17 @@ import { BotIdSchema } from "#bots/ids";
 import { BotRecipeRefSchema } from "#bots/bot";
 import { BotBlockedReasonSchema } from "#bots/tasks";
 
+/** Output ceiling used by ordinary Matrix Pi turns across managed routes. */
+export const MATRIX_PI_DEFAULT_MAX_OUTPUT_TOKENS = 8_192;
+/** Bedrock's worker budget leaves room for byte-based translation and provider framing. */
+export const MATRIX_PI_BEDROCK_CONTEXT_WINDOW = 32_768;
+export const MATRIX_PI_BEDROCK_MIN_INPUT_TOKENS = 200_000;
+// GPT-OSS has a 128K Bedrock window. Preserve provider output headroom.
+export const MATRIX_PI_BEDROCK_GPT_OSS_120B_ID = "bedrock/openai.gpt-oss-120b-1:0";
+export const MATRIX_PI_BEDROCK_GPT_OSS_20B_ID = "bedrock/openai.gpt-oss-20b-1:0";
+export const MATRIX_PI_BEDROCK_DEEPSEEK_V32_ID = "bedrock/deepseek.v3.2";
+export const MATRIX_PI_BEDROCK_GPT_OSS_120B_INPUT_TOKENS = 118_000;
+
 /** Model route resolved by the gateway from Provider V3; the worker never chooses one. */
 export const BotModelRouteSchema = z.object({
   api: z.enum(["anthropic-messages", "openai-responses", "openai-completions"]),

@@ -38,7 +38,7 @@ for await(const line of createInterface({input:process.stdin})){
  }
 }`);
  const event=codexProviderEventPath(home,'sess_renewal_abort'),attemptId=randomUUID();
- const config=Buffer.from(JSON.stringify({prompt:'First',approvalPolicy:'never',sandbox:'danger-full-access',writableRoots:[],browserAttemptId:attemptId})).toString('base64');
+ const config=Buffer.from(JSON.stringify({prompt:'First',controlPath:event.replace(/\.jsonl$/,'.sock'),approvalPolicy:'never',sandbox:'danger-full-access',writableRoots:[],browserAttemptId:attemptId})).toString('base64');
  const child=spawn(process.execPath,[join(process.cwd(),'packages/gateway/src/coding-agents/codex-app-server-runner.mjs'),event,process.version.slice(1),process.execPath,fake,config],{cwd:home,env:{...process.env,SYNTHETIC_TRACE:trace,SYNTHETIC_PHASE:phase,MATRIX_BACKGROUND_AGENT:'1'},stdio:['ignore','pipe','pipe']});
  let diagnostics='';child.stderr?.on('data',chunk=>{diagnostics+=chunk});child.stdout?.resume();
  return{home,trace,child,attemptId,diagnostics:()=>diagnostics};
@@ -89,7 +89,7 @@ for await(const line of createInterface({input:process.stdin})){
 }
 `);
  const event=codexProviderEventPath(home,'sess_browser_native');const nonce=randomUUID();
- const config=Buffer.from(JSON.stringify({prompt:'Synthetic',approvalPolicy:'never',sandbox:'danger-full-access',writableRoots:[],...(mode!=="restricted"?{browserAttemptId:nonce}:{})})).toString('base64');
+ const config=Buffer.from(JSON.stringify({prompt:'Synthetic',controlPath:event.replace(/\.jsonl$/,'.sock'),approvalPolicy:'never',sandbox:'danger-full-access',writableRoots:[],...(mode!=="restricted"?{browserAttemptId:nonce}:{})})).toString('base64');
  const child=spawn(process.execPath,[join(process.cwd(),'packages/gateway/src/coding-agents/codex-app-server-runner.mjs'),event,process.version.slice(1),process.execPath,fake,config],{cwd:home,env:{...process.env,SYNTHETIC_TRACE:trace,SYNTHETIC_MCP_CLIENT:clientModule,SYNTHETIC_MCP_TRANSPORT:transportModule,SYNTHETIC_MCP_CLI:mcpCli,SYNTHETIC_TSX:pathToFileURL(require.resolve("tsx")).href,...(mode==='catalog_failed'?{SYNTHETIC_CATALOG_FAILED:'1'}:{}),MATRIX_BACKGROUND_AGENT:'1'},stdio:['ignore','pipe','pipe']});
  let diagnostics='';child.stderr?.on('data',chunk=>{diagnostics+=chunk});child.stdout?.resume();
  const readTrace=()=>readNativeTrace(trace);
@@ -97,7 +97,9 @@ for await(const line of createInterface({input:process.stdin})){
   const control=createCodexControlClient({homePath:home});
   if(mode==='restricted'){
    await waitFor(async()=> (await readTrace()).some(x=>x.event==='turn'));
-   const rows=await readTrace();expect(rows[1].params.config['mcp_servers.matrix_shared_browser']).toEqual({command:'/opt/matrix/runtime/node/bin/node',args:['/opt/matrix/app/packages/integrations-mcp/dist/shared-browser-cli.js'],enabled:false});expect(calls).toEqual([]);return;
+   const rows=await readTrace();
+   expect(rows[1].params.developerInstructions).not.toContain("mcp__matrix_shared_browser__shared_browser");
+   expect(rows[1].params.config['mcp_servers.matrix_shared_browser']).toEqual({command:'/opt/matrix/runtime/node/bin/node',args:['/opt/matrix/app/packages/integrations-mcp/dist/shared-browser-cli.js'],enabled:false});expect(calls).toEqual([]);return;
   }
   await new Promise(r=>setTimeout(r,100));expect(await readTrace()).toEqual([]);
   if(mode==='catalog_failed'){
@@ -113,6 +115,10 @@ for await(const line of createInterface({input:process.stdin})){
   // restart or thread/resume, Browser MCP re-verified with the new bearer.
   const rows=await readTrace();expect(rows.map(x=>x.event)).toEqual(['spawn','thread/start','turn','turn']);
   expect(rows[3].pid).toBe(rows[0].pid);expect(calls).toEqual(['Bearer '+'a'.repeat(43),'Bearer '+'b'.repeat(43)]);
+  const browserPointer = rows[1].params.developerInstructions.split("\n\n").at(-1) ?? "";
+  expect(Buffer.byteLength(browserPointer)).toBeLessThan(180);
+  expect(browserPointer).toContain("mcp__matrix_shared_browser__shared_browser");
+  expect(browserPointer).toContain("status");
   await control.submitTurn({sessionId:'sess_browser_native',turnId:'turn_browser_restricted',prompt:'Restricted synthetic',modelOptions:[]});
   await waitFor(async()=> (await readTrace()).filter(x=>x.event==='turn').length===3);
   const restrictedRows=await readTrace();expect(restrictedRows.at(-2).params.config['mcp_servers.matrix_shared_browser']).toEqual({command:'/opt/matrix/runtime/node/bin/node',args:['/opt/matrix/app/packages/integrations-mcp/dist/shared-browser-cli.js'],enabled:false});expect(calls).toHaveLength(2);

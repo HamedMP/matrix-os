@@ -1,16 +1,24 @@
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod/v4';
+import { FREE_CAPACITY_FULL_CODE } from '@matrix-os/contracts/free-plan-copy';
 import {
   getActiveUserMachineByClerkId,
   upsertOnboardingFirstRun,
   type PlatformDB,
 } from './db.js';
-import { loadJourney, type JourneyReadinessAnnotation } from './journey.js';
+import { type JourneyReadinessAnnotation } from './journey.js';
+import { createJourneyLoader } from './journey-loader.js';
+import { getGuardianState, recordGuardianMilestone } from './database/onboarding-guardian.js';
+import { AccountOwnerIdSchema } from './account-deletion/owner-id.js';
 import { getActivePrebillingIntent } from './prebilling-provisioning-store.js';
 import { CustomerVpsError } from './customer-vps-errors.js';
+import { AccountDeletionAdmissionError } from './account-deletion/admission.js';
 import { RuntimeSlotSchema } from './customer-vps-schema.js';
 import { verifySyncJwt } from './sync-jwt.js';
+import { neverRegistered } from './substrates/metal-registration-window.js';
+import { FREE_CAPACITY_RETRY_AFTER_SECONDS } from './free-tier/provision-free-route.js';
+import { errorCodeOf, errorNameOf, logEvent, logOperatorDetail } from './structured-log.js';
 
 export interface JourneyClerkAuth {
   extractToken: (authorization?: string, cookie?: string) => string | null;
@@ -64,6 +72,8 @@ export function createJourneyUserResolver(opts: {
 const SAFE_SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const INTERNAL_BODY_LIMIT = 16 * 1024;
 const RETRY_BODY_LIMIT = 1024;
+const MILESTONE_BODY_LIMIT = 4096;
+const MILESTONE_MAX_FUTURE_SKEW_MS = 5 * 60_000;
 
 const RetryBodySchema = z.object({
   runtimeSlot: RuntimeSlotSchema.optional(),
@@ -80,6 +90,13 @@ const FirstRunBodySchema = z.object({
   goal: z.enum(['coding', 'company_brain', 'assistant']).optional(),
   steps: z.record(z.string().max(64), z.unknown()).optional(),
   source: z.enum(['gateway_ws', 'shell_manual']),
+});
+
+const GuardianMilestoneBodySchema = z.object({
+  handle: z.string().regex(SAFE_SLUG),
+  clerkUserId: AccountOwnerIdSchema,
+  milestone: z.enum(['first_chat_ok']),
+  at: z.iso.datetime(),
 });
 
 export interface JourneyRetryResult {
@@ -114,6 +131,14 @@ export interface JourneyRoutesOptions {
   now?: () => Date;
   /** Optional readiness annotation provider for the ready phase (Phase C wires this). */
   resolveReadiness?: (clerkUserId: string) => Promise<JourneyReadinessAnnotation | undefined>;
+  /** Free-plan eligibility (spec 2691); absent when the free tier is not configured. */
+  resolveFreePlanEligibility?: (clerkUserId: string, runtimeSlot: string) => Promise<boolean>;
+  /**
+   * Fails a runtime whose first boot never registered within its window
+   * (spec 2691 metal), before the journey is derived, so the owner sees
+   * provisioning_failed and can retry where no maintenance worker runs.
+   */
+  reconcileStaleRuntime?: (clerkUserId: string, runtimeSlot: string) => Promise<unknown>;
 }
 
 function applyNoStore(c: Context): void {
@@ -121,24 +146,52 @@ function applyNoStore(c: Context): void {
 }
 
 const LIVE_MACHINE_STATUSES = new Set(['provisioning', 'recovering', 'running']);
+/** One started build per owner in this window; extra clicks or a looping client get 429. */
+export const RETRY_PROVISION_MIN_INTERVAL_MS = 30_000;
+const RETRY_THROTTLE_MAX_ENTRIES = 10_000;
 
 export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
   const app = new Hono();
   const now = options.now ?? (() => new Date());
+  // Per-owner start times; entries expire after the window and the map is capped.
+  const lastRetryStart = new Map<string, number>();
 
-  async function buildJourney(clerkUserId: string, runtimeSlot?: string) {
-    const readiness = options.resolveReadiness ? await options.resolveReadiness(clerkUserId) : undefined;
-    return loadJourney(clerkUserId, {
-      db: options.db,
-      now,
-      settlingWindowMs: options.settlingWindowMs,
-      maxProvisionAttempts: options.maxProvisionAttempts,
-      appOrigin: options.appOrigin,
-      env: options.env,
-      runtimeSlot,
-      readiness,
-    });
+  /** Admits one build start per owner per window. Returns false when throttled. */
+  function admitRetryStart(clerkUserId: string): boolean {
+    const at = now().getTime();
+    const previous = lastRetryStart.get(clerkUserId);
+    if (previous !== undefined && at - previous < RETRY_PROVISION_MIN_INTERVAL_MS && at >= previous) return false;
+    lastRetryStart.delete(clerkUserId);
+    if (lastRetryStart.size >= RETRY_THROTTLE_MAX_ENTRIES) {
+      for (const [owner, startedAt] of lastRetryStart) {
+        if (at - startedAt >= RETRY_PROVISION_MIN_INTERVAL_MS) lastRetryStart.delete(owner);
+      }
+      // Still full: drop the oldest insertion (Map preserves insertion order).
+      if (lastRetryStart.size >= RETRY_THROTTLE_MAX_ENTRIES) {
+        const oldest = lastRetryStart.keys().next().value;
+        if (oldest !== undefined) lastRetryStart.delete(oldest);
+      }
+    }
+    lastRetryStart.set(clerkUserId, at);
+    return true;
   }
+
+  async function reconcileStale(clerkUserId: string, runtimeSlot: string): Promise<void> {
+    if (!options.reconcileStaleRuntime) return;
+    try {
+      await options.reconcileStaleRuntime(clerkUserId, runtimeSlot);
+    } catch (err: unknown) {
+      // The journey still answers from current state; the next read retries.
+      logEvent('ERROR', 'journey.stale_runtime_reconcile_failed', { clerkUserId, runtimeSlot, errorName: errorNameOf(err) });
+    }
+  }
+
+  // Shared with the internal Guardian API so both derive the same phase.
+  const buildJourney = createJourneyLoader({
+    db: options.db, now, settlingWindowMs: options.settlingWindowMs, maxProvisionAttempts: options.maxProvisionAttempts,
+    appOrigin: options.appOrigin, env: options.env, resolveReadiness: options.resolveReadiness,
+    resolveFreePlanEligibility: options.resolveFreePlanEligibility,
+  });
 
   app.get('/api/journey', async (c) => {
     applyNoStore(c);
@@ -147,9 +200,13 @@ export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
     const parsedQuery = JourneyQuerySchema.safeParse(c.req.query());
     if (!parsedQuery.success) return c.json({ error: 'Invalid request' }, 400);
     try {
+      await reconcileStale(clerkUserId, parsedQuery.data.runtimeSlot ?? 'primary');
       return c.json(await buildJourney(clerkUserId, parsedQuery.data.runtimeSlot), 200);
     } catch (err: unknown) {
-      console.error('[journey] state derivation failed:', err instanceof Error ? err.message : String(err));
+      logOperatorDetail('[journey] state derivation failed', err);
+      logEvent('ERROR', 'journey.state_derivation_failed', {
+        clerkUserId, errorName: errorNameOf(err), errorCode: errorCodeOf(err),
+      });
       return c.json({ error: 'journey_unavailable' }, 503);
     }
   });
@@ -179,10 +236,17 @@ export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
     }
 
     try {
+      await reconcileStale(clerkUserId, runtimeSlot);
       // Converge on an in-flight attempt rather than starting a duplicate (FR-028).
       const existing = await getActiveUserMachineByClerkId(options.db, clerkUserId, runtimeSlot);
       if (existing && LIVE_MACHINE_STATUSES.has(existing.status)) {
         return c.json({ status: 'in_progress', journey: await buildJourney(clerkUserId, runtimeSlot) }, 200);
+      }
+      if (existing?.status === 'failed') {
+        // Retrying retires the failed row and its server: never for a computer that ran.
+        if (!neverRegistered(existing)) return c.json({ error: 'support_required' }, 409);
+        // The attempt ceiling is the provisioner's: a free metal row's count does
+        // not bind a paid build that replaces it.
       }
       const prebillingIntent = await getActivePrebillingIntent(options.db, clerkUserId, runtimeSlot);
       if (prebillingIntent) {
@@ -199,14 +263,29 @@ export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
       if (!options.provisionRuntime) {
         return c.json({ error: 'provisioning_unavailable' }, 503);
       }
+      if (!admitRetryStart(clerkUserId)) {
+        c.header('Retry-After', String(Math.ceil(RETRY_PROVISION_MIN_INTERVAL_MS / 1000)));
+        return c.json({ error: 'retry_throttled' }, 429);
+      }
       await options.provisionRuntime(clerkUserId, runtimeSlot);
       return c.json({ status: 'started', journey: await buildJourney(clerkUserId, runtimeSlot) }, 200);
     } catch (err: unknown) {
+      if (err instanceof AccountDeletionAdmissionError) return c.json({ error: 'account_deletion_pending' }, 409);
       if (err instanceof CustomerVpsError) {
         if (err.code === 'billing_required') return c.json({ error: 'billing_required' }, 402);
         if (err.code === 'retry_exhausted') return c.json({ error: 'retry_exhausted' }, 409);
+        if (err.code === 'support_required') return c.json({ error: 'support_required' }, 409);
+        if (err.code === 'retry_throttled') return c.json({ error: 'retry_throttled' }, 429);
+        if (err.code === 'free_capacity_full') {
+          // Same code as POST /api/auth/provision-runtime, so every client shows the capacity message.
+          c.header('Retry-After', FREE_CAPACITY_RETRY_AFTER_SECONDS);
+          return c.json({ error: FREE_CAPACITY_FULL_CODE }, 503);
+        }
       }
-      console.error('[journey] retry-provision failed:', err instanceof Error ? err.message : String(err));
+      logOperatorDetail('[journey] retry-provision failed', err);
+      logEvent('ERROR', 'journey.retry_provision_failed', {
+        clerkUserId, runtimeSlot, errorName: errorNameOf(err), errorCode: errorCodeOf(err),
+      });
       return c.json({ error: 'provisioning_unavailable' }, 503);
     }
   });
@@ -257,8 +336,63 @@ export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
       });
       return c.body(null, 204);
     } catch (err: unknown) {
-      console.error('[journey] first-run upsert failed:', err instanceof Error ? err.message : String(err));
+      logOperatorDetail('[journey] first-run upsert failed', err);
+      logEvent('ERROR', 'journey.first_run_upsert_failed', {
+        clerkUserId: parsed.data.clerkUserId, errorName: errorNameOf(err), errorCode: errorCodeOf(err),
+      });
       return c.json({ error: 'first_run_unavailable' }, 503);
+    }
+  });
+
+  app.post('/internal/guardian/milestone', bodyLimit({ maxSize: MILESTONE_BODY_LIMIT }), async (c) => {
+    applyNoStore(c);
+    // Same per-handle internal auth as /internal/first-run.
+    const handle = c.req.header('x-matrix-handle');
+    const authHeader = c.req.header('authorization');
+    const token = authHeader?.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : undefined;
+    if (!handle || !options.verifyInternalToken || !options.verifyInternalToken(handle, token)) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch (err: unknown) {
+      if (err instanceof SyntaxError) return c.json({ error: 'Invalid request' }, 422);
+      throw err;
+    }
+    const parsed = GuardianMilestoneBodySchema.safeParse(body);
+    if (!parsed.success || parsed.data.handle !== handle) return c.json({ error: 'Invalid request' }, 422);
+
+    // A gateway may only report milestones for its own owner.
+    if (options.resolveHandleOwner) {
+      const owner = await options.resolveHandleOwner(handle);
+      if (!owner || owner !== parsed.data.clerkUserId) {
+        return c.json({ error: 'Invalid request' }, 403);
+      }
+    }
+
+    try {
+      // No guardian row (signed up before the Guardian shipped) is a no-op.
+      const state = await getGuardianState(options.db, parsed.data.clerkUserId);
+      if (!state) return c.body(null, 204);
+      // The gateway clock is not trusted: a time far in the future or before
+      // the window started is replaced by server time.
+      const serverNow = now().getTime();
+      const reported = Date.parse(parsed.data.at);
+      const at = reported > serverNow + MILESTONE_MAX_FUTURE_SKEW_MS || reported < Date.parse(state.windowStartedAt)
+        ? serverNow : reported;
+      await recordGuardianMilestone(options.db, {
+        clerkUserId: parsed.data.clerkUserId,
+        milestone: parsed.data.milestone,
+        at: new Date(at),
+      });
+      return c.body(null, 204);
+    } catch (err: unknown) {
+      logEvent('ERROR', 'journey.guardian_milestone_failed', {
+        clerkUserId: parsed.data.clerkUserId, milestone: parsed.data.milestone, errorName: errorNameOf(err),
+      });
+      return c.json({ error: 'milestone_unavailable' }, 503);
     }
   });
 

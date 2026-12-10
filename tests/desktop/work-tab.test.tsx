@@ -3,6 +3,9 @@
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { CanonicalChatNavigationResponseSchema, FUNDED_AI_READINESS_TIMEOUTS, type CanonicalChatRecord } from "@matrix-os/contracts";
+import { effectiveNarrowPane } from "@desktop/renderer/src/features/work/work-responsive-layout";
+import { HostedWorkSidebar } from "@desktop/renderer/src/features/work/HostedWorkSidebar";
+import { WorkSurfaceRuntimeProvider } from "@desktop/renderer/src/features/work/WorkSurfaceRuntime";
 import WorkTab from "@desktop/renderer/src/features/work/WorkTab";
 import { desktopProviderCatalogCache, stopDesktopProviderCatalogCoordinator } from "@desktop/renderer/src/features/chat/provider-catalog-coordinator";
 import { useChatComposerDrafts } from "@desktop/renderer/src/features/chat/use-chat-composer-drafts";
@@ -18,10 +21,12 @@ import { useCodingAgentWorkspace } from "@desktop/renderer/src/stores/coding-age
 import { useProjectView } from "@desktop/renderer/src/stores/project-view";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
 import { useUi } from "@desktop/renderer/src/stores/ui";
+import { requestChatAction } from "@matrix-os/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const inspectorProps = vi.hoisted(() => ({
   active: [] as boolean[],
+  showTabRequests: [] as Array<{ id: number; tab: string } | undefined>,
 }));
 const stableDraftClient = {};
 function DraftHarness({ chatId }: { chatId?: string }) {
@@ -146,6 +151,7 @@ vi.mock("@desktop/renderer/src/features/work/WorkFilesInspector", () => ({
     closeButtonRef,
     resolveDraftChatId,
     onDraftTerminalCreated,
+    showTabRequest,
   }: {
     active: boolean;
     onClose?: () => void;
@@ -153,8 +159,10 @@ vi.mock("@desktop/renderer/src/features/work/WorkFilesInspector", () => ({
     closeButtonRef?: React.Ref<HTMLButtonElement>;
     resolveDraftChatId?: () => Promise<string | null>;
     onDraftTerminalCreated?: (chatId: string, session: { id: string; name: string; status: "running"; attachable: true; createdAt: string; updatedAt: string }) => void;
+    showTabRequest?: { id: number; tab: string };
   }) => {
     inspectorProps.active.push(active);
+    inspectorProps.showTabRequests.push(showTabRequest);
     return (
       <aside aria-label="Chat inspector" data-active={String(active)}>
         <button type="button">Inspector action</button>
@@ -369,6 +377,7 @@ describe("WorkTab rail integration", () => {
     stopDesktopProviderCatalogCoordinator();
     resizeObserverEntries.length = 0;
     inspectorProps.active = [];
+    inspectorProps.showTabRequests = [];
     chatTabProps.tabIds = [];
     chatTabProps.contentClient = null;
     chatTabProps.bindingReporters = [];
@@ -396,7 +405,7 @@ describe("WorkTab rail integration", () => {
     });
     globalThis.ResizeObserver = WorkResizeObserver;
     const get = vi.fn(async (path: string) => {
-      if (path === "/api/chat-navigation?version=1&limit=1000") {
+      if (path === "/api/chat-navigation?version=1&limit=100") {
         return CanonicalChatNavigationResponseSchema.parse({
           version: 1,
           truncated: false,
@@ -450,7 +459,7 @@ describe("WorkTab rail integration", () => {
         delete: vi.fn(),
       } as never,
     }, true);
-    useBoard.setState({ ...useBoard.getInitialState(), projects: [alpha] }, true);
+    useBoard.setState({ ...useBoard.getInitialState(), projects: [alpha], projectsStatus: "ready" }, true);
     useProjectView.setState(useProjectView.getInitialState(), true);
     useTabs.setState(useTabs.getInitialState(), true);
     useUi.setState(useUi.getInitialState(), true);
@@ -461,6 +470,18 @@ describe("WorkTab rail integration", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Add new agent" }));
     await screen.findByText("What should your agent do?");
     expect(chatTabProps.draftRequests.filter(Boolean)).toEqual([]);
+  });
+
+  it("loads project navigation on a cold Chat start without opening Sidebar or the context picker", async () => {
+    useBoard.setState({ projects: [], projectsStatus: "idle" });
+    const api = useConnection.getState().api!;
+    const get = vi.mocked(api.get);
+    const original = get.getMockImplementation()!;
+    get.mockImplementation(async path => path === "/api/workspace/projects" ? { projects: [alpha] } : original(path));
+    render(<WorkTab route="chat" active initialChatView="draft" />);
+    expect(await screen.findByRole("button", { name: "Alpha", exact: true })).toBeTruthy();
+    expect(get.mock.calls.filter(([path]) => path === "/api/workspace/projects")).toHaveLength(1);
+    expect(useBoard.getState().projectsStatus).toBe("ready");
   });
 
   afterEach(() => {
@@ -670,7 +691,8 @@ describe("WorkTab rail integration", () => {
     }));
 
     fireEvent.click(screen.getByRole("button", { name: "Expand Alpha chats" }));
-    fireEvent.click(screen.getByRole("button", { name: "Alpha chat" }));
+    expect(screen.getAllByRole("button", { name: "Alpha chat" })).toHaveLength(2);
+    fireEvent.click(screen.getAllByRole("button", { name: "Alpha chat" })[0]!);
     await waitFor(() => expect(activeWorkTab()).toMatchObject({
       kind: "work",
       workRoute: "project",
@@ -815,12 +837,12 @@ describe("WorkTab rail integration", () => {
     expect(screen.getByRole("navigation", { name: "Chat navigation" }).className).not.toContain("border-r-0");
     expect(inspectorSeparator.getAttribute("aria-valuemin")).toBe("240");
     expect(inspectorSeparator.getAttribute("aria-valuemax")).toBe("800");
-    expect(inspectorSeparator.getAttribute("aria-valuenow")).toBe("380");
+    expect(inspectorSeparator.getAttribute("aria-valuenow")).toBe("400");
     expect(inspectorSeparator.querySelector("span")?.style.background).toBe("transparent");
 
     fireEvent.keyDown(inspectorSeparator, { key: "ArrowRight" });
 
-    expect(screen.getByRole("separator", { name: "Resize Chat inspector" }).getAttribute("aria-valuenow")).toBe("364");
+    expect(screen.getByRole("separator", { name: "Resize Chat inspector" }).getAttribute("aria-valuenow")).toBe("384");
   });
 
   it("stops resizing the Chat inspector when an extreme pointer drag is cancelled", async () => {
@@ -857,7 +879,7 @@ describe("WorkTab rail integration", () => {
     await showGlobalChatRow();
     const divider = () => screen.getByRole("separator", { name: "Resize Chat inspector" });
     fireEvent.keyDown(divider(), { key: "ArrowLeft" });
-    expect(divider().getAttribute("aria-valuenow")).toBe("396");
+    expect(divider().getAttribute("aria-valuenow")).toBe("416");
     for (let i = 0; i < 80; i += 1) fireEvent.keyDown(divider(), { key: "ArrowLeft" });
     expect(divider().getAttribute("aria-valuenow")).toBe("800");
     divider().focus();
@@ -980,6 +1002,40 @@ describe("WorkTab rail integration", () => {
     expect(inspector.getAttribute("data-active")).toBe("true");
   });
 
+  // Fault (Figma 3b.2, D38): the Studio Chat header lacks the Files and Terminal icons, so neither is reachable from it.
+  it("opens the inspector on Files or a new terminal from the hosted header, one request per click", async () => {
+    function HostedChat() {
+      const [chrome, setChrome] = React.useState<SurfaceChromeSpec | null>(null);
+      const host = React.useMemo(() => ({ setChrome }), []);
+      return <SurfaceChromeContext.Provider value={host}><header>{chrome?.rightActions}</header>
+        <WorkTab route="chat" active visible initialChatId="chat_global" initialChatView="conversation" /></SurfaceChromeContext.Provider>;
+    }
+    const view = render(<HostedChat />);
+    const header = view.container.querySelector("header")!;
+    fireEvent.click(await within(header).findByRole("button", { name: "Files" }));
+    await waitFor(() => expect(inspectorProps.showTabRequests.at(-1)).toMatchObject({ tab: "files" }));
+    expect(inspectorProps.active.at(-1)).toBe(true);
+    const first = inspectorProps.showTabRequests.at(-1);
+    fireEvent.click(within(header).getByRole("button", { name: "New terminal" }));
+    await waitFor(() => expect(inspectorProps.showTabRequests.at(-1)).toMatchObject({ tab: "new-terminal" }));
+    expect(inspectorProps.showTabRequests.at(-1)).not.toBe(first);
+  });
+
+  // Fault (visual QA, Figma 3b.2): opening a hosted new chat draws a focus ring on the header's inspector button.
+  it("does not move focus to the hosted inspector button when a new chat opens", async () => {
+    function HostedDraft() {
+      const [chrome, setChrome] = React.useState<SurfaceChromeSpec | null>(null);
+      const host = React.useMemo(() => ({ setChrome }), []);
+      return <SurfaceChromeContext.Provider value={host}><header>{chrome?.rightActions}</header>
+        <WorkTab route="chat" active visible initialChatView="draft" /></SurfaceChromeContext.Provider>;
+    }
+    const view = render(<HostedDraft />);
+    const header = view.container.querySelector("header")!;
+    const toggle = await within(header).findByRole("button", { name: /inspector/i });
+    await waitFor(() => expect(document.activeElement).not.toBe(toggle));
+    expect(document.activeElement === document.body || !toggle.contains(document.activeElement)).toBe(true);
+  });
+
   it("leaves foreground Escape and focus alone while a background medium Chat keeps its inspector", async () => {
     initialWorkWidth = 900;
     function HostedChat({ active }: { active: boolean }) {
@@ -1088,6 +1144,26 @@ describe("WorkTab rail integration", () => {
     expect(screen.getByRole("button", { name: "Rename Global chat" })).toBeTruthy();
   });
 
+  // Studio row menu Rename (Figma L10.1) opens the chat and asks its title for the editor.
+  // Faults detected: Rename from the sidebar opens the chat but no editor, or edits another chat's title.
+  it("starts the title editor when the row menu asked to rename this chat, and only this chat", async () => {
+    function HostedWork({ chatId, title }: { chatId: string; title: string }) {
+      const [chrome, setChrome] = React.useState<SurfaceChromeSpec | null>(null);
+      const host = React.useMemo(() => ({ setChrome }), []);
+      return <SurfaceChromeContext.Provider value={host}><header>{chrome?.title}</header>
+        <WorkTab route="chat" active initialChatId={chatId} initialChatTitle={title} initialChatView="conversation" />
+      </SurfaceChromeContext.Provider>;
+    }
+    requestChatAction("chat_other", "rename");
+    const view = render(<HostedWork chatId="chat_global" title="Global chat" />);
+    expect(await screen.findByRole("button", { name: "Rename Global chat" })).toBeTruthy();
+    view.unmount();
+    requestChatAction("chat_global", "rename");
+    render(<HostedWork chatId="chat_global" title="Global chat" />);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Rename Global chat" })).toBeNull());
+    expect(await screen.findByRole("textbox", { name: "Rename Global chat" })).toHaveProperty("value", "Global chat");
+  });
+
   it("leaves the sidebar trigger to OSWindow while registering shared Chat chrome", async () => {
     function HostedWork() {
       const [chrome, setChrome] = React.useState<SurfaceChromeSpec | null>(null);
@@ -1123,9 +1199,9 @@ describe("WorkTab rail integration", () => {
     const hostedMain = within(hostedMainElement);
     expect(hostedMain.queryByRole("heading", { name: "Global chat" })).toBeNull();
     expect(hostedMain.queryByRole("button", { name: "Toggle Chat sidebar" })).toBeNull();
-    expect(hostedMainElement.querySelector("[data-work-main-header]")?.className).toContain("h-12");
+    expect(hostedMainElement.querySelector("[data-chat-header-reserved=true]")).toBeTruthy();
     expect(screen.getByTestId("left-pane-width").textContent).toBe("240");
-    expect(screen.getByTestId("right-pane-width").textContent).toBe("380");
+    expect(screen.getByTestId("right-pane-width").textContent).toBe("400");
     expect(within(screen.getByTestId("hosted-chat-main")).queryByRole("navigation", { name: "Chat navigation" })).toBeNull();
     const hideInspector = screen.getByRole("button", { name: "Hide inspector" });
     expect(within(chromeTitle.closest("header")!).queryByRole("button", { name: /Chat navigation/ })).toBeNull();
@@ -1143,10 +1219,20 @@ describe("WorkTab rail integration", () => {
 
     fireEvent.click(hideInspector);
     expect(screen.getByRole("button", { name: "Show inspector" })).toBeTruthy();
+
+    // Below the combined 360px chat and 240px inspector minimum widths, the
+    // exclusive inspector must begin below the still-interactive window toolbar.
+    resizeWork(599);
+    fireEvent.click(screen.getByRole("button", { name: "Show inspector" }));
+    const narrowInspector = screen.getByRole("complementary", { name: "Chat inspector" }).parentElement!;
+    expect(narrowInspector.style.top).toBe("48px");
+    expect(screen.getByRole("button", { name: "Rename Global chat" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Hide inspector" }));
+    expect(screen.queryByRole("complementary", { name: "Chat inspector" })).toBeNull();
   });
 
-  it("renames the active Chat from a single click on the center header", async () => {
-    function HostedWork() {
+  it("renames the active Chat and shows the next Chat title when switching", async () => {
+    function HostedWork({ chatId = "chat_global", title = "Global chat" }: { chatId?: string; title?: string }) {
       const [chrome, setChrome] = React.useState<SurfaceChromeSpec | null>(null);
       const host = React.useMemo(() => ({ setChrome }), []);
       return (
@@ -1156,15 +1242,15 @@ describe("WorkTab rail integration", () => {
             tabId="work-chat"
             route="chat"
             active
-            initialChatId="chat_global"
-            initialChatTitle="Global chat"
+            initialChatId={chatId}
+            initialChatTitle={title}
             initialChatView="conversation"
           />
         </SurfaceChromeContext.Provider>
       );
     }
 
-    render(<HostedWork />);
+    const { rerender } = render(<HostedWork />);
     const trigger = await screen.findByRole("button", { name: "Rename Global chat" });
     fireEvent.click(trigger);
     const input = screen.getByRole("textbox", { name: "Rename Global chat" });
@@ -1181,6 +1267,9 @@ describe("WorkTab rail integration", () => {
       { expectedTitleVersion: 0, title: "Release plan" },
     ));
     expect(await screen.findByRole("button", { name: "Rename Release plan" })).toBeTruthy();
+
+    rerender(<HostedWork chatId="chat_next" title="Project setup" />);
+    expect(screen.getByRole("button", { name: "Rename Project setup" })).toBeTruthy();
   });
 
   it("cancels a header rename with Escape without dismissing the medium inspector", async () => {
@@ -1213,30 +1302,39 @@ describe("WorkTab rail integration", () => {
     expect(screen.getByRole("complementary", { name: "Chat inspector" })).toBeTruthy();
   });
 
-  it("uses the hosted main-pane width without adding the window sidebar", async () => {
+  it("keeps the hosted chat beside its inspector while both minimum widths fit", async () => {
     initialWorkWidth = 900;
     function HostedWork() {
       const [chrome, setChrome] = React.useState<SurfaceChromeSpec | null>(null);
       const host = React.useMemo(() => ({ setChrome }), []);
       return (
         <SurfaceChromeContext.Provider value={host}>
+          <header>{chrome?.rightActions}</header>
           <output data-testid="stable-hosted-width">{chrome?.leftPaneWidth}</output>
-          <WorkTab route="projects" active />
+          <WorkTab route="chat" active initialChatId="chat_global" initialChatView="conversation" />
         </SurfaceChromeContext.Provider>
       );
     }
 
     render(<HostedWork />);
-    await screen.findByText("Projects center");
+    await screen.findByText("Chat center");
     expect(screen.getByTestId("stable-hosted-width").textContent).toBe("240");
 
-    resizeWork(739);
+    // A 960px window already gives this hosted main pane 720px after its sidebar.
+    resizeWork(720);
+    await waitFor(() => expect(document.querySelector('[data-layout="medium"]')).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Show inspector" }));
+    expect(screen.getByRole("separator", { name: "Resize Chat inspector" }).getAttribute("aria-valuenow")).toBe("360");
+    expect(screen.getByRole("main").getAttribute("aria-hidden")).toBeNull();
+
+    resizeWork(599);
 
     await waitFor(() => expect(document.querySelector('[data-layout="narrow"]')).toBeTruthy());
 
-    resizeWork(740);
+    resizeWork(600);
 
     await waitFor(() => expect(document.querySelector('[data-layout="medium"]')).toBeTruthy());
+    expect(screen.getByRole("separator", { name: "Resize Chat inspector" }).getAttribute("aria-valuenow")).toBe("240");
   });
 
   it("keeps a new Chat title empty while reserving the shared inspector header row", async () => {
@@ -1255,7 +1353,7 @@ describe("WorkTab rail integration", () => {
     await screen.findByText("Chat center");
 
     expect(screen.getByTestId("draft-chrome").textContent).toBe("");
-    expect(document.querySelector("[data-work-main-header]")?.className).toContain("h-12");
+    expect(document.querySelector("[data-chat-header-reserved=true]")).toBeTruthy();
   });
 
   it("returns a stale narrow inspector to Chat when Work becomes inactive", async () => {
@@ -1388,4 +1486,31 @@ describe("WorkTab rail integration", () => {
     expect(screen.getByText("Chat center")).toBeTruthy();
     expect(inspectorProps.active.at(-1)).toBe(false);
   });
+  it("reserves hosted toolbar space for Agents and Schedules without offsetting the inspector", async () => {
+    const tab = { id: "hosted-agent-spacing", kind: "work" as const, title: "Chat", workRoute: "chat" as const, closable: false };
+    function Hosted() {
+      const [chrome, setChrome] = React.useState<SurfaceChromeSpec | null>(null);
+      const host = React.useMemo(() => ({ setChrome }), []);
+      return <WorkSurfaceRuntimeProvider active><HostedWorkSidebar tab={tab} active/>
+        <SurfaceChromeContext.Provider value={host}><header>{chrome?.title}{chrome?.rightActions}</header>
+          <WorkTab route="chat" active visible initialChatId="chat_global" initialChatView="conversation"/>
+        </SurfaceChromeContext.Provider></WorkSurfaceRuntimeProvider>;
+    }
+    const view = render(<Hosted/>);
+    const root = view.container.querySelector<HTMLElement>("[data-chat-header-reserved]")!;
+    expect(root.style.paddingTop).toBe("");
+    for (const name of ["Agents", "Schedules"]) {
+      fireEvent.click(await screen.findByRole("button", { name, exact: true }));
+      // The Studio subheader is 40px (Figma 3b.2/4.2); the hosted panel starts right below it.
+      await waitFor(() => expect(root.style.paddingTop).toBe("2.5rem"));
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Close schedules" }));
+    await waitFor(() => expect(root.style.paddingTop).toBe(""));
+  });
+});
+
+it("keeps narrow archive navigation available when the page has no inspector", () => {
+ expect(effectiveNarrowPane({layout:"narrow",navigationOpen:true,inspectorOpen:false,narrowPane:"rail",narrowPaneRouteKey:"archive"},"archive",false)).toBe("rail");
+
+
 });

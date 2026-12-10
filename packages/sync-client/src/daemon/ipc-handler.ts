@@ -33,6 +33,7 @@ export interface IpcHandlerDeps {
   loadAuth?: () => Promise<AuthData | null>;
   refreshAuth?: () => Promise<AuthData | null>;
   connectionState?: () => "connecting" | "online" | "offline";
+  startupFailed?: () => boolean;
   activeTransferCount?: () => number;
   pendingFailureCount?: () => number;
   peers?: () => unknown[] | null | Promise<unknown[] | null>;
@@ -93,13 +94,15 @@ export function createIpcHandler(deps: IpcHandlerDeps): IpcHandler {
           ? "paused"
           : conflicts.length > 0
             ? "conflict"
-            : connection !== "online"
-              ? "offline"
-              : pendingFailureCount > 0
-                ? "error"
-                : activeTransferCount > 0
-                ? "syncing"
-                : "synced";
+            : deps.startupFailed?.()
+              ? "error"
+              : connection !== "online"
+                ? "offline"
+                : pendingFailureCount > 0
+                  ? "error"
+                  : activeTransferCount > 0
+                    ? "syncing"
+                    : "synced";
         return {
           service: "running",
           auth: authState,
@@ -170,6 +173,7 @@ export function createIpcHandler(deps: IpcHandlerDeps): IpcHandler {
         // separately.
         return {
           syncDaemonRuntime: deps.config.syncDaemonRuntime ?? "source",
+          ...(deps.startupFailed?.() ? { startupFailed: true } : {}),
           syncPath: deps.config.syncPath,
           gatewayFolder: deps.config.gatewayFolder ?? "",
           gatewayUrl: deps.config.gatewayUrl,
@@ -208,8 +212,7 @@ export function createIpcHandler(deps: IpcHandlerDeps): IpcHandler {
         }, DEFAULT_EXIT_DELAY_MS);
         return { restarting: true };
       case "logout":
-        // Wipe auth.json and exit 0. Next launch fails the loadAuth() guard
-        // and the daemon stays down until the user runs `matrix login`.
+        // A clean exit lets the service stay down after signing out.
         await deps.clearAuth();
         schedule(() => {
           deps.logger.info("Logout requested via IPC");

@@ -1,4 +1,6 @@
 import { retryCustomerVpsProviderDeletions } from "./customer-vps-provider-deletions.js";
+import { changeMetalBillingState } from './substrates/metal-billing-runtime.js';
+import { enqueueMetalVmDeletion } from "./substrates/metal-vm-deletions.js";
 import type { UserMachineRecord } from './db.js';
 import {
   claimUserMachineDelete,
@@ -18,9 +20,11 @@ import {
   updateUserMachine,
 } from './db.js';
 import type { HetznerClient } from './customer-vps-hetzner.js';
-import { CustomerVpsError, genericProviderError, logCustomerVpsError } from './customer-vps-errors.js';
+import { CustomerVpsError, genericProviderError, logCustomerVpsError, PreviewSnapshotUnavailableError } from './customer-vps-errors.js';
 import { buildVpsMeta } from './customer-vps-r2.js';
 import { PreviewProvisionRequestSchema } from './customer-vps-schema.js';
+import { existingPreviewSubstrate, provisionMetalPreview } from './customer-vps-metal-preview.js';
+import { runtimeHostChannel } from './substrates/runtime-host-channel.js';
 import { selectCustomerVpsDeployMachines } from './customer-vps-deploy-selection.js';
 import { activateCustomerVpsSpeechPage } from './customer-vps-speech-activation.js';
 import { type SpeechFleetActivationPageResult } from './speech/fleet-activation.js';
@@ -71,9 +75,12 @@ export function createCustomerVpsService(deps: CustomerVpsServiceDeps): Customer
   const context = createCustomerVpsContext(deps);
   const { withLocalProvisionLock, now, queueProviderDeletion, enqueueProviderDeletionTx } = context;
   let prebillingFallbackReconciler: (() => Promise<unknown>) | undefined;
+  // Bound after startup builds the metal runtime, which needs this service's config first.
+  let metalPreviews = deps.metalPreviews;
   const dispatcher = createCustomerVpsProvisioningDispatcher(context);
   const { dispatchProvisioningJobs } = dispatcher;
-  const { provision } = createCustomerVpsProvisioner(context, dispatcher);
+  let paidBuilder = deps.paidBuilder;
+  const { provision } = createCustomerVpsProvisioner(context, dispatcher, () => paidBuilder);
   const { reconcilePendingRecoveryCreate, recover } = createCustomerVpsRecovery(context);
   const { register } = createCustomerVpsRegistration(context);
   const privatePreviews = createCustomerVpsPrivatePreviews(context, dispatcher);
@@ -208,10 +215,22 @@ export function createCustomerVpsService(deps: CustomerVpsServiceDeps): Customer
     },
 
     async provisionPreview(input) {
-      const request = PreviewProvisionRequestSchema.parse(input);
+      const { substrate, ...request } = PreviewProvisionRequestSchema.parse(input);
       return withLocalProvisionLock(
         `${request.clerkUserId}:${request.runtimeSlot}`,
-        () => provision(request, 'preview', 'wait'),
+        async () => {
+          // A preview keeps the substrate it was created on (spec 2712).
+          const existing = await existingPreviewSubstrate(deps.db, request.handle);
+          if ((existing ?? substrate) === 'metal') {
+            // Snapshot tests run only on clean Hetzner images; never answer one with an ordinary metal VM.
+            if (request.testSnapshotId) throw new PreviewSnapshotUnavailableError('existing_machine_snapshot_mismatch');
+            return provisionMetalPreview({
+              db: deps.db, metal: metalPreviews, request: { ...request, substrate: 'metal' },
+              ownerPreviewLimit: deps.config.previewProvisioningLimit, etaSeconds: deps.config.provisionEtaSeconds,
+            });
+          }
+          return { ...await provision(request, 'preview', 'wait'), substrate: 'hetzner' as const };
+        },
       );
     },
 
@@ -237,6 +256,9 @@ export function createCustomerVpsService(deps: CustomerVpsServiceDeps): Customer
         throw new CustomerVpsError(404, 'not_found', 'Machine not found');
       }
       if (current.status === 'suspended') return;
+      if (current.substrate === 'metal') {
+        return changeMetalBillingState(deps, current, 'suspended', shouldContinue);
+      }
       if (current.hetznerServerId === null) {
         throw new CustomerVpsError(409, 'invalid_state', 'Machine cannot suspend');
       }
@@ -307,6 +329,9 @@ export function createCustomerVpsService(deps: CustomerVpsServiceDeps): Customer
         throw new CustomerVpsError(404, 'not_found', 'Machine not found');
       }
       if (current.status === 'running') return;
+      if (current.substrate === 'metal') {
+        return changeMetalBillingState(deps, current, 'running', shouldContinue);
+      }
       if (current.hetznerServerId === null) {
         throw new CustomerVpsError(409, 'invalid_state', 'Machine cannot resume');
       }
@@ -521,7 +546,19 @@ export function createCustomerVpsService(deps: CustomerVpsServiceDeps): Customer
     },
 
     async delete(machineId) {
-      const row = await claimUserMachineDelete(deps.db, machineId, now().toISOString());
+      const deletedAt = now();
+      // A metal VM has no Hetzner server: the soft delete and its VM teardown
+      // entry commit together, and the metal drainer destroys the VM.
+      const row = await runInPlatformTransaction(deps.db, async (trx) => {
+        const claimed = await claimUserMachineDelete(trx, machineId, deletedAt.toISOString());
+        if (claimed?.substrate === 'metal' && claimed.metalHostId) {
+          await enqueueMetalVmDeletion(trx, {
+            metalHostId: claimed.metalHostId, machineId, generation: claimed.generation,
+            metalVmId: claimed.metalVmId, reason: 'delete', now: deletedAt,
+          });
+        }
+        return claimed;
+      });
       if (!row) {
         const existing = await getUserMachine(deps.db, machineId);
         if (existing && !existing.deletedAt) {
@@ -553,8 +590,27 @@ export function createCustomerVpsService(deps: CustomerVpsServiceDeps): Customer
 
     dispatchProvisioningJobs,
     setPrebillingFallbackReconciler(reconcile) { prebillingFallbackReconciler = reconcile; },
+    setMetalPreviewProvisioner(provisioner) { metalPreviews = provisioner; },
+    setPaidMetalBuilder(builder) { paidBuilder = builder; },
 
     async deploy(target?: DeployTarget): Promise<DeployResult> {
+      /** A targeted metal preview is reached through its host ingress; a sleeping one is not woken. */
+      async function triggerMetalPreviewUpdate(machine: UserMachineRecord, version: string)
+        : Promise<{ status: 'triggered' } | { status: 'failed'; error: string }> {
+        if (!version) return { status: 'failed', error: 'version required' };
+        const send = runtimeHostChannel({ platformSecret: deps.config.platformSecret, substrates: deps.substrates }, machine);
+        if (!send) return { status: 'failed', error: 'unreachable' };
+        try {
+          const answer = await send({ method: 'POST', path: '/api/system/update', body: JSON.stringify({ version }), timeoutMs: 30_000 });
+          if (answer.asleep) return { status: 'failed', error: 'unreachable' };
+          await answer.response.body?.cancel();
+          return answer.response.ok ? { status: 'triggered' } : { status: 'failed', error: `HTTP ${answer.response.status}` };
+        } catch (err: unknown) {
+          logCustomerVpsError(`metal preview update failed machineId=${machine.machineId}`, err);
+          return { status: 'failed', error: 'unreachable' };
+        }
+      }
+
       const runningMachines = await listRunningUserMachines(
         deps.db,
         500,
@@ -568,6 +624,13 @@ export function createCustomerVpsService(deps: CustomerVpsServiceDeps): Customer
       let failed = 0;
 
       await Promise.allSettled(machines.map(async (machine) => {
+        if (machine.substrate === 'metal') {
+          const outcome = await triggerMetalPreviewUpdate(machine, target?.version ?? '');
+          results.push({ machineId: machine.machineId, handle: machine.handle, ...outcome });
+          if (outcome.status === 'triggered') triggered++;
+          else failed++;
+          return;
+        }
         if (!machine.publicIPv4) {
           results.push({ machineId: machine.machineId, handle: machine.handle, status: 'failed', error: 'no IP' });
           failed++;
@@ -618,7 +681,8 @@ export function createCustomerVpsService(deps: CustomerVpsServiceDeps): Customer
         ['provisioning', 'recovering'],
         staleBefore,
         deps.config.reconciliationBatchSize,
-        { ordinaryOnly: true },
+        // Metal rows have no Hetzner server; the metal provisioner reconciles them.
+        { ordinaryOnly: true, substrate: 'vps' },
       );
       const resizingRows = await listStaleResizingUserMachines(
         deps.db,

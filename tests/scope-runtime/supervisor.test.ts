@@ -79,7 +79,7 @@ describe("scope runtime supervisor", () => {
       uidMax: 65_519,
     });
     expect(SCOPE_RUNTIME_PROFILE.profileDigest)
-      .toBe("87a77417077059255deb56b73ee0c9881a2087f7c872e32c1c572d203fc4e52f");
+      .toBe("a12c383c31f1e2dcfc76a676bc7caade0d2166d122575f81e4775210a7d4e722");
     expect(SCOPE_RUNTIME_PROFILE.adapters).toEqual([
       {
         adapterId: "claude-code",
@@ -88,7 +88,7 @@ describe("scope runtime supervisor", () => {
       },
       {
         adapterId: "codex",
-        harnessVersion: "0.162.1",
+        harnessVersion: "0.171.0",
         workloads: ["chat_ai"],
       },
     ]);
@@ -110,7 +110,7 @@ describe("scope runtime supervisor", () => {
       profileId: SCOPE_RUNTIME_PROFILE.profileId,
       workload: "chat_ai",
       adapterId: "codex",
-      harnessVersion: "0.162.1",
+      harnessVersion: "0.171.0",
     })).resolves.toMatchObject({ ok: true, runtimeHandle: RUNTIME_HANDLE, state: "running" });
     expect(native.start).toHaveBeenCalledWith({
       runtimeHandle: RUNTIME_HANDLE,
@@ -118,7 +118,7 @@ describe("scope runtime supervisor", () => {
       profileId: "scope-runtime-chat-v1",
       workload: "chat_ai",
       adapterId: "codex",
-      harnessVersion: "0.162.1",
+      harnessVersion: "0.171.0",
       executionGeneration: "10",
     });
   });
@@ -173,7 +173,7 @@ describe("scope runtime supervisor", () => {
       requestId: REQUEST_ID,
       runtimeHandle: RUNTIME_HANDLE,
     })).resolves.toMatchObject({ ok: true, state: "stopped" });
-    expect(native.stop).toHaveBeenCalledWith(RUNTIME_HANDLE);
+    expect(native.stop).toHaveBeenCalledWith(RUNTIME_HANDLE, "10");
   });
 
   it("preserves the attested launch generation for a reconciled runtime", async () => {
@@ -195,6 +195,7 @@ describe("scope runtime supervisor", () => {
       state: "stopped",
       executionGeneration: "7",
     });
+    expect(native.stop).toHaveBeenCalledWith(RUNTIME_HANDLE, "7");
   });
 
   it("fails closed for unproven profiles, harnesses, workloads, and launcher failures", async () => {
@@ -255,7 +256,7 @@ describe("scope runtime supervisor", () => {
     await expect(first).resolves.toMatchObject({ ok: true });
 
     await controller.close();
-    expect(native.stop).toHaveBeenCalledWith("runtime_00000000000000000000000000000001");
+    expect(native.stop).toHaveBeenCalledWith("runtime_00000000000000000000000000000001", "12");
     await expect(create("018f0ce5-7b4a-7f95-a7c8-acae0dc5c5d3"))
       .resolves.toMatchObject({ ok: false, error: "runtime_unavailable" });
   });

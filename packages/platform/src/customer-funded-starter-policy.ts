@@ -5,7 +5,9 @@ import type { PlatformDB } from './db.js';
 import { AccountDeletionAdmissionError, withAccountDeletionOwnerLock } from './account-deletion/admission.js';
 import { createAiFundedPolicyRepository } from './ai-funded-policy-repository.js';
 import { parseModels } from './ai-funded-metering-helpers.js';
-import { ordinaryCustomerModelIds } from './customer-ordinary-model-policy.js';
+import { freeRuntimeModelIds, ordinaryCustomerModelIds } from './customer-ordinary-model-policy.js';
+import { FREE_MONTHLY_BUDGET_MICROUSD, raiseEarlierFreeBudgetDefault, replaceRetiredFreeModelDefault } from './free-tier/funded-policy.js';
+import { isFreeMetalRuntime } from './free-tier/free-runtime.js';
 
 const STARTER_MICROUSD = 5_000_000;
 const STARTER_SOURCE = 'matrix-ai-lifetime-starter';
@@ -56,18 +58,35 @@ export async function initializeCustomerFundedStarterPolicy(
     if (!global.enabled) return false;
     const policy = FundedAiGlobalPolicySchema.parse({ enabled: global.enabled, revision: global.revision,
       allowedModelIds: JSON.parse(global.allowed_model_ids) as unknown, updatedAt: global.updated_at });
-    const models = ordinaryCustomerModelIds(policy.allowedModelIds);
+    // A free metal runtime is limited to the managed default model (spec 2691 D2, ENG-520 P7).
+    const free = await isFreeMetalRuntime(trx.executor, machineId);
+    const models = free
+      ? freeRuntimeModelIds(policy.allowedModelIds)
+      : ordinaryCustomerModelIds(policy.allowedModelIds, global.default_upstream);
     if (models.length === 0) return false;
-    const existing = await trx.executor.selectFrom('ai_funded_runtime_policies').selectAll()
+    const stored = await trx.executor.selectFrom('ai_funded_runtime_policies').selectAll()
       .where('machine_id', '=', machineId).forUpdate().executeTakeFirst();
-    if (existing && (existing.owner_id !== machine.clerk_user_id || existing.runtime_slot !== 'primary')) {
+    if (stored && (stored.owner_id !== machine.clerk_user_id || stored.runtime_slot !== 'primary')) {
       throw new Error('Funded starter policy identity mismatch');
     }
+    // A free runtime registered under a retired free default model holds only that model.
+    const repaired = stored && free ? await replaceRetiredFreeModelDefault(trx.executor, machineId,
+      { allowedModelIds: stored.allowed_model_ids, revision: stored.revision, systemDefault: stored.uses_free_model_default }, at)
+      : undefined;
+    const existing = stored && repaired
+      ? { ...stored, allowed_model_ids: repaired.allowedModelIds, revision: repaired.revision } : stored;
     if (existing && (!existing.enabled || (existing.expires_at !== null && !(Date.parse(existing.expires_at) > atMs))
       || !models.some(model => parseModels(existing.allowed_model_ids).includes(model)))) return false;
+    // A free runtime registered earlier kept an earlier default budget; raise exactly those defaults.
+    const upgraded = existing !== undefined && free
+      && (await raiseEarlierFreeBudgetDefault(trx.executor, machineId,
+        { budgetMicrousd: Number(existing.monthly_budget_microusd), revision: existing.revision,
+          systemDefault: existing.uses_free_model_default }, at)).revision !== existing.revision;
     const inserted = existing ? undefined : await trx.executor.insertInto('ai_funded_runtime_policies').values({
       machine_id: machineId, owner_id: machine.clerk_user_id, runtime_slot: 'primary', enabled: true,
-      allowed_model_ids: JSON.stringify(models), monthly_budget_microusd: STARTER_MICROUSD,
+      allowed_model_ids: JSON.stringify(models),
+      uses_free_model_default: free,
+      monthly_budget_microusd: free ? FREE_MONTHLY_BUDGET_MICROUSD : STARTER_MICROUSD,
       expires_at: null, revision: 1, next_issue_at: '1970-01-01T00:00:00.000Z', created_at: at, updated_at: at,
     }).onConflict(conflict => conflict.column('machine_id').doNothing()).returning('machine_id').executeTakeFirst();
     const month = new Date(Date.UTC(new Date(at).getUTCFullYear(), new Date(at).getUTCMonth(), 1)).toISOString();
@@ -82,6 +101,8 @@ export async function initializeCustomerFundedStarterPolicy(
     if (balance.owner_id !== machine.clerk_user_id || balance.runtime_slot !== 'primary') {
       throw new Error('Funded starter balance identity mismatch');
     }
+    // A free owner's only Matrix AI credit is the daily allowance (spec 2691 D2): no starter credit.
+    if (free) return Boolean(inserted) || upgraded;
     const entryId = `starter-lifetime:${createHash('sha256').update(machine.clerk_user_id).digest('hex')}`;
     const prior = await trx.executor.selectFrom('ai_funded_credit_ledger')
       .select(['entry_id', 'kind', 'amount_microusd', 'expires_at', 'source_reference'])
@@ -94,7 +115,7 @@ export async function initializeCustomerFundedStarterPolicy(
         : row.source_reference !== LEGACY_SOURCE || !row.entry_id.startsWith(LEGACY_PREFIX)))) {
       throw new Error('Conflicting permanent starter entitlement');
     }
-    if (prior.length === 1) return Boolean(inserted);
+    if (prior.length === 1) return Boolean(inserted) || upgraded;
     const repo = createAiFundedPolicyRepository({ db: trx,
       credentialHashSecret: env.AI_FUNDED_CREDENTIAL_HASH_SECRET ?? '', now: () => new Date(at) });
     await repo.grantCreditInTransaction(trx, { entryId,

@@ -47,6 +47,12 @@ describe("escapeSystemdUnitValue", () => {
 });
 
 describe("daemon service command rendering", () => {
+  it("starts sync at login, restarts failures, and respects a clean daemon exit", () => {
+    const plist = launchdPlist(createStandaloneDaemonServiceCommand(), "/tmp/logs");
+    expect(plist).toMatch(/<key>RunAtLoad<\/key>\s*<true\/>/);
+    expect(plist).toMatch(/<key>KeepAlive<\/key>\s*<dict>\s*<key>SuccessfulExit<\/key>\s*<false\/>/);
+  });
+
   it("keeps source installs pointed at the daemon launcher file", () => {
     const command = createSourceDaemonServiceCommand(
       "/repo/packages/sync-client/src/daemon/launcher.mjs",

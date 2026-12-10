@@ -132,6 +132,7 @@ export function resetAnalytics(): void {
 // Known static children under /agents; anything else in that slot is a thread
 // id and must be collapsed.
 const AGENT_STATIC_CHILDREN = new Set(["new", "preview", "providers", "reviews", "terminals", "index"]);
+const STUDIO_DETAIL_ROUTES = new Set(["session", "inbox-item", "rabbit", "store"]);
 
 function safeDecode(segment: string): string {
   try {
@@ -168,6 +169,8 @@ export function sanitizeScreenName(pathname: string | null | undefined): string 
   }
   if (head === "apps" && second) return "/apps/:slug";
   if (head === "runtime" && second) return "/runtime/:slug";
+  // Studio v2 detail routes: short handle:slot computer ids and item ids pass looksLikeId.
+  if (STUDIO_DETAIL_ROUTES.has(head) && second) return segments.length > 2 ? `/${head}/:computer/:id` : `/${head}/:computer`;
 
   // Defense in depth: strip any remaining id-like segment.
   const safe = segments.map((seg) => (looksLikeId(seg) ? ":id" : seg));

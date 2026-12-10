@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { FlatList, Text, type ListRenderItemInfo } from "react-native";
+import { FlatList, Text, View, type ListRenderItemInfo } from "react-native";
 import Animated from "react-native-reanimated";
 import { StyleSheet } from "react-native-unistyles";
 
@@ -14,6 +14,7 @@ import type { MessageAttachmentsProps } from "./MessageAttachments";
 import { useUnsentMessageActions } from "./unsent-message-actions";
 import {NativeRoutineReceipt} from "./NativeRoutineReceipt";
 import { UserMessage } from "./UserMessage";
+import { useReplyScroll } from "./use-reply-scroll";
 
 export interface MessageListProps extends Pick<MessageAttachmentsProps, "renderComputerPhoto"> {
   /** Newest first: the list is drawn from the bottom up. */
@@ -32,7 +33,8 @@ export interface MessageListProps extends Pick<MessageAttachmentsProps, "renderC
   footer?: ReactNode;
 }
 
-const keyExtractor = (message: TranscriptMessage) => message.id;
+// Preserve the native prompt view that a reader may already be anchored to.
+const keyExtractor = (message: TranscriptMessage) => message.turnRequestId ?? message.id;
 
 /** Still arriving: sent from this phone and on its way, or a reply being written. Only these animate in. */
 const isArriving = (message: TranscriptMessage) =>
@@ -52,8 +54,12 @@ export function MessageList({
   const reduceMotion = useReduceMotion();
   const entering = reduceMotion ? messageEnteringReduced : messageEntering;
   const [seen] = useState(createSeenMessages);
+  const { anchorIndex, firstReplyIndex, onOpeningLayout, scrollProps } = useReplyScroll(messages, chatId);
+  const earlierContent = earlier
+    ? <AnalyticsMask>{earlier}</AnalyticsMask>
+    : anchorIndex === messages.length ? <View /> : undefined;
 
-  const renderItem = useCallback(({ item }: ListRenderItemInfo<TranscriptMessage>) => (
+  const renderItem = useCallback(({ item, index }: ListRenderItemInfo<TranscriptMessage>) => (
     <MessageMotion id={item.id} arriving={isArriving(item)} seen={seen} entering={entering}>
       <AnalyticsMask>
         {renderRequest?.(item) ?? (
@@ -62,11 +68,12 @@ export function MessageList({
             chatId={chatId}
             renderResults={renderResults}
             renderComputerPhoto={renderComputerPhoto}
+            onTextLayout={index === firstReplyIndex ? onOpeningLayout : undefined}
           />
         )}
       </AnalyticsMask>
     </MessageMotion>
-  ), [chatId, renderRequest, renderResults, renderComputerPhoto, entering, seen]);
+  ), [chatId, renderRequest, renderResults, renderComputerPhoto, entering, seen, firstReplyIndex, onOpeningLayout]);
 
   const renderItemWithAfterMessage = useCallback((info: ListRenderItemInfo<TranscriptMessage>) => {
     const message = renderItem(info);
@@ -76,14 +83,18 @@ export function MessageList({
 
   return (
     <FlatList
+      {...scrollProps}
       style={styles.list}
       data={messages}
       renderItem={renderAfterMessage ? renderItemWithAfterMessage : renderItem}
       keyExtractor={keyExtractor}
       inverted
+      // In an inverted list, growth moves the prompt's native frame. Preserve
+      // that frame instead of the growing reply's bottom edge.
+      maintainVisibleContentPosition={anchorIndex === undefined ? undefined : { minIndexForVisible: anchorIndex }}
       // The list is drawn from the bottom up, so its header is what comes last.
       ListHeaderComponent={footer ? <AnalyticsMask>{footer}</AnalyticsMask> : undefined}
-      ListFooterComponent={earlier ? <AnalyticsMask>{earlier}</AnalyticsMask> : undefined}
+      ListFooterComponent={earlierContent}
       // In a chat that exists, a tap on the messages closes the keyboard. One
       // that is still being created shows only what was just sent, and a tap
       // there goes to whatever it lands on.
@@ -129,7 +140,11 @@ function Message({
   chatId,
   renderResults,
   renderComputerPhoto,
-}: Pick<MessageListProps, "chatId" | "renderResults" | "renderComputerPhoto"> & { message: TranscriptMessage }) {
+  onTextLayout,
+}: Pick<MessageListProps, "chatId" | "renderResults" | "renderComputerPhoto"> & {
+  message: TranscriptMessage;
+  onTextLayout?: () => void;
+}) {
   // A message that was not sent offers what the chat it is shown in can do about it.
   const unsent = useUnsentMessageActions();
   if(message.routineReceipt)return <NativeRoutineReceipt sourceChatId={chatId ?? undefined} receipt={message.routineReceipt} text={message.text}/>;
@@ -140,6 +155,7 @@ function Message({
         text={message.text}
         attachments={message.attachments}
         chatId={chatId}
+        messageId={message.delivery ? undefined : message.id}
         renderComputerPhoto={renderComputerPhoto}
         delivery={message.delivery}
         scheduled={message.scheduled}
@@ -152,7 +168,7 @@ function Message({
     );
   }
   if (message.role === "assistant") {
-    return <AssistantMessage message={message} chatId={chatId} results={renderResults?.(message)} />;
+    return <AssistantMessage message={message} chatId={chatId} results={renderResults?.(message)} renderComputerPhoto={renderComputerPhoto} onTextLayout={onTextLayout} />;
   }
   return (
     <Text style={[styles.note, message.role === "system" && styles.noteCentred]}>{message.text}</Text>

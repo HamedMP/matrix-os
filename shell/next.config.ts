@@ -83,6 +83,10 @@ function runtimePublicPathPlugin(webpack: NextWebpack) {
 
 const nextConfig: NextConfig = {
   assetPrefix: platformShellAssetPrefix ?? privatePreviewAssetPrefix,
+  // Next includes this value on Server Action requests from this build.
+  deploymentId: platformShellAssetPrefix
+    ? `${platformShellAssetPrefix.slice(1)}-${process.env.NEXT_PUBLIC_MATRIX_BUILD_SHA || "local"}`
+    : undefined,
   env: {
     NEXT_PUBLIC_PLATFORM_SHELL_ASSET_PREFIX: platformShellAssetPrefix ?? "",
   },
@@ -106,7 +110,7 @@ const nextConfig: NextConfig = {
         }
       : {}),
   },
-  transpilePackages: ["@matrix-os/contracts", "@matrix-os/observability", "@matrix-os/ui"],
+  transpilePackages: ["@matrix-os/client", "@matrix-os/contracts", "@matrix-os/observability", "@matrix-os/ui"],
   // Allow HMR websockets when the dev shell is reached through a tunnel
   // (staging/dev.matrix-os.com) rather than localhost. Next 16 blocks dev
   // resources on cross-origin hostnames by default.
@@ -129,6 +133,9 @@ const nextConfig: NextConfig = {
   // consumed as TS source with emitted .js specifiers, so webpack needs this
   // alias while Turbopack development consumes bundler-style source imports.
   webpack: (config, { dev, isServer, webpack }) => {
+    // The shared Studio dev server (local parity build) served a 56 MB eval-source-map layout chunk that
+    // timed out mid-download under many hot reloads. Use cheap line maps there; normal dev keeps Next's default.
+    if (dev && !isServer && localParityBuild) config.devtool = "eval-cheap-module-source-map";
     config.resolve.extensionAlias = {
       ...config.resolve.extensionAlias,
       ".js": [".ts", ".tsx", ".js"],

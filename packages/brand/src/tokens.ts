@@ -95,6 +95,13 @@ export const statusTones = {
 
 // On-dark foreground (cream text on the deep CTA / light SectionTitle).
 export const lightFg = "#FAFAF5";
+/** On-dark text for the boot screen when it must explain a wait (waking, capacity). */
+export const bootScreenText = {
+  fg: lightFg,
+  muted: "rgba(250, 250, 245, 0.72)",
+  actionBorder: "rgba(250, 250, 245, 0.35)",
+  actionHover: "rgba(250, 250, 245, 0.08)",
+} as const;
 // Translucent card surface for the outline CTA.
 export const cardTranslucent = "rgba(252, 252, 248, 0.7)";
 

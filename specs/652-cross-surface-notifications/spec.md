@@ -32,7 +32,7 @@ This spec replaces all of that with one gateway-owned router. It is delivered as
 | A2 | Push tokens survive restarts | gateway | host bundle | none | Pushes keep working after gateway updates and restarts, and name the computer they came from |
 | A3 | One native build | `apps/mobile` | TestFlight, Play | none | Android receives pushes. Channels, background push and the Time Sensitive capability are in place for later releases. |
 | A4 | Notification preferences API | gateway, `packages/contracts` | host bundle | none | none on its own |
-| A5 | Notifications screen | `apps/mobile` | EAS Update | A4 | The owner controls kinds, phone timing, previews and Time Sensitive delivery before any new kind of push arrives |
+| A5 | Notifications screen | `apps/mobile` + gateway registration status | Host bundle (status API), then EAS Update | A4 | The owner controls kinds, phone timing, previews and Time Sensitive delivery before any new kind of push arrives |
 | A6 | Approvals and questions from every chat | gateway | host bundle | A2, A5 | Every canonical chat notifies when it needs the owner, not only Codex, Pi and OpenCode threads, and a gateway crash cannot lose the alert |
 | A7 | Reading on the phone counts as read | `apps/mobile` | EAS Update | none | Reading a chat on the phone advances the same read cursor as the computers |
 | A8 | Replies and failures, only if still unread | gateway | host bundle | A6, A7 | A push when a reply finishes, unless the owner already read it anywhere |
@@ -91,7 +91,149 @@ Estimated effort (engineer-days): Track A 16–21, Track B 11–16, Track C 15�
 - The legacy coding-agent bridge reads its kinds from the new store, so the A5 switches also govern today's pushes.
 - Done when: an owner with legacy preferences reads the same choices back, and a `PUT` with a stale `revision` gets 409. Evidence: N/A (API only).
 
+A4 implementation notes (ENG-453, 2026-11-20):
+- New and legacy APIs share one owner document. `GET` and successful `PUT` return `{ preferences: document }`; the new `PUT` body is the complete document with its base `revision`. Saving increments the revision; stale writes return `notification_preferences_conflict` (409).
+- The bounded owner-file mutex spans migration, reading, checking the revision and atomic rename, including separate store instances. Runtime-configured owner identities authorize access; the canonical identity's legacy file wins, with the Clerk alias as fallback. Other principals cannot read or write this owner configuration.
+- Missing state is seeded once at revision 0. Invalid, oversized, linked or unreadable state blocks reads and saves with a generic 503 and blocks bridge pushes. Migration never enables previews or Time Sensitive delivery. Legacy writes update only the four event switches and preserve all new settings.
+- Production composition coverage runs the route registrar, both HTTP APIs, the owner file, channel startup and thread-event bridge together; only the final channel send is intercepted. Focused checks also cover concurrent saves, restarts, strict schemas, body limits, safe errors and foreign-principal denial. The existing two-minute dedupe and tap routing are unchanged.
+- Visual qualification: A4 adds no UI rendering on Web Canvas, Web Desktop, Electron Desktop, Web Mobile or Native Mobile. The new API and legacy response bodies stay compatible; legacy writes are hardened as described below. API/bridge tests establish behavior, not live visual evidence. Reviewer agreement on the affected-surface rationale remains part of review.
+- Review hardening (2026-11-25): generic file APIs reserve `system/notifications.json` and the legacy migration directory. Raw reads, searches, previews/archives and writes cannot bypass the notification API; recursive moves/copies/restores also protect ancestors and resolved aliases. Owners still inspect the document through the notification API or their owned filesystem.
+- Reserved-path classification uses the nearest existing canonical ancestor when the final file or intermediate directories are absent. Classification-only regression checks cover reserved descendants, their ancestors and allowed neighboring paths; they do not simulate file publication or content access.
+- The new A5/A6 API is unchanged. Legacy GET keeps its body and adds a revision ETag. Full legacy PUT requires that ETag in `If-Match` and rejects absent/stale preconditions with 409. Strict legacy PATCH changes only supplied event switches under the shared mutex. Desktop's IPC producer and HTTP client now send that intentional patch; older unconditional writers fail closed and need an updated client. Response bodies remain compatible.
+- The desktop notification save queue is extracted from the large workspace store into a focused helper. Its regression exercises the real renderer store, IPC schemas, main HTTP client, gateway auth/routes and owner file, with a mobile write interleaved between the desktop read and save. IPC/network transports are local test seams; this does not claim live visual qualification. The existing `NotificationPreferencesPanel` has no mounted call site before B4; runtime/evidence scope must account for that rather than adding a new settings UI in A4.
+- Required separate public-site docs PR (coordinator-owned, repository access currently unavailable): document the four notification kinds; default timing choices (minimum reply 10 s, away after 180 s, unread replies after 60 s); phone modes; opt-in previews and iOS Time Sensitive; owner/computer-scoped settings; reload on conflict and retry on unavailable state. State that A4 supplies the shared API and A5 supplies the mobile controls, while routing/timing enforcement arrives in A6/A8/A9 and computer controls in B4. Do not imply A4 changes current push timing.
+
 **A5 · Notifications screen** (`apps/mobile/app/settings-detail/notifications.tsx`): kinds, phone timing, previews and Time Sensitive (iOS only). It reads and writes through the gateway client with no local copy. The existing "Push notifications" switch in App settings links to it. Evidence: Native Mobile.
+
+#### A5 implementation notes (ENG-453)
+
+- Teammate P1 follow-up (2026-11-25): the phone push switch is explicitly **per
+  computer**. Show its name and use one resolved target for preferences, device
+  registration and foreground refresh. An explicit saved preview/runtime wins
+  over the platform active selection; a bare cloud URL resolves the active
+  computer once and pins its gateway path. Late account/computer responses stay
+  scoped to their original target. Other computers may continue sending.
+- Consent lifecycle correction: enabled state comes from the selected owner's
+  durable `notification_push_consents` record, separate from expiring delivery
+  rows. `POST /api/push/status` returns `{enabled, registered}`: enabled is true,
+  false for a retained opt-out, or null when consent history is unknown;
+  registered is a boolean.
+  The owner-only read has a strict private-identity body, 4 KiB limit and generic
+  errors; identities never enter URLs, logs or responses. Missing support or
+  storage is unavailable, never assumed off.
+- Explicit enable records consent and delivery in one owner-locked transaction.
+  It sends `mode=enable`. A request without a mode is an ambiguous older-client
+  registration: it can refresh known on consent, but cannot replace any known
+  off alias or import an unknown token after this owner's opt-out history. Such
+  attempts receive a generic 409 and need an updated client's explicit enable.
+  Explicit opt-out retains an off tombstone and removes every delivery token
+  linked to that phone on this computer. TTL sweep and `DeviceNotRegistered`
+  remove delivery only. Foreground uses conditional `mode=refresh`, which checks
+  on-consent under the same lock and cannot grant consent after a stale read.
+  A stable private phone identity is retained separately from the current Expo
+  delivery token, so rotation does not strand consent or leave stale fanout.
+- Additive schema migration 4 reserves versions 2/3 for A6. It seeds consent from
+  actual legacy owner delivery rows, including expired rows, without resetting
+  an existing off record. Every bootstrap also reconciles legacy rows written by
+  an older gateway after migration 4, retaining known delivery aliases. The
+  exclusive schema lock and delivery-table lock serialize reconciliation with
+  current consent changes and older delivery writers. An owner-level guard
+  survives phone eviction: after any explicit opt-out, unknown legacy rotations
+  fail closed because the old protocol cannot prove which phone they represent.
+  Known enabled identities still recover through conditional refresh; explicit
+  enable remains available. Opt-out includes a distinct cached delivery alias
+  when needed and revokes both imported aliases and the retained identity.
+  A legacy identity already removed before migration is not sufficient proof for
+  a particular computer. Remembered phone records are capped at 64 per owner;
+  capacity eviction removes linked delivery and requires a new explicit choice.
+  Ordinary cleanup
+  never evicts consent.
+- Pre-migration cleanup correction (2026-11-26): if the old gateway's sweep
+  erased delivery before migration 4, neither the remaining global phone cache
+  nor its OS permission proves consent for this computer. Preserve unknown
+  history separately from explicit off. Foreground does not request permission
+  or register an unknown phone; it offers **Review settings** once for the named
+  computer. That action is fenced against account/computer changes. The existing
+  Notifications screen explains that the choice needs confirmation and offers
+  **Enable for this computer** or **Keep off for this computer**. Only explicit
+  enable sends `mode=enable`; keeping off records the durable per-computer
+  tombstone. Known off stays silent and off. Unavailable status remains an error,
+  never an inferred recovery offer or a grant.
+- Production regressions reconstruct v1, run its delivery-only TTL cleanup
+  before the production v4 bootstrap, observe unknown without a new consent row,
+  and exercise both explicit decisions. A second computer for the same owner
+  remains off in its separate production store. Mounted mobile recovery checks
+  use real settings/foreground helpers and HTTP parsing, including late scopes.
+  Fresh iOS captures of the new review offer and choices are required; earlier
+  unchanged-UI captures do not qualify this recovery UI.
+- Migration: a missing cached Expo identity is not an opt-out. With existing OS
+  permission, recover the identity and query registration without requesting
+  permission or enrolling any computer. When recovery is unavailable, show
+  unknown with retry/permissions and an explicit enable action, never a
+  confirmed off state. Cache identity before registration writes so a failed
+  cache write cannot strand a newly registered phone.
+- Regression checks exercise disagreeing selectors, two-computer opt-out plus
+  foreground refresh, actual owner isolation and expiry in gateway/Postgres,
+  request failures and stale scopes. New native iOS captures must qualify the
+  changed binding/copy/opt-out scenarios. Captures at `5ac410b1` qualify those
+  unchanged UI states, not the later consent cleanup correction. Amin explicitly
+  waived new captures for this non-UI fix and required a quick iOS verification;
+  coordinate a short lease with A7 before touching its preserved signed-in
+  client/runtime, then restore its exact selection. Android remains paused.
+
+- App settings → Push notifications opens Notifications. The explicit device
+  switch uses the existing serialized push registration helpers and revocation
+  subscription; owner preference changes never opt a phone into push.
+- A4's strict full document stays transient in Native Mobile. Save adopts the
+  confirmed revision. Failed saves retain edits; a 409 loads the latest version
+  separately and requires **Use latest** or **Keep my changes**, followed by Save.
+  Reapplying changes preserves unrelated edits from the other surface.
+- Client/account/computer changes invalidate old requests and clear the visible
+  draft. Android omits Time Sensitive while preserving its saved value; away-after
+  and device management remain deferred to B2 and B4.
+- Product copy distinguishes today's four coding-agent kind switches from timing
+  and content choices saved for later delivery updates. A1 routing and the
+  legacy completion dedupe are unchanged; A3 foreground refresh now respects
+  the selected computer's durable consent, independently of delivery cleanup.
+- API parsing and draft logic live in focused helpers. The large GatewayClient
+  adds thin delegates only; the private retained identity uses existing
+  SecureStore and adds no native dependency.
+- Historical validation before the consent lifecycle correction: all 301 mobile suites / 3,798 tests pass
+  in-band with normal exit; five focused mobile suites / 51 tests and four
+  gateway/auth suites / 49 tests pass. Mobile and all nine root typecheck
+  projects pass. Changed-file lint has no errors; React Doctor reports no
+  issues. Canonical mobile lint retains five baseline errors in four unchanged
+  files; broader root limitations are recorded on [PR #3520](https://github.com/HamedMP/matrix-os/pull/3520).
+- Consent lifecycle correction validation: all 301 mobile suites / 3,802 tests,
+  127 prepared gateway/auth tests, mobile typecheck and all nine root typecheck
+  projects pass. Changed-file lint has no errors (nine existing test-file
+  warnings); React Doctor finds no issues. Regression red/green checks cover
+  real TTL/Expo cleanup, conditional refresh after off, rotation, rollback,
+  post-v4 legacy writes, off protection after capacity eviction, and old mobile
+  automatic registration versus deliberate new-protocol enable. Quick iOS
+  verification awaits a newly coordinated device window; no new native capture
+  or remote delivery qualification is claimed by these automated checks.
+- Historical native iOS screenshots and recordings of the `9c9ed155` runtime
+  are attached to PR #3520: navigation, load/edit/save/reopen, failed-save retention
+  and retry, and real 409 recovery using the production A4 owner-file API in a
+  disposable self-hosted fixture. Cloud push registration/delivery is not claimed.
+  Amin explicitly waived Android evidence for this PR on 2026-11-25: "skip android.
+  ios is enough". Do not build/test/capture Android or run both native platforms
+  concurrently; the original logged-in Android app/data remain untouched.
+- Design/product review of settings copy and native parity is recommended.
+  Other OS views receive no UI changes: the new gateway status API serves Native
+  Mobile registration checks only. Reviewer approval of this release-specific
+  N/A rationale remains required.
+- Public documentation remains a separate deliverable in `FinnaAI/matrix-os-site`,
+  tracked by ENG-453. Repository access remains unavailable on 2026-11-25; access
+  has been requested and paste-ready text is in the A5 handoff. That deliverable
+  is not claimed complete and does not block independent review of A5.
+
+| Starting state | Action | Completion / recovery | Authority | Surface and automated boundary |
+| --- | --- | --- | --- | --- |
+| Owner on a connected computer | Edit kinds, durations, phone mode and content; Save; reopen | Confirmed values reload; Android retains hidden Time Sensitive | A4 owner API; full revisioned document | Native Mobile iOS/Android; real screen/controller/client with mocked HTTP and native sheet host |
+| Owner has unsaved edits | Save fails or another surface wins | Draft stays visible; 409 requires explicit recovery, preserving unrelated remote edits | Server revision remains authoritative | Native Mobile; settings-screen integration |
+| Selected computer opted in, delivery expired, or consent unknown | Explicitly enable/disable, retry status, or foreground sync | Same target as preferences; automatic cleanup recovers delivery; explicit opt-out stays off; stale scope ignored | Owner Postgres consent separate from delivery plus OS permission; retained private identity is never consent | Native Mobile; production screen/sync and real SQL cleanup, migration, rotation, opt-out and conditional refresh regressions |
 
 **A6 · Approvals and questions from every chat** (new `packages/gateway/src/notifications/`)
 - Router core: the `notification_events` and `notification_attempts` tables, the bounded queue, dedupe, and the transport interface. The first transport is `expo-direct`, which wraps today's push channel.
@@ -102,9 +244,25 @@ Estimated effort (engineer-days): Track A 16–21, Track B 11–16, Track C 15�
 - Kinds and content come from the A4 preferences.
 - Done when: an approval in a Claude chat pushes once after 15 s, an approval answered within 15 s pushes nothing, a Codex approval inside a canonical chat pushes once, and a gateway killed between the chat commit and the enqueue still pushes exactly once after restart. Evidence: Native Mobile.
 
+A6 implementation notes (ENG-453, 2026-11-25):
+- Code base: A4 `aec31707dbccad5c5ce3aece105fc872fdf07c67`; A5 is a release prerequisite, with no additional gateway code dependency. No A7/A8/A9 or presence behavior is included.
+- Owner schema v2 records the backlog cutoff. Committed activity references drive the bounded queue; the source query rechecks real approval outcomes, submitted/resolved inputs, run status, request expiry, ownership and deleted/hidden chats. Bot interactions use their durable pending state and designated responder.
+- Claims start at most four sends together, so waiting batches cannot outlive the 60-second claim lease. A claim token fences late completions. Overflow uses generic-copy durable inserts with up to four concurrent writes; the durable source journal and bounded reconciler recover any larger burst. No request body or tool argument is retained in queue memory or push data.
+- The legacy bridge checks both the saved thread binding and the accepted canonical run identity: the first coding-thread event can precede saving its binding. The kill switch leaves standalone legacy delivery available.
+- Approval push copy remains generic even with previews enabled: existing approval titles can contain tool arguments. Only question titles are eligible for opt-in previews. Additive schema v3 journals accepted device-token hashes, so partial-send retries and restarts exclude known successful recipients; local capacity deferrals do not consume provider attempts. Successful sends may commit outcomes during the bounded shutdown drain. A reopened question is looked up by stable request identity, not its original activity row.
+- Qualification uses the real committed event stream, scheduler, owner database, preferences file, channel startup and thread store; only the Expo HTTP boundary is intercepted. The same delivery/recovery assertions run on real PostgreSQL in CI. Live Native Mobile iOS/Android captures remain a separate readiness requirement; tests do not establish Expo/APNs/FCM receipt.
+- Separate public-site documentation remains coordinator-owned for the A8 rollout: explain the 15-second pending-request grace, generic default copy, opt-in previews/Time Sensitive, owner/computer scope, post-migration crash recovery, and the kill switch. Direct delivery can repeat after a mid-send crash until C4's relay dedupe. Do not document reply/failure pushes, presence, or dismissal as A6 behavior. Site repository access remains unavailable; no documentation PR is claimed complete.
+
 **A7 · Reading on the phone counts as read** (`apps/mobile/components/chat/*`)
 - When a chat is on screen with the app in the foreground, call `PATCH /api/chats/:chatId/read-state` with `{ type: "mark_read", throughSeq, baseVersion }`. Follow spec 123: advance only through committed assistant messages delivered to the view, debounce to one call per 2 s, and never override a manual unread mark during the visit.
 - Done when: reading on the phone clears the unread state shown on Electron and web. Evidence: Native Mobile plus one Electron Desktop capture of the cleared state.
+
+A7 implementation notes (ENG-453):
+- Ordinary, project and agent chat views share the existing versioned read-state request. A two-second coalescing window takes the newest committed assistant sequence delivered to the view; partial messages, outgoing messages and unseen later replies cannot advance it. The side panel, backgrounding and navigation pause unsent work.
+- Visits are keyed by account, computer and chat. Read operations serialize across mounted routes and remounts through the session's React Query mutation scope; operations are not persisted or queued for offline replay. Streaming updates replace the eligible request during token lookup without cancelling that lookup; a real visibility pause advances its generation so foregrounding cannot revive obsolete work. Late results cannot update another visit. Failed acknowledgements retry on a newer snapshot or a later visit, without a retry loop.
+- A manual unread mark received during a visit remains until the owner leaves/reopens or explicitly marks read elsewhere. Foregrounding or closing the side panel alone cannot clear it. The server's version check remains the final authority for concurrent manual marks.
+- Hook regressions cover visibility, batching, serialization, remounts, failures and manual-mark recovery. A production mobile HTTP producer → gateway routes → owner database → SSE test also checks the desktop client's subsequent read and stale-read/foreign-owner denial. The wire test proves emission and parsing, not the live desktop event-to-cache consumer; live captures qualify that boundary separately.
+- This release advances shared unread state only. Reply/failure push suppression remains A8, standalone-thread routing A9, and phone dismissal/badges A11. Separate public-site documentation remains coordinated with the A8 rollout in `FinnaAI/matrix-os-site`. Android runtime validation and any resulting fixes are explicitly deferred by the requester to a separate later PR.
 
 **A8 · Replies and failures, only if still unread** (gateway)
 - Route `run.completed` and `run.failed`.
@@ -113,6 +271,14 @@ Estimated effort (engineer-days): Track A 16–21, Track B 11–16, Track C 15�
 - Replies and failures are not reconciled after a crash (see Failure modes).
 - Done when: a reply read on any surface within 60 s pushes nothing, an unread reply pushes once, and a gateway restart during the wait neither drops nor repeats the push. Evidence: Native Mobile.
 
+A8 implementation notes (ENG-453):
+
+- Owner notification schema v5 adds terminal kinds and the run's own assistant message sequence. Canonical reply eligibility reads that committed sequence and the owner's shared cursor. A successful run without an assistant reply stays quiet. A failure without an assistant message has no read sequence and remains eligible until expiry, subject to the failure switch, mute and phone policy.
+- A failed assistant message counts as read when a focused surface receives it with its matching failed run. Pending drafts and partial output from a stopped run stay outside the acknowledgement. The shared server and Web/Electron read paths and the Native Mobile hook implement the same check, so the corresponding client builds are required for automatic failure-read suppression on those surfaces.
+- The scheduler journals replies and failures before preference evaluation. A temporary preference failure postpones eligibility without consuming a transport attempt. The bounded queue logs only an aggregate terminal drop count.
+- Completion switches canonical coding-agent reply and failure delivery to the router. Standalone threads retain their A6 path until A9. A committed terminal event also resolves open approvals and questions for that run. Claim fencing preserves a read or answer that arrives during transport.
+- Reply transport uses chat-scoped collapse, default generic copy, opt-in committed assistant text, and the existing phone-capacity deferral. The cross-run reply summary described under Failure modes remains deferred pending a payload and tap contract.
+
 **A9 · Coding-agent threads join the router** (gateway)
 - Fold `coding-agents/attention-notifications.ts` in as a thread-store sink, so Codex, Pi and OpenCode threads, including those bound to Terminal tabs, get the same waits, preferences and dedupe as chats.
 - The thread sink ignores threads bound to a canonical run, which keeps one notification per request.
@@ -120,9 +286,30 @@ Estimated effort (engineer-days): Track A 16–21, Track B 11–16, Track C 15�
 - The legacy bridge only runs when the kill switch is off.
 - Done when: a standalone Codex thread approval pushes once after 15 s, a Codex run inside a canonical chat still pushes once, and a thread approval the legacy bridge pushed before A9 is not pushed again after it. Evidence: Native Mobile.
 
-**A10 · Resolve and dismiss events** (gateway): on resolution, send a silent `dismiss` push with the resolved ids, and include a `badge` count in every push. Delete the legacy coding-agent bridge and its kill-switch branch. Evidence: N/A.
+A9 implementation notes (ENG-453):
+
+- Owner schema v6 records the thread recovery cutoff and constrains each notification to a single Chat or thread target. The router uses committed thread event identities. One terminal event per turn represents a completion or failure, including when a provider emits an error and a failed completion separately.
+- Long streamed turns use retained thread creation or turn admission times when event trimming removes the start event. If no start can be established, the router cannot satisfy a positive minimum reply duration. Terminal events use the same durable preference deferral and queue pressure reporting as Chat.
+- Standalone requests resolve on decisions, answers and terminal events. The scheduler checks the committed thread before sending. Canonical Chat keeps ownership through the persisted binding or the accepted run identity before the binding is written. Thread targets have no shared Chat read cursor.
+- The worker reads bounded journal identities before checking the thread. A concurrent recovery can insert a newer request without an older snapshot resolving it.
+- The legacy bridge only delivers on the configured runtime when the router is off. Before sending, it reserves the same key recovery uses. A canonical Chat run reserves its run and approval or question ID, including when the thread commits before its Chat binding is stored. A standalone thread reserves its thread event. A failed fallback can leave that reserved request without a phone alert.
+
+**A10 · Resolve and dismiss events** (gateway). Evidence: N/A (gateway API and transport only).
+
+- `GET /api/notifications?state=open` returns `{handle, runtimeSlot?, notifications: [{id}], nextCursor, badge}` for the authenticated owner's runtime. Clients follow opaque cursors until `nextCursor` is null. `badge` counts active, unread canonical Chat conversations on this runtime, independent of pagination. Open pages, routed alerts and dismissals use the same validated identity from boot configuration. One handle can name both primary and staging. When the runtime slot is missing or invalid, the gateway omits it and clients cannot use the open feed to remove a notification by absence.
+- `POST /api/notifications/:id/opened` durably resolves one owned event. A valid authenticated request succeeds with 204 when the event was already resolved or is absent. Dismissal follows Expo acceptance per device, including receipts that arrive after the event resolves. Unknown provider outcomes and OS delivery limits leave foreground reconciliation as the backstop.
+- Owner schema v7 uses leases on device receipts to recover dismissal after a gateway restart. With mixed Expo tickets, accepted and permanently rejected devices settle and only retryable devices back off. The 30-second source reconciler revisits accepted alerts in bounded pages to catch up on resolutions committed while the listener was offline.
+- Alerts carry Expo's top-level `badge` and add the optional `runtimeSlot` to existing v1 data. A silent message uses normal priority and `data: {v: 1, type: "dismiss", handle, runtimeSlot?, notificationIds, badge}` with up to 20 IDs. Both Expo wake flags are true. Expo gives `contentAvailable` precedence over its compatibility alias, `_contentAvailable`. Carrying the badge in data keeps the APNs background notification free of alert, sound and badge fields. [Expo Push Service format](https://docs.expo.dev/push-notifications/sending-notifications/) · [Apple background notifications](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app).
+- Sign-out uses `DELETE /api/push/register` with `mode: "unregister"` to remove the signed-out phone's delivery while retaining its existing per-computer consent. The older request without `mode` remains an explicit opt-out.
+- The legacy bridge and router kill switch stay available until the router has run on the host-bundle stable channel for a full release. Their deletion requires separate confirmation of that rollout.
 
 **A11 · Clear and badge on the phone** (`apps/mobile/lib/notifications/`): a background task (`Notifications.registerTaskAsync`) handles `dismiss` with `dismissNotificationAsync`. On every foreground, reconcile `getPresentedNotificationsAsync()` against `GET /api/notifications?state=open` and call `setBadgeCountAsync`. Evidence: Native Mobile.
+
+A11 implementation notes (ENG-453):
+- Expo loads the dismiss task before the router. An authenticated foreground read establishes the computer binding for this install. The task can dismiss a presented router alert from a bounded set of previously verified computers of the same account when the computer handle, runtime slot and event UUID match. Cloud routes identify the protected alert namespace. A custom gateway can supply its authenticated badge count, while its self-assigned handle is insufficient to identify presented alerts. A delayed silent payload cannot assign the app badge.
+- Foregrounding captures the presented alerts, then reads every open page from the selected computer. Every page must identify the selected hosted runtime with the same handle and slot. Missing or conflicting hosted identity leaves the presented alerts and badge as they were. The gateway's absolute unread-chat count sets the icon badge even if one native dismissal fails. Pending approvals and questions add no badge count. Visible pushes can set a badge while the OS presents them in the background, and foreground reconciliation corrects the icon for the selected computer.
+- Sign-out and account switching sweep supported Chat and coding-agent alerts among the first 512 notifications offered by the device and matching saved taps before activating the next account binding. The sweep includes earlier v1 alerts without a slot and leaves pre-router and unrelated notification types in place. Local privacy cleanup uses the alerts present at that boundary, independent of stored runtime history or an available gateway. Explicit sign-out fences new registration and waits up to 45 seconds for earlier push writes to settle. Push status reads can wait for those writes independently. Once sign-out can write, it has up to 30 seconds to detach the outgoing account’s recorded hosted targets. Each request uses the shared 15-second attempt timeout, retries platform-confirmed wakes and retries an uncertain transport failure once within the same budget. Local sign-out sweeps newly delivered previews before clearing Clerk. Enrollment records each exact hosted route before contacting the gateway. The separate device ledger holds up to 20 targets and 1,800 bytes. It refuses new delivery at capacity and retires a target only after verified detach or explicit opt-out. Unsupported and failed detaches stay recorded for that owner’s later authenticated sign-out. Local sign-out remains available during an outage. Gateways lost from earlier history and pushes already accepted upstream are outside this cleanup. Scoped taps acknowledge a confirmed target only on the matching hosted runtime. Earlier v1 taps still navigate without sending an acknowledgment to an inferred slot.
+- Simulator notification injection can qualify the app and OS actions. It does not qualify Expo or APNs delivery. Android runtime verification remains a separate follow-up.
 
 **B1 · Presence socket** (gateway): `WS /ws/notifications`, the presence registry, the `notification_devices` table, and frame schemas. The router reads presence only in B2. Evidence: N/A.
 
@@ -130,11 +317,27 @@ Estimated effort (engineer-days): Track A 16–21, Track B 11–16, Track C 15�
 - Electron main process: socket client, `powerMonitor` idle and lock reporting, `show`/`ack`/`resolve` handling, and click routing to the exact chat. `handleDeepLink` honours `matrixos://chat/<id>`.
 - The legacy kernel trigger in `kernel-wiring.ts` moves behind the router.
 - Gateway: router steps 1 and 2 (inline and banner with ack), the "away" skip of the grace, and the escalation delay for approvals and questions.
+- Persist an acknowledged banner as a delivery attempt and keep its active event `open` with the original phone deadline. A null deadline keeps phone delivery disabled. This lets a gateway rolled back before B2 still claim due escalations and resolve opened events.
 - Done when: AC-1, AC-2, AC-3 and AC-16 pass on Electron. Evidence: Electron Desktop plus Native Mobile (the phone stays quiet).
 
 **B3 · Web reports activity and shows banners** (`shell/`): the `useNotificationClient` hook at the shell root, `notificationclick` in `shell/public/service-worker.js` (bump `VERSION`), the Electron embed marker, in-app cards when OS permission is missing, and the title badge. Evidence: Web Desktop, Web Canvas, Web Mobile.
 
-**B4 · Notifications section on computers**: the same section in shell Settings and Electron Settings, through main-process IPC. Electron's `AgentWorkspacePanels` toggles move here, and the legacy preference route is removed. Evidence: Web Desktop, Web Canvas, Electron Desktop.
+
+#### B3 implementation notes (ENG-453)
+
+- Web Desktop, Web Canvas and Web Mobile share one owner/runtime socket above the
+  presentation switch. The hosted Electron Home tab skips it. Chat presence uses
+  the same foreground Chat eligibility as read acknowledgements.
+- The VPS and application-domain service workers both validate notification IDs,
+  targets and computer/slot routing before opening the same-origin shell. The
+  application-domain worker ships with Platform. Until the active worker reports
+  click support, a focused tab can show an in-app card and a hidden tab reports
+  unavailable. Browser permission is requested from the card's action only.
+- Legacy coding-agent thread notifications can open a bound Terminal on Web
+  Desktop or Web Canvas. When no Web target exists, delivery continues through
+  the router's other eligible surfaces and phone policy.
+
+**B4 · Notifications section on computers**: the same section in shell Settings and Electron Settings, through main-process IPC. Electron's `AgentWorkspacePanels` toggles move here, and the legacy preference route is removed. In Your devices, the test action sends generic copy to the selected enabled computer. It reports success only after that live connection acknowledges display. Evidence: Web Desktop, Web Canvas, Electron Desktop.
 
 **B5 · The open phone app counts as active** (`apps/mobile`): connect the socket on `AppState` `active`, report `attended:true` and the chat on screen, show an in-app banner for `show`, and close the socket on `background`. Evidence: Native Mobile.
 
@@ -194,7 +397,7 @@ The router evaluates each event once. The first matching step decides. The Relea
 | 0 | Kind off in preferences; a reply or failure in a muted chat (OQ-8); a reply shorter than `minReplySeconds`; or kill switch off | `suppressed` (badge only) | A6, A8 |
 | 0b | Dedupe key already exists | Ignored | A6 |
 | 1 | A fresh, attended presence record that is `visible` and `focused`, with `viewingChatId` equal to the event's chat. A hidden tab or an unfocused window does not count. | `inline` | B2 |
-| 2 | One or more attended, enabled devices that can show the alert and have not been tried for this event | Send `show` to the most recently active one and wait up to 5 s for an ack. `inline` or `displayed` → `delivered`; an approval or question displayed this way keeps a phone send at the escalation delay (step 3). `unavailable` or timeout → the next untried surface. At most 2 banner attempts per event in total, counted from `notification_attempts` across re-checks. | B2 |
+| 2 | One or more attended, enabled devices that can show the alert and have not been tried for this event | Send `show` to the most recently active one and wait up to 5 s for an ack. `inline` settles the notification; `displayed` records an attempt and keeps the event `open`. A displayed approval or question keeps a phone send at the escalation delay (step 3). `unavailable` or timeout → the next untried surface. At most 2 banner attempts per event in total, counted from `notification_attempts` across re-checks. | B2 |
 | 3 | No surface took it, or a banner displayed an approval or question, and `phone.mode != "never"` | Set `phone_send_after = now + wait`. Approvals and questions: 0 s if a fresh presence record says away (idle or locked), otherwise the fixed 15 s grace; after a displayed banner, the escalation delay instead. Replies and failures: `replyDelaySeconds`. | A6, A8, B2 |
 | 4 | The scheduler finds a due event still unresolved | From B2, re-check from step 1: the owner is watching the chat now → `inline`; an attended device not yet tried, with banner attempts left and no banner displayed yet → step 2. Otherwise claim it as `sending` and call the transport. Success → `pushed`. Failure → retry with backoff. A device that already failed for this event never delays the phone again. | A6, B2 |
 
@@ -263,7 +466,7 @@ export const NotificationPreferencesSchema = z.object({
 
 - The 15 s attention grace, the 60 s lock rule and the escalation delay are fixed constants in v1, not settings.
 - **Missing file:** use the defaults. **Corrupt or unreadable file:** fail closed for push and log on the server, as the attention preferences do today.
-- **Migration (A4):** the first read seeds `events.*` from `~/system/coding-agents/notification-preferences/<owner>.json`. The legacy `GET/PUT /api/coding-agents/notification-preferences` route stays as a projection until B4.
+- **Migration (A4):** the first read seeds `events.*` from `~/system/coding-agents/notification-preferences/<owner>.json`. The legacy route stays as a projection until B4: GET returns the existing body and a revision ETag, PUT requires `If-Match`, and PATCH applies only explicit event-switch changes.
 - **Readers:** the router reads this document from its first release (A6). Until A9 the legacy coding-agent bridge reads its kinds from the same store (A4).
 - **Native Mobile** reads and writes through the gateway client and keeps no local copy. Per `docs/dev/coding-agent-shells.md`, it never uses AsyncStorage for these preferences.
 - **Electron Desktop** uses main-process IPC (`notifications:get-preferences`, `notifications:update-preferences`) validated in `desktop/src/shared/ipc-contract.ts`. The renderer never holds the bearer.
@@ -318,7 +521,8 @@ export const NotificationViewSchema = z.object({
 
 - **Auth:** browsers use the query token from `/api/auth/ws-token`, and the path is added to `WS_QUERY_TOKEN_PATHS`. Electron's main process and Native Mobile send `Authorization: Bearer`. The owner comes only from the verified principal, and a non-owner principal is refused at upgrade.
 - **Handshake:** the first frame must be `hello`, within 5 s. The gateway awaits the device upsert before sending `ready`. Any other first frame, or a timeout, closes the socket.
-- **Per-connection state:** each socket's state is allocated in the upgrade handler, never in a shared closure. A second socket with the same `deviceId` replaces the older one, which receives `closing`.
+- **Per-connection state:** each socket's state is allocated in the upgrade handler, never in a shared closure. A second socket with the same `deviceId` replaces the older one, which receives `closing` and close code 4009. Clients can reconnect after a gateway restart (1001) and stop retrying a replaced connection (4009).
+- **Test notification (B4):** `{ type: "test", id }` targets the selected computer and uses the same bounded acknowledgement wait as `show`. It carries no conversation target and creates no notification event or phone push.
 - **Sending:** `show` targets one socket. `resolve` and `badge` go to every socket of the owner. Each send is isolated, and a socket whose send fails is evicted after the loop.
 - **Copy:** built only from safe fields: the chat title, the first 180 characters of committed assistant text with markdown stripped, the approval `title` or `safeDescription`, and the input `title`. Tool arguments, file paths and provider errors are never included. With `showPreview: false`, the title is "Matrix OS" and the body is generic ("Your agent finished a reply").
 - **Closing banners:** Electron keeps `Notification` objects in a Map capped at 50 so `resolve` can call `.close()`. The web client uses `tag = id` and closes through `registration.getNotifications({tag})`.
@@ -330,7 +534,7 @@ export const NotificationViewSchema = z.object({
 | Field | Value | From |
 | --- | --- | --- |
 | `title`, `body` | Same safe copy as `show` | A6 |
-| `data` | `{ v: 1, notificationId, handle, target }` only, under 1 KiB | A6 (A1 also accepts the old shape) |
+| `data` | `{ v: 1, notificationId, handle, target, runtimeSlot? }` only, under 1 KiB | A6, with runtime slot from A10 (A1 also accepts the old shape) |
 | `channelId` (Android) | `replies` or `attention` | A6, needs A3 |
 | `interruptionLevel` (iOS) | `time-sensitive` for approvals and questions when `content.timeSensitive` is on; `active` otherwise | A6, needs A3 |
 | `collapseId` | The chat or thread id for replies; the event id for approvals and questions | A6 |
@@ -408,7 +612,7 @@ CREATE TABLE IF NOT EXISTS notification_devices (
 
 - **Inserts:** an event insert is `ON CONFLICT (owner_id, dedupe_key) DO NOTHING RETURNING id`. The event and its first attempt are written in one transaction. The reconciler (A6) and the queue-overflow path use the same insert.
 - **State changes:** every change is one conditional `UPDATE … WHERE id = :id AND state = :expected`. Resolution uses `WHERE state IN ('open','delivered','sending','pushed','inline')`. A send that completes after its row was resolved matches nothing, and the router sends `dismiss` (from A10).
-- **Scheduler claim:** one transaction with `SET LOCAL statement_timeout = '5s'` selects `WHERE state IN ('open','delivered') AND phone_send_after <= now() ORDER BY phone_send_after LIMIT 50 FOR UPDATE SKIP LOCKED`, sets `sending` and `claimed_at = now()`, and commits.
+- **Scheduler claim:** one transaction with `SET LOCAL statement_timeout = '5s'` selects due `open` rows with a non-null `phone_send_after` using `FOR UPDATE SKIP LOCKED`, sets `sending` and `claimed_at = now()`, and commits.
 - **Push outcome:** the transport call runs after commit, never inside the transaction. Success sets `pushed`. A retryable failure returns the row to `open` with `push_attempts + 1` and a backed-off `phone_send_after`. After 3 attempts, or once past `expires_at`, it becomes `failed`.
 - **Reclaim:** a `sending` row with `claimed_at` older than 60 s is reclaimed by the next tick. With the direct transport, a crash mid-send can repeat one push. From C4, the relay's `UNIQUE (event_id, device_id)` makes the repeat a no-op.
 - **Devices (B1):** `hello` upserts with `ON CONFLICT (device_id) DO UPDATE SET permission, app_version, last_seen_at` and never overwrites `enabled` or `label`. At most 32 devices per owner: a new device beyond that deletes the least recently seen one in the same transaction.
@@ -466,14 +670,18 @@ There are no inbound webhooks. Expo receipts are polled.
 | Endpoint | Release | Caller | Auth | Validation and limits |
 | --- | --- | --- | --- | --- |
 | `POST/DELETE /api/push/register` | existing; persisted in A2; removed in C5 | Native Mobile | Owner principal | Existing Zod schema; `bodyLimit` 4 KiB (add it to DELETE if missing) |
+| `POST /api/push/status` | A5 review correction | Native Mobile settings/foreground | Verified owner principal | Read-only POST; strict retained-identity body (1–512 chars), 4 KiB limit; enabled true/false/null and registered boolean only, generic errors |
+| `POST /api/push/register` with `mode=refresh` | A5 consent correction | Native Mobile foreground | Verified runtime owner; server consent must already be on | Strict bounded identity/token/platform fields, 4 KiB limit; conditional transaction cannot grant consent |
+| `DELETE /api/push/register` with `mode=unregister` | A10 | Native Mobile sign-out | Verified runtime owner | 4 KiB limit; strict private identity and optional delivery token; consent survives |
 | `PATCH /api/chats/:chatId/read-state` | existing; used by mobile from A7 | Native Mobile | Owner principal | Existing |
-| `GET /api/notifications` | A10 | Owner clients | Owner principal | Zod query: `state` ∈ {open}, `limit` 1–100, opaque cursor ≤ 200 chars |
-| `POST /api/notifications/:id/opened` | A10 | Native Mobile cold start | Owner principal | `bodyLimit` 1 KiB, uuid param, owner-scoped update |
+| `GET /api/notifications` | A10 | Owner clients | Verified runtime owner | Strict query with `state=open`, `limit` 1–100, opaque cursor ≤ 200 chars |
+| `POST /api/notifications/:id/opened` | A10 | Native Mobile cold start | Verified runtime owner | `bodyLimit` 1 KiB, UUID param, empty body, owner-scoped update |
 | `GET/PUT /api/notifications/preferences` | A4 | Owner clients | Owner principal | `bodyLimit` 16 KiB, strict full-replace schema with base `revision`, 409 on mismatch |
-| `GET/PUT /api/coding-agents/notification-preferences` | existing; projection from A4; removed in B4 | Electron | Unchanged | Unchanged |
+| `GET/PUT/PATCH /api/coding-agents/notification-preferences` | existing; projection from A4; removed in B4 | Electron | Owner principal, including shared-preview actor checks | 4 KiB; strict partial PATCH; full PUT requires revision `If-Match`, 409 when absent/stale |
+| Generic file routes targeting notification config or its migration directory | A4 hardening | File clients | Reserved for every caller; owners use notification API | Deny content, search/archive disclosure and direct/recursive mutation, including resolved aliases |
 | `WS /ws/notifications` | B1 | Shell, Electron main, Native Mobile | Owner principal; query token allowed for browsers | Frame schemas, 4 KiB, 10 frames/s, 64 sockets per owner (oldest evicted) |
 | `GET /api/notifications/devices`, `PATCH /api/notifications/devices/:deviceId` | B1 | Settings | Owner principal | `bodyLimit` 1 KiB; device id regex; strict `{ enabled?, label? }` |
-| `POST /api/notifications/test` | B4 | Settings | Owner principal | `bodyLimit` 1 KiB; 3 per minute per owner; returns `{ delivered, channel }` only |
+| `POST /api/notifications/test` | B4 | Settings | Owner principal | `bodyLimit` 1 KiB; strict `{ deviceId }`; 3 per minute per owner; returns `{ delivered, channel }` only |
 | `POST/GET/DELETE /api/push/devices` (platform) | C1 | Native Mobile; C7 browsers | Clerk session | `bodyLimit` 4 KiB (1 KiB on DELETE); Expo token regex `^ExponentPushToken\[[A-Za-z0-9_-]{16,64}\]$`; 16 active devices per user; 30 registrations per hour |
 | `POST /internal/containers/:handle/notifications/push` and `/dismiss` (platform) | C3 | VPS gateway | Bearer `HMAC(platformSecret, handle)` through the existing internal guard | `SAFE_SLUG` handle; strict body; 60 pushes per hour and 10 per minute per handle; `eventIds` ≤ 50; returns `202 {accepted}` |
 | Expo Push API (outbound) | A2 direct from the VPS; C4 from the platform | Gateway, then platform | None until C5; `EXPO_ACCESS_TOKEN` from C5 | `AbortSignal.timeout(10_000)`, chunks of 100, receipts ≤ 1,000 per call |
@@ -525,7 +733,7 @@ Startup order:
 2. Resolve the transport. A6 uses `expo-direct`, which wraps the existing push channel. From C4, `MATRIX_NOTIFICATIONS_TRANSPORT=relay` with `PLATFORM_INTERNAL_URL` set selects the relay. An unresolved transport fails startup rather than failing at call time.
 3. Create `NotificationRouter({ db, preferences, presence, transport, clock, logger })`. Before B1, `presence` is a null registry that always reports "unknown". Record `startedAt` for the 30 s grace.
 4. In `createGatewayChatEventStream` (`chat/gateway-event-stream.ts`), pass `onCommittedEvent: composeSinks(createChatFailureRecorder(options), router.onChatEvent)`. `ChatOutboxDelivery` allows one sink, so compose the functions rather than register a second sink. `composeSinks` calls each sink in its own try/catch and logs failures, so a router error never breaks telemetry or chat delivery. The router sink is synchronous and only enqueues.
-5. From A9, register `router.onThreadEvent` with the thread store's `registerEventSink`. Before A9, and whenever the kill switch is on (router off), register the legacy attention bridge instead; while the router is on, the bridge skips threads bound to a canonical run. This branch is removed in A10.
+5. From A9, register `router.onThreadEvent` with the thread store's `registerEventSink`. Before A9, and whenever the kill switch is on (router off), register the legacy attention bridge instead; while the router is on, the bridge skips approval/input events for threads bound to a canonical run. Completion and failure pushes keep using the bridge until the router handles those kinds. This branch is removed in A10.
 6. Mount routes as each release adds them. Start the scheduler (2 s tick), the reconciler (once at startup, then every 30 s) and the hourly retention sweep.
 
 Shutdown:
@@ -569,6 +777,7 @@ Shutdown:
 | Crash between commit and enqueue | Approvals and questions: the reconciler finds the pending request at startup, or within 30 s, and inserts its event; the dedupe key keeps it to one push. Replies and failures: accepted loss, so that one event does not notify. |
 | Router queue full (> 1,000 pending) | The newest reply and failure events are dropped, with a counter and a log. An approval or question evicts the oldest queued reply. If no queued reply is left to evict, it is written straight to `notification_events` as `open` with the generic copy for its kind (as with `showPreview: false`) and `ON CONFLICT (owner_id, dedupe_key) DO NOTHING`, instead of being queued. The scheduler's per-tick pickup then runs the ladder for it. Memory stays capped at 1,000 items, and no approval or question is dropped. |
 | Concurrent resolve and push | Conditional updates. A push for a resolved row is skipped, and a resolve after a push triggers `dismiss`. |
+| Question answer still in flight at the grace deadline (A6) | Keep the same owner/request journal row open and defer to the next scheduler tick without consuming a transport attempt. A failed delivery can reopen the request and push once; a terminal input outcome or finished run resolves it without a push. |
 | Two gateway processes overlap during a restart | `FOR UPDATE SKIP LOCKED` plus conditional updates |
 | Interim false push (Track A) | The owner is at their desk in another app and does not read within the wait. Accepted until B2. Owners can raise `replyDelaySeconds` or turn replies off. |
 | Mobile read marking fails (A7) | The read cursor does not advance, so a reply may still push. The failure is logged and retried on the next view. |
@@ -633,6 +842,8 @@ No temp files are created. Every timer is cleared on every exit path and on shut
 - **A6 and A8 integration test:** start the real wiring (event stream with composed sinks, router, scheduler, fake transport) against a test owner database.
   - Commit `approval.requested`: one transport call after 15 s.
   - Commit `approval.resolved` first: no call.
+  - Tick while a question answer is submitted but still in flight: no call and the same event stays open across router restart. Fail delivery and reopen the request: one call. Answer, cancel, expire, or finish the run instead: no call and the event resolves.
+  - Canonical Codex, Pi, and OpenCode threads: the bridge suppresses approval/input duplicates but retains enabled completion/failure pushes and honors disabled terminal preferences.
   - Kill the scheduler between claim and send: the reclaim produces exactly one call.
   - Commit an approval and kill the gateway before the router enqueues it: after restart the reconciler inserts it, and the transport is called once.
   - Throw inside the router: failure telemetry still records `run.failed`.

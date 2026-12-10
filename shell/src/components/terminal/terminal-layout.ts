@@ -1,6 +1,6 @@
 import type { PaneNode } from "@/stores/terminal-store";
 import { isCanonicalShellSessionId } from "./terminal-session-id";
-import { twoWordSessionName } from "./terminal-session-names";
+import { terminalNameForFolder } from "@matrix-os/contracts";
 
 export const DEFAULT_CWD = "projects";
 
@@ -145,9 +145,13 @@ export function genId() {
   return Math.random().toString(36).slice(2, 9);
 }
 
-export function terminalSessionName(requestedLabel = "") {
+/**
+ * A new terminal's name: the label asked for (an agent launch, a typed name) as is; the generic "Shell" action
+ * or no label is named after the start folder (`cwd`, relative to home), numbered past `takenNames`.
+ */
+export function terminalSessionName(requestedLabel = "", cwd = DEFAULT_CWD, takenNames: readonly string[] = []) {
   const label = requestedLabel.trim();
-  return label && label.toLowerCase() !== "shell" ? label : twoWordSessionName();
+  return label && label.toLowerCase() !== "shell" ? label : terminalNameForFolder(cwd, takenNames);
 }
 
 export function splitPaneInTree(node: PaneNode, paneId: string, dir: "horizontal" | "vertical"): PaneNode {
@@ -158,6 +162,19 @@ export function splitPaneInTree(node: PaneNode, paneId: string, dir: "horizontal
     return node;
   }
   return { ...node, children: [splitPaneInTree(node.children[0], paneId, dir), splitPaneInTree(node.children[1], paneId, dir)] };
+}
+
+/** Splits `paneId`, putting `pane` (for example one attached to an existing terminal) beside it. */
+export function splitPaneWithPane(
+  node: PaneNode,
+  paneId: string,
+  dir: "horizontal" | "vertical",
+  pane: Extract<PaneNode, { type: "pane" }>,
+): PaneNode {
+  if (node.type === "pane") {
+    return node.id === paneId ? { type: "split", direction: dir, children: [node, pane], ratio: 0.5 } : node;
+  }
+  return { ...node, children: [splitPaneWithPane(node.children[0], paneId, dir, pane), splitPaneWithPane(node.children[1], paneId, dir, pane)] };
 }
 
 export function closePaneInTree(node: PaneNode, paneId: string): PaneNode | null {

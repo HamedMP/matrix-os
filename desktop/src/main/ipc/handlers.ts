@@ -4,17 +4,20 @@
 import type { DesktopReleaseChannel } from "../../shared/channel-identity";
 import { INVOKE_CHANNELS, type InvokeChannel, type InvokeRequest, type InvokeResponse } from "../../shared/ipc-contract";
 import type { AuthService } from "../auth/auth-service";
+import { desktopClientMetadata } from "../auth/device-auth";
 import type { EmbedService } from "../embeds/embed-service";
 import type { LocalStore, LocalStoreKey } from "../persistence/local-store";
 import type { RecordingTarget, ShortcutService } from "../shortcuts/shortcut-service";
 import type { DesktopReleaseNotes, DesktopUpdateSnapshot } from "../../shared/desktop-update";
-import type { CodingAgentNotificationPreferences, CodingAgentNotificationPreferencesUpdate, CreateAgentThreadRequest, FileBrowseRequest, FileBrowseResponse, FileReadRequest, FileReadResponse, FileSearchRequest, FileSearchResponse, FileWriteRequest, FileWriteResponse, ProjectAgentWorkspace, ReviewSnapshot, ReviewSummary, RuntimeSummary, SourceControlCreatePullRequestRequest, SourceControlCreatePullRequestResponse, SourceControlPrepareCommitRequest, SourceControlPrepareCommitResponse, SupportIdentityResponse } from "@matrix-os/contracts";
+import type { CreateAgentThreadRequest, FileBrowseRequest, FileBrowseResponse, FileReadRequest, FileReadResponse, FileSearchRequest, FileSearchResponse, FileWriteRequest, FileWriteResponse, ProjectAgentWorkspace, ReviewSnapshot, ReviewSummary, RuntimeSummary, SourceControlCreatePullRequestRequest, SourceControlCreatePullRequestResponse, SourceControlPrepareCommitRequest, SourceControlPrepareCommitResponse, SupportIdentityResponse } from "@matrix-os/contracts";
 import type { CodingAgentProjectWorkspaceRequest } from "../../shared/coding-agent-project-workspace";
 import type { z } from "zod/v4";
 import { AgentThreadSnapshotSchema } from "@matrix-os/contracts";
 import { clampZoomFactor, DEFAULT_ZOOM_FACTOR } from "../platform/zoom";
 import { AppError, categoryMessage, type AppErrorCategory } from "../../shared/app-error";
 import { BuildSourceSchema, type BuildSource } from "@matrix-os/contracts";
+import { homedir } from "node:os";
+import { detectGhosttyThemes } from "../local-terminals/ghostty-themes";
 
 interface IpcMainLike {
   handle(
@@ -28,20 +31,27 @@ export interface HandlerContext {
   store: LocalStore;
   shortcuts: Pick<ShortcutService, "snapshot" | "set" | "setRecording" | "setTerminalClaims">;
   embeds: EmbedService;
+  /** WS-9 C3: the routed browser's network log and DevTools, resolved before registration; the channels exist only with it. */
+  routedBrowserTools?: { networkLog(slot: string): Array<{ at: number; method: string; url: string; status: number | null; error?: string; resourceType?: string; via: string }>; openDevTools(slot: string, url: string): boolean } | null;
   openExternal: (url: string) => Promise<void>;
-  setBadgeCount: (count: number) => void;
-  notify: (input: { threadId: string; title: string; body: string; kind: string }) => void;
+  setBadgeCount: (count: number, session: InvokeRequest<"badge:set">["session"]) => void;
+  notify: (input: InvokeRequest<"notify">) => void;
   onRuntimeChanged: (slot: string) => void;
   checkUpdate: () => Promise<DesktopUpdateSnapshot>;
   getUpdateSnapshot: () => DesktopUpdateSnapshot;
   installUpdate: () => Promise<boolean> | boolean;
   toggleWindowMaximize: () => void;
+  /** The main renderer is signed in with its app, Chat and task listeners attached. */
+  nativeActionsReady: () => void;
   /** Rejects invokes from any frame that is not a trusted window allowed on that channel. */
   authorizeSender: (event: unknown, channel: string, payload?: unknown) => boolean;
   openTerminalWindow: () => Promise<void>;
   /** Brings the main window forward, opening Settings there when asked. */
   focusMainWindow: (to?: "settings") => void;
   setTitlebarOverlay: (colors: InvokeRequest<"window:set-titlebar-overlay">) => void;
+  /** Native window theme from the applied Appearance (nativeTheme + window backgrounds). */
+  /** Returns whether the translucent sidebar material is on (false off macOS). */
+  setWindowAppearance?: (appearance: InvokeRequest<"window:set-appearance">) => boolean;
   getWhatsNew: () => Promise<{
     release: DesktopReleaseNotes | null;
     shouldOpen: boolean;
@@ -50,6 +60,8 @@ export interface HandlerContext {
   getPreviewContext?: () => InvokeResponse<"app:get-preview">;
   getDevRunSummary?: () => Promise<InvokeResponse<"app:get-dev-run">>;
   getAppVersion: () => string;
+  /** This computer's host name for its default Studio name (Hamed 16:2x); `os.hostname()` when absent. Read once. */
+  deviceName?: string;
   /** Build channel; only stable builds raise advisory release-alignment notices. */
   desktopChannel?: DesktopReleaseChannel;
   buildSource: BuildSource | null;
@@ -59,10 +71,6 @@ export interface HandlerContext {
   fetchProjectWorkspace: (
     request: CodingAgentProjectWorkspaceRequest,
   ) => Promise<ProjectAgentWorkspace>;
-  fetchNotificationPreferences: () => Promise<CodingAgentNotificationPreferences>;
-  updateNotificationPreferences: (
-    request: CodingAgentNotificationPreferencesUpdate,
-  ) => Promise<CodingAgentNotificationPreferences>;
   fetchHermesConfiguration: () => Promise<InvokeResponse<"runtime:get-hermes-configuration">>;
   fetchHermesEnvironment: () => Promise<InvokeResponse<"runtime:get-hermes-environment">>;
   updateHermesConfiguration: (
@@ -203,6 +211,8 @@ function toWebContentsViewBounds(
 
 export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): void {
   const buildSource = BuildSourceSchema.nullable().parse(ctx.buildSource);
+  // The host name, once, with only the characters the device sign-in allows (it names this computer there too).
+  const deviceName = desktopClientMetadata(ctx.deviceName).hostLabel ?? "";
   const { downloadFile, cancelFileDownload, uploadOrganizationDrive, downloadOrganizationDrive,
     cancelOrganizationDriveTransfer } = ctx;
   if (typeof downloadFile !== "function" || typeof cancelFileDownload !== "function"
@@ -211,7 +221,8 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
     throw new Error("download service unavailable");
   }
   if (typeof ctx.authorizeSender !== "function" || typeof ctx.openTerminalWindow !== "function"
-    || typeof ctx.focusMainWindow !== "function" || typeof ctx.setTitlebarOverlay !== "function") {
+    || typeof ctx.focusMainWindow !== "function" || typeof ctx.setTitlebarOverlay !== "function"
+    || typeof ctx.nativeActionsReady !== "function") {
     throw new Error("window services unavailable");
   }
   const { shortcuts } = ctx;
@@ -263,7 +274,13 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
     await ctx.auth.signOut();
     return { ok: true };
   });
+  // A renderer 401 is a report: main confirms with the platform before dropping the session (Visual QA 15:59).
   handle("auth:session-expired", async () => {
+    await ctx.auth.confirmSessionExpired();
+    return { ok: true };
+  });
+  // t22n P2: the user's 'Sign in again' after auth:session-rejected; the profile stays for a one-click sign-in.
+  handle("auth:reauthenticate", async () => {
     await ctx.auth.expireSession();
     return { ok: true };
   });
@@ -272,6 +289,12 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
   handle("app:get-preview", () => ctx.getPreviewContext?.() ?? null);
   handle("app:get-dev-run", async () => (await ctx.getDevRunSummary?.()) ?? null);
   handle("app:get-version", () => ({ version: ctx.getAppVersion(), source: buildSource, channel: ctx.desktopChannel ?? "stable" }));
+  handle("app:get-device-name", () => ({ deviceName }));
+  let detectingThemes: ReturnType<typeof detectGhosttyThemes> | undefined;
+  handle("terminal-look:detect-ghostty", async () => {
+    detectingThemes ??= detectGhosttyThemes(homedir(), process.env.XDG_CONFIG_HOME).finally(() => { detectingThemes = undefined; });
+    return { themes: await detectingThemes };
+  });
 
   handle("runtime:list-computers", () => ctx.auth.listRuntimeComputers());
   handle("runtime:select", async ({ slot }) => {
@@ -281,8 +304,6 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
   });
   handle("runtime:get-summary", () => ctx.fetchRuntimeSummary());
   handle("runtime:get-project-workspace", (request) => ctx.fetchProjectWorkspace(request));
-  handle("runtime:get-notification-preferences", () => ctx.fetchNotificationPreferences());
-  handle("runtime:update-notification-preferences", (request) => ctx.updateNotificationPreferences(request));
   handle("runtime:get-hermes-configuration", () => ctx.fetchHermesConfiguration());
   handle("runtime:get-hermes-environment", () => ctx.fetchHermesEnvironment());
   handle("runtime:update-hermes-configuration", (request) => ctx.updateHermesConfiguration(request));
@@ -344,6 +365,11 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
     ctx.focusMainWindow(to);
     return { ok: true };
   });
+  // authorizeSender admits only the main window here: the channel is not in the Terminal window's allowlist.
+  handle("window:native-actions-ready", () => {
+    ctx.nativeActionsReady();
+    return { ok: true };
+  });
   handle("window:toggle-maximize", () => {
     ctx.toggleWindowMaximize();
     return { ok: true };
@@ -351,6 +377,10 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
   handle("window:set-titlebar-overlay", (colors) => {
     ctx.setTitlebarOverlay(colors);
     return { ok: true };
+  });
+  handle("window:set-appearance", (appearance) => {
+    if (!ctx.setWindowAppearance) return { ok: false, vibrancy: false };
+    return { ok: true, vibrancy: ctx.setWindowAppearance(appearance) };
   });
   handle("state:get", async ({ key }) => ({
     value: await ctx.store.get(key as LocalStoreKey),
@@ -403,8 +433,8 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
     return { ok: true };
   });
 
-  handle("badge:set", ({ count }) => {
-    ctx.setBadgeCount(count);
+  handle("badge:set", ({ count, session }) => {
+    ctx.setBadgeCount(count, session);
     return { ok: true };
   });
 
@@ -462,7 +492,13 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
   handle("embed:deactivate", ({ embedId }) => ctx.embeds.deactivate(embedId));
   handle("embed:suspend-all", () => ({ ok: ctx.embeds.suspendAll() }));
   handle("embed:reload", async ({ embedId }) => ({ ok: await ctx.embeds.reload(embedId) }));
+  const routedTools = ctx.routedBrowserTools;
+  if (routedTools) {
+    handle("browser:network-log", ({ slot }) => ({ entries: routedTools.networkLog(slot) }));
+    handle("browser:open-devtools", ({ slot, url }) => ({ ok: routedTools.openDevTools(slot, url) }));
+  }
   handle("embed:close", ({ embedId }) => ({ ok: ctx.embeds.close(embedId) }));
+  handle("embed:set-presentation", ({ embedId, presentation }) => ({ ok: ctx.embeds.setPresentation(embedId, presentation) }));
   handle("embed:retry-auth", async ({ embedId }) => {
     try {
       return { ok: await ctx.embeds.retryAuth(embedId) };

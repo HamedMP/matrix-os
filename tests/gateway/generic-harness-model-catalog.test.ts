@@ -9,6 +9,104 @@ import {
 describe("generic harness model catalog", () => {
   afterEach(() => vi.unstubAllEnvs());
 
+  it("keeps passive OpenCode discovery off even after an explicit listing populated the cache", async () => {
+    let disabled = true;
+    const run = vi.fn(async (command: string) => ({
+      stdout: command === "opencode" ? "opencode/big-pickle\n" : "provider model\nlocal example\n", stderr: "",
+    }));
+    const reader = createGenericHarnessModelCatalogReader({ homePath: "/missing-test-home",
+      enabledHarnesses: ["pi", "opencode"], run, openCodeDisabled: async () => disabled });
+    const readOpenCode = () => run.mock.calls.filter(([command]) => command === "opencode");
+
+    const passive = await reader.getCatalog({ refresh: true });
+    expect(passive.accessSources.map(source => source.harness)).toEqual(["pi"]);
+    expect(readOpenCode()).toHaveLength(0);
+
+    const explicit = await reader.getCatalog({ includeDisabledOpenCodeDiscovery: true });
+    expect(explicit.accessSources.some(source => source.harness === "opencode")).toBe(true);
+    expect(readOpenCode()).toHaveLength(1);
+
+    expect((await reader.getCatalog()).accessSources.map(source => source.harness)).toEqual(["pi"]);
+    expect(readOpenCode()).toHaveLength(1);
+    disabled = false;
+    expect((await reader.getCatalog()).accessSources.some(source => source.harness === "opencode")).toBe(true);
+  });
+
+  it("serves the last listing after idle while ordinary and forced reads share one refresh", async () => {
+    let time = Date.UTC(2026, 11, 9);
+    const listed = Promise.withResolvers<void>();
+    let updating = false;
+    const run = vi.fn(async (command: string) => {
+      if (updating) await listed.promise;
+      const model = updating ? "new" : "old";
+      return { stdout: command === "opencode" ? `opencode/${model}\n` : `provider model\nlocal ${model}\n`, stderr: "" };
+    });
+    const reader = createGenericHarnessModelCatalogReader({ homePath: "/missing-test-home",
+      enabledHarnesses: ["pi", "opencode"], run, now: () => new Date(time), openCodeDisabled: async () => false });
+    await reader.getCatalog();
+    time += 60_001;
+    updating = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const stale = await Promise.race([
+        Promise.all([reader.getCatalog(), reader.getCatalog()]),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("idle Chat waited for CLI")), 500); }),
+      ]);
+      for (const result of stale) expect(result.providers.flatMap(provider => provider.models.map(model => model.id)).sort())
+        .toEqual(["local:old", "opencode:old"]);
+      const forced = reader.getCatalog({ refresh: true });
+      await Promise.resolve(); // Let the forced read cross the saved-policy check before the CLI finishes.
+      listed.resolve();
+      expect((await forced).accessSources.flatMap(source => source.eligibleModelIds).sort()).toEqual(["local:new", "opencode:new"]);
+      expect((await reader.getCatalog()).providers).toEqual((await forced).providers);
+      expect(run).toHaveBeenCalledTimes(4);
+    } finally { listed.resolve(); clearTimeout(timer); }
+  });
+
+  it("keeps OpenCode selectable beyond the foreground deadline and publishes the completed replacement", async () => {
+    vi.useFakeTimers();
+    const listed = Promise.withResolvers<{ stdout: string; stderr: string }>();
+    try {
+      const run = vi.fn().mockResolvedValueOnce({ stdout: "opencode/old", stderr: "" }).mockReturnValue(listed.promise);
+      const reader = createGenericHarnessModelCatalogReader({ homePath: "/missing-test-home", enabledHarnesses: ["opencode"], run });
+      await reader.getCatalog();
+      await vi.advanceTimersByTimeAsync(60_001);
+      expect((await reader.getCatalog()).providers[0]?.models[0]?.id).toBe("opencode:old");
+      await vi.advanceTimersByTimeAsync(6_001);
+      expect((await reader.getCatalog()).accessSources[0]?.eligibleModelIds).toEqual(["opencode:old"]);
+      listed.resolve({ stdout: "opencode/new", stderr: "" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect((await reader.getCatalog()).accessSources[0]?.eligibleModelIds).toEqual(["opencode:new"]);
+      expect(run).toHaveBeenCalledTimes(2);
+    } finally { listed.resolve({ stdout: "", stderr: "" }); vi.useRealTimers(); }
+  });
+
+  it("keeps a single cold OpenCode discovery running while Settings can return Pi and retry", async () => {
+    vi.useFakeTimers();
+    try {
+      let finish!: (value: { stdout: string; stderr: string }) => void;
+      const cold = new Promise<{ stdout: string; stderr: string }>(resolve => { finish = resolve; });
+      const run = vi.fn(async (command: string) => command === "opencode" ? cold
+        : { stdout: "provider model\nlocal example\n", stderr: "" });
+      const reader = createGenericHarnessModelCatalogReader({ homePath: "/missing-test-home",
+        enabledHarnesses: ["pi", "opencode"], run, openCodeDisabled: async () => false });
+      const first = reader.getCatalog();
+      await vi.waitFor(() => expect(run).toHaveBeenCalledWith("opencode", ["models"], expect.objectContaining({ timeoutMs: 90_000 })));
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await first).toMatchObject({ failures: ["opencode"], providers: [{ id: "local" }] });
+
+      const retry = reader.getCatalog({ refresh: true });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect((await retry).failures).toEqual(["opencode"]);
+      await vi.advanceTimersByTimeAsync(55_000);
+      finish({ stdout: "opencode/big-pickle\n", stderr: "" });
+      const ready = await reader.getCatalog();
+      expect(ready.failures).toEqual([]);
+      expect(ready.accessSources.find(source => source.harness === "opencode")?.eligibleModelIds).toEqual(["opencode:big-pickle"]);
+      expect(run.mock.calls.filter(([command]) => command === "opencode")).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("does not turn Pi diagnostic prose into ready providers", () => {
     expect(parsePiModelCatalog("No models available.\nRun pi to configure a provider.\nWarning: credentials unavailable\n")).toEqual([]);
   });
@@ -99,6 +197,7 @@ not a model
     const reader = createGenericHarnessModelCatalogReader({
       homePath: "/home/matrix/home",
       enabledHarnesses: ["pi", "opencode"],
+      openCodeDisabled: async () => false,
       run,
       now: () => new Date("2026-08-31T12:00:00.000Z"),
     });
@@ -141,11 +240,13 @@ not a model
   });
 
   it("caps the merged provider catalog when Pi and OpenCode expose disjoint model sets", async () => {
-    const piModels = Array.from({ length: 256 }, (_, index) => `openai model-${index} 128K 16K yes no`).join("\n");
+    const piModels = ["provider model context max-out thinking images",
+      ...Array.from({ length: 256 }, (_, index) => `openai model-${index} 128K 16K yes no`)].join("\n");
     const openCodeModels = Array.from({ length: 256 }, (_, index) => `openai/model-${index + 256}`).join("\n");
     const reader = createGenericHarnessModelCatalogReader({
       homePath: "/home/matrix/home",
       enabledHarnesses: ["pi", "opencode"],
+      openCodeDisabled: async () => false,
       run: vi.fn(async (command: string) => ({
         stdout: command === "opencode" ? openCodeModels : piModels,
         stderr: "",
@@ -173,6 +274,7 @@ not a model
     const reader = createGenericHarnessModelCatalogReader({
       homePath: "/home/matrix/home",
       enabledHarnesses: ["pi", "opencode"],
+      openCodeDisabled: async () => false,
       run: vi.fn(async (command: string) => ({
         stdout: command === "opencode" ? openCodeModels : piModels,
         stderr: "",

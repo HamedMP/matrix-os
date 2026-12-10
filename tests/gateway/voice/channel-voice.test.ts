@@ -9,7 +9,7 @@ import {
   isAllowedAudioUrl,
   type VoiceNoteResult,
 } from "../../../packages/gateway/src/voice/channel-voice.js";
-import type { SttProvider } from "../../../packages/gateway/src/voice/stt/base.js";
+import type { SttProvider } from "../../../packages/gateway/src/speech/stt-provider.js";
 
 function createMockStt(
   overrides: Partial<SttProvider> = {},

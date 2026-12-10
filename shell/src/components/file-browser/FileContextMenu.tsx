@@ -17,11 +17,12 @@ import { useFileBrowser } from "@/hooks/useFileBrowser";
 interface FileContextMenuProps {
   children: React.ReactNode;
   onOpenFile?: (path: string) => void;
+  onOpenInEditor?: (path: string) => void;
 }
 
 type FileContextTarget = { path: string; type: "file" | "directory"; paths: string[] };
 
-export function FileContextMenu({ children, onOpenFile }: FileContextMenuProps) {
+export function FileContextMenu({ children, onOpenFile, onOpenInEditor }: FileContextMenuProps) {
   const download = useWebFileDownload();
   const [target, setTarget] = useState<FileContextTarget | null>(null);
   const currentPath = useFileBrowser((s) => s.currentPath);
@@ -84,6 +85,9 @@ export function FileContextMenu({ children, onOpenFile }: FileContextMenuProps) 
                   if (target.type === "directory") navigate(target.path);
                   else onOpenFile?.(target.path);
                 }}>Open</ContextMenuItem>
+                {target.type === "file" && onOpenInEditor && (
+                  <ContextMenuItem onSelect={() => onOpenInEditor(target.path)}>Open in Editor</ContextMenuItem>
+                )}
                 {target.type === "file" && inCurrentFolder ? (
                   <ContextMenuItem onSelect={() => setQuickLookPath(targetName)}>Quick Look</ContextMenuItem>
                 ) : null}

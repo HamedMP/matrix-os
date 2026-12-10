@@ -40,6 +40,7 @@ export const DEFAULT_CLOUD_INIT_TEMPLATE = [
   '      {{collaborationPairEnv}}',
   '      UPGRADE_TOKEN={{platformVerificationToken}}',
   '      MATRIX_AUTH_TOKEN={{platformVerificationToken}}',
+  '      MATRIX_API_PUBLIC_KEY={{apiPublicKey}}',
   '      MATRIX_SYNC_RUNTIME_TOKEN={{syncRuntimeToken}}',
   '      MATRIX_FUNDED_AI_RUNTIME_TOKEN={{fundedAiRuntimeToken}}',
   '      MATRIX_PLATFORM_SPEECH_ENABLED={{platformSpeechEnabled}}',
@@ -96,6 +97,7 @@ export function buildHostConfig(
   };
   return {
     supportPublicKey: validateSupportPublicKey(config.supportPublicKey ?? ''),
+    apiPublicKey: config.apiPublicKey,
     machineId,
     clerkUserId: input.clerkUserId,
     handle: input.handle,

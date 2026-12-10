@@ -7,7 +7,8 @@ import { routeAppBridgeLaunch } from "@/lib/builtin-apps";
 import { AppViewer } from "../AppViewer";
 import type { CollaborativeAppDirectoryItem } from "@matrix-os/contracts";
 
-function openCanvasApp(name: string, requestedPath: string): void {
+// react-doctor-disable-next-line react-doctor/only-export-components -- Shared launch callback for Canvas-hosted app actions.
+export function openCanvasApp(name: string, requestedPath: string): void {
   routeAppBridgeLaunch(name, requestedPath, (title, path) => {
     // The store restores and focuses existing windows at this canonical path.
     useWindowManager.getState().openWindow(title, path, 0);

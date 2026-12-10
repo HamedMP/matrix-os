@@ -1,3 +1,5 @@
+@import "./studio-routes.css";
+
 .matrix-agents-providers {
   --matrix-ap-surface: var(--ap-surface, var(--bg-surface, var(--card)));
   --matrix-ap-sunken: var(--ap-sunken, var(--bg-sunken, var(--muted)));
@@ -37,8 +39,8 @@
 .matrix-agents-providers button:focus-visible,
 .matrix-agents-providers input:focus-visible,
 .matrix-agents-providers select:focus-visible {
-  outline: 2px solid var(--matrix-ap-focus);
-  outline-offset: 2px;
+  outline: var(--studio-focus-outline, 2px solid var(--matrix-ap-focus));
+  outline-offset: var(--studio-focus-offset, 2px);
 }
 
 .matrix-ap-page-head,
@@ -134,6 +136,8 @@
 .matrix-ap-agent-logo img { display: block; height: 20px; object-fit: contain; width: 20px; }
 .matrix-ap-connection { margin-bottom: 16px; }
 .matrix-ap-connection-options { display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* Own account's explicit model when the saved one isn't offered (WS-15 #24e). */
+.matrix-ap-connection-model { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 8px; font-size: 12px; color: var(--matrix-ap-muted, var(--studio-text-muted)); }
 .matrix-ap-connection-choice { position: relative; background: var(--matrix-ap-surface); border: 1px solid var(--matrix-ap-border); border-radius: 9px; color: var(--matrix-ap-text); cursor: pointer; display: flex; flex-direction: column; gap: 5px; min-width: 0; padding: 12px; text-align: left; }
 .matrix-ap-connection-choice strong { font-size: 13px; }
 .matrix-ap-connection-choice span { color: var(--matrix-ap-muted); font-size: 11px; }
@@ -157,7 +161,7 @@
 .matrix-ap-advanced { border-top: 1px solid var(--matrix-ap-border); margin-top: 8px; padding-top: 14px; }
 .matrix-ap-advanced > summary { color: var(--matrix-ap-muted); cursor: pointer; font-size: 12px; font-weight: 600; padding: 4px 0; }
 .matrix-ap-advanced > .matrix-ap-panel { padding-top: 18px; }
-.matrix-ap-advanced > summary:focus-visible { outline: 2px solid var(--matrix-ap-focus); outline-offset: 3px; }
+.matrix-ap-advanced > summary:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--matrix-ap-focus)); outline-offset: var(--studio-focus-offset, 3px); }
 .matrix-ap-title-lockup { align-items: center; display: flex; gap: 12px; }
 .matrix-ap-title-lockup .matrix-ap-harness-mark { height: 40px; width: 40px; }
 .matrix-ap-title-lockup h2 { font-size: 20px; letter-spacing: -0.025em; margin: 0; }
@@ -168,7 +172,7 @@
 .matrix-ap-switch input:checked + span { background: var(--matrix-ap-accent); }
 .matrix-ap-switch input:checked + span::after { transform: translateX(17px); }
 .matrix-ap-switch input:disabled + span { cursor: not-allowed; opacity: 0.45; }
-.matrix-ap-switch input:focus-visible + span { outline: 2px solid var(--matrix-ap-focus); outline-offset: 3px; }
+.matrix-ap-switch input:focus-visible + span { outline: var(--studio-focus-outline, 2px solid var(--matrix-ap-focus)); outline-offset: var(--studio-focus-offset, 3px); }
 
 .matrix-ap-state-strip { align-items: center; color: var(--matrix-ap-faint); display: flex; flex-wrap: wrap; font-size: 11px; gap: 6px; margin: 14px 0 18px 52px; }
 .matrix-ap-state-strip span { border-right: 1px solid var(--matrix-ap-border); padding-right: 6px; }
@@ -285,6 +289,30 @@
 .matrix-ap-preview-allowance > span { color: var(--matrix-ap-muted); font-size: 11px; font-weight: 600; }
 .matrix-ap-preview-allowance > strong { font-size: 13px; font-weight: 650; }
 .matrix-ap-preview-allowance > small { color: var(--matrix-ap-faint); font-size: 10px; }
+.matrix-ap-gateway-settings { align-items: flex-start; display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
+.matrix-ap-gateway-settings > .matrix-ap-advanced { width: 100%; }
+.matrix-ap-gateway-budget { color: var(--matrix-ap-muted); display: flex; flex-wrap: wrap; font-size: 12px; gap: 6px 16px; }
+.matrix-ap-gateway-budget > div { align-items: baseline; display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.matrix-ap-gateway-budget strong { color: var(--matrix-ap-text); }
+.matrix-ap-gateway-budget small { font-size: inherit; }
+.matrix-ap-upstream {
+  align-items: center;
+  background: var(--matrix-ap-surface);
+  border: 1px solid var(--matrix-ap-border);
+  border-radius: 12px;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  justify-content: space-between;
+  padding: 10px 12px;
+  width: 100%;
+}
+.matrix-ap-upstream-label { align-items: center; display: flex; flex-wrap: wrap; font-size: 13px; gap: 6px 8px; }
+.matrix-ap-upstream-options { background: var(--matrix-ap-sunken); border: 1px solid var(--matrix-ap-border); border-radius: 8px; display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; }
+.matrix-ap-upstream-options > button { min-height: 32px; white-space: nowrap; }
+.matrix-ap-upstream-options > button[aria-pressed="true"] { box-shadow: 0 0 0 1px var(--matrix-ap-border); }
+.matrix-ap-upstream-fallback { color: var(--matrix-ap-warning-text); flex-basis: 100%; font-size: 12px; margin: 0; }
 .matrix-ap-policy-grid { align-items: end; display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr) auto; }
 .matrix-ap-money-input { align-items: center; display: flex; padding: 0; }
 .matrix-ap-money-input i { color: var(--matrix-ap-faint); font-style: normal; padding-left: 9px; }
@@ -374,6 +402,7 @@
 /* Shared foreground connection workflow controls. */
 .matrix-ap-workflow h3, .matrix-ap-connected h3 { font-size: 12px; font-weight: 500; margin: 14px 0 8px; }
 .matrix-ap-workflow-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.matrix-ap-action-group { display: contents; }
 .matrix-ap-key-form { display: grid; gap: 10px; margin-top: 16px; max-width: 520px; }
 .matrix-ap-key-form input[aria-invalid="true"] { border-color: var(--matrix-ap-danger); }
 .matrix-ap-loading-status { display: flex; align-items: center; gap: 8px; }
@@ -447,7 +476,7 @@
 .matrix-ap-history-head { flex: 0 0 auto; gap: 16px; margin: 0; padding: 20px 24px 16px; }
 .matrix-ap-history-head .matrix-ap-help { margin: 6px 0 0; }
 .matrix-ap-history-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 24px; scrollbar-gutter: stable; }
-.matrix-ap-history-scroll:focus-visible { outline: 2px solid var(--matrix-ap-focus); outline-offset: -2px; }
+.matrix-ap-history-scroll:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--matrix-ap-focus)); outline-offset: -1px; }
 .matrix-ap-history-table { margin: 0; table-layout: fixed; font-size: 13px; }
 .matrix-ap-history-table th { background: var(--matrix-ap-overlay); color: var(--matrix-ap-muted); font-size: 11px; font-weight: 500; position: sticky; top: 0; z-index: 1; }
 .matrix-ap-history-table th, .matrix-ap-history-table td { padding: 12px 8px; vertical-align: middle; }
@@ -511,7 +540,7 @@
 .matrix-ap-status-chip[data-state="needs-attention"] i { background: var(--matrix-ap-warning); }
 .matrix-ap-agent-details { padding: 0 16px 20px; }
 .matrix-ap-enablement { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; color: var(--matrix-ap-muted); font-size: 11px; }
-.matrix-ap-button { border-radius: 10px; font-size: 12px; min-height: 28px; }
+.matrix-ap-button { border-radius: 10px; font-size: 12px; min-height: var(--studio-size-control, 28px); }
 @media (max-width: 520px) { .matrix-ap-agent-details { padding-left: 20px; } .matrix-ap-rail-item { padding-inline: 12px; gap: 8px; } .matrix-ap-status-chip { font-size: 11px; } }
 .matrix-ap-workflow h3, .matrix-ap-connected h3 { font-size: 12px; font-weight: 500; margin: 14px 0 8px; }
 .matrix-ap-install progress, .matrix-ap-account-usage progress { width: 100%; accent-color: var(--matrix-ap-accent); height: 6px; }
@@ -531,6 +560,64 @@
 .matrix-ap-connection-choice.matrix-ap-method-card { display: grid; grid-template-columns: 20px minmax(0, 1fr) 16px; align-items: start; width: 100%; }
 .matrix-ap-method-card .matrix-ap-method-copy { min-width: 0; overflow-wrap: anywhere; }
 .matrix-ap-method-card .matrix-ap-method-check { position: static; justify-self: end; }
+
+.matrix-ap-login-choices { display: contents; }
+
+/* Keep Coding agents sign-in choices, instructions, and forms distinct. */
+:where(.matrix-ap-coding-agents) .matrix-ap-harness-workflow { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+:where(.matrix-ap-coding-agents) .matrix-ap-harness-workflow > :is(.matrix-ap-help, .matrix-ap-notice, .matrix-ap-key-form, .matrix-ap-workflow-actions, .matrix-ap-advanced, .matrix-ap-operation-logs) { margin: 0; }
+:where(.matrix-ap-coding-agents) .matrix-ap-harness-workflow > .matrix-ap-workflow-actions:empty { display: none; }
+:where(.matrix-ap-coding-agents) .matrix-ap-harness-workflow > .matrix-ap-button,
+:where(.matrix-ap-coding-agents) .matrix-ap-sign-in-panel > .matrix-ap-button,
+:where(.matrix-ap-coding-agents) .matrix-ap-sign-in-panel .matrix-ap-key-form > .matrix-ap-button { justify-self: start; }
+:where(.matrix-ap-coding-agents) .matrix-ap-agent-details > .matrix-ap-connected:has(+ .matrix-ap-harness-workflow) { margin-bottom: 16px; }
+:where(.matrix-ap-coding-agents) .matrix-ap-harness-workflow > .matrix-ap-notice { flex-wrap: wrap; }
+:where(.matrix-ap-coding-agents) .matrix-ap-harness-workflow > .matrix-ap-notice > span { flex: 1 1 12rem; font-size: 12px; overflow-wrap: anywhere; }
+
+:where(.matrix-ap-coding-agents) .matrix-ap-login-choices { display: grid; gap: 8px; }
+:where(.matrix-ap-coding-agents) .matrix-ap-harness-workflow :is(.matrix-ap-login-choices, .matrix-ap-sign-in-panel) > h3,
+:where(.matrix-ap-coding-agents) .matrix-ap-login-choices > .matrix-ap-help { margin: 0; }
+:where(.matrix-ap-coding-agents) .matrix-ap-login-choices .matrix-ap-connection-options {
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+}
+:where(.matrix-ap-coding-agents) .matrix-ap-login-choices .matrix-ap-connection-options > div { display: grid; grid-template-rows: 1fr auto; min-width: 0; }
+:where(.matrix-ap-coding-agents) .matrix-ap-sign-in-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin: 0;
+  padding: 16px;
+  background: var(--matrix-ap-surface);
+  border: 1px solid var(--matrix-ap-border);
+  border-radius: 10px;
+}
+:where(.matrix-ap-coding-agents) .matrix-ap-sign-in-panel.matrix-ap-key-form,
+:where(.matrix-ap-coding-agents) .matrix-ap-sign-in-panel .matrix-ap-key-form { gap: 12px; max-width: none; }
+:where(.matrix-ap-coding-agents) .matrix-ap-sign-in-panel > :is(.matrix-ap-key-form, .matrix-ap-help, .matrix-ap-workflow-actions) { margin: 0; }
+:where(.matrix-ap-coding-agents) .matrix-ap-sign-in-panel.matrix-ap-key-form > [role="status"] {
+  margin: 0;
+  color: var(--matrix-ap-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+:where(.matrix-ap-coding-agents) .matrix-ap-sign-in-panel .matrix-ap-field { gap: 8px; }
+:where(.matrix-ap-coding-agents) .matrix-ap-sign-in-panel .matrix-ap-field :is(input, select) { height: 40px; }
+:where(.matrix-ap-coding-agents) .matrix-ap-device-code {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 8px;
+}
+:where(.matrix-ap-coding-agents) .matrix-ap-device-code code { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  :where(.matrix-ap-coding-agents) .matrix-ap-sign-in-panel { padding: 12px; }
+  :where(.matrix-ap-coding-agents) .matrix-ap-sign-in-panel :is(.matrix-ap-button, .matrix-ap-link-button),
+  :where(.matrix-ap-coding-agents) .matrix-ap-harness-workflow > .matrix-ap-workflow-actions > :is(.matrix-ap-button, .matrix-ap-link-button) { min-height: 44px; }
+}
+
 .matrix-ap-agent-logo, .matrix-ap-harness-mark:has(.matrix-ap-agent-logo) { height: 32px; width: 32px; }
 .matrix-ap-agent-logo { border: 1px solid var(--matrix-ap-border); background: var(--matrix-ap-sunken); border-radius: 8px; }
 .matrix-ap-agent-logo img { height: 20px; width: 20px; }

@@ -2,6 +2,7 @@ import type { Context, Hono } from "hono";
 import type { UpgradeWebSocket } from "hono/ws";
 import { z } from "zod/v4";
 import { TerminalTabIdSchema, TerminalWorkspaceIdSchema, type TeamTerminalOwnerEntry } from "@matrix-os/contracts";
+import { isHerdrTerminalRef } from "@matrix-os/contracts/herdr-terminals";
 import { readPreviewTerminalOwner } from "../auth.js";
 import type { RequestPrincipal } from "../request-principal.js";
 import { terminalRuntimeOwnerAccess } from "../shell/workspace-routes.js";
@@ -28,18 +29,29 @@ export function registerTerminalEventWebSocket(options: {
   upgradeWebSocket: UpgradeWebSocket;
   hub: TerminalEventHub;
   getPrincipal(context: Context): RequestPrincipal;
+  /** Signed preview delegation; defaults to the auth middleware's. */
+  getPreviewTerminalOwner?(context: Context): string | undefined;
   terminalOwnerIds: readonly string[];
   /** Spec 2710: team terminal presence for the owner; its service drops the listener on shutdown. */
   teamTerminals?(): { onOwnerEntries(listener: (entries: TeamTerminalOwnerEntry[]) => void): () => void } | undefined;
 }): void {
   options.teamTerminals?.()?.onOwnerEntries((entries) => options.hub.publishTeam(entries));
+  const previewOwnerOf = options.getPreviewTerminalOwner ?? readPreviewTerminalOwner;
   options.app.get(TERMINAL_EVENTS_WS_PATH, options.upgradeWebSocket((c) => {
     let handle: TerminalEventSubscription | null = null;
+    // Adopted Herdr spaces are opt-in (spec 2772 herdr-import): `scopes=herdr`.
+    const wantsHerdr = (c.req?.query?.("scopes") ?? "").split(",").includes("herdr");
+    const wantsCwd = c.req?.query?.("cwd") === "live";
     return {
       onOpen(_event, ws) {
         let access: ReturnType<typeof terminalRuntimeOwnerAccess>;
+        // Herdr terminals (spec 2701) are the owner's personal shells: a viewer
+        // admitted only through preview delegation never sees them.
+        let ownerItself = false;
         try {
-          access = terminalRuntimeOwnerAccess(options.getPrincipal(c), options.terminalOwnerIds, readPreviewTerminalOwner(c));
+          const principal = options.getPrincipal(c);
+          ownerItself = terminalRuntimeOwnerAccess(principal, options.terminalOwnerIds) === "allowed";
+          access = ownerItself ? "allowed" : terminalRuntimeOwnerAccess(principal, options.terminalOwnerIds, previewOwnerOf(c));
         } catch (error: unknown) {
           console.warn("[gateway] terminal events principal unavailable", error instanceof Error ? error.name : "unknown_error");
           access = "not_found";
@@ -51,12 +63,18 @@ export function registerTerminalEventWebSocket(options: {
         }
         try {
           handle = options.hub.subscribe({
+            ...(ownerItself && wantsCwd ? { includeCwd: true } : {}),
+            ...(ownerItself && options.teamTerminals ? { includeTeam: true } : {}),
             send: (frame) => ws.send(JSON.stringify(frame)),
             close: () => ws.close(1001, "Terminal events closed"),
             backlog: () => {
               const raw = ws.raw as { bufferedAmount?: unknown } | undefined;
               return typeof raw?.bufferedAmount === "number" ? raw.bufferedAmount : 0;
             },
+            // Adopted Herdr spaces (spec 2772 herdr-import) reach only the owner itself, and only
+            // when the client asked for them; every frame, snapshot and replay is filtered alike.
+            visible: (ref) => (ownerItself || !isHerdrTerminalRef(ref))
+              && ((ownerItself && wantsHerdr) || !options.hub.isHerdrWorkspace?.(ref.workspaceId)),
           });
         } catch (error: unknown) {
           console.warn("[gateway] terminal events subscribe refused", error instanceof Error ? error.message : "unknown_error");

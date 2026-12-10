@@ -46,6 +46,23 @@ it('serves a sandboxed public frame and revokes all versions and aliases', async
     expect((await app.request('/matrix-launch', { headers: { 'x-matrix-sites-edge': 'verified-edge-proof-secret-1234567890' } })).status).toBe(404);
     expect((await app.request(`/${site.id}/assets/${site.activeVersion}/assets/main.js`, { headers: { 'x-matrix-sites-edge': 'verified-edge-proof-secret-1234567890' } })).status).toBe(404);
 });
+it('points public link previews at the published og-image and leaves them out when there is none', async () => {
+    const app = createSitePublicRoutes({ service, edgeSecret: 'verified-edge-proof-secret-1234567890', submit: async () => ({ accepted: true }) });
+    const edge = { headers: { 'x-matrix-sites-edge': 'verified-edge-proof-secret-1234567890' } };
+    const plain = await service.deploy(owner, deployment);
+    const plainHtml = await (await app.request('/matrix-launch', edge)).text();
+    expect(plainHtml).toContain('<meta property="og:title" content="Launch">');
+    expect(plainHtml).not.toContain('og:image');
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString('base64');
+    const withImage = await service.deploy(owner, { ...deployment, baseRevision: plain.revision,
+        files: [...deployment.files, { path: 'og-image.png', contentType: 'image/png', body: png }] });
+    const html = await (await app.request('/matrix-launch', edge)).text();
+    const image = `https://matrix.page/${withImage.id}/assets/${withImage.activeVersion}/og-image.png`;
+    expect(html).toContain(`<meta property="og:image" content="${image}">`);
+    const served = await app.request(new URL(image).pathname, edge);
+    expect(served.status).toBe(200);
+    expect(served.headers.get('content-type')).toBe('image/png');
+});
 it('rejects stale revisions and preserves live deployment after storage failure', async () => {
     const first = await service.deploy(owner, deployment);
     await expect(service.patch(owner, { baseRevision: 0, title: 'Oops' })).rejects.toThrow('conflict');

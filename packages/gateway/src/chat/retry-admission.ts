@@ -1,7 +1,7 @@
 import { chatContextRequestHash } from "./agent-context.js";
 import { prepareChatSessionContext } from "./session-history.js";
 import { randomUUID } from "node:crypto";
-import { CanonicalRetryChatTurnRequestSchema, CanonicalChatRunSchema, CanonicalChatRunAdmissionResponseSchema,
+import { chatMessageContentParts, CanonicalRetryChatTurnRequestSchema, CanonicalChatRunSchema, CanonicalChatRunAdmissionResponseSchema,
   type CanonicalRetryChatTurnRequest, type CanonicalChatRunAdmissionResponse, type CanonicalChatRun } from "@matrix-os/contracts";
 import type { RequestPrincipal } from "../request-principal.js";
 import type { ChatOwner } from "./records.js";
@@ -12,7 +12,7 @@ import { ChatBusyError } from "./errors.js";
 import { dispatchAdmissionKey } from "./dispatch-ownership.js";
 import { validateChatProviderSelection } from "./provider-catalog.js";
 import { CanonicalChatOrchestrationError, mapRepositoryError, safeError, retryPromptFor } from "./orchestration-input.js";
-import { loadChatResumeState } from "./resume-checkpoint.js";
+import { loadChatResumeCheckpoint } from "./resume-checkpoint.js";
 import { retryAvailability } from "./retry-preflight.js";
 
 interface RetryAdmissionOptions extends Omit<TurnAdmissionOptions, "repository"> {
@@ -40,6 +40,10 @@ export async function admitCanonicalRetry(deps: RetryAdmissionOptions, principal
     const context = await deps.repository.getTurnRunContext(owner, chatId, turnId);
     if (!context) {
       throw new CanonicalChatOrchestrationError(safeError("run_not_found", "Run not found."), 404);
+    }
+    // Project Setup links the accepted run to its draft. A regular Chat retry cannot replace that link.
+    if (context.latestRun.context?.projectSetupDraft) {
+      throw new CanonicalChatOrchestrationError(safeError("run_unavailable", "Retry from project setup.", false, []), 409);
     }
     if (context.latestRun.driverKind === "matrix_bot" && context.turn.clientRequestId.startsWith("req_routine_")) {
       throw new CanonicalChatOrchestrationError(
@@ -88,18 +92,23 @@ export async function admitCanonicalRetry(deps: RetryAdmissionOptions, principal
         );
       }
     }
-    const resumeState = context.latestRun.context?.agent ? undefined : await loadChatResumeState({
+    await deps.modelHistory?.assertRun({ owner, chatId, adapter });
+    const resume = context.latestRun.context?.agent ? undefined : await loadChatResumeCheckpoint({
       ...context.latestRun, selection: validated.selection,
       repository: deps.repository, owner, chatId, adapter,
+      modelHistory: deps.modelHistory,
+      instanceId: context.latestRun.instanceId,
       executionRootFingerprint: resolvedRoot?.fingerprint ?? null,
       mode: "retry",
     });
+    const resumeState = resume?.state;
     let sessionContext: CanonicalChatRun["context"];
     try {
       sessionContext = await prepareChatSessionContext({
         repository: deps.repository, owner, chatId, throughSeq: context.turn.baseMessageSeq,
+        modelHistory: deps.modelHistory, adapter,
         requestHash: context.latestRun.context?.requestHash ?? chatContextRequestHash({
-          parts: context.message.parts, selection: context.latestRun.selection,
+          parts: chatMessageContentParts(context.message.parts), selection: context.latestRun.selection,
           interactionMode: context.latestRun.interactionMode, permissionMode: context.latestRun.permissionMode,
           executionRoot: context.latestRun.executionRoot,
         }),
@@ -115,9 +124,10 @@ export async function admitCanonicalRetry(deps: RetryAdmissionOptions, principal
         : safeError("run_unavailable", "The previous Run could not be checked. Try again shortly.", true, ["retry"]),
       availability === "busy" ? 409 : 503);
     }
-    const adapterState = resumeState === undefined ? undefined : {
+    const adapterState = resume === undefined ? undefined : {
       schemaVersion: adapter.stateSchemaVersion,
-      state: adapter.serializeState(resumeState),
+      state: adapter.serializeState(resume.state),
+      sourceRunId: resume.sourceRunId,
     };
     const timestamp = (deps.now ?? (() => new Date()))().toISOString();
     const run = CanonicalChatRunSchema.parse({
@@ -174,7 +184,7 @@ export async function admitCanonicalRetry(deps: RetryAdmissionOptions, principal
     try {
       if (!admitted.alreadyAccepted) {
         const stopping = deps.hasStoppingExecution(owner, chatId);
-        if (stopping || deps.atCapacity(owner)) {
+        if (stopping || deps.atCapacity(owner, run.id)) {
           await deps.repository.finishRun(owner, {
             chatId,
             runId: admitted.run.id,

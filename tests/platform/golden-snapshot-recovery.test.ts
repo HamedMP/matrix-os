@@ -380,7 +380,7 @@ describe('golden snapshot recovery', () => {
 
     await service.recover({ clerkUserId: 'user_recover', runtimeSlot: 'primary' });
     expect(createServer).toHaveBeenNthCalledWith(1, expect.objectContaining({ image: 302 }));
-    expect(createServer).toHaveBeenNthCalledWith(2, expect.not.objectContaining({ image: expect.anything() }));
+    expect(createServer).toHaveBeenNthCalledWith(2, expect.objectContaining({ image: 'ubuntu-24.04' }));
     expect(createServer.mock.calls[1]![0].userData).toContain('MATRIX_IMAGE_SOURCE=clean_image');
     expect(createServer.mock.calls[1]![0].userData).not.toContain('MATRIX_IMAGE_SOURCE=snapshot');
   });
@@ -420,7 +420,7 @@ describe('golden snapshot recovery', () => {
 
     const recovery = await service.recover({ clerkUserId: 'user_recover', runtimeSlot: 'primary' });
     expect(createServer).toHaveBeenNthCalledWith(1, expect.objectContaining({ image: 302 }));
-    expect(createServer).toHaveBeenNthCalledWith(2, expect.not.objectContaining({ image: expect.anything() }));
+    expect(createServer).toHaveBeenNthCalledWith(2, expect.objectContaining({ image: 'ubuntu-24.04' }));
     expect(createServer.mock.calls[1]![0].userData).toContain('MATRIX_IMAGE_SOURCE=clean_image');
     expect(deleteServer).toHaveBeenCalledWith(123458);
     await expect(service.register('fallback-registration-token', {
@@ -717,6 +717,53 @@ describe('golden snapshot recovery', () => {
     });
     await expect(db.executor.selectFrom('provider_deletion_queue').select('provider_server_id')
       .where('provider_server_id', '=', 50).executeTakeFirst()).resolves.toBeUndefined();
+  });
+
+  // ENG-695: release v2 records no supported images, so it is Ubuntu 24.04
+  // only. A clean fallback after a restart onto 26.04 must not create a server.
+  it('restores the predecessor instead of a clean fallback on an image the bundle does not support', async () => {
+    let currentNow = new Date('2026-07-03T00:00:00.000Z');
+    const env = {
+      PLATFORM_SECRET: 'platform-secret', MATRIX_SUPPORT_SSH_PUBLIC_KEY: SUPPORT_PUBLIC_KEY_FIXTURE, CUSTOMER_VPS_IMAGE_VERSION: 'v2',
+      MATRIX_HOST_BUNDLE_URL: 'https://bundles.example/system-bundles/v2/matrix-host-bundle.tar.gz',
+      GOLDEN_SNAPSHOTS_ENABLED: 'true', GOLDEN_SNAPSHOT_ROLLOUT_PERCENT: '100',
+      GOLDEN_SNAPSHOT_REGION: 'eu-central', CUSTOMER_VPS_RECONCILIATION_STALE_AFTER_MS: '1000',
+      S3_ACCESS_KEY_ID: 'access-key', S3_SECRET_ACCESS_KEY: 'secret-key', S3_ENDPOINT: 'https://r2.example',
+    };
+    const createServer = vi.fn().mockResolvedValueOnce({
+      id: 123468, status: 'starting', publicIPv4: '203.0.113.22', createActionId: 9008,
+    });
+    const getAction = vi.fn().mockResolvedValue({ id: 9008, status: 'running', command: 'create_server' });
+    const deleteServer = vi.fn().mockResolvedValue(undefined);
+    const hetzner = createMockHetznerClient({
+      createServer, getAction, deleteServer,
+      getServer: vi.fn(async (serverId: number) => serverId === 50
+        ? { id: 50, status: 'running', publicIPv4: '203.0.113.50', publicIPv6: null }
+        : null),
+    });
+    const options = {
+      db, hetzner,
+      systemStore: createMockCustomerVpsSystemStore({ hasDbLatest: async () => true }),
+      machineIdFactory: () => '30000000-0000-4000-8000-000000000027',
+      now: () => currentNow,
+    };
+    const recovery = await createCustomerVpsService({ ...options, config: loadCustomerVpsConfig(env) })
+      .recover({ clerkUserId: 'user_recover', runtimeSlot: 'primary' });
+    expect(createServer).toHaveBeenCalledTimes(1);
+
+    getAction.mockResolvedValue({ id: 9008, status: 'error', command: 'create_server' });
+    currentNow = new Date('2026-07-03T00:02:00.000Z');
+    await createCustomerVpsService({
+      ...options, config: loadCustomerVpsConfig({ ...env, HETZNER_IMAGE: 'ubuntu-26.04' }),
+    }).reconcileProvisioning();
+
+    expect(deleteServer).toHaveBeenCalledWith(123468);
+    expect(createServer).toHaveBeenCalledTimes(1);
+    expect(deleteServer).not.toHaveBeenCalledWith(50);
+    await expect(getUserMachine(db, '30000000-0000-4000-8000-000000000010')).resolves.toMatchObject({
+      status: 'running', hetznerServerId: 50, recoveryOldServerId: null, recoveryEncryptedPayload: null,
+    });
+    await expect(getUserMachine(db, recovery.machineId)).resolves.toBeUndefined();
   });
 
   it('does not apply a cascaded historical provisioning job to clean recovery registration', async () => {

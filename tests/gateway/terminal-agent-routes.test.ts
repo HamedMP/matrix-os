@@ -1,17 +1,30 @@
 import { Hono } from "hono";
+import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
 import { describe, expect, it, vi } from "vitest";
+import { authMiddleware } from "../../packages/gateway/src/auth.js";
 import { createTerminalAgentRoutes } from "../../packages/gateway/src/terminal-agent/routes.js";
-import { TerminalAgentVerbError, type TerminalAgentVerbs } from "../../packages/gateway/src/terminal-agent/verbs.js";
+import { createTerminalInputActivity } from "../../packages/gateway/src/terminal-agent/input-activity.js";
+import { createTerminalAgentVerbs, TerminalAgentVerbError, type TerminalAgentVerbs } from "../../packages/gateway/src/terminal-agent/verbs.js";
+import { withHerdrTerminals } from "../../packages/gateway/src/herdr/verb-runtime.js";
 
 const workspaceId = "tws_0123456789abcdef0123456789abcdef";
 const tabId = "tt_0123456789abcdef0123456789abcdef";
 const base = `/api/terminal/workspaces/${workspaceId}/tabs/${tabId}`;
+const localToken = "c".repeat(64);
+const ownerToken = "owner-runtime-token-that-is-long";
+const paneToken = `mtt_${"d".repeat(64)}`;
+const paneRef = { workspaceId, tabId: `tt_${"a".repeat(32)}` };
 
 function app(options: {
   verbs?: Partial<TerminalAgentVerbs>;
   userId?: string;
+  previewOwner?: string;
   withWorkspace?: ReturnType<typeof vi.fn>;
   waiter?: { wait: ReturnType<typeof vi.fn>; shutdown: () => void };
+  authenticate?: boolean;
+  hasOpenApproval?: () => Promise<boolean>;
+  describeAgent?: () => Promise<unknown>;
+  adopted?: string[];
 } = {}) {
   const verbs: TerminalAgentVerbs = {
     get: vi.fn(async () => ({ tab: { id: tabId } as never, state: "live" as const })),
@@ -24,12 +37,20 @@ function app(options: {
   const withWorkspace = options.withWorkspace
     ?? vi.fn(async (_owner: string, _workspace: string, _kind: string, operation: () => Promise<unknown>) => operation());
   const hono = new Hono();
+  if (options.authenticate) hono.use("*", authMiddleware(ownerToken, {
+    localTerminalAgentToken: () => localToken,
+    verifyTerminalTabToken: async (token) => token === paneToken ? paneRef : undefined,
+  }));
   hono.route("/api/terminal", createTerminalAgentRoutes({
     verbs,
     ...(options.waiter ? { waiter: options.waiter as never } : {}),
     getPrincipal: () => ({ userId: options.userId ?? "user_owner", source: "jwt" as const }),
+    ...(options.previewOwner ? { getPreviewTerminalOwner: () => options.previewOwner } : {}),
     terminalOwnerIds: ["user_owner"],
     projectAdmission: { withWorkspace, withProject: vi.fn() } as never,
+    ...(options.describeAgent ? { describeAgent: options.describeAgent as never } : {}),
+    hasOpenApproval: options.hasOpenApproval,
+    ...(options.adopted ? { isAdoptedHerdrWorkspace: async (id: string) => options.adopted!.includes(id) } : {}),
   }));
   return { hono, verbs, withWorkspace };
 }
@@ -40,7 +61,102 @@ const post = (body: unknown) => ({
   body: JSON.stringify(body),
 });
 
+function typeIn(hono: Hono, path: string, body: unknown, token: string) {
+  const init = post(body);
+  return hono.request(path, { ...init, headers: { ...init.headers, Authorization: `Bearer ${token}` } },
+    { incoming: { socket: { remoteAddress: "127.0.0.1" } } });
+}
+
+function inputRuntime() {
+  const incarnation = `ti_${"b".repeat(32)}`;
+  const writeInput = vi.fn(async () => undefined);
+  const runtime = {
+    listWorkspaces: async () => [{ id: workspaceId, tabs: [tabId, paneRef.tabId].map((id) =>
+      ({ id, workspaceId, incarnation, status: "running", accessScope: "owner" })) }],
+    getSnapshot: async () => undefined,
+    writeInput,
+  };
+  return { incarnation, runtime: runtime as never, writeInput };
+}
+
 describe("terminal agent routes", () => {
+  it("reads only the ended pane incarnation from the owner Inbox and returns its exit code", async () => {
+    const ref = { workspaceId, tabId };
+    const incarnation = `ti_${"b".repeat(32)}`;
+    const getSnapshot = vi.fn(async () => ({
+      terminalRef: ref, viewport: ["failed"], scrollback: ["setup", "ran"],
+      updatedAt: "2026-12-10T12:00:00Z",
+    }));
+    const captureScreen = vi.fn();
+    const runtime = {
+      listWorkspaces: async () => [{ id: workspaceId, tabs: [{ id: tabId, workspaceId, incarnation, status: "exited", exitCode: 23, accessScope: "owner" }] }],
+      getSnapshot, captureScreen, writeInput: vi.fn(),
+    };
+    const augmented = withHerdrTerminals(runtime as never, {
+      workspace: async () => null, statuses: async () => [], resolve: vi.fn(),
+      captureScreen: vi.fn(), writeInput: vi.fn(),
+    });
+    const verbs = createTerminalAgentVerbs({ runtime: augmented, inputActivity: createTerminalInputActivity() });
+    const { hono } = app({ verbs });
+    const response = await hono.request(`${base}/logs?incarnation=${incarnation}&lines=1`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ screen: "failed", history: "ran", lines: 1, exitCode: 23 });
+    expect(getSnapshot).toHaveBeenCalledExactlyOnceWith(ref, incarnation);
+    expect(captureScreen).not.toHaveBeenCalled();
+
+    expect((await hono.request(`${base}/logs?incarnation=ti_${"c".repeat(32)}&lines=1`)).status).toBe(404);
+    const preview = app({ verbs, userId: "preview", previewOwner: "user_owner" });
+    expect((await preview.hono.request(`${base}/logs?incarnation=${incarnation}&lines=1`)).status).toBe(404);
+    expect(getSnapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps all shared-token input out of blocked panes and preserves owner input", async () => {
+    const { runtime, writeInput } = inputRuntime();
+    let status: "blocked" | "idle" = "blocked";
+    let approval = false;
+    let now = 0;
+    const verbs = createTerminalAgentVerbs({
+      runtime, inputActivity: createTerminalInputActivity(), agentStatus: () => status,
+      now: () => now, sleep: async (ms) => { now += ms; },
+    });
+    const { hono } = app({ authenticate: true, verbs, hasOpenApproval: async () => approval });
+    const inputs = [["keys", { keys: ["enter"] }], ["send", { text: "yes", force: true }], ["interrupt", {}]] as const;
+    for (const [kind, body] of inputs) {
+      expect((await typeIn(hono, `${base}/${kind}`, body, localToken)).status, kind).toBe(409);
+    }
+    status = "idle";
+    approval = true;
+    for (const [kind, body] of inputs) {
+      expect((await typeIn(hono, `${base}/${kind}`, body, localToken)).status, kind).toBe(409);
+    }
+    expect(writeInput).not.toHaveBeenCalled();
+    status = "blocked";
+    for (const [kind, body] of inputs) {
+      expect((await typeIn(hono, `${base}/${kind}`, body, ownerToken)).status, kind).toBe(200);
+    }
+    status = "idle";
+    approval = false;
+    expect((await typeIn(hono, `${base}/keys`, { keys: ["enter"] }, localToken)).status).toBe(200);
+    expect(writeInput).toHaveBeenCalledTimes(4);
+  });
+
+  it("limits per-tab credential input to the live tab and its own children", async () => {
+    const { incarnation, runtime, writeInput } = inputRuntime();
+    let childIncarnation: string | undefined;
+    const verbs = createTerminalAgentVerbs({ runtime, inputActivity: createTerminalInputActivity() });
+    const { hono } = app({
+      authenticate: true, verbs,
+      describeAgent: async () => childIncarnation ? { parent: paneRef, incarnation: childIncarnation } : undefined,
+    });
+    const self = base.replace(tabId, paneRef.tabId);
+    expect((await typeIn(hono, `${self}/keys`, { keys: ["enter"] }, paneToken)).status).toBe(200);
+    expect((await typeIn(hono, `${base}/keys`, { keys: ["enter"] }, paneToken)).status).toBe(404);
+    childIncarnation = `ti_${"e".repeat(32)}`;
+    expect((await typeIn(hono, `${base}/keys`, { keys: ["enter"] }, paneToken)).status).toBe(404);
+    childIncarnation = incarnation;
+    expect((await typeIn(hono, `${base}/keys`, { keys: ["enter"] }, paneToken)).status).toBe(200);
+    expect(writeInput).toHaveBeenCalledTimes(2);
+  });
   // Fault detected: another user's principal can read or type into the owner's terminals.
   it("hides every verb from a principal that is not the terminal owner", async () => {
     const { hono, verbs } = app({ userId: "user_other" });
@@ -56,6 +172,33 @@ describe("terminal agent routes", () => {
     }
     expect(verbs.read).not.toHaveBeenCalled();
     expect(verbs.send).not.toHaveBeenCalled();
+  });
+
+  // Fault detected: a preview collaborator reads or types into the owner's personal Herdr shells.
+  it("keeps Herdr terminals to the real owner, even for a delegated preview collaborator", async () => {
+    const herdrBase = `/api/terminal/workspaces/${HERDR_TERMINAL_WORKSPACE_ID}/tabs/${tabId}`;
+    const collaborator = app({ userId: "user_collaborator", previewOwner: "user_owner" });
+    for (const [path, init] of [
+      [`${herdrBase}`, undefined],
+      [`${herdrBase}/read?lines=10`, undefined],
+      [`${herdrBase}/send`, post({ text: "hi" })],
+      [`${herdrBase}/keys`, post({ keys: ["enter"] })],
+      [`${herdrBase}/interrupt`, post({})],
+      [`${herdrBase}/wait`, post({ timeoutMs: 0 })],
+    ] as const) {
+      const response = await collaborator.hono.request(path, init);
+      expect(response.status, path).toBe(404);
+    }
+    expect(collaborator.verbs.get).not.toHaveBeenCalled();
+    expect(collaborator.verbs.read).not.toHaveBeenCalled();
+    expect(collaborator.verbs.send).not.toHaveBeenCalled();
+    expect(collaborator.verbs.keys).not.toHaveBeenCalled();
+    expect(collaborator.verbs.interrupt).not.toHaveBeenCalled();
+    // The same delegation still reaches the owner's Matrix tabs.
+    expect((await collaborator.hono.request(`${base}/read`)).status).toBe(200);
+    // And the owner still reaches Herdr terminals.
+    const owner = app();
+    expect((await owner.hono.request(`${herdrBase}/read`)).status).toBe(200);
   });
 
   it("reads with a validated line count", async () => {
@@ -132,5 +275,23 @@ describe("terminal agent routes", () => {
     expect((await busy.hono.request(`${base}/wait`, post({}))).status).toBe(429);
     const missing = app();
     expect((await missing.hono.request(`${base}/wait`, post({}))).status).toBe(503);
+  });
+});
+
+describe("adopted Herdr spaces (spec 2772 herdr-import): owner-only get and read", () => {
+  const path = `/api/terminal/workspaces/${workspaceId}/tabs/${tabId}`;
+  it("refuses a caller admitted only through preview delegation, with or without project admission", async () => {
+    const delegated = app({ userId: "user_viewer", previewOwner: "user_owner", adopted: [workspaceId] });
+    expect((await delegated.hono.request(path)).status).toBe(404);
+    expect((await delegated.hono.request(`${path}/read`)).status).toBe(404);
+    expect(delegated.verbs.get).not.toHaveBeenCalled();
+    expect(delegated.verbs.read).not.toHaveBeenCalled();
+  });
+
+  it("admits the owner itself, and leaves ordinary workspaces to preview delegation as before", async () => {
+    const owner = app({ adopted: [workspaceId] });
+    expect((await owner.hono.request(path)).status).toBe(200);
+    const ordinary = app({ userId: "user_viewer", previewOwner: "user_owner", adopted: [] });
+    expect((await ordinary.hono.request(path)).status).toBe(200);
   });
 });

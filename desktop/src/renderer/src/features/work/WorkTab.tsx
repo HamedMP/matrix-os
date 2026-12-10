@@ -1,13 +1,15 @@
-import { chatImportSourceVersionUrl } from "@matrix-os/ui";
+import { ChatInspectorResizeHandle as ResizeHandle, ProjectSetupLaunchProvider } from "@matrix-os/ui";
+import { type WorkLayout, type NarrowWorkPane, type WorkResponsiveState, workLayoutForWidth, effectiveNarrowPane, resizeWork, NAVIGATION_WIDTH, MIN_INSPECTOR_WIDTH, MAX_INSPECTOR_WIDTH, DEFAULT_INSPECTOR_WIDTH, MIN_CHAT_WIDTH, COLLAPSE_RESIZE_THRESHOLD } from "./work-responsive-layout";
+import { chatImportSourceVersionUrl, useChatActionRequest } from "@matrix-os/ui";
 import type { ChatNavigationRecord } from "@matrix-os/ui";
 import { mergeCanonicalChatRecord } from "@matrix-os/ui";
 import type { StartAgentChat } from "@matrix-os/ui";
-import { chatEventVersionUrl, chatMessageVersionUrl, chatReadStateVersionUrl } from "@matrix-os/contracts";
+import { chatEventVersionUrl, chatFollowUpSuggestionsUrl, chatMessageVersionUrl, chatReadStateVersionUrl } from "@matrix-os/contracts";
 import { ChatAgentsWorkspace, ChatAgentsContent, useChatAgentsNavigation } from "@matrix-os/ui";
 import { ChatSharingButton } from "../chat/ChatSharingButton";
 import { ChatFileNavigationProvider } from "./ChatFileNavigation";
 import { CanonicalChatClientProvider } from "../chat/CanonicalChatClientContext";
-import { ArrowLeft, PanelLeftCloseIcon, PanelRightCloseIcon, PanelRightOpen } from "@renderer/lib/hugeicons";
+import { ArrowLeft, FileText, PanelLeftCloseIcon, PanelRightCloseIcon, PanelRightOpen, SquareTerminal } from "@renderer/lib/hugeicons";
 import {
   useCallback,
   useEffect,
@@ -39,88 +41,22 @@ import { ProjectLanding } from "../project/ProjectLanding";
 import ProjectChatsView from "../project/ProjectChatsView";
 import ProjectsIndex from "../project/ProjectsIndex";
 import { WorkRail } from "./WorkRail";
-import { WorkFilesInspector } from "./WorkFilesInspector";
+import { useDesktopRowFork } from "../chat/use-desktop-row-fork";
+import { WorkArchiveProvider, WorkArchiveOutlet, useWorkArchiveNavigation } from "./WorkSurfaceRuntime";
+import { WorkFilesInspector, type WorkInspectorShowTabRequest } from "./WorkFilesInspector";
 import { BotHeaderBindingContext, BotHeaderContext, useSurfaceChromeHost } from "../desktop-shell/SurfaceChrome";
 import { useWorkBotHeaderBinding } from "./use-work-bot-header-binding";
-import { OS_WINDOW_PANE_TRIGGER_CLASS_NAME } from "../desktop-shell/OSWindow";
+import { OS_WINDOW_GESTURE_HEIGHT, OS_WINDOW_PANE_TRIGGER_CLASS_NAME } from "../desktop-shell/OSWindow";
 import type { WorkFilesScope } from "./work-files-scope";
+import { chatInspectorLayoutKey, useChatInspectorLayout } from "../../stores/files-navigation";
 import { canonicalChatRequestId } from "../chat/canonical-chat-submission";
 import { openWorkProject, openWorkProjectDraft } from "./work-navigation";
 import { useWorkSurfaceRuntime } from "./WorkSurfaceRuntime";
 import { useWorkAgentDraftRequest } from "./use-work-agent-draft-request";
 import { useWorkAgentProviderCatalog } from "./use-work-agent-provider-catalog";
+import { SideChatDraftContext, type SideChatDraftRequest } from "./WorkSurfaceRuntime";
 
-type WorkLayout = "wide" | "medium" | "narrow";
-type NarrowWorkPane = "rail" | "chat" | "inspector";
-
-interface WorkResponsiveState {
-  layout: WorkLayout;
-  navigationOpen: boolean;
-  inspectorOpen: boolean;
-  narrowPane: NarrowWorkPane;
-  narrowPaneRouteKey: string | null;
-}
-
-const WIDE_WORK_MIN_WIDTH = 1_280;
-const MEDIUM_WORK_MIN_WIDTH = 740;
-const NAVIGATION_WIDTH = 240;
-const MIN_INSPECTOR_WIDTH = 240;
-const MAX_INSPECTOR_WIDTH = 820;
-const DEFAULT_INSPECTOR_WIDTH = 380;
-const MIN_CHAT_WIDTH = 360;
-const COLLAPSE_RESIZE_THRESHOLD = 48;
-
-function workLayoutForWidth(width: number): WorkLayout {
-  if (width >= WIDE_WORK_MIN_WIDTH) return "wide";
-  if (width >= MEDIUM_WORK_MIN_WIDTH) return "medium";
-  return "narrow";
-}
-
-function effectiveNarrowPane(
-  state: WorkResponsiveState,
-  routeKey: string,
-  canInspect: boolean,
-): NarrowWorkPane {
-  if (!canInspect || state.narrowPaneRouteKey !== routeKey) return "chat";
-  return state.narrowPane;
-}
-
-function resizeWork(
-  state: WorkResponsiveState,
-  nextLayout: WorkLayout,
-  routeKey: string,
-  canInspect: boolean,
-  inspectorFocused: boolean,
-  firstMeasurement: boolean,
-  preferInspectorOnFirstMeasurement: boolean,
-): WorkResponsiveState {
-  if (state.layout === nextLayout) return state;
-  const pane = effectiveNarrowPane(state, routeKey, canInspect);
-  const wasExplicitlyOpen = canInspect && (
-    (state.layout === "medium" && state.inspectorOpen)
-    || (state.layout === "narrow" && (pane === "inspector" || state.inspectorOpen))
-  );
-  const preserveInspector = wasExplicitlyOpen
-    || (canInspect && firstMeasurement && preferInspectorOnFirstMeasurement)
-    || (state.layout === "wide" && canInspect && inspectorFocused);
-  return {
-    ...state,
-    layout: nextLayout,
-    ...(nextLayout === "wide" ? {
-      inspectorOpen: firstMeasurement ? canInspect : preserveInspector,
-    } : {}),
-    ...(nextLayout === "medium" ? {
-      inspectorOpen: preserveInspector,
-      navigationOpen: !preserveInspector,
-    } : {}),
-    ...(nextLayout === "narrow" ? {
-      narrowPane: "chat",
-      narrowPaneRouteKey: routeKey,
-    } : {}),
-  };
-}
-
-function ResponsiveWorkInspector({
+export function ResponsiveWorkInspector({
   detail,
   scope,
   projects,
@@ -133,6 +69,7 @@ function ResponsiveWorkInspector({
   maxWidth,
   onResizeStart,
   onResizeKeyboard,
+  onResetWidth,
   closeButtonRef,
   openButtonRef,
   regionRef,
@@ -140,6 +77,7 @@ function ResponsiveWorkInspector({
   initialTerminal,
   resolveDraftChatId,
   onDraftTerminalCreated,
+  showTabRequest,
 }: {
   detail?: CanonicalChatDetailResponse;
   scope?: WorkFilesScope;
@@ -153,6 +91,7 @@ function ResponsiveWorkInspector({
   maxWidth: number;
   onResizeStart: (event: React.PointerEvent<HTMLDivElement>) => void;
   onResizeKeyboard: (delta: number) => void;
+  onResetWidth: () => void;
   closeButtonRef: Ref<HTMLButtonElement>;
   openButtonRef: Ref<HTMLButtonElement>;
   regionRef: Ref<HTMLDivElement>;
@@ -160,37 +99,22 @@ function ResponsiveWorkInspector({
   initialTerminal?: { chatId: string; session: TerminalSessionSummary };
   resolveDraftChatId?: () => Promise<string | null>;
   onDraftTerminalCreated?: (chatId: string, session: TerminalSessionSummary) => void;
+  showTabRequest?: WorkInspectorShowTabRequest;
 }) {
-  if (!visible) {
-    return (
-      <>
-        <div hidden><WorkFilesInspector detail={detail} scope={scope} projects={projects} active={false} /></div>
-        {showInlineControls && layout !== "narrow" ? (
-          <aside
-            aria-label="Show Chat inspector rail"
-            className="flex w-9 shrink-0 items-start justify-center border-l pt-2"
-            style={{ borderColor: "var(--border-subtle)", background: "var(--bg-surface)" }}
-          >
-            <PaneButton buttonRef={openButtonRef} label="Show inspector" controls="work-inspector" expanded={false} onClick={onOpen}>
-              <PanelRightOpen size={15} aria-hidden />
-            </PaneButton>
-          </aside>
-        ) : null}
-      </>
-    );
-  }
-  return (
+  return <>
     <div
       ref={regionRef}
       id="work-inspector"
       aria-hidden={!visible}
       hidden={!visible}
-      className={layout === "narrow"
+      className={!visible ? "hidden" : layout === "narrow"
         ? "absolute inset-0 z-20 flex w-full"
         : "relative flex min-h-0 shrink-0"}
-      style={layout === "narrow" ? undefined : { width }}
+      style={layout === "narrow"
+        ? showInlineControls ? undefined : { top: OS_WINDOW_GESTURE_HEIGHT }
+        : { width }}
     >
-      {layout !== "narrow" ? <ResizeHandle side="left" label="Resize Chat inspector" value={width} min={MIN_INSPECTOR_WIDTH} max={maxWidth} onPointerDown={onResizeStart} onKeyboardResize={onResizeKeyboard} /> : null}
+      {visible && layout !== "narrow" ? <ResizeHandle side="left" label="Resize Chat inspector" value={width} min={MIN_INSPECTOR_WIDTH} max={maxWidth} onPointerDown={onResizeStart} onKeyboardResize={onResizeKeyboard} onReset={onResetWidth} /> : null}
       <WorkFilesInspector
         detail={detail}
         scope={scope}
@@ -198,18 +122,32 @@ function ResponsiveWorkInspector({
         initialTerminal={initialTerminal}
         resolveDraftChatId={resolveDraftChatId}
         onDraftTerminalCreated={onDraftTerminalCreated}
-        active={active}
+        {...(showTabRequest ? { showTabRequest } : {})}
+        active={active && visible}
         className="h-full w-full"
         onClose={showInlineControls ? onClose : undefined}
         closeLabel={layout === "narrow" ? "Back to chat" : "Hide inspector"}
         closeButtonRef={closeButtonRef}
       />
     </div>
-  );
+    {!visible && showInlineControls && layout !== "narrow" ? (
+      <aside aria-label="Show Chat inspector rail" className="flex w-9 shrink-0 items-start justify-center border-l pt-2"
+        style={{ borderColor: "var(--border-subtle)", background: "var(--bg-surface)" }}>
+        <PaneButton buttonRef={openButtonRef} label="Show inspector" controls="work-inspector" expanded={false} onClick={onOpen}>
+          <PanelRightOpen size={15} aria-hidden />
+        </PaneButton>
+      </aside>
+    ) : null}
+  </>;
 }
 
 export default function WorkTab(props: ComponentProps<typeof WorkTabContent>) {
-  return <ChatAgentsWorkspace><WorkTabContent {...props} /></ChatAgentsWorkspace>;
+  const runtimeSlot = useConnection(state => state.runtimeSlot);
+  const userId = useConnection(state => state.userId);
+  const authGeneration = useConnection(state => state.authGeneration);
+  const hostedArchive = useWorkArchiveNavigation();
+  if (hostedArchive) return <ChatAgentsWorkspace><WorkTabContent {...props}/></ChatAgentsWorkspace>;
+  return <WorkArchiveProvider key={`${userId}:${runtimeSlot}:${authGeneration}`}><ChatAgentsWorkspace><WorkTabContent {...props} /></ChatAgentsWorkspace></WorkArchiveProvider>;
 }
 
 // react-doctor-disable-next-line react-doctor/no-high-complexity-react-function -- The pre-existing Work surface coordinates routes, the rail, hosted Chat chrome and inspectors; this change only removes the live-share suspension wiring. Splitting it belongs in a focused refactor.
@@ -234,10 +172,15 @@ function WorkTabContent({
   initialChatTitle?: string;
   sharedScopeId?: string;
 }) {
+  const archiveNavigation = useWorkArchiveNavigation();
   const api = useConnection((state) => state.api);
+  const signedIn = useConnection((state) => state.status === "signed-in");
   const runtimeSlot = useConnection((state) => state.runtimeSlot);
   const authGeneration = useConnection((state) => state.authGeneration);
+  const verifiedUserId = useConnection((state) => state.userId);
   const projects = useBoard((state) => state.projects);
+  const projectsStatus = useBoard((state) => state.projectsStatus);
+  const loadProjects = useBoard((state) => state.loadProjects);
   const workRef = useRef<HTMLDivElement>(null);
   const showToolsRef = useRef<HTMLButtonElement>(null);
   const inspectorCloseRef = useRef<HTMLButtonElement>(null);
@@ -263,7 +206,20 @@ function WorkTabContent({
     narrowPane: "chat",
     narrowPaneRouteKey: null,
   });
-  const [requestedInspectorWidth, setInspectorWidth] = useState(DEFAULT_INSPECTOR_WIDTH);
+  const inspectorLayoutKey = verifiedUserId && initialChatId
+    ? chatInspectorLayoutKey(verifiedUserId, runtimeSlot || "default", initialChatId) : null;
+  const savedInspectorWidth = useChatInspectorLayout(state => inspectorLayoutKey
+    ? state.entries.find(entry => entry.key === inspectorLayoutKey)?.layout.width : undefined);
+  const [inspectorWidthState, setInspectorWidthState] = useState<{ key: string | null; width: number }>({
+    key: inspectorLayoutKey, width: savedInspectorWidth ?? DEFAULT_INSPECTOR_WIDTH,
+  });
+  const requestedInspectorWidth = inspectorWidthState.key === inspectorLayoutKey
+    ? inspectorWidthState.width : savedInspectorWidth ?? DEFAULT_INSPECTOR_WIDTH;
+  const setInspectorWidth = (width: number) => {
+    const roundedWidth = Math.round(width);
+    setInspectorWidthState({ key: inspectorLayoutKey, width: roundedWidth });
+    if (inspectorLayoutKey) useChatInspectorLayout.getState().update(inspectorLayoutKey, { width: roundedWidth });
+  };
   const [surfaceWidth, setSurfaceWidth] = useState(0);
   const [draftTerminalLaunch, setDraftTerminalLaunch] = useState<{
     chatId: string;
@@ -273,6 +229,8 @@ function WorkTabContent({
   const [activeChatTitle, setActiveChatTitle] = useState(initialChatTitle ?? "Chat");
   const updateSharedChatMetadata = useCallback(({ title }: { title: string }) => setActiveChatTitle(title), []);
   const { agentDraftRequest, requestAgentDraft, consumeAgentDraft } = useWorkAgentDraftRequest();
+  const [sideChatDraft, setSideChatDraft] = useState<SideChatDraftRequest | null>(null);
+  const sideChatDraftSequence = useRef(0);
   const [editingChatTitle, setEditingChatTitle] = useState(false);
   const [renamingChatTitle, setRenamingChatTitle] = useState(false);
   const [renameChatError, setRenameChatError] = useState<string | null>(null);
@@ -282,12 +240,12 @@ function WorkTabContent({
   const maxInspectorWidth = Math.max(MIN_INSPECTOR_WIDTH, Math.min(MAX_INSPECTOR_WIDTH, surfaceWidth - navigationSpace - MIN_CHAT_WIDTH));
   const inspectorWidth = Math.max(MIN_INSPECTOR_WIDTH, Math.min(maxInspectorWidth,
     Number.isFinite(requestedInspectorWidth) ? requestedInspectorWidth : DEFAULT_INSPECTOR_WIDTH));
-  const localClient = useMemo(() => api ? createCanonicalChatClient(api) : null, [api, authGeneration, runtimeSlot]);
+  const localClient = useMemo(() => api ? createCanonicalChatClient(api, { sideChatSession: { authGeneration, runtimeSlot }, followUpSuggestions: true }) : null, [api, authGeneration, runtimeSlot]);
   const localEventSource = useMemo<CanonicalChatEventSource | null>(() => {
     if (hostedRuntime || !api || !visible) return null;
     return createCanonicalChatEventSource({
       openStream({ cursor, signal }) {
-        return api.openStream(chatImportSourceVersionUrl(chatEventVersionUrl(chatReadStateVersionUrl(chatMessageVersionUrl("/api/chats/events", true)))), {
+        return api.openStream(chatImportSourceVersionUrl(chatEventVersionUrl(chatReadStateVersionUrl(chatFollowUpSuggestionsUrl(chatMessageVersionUrl("/api/chats/events", true))), "2")), {
           accept: "text/event-stream",
           signal,
           timeoutMs: 5 * 60 * 1000,
@@ -306,9 +264,14 @@ function WorkTabContent({
   const activeChatScopeRef = useRef({ client, chatId: initialChatId });
   activeChatScopeRef.current = { client, chatId: initialChatId };
   const presentationVisible = hostedChrome ? visible : active;
+  useEffect(() => {
+    if (signedIn && presentationVisible && api && useBoard.getState().projectsStatus === "idle") {
+      void loadProjects(api);
+    }
+  }, [signedIn, presentationVisible, api, projectsStatus, loadProjects]);
   const agentProviderCatalog = useWorkAgentProviderCatalog(projects.length > 0, presentationVisible);
   const routeKey = `${presentationVisible}:${route}:${projectSlug ?? ""}:${initialChatView ?? ""}:${initialChatId ?? ""}`;
-  const hasInspector = Boolean(presentationVisible && (route === "chat" || route === "project"));
+  const hasInspector = Boolean(!archiveNavigation?.open && presentationVisible && (route === "chat" || route === "project"));
   const narrowPane = effectiveNarrowPane(responsive, routeKey, hasInspector);
   const inspectorVisible = presentationVisible && hasInspector && (
     ((layout === "wide" || layout === "medium") && inspectorOpen)
@@ -345,7 +308,7 @@ function WorkTabContent({
     ) setDraftTerminalLaunch(null);
   }, [draftTerminalLaunch, initialChatId, initialChatTitle]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     activeTitleRecordRef.current = null;
     setEditingChatTitle(false);
     setRenamingChatTitle(false);
@@ -376,7 +339,7 @@ function WorkTabContent({
       setSurfaceWidth(Number.isFinite(width) ? Math.max(0, width) : 0);
       const firstMeasurement = !measuredWidthRef.current;
       measuredWidthRef.current = true;
-      const nextLayout = width > 0 ? workLayoutForWidth(width) : "narrow";
+      const nextLayout = width > 0 ? workLayoutForWidth(width, hostedChrome) : "narrow";
       const inspectorFocused = Boolean(
         inspectorRegionRef.current?.contains(document.activeElement),
       );
@@ -420,6 +383,15 @@ function WorkTabContent({
       ? { ...current, inspectorOpen: true, narrowPane: "inspector", narrowPaneRouteKey: routeKey }
       : { ...current, inspectorOpen: true, ...(layout === "medium" ? { navigationOpen: false } : {}) });
   }, [hostedChrome, layout, routeKey]);
+  // Figma 3b.2 header Files and Terminal (D38): a new request object per click; the inspector focuses the tab it opens.
+  const [showTabRequest, setShowTabRequest] = useState<WorkInspectorShowTabRequest | undefined>(undefined);
+  const showTabRequestSeq = useRef(0);
+  const openInspectorTab = useCallback((tab: WorkInspectorShowTabRequest["tab"]) => {
+    openInspector();
+    pendingFocusRef.current = null;
+    showTabRequestSeq.current += 1;
+    setShowTabRequest({ id: showTabRequestSeq.current, tab });
+  }, [openInspector]);
   const closeInspector = useCallback(() => {
     pendingFocusRef.current = showToolsRef;
     setResponsive((current) => layout === "narrow"
@@ -536,8 +508,8 @@ function WorkTabContent({
       closable: false,
     });
   }, [layout, showChat]);
-  const handleRailChatDeleted = useCallback((record: ChatNavigationRecord, project?: Project) => {
-    if (record.chat.id !== initialChatId) return;
+  const handleRailChatDeleted = useCallback((chatId: string, project?: Project) => {
+    if (chatId !== initialChatId) return;
     if (project) {
       showChat(layout === "narrow");
       openWorkProject(project);
@@ -545,7 +517,7 @@ function WorkTabContent({
     }
     openGlobalDraft();
   }, [initialChatId, layout, openGlobalDraft, showChat]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!activeTitleRecordRef.current) setActiveChatTitle(initialChatTitle ?? "Chat");
   }, [initialChatId, initialChatTitle, client]);
   const applyRenamedChat = useCallback((incoming: CanonicalChatRecord) => {
@@ -677,11 +649,13 @@ function WorkTabContent({
       maxWidth={maxInspectorWidth}
       onResizeStart={startInspectorResize}
       onResizeKeyboard={resizeInspectorWithKeyboard}
+      onResetWidth={() => setInspectorWidth(DEFAULT_INSPECTOR_WIDTH)}
       closeButtonRef={inspectorCloseRef}
       openButtonRef={showToolsRef}
       regionRef={inspectorRegionRef}
       showInlineControls={!hostedChrome}
       initialTerminal={draftTerminalLaunch?.chatId === detail.record.chat.id ? draftTerminalLaunch : undefined}
+      showTabRequest={showTabRequest}
     />
   );
   const draftScope = useMemo<WorkFilesScope>(() => {
@@ -704,12 +678,14 @@ function WorkTabContent({
       maxWidth={maxInspectorWidth}
       onResizeStart={startInspectorResize}
       onResizeKeyboard={resizeInspectorWithKeyboard}
+      onResetWidth={() => setInspectorWidth(DEFAULT_INSPECTOR_WIDTH)}
       closeButtonRef={inspectorCloseRef}
       openButtonRef={showToolsRef}
       regionRef={inspectorRegionRef}
       showInlineControls={!hostedChrome}
       resolveDraftChatId={resolveDraftChatId}
       onDraftTerminalCreated={handleDraftTerminalCreated}
+      showTabRequest={showTabRequest}
     />
   ) : null;
   const canonicalInspector = initialChatId ? renderInspector : undefined;
@@ -717,7 +693,7 @@ function WorkTabContent({
   const projectChats = projectSlug ? <ProjectChatsView projectId={projectSlug} active={active} visible={visible} initialChatId={initialChatId} initialView={initialChatView} eventSource={eventSource ?? undefined} externalNavigation renderInspector={canonicalInspector} inspectorExclusive={inspectorExclusive} allowLegacyFallback={false}
     sharedHeaderContainer={sharedHeaderContainer} onSharedChatMetadata={updateSharedChatMetadata} /> : null;
   const projectCenter = selectedProject
-    ? <ProjectLanding project={selectedProject} client={client ?? undefined} eventSource={eventSource ?? undefined} active={active} onSelectChat={record => selectRailChat(record, selectedProject)} showMetadata={!initialChatId && initialChatView !== "draft"}>{projectChats}</ProjectLanding>
+    ? <ProjectSetupLaunchProvider key={`${selectedProject.id}:${api?.baseUrl}:${runtimeSlot}:${authGeneration}`}><ProjectLanding project={selectedProject} client={client ?? undefined} eventSource={eventSource ?? undefined} active={active} onSelectChat={record => selectRailChat(record, selectedProject)} showMetadata={!initialChatId && initialChatView !== "draft"}>{projectChats}</ProjectLanding></ProjectSetupLaunchProvider>
     : projectChats;
   const content = route === "chat"
     ? <ChatTab tabId={tabId} active={active} visible={visible} initialChatId={initialChatId} initialView={initialChatView}
@@ -733,13 +709,15 @@ function WorkTabContent({
         : null;
 
   const openBotChat = useCallback((chatId: string) => {
+    archiveNavigation?.close();
     showChat(layout === "narrow");
     useTabs.getState().openTab({ kind: "work", title: "Chat", workRoute: "chat", chatId, chatView: "conversation", closable: false });
-  }, [layout, showChat]);
+  }, [archiveNavigation, layout, showChat]);
   const navigationVisible = layout === "narrow" ? narrowPane === "rail" : navigationOpen;
+  const rowFork = useDesktopRowFork(hostedRuntime ? null : api, (record) => selectRailChat(record));
   const navigationRail = useMemo(() => (
     <WorkRail
-      client={client}
+      client={client} rowFork={rowFork}
       eventSource={eventSource ?? undefined}
       projects={projects}
       active={active}
@@ -764,7 +742,10 @@ function WorkTabContent({
       onStartAgentChat={openAgentDraft}
       onOpenBotChat={openBotChat}
     />
-  ), [active, visible, navigationVisible, applyRenamedChat, client, collapseRail, eventSource, handleRailChatDeleted, hostedChrome, initialChatId, openAgentDraft, openBotChat, openCreateProject, openGlobalDraft, openProjectDraft, projectSlug, projects, route, selectProject, selectRailChat, layout, showChat]);
+  ), [active, visible, navigationVisible, applyRenamedChat, client, collapseRail, eventSource, handleRailChatDeleted, hostedChrome, initialChatId, openAgentDraft, openBotChat, openCreateProject, openGlobalDraft, openProjectDraft, projectSlug, projects, route, rowFork, selectProject, selectRailChat, layout, showChat]);
+  // Studio row menu Rename (L10.1) opens this chat and asks its title editor to start.
+  useChatActionRequest(initialChatId && !sharedScopeId && initialChatId !== draftTerminalLaunch?.chatId ? initialChatId : null, "rename",
+    () => { setRenameChatError(null); setEditingChatTitle(true); });
   const chromeTitle = useMemo(() => initialChatId && initialChatId !== draftTerminalLaunch?.chatId
     ? <WorkChatTitle title={activeChatTitle} shared={Boolean(sharedScopeId)} editing={editingChatTitle}
         renaming={renamingChatTitle} onCommit={(title) => { void renameActiveChat(title); }}
@@ -788,16 +769,23 @@ function WorkTabContent({
       {sharedScopeId ? null : sharingControl}
     </div>
   ), [sharedScopeId, sharingControl]);
-  const chromeSpec = useMemo(() => ({ showTitle: agentsOpen,
+  const chromeSpec = useMemo(() => ({ hideTitle: Boolean(archiveNavigation?.open), showTitle: agentsOpen,
     titleLayout: !agentsOpen && headerAgentId ? "identity" as const : undefined,
     title: agentsOpen ? agentsNavigation?.opened?.title ?? "Your AI team" : headerAgentId
       ? <div ref={setBotHeaderContainer} data-slot="desktop-bot-header" className="no-drag pointer-events-auto h-12 min-w-0 w-full" />
       : chromeTitle,
     leftPaneWidth: hostedChrome || (layout !== "narrow" && navigationVisible) ? NAVIGATION_WIDTH : 0,
+    actionsBeforeRightPane: true,
     rightPaneWidth: !agentsOpen && layout !== "narrow" && inspectorVisible ? inspectorWidth : 0,
-    rightActions: agentsOpen ? null : hasInspector ? (
+    rightActions: archiveNavigation?.open || agentsOpen ? null : hasInspector ? (
       <div className="flex items-center gap-1">
         {sharedChromeSlot}
+        <PaneButton label="Files" controls="work-inspector" compact onClick={() => openInspectorTab("files")}>
+          <FileText size={15} aria-hidden />
+        </PaneButton>
+        <PaneButton label="New terminal" controls="work-inspector" compact onClick={() => openInspectorTab("new-terminal")}>
+          <SquareTerminal size={15} aria-hidden />
+        </PaneButton>
         <PaneButton
           buttonRef={showToolsRef}
           label={inspectorVisible ? "Hide inspector" : "Show inspector"}
@@ -812,7 +800,7 @@ function WorkTabContent({
         </PaneButton>
       </div>
     ) : sharedChromeSlot,
-  }), [agentsOpen, agentsNavigation?.opened?.title, headerAgentId, sharedChromeSlot, chromeTitle, closeInspector, hasInspector, hostedChrome, inspectorVisible, inspectorWidth, layout, navigationVisible, openInspector]);
+  }), [archiveNavigation?.open, agentsOpen, agentsNavigation?.opened?.title, headerAgentId, sharedChromeSlot, chromeTitle, closeInspector, hasInspector, hostedChrome, inspectorVisible, inspectorWidth, layout, navigationVisible, openInspector, openInspectorTab]);
 
   useLayoutEffect(() => {
     if (!surfaceChromeHost) return;
@@ -822,20 +810,21 @@ function WorkTabContent({
 
   return (
     <CanonicalChatClientProvider api={api} client={client} runtimeSlot={runtimeSlot} authGeneration={authGeneration}>
+    <SideChatDraftContext.Provider value={{ pending: sideChatDraft,
+      request: (chatId, text) => { setSideChatDraft({ id: ++sideChatDraftSequence.current, chatId, text }); showChat(); },
+      consume: (id) => setSideChatDraft(current => current?.id === id ? null : current),
+    }}>
     <ChatFileNavigationProvider key={`${runtimeSlot}:${authGeneration}`} scopeKey={`${route}:${projectSlug ?? ""}:${initialChatId ?? "draft"}`} reveal={openInspector}>
     <div
       ref={workRef}
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      data-chat-notification-host={!hostedChrome || undefined}
+      /* Hosted in Studio, the shared subheader (40px, Figma 3b.2/4.2) overlays the top; content starts below it. */
+      className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${hostedChrome && hasInspector ? "[&_[data-slot=shared-chat-surface]]:pt-10" : ""}`}
+      style={{ paddingTop: hostedChrome && agentsOpen ? "2.5rem" : undefined }}
+      data-chat-header-reserved={hostedChrome && (hasInspector || agentsOpen) || undefined}
       data-layout={layout}
       data-pane={layout === "narrow" ? narrowPane : undefined}
     >
-      {hostedChrome && hasInspector ? (
-        <div
-          data-work-main-header
-          aria-hidden="true"
-          className="h-12 shrink-0"
-        />
-      ) : null}
       {renameChatError ? (
         <div role="alert" className="shrink-0 border-b px-3 py-2 text-xs" style={{ borderColor: "var(--border-subtle)", color: "var(--danger-text)" }}>
           {renameChatError}
@@ -915,8 +904,11 @@ function WorkTabContent({
           <BotHeaderContext.Provider value={!agentsOpen && headerAgentId ? botHeaderContainer : null}>
           <ChatAgentsContent hostedChrome client={client?.agents} scopeKey={`${route}:${projectSlug ?? ""}:${initialChatView ?? ""}:${initialChatId ?? "draft"}`}
             onOpenBotChat={openBotChat} providerCatalog={agentProviderCatalog}>
-            {content}
-            {draftInspector}
+            <WorkArchiveOutlet client={client} projects={projects} onOpenChat={(chatId) => {
+              void client?.getDetail(chatId, { limit: 1 }).then((detail) => { if (detail) selectRailChat(detail.record); }).catch((error: unknown) => {
+                console.warn("[work] Restored chat could not open:", error instanceof Error ? error.name : "UnknownError");
+              });
+            }}>{content}{draftInspector}</WorkArchiveOutlet>
           </ChatAgentsContent>
           </BotHeaderContext.Provider>
           </BotHeaderBindingContext.Provider>
@@ -924,42 +916,8 @@ function WorkTabContent({
       </div>
     </div>
     </ChatFileNavigationProvider>
+    </SideChatDraftContext.Provider>
     </CanonicalChatClientProvider>
-  );
-}
-
-function ResizeHandle({ side, label, value, min, max, onPointerDown, onKeyboardResize }: {
-  side: "left" | "right";
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => void;
-  onKeyboardResize: (delta: number) => void;
-}) {
-  return (
-    <div
-      role="separator"
-      aria-label={label}
-      aria-orientation="vertical"
-      aria-valuemin={min}
-      aria-valuemax={max}
-      aria-valuenow={Math.round(value)}
-      tabIndex={0}
-      className={`group/resize absolute inset-y-0 z-20 w-2 cursor-col-resize outline-none ${side === "left" ? "-left-1" : "-right-1"}`}
-      onPointerDown={onPointerDown}
-      onKeyDown={(event) => {
-        const direction = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
-        if (direction === 0) return;
-        event.preventDefault();
-        onKeyboardResize(side === "left" ? -direction * 16 : direction * 16);
-      }}
-    >
-      <span
-        className="absolute inset-y-0 left-[3px] w-px group-hover/resize:bg-[var(--accent)]"
-        style={{ background: side === "left" ? "transparent" : "var(--border-subtle)" }}
-      />
-    </div>
   );
 }
 

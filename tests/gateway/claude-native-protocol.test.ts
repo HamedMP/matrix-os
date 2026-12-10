@@ -13,12 +13,15 @@ function child() {
   }) });
   return c;
 }
-it.each(["2.1.317 (Claude Code)\n", "2.1.318 (Claude Code)\n", "unknown\n"])("qualifies only the exact selected executable version: %s", async output => {
+it.each([
+  ["2.1.317 (Claude Code)\n", "2.1.317"], ["2.1.318 (Claude Code)\n", "2.1.318"], ["2.1.334 (Claude Code)\n", "2.1.334"],
+  ["2.1.316 (Claude Code)\n", undefined], ["2.2.0 (Claude Code)\n", undefined], ["unknown\n", undefined], ["2.1.334\n", undefined],
+])("qualifies only a reviewed-family executable version: %j", async (output, version) => {
   const c = child(); const spawnFn = vi.fn<CanonicalCliSpawn>(() => {
     queueMicrotask(() => { c.stdout.emit("data", Buffer.from(output)); c.emit("exit", 0, null); c.emit("close"); }); return c;
   });
   const result = await resolveClaudeNativeProtocol({ ...scope, spawnFn });
-  expect(result).toEqual({ command: process.execPath, qualified: output.startsWith("2.1.317 ") });
+  expect(result).toEqual(version ? { command: process.execPath, qualified: true, version } : { command: process.execPath, qualified: false });
   expect(spawnFn).toHaveBeenCalledWith(process.execPath, ["--version"], expect.objectContaining({ cwd: scope.cwd, env: scope.env }));
 });
 it("waits for the aborted version child to close and never reports an ordinary fallback", async () => {
@@ -35,7 +38,7 @@ it("pins a bare command through exactly the supplied launch PATH", async () => {
     const c = child(); const spawnFn = vi.fn<CanonicalCliSpawn>(() => {
       queueMicrotask(() => { c.stdout.emit("data", Buffer.from("2.1.317 (Claude Code)\n")); c.emit("exit", 0, null); c.emit("close"); }); return c;
     });
-    await expect(resolveClaudeNativeProtocol({ ...scope, command: "claude", env: { PATH: directory }, spawnFn })).resolves.toEqual({ command: selected, qualified: true });
+    await expect(resolveClaudeNativeProtocol({ ...scope, command: "claude", env: { PATH: directory }, spawnFn })).resolves.toEqual({ command: selected, qualified: true, version: "2.1.317" });
     expect(spawnFn.mock.calls[0]![0]).toBe(selected);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });

@@ -4,6 +4,19 @@
 require("react-native-unistyles/mocks");
 require("./lib/unistyles");
 
+// Native suites run as the production binary unless a target-specific test
+// supplies its own immutable native application identity.
+jest.mock("expo-application", () => ({ applicationId: "com.matrixos.mobile" }));
+
+// expo-network has no native module under jest (its listener cannot be removed);
+// suites see an online phone unless they mock lib/use-phone-offline (M2.12).
+jest.mock("expo-network", () => ({
+  NetworkStateType: { NONE: "NONE", UNKNOWN: "UNKNOWN", WIFI: "WIFI", CELLULAR: "CELLULAR" },
+  useNetworkState: () => ({ type: "WIFI", isConnected: true, isInternetReachable: true }),
+  getNetworkStateAsync: async () => ({ type: "WIFI", isConnected: true, isInternetReachable: true }),
+  addNetworkStateListener: () => ({ remove: () => undefined }),
+}));
+
 jest.mock("react-native-reanimated", () => {
   const { FlatList, ScrollView, Text, View } = require("react-native");
   const mockReact = require("react");
@@ -164,12 +177,26 @@ jest.mock("expo-secure-store", () => ({
   deleteItemAsync: jest.fn(() => Promise.resolve()),
 }));
 
+jest.mock("expo-task-manager", () => ({
+  defineTask: jest.fn(),
+  isAvailableAsync: jest.fn(() => Promise.resolve(false)),
+  isTaskRegisteredAsync: jest.fn(() => Promise.resolve(false)),
+}));
+
 jest.mock("expo-notifications", () => ({
+  getPresentedNotificationsAsync: jest.fn(() => Promise.resolve([])),
+  dismissNotificationAsync: jest.fn(() => Promise.resolve()),
+  setBadgeCountAsync: jest.fn(() => Promise.resolve(true)),
+  registerTaskAsync: jest.fn(() => Promise.resolve(null)),
+  unregisterTaskAsync: jest.fn(() => Promise.resolve(null)),
   addNotificationReceivedListener: jest.fn(() => ({ remove: jest.fn() })),
   addNotificationResponseReceivedListener: jest.fn(() => ({ remove: jest.fn() })),
   getLastNotificationResponse: jest.fn(() => null),
   clearLastNotificationResponse: jest.fn(),
   DEFAULT_ACTION_IDENTIFIER: "expo.modules.notifications.actions.DEFAULT",
+  BackgroundNotificationTaskResult: { NewData: 1, NoData: 2, Failed: 3 },
+  setNotificationCategoryAsync: jest.fn(() => Promise.resolve(null)),
+  scheduleNotificationAsync: jest.fn(() => Promise.resolve("local")),
   getPermissionsAsync: jest.fn(() => Promise.resolve({ granted: true, status: "granted" })),
   requestPermissionsAsync: jest.fn(() => Promise.resolve({ granted: true, status: "granted" })),
   getExpoPushTokenAsync: jest.fn(() => Promise.resolve({ data: "ExponentPushToken[test]" })),
@@ -257,4 +284,22 @@ jest.mock("posthog-react-native", () => {
     PostHogMaskView: (props) =>
       mockReact.createElement(View, props, props.children),
   };
+});
+
+// ReanimatedSwipeable needs the native worklets runtime. In tests it draws the
+// row and its revealed actions side by side, so a test can press an action.
+jest.mock("react-native-gesture-handler/ReanimatedSwipeable", () => {
+  const mockReact = require("react");
+  const { View } = require("react-native");
+  const methods = { close: () => {}, openLeft: () => {}, openRight: () => {}, reset: () => {} };
+  function MockSwipeable({ children, renderRightActions, renderLeftActions }) {
+    return mockReact.createElement(
+      View,
+      null,
+      children,
+      renderLeftActions ? renderLeftActions({ value: 0 }, { value: 0 }, methods) : null,
+      renderRightActions ? renderRightActions({ value: 0 }, { value: 0 }, methods) : null,
+    );
+  }
+  return { __esModule: true, default: MockSwipeable, SwipeDirection: { LEFT: "left", RIGHT: "right" } };
 });

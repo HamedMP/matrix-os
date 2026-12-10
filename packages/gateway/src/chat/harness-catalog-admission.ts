@@ -1,5 +1,5 @@
 import type { CodexCatalogObservation } from "../ai-providers/codex-native-observation.js";
-import { isRunnableGenericHarnessCredentialRoute, isLocallyObservedNativeHarnessRoute, isSupportedGenericHarnessCredentialRoute,
+import { isRunnableGenericHarnessCredentialRoute, isLocallyObservedNativeHarnessRoute, isLocallyObservedPiOwnerKeyRoute, isSupportedGenericHarnessCredentialRoute,
   type AiProviderSnapshotV3, type CanonicalProviderDriverKind, type CanonicalProviderInstanceDescriptor, type CanonicalProviderSetupAction,
   type ProviderAccessSource, type ProviderHarnessInstance, type ProviderHarnessKind, type ProviderSettingsSnapshot } from "@matrix-os/contracts";
 import { hermesNativeModelId } from "../ai-providers/hermes-native-catalog.js";
@@ -23,7 +23,7 @@ function settingsHarnessKind(kind: CanonicalProviderDriverKind): ProviderHarness
   return null;
 }
 
-function systemHarnessKind(kind: CanonicalProviderDriverKind): ProviderHarnessKind | null {
+function systemHarnessKind(kind: CanonicalProviderDriverKind): Extract<ProviderHarnessKind, "hermes" | "openclaw"> | null {
   if (kind === "hermes" || kind === "openclaw") return kind;
   return null;
 }
@@ -219,10 +219,17 @@ export function applyHarnessSettings(input: {
       : instance;
     const systemSource = enabledHarness
       ? input.settings?.accessSources.find((source) => source.id === enabledHarness.accessSourceId) : undefined;
+    // Settings negotiation only: an installed system runtime that cannot run its saved route keeps the server-issued
+    // setup command Settings advertises ("Open setup in Terminal"). Chat admission still sees it as not runnable.
+    const withSystemSetup = (projected: ReturnType<typeof unavailableInstance>) => (
+      input.includeSettingsSetupActions && executable && systemHarness !== null
+        ? { ...projected, setupActions: instance.setupActions.length > 0
+          ? instance.setupActions : [input.systemRepairAction(systemHarness)] }
+        : projected);
     if (systemHarness !== null && configuredHarnesses.length > 0) {
       if (enabledHarnesses.length !== 1 || !enabledHarness
         || !isSupportedGenericHarnessCredentialRoute(enabledHarness, systemSource)) {
-        return unavailableInstance(configuredInstance, "runtime_not_runnable");
+        return withSystemSetup(unavailableInstance(configuredInstance, "runtime_not_runnable"));
       }
       // Local native inventory cannot override an explicit negative owner route.
       // Unknown native authentication remains eligible for an owner attempt.
@@ -234,7 +241,7 @@ export function applyHarnessSettings(input: {
       }
       if (systemSource?.kind === "harness_profile") {
         if (!isLocallyObservedNativeHarnessRoute(enabledHarness, systemSource, input.now) || !executable) {
-          return unavailableInstance(configuredInstance, "runtime_not_runnable");
+          return withSystemSetup(unavailableInstance(configuredInstance, "runtime_not_runnable"));
         }
         return configuredSystemInstance(configuredInstance, enabledHarness, systemSource);
       }
@@ -247,13 +254,14 @@ export function applyHarnessSettings(input: {
     if (enabledHarnesses.length > 1) {
       return unavailableInstance(instance, "multiple_profiles_unsupported");
     }
-    const locallyObservedNative = enabledHarness && isLocallyObservedNativeHarnessRoute(enabledHarness,
-      input.settings?.accessSources.find((source) => source.id === enabledHarness.accessSourceId), input.now);
-    if (enabledHarness && systemHarness === null && !locallyObservedNative
+    const enabledSource = enabledHarness && input.settings?.accessSources.find(source => source.id === enabledHarness.accessSourceId);
+    const localAttempt = enabledHarness && (isLocallyObservedNativeHarnessRoute(enabledHarness, enabledSource, input.now)
+      || isLocallyObservedPiOwnerKeyRoute(enabledHarness, enabledSource, input.now));
+    if (enabledHarness && systemHarness === null && !localAttempt
       && (enabledHarness.authState !== "authenticated" || enabledHarness.accessSourceId === null)) {
       return unavailableInstance(configuredInstance, "authentication_required");
     }
-    if (enabledHarness && systemHarness === null && !locallyObservedNative && enabledHarness.connectivity !== "online") {
+    if (enabledHarness && systemHarness === null && !localAttempt && enabledHarness.connectivity !== "online") {
       return unavailableInstance(configuredInstance, "runtime_unavailable");
     }
     if (!executable) {

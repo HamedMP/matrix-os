@@ -22,7 +22,7 @@ describe("Navigation section states", () => {
     expect(toggle).toHaveBeenCalledOnce();
   });
 
-  it("keeps uppercase Projects creation in its header and quiet empty attention headings", () => {
+  it("keeps Figma Projects icon and creation in its header and quiet empty attention headings", () => {
     const create = vi.fn();
     render(<WorkRailGroups model={buildWorkRailModel([], [])} sections={{ pinned: true, projects: false, needsYou: true, working: true, done: false }} onToggle={vi.fn()} onCreateProject={create} renderProject={() => null} renderChat={() => null} bots={[]} sharedProjects={[]} organizationDrives={null} />);
     expect(screen.queryByRole("button", { name: "Pinned" })).toBeNull();
@@ -30,8 +30,8 @@ describe("Navigation section states", () => {
     expect(screen.getByRole("button", { name: "Needs you" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
     const projects = screen.getByRole("button", { name: "Projects" });
-    expect(projects.querySelector(".work-rail-section-icon")).toBeNull();
-    expect(projects.closest(".work-rail-group-heading")).toBeNull();
+    expect(projects.querySelector(".work-rail-section-icon")).not.toBeNull();
+    expect(projects.closest(".work-rail-group-heading")).toBeTruthy();
     const createButton = screen.getByRole("button", { name: "Create project" });
     expect(createButton.closest('[data-slot="chat-sidebar-section-heading"]')).toBeTruthy();
     expect(screen.queryByText("New project")).toBeNull();
@@ -53,7 +53,8 @@ it("opens supported actions from row ellipsis and keeps Delete separated and con
   fireEvent.pointerDown(menu, { button: 0, ctrlKey: false });
   const deleteItem = await screen.findByRole("menuitem", { name: "Delete" });
   expect(deleteItem.previousElementSibling?.getAttribute("role")).toBe("separator");
-  expect(screen.getAllByRole("menuitem").map(item => item.textContent)).toEqual(["Pin", "Rename", "Delete"]);
+  // L10.1 order (spec 2783 R12): Rename before Pin.
+  expect(screen.getAllByRole("menuitem")).toEqual(["Rename", "Pin", "Delete"].map(name => screen.getByRole("menuitem", { name, exact: true })));
   expect(remove).not.toHaveBeenCalled();
   fireEvent.click(deleteItem);
   expect(remove).toHaveBeenCalledOnce();
@@ -75,7 +76,7 @@ it("keeps Search fixed and Pinned above Projects while Done starts expanded and 
   await screen.findByRole("button", { name: "Pinned item" });
   const scroll = screen.getByTestId("work-rail-scroll");
   expect(scroll.contains(screen.getByRole("button", { name: "Search chats" }))).toBe(false);
-  expect([...scroll.querySelectorAll('[data-slot="chat-sidebar-section-heading"]')].map(header => header.querySelector("button")?.getAttribute("aria-label"))).toEqual(["Pinned", "Projects", "Needs you", "Working", "Done"]);
+  expect([...scroll.querySelectorAll('[data-slot="chat-sidebar-section-heading"]')].map(header => header.querySelector("button")?.getAttribute("aria-label"))).toEqual(["Pinned", "Projects", "Needs you", "Working", "Done", "Archived"]);
   expect(screen.getByRole("button", { name: menuChat.chat.title })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Done" }));
   expect(screen.queryByRole("button", { name: menuChat.chat.title })).toBeNull();

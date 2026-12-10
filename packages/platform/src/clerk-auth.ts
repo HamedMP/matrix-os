@@ -12,6 +12,8 @@ export interface VerifyResult {
   tokenExpiresAt?: number;
   issuer?: string;
   expiresAt?: number;
+  /** Minutes since the session's first-factor verification (Clerk `fva[0]`), when the token carries it. */
+  firstFactorAgeMinutes?: number;
   error?: string;
 }
 
@@ -107,6 +109,9 @@ function verifiedResultFromPayload(payload: ClerkTokenPayload): VerifyResult {
     ...(typeof payload.exp === "number" && Number.isSafeInteger(payload.exp) ? { expiresAt: payload.exp * 1000 } : {}),
     ...(typeof payload.sid === "string" && payload.sid.length > 0
       ? { sessionId: payload.sid }
+      : {}),
+    ...(Array.isArray(payload.fva) && Number.isSafeInteger(payload.fva[0]) && (payload.fva[0] as number) >= 0
+      ? { firstFactorAgeMinutes: payload.fva[0] as number }
       : {}),
   };
 }

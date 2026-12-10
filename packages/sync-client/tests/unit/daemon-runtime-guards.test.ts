@@ -28,7 +28,7 @@ import {
 } from "../../src/daemon/index.js";
 import { loadAuth, loadProfileAuth, saveAuth, saveProfileAuth } from "../../src/auth/token-store.js";
 import { loadConfig, type SyncConfig } from "../../src/lib/config.js";
-import { saveProfiles } from "../../src/lib/profiles.js";
+import { loadProfiles, saveProfiles } from "../../src/lib/profiles.js";
 import { AuthRejectedError, VersionConflictError } from "../../src/daemon/r2-client.js";
 import { SyncStateSchema, type SyncState } from "../../src/daemon/types.js";
 
@@ -275,6 +275,25 @@ describe("daemon runtime guards", () => {
     await accessors.clearAuth();
 
     await expect(loadAuth(legacyAuthPath)).resolves.toBeNull();
+  });
+
+  it("picks up the profile sign-in that replaces migrated legacy auth", async () => {
+    const legacyAuthPath = join(tempDir, "auth.json");
+    const auth = { expiresAt: Date.now() + 60_000, userId: "user_legacy", handle: "legacy" };
+    await saveAuth({ ...auth, accessToken: "legacy-token", expiresAt: 1 }, legacyAuthPath);
+    const { profileName, source } = await resolveDaemonAuth({}, tempDir);
+    expect(source).toBe("legacy");
+    const accessors = createDaemonAuthFileAccessors({ profileName, source }, tempDir);
+
+    // `matrix login` moves auth.json into the cloud profile, then saves the new sign-in there.
+    await loadProfiles({ configDir: tempDir });
+    await expect(loadAuth(legacyAuthPath)).resolves.toBeNull();
+    await saveProfileAuth("cloud", { ...auth, accessToken: "fresh-token" }, tempDir);
+
+    await expect(accessors.loadAuth()).resolves.toMatchObject({ accessToken: "fresh-token" });
+    await accessors.clearAuth();
+    await expect(accessors.loadAuth()).resolves.toBeNull();
+    await expect(loadProfileAuth("cloud", tempDir)).resolves.toBeNull();
   });
 
   it("uses profile auth storage for daemon IPC when startup resolved profile auth", async () => {

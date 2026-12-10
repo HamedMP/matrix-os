@@ -56,187 +56,6 @@ write_files:
 
       volumes:
         matrix-postgres:
-  - path: /etc/systemd/system/matrix-restore.service
-    owner: root:root
-    permissions: "0644"
-    content: |
-      [Unit]
-      Description=Matrix OS customer restore gate
-      After=docker.service
-      Requires=docker.service
-
-      [Service]
-      Type=oneshot
-      User=matrix
-      Group=matrix
-      EnvironmentFile=/opt/matrix/env/host.env
-      ExecStart=/opt/matrix/bin/matrix-restore.sh
-      RemainAfterExit=yes
-
-      [Install]
-      WantedBy=multi-user.target
-  - path: /etc/systemd/system/matrix-gateway.service
-    owner: root:root
-    permissions: "0644"
-    content: |
-      [Unit]
-      Description=Matrix OS customer gateway
-      After=matrix-restore.service matrix-terminal-runtime.service docker.service
-      Requires=matrix-restore.service docker.service
-      Wants=matrix-terminal-runtime.service
-      ConditionPathExists=/opt/matrix/restore-complete
-      ConditionPathExists=/opt/matrix/bin/matrix-gateway
-
-      [Service]
-      User=matrix
-      Group=matrix
-      EnvironmentFile=/opt/matrix/env/host.env
-      Environment=MATRIX_NODE_PREFIX=/opt/matrix/runtime/node
-      Environment=MATRIX_CODING_AGENTS_WORKSPACE_PROVIDERS=claude,codex,pi,opencode
-      WorkingDirectory=/opt/matrix
-      ExecStart=/opt/matrix/bin/matrix-gateway
-      Restart=on-failure
-      RestartSec=5
-      MemoryHigh=40%
-      MemoryMax=50%
-
-      [Install]
-      WantedBy=multi-user.target
-  - path: /etc/systemd/system/matrix-shell.service
-    owner: root:root
-    permissions: "0644"
-    content: |
-      [Unit]
-      Description=Matrix OS customer shell
-      After=matrix-gateway.service
-      Requires=matrix-gateway.service
-      ConditionPathExists=/opt/matrix/bin/matrix-shell
-
-      [Service]
-      User=matrix
-      Group=matrix
-      EnvironmentFile=/opt/matrix/env/host.env
-      WorkingDirectory=/opt/matrix
-      ExecStart=/opt/matrix/bin/matrix-shell
-      Restart=on-failure
-      RestartSec=5
-
-      [Install]
-      WantedBy=multi-user.target
-  - path: /etc/systemd/system/matrix-code.service
-    owner: root:root
-    permissions: "0644"
-    content: |
-      [Unit]
-      Description=Matrix OS customer code editor
-      After=matrix-restore.service
-      Requires=matrix-restore.service
-      ConditionPathExists=/opt/matrix/restore-complete
-      ConditionPathExists=/opt/matrix/bin/matrix-code
-
-      [Service]
-      User=matrix
-      Group=matrix
-      EnvironmentFile=/opt/matrix/env/host.env
-      WorkingDirectory=/opt/matrix
-      ExecStart=/opt/matrix/bin/matrix-code
-      Restart=on-failure
-      RestartSec=5
-      TimeoutStartSec=1800
-
-      [Install]
-      WantedBy=multi-user.target
-  - path: /etc/systemd/system/matrix-code-server.service
-    owner: root:root
-    permissions: "0644"
-    content: |
-      [Unit]
-      Description=Install Matrix OS code-server runtime
-      After=network-online.target matrix-restore.service
-      Wants=network-online.target
-      Requires=matrix-restore.service
-      ConditionPathExists=/opt/matrix/restore-complete
-      ConditionPathExists=/opt/matrix/bin/matrix-install-tool-pack
-      ConditionPathExists=!/opt/matrix/runtime/code-server/bin/code-server
-
-      [Service]
-      Type=oneshot
-      User=root
-      Group=root
-      EnvironmentFile=/opt/matrix/env/host.env
-      ExecStart=/opt/matrix/bin/matrix-install-tool-pack code-server
-      Restart=on-failure
-      RestartSec=10m
-      TimeoutStartSec=900
-
-      [Install]
-      WantedBy=multi-user.target
-  - path: /etc/systemd/system/matrix-sync-agent.service
-    owner: root:root
-    permissions: "0644"
-    content: |
-      [Unit]
-      Description=Matrix OS customer sync agent
-      After=network-online.target
-      Wants=network-online.target
-      ConditionPathExists=/opt/matrix/bin/matrix-sync-agent
-
-      [Service]
-      User=matrix
-      Group=matrix
-      EnvironmentFile=/opt/matrix/env/host.env
-      WorkingDirectory=/opt/matrix
-      ExecStart=/opt/matrix/bin/matrix-sync-agent
-      Restart=on-failure
-      RestartSec=10
-
-      [Install]
-      WantedBy=multi-user.target
-  - path: /etc/systemd/system/matrix-hermes.service
-    owner: root:root
-    permissions: "0644"
-    content: |
-      [Unit]
-      Description=Install Matrix OS optional Hermes agent
-      After=network-online.target
-      Wants=network-online.target
-      ConditionPathExists=/opt/matrix/bin/matrix-install-hermes
-      ConditionPathExists=!/var/lib/matrix-agent-runtime/disabled-hermes
-
-      [Service]
-      Type=oneshot
-      User=root
-      Group=root
-      ExecStart=/opt/matrix/bin/matrix-install-hermes
-      ExecStartPost=-/bin/systemctl start matrix-code.service
-      Restart=on-failure
-      RestartSec=10m
-      TimeoutStartSec=1800
-
-      [Install]
-      WantedBy=multi-user.target
-  - path: /etc/systemd/system/matrix-hermes-dashboard.service
-    owner: root:root
-    permissions: "0644"
-    content: |
-      [Unit]
-      Description=Matrix OS Hermes dashboard API (loopback)
-      After=matrix-hermes.service network-online.target
-      Wants=network-online.target
-      ConditionPathExists=/opt/matrix/bin/matrix-hermes-dashboard
-      ConditionPathExists=!/var/lib/matrix-agent-runtime/disabled-hermes
-
-      [Service]
-      User=matrix
-      Group=matrix
-      EnvironmentFile=/opt/matrix/env/host.env
-      WorkingDirectory=/opt/matrix
-      ExecStart=/opt/matrix/bin/matrix-hermes-dashboard
-      Restart=on-failure
-      RestartSec=10
-
-      [Install]
-      WantedBy=multi-user.target
   - path: /etc/systemd/system/matrix-linux-tools.service
     owner: root:root
     permissions: "0644"
@@ -263,24 +82,6 @@ write_files:
 
       [Install]
       WantedBy=multi-user.target
-  - path: /etc/systemd/system/matrix-db-backup.service
-    owner: root:root
-    permissions: "0644"
-    content: |
-      [Unit]
-      Description=Matrix OS customer database backup
-      After=docker.service network-online.target
-      Requires=docker.service
-      Wants=network-online.target
-
-      [Service]
-      Type=oneshot
-      User=matrix
-      Group=matrix
-      EnvironmentFile=/opt/matrix/env/host.env
-      EnvironmentFile=/opt/matrix/env/postgres.env
-      ExecStart=/opt/matrix/bin/matrix-db-backup.sh
-      TimeoutStartSec=600
   - path: /etc/systemd/system/matrix-db-backup.timer
     owner: root:root
     permissions: "0644"
@@ -414,6 +215,7 @@ write_files:
       {{collaborationPairEnv}}
       UPGRADE_TOKEN={{platformVerificationToken}}
       MATRIX_AUTH_TOKEN={{platformVerificationToken}}
+      MATRIX_API_PUBLIC_KEY={{apiPublicKey}}
       MATRIX_SYNC_RUNTIME_TOKEN={{syncRuntimeToken}}
       MATRIX_FUNDED_AI_RUNTIME_TOKEN={{fundedAiRuntimeToken}}
       MATRIX_PLATFORM_SPEECH_ENABLED={{platformSpeechEnabled}}
@@ -449,7 +251,7 @@ write_files:
 runcmd:
   - |
     set -eu
-    rm -f /var/lib/matrix/golden-snapshot-sanitized
+    rm -rf /var/lib/matrix/golden-snapshot-sanitized /opt/matrix/tls
     systemd-machine-id-setup
     ssh-keygen -A
     . /opt/matrix/env/host.env
@@ -542,8 +344,8 @@ runcmd:
       timeout --kill-after=30 120 add-apt-repository -y universe
       apt_get_update
       timeout --kill-after=30 600 env DEBIAN_FRONTEND=noninteractive apt-get install -y bubblewrap build-essential ca-certificates cmatrix curl docker.io file git postgresql-client procps python3-cryptography nginx openssl socat sudo unzip zsh
-      install -d -o root -g root -m 0755 /etc/apparmor.d
-      cat >/etc/apparmor.d/bwrap <<'EOF'
+      install -d -m 0755 /etc/apparmor.d
+      grep -q 26.04 /etc/os-release || cat >/etc/apparmor.d/bwrap <<'EOF'
     abi <abi/4.0>,
     include <tunables/global>
 
@@ -690,9 +492,7 @@ runcmd:
     if [ -x /opt/matrix/bin/zellij ]; then
       ln -sf /opt/matrix/bin/zellij /usr/local/bin/zellij
     fi
-    openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=customer-vps.matrix-os.local" -keyout /opt/matrix/tls/key.pem -out /opt/matrix/tls/cert.pem
-    chown root:matrix /opt/matrix/tls/key.pem /opt/matrix/tls/cert.pem
-    chmod 0640 /opt/matrix/tls/key.pem
+    [ -s /opt/matrix/tls/cert.pem ] || openssl req -x509 -newkey rsa:3072 -nodes -days 30 -subj "/CN=customer-vps.matrix-os.local" -keyout /opt/matrix/tls/key.pem -out /opt/matrix/tls/cert.pem
     rm -f /etc/nginx/sites-enabled/default
     ln -sf /etc/nginx/sites-available/matrix /etc/nginx/sites-enabled/matrix
     nginx -t
@@ -751,4 +551,5 @@ runcmd:
       echo "matrix-host: messaging runtimes not installed; units installed but not enabled" >&2
     fi
     systemctl restart nginx
+    /opt/matrix/bin/matrix-nginx-switch update || :
     systemctl start matrix-db-backup.timer

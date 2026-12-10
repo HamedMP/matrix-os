@@ -1,10 +1,16 @@
 "use client";
+import { randomUUID } from "@matrix-os/ui/random-uuid";
 
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { GITHUB_DEVELOPER_DEVICE_URL, githubDeveloperDisconnectCommand, GithubDeveloperAccess, type GithubDeveloperAccessClient, type IntegrationRowPresentation } from "@matrix-os/ui";
 import { getGatewayUrl } from "@/lib/gateway";
 import { currentAiCreditRuntimeSlot } from "@/lib/ai-credit-checkout";
 import { boundedProviderSettingsJson, createProviderSettingsTransport, openWebProviderTerminalCommand } from "@/lib/provider-settings-transport";
+
+function subscribeToRoute(onChange: () => void): () => void {
+  window.addEventListener("popstate", onChange);
+  return () => window.removeEventListener("popstate", onChange);
+}
 
 export function GithubDeveloperIntegration({
   active,
@@ -15,8 +21,10 @@ export function GithubDeveloperIntegration({
   onOpenGithubDisconnectTerminal?: (sessionId: string) => void;
   children: (presentation: IntegrationRowPresentation) => ReactNode;
 }) {
-  const identityKey = getGatewayUrl();
-  const runtimeSlot = currentAiCreditRuntimeSlot();
+  // The Computer route is external state: read it through useSyncExternalStore so a compiled build re-reads it on
+  // every render and on back/forward, instead of memoizing the first value (a switched setup must be cleaned up).
+  const identityKey = useSyncExternalStore(subscribeToRoute, getGatewayUrl, getGatewayUrl);
+  const runtimeSlot = useSyncExternalStore(subscribeToRoute, currentAiCreditRuntimeSlot, currentAiCreditRuntimeSlot);
   const transport = useMemo(() => createProviderSettingsTransport(), []);
   const githubDeveloperAccessClient = useMemo<GithubDeveloperAccessClient>(() => {
     const isIdentityCurrent = () => getGatewayUrl() === identityKey && currentAiCreditRuntimeSlot() === runtimeSlot;
@@ -63,7 +71,7 @@ export function GithubDeveloperIntegration({
         async startDisconnect(account: string, signal: AbortSignal) {
           const command = githubDeveloperDisconnectCommand(account);
           if (!command) return false;
-          return openWebProviderTerminalCommand(command, `disconnect-github-${crypto.randomUUID().slice(0, 8)}`,
+          return openWebProviderTerminalCommand(command, `disconnect-github-${randomUUID().slice(0, 8)}`,
             onOpenGithubDisconnectTerminal, isIdentityCurrent, signal);
         },
       } : {}),

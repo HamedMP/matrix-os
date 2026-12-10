@@ -22,6 +22,7 @@ import {
   ScopeHandleSchema,
   ScopeRuntimeBotWorkerReplySchema,
   ScopeRuntimeResponseSchema,
+  WorkspaceMountIdentitySchema,
   type ScopeRuntimeBotCommand,
   type ScopeRuntimeBotWorkerReply,
 } from "./protocol.js";
@@ -30,6 +31,7 @@ import {
   SCOPE_RUNTIME_BOT_ADAPTER_ID,
   SCOPE_RUNTIME_BOT_HARNESS_VERSION,
   SCOPE_RUNTIME_BOT_PROFILE_ID,
+  SCOPE_RUNTIME_MANAGED_PI_PROFILE_ID,
   piProfileIdentity,
   isBotAdapter,
   materializeBotSystemdProperties,
@@ -50,13 +52,16 @@ import type {
   ScopeRuntimeLauncher,
   ScopeRuntimeReconciledRuntime,
 } from "./supervisor.js";
-import { scopeRuntimeWorkerFailureForExitCode } from "./worker-common.js";
+import { SCOPE_RUNTIME_CODEX_EXECUTABLE, scopeRuntimeWorkerFailureForExitCode } from "./worker-common.js";
 import {
   SCOPE_RUNTIME_SANDBOX_CAPABILITY,
   assertSandboxEnvironment,
   buildSandboxSystemdProperties,
   validateSandboxMountSources,
 } from "./sandbox.js";
+
+import { resolveManagedPiMountSources } from "./registered-project-preflight.js";
+import { stopSystemdRuntime, type SystemdStopInspection } from "./systemd-stop.js";
 
 const execFileAsync = promisify(execFile);
 const COMMAND_TIMEOUT_MS = 10_000;
@@ -94,9 +99,12 @@ interface LauncherPaths {
   botSandboxRoots?: readonly string[];
   /** Ordinary managed Chat roots; recipe Bot launches never use this allowlist. */
   managedPiSandboxRoots?: readonly string[];
+  /** Owner home containing the registry of active folder Projects. */
+  managedPiProjectHome?: string;
 }
 
-type ResolvedLauncherPaths = Required<Omit<LauncherPaths, "botRuntimeDirectory">> & { botRuntimeDirectory?: string };
+type ResolvedLauncherPaths = Required<Omit<LauncherPaths, "botRuntimeDirectory" | "managedPiProjectHome">>
+  & Pick<LauncherPaths, "botRuntimeDirectory" | "managedPiProjectHome">;
 
 function isPiLaunch(input: { profileId?: string }): boolean {
   return piProfileIdentity(input.profileId) !== undefined;
@@ -168,7 +176,7 @@ export function buildFixedSystemdRunArgs(
 export function buildBotSystemdRunArgs(
   input: ScopeRuntimeLaunchRequest,
   paths: ScopeRuntimeBotProfilePaths & { nodeBinary: string },
-  options: { sandboxProperties: readonly string[] },
+  options: { sandboxProperties: readonly string[]; workspaceIdentity?: string },
 ): string[] {
   const runtimeHandle = RuntimeHandleSchema.parse(input.runtimeHandle);
   const scopeHandle = ScopeHandleSchema.parse(input.scopeHandle);
@@ -206,10 +214,11 @@ export function buildBotSystemdRunArgs(
     input.adapterId,
     input.harnessVersion,
     input.executionGeneration,
+    ...(options.workspaceIdentity ? [WorkspaceMountIdentitySchema.parse(options.workspaceIdentity)] : []),
   ];
 }
 
-async function defaultRunCommand(command: string, args: readonly string[]): Promise<{ stdout: string }> {
+export async function defaultRunCommand(command: string, args: readonly string[]): Promise<{ stdout: string }> {
   const result = await execFileAsync(command, [...args], {
     encoding: "utf8",
     timeout: COMMAND_TIMEOUT_MS,
@@ -627,7 +636,7 @@ async function cleanupOrphanedRuntimeRoots(
 }
 
 export function createSystemdScopeRuntimeLauncher(
-  input: LauncherPaths & { runCommand?: ScopeRuntimeCommandRunner },
+  input: LauncherPaths & { runCommand?: ScopeRuntimeCommandRunner; stopInspection?: SystemdStopInspection },
 ): ScopeRuntimeLauncher {
   const paths: ResolvedLauncherPaths = {
     stateRoot: assertTrustedAbsolutePath(input.stateRoot),
@@ -636,10 +645,11 @@ export function createSystemdScopeRuntimeLauncher(
     workerFile: assertTrustedAbsolutePath(input.workerFile),
     brokerSocket: assertTrustedAbsolutePath(input.brokerSocket),
     nodeBinary: assertTrustedAbsolutePath(input.nodeBinary ?? "/opt/matrix/runtime/node/bin/node"),
-    codexBinary: assertTrustedAbsolutePath(input.codexBinary ?? "/opt/matrix/runtime/node/bin/codex"),
+    codexBinary: assertTrustedAbsolutePath(input.codexBinary ?? SCOPE_RUNTIME_CODEX_EXECUTABLE),
     sandboxRoots: (input.sandboxRoots ?? []).map((root) => assertTrustedAbsolutePath(root)),
     botSandboxRoots: (input.botSandboxRoots ?? []).map((root) => assertTrustedAbsolutePath(root)),
     managedPiSandboxRoots: (input.managedPiSandboxRoots ?? []).map((root) => assertTrustedAbsolutePath(root)),
+    ...(input.managedPiProjectHome ? { managedPiProjectHome: assertTrustedAbsolutePath(input.managedPiProjectHome) } : {}),
     ...(input.botRuntimeDirectory ? { botRuntimeDirectory: assertTrustedAbsolutePath(input.botRuntimeDirectory) } : {}),
   };
   const runCommand = input.runCommand ?? defaultRunCommand;
@@ -757,20 +767,20 @@ export function createSystemdScopeRuntimeLauncher(
         const bot = isPiLaunch(request);
         const chatSources = bot ? undefined : await validateRuntimeSources(paths, request.adapterId, runCommand);
         const botSources = bot ? await validateBotRuntimeSources(paths) : undefined;
-        const sandboxProperties = request.sandbox
-          ? buildSandboxSystemdProperties(
-              request.sandbox,
-              await validateSandboxMountSources(request.sandbox, {
-                allowedRoots: bot
-                  ? request.profileId === SCOPE_RUNTIME_BOT_PROFILE_ID ? paths.botSandboxRoots : paths.managedPiSandboxRoots
-                  : paths.sandboxRoots,
-              }),
-            )
+        const mounts = request.sandbox
+          ? request.profileId === SCOPE_RUNTIME_MANAGED_PI_PROFILE_ID
+            ? await resolveManagedPiMountSources(request.sandbox, paths, runCommand)
+            : await validateSandboxMountSources(request.sandbox, {
+                allowedRoots: bot ? paths.botSandboxRoots : paths.sandboxRoots,
+              })
+          : undefined;
+        const sandboxProperties = request.sandbox && mounts
+          ? buildSandboxSystemdProperties(request.sandbox, mounts)
           : undefined;
         const common = { scopeRoot: root, brokerSocket: paths.brokerSocket, readinessFile, commandDirectory, nodeBinary: paths.nodeBinary };
         const args = botSources
           ? buildBotSystemdRunArgs(request, { ...common, botRuntimeDirectory: botSources.botRuntimeDirectory }, {
-              sandboxProperties: sandboxProperties ?? [],
+              sandboxProperties: sandboxProperties ?? [], workspaceIdentity: mounts?.workspaceIdentity,
             })
           : buildFixedSystemdRunArgs(request, { ...common, ...chatSources! }, sandboxProperties ? { sandboxProperties } : {});
         submitted = true;
@@ -800,25 +810,19 @@ export function createSystemdScopeRuntimeLauncher(
       }
       return runWorkerBotCommand(commandSocketPath(input.runtimeHandle), input);
     },
-    async stop(runtimeHandle: string): Promise<void> {
+    async stop(runtimeHandle: string, expectedGeneration?: string): Promise<void> {
       const handle = RuntimeHandleSchema.parse(runtimeHandle);
-      const name = unitName(handle);
-      try {
-        await runCommand("/usr/bin/systemctl", ["is-active", "--quiet", name]);
-        await runCommand("/usr/bin/systemctl", ["stop", name]);
-      } catch (error: unknown) {
-        if (!inactiveUnitError(error)) throw error;
-      }
-      try {
-        await runCommand("/usr/bin/systemctl", ["reset-failed", name]);
-      } catch (error: unknown) {
-        if (!inactiveUnitError(error)) {
-          console.warn("[scope-runtime] failed-unit cleanup unavailable:",
-            error instanceof Error ? error.name : "UnknownError");
-        }
-      }
-      const suffix = handle.slice("runtime_".length);
-      await rm(join(paths.stateRoot, "runtimes", suffix), { recursive: true, force: true });
+      const runtimeRoot = join(paths.stateRoot, "runtimes", handle.slice("runtime_".length));
+      await stopSystemdRuntime({
+        runtimeHandle: handle, expectedGeneration, runCommand, inspection: input.stopInspection,
+        async readProvenance() {
+          await assertPrivateDirectory(paths.stateRoot);
+          await assertPrivateDirectory(join(paths.stateRoot, "runtimes"));
+          await assertPrivateDirectory(runtimeRoot);
+          return readRuntimeProvenance(runtimeRoot, handle);
+        },
+      });
+      await rm(runtimeRoot, { recursive: true, force: true });
     },
   };
 }

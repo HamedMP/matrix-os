@@ -1,5 +1,8 @@
+import { MATRIX_PI_OPENAI_API_INSTANCE_ID, MATRIX_OPENAI_API_INSTANCE_ID, matrixOpenAiSelectionBinding, isMatrixOpenAiChatRoute, isMatrixOpenAiBotRoute } from "@matrix-os/contracts";
 import { canonicalProviderModelCanBeSelected, canonicalProviderAvailabilityReasonLabel, canonicalProviderFundingState, isLegacyMatrixSdkProvider, isChatgptPlanBotRoute, isChatgptPlanChatRoute, isMatrixAnthropicChatRoute, isMatrixAnthropicBotRoute, MATRIX_PI_ANTHROPIC_API_INSTANCE_ID, MATRIX_ANTHROPIC_API_INSTANCE_ID, sameMatrixAnthropicSelectionBinding, MATRIX_PI_CHATGPT_PLAN_INSTANCE_ID, sameChatgptPlanSelectionBinding } from "@matrix-os/contracts";
+import { chatHarnessLabel } from "./chat/project-conversations.js";
 import type {
+  CanonicalChatRun,
   CanonicalProviderCatalog,
   CanonicalProviderDriverKind,
   CanonicalProviderInstanceDescriptor,
@@ -75,6 +78,14 @@ export function canonicalChatSubscriptionSelectionMatches(
   instance: CanonicalProviderInstanceDescriptor | undefined,
   options?: CanonicalProviderChoice["selectedOptions"],
 ): boolean {
+  if (instance?.id === MATRIX_PI_OPENAI_API_INSTANCE_ID || instance?.id === MATRIX_OPENAI_API_INSTANCE_ID) {
+    const selected = matrixOpenAiSelectionBinding(options), current = matrixOpenAiSelectionBinding(instance.defaultSelection?.options);
+    return (isMatrixOpenAiChatRoute({ instanceId: instance.id, driverKind: instance.driverKind }) || isMatrixOpenAiBotRoute({ instanceId: instance.id, driverKind: instance.driverKind }))
+      && instance.defaultSelection?.instanceId === instance.id && !!selected && !!current
+      && selected.connectionRevision === current.connectionRevision && selected.credentialGeneration === current.credentialGeneration
+      && instance.options.length === 3 && options?.every(option => instance.options.some(descriptor => descriptor.id === option.id
+        && descriptor.kind === "enum" && descriptor.values?.some(value => value.value === option.value))) === true;
+  }
   if (instance?.id === MATRIX_PI_ANTHROPIC_API_INSTANCE_ID || instance?.id === MATRIX_ANTHROPIC_API_INSTANCE_ID) {
     return (isMatrixAnthropicChatRoute({ instanceId: instance.id, driverKind: instance.driverKind }) || isMatrixAnthropicBotRoute({ instanceId: instance.id, driverKind: instance.driverKind }))
       && instance.defaultSelection?.instanceId === instance.id
@@ -94,14 +105,15 @@ export function canonicalChatSubscriptionSelectionMatches(
 
 /** Personal subscription is an explicit source choice, never an automatic default. */
 export function canonicalProviderChoiceCanBeDefault(choice: { instanceId: string }): boolean {
-  return choice.instanceId !== MATRIX_PI_CHATGPT_PLAN_INSTANCE_ID && choice.instanceId !== MATRIX_PI_ANTHROPIC_API_INSTANCE_ID && choice.instanceId !== MATRIX_ANTHROPIC_API_INSTANCE_ID;
+  return choice.instanceId !== MATRIX_PI_OPENAI_API_INSTANCE_ID && choice.instanceId !== MATRIX_OPENAI_API_INSTANCE_ID && choice.instanceId !== MATRIX_PI_CHATGPT_PLAN_INSTANCE_ID && choice.instanceId !== MATRIX_PI_ANTHROPIC_API_INSTANCE_ID && choice.instanceId !== MATRIX_ANTHROPIC_API_INSTANCE_ID;
 }
 
-export function canonicalProviderAvailabilityLabel(instance: CanonicalProviderInstanceDescriptor): string {
+/** `now` is the caller's display clock (useLocalObservationExpiry), so a memoizing render recomputes on expiry. */
+export function canonicalProviderAvailabilityLabel(instance: CanonicalProviderInstanceDescriptor, now: number = Date.now()): string {
   if (isLegacyMatrixSdkProvider(instance)) return "Unavailable";
   const label = canonicalProviderAvailabilityReasonLabel(instance);
   return label === "Available" && (instance.driverKind === "codex" || instance.localObservation !== undefined)
-    ? codexLocalObservationLabel(instance.localObservation) : label;
+    ? codexLocalObservationLabel(instance.localObservation, now) : label;
 }
 
 /** Preserve a bound route while reporting why it cannot execute. */
@@ -114,10 +126,11 @@ export function canonicalProviderUnavailableSelectionLabel(instance?: CanonicalP
   return "Unavailable";
 }
 
-export function codexLocalObservationLabel(observation?: AiProviderLocalObservation): string {
+export function codexLocalObservationLabel(observation?: AiProviderLocalObservation, now: number = Date.now()): string {
+  // OpenCode's free models need no sign-in: nothing to verify, and no funding claim.
+  if (observation?.state === "not_required") return "Free · no sign-in needed";
   const checkedAt = observation?.checkedAt ? Date.parse(observation.checkedAt) : NaN;
   const staleAfter = observation?.staleAfter ? Date.parse(observation.staleAfter) : NaN;
-  const now = Date.now();
   if (!Number.isFinite(checkedAt) || !Number.isFinite(staleAfter)
     || checkedAt > now || staleAfter <= checkedAt) return "Access not verified";
   if (staleAfter <= now) return observation?.state === "present_unverified"
@@ -125,6 +138,24 @@ export function codexLocalObservationLabel(observation?: AiProviderLocalObservat
   if (observation?.state === "present_unverified") return "Local login found; access not verified";
   if (observation?.state === "absent") return "Local login missing";
   return "Access not verified";
+}
+
+/** The harness name the model picker shows for a provider instance. */
+export function canonicalProviderInstanceHarnessLabel(instance: Pick<CanonicalProviderInstanceDescriptor, "id" | "driverKind" | "displayName">): string {
+  const route = { instanceId: instance.id, driverKind: instance.driverKind };
+  const managedExecution = instance.driverKind === "matrix_pi" && instance.id === "matrix_pi_default";
+  if (managedExecution || isChatgptPlanChatRoute(route) || isMatrixOpenAiChatRoute(route) || isMatrixOpenAiBotRoute(route)
+    || isMatrixAnthropicChatRoute(route) || isMatrixAnthropicBotRoute(route)) return "Matrix AI";
+  return isChatgptPlanBotRoute(route) ? "ChatGPT subscription" : instance.displayName;
+}
+
+/** Names the harness that ran a Chat Run: the picker's name, else the bound harness name. */
+export function canonicalChatRunHarnessLabel(
+  run: Pick<CanonicalChatRun, "instanceId" | "driverKind">,
+  catalog: CanonicalProviderCatalog | null | undefined,
+): string | undefined {
+  const instance = catalog?.instances.find((candidate) => candidate.id === run.instanceId);
+  return instance ? canonicalProviderInstanceHarnessLabel(instance) : chatHarnessLabel(run.driverKind);
 }
 
 /** Bot configuration stays runnable-only; Chat may opt into managed model intent. */
@@ -137,10 +168,8 @@ export function deriveCanonicalProviderChoices(
     const interactionMode = instance.supports.interactionModes[0];
     const permissionMode = instance.supports.permissionModes[0];
     if (!interactionMode || !permissionMode) return [];
-    const managedExecution = instance.driverKind === "matrix_pi" && instance.id === "matrix_pi_default";
     const personalChat = isChatgptPlanChatRoute({ instanceId: instance.id, driverKind: instance.driverKind });
-    const apiPaid = isMatrixAnthropicChatRoute({ instanceId: instance.id, driverKind: instance.driverKind }) || isMatrixAnthropicBotRoute({ instanceId: instance.id, driverKind: instance.driverKind });
-    const harnessLabel = managedExecution || personalChat || apiPaid ? "Matrix AI" : isChatgptPlanBotRoute({ instanceId: instance.id, driverKind: instance.driverKind }) ? "ChatGPT subscription" : instance.displayName;
+    const harnessLabel = canonicalProviderInstanceHarnessLabel(instance);
     return instance.models.flatMap((model) => (allowUnavailableManagedModels
       ? canonicalProviderModelCanBeSelected(instance, model.id)
       : instance.availability === "available" && model.availability === "available") && canonicalChatSubscriptionSelectionMatches(instance, selectedOptionsFor(instance, model.id)) ? [{

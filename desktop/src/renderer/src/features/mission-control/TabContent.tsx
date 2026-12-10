@@ -1,5 +1,5 @@
 import { Sparkles } from "@renderer/lib/hugeicons";
-import { Component, type ErrorInfo, type ReactNode } from "react";
+import { Component, useContext, type ErrorInfo, type ReactNode } from "react";
 import { Button, EmptyState } from "../../design/primitives";
 import type { Tab } from "../../stores/tabs";
 import TaskWorkspace from "../workspace/TaskWorkspace";
@@ -9,13 +9,17 @@ import HomeTab from "./HomeTab";
 import AppLauncher from "../embeds/AppLauncher";
 import TerminalsTab from "../terminal/TerminalsTab";
 import EmbedHost from "../embeds/EmbedHost";
+import { tabEmbedPersistence } from "../embeds/tab-embed-persistence";
 import FilesWorkspace from "../files/FilesWorkspace";
 import WorkTab from "../work/WorkTab";
-import BrowserTab from "../browser/BrowserTab";
+import BrowserTab from "../browser/Ws9NativeBrowser";
 import DesktopEditorWorkspace from "../editor/DesktopEditorWorkspace";
 import NotesWorkspace from "../notes/NotesWorkspace";
 import DesktopChatCollaboration from "../chat/DesktopChatCollaboration";
 import { DesktopSharedTerminal } from "../terminal/DesktopSharedTerminal";
+import { StudioSurfacePane } from "../studio/StudioSurfacePane";
+import { StudioTerminalPanes } from "../studio/StudioTerminalPanes";
+import { InStudioPaneContext, StudioPaneControlsHostContext, StudioPaneFindRequestContext } from "../studio/studio-pane-context";
 
 export class TabErrorBoundary extends Component<{
   children: ReactNode;
@@ -55,6 +59,7 @@ export function TabPane({
   visualScale = 1,
   settingsSection,
   onSettingsSectionChange,
+  onSettingsClose,
 }: {
   tab: Tab;
   active: boolean;
@@ -63,12 +68,18 @@ export function TabPane({
   visualScale?: number;
   settingsSection?: SettingsSectionId;
   onSettingsSectionChange?: (section: SettingsSectionId) => void;
+  /** Studio's full-view Settings: its header × (same as Back to app). */
+  onSettingsClose?: () => void;
 }) {
+  // D42: a terminal hosted in Studio follows the app Light/Dark mode; Desktop and Canvas keep their look.
+  const inStudio = useContext(InStudioPaneContext);
+  const paneControlsHost = useContext(StudioPaneControlsHostContext);
+  const paneFindRequest = useContext(StudioPaneFindRequestContext);
   switch (tab.kind) {
     case "home":
       return <HomeTab active={active} layoutRevision={layoutRevision} visualScale={visualScale} />;
     case "browser":
-      return <BrowserTab active={active} layoutRevision={layoutRevision} visualScale={visualScale} />;
+      return <BrowserTab active={active} layoutRevision={layoutRevision} visualScale={visualScale} tabId={tab.id} />;
     case "work":
       return <WorkTab
         tabId={tab.id}
@@ -99,9 +110,9 @@ export function TabPane({
       return <WorkTab route="projects" active={active} visible={visible} />;
     case "app":
       return tab.sharedAppTarget
-        ? <EmbedHost kind="shared-app" target={tab.sharedAppTarget} active={active} visible={visible} layoutRevision={layoutRevision} visualScale={visualScale} />
+        ? <EmbedHost kind="shared-app" target={tab.sharedAppTarget} active={active} visible={visible} layoutRevision={layoutRevision} visualScale={visualScale} {...tabEmbedPersistence(tab.id)} />
         : tab.slug
-        ? <EmbedHost kind="app" slug={tab.slug} appIdentity={tab.appIdentity} active={active} visible={visible} layoutRevision={layoutRevision} visualScale={visualScale} />
+        ? <EmbedHost kind="app" slug={tab.slug} appIdentity={tab.appIdentity} active={active} visible={visible} layoutRevision={layoutRevision} visualScale={visualScale} {...tabEmbedPersistence(tab.id)} />
         : null;
     case "project":
       return <WorkTab route="project" projectSlug={tab.projectSlug} active={active} visible={visible} initialChatId={tab.chatId} initialChatTitle={tab.chatTitle} />;
@@ -110,13 +121,18 @@ export function TabPane({
     case "terminal":
       return tab.sharedScopeId
         ? <DesktopSharedTerminal scopeId={tab.sharedScopeId} />
+        : tab.sessionName && inStudio
+        // Studio hosts Herdr panes: ⌘D / ⌘⇧D split the tab with client-side panes (spec 2706).
+        ? <StudioTerminalPanes tabId={tab.id} sessionName={tab.sessionName} active={active} visualScale={visualScale} followAppTheme controlsHost={paneControlsHost} findRequest={paneFindRequest} />
         : tab.sessionName
         ? <TerminalView sessionName={tab.sessionName} active={active} visualScale={visualScale} />
         : null;
     case "settings":
-      return <SettingsView automaticCreditRefreshEnabled={visible} active={active && visible} section={settingsSection} onSectionChange={onSettingsSectionChange} />;
+      return <SettingsView automaticCreditRefreshEnabled={visible} active={active && visible} section={settingsSection} onSectionChange={onSettingsSectionChange} onClose={onSettingsClose} />;
     case "shared":
       return <DesktopChatCollaboration />;
+    case "studio":
+      return tab.studioRef ? <StudioSurfacePane tabId={tab.id} studioRef={tab.studioRef} active={active} /> : null;
     default:
       return null;
   }

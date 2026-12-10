@@ -2,23 +2,34 @@ import {CompanyDriveContextControl} from "./CompanyDriveContextControl";
 import { chatResourceKey, canAddChatMention, isChatMention, orderChatResources, chatSlashStatusMessage, filterCanonicalSlashEntries, matchChatSlashToken, ProjectSkillDraftChips, useProjectChatSlashSkills, useProjectSkillDraft, type ProjectChatSlashScope } from "@matrix-os/ui";
 import type {
   CanonicalChatResourceReference,
+  ChatFollowUpDraft,
   CanonicalProviderCatalog,
   CanonicalProviderInstanceDescriptor,
   CanonicalProviderSetupAction,
 } from "@matrix-os/contracts";
-import { ChatComposerAttachButton, ChatComposerOptionControls, ChatSpeechInputButton, ChatSpeechQuotaStatus, chatPermissionModeLabel, platformSpeechControlState, type ChatComposerOptionControl } from "@matrix-os/ui";
+import { ChatFollowUpEditor, useChatFollowUpDraft, ChatComposerAttachButton, ChatComposerOptionControls, ChatSpeechInputButton, ChatSpeechQuotaStatus, chatSpeechControlVisible, DictationUnavailableButton, chatPermissionModeLabel, studioPermissionModeLabel, platformSpeechControlState, type ChatComposerOptionControl } from "@matrix-os/ui";
+import { useDesktopPlanMode } from "./use-desktop-plan-mode";
+import { findEffortOption, parseBtwCommand, ReplyChip } from "@matrix-os/ui";
+import { Button, ChatComposerSelect, ComposerContextRow } from "@matrix-os/ui";
+import { CHAT_QUEUE_PLACEHOLDER, ChatSteerQueueSwitch, isSteerShortcut, useChatFollowUpMode } from "@matrix-os/ui";
+import { useDesktopStudioV2Chat } from "./use-desktop-studio-v2-chat";
+import { useDesktopChatDictation } from "./use-desktop-chat-dictation";
+import { ChatDictationEditorSlot, ChatDictationMicButton } from "@matrix-os/ui/chat/dictation";
 import * as Popover from "@radix-ui/react-popover";
+import { AtSign } from "lucide-react";
 import { Box, SquareTerminal } from "@renderer/lib/hugeicons";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { PromptInput } from "./elements/prompt-input";
 import { ComposerPromptEditor, type ComposerPromptEditorHandle } from "./ComposerPromptEditor";
 import { ResourceRows } from "./ComposerResourceRows";
+import { ComposerMentionActions, type ComposerMentionAction } from "./ComposerMentionActions";
 import {
   listCanonicalSlashEntries,
   updateCanonicalComposerOption,
   type CanonicalComposerSelection,
 } from "./canonical-composer-state";
 import { ProviderModelPicker } from "./ProviderModelPicker";
+import { DesktopRunOnControl } from "./DesktopRunOnControl";
 import { ComposerReferenceTokenRow } from "./ComposerReferenceTokenRow";
 import {
   buildSharedChatComposerSubmission,
@@ -27,8 +38,11 @@ import {
 } from "./composer-reference-tokens";
 import { useConnectedDesktopSpeechInput } from "./DesktopSpeechInputControl";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
+import { useConnectedComputerLabel } from "../files/use-active-computer-label";
 
 export type { ComposerReferenceToken, SharedChatComposerSubmission } from "./composer-reference-tokens";
+
+const DEFAULT_PLACEHOLDER = "How can I help you today?";
 
 export function supportsNativeFileAttachments(
   instance: CanonicalProviderInstanceDescriptor | undefined,
@@ -96,20 +110,24 @@ function SuggestionMenu({
 
 export function SharedChatComposer({
   permissionModeRequest = 0,
+  modelPickerRequest = 0,
   value,
   onChange,
   draftScopeKey,
+  followUp,
   projectSlashScope,
   projectSkillSubmitEnabled = true,
+  setupAnswer = false,
   referenceTokens = [],
   onReferenceTokensChange,
   onAgentMention,
+  mentionActions,
   onSubmit,
   onAbort,
   busy,
   submitWhileBusy = false,
   disabled = false,
-  placeholder = "How can I help you today?",
+  placeholder = DEFAULT_PLACEHOLDER,
   ariaLabel = "Message chat",
   catalog,
   selection,
@@ -125,6 +143,7 @@ export function SharedChatComposer({
   onNewChat,
   attachments,
   leadingControls,
+  studioBranch,
   footer,
   runActions,
   canSubmit,
@@ -135,17 +154,30 @@ export function SharedChatComposer({
   menuSide = "top",
   layout = "default",
   speech,
+  planApprovable = false,
+  planApproveRequest,
+  chatStarted = false,
+  chatId = null,
+  memorySwitch,
+  btw,
+  midRun,
 }: {
   permissionModeRequest?: number;
+  /** Bumping this opens the model and provider picker. */
+  modelPickerRequest?: number;
   value: string;
   onChange: (value: string) => void;
   draftScopeKey?: string;
+  followUp?: ChatFollowUpDraft;
   projectSlashScope?: ProjectChatSlashScope;
   projectSkillSubmitEnabled?: boolean;
+  setupAnswer?: boolean;
   referenceTokens?: ComposerReferenceToken[];
   onReferenceTokensChange?: (tokens: ComposerReferenceToken[]) => void;
   onAgentMention?: (resource: CanonicalChatResourceReference, text: string, insertLegacy: () => void) => boolean;
-  onSubmit: (submission: SharedChatComposerSubmission) => void;
+  mentionActions?: readonly ComposerMentionAction[];
+  /** May return the submission's promise; Plan approval waits for it before switching to Act mode. */
+  onSubmit: (submission: SharedChatComposerSubmission) => void | Promise<unknown>;
   onAbort?: () => void;
   busy: boolean;
   submitWhileBusy?: boolean;
@@ -170,6 +202,7 @@ export function SharedChatComposer({
   providerCatalogLoading?: boolean;
   attachments?: ReactNode;
   leadingControls?: ReactNode;
+  studioBranch?: string;
   footer?: ReactNode;
   runActions?: ReactNode;
   canSubmit?: boolean;
@@ -180,13 +213,61 @@ export function SharedChatComposer({
   menuSide?: "top" | "bottom";
   layout?: "default" | "narrow";
   speech?: { scopeKey: string; onDraft: (text: string) => void };
+  /** WS-5 Plan mode: a plan reply is waiting for approval (last message is the agent's, no run active). */
+  planApprovable?: boolean;
+  /** Set by a host that mounts Studio's Plan card (Figma 83.5): bumping it approves, and the composer drops its own Approve button. */
+  planApproveRequest?: number;
+  /** The chat has messages: Run on (Figma 93.5) keeps it on its computer. */
+  chatStarted?: boolean;
+  /** The open chat, so a Plan approval that settles after a chat switch never changes the next chat. */
+  chatId?: string | null;
+  /** WS-5 "Remember this chat" switch, built by the host that knows the chat. */
+  memorySwitch?: ReactNode;
+  /** WS-5 A5: `/btw <question>` goes to the side chat instead of the main chat. */
+  btw?: { onBtw(question: string): void; sheet: ReactNode; reply?: { messageId: string; label: string; clear(): void } | null } | null;
+  /**
+   * Set while a run is active and the composer queues (Figma 5.12): Studio shows the Steer/Queue switch, ↵ queues and
+   * ⌘↵ submits with `steerActiveRun`, only when `steerAvailable` (the run takes same-run steering).
+   */
+  midRun?: { steerAvailable: boolean };
 }) {
   const [dismissedSuggestionKey, setDismissedSuggestionKey] = useState<string | null>(null);
   const anchorRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<ComposerPromptEditorHandle>(null);
   const [cursor, setCursor] = useState(value.length);
   const speechDraft = useConnectedDesktopSpeechInput(speech);
-  const speechActive = speechDraft ? platformSpeechControlState(speechDraft).active : false;
+  const studioChat = useDesktopStudioV2Chat() === true;
+  const dictation = useDesktopChatDictation({ studioChat: studioChat && !setupAnswer, disabled, editorRef });
+  const speechActive = (speechDraft ? platformSpeechControlState(speechDraft).active : false) || Boolean(dictation?.active);
+  const computerLabel = useConnectedComputerLabel(studioChat);
+  const midRunActive = studioChat && !setupAnswer && Boolean(midRun);
+  const steerAvailable = Boolean(midRun?.steerAvailable);
+  const followUpMode = useChatFollowUpMode({ running: midRunActive, steerAvailable });
+  const composerPlaceholder = midRunActive ? CHAT_QUEUE_PLACEHOLDER
+    : studioChat && placeholder === DEFAULT_PLACEHOLDER
+    ? "Ask anything. @ files, / commands"
+    : placeholder;
+  const currentValue = useRef(value);
+  useLayoutEffect(() => { currentValue.current = value; });
+  const submitOrBtw = (submission: SharedChatComposerSubmission) => {
+    const question = btw ? parseBtwCommand(submission.text) : null;
+    if (btw && question !== null) { btw.onBtw(question); onChange(""); return; }
+    const reply = btw?.reply;
+    if (reply) {
+      // Keep the reply target until the send settles: a failed send restores the draft, and the reply with it.
+      const sent = onSubmit({ ...submission, replyToMessageId: reply.messageId });
+      void Promise.resolve(sent).catch((error: unknown) => {
+        console.warn("[chat] Reply send failed:", error instanceof Error ? error.name : "UnknownError");
+      }).finally(() => {
+        // A failed send restores exactly the sent text: keep the reply then. Anything else (sent, or a new draft) clears it.
+        if (currentValue.current.trim() !== submission.text.trim() || !submission.text.trim()) reply.clear();
+      });
+      return;
+    }
+    onSubmit(submission);
+  };
+  const planControl = useDesktopPlanMode({ catalog, selection, chatId, onSelectionChange, onSubmit, canApprove: planApprovable && !busy, draftEmpty: !value.trim(),
+    ...(planApproveRequest === undefined ? {} : { approveRequest: planApproveRequest, approveButton: false }) });
   const lastEditorValueRef = useRef(value);
   const lastObservedValueRef = useRef(value);
   useEffect(() => {
@@ -197,14 +278,20 @@ export function SharedChatComposer({
   const instance = catalog.instances.find((candidate) => candidate.id === selection?.instanceId);
   const driveContextEnabled = !automaticRouting && instance?.supports.resources.includes("organization_drive") === true;
   const selectedResources = referenceTokens.flatMap(token => token.type === "resource" ? [token.resource] : []);
-  const blockedDriveContext = selectedResources.some(resource => resource.kind === "organization_drive") && !driveContextEnabled;
+  const blockedDriveContext = !setupAnswer && selectedResources.some(resource => resource.kind === "organization_drive") && !driveContextEnabled;
+  const waitingForProvider = providerCatalogLoading && !setupAnswer;
   const valueBeforeCursor = value.slice(0, cursor);
-  const slashMatch = matchChatSlashToken(value, cursor);
-  const resourceMatch = valueBeforeCursor.match(/(?:^|\s)@([^\s]*)$/);
+  const slashMatch = setupAnswer ? null : matchChatSlashToken(value, cursor);
+  const resourceMatch = setupAnswer ? null : valueBeforeCursor.match(/(?:^|\s)@([^\s]*)$/);
   const slashQuery = slashMatch?.query ?? null;
   const resourceQuery = resourceMatch?.[1]?.toLocaleLowerCase() ?? null;
   const skillBinding = JSON.stringify([draftScopeKey, projectSlashScope?.scope, projectSlashScope?.projectId, Boolean(projectSlashScope?.read), instance?.id]);
   const projectSkillDraft = useProjectSkillDraft(skillBinding);
+  const suggestion = useChatFollowUpDraft(followUp, draftScopeKey ?? "",
+    !disabled && !busy && !setupAnswer && !waitingForProvider && !speechActive
+      && !value && !referenceTokens.length && !projectSkillDraft.paths.length
+      && (maxLength === undefined || (followUp?.text.length ?? 0) <= maxLength),
+    text => editorRef.current?.insertTextIfEmpty(text) ?? false);
   const suggestionKey = slashQuery !== null
     ? `slash:${skillBinding}:${slashMatch?.start ?? 0}:${slashMatch?.token ?? ""}`
     : resourceQuery !== null
@@ -213,6 +300,17 @@ export function SharedChatComposer({
   const suggestionDismissed = suggestionKey !== null && suggestionKey === dismissedSuggestionKey;
   const slashMenuOpen = slashQuery !== null && !suggestionDismissed;
   const resourceMenuOpen = resourceQuery !== null && !suggestionDismissed;
+  const openResourcePicker = () => {
+    setDismissedSuggestionKey(null);
+    if (resourceQuery !== null) {
+      editorRef.current?.focus();
+      return;
+    }
+    const trigger = valueBeforeCursor && !/\s$/.test(valueBeforeCursor) ? " @" : "@";
+    if (maxLength === undefined || value.length + trigger.length <= maxLength) {
+      editorRef.current?.insertText(trigger, cursor);
+    }
+  };
   useEffect(() => {
     if (suggestionKey === null) setDismissedSuggestionKey(null);
   }, [suggestionKey]);
@@ -220,7 +318,7 @@ export function SharedChatComposer({
   const slashLoading = providerCatalogLoading || projectSkills.loading;
   const slashEntries = listCanonicalSlashEntries(instance, projectSkills.catalog);
   const draftCanSubmit = canSubmit ?? (value.trim().length > 0 || referenceTokens.length > 0);
-  const canSendProjectSkill = Boolean(projectSkillSubmitEnabled && projectSkillDraft.paths.length && projectSlashScope?.read);
+  const canSendProjectSkill = Boolean(!setupAnswer && projectSkillSubmitEnabled && projectSkillDraft.paths.length && projectSlashScope?.read);
   const canAttach = Boolean(onAttach && (attachmentsEnabled ?? supportsNativeFileAttachments(instance)));
   const [remoteResources, setRemoteResources] = useState<CanonicalChatResourceReference[]>([]);
   useEffect(() => {
@@ -248,10 +346,19 @@ export function SharedChatComposer({
     .filter((resource) => !isChatMention(resource) || canAddChatMention(referenceTokens.flatMap((token) => token.type === "resource" ? [token.resource] : []), resource));
   const filteredResources = resourceQuery === null ? [] : availableResources
     .filter((resource) => resource.label.toLocaleLowerCase().includes(resourceQuery));
+  const queryToken = resourceQuery === null ? null : `@${resourceMatch?.[1] ?? ""}`;
+  const canUseMacActions = !referenceTokens.length && !disabled && !busy && !speechActive && !projectSkillDraft.paths.length;
+  const filteredMentionActions = resourceQuery !== null && canUseMacActions
+    ? (mentionActions ?? []).filter(action => (action.consumeTrigger || value.trim() === queryToken)
+      && `${action.label} ${action.keywords}`.toLowerCase().includes(resourceQuery))
+    : [];
+  const filteredNativeSkills = slashQuery !== null && canUseMacActions
+    ? (mentionActions ?? []).filter(action => action.slashCommand?.includes(slashQuery))
+    : [];
   const suggestionCount = slashMenuOpen
-    ? filteredSlashEntries.length
+    ? filteredNativeSkills.length + filteredSlashEntries.length
     : resourceMenuOpen
-      ? filteredResources.length + (canAttach ? 1 : 0)
+      ? filteredMentionActions.length + filteredResources.length + (canAttach ? 1 : 0)
       : 0;
   const [suggestionIndex, setSuggestionIndex] = useState(0);
   const activeSuggestionIndex = Math.min(suggestionIndex, Math.max(0, suggestionCount - 1));
@@ -269,9 +376,30 @@ export function SharedChatComposer({
       projectSkill: { projectId: projectSlashScope.projectId, isCurrent: projectSkillDraft.isCurrent, onAccepted: projectSkillDraft.clear },
     };
   };
+  const applyNativeAction = (action: ComposerMentionAction, trigger: string | null, end: number) => {
+    const current = editorRef.current?.readValue();
+    if (!current || current.value !== value || current.tokens.length) return;
+    setDismissedSuggestionKey(suggestionKey);
+    if (action.consumeTrigger && trigger) {
+      editorRef.current?.removeTrigger(trigger, end);
+      const remaining = editorRef.current?.readValue().value;
+      if (remaining !== undefined && remaining !== current.value) {
+        if (!remaining.trim() && action.defaultDraft) onChange(action.defaultDraft);
+        action.select(current.value, remaining);
+      }
+    } else {
+      action.select(current.value);
+    }
+  };
   const applySuggestion = (index: number) => {
     if (slashQuery !== null) {
-      const entry = filteredSlashEntries[index];
+      const skill = filteredNativeSkills[index];
+      if (skill && slashMatch) {
+        const suffix = value.slice(slashMatch.end).match(/^[a-z0-9_.-]*/i)?.[0] ?? "";
+        applyNativeAction(skill, slashMatch.token + suffix, slashMatch.end + suffix.length);
+        return;
+      }
+      const entry = filteredSlashEntries[index - filteredNativeSkills.length];
       if (entry) {
         if (entry.kind === "project_skill") {
           if (!slashMatch || !projectSkillDraft.select(entry.path)) return;
@@ -294,12 +422,18 @@ export function SharedChatComposer({
       }
       return;
     }
-    if (resourceQuery !== null && canAttach && index === 0) {
+    const action = filteredMentionActions[index];
+    if (resourceMenuOpen && action) {
+      applyNativeAction(action, queryToken, cursor);
+      return;
+    }
+    const resourceIndex = index - filteredMentionActions.length;
+    if (resourceQuery !== null && canAttach && resourceIndex === 0) {
       setDismissedSuggestionKey(suggestionKey);
       onAttach?.();
       return;
     }
-    const resource = filteredResources[index - (canAttach ? 1 : 0)];
+    const resource = filteredResources[resourceIndex - (canAttach ? 1 : 0)];
     if (resourceQuery !== null && resource) {
       // Keep keyboard behavior deterministic after mouse or Enter selection:
       // the next Enter belongs to the composer, not the stale resource menu.
@@ -310,8 +444,10 @@ export function SharedChatComposer({
       if (!onAgentMention?.(resource, text.trimEnd(), insert)) insert();
     }
   };
+  const readyToSend = () => !slashMenuOpen && !resourceMenuOpen && !disabled && !speechActive && !blockedDriveContext
+    && (draftCanSubmit || canSendProjectSkill) && !waitingForProvider;
   const onSuggestionKeyDown = (
-    event: Pick<globalThis.KeyboardEvent, "key" | "shiftKey" | "preventDefault">,
+    event: Pick<globalThis.KeyboardEvent, "key" | "shiftKey" | "metaKey" | "ctrlKey" | "altKey" | "preventDefault">,
   ): boolean => {
     if (event.key === "Escape" && (slashMenuOpen || resourceMenuOpen)) {
       event.preventDefault();
@@ -319,18 +455,17 @@ export function SharedChatComposer({
       return true;
     }
     if (suggestionCount === 0) {
+      // Figma 5.12: while a run is active ⌘↵ is Steer now and never sends a new turn; a run that can't take
+      // same-run steering gets nothing. A waiting approval has already taken ⌘↵ in the capture phase.
+      if (midRunActive && isSteerShortcut(event)) {
+        event.preventDefault();
+        if (steerAvailable && readyToSend()) submitOrBtw({ ...currentSubmission(), steerActiveRun: true });
+        return true;
+      }
       if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault();
-        if (
-          !slashMenuOpen
-          && !resourceMenuOpen
-          && !disabled
-          && !speechActive
-          && !blockedDriveContext
-          && (draftCanSubmit || canSendProjectSkill)
-        ) {
-          if (!providerCatalogLoading) onSubmit(currentSubmission());
-        }
+        // While a run is active ↵ queues, or steers once Steer now is picked in the switch.
+        if (readyToSend()) submitOrBtw(followUpMode.sendSteers ? { ...currentSubmission(), steerActiveRun: true } : currentSubmission());
         return true;
       }
       return false;
@@ -358,24 +493,35 @@ export function SharedChatComposer({
   const composerOptions = selection
     ? instance?.options.filter((option) => option.placement === "composer") ?? []
     : [];
+  // Studio v2 (3034:335/346): effort moves from the toolbar into the model menu.
+  const effortOption = studioChat && selection ? findEffortOption(composerOptions) : undefined;
+  const effortValue = effortOption && selection ? String(selectedOptionValue(selection, effortOption.id) ?? effortOption.values?.[0]?.value ?? "") : "";
+  const effortChoices = (effortOption?.values ?? []).map((candidate) => ({ value: candidate.value, label: candidate.label }));
+  const pickerStudio = studioChat ? {
+    ...(effortValue ? { effortLabel: effortChoices.find((choice) => choice.value === effortValue)?.label ?? effortValue } : {}),
+    ...(effortOption && selection ? { effort: { value: effortValue, options: effortChoices,
+      onChange: (next: string) => onSelectionChange(updateCanonicalComposerOption(catalog, selection, effortOption.id, next)) } } : {}),
+    ...(computerLabel ? { computerLabel } : {}),
+  } : undefined;
+  const permissionControl: ChatComposerOptionControl | undefined = selection ? {
+    id: "permission-mode",
+    label: "Permission mode",
+    value: selection.permissionMode,
+    options: (instance?.supports.permissionModes ?? []).map((mode) => ({ value: mode, label: chatPermissionModeLabel(mode) })),
+    openRequest: permissionModeRequest,
+    onChange: (permissionMode) => onSelectionChange({ ...selection, permissionMode }),
+  } : undefined;
   const optionControls: ChatComposerOptionControl[] = selection ? [
-    ...composerOptions.flatMap((option) => option.kind === "enum" ? [{
+    ...composerOptions.flatMap((option) => option.kind === "enum" && option.id !== effortOption?.id ? [{
       id: option.id,
       label: option.label,
       value: String(selectedOptionValue(selection, option.id) ?? option.values?.[0]?.value ?? ""),
       options: (option.values ?? []).map((candidate) => ({ value: candidate.value, label: candidate.label })),
       onChange: (next: string) => onSelectionChange(updateCanonicalComposerOption(catalog, selection, option.id, next)),
     }] : []),
-    {
-      id: "permission-mode",
-      label: "Permission mode",
-      value: selection.permissionMode,
-      options: (instance?.supports.permissionModes ?? []).map((mode) => ({ value: mode, label: chatPermissionModeLabel(mode) })),
-      openRequest: permissionModeRequest,
-      onChange: (permissionMode: string) => onSelectionChange({ ...selection, permissionMode }),
-    },
+    ...(!studioChat && permissionControl ? [permissionControl] : []),
   ] : [];
-  const showResourceSuggestions = resourceMenuOpen && (canAttach || filteredResources.length > 0);
+  const showResourceSuggestions = resourceMenuOpen && (canAttach || filteredResources.length > 0 || filteredMentionActions.length > 0);
   const suggestionMenuOpen = slashMenuOpen || showResourceSuggestions;
   const suggestionSessionOpen = slashMenuOpen || resourceMenuOpen;
   const dismissSuggestion = useEffectEvent(() => setDismissedSuggestionKey(suggestionKey));
@@ -412,21 +558,22 @@ export function SharedChatComposer({
     };
   }, [searchingWithoutMenu]);
   const composer = (
-    <Popover.Anchor ref={anchorRef} className="matrix-chat-composer relative @container/chat-composer" data-slot="shared-chat-composer">
+    <Popover.Anchor ref={anchorRef} className="matrix-chat-composer relative @container/chat-composer" data-slot="shared-chat-composer" data-project-setup-answer={setupAnswer || undefined} data-studio-chat={studioChat || undefined}>
       {slashMenuOpen ? (
         <SuggestionMenu label="Skills and commands" menuSide={menuSide} anchorRef={anchorRef}>
           <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-[0.14em]" style={{ color: "var(--text-tertiary)" }}>
             {projectSkills.catalog ? "Project skills & commands" : "Skills & commands"}
           </p>
-          {!filteredSlashEntries.length ? <p role="status" className="px-2 py-2 text-xs" style={{color:"var(--text-secondary)"}}>{chatSlashStatusMessage({loading:slashLoading,instance,entryCount:slashEntries.length,projectSkills:projectSkills.catalog})}</p> : null}
+          {!filteredSlashEntries.length && !filteredNativeSkills.length ? <p role="status" className="px-2 py-2 text-xs" style={{color:"var(--text-secondary)"}}>{chatSlashStatusMessage({loading:slashLoading,instance,entryCount:slashEntries.length,projectSkills:projectSkills.catalog})}</p> : null}
+          <ComposerMentionActions actions={filteredNativeSkills} selectedIndex={activeSuggestionIndex} onSelect={applySuggestion} />
           {filteredSlashEntries.map((entry, index) => (
             <button
               key={`${entry.kind}:${entry.id}`}
               type="button"
               role="option"
-              aria-selected={activeSuggestionIndex === index}
+              aria-selected={activeSuggestionIndex === index + filteredNativeSkills.length}
               className="grid min-h-10 w-full grid-cols-[1rem_minmax(12rem,16rem)_minmax(0,1fr)] items-center gap-2 rounded-lg px-2 text-left hover:bg-[var(--bg-hover)] aria-selected:bg-[var(--bg-hover)]"
-              onClick={() => applySuggestion(index)}
+              onClick={() => applySuggestion(index + filteredNativeSkills.length)}
             >
               <span data-slot="skill-command-icon" className="flex items-center justify-center" style={{ color: "var(--text-tertiary)" }}>
                 {entry.kind !== "command" ? <Box size={15} aria-hidden /> : <SquareTerminal size={15} aria-hidden />}
@@ -439,11 +586,12 @@ export function SharedChatComposer({
       ) : showResourceSuggestions ? (
         <SuggestionMenu label="Add" menuSide={menuSide} anchorRef={anchorRef}>
           <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-[0.14em]" style={{ color: "var(--text-tertiary)" }}>Add</p>
+          <ComposerMentionActions actions={filteredMentionActions} selectedIndex={activeSuggestionIndex} onSelect={applySuggestion} />
           <ResourceRows
             role="option"
             canAttach={canAttach}
             resources={filteredResources}
-            selectedIndex={activeSuggestionIndex}
+            selectedIndex={activeSuggestionIndex - filteredMentionActions.length}
             onAttach={() => onAttach?.()}
             onResource={insertResource}
           />
@@ -456,59 +604,69 @@ export function SharedChatComposer({
         onSubmit={() => {
           if (!blockedDriveContext && !speechActive) {
             const submission = currentSubmission();
-            if (!providerCatalogLoading) onSubmit(submission);
+            if (!waitingForProvider) submitOrBtw(submission);
           }
         }}
         onAbort={onAbort}
         busy={busy}
-        submitWhileBusy={submitWhileBusy}
+        /* Figma 5.12: the round action stays Stop for the whole run in Studio; ↵ and ⌘↵ queue or steer the draft. */
+        submitWhileBusy={submitWhileBusy && !midRunActive}
         disabled={disabled}
-        canSubmit={!providerCatalogLoading && !blockedDriveContext && !speechActive && !disabled && (draftCanSubmit || canSendProjectSkill)}
+        canSubmit={!waitingForProvider && !blockedDriveContext && !speechActive && !disabled && (draftCanSubmit || canSendProjectSkill)}
         autoFocus={autoFocus}
         focusRequestId={focusRequestId}
         layout={layout}
+        sendInline={dictation?.active}
         maxLength={maxLength}
-        placeholder={placeholder}
+        placeholder={composerPlaceholder}
         ariaLabel={ariaLabel}
-        editor={(
-          <ComposerPromptEditor
-            ref={editorRef}
-            value={value}
-            tokens={referenceTokens}
-            onChange={(nextValue, nextTokens, nextCursor) => {
-              lastEditorValueRef.current = nextValue;
-              setCursor(nextCursor);
-              onChange(nextValue);
-              onReferenceTokensChange?.(nextTokens);
-            }}
-            onKeyDown={onSuggestionKeyDown}
-            placeholder={placeholder}
-            ariaLabel={ariaLabel}
-            disabled={disabled}
-            maxLength={maxLength}
-            autoFocus={autoFocus}
-            focusRequestId={focusRequestId}
-          />
-        )}
-        attachments={attachments || projectSkillDraft.paths.length ? (
+        editor={(<ChatDictationEditorSlot dictation={dictation}>
+          <ChatFollowUpEditor suggestion={suggestion}>
+            <ComposerPromptEditor
+              ref={editorRef}
+              value={value}
+              tokens={referenceTokens}
+              onChange={(nextValue, nextTokens, nextCursor) => {
+                lastEditorValueRef.current = nextValue;
+                setCursor(nextCursor);
+                onChange(nextValue);
+                onReferenceTokensChange?.(nextTokens);
+              }}
+              onKeyDown={onSuggestionKeyDown}
+              placeholder={suggestion ? "" : composerPlaceholder}
+              ariaLabel={ariaLabel}
+              disabled={disabled}
+              maxLength={maxLength}
+              autoFocus={autoFocus}
+              focusRequestId={focusRequestId}
+            />
+          </ChatFollowUpEditor>
+        </ChatDictationEditorSlot>)}
+        attachments={attachments || projectSkillDraft.paths.length || btw?.reply ? (
           <>
+            {btw?.reply ? <div className="pt-2"><ReplyChip label={btw.reply.label} onClear={btw.reply.clear} /></div> : null}
             {projectSkillDraft.paths.length ? <div className="px-4 pt-3">
               <ProjectSkillDraftChips paths={projectSkillDraft.paths} onRemove={projectSkillDraft.remove} />
             </div> : null}
             {attachments ? <ComposerReferenceTokenRow tokens={[]} attachments={attachments} /> : null}
           </>
         ) : null}
-        footer={footer}
+        footer={footer || btw?.sheet ? <>{footer}{btw?.sheet}</> : undefined}
         status={speechDraft ? <ChatSpeechQuotaStatus speech={speechDraft} /> : undefined}
-        controls={(
+        controls={dictation?.active ? null : (
           <>
-            {canAttach ? <ChatComposerAttachButton disabled={disabled} onClick={() => onAttach?.()} /> : null}
-            {leadingControls}
+            {canAttach || (studioChat && onAttach) ? <ChatComposerAttachButton studio={studioChat} disabled={disabled || !canAttach}
+              title={canAttach ? undefined : selection ? "Attachments are unavailable in this chat" : "Choose a model to attach files"}
+              onClick={() => onAttach?.()} /> : null}
+            {studioChat && !setupAnswer ? <Button type="button" tone="studio" variant="ghost" size="icon" aria-label="Add context" title="Add context"
+              className="size-7 px-0" disabled={disabled || !(canAttach || availableResources.length || resourceSearch || mentionActions?.length)}
+              onClick={openResourcePicker}><AtSign size={15} aria-hidden /></Button> : null}
+            {studioChat ? null : leadingControls}
           </>
         )}
-        trailingControls={(
+        trailingControls={dictation?.active ? null : (
           <>
-            {speechDraft ? <ChatSpeechInputButton speech={speechDraft} disabled={disabled || busy} /> : null}
+            {!studioChat && speechDraft ? <ChatSpeechInputButton speech={speechDraft} disabled={disabled || busy} /> : null}
             {runActions}
             {automaticRouting ? botControls : <ProviderModelPicker
               catalog={catalog}
@@ -520,12 +678,26 @@ export function SharedChatComposer({
               menuSide={menuSide}
               onSetupAction={onProviderSetup}
               onNewChat={onNewChat}
+              openRequest={modelPickerRequest}
               onChange={onSelectionChange}
+              {...(pickerStudio ? { studio: pickerStudio } : {})}
             />}
             <ChatComposerOptionControls controls={optionControls} openRequest={permissionModeRequest} menuSide={menuSide} />
+            {planControl}
+            {memorySwitch}
+            {dictation ? <ChatDictationMicButton dictation={dictation} disabled={disabled || busy} />
+              : studioChat ? speechDraft && chatSpeechControlVisible(speechDraft)
+              ? <ChatSpeechInputButton speech={speechDraft} disabled={disabled || busy} /> : <DictationUnavailableButton /> : null}
           </>
         )}
       />
+      {studioChat ? <ComposerContextRow branch={studioBranch} computerLabel={computerLabel} projectControl={leadingControls}
+        computerControl={<DesktopRunOnControl chatStarted={chatStarted} catalog={catalog} menuSide={menuSide} {...(computerLabel ? { currentLabel: computerLabel } : {})} />}
+        permissionLabel={permissionControl && studioPermissionModeLabel(permissionControl.value)}
+        permissionControl={permissionControl && permissionControl.options.length > 1 ? <ChatComposerSelect
+          openRequest={permissionControl.openRequest} label={permissionControl.label} value={permissionControl.value}
+          options={permissionControl.options} menuSide={menuSide} onChange={permissionControl.onChange} /> : undefined} /> : null}
+      {midRunActive ? <ChatSteerQueueSwitch mode={followUpMode.mode} onModeChange={followUpMode.setMode} steerAvailable={steerAvailable} /> : null}
     </Popover.Anchor>
   );
   return (

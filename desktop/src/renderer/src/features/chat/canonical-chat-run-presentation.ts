@@ -1,9 +1,9 @@
 import { RoutineActionIdSchema } from "@matrix-os/contracts";
-import { projectChatSubagent, canonicalChatToolDetail, canonicalChatToolActivityState, canonicalReviewedAgentFailure } from "@matrix-os/contracts";
+import { projectChatSubagent, canonicalChatToolDetail, canonicalChatToolActivityState } from "@matrix-os/contracts";
 import type { CanonicalChatRun, CanonicalChatRunActivity } from "@matrix-os/contracts";
-import { canonicalChatSafeFailureReason } from "@matrix-os/ui";
+import { canonicalChatFailurePresentation } from "@matrix-os/ui";
 import type {
-  ConversationActivityGroupPresentation, ConversationActivityPresentation, ConversationMessagePresentation,
+  ConversationActionPresentation, ConversationActivityGroupPresentation, ConversationActivityPresentation, ConversationMessagePresentation,
   ConversationNoticePresentation, ConversationRequestPresentation, ConversationWorkPresentation,
 } from "../../components/conversation/presentation";
 const MAX_RUN_ACTIVITY_PROJECTIONS = 500;
@@ -116,6 +116,7 @@ export function runPresentation(
   hasFinalAssistantMessage: boolean,
   turnId: string,
   allowRetry: boolean,
+  harnessLabel?: string,
 ): {
   work: ConversationWorkPresentation[];
   streamingFinal?: ConversationMessagePresentation;
@@ -147,6 +148,8 @@ export function runPresentation(
   const activityOrder: Array<{
     type: "tool" | "agent";
     id: string;
+    /** The step's first event, so a step seen only as its completion gets no end time. */
+    firstEventId: string;
     occurredAt: string;
     sequence?: number;
   }> = [];
@@ -162,6 +165,7 @@ export function runPresentation(
         activityOrder.push({
           type: "tool",
           id: activity.toolCallId,
+          firstEventId: activity.id,
           occurredAt: activity.occurredAt,
           ...(activity.sequence !== undefined ? { sequence: activity.sequence } : {}),
         });
@@ -173,6 +177,7 @@ export function runPresentation(
         activityOrder.push({
           type: "agent",
           id: activity.activityId,
+          firstEventId: activity.id,
           occurredAt: activity.occurredAt,
           ...(activity.sequence !== undefined ? { sequence: activity.sequence } : {}),
         });
@@ -239,11 +244,15 @@ export function runPresentation(
   }
 
   const activityGroups: ConversationActivityGroupPresentation[] = [];
+  // Step times for the 3b.3 row duration: first event, and the last one once the step settled.
+  const stepTiming = (entry: { firstEventId: string; occurredAt: string }, last: { id: string; occurredAt: string }, state: ConversationActivityPresentation["state"]) =>
+    ({ startedAt: entry.occurredAt, ...(state !== "running" && last.id !== entry.firstEventId ? { endedAt: last.occurredAt } : {}) });
   for (const entry of activityOrder) {
     if (entry.type === "agent") {
       const activity = agentActivities.get(entry.id);
       if (!activity) continue;
       const detail = canonicalChatToolDetail(activity.detail ?? activity.summary, toolOutput.get(activity.activityId), activity.previewKind === "command" ? activity.preview : undefined);
+      const state = canonicalChatToolActivityState(run, activity.status);
       activityGroups.push({
         kind: "activity-group",
         id: `${run.id}:activities:${activity.subagent ? activity.activityId : activity.id}`,
@@ -252,8 +261,10 @@ export function runPresentation(
         activities: [{
           id: activity.subagent ? activity.activityId : activity.id,
           kind: activity.kind,
-          state: canonicalChatToolActivityState(run, activity.status),
+          state,
           label: activity.label,
+          // A typed step is one row updated in place: its end is the recorded settle time.
+          ...stepTiming(entry, { id: activity.settledAt ? `${activity.id}:settled` : activity.id, occurredAt: activity.settledAt ?? activity.occurredAt }, state),
           ...(activity.subagent ? { subagent: projectChatSubagent(activity.subagent, run.status) } : {}),
           ...(activity.preview ? {
             preview: activity.preview,
@@ -268,6 +279,7 @@ export function runPresentation(
     const activity = toolProgress.get(entry.id);
     if (!activity) continue;
     const detail = canonicalChatToolDetail(undefined, toolOutput.get(activity.toolCallId));
+    const state = canonicalChatToolActivityState(run, activity.status);
     activityGroups.push({
       kind: "activity-group",
       id: `${run.id}:activities:${activity.id}`,
@@ -276,8 +288,9 @@ export function runPresentation(
       activities: [{
         id: activity.id,
         kind: "tool",
-        state: canonicalChatToolActivityState(run, activity.status),
+        state,
         label: activity.label,
+        ...stepTiming(entry, activity, state),
         ...(detail ? { detail, preview: detail, previewKind: "text" as const } : {}),
       }],
     });
@@ -322,23 +335,21 @@ export function runPresentation(
         phase: "final" as const,
       }
     : undefined;
-  const reviewedFailure = canonicalReviewedAgentFailure(runError?.error.code, runError?.error.safeMessage);
+  const failure = failed && !stopped ? canonicalChatFailurePresentation(runError?.error, { harnessLabel, allowRetry }) : undefined;
+  const actions = failure?.actions.map((action): ConversationActionPresentation => action.kind === "retry"
+    ? { kind: "retry", turnId, label: action.label }
+    : { kind: "recovery", recovery: action.kind, label: action.label }) ?? [];
   const terminalNotice = failed || stopped
     ? {
         kind: "notice" as const,
         id: runError?.id ?? `${run.id}:terminal`,
         phase: "final" as const,
         tone: stopped ? "stopped" as const : "failed" as const,
-        label: stopped ? "Agent work stopped" : "Agent work failed",
-        ...(!stopped && runError ? { failureCode: runError.error.code } : {}),
-        markdown: stopped ? "Run was cancelled."
-          : canonicalChatSafeFailureReason(runError?.error.code, runError?.error.safeMessage)
-            ?? canonicalChatSafeFailureReason("run_failed")!,
+        label: failure?.title ?? "Agent work stopped",
+        ...(failure && runError ? { failureCode: runError.error.code } : {}),
+        markdown: failure?.message ?? "Run was cancelled.",
         timestamp: Date.parse(runError?.occurredAt ?? run.completedAt ?? run.updatedAt),
-        ...(!stopped && allowRetry && runError?.error.retryable && (reviewedFailure?.retryable ?? true)
-          && runError.error.recoveryActions?.includes("retry")
-          ? { actions: [{ kind: "retry" as const, turnId, label: "Retry" }] }
-          : {}),
+        ...(actions.length > 0 ? { actions } : {}),
       }
     : undefined;
   return {

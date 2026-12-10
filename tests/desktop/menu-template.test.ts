@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { MenuItemConstructorOptions } from "electron";
-import { resolveShortcuts, type EffectiveShortcuts } from "@matrix-os/contracts/keyboard-shortcuts";
-import { isTerminalWindowShortcut } from "@desktop/shared/terminal-window";
+import { isMainShortcutAction, resolveShortcuts, SHORTCUT_ACTION_IDS, type EffectiveShortcuts } from "@matrix-os/contracts/keyboard-shortcuts";
+import { isCarriedByMatcher } from "../../desktop/src/main/shortcuts/input-matcher";
+import { isTerminalWindowKey, terminalWindowKeys } from "@desktop/shared/terminal-window";
 import { createAppMenuTemplate } from "../../desktop/src/main/platform/menu-template";
 import { terminalWindowMenuItems } from "../../desktop/src/main/platform/terminal-menu-items";
 import { isShortcutActionAvailable } from "../../desktop/src/main/shortcuts/shortcut-availability";
@@ -51,6 +52,64 @@ function accelerators(template: MenuItemConstructorOptions[], platform: Platform
 }
 
 describe("createAppMenuTemplate", () => {
+  it("opens Mac pairing directly in installed and development Matrix clients", () => {
+    const openMacPairing = vi.fn();
+    const send = vi.fn();
+    function pairingItem(opts: Parameters<typeof createAppMenuTemplate>[0]) {
+      return find(submenu(createAppMenuTemplate(opts), "Matrix OS"), "Mac Pairing…");
+    }
+    for (const isPackaged of [true, false]) {
+      click(pairingItem(options({ isPackaged, send, openMacPairing })));
+    }
+    expect(openMacPairing).toHaveBeenCalledTimes(2);
+    expect(send).not.toHaveBeenCalled();
+    expect(pairingItem(options())).toBeUndefined();
+    expect(pairingItem(options({ platform: "linux", openMacPairing }))).toBeUndefined();
+  });
+
+  it("opens Mac Verification setup in the installed macOS client", () => {
+    const openMacVerification = vi.fn();
+    const macOptions = options({ platform: "darwin", isPackaged: true, openMacVerification });
+    const macMenu = createAppMenuTemplate(macOptions);
+    click(find(submenu(macMenu, macOptions.appName), "Mac Verification…"));
+    expect(openMacVerification).toHaveBeenCalledOnce();
+    expect(macOptions.send).not.toHaveBeenCalled();
+
+    const windowsMenu = createAppMenuTemplate(options({ platform: "win32", isPackaged: true, openMacVerification }));
+    expect(JSON.stringify(windowsMenu)).not.toContain("Mac Verification");
+  });
+
+  it("opens local Mac activity history from the native menu without a renderer action", () => {
+    const openMacActivity = vi.fn();
+    const menuOptions = options({ isPackaged: false, openMacActivity });
+    function historyItem(opts: Parameters<typeof createAppMenuTemplate>[0]) {
+      return find(submenu(createAppMenuTemplate(opts), "Matrix OS"), "Recent Mac Activity…");
+    }
+    click(historyItem(menuOptions));
+    expect(openMacActivity).toHaveBeenCalledOnce();
+    expect(menuOptions.send).not.toHaveBeenCalled();
+    expect(historyItem(options({ isPackaged: false }))).toBeUndefined();
+    expect(historyItem(options({ isPackaged: false, platform: "linux", openMacActivity }))).toBeUndefined();
+  });
+
+  it("offers a native stop control for enabled Mac background checks independent of the renderer", () => {
+    const stopBackgroundMacChecks = vi.fn();
+    const menuOptions = options({ isPackaged: false, stopBackgroundMacChecks });
+    function stopItem(template: ReturnType<typeof createAppMenuTemplate>) {
+      const appMenu = template.find(item => item.label === "Matrix OS");
+      return Array.isArray(appMenu?.submenu)
+        ? appMenu.submenu.find(item => item.id === "stop-background-mac-checks")
+        : undefined;
+    }
+    const item = stopItem(createAppMenuTemplate(menuOptions));
+    expect(item).toMatchObject({ label: "Stop Background Mac Terminal Checks", visible: false });
+    if (!item?.click) throw new Error("missing native stop callback");
+    item.click({} as never, {} as never, {} as never);
+    expect(stopBackgroundMacChecks).toHaveBeenCalledOnce();
+    expect(menuOptions.send).not.toHaveBeenCalled();
+    expect(stopItem(createAppMenuTemplate({ ...menuOptions, stopBackgroundMacChecks: undefined }))).toBeUndefined();
+  });
+
   it("preserves Electron's standard non-terminal Edit menu roles", () => {
     expect(createAppMenuTemplate(options()).some((item) => item.role === "editMenu")).toBe(true);
   });
@@ -112,8 +171,11 @@ describe("createAppMenuTemplate", () => {
       ["File", "New", "Cmd+N"],
       ["File", "New Tab", "Cmd+T"],
       ["File", "Close Tab", "Cmd+W"],
-      ["File", "New Agent Thread", "Cmd+J"],
+      ["File", "New Agent Thread", "Cmd+Shift+J"],
       ["File", "Open Chat", "Cmd+Shift+O"],
+      ["File", "Matrix Agent", "Cmd+J"],
+      ["File", "Matrix Agent Side Panel", "Cmd+Alt+J"],
+      ["File", "Quick Capture", "Cmd+Shift+C"],
       ["View", "Command Palette", "Cmd+K"],
       ["View", "Go to File", "Cmd+P"],
       ["View", "Terminal", "Cmd+Alt+T"],
@@ -227,6 +289,9 @@ describe("createAppMenuTemplate", () => {
       ["Matrix OS", "Close Selected App", "app.close"],
       ["Matrix OS", "Settings…", "nav.settings"],
       ["File", "New Agent Thread", "chat.new-thread"],
+      ["File", "Matrix Agent", "agent.toggle"],
+      ["File", "Matrix Agent Side Panel", "agent.side-panel"],
+      ["File", "Quick Capture", "brain.capture"],
       ["File", "Close Tab", "tabs.close"],
       ["View", "Terminal", "terminal.focus"],
     ];
@@ -299,7 +364,11 @@ describe("createAppMenuTemplate", () => {
     const fileItems = submenu(template, "File");
     const expectations = [
       ["New", "Ctrl+N"],
-      ["New Agent Thread", "Ctrl+J"],
+      ["New Agent Thread", "Ctrl+Shift+J"],
+      // Ctrl+J is a terminal control chord, so only the menu accelerator carries it here.
+      ["Matrix Agent", "Ctrl+J"],
+      ["Matrix Agent Side Panel", "Ctrl+Alt+J"],
+      ["Quick Capture", "Ctrl+Shift+C"],
       ["New Tab", "Ctrl+T"],
       ["Close Tab", "Ctrl+W"],
       ["Settings…", "Ctrl+,"],
@@ -367,13 +436,14 @@ describe("Terminal window menu", () => {
     const expected: Array<[string, unknown]> = [
       ["Cmd+N", { command: "new-terminal" }], ["Cmd+T", { command: "new-terminal" }], ["Cmd+W", { command: "close-terminal" }],
       ["Cmd+Shift+P", { command: "picker" }], ["F2", { command: "rename" }],
-      ["Cmd+F", { command: "find" }], ["Cmd+P", { command: "picker" }], ["Cmd+]", { command: "next" }],
+      ["Cmd+F", { command: "find" }], ["Cmd+P", { command: "picker" }], ["Cmd+Shift+O", { command: "overview" }], ["Cmd+]", { command: "next" }],
       ["Cmd+[", { command: "previous" }], ["Ctrl+Tab", { command: "next-tab" }], ["Ctrl+Shift+Tab", { command: "previous-tab" }],
       ["Cmd+B", { command: "toggle-sidebar" }], ["Cmd+1", { command: "select", index: 1 }], ["Cmd+9", { command: "select", index: 9 }],
       ["Cmd+D", { command: "split-right" }], ["Cmd+Shift+D", { command: "split-down" }], ["Cmd+Shift+W", { command: "close-pane" }],
       ["Cmd+Shift+Enter", { command: "zoom-pane" }], ["Cmd+Alt+Left", { command: "focus-pane", direction: "left" }],
       ["Cmd+Alt+Down", { command: "focus-pane", direction: "down" }], ["Cmd+Alt+Shift+Right", { command: "swap-pane", direction: "right" }],
       ["Cmd+Alt+Shift+Up", { command: "swap-pane", direction: "up" }],
+      ["Ctrl+0", { command: "space", index: 0 }], ["Ctrl+5", { command: "space", index: 5 }],
     ];
     for (const [accelerator, sent] of expected) {
       const matches = byKey(accelerator);
@@ -389,7 +459,9 @@ describe("Terminal window menu", () => {
 
   // Fault detected (Hamed, 2026-11-22): a focused terminal kept some of these keys, so the shortcut did nothing.
   it("reserves every menu shortcut from a focused terminal", () => {
-    const items = flat(terminalWindowMenuItems(vi.fn(), vi.fn(), true) as Item[]);
+    const shortcuts = resolveShortcuts(null, "mac");
+    const keys = terminalWindowKeys(shortcuts, true);
+    const items = flat(terminalWindowMenuItems(shortcuts, vi.fn(), vi.fn(), true) as Item[]);
     const arrows: Record<string, string> = { Left: "ArrowLeft", Right: "ArrowRight", Up: "ArrowUp", Down: "ArrowDown" };
     const accelerators = items.flatMap((item) => (item.accelerator ? [item.accelerator] : []));
     expect(accelerators.length).toBeGreaterThan(20);
@@ -397,10 +469,10 @@ describe("Terminal window menu", () => {
       const parts = accelerator.split("+");
       const last = parts.at(-1)!;
       const event = {
-        key: arrows[last] ?? last, metaKey: parts.includes("Cmd"), ctrlKey: parts.includes("Ctrl"),
+        key: arrows[last] ?? last, code: "", metaKey: parts.includes("Cmd"), ctrlKey: parts.includes("Ctrl"),
         altKey: parts.includes("Alt"), shiftKey: parts.includes("Shift"),
       };
-      expect(isTerminalWindowShortcut(event), accelerator).toBe(true);
+      expect(isTerminalWindowKey(keys, event, true), accelerator).toBe(true);
     }
   });
 
@@ -411,9 +483,92 @@ describe("Terminal window menu", () => {
     expect(items.find((item) => item.accelerator === "Ctrl+Tab")?.label).toBe("Next App");
   });
 
-  it("leaves Ctrl to the shell on Linux by using the Super key", () => {
+  it("leaves Ctrl alone to the shell on Linux", () => {
     const { items } = build("linux", true);
-    expect(items.find((item) => item.label === "New Terminal")?.accelerator).toBe("Super+N");
+    expect(items.find((item) => item.label === "New Terminal")?.accelerator).toBe("Ctrl+Shift+N");
+    expect(items.find((item) => item.label === "Split Right")?.accelerator).toBe("Ctrl+Shift+D");
     expect(items.some((item) => item.accelerator?.startsWith("Cmd+"))).toBe(false);
+    expect(items.some((item) => item.accelerator === "Ctrl+W" || item.accelerator === "Ctrl+D")).toBe(false);
+  });
+
+  // ENG-521: the Terminal window's commands are registry actions, so a key set in Shortcuts settings
+  // is the key its menu uses, and only while that window has focus.
+  // Fault detected (Greptile, #3586): Cmd+, set on New Terminal also stayed on Settings in the Terminal
+  // window's menu, so one key held two commands.
+  it("leaves a key moved onto a Terminal window command off the main window's items there", () => {
+    const shortcuts = { ...resolveShortcuts(null, "mac"), "terminal-window.new": ["Cmd+,"] };
+    const command = vi.fn();
+    const items = flat(createAppMenuTemplate({
+      appName: "Matrix OS", isPackaged: true, platform: "darwin", openExternal: vi.fn(), send: vi.fn(), adjustZoom: vi.fn(),
+      checkForUpdates: vi.fn(), quitApp: vi.fn(), shortcuts, runShortcut: vi.fn(), terminalWindow: { command, close: vi.fn() },
+    }) as Item[]);
+    const holders = items.filter((item) => item.accelerator === "Cmd+,");
+    expect(holders.map((item) => item.label)).toEqual(["New Terminal"]);
+    expect(items.find((item) => item.label === "Settings…")?.accelerator).toBeUndefined();
+  });
+
+  // Fault detected (Greptile, #3586): Cmd+Q set only on a Terminal window command took Quit's key in the main window too.
+  it("keeps Quit's key in the main window when only a Terminal window command holds it", () => {
+    const shortcuts = { ...resolveShortcuts(null, "mac"), "app.close": [], "terminal-window.close-window": ["Cmd+Q"] };
+    const menu = (terminal: boolean) => flat(createAppMenuTemplate({
+      appName: "Matrix OS", isPackaged: true, platform: "darwin", openExternal: vi.fn(), send: vi.fn(), adjustZoom: vi.fn(),
+      checkForUpdates: vi.fn(), quitApp: vi.fn(), shortcuts, runShortcut: vi.fn(),
+      ...(terminal ? { terminalWindow: { command: vi.fn(), close: vi.fn() } } : {}),
+    }) as Item[]);
+    expect(menu(false).find((item) => item.label === "Quit Matrix OS")?.accelerator).toBe("Cmd+Q");
+    const terminal = menu(true);
+    expect(terminal.find((item) => item.label === "Quit Matrix OS")?.accelerator).toBeUndefined();
+    expect(terminal.filter((item) => item.accelerator === "Cmd+Q").map((item) => item.label)).toEqual(["Close Window"]);
+  });
+
+  it("takes each command's keys from the Shortcuts settings", () => {
+    const command = vi.fn();
+    const shortcuts = { ...resolveShortcuts(null, "mac"), "terminal-window.split-right": ["Cmd+Alt+D", "F7"], "terminal-window.overview": [] };
+    const items = flat(terminalWindowMenuItems(shortcuts, command, vi.fn(), true) as Item[]);
+    const splits = items.filter((item) => item.label === "Split Right");
+    expect(splits.map((item) => [item.accelerator, item.visible])).toEqual([["Cmd+Alt+D", undefined], ["F7", false]]);
+    splits[1]!.click!();
+    expect(command).toHaveBeenCalledWith({ command: "split-right" });
+    expect(items.find((item) => item.label === "Overview")?.accelerator).toBeUndefined();
+    expect(items.some((item) => item.accelerator === "Cmd+D")).toBe(false);
+  });
+
+  // A native accelerator can fire a press even when the matcher yields the key to a Terminal.
+  it.each(["darwin", "linux", "win32"] as const)("keeps Talk to Matrix clickable without a press-only accelerator on %s", (platform) => {
+    const defaults = options({ platform });
+    const rebound = options({ platform, shortcuts: { ...defaults.shortcuts, "voice.talk": ["Ctrl+G", "Ctrl+H"] } });
+    for (const opts of [defaults, rebound]) {
+      const template = createAppMenuTemplate(opts);
+      const file = submenu(template, "File");
+      const talkItems = file.filter((item) => item.label === "Talk to Matrix");
+      expect(talkItems).toHaveLength(1);
+      for (const binding of opts.shortcuts["voice.talk"]) {
+        expect(accelerators(template, platform)).not.toContain(binding);
+      }
+      click(talkItems[0]);
+      expect(opts.runShortcut).toHaveBeenCalledExactlyOnceWith("voice.talk");
+    }
+  });
+
+  // Fault detected: a shortcut shown in Settings that neither the input matcher nor any
+  // menu accelerator carries can never fire (agent.side-panel, brain.capture, and
+  // agent.toggle's Ctrl+J off macOS were all unreachable).
+  it.each(["darwin", "linux", "win32"] as const)("reaches every main-window binding from the keyboard on %s", (platform) => {
+    const openTerminalWindow = vi.fn();
+    const opts = options({ platform, openTerminalWindow });
+    const items = walk(createAppMenuTemplate(opts));
+    for (const id of SHORTCUT_ACTION_IDS) {
+      if (!isMainShortcutAction(id) || !isShortcutActionAvailable(id, platform)) continue;
+      for (const binding of opts.shortcuts[id] ?? []) {
+        if (isCarriedByMatcher(id, binding)) continue;
+        const item = items.find((candidate) => candidate.accelerator === binding);
+        expect(item, `${id} ${binding}`).toBeTruthy();
+        click(item);
+        // The Terminal window item opens the window directly; every other item runs its action.
+        if (id === "terminal.window") expect(openTerminalWindow).toHaveBeenCalled();
+        else expect(opts.runShortcut, `${id} ${binding}`).toHaveBeenLastCalledWith(id);
+      }
+    }
   });
 });
+

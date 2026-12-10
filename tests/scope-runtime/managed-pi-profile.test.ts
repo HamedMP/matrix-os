@@ -1,12 +1,16 @@
 import { chmod, link, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createUnixSocketTempDir } from "../helpers/unix-socket-temp.js";
 import { createSystemdScopeRuntimeLauncher } from "../../packages/scope-runtime/src/systemd-launcher.js";
 import { createScopeRuntimeController } from "../../packages/scope-runtime/src/supervisor.js";
+import { verifyBotWorkspaceMountIdentity } from "../../packages/scope-runtime/src/worker-bot.js";
 import { botSandboxRootsForHome, managedPiSandboxRootsForHome } from "../../packages/scope-runtime/src/sandbox.js";
 
+import { createProjectManager } from "../../packages/gateway/src/project-manager.js";
 import { createScopeRuntimeClient } from "../../packages/gateway/src/collaboration/scope-runtime-client.js";
 import { deriveSharedAiEligibility, SHARED_AI_PROFILE_CATALOG } from "../../packages/gateway/src/collaboration/shared-ai-runtime.js";
 import { BOT_SCOPE_RUNTIME_PROFILE_CATALOG } from "../../packages/gateway/src/bots/scope-runtime-profile.js";
@@ -19,7 +23,7 @@ const REQUEST = "018f0ce5-7b4a-7f95-a7c8-acae0dc5c5d1";
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
 
-async function setup() {
+async function setup(gatewayUser = "matrix") {
   const root = await createUnixSocketTempDir();
   cleanup.push(() => rm(root, { recursive: true, force: true }));
   const home = join(root, "home");
@@ -27,7 +31,7 @@ async function setup() {
     stateRoot: join(root, "state"), sdkDirectory: join(root, "sdk"), nativeDirectory: join(root, "native"),
     workerFile: join(root, "worker.js"), brokerSocket: join(root, "broker.sock"), nodeBinary: process.execPath,
     botRuntimeDirectory: join(root, "bot-runtime"), botSandboxRoots: botSandboxRootsForHome(home),
-    managedPiSandboxRoots: managedPiSandboxRootsForHome(home),
+    managedPiSandboxRoots: managedPiSandboxRootsForHome(home), managedPiProjectHome: home,
   };
   const workspaces = [join(home, "agent-workspaces", "a".repeat(64), "chat_one"), join(home, "projects", "project_one"),
     join(home, "worktrees", "worktree_one"), join(home, "bots", "bot_one"), join(home, "system")];
@@ -41,6 +45,13 @@ async function setup() {
   await new Promise<void>((resolve) => server.listen(paths.brokerSocket, resolve));
   cleanup.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
   const runCommand = vi.fn(async (command: string, args: readonly string[]) => {
+    if (command === "/usr/bin/systemctl" && args.includes("--property=User") && args.at(-1) === "matrix-gateway.service") {
+      return { stdout: `${gatewayUser}\n` };
+    }
+    if (command === "/usr/bin/systemd-run" && args.includes("--service-type=exec")) {
+      const validator = "packages/scope-runtime/src/registered-project-validator.ts";
+      return promisify(execFile)(process.execPath, ["--import", "tsx", validator, ...args.slice(-2)]);
+    }
     if (command === "/usr/bin/systemd-run") await writeFile(join(paths.stateRoot, "runtimes", "2".repeat(32), "ready"), `${RUNTIME}\n`);
     if (args[0] === "list-units") return { stdout: `matrix-scope-runtime-${"2".repeat(32)}.service loaded active running\n` };
     return { stdout: "active\n" };
@@ -114,12 +125,55 @@ describe("managed Pi supervisor and actual launcher boundary", () => {
     expect(args).toContain("--property=ProtectHome=yes");
     expect(args).toContain("/opt/matrix/scope-sdk/bot-runtime/bot-worker.mjs");
     const provenance = JSON.parse(await readFile(join(paths.stateRoot, "runtimes", "2".repeat(32), "provenance.json"), "utf8"));
-    expect(provenance).toMatchObject({ profileId: MANAGED_PROFILE, profileVersion: 2, workload: "bot_agent" });
+    expect(provenance).toMatchObject({ profileId: MANAGED_PROFILE, profileVersion: 3, workload: "bot_agent" });
     await expect(launcher.list()).resolves.toEqual([{ runtimeHandle: RUNTIME, executionGeneration: "7", profileId: MANAGED_PROFILE }]);
     // The same pinned worker command remains reachable through the distinct managed profile.
     launcher.runBot = vi.fn(async () => ({ version: 1 as const, ok: true as const, reply: { acknowledged: true } }));
     await expect(controller.handle({ version: 1, type: "runtime.bot", requestId: REQUEST, runtimeHandle: RUNTIME,
       executionGeneration: "7", command: { version: 1, kind: "bot.cancel", runId: "run_one" } })).resolves.toMatchObject({ ok: true });
+  });
+
+  it.each(["matrix", "alice"])("validates the folder Project as gateway user %s and binds only that folder", async (gatewayUser) => {
+    const { launcher, home, runCommand } = await setup(gatewayUser);
+    const folder = join(home, "workspaces", "linked project");
+    await mkdir(folder, { recursive: true });
+    const sibling = join(home, "workspaces", "unregistered");
+    await mkdir(sibling, { recursive: true });
+    const request = create(folder, MANAGED_PROFILE, "rw");
+    const manager = createProjectManager({ homePath: home, runCommand: vi.fn() });
+    const result = await manager.createProject({
+      mode: "folder", name: "Example", slug: "example", path: "workspaces/linked project",
+      ownerScope: { type: "user", id: request.sandbox.actorId },
+    });
+    if (!result.ok) throw new Error("Could not register the test Project");
+    const controller = await createScopeRuntimeController({ launcher, executionGeneration: "7", createRuntimeHandle: () => RUNTIME });
+    cleanup.push(() => controller.close());
+    const registeredProject = { id: result.project.id, slug: result.project.slug };
+    const sandbox = { ...request.sandbox, registeredProject };
+    await expect(controller.handle(request)).resolves.toMatchObject({ ok: false });
+    await expect(controller.handle({ ...request, sandbox: { ...sandbox, actorId: "another_owner" } }))
+      .resolves.toMatchObject({ ok: false });
+    await expect(controller.handle({ ...request, sandbox: { ...sandbox, worktree: { ...sandbox.worktree, hostPath: sibling } } }))
+      .resolves.toMatchObject({ ok: false });
+    await expect(controller.handle({ ...create(folder, "scope-runtime-bot-v1", "rw"), sandbox }))
+      .resolves.toMatchObject({ ok: false });
+    const ownerScope = { type: "user" as const, id: request.sandbox.actorId };
+    await manager.setProjectLifecycleState({ slug: result.project.slug, ownerScope, archivedAt: new Date().toISOString() });
+    await expect(controller.handle({ ...request, sandbox })).resolves.toMatchObject({ ok: false });
+    expect(runCommand.mock.calls.some(([command, args]) => command === "/usr/bin/systemd-run" && !args.includes("--service-type=exec"))).toBe(false);
+
+    await manager.setProjectLifecycleState({ slug: result.project.slug, ownerScope, archivedAt: null });
+    await expect(controller.handle({ ...request, sandbox })).resolves.toMatchObject({ ok: true });
+    const preflight = runCommand.mock.calls.find(([command, args]) => command === "/usr/bin/systemd-run" && args.includes("--service-type=exec"))![1];
+    expect(preflight).toEqual(expect.arrayContaining([`--property=User=${gatewayUser}`, "--property=PrivateNetwork=yes",
+      `--property=BindReadOnlyPaths=${home}`]));
+    expect(preflight).not.toContain("--property=Group=matrix");
+    const args = runCommand.mock.calls.find(([command, args]) => command === "/usr/bin/systemd-run" && !args.includes("--service-type=exec"))![1];
+    expect(args.filter((arg) => arg.startsWith("--property=Bind") && arg.includes(":/workspace/project")))
+      .toEqual([`--property=BindPaths="${folder}":/workspace/project:norbind`]);
+    const identity = args.at(-1)!;
+    await expect(verifyBotWorkspaceMountIdentity(identity, folder)).resolves.toBeUndefined();
+    await expect(verifyBotWorkspaceMountIdentity(identity, sibling)).rejects.toThrow("mount changed");
   });
 
   it("retains recipe confinement and rejects managed Chat outside its roots", async () => {

@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { act, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
 
 const mockReplace = jest.fn();
 const mockFetchMobileJourney = jest.fn();
@@ -24,6 +24,8 @@ jest.mock("@/lib/journey", () => ({
   fetchMobileJourney: (...args: unknown[]) => mockFetchMobileJourney(...args),
 }));
 jest.mock("@/components/auth/SignInScreen", () => ({ SignInScreen: () => null }));
+let mockFlags: () => Promise<boolean> = async () => false;
+jest.mock("@/lib/ws17-flags", () => ({ resolveStudioV2Mobile: () => mockFlags() }));
 
 import Index from "../app/index";
 import { rememberJourneyConnectable, wasJourneyConnectable } from "../lib/journey-cache";
@@ -42,6 +44,7 @@ const flush = () => act(async () => { await new Promise((resolve) => setImmediat
 
 beforeEach(async () => {
   jest.clearAllMocks();
+  mockFlags = async () => false;
   mockHostedGateway = true;
   mockGatewayUrl = "https://example.test";
   mockSignedInUserId = "user_a";
@@ -193,4 +196,41 @@ it("waits on the startup screen while it looks for a self-hosted computer, signe
 
   expect(screen.getByTestId("startup-screen")).toBeTruthy();
   await flush();
+});
+
+it("explains a free start the platform refused instead of silently reloading", async () => {
+  mockFetchMobileJourney.mockResolvedValue({
+    status: "ok",
+    journey: { phase: "install_choices_required", detail: "Set up your free Matrix computer.", nextAction: { kind: "start_provision" } },
+  });
+  const realFetch = global.fetch;
+  const fetchSpy = jest.fn(async () => new Response(JSON.stringify({ error: "provisioning_unavailable" }), { status: 503 }));
+  global.fetch = fetchSpy as unknown as typeof fetch;
+  try {
+    render(<Index />);
+    await flush();
+    fireEvent.press(screen.getByTestId("journey-start"));
+    await flush();
+    await flush();
+
+    expect(fetchSpy).toHaveBeenCalledWith("https://example.test/api/journey/retry-provision", expect.objectContaining({ method: "POST" }));
+    expect(screen.getByText("Matrix can’t start new computers right now. Try again in a few minutes.")).toBeTruthy();
+    expect(screen.getByTestId("journey-start")).toBeTruthy();
+  } finally {
+    global.fetch = realFetch;
+  }
+});
+
+it("never opens the shell over the setup screen when flags resolve after a definite answer (Greptile #4130)", async () => {
+  await rememberJourneyConnectable("user_a");
+  let releaseFlags!: (value: boolean) => void;
+  mockFlags = () => new Promise((resolve) => { releaseFlags = resolve; });
+  const settle = pendingJourney();
+  render(<Index />);
+  await flush();
+  await settle(journey("plan_required"));
+  expect(mockReplace).toHaveBeenLastCalledWith("/");
+  await act(async () => { releaseFlags(true); });
+  expect(mockReplace).toHaveBeenCalledTimes(1);
+  expect(mockReplace).not.toHaveBeenCalledWith("/(studio)/(tabs)/studio");
 });

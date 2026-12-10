@@ -3,13 +3,33 @@
  * adds the tables it first needs as a new version: A2 adds push tokens.
  */
 import { sql, type ColumnType, type Kysely, type Transaction } from "kysely";
+import { addAgentNotifications, addCanonicalRunNotifications, addCodingAgentNotifications, addComputerNotificationDelivery, createAttentionTables, type NotificationEventsTable, type NotificationAttemptsTable } from "./events-schema.js";
+import { createPushConsentSchema, reconcileLegacyPushTokens } from "./push-consent-schema.js";
+import { addNotificationDismissalColumns } from "./dismissal-worker.js";
+import { createNotificationDevicesTable, type NotificationDevicesTable } from "./device-store.js";
 
 export interface NotificationPushTokensTable {
   token: string;
   owner_id: string;
+  identity: ColumnType<string | null, string | null | undefined, string | null>;
   platform: string;
+  registration_generation: ColumnType<string, never, never>;
   created_at: ColumnType<Date, Date, never>;
   last_seen_at: ColumnType<Date, Date, Date>;
+}
+
+interface NotificationPushConsentsTable {
+  identity: string;
+  owner_id: string;
+  delivery_token: string;
+  enabled: boolean;
+  updated_at: ColumnType<Date, Date, Date>;
+}
+
+interface NotificationPushConsentOwnersTable {
+  owner_id: string;
+  legacy_import_blocked: boolean;
+  updated_at: ColumnType<Date, Date, Date>;
 }
 
 interface NotificationSchemaMigrationsTable {
@@ -19,7 +39,12 @@ interface NotificationSchemaMigrationsTable {
 }
 
 export interface NotificationDatabase {
+  notification_events: NotificationEventsTable;
+  notification_devices: NotificationDevicesTable;
+  notification_attempts: NotificationAttemptsTable;
   notification_push_tokens: NotificationPushTokensTable;
+  notification_push_consents: NotificationPushConsentsTable;
+  notification_push_consent_owners: NotificationPushConsentOwnersTable;
   notification_schema_migrations: NotificationSchemaMigrationsTable;
 }
 
@@ -30,6 +55,7 @@ interface NotificationMigration {
 }
 
 const NOTIFICATION_MIGRATIONS: readonly NotificationMigration[] = [
+  // Keep versions ordered: the timestamp of v2 is the recovery/backlog cutoff.
   {
     version: 1,
     name: "push_tokens",
@@ -53,6 +79,52 @@ const NOTIFICATION_MIGRATIONS: readonly NotificationMigration[] = [
       `.execute(trx);
     },
   },
+  { version: 2, name: "canonical_attention", up: createAttentionTables },
+  { version: 3, name: "attention_device_receipts", async up(trx) {
+    await sql`CREATE UNIQUE INDEX notification_attempts_device_sent ON notification_attempts(event_id,device_id)
+      WHERE outcome='sent' AND device_id IS NOT NULL`.execute(trx);
+  } },
+  // A6 owns versions 2/3 (attention/outbox receipts); this additive migration
+  // depends only on v1 and is safe before or after those independent tables.
+  {
+    version: 4,
+    name: "push_consent",
+    async up(trx) {
+      await createPushConsentSchema(trx);
+    },
+  },
+  { version: 5, name: "canonical_run_notifications", up: addCanonicalRunNotifications },
+  { version: 6, name: "coding_agent_notifications", up: addCodingAgentNotifications },
+  { version: 7, name: "notification_dismissals", up: addNotificationDismissalColumns },
+  { version: 8, name: "notification_devices", up: createNotificationDevicesTable },
+  { version: 9, name: "computer_delivery", up: addComputerNotificationDelivery },
+  { version: 10, name: "rollback_compatible_delivery", async up(trx) {
+    // Match the state understood by older claim, resolution and expiry code.
+    // Keep both the existing deadline (including null) and banner receipts.
+    await trx.updateTable("notification_events").set({ state: "open" }).where("state", "=", "delivered").execute();
+  } },
+  // Version 13 is reserved for WS-13 (program D24).
+  { version: 11, name: "agent_notifications", up: addAgentNotifications },
+  { version: 12, name: "push_registration_generation", async up(trx) {
+    await sql`ALTER TABLE notification_push_tokens
+      ADD COLUMN registration_generation UUID NOT NULL DEFAULT gen_random_uuid()`.execute(trx);
+    // Older gateways still use the same delivery upsert without knowing the
+    // generation column. The row update rotates the generation for all writers.
+    await sql`CREATE FUNCTION rotate_push_registration_generation() RETURNS trigger
+      LANGUAGE plpgsql AS $$
+      BEGIN
+        IF (OLD.owner_id, OLD.identity, OLD.platform) IS DISTINCT FROM (NEW.owner_id, NEW.identity, NEW.platform) THEN
+          NEW.registration_generation := gen_random_uuid();
+        ELSE
+          NEW.registration_generation := OLD.registration_generation;
+        END IF;
+        RETURN NEW;
+      END;
+      $$`.execute(trx);
+    await sql`CREATE TRIGGER rotate_push_registration_generation
+      BEFORE UPDATE ON notification_push_tokens
+      FOR EACH ROW EXECUTE FUNCTION rotate_push_registration_generation()`.execute(trx);
+  } },
 ];
 
 /**
@@ -83,6 +155,9 @@ export async function bootstrapNotificationDatabase(db: Kysely<NotificationDatab
         .values({ version: migration.version, name: migration.name }).execute();
       applied.push(migration.version);
     }
+    // An older gateway may have written legacy rows after version 4. The
+    // ledger guards DDL, not reconciliation of those later delivery writes.
+    await reconcileLegacyPushTokens(trx);
     return { applied };
   });
 }

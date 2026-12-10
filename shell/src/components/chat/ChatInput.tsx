@@ -1,16 +1,23 @@
 "use client";
-import { MAX_AGENT_ATTACHMENT_BYTES, mergeTrySuggestion, type CanonicalProviderInstanceDescriptor, type TrySuggestionDraft } from "@matrix-os/contracts";
-import { matchChatSlashToken, ProjectSkillDraftChips, useProjectSkillDraft, type ProjectChatSlashScope } from "@matrix-os/ui";
+import { randomUUID } from "@matrix-os/ui/random-uuid";
+import { MAX_AGENT_ATTACHMENT_BYTES, mergeTrySuggestion, type CanonicalProviderInstanceDescriptor, type ChatFollowUpDraft, type TrySuggestionDraft } from "@matrix-os/contracts";
+import { createComposerSendHandoff, matchChatSlashToken, ProjectSkillDraftChips, useProjectSkillDraft, type ProjectChatSlashScope } from "@matrix-os/ui";
 import { ChatSlashPicker } from "./ChatSlashPicker";
 import { MatrixAttachmentPicker } from "./MatrixAttachmentPicker";
-import { ATTACHMENT_COUNT_LIMIT, useMatrixAttachment } from "./use-matrix-attachment";
+import { useMatrixAttachment } from "./use-matrix-attachment";
 import { hasMatrixFileDrag, takeMatrixFileDrag } from "@/lib/matrix-file-drag";
 import { usePreviewWindow } from "@/hooks/usePreviewWindow";
 import {CompanyDriveContextControl} from "./CompanyDriveContextControl";
 import {
   BOT_ATTACHMENT_HANDOFF_REASON,
   ChatComposerAttachButton,
+  ChatFollowUpEditor,
+  useChatFollowUpDraft,
   ChatPromptInput,
+  ChatSteerQueueSwitch,
+  CHAT_QUEUE_PLACEHOLDER,
+  useChatFollowUpMode,
+  useChatComposerFocusRequest,
   ChatSpeechInputButton,
   ChatSpeechQuotaStatus,
   usePlatformSpeechDraft,
@@ -19,14 +26,17 @@ import {
 } from "@matrix-os/ui";
 
 import { useState, useRef, useEffect, useLayoutEffect } from "react";
-import { Attachments, useAttachments } from "@/components/ai-elements/attachments";
-import type { ChatSubmitOptions } from "@/hooks/useChatState";
+import { Attachments } from "@/components/ai-elements/attachments";
+import { ATTACHMENT_COUNT_LIMIT, encodeChatAttachments } from "@/components/ai-elements/attachments-utils";
 import { ChatMentionControls, useChatMentionPermission, useBotMentionNavigation, type ChatAgentClient } from "@matrix-os/ui";
-import { ChatMentionTokens } from "./ChatInputExtras";
+import { ChatMentionTokens, FailedChatMessage } from "./ChatInputExtras";
 import { handleChatInputKey } from "./chat-input-keyboard";
 import { chatInputPlaceholder, canSendChatInput } from "./chat-input-placeholder";
 import { ChatMentionPicker } from "./ChatMentionPicker";
-import type { ChatComposerDraft } from "./useChatComposerDraft";
+import { STUDIO_CHAT_PLACEHOLDER, WebStudioAddContextButton, WebStudioMicButton, type WebStudioComposer } from "./WebStudioComposerParts";
+import { ChatDictationEditorSlot } from "@matrix-os/ui/chat/dictation";
+import { useWebChatDictation } from "./use-web-chat-dictation";
+import type { ChatComposerDraft, FailedChatSend, WebChatSubmitOptions } from "./useChatComposerDraft";
 import {
   BrowserSpeechClientError,
   createBrowserSpeechClient,
@@ -36,6 +46,9 @@ import {
   createWebPcmSpeechCaptureAdapter,
   PlatformSpeechRecorderError,
 } from "@/lib/platform-speech-recorder";
+
+type ChatSendFiles = Array<{ name: string; type: string; data: string }>;
+
 export function ChatInput({
   composer, agentClient, scope, permissionMode, onOpenBotMention, slashInstance, slashCatalogLoading = false, projectSlash, isCurrentAuthority,
   connected,
@@ -54,9 +67,12 @@ export function ChatInput({
   speechClient,
   speechCaptureAdapter,
   placeholder = "Reply to chat…",
+  setupAnswer = false,
   leadingControls,
+  followUp,
   toolbarControls,
   queue,
+  studio,
 }: {
   composer: ChatComposerDraft;
   slashInstance?: CanonicalProviderInstanceDescriptor;
@@ -71,7 +87,7 @@ export function ChatInput({
   busy: boolean;
   activeRunId?: string;
   onAbortCurrent?: () => void;
-  onSubmit: (text: string, files?: Array<{ name: string; type: string; data: string }>, options?: ChatSubmitOptions) => void | Promise<boolean>;
+  onSubmit: (text: string, files?: ChatSendFiles, options?: WebChatSubmitOptions) => void | Promise<boolean>;
   autoFocus?: boolean;
   draftRequest?: ChatAgentDraftRequest | null;
   onDraftConsumed?: (id: number) => void;
@@ -87,14 +103,18 @@ export function ChatInput({
   speechClient?: BrowserSpeechClient;
   speechCaptureAdapter?: PlatformSpeechCaptureAdapter;
   placeholder?: string;
+  setupAnswer?: boolean;
+  followUp?: ChatFollowUpDraft;
   /** Controls after attach (+), such as the project picker, like Electron Desktop. */
   leadingControls?: React.ReactNode;
   /** Model, effort and access pickers, rendered before Send/Stop like Electron Desktop. */
   toolbarControls?: React.ReactNode;
   /** Queued turns, attached above the prompt card. */
   queue?: React.ReactNode;
+  /** Studio v2 composer (Figma 3b.2): attach and @ on the left, mic after the model, context row below. */
+  studio?: WebStudioComposer;
 }) {
-  const { text: input, setText: setInput, setDraft, resources } = composer;
+  const { text: input, setText: setInput, setDraft, resources, failedSend, clearFailedSend } = composer;
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dismissedQuery, setDismissedQuery] = useState<string | null>(null);
@@ -102,17 +122,25 @@ export function ChatInput({
   const [slashDismissal, setSlashDismissal] = useState<string|null>(null);
   const skillBinding = JSON.stringify([scope, composer.permissionIdentity, projectSlash?.scope, projectSlash?.projectId, Boolean(projectSlash?.read), slashInstance?.id]);
   const projectSkillDraft = useProjectSkillDraft(skillBinding);
-  const slashToken = matchChatSlashToken(input,cursor);
+  const slashToken = setupAnswer ? null : matchChatSlashToken(input,cursor);
   const slashKey = JSON.stringify([skillBinding, input, slashToken?.start]);
   const slashQuery = slashToken && slashDismissal !== slashKey ? slashToken.query : null;
   const slashListRef = useRef<HTMLDivElement|null>(null);
   const slashAnchorRef = useRef<HTMLDivElement|null>(null);
-  const queryMatch = /(?:^|\s)@([^\s@]*)$/.exec(input);
+  const queryMatch = setupAnswer ? null : /(?:^|\s)@([^\s@]*)$/.exec(input);
   const query = queryMatch && dismissedQuery !== input ? queryMatch[1]! : null;
   const permissionResources = botConsentResources.length ? botConsentResources : resources;
   const permission = useChatMentionPermission(scope, permissionResources, permissionMode, composer.permissionIdentity);
   const referenceCount = resources.length + projectSkillDraft.paths.length;
-  const mayQueue = referenceCount > 0;
+  // Studio queues any follow-up behind an active run (Figma 5.12, as on Electron Desktop); the shipped composer
+  // queues only @-referenced drafts.
+  const queueWhileRunning = Boolean(studio) && !setupAnswer && Boolean(activeRunId);
+  const mayQueue = !setupAnswer && (referenceCount > 0 || queueWhileRunning);
+  const steerAvailable = Boolean(studio?.steerAvailable);
+  // What ↵ does while a run is active (Queue by default; Steer now when picked); ⌘↵ always steers. The round action
+  // stays Stop during the run (Figma 5.12), so there is no Send button to retarget.
+  const followUpMode = useChatFollowUpMode({ running: queueWhileRunning, steerAvailable });
+  const enterSteers = followUpMode.sendSteers;
   const canAbort = Boolean(activeRunId && onAbortCurrent);
 
 
@@ -124,7 +152,7 @@ export function ChatInput({
   const consumedDraftRequest = useRef<number | null>(null);
   // The last merged suggestion, to tell an untouched suggestion from the owner's own words.
   const mergedDraft = useRef<TrySuggestionDraft | null>(null);
-  const { attachments, addFiles, removeFile, getBase64Files } = useAttachments();
+  const { attachments, addAttachments, removeAttachment } = composer;
   const fileAuthority = usePreviewWindow(state => state.draftAuthority);
   const [matrixPickerOpen, setMatrixPickerOpen] = useState(false);
   const matrixAttachment = useMatrixAttachment({
@@ -135,7 +163,7 @@ export function ChatInput({
     isCurrentAuthority,
     policy: attachmentPolicy,
     scope: JSON.stringify([scope, composer.permissionIdentity]),
-    onAdd: file => addFiles([file]),
+    onAdd: file => addAttachments([file]),
   });
   const currentComposer = useRef({ composer, scope });
   useLayoutEffect(() => { currentComposer.current = { composer, scope }; }, [composer, scope]);
@@ -154,10 +182,45 @@ export function ChatInput({
       setInput(current.length > 0 ? `${current} ${text}` : text);
     },
   });
-  const speechBusy = speech.phase === "requesting_permission" || speech.phase === "recording" || speech.phase === "transcribing";
+  const dictation = useWebChatDictation({ studio: Boolean(studio) && !setupAnswer, disabled: !connected || sending, textareaRef,
+    write: (next, caret) => { inputRef.current = next; pendingCursor.current = caret; setCursor(caret); setInput(next); } });
+  const speechBusy = speech.phase === "requesting_permission" || speech.phase === "recording" || speech.phase === "transcribing" || Boolean(dictation?.active);
   const contextEnabled = driveContextEnabled && !botContext;
-  const blockedDriveContext = resources.some(resource => resource.kind === "organization_drive") && !contextEnabled;
-  const canSend = (!botRequiresFullAccess || permission.confirmed) && !blockedDriveContext && !speechBusy && !matrixAttachment.pending && canSendChatInput({ connected, sending, busy, references: referenceCount, text: input, attachments: attachments.length });
+  const blockedDriveContext = !setupAnswer && resources.some(resource => resource.kind === "organization_drive") && !contextEnabled;
+  const canSend = (setupAnswer || !failedSend) && (!botRequiresFullAccess || permission.confirmed) && !blockedDriveContext && !speechBusy && !matrixAttachment.pending && canSendChatInput({ connected, sending, busy, references: setupAnswer ? 0 : referenceCount, text: input, attachments: setupAnswer ? 0 : attachments.length, queueWhileBusy: queueWhileRunning });
+  const canRetry = !setupAnswer && failedSend && !speechBusy && !matrixAttachment.pending
+    && permissionMode === failedSend.permissionMode
+    && (attachmentsEnabled || !failedSend.files.length)
+    && (contextEnabled || !failedSend.options.resources.some(resource => resource.kind === "organization_drive"))
+    && (!failedSend.options.projectSkillProjectId || (
+      projectSlash?.projectId === failedSend.options.projectSkillProjectId && projectSlash.read
+      && projectSlash.scope === failedSend.projectScope && slashInstance?.id === failedSend.harnessId
+    ))
+    && canSendChatInput({ connected, sending, busy, references: failedSend.options.resources.length + Number(Boolean(failedSend.options.projectSkillProjectId)), text: failedSend.prompt, attachments: failedSend.files.length, queueWhileBusy: queueWhileRunning });
+
+  const retryFailedSend = async () => {
+    if (!failedSend || !canRetry || !(isCurrentAuthority?.() ?? true)) return;
+    const attachmentError = attachmentPolicy?.(failedSend.files);
+    if (attachmentError) { setError(attachmentError); return; }
+    const requestId = failedSend.options.clientRequestId;
+    setSending(true);
+    setError(null);
+    try {
+      const files = failedSend.files.length ? await encodeChatAttachments(failedSend.files) : undefined;
+      const accepted = await onSubmit(failedSend.prompt, files, {
+        ...failedSend.options,
+        retrySubmission: failedSend.submission,
+        onAccepted: chatId => {
+          if (chatId) composer.moveDraft(chatId);
+          clearFailedSend(requestId);
+        },
+      });
+      if (accepted !== false) clearFailedSend(requestId);
+    } catch (failure: unknown) {
+      console.warn("[chat] Message retry failed:", failure instanceof Error ? failure.name : "UnknownError");
+    }
+    setSending(false);
+  };
 
   useEffect(() => {
     if (inputRef.current !== input) setCursor(input.length);
@@ -175,14 +238,22 @@ export function ChatInput({
     if (!element) return;
     element.style.height = "0px";
     const contentHeight = element.scrollHeight;
-    element.style.height = `${Math.min(Math.max(contentHeight, 40), 220)}px`;
+    element.style.height = `${Math.min(Math.max(contentHeight, setupAnswer ? 24 : 40), 220)}px`;
     element.style.overflowY = contentHeight > 220 ? "auto" : "hidden";
-  }, [input]);
+  }, [input, setupAnswer]);
 
   useEffect(() => {
     // react-doctor-disable-next-line react-doctor/no-event-handler -- focusing a DOM ref when the composer mounts or autoFocus turns on is a legitimate effect, not a user-event side effect that belongs in a parent handler
     if (autoFocus) textareaRef.current?.focus();
   }, [autoFocus]);
+
+  // Inbox Reply (openTab(chat, { composerFocus: true })): the host passes `focusChatId` only once this chat is the
+  // visible tab with its transcript mounted; each request taken focuses the composer once.
+  const replyFocus = useChatComposerFocusRequest(studio?.focusChatId, Boolean(studio?.focusChatId));
+  useEffect(() => {
+    // react-doctor-disable-next-line react-doctor/no-event-handler -- the request comes from another surface (the Inbox), so focusing after commit is the only place it can happen
+    if (replyFocus > 0) textareaRef.current?.focus();
+  }, [replyFocus]);
 
   useEffect(() => {
     if (!draftRequest || consumedDraftRequest.current === draftRequest.id) return;
@@ -199,63 +270,132 @@ export function ChatInput({
     onDraftConsumed?.(draftRequest.id);
   }, [draftRequest, onDraftConsumed, resources, setDraft]);
 
-  const handleSubmit = async (e?: React.FormEvent) => {
-    e?.preventDefault();
-    if (!canSend) return;
-    const attachmentError = attachmentPolicy?.(attachments.map(item => item.file));
+  /** `steer`: Figma 5.12 Steer now, only while a run is active and that run takes same-run steering. */
+  const handleSubmit = async (steer = false) => {
+    if (!canSend || (steer && !(queueWhileRunning && steerAvailable))) return;
+    const attachmentError = !setupAnswer && attachmentPolicy?.(attachments.map(item => item.file));
     if (attachmentError) { setError(attachmentError); return; }
     const text = input.trim();
-    const projectSkillProjectId = projectSkillDraft.paths.length ? projectSlash?.projectId : undefined;
-    const currentSkillScope = () => projectSkillDraft.isCurrent()
-      && currentComposer.current.composer.requestId === composer.requestId
-      && (isCurrentAuthority?.() ?? true);
+    const projectSkillProjectId = !setupAnswer && projectSkillDraft.paths.length ? projectSlash?.projectId : undefined;
+    const preserveSkillSelection = Boolean(projectSkillProjectId && composer.permissionIdentity);
+    let draftCleared = false;
+    const sameDraft = () => currentComposer.current.scope === scope
+      && (draftCleared || currentComposer.current.composer.requestId === composer.requestId);
+    const currentSkillScope = () => projectSkillDraft.isCurrent() && sameDraft() && (isCurrentAuthority?.() ?? true);
     if (projectSkillProjectId && !currentSkillScope()) return;
     setSending(true);
     setError(null);
     const submittedIds = attachments.map(item => item.id);
-    let acknowledged = false;
-    const acknowledge = () => {
-      if (acknowledged || currentComposer.current.scope !== scope || currentComposer.current.composer.requestId !== composer.requestId) return;
-      if (projectSkillProjectId && !currentSkillScope()) return;
-      acknowledged = true; permission.confirm(false); composer.clear();
-      projectSkillDraft.clear();
-      for (const id of submittedIds) removeFile(id);
+    const submittedDraft = { text: composer.text, resources: composer.resources, attachments,
+      requestId: composer.requestId, permissionIdentity: composer.permissionIdentity };
+    const submissionOptions = {
+      resources, clientRequestId: composer.requestId || randomUUID(), permissionMode: permission.permissionMode,
+      ...(projectSkillProjectId ? { projectSkillProjectId } : {}),
+      ...(steer ? { steerActiveRun: true } : {}),
     };
+    let retry: FailedChatSend | undefined;
+    const settleSubmission = () => {
+      permission.confirm(false);
+      projectSkillDraft.clear();
+    };
+    // The draft leaves the composer when its message shows, and comes back if the send is not admitted.
+    const handoff = createComposerSendHandoff({
+      clear: () => {
+        if (!sameDraft() || (projectSkillProjectId && !currentSkillScope())) return false;
+        draftCleared = true;
+        composer.clear({ retainIdentity: preserveSkillSelection, sentAttachmentIds: submittedIds });
+        return true;
+      },
+      restore: () => {
+        draftCleared = false;
+        if (!retry) return;
+        const keepForRetry = Boolean(retry.unconfirmed || retry.files.length || (projectSkillProjectId && !projectSkillDraft.isCurrent()));
+        composer.restore(submittedDraft, retry, keepForRetry);
+        if (keepForRetry || composer.hasNewerDraft(submittedDraft)) projectSkillDraft.clear();
+      },
+      settle: cleared => {
+        clearFailedSend(submissionOptions.clientRequestId);
+        if (cleared) {
+          if (preserveSkillSelection) composer.clear();
+          if (currentComposer.current.scope === scope) settleSubmission();
+          return;
+        }
+        if (!sameDraft() || (projectSkillProjectId && !currentSkillScope())) return;
+        composer.clear({ sentAttachmentIds: submittedIds }); settleSubmission();
+      },
+    });
     // react-doctor-disable-next-line react-hooks-js/todo -- React Compiler cannot lower try/finally yet; the finally is required to release the submission guard on every failure.
     try {
-      const files = attachments.length ? await getBase64Files() : undefined;
+      if (setupAnswer) {
+        if ((await onSubmit(text, undefined, { resources: [] })) !== false && sameDraft()) composer.clear();
+        return;
+      }
+      const attachedFiles = attachments.map(({ file }) => file);
+      const files = attachedFiles.length ? await encodeChatAttachments(attachedFiles) : undefined;
       if (projectSkillProjectId && !currentSkillScope()) return;
       const prompt = projectSkillDraft.prompt(text || (files?.length ? `Attached ${files.length} file(s)` : ""));
+      const submitted: FailedChatSend = { text, prompt, files: attachedFiles, options: submissionOptions,
+        projectScope: projectSlash?.scope, harnessId: slashInstance?.id, permissionMode };
+      retry = submitted;
       const accepted = await onSubmit(prompt, files, {
-        resources, clientRequestId: composer.requestId || crypto.randomUUID(), permissionMode: permission.permissionMode, onAccepted: acknowledge,
-        ...(projectSkillProjectId ? { projectSkillProjectId } : {}),
+        ...submissionOptions,
+        onPrepared: submission => { submitted.submission = submission; },
+        onAdmissionUnconfirmed: () => { submitted.unconfirmed = true; },
+        onAccepted: chatId => {
+          handoff.accepted();
+          if (chatId) composer.moveDraft(chatId);
+        },
+        onShown: handoff.shown,
       });
-      if (accepted !== false) acknowledge();
+      if (accepted !== false) handoff.accepted(); else handoff.rejected();
     } catch (failure: unknown) {
-      if (projectSkillProjectId && !currentSkillScope()) return;
+      const current = !projectSkillProjectId || currentSkillScope();
+      handoff.rejected();
+      if (!current) return;
       console.warn("[chat] Message submission failed:", failure instanceof Error ? failure.name : "UnknownError");
       setError("Message could not be sent. Try again.");
     } finally { setSending(false); }
   };
 
-  const editorPlaceholder = connected ? placeholder : chatInputPlaceholder({ transcribing: false, recording: false, connected, unavailable: unavailablePlaceholder });
+  const editorPlaceholder = queueWhileRunning && connected ? CHAT_QUEUE_PLACEHOLDER
+    : studio && !setupAnswer ? STUDIO_CHAT_PLACEHOLDER
+    : connected || setupAnswer ? placeholder : chatInputPlaceholder({ transcribing: false, recording: false, connected, unavailable: unavailablePlaceholder });
+  const startMention = () => {
+    const next = !input || /\s$/.test(input) ? `${input}@` : `${input} @`;
+    inputRef.current = next; pendingCursor.current = next.length; setCursor(next.length); setInput(next);
+    textareaRef.current?.focus();
+  };
+  const suggestion = useChatFollowUpDraft(followUp, scope,
+    connected && !setupAnswer && !busy && !sending && !failedSend && !speechBusy
+      && !input && !attachments.length && !referenceCount && !matrixAttachment.pending && !matrixPickerOpen,
+    text => {
+      const field = textareaRef.current;
+      if (!field || field.value || inputRef.current || !(isCurrentAuthority?.() ?? true)) return false;
+      inputRef.current = text;
+      pendingCursor.current = text.length;
+      setCursor(text.length);
+      setInput(text);
+      field.focus();
+      return true;
+    });
 
-  function addDroppedFiles(list: FileList) {
+
+  function addFilesFromInput(list: FileList, validateSize = true) {
     if (list.length + attachments.length > ATTACHMENT_COUNT_LIMIT) {
       setError(`A message carries up to ${ATTACHMENT_COUNT_LIMIT} attachments.`);
       return;
     }
     const files = Array.from(list);
-    if (files.some(file => file.size > MAX_AGENT_ATTACHMENT_BYTES)) {
+    if (validateSize && files.some(file => file.size > MAX_AGENT_ATTACHMENT_BYTES)) {
       setError("A file exceeds the attachment size limit.");
       return;
     }
     setError(null);
-    addFiles(files);
+    addAttachments(files);
   }
 
   return (
-    <div className="matrix-chat-composer @container/chat-composer relative flex flex-col gap-2" data-slot="chat-composer"
+    <div className="matrix-chat-composer @container/chat-composer relative flex flex-col gap-2" data-slot="chat-composer" data-project-setup-answer={setupAnswer || undefined} data-studio-chat={studio ? true : undefined}
       onDragOver={event => {
         if (event.dataTransfer && (hasMatrixFileDrag(event.dataTransfer) || event.dataTransfer.types?.includes("Files"))) {
           event.preventDefault();
@@ -275,12 +415,12 @@ export function ChatInput({
             setError(null);
             void matrixAttachment.attach(path);
           } else if (matrixGatewayUrl) setError("Drag the file from the active Matrix Files window.");
-        } else addDroppedFiles(transfer.files);
+        } else addFilesFromInput(transfer.files);
       }}
       onPaste={event => {
         if (!attachmentsEnabled || !connected || sending || !event.clipboardData?.files?.length) return;
         if (!event.clipboardData.getData("text/plain")) event.preventDefault();
-        addDroppedFiles(event.clipboardData.files);
+        addFilesFromInput(event.clipboardData.files);
       }}>
       <ChatMentionPicker listRef={mentionListRef} onDismiss={() => { setDismissedQuery(input); textareaRef.current?.focus(); }} client={agentClient} scope={scope} query={query} resources={resources} onSelect={(resource) => {
         const text = input.replace(/@[^\s@]*$/, "");
@@ -296,6 +436,8 @@ export function ChatInput({
       {botMention.pending ? <p role="status" className="text-xs">Opening bot Chat…</p> : null}
       {botMention.error || botMention.notice ? <p role="alert" className="text-xs">{botMention.error || botMention.notice}</p> : null}
       {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
+      {!setupAnswer && failedSend ? <FailedChatMessage text={failedSend.text} canRetry={Boolean(canRetry)} sending={sending} unconfirmed={failedSend.unconfirmed}
+        onRetry={() => void retryFailedSend()} onDiscard={() => clearFailedSend(failedSend.options.clientRequestId)} /> : null}
       {!matrixPickerOpen && matrixAttachment.error ? <p role="alert" className="text-xs text-destructive">{matrixAttachment.error}</p> : null}
       {!matrixPickerOpen && matrixAttachment.pending ? <p role="status" className="text-xs">Reading Matrix file…</p> : null}
       {matrixGatewayUrl && matrixPickerOpen ? <MatrixAttachmentPicker gatewayUrl={matrixGatewayUrl}
@@ -335,7 +477,8 @@ export function ChatInput({
           hidden
           aria-label="Attach files"
           onChange={(event) => {
-            if (event.target.files?.length) addFiles(event.target.files);
+            // Keep picker selections editable so submit can explain any provider size limit.
+            if (attachmentsEnabled && event.target.files?.length) addFilesFromInput(event.target.files, false);
             event.target.value = "";
           }}
         />
@@ -345,44 +488,56 @@ export function ChatInput({
           onSubmit={() => void handleSubmit()}
           onAbort={canAbort ? onAbortCurrent : undefined}
           busy={busy}
-          submitWhileBusy={mayQueue}
+          submitWhileBusy={mayQueue && !queueWhileRunning}
           canSubmit={canSend}
-          sendLabel={busy && mayQueue ? "Queue next" : "Send"}
+          sendLabel={busy && mayQueue && !queueWhileRunning ? "Queue next" : "Send"}
+          sendInline={dictation?.active}
           placeholder={editorPlaceholder}
           attachments={attachments.length || resources.length || projectSkillDraft.paths.length ? (
             <div data-slot="composer-context-row" className="flex min-w-0 flex-col gap-2 px-4 pt-3">
               <ProjectSkillDraftChips paths={projectSkillDraft.paths} onRemove={projectSkillDraft.remove} />
               <ChatMentionTokens resources={resources} onRemove={(resource) => composer.setResources(resources.filter((item) => item !== resource))} />
-              <Attachments attachments={attachments} onRemove={removeFile} />
+              <Attachments attachments={attachments} onRemove={removeAttachment} />
             </div>
           ) : null}
-          editor={(
-            <div data-slot="prompt-input-content" className="px-4">
-              <textarea
-                aria-label="Message chat"
-                ref={textareaRef}
-                value={input}
-                onChange={(e) => {inputRef.current=e.target.value;setInput(e.target.value);setCursor(e.target.selectionStart);}}
-                onSelect={e=>setCursor(e.currentTarget.selectionStart)}
-                onKeyDown={(event) => {
-                  if (slashQuery !== null && !event.nativeEvent.isComposing) {
-                    if (event.key === "Escape") {event.preventDefault();setSlashDismissal(slashKey);return;}
-                    if (event.key === "ArrowDown" || event.key === "Enter" && !event.shiftKey) {
-                      event.preventDefault();
-                      const first=slashListRef.current?.querySelector<HTMLButtonElement>('button[role="option"]');
-                      if (event.key === "Enter") first?.click(); else first?.focus();
-                      return;
+          editor={(<ChatDictationEditorSlot dictation={dictation}>
+            <ChatFollowUpEditor suggestion={suggestion}>
+              <div data-slot="prompt-input-content" className="px-4">
+                <textarea
+                  aria-label="Message chat"
+                  ref={textareaRef}
+                  value={input}
+                  onChange={(e) => {inputRef.current=e.target.value;setInput(e.target.value);setCursor(e.target.selectionStart);}}
+                  onSelect={e=>setCursor(e.currentTarget.selectionStart)}
+                  onKeyDown={(event) => {
+                    if (slashQuery !== null && !event.nativeEvent.isComposing) {
+                      if (event.key === "Escape") {event.preventDefault();setSlashDismissal(slashKey);return;}
+                      if (event.key === "ArrowDown" || event.key === "Enter" && !event.shiftKey) {
+                        event.preventDefault();
+                        const first=slashListRef.current?.querySelector<HTMLButtonElement>('button[role="option"]');
+                        if (event.key === "Enter") first?.click(); else first?.focus();
+                        return;
+                      }
                     }
-                  }
-                  handleChatInputKey(event, { query, mentionListRef, onDismiss: () => setDismissedQuery(input), onSubmit: () => void handleSubmit() });
-                }}
-                placeholder={editorPlaceholder}
-                rows={2}
-                className="block max-h-[220px] min-h-10 w-full resize-none border-0 bg-transparent p-0 text-[14px] leading-[20px] text-[var(--text-primary)] shadow-none outline-none placeholder:text-[var(--text-tertiary)] focus-visible:outline-none focus-visible:ring-0"
-              />
-            </div>
-          )}
-          controls={(
+                    handleChatInputKey(event, { query, mentionListRef, onDismiss: () => setDismissedQuery(input), onSubmit: () => void handleSubmit(enterSteers),
+                      ...(queueWhileRunning ? { onSteer: () => void handleSubmit(true) } : {}) });
+                  }}
+                  placeholder={suggestion ? "" : editorPlaceholder}
+                  rows={setupAnswer ? 1 : 2}
+                  className="block max-h-[220px] min-h-10 w-full resize-none border-0 bg-transparent p-0 text-[14px] leading-[20px] text-[var(--text-primary)] shadow-none outline-none placeholder:text-[var(--text-tertiary)] focus-visible:outline-none focus-visible:ring-0"
+                />
+              </div>
+            </ChatFollowUpEditor>
+          </ChatDictationEditorSlot>)}
+          controls={dictation?.active ? null : studio ? (
+            <>
+              {/* One paperclip, as in 3b.2: Matrix Files offers the device picker too. */}
+              <ChatComposerAttachButton studio disabled={!attachmentsEnabled || !connected || sending || matrixAttachment.pending}
+                title={attachmentsEnabled ? undefined : "Choose a model to attach files"}
+                onClick={() => { if (matrixGatewayUrl) { matrixAttachment.clear(); setMatrixPickerOpen(true); } else fileInputRef.current?.click(); }} />
+              {setupAnswer ? null : <WebStudioAddContextButton disabled={sending} onClick={startMention} />}
+            </>
+          ) : (
             <>
               {attachmentsEnabled ? <ChatComposerAttachButton disabled={!connected} onClick={() => fileInputRef.current?.click()} /> : null}
               {attachmentsEnabled && matrixGatewayUrl ? <button type="button"
@@ -393,7 +548,12 @@ export function ChatInput({
             </>
           )}
           status={<ChatSpeechQuotaStatus speech={speech} />}
-          trailingControls={(
+          trailingControls={dictation?.active ? null : studio ? (
+            <>
+              {botControls ?? toolbarControls}
+              <WebStudioMicButton speech={speech} dictation={dictation} disabled={busy && !mayQueue} />
+            </>
+          ) : (
             <>
               <ChatSpeechInputButton speech={speech} disabled={busy && !mayQueue} />
               {botControls ?? toolbarControls}
@@ -401,6 +561,8 @@ export function ChatInput({
           )}
         />
       </div>
+      {studio?.contextRow}
+      {queueWhileRunning ? <ChatSteerQueueSwitch mode={followUpMode.mode} onModeChange={followUpMode.setMode} steerAvailable={steerAvailable} /> : null}
     </div>
   );
 }

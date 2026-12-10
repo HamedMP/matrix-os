@@ -8,6 +8,8 @@ export interface McpServiceLogoProps {
   name: string;
   size?: number;
   className?: string;
+  /** Just the brand glyph at `size`, no app-icon tile (Store integration chips and rows). Monograms keep their tile. */
+  bare?: boolean;
 }
 
 const tile = (size: number) => ({
@@ -21,7 +23,7 @@ const tile = (size: number) => ({
  * Vercel, GitHub) stay legible in dark themes too. Decorative: the service
  * name is always rendered next to it.
  */
-export function McpServiceLogo({ presetId, name, size = 40, className }: McpServiceLogoProps) {
+export function McpServiceLogo({ presetId, name, size = 40, className, bare = false }: McpServiceLogoProps) {
   // Connected apps and custom servers carry only a name; match it to a catalog mark when one exists.
   const markId = presetId && Object.hasOwn(MCP_SERVICE_MARKS, presetId) ? presetId : mcpMarkIdForName(name);
   const mark = markId ? MCP_SERVICE_MARKS[markId] : undefined;
@@ -43,6 +45,14 @@ export function McpServiceLogo({ presetId, name, size = 40, className }: McpServ
         style={{ ...tile(size), background: mark.color, color: mark.foreground, fontSize: Math.round(size * (mark.text.length > 1 ? 0.34 : 0.44)), fontWeight: 700, letterSpacing: "-0.02em" }}>
         {mark.text}
       </span>
+    );
+  }
+
+  if (bare && mark.kind === "glyph") {
+    return (
+      <svg aria-hidden="true" data-mcp-logo={markId} className={className} width={size} height={size} viewBox="0 0 24 24" focusable="false" style={{ flexShrink: 0 }}>
+        <path d={mark.path} fill={mark.color} />
+      </svg>
     );
   }
 

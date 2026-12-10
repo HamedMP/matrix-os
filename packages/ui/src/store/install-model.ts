@@ -1,0 +1,44 @@
+import type { StoreConnection, StoreInstallJob, StoreInstallPlan, StoreWorksWith } from "@matrix-os/contracts/store";
+
+export type InstallStep = "integrations" | "permissions" | "progress";
+
+/** R-IN-1: three steps; a listing with no integrations skips step 1. */
+export function installSteps(plan: Pick<StoreInstallPlan, "integrations">): InstallStep[] {
+  return plan.integrations.length > 0 ? ["integrations", "permissions", "progress"] : ["permissions", "progress"];
+}
+
+export function isServiceConnected(service: string, inventory: readonly StoreConnection[] | null | undefined): boolean {
+  return (inventory ?? []).some(c => c.service === service && c.status === "active");
+}
+
+/** Services the user is about to install without: every unconnected integration counts as skipped. */
+export function skippedServices(integrations: readonly StoreWorksWith[], inventory: readonly StoreConnection[] | null | undefined): StoreWorksWith[] {
+  return integrations.filter(s => !isServiceConnected(s.id, inventory));
+}
+
+export function humanizeAction(action: string): string {
+  const words = action.replace(/_/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** The five R-IN-8 progress lines; bundled apps copy from the OS instead of downloading and verifying. */
+export function progressLines(job: Pick<StoreInstallJob, "firstParty" | "version">, services: readonly StoreWorksWith[]): string[] {
+  const linking = services.length > 0 ? `Linking ${services.map(s => s.name).join(", ")}` : "Setting up its permissions";
+  return job.firstParty
+    ? [`Copied version ${job.version} from Matrix`, "Creating its database tables", linking, "Adding it to your Desktop"]
+    : [`Downloaded version ${job.version}`, "Checked the signature and privacy report", "Creating its database tables", linking, "Adding it to your Desktop"];
+}
+
+export function isTerminal(job: Pick<StoreInstallJob, "state">): boolean {
+  return job.state === "installed" || job.state === "failed";
+}
+
+export function joinNames(names: readonly string[]): string {
+  if (names.length <= 1) return names.join("");
+  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+/** How to add an integration's access later: connecting alone doesn't widen an installed app's grant. */
+export function restoreAccessCopy(names: readonly string[]): string {
+  return `To add access later, connect ${joinNames(names)}, then uninstall the app in My apps and install it again. Its data is kept.`;
+}

@@ -1,5 +1,5 @@
+import { createThreadStateQueue } from "./thread-state-queue.js";
 import { CODING_PREPARATION_TIMEOUT_MS, createCodingRunLifetime, explicitCodingRunTimeout } from "./coding-run-lifetime.js";
-import { recordChatSendStage, startChatSendStage } from "../chat/send-timing.js";
 import { assertCodingAgentProviderEnabled } from "./codex-harness-admission.js";
 import { applyProviderTranscriptRecovery, providerTranscriptUnavailable, prepareProviderObservation, retainedProviderSessions, type ProviderIdleObservation, type ProviderObservationResume } from "./provider-transcript-recovery.js";
 import { boundedOperation } from "../bounded-operation.js";
@@ -90,6 +90,8 @@ export type {
   CodingAgentProviderResumeState,
   CodingAgentProviderRunResult,
 } from "./provider-adapter.js";
+
+import { selectThreadNotificationHistory } from "./thread-notification-history.js";
 
 const THREAD_STORE_RELATIVE_PATH = ["system", "coding-agents", "threads.json"] as const;
 const THREAD_LIST_LIMIT = 50;
@@ -206,6 +208,8 @@ export interface CodingAgentThreadStore {
   ): Promise<AdoptAgentThreadResponse>;
   listThreads(principal: RequestPrincipal): Promise<{ items: AgentThreadSummary[]; hasMore: boolean; limit: number }>;
   listAttentionThreads(principal: RequestPrincipal): Promise<{ items: AgentThreadSummary[]; hasMore: boolean; limit: number }>;
+  notificationHistory(principal: RequestPrincipal, query: Parameters<typeof selectThreadNotificationHistory>[2]):
+    Promise<ReturnType<typeof selectThreadNotificationHistory>>;
   /** Completed or aborted runs, newest first, for inbox "Done" views. */
   listRecentThreads(principal: RequestPrincipal): Promise<{ items: AgentThreadSummary[]; hasMore: boolean; limit: number }>;
   listProjectCounts(principal: RequestPrincipal): Promise<Array<{
@@ -239,7 +243,7 @@ export interface CodingAgentThreadStore {
     principal: RequestPrincipal,
     threadId: string,
     batch: CodingAgentProviderEventBatch,
-    cursor?: { sessionId: string; offset: number; generation?: string; checkpoint?: false },
+    cursor?: { sessionId: string; offset: number; generation?: string; checkpoint?: false; recordEndOffset?: number },
   ): Promise<AgentThreadSnapshot>;
   abortThread(principal: RequestPrincipal, threadId: string, clientRequestId: string, scope?: CodingAbortScope): Promise<AgentThreadSnapshot>;
   steerTurn(
@@ -392,6 +396,9 @@ async function readState(homePath: string, missingIsEmpty = true): Promise<Store
     throw err;
   }
 }
+
+/** Read-only owner lookups outside the store (WS-5 resume facts); never a path to write through. */
+export { readState as readCodingAgentThreadState };
 
 async function writeState(homePath: string, state: StoredThreadState): Promise<void> {
   await atomicWriteJson(statePath(homePath), StoredThreadStateSchema.parse(state));
@@ -676,7 +683,9 @@ export function safeThreadError(code: CodingAgentThreadError["code"]) {
 
 export function createCodingAgentThreadStore(
   options: CodingAgentThreadStoreOptions,
-): CodingAgentThreadStore & CodingAgentTurnStore {
+): CodingAgentThreadStore & CodingAgentTurnStore & { beginRestartDrain(): void; readonly idleForRestart: boolean } {
+  let draining = false;
+  let pendingCreates = 0;
   const now = options.now ?? (() => new Date());
   const providers = options.providers.map((provider) => ({
     ...provider,
@@ -686,41 +695,17 @@ export function createCodingAgentThreadStore(
   const activeInitialRuns = new Map<string, { controller: AbortController; promise: Promise<void> }>();
   const maxInitialRuns = Math.max(1, Math.min(options.maxTurnDispatches ?? MAX_INITIAL_RUNS, MAX_INITIAL_RUNS));
   const initialRunTimeoutMs = explicitCodingRunTimeout(options.turnDispatchTimeoutMs);
-  let queue = Promise.resolve();
-
-  async function mutate<T>(
-    fn: (state: StoredThreadState) => Promise<{ state: StoredThreadState; result: T }>,
-    timing: { timeQueueWait?: boolean } = {},
-  ): Promise<T> {
-    // Queue wait ends when this task starts, before the state read, so slow
-    // storage is never reported as time spent behind other work.
-    const queuedAt = timing.timeQueueWait ? startChatSendStage() : undefined;
-    const run = queue.then(async () => {
-      recordChatSendStage("thread_store_queue_wait", queuedAt);
-      const current = await readState(options.homePath);
-      const { state, result } = await fn(current);
-      const persisted = trimState(state);
-      await writeState(options.homePath, persisted);
-      await publishThreadProjectionChanges({
-        changes: deriveThreadProjectionChanges({
-          previous: current.threads,
-          next: persisted.threads,
-          toSummary: stripOwner,
-        }),
-        publisher: options.projectionPublisher,
-        logFailure: (err) => logCodingAgentWarning("thread projection publish failed", err),
-      });
-      return result;
-    });
-    queue = run.then(() => undefined, () => undefined);
-    return run;
-  }
-
-  async function inspect<T>(fn: (state: StoredThreadState) => T | Promise<T>, missingIsEmpty = true): Promise<T> {
-    const run = queue.then(async () => fn(await readState(options.homePath, missingIsEmpty)));
-    queue = run.then(() => undefined, () => undefined);
-    return run;
-  }
+  const stateQueue = createThreadStateQueue<StoredThreadState>({
+    read: (missingIsEmpty) => readState(options.homePath, missingIsEmpty),
+    write: (state) => writeState(options.homePath, state),
+    trim: trimState,
+    publishChanges: (previous, next) => publishThreadProjectionChanges({
+      changes: deriveThreadProjectionChanges({ previous: previous.threads, next: next.threads, toSummary: stripOwner }),
+      publisher: options.projectionPublisher,
+      logFailure: (err) => logCodingAgentWarning("thread projection publish failed", err),
+    }),
+  });
+  const { mutate, inspect } = stateQueue;
 
   function providerFor(providerId: string): CodingAgentProviderAdapter {
     const provider = providers.find((candidate) => candidate.providerId === providerId);
@@ -1140,6 +1125,12 @@ export function createCodingAgentThreadStore(
     activeInitialRuns.set(input.thread.id, { controller, promise });
   }
 
+  function admitCreate(principal: RequestPrincipal, request: CreateAgentThreadRequest, validator?: CodingAgentThreadRelationValidator) {
+    if (draining) return Promise.reject(new CodingAgentThreadError("provider_unavailable", "Computer is restarting"));
+    pendingCreates++;
+    return createThreadInternal(principal, request, validator).finally(() => { pendingCreates--; });
+  }
+
   async function createThreadInternal(
     principal: RequestPrincipal,
     request: CreateAgentThreadRequest,
@@ -1262,8 +1253,10 @@ export function createCodingAgentThreadStore(
   }
 
   return {
+    beginRestartDrain() { draining = true; },
+    get idleForRestart() { return pendingCreates === 0 && activeInitialRuns.size === 0 && turnDispatcher.idle; },
     createThread(principal, request) {
-      return createThreadInternal(principal, request);
+      return admitCreate(principal, request);
     },
     async withIdleWorkspace(sessionId, cutoff, action) {
       return inspect((state) => withIdleWorkspaceState(state, sessionId, cutoff, action));
@@ -1272,7 +1265,7 @@ export function createCodingAgentThreadStore(
       if (!options.relationValidator) {
         throw new CodingAgentThreadRelationError("validation_unavailable");
       }
-      return createThreadInternal(principal, request, options.relationValidator);
+      return admitCreate(principal, request, options.relationValidator);
     },
     async adoptLegacyThread(principal, threadId, request) {
       const relationValidator = options.relationValidator?.validateThread;
@@ -1321,6 +1314,7 @@ export function createCodingAgentThreadStore(
       });
     },
     async acceptTurn(principal, threadId, request) {
+      if (draining) throw new CodingAgentThreadError("provider_unavailable", "Computer is restarting");
       const relationValidator = options.relationValidator?.validateThread;
       const reservation = turnDispatcher.reserve();
       if (!reservation) {
@@ -1467,7 +1461,7 @@ export function createCodingAgentThreadStore(
     },
     async steerTurn(principal, threadId, requestValue) {
       const request = CodingAgentSteerRequestSchema.parse(requestValue);
-      await queue;
+      await stateQueue.drain();
       const state = await readState(options.homePath);
       const thread = state.threads.find((candidate) =>
         candidate.ownerId === principal.userId && candidate.id === threadId
@@ -1499,7 +1493,7 @@ export function createCodingAgentThreadStore(
       await Promise.allSettled([...activeInitialRuns.values()].map((entry) => entry.promise));
       activeInitialRuns.clear();
       await turnDispatcher.shutdown();
-      await queue;
+      await stateQueue.drain();
       await recoverActiveTurnsInternal(true);
     },
     async listThreads(principal) {
@@ -1523,6 +1517,9 @@ export function createCodingAgentThreadStore(
         hasMore: ownerThreads.length > THREAD_LIST_LIMIT,
         limit: THREAD_LIST_LIMIT,
       };
+    },
+    async notificationHistory(principal, query) {
+      return selectThreadNotificationHistory(await readState(options.homePath), principal.userId, query);
     },
     async listRecentThreads(principal) {
       const state = await readState(options.homePath);
@@ -1641,9 +1638,11 @@ export function createCodingAgentThreadStore(
         if (cursor) {
           WorkspaceSessionIdSchema.parse(cursor.sessionId);
           z.number().int().min(0).max(16 * 1024 * 1024).parse(cursor.offset);
+          if (cursor.recordEndOffset !== undefined) z.number().int().min(cursor.offset).max(16 * 1024 * 1024).parse(cursor.recordEndOffset);
           if (thread.providerResumeState?.conversationId !== cursor.sessionId) throw new Error("Provider cursor identity mismatch");
           if (thread.providerResumeState.eventGeneration !== cursor.generation) throw new Error("Provider observation generation changed");
           if (cursor.checkpoint !== false && (thread.providerEventOffset ?? -1) >= cursor.offset) return { state, result: { snapshot: snapshotFor(thread, state.events), eventsToPublish: [] as AgentThreadEvent[] } };
+          if (cursor.recordEndOffset !== undefined && (thread.providerEventOffset ?? -1) >= cursor.recordEndOffset) return { state, result: { snapshot: snapshotFor(thread, state.events), eventsToPublish: [] as AgentThreadEvent[] } };
         }
         const existingEventIds = new Set(
           state.events

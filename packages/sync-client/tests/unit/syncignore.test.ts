@@ -112,6 +112,17 @@ describe("isIgnored", () => {
     defaultPatterns = parseSyncIgnore("");
   });
 
+  it("ignores the staging files a download writes before moving into place", () => {
+    expect(isIgnored("docs/.mx-0123456789abcdef.tmp", defaultPatterns)).toBe(true);
+    expect(isIgnored("docs/report.docx.matrixos-123e4567-e89b-12d3-a456-426614174000.tmp", defaultPatterns)).toBe(true);
+    expect(isIgnored("docs/.mx-0123456789abcdef.tmp", parseSyncIgnore("!*.tmp"))).toBe(true);
+  });
+
+  it("keeps the owner's own .tmp files", () => {
+    expect(isIgnored("docs/v1.2.tmp", defaultPatterns)).toBe(false);
+    expect(isIgnored("docs/.mx-notes.tmp", defaultPatterns)).toBe(false);
+  });
+
   it("ignores node_modules/ directory", () => {
     expect(isIgnored("node_modules/package.json", defaultPatterns)).toBe(true);
     expect(isIgnored("node_modules", defaultPatterns)).toBe(true);

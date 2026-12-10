@@ -1,0 +1,183 @@
+/* Terminal addresses, hover cards and ⌘P (spec 2772 C1–C2, Figma 6.7). Tokens only. */
+.matrix-terminal-address {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  color: var(--matrix-muted-fg);
+  white-space: nowrap;
+}
+
+.matrix-terminal-address-card {
+  min-width: 240px;
+  max-width: 320px;
+  padding: 10px 12px;
+  border: 1px solid var(--matrix-border);
+  border-radius: 10px;
+  background: var(--matrix-popover);
+  color: var(--matrix-popover-fg);
+  font-size: 12px;
+  line-height: 1.45;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.14);
+}
+.matrix-terminal-address-card__title { font-weight: 600; }
+.matrix-terminal-address-card__address,
+.matrix-terminal-address-card__meta { color: var(--matrix-muted-fg); }
+.matrix-terminal-address-card__state[data-status="blocked"] { color: var(--matrix-accent); }
+.matrix-terminal-address-card__state[data-stale="true"] { opacity: 0.6; }
+.matrix-terminal-address-card__note {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--matrix-border);
+  color: var(--matrix-muted-fg);
+}
+
+.matrix-terminal-address-card__details {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 12px;
+  row-gap: 4px;
+  margin: 6px 0;
+  color: var(--matrix-muted-fg);
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+.matrix-terminal-address-card__details dd { margin: 0; overflow-wrap: anywhere; }
+.matrix-terminal-address-card__actions {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--matrix-muted-fg);
+  white-space: normal;
+}
+
+.matrix-quick-terminal-search {
+  width: min(640px, calc(100% - 32px));
+  max-height: 70%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--matrix-border);
+  border-radius: 12px;
+  background: var(--matrix-popover);
+  color: var(--matrix-popover-fg);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 0.22);
+  font-size: 13px;
+}
+.matrix-quick-terminal-search input {
+  padding: 12px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--matrix-border);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  outline: none;
+}
+.matrix-quick-terminal-search__header,
+.matrix-quick-terminal-search__group,
+.matrix-quick-terminal-search__footer {
+  padding: 6px 14px;
+  color: var(--matrix-muted-fg);
+  font-size: 11px;
+}
+.matrix-quick-terminal-search__results { overflow-y: auto; }
+.matrix-quick-terminal-search__row {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto auto auto;
+  grid-template-areas: "dot name address machine age" ". line line line line";
+  column-gap: 8px;
+  align-items: center;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+.matrix-quick-terminal-search__row[aria-selected="true"] { background: var(--matrix-secondary); }
+.matrix-quick-terminal-search__dot {
+  grid-area: dot;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--matrix-success);
+}
+.matrix-quick-terminal-search__dot[data-status="blocked"] { background: var(--matrix-accent); }
+.matrix-quick-terminal-search__dot[data-status="error"] { background: var(--matrix-destructive); }
+.matrix-quick-terminal-search__dot[data-status="exited"],
+.matrix-quick-terminal-search__dot[data-stale="true"] { background: var(--matrix-muted); }
+.matrix-quick-terminal-search__name { grid-area: name; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.matrix-quick-terminal-search__row .matrix-terminal-address { grid-area: address; }
+.matrix-quick-terminal-search__machine {
+  grid-area: machine;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--matrix-secondary);
+  color: var(--matrix-secondary-fg);
+  font-size: 11px;
+}
+.matrix-quick-terminal-search__age { grid-area: age; color: var(--matrix-muted-fg); font-size: 11px; }
+.matrix-quick-terminal-search__line {
+  grid-area: line;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  color: var(--matrix-muted-fg);
+}
+.matrix-quick-terminal-search__empty,
+.matrix-quick-terminal-search__skeleton { padding: 16px 14px; color: var(--matrix-muted-fg); }
+.matrix-quick-terminal-search__skeleton { min-height: 96px; }
+.matrix-quick-terminal-search__empty button { color: var(--matrix-accent); background: none; border: 0; cursor: pointer; font: inherit; }
+
+/* ⌘⇧F search all (Figma 3c.5) */
+.matrix-search-all { width: min(880px, calc(100% - 32px)); }
+.matrix-search-all__filters { display: flex; gap: 12px; align-items: center; padding: 6px 14px; font-size: 12px; color: var(--matrix-muted-fg); }
+.matrix-search-all__body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 0; overflow: hidden; }
+.matrix-search-all__results { overflow-y: auto; border-right: 1px solid var(--matrix-border); }
+.matrix-search-all__preview { margin: 0; padding: 10px 14px; overflow: auto; font-size: 12px; line-height: 18px; }
+.matrix-search-all__preview [data-hit="true"] { background: var(--matrix-secondary); }
+.matrix-search-all__lineno { display: inline-block; width: 4ch; margin-right: 10px; text-align: right; color: var(--matrix-muted-fg); }
+.matrix-search-all__empty { padding: 16px 14px; color: var(--matrix-muted-fg); }
+.matrix-search-all__empty button { color: var(--matrix-accent); background: none; border: 0; cursor: pointer; font: inherit; }
+.matrix-search-all mark { background: rgb(224 161 46 / 0.35); color: inherit; border-radius: 2px; }
+
+.matrix-terminal-jump { position: relative; min-height: 490px; }
+.matrix-terminal-jump__toolbar { display: flex; justify-content: flex-end; padding: 8px; border-bottom: 1px solid var(--matrix-border); }
+.matrix-terminal-jump__panes { display: flex; flex-wrap: wrap; }
+.matrix-terminal-jump__pane { flex: 1 1 240px; min-width: 0; padding: 12px; }
+.matrix-terminal-jump__pane + .matrix-terminal-jump__pane { border-inline-start: 1px solid var(--matrix-border); }
+.matrix-terminal-jump__pane header { font-size: 13px; font-weight: 500; }
+.matrix-terminal-jump__pane pre, .matrix-terminal-jump__output { font: 12px/1.6 var(--font-mono, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
+.matrix-terminal-jump__pane pre { margin: 8px 0 0; }
+.matrix-terminal-jump__output { position: relative; }
+.matrix-terminal-jump__link { appearance: none; background: none; border: 0; padding: 0; color: var(--studio-term-blue, LinkText); font: inherit; text-decoration: underline; cursor: pointer; }
+.matrix-terminal-jump__address { position: relative; display: inline-block; }
+.matrix-terminal-jump .matrix-terminal-address-card {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-start: 0;
+  z-index: 1;
+  width: 300px;
+  white-space: normal;
+  font-family: var(--matrix-font-sans, sans-serif);
+}
+.matrix-terminal-jump .matrix-quick-terminal-search { position: absolute; left: 50%; top: 31%; transform: translateX(-50%); }
+.matrix-quick-terminal-search__query { display: flex; align-items: center; gap: 8px; padding: 3px 12px; border-bottom: 1px solid var(--matrix-border); }
+.matrix-quick-terminal-search__query input { flex: 1; min-width: 0; border: 0; padding: 10px 0; }
+.matrix-quick-terminal-search__query > span, .matrix-quick-terminal-search__query button {
+  flex-shrink: 0; border: 1px solid var(--matrix-border); border-radius: 4px; background: var(--matrix-secondary); padding: 2px 6px; color: var(--matrix-muted-fg); font: inherit; font-size: 11px;
+}
+.matrix-quick-terminal-search__query button { cursor: pointer; }
+.matrix-quick-terminal-search mark { color: var(--studio-term-blue, LinkText); background: transparent; font-weight: 600; }
+.matrix-quick-terminal-search__name svg { vertical-align: middle; color: var(--matrix-muted-fg); }
+.matrix-quick-terminal-search__row .matrix-terminal-address { border: 1px solid var(--matrix-border); border-radius: 4px; padding-inline: 5px; }
+.matrix-quick-terminal-search__group { text-transform: uppercase; }
+.matrix-terminal-jump {
+  --matrix-accent: var(--studio-status-needs-you);
+  --matrix-success: var(--studio-status-done);
+  --matrix-destructive: var(--studio-status-failed);
+  --matrix-popover: var(--studio-surface-raised);
+  --matrix-popover-fg: var(--studio-text-primary);
+  --matrix-border: var(--studio-border-default);
+  --matrix-secondary: var(--studio-surface-hover);
+  --matrix-secondary-fg: var(--studio-text-muted);
+  --matrix-muted-fg: var(--studio-text-muted);
+  --matrix-muted: var(--studio-text-faint);
+  background: var(--studio-surface-base);
+  color: var(--studio-text-primary);
+}

@@ -1,13 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, statSync, symlinkSync, mkdirSync, chmodSync, realpathSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, mkdirSync, chmodSync, realpathSync } from "node:fs";
 import { connect } from "node:net";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { EventEmitter } from "node:events";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { encodeFrame, HC_FRAME } from "@desktop/main/local-terminals/hc-protocol";
+import { encodeFrame, HC_FRAME } from "@matrix-os/herdr-core-client/protocol";
 import { fakeCore } from "./fixtures/fake-herdr-core";
-import { createAttachmentSlots, DEFAULT_MAX_ATTACHMENTS } from "@desktop/main/local-terminals/hc-sessions";
+import { createAttachmentSlots, DEFAULT_MAX_ATTACHMENTS } from "@matrix-os/herdr-core-client/sessions";
 import { createLocalTerminalHost, localShellEnv, type LocalTerminalHostOptions } from "@desktop/main/local-terminals/host";
 import { localLoginShell, resolveLocalTerminalRuntime, startLocalTerminalCore } from "@desktop/main/local-terminals/runtime";
 import { LOCAL_TERMINAL_VERSION } from "@desktop/shared/local-terminals";
@@ -170,6 +170,8 @@ describe("local terminal host against a scripted core", () => {
         cores.push(core);
         return core.socket;
       },
+      // The user's shell finds every agent unless a test says otherwise; no real login shell runs here.
+      detectAgents: async () => ({ agents: { claude: true, codex: true, opencode: true, pi: true }, folders: {} }),
       ...overrides,
     };
     return { host: createLocalTerminalHost(opts, sink), sink, opts, cores, root };
@@ -304,6 +306,140 @@ describe("local terminal host against a scripted core", () => {
     expect(refused.host.status()).toBe("unavailable");
   });
 
+  // An app update replaces the bundled binary while the previous app's core keeps
+  // running with its terminals. That older core is asked for herdr-core's planned
+  // restart (programs keep running, the next core adopts them), then the bundled
+  // core is started. A newer or unknown core is reported and never restarted over.
+  function runningCore(version: string, calls: string[], methods = ["terminal.list", "server.restart"]) {
+    const core = fakeCore({ version, hello: { result: {
+      version, generation: 1, framed: true, features: ["framed", "attach"], methods, core: {},
+    } } });
+    core.onCall((call) => {
+      calls.push(call.method);
+      if (call.method === "server.restart") { core.reply(call.id, { result: { stopped: true } }); queueMicrotask(() => core.socket.emit("close")); }
+    });
+    return core.socket;
+  }
+
+  it("bundles the herdr-core version the app requires", () => {
+    const manifest = JSON.parse(readFileSync(join(__dirname, "../../desktop/herdr-core.json"), "utf8")) as { version: string };
+    expect(LOCAL_TERMINAL_VERSION).toBe("0.1.23");
+    expect(manifest.version).toBe(LOCAL_TERMINAL_VERSION);
+  });
+
+  it.each(["0.1.19", "0.1.22"])("hands an older %s core's terminals to the bundled core with a planned restart", async (version) => {
+    const calls: string[] = [];
+    let dials = 0;
+    const live = start(listing([{ address: "t1", state: "live", title: "zsh" }]));
+    const updated = start(listing([]), {
+      openSocket: () => (dials++ < 2 ? runningCore(version, calls) : live.opts.openSocket("")),
+    });
+    expect((await updated.host.list()).map((terminal) => terminal.id)).toEqual(["t1"]);
+    expect(calls).toEqual(["server.restart"]);
+    expect(updated.opts.startCore).toHaveBeenCalledTimes(1);
+    expect(updated.host.status()).toBe("ready");
+  });
+
+  it("never restarts over a core newer than the bundled one, or one off the 0.1 line", async () => {
+    for (const version of ["0.1.999", "0.2.0", "dev"]) {
+      const calls: string[] = [];
+      const newer = start(listing([]), { openSocket: () => runningCore(version, calls) });
+      await expect(newer.host.list(), version).rejects.toThrow();
+      expect(newer.host.status(), version).toBe("version-mismatch");
+      expect(calls, version).toEqual([]);
+      expect(newer.opts.startCore, version).not.toHaveBeenCalled();
+    }
+  });
+
+  it("leaves an older core that offers no planned restart running and reports the mismatch", async () => {
+    const calls: string[] = [];
+    const older = start(listing([]), { openSocket: () => runningCore("0.1.19", calls, ["terminal.list"]) });
+    await expect(older.host.list()).rejects.toThrow();
+    expect(older.host.status()).toBe("version-mismatch");
+    expect(calls).toEqual([]);
+    expect(older.opts.startCore).not.toHaveBeenCalled();
+  });
+
+  /** An older core whose answer to the planned restart the test decides. */
+  function restartingCore(onRestart: (core: ReturnType<typeof fakeCore>, id: number) => void, methods = ["terminal.list", "server.restart"]) {
+    const core = fakeCore({ hello: { result: { version: "0.1.22", generation: 1, framed: true, features: ["framed", "attach"], methods, core: {} } } });
+    core.onCall((call) => { if (call.method === "server.restart") onRestart(core, call.id); });
+    return core.socket;
+  }
+
+  it("starts the bundled core when the older one exits without answering the restart", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    let dials = 0;
+    const live = start(listing([{ address: "t1", state: "live", title: "zsh" }]));
+    const updated = start(listing([]), {
+      openSocket: () => (dials++ < 2 ? restartingCore((core) => { queueMicrotask(() => core.socket.emit("close")); }) : live.opts.openSocket("")),
+    });
+    expect((await updated.host.list()).map((terminal) => terminal.id)).toEqual(["t1"]);
+    expect(updated.opts.startCore).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits past the call timeout for an older core that is slow to save and exit", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.useFakeTimers();
+    try {
+      let dials = 0;
+      const live = start(listing([]));
+      const updated = start(listing([]), {
+        openSocket: () => (dials++ < 2 ? restartingCore((core) => { setTimeout(() => core.socket.emit("close"), 7_000); }) : live.opts.openSocket("")),
+      });
+      const listed = expect(updated.host.list()).resolves.toEqual([]);
+      // The handshakes run on real file access, so wait for the restart to be asked before moving the clock.
+      await vi.waitFor(() => expect(dials).toBe(2));
+      await vi.advanceTimersByTimeAsync(7_500);
+      await listed;
+      expect(updated.opts.startCore).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("dials again after a failed handover and starts the bundled core when the older one is gone", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    let dials = 0;
+    const live = start(listing([]));
+    const refusing = () => restartingCore((core, id) => core.reply(id, { error: { data: { kind: "unavailable" } } }));
+    const updated = start(listing([]), {
+      openSocket: () => { dials += 1; return dials <= 2 ? refusing() : dials === 3 ? deadSocket("ECONNREFUSED") : live.opts.openSocket(""); },
+    });
+    expect(await updated.host.list()).toEqual([]);
+    expect(updated.opts.startCore).toHaveBeenCalledTimes(1);
+
+    // Still there after refusing: reported, never started over.
+    const kept = start(listing([]), { openSocket: refusing });
+    await expect(kept.host.list()).rejects.toThrow("version mismatch");
+    expect(kept.host.status()).toBe("version-mismatch");
+    expect(kept.opts.startCore).not.toHaveBeenCalled();
+  });
+
+  it("keeps its start budget while an older core without a planned restart is running", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    let running = true;
+    let started = false;
+    const live = start(listing([]));
+    const updated = start(listing([]), {
+      openSocket: () => (running ? restartingCore(() => undefined, ["terminal.list"]) : started ? live.opts.openSocket("") : deadSocket("ENOENT")),
+      startCore: vi.fn(async () => { started = true; }),
+    });
+    for (let attempt = 0; attempt < 4; attempt += 1) await expect(updated.host.list()).rejects.toThrow("version mismatch");
+    // The person stops that core: the bundled one starts at once.
+    running = false;
+    expect(await updated.host.list()).toEqual([]);
+    expect(updated.opts.startCore).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops asking an older core that refuses every planned restart", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    let asked = 0;
+    const updated = start(listing([]), {
+      openSocket: () => restartingCore((core, id) => { asked += 1; core.reply(id, { error: { data: { kind: "unavailable" } } }); }),
+    });
+    for (let attempt = 0; attempt < 5; attempt += 1) await expect(updated.host.list()).rejects.toThrow();
+    expect(asked).toBe(3);
+  });
+
   it("starts the login shell without the core's own variables", async () => {
     const runs: Call[] = [];
     const { host } = start((core, call) => {
@@ -318,6 +454,18 @@ describe("local terminal host against a scripted core", () => {
     }
     expect(argv.slice(-2)).toEqual(["/bin/zsh", "-l"]);
     expect(Object.keys(runs[0]!.params.env as object).sort()).toEqual(["COLORTERM", "PATH", "TERM", "TERM_PROGRAM"]);
+    // Named after the folder it starts in (home), for every client of the core.
+    expect(runs[0]!.params.labels).toEqual({ "matrix.title": "home" });
+  });
+
+  it("names a plain shell started in a folder after that folder", async () => {
+    const runs: Call[] = [];
+    const { host, root } = start((core, call) => {
+      if (call.method === "terminal.run") { runs.push(call); core.reply(call.id, { result: { address: "t9" } }); }
+    });
+    mkdirSync(join(root, "projects", "site", "repo"), { recursive: true });
+    await host.create({ cols: 100, rows: 30 }, { folder: "projects/site/repo" });
+    expect(runs[0]!.params.labels).toEqual({ "matrix.title": "site" });
   });
 
   // Fault detected: an agent started from the window runs a command the renderer
@@ -337,6 +485,30 @@ describe("local terminal host against a scripted core", () => {
     await expect(host.create({ cols: 100, rows: 30 }, { folder: "escape" })).rejects.toThrow("not a folder in your home");
     await expect(host.create({ cols: 100, rows: 30 }, { folder: "missing" })).rejects.toThrow("not a folder in your home");
     expect(runs).toHaveLength(1);
+  });
+
+  // Fault detected: Pi installed under another fnm Node version opens as "command not found: pi".
+  it("starts an agent found only in a version manager's folder with that folder first on its PATH", async () => {
+    const runs: Call[] = [];
+    const pi = "/home/me/Library/Application Support/fnm/node-versions/v24.13.1/installation/bin";
+    let detection: Promise<unknown> = Promise.resolve({ agents: { claude: true, codex: true, opencode: true, pi: true }, folders: { pi } });
+    const { host } = start((core, call) => {
+      if (call.method === "terminal.run") { runs.push(call); core.reply(call.id, { result: { address: `t${runs.length}` } }); }
+    }, { detectAgents: () => detection as never });
+    await host.create({ cols: 100, rows: 30 }, { agent: "pi" });
+    let argv = runs[0]!.params.argv as string[];
+    expect(argv.slice(-6)).toEqual(["/bin/sh", "-c", '"$1" -l -i -c "$2"; exec "$1" -l', "matrix-agent", "/bin/zsh", 'PATH="$MATRIX_AGENT_DIR:$PATH" pi']);
+    expect((runs[0]!.params.env as Record<string, string>).MATRIX_AGENT_DIR).toBe(pi);
+    await host.create({ cols: 100, rows: 30 }, { agent: "codex" });
+    argv = runs[1]!.params.argv as string[];
+    expect(argv.at(-1)).toBe("codex --no-daemon");
+    expect(runs[1]!.params.env).not.toHaveProperty("MATRIX_AGENT_DIR");
+    await expect(host.agents()).resolves.toEqual({ claude: true, codex: true, opencode: true, pi: true });
+    // A failed check still starts the agent as before.
+    detection = Promise.reject(new Error("shell timed out"));
+    await host.create({ cols: 100, rows: 30 }, { agent: "pi" });
+    expect((runs[2]!.params.argv as string[]).at(-1)).toBe("pi");
+    expect(runs[2]!.params.env).not.toHaveProperty("MATRIX_AGENT_DIR");
   });
 
   it("renames through a label that wins over the program's title, and puts pasted files beside the terminal", async () => {
@@ -473,6 +645,117 @@ describe("local terminal host against a scripted core", () => {
     // Nothing is left attached for a dead terminal.
     expect(host.input(sink.closed.mock.calls[0]![0] as number, "x", false)).toBe(false);
   });
+
+  function probing() {
+    const { host, cores } = start((core, call) => {
+      if (call.method === "terminal.run") core.reply(call.id, { result: { address: "t24" } });
+      if (call.method === "terminal.attach") core.reply(call.id, { result: { channel: 24 } });
+      if (call.method === "terminal.kill") core.reply(call.id, { result: {} });
+    });
+    const core = () => cores[0]!;
+    const input = () => core().sent.frames.filter((frame) => frame.kind === HC_FRAME.DATA);
+    const output = (data: string) => core().stream(24, HC_FRAME.DATA, Buffer.from(data));
+    const attached = () => vi.waitFor(() => {
+      expect(core().sent.calls.find((call) => call.method === "terminal.attach")?.params.terminal).toBe("t24");
+    });
+    return { host, core, cores, input, output, attached };
+  }
+
+  it("waits before sending the trigger, ignores unverified output and closes only the dedicated check", async () => {
+    const { host, core, input, output, attached } = probing();
+    const probe = await host.prepareChatTerminalProbe();
+    const runCall = core().sent.calls.find((call) => call.method === "terminal.run")!;
+    const argv = runCall.params.argv as string[];
+    expect(runCall.params.labels).toEqual({ "matrix.title": "Mac terminal check" });
+    expect(argv.slice(0, 5)).toEqual(["/usr/bin/env", "-i", "/bin/bash", "--noprofile", "--norc"]);
+    expect(argv[6]).toContain("/usr/bin/uname -s");
+    expect(probe.id).toBe("t24");
+    expect(input()).toHaveLength(0);
+
+    const run = probe.run(new AbortController().signal);
+    const completed = vi.fn();
+    void run.then(completed, completed);
+    await attached();
+    output(`MATRIX_MAC_PROBE_RESULT:${argv.at(-1)}:Darwin:\r\n`);
+    expect(input()).toHaveLength(0);
+    output("Mac terminal check ready\r\nMATRIX_MAC_PROBE_");
+    output(`READY:${argv.at(-1)}:\x1b[4;1H`);
+    await vi.waitFor(() => expect(input().map((frame) => [frame.channel, frame.payload.toString("ascii")])).toEqual([[24, `${argv.at(-2)}\r`]]));
+    output("Darwin\r\nMATRIX_MAC_PROBE_RESULT:wrong:Darwin:\r\n");
+    output(`MATRIX_MAC_PROBE_RESULT:${argv.at(-1)}:Darwinfoo:\r\n`);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(completed).not.toHaveBeenCalled();
+    output(`MATRIX_MAC_PROBE_RESULT:${argv.at(-1)}:Dar`);
+    output("win:\r\n");
+    await expect(run).resolves.toBe("Darwin");
+    await expect(probe.run(new AbortController().signal)).rejects.toThrow();
+    expect(input()).toHaveLength(1);
+    await Promise.all([probe.dispose(), probe.dispose()]);
+    expect(core().sent.calls.filter((call) => call.method === "terminal.kill").map((call) => call.params)).toEqual([{ terminal: "t24" }]);
+  });
+
+  it("releases the attachment on cancel and ignores late readiness", async () => {
+    const { host, core, input, output, attached } = probing();
+    const probe = await host.prepareChatTerminalProbe();
+    const controller = new AbortController();
+    const failure = expect(probe.run(controller.signal)).rejects.toThrow();
+    await attached();
+    controller.abort();
+    await failure;
+    expect(core().sent.frames.find((frame) => frame.kind === HC_FRAME.CLOSE)?.channel).toBe(24);
+    output("Mac terminal check ready\r\n");
+    expect(input()).toHaveLength(0);
+    await probe.dispose();
+  });
+
+  it("returns only verified fixed system checks from the dedicated terminal", async () => {
+    const { host, core, input, output, attached } = probing();
+    const probe = await host.prepareChatTerminalProbe("system-checks");
+    const argv = core().sent.calls.find(call => call.method === "terminal.run")!.params.argv as string[];
+    const tag = argv.at(-1);
+    expect(argv[6]).toContain("/usr/bin/uname -s");
+    expect(argv[6]).toContain("/usr/bin/uname -m");
+    expect(argv[6]).toContain("/usr/bin/sw_vers -productVersion");
+    const run = probe.run(new AbortController().signal);
+    const complete = vi.fn();
+    void run.then(complete, complete);
+    try {
+      await attached();
+      output(`MATRIX_MAC_PROBE_READY:${tag}:\r\n`);
+      await vi.waitFor(() => expect(input()).toHaveLength(1));
+      output(`MATRIX_MAC_CHECKS:${tag}:Darwin,arm64,USER_VALUE:\r\n`);
+      output(`MATRIX_MAC_PROBE_RESULT:${tag}:Darwin:\r\n`);
+      output("MATRIX_MAC_CHECKS:wrong:Darwin,arm64,15.7.2:\r\n");
+      await new Promise(resolve => setImmediate(resolve));
+      expect(complete).not.toHaveBeenCalled();
+      output(`MATRIX_MAC_CHECKS:${tag}:Darwin,arm`);
+      output("64,15.7.2:\r\n");
+      await expect(run).resolves.toEqual({ kernel: "Darwin", architecture: "arm64", macOSVersion: "15.7.2" });
+      expect(input()).toHaveLength(1);
+    } finally {
+      await probe.dispose();
+    }
+  });
+
+  it("rejects an oversized output instead of waiting indefinitely for a frame", async () => {
+    const { host, output, attached } = probing();
+    const probe = await host.prepareChatTerminalProbe();
+    const failure = expect(probe.run(new AbortController().signal)).rejects.toThrow("output");
+    await attached();
+    output("X".repeat(4_097));
+    await failure;
+    await probe.dispose();
+  });
+
+  it("never redials to close an address after its original core disconnects", async () => {
+    const { host, core, cores } = probing();
+    const probe = await host.prepareChatTerminalProbe();
+    const original = core();
+    original.socket.emit("close");
+    await expect(probe.dispose()).rejects.toThrow();
+    expect(original.sent.calls.some((call) => call.method === "terminal.kill")).toBe(false);
+    expect(cores).toHaveLength(1);
+  });
 });
 
 // The real pinned binary: an opt-in check of the same behaviour against
@@ -489,7 +772,7 @@ if (process.env.MATRIX_DESKTOP_HC_REQUIRED === "1" && !binary) throw new Error(`
 
 (binary ? describe : describe.skip)("local terminals on the real herdr-core", () => {
   // A short path: Unix sockets cannot live under a long temporary directory.
-  const root = binary ? mkdtempSync("/tmp/mxh-") : "";
+  const root = binary ? realpathSync(mkdtempSync("/tmp/mxh-")) : "";
   const base: LocalTerminalHostOptions = {
     binaryPath: binary!, expectedVersion: LOCAL_TERMINAL_VERSION, runtimeDir: join(root, "r"), dataDir: join(root, "d"),
     home: root, shell: "/bin/sh", uid: userInfo().uid,
@@ -540,6 +823,24 @@ if (process.env.MATRIX_DESKTOP_HC_REQUIRED === "1" && !binary) throw new Error(`
     host.detach(attachId);
   }, 30_000);
 
+  it("follows a real local terminal's folder through the main-process watch after detaching", async () => {
+    mkdirSync(join(root, "two  spaces"));
+    const attachId = await host.attach(terminalId, { cols: 100, rows: 30 });
+    try {
+      await host.watch();
+      host.input(attachId, "cd 'two  spaces'\r", false);
+      await vi.waitFor(async () => expect((await host.watch()).find((tab) => tab.id === terminalId)?.currentFolder?.cwd)
+        .toBe("two  spaces"), { timeout: 8_000 });
+      host.input(attachId, "cd ..\r", false);
+      host.detach(attachId);
+      await vi.waitFor(async () => expect((await host.watch()).find((tab) => tab.id === terminalId)?.currentFolder?.cwd)
+        .toBe(""), { timeout: 8_000 });
+    } finally {
+      host.detach(attachId);
+      host.unwatch();
+    }
+  }, 20_000);
+
   it("runs matrix-status in the login shell and relays bounded status messages", async () => {
     const attachId = await host.attach(terminalId, { cols: 100, rows: 30 });
     host.input(attachId, 'matrix-status blocked "approve the migration?"\r', false);
@@ -547,6 +848,22 @@ if (process.env.MATRIX_DESKTOP_HC_REQUIRED === "1" && !binary) throw new Error(`
     expect((await host.list()).find(terminal => terminal.id === terminalId)).toMatchObject({ status: "blocked", statusMessage: "approve the migration?" });
     host.input(attachId, 'matrix-status blocked "approve v2?"\r', false);
     await vi.waitFor(async () => expect((await host.list()).find(terminal => terminal.id === terminalId)?.statusMessage).toBe("approve v2?"), { timeout: 10_000 });
+    host.detach(attachId);
+  }, 30_000);
+
+  it("passes focus to a program that asked for focus reports, and answers its colour query from the display facts", async () => {
+    const attachId = await host.attach(terminalId, { cols: 100, rows: 30 });
+    host.facts(attachId, { fg: "#eeeeee", bg: "#123456", cursor: "#ff0000", cell: [9, 18] });
+    host.input(attachId, "stty -echo raw; printf '\\033[?1004h\\033]11;?\\007'; dd bs=1 count=30 2>/dev/null | od -c; stty sane\r", false);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    host.focus(attachId, true);
+    host.focus(attachId, false);
+    // The core's answer to OSC 11, then the focus reports, as the program read them.
+    await until(() => /0000036/.test(outputs.get(attachId) ?? ""));
+    // od prints each byte, with its own offset columns between them.
+    const read = (outputs.get(attachId) ?? "").split(/\s+/).filter((token) => !/^[0-7]{7}$/.test(token)).join("");
+    expect(read).toContain("]11;rgb:1212/3434/5656");
+    expect(read).toContain("033[I033[O");
     host.detach(attachId);
   }, 30_000);
 
@@ -561,6 +878,16 @@ if (process.env.MATRIX_DESKTOP_HC_REQUIRED === "1" && !binary) throw new Error(`
     host.detach(attachId);
   }, 30_000);
 
+  it("writes a pasted file beside the terminal in one put and refuses one over the cap", async () => {
+    // The app sends a whole file in one terminal.put; cores from 0.1.22 also take
+    // puts in pieces, so the single call must still land the exact bytes.
+    const bytes = Buffer.from(Array.from({ length: 300_000 }, (_, index) => index % 251));
+    const path = await host.put(terminalId, "paste.bin", bytes.toString("base64"));
+    expect(readFileSync(path)).toEqual(bytes);
+    const over = Buffer.alloc(8 * 1024 * 1024 + 1).toString("base64");
+    await expect(host.put(terminalId, "big.bin", over)).rejects.toThrow();
+  }, 30_000);
+
   it("refuses a core of another version without creating terminals", async () => {
     const mismatched = createLocalTerminalHost({ ...base, expectedVersion: "9.9.9" }, sink);
     await expect(mismatched.create({ cols: 80, rows: 24 })).rejects.toThrow();
@@ -569,10 +896,101 @@ if (process.env.MATRIX_DESKTOP_HC_REQUIRED === "1" && !binary) throw new Error(`
     expect((await host.list()).map((terminal) => terminal.id)).toEqual([terminalId]);
   }, 30_000);
 
+  it.skipIf(process.platform !== "darwin")("runs uname in a visible dedicated Mac PTY without changing the existing terminal", async () => {
+    const probe = await host.prepareChatTerminalProbe();
+    try {
+      expect(await host.list()).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: terminalId }),
+        { id: probe.id, title: "Mac terminal check", status: null },
+      ]));
+      const attachId = await host.attach(probe.id, { cols: 100, rows: 30 });
+      await until(() => (outputs.get(attachId) ?? "").includes("Mac terminal check ready"));
+      expect(outputs.get(attachId)).not.toContain("/usr/bin/uname -s");
+      await expect(probe.run(new AbortController().signal)).resolves.toBe("Darwin");
+      await until(() => (outputs.get(attachId) ?? "").includes("/usr/bin/uname -s\r\nDarwin\r\n"));
+      host.detach(attachId);
+    } finally {
+      await probe.dispose();
+    }
+    expect((await host.list()).map((terminal) => terminal.id)).toEqual([terminalId]);
+  }, 30_000);
+
+  it.skipIf(process.platform !== "darwin")("runs all three approved commands in a fresh Mac PTY", async () => {
+    const probe = await host.prepareChatTerminalProbe("system-checks");
+    try {
+      const attachId = await host.attach(probe.id, { cols: 100, rows: 30 });
+      await until(() => (outputs.get(attachId) ?? "").includes("Mac terminal check ready"));
+      const result = await probe.run(new AbortController().signal);
+      expect(result).toEqual({ kernel: "Darwin", architecture: expect.stringMatching(/^(arm64|x86_64)$/),
+        macOSVersion: expect.stringMatching(/^\d+\.\d+(?:\.\d+)?$/) });
+      await until(() => (outputs.get(attachId) ?? "").includes("/usr/bin/sw_vers -productVersion\r\n"));
+      expect(outputs.get(attachId)).toContain("/usr/bin/uname -s\r\nDarwin\r\n/usr/bin/uname -m\r\n");
+      host.detach(attachId);
+    } finally {
+      await probe.dispose();
+    }
+    expect((await host.list()).map(terminal => terminal.id)).toEqual([terminalId]);
+  }, 30_000);
+
   it("ends a terminal on request and reports its stream closed", async () => {
     const attachId = await host.attach(terminalId, { cols: 100, rows: 30 });
     await host.kill(terminalId);
     await until(() => closed.includes(attachId));
     expect(await host.list()).toEqual([]);
   }, 30_000);
+});
+
+// The real upgrade: an older herdr-core with a running program, then the app's
+// own path to the bundled one. Opt-in, because it needs both binaries: set
+// MATRIX_DESKTOP_HC_PREVIOUS_PATH (0.1.14 or later) beside MATRIX_DESKTOP_HC_PATH.
+const previous = process.env.MATRIX_DESKTOP_HC_PREVIOUS_PATH;
+if (previous && !binary) throw new Error(`the upgrade lane also needs herdr-core ${LOCAL_TERMINAL_VERSION}`);
+
+(previous ? describe : describe.skip)("an app update on the real herdr-core", () => {
+  const root = previous ? mkdtempSync("/tmp/mxu-") : "";
+  const env = { HOME: root, PATH: "/usr/bin:/bin", USER: userInfo().username };
+  const coreEnv = { ...env, HC_SESSION: "mx", XDG_STATE_HOME: join(root, "d/state"), XDG_CONFIG_HOME: join(root, "d/config"), XDG_RUNTIME_DIR: join(root, "r") };
+  const outputs = new Map<number, string>();
+  const hostFor = (binaryPath: string, expectedVersion: string) => {
+    const host = createLocalTerminalHost({
+      binaryPath, expectedVersion, runtimeDir: join(root, "r"), dataDir: join(root, "d"), home: root, shell: "/bin/sh",
+      uid: userInfo().uid, env, startCore: startLocalTerminalCore, openSocket: (path) => connect(path),
+    }, { output: (id, data) => { outputs.set(id, (outputs.get(id) ?? "") + data); host.acknowledge(id, 1); }, closed: () => undefined });
+    return host;
+  };
+  const serverStatus = (path: string) =>
+    JSON.parse(execFileSync(path, ["server", "status"], { env: coreEnv, encoding: "utf8", timeout: 5_000 })) as { pid: number; version: string };
+  const until = (read: () => boolean) => vi.waitFor(() => { if (!read()) throw new Error("waiting"); }, { timeout: 15_000, interval: 50 });
+
+  afterAll(() => {
+    try { execFileSync(binary!, ["server", "stop"], { env: coreEnv, timeout: 5_000 }); }
+    catch (error: unknown) { console.error("test core stop failed", error instanceof Error ? error.name : error); }
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("keeps the program, its terminal id and its screen", async () => {
+    const version = execFileSync(previous!, ["--version"], { encoding: "utf8", timeout: 3_000 }).trim().split(" ").at(-1)!;
+    expect(version).not.toBe(LOCAL_TERMINAL_VERSION);
+    const older = hostFor(previous!, version);
+    const id = (await older.create({ cols: 100, rows: 30 }))!;
+    const first = await older.attach(id, { cols: 100, rows: 30 });
+    older.input(first, `MARK=survived42; echo $$ > ${root}/pid; echo BEFORE_$((20+1))\r`, false);
+    await until(() => (outputs.get(first) ?? "").includes("BEFORE_21"));
+    const pid = readFileSync(join(root, "pid"), "utf8").trim();
+    const before = serverStatus(previous!);
+    expect(before.version).toBe(version);
+    older.dispose();
+
+    outputs.clear();
+    const updated = hostFor(binary!, LOCAL_TERMINAL_VERSION);
+    expect((await updated.list()).map((terminal) => terminal.id)).toEqual([id]);
+    const after = serverStatus(binary!);
+    expect(after.version).toBe(LOCAL_TERMINAL_VERSION);
+    expect(after.pid).not.toBe(before.pid);
+    const second = await updated.attach(id, { cols: 100, rows: 30 });
+    await until(() => (outputs.get(second) ?? "").includes("BEFORE_21"));
+    updated.input(second, "echo V_$MARK PID_$$\r", false);
+    await until(() => (outputs.get(second) ?? "").includes(`V_survived42 PID_${pid}`));
+    updated.dispose();
+  }, 60_000);
 });

@@ -37,6 +37,7 @@ import {
   tapScale,
 } from "@/lib/motion";
 import { useChatContext } from "@/stores/chat-context";
+import { ShellMobileMatrixAgent } from "../matrix-agent/ShellMobileMatrixAgent";
 import { mobileAppsFromBootstrap } from "./mobile-app";
 import { getGatewayUrl } from "@/lib/gateway";
 import { webShellIconUrlForApp, webGalleryLauncherIconUrl } from "@/lib/web-desktop-app-launch";
@@ -52,7 +53,7 @@ import { HERMES_CHAT_HIDDEN } from "@/lib/feature-flags";
 import { TerminalApp } from "@/components/terminal/TerminalApp";
 import { MOBILE_TERMINAL_INPUT_ACTIVE_EVENT, type MobileTerminalInputActiveDetail } from "@/components/terminal/mobile-terminal-events";
 import { FileBrowser } from "@/components/file-browser/FileBrowser";
-import { ChatApp } from "@/components/ChatApp";
+import { MobileChatApp } from "./MobileChatApp";
 import { AppViewer } from "@/components/AppViewer";
 import { Settings } from "@/components/Settings";
 import { PreviewWindow } from "@/components/preview-window/PreviewWindow";
@@ -168,6 +169,8 @@ export function MobileShell({ launchAppPath, sharedTerminalScopeId, onOpenComman
   const [view, setView] = useState<"launcher" | "app" | "switcher">("launcher");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsDefaultSection, setSettingsDefaultSection] = useState<"appearance" | "agents-providers">("agents-providers");
+  // The provider gear named Agents & providers, so a planless account is not redirected to Billing.
+  const [providerSettingsRequested, setProviderSettingsRequested] = useState(false);
   const [time, setTime] = useState("--:--");
   const [terminalInputActiveId, setTerminalInputActiveId] = useState<string | null>(null);
   const stackRef = useRef(openStack);
@@ -194,6 +197,7 @@ export function MobileShell({ launchAppPath, sharedTerminalScopeId, onOpenComman
   useEffect(() => {
     const openProviderSettings = () => {
       setSettingsDefaultSection("agents-providers");
+      setProviderSettingsRequested(true);
       setSettingsOpen(true);
     };
     window.addEventListener(OPEN_PROVIDER_SETTINGS_EVENT, openProviderSettings);
@@ -512,7 +516,7 @@ export function MobileShell({ launchAppPath, sharedTerminalScopeId, onOpenComman
                 background: "var(--background)",
               }}
             >
-              <MobileAppFrame openApp={o} chat={chat} visible={visible} onOpenApp={openAppFromBridge}
+              <MobileAppFrame openApp={o} visible={visible} onOpenApp={openAppFromBridge}
                 onOpenSharedApp={openSharedApp} />
             </motion.div>
           );
@@ -599,10 +603,12 @@ export function MobileShell({ launchAppPath, sharedTerminalScopeId, onOpenComman
         }}
       />
 
+      <ShellMobileMatrixAgent chat={chat} openChat={() => openAppFromBridge("Chat", "__chat__")} />
       <Settings
         open={settingsOpen}
-        onOpenChange={setSettingsOpen}
+        onOpenChange={(open) => { setSettingsOpen(open); if (!open) setProviderSettingsRequested(false); }}
         defaultSection={settingsDefaultSection}
+        sectionExplicit={providerSettingsRequested}
         onOpenAgentTerminal={openAgentSetupTerminal}
         onOpenProviderTerminalSession={openExistingProviderTerminal}
         onOpenImportedChat={(chatId) => {
@@ -620,14 +626,12 @@ export function MobileShell({ launchAppPath, sharedTerminalScopeId, onOpenComman
 
 function MobileAppFrame({
   openApp,
-  chat,
   visible,
   onOpenApp,
   onOpenSharedApp,
 }: {
   openApp: OpenApp;
   visible: boolean;
-  chat: ReturnType<typeof useChatContext>;
   onOpenApp: (name: string, path: string) => void;
   onOpenSharedApp: (target: CollaborativeAppDirectoryItem) => void;
 }) {
@@ -651,51 +655,7 @@ function MobileAppFrame({
     return <PreviewWindow />;
   }
   if (app.path === "__chat__") {
-    if (!chat) {
-      return (
-        <div className="flex h-full items-center justify-center text-sm opacity-70">
-          Chat unavailable
-        </div>
-      );
-    }
-    return (
-      <ChatApp
-        active={visible}
-        visible={visible}
-        collaborationView={chat.collaborationView}
-        onOpenSharedChat={chat.openSharedChat}
-        onOpenSharedProject={chat.openSharedProject}
-        onOpenSharedHome={chat.openSharedHome}
-        onOpenSharedApp={onOpenSharedApp}
-                filterUnreadOnly={chat.unreadOnly}
-                onUnreadFilterChange={chat.setUnreadOnly}
-                readState={chat.readState}
-                displayedThroughSeq={chat.displayedThroughSeq}
-                onUpdateReadState={chat.updateReadState}
-        mobile
-        messages={chat.messages}
-        sessionId={chat.sessionId}
-        busy={chat.busy}
-        activeRunId={chat.activeRunId}
-        onAbortCurrent={chat.abortCurrent}
-        connected={chat.connected}
-        conversations={chat.conversations}
-        onNewChat={() => void chat.newChat()}
-        onSwitchConversation={chat.switchConversation}
-        activeConversationTitle={chat.activeConversationTitle}
-        onRenameConversation={chat.renameConversation}
-        onSubmit={chat.submitMessage}
-              agentClient={chat.agentClient} agentSummaryClient={chat.agentSummaryClient} authorityKey={chat.authorityKey} gatewayUrl={chat.gatewayUrl} composerIdentity={chat.composerIdentity} isCurrentAuthority={chat.isCurrentAuthority} navigationFresh={chat.navigationFresh} navigationClassifications={chat.navigationClassifications} botEventRevision={chat.botEventRevision} routineOriginChat={chat.routineOriginChat} queuedTurns={chat.queuedTurns} onCancelQueuedTurn={chat.cancelQueuedTurn} onSteerQueuedTurn={chat.steerQueuedTurn} canSteerQueuedTurns={chat.canSteerQueuedTurns} chatProjectId={chat.chatProjectId} onSetChatProject={chat.setChatProject} navigationTruncated={chat.navigationTruncated} chatChangeRevision={chat.chatChangeRevision} chatRunStatusChange={chat.chatRunStatusChange}
-        onSubmitApproval={chat.submitApproval}
-                browserPermissions={chat.browserPermissions}
-        onSubmitInput={chat.submitInput}
-        providerSelection={chat.providerSelection}
-              executionControls={chat.executionControls}
-        boundProviderInstanceId={chat.boundProviderInstanceId}
-        composerDraftRequest={chat.composerDraftRequest}
-        onComposerDraftConsumed={chat.consumeComposerDraft}
-      />
-    );
+    return <MobileChatApp visible={visible} onOpenSharedApp={onOpenSharedApp} />;
   }
   if (openApp.sharedAppTarget) {
     return <AppViewer path={app.path} sharedAppTarget={openApp.sharedAppTarget} onOpenApp={onOpenApp} />;
@@ -710,7 +670,8 @@ function MobileAppFrame({
       </div>
     );
   }
-  return <AppViewer path={app.path} onOpenApp={onOpenApp} />;
+  // Web Mobile has no title-bar Share, so owner apps keep the inline organization share.
+  return <AppViewer path={app.path} onOpenApp={onOpenApp} inlineShareControls />;
 }
 
 function AppSwitcher({

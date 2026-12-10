@@ -1,15 +1,19 @@
+import { CanonicalDeleteArchivedChatRequestSchema } from "@matrix-os/contracts";
+import { randomUUID } from "@matrix-os/ui/random-uuid";
 import { isRoutineOriginPath, createBrowserPermissionClient, recoverCanonicalChatAdmission, type CanonicalChatClientAdmission, type BrowserPermissionClient } from "@matrix-os/ui";
 import type { CanonicalSubmitChatApprovalRequest } from "@matrix-os/contracts";
 import { markChatNavigation, chatImportSourceVersionUrl } from "@matrix-os/ui";
-import { MAX_AGENT_ATTACHMENT_BYTES, CanonicalChatNavigationResponseSchema, canonicalAssistantOutputMessages, type CanonicalChatNavigationResponse } from "@matrix-os/contracts";
+import { MAX_AGENT_ATTACHMENT_BYTES, CanonicalChatNavigationResponseSchema, CanonicalChatNavigationPageQuerySchema, CanonicalChatNavigationPageResponseSchema, CanonicalSideChatSnapshotSchema, CanonicalSideChatTurnRequestSchema, canonicalAssistantOutputMessages, type CanonicalChatNavigationResponse, type CanonicalChatNavigationPageQuery, type CanonicalChatNavigationPageResponse, type CanonicalSideChatSnapshot, type CanonicalSideChatTurnRequest } from "@matrix-os/contracts";
 import { CanonicalUpdateChatReadStateRequestSchema, type CanonicalUpdateChatReadStateRequest } from "@matrix-os/contracts";
 import { createChatAgentClient, filePreviewContentUrl, type ChatAgentClient } from "@matrix-os/ui";
-import { botRoutineOriginReadAccept, chatEventVersionUrl, chatFundingVersionUrl, chatMessageVersionUrl, chatReadStateVersionUrl } from "@matrix-os/contracts";
+import { botRoutineOriginReadAccept, chatFollowUpSuggestionsUrl, chatEventVersionUrl, chatFundingVersionUrl, chatMessageVersionUrl, chatReadStateVersionUrl } from "@matrix-os/contracts";
 import {
   CanonicalChatQueueAdmissionResponseSchema, CanonicalChatQueueCancellationResponseSchema,
   CanonicalQueueChatTurnRequestSchema, CanonicalCancelQueuedChatTurnRequestSchema, CanonicalChatQueuedTurnIdSchema,
   type CanonicalChatQueueAdmissionResponse, type CanonicalChatQueueCancellationResponse, type CanonicalCancelQueuedChatTurnRequest,
   CanonicalSteerQueuedChatTurnRequestSchema, CanonicalChatRunSteeringResponseSchema,
+  CanonicalRetryChatTurnRequestSchema, CanonicalChatRunAdmissionResponseSchema, CanonicalChatTurnIdSchema,
+  type CanonicalRetryChatTurnRequest, type CanonicalChatRunAdmissionResponse,
   type CanonicalSteerQueuedChatTurnRequest, type CanonicalChatRunSteeringResponse,
   CanonicalChatApiCursorSchema,
   CanonicalChatDetailResponseSchema,
@@ -27,7 +31,10 @@ import {
   CanonicalChatRunCancellationResponseSchema,
   CanonicalChatTurnAdmissionResponseSchema,
   CanonicalUpdateChatTitleRequestSchema,
+  CanonicalUpdateChatUserStateRequestSchema,
+  type CanonicalUpdateChatUserStateRequest,
   CanonicalUpdateChatProjectRequestSchema,
+  CanonicalUpdateChatLifecycleRequestSchema,
   CanonicalSubmitChatApprovalRequestSchema,
   CanonicalCreateChatRequestSchema,
   CanonicalCreateChatTurnRequestSchema,
@@ -43,6 +50,7 @@ import {
   type CanonicalCreateChatTurnRequest,
   type CanonicalUpdateChatTitleRequest,
   type CanonicalUpdateChatProjectRequest,
+  type CanonicalUpdateChatLifecycleRequest,
 } from "@matrix-os/contracts";
 import type { ChatMessage } from "@/lib/chat";
 import { botCreationFailureReason, canonicalChatSafeFailureReason, type BotCreationFailureReason } from "@matrix-os/ui";
@@ -60,23 +68,32 @@ export interface CanonicalShellChatClient {
   agents?: ChatAgentClient;
   browserPermissions?: BrowserPermissionClient;
   navigation?():Promise<CanonicalChatNavigationResponse>;
-  /** Owner-wide by default; `projectId` pages one Project's own Chats. */
-  list(input?: { unreadOnly?: boolean; cursor?: string; projectId?: string }): Promise<CanonicalChatListResponse>;
+  navigationPage(input: CanonicalChatNavigationPageQuery): Promise<CanonicalChatNavigationPageResponse>;
+  list(input?: { unreadOnly?: boolean; cursor?: string; projectId?: string; lifecycle?: "active" | "archived"; limit?: number }): Promise<CanonicalChatListResponse>;
+  search(query: string, input?: { lifecycle?: "active" | "archived"; limit?: number; cursor?: string }): Promise<CanonicalChatListResponse>;
   openEventStream(input: { cursor?: number; signal: AbortSignal }): Promise<Response>;
   create(input: CanonicalCreateChatRequest): Promise<CanonicalChatRecord>;
   /** The newest page, or the older page `cursor` names. */
   detail(chatId: string, cursor?: string): Promise<CanonicalChatDetailResponse>;
   updateReadState(chatId: string, input: CanonicalUpdateChatReadStateRequest): Promise<CanonicalChatRecord>;
   updateTitle(chatId: string, input: CanonicalUpdateChatTitleRequest): Promise<CanonicalChatRecord>;
+  updateUserState(chatId: string, input: CanonicalUpdateChatUserStateRequest): Promise<CanonicalChatRecord>;
   updateProject(chatId: string, input: CanonicalUpdateChatProjectRequest): Promise<CanonicalChatRecord>;
+  updateLifecycle(chatId: string, input: CanonicalUpdateChatLifecycleRequest): Promise<CanonicalChatRecord>;
+  archiveProjectChats(projectId: string): Promise<{ archivedIds: string[]; archived: Array<{ chatId: string; revision: number }>; skippedIds: string[]; archivedCount: number; skippedCount: number }>;
+  getSideChat(chatId: string): Promise<CanonicalSideChatSnapshot>;
+  createSideChat(chatId: string): Promise<CanonicalSideChatSnapshot>;
+  askSideChat(chatId: string, input: CanonicalSideChatTurnRequest): Promise<CanonicalSideChatSnapshot>;
   /** Permanently deletes the Chat; retrying with the same request id is idempotent. */
-  delete(chatId: string, clientRequestId: string): Promise<CanonicalShellChatDeletion>;
+  delete(chatId: string, clientRequestId: string, archivedRevision?: number): Promise<CanonicalShellChatDeletion>;
   admitTurn(chatId: string, input: CanonicalCreateChatTurnRequest): Promise<CanonicalChatClientAdmission>;
   queueTurn(chatId: string, input: CanonicalCreateChatTurnRequest): Promise<CanonicalChatQueueAdmissionResponse>;
   cancelQueuedTurn(chatId: string, queuedTurnId: string, input: CanonicalCancelQueuedChatTurnRequest): Promise<CanonicalChatQueueCancellationResponse>;
   /** Moves a queued turn into the active run when it reports same-run steering. */
   steerQueuedTurn(chatId: string, runId: string, queuedTurnId: string, input: CanonicalSteerQueuedChatTurnRequest): Promise<CanonicalChatRunSteeringResponse>;
   cancelRun(chatId: string, runId: string, clientRequestId: string): Promise<CanonicalChatRunCancellationResponse>;
+  /** Starts a new Run for a failed turn; the same request id is idempotent. */
+  retryTurn(chatId: string, turnId: string, input: CanonicalRetryChatTurnRequest): Promise<CanonicalChatRunAdmissionResponse>;
   uploadAttachment(file: ShellAttachmentInput, retryKey?: string): Promise<CanonicalAttachmentReference>;
   deleteAttachment(ownerReference: string): Promise<void>;
   submitInput(chatId: string, runId: string, requestId: string, input: CanonicalSubmitChatInputRequest): Promise<CanonicalChatInputSubmissionResponse>;
@@ -192,10 +209,24 @@ export function isDefinitiveCanonicalChatRejection(error: unknown): boolean {
     && error.status < 500;
 }
 
+/** Read a bounded snapshot on the caller's selected gateway. */
+export async function readShellChatNavigation(request: (path: string, init: RequestInit) => Promise<Response>, signal?: AbortSignal): Promise<CanonicalChatNavigationResponse> {
+  markChatNavigation("request");
+  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  const response = await request("/api/chat-navigation?version=1&limit=100", {
+    headers: { "X-Matrix-Chat-Import-Source": "1", "X-Matrix-Chat-Last-Reply": "1" }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
+  if (!response.ok) throw new CanonicalShellChatRequestError(response.status);
+  const raw = await response.text();
+  if (new TextEncoder().encode(raw).byteLength > 2 * 1024 * 1024) throw new Error("NavigationTooLarge");
+  return CanonicalChatNavigationResponseSchema.parse(JSON.parse(raw));
+}
+
 export function createCanonicalShellChatClient(options: {
   gatewayUrl: string;
   fetchFn?: typeof fetch;
   createId?: () => string;
+  followUpSuggestions?: boolean;
 }): CanonicalShellChatClient {
   const fetchFn = options.fetchFn ?? fetch;
   const request = (path: string, init: RequestInit = {}, requestOptions?: { timeoutMs?: number; signal?: AbortSignal }) => {
@@ -209,7 +240,7 @@ export function createCanonicalShellChatClient(options: {
       signal: requestOptions?.signal ? AbortSignal.any([requestOptions.signal, AbortSignal.timeout(requestOptions.timeoutMs ?? REQUEST_TIMEOUT_MS)]) : AbortSignal.timeout(requestOptions?.timeoutMs ?? REQUEST_TIMEOUT_MS),
     }).then(response => jsonResponse(response, path));
   };
-  const createId = options.createId ?? (() => globalThis.crypto.randomUUID().replaceAll("-", ""));
+  const createId = options.createId ?? (() => randomUUID().replaceAll("-", ""));
   return {
     browserPermissions: createBrowserPermissionClient((path, method, body) => request(path, { method, ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) })),
     agents: createChatAgentClient((path, method, body, requestOptions) => {
@@ -220,7 +251,8 @@ export function createCanonicalShellChatClient(options: {
       }, requestOptions);
     }),
     async openEventStream({ cursor, signal }) {
-      const response = await fetchFn(chatImportSourceVersionUrl(chatFundingVersionUrl(chatEventVersionUrl(chatReadStateVersionUrl(chatMessageVersionUrl(`${options.gatewayUrl}/api/chats/events`, true))))), {
+      const path = chatFollowUpSuggestionsUrl(`${options.gatewayUrl}/api/chats/events`, options.followUpSuggestions === true);
+      const response = await fetchFn(chatImportSourceVersionUrl(chatFundingVersionUrl(chatEventVersionUrl(chatReadStateVersionUrl(chatMessageVersionUrl(path, true)), "2"))), {
         method: "GET",
         headers: {
           Accept: "text/event-stream",
@@ -233,19 +265,29 @@ export function createCanonicalShellChatClient(options: {
       if (!response.ok) throw new CanonicalShellChatRequestError(response.status);
       return response;
     },
-    async navigation(){
-      markChatNavigation("request");
-      const response=await fetchFn(`${options.gatewayUrl}/api/chat-navigation?version=1&limit=1000`,{headers:{"X-Matrix-Chat-Import-Source":"1"},signal:AbortSignal.timeout(REQUEST_TIMEOUT_MS)});
-      if(!response.ok) throw new CanonicalShellChatRequestError(response.status);
-      const raw=await response.text();if(new TextEncoder().encode(raw).byteLength>2*1024*1024)throw new Error("NavigationTooLarge");
-      return CanonicalChatNavigationResponseSchema.parse(JSON.parse(raw));
+    navigation: () => readShellChatNavigation((path, init) => fetchFn(options.gatewayUrl + path, init)),
+    async navigationPage(input) {
+      const parsed = CanonicalChatNavigationPageQuerySchema.parse(input);
+      const query = new URLSearchParams({ group: parsed.group, limit: String(parsed.limit) });
+      if (parsed.projectId) query.set("projectId", parsed.projectId);
+      if (parsed.cursor) query.set("cursor", parsed.cursor);
+      return CanonicalChatNavigationPageResponseSchema.parse(await request(`/api/chat-navigation/page?${query}`));
     },
     async list(input = {}) {
       markChatNavigation("legacy-request");
-      const query = new URLSearchParams(input.projectId ? { limit: "100", projectId: input.projectId } : { limit: "100", scope: "global" });
+      const query = new URLSearchParams({ limit: String(input.limit ?? 100) });
+      if (input.projectId) query.set("projectId", input.projectId);
+      else if (input.lifecycle !== "archived") query.set("scope", "global");
       if (input.unreadOnly) query.set("unread", "true");
       if (input.cursor) query.set("cursor", input.cursor);
+      if (input.lifecycle) query.set("lifecycle", input.lifecycle);
       return CanonicalChatListResponseSchema.parse(await request(`/api/chats?${query}`));
+    },
+    async search(query, input = {}) {
+      const normalized = z.string().trim().min(1).max(200).parse(query);
+      const params = new URLSearchParams({ query: normalized, limit: String(input.limit ?? 50), lifecycle: input.lifecycle ?? "active" });
+      if (input.cursor) params.set("cursor", CanonicalChatApiCursorSchema.parse(input.cursor));
+      return CanonicalChatListResponseSchema.parse(await request(`/api/chats/search?${params}`));
     },
     async create(input) {
       const body = CanonicalCreateChatRequestSchema.parse(input);
@@ -259,7 +301,8 @@ export function createCanonicalShellChatClient(options: {
       const id = CanonicalChatIdSchema.parse(chatId);
       const query = new URLSearchParams({ limit: "200" });
       if (cursor !== undefined) query.set("cursor", CanonicalChatApiCursorSchema.parse(cursor));
-      return CanonicalChatDetailResponseSchema.parse(await request(chatMessageVersionUrl(`/api/chats/${encodeURIComponent(id)}?${query}`, true)));
+      const path = chatFollowUpSuggestionsUrl(`/api/chats/${encodeURIComponent(id)}?${query}`, options.followUpSuggestions === true);
+      return CanonicalChatDetailResponseSchema.parse(await request(chatMessageVersionUrl(path, true)));
     },
     async updateReadState(chatId, input) {
       const id = CanonicalChatIdSchema.parse(chatId);
@@ -268,10 +311,12 @@ export function createCanonicalShellChatClient(options: {
         method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
       }));
     },
-    async delete(chatId, clientRequestId) {
+    async delete(chatId, clientRequestId, archivedRevision) {
       const id = CanonicalChatIdSchema.parse(chatId);
       const query = new URLSearchParams({ clientRequestId: CanonicalChatRequestIdSchema.parse(clientRequestId) });
-      const deletion = CanonicalShellChatDeletionSchema.parse(await request(`/api/chats/${encodeURIComponent(id)}?${query}`, {
+      if (archivedRevision !== undefined) query.set("baseRevision", String(CanonicalDeleteArchivedChatRequestSchema.parse({ clientRequestId, baseRevision: archivedRevision }).baseRevision));
+      const path = `/api/chats/${encodeURIComponent(id)}${archivedRevision === undefined ? "" : "/archived"}`;
+      const deletion = CanonicalShellChatDeletionSchema.parse(await request(`${path}?${query}`, {
         method: "DELETE",
       }));
       if (deletion.chatId !== id) throw new Error("UnexpectedChatDeletion");
@@ -295,11 +340,56 @@ export function createCanonicalShellChatClient(options: {
         body: JSON.stringify(body),
       }));
     },
+    async updateUserState(chatId, input) {
+      const id = CanonicalChatIdSchema.parse(chatId);
+      const body = CanonicalUpdateChatUserStateRequestSchema.parse(input);
+      return CanonicalChatRecordSchema.parse(await request(`/api/chats/${encodeURIComponent(id)}/user-state`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      }));
+    },
+    async updateLifecycle(chatId, input) {
+      const id = CanonicalChatIdSchema.parse(chatId);
+      const body = CanonicalUpdateChatLifecycleRequestSchema.parse(input);
+      return CanonicalChatRecordSchema.parse(await request(`/api/chats/${encodeURIComponent(id)}/lifecycle`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }));
+    },
+    async archiveProjectChats(projectId) {
+      const id = CanonicalCreateChatRequestSchema.shape.projectId.unwrap().parse(projectId);
+      return z.object({
+        archivedIds: z.array(CanonicalChatIdSchema).max(10000),
+        archived: z.array(z.object({ chatId: CanonicalChatIdSchema, revision: z.number().int().nonnegative() }).strict()).max(10000),
+        skippedIds: z.array(CanonicalChatIdSchema).max(10000),
+        archivedCount: z.number().int().nonnegative(), skippedCount: z.number().int().nonnegative(),
+      }).strict().parse(await request(`/api/projects/${encodeURIComponent(id)}/chats/archive`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+      }));
+    },
+    async getSideChat(chatId) {
+      const id = CanonicalChatIdSchema.parse(chatId);
+      return CanonicalSideChatSnapshotSchema.parse(await request(`/api/chats/${encodeURIComponent(id)}/side-chat`));
+    },
+    async createSideChat(chatId) {
+      const id = CanonicalChatIdSchema.parse(chatId);
+      return CanonicalSideChatSnapshotSchema.parse(await request(`/api/chats/${encodeURIComponent(id)}/side-chat`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+      }));
+    },
+    async askSideChat(chatId, input) {
+      const id = CanonicalChatIdSchema.parse(chatId);
+      const body = CanonicalSideChatTurnRequestSchema.parse(input);
+      return CanonicalSideChatSnapshotSchema.parse(await request(`/api/chats/${encodeURIComponent(id)}/side-chat/turns`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      }, { timeoutMs: 100_000 }));
+    },
     async admitTurn(chatId, input) {
       const id = CanonicalChatIdSchema.parse(chatId);
       const body = CanonicalCreateChatTurnRequestSchema.parse(input);
+      const path = chatFollowUpSuggestionsUrl(`/api/chats/${encodeURIComponent(id)}/turns`, options.followUpSuggestions === true);
       try {
-        return CanonicalChatTurnAdmissionResponseSchema.parse(await request(chatMessageVersionUrl(`/api/chats/${encodeURIComponent(id)}/turns`, true), {
+        return CanonicalChatTurnAdmissionResponseSchema.parse(await request(chatMessageVersionUrl(path, true), {
           method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
         }));
       } catch (error: unknown) {
@@ -410,6 +500,15 @@ export function createCanonicalShellChatClient(options: {
         { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
       ));
     },
+    async retryTurn(chatId, turnId, input) {
+      const id = CanonicalChatIdSchema.parse(chatId);
+      const parsedTurnId = CanonicalChatTurnIdSchema.parse(turnId);
+      const body = CanonicalRetryChatTurnRequestSchema.parse(input);
+      return CanonicalChatRunAdmissionResponseSchema.parse(await request(
+        `/api/chats/${encodeURIComponent(id)}/turns/${encodeURIComponent(parsedTurnId)}/runs`,
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
+      ));
+    },
     async submitApproval(chatId, runId, approvalId, decision, clientRequestId, actionDigest, browserApproval) {
       const id = CanonicalChatIdSchema.parse(chatId);
       const parsedRunId = CanonicalChatRunIdSchema.parse(runId);
@@ -490,4 +589,46 @@ export function projectCanonicalMessages(messages: CanonicalChatMessage[]): Chat
       } } } : {}),
     }];
   });
+}
+
+import type { ChatNavigationRecord } from "@matrix-os/ui";
+/** Row actions remain owner/runtime scoped even for chats outside the loaded rail. */
+export function createCanonicalChatRowActions({
+  client,
+  isCurrent,
+  records,
+  publish,
+  reportFailure,
+}: {
+  client: CanonicalShellChatClient;
+  isCurrent(): boolean;
+  records(): readonly ChatNavigationRecord[];
+  publish(record: CanonicalChatRecord): void;
+  reportFailure(): void;
+}) {
+  const apply = async (id: string, update: (record: ChatNavigationRecord) => Promise<CanonicalChatRecord>) => {
+    if (!isCurrent()) return false;
+    try {
+      const current = records().find((record) => record.chat.id === id) ?? (await client.detail(id)).record;
+      if (!isCurrent()) return false;
+      const updated = await update(current);
+      if (!isCurrent()) return false;
+      publish(updated);
+      return true;
+    } catch (cause: unknown) {
+      console.warn("[chat-row] Update failed:", cause instanceof Error ? cause.name : "UnknownError");
+      if (isCurrent()) reportFailure();
+      return false;
+    }
+  };
+  return {
+    pin: (id: string, pinned: boolean) => apply(id, () => client.updateUserState(id, { pinned })),
+    move: (id: string, projectId: string | null) =>
+      apply(id, (record) =>
+        client.updateProject(id, {
+          baseRevision: record.chat.revision,
+          projectId,
+        }),
+      ),
+  };
 }

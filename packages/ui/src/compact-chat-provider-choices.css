@@ -78,8 +78,8 @@
 }
 
 .matrix-chat-provider-button:focus-visible {
-  outline: 2px solid var(--model-choice-focus);
-  outline-offset: -2px;
+  outline: var(--studio-focus-outline, 2px solid var(--model-choice-focus));
+  outline-offset: -1px;
 }
 
 .matrix-chat-model-pane {
@@ -167,10 +167,15 @@
   background-color: var(--model-choice-hover);
 }
 
+.matrix-chat-model-option:disabled {
+  /* Override Electron's global disabled control fill. */
+  background-color: transparent !important;
+}
+
 .matrix-chat-model-search:focus-visible,
 .matrix-chat-model-option:focus-visible {
-  outline: 2px solid var(--model-choice-focus);
-  outline-offset: -2px;
+  outline: var(--studio-focus-outline, 2px solid var(--model-choice-focus));
+  outline-offset: -1px;
 }
 
 .matrix-chat-provider-setup button:hover {
@@ -178,8 +183,8 @@
 }
 
 .matrix-chat-provider-setup button:focus-visible {
-  outline: 2px solid var(--model-choice-focus);
-  outline-offset: 2px;
+  outline: var(--studio-focus-outline, 2px solid var(--model-choice-focus));
+  outline-offset: var(--studio-focus-offset, 2px);
 }
 
 .matrix-chat-provider-loading {

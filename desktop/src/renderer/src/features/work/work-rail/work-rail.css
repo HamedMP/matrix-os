@@ -9,11 +9,11 @@
 
 /* Rail-only aliases preserve every custom theme's semantic palette. */
 .matrix-chat-work-rail {
-  --matrix-chat-rail-text: var(--sidebar-foreground);
+  --matrix-chat-rail-text: var(--text-primary);
   --matrix-chat-rail-muted: var(--text-secondary);
-  --matrix-chat-rail-hover: var(--sidebar-accent);
-  --matrix-chat-rail-current: var(--sidebar-accent);
-  --matrix-chat-rail-current-border: var(--sidebar-border);
+  --matrix-chat-rail-hover: var(--bg-hover);
+  --matrix-chat-rail-current: var(--bg-hover);
+  --matrix-chat-rail-current-border: var(--border-default);
   --matrix-chat-rail-current-shadow: var(--shadow-1);
   --matrix-chat-rail-count: var(--text-tertiary);
   --matrix-chat-rail-success: var(--success);
@@ -27,6 +27,7 @@
 .work-rail-section-toggle { display: flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px 0 10px; border-radius: 8px; font-size: 11px; line-height: 14.3px; font-weight: 500; text-transform: uppercase; letter-spacing: .44px; color: var(--matrix-chat-rail-muted); }
 .work-rail-section-heading:hover .work-rail-section-toggle,
 .work-rail-section-heading:focus-within .work-rail-section-toggle { background: var(--matrix-chat-rail-hover); }
+.work-rail-section-toggle[aria-current="page"] { background: var(--matrix-chat-rail-hover); }
 .work-rail-section-disclosure { display: grid; place-items: center; width: 11px; height: 11px; flex: 0 0 11px; opacity: 0; pointer-events: none; }
 .work-rail-section-heading:hover .work-rail-section-disclosure,
 .work-rail-section-heading:focus-within .work-rail-section-disclosure { opacity: 1; }
@@ -43,6 +44,8 @@
 .work-rail-group-create:hover { background: var(--matrix-chat-rail-current); }
 
 .work-rail-chat, .work-rail-project, .work-rail-top-action { border: 1px solid transparent; border-radius: 8px; }
+/* The other rows have a 1px border; this start padding puts Schedules' and Agents' icons on the same left edge. */
+.matrix-chat-work-rail .matrix-chat-agents-rail > .matrix-chat-agents-group-heading { padding-inline-start: 11px; }
 .work-rail-chat:hover, .work-rail-chat:focus-within, .work-rail-project:hover, .work-rail-project:focus-within { background: var(--matrix-chat-rail-hover); }
 .work-rail-chat[data-current="true"], .work-rail-project[data-current="true"], .work-rail-top-action[data-current="true"] { background: var(--matrix-chat-rail-current); border-color: var(--matrix-chat-rail-current-border); box-shadow: var(--matrix-chat-rail-current-shadow); }
 .work-rail-chat { height: 32px; }

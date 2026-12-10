@@ -1,8 +1,12 @@
 "use client";
 
+import { useShellMatrixAgentEnabled } from "@/components/matrix-agent/use-shell-matrix-agent-enabled";
+import { useDesktopMode } from "@/stores/desktop-mode";
 import type { CanonicalProviderCatalog } from "@matrix-os/contracts";
 import {
   DEFAULT_ONBOARDING_PREFS,
+  GmailConnectionChoice,
+  OnboardingChatContent,
   OnboardingWidget,
   onboardingPrefsKey,
   readOnboardingPrefs,
@@ -40,12 +44,14 @@ const EMPTY_CATALOG: CanonicalProviderCatalog = { revision: "onboarding-loading"
 
 export interface OnboardingWidgetHostProps {
   /** The signed-in account; one browser profile can hold several, and their prefs must not mix. */
+  chatOnly?: boolean;
   accountId?: string | null;
   onOpenChat: (chatId: string | null) => void;
   onOpenSettings: (section: OnboardingSettingsSection) => void;
 }
 
-type SessionProps = Omit<OnboardingWidgetHostProps, "accountId"> & {
+type SessionProps = Omit<OnboardingWidgetHostProps, "accountId" | "chatOnly"> & {
+  inline: boolean;
   prefsKey: string;
   displayName: string | null;
   gatewayUrl: string;
@@ -90,8 +96,11 @@ function useShellOnboardingIdentity(account: string, gatewayUrl: string): ShellO
 
 /** A maximized Chat already shows the conversation the widget would open. */
 function useChatFullscreen(): boolean {
+  const mode = useDesktopMode((state) => state.mode);
   return useWindowManager((state) => {
-    const fullscreen = state.fullscreenWindowId ? state.windows.find((window) => window.id === state.fullscreenWindowId) : undefined;
+    const fullscreenId = mode === "canvas"
+      ? state.canvasFullscreenWindowId : state.fullscreenWindowId;
+    const fullscreen = state.windows.find((window) => window.id === fullscreenId);
     return fullscreen?.path === "__chat__" && !fullscreen.minimized;
   });
 }
@@ -100,7 +109,13 @@ function useShellSupportOpen(): boolean {
   return useSyncExternalStore(subscribeShellSupportPanel, isShellSupportOpen, () => false);
 }
 
-export function OnboardingWidgetHost({ accountId, ...props }: OnboardingWidgetHostProps) {
+export function OnboardingWidgetHost({ chatOnly, ...props }: OnboardingWidgetHostProps) {
+  const inline = useShellMatrixAgentEnabled();
+  if (chatOnly && !inline) return null;
+  return <ShellOnboardingSessionHost {...props} inline={inline} />;
+}
+
+function ShellOnboardingSessionHost({ accountId, ...props }: OnboardingWidgetHostProps & { inline: boolean }) {
   // Held before identity loads so the checklist can't auto-open over the widget in the meantime.
   useGettingStartedAutoOpenSuppression();
   const account = accountId || SIGNED_OUT_ACCOUNT;
@@ -118,7 +133,7 @@ function OnboardingWidgetLoader(props: SessionProps) {
   return <OnboardingWidgetSession {...props} initialPrefs={prefs} />;
 }
 
-function OnboardingWidgetSession({ prefsKey, displayName, gatewayUrl, initialPrefs, onOpenChat, onOpenSettings }: SessionProps & {
+function OnboardingWidgetSession({ prefsKey, displayName, gatewayUrl, initialPrefs, inline, onOpenChat, onOpenSettings }: SessionProps & {
   initialPrefs: OnboardingStoredPrefs;
 }) {
   const { state, dispatch, prefs, setPrefs } = useOnboardingWidgetState(initialPrefs);
@@ -144,7 +159,10 @@ function OnboardingWidgetSession({ prefsKey, displayName, gatewayUrl, initialPre
   const chatFullscreen = useChatFullscreen();
   const supportOpen = useShellSupportOpen();
   const [widgetSize, setWidgetSize] = useState<OnboardingWidgetBox | null>(null);
-  useOnboardingSupportDock({ size: state.size, position: prefs.position, widgetSize, visible: !chatFullscreen, supportOpen, dispatch, closeSupport: closeShellSupport });
-  if (chatFullscreen) return null;
-  return <OnboardingWidget {...widget} zIndex={SHELL_Z_INDEX.onboardingWidget} onSizeChange={setWidgetSize} />;
+  useOnboardingSupportDock({ size: state.size, position: prefs.position, widgetSize, visible: !inline && !chatFullscreen, supportOpen, dispatch, closeSupport: closeShellSupport });
+  if (chatFullscreen && !inline) return null;
+  return <>
+    {inline ? <OnboardingChatContent {...widget} /> : <OnboardingWidget {...widget} zIndex={SHELL_Z_INDEX.onboardingWidget} onSizeChange={setWidgetSize} />}
+    <GmailConnectionChoice choice={integrations.gmailChoice} />
+  </>;
 }

@@ -1,3 +1,4 @@
+import { OPENCODE_TERMINAL_SIGN_IN } from "@matrix-os/contracts";
 import { randomUUID, createHash } from 'node:crypto';
 import { ProviderWorkflowSchema, ProviderWorkflowCapabilitySchema, type ProviderWorkflow, type ProviderWorkflowCapability, type ProviderWorkflowStart, type ProviderWorkflowKey, type ProviderWorkflowLogs, type ProviderWorkflowConnectionOption, type ProviderWorkflowStartV2, type ProviderWorkflowKeyV2, type ProviderWorkflowV2, type ProviderWorkflowCapabilityV2 } from '@matrix-os/contracts';
 import { qualifiedConnectionOptions } from './provider-workflow-options.js';
@@ -133,6 +134,8 @@ export function createProviderWorkflowService(options: {
     authorize(owner);
     return serialize(async () => {
       const adapter = await adapterFor(input.harnessInstanceId);
+      if (adapter.harness === 'codex' && !('optionId' in input) && input.kind === 'login' && input.method === 'existing_codex')
+        throw new ProviderWorkflowError('unavailable');
       await expire(adapter.harness);
       const hash = createHash('sha256').update(JSON.stringify(version === 1 ? input : { version, ...input })).digest('hex');
       const replay = [...entries.values()].find(e => e.key === input.idempotencyKey);
@@ -214,17 +217,21 @@ export function createProviderWorkflowService(options: {
       authorize(owner);
       return (await registered()).map(({ harnessInstanceId, harness, displayName, installState, loginMethods, apiKeyProviders, install, uninstall }) => {
         const active = [...entries.values()].find(entry => entry.operation.harnessInstanceId === harnessInstanceId && protectedEntry(entry)
+          && !(harness === 'codex' && entry.method === 'existing_codex')
           && (!legacy || entry.operation.kind !== 'login' || entry.method === 'device_code' || entry.method === 'terminal'));
-        return { harnessInstanceId, harness, displayName, installState, loginMethods, apiKeyProviders, install, uninstall, logs: true, ...(active ? { activeOperationId: active.operation.id } : {}) };
+        return { harnessInstanceId, harness, displayName, installState,
+          loginMethods: harness === 'codex' ? loginMethods.filter(method => method !== 'existing_codex') : loginMethods,
+          apiKeyProviders, install, uninstall, logs: true, ...(active ? { activeOperationId: active.operation.id } : {}) };
       });
     },
-    async capabilitiesV2(owner: string): Promise<ProviderWorkflowCapabilityV2[]> {
+    async capabilitiesV2(owner: string, includeTerminalSignIn = false): Promise<ProviderWorkflowCapabilityV2[]> {
       authorize(owner);
       const adapters = await registered();
       return adapters.map(adapter => {
         const active = [...entries.values()].find(entry => entry.operation.harnessInstanceId === adapter.harnessInstanceId && protectedEntry(entry));
         const { harnessInstanceId, harness, displayName, installState, loginMethods, apiKeyProviders, install, uninstall } = adapter;
         return { harnessInstanceId, harness, displayName, installState, loginMethods, apiKeyProviders, install, uninstall, logs: true,
+          ...(includeTerminalSignIn && harness === "opencode" && installState === "installed" ? { terminalSignIn: OPENCODE_TERMINAL_SIGN_IN } : {}),
           connectionOptions: qualifiedConnectionOptions(adapter), ...(active ? { activeOperationId: active.operation.id } : {}) };
       });
     },

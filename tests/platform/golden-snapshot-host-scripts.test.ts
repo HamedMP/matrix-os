@@ -692,7 +692,7 @@ for i in $(seq 1 45); do printf 'line-%s DATABASE_URL=postgresql://matrix:${secr
 
     for (const packageName of [
       'bubblewrap', 'build-essential', 'ca-certificates', 'cmatrix', 'curl', 'docker.io',
-      'elixir', 'erlang-base', 'file', 'git', 'nginx', 'openssl', 'postgresql-client',
+      'elixir', 'erlang-base', 'file', 'git', 'nginx', 'openssl',
       'procps', 'socat', 'sudo', 'unzip', 'zsh',
     ]) {
       expect(source).toMatch(new RegExp(`^  - ${packageName}$`, 'm'));
@@ -1020,7 +1020,7 @@ for i in $(seq 1 45); do printf 'line-%s DATABASE_URL=postgresql://matrix:${secr
     expect(runtimeSetup).toBeLessThan(serviceStart);
     expect(source).toContain('/opt/matrix/app/TERMINAL_USER_SYSTEMD_ENABLED');
     expect(source).toContain('chown -R root:root /opt/matrix/terminal-runtime');
-    expect(source).toContain('for unit in matrix-zellij@.service matrix-terminal.slice; do');
+    expect(source).toContain('for unit in matrix-zellij@.service matrix-terminal.slice matrix-herdr-core.service; do');
     expect(source).toContain('"/opt/matrix/user-systemd/$unit"');
     expect(source).toContain('"/etc/systemd/user/$unit"');
     expect(source).toContain('timeout --kill-after=10 30 loginctl enable-linger matrix');

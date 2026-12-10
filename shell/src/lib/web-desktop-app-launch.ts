@@ -1,3 +1,4 @@
+import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { useWindowManager, type AppEntry } from "@/hooks/useWindowManager";
 import { useDesktopMode, type DesktopMode } from "@/stores/desktop-mode";
 import { getGatewayUrl, gatewayAssetUrl } from "@/lib/gateway";
@@ -7,20 +8,18 @@ import {
   osViewIconUrlForApp,
   OS_VIEW_DESTINATION_PATHS,
   OS_VIEW_LABELS,
-  isOsViewDestinationPath,
-  otherOsViewMode,
+  isOsViewDestinationPath as isContractOsViewDestinationPath,
+  OS_VIEW_MODES,
   remoteBrowserSurfaceForPath,
   REMOTE_BROWSER_PATHS,
 } from "@matrix-os/contracts";
 
-/** Reveal the desktop without discarding open apps or their saved geometry. */
-export function showWebDesktop(minimizeWindow: (id: string) => void = useWindowManager.getState().minimizeWindow): void {
-  const state = useWindowManager.getState();
-  useDesktopMode.getState().setMode("desktop");
-  state.exitFullscreen();
-  for (const windowRecord of state.windows) {
-    if (!windowRecord.minimized) minimizeWindow(windowRecord.id);
-  }
+/** Enter Web Desktop from Canvas, then toggle its temporary window visibility. */
+export function showWebDesktop(): void {
+  const mode = useDesktopMode.getState();
+  const enteringDesktop = mode.mode !== "desktop";
+  if (enteringDesktop) mode.setMode("desktop");
+  useWindowManager.getState().toggleShowDesktop({ revealOnly: enteringDesktop });
 }
 
 /** Canonical window-manager opening reveals the destination in one state change. */
@@ -34,7 +33,10 @@ export type WebDesktopBuiltInLaunch =
   | { kind: "os-view"; mode: DesktopMode }
   | { kind: "app"; name: string; path: string };
 
-export { isOsViewDestinationPath };
+/** Desktop, Canvas or Studio launcher destinations (never opened as windows). */
+export function isOsViewDestinationPath(path: string): boolean {
+  return isContractOsViewDestinationPath(path) || path === STUDIO_DESTINATION_PATH;
+}
 
 export function resolveWebDesktopBuiltInLaunch(path: string): WebDesktopBuiltInLaunch | null {
   const browserSurface = remoteBrowserSurfaceForPath(path);
@@ -45,13 +47,18 @@ export function resolveWebDesktopBuiltInLaunch(path: string): WebDesktopBuiltInL
     return { kind: "external-code" };
   }
   if (path === "__editor__") {
-    return { kind: "app", name: "Files", path: "__file-browser__" };
+    return { kind: "app", name: "Editor", path: "__editor__" };
   }
   if (path === OS_VIEW_DESTINATION_PATHS.canvas) {
     return { kind: "os-view", mode: "canvas" };
   }
   if (path === OS_VIEW_DESTINATION_PATHS.desktop) {
     return { kind: "os-view", mode: "desktop" };
+  }
+  if (path === STUDIO_DESTINATION_PATH) {
+    // Studio is not an OsViewMode: switch it on in its own store and keep Desktop's mode unchanged.
+    useWebStudioShell.getState().setView("studio");
+    return { kind: "os-view", mode: useDesktopMode.getState().mode };
   }
   return null;
 }
@@ -92,17 +99,26 @@ export function buildWebDesktopIconApps(apps: readonly AppEntry[]): AppEntry[] {
   return [...firstClass.map(app => ({ ...app, iconUrl: webShellIconUrlForApp(app) })), ...apps.filter((app) => !firstClassPaths.has(app.path))];
 }
 
+/** Launcher path for Studio, the third OS view (spec 2781 R14). Never opened as a window. */
+export const STUDIO_DESTINATION_PATH = "__studio__";
+
+/** Set by the Studio view host once studio_v2 + studio_v2_shell resolve; subscribed through the store. */
+export function setWebStudioAvailable(available: boolean): void {
+  useWebStudioShell.getState().setAvailable(available);
+}
+
 export function buildWebDesktopLauncherApps(
   apps: readonly AppEntry[],
   currentMode: DesktopMode = "desktop",
+  studioAvailable = false,
 ): AppEntry[] {
-  const destinationMode = otherOsViewMode(currentMode);
-  const viewDestination: AppEntry = {
-    name: `Web ${OS_VIEW_LABELS[destinationMode]}`,
-    path: OS_VIEW_DESTINATION_PATHS[destinationMode],
-    iconUrl: gatewayAssetUrl(`/system-app-icons/v3/${destinationMode}.png`),
-  };
-  return [viewDestination, ...buildWebDesktopIconApps(apps)];
+  const destinations: AppEntry[] = OS_VIEW_MODES.filter((mode) => mode !== currentMode).map((mode) => ({
+    name: `Web ${OS_VIEW_LABELS[mode]}`,
+    path: OS_VIEW_DESTINATION_PATHS[mode],
+    iconUrl: gatewayAssetUrl(`/system-app-icons/v3/${mode}.png`),
+  }));
+  const studio: AppEntry[] = studioAvailable ? [{ name: "Studio", path: STUDIO_DESTINATION_PATH, iconUrl: iconUrlForSlug("terminal") }] : [];
+  return [...destinations, ...studio, ...buildWebDesktopIconApps(apps)];
 }
 
 

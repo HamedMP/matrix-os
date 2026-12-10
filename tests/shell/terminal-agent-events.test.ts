@@ -1,0 +1,59 @@
+// @vitest-environment jsdom
+
+import { afterEach, expect, it, vi } from "vitest";
+import { withEventFolders } from "../../packages/ui/src/studio/model/sidebar-live-folder.js";
+import { useTerminalAgentEvents } from "../../shell/src/stores/terminal-agent-events.js";
+
+vi.mock("../../shell/src/lib/gateway.js", () => ({
+  getGatewayUrl: () => "https://gateway.test/vm/main",
+  getGatewayWs: () => "wss://gateway.test/vm/main/ws",
+}));
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+it("updates the sidebar from the selected gateway's live folder stream between list polls", async () => {
+  const sockets: TerminalSocket[] = [];
+  class TerminalSocket {
+    onmessage: ((event: { data: string }) => void) | null = null;
+
+    constructor(readonly url: string) {
+      sockets.push(this);
+    }
+
+    close() {
+      this.onmessage = null;
+    }
+  }
+
+  vi.stubGlobal("WebSocket", TerminalSocket);
+  vi.stubEnv("NEXT_PUBLIC_E2E_TEST_BYPASS", "1");
+  vi.stubEnv("NEXT_PUBLIC_E2E_AUTHENTICATE_WS", "1");
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+    token: "fixture-token",
+    expiresAt: Date.now() + 60_000,
+  })));
+
+  const ref = { workspaceId: `tws_${"1".repeat(32)}`, tabId: `tt_${"2".repeat(32)}` };
+  const name = `${ref.workspaceId}:${ref.tabId}`;
+  const cwd = "projects/launch";
+  const incarnation = `ti_${"3".repeat(32)}`;
+  const currentFolder = { cwd: "projects/current", incarnation, updatedAt: "2026-12-10T12:00:00.000Z" };
+  const sessions = [{ name, cwd, incarnation, currentFolder: null as typeof currentFolder | null }];
+  const release = useTerminalAgentEvents.getState().retain();
+
+  try {
+    await vi.waitFor(() => expect(sockets).toHaveLength(1));
+    const socket = sockets[0]!;
+    expect(socket.url).toBe("wss://gateway.test/vm/main/ws/terminal/events?cwd=live&token=fixture-token");
+    socket.onmessage?.({ data: JSON.stringify({ type: "snapshot", seq: 1, tabs: [{ ref, name: "shell", cwd, state: "live" }] }) });
+    socket.onmessage?.({ data: JSON.stringify({ type: "event", seq: 2, event: { kind: "cwd", ref, currentFolder } }) });
+    expect(withEventFolders(sessions, useTerminalAgentEvents.getState().tabs)).toEqual([
+      { name, cwd, incarnation, currentFolder },
+    ]);
+  } finally {
+    release();
+  }
+});

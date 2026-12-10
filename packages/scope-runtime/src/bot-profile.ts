@@ -20,6 +20,7 @@ import {
   SDK_DIRECTORY_TOKEN,
   WORKER_FILE_TOKEN,
 } from "./profile.js";
+import { SCOPE_RUNTIME_CODEX_EXECUTABLE } from "./worker-common.js";
 
 export const SCOPE_RUNTIME_BOT_PROFILE_ID = "scope-runtime-bot-v1";
 export const SCOPE_RUNTIME_BOT_PROFILE_VERSION = 2;
@@ -37,6 +38,7 @@ const CHAT_ONLY_MOUNTS: readonly string[] = [
   `BindReadOnlyPaths=${SDK_DIRECTORY_TOKEN}:/opt/matrix/scope-sdk/sdk`,
   `BindReadOnlyPaths=${NATIVE_DIRECTORY_TOKEN}:/opt/matrix/scope-sdk/native`,
   `BindReadOnlyPaths=${WORKER_FILE_TOKEN}:/opt/matrix/scope-runtime/worker.mjs`,
+  `BindReadOnlyPaths=-${SCOPE_RUNTIME_CODEX_EXECUTABLE}`,
 ];
 
 function deriveBotProperties(): readonly string[] {
@@ -67,9 +69,9 @@ export const SCOPE_RUNTIME_BOT_PROFILE_DIGEST = createHash("sha256")
 
 /** Ordinary owner-authorized Chat shares Pi's worker, never recipe Bot mount authority. */
 export const SCOPE_RUNTIME_MANAGED_PI_PROFILE_ID = "scope-runtime-managed-pi-v1";
-export const SCOPE_RUNTIME_MANAGED_PI_PROFILE_VERSION = 2;
+export const SCOPE_RUNTIME_MANAGED_PI_PROFILE_VERSION = 3;
 export const SCOPE_RUNTIME_MANAGED_PI_PROFILE_DIGEST = createHash("sha256")
-  .update(`${SCOPE_RUNTIME_BOT_PROFILE_DIGEST}\nProfile=${SCOPE_RUNTIME_MANAGED_PI_PROFILE_ID}\nRoots=agent-workspaces,projects,worktrees\n`)
+  .update(`${SCOPE_RUNTIME_BOT_PROFILE_DIGEST}\nProfile=${SCOPE_RUNTIME_MANAGED_PI_PROFILE_ID}\nRoots=agent-workspaces,projects,worktrees,registered-owner-folders\n`)
   .digest("hex");
 
 /** Fixed Pi profile identity used by launch and reconciliation; unknown profiles never qualify. */

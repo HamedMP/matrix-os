@@ -1,5 +1,6 @@
 import { ownerSdkAdapterFixture } from "./owner-sdk-home-test-support.js";
 import { EventEmitter } from "node:events";
+import { existsSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CanonicalCliSpawn } from "../../packages/gateway/src/chat/cli-process.js";
 import { createMatrixMcpCapabilityRegistry } from "../../packages/gateway/src/chat/matrix-mcp-launch.js";
@@ -50,6 +51,44 @@ const baseInput = {
 };
 
 describe("Claude canonical Chat Provider adapter", () => {
+  it("runs a setup interview without shell, project files, MCP, browser, or a reusable session", async () => {
+    const issue = vi.fn();
+    const browser = vi.fn();
+    const runTurn = vi.fn();
+    const spawnFn = vi.fn<CanonicalCliSpawn>(() => child([
+      JSON.stringify({ type: "result", subtype: "success", result: "Tell me about this project.", session_id: "setup_ephemeral" }),
+    ]));
+    const adapter = createClaudeChatProviderAdapter({
+      homePath: "/home/matrix/home",
+      spawnFn,
+      resolveCredentialEnv: async () => ({ MATRIX_AUTH_TOKEN: "secret", MATRIX_AGENT_INTEGRATIONS_TOKEN: "old-token" }),
+      matrixMcpCapabilityIssuer: { issue } as never,
+      nativeSessions: { runTurn } as never,
+      sharedBrowser: { openRun: browser } as never,
+    });
+    const events = [];
+    for await (const event of adapter.start({ ...baseInput, interactionMode: "review", permissionMode: "supervised",
+      context: { version: 1, requestHash: "a".repeat(64), chats: [], projectSetupDraft: { revision: 1, mode: "interview" } },
+    })) events.push(event);
+    expect(spawnFn).toHaveBeenCalledOnce();
+    expect(issue).not.toHaveBeenCalled();
+    expect(runTurn).not.toHaveBeenCalled();
+    expect(browser).not.toHaveBeenCalled();
+    const [, args, options] = spawnFn.mock.calls[0]!;
+    expect(args).toEqual(expect.arrayContaining(["--restricted", "--safe-mode", "--strict-mcp-config", "--no-chrome", "--disable-slash-commands", "--no-session-persistence"]));
+    expect(args[args.indexOf("--tools") + 1]).toBe("");
+    expect(args[args.indexOf("--disallowedTools") + 1]).toBe("*");
+    expect(args[args.indexOf("--mcp-config") + 1]).toBe('{"mcpServers":{}}');
+    expect(args[args.indexOf("--permission-prompts") + 1]).toBe("none");
+    expect(args).not.toContain("--resume");
+    expect(options.cwd).not.toBe(baseInput.executionRoot);
+    expect(existsSync(options.cwd)).toBe(false);
+    expect(options.env).not.toHaveProperty("MATRIX_AUTH_TOKEN");
+    expect(options.env).not.toHaveProperty("MATRIX_AGENT_INTEGRATIONS_TOKEN");
+    expect(events.some(event => event.type === "state.updated")).toBe(false);
+    expect(events.at(-1)).toEqual({ type: "run.completed", outcome: "completed" });
+  });
+
   it("does not fail a progressing owner Run after four hours", async () => {
     vi.useFakeTimers();
     try {
@@ -169,6 +208,8 @@ describe("Claude canonical Chat Provider adapter", () => {
         "mcp__matrix-integrations__list_services",
         "mcp__matrix-integrations__search_tools",
         "mcp__matrix-integrations__describe_tool",
+        "mcp__matrix-integrations__memory_recall",
+        "mcp__matrix-integrations__memory_remember",
       ]);
       expect(args.includes("--resume")).toBe(index === 1);
     }
@@ -183,6 +224,9 @@ describe("Claude canonical Chat Provider adapter", () => {
       expect(registry.resolve(token, "GET", "/api/mcp-servers")).toBe(baseInput.owner.ownerId);
       expect(registry.resolve(token, "POST", "/api/mcp-servers/123e4567-e89b-42d3-a456-426614174000/call"))
         .toBeNull();
+      // Plan mode reads memories but can never write one.
+      expect(registry.resolve(token, "POST", "/api/memory/recall")).toBe(baseInput.owner.ownerId);
+      expect(registry.resolve(token, "POST", "/api/memory/remember")).toBeNull();
       return child([JSON.stringify({ type: "result", subtype: "success", result: "reviewed", session_id: "review_session" })]);
     });
     const adapter = createClaudeChatProviderAdapter({
@@ -214,6 +258,7 @@ describe("Claude canonical Chat Provider adapter", () => {
         "mcp__matrix-integrations__list_services",
         "mcp__matrix-integrations__search_tools",
         "mcp__matrix-integrations__describe_tool",
+        "mcp__matrix-integrations__memory_recall",
       ]);
       expect(settings.permissions.deny).toEqual(["Edit", "Write", "NotebookEdit"]);
       expect(registry.resolve(token, "GET", "/api/mcp-servers")).toBeNull();

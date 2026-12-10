@@ -1,6 +1,8 @@
 /** Mount integration/app runtime routes and metrics after gateway auth. */
 import type { Kysely } from "kysely";
-import { registerSiteRuntime } from "../sites/wiring.js";
+import { registerSiteRuntime, type SitePublicDataWiring } from "../sites/wiring.js";
+import { createSitePublicAppResolver } from "../sites/public-app-resolver.js";
+import type { SitePublicAppRecord } from "../sites/public-data-repository.js";
 import { randomBytes } from "node:crypto";
 import type { Context, Hono } from "hono";
 import type { createNodeWebSocket } from "@hono/node-ws";
@@ -10,8 +12,10 @@ import { registerCustomMcpGatewayRoutes, type CustomMcpGatewayRegistration } fro
 import { resolveCustomMcpRuntimeRouting } from "../integrations/custom-mcp/preview-routing.js";
 import { httpRequestDuration, httpRequestsTotal, metricsRegistry, normalizePath } from "../metrics.js";
 import { createBrowserSetupClient, isBrowserRuntimeEnabled, registerBrowserSetupRoutes, resolveBrowserSetupOwner } from "../browser-lab/setup.js";
+import type { BrowserLabHandle } from "../browser-lab/routes.js";
 import { registerAppRuntimeRoutes } from "./app-runtime-routes.js";
 import { authorizeChatIntegrationRequest } from "../integrations/chat-action-guard.js";
+import { denyNonInteractiveGmailConsentMutation } from "../google-data/consent-route-guard.js";
 import type { SharedBrowserBroker } from "../shared-browser/broker.js";
 
 const INTEGRATION_PROXY_BODY_LIMIT = 64 * 1024;
@@ -20,6 +24,12 @@ export interface DeferredRuntimeRouteOptions {
   app: Hono;
   homePath: string;
   ownerDatabase: Kysely<any> | null;
+  /** Public site visitors reach only the published app's registry record (2694). */
+  sitePublicApps?: {
+    ensureProvisioned(appSlug: string): Promise<void>;
+    getRecord(appSlug: string): Promise<SitePublicAppRecord | null>;
+    onChange: SitePublicDataWiring["onChange"];
+  };
   upgradeWebSocket?: ReturnType<typeof createNodeWebSocket>["upgradeWebSocket"];
   isAllowedBrowserLabOrigin?: (origin: string) => boolean;
   sharedBrowser?: { broker: SharedBrowserBroker; ownerId: string };
@@ -37,7 +47,7 @@ export interface DeferredRuntimeRouteOptions {
 export interface DeferredRuntimeRoutes {
   processManager: ReturnType<typeof registerAppRuntimeRoutes>;
   customMcp: CustomMcpGatewayRegistration;
-  browserLab: { close(): void };
+  browserLab: BrowserLabHandle;
 }
 
 export async function registerDeferredRuntimeRoutes(options: DeferredRuntimeRouteOptions): Promise<DeferredRuntimeRoutes> {
@@ -45,7 +55,11 @@ export async function registerDeferredRuntimeRoutes(options: DeferredRuntimeRout
     internalPlatformToken, internalPlatformUrl, internalHandle,
     proxyIntegrationRequest, posthogErrorTracker, ownerTelemetryDistinctId } = options;
   const APP_AUTH_DEV_BYPASS = options.devAppAuthBypass;
-  await registerSiteRuntime(app, { homePath, db: options.ownerDatabase, platformUrl: internalPlatformUrl, handle: internalHandle });
+  await registerSiteRuntime(app, { homePath, db: options.ownerDatabase, platformUrl: internalPlatformUrl, handle: internalHandle,
+    ...(options.sitePublicApps ? { publicData: {
+      resolveApp: createSitePublicAppResolver(options.sitePublicApps),
+      onChange: options.sitePublicApps.onChange,
+    } } : {}) });
   // HKDF master secret for per-app session cookies. In production MATRIX_AUTH_TOKEN
   // is the source. When it is absent (local dev, .env.example default) we mint an
   // ephemeral process-scoped secret so the HKDF input is never predictable — an
@@ -68,7 +82,8 @@ export async function registerDeferredRuntimeRoutes(options: DeferredRuntimeRout
   // Deferred route mounts -- must come AFTER auth middleware
   if (integrationRoutes) {
     app.use("/api/integrations/*", bodyLimit({ maxSize: INTEGRATION_PROXY_BODY_LIMIT }), async (c, next) => {
-      const denied = await authorizeChatIntegrationRequest(c, { localRoutes: true });
+      const denied = denyNonInteractiveGmailConsentMutation(c)
+        ?? await authorizeChatIntegrationRequest(c, { localRoutes: true });
       if (denied) return denied;
       await next();
     });
@@ -79,6 +94,8 @@ export async function registerDeferredRuntimeRoutes(options: DeferredRuntimeRout
       proxyIntegrationRequest(c, internalIntegrationBaseUrl, internalPlatformToken),
     );
     app.all("/api/integrations/*", bodyLimit({ maxSize: INTEGRATION_PROXY_BODY_LIMIT }), async (c) => {
+      const consentDenied = denyNonInteractiveGmailConsentMutation(c);
+      if (consentDenied) return consentDenied;
       const isPublic =
         c.req.path === "/api/integrations/available" ||
         c.req.path.startsWith("/api/integrations/webhook/");
@@ -119,7 +136,7 @@ export async function registerDeferredRuntimeRoutes(options: DeferredRuntimeRout
   const setupOwnerId = resolveBrowserSetupOwner(process.env);
   if (setupOwnerId) registerBrowserSetupRoutes(app, { ownerId: setupOwnerId, client: createBrowserSetupClient(),
     isAllowedOrigin: options.isAllowedBrowserLabOrigin ?? (() => false) });
-  let browserLab: { close(): void } = { close() {} };
+  let browserLab: BrowserLabHandle = { close() {} };
   const processManager = registerAppRuntimeRoutes(app, {
     homePath,
     appSessionMasterSecret,
@@ -127,6 +144,7 @@ export async function registerDeferredRuntimeRoutes(options: DeferredRuntimeRout
     browserLab: {
       enabled: isBrowserRuntimeEnabled(process.env),
       setupOwnerId,
+      computerId: process.env.MATRIX_MACHINE_ID,
       viewerAuthorization: process.env.MATRIX_BROWSER_LAB_VIEWER_AUTH,
       upgradeWebSocket: options.upgradeWebSocket,
       isAllowedOrigin: options.isAllowedBrowserLabOrigin ?? (() => false),

@@ -83,3 +83,58 @@ describe("integration marketplace", () => {
     expect(screen.getByText("No integrations found")).toBeTruthy();
   });
 });
+
+// Figma 3g.4 `3048:12110` (Studio Settings › Connect apps): a flat "Search N apps" field, a Connected card first,
+// then category cards of one-line rows with a Connect button. Fault: Studio showed the pill search, filter pills
+// and the two-column tile grid of the old Connect Apps window.
+describe("Studio Connect apps", () => {
+  it("leads with Connected, lists the rest as rows, and keeps search", () => {
+    const onConnect = vi.fn();
+    render(<IntegrationMarketplace variant="studio" services={services} connectedIds={["gmail"]} onConnect={onConnect} />);
+    const search = screen.getByRole("searchbox", { name: "Search apps" });
+    expect(search.getAttribute("placeholder")).toBe("Search 3 apps");
+    expect(screen.queryByRole("button", { name: "All apps" })).toBeNull();
+    const connected = screen.getByRole("region", { name: "Connected" });
+    expect(within(connected).getByText("Gmail")).toBeTruthy();
+    expect(within(connected).getByText("Connected", { selector: ".st-pill" })).toBeTruthy();
+    // Lead 3g.4 (gallery c9de78e566): the apps to connect are one Popular list, not category cards.
+    const popular = screen.getByRole("region", { name: "Popular" });
+    expect(screen.queryByRole("region", { name: "Productivity" })).toBeNull();
+    fireEvent.click(within(popular).getByRole("button", { name: "Connect Asana" }));
+    expect(onConnect).toHaveBeenCalledWith("asana");
+    fireEvent.change(search, { target: { value: "stripe" } });
+    expect(within(screen.getByRole("region", { name: "Results" })).getByText("Stripe")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Popular" })).toBeNull();
+  });
+
+  // Lead 3g.4: a connected row's action reads Manage (Figma), opening its account actions.
+  it("offers Manage on a connected app, with Add another account inside", async () => {
+    const onConnect = vi.fn();
+    render(<IntegrationMarketplace variant="studio" services={services} connectedIds={["gmail"]} onConnect={onConnect} />);
+    const row = within(screen.getByRole("region", { name: "Connected" })).getByTestId("integration-card-gmail");
+    expect(within(row).queryByText("Add account")).toBeNull();
+    fireEvent.keyDown(within(row).getByRole("button", { name: "Manage Gmail" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Add another account" }));
+    expect(onConnect).toHaveBeenCalledWith("gmail");
+  });
+});
+
+// Figma 3g.20 `3062:18780`: an expired connection gets a banner at the top and its row says Reconnect needed with a
+// Reconnect action. Fault: an expired Gmail looked Connected and quietly stopped working.
+describe("Studio Connect apps · expired", () => {
+  it("flags an expired app and reconnects it", () => {
+    const onConnect = vi.fn();
+    render(<IntegrationMarketplace variant="studio" services={services} connectedIds={["gmail"]} expiredIds={["gmail"]} onConnect={onConnect} />);
+    const banner = screen.getByRole("alert");
+    expect(banner.textContent).toContain("Gmail expired");
+    // Lead 3g.20: the banner carries Figma's error icon.
+    expect(banner.querySelector("svg.mx-connect__banner-icon")).not.toBeNull();
+    const row = within(screen.getByRole("region", { name: "Connected" })).getByTestId("integration-card-gmail");
+    expect(within(row).getByText("Reconnect needed")).toBeTruthy();
+    expect(within(row).queryByText("Connected", { selector: ".st-pill" })).toBeNull();
+    fireEvent.click(within(row).getByRole("button", { name: "Reconnect Gmail" }));
+    expect(onConnect).toHaveBeenCalledWith("gmail");
+    fireEvent.click(within(banner).getByRole("button", { name: "Reconnect" }));
+    expect(onConnect).toHaveBeenCalledTimes(2);
+  });
+});

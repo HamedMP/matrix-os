@@ -1,9 +1,23 @@
 "use client";
 
 import { Ellipsis } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { ChatContextMenu, OverflowingChatTitle, ChatImportSourceIcon, chatStartTitle, compactChatStartLabel } from "@matrix-os/ui";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { resolveCanonicalChatAttention, ChatContextMenu, chatMenuItems, OverflowingChatTitle, ChatImportSourceIcon, chatStartTitle, compactChatStartLabel } from "@matrix-os/ui";
+import { useWebRowFork } from "./use-web-row-fork";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
+
+/**
+ * Runs an action after the menu that triggered it has closed (next task), so a dialog or editor it opens receives
+ * focus. A newer request replaces a pending one; unmount cancels it.
+ */
+function useAfterMenuCloses(): (action: () => void) => void {
+  const timer = useRef<number | null>(null);
+  useEffect(() => () => { if (timer.current !== null) window.clearTimeout(timer.current); }, []);
+  return useCallback((action: () => void) => {
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => { timer.current = null; action(); }, 0);
+  }, []);
+}
 
 export interface RenameableConversation {
   canonicalRecord?: import("@matrix-os/ui").ChatNavigationRecord;
@@ -73,7 +87,9 @@ export function RenameableConversationRow({
   onRenameCommit,
   onRenameCancel,
   onDelete,
-  nowMs,
+  onArchive,
+  onPin, moveItems, projectName,
+  nowMs, onOpenChat,
 }: {
   conversation: RenameableConversation;
   active: boolean;
@@ -86,19 +102,25 @@ export function RenameableConversationRow({
   onRenameCommit: (title: string) => void;
   onRenameCancel: () => void;
   onDelete?: () => void;
+  onArchive?: () => void;
+  onPin?(): void;
+  moveItems?: {label:string;onSelect():void}[];
+  projectName?: string;
   /** When set, the row shows how long ago the Chat started, as in Project lists. */
   nowMs?: number;
+  /** Opens another chat (WS-5 row Fork opens the new fork). */
+  onOpenChat?: (chatId: string) => void;
 }) {
+  const rowFork = useWebRowFork(conversation.id, onOpenChat);
   const [menuOpen, setMenuOpen] = useState(false);
   const selectTimerRef = useRef<number | null>(null);
-  const renameTimerRef = useRef<number | null>(null);
-  const deleteTimerRef = useRef<number | null>(null);
+  const afterMenuCloses = useAfterMenuCloses();
   useEffect(() => () => {
     if (selectTimerRef.current !== null) window.clearTimeout(selectTimerRef.current);
-    if (renameTimerRef.current !== null) window.clearTimeout(renameTimerRef.current);
-    if (deleteTimerRef.current !== null) window.clearTimeout(deleteTimerRef.current);
   }, []);
   const title = conversation.title || conversation.preview || "New chat";
+  const attention = conversation.canonicalRecord ? resolveCanonicalChatAttention(conversation.canonicalRecord) : "idle";
+  const statusLabel = attention === "approval_required" ? "Approve before sending" : attention === "input_required" ? "Waiting for your reply" : attention === "running" ? "Working…" : attention === "failed" ? "Needs attention" : undefined;
   const startedAt = conversation.canonicalRecord?.chat.createdAt;
   const row = editing ? (
     <div className={`flex w-full items-center px-2.5 ${mobile ? "py-3" : "py-1.5"}`}>
@@ -130,8 +152,9 @@ export function RenameableConversationRow({
         active ? "bg-accent/50 text-foreground" : "text-foreground/70 hover:bg-accent/30 hover:text-foreground"
       }`}
     >
+      {statusLabel ? <span aria-label={`${statusLabel} for ${title}`} className="size-1.5 shrink-0 rounded-full" style={{background:attention === "running" ? "var(--matrix-success, var(--success))" : "var(--matrix-warning, var(--warning))"}}/> : null}
       {conversation.canonicalRecord?.importSource ? <ChatImportSourceIcon harness={conversation.canonicalRecord.importSource.harness}/> : null}
-      <span className={`matrix-web-chat-title flex min-w-0 flex-1 ${conversation.readState?.unread ? "font-semibold" : ""}`}><OverflowingChatTitle title={title}/></span>
+      <span className="matrix-web-chat-title flex min-w-0 flex-1 flex-col"><span className={conversation.readState?.unread ? "flex min-w-0 font-semibold" : "flex min-w-0"}><OverflowingChatTitle title={title}/></span>{statusLabel ? <span className="truncate text-[11px] leading-[14px] text-muted-foreground">{projectName ? `${projectName} · ` : ""}{statusLabel}</span> : null}</span>
       {nowMs !== undefined && startedAt ? <time dateTime={startedAt} title={chatStartTitle(startedAt)} className="matrix-web-chat-row-started">{compactChatStartLabel(startedAt, nowMs)}</time> : null}
       {conversation.readState?.unread ? <span aria-label={`Unread ${title}`} className="size-2 shrink-0 rounded-full bg-primary" /> : null}
     </button>
@@ -139,24 +162,19 @@ export function RenameableConversationRow({
   if (editing) return row;
   return (
     <div data-chat-title-row className="matrix-web-chat-row-item" data-current={active} data-menu-open={menuOpen}>
-    <ChatContextMenu dropdownTrigger={<button type="button" className="matrix-web-chat-row-more" aria-label={`Actions for ${title}`}><Ellipsis aria-hidden="true" size={15} strokeWidth={1.5}/></button>} onDropdownOpenChange={setMenuOpen} chatId={conversation.id} zIndex={SHELL_Z_INDEX.popover} primaryAction={onToggleRead ? { label: conversation.readState?.unread ? "Mark as read" : "Mark as unread", onSelect: onToggleRead } : undefined} items={[...(onRenameStart ? [{
-        label: "Rename", onSelect: () => {
-          if (renameTimerRef.current !== null) window.clearTimeout(renameTimerRef.current);
-          renameTimerRef.current = window.setTimeout(() => {
-            renameTimerRef.current = null;
-            onRenameStart();
-          }, 0);
-        },
-    }] : []), ...(onDelete ? [{
-        // Open after the menu closes so the dialog receives focus.
-        label: "Delete", danger: true, onSelect: () => {
-          if (deleteTimerRef.current !== null) window.clearTimeout(deleteTimerRef.current);
-          deleteTimerRef.current = window.setTimeout(() => {
-            deleteTimerRef.current = null;
-            onDelete();
-          }, 0);
-        },
-    }] : [])]}>{row}</ChatContextMenu>
+    <ChatContextMenu hint={conversation.canonicalRecord?.activeRun ? "Stop the chat first to move, archive or delete it." : undefined} dropdownTrigger={<button type="button" className="matrix-web-chat-row-more" aria-label={`Actions for ${title}`}><Ellipsis aria-hidden="true" size={15} strokeWidth={1.5}/></button>} onDropdownOpenChange={setMenuOpen} chatId={conversation.id} zIndex={SHELL_Z_INDEX.popover} items={chatMenuItems("row", {
+      pinned: Boolean(conversation.canonicalRecord?.chat.userState?.pinned),
+      busy: Boolean(conversation.canonicalRecord?.activeRun),
+      ...(onPin ? { onPin } : {}),
+      ...(onRenameStart ? { onRename: () => afterMenuCloses(onRenameStart) } : {}),
+      ...(moveItems ? { moveItems } : {}),
+      ...(onToggleRead ? { onToggleRead, readLabel: conversation.readState?.unread ? "Mark as read" as const : "Mark as unread" as const } : {}),
+      ...(rowFork.fork ? { onFork: rowFork.fork } : {}),
+      ...(onArchive ? { onArchive } : {}),
+      // Open after the menu closes so the dialog receives focus.
+      ...(onDelete ? { onDelete: () => afterMenuCloses(onDelete) } : {}),
+    })}>{row}</ChatContextMenu>
+    {rowFork.error ? <p role="alert" className="px-3 pb-1 text-xs" style={{ color: "var(--danger)" }}>{rowFork.error}</p> : null}
     </div>
   );
 }

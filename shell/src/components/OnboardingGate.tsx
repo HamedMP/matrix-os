@@ -30,7 +30,7 @@ function DeviceReturnHandoff({ deviceReturnPath }: { deviceReturnPath: string })
 /**
  * Chooses the onboarding gate (spec 092 Phase C):
  * - BillingGate establishes paid access only.
- * - Device-flow returns (`device_return`, used by the CLI and native macOS app)
+ * - Device-flow returns (`device_return`, used by the CLI and Electron Desktop)
  *   then use the same journey-driven BootSequence as web onboarding. The
  *   server-verified running shell completes the handoff back to device approval.
  * - Every other (web) entry uses the journey-driven BootSequence directly.

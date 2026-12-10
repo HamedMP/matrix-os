@@ -2,6 +2,7 @@ import { resolvedWorkflowRowStatus } from "./workflow-row-status.js";
 import { type ReactNode, useState } from "react";
 import { isSupportedGenericHarnessCredentialRoute } from "@matrix-os/contracts";
 import type {
+  FundedAiUpstreamPreferenceView,
   ProviderAccount,
   ProviderAccessSource,
   ProviderConnectionAttempt,
@@ -76,6 +77,7 @@ export function AccountsPanel({
   sources,
   allHarnesses,
   gatewayPolicy,
+  upstreamPreference,
   attempt,
   disabled,
   canLogin,
@@ -96,6 +98,7 @@ export function AccountsPanel({
   sources: ProviderAccessSource[];
   allHarnesses: ProviderHarnessInstance[];
   gatewayPolicy: ProviderGatewayPolicy | null;
+  upstreamPreference?: FundedAiUpstreamPreferenceView;
   attempt: ProviderConnectionAttempt | null;
   disabled: boolean;
   canLogin: boolean;
@@ -181,7 +184,7 @@ export function AccountsPanel({
           </h3>
         </div>
         {supportsLogin && needsGenericLogin ? (
-          <button
+          <button data-studio-connection-action
             type="button"
             className="matrix-ap-button"
             disabled={disabled || pending}
@@ -312,7 +315,9 @@ export function AccountsPanel({
                 : matrixSelected
                   ? "Choose a supported connection."
                   : selectedSource?.kind === "harness_profile"
-                    ? `${harness.displayName} manages this connection.`
+                    ? selectedSource.localObservation?.state === "not_required"
+                      ? "Free models · no sign-in needed."
+                      : `${harness.displayName} manages this connection.`
                     : harness.harness === "hermes" ||
                         harness.harness === "openclaw"
                       ? "Connect your provider account in Settings."
@@ -391,7 +396,7 @@ export function AccountsPanel({
                   ) : account.authState !== "authenticated" &&
                     supportsLogin &&
                     harness.loginMethods.includes(account.authMethod) ? (
-                    <button
+                    <button data-studio-connection-action
                       type="button"
                       className="matrix-ap-link-button"
                       disabled={disabled || pending}
@@ -487,6 +492,7 @@ export function AccountsPanel({
           )}
           harnesses={allHarnesses}
           gatewayPolicy={gatewayPolicy}
+          upstreamPreference={upstreamPreference}
           disabled={disabled}
           canRemove={canRemove}
           canReassign={canReassign}

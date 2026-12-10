@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { AiProviderLocalObservation } from "@matrix-os/contracts";
+import { KEYLESS_OPENCODE_PROVIDER_ID, type AiProviderLocalObservation } from "@matrix-os/contracts";
 
 type Harness = "pi" | "opencode";
 type ObjectValue = Record<string, unknown>;
@@ -94,7 +94,11 @@ async function readGenericNativeProfile(input: {
   }
   const observations: Record<string, AiProviderLocalObservation> = {};
   for (const provider of input.providerIds.slice(0, 24)) observations[provider] = {
-    state: credentials === null ? "unknown" : present(harness, credentials[provider]) ? "present_unverified" : "absent",
+    // OpenCode's built-in provider needs no key for its free models (the only ones it lists without one); a Zen key
+    // there is an ordinary credential. providerIds come only from the live catalog.
+    state: credentials !== null && present(harness, credentials[provider]) ? "present_unverified"
+      : harness === "opencode" && provider === KEYLESS_OPENCODE_PROVIDER_ID ? "not_required"
+        : credentials === null ? "unknown" : "absent",
     checkedAt: now.toISOString(), staleAfter: new Date(now.getTime() + OBSERVATION_TTL_MS).toISOString(),
   };
   return { defaultModel, observations };

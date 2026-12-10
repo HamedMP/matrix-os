@@ -11,6 +11,7 @@ import {
   type TerminalRef,
   type TerminalTabServerFrameSchema,
   type TerminalTab,
+  type TerminalTabUiStatePatch,
   type TerminalWorkspace,
 } from "@matrix-os/contracts";
 import type { z } from "zod/v4";
@@ -34,11 +35,13 @@ import {
   type TerminalRuntimeResponse,
 } from "./socket-protocol.js";
 import type { TerminalScreenCapture } from "./screen-capture.js";
+import type { TerminalEndedTabRestart } from "@matrix-os/contracts";
 
 export interface TerminalRuntimeControlApi {
   prepareNativeTab?(workspaceId: string, input: NativeTabAdmission): Promise<NativeTabReservation>;
   completeNativeTab?(ref: TerminalRef, input: NativeTabCompletion): Promise<TerminalTab>;
   archiveEndedTab?(ref: TerminalRef, input: TerminalEndedTabArchiveInput): Promise<TerminalTab>;
+  restartEndedTab?(ref: TerminalRef, input: TerminalEndedTabRestart): Promise<TerminalTab>;
   getCommandState?(ref: TerminalRef, expectedIncarnation?: string): Promise<TerminalCommandState>;
   captureScreen?(input: { workspaceId: string; tabId: string; lines: number }): Promise<TerminalScreenCapture | null>;
   getCommandResult?(ref: TerminalRef, expectedIncarnation: string): Promise<TerminalCommandResult>;
@@ -61,12 +64,7 @@ export interface TerminalRuntimeControlApi {
   deleteTab(ref: { workspaceId: string; tabId: string }): Promise<void>;
   paneAction(ref: { workspaceId: string; tabId: string }, action: TerminalPaneAction): Promise<void>;
   writeInput(ref: { workspaceId: string; tabId: string }, data: string, expectedIncarnation?: string): Promise<void>;
-  updateTabUiState(ref: { workspaceId: string; tabId: string }, input: {
-    placement?: "active" | "background";
-    lastSeenSeq?: number | null;
-    pinned?: boolean;
-    baseRevision: number;
-  }): Promise<TerminalTab>;
+  updateTabUiState(ref: { workspaceId: string; tabId: string }, input: TerminalTabUiStatePatch): Promise<TerminalTab>;
   resize(ref: { workspaceId: string; tabId: string }, input: { mode: "hard" | "soft"; size: { cols: number; rows: number } }, viewerId?: string, expectedIncarnation?: string): Promise<TerminalWorkspace>;
   deletionImpact(workspaceId: string): Promise<{ runningTabs: number; tabs: TerminalTab[] }>;
   deleteWorkspace(workspaceId: string, input: { confirmTerminate: boolean }): Promise<void>;
@@ -91,8 +89,24 @@ export interface TerminalRuntimeSocketServerOptions {
   /** Per-tab agent status reported from inside panes; absent means none is reported. */
   agentStatus?: {
     list(): Promise<unknown[]>;
+    /** Herdr-style agent facts per live tab (spec 2772 agent-status S1). */
+    agentFacts?(options?: { includeCwd?: boolean }): Promise<unknown[]>;
     resolvePane?(sessionName: string, paneId: string): Promise<unknown>;
   };
+  /** Engine and herdr-core readiness (spec 2772 A1); absent means a Zellij-only runtime. */
+  engineStatus?: { status(): Promise<unknown> };
+  engineMigration?: (action: "request" | "migrate" | "rollback") => Promise<boolean>;
+  /** Every terminal with its address (spec 2772 C1); absent answers an empty list. */
+  directory?: { list(): Promise<unknown[]> };
+  /** The owner's own Herdr sessions, read only (spec 2772 herdr-import phase 1); absent answers null. */
+  herdrImport?: { list(): Promise<unknown[]> };
+  /** Herdr import phase 3c; absent answers null. */
+  herdrAdoption?: {
+    adopt(input: { session: string; spaceId: string; exclude: readonly string[] }): Promise<unknown>;
+    unadopt(input: { workspaceId: string; tabIds?: readonly string[] }): Promise<unknown>;
+  };
+  /** Literal search over terminal text (spec 2772 C2); absent answers null. */
+  search?: { search(input: import("./terminal-search.js").TerminalSearchRequest): Promise<unknown> };
   maxConnections?: number;
   idleTimeoutMs?: number;
 }
@@ -226,6 +240,7 @@ export class TerminalRuntimeSocketServer {
       return null;
     }
     if (parsed.data.operation === "Attach") return this.handleAttach(socket, parsed.data);
+    if (parsed.data.operation === "EngineMigration" && parsed.data.input.action !== "request") socket.setTimeout(0);
     try {
       const result = await this.dispatch(parsed.data);
       socket.end(encodeSocketResponseFrame({
@@ -415,12 +430,26 @@ export class TerminalRuntimeSocketServer {
         if (!this.options.runtime.completeNativeTab) throw new TerminalRuntimeError("unavailable");
         return this.options.runtime.completeNativeTab(request.input, request.input);
       }
-      case "ListWorkspaces": return this.options.runtime.listWorkspaces();
+      case "ListWorkspaces": {
+        const workspaces = await this.options.runtime.listWorkspaces();
+        return request.input.includeHerdr ? workspaces : workspaces.filter((workspace) => workspace.scope !== "herdr");
+      }
       case "ListAgentStatuses": return this.options.agentStatus?.list() ?? [];
+      case "ListAgentFacts": return (await this.options.agentStatus?.agentFacts?.(request.input)) ?? [];
+      case "ListHerdrImport": return this.options.herdrImport ? await this.options.herdrImport.list() : null;
+      case "AdoptHerdrTerminals": return this.options.herdrAdoption ? await this.options.herdrAdoption.adopt(request.input) : null;
+      case "UnadoptHerdrTerminals": return this.options.herdrAdoption ? await this.options.herdrAdoption.unadopt(request.input) : null;
+      case "EngineMigration": return (await this.options.engineMigration?.(request.input.action)) ?? false;
+      case "EngineStatus": return (await this.options.engineStatus?.status()) ?? null;
+      case "Directory": return (await this.options.directory?.list()) ?? [];
+      case "Search": return (await this.options.search?.search(request.input)) ?? null;
       case "ResolvePane": return (await this.options.agentStatus?.resolvePane?.(request.input.sessionName, request.input.paneId)) ?? null;
       case "EnsureWorkspace": return this.options.runtime.ensureWorkspace(request.input);
       case "CreateTab": return this.options.runtime.createTab(request.input.workspaceId, request.input);
-      case "GetSnapshot": return this.options.runtime.getSnapshot(request.input);
+      case "GetSnapshot": {
+        const { expectedIncarnation, ...ref } = request.input;
+        return expectedIncarnation ? this.options.runtime.getSnapshot(ref, expectedIncarnation) : this.options.runtime.getSnapshot(ref);
+      }
       // An older runtime API without capture answers null; readers then use the snapshot.
       case "CaptureScreen": return (await this.options.runtime.captureScreen?.(request.input)) ?? null;
       case "GetCommandState": {
@@ -438,6 +467,11 @@ export class TerminalRuntimeSocketServer {
         if (!this.options.runtime.archiveEndedTab) throw new TerminalRuntimeError("unavailable");
         const { workspaceId, tabId, ...input } = request.input;
         return this.options.runtime.archiveEndedTab({ workspaceId, tabId }, input);
+      }
+      case "RestartEndedTab": {
+        if (!this.options.runtime.restartEndedTab) throw new TerminalRuntimeError("unavailable");
+        const { workspaceId, tabId, ...input } = request.input;
+        return this.options.runtime.restartEndedTab({ workspaceId, tabId }, input);
       }
       case "RenameTab": return this.options.runtime.renameTab(
         { workspaceId: request.input.workspaceId, tabId: request.input.tabId },

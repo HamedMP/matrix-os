@@ -19,6 +19,9 @@ export const OSC52_ALLOWED_TARGETS = new Set([
   "7",
 ]);
 export const TERMINAL_SCROLLBACK_LINES = 10_000;
+// Local (legacy) values for the options the account look can set (spec 2772 T5).
+export const TERMINAL_LEGACY_LINE_HEIGHT = 1;
+export const TERMINAL_LEGACY_OPTION_IS_META = true;
 export const TERMINAL_SCROLL_SENSITIVITY = 1;
 export const TERMINAL_FAST_SCROLL_SENSITIVITY = 5;
 export const TERMINAL_MINIMUM_READABLE_FONT_SIZE = 10;

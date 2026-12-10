@@ -59,6 +59,8 @@ const createdTerminals = vi.hoisted(() => [] as Array<{
   flushWrites: () => void;
   emitData: (data: string) => void;
   emitBinary: (data: string) => void;
+  emitBell: () => void;
+  onBell: ReturnType<typeof vi.fn>;
   resize: ReturnType<typeof vi.fn>;
   write: ReturnType<typeof vi.fn>;
   reset: ReturnType<typeof vi.fn>;
@@ -188,6 +190,7 @@ vi.mock("@xterm/xterm", () => ({
     }
 
     loadAddon = vi.fn();
+    onWriteParsed = vi.fn(() => ({ dispose: vi.fn() }));
     focus = vi.fn();
     refresh = vi.fn();
     write = vi.fn((data: string, callback?: () => void) => {
@@ -237,6 +240,12 @@ vi.mock("@xterm/xterm", () => ({
       return { dispose: vi.fn(() => { this.binaryListener = null; }) };
     });
     emitBinary = (data: string) => this.binaryListener?.(data);
+    private bellListener: (() => void) | null = null;
+    onBell = vi.fn((listener: () => void) => {
+      this.bellListener = listener;
+      return { dispose: vi.fn(() => { this.bellListener = null; }) };
+    });
+    emitBell = () => this.bellListener?.();
     onResize = vi.fn(() => ({ dispose: vi.fn() }));
     attachCustomKeyEventHandler = vi.fn((handler: (event: KeyboardEvent) => boolean) => {
       this.customKeyEventHandler = handler;
@@ -351,25 +360,28 @@ vi.mock("@/lib/posthog-client", () => ({
   capturePostHogLog: vi.fn(),
 }));
 
-vi.mock("@/stores/terminal-settings", () => {
-  const state = {
-    themeId: "system",
-    fontSize: 13,
-    fontFamily: "JetBrains Mono",
-    ligatures: true,
-    cursorStyle: "block",
-    smoothScroll: true,
-    cursorBlink: true,
-  };
-  return {
-    useTerminalSettings: (selector: (value: typeof state) => unknown) => selector(state),
-  };
-});
+const terminalSettingsState = vi.hoisted(() => ({
+  themeId: "system",
+  account: null as null | Record<string, unknown>,
+  setAccount: () => undefined,
+  fontSize: 13,
+  fontFamily: "JetBrains Mono",
+  ligatures: true,
+  cursorStyle: "block",
+  smoothScroll: true,
+  cursorBlink: true,
+}));
+
+vi.mock("@/stores/terminal-settings", () => ({
+  useTerminalSettings: (selector: (value: typeof terminalSettingsState) => unknown) => selector(terminalSettingsState),
+}));
 
 import { TerminalPane } from "../../shell/src/components/terminal/TerminalPane.js";
 import { COLD_REPLAY_TIMEOUT_MS } from "../../shell/src/components/terminal/cold-replay-visibility.js";
 import { cacheTerminal } from "../../shell/src/components/terminal/terminal-cache.js";
 import { capturePostHogEvent } from "../../shell/src/lib/posthog-client.js";
+import { applyTerminalAppearance } from "../../shell/src/components/terminal/terminal-appearance.js";
+import { getTerminalThemePreset } from "../../shell/src/components/terminal/terminal-themes.js";
 
 const mockedCacheTerminal = vi.mocked(cacheTerminal);
 const mockedCapturePostHogEvent = vi.mocked(capturePostHogEvent);
@@ -419,7 +431,7 @@ class WebSocketMock {
   });
   onopen: (() => void) | null = null;
   onmessage: ((event: unknown) => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((event?: { code?: number }) => void) | null = null;
   onerror: (() => void) | null = null;
 
   constructor(public url: string) {
@@ -467,6 +479,7 @@ function createCachedTerminal() {
       rows: 24,
       focus: vi.fn(),
       loadAddon: vi.fn(),
+      onWriteParsed: vi.fn(() => ({ dispose: vi.fn() })),
       refresh: vi.fn(),
       write: vi.fn(),
       resize: vi.fn(),
@@ -474,6 +487,7 @@ function createCachedTerminal() {
       onData: vi.fn(() => ({ dispose: vi.fn() })),
       onBinary: vi.fn(() => ({ dispose: vi.fn() })),
       onResize: vi.fn(() => ({ dispose: vi.fn() })),
+      onBell: vi.fn(() => ({ dispose: vi.fn() })),
       attachCustomKeyEventHandler: vi.fn(),
       clearSelection: vi.fn(),
       hasSelection: vi.fn(() => false),
@@ -495,6 +509,7 @@ describe("TerminalPane scrolling", () => {
       configurable: true,
       value: "MacIntel",
     });
+    terminalSettingsState.account = null;
     createdTerminals.length = 0;
     createdFitAddons.length = 0;
     createdWebglAddons.length = 0;
@@ -701,7 +716,7 @@ describe("TerminalPane scrolling", () => {
         };
         return 750 as unknown as ReturnType<typeof window.setTimeout>;
       }
-      if (typeof timeout === "number" && timeout >= 800 && timeout <= 1_200) {
+      if (typeof timeout === "number" && timeout >= 250 && timeout <= 500) {
         runReconnect = () => {
           if (typeof handler === "function") handler(...args);
         };
@@ -709,6 +724,8 @@ describe("TerminalPane scrolling", () => {
       }
       return nativeSetTimeout(handler, timeout, ...args);
     });
+    // The second retry waits 250-500 ms (equal jitter at its floor), clear of the 750 ms banner timer.
+    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0);
 
     try {
       await act(async () => {
@@ -734,10 +751,200 @@ describe("TerminalPane scrolling", () => {
       await waitFor(() => expect(view.getByText("Reconnecting terminal...")).toBeTruthy());
     } finally {
       setTimeoutSpy.mockRestore();
+      randomSpy.mockRestore();
     }
   });
 
-  it("renders the durable observer snapshot for a terminal tab", async () => {
+  // Fault detected (QA trace on 3c74c669e7): refused attaches re-opened /ws/terminal/tab about 40 times
+  // a second, because a viewport re-measure after each close reconnected at once, ahead of the backoff.
+  describe("a refused terminal socket", () => {
+    function renderCanonicalPane(paneId: string, onSessionEnded?: (sessionId: string) => void) {
+      return render(
+        <TerminalPane paneId={paneId} cwd="" theme={theme} isFocused sessionId={TERMINAL_REF_KEY} isClosing={false}
+          shouldCacheOnUnmount={() => false} shouldDestroyOnUnmount={() => false} onFocus={() => {}} onSessionEnded={onSessionEnded} />,
+      );
+    }
+
+    function captureLongTimers() {
+      const nativeSetTimeout = window.setTimeout.bind(window);
+      const scheduled: Array<{ delay: number; run: () => void }> = [];
+      const spy = vi.spyOn(window, "setTimeout").mockImplementation((handler, timeout, ...args) => {
+        if (typeof timeout === "number" && timeout >= 250 && timeout !== 750) {
+          scheduled.push({ delay: timeout, run: () => { if (typeof handler === "function") handler(...args); } });
+          return (10_000 + scheduled.length) as unknown as ReturnType<typeof window.setTimeout>;
+        }
+        return nativeSetTimeout(handler, timeout, ...args);
+      });
+      return { scheduled, restore: () => spy.mockRestore() };
+    }
+
+    async function closeAndRemeasure(socket: WebSocketMock, code: number) {
+      await act(async () => {
+        socket.onclose?.({ code });
+      });
+      await act(async () => {
+        for (const observer of ResizeObserverMock.instances) observer.trigger();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    }
+
+    it("re-attaches only when its growing backoff comes due, never on a viewport re-measure", async () => {
+      renderCanonicalPane("pane-refused-backoff");
+      await waitFor(() => expect(WebSocketMock.instances).toHaveLength(1));
+      const timers = captureLongTimers();
+      const reconnectDelays: number[] = [];
+      try {
+        for (let attempt = 0; attempt < 4; attempt += 1) {
+          const before = timers.scheduled.length;
+          await closeAndRemeasure(WebSocketMock.instances.at(-1)!, 1006);
+          expect(WebSocketMock.instances).toHaveLength(attempt + 1);
+          const reconnect = timers.scheduled.slice(before).at(0)!;
+          reconnectDelays.push(reconnect.delay);
+          await act(async () => { reconnect.run(); });
+          await waitFor(() => expect(WebSocketMock.instances).toHaveLength(attempt + 2));
+        }
+      } finally {
+        timers.restore();
+      }
+      reconnectDelays.forEach((delay, attempt) => {
+        expect(delay).toBeGreaterThanOrEqual(250 * 2 ** attempt);
+        expect(delay).toBeLessThanOrEqual(500 * 2 ** attempt);
+      });
+    });
+
+    it.each([
+      ["a policy close", 1008, null],
+      // authorization_failed alone is ambiguous on older gateways (WS-1); it stops after 3 in a row (policy suite).
+      ["an invalid_request error frame", 1005, "invalid_request"],
+      // WS-1: a missing or concealed ref (4404 + the generic attach error) leaves a recoverable, disconnected tab, never "ended".
+      ["a 4404 close after attach_failed", 4404, "attach_failed"],
+    ])("stops on %s and shows the pane disconnected", async (_label, code, errorCode) => {
+      const onSessionEnded = vi.fn();
+      const view = renderCanonicalPane(`pane-refused-stop-${code}`, onSessionEnded);
+      await waitFor(() => expect(WebSocketMock.instances).toHaveLength(1));
+      const timers = captureLongTimers();
+      try {
+        const socket = WebSocketMock.instances[0]!;
+        if (errorCode) {
+          await act(async () => {
+            socket.onmessage?.({ data: JSON.stringify({ type: "error", terminalRef: TERMINAL_REF, code: errorCode, message: "Terminal operation unavailable" }) });
+          });
+        }
+        const before = timers.scheduled.length;
+        await closeAndRemeasure(socket, code);
+        expect(timers.scheduled.slice(before)).toEqual([]);
+      } finally {
+        timers.restore();
+      }
+      expect(WebSocketMock.instances).toHaveLength(1);
+      expect(view.getByText("Terminal disconnected")).toBeTruthy();
+      // Disconnected, not ended: the tab stays and re-attaches on focus, page show or re-show.
+      expect(onSessionEnded).not.toHaveBeenCalled();
+    });
+
+    it("waits while the page is hidden and re-attaches once it is shown", async () => {
+      renderCanonicalPane("pane-refused-hidden");
+      await waitFor(() => expect(WebSocketMock.instances).toHaveLength(1));
+      const timers = captureLongTimers();
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+      try {
+        const before = timers.scheduled.length;
+        await closeAndRemeasure(WebSocketMock.instances[0]!, 1006);
+        expect(timers.scheduled.slice(before)).toEqual([]);
+        expect(WebSocketMock.instances).toHaveLength(1);
+        Reflect.deleteProperty(document, "visibilityState");
+        await act(async () => {
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await waitFor(() => expect(WebSocketMock.instances).toHaveLength(2));
+      } finally {
+        Reflect.deleteProperty(document, "visibilityState");
+        timers.restore();
+      }
+    });
+  });
+
+  // Fault detected (#3529 live fix): the gateway ends attaches to a gone Herdr terminal
+  // with error session_not_found + close 1000, and the pane reconnected on every close,
+  // printing "[Error: Terminal ended]" forever.
+  describe("a Herdr terminal that has ended", () => {
+    const HERDR_REF = { workspaceId: "tws_00000000000000000000006865726472", tabId: `tt_${"9".repeat(32)}` };
+    const HERDR_REF_KEY = `${HERDR_REF.workspaceId}:${HERDR_REF.tabId}`;
+    const endedFrame = JSON.stringify({ type: "error", terminalRef: HERDR_REF, code: "session_not_found", message: "Terminal ended" });
+    const endedLines = (terminal: (typeof createdTerminals)[number]) => terminal.write.mock.calls
+      .filter(([data]) => typeof data === "string" && data.includes("[Error: Terminal ended]"));
+
+    function renderHerdrPane(onSessionEnded = vi.fn()) {
+      render(
+        <TerminalPane
+          paneId="pane-herdr-ended"
+          cwd=""
+          theme={theme}
+          isFocused
+          sessionId={HERDR_REF_KEY}
+          isClosing={false}
+          shouldCacheOnUnmount={() => false}
+          shouldDestroyOnUnmount={() => false}
+          onSessionEnded={onSessionEnded}
+        />,
+      );
+      return onSessionEnded;
+    }
+
+    async function settleReconnects() {
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    }
+
+    it("prints the ended message once and opens no further socket", async () => {
+      const onSessionEnded = renderHerdrPane();
+      await waitFor(() => expect(WebSocketMock.instances).toHaveLength(1));
+      expect(new URL(WebSocketMock.instances[0]!.url).pathname).toBe("/ws/terminal/herdr");
+      const terminal = createdTerminals[0]!;
+      const reconnectDelays: number[] = [];
+      const nativeSetTimeout = window.setTimeout.bind(window);
+      const setTimeoutSpy = vi.spyOn(window, "setTimeout").mockImplementation((handler, timeout, ...args) => {
+        if (typeof timeout === "number" && timeout >= 800) reconnectDelays.push(timeout);
+        return nativeSetTimeout(handler, timeout, ...args);
+      });
+      try {
+        await act(async () => {
+          WebSocketMock.instances[0]!.onmessage?.({ data: endedFrame });
+          WebSocketMock.instances[0]!.onclose?.();
+        });
+        await settleReconnects();
+      } finally {
+        setTimeoutSpy.mockRestore();
+      }
+      expect(WebSocketMock.instances).toHaveLength(1);
+      expect(reconnectDelays).toEqual([]);
+      expect(endedLines(terminal)).toHaveLength(1);
+      expect(onSessionEnded).toHaveBeenCalledWith(HERDR_REF_KEY);
+    });
+
+    it("stops after one reconnect when the terminal exits while attached", async () => {
+      renderHerdrPane();
+      await waitFor(() => expect(WebSocketMock.instances).toHaveLength(1));
+      const terminal = createdTerminals[0]!;
+      await act(async () => {
+        WebSocketMock.instances[0]!.onmessage?.({ data: JSON.stringify({ type: "exit", terminalRef: HERDR_REF, revision: 1, exitCode: 0 }) });
+        WebSocketMock.instances[0]!.onclose?.();
+      });
+      await settleReconnects();
+      await waitFor(() => expect(WebSocketMock.instances).toHaveLength(2));
+      await act(async () => {
+        WebSocketMock.instances[1]!.onmessage?.({ data: endedFrame });
+        WebSocketMock.instances[1]!.onclose?.();
+      });
+      await settleReconnects();
+      expect(WebSocketMock.instances).toHaveLength(2);
+      expect(endedLines(terminal)).toHaveLength(1);
+    });
+  });
+
+  it.each([0, 55])("renders the durable observer snapshot when attach announces cursor %s", async (nextSeq) => {
     render(
       <TerminalPane
         paneId="pane-presentation-reset"
@@ -757,14 +964,14 @@ describe("TerminalPane scrolling", () => {
     const terminal = createdTerminals[0]!;
     await act(async () => {
       socket.onmessage?.({
-        data: JSON.stringify(attachedFrame(0)),
+        data: JSON.stringify(attachedFrame(nextSeq)),
       });
       socket.onmessage?.({
         data: JSON.stringify({
           type: "snapshot",
           terminalRef: TERMINAL_REF,
           revision: 1,
-          seq: 0,
+          seq: Math.max(0, nextSeq - 1),
           ansi: "durable snapshot",
           canonicalSize: { cols: 120, rows: 42 },
           viewport: { top: 0, rows: 42 },
@@ -773,6 +980,16 @@ describe("TerminalPane scrolling", () => {
     });
 
     expect(terminal.write).toHaveBeenCalledWith("durable snapshot");
+    await act(async () => {
+      socket.onmessage?.({ data: JSON.stringify(outputFrame(Math.max(1, nextSeq), "continued output")) });
+      socket.onmessage?.({ data: JSON.stringify({
+        type: "snapshot", terminalRef: TERMINAL_REF, revision: 1,
+        seq: Math.max(0, nextSeq - 1), ansi: "duplicate stale snapshot",
+        canonicalSize: { cols: 120, rows: 42 }, viewport: { top: 0, rows: 42 },
+      }) });
+    });
+    expect(terminal.write).toHaveBeenCalledWith("continued output");
+    expect(terminal.write).not.toHaveBeenCalledWith("duplicate stale snapshot");
   });
 
   it("waits for a measurable hard pane instead of attaching with a destructive fallback", async () => {
@@ -1096,6 +1313,70 @@ describe("TerminalPane scrolling", () => {
     expect(terminal.viewport?.style.getPropertyValue("scrollbar-gutter")).toBe("stable");
     expect(terminal.viewport?.style.overscrollBehavior).toBe("contain");
     expect(terminal.viewport?.style.touchAction).toBe("pan-y");
+  });
+
+  it("a pane opened after the account look loaded is created with it and rings the account bell", async () => {
+    terminalSettingsState.account = {
+      themeId: "forest", xtermTheme: getTerminalThemePreset("dark"), fontFamily: "Fira Code", fontSize: 15, ligatures: false,
+      cursorStyle: "underline", cursorBlink: false, lineHeight: 1.5, scrollback: 20_000, optionAsMeta: false, padding: 6, bell: "visual",
+    };
+    render(
+      <TerminalPane
+        paneId="pane-account-look"
+        cwd=""
+        theme={theme}
+        isFocused={false}
+        isClosing={false}
+        shouldCacheOnUnmount={() => false}
+        shouldDestroyOnUnmount={() => false}
+        onFocus={() => {}}
+      />,
+    );
+
+    await waitFor(() => expect(createdTerminals).toHaveLength(1));
+    const terminal = createdTerminals[0];
+    expect(terminal.options).toEqual(expect.objectContaining({ scrollback: 20_000, lineHeight: 1.5, macOptionIsMeta: false }));
+    // The options effect ran before xterm loaded; the new terminal still gets the whole account look.
+    await waitFor(() => expect(vi.mocked(applyTerminalAppearance)).toHaveBeenCalledWith(
+      terminal, expect.anything(), expect.objectContaining({ fontSize: 15, cursorStyle: "underline", lineHeight: 1.5, padding: 6 }),
+    ));
+
+    const viewport = document.querySelector<HTMLElement>("[data-terminal-viewport]")!;
+    expect(viewport.style.paddingLeft).toBe("0px");
+    await waitFor(() => expect(terminal.onBell).toHaveBeenCalled());
+    act(() => terminal.emitBell());
+    expect(viewport.style.filter).toBe("brightness(1.4)");
+  });
+
+  it("returns a terminal to the legacy line height, scrollback and Option-as-Meta when the account look goes away", async () => {
+    terminalSettingsState.account = {
+      themeId: "forest", xtermTheme: getTerminalThemePreset("dark"), fontFamily: "Fira Code", fontSize: 15, ligatures: false,
+      cursorStyle: "underline", cursorBlink: false, lineHeight: 1.5, scrollback: 20_000, optionAsMeta: false, padding: 6, bell: "off",
+    };
+    const pane = () => (
+      <TerminalPane
+        paneId="pane-account-look-gone"
+        cwd=""
+        theme={theme}
+        isFocused={false}
+        isClosing={false}
+        shouldCacheOnUnmount={() => false}
+        shouldDestroyOnUnmount={() => false}
+        onFocus={() => {}}
+      />
+    );
+    const { rerender } = render(pane());
+    await waitFor(() => expect(createdTerminals).toHaveLength(1));
+    const terminal = createdTerminals[0];
+    await waitFor(() => expect(vi.mocked(applyTerminalAppearance)).toHaveBeenCalledWith(
+      terminal, expect.anything(), expect.objectContaining({ lineHeight: 1.5, scrollback: 20_000, macOptionIsMeta: false }),
+    ));
+
+    // The flag turned off or the account route became unavailable: the legacy picker shows again.
+    terminalSettingsState.account = null;
+    rerender(pane());
+    await waitFor(() => expect(vi.mocked(applyTerminalAppearance).mock.calls.at(-1)?.[2])
+      .toMatchObject({ lineHeight: 1, scrollback: 10_000, macOptionIsMeta: true, padding: 0 }));
   });
 
   it("applies scroll surface and options to cached xterm instances on restore", async () => {
@@ -1546,6 +1827,54 @@ describe("TerminalPane scrolling", () => {
     });
     await waitFor(() => expect(WebSocketMock.instances).toHaveLength(2));
     expect(new URL(WebSocketMock.instances[1]!.url).searchParams.get("lease")).toBe("observe");
+  });
+
+  it("watches on open and refocus until the mobile viewer explicitly takes control", async () => {
+    const pane = {
+      paneId: "pane-mobile-observe",
+      cwd: "",
+      theme,
+      sessionId: TERMINAL_REF_KEY,
+      ownership: "observe-first" as const,
+      suppressNativeKeyboard: true,
+      allowRemoteResize: false,
+      onFocus: vi.fn(),
+    };
+    const { rerender } = render(<TerminalPane {...pane} isFocused />);
+    await waitFor(() => expect(WebSocketMock.instances).toHaveLength(1));
+    const observer = WebSocketMock.instances[0]!;
+    expect(new URL(observer.url).searchParams.get("lease")).toBe("observe");
+    await act(async () => {
+      observer.onmessage?.({ data: JSON.stringify({ ...attachedFrame(0), ownership: "observer" }) });
+    });
+    rerender(<TerminalPane {...pane} isFocused={false} />);
+    rerender(<TerminalPane {...pane} isFocused />);
+    expect(WebSocketMock.instances).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Take control" }));
+    await waitFor(() => expect(WebSocketMock.instances).toHaveLength(2));
+    const writer = WebSocketMock.instances[1]!;
+    expect(new URL(writer.url).searchParams.get("lease")).toBe("exclusive");
+    await act(async () => {
+      writer.onmessage?.({ data: JSON.stringify({ ...attachedFrame(0), ownership: "writer", leaseEpoch: 1 }) });
+      writer.onmessage?.({ data: JSON.stringify({ type: "lease-revoked", terminalRef: TERMINAL_REF, epoch: 1 }) });
+    });
+    expect(screen.getByRole("button", { name: "Resume here" })).toBeTruthy();
+    expect(WebSocketMock.instances).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "Resume here" }));
+    await waitFor(() => expect(WebSocketMock.instances).toHaveLength(3));
+    const resumed = WebSocketMock.instances[2]!;
+    expect(new URL(resumed.url).searchParams.get("lease")).toBe("exclusive");
+    await act(async () => {
+      resumed.onmessage?.({ data: JSON.stringify({ ...attachedFrame(0), ownership: "writer", leaseEpoch: 2 }) });
+      const onClose = resumed.onclose;
+      resumed.close();
+      onClose?.();
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor(() => expect(WebSocketMock.instances).toHaveLength(4));
+    expect(new URL(WebSocketMock.instances[3]!.url).searchParams.get("lease")).toBe("observe");
   });
 
   it("renders retained output into a new xterm after a full canonical-session remount", async () => {

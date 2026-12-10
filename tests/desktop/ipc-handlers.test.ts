@@ -2,6 +2,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { registerIpcHandlers, type HandlerContext } from "../../desktop/src/main/ipc/handlers";
 import { AppError } from "../../desktop/src/shared/app-error";
 import { resolveShortcuts } from "@matrix-os/contracts/keyboard-shortcuts";
+import { createSenderPolicy } from "../../desktop/src/main/ipc/sender-policy";
+import { createMainWindowActionGate } from "../../desktop/src/main/installed-apps/main-window-actions";
+
+const nativeNotifications = vi.hoisted(() => ({ show: vi.fn(), click: undefined as (() => void) | undefined }));
+vi.mock("electron", () => ({
+  Notification: class {
+    static isSupported() { return true; }
+    once(event: string, callback: () => void) { if (event === "click") nativeNotifications.click = callback; }
+    show() { nativeNotifications.show(); }
+  },
+  powerMonitor: { on: vi.fn(), off: vi.fn(), getSystemIdleTime: () => 0, getSystemIdleState: () => "active" },
+}));
 
 const SHORTCUT_SNAPSHOT = {
   platform: "mac",
@@ -25,6 +37,7 @@ function makeHarness(overrides: Partial<HandlerContext> = {}) {
       getStatus: vi.fn(),
       signOut: vi.fn(),
       expireSession: vi.fn(),
+      confirmSessionExpired: vi.fn(),
       selectRuntime: vi.fn(),
     },
     store: {
@@ -50,6 +63,7 @@ function makeHarness(overrides: Partial<HandlerContext> = {}) {
     getUpdateSnapshot: vi.fn(() => ({ status: "disabled" })),
     installUpdate: vi.fn(() => false),
     toggleWindowMaximize: vi.fn(),
+    nativeActionsReady: vi.fn(),
     authorizeSender: vi.fn(() => true),
     openTerminalWindow: vi.fn(async () => undefined),
     focusMainWindow: vi.fn(),
@@ -113,6 +127,63 @@ describe("registerIpcHandlers", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
   });
 
+  it("allows local kernel alerts while the gateway owns routing and blocks managed targets on legacy IPC", async () => {
+    const sockets: TestSocket[] = [];
+    class TestSocket extends EventTarget {
+      readyState = 1;
+      constructor() { super(); sockets.push(this); }
+      send() {}
+      close() {}
+      receive(frame: unknown) { this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(frame) })); }
+    }
+    const session = { runtimeSlot: "primary", authGeneration: 3 };
+    let authGeneration = session.authGeneration;
+    const auth = { getToken: () => "fixture-token", getStatus: () => ({ ...session, authGeneration, signedIn: true,
+      platformHost: "https://runtime.example" }) } as unknown as HandlerContext["auth"];
+    const store = { get: async () => "10000000-0000-4000-8000-000000000001" } as unknown as HandlerContext["store"];
+    const open = vi.fn(), setBadge = vi.fn();
+    nativeNotifications.show.mockClear();
+    nativeNotifications.click = undefined;
+    vi.stubGlobal("WebSocket", TestSocket);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 404 })));
+    const { createDesktopNotificationRuntime } = await import("../../desktop/src/main/notification-runtime");
+    const runtime = await createDesktopNotificationRuntime({ auth, store, appVersion: "1", window: () => null, open, setBadge });
+    try {
+      sockets[0]!.receive({ type: "ready" });
+      sockets[0]!.receive({ type: "badge", count: 7 });
+      expect(setBadge).toHaveBeenCalledWith(7);
+      const harness = makeHarness({ notify: runtime.legacy });
+      const payload = { threadId: "thread-1000-1", title: "App: Briefing", body: "Run completed", kind: "done", session };
+      await expect(harness.invoke("notify", payload)).resolves.toEqual({ ok: true });
+      expect(nativeNotifications.show).toHaveBeenCalledOnce();
+      nativeNotifications.click?.();
+      expect(open).toHaveBeenCalledExactlyOnceWith({ target: { type: "thread", threadId: payload.threadId }, session });
+      await expect(harness.invoke("notify", { ...payload, threadId: "thread_managed" })).rejects.toThrow("invalid request");
+      await expect(harness.invoke("notify", { ...payload, threadId: "chat_canonical" })).rejects.toThrow("invalid request");
+      authGeneration++;
+      await expect(harness.invoke("notify", payload)).resolves.toEqual({ ok: true });
+      nativeNotifications.click?.();
+      expect(nativeNotifications.show).toHaveBeenCalledOnce();
+      expect(open).toHaveBeenCalledOnce();
+    } finally { runtime.dispose(); vi.unstubAllGlobals(); }
+  });
+
+  // Visual QA 15:59: a renderer's 401 (e.g. an operation an older platform lacks) is a report, not proof; main confirms
+  // with the platform before dropping the session. Fault: the renderer's report dropping a valid session directly.
+  it("routes the renderer's session-expired report through main's confirmation", async () => {
+    const harness = makeHarness();
+    await expect(harness.invoke("auth:session-expired")).resolves.toEqual({ ok: true });
+    expect(harness.ctx.auth.confirmSessionExpired).toHaveBeenCalledTimes(1);
+    expect(harness.ctx.auth.expireSession).not.toHaveBeenCalled();
+  });
+
+  // t22n P2: the user's 'Sign in again' after main reported a rejected sign-in drops the credential (profile kept).
+  it("auth:reauthenticate drops the session for a fresh sign-in", async () => {
+    const harness = makeHarness();
+    await expect(harness.invoke("auth:reauthenticate")).resolves.toEqual({ ok: true });
+    expect(harness.ctx.auth.expireSession).toHaveBeenCalledTimes(1);
+  });
+
   it("returns a generic error when handler implementations throw raw errors", async () => {
     const harness = makeHarness();
     vi.mocked(harness.ctx.auth.signOut).mockRejectedValue(
@@ -133,6 +204,15 @@ describe("registerIpcHandlers", () => {
     await expect(harness.invoke("shell:open-external", { url: "file:///tmp/secret" })).rejects.toThrow(
       "invalid request",
     );
+  });
+
+  // Hamed 16:2x: This computer is named after its device when that means something. Main reads the host name once, at
+  // registration, and gives the renderer only its allowed characters (the device sign-in's rule).
+  // Faults detected: no device name for the local computer; a raw host name with control characters reaching the page.
+  it("returns this computer's host name, read once at registration and reduced to its allowed characters", async () => {
+    const harness = makeHarness({ deviceName: "Hamed-MacBook-Pro.local\u0007" });
+    await expect(harness.invoke("app:get-device-name")).resolves.toEqual({ deviceName: "Hamed-MacBook-Pro.local" });
+    await expect(makeHarness({ deviceName: "\u0000" }).invoke("app:get-device-name")).resolves.toEqual({ deviceName: "" });
   });
 
   it("returns the trusted native app version", async () => {
@@ -1329,6 +1409,29 @@ describe("registerIpcHandlers", () => {
 
     sender.getZoomFactor.mockReturnValue(5);
     await expect(harness.invoke("app:get-zoom", {}, { sender })).resolves.toEqual({ factor: 2 });
+  });
+
+  it("marks the main renderer ready for installed-app actions only from the main window", async () => {
+    const trustedWindow = (url: string) => {
+      const mainFrame = {};
+      return { isDestroyed: () => false, webContents: { isDestroyed: () => false, getURL: () => url, mainFrame } };
+    };
+    const main = trustedWindow("file:///renderer/index.html");
+    const terminal = trustedWindow("file:///renderer/index.html?window=terminal");
+    const authorizeSender = createSenderPolicy({ mainWindow: () => main, terminalWindow: () => terminal,
+      mainUrl: main.webContents.getURL(), terminalUrl: terminal.webContents.getURL() });
+    const gate = createMainWindowActionGate({ hasMainWindow: () => true, authority: () => ({ runtimeSlot: "primary", authGeneration: 1 }),
+      reopenMainWindow: async () => undefined, showMainWindow: vi.fn() });
+    const harness = makeHarness({ authorizeSender, nativeActionsReady: gate.rendererReady });
+    const from = (win: typeof main, frame: unknown = win.webContents.mainFrame) => ({ sender: win.webContents, senderFrame: frame });
+
+    await expect(harness.invoke("window:native-actions-ready", {}, from(terminal))).rejects.toThrow("invalid request");
+    await expect(harness.invoke("window:native-actions-ready", {}, from(main, {}))).rejects.toThrow("invalid request");
+    await expect(harness.invoke("window:native-actions-ready", {}, {})).rejects.toThrow("invalid request");
+    await expect(harness.invoke("window:native-actions-ready", { ready: true }, from(main))).rejects.toThrow("invalid request");
+    expect(gate.isReady()).toBe(false);
+    await expect(harness.invoke("window:native-actions-ready", {}, from(main))).resolves.toEqual({ ok: true });
+    expect(gate.isReady()).toBe(true);
   });
 
   it("toggles the native window maximize state", async () => {

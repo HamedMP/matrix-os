@@ -4,6 +4,7 @@ import {
   EVENT_CHANNELS,
   type InvokeChannel,
 } from "@desktop/shared/ipc-contract";
+import { DEFAULT_NOTIFICATION_PREFERENCES } from "@matrix-os/contracts/notifications";
 import type { CreateAgentThreadRequest } from "@matrix-os/contracts";
 import { MAX_TERMINAL_CLAIMS } from "@desktop/shared/shortcuts-ipc";
 
@@ -39,8 +40,11 @@ describe("IPC contract", () => {
       "runtime:create-turn",
       "runtime:subscribe-thread-events",
       "runtime:unsubscribe-thread-events",
-      "runtime:get-notification-preferences",
-      "runtime:update-notification-preferences",
+      "notifications:get-preferences",
+      "notifications:update-preferences",
+      "notifications:list-devices",
+      "notifications:update-device",
+      "notifications:send-test",
       "runtime:get-hermes-configuration",
       "runtime:get-hermes-environment",
       "runtime:update-hermes-configuration",
@@ -598,16 +602,20 @@ describe("IPC contract", () => {
     expect(responseSchema.safeParse({ ...valid, accessToken: "secret" }).success).toBe(false);
   });
 
-  it("validates notification preference IPC without credential fields", () => {
-    const getSchema = INVOKE_CHANNELS["runtime:get-notification-preferences"].response;
-    const updateRequestSchema = INVOKE_CHANNELS["runtime:update-notification-preferences"].request;
-    const updateResponseSchema = INVOKE_CHANNELS["runtime:update-notification-preferences"].response;
-
-    expect(getSchema.safeParse({ attentionPush: { approval: true, input: true, failed: false, completed: true } }).success).toBe(true);
-    expect(getSchema.safeParse({ attentionPush: { approval: true, input: true, failed: false, completed: true }, accessToken: "secret" }).success).toBe(false);
-    expect(updateRequestSchema.safeParse({ attentionPush: { approval: false, input: true, failed: true, completed: true } }).success).toBe(true);
-    expect(updateRequestSchema.safeParse({ attentionPush: { approval: false, input: true, failed: true, completed: true }, bearerToken: "secret" }).success).toBe(false);
-    expect(updateResponseSchema.safeParse({ attentionPush: { approval: false, input: true, failed: true, completed: true } }).success).toBe(true);
+  it("validates notification preferences, device IDs and session scope without credential fields", () => {
+    const get = INVOKE_CHANNELS["notifications:get-preferences"];
+    const update = INVOKE_CHANNELS["notifications:update-preferences"];
+    const test = INVOKE_CHANNELS["notifications:send-test"];
+    const preferences = DEFAULT_NOTIFICATION_PREFERENCES;
+    const session = { runtimeSlot: "primary", authGeneration: 1 };
+    expect(get.request.safeParse(session).success).toBe(true);
+    expect(get.response.safeParse(preferences).success).toBe(true);
+    expect(get.response.safeParse({ ...preferences, accessToken: "secret" }).success).toBe(false);
+    expect(update.request.safeParse({ ...session, preferences }).success).toBe(true);
+    expect(update.request.safeParse({ ...session, preferences, bearerToken: "secret" }).success).toBe(false);
+    expect(update.response.safeParse({ status: "conflict" }).success).toBe(true);
+    expect(test.request.safeParse({ ...session, deviceId: "../other" }).success).toBe(false);
+    expect(test.response.safeParse({ delivered: true, channel: null }).success).toBe(false);
   });
 
   it("validates runtime:get-reviews responses and rejects credential leakage shapes", () => {
@@ -974,18 +982,14 @@ describe("IPC contract", () => {
     }).success).toBe(false);
   });
 
-  it("bounds notify payloads", () => {
+  it("bounds legacy notification copy and fences it to the originating session", () => {
     const schema = INVOKE_CHANNELS.notify.request;
-    expect(
-      schema.safeParse({ threadId: "t1", title: "Done", body: "ok", kind: "done" }).success,
-    ).toBe(true);
-    expect(
-      schema.safeParse({ threadId: "t1", title: "x".repeat(81), body: "ok", kind: "done" }).success,
-    ).toBe(false);
-    expect(
-      schema.safeParse({ threadId: "t1", title: "t", body: "y".repeat(201), kind: "done" }).success,
-    ).toBe(false);
-    expect(schema.safeParse({ threadId: "t1", title: "t", body: "b", kind: "weird" }).success).toBe(false);
+    const input = { threadId: "thread-1000-1", title: "Done", body: "ok", kind: "done", session: { runtimeSlot: "primary", authGeneration: 1 } };
+    expect(schema.safeParse(input).success).toBe(true);
+    expect(schema.safeParse({ ...input, title: "x".repeat(81) }).success).toBe(false);
+    expect(schema.safeParse({ ...input, body: "y".repeat(201) }).success).toBe(false);
+    expect(schema.safeParse({ ...input, kind: "weird" }).success).toBe(false);
+    expect(schema.safeParse({ ...input, session: undefined }).success).toBe(false);
   });
 
   it("bounds embed bounds rects", () => {
@@ -1202,6 +1206,10 @@ describe("IPC contract", () => {
     expect(claims.safeParse({}).success).toBe(false);
     expect(EVENT_CHANNELS["shortcut:action"].safeParse({ id: "app.next" }).success).toBe(true);
     expect(EVENT_CHANNELS["shortcut:action"].safeParse({ id: "app.unknown" }).success).toBe(false);
+    // A hold action's key-up is the same event with phase "up"; no phase means the press.
+    expect(EVENT_CHANNELS["shortcut:action"].safeParse({ id: "voice.talk", phase: "up" }).success).toBe(true);
+    expect(EVENT_CHANNELS["shortcut:action"].safeParse({ id: "voice.talk", phase: "down" }).success).toBe(true);
+    expect(EVENT_CHANNELS["shortcut:action"].safeParse({ id: "voice.talk", phase: "held" }).success).toBe(false);
     expect(EVENT_CHANNELS["shortcuts:changed"].safeParse({
       platform: "mac",
       overrides: { version: 1, overrides: {} },

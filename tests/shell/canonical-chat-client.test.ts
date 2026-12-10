@@ -50,7 +50,7 @@ describe("canonical shell Chat client", () => {
     expect(opened).toBe(response);
     expect(opened.bodyUsed).toBe(false);
     expect(fetchFn).toHaveBeenCalledWith(
-      "https://matrix.test/api/chats/events?messageVersion=2&inputVersion=1&commandPreviewVersion=1&assistantTextVersion=1&questionDescriptionVersion=1&routineReceiptVersion=1&readStateVersion=1&eventVersion=1&fundingVersion=1&importSourceVersion=1",
+      "https://matrix.test/api/chats/events?messageVersion=2&inputVersion=1&commandPreviewVersion=1&assistantTextVersion=1&questionDescriptionVersion=1&routineReceiptVersion=1&readStateVersion=1&eventVersion=2&fundingVersion=1&importSourceVersion=1",
       expect.objectContaining({
         method: "GET",
         headers: { Accept: "text/event-stream", "Last-Event-ID": "12", "X-Matrix-Chat-Protocol": "2", "X-Matrix-Chat-Metadata": "1" },
@@ -126,6 +126,14 @@ describe("canonical shell Chat client", () => {
     );
   });
 
+  it("lists archived Chats across project and global scopes", async () => {
+    const fetchFn = vi.fn(async () => Response.json({ items: [record] }));
+    const client = createCanonicalShellChatClient({ gatewayUrl: "https://matrix.test", fetchFn });
+    await client.list({ lifecycle: "archived", limit: 50 });
+    const url = new URL(String(fetchFn.mock.calls[0]?.[0]));
+    expect(url.searchParams.get("lifecycle")).toBe("archived");
+    expect(url.searchParams.has("scope")).toBe(false);
+  });
   it("renames a Chat through the canonical revision-guarded endpoint", async () => {
     const renamed = { ...record, chat: { ...record.chat, title: "Release plan", revision: 1 } };
     const fetchFn = vi.fn(async () => Response.json(renamed));
@@ -165,6 +173,17 @@ describe("canonical shell Chat client", () => {
     const client = createCanonicalShellChatClient({ gatewayUrl: "https://matrix.test", fetchFn });
 
     await expect(client.delete("chat_shell_test", "req_delete_1")).rejects.toThrow();
+  });
+
+  it("sends archive deletion to the guarded route and never falls back on an older gateway", async () => {
+    const fetchFn = vi.fn(async () => new Response(null, { status: 404 }));
+    const client = createCanonicalShellChatClient({ gatewayUrl: "https://matrix.test", fetchFn });
+    await expect(client.delete("chat_shell_test", "req_archive_delete", 3)).rejects.toThrow();
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(fetchFn).toHaveBeenCalledWith(
+      "https://matrix.test/api/chats/chat_shell_test/archived?clientRequestId=req_archive_delete&baseRevision=3&readStateVersion=1&fundingVersion=1&importSourceVersion=1",
+      expect.objectContaining({ method: "DELETE" }),
+    );
   });
 
   it("projects canonical parts without exposing raw structured payloads", () => {
@@ -328,10 +347,10 @@ describe("canonical shell Chat client", () => {
   });
 });
 
-it("opts navigation into immutable import source projection", async () => {
+it("opts navigation into immutable import source projection and the agent's last reply time", async () => {
   const fetchFn = vi.fn(async () => Response.json({ version: 1, items: [], truncated: false }));
   await createCanonicalShellChatClient({ gatewayUrl: "https://matrix.test", fetchFn }).navigation!();
-  expect(fetchFn).toHaveBeenCalledWith("https://matrix.test/api/chat-navigation?version=1&limit=1000", expect.objectContaining({ headers: { "X-Matrix-Chat-Import-Source": "1" } }));
+  expect(fetchFn).toHaveBeenCalledWith("https://matrix.test/api/chat-navigation?version=1&limit=100", expect.objectContaining({ headers: { "X-Matrix-Chat-Import-Source": "1", "X-Matrix-Chat-Last-Reply": "1" } }));
 });
 
 it("preserves the separate owner browser intent in canonical approval submissions", async () => {
@@ -393,4 +412,12 @@ it("rejects an unsafe Chat id before building the project route", async () => {
   const client = createCanonicalShellChatClient({ gatewayUrl: "https://matrix.test", fetchFn });
   await expect(client.updateProject("../chat", { baseRevision: 0, projectId: null })).rejects.toThrow();
   expect(fetchFn).not.toHaveBeenCalled();
+});
+it("pins a chat through the validated owner user-state route", async () => {
+ const fetchFn=vi.fn(async()=>Response.json(record));
+ const client=createCanonicalShellChatClient({gatewayUrl:"https://matrix.test",fetchFn});
+ await client.updateUserState(record.chat.id,{pinned:true});
+ const [url,init]=fetchFn.mock.calls[0] as unknown as [string,RequestInit];
+ expect(url).toContain(`/api/chats/${record.chat.id}/user-state`);
+ expect(init.method).toBe("PATCH");expect(JSON.parse(init.body as string)).toEqual({pinned:true});
 });

@@ -1,13 +1,16 @@
+import { useAccountTarget, type ReportAccountTarget } from "./studio-account-target.js";
 import { useEffect, useRef, useState } from "react";
 import type { LocalChatgptPlanClient, LocalChatgptPlanStatus } from "./local-chatgpt-plan-client.js";
 
-const ACTION_ERROR = "ChatGPT connection could not be updated. Check again.";
+const ACTION_ERROR = "Couldn’t update the ChatGPT connection.";
 const REVOKE_ERROR = "Saving could not be confirmed. Retry turning background access off before restarting the app.";
 
 /** This source is independent of the selected Computer's native Codex/API-key accounts. */
-export function LocalChatgptSubscription({ client, disabled, readOnly, refreshRevision = 0, onChanged }: {
+export function LocalChatgptSubscription({ actionRef, client, disabled, readOnly, refreshRevision = 0, onChanged }: {
+  actionRef?: ReportAccountTarget;
   client?: LocalChatgptPlanClient; disabled: boolean; readOnly: boolean; refreshRevision?: number; onChanged(): void;
 }) {
+  const [retryRevision, setRetryRevision] = useState(0);
   const [receipt, setReceipt] = useState<{ client: LocalChatgptPlanClient; status: LocalChatgptPlanStatus } | null>(null);
   const [error, setError] = useState<{ client: LocalChatgptPlanClient; text: string; recovery?: boolean } | null>(null);
   // A read or model refresh cannot confirm persistence of a failed downgrade.
@@ -50,7 +53,7 @@ export function LocalChatgptSubscription({ client, disabled, readOnly, refreshRe
     };
     void read();
     return () => controller.abort();
-  }, [client, refreshRevision]);
+  }, [client, refreshRevision, retryRevision]);
 
   // Connect may return an in-progress receipt. Poll only during that transition
   // or while its authenticated device is registering; ordinary popup opens do
@@ -70,8 +73,9 @@ export function LocalChatgptSubscription({ client, disabled, readOnly, refreshRe
         setReceipt({ client, status: value });
         setPendingRevocation(previous => previous?.client === client && previous.accountId === value.account?.id ? previous : null);
         if (value.bridgeConnected) setError(previous => previous?.client === client && previous.recovery ? null : previous);
-        if ((value.state === "connecting" || value.state === "connected" && !value.bridgeConnected && !value.bridgeFailure) && Date.now() < expires) {
-          timer = setTimeout(() => void read(), 1500);
+        if (value.state === "connecting" || value.state === "connected" && !value.bridgeConnected && !value.bridgeFailure) {
+          if (Date.now() < expires) timer = setTimeout(() => void read(), 1500);
+          else setError({client, text: "Connection is taking longer than expected."});
         } else changed.current();
       } catch (caught) {
         console.warn("[chatgpt-plan] Connection check unavailable:", caught instanceof Error ? caught.name : typeof caught);
@@ -80,7 +84,7 @@ export function LocalChatgptSubscription({ client, disabled, readOnly, refreshRe
     };
     timer = setTimeout(() => void read(), 1500);
     return () => { stopped = true; clearTimeout(timer); };
-  }, [client, awaitingDevice, busy, refreshRevision]);
+  }, [client, awaitingDevice, busy, refreshRevision, retryRevision]);
 
   async function act(action: (signal: AbortSignal) => Promise<LocalChatgptPlanStatus>, kind: "connect" | "action" | "cancel" | "rebind" | "grant" = "action") {
     const current = scope.current;
@@ -121,43 +125,49 @@ export function LocalChatgptSubscription({ client, disabled, readOnly, refreshRe
   }
   const connected = status?.state === "connected" && !!status.account;
   const blocked = disabled || readOnly || busy;
+  const targetRef = useAccountTarget(connected ? "Manage ChatGPT connection" : "Connect ChatGPT", actionRef);
   const revocationUnconfirmed = !!status?.grantSaveUnconfirmed || !!pendingRevocation && pendingRevocation.client === client && pendingRevocation.accountId === status?.account?.id;
   const retryRevocation = revocationUnconfirmed;
   const errorText = revocationUnconfirmed ? REVOKE_ERROR : error?.client === client ? error?.text : undefined;
   const canRevokeBackground = !!status?.account && (status.grant.background || retryRevocation);
   const label = !client ? "Unavailable on this surface" : !status ? error && error.client === client ? "Unavailable" : "Checking connection…"
     : connecting ? "Connecting" : connected ? "Connected on this device" : "Not connected";
-  return <article className="matrix-ap-subscription" aria-label="ChatGPT subscription">
+  return <article className="matrix-ap-subscription" aria-label="ChatGPT subscription"
+    ref={connected && !blocked && status.grant.enabled && !(status.bridgeFailure === "device_conflict" && client?.rebind) ? targetRef : undefined} tabIndex={connected && actionRef ? -1 : undefined}>
     <div className="matrix-ap-subscription-head"><strong>Codex · ChatGPT subscription</strong>
       <span className="matrix-ap-status-chip" data-state={connected ? "ready" : "attention"}><i aria-hidden="true"/>{label}</span>
     </div>
-    <p className="matrix-ap-help">Use your ChatGPT plan for chats and Matrix Bots. Keep this device connected while they run.</p>
+    <p className="matrix-ap-help">Use your ChatGPT plan for chats and rabbits while this device is connected.</p>
     {!client ? <p className="matrix-ap-help">Available in Electron Desktop on your personal device. Native Codex login and API keys are managed separately.</p> : null}
     {connected ? <><p className="matrix-ap-help">{status.account!.label}</p>
-      <p className="matrix-ap-help">{status.bridgeConnected ? !status.models.length ? "No subscription models are available. Check subscription models." : status.grant.enabled ? "Available for chats and interactive Matrix Bots on this Computer." : "Reconnect ChatGPT to resume chats and interactive Matrix Bots on this Computer." : status.bridgeFailure === "device_conflict" ? "Another device is connected to this Computer. Using this device will replace that connection and stop its active Chat and Bot requests." : "Device connection to this Computer is unavailable. Chat and Bot requests cannot start."}</p>
+      <p className="matrix-ap-help">{status.bridgeConnected ? !status.models.length ? "No subscription models are available. Check subscription models." : status.grant.enabled ? "Available for chats and interactive rabbits on this computer." : "Reconnect ChatGPT to resume chats and interactive rabbits on this computer." : status.bridgeFailure === "device_conflict" ? "Another device is connected to this computer. Using this device will replace that connection and stop its active chat and rabbit requests." : "Device connection to this computer is unavailable. New chat and rabbit requests cannot start."}</p>
     </> : null}
     {status?.revocation === "unconfirmed" ? <p className="matrix-ap-help" role="status">Local access stopped. Provider sign-out could not be confirmed; check your ChatGPT connected apps.</p> : null}
-    {errorText ? <p className="matrix-ap-help" role="alert">{errorText}</p> : null}
+    {errorText ? <>
+      <p className="matrix-ap-help" role="alert">{errorText}</p>
+      {!revocationUnconfirmed && <button className="matrix-ap-button" type="button" aria-label="Retry connection check"
+        disabled={disabled || busy} onClick={() => setRetryRevision(value => value + 1)}>Retry</button>}
+    </> : null}
     {client && !readOnly ? <div className="matrix-ap-workflow-actions matrix-ap-subscription-actions">
       {connecting ? <button className="matrix-ap-button" type="button" disabled={disabled || readOnly} onClick={() => void act(signal => client.cancel(signal), "cancel")}>Cancel ChatGPT connection</button>
-        : !connected ? <button type="button" className="matrix-ap-button" disabled={blocked || !status} onClick={() => void act(signal => client.connect({ purpose: "personal_local" }, signal), "connect")}>Continue with ChatGPT</button>
+        : !connected ? <button ref={status && !blocked ? targetRef : undefined} type="button" className="matrix-ap-button" disabled={blocked || !status} onClick={() => void act(signal => client.connect({ purpose: "personal_local" }, signal), "connect")}>Continue with ChatGPT</button>
         : <>
-          {status.bridgeFailure === "device_conflict" && client.rebind ? <button className="matrix-ap-button" type="button" disabled={blocked} onClick={() => void act(signal => client.rebind!({ purpose: "replace_device" }, signal), "rebind")}>Use this device</button> : null}
-          {!status.grant.enabled ? <button className="matrix-ap-button" type="button" disabled={blocked} onClick={() => void act(signal => client.connect({ purpose: "personal_local" }, signal), "connect")}>Reconnect ChatGPT</button> : null}
+          {status.bridgeFailure === "device_conflict" && client.rebind ? <button ref={blocked ? undefined : targetRef} className="matrix-ap-button" type="button" disabled={blocked} onClick={() => void act(signal => client.rebind!({ purpose: "replace_device" }, signal), "rebind")}>Use this device</button> : null}
+          {!status.grant.enabled ? <button ref={blocked || (status.bridgeFailure === "device_conflict" && client.rebind) ? undefined : targetRef} className="matrix-ap-button" type="button" disabled={blocked} onClick={() => void act(signal => client.connect({ purpose: "personal_local" }, signal), "connect")}>Reconnect ChatGPT</button> : null}
           {!status.models.length ? <button className="matrix-ap-button" type="button" disabled={blocked} onClick={() => void act(signal => client.refreshModels(signal))}>Check subscription models</button> : null}
           <button className="matrix-ap-button" type="button" disabled={blocked} onClick={() => void act(signal => client.disconnect(signal))}>Disconnect ChatGPT</button>
         </>}
     </div> : null}
-    {client && status?.account ? <section className="matrix-ap-workflow" aria-label="Scheduled Bot tasks">
+    {client && status?.account ? <section className="matrix-ap-workflow" aria-label="Scheduled rabbit tasks">
       <p className="matrix-ap-help">Approve schedules in Chat. No Settings switch is required.</p>
-      <p className="matrix-ap-help">Each approval is limited to the task, Bot, account and this Computer. Pause or archive it in Schedules. Your connected device must stay available.</p>
-      {background ? <p className="matrix-ap-help">General background access is currently enabled on this Computer.</p> : null}
+      <p className="matrix-ap-help">Each approval is limited to the task, rabbit, account and this computer. Pause or archive it in Schedules. Your connected device must stay available.</p>
+      {background ? <p className="matrix-ap-help">General background access is currently enabled on this computer.</p> : null}
       {!readOnly && canRevokeBackground ? <button type="button" className="matrix-ap-button" disabled={blocked}
         onClick={() => void act(signal => client.setGrant({ enabled: status.grant.enabled, background: false,
           accountId: status.account!.id, baseRevision: status.grant.revision }, signal), "grant")}>
         Revoke background access
       </button> : null}
     </section> : null}
-    {readOnly ? <p className="matrix-ap-help">Only this Computer’s owner can manage Bot connections.</p> : null}
+    {readOnly ? <p className="matrix-ap-help">Only this computer’s owner can manage rabbit connections.</p> : null}
   </article>;
 }

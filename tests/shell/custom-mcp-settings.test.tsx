@@ -4,6 +4,13 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CustomMcpServersPanel } from "../../shell/src/components/settings/sections/CustomMcpServersPanel";
 
+/** Connected MCP rows keep their tools collapsed; open every row before touching tool policy or diagnostics. */
+async function expandTools(): Promise<void> {
+  for (const toggle of await screen.findAllByRole("button", { name: /^\d+ tools? for / })) {
+    if (toggle.getAttribute("aria-expanded") !== "true") fireEvent.click(toggle);
+  }
+}
+
 describe("Canvas Custom MCP management", () => {
   afterEach(() => {
     cleanup();
@@ -18,7 +25,8 @@ describe("Canvas Custom MCP management", () => {
     render(<CustomMcpServersPanel />);
     fireEvent.change(screen.getByLabelText("MCP server name"), { target: { value: "Research" } });
     fireEvent.change(screen.getByLabelText("MCP server URL"), { target: { value: "https://example.com/mcp" } });
-    expect((await screen.findByRole("alert")).textContent).toContain("MCP servers are currently unavailable.");
+    // Lead 3g.19: one outage reads one way across the MCP page ("… are unavailable right now." + Retry).
+    expect((await screen.findByRole("alert")).textContent).toContain("MCP servers are unavailable right now.");
     expect(screen.getByRole("button", { name: "Add MCP server" }).matches(":disabled")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
@@ -65,7 +73,7 @@ describe("Canvas Custom MCP management", () => {
       return Response.json(server);
     });
     render(<CustomMcpServersPanel />);
-    const checkboxes = await screen.findAllByRole("checkbox");
+    const checkboxes = (await expandTools(), await screen.findAllByRole("checkbox"));
 
     fireEvent.click(checkboxes[0]!);
     fireEvent.click(checkboxes[1]!);
@@ -109,7 +117,7 @@ describe("Canvas Custom MCP management", () => {
     });
     render(<CustomMcpServersPanel />);
 
-    fireEvent.click((await screen.findAllByRole("checkbox"))[0]!);
+    fireEvent.click((await expandTools(), await screen.findAllByRole("checkbox"))[0]!);
 
     await waitFor(() => expect(patchBodies).toHaveLength(2));
     expect(patchBodies[1]).toMatchObject({
@@ -154,7 +162,7 @@ describe("Canvas Custom MCP management", () => {
     });
     render(<CustomMcpServersPanel />);
 
-    fireEvent.click((await screen.findAllByRole("checkbox"))[0]!);
+    fireEvent.click((await expandTools(), await screen.findAllByRole("checkbox"))[0]!);
     await waitFor(() => expect(patchBodies).toHaveLength(2));
     fireEvent.change(screen.getByLabelText("search approval"), { target: { value: "allow" } });
     releaseRetry();
@@ -164,5 +172,39 @@ describe("Canvas Custom MCP management", () => {
       revision: 2,
       tools: [{ name: "search", enabled: true, approval: "allow" }],
     });
+  });
+});
+
+// Figma 3g.19 `3062:18339` (lead 21:45): Studio's MCP page has Core MCP / Connectors tabs. Core MCP shows your
+// servers and "Add MCP by URL"; the "Your Matrix MCP" endpoint card and the preset gallery are on Connectors.
+// Fault: the promo card and gallery crowding the core view.
+describe("Studio MCP views", () => {
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+  const fetchEmpty = () => vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+    String(input).endsWith("/api/mcp-servers/catalog") ? Response.json({ presets: [] }) : Response.json([]));
+
+  it("core: servers and Add MCP by URL, no endpoint card", async () => {
+    fetchEmpty();
+    render(<CustomMcpServersPanel view="core" />);
+    expect(await screen.findByRole("heading", { name: "Add MCP by URL" })).toBeTruthy();
+    expect(screen.getByLabelText("MCP server URL")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Your Matrix MCP" })).toBeNull();
+  });
+
+  it("opens on Core MCP and switches to Connectors", async () => {
+    const { McpStudioPage } = await import("../../shell/src/components/settings/sections/McpStudioPage");
+    render(<McpStudioPage core={<p>core view</p>} connectors={<p>connectors view</p>} />);
+    expect(screen.getByRole("tab", { name: "Core MCP" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByText("core view")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Connectors" }));
+    expect(screen.getByText("connectors view")).toBeTruthy();
+    expect(screen.queryByText("core view")).toBeNull();
+  });
+
+  it("connectors: the endpoint card, no URL form", async () => {
+    fetchEmpty();
+    render(<CustomMcpServersPanel view="connectors" />);
+    expect(await screen.findByRole("region", { name: "Your Matrix MCP" })).toBeTruthy();
+    expect(screen.queryByLabelText("MCP server URL")).toBeNull();
   });
 });

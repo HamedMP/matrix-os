@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   classifyStaleBundleError,
+  failedNextAssetUrl,
   recoverFromStaleBundleError,
   STALE_BUNDLE_RECOVERY_STORAGE_KEY,
 } from "@/lib/stale-bundle-recovery";
@@ -121,5 +122,86 @@ describe("stale shell bundle recovery", () => {
     expect(() => recoverFromStaleBundleError(error, { reload })).not.toThrow();
     expect(recoverFromStaleBundleError(error, { reload })).toBe(false);
     expect(reload).not.toHaveBeenCalled();
+  });
+
+  describe("failed asset refresh", () => {
+    const origin = "https://app.matrix-os.com";
+    // The production report: a customer runtime chunk that failed during first boot.
+    const chunkError = () => Object.assign(
+      new Error("Loading chunk 8974 failed.\n(error: https://app.matrix-os.com/_next/static/chunks/app/page-cdf816dfe3eaf563.js)"),
+      { name: "ChunkLoadError", stack: "at https://app.matrix-os.com/_next/static/chunks/webpack-b6868950b0cfc1cf.js:1:1" },
+    );
+
+    it("replaces the cached failure for the named chunk before the one guarded reload", async () => {
+      const calls: string[] = [];
+      const refreshAsset = vi.fn(async (url: string) => { calls.push(`refresh ${url}`); });
+      const reload = vi.fn(() => { calls.push("reload"); });
+
+      expect(recoverFromStaleBundleError(chunkError(), {
+        now: () => 1_000, origin, refreshAsset, reload, storage: memoryStorage(),
+      })).toBe(true);
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+
+      expect(calls).toEqual([
+        "refresh https://app.matrix-os.com/_next/static/chunks/app/page-cdf816dfe3eaf563.js",
+        "reload",
+      ]);
+    });
+
+    it("still reloads exactly once when the refresh fails", async () => {
+      const storage = memoryStorage();
+      const reload = vi.fn();
+      const refreshAsset = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+      expect(recoverFromStaleBundleError(chunkError(), { now: () => 1_000, origin, refreshAsset, reload, storage })).toBe(true);
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+      expect(recoverFromStaleBundleError(chunkError(), { now: () => 2_000, origin, refreshAsset, reload, storage })).toBe(false);
+      expect(refreshAsset).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      "Loading chunk 1 failed.\n(error: https://evil.example/_next/static/chunks/1.js)",
+      "Loading chunk 1 failed.\n(error: https://app.matrix-os.com/api/account/delete)",
+      "Loading chunk 1 failed. (/_next/static/chunks/1.js)",
+    ])("refetches only a same-origin Next static URL: %s", (message) => {
+      expect(failedNextAssetUrl(Object.assign(new Error(message), { name: "ChunkLoadError" }), origin)).toBeNull();
+    });
+
+    it("finishes downloading the replacement chunk before it reloads", async () => {
+      const calls: string[] = [];
+      const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+        calls.push(`fetch cache=${init.cache}`);
+        return { arrayBuffer: async () => { calls.push("body read"); return new ArrayBuffer(0); } };
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      const reload = vi.fn(() => { calls.push("reload"); });
+
+      expect(recoverFromStaleBundleError(chunkError(), {
+        now: () => 1_000, origin, reload, storage: memoryStorage(),
+      })).toBe(true);
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        "https://app.matrix-os.com/_next/static/chunks/app/page-cdf816dfe3eaf563.js",
+        expect.objectContaining({ cache: "reload", credentials: "same-origin" }),
+      );
+      expect(calls).toEqual(["fetch cache=reload", "body read", "reload"]);
+    });
+
+    it("keeps the device-auth return URL because it reloads in place", async () => {
+      const reload = vi.fn();
+      const refreshAsset = vi.fn().mockResolvedValue(undefined);
+      vi.stubGlobal("window", {
+        location: { origin, reload, href: `${origin}/?device_return=%2Fauth%2Fdevice%3Fuser_code%3DABCD-EFGH` },
+        sessionStorage: memoryStorage(),
+      });
+
+      expect(recoverFromStaleBundleError(chunkError(), { refreshAsset })).toBe(true);
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+      expect(refreshAsset).toHaveBeenCalledWith(
+        "https://app.matrix-os.com/_next/static/chunks/app/page-cdf816dfe3eaf563.js",
+      );
+    });
   });
 });

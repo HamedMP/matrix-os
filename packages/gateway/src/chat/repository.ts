@@ -1,9 +1,18 @@
+import { CanonicalChatMemoryRememberedPayloadSchema, CanonicalDeleteArchivedChatRequestSchema } from "@matrix-os/contracts";
+import { appendProjectSetupTranscript, type SetupTranscriptMessage } from "./project-setup-transcript.js";
 import { lockRunCollaborationScope } from "./run-scope-lock.js";
+import { projectChatChanged, projectChatSnapshot, type ProjectChatHook } from "./project-chat-hook.js";
 import { assertPrivateRoutineTurn } from "./private-routine-authority.js";
+import { inheritResumedSessionPrivacy } from "../memory/chat-sharing.js";
 import { publicChatIdPredicate } from "./routine-direct-visibility.js";
 import { appendRoutineReceiptWithin, type AppendRoutineReceiptInput } from "./routine-receipt-repository.js";
+import { snapshotContextWriteInput, type ChatContextWriteHook, type ChatContextWriteKey } from "./context-write-hook.js";
+import type { ChatActivityWriteHook } from "./activity-write-hook.js";
+import { metadataOnlyOutboxEvent, type ChatContentProjectionMode } from "./outbox-projection.js";
+import type { AssistantDeltaInput, AssistantDeltaWriteHook, AssistantDeltaTransact } from "./assistant-delta-repository.js";
+import { createChat, type ChatCreationOptions } from "./creation-repository.js";
 import { readChatImportSource } from "./import-source.js";
-import { listChats, updateChat, renameChat } from "./metadata-repository.js";
+import { archiveProjectChats, listChats, searchChats, updateChat, renameChat } from "./metadata-repository.js";
 import { ownerSharedProjection, sharedBindingScopeId } from "./owner-shared-projection.js";
 import type { CanonicalUpdateChatTitleRequest } from "@matrix-os/contracts";
 import { projectChatReadState, writeChatReadState } from "./read-state-repository.js";
@@ -27,6 +36,8 @@ import {
   CanonicalChatRunActivitySchema,
   CanonicalChatIdSchema,
   CanonicalChatMessageSchema,
+  CanonicalChatMessageIdSchema,
+  ChatFollowUpSuggestionPartSchema,
   CanonicalChatModelSelectionSchema,
   CanonicalChatRequestIdSchema,
   CanonicalChatRunIdSchema,
@@ -46,6 +57,7 @@ import {
   type CanonicalChatUserState,
 } from "@matrix-os/contracts";
 import { Kysely, sql, type Dialect, type Selectable, type Transaction } from "kysely";
+import { readChatExecutionDefault } from "./execution-defaults.js";
 import { z } from "zod/v4";
 import { bootstrapChatDatabase, type ChatDatabase, type ChatRunsTable, type ChatsTable } from "./database.js";
 import type { OwnerCollaborationDatabase } from "../collaboration/database.js";
@@ -71,6 +83,8 @@ import {
   toOutbox,
   toRun,
   toTurn,
+  nextRunActivityWriteSeq, notRewoundChatMessage, visibleChatMessagePredicate, visibleChatMessageRef, visibleRunActivityPredicate, visibleRunEventColumns, visibleRunPredicate,
+  withChatFollowUpSuggestion,
   type ChatExport,
   type ChatLegacyImportRecord,
   type ChatMigrationRecord,
@@ -80,7 +94,7 @@ import {
   type ChatRecord,
 } from "./records.js";
 import { ChatRunLifecycleRepository } from "./run-lifecycle-repository.js";
-import type { SealedAssistantCredential } from "./assistant-credential-crypto.js";
+import { ChatRecoveredArtifactRepository } from "./recovered-artifact-repository.js";
 import {
   reconcileProviderBindings,
   type ProviderBindingReconciliationResult,
@@ -154,6 +168,10 @@ export interface CreateChatInput {
   title: string;
   projectId?: string;
   currentSelection?: CanonicalChatModelSelection;
+  /** Server-only: the worktree turns without a root run in (see execution-defaults.ts). Requires `projectId`. */
+  defaultWorktreeId?: string;
+  /** Server-only: the board's task seed for a project chat, passed to the project chat hook. */
+  ticket?: unknown;
 }
 
 export interface UpdateChatInput {
@@ -171,8 +189,13 @@ export interface AdmitTurnInput {
   message: CanonicalChatMessage;
   turn: CanonicalChatTurn;
   run: CanonicalChatRun;
-  adapterState?: { schemaVersion: number; state: unknown };
+  adapterState?: ResumedAdapterState;
+  /** Server-proven account and this gateway's runtime slot, recorded once on the run. */
+  runSnapshot?: { accountRef: string | null; runtimeSlot: string | null };
 }
+
+/** The resumed native session copied onto the admitted run, and the run whose checkpoint it came from. */
+export interface ResumedAdapterState { schemaVersion: number; state: unknown; sourceRunId: string }
 
 export interface AdmittedTurn {
   chat: ChatRecord;
@@ -188,7 +211,7 @@ export interface AdmitRetryInput {
   clientRequestId: string;
   baseRevision: number;
   run: CanonicalChatRun;
-  adapterState?: { schemaVersion: number; state: unknown };
+  adapterState?: ResumedAdapterState;
 }
 
 export interface AdmittedRun {
@@ -291,6 +314,7 @@ async function insertOutbox(
   revision: number,
   eventType: ChatOutboxEventType,
   payload: Record<string, unknown> = {},
+  revisionRunId = typeof payload.runId === "string" ? payload.runId : null,
 ): Promise<ChatOutboxEvent> {
   const row = await executor.insertInto("chat_outbox").values({
     owner_type: owner.type,
@@ -298,6 +322,7 @@ async function insertOutbox(
     chat_id: chatId,
     revision,
     event_type: eventType,
+    revision_run_id: revisionRunId,
     payload: jsonb(payload),
   }).returningAll().executeTakeFirstOrThrow();
   return toOutbox(row);
@@ -418,14 +443,65 @@ async function hydrateAdmission(
   };
 }
 
+export interface ChatRepositoryOptions extends ChatCreationOptions {
+  assistantDeltaWrites?: AssistantDeltaWriteHook;
+  activityWrites?: ChatActivityWriteHook;
+  contextWrites?: ChatContextWriteHook;
+  /** Server-only pilot boundary: persist notifications without copied chat content. */
+  contentProjectionMode?: ChatContentProjectionMode;
+}
+
+/** Prepares a project chat's first turn; returns text for the agent to read before the message, or null. */
+export type FirstTurnPreparer = (owner: ChatOwner, chatId: string, options: { worktree: boolean }) => Promise<string | null>;
+
 export class ChatRepository {
   readonly kysely: Kysely<ChatDatabase>;
   private readonly transactionScoped: boolean;
   private readonly detail: ChatDetailRepository;
   private readonly runLifecycle: ChatRunLifecycleRepository;
+  private readonly recoveredArtifacts: ChatRecoveredArtifactRepository;
   private readonly queue: ChatQueueRepository;
   private readonly steering: ChatSteeringRepository;
   private readonly outboxDelivery: ChatOutboxDelivery;
+  private projectChatHook: ProjectChatHook | null = null;
+  private firstTurnPreparer: FirstTurnPreparer | null = null;
+
+  /**
+   * Installed by the project board: gives a task chat its worktree before its first turn picks a root
+   * (only when `worktree` is true), and returns the task's brief for that turn, or null.
+   */
+  setFirstTurnPreparer(prepare: FirstTurnPreparer | null): void {
+    this.firstTurnPreparer = prepare;
+  }
+
+  async prepareFirstTurn(owner: ChatOwner, chatId: string, options: { worktree: boolean }): Promise<string | null> {
+    return await this.firstTurnPreparer?.(owner, chatId, options) ?? null;
+  }
+
+  /** Installed by the project board at startup; runs inside every project chat write (spec 2699). */
+  setProjectChatHook(hook: ProjectChatHook | null): void {
+    this.projectChatHook = hook;
+  }
+
+  async canAccessProject(owner: ChatOwner, projectId: string): Promise<boolean> {
+    return this.projectChatHook?.canAccessProject?.(owner, projectId) ?? false;
+  }
+
+  /**
+   * Chat writes made outside this repository (the collaboration lifecycle) report them here, in
+   * their transaction, so the project board sees them as it sees this repository's own writes.
+   */
+  async projectChatUpdated(owner: ChatOwner, before: Selectable<ChatsTable>, after: Selectable<ChatsTable>): Promise<void> {
+    if (!this.projectChatHook) return;
+    const previous = projectChatSnapshot(before);
+    const next = projectChatSnapshot(after);
+    if (projectChatChanged(previous, next)) await this.projectChatHook.updated(this.kysely, owner, previous, next);
+  }
+
+  /** A chat about to be deleted by a write outside this repository (see `projectChatUpdated`). */
+  async projectChatDeleted(owner: ChatOwner, chatId: string): Promise<void> {
+    await this.projectChatHook?.deleted(this.kysely, owner, chatId);
+  }
 
   /** Installed by the collaboration runtime before accepting shared requests. */
   setSharedAuthorizer(authorize: import("../collaboration/shared-chat-authority.js").SharedChatAuthorizer): void {
@@ -441,16 +517,18 @@ export class ChatRepository {
     dialectOrKysely: Dialect | Kysely<ChatDatabase>,
     transactionScoped = false,
     outboxDelivery?: ChatOutboxDelivery,
+    private readonly repositoryOptions: ChatRepositoryOptions = {},
   ) {
     this.kysely = dialectOrKysely instanceof Kysely
       ? dialectOrKysely
       : new Kysely<ChatDatabase>({ dialect: dialectOrKysely });
     this.transactionScoped = transactionScoped;
+    this.repositoryOptions = Object.freeze({ ...repositoryOptions });
     this.outboxDelivery = outboxDelivery ?? new ChatOutboxDelivery();
     this.detail = new ChatDetailRepository(this.kysely, hydrateRecord.bind(null, this.kysely));
     this.runLifecycle = new ChatRunLifecycleRepository(
       this.kysely,
-      (fn) => this.transact(fn),
+      (fn, check) => this.transact(fn, check),
       (executor, owner, chatId, revision, eventType, payload) => this.appendOutbox(
         executor,
         owner,
@@ -458,6 +536,15 @@ export class ChatRepository {
         revision,
         eventType,
         payload,
+      ),
+      this.repositoryOptions.assistantDeltaWrites,
+      this.repositoryOptions.activityWrites,
+    );
+    this.recoveredArtifacts = new ChatRecoveredArtifactRepository(
+      this.kysely,
+      (fn) => this.transact(fn),
+      (executor, owner, chatId, revision, eventType, payload) => this.appendOutbox(
+        executor, owner, chatId, revision, eventType, payload,
       ),
     );
     this.queue = new ChatQueueRepository(
@@ -522,20 +609,41 @@ export class ChatRepository {
     return this.outboxDelivery.registerSink(sink);
   }
 
-  /** Deliver an event written by another owner-database transaction after its commit. */
-  publishCommittedExternalOutbox(owner: ChatOwner, event: ChatOutboxEvent): void {
-    this.outboxDelivery.flush([{ owner, event }]);
+  /** A committed-event observer beside the event-stream sink (see ChatOutboxDelivery.addObserver). */
+  addOutboxObserver(observer: ChatOutboxSink): { dispose(): void } {
+    return this.outboxDelivery.addObserver(observer);
   }
 
+  /** Deliver an event written by another owner-database transaction after its commit. */
+  publishCommittedExternalOutbox(owner: ChatOwner, event: ChatOutboxEvent): void {
+    this.outboxDelivery.flush([{ owner, event: this.repositoryOptions.contentProjectionMode === "metadata-only"
+      ? metadataOnlyOutboxEvent(event) : event }]);
+  }
+
+  /** Server-only context admission uses the same owning transaction and commit release ledger as mutations. */
+  readonly withContextTransaction: import('./assistant-delta-repository.js').AssistantDeltaTransact =
+    (work, beforeRelease) => this.transact(work, beforeRelease);
+
+  /** Run `fn` with a repository bound to one transaction; events go out after it commits. */
   async withTransaction<T>(fn: (repository: ChatRepository) => Promise<T>): Promise<T> {
-    return this.transact((trx) => fn(new ChatRepository(trx, true, this.outboxDelivery)));
+    return this.transact((trx) => {
+      const scoped = new ChatRepository(trx, true, this.outboxDelivery, this.repositoryOptions);
+      scoped.projectChatHook = this.projectChatHook;
+      return fn(scoped);
+    });
+  }
+
+  /** Known setup transitions append within the same owner-database transaction. */
+  async appendProjectSetupMessages(owner: ChatOwner, chatId: string, entries: SetupTranscriptMessage[]): Promise<string | undefined> {
+    return this.transact(trx => appendProjectSetupTranscript(trx, owner, chatId, entries,
+      (revision, content) => this.appendOutbox(trx, owner, chatId, revision, "chat.updated", {}, undefined, content)));
   }
 
   /** Server-only source projection, committed independently of canonical target work. */
   async appendRoutineReceipt(ownerId: string, input: AppendRoutineReceiptInput) {
     return this.transact(trx => appendRoutineReceiptWithin(trx, ownerId, input,
       (executor, owner, revision, message) => this.appendOutbox(
-        executor, owner, message.chatId, revision, "chat.updated", { messageId: message.id, seq: message.seq }, undefined, message,
+        executor, owner, message.chatId, revision, "chat.updated", { messageId: message.id, seq: message.seq }, undefined, { messages: [message] },
       )));
   }
 
@@ -561,18 +669,26 @@ export class ChatRepository {
     ));
   }
 
-  private async transact<T>(fn: (trx: Executor) => Promise<T>): Promise<T> {
-    if (this.transactionScoped) return fn(this.kysely);
-    const result = await this.kysely.transaction().execute(async (trx) => {
-      const pending = this.outboxDelivery.begin(trx);
-      try {
-        return { value: await fn(trx), pending };
-      } finally {
-        this.outboxDelivery.end(trx);
-      }
-    });
-    this.outboxDelivery.flush(result.pending);
-    return result.value;
+  private async transact<T>(fn: (trx: Executor) => Promise<T>, beforeRelease?: Parameters<AssistantDeltaTransact>[1]): Promise<T> {
+    if (this.transactionScoped) {
+      if (beforeRelease) this.outboxDelivery.beforeRelease(this.kysely, beforeRelease);
+      return fn(this.kysely);
+    }
+    let executor: Executor | undefined;
+    try {
+      const result = await this.kysely.transaction().execute(async (trx) => {
+        executor = trx;
+        const batch = this.outboxDelivery.begin(trx);
+        if (beforeRelease) this.outboxDelivery.beforeRelease(trx, beforeRelease);
+        const value = await fn(trx);
+        this.outboxDelivery.seal(trx);
+        return { value, batch };
+      });
+      this.outboxDelivery.commit(result.batch);
+      return result.value;
+    } finally {
+      if (executor) this.outboxDelivery.end(executor);
+    }
   }
 
   private async appendOutbox(
@@ -581,10 +697,18 @@ export class ChatRepository {
     chatId: string,
     revision: number,
     eventType: ChatOutboxEventType,
-    payload: Record<string, unknown> = {},
+    { followUpSuggestion, ...payload }: Record<string, unknown> = {},
     collaborationProjection?: CanonicalChatCollaboration,
-    committedReceipt?: CanonicalChatMessage,
+    committedContent?: Pick<CanonicalChatContent, "messages" | "turns">,
   ): Promise<void> {
+    const metadataOnly = this.repositoryOptions.contentProjectionMode === "metadata-only";
+    if (eventType === "chat.memory.remembered") {
+      const notice = CanonicalChatMemoryRememberedPayloadSchema.parse(payload);
+      if (notice.chatId !== chatId) throw new Error("Chat memory notice identity mismatch");
+      const event = await insertOutbox(executor, owner, chatId, revision, eventType, notice);
+      this.outboxDelivery.capture(executor, { owner, event });
+      return;
+    }
     if (typeof payload.runId === "string") {
       const queuedRun = await executor.selectFrom("chat_queued_turns")
         .select("collaboration_scope_id")
@@ -606,7 +730,10 @@ export class ChatRepository {
             .select(({ fn }) => fn.max<number>("scope_seq").as("scope_seq"))
             .where("scope_id", "=", sharedRun.scope_id)
             .executeTakeFirst();
-          const { messageDelta: _delta, failureDiagnostic: _diagnostic, ...metadata } = payload;
+          const metadata = metadataOnly ? {} : (() => {
+            const { messageDelta: _delta, failureDiagnostic: _diagnostic, ...value } = payload;
+            return value;
+          })();
           await collaborationExecutor.insertInto("collaboration_events").values({
             scope_id: sharedRun.scope_id,
             scope_seq: Number(latest?.scope_seq ?? 0) + 1,
@@ -622,13 +749,20 @@ export class ChatRepository {
         }
       }
     }
+    if (metadataOnly) {
+      // Keep the internal revision attribution while stripping the public payload.
+      const event = await insertOutbox(executor, owner, chatId, revision, eventType, {},
+        typeof payload.runId === "string" ? payload.runId : null);
+      this.outboxDelivery.capture(executor, { owner, event });
+      return;
+    }
     const getRecord = (projectionOwner: ChatOwner, projectionChatId: string) =>
       hydrateRecord(executor, projectionOwner, projectionChatId, collaborationProjection);
     let captured: CanonicalChatContent | undefined;
-    if (committedReceipt) {
-      // Receipt messages have no foreground Run or turn. Publish the exact append.
+    if (committedContent) {
+      // Deterministic Chat appends have no Run to drive ordinary content capture.
       const record = await getRecord(owner, chatId);
-      if (record) captured = CanonicalChatContentSchema.parse({ record, messages: [committedReceipt] });
+      if (record) captured = CanonicalChatContentSchema.parse({ record, ...committedContent });
     } else {
       captured = await captureChatContent(executor, owner, chatId, eventType, payload, getRecord);
     }
@@ -640,104 +774,38 @@ export class ChatRepository {
       ...metadata, ...(streamContent ? { streamContent } : {}),
       ...(failureTelemetry ? { failureTelemetry } : {}),
     });
-    this.outboxDelivery.capture(executor, { owner, event });
+    const draft = eventType === "run.completed" && followUpSuggestion !== undefined
+      ? z.object({ messageId: CanonicalChatMessageIdSchema, text: ChatFollowUpSuggestionPartSchema.shape.text }).safeParse(followUpSuggestion)
+      : undefined;
+    // Replay already refetches via current owner authorization. Only the
+    // post-commit live frame needs the draft in its in-memory snapshot.
+    const liveContent = draft?.success && streamContent?.messages ? {
+      ...streamContent,
+      messages: streamContent.messages.map(message => message.id === draft.data.messageId
+        ? withChatFollowUpSuggestion(message, draft.data.text) : message),
+    } : undefined;
+    this.outboxDelivery.capture(executor, { owner, event: liveContent
+      ? { ...event, payload: { ...event.payload, streamContent: liveContent } } : event });
   }
 
   async create(ownerInput: ChatOwner, input: CreateChatInput): Promise<ChatRecord> {
-    const owner = validateOwner(ownerInput);
-    CanonicalChatIdSchema.parse(input.id);
-    CanonicalChatRequestIdSchema.parse(input.clientRequestId);
-    if (input.projectId !== undefined) requireSafeRef(input.projectId);
-    if (input.currentSelection !== undefined) CanonicalChatModelSelectionSchema.parse(input.currentSelection);
-    const timestamp = new Date().toISOString();
-
-    return this.transact(async (trx) => {
-      const candidate = toChatRecord({
-        id: input.id,
-        owner_type: owner.type,
-        owner_id: owner.ownerId,
-        create_request_id: input.clientRequestId,
-        project_id: input.projectId ?? null,
-        title: input.title,
-        title_version: 0,
-        title_manual: false,
-        activity_at: timestamp,
-        lifecycle: "active",
-        attention: "none",
-        revision: 0,
-        message_count: 0,
-        collaboration: null,
-        user_state: null,
-        shell_state: null,
-        fork_provenance: null,
-        last_message_preview: null,
-        current_selection: input.currentSelection ?? null,
-        bound_driver_kind: null,
-        bound_instance_id: null,
-        bound_at_turn_id: null,
-        created_at: timestamp,
-        updated_at: timestamp,
-      });
-      const inserted = await trx.insertInto("chats").values({
-        id: candidate.chat.id,
-        owner_type: owner.type,
-        owner_id: owner.ownerId,
-        create_request_id: input.clientRequestId,
-        project_id: input.projectId ?? null,
-        title: candidate.chat.title,
-        title_manual: false,
-        lifecycle: candidate.chat.lifecycle,
-        attention: candidate.chat.attention,
-        revision: 0,
-        message_count: 0,
-        collaboration: null,
-        user_state: null,
-        shell_state: null,
-        fork_provenance: null,
-        last_message_preview: null,
-        current_selection: input.currentSelection ? jsonb(input.currentSelection) : null,
-        bound_driver_kind: null,
-        bound_instance_id: null,
-        bound_at_turn_id: null,
-      }).onConflict((oc) => oc.columns(["owner_type", "owner_id", "create_request_id"]).doNothing())
-        .returningAll().executeTakeFirst();
-
-      if (!inserted) {
-        const existing = await trx.selectFrom("chats").selectAll()
-          .where("owner_type", "=", owner.type)
-          .where("owner_id", "=", owner.ownerId)
-          .where("create_request_id", "=", input.clientRequestId)
-          .executeTakeFirst();
-        if (!existing) throw new ChatConflictError(input.id, 0);
-        const record = await hydrateRecord(trx, owner, existing.id);
-        if (!record) throw new ChatNotFoundError(existing.id);
-        return record;
-      }
-
-      await trx.insertInto("chat_members").values({
-        chat_id: inserted.id,
-        principal_type: owner.type === "organization" ? "organization" : "user",
-        principal_id: owner.ownerId,
-        role: "owner",
-      }).execute();
-      await trx.insertInto("chat_user_state").values({
-        chat_id: inserted.id,
-        principal_id: owner.ownerId,
-        read_through_seq: 0,
-        pinned: false,
-        muted: false,
-        attention_acknowledged_at: null,
-        last_opened_at: null,
-      }).execute();
-      await this.appendOutbox(trx, owner, inserted.id, 0, "chat.created");
-      return toPrincipalRecord(trx, owner, inserted);
-    });
+    return createChat({
+      transact: (fn) => this.transact(fn), hydrateRecord, toPrincipalRecord,
+      appendOutbox: (tx, owner, chatId, revision, event) => this.appendOutbox(tx, owner, chatId, revision, event),
+      ...this.repositoryOptions,
+      projectChatHook: this.projectChatHook,
+    }, ownerInput, input);
   }
 
   async get(ownerInput: ChatOwner, chatId: string): Promise<ChatRecord | null> {
     const owner = validateOwner(ownerInput);
     CanonicalChatIdSchema.parse(chatId);
     return hydrateRecord(this.kysely, owner, chatId);
+  }
+
+  /** The worktree a turn without a root runs in, while the Chat still belongs to its Project. */
+  async getExecutionDefault(ownerInput: ChatOwner, chatId: string): Promise<{ projectId: string; worktreeId: string } | null> {
+    return readChatExecutionDefault(this.kysely, validateOwner(ownerInput), CanonicalChatIdSchema.parse(chatId));
   }
 
   async getTerminalBinding(
@@ -808,7 +876,8 @@ export class ChatRepository {
     const runId = input.runId === undefined ? undefined : requireSafeRef(input.runId);
     const sessionId = TerminalSessionIdSchema.parse(input.sessionId);
     const sessionCreatedAt = z.iso.datetime().parse(input.sessionCreatedAt);
-    return this.transact(async (trx) => {
+    const activityId = runId ? `activity_${randomUUID()}` : undefined;
+    const content = async (trx: Executor) => {
       const chat = await selectOwnedChat(trx, owner, chatId, true);
       if (!chat) throw new ChatNotFoundError(chatId);
       if (runId) {
@@ -835,7 +904,7 @@ export class ChatRepository {
       if (!binding) return false;
       if (runId) {
         const activity = CanonicalChatRunActivitySchema.parse({
-          id: `activity_${randomUUID()}`,
+          id: activityId,
           chatId,
           runId,
           occurredAt,
@@ -854,6 +923,7 @@ export class ChatRepository {
           chat_id: chatId,
           run_id: runId,
           run_seq: sequence,
+          write_seq: nextRunActivityWriteSeq(runId),
           event: jsonb(sequenced),
           occurred_at: occurredAt,
         }).execute();
@@ -871,7 +941,10 @@ export class ChatRepository {
         runId ? { runId } : { terminalSessionId: sessionId },
       );
       return true;
-    });
+    };
+    return this.repositoryOptions.activityWrites && runId && activityId
+      ? this.repositoryOptions.activityWrites.write({ owner, chatId, runId, activityIds: [activityId] }, (fn, check) => this.transact(fn, check), content)
+      : this.transact(content);
   }
 
   async listBoundTerminalSessionIds(
@@ -913,6 +986,7 @@ export class ChatRepository {
       transact: <T>(fn: (trx: Executor) => Promise<T>) => this.transact(fn),
       selectOwnedChat, toPrincipalRecord, activeRunQuery,
       appendOutbox: this.appendOutbox.bind(this),
+      projectChatHook: this.projectChatHook,
     };
   }
 
@@ -922,6 +996,13 @@ export class ChatRepository {
 
   async update(owner: ChatOwner, chatId: string, input: UpdateChatInput): Promise<ChatRecord> {
     return updateChat(this.metadataDependencies(), owner, chatId, input);
+  }
+
+  async archiveProjectChats(ownerInput: ChatOwner, projectIdInput: string): Promise<{
+    archivedIds: string[]; archived: Array<{ chatId: string; revision: number }>;
+    skippedIds: string[]; archivedCount: number; skippedCount: number;
+  }> {
+    return archiveProjectChats(this.metadataDependencies(), ownerInput, projectIdInput);
   }
 
   async rename(owner: ChatOwner, chatId: string, input: CanonicalUpdateChatTitleRequest): Promise<ChatRecord> {
@@ -1039,7 +1120,19 @@ export class ChatRepository {
       toPrincipalRecord }, owner, chatId, turnId, clientRequestId);
   }
 
-  async admitTurn(ownerInput: ChatOwner, input: AdmitTurnInput): Promise<AdmittedTurn> {
+  private contextMutation<T>(key: ChatContextWriteKey, operation: (scoped: ChatRepository) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const hook = this.repositoryOptions.contextWrites;
+    if (!hook) return operation(this);
+    return hook.write(key, (fn, check) => this.transact(fn, check), tx => operation(new ChatRepository(tx, true,
+      this.outboxDelivery, { ...this.repositoryOptions, contextWrites: undefined })), signal);
+  }
+
+  async admitTurn(ownerInput: ChatOwner, input: AdmitTurnInput, signal?: AbortSignal): Promise<AdmittedTurn> {
+    if (this.repositoryOptions.contextWrites) {
+      ownerInput = validateOwner(ownerInput); input = snapshotContextWriteInput(input);
+      return this.contextMutation({ owner: ownerInput, chatId: input.chatId, runIds: [input.run.id], requestId: input.turn.clientRequestId },
+        scoped => scoped.admitTurn(ownerInput, input), signal);
+    }
     return admitChatTurn({
       transact: (operation) => this.transact(operation),
       appendOutbox: (...args) => this.appendOutbox(...args),
@@ -1081,7 +1174,8 @@ export class ChatRepository {
       const throughSeq = record.chat.chat.messageCount;
       const rows = await trx.selectFrom("chat_messages").selectAll()
         .where("chat_id", "=", chatId).where("seq", "<=", throughSeq).where("state", "=", "committed")
-        .where("role", "in", ["user", "assistant"]).orderBy("seq", "desc").limit(SESSION_HISTORY_MESSAGE_LIMIT).execute();
+        .where("role", "in", ["user", "assistant"]).where(visibleChatMessagePredicate())
+        .orderBy("seq", "desc").limit(SESSION_HISTORY_MESSAGE_LIMIT).execute();
       return { ...record, history: { chatId, throughSeq, messages: rows.reverse().map(toMessage) } };
     });
   }
@@ -1096,7 +1190,13 @@ export class ChatRepository {
   async enqueueQueuedTurn(
     owner: ChatOwner,
     input: EnqueueQueuedTurnInput,
+    signal?: AbortSignal,
   ): Promise<EnqueuedQueuedTurn> {
+    if (this.repositoryOptions.contextWrites) {
+      owner = validateOwner(owner); input = snapshotContextWriteInput(input);
+      return this.contextMutation({ owner, chatId: input.chatId, queueIds: [input.queuedTurnId], requestId: input.clientRequestId },
+        scoped => scoped.enqueueQueuedTurn(owner, input), signal);
+    }
     return this.queue.enqueue(owner, input);
   }
 
@@ -1205,8 +1305,15 @@ export class ChatRepository {
   async claimNextQueuedTurn(
     owner: ChatOwner,
     input: ClaimNextQueuedTurnInput,
+    signal?: AbortSignal,
+    mayClaim?: () => boolean,
   ): Promise<ClaimedQueuedTurn | null> {
-    return this.queue.claimNext(owner, input);
+    if (this.repositoryOptions.contextWrites) {
+      owner = validateOwner(owner); input = snapshotContextWriteInput(input);
+      return this.contextMutation({ owner, chatId: input.chatId, runIds: [input.runId], discoverQueued: true },
+        scoped => scoped.claimNextQueuedTurn(owner, input, signal, mayClaim), signal);
+    }
+    return this.queue.claimNext(owner, input, mayClaim);
   }
 
   async listQueuedChatIds(owner: ChatOwner, limit?: number, afterChatId?: string): Promise<string[]> {
@@ -1264,7 +1371,12 @@ export class ChatRepository {
     return this.steering.failQueuedTurn(owner, input);
   }
 
-  async admitRetry(ownerInput: ChatOwner, input: AdmitRetryInput): Promise<AdmittedRun> {
+  async admitRetry(ownerInput: ChatOwner, input: AdmitRetryInput, signal?: AbortSignal): Promise<AdmittedRun> {
+    if (this.repositoryOptions.contextWrites) {
+      ownerInput = validateOwner(ownerInput); input = snapshotContextWriteInput(input);
+      return this.contextMutation({ owner: ownerInput, chatId: input.chatId, runIds: [input.run.id], requestId: input.clientRequestId },
+        scoped => scoped.admitRetry(ownerInput, input), signal);
+    }
     const owner = validateOwner(ownerInput);
     const chatId = CanonicalChatIdSchema.parse(input.chatId);
     const turnId = requireSafeRef(input.turnId);
@@ -1310,6 +1422,9 @@ export class ChatRepository {
       const turnRow = await trx.selectFrom("chat_turns").selectAll()
         .where("id", "=", turnId).where("chat_id", "=", chatId).forUpdate().executeTakeFirst();
       if (!turnRow) throw new ChatNotFoundError(chatId);
+      // A rewound Turn cannot run again: its input stays hidden until Undo. Rewind takes this same Chat lock.
+      if (!await trx.selectFrom("chat_messages").select("id").where("id", "=", turnRow.input_message_id)
+        .where(notRewoundChatMessage()).executeTakeFirst()) throw new ChatConflictError(chatId, Number(current.revision));
       const latestTurn = await trx.selectFrom("chat_turns").select(["id"])
         .where("chat_id", "=", chatId)
         .orderBy("base_message_seq", "desc")
@@ -1360,12 +1475,16 @@ export class ChatRepository {
           state: jsonb(input.adapterState.state),
           byte_count: stateBytes,
         }).execute();
+        if (!await inheritResumedSessionPrivacy(trx as unknown as Transaction<unknown>, { chatId, runId: run.id, sourceRunId: input.adapterState.sourceRunId })) {
+          throw new ChatConflictError(chatId, Number(current.revision));
+        }
       }
       await trx.updateTable("chat_turns").set({ status: "accepted", updated_at: run.updatedAt })
         .where("id", "=", turnId).execute();
       const revision = input.baseRevision + 1;
       const updated = await trx.updateTable("chats").set({
         revision,
+        last_turn_revision: revision,
         ...(!run.context?.agent ? { current_selection: jsonb(run.selection) } : {}),
         attention: "none",
         updated_at: run.updatedAt,
@@ -1421,12 +1540,13 @@ export class ChatRepository {
     if (!turnRow) return null;
     const [messageRow, userMessageRows, runRow] = await Promise.all([
       this.kysely.selectFrom("chat_messages").selectAll()
-        .where("id", "=", turnRow.input_message_id).where("chat_id", "=", parsedChatId).executeTakeFirst(),
+        .where("id", "=", turnRow.input_message_id).where("chat_id", "=", parsedChatId)
+        .where(notRewoundChatMessage()).executeTakeFirst(),
       this.kysely.selectFrom("chat_messages").selectAll()
         .where("chat_id", "=", parsedChatId)
         .where("turn_id", "=", parsedTurnId)
         .where("role", "=", "user")
-        .where("state", "=", "committed")
+        .where("state", "=", "committed").where(notRewoundChatMessage())
         .orderBy("seq")
         .execute(),
       this.kysely.selectFrom("chat_runs").selectAll()
@@ -1473,11 +1593,16 @@ export class ChatRepository {
     return this.detail.getDetailPage(ownerInput, chatId, input);
   }
 
+  getApprovalOutcome(owner: ChatOwner, chatId: string, runId: string, approvalId: string) {
+    return this.detail.getApprovalOutcome(owner, chatId, runId, approvalId);
+  }
+
   async getAdapterState(ownerInput: ChatOwner, input: {
     runId: string;
     driverKind: string;
     instanceId: string;
-  }): Promise<{ schemaVersion: number; state: unknown } | null> {
+    includeFollowUpFiltering?: true;
+  }): Promise<{ schemaVersion: number; state: unknown; followUpFiltering?: boolean } | null> {
     return this.runLifecycle.getAdapterState(ownerInput, input);
   }
 
@@ -1508,6 +1633,10 @@ export class ChatRepository {
     return this.runLifecycle.getLatestAdapterStateForChat(ownerInput, input);
   }
 
+  async bindResumeCheckpoint(owner: ChatOwner, input: { chatId: string; runId: string; sourceRunId: string }): Promise<boolean> {
+    return this.runLifecycle.bindResumeCheckpoint(owner, input);
+  }
+
   async hasRetryRequest(owner: ChatOwner, input: { chatId: string; turnId: string; clientRequestId: string }): Promise<boolean> {
     return this.runLifecycle.hasRetryRequest(owner, input);
   }
@@ -1516,6 +1645,7 @@ export class ChatRepository {
     chatId: string;
     runId: string;
     startedAt: string;
+    followUpFiltering?: true;
   }): Promise<CanonicalChatRun> {
     return this.runLifecycle.markRunRunning(ownerInput, input);
   }
@@ -1536,27 +1666,32 @@ export class ChatRepository {
     chatId: string,
     runId: string,
     input: CanonicalChatRunActivity[],
+    signal?: AbortSignal,
   ): Promise<number> {
-    return this.runLifecycle.appendRunActivities(ownerInput, chatId, runId, input);
+    return this.runLifecycle.appendRunActivities(ownerInput, chatId, runId, input, undefined, signal);
   }
 
-  async appendAssistantDelta(ownerInput: ChatOwner, input: {
-    chatId: string;
-    runId: string;
-    messageId: string;
-    delta: string;
-    createdAt: string;
-    snapshot?: boolean;
-    credentials?: readonly SealedAssistantCredential[];
-  }): Promise<CanonicalChatMessage> {
-    return this.runLifecycle.appendAssistantDelta(ownerInput, input);
+  async appendAssistantDelta(ownerInput: ChatOwner, input: AssistantDeltaInput, signal?: AbortSignal): Promise<CanonicalChatMessage> {
+    return this.runLifecycle.appendAssistantDelta(ownerInput, input, signal);
   }
 
   async appendAssistantAttachment(
     ownerInput: ChatOwner,
     input: Parameters<ChatRunLifecycleRepository["appendAssistantAttachment"]>[1],
+    signal?: AbortSignal,
   ) {
-    return this.runLifecycle.appendAssistantAttachment(ownerInput, input);
+    return this.runLifecycle.appendAssistantAttachment(ownerInput, input, signal);
+  }
+
+  async listFinishedCodexRuns(input: Parameters<ChatRecoveredArtifactRepository["listFinishedCodexRuns"]>[0]) {
+    return this.recoveredArtifacts.listFinishedCodexRuns(input);
+  }
+
+  async attachRecoveredArtifact(
+    ownerInput: ChatOwner,
+    input: Parameters<ChatRecoveredArtifactRepository["attachToFinalReply"]>[1],
+  ) {
+    return this.recoveredArtifacts.attachToFinalReply(ownerInput, input);
   }
 
   async finishRun(ownerInput: ChatOwner, input: {
@@ -1567,8 +1702,9 @@ export class ChatRepository {
     completedAt: string;
     diagnostic?: ChatRunFailureDiagnostic;
     output?: CanonicalChatMessage;
-  }): Promise<{ run: CanonicalChatRun; transitioned: boolean }> {
-    return this.runLifecycle.finishRun(ownerInput, input);
+    followUpSuggestion?: { messageId: string; text: string };
+  }, signal?: AbortSignal): Promise<{ run: CanonicalChatRun; transitioned: boolean }> {
+    return this.runLifecycle.finishRun(ownerInput, input, signal);
   }
 
   async replayOutbox(ownerInput: ChatOwner, input: {
@@ -1601,10 +1737,17 @@ export class ChatRepository {
         .executeTakeFirst();
       if (!cursorExists) return { events: [], gap: true };
     }
-    const events = await this.replayOutbox(owner, {
-      afterCursor: afterCursor ?? 0,
-      limit: Math.max(1, Math.min(100, Math.trunc(input.limit))),
-    });
+    // SSE replay is notification-only: never materialize persisted copied content into this delayed path.
+    // The explicit owner inspection replayOutbox API retains its separate full-payload behavior.
+    const rows = await this.kysely.selectFrom("chat_outbox")
+      .select(["cursor", "owner_type", "owner_id", "chat_id", "revision", "event_type", "created_at",
+        sql<Record<string, unknown>>`CASE WHEN event_type = 'chat.memory.remembered'
+          THEN jsonb_build_object('chatId', chat_id, 'memoryId', payload->>'memoryId') ELSE '{}'::jsonb END`.as("payload")])
+      .where("owner_type", "=", owner.type).where("owner_id", "=", owner.ownerId)
+      .where(publicChatIdPredicate(sql.ref("chat_id")))
+      .where("cursor", ">", afterCursor ?? 0).orderBy("cursor")
+      .limit(Math.max(1, Math.min(100, Math.trunc(input.limit)))).execute();
+    const events = rows.map(toOutbox);
     const nextCursor = events.at(-1)?.cursor;
     if (events.length >= Math.max(1, Math.min(100, Math.trunc(input.limit)))) {
       const latest = await this.kysely.selectFrom("chat_outbox").select("cursor")
@@ -1627,39 +1770,24 @@ export class ChatRepository {
     queryInput: string,
     limitInput = 20,
     projectId?: string | null,
+    lifecycle?: "active" | "archived",
+    cursor?: { updatedAt: string; chatId: string },
   ): Promise<ChatRecord[]> {
-    const owner = validateOwner(ownerInput);
-    const searchText = queryInput.trim().slice(0, 200);
-    if (!searchText) return [];
-    let query = this.kysely.selectFrom("chats")
-      .innerJoin("chat_messages", "chat_messages.chat_id", "chats.id")
-      .selectAll("chats")
-      .distinct()
-      .where("chats.owner_type", "=", owner.type).where("chats.owner_id", "=", owner.ownerId)
-      .where(publicChatIdPredicate(sql.ref("chats.id")))
-      .where("chat_messages.state", "=", "committed")
-      .where(sql<boolean>`to_tsvector('simple', chat_messages.search_text) @@ plainto_tsquery('simple', ${searchText})`);
-    if (projectId !== undefined) {
-      query = projectId === null
-        ? query.where("chats.project_id", "is", null)
-        : query.where("chats.project_id", "=", requireSafeRef(projectId));
-    }
-    const rows = await query.orderBy("chats.updated_at", "desc")
-      .limit(Math.max(1, Math.min(100, Math.trunc(limitInput)))).execute();
-    return Promise.all(rows.map((row) => toPrincipalRecord(this.kysely, owner, row)));
+    return searchChats(this.metadataDependencies(), ownerInput, queryInput, limitInput, projectId, lifecycle, cursor);
   }
 
   async exportChat(ownerInput: ChatOwner, chatId: string): Promise<ChatExport | null> {
     const owner = validateOwner(ownerInput);
     const chat = await hydrateRecord(this.kysely, owner, CanonicalChatIdSchema.parse(chatId));
     if (!chat) return null;
+    // A normal export: rewound messages and the records that hang off them stay out. Undo is their recovery path.
     const [messages, turns, runs, activities, attachments] = await Promise.all([
-      this.kysely.selectFrom("chat_messages").selectAll().where("chat_id", "=", chatId).orderBy("seq").execute(),
-      this.kysely.selectFrom("chat_turns").selectAll().where("chat_id", "=", chatId).orderBy("created_at").execute(),
-      this.kysely.selectFrom("chat_runs").selectAll().where("chat_id", "=", chatId).orderBy("created_at").execute(),
-      this.kysely.selectFrom("chat_run_events").selectAll().where("chat_id", "=", chatId)
+      this.kysely.selectFrom("chat_messages").selectAll().where("chat_id", "=", chatId).where(visibleChatMessagePredicate()).orderBy("seq").execute(),
+      this.kysely.selectFrom("chat_turns").selectAll().where("chat_id", "=", chatId).where(visibleChatMessageRef("chat_turns.input_message_id")).orderBy("created_at").execute(),
+      this.kysely.selectFrom("chat_runs").selectAll().where("chat_id", "=", chatId).where(visibleRunPredicate()).orderBy("created_at").execute(),
+      this.kysely.selectFrom("chat_run_events").select(visibleRunEventColumns()).where("chat_id", "=", chatId).where(visibleRunActivityPredicate())
         .orderBy("occurred_at").orderBy("run_id").orderBy("run_seq").orderBy("id").execute(),
-      this.kysely.selectFrom("chat_attachments").selectAll().where("chat_id", "=", chatId).orderBy("created_at").execute(),
+      this.kysely.selectFrom("chat_attachments").selectAll().where("chat_id", "=", chatId).where(visibleChatMessageRef("chat_attachments.message_id")).orderBy("created_at").execute(),
     ]);
     const content = { record: chat, messages: messages.map(toMessage), activities: toActivities(activities) };
     const projected = chat.chat.collaboration?.mode === "shared"
@@ -1685,10 +1813,12 @@ export class ChatRepository {
   async hardDelete(ownerInput: ChatOwner, input: {
     chatId: string;
     clientRequestId: string;
+    archivedRevision?: number;
   }): Promise<{ chatId: string; deletedAt: string }> {
     const owner = validateOwner(ownerInput);
     CanonicalChatIdSchema.parse(input.chatId);
     CanonicalChatRequestIdSchema.parse(input.clientRequestId);
+    if (input.archivedRevision !== undefined) CanonicalDeleteArchivedChatRequestSchema.shape.baseRevision.parse(input.archivedRevision);
     return this.transact(async (trx) => {
       const priorRequest = await trx.selectFrom("chat_deletions").selectAll()
         .where("owner_type", "=", owner.type).where("owner_id", "=", owner.ownerId)
@@ -1717,7 +1847,12 @@ export class ChatRepository {
         }
         throw new ChatNotFoundError(input.chatId);
       }
+      if (input.archivedRevision !== undefined && (chat.lifecycle !== "archived" || Number(chat.revision) !== input.archivedRevision)) {
+        throw new ChatConflictError(input.chatId, Number(chat.revision));
+      }
       if (await activeRunQuery(trx, input.chatId)) throw new ChatBusyError(input.chatId);
+      // A chat taken out of its project still has its (archived) task; the hook finds it by chat id.
+      await this.projectChatHook?.deleted(trx, owner, input.chatId);
       const deletion = await trx.insertInto("chat_deletions").values({
         owner_type: owner.type,
         owner_id: owner.ownerId,

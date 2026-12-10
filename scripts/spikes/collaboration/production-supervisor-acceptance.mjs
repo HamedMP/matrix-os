@@ -19,16 +19,16 @@ const SUPERVISOR_START_TIMEOUT_MS = 30_000;
 // The gateway is executing this command, so its own restart must fire after
 // the signed response has been returned and the workflow's remote cleanup ran.
 const GATEWAY_REATTACH_DELAY_SECONDS = 45;
-const EXPECTED_PROFILE_DIGEST = "87a77417077059255deb56b73ee0c9881a2087f7c872e32c1c572d203fc4e52f";
+const EXPECTED_PROFILE_DIGEST = "a12c383c31f1e2dcfc76a676bc7caade0d2166d122575f81e4775210a7d4e722";
 const EXPECTED_PROFILE_ID = "scope-runtime-chat-v1";
 const EXPECTED_HARNESS_VERSION = "2.1.301";
-const EXPECTED_CODEX_VERSION = "0.162.1";
+const EXPECTED_CODEX_VERSION = "0.171.0";
 const EXPECTED_BOT_PROFILE_ID = "scope-runtime-bot-v1";
 // Pi profile version 2 pins a renewable 900000ms supervisor lease, an infinite
 // busy-unit lifetime and BindsTo/After the watchdog-protected supervisor.
 const EXPECTED_BOT_PROFILE_DIGEST = "a1edb17cbb6df8cc52f3d15f137dfaa616045cade2198bcd65ae2c258d94e14b";
 const EXPECTED_MANAGED_PI_PROFILE_ID = "scope-runtime-managed-pi-v1";
-const EXPECTED_MANAGED_PI_PROFILE_DIGEST = "0002759f9c6bb5f010abdf336be8bbe6721cbcb23ad7af18f1abcd3e212d051a";
+const EXPECTED_MANAGED_PI_PROFILE_DIGEST = "70d097ab70e1a26c2887feabf380ad0d32f1a85fd1c14ba5ba8e6adb804e684b";
 const EXPECTED_BOT_HARNESS_VERSION = "1.0.0";
 const MAX_FRAME_BYTES = 64 * 1024;
 const SUPERVISOR_QUERY_TIMEOUT_MS = 5_000;
@@ -231,7 +231,7 @@ function validateCapability(response) {
     }
     const managed = response.profiles.find((entry) => entry.profileId === EXPECTED_MANAGED_PI_PROFILE_ID);
     if (managed !== undefined) {
-      assert(managed.profileVersion === 2 && managed.profileDigest === EXPECTED_MANAGED_PI_PROFILE_DIGEST
+      assert(managed.profileVersion === 3 && managed.profileDigest === EXPECTED_MANAGED_PI_PROFILE_DIGEST
         && managed.executionGeneration === profile.executionGeneration, "managed_pi_profile_invalid");
       assert(managed.adapters?.length === 1 && managed.adapters[0]?.adapterId === "matrix-bot"
         && managed.adapters[0]?.harnessVersion === EXPECTED_BOT_HARNESS_VERSION

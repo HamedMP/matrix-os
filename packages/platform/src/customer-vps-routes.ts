@@ -8,6 +8,8 @@ import {
   type CustomerVpsFailureCode,
 } from './customer-vps-errors.js';
 import { bearerTokenMatches } from './customer-vps-auth.js';
+import { validateSupportPublicKey } from './customer-vps-cloud-init.js';
+import { buildPlatformVerificationToken } from './platform-token.js';
 import {
   MachineIdParamSchema,
   PreviewProvisionRequestSchema,
@@ -21,6 +23,11 @@ import {
 } from './customer-vps-schema.js';
 import type { CustomerVpsService } from './customer-vps.js';
 import { isPermanentPreviewRuntimeAccessError } from './preview-runtime-access.js';
+import {
+  PREVIEW_RELAY_BODY_LIMIT,
+  PreviewTerminalRunRequestSchema,
+  type PreviewTerminalRunRelay,
+} from './customer-vps-preview-relay.js';
 import { buildFleetSummary, type FleetMachineView } from './customer-vps-fleet.js';
 import { refreshVpsMetrics, refreshVpsRuntimeMetrics, vpsProvisionFailuresTotal } from './metrics.js';
 import type { VpsRuntimeMetricInput } from './metrics.js';
@@ -51,13 +58,17 @@ export function meetsMessagingResourceFloor(
 export interface CustomerVpsRoutesDeps {
   activateManagedFeatures?: import('./managed-feature-activation.js').ManagedFeatureActivator;
   activatePreviewRuntimeAccess?: import('./preview-runtime-activation.js').PreviewRuntimeAccessActivator;
+  /** Spec 2712: runs the preview workflow's bounded host checks on a metal preview. */
+  relayPreviewTerminalRun?: PreviewTerminalRunRelay;
   service: CustomerVpsService;
   platformSecret: string;
+  /** The support login key the platform currently authorizes (MATRIX_SUPPORT_SSH_PUBLIC_KEY). */
+  supportPublicKey?: string;
   goldenSnapshotOperatorSecret?: string;
   assertPrimaryStorageReady?: (options?: { force?: boolean }) => Promise<void>;
   assertSitesStorageReady?: (options?: { force?: boolean }) => Promise<void>;
   probeMachineHealth?: (machine: { machineId: string; handle: string; publicIPv4: string | null }) => Promise<boolean>;
-  probeMachineRuntime?: (machine: { machineId: string; handle: string; publicIPv4: string | null }) => Promise<{
+  probeMachineRuntime?: (machine: { machineId: string; handle: string; publicIPv4: string | null; substrate?: string }) => Promise<{
     healthy: boolean;
     runtimeVersion?: string | null;
     probeLatencyMs?: number;
@@ -93,12 +104,17 @@ function customerVpsFailureStatus(err: unknown): number {
   return err instanceof CustomerVpsError ? err.status : 500;
 }
 
+/** Codes callers act on (spec 2712: the preview workflow falls back to Hetzner on these only). */
+const PUBLIC_FAILURE_CODES: ReadonlySet<string> = new Set(['metal_capacity', 'metal_unavailable']);
+
 function jsonError(c: import('hono').Context, err: unknown, fallback: string) {
   if (err instanceof CustomerVpsError) {
     if (err instanceof PreviewSnapshotUnavailableError) {
       logCustomerVpsError(fallback, err);
     }
-    return c.json({ error: err.publicMessage }, err.status as never);
+    return c.json(PUBLIC_FAILURE_CODES.has(err.code)
+      ? { error: err.publicMessage, code: err.code }
+      : { error: err.publicMessage }, err.status as never);
   }
   logCustomerVpsError(fallback, err);
   return c.json({ error: 'Provisioning failed' }, 500);
@@ -275,6 +291,26 @@ export function createCustomerVpsRoutes(deps: CustomerVpsRoutesDeps): Hono {
     }
   });
 
+  app.post('/preview/runtime/terminal-run', bodyLimit({ maxSize: PREVIEW_RELAY_BODY_LIMIT }), async (c) => {
+    const authError = requirePlatformAuth(c);
+    if (authError) return authError;
+    let parsed: ReturnType<typeof PreviewTerminalRunRequestSchema.safeParse>;
+    try {
+      parsed = PreviewTerminalRunRequestSchema.safeParse(await readJson(c));
+    } catch (err: unknown) {
+      return jsonError(c, err, '/vps/preview/runtime/terminal-run');
+    }
+    if (!parsed.success) return c.json({ error: 'Invalid request' }, 400);
+    if (!deps.relayPreviewTerminalRun) return c.json({ error: 'Runtime unavailable' }, 503);
+    try {
+      const result = await deps.relayPreviewTerminalRun(parsed.data);
+      return c.json(result.body as Record<string, unknown>, result.status);
+    } catch (err: unknown) {
+      logCustomerVpsError('/vps/preview/runtime/terminal-run', err);
+      return c.json({ error: 'Runtime unavailable' }, 502);
+    }
+  });
+
   app.post('/register', bodyLimit({ maxSize: VPS_BODY_LIMIT }), async (c) => {
     let parsed: ReturnType<typeof RegisterRequestSchema.safeParse>;
     try {
@@ -360,7 +396,41 @@ export function createCustomerVpsRoutes(deps: CustomerVpsRoutesDeps): Hono {
     }
   });
 
-  app.delete('/:machineId', async (c) => {
+  // A VPS repairing its support login asks which key is authorized now, so an
+  // older release can never install a key that was rotated out (ENG-694).
+  // Authenticated by the machine's own handle-derived UPGRADE_TOKEN.
+  app.get('/:machineId/support-key', async (c) => {
+    c.header('Cache-Control', 'no-store');
+    const parsed = MachineIdParamSchema.safeParse({ machineId: c.req.param('machineId') });
+    if (!parsed.success) return c.json({ error: 'Invalid request' }, 400);
+    if (!deps.platformSecret) return c.json({ error: 'Service unavailable' }, 503);
+    const auth = c.req.header('authorization');
+    if (!auth?.startsWith('Bearer ')) return c.json({ error: 'Unauthorized' }, 401);
+    let handle: string;
+    try {
+      const machine = await deps.service.status(parsed.data.machineId);
+      if (machine.deletedAt) return c.json({ error: 'Unauthorized' }, 401);
+      handle = machine.handle;
+    } catch (err: unknown) {
+      // Unknown machines look like a wrong credential, so ids cannot be probed.
+      if (err instanceof CustomerVpsError && err.status === 404) return c.json({ error: 'Unauthorized' }, 401);
+      logCustomerVpsError('/vps/:machineId/support-key', err);
+      return c.json({ error: 'Request failed' }, 500);
+    }
+    if (!bearerTokenMatches(auth, buildPlatformVerificationToken(handle, deps.platformSecret))) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+    let publicKey: string | null = null;
+    try {
+      publicKey = validateSupportPublicKey(deps.supportPublicKey ?? '');
+    } catch (err: unknown) {
+      if (deps.supportPublicKey) logCustomerVpsError('configured support key is invalid', err);
+    }
+    return c.json({ publicKey }, 200);
+  });
+
+  // DELETE is mutating: bound it even though it reads no body.
+  app.delete('/:machineId', bodyLimit({ maxSize: VPS_BODY_LIMIT }), async (c) => {
     const authError = requirePlatformAuth(c);
     if (authError) return authError;
     const parsed = MachineIdParamSchema.safeParse({ machineId: c.req.param('machineId') });
@@ -450,7 +520,11 @@ export function createCustomerVpsRoutes(deps: CustomerVpsRoutesDeps): Hono {
       const statuses = await deps.service.listAllMachines();
       const probed = await Promise.allSettled(
         statuses.map(async (s): Promise<FleetMachineView> => {
-          if (s.status !== 'running' || !s.publicIPv4 || (!deps.probeMachineHealth && !deps.probeMachineRuntime)) {
+          // A metal VM has no public IPv4; only metal previews are probed, through the
+          // runtime probe, so fleet polling never touches free users' VMs (spec 2712).
+          const metalPreview = s.substrate === 'metal' && s.provisioningClass === 'preview';
+          if (s.status !== 'running' || (s.substrate === 'metal' && !(metalPreview && deps.probeMachineRuntime))
+            || (s.substrate !== 'metal' && !s.publicIPv4) || (!deps.probeMachineHealth && !deps.probeMachineRuntime)) {
             return { ...s, healthy: false };
           }
           if (deps.probeMachineRuntime) {

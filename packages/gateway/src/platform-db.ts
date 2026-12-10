@@ -1,3 +1,9 @@
+import type { McpServerDiagnostics } from "@matrix-os/contracts/public-api/mcp";
+import { revokeGoogleConnectedAccount } from './google-data/revoke-connected-account.js';
+import { createPipedreamAttemptStore, type PipedreamAttemptStore } from "./integrations/pipedream-attempts/store.js";
+import { createGooglePlatformServices, type GooglePlatformServices } from "./google-data/platform-services.js";
+import { createNativeGmailStore } from "./integrations/native-gmail/store.js";
+import type { NativeGmailStore } from "./integrations/native-gmail/types.js";
 import { observePostgresPoolErrors } from "@matrix-os/observability/postgres";
 import { Kysely, PostgresDialect, sql, type InsertObject } from "kysely";
 import pg from "pg";
@@ -185,6 +191,9 @@ export type CustomMcpServerBrokerRow = CustomMcpServersTable;
 // ---------------------------------------------------------------------------
 
 export interface PlatformDb extends CustomMcpApprovalStore, CustomMcpExternalApprovalStore {
+  googleData?: GooglePlatformServices;
+  nativeGmailStore?: NativeGmailStore;
+  pipedreamGmailAttempts?: PipedreamAttemptStore;
   migrate(): Promise<void>;
 
   createUser(input: CreateUserInput): Promise<UsersTable>;
@@ -214,6 +223,8 @@ export interface PlatformDb extends CustomMcpApprovalStore, CustomMcpExternalApp
   createCustomMcpServer(input: CreateCustomMcpServerInput): Promise<CustomMcpServer>;
   listCustomMcpServers(userId: string): Promise<CustomMcpServer[]>;
   listCustomMcpOAuthServersForBroker(userId: string): Promise<CustomMcpServerBrokerRow[]>;
+  listCustomMcpDiagnostics(userId: string): Promise<Map<string, McpServerDiagnostics & { revision: number }>>;
+  recordCustomMcpDiagnostics(userId: string, id: string, data: McpServerDiagnostics & { revision: number }): Promise<void>;
   getCustomMcpServerForBroker(id: string, userId: string): Promise<CustomMcpServerBrokerRow | null>;
   getCustomMcpPresetForBroker(presetId: string, userId: string): Promise<CustomMcpServerBrokerRow | null>;
   updateCustomMcpServer(
@@ -300,7 +311,13 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
     };
   }
 
+  const nativeGmailStore = createNativeGmailStore(kysely);
+  const pipedreamGmailAttempts = createPipedreamAttemptStore(kysely);
+  const googleData = createGooglePlatformServices(kysely);
   const db: PlatformDb = {
+    googleData,
+    nativeGmailStore,
+    pipedreamGmailAttempts,
     ...createCustomMcpApprovalStore(kysely, typeof opts === "string" ? undefined : opts.now),
     ...createCustomMcpExternalApprovalStore(kysely, typeof opts === "string" ? undefined : opts.now),
     async migrate(): Promise<void> {
@@ -397,6 +414,14 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
         )
       `.execute(kysely);
       await sql`ALTER TABLE custom_mcp_servers ADD COLUMN IF NOT EXISTS preset_id TEXT`.execute(kysely);
+      await sql`
+        CREATE TABLE IF NOT EXISTS custom_mcp_retry_diagnostics (
+          server_id UUID PRIMARY KEY REFERENCES custom_mcp_servers(id) ON DELETE CASCADE,
+          revision INTEGER NOT NULL,
+          attempts INTEGER NOT NULL CHECK (attempts BETWEEN 1 AND 3),
+          last_error TEXT
+        )
+      `.execute(kysely);
 
       await sql`
         CREATE TABLE IF NOT EXISTS custom_mcp_run_leases (
@@ -438,6 +463,24 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
       // shape. These idempotent additions make re-running migrate safe.
       await sql`ALTER TABLE custom_mcp_run_leases ADD COLUMN IF NOT EXISTS generation INTEGER NOT NULL DEFAULT 1 CHECK (generation >= 1)`.execute(kysely);
       await sql`ALTER TABLE custom_mcp_tool_approvals ADD COLUMN IF NOT EXISTS lease_generation INTEGER NOT NULL DEFAULT 1 CHECK (lease_generation >= 1)`.execute(kysely);
+      // Spec 2691 Connect Apps: an external write approval targets either a custom
+      // MCP server or a Connect Apps connection, never both and never neither.
+      await sql`ALTER TABLE custom_mcp_tool_approvals ADD COLUMN IF NOT EXISTS integration_connection_id UUID REFERENCES connected_services(id) ON DELETE CASCADE`.execute(kysely);
+      await sql`ALTER TABLE custom_mcp_tool_approvals ALTER COLUMN server_id DROP NOT NULL`.execute(kysely);
+      await sql`
+        DO $custom_mcp_approval_subject$
+        BEGIN
+          IF NOT EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conname = 'custom_mcp_tool_approvals_one_subject'
+              AND conrelid = 'custom_mcp_tool_approvals'::regclass
+          ) THEN
+            ALTER TABLE custom_mcp_tool_approvals ADD CONSTRAINT custom_mcp_tool_approvals_one_subject
+              CHECK ((server_id IS NULL) <> (integration_connection_id IS NULL));
+          END IF;
+        END
+        $custom_mcp_approval_subject$
+      `.execute(kysely);
       // Existing rows predate this marker. Treat them as already discovered so
       // a later sync cannot silently undo a user's disabled server policy.
       await sql`
@@ -470,6 +513,9 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
       await sql`CREATE INDEX IF NOT EXISTS idx_custom_mcp_tool_approvals_live ON custom_mcp_tool_approvals(lease_id, expires_at) WHERE status = 'pending'`.execute(kysely);
       await sql`CREATE INDEX IF NOT EXISTS idx_custom_mcp_tool_approvals_expiry ON custom_mcp_tool_approvals(expires_at)`.execute(kysely);
       await sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_custom_mcp_tool_approvals_receipt ON custom_mcp_tool_approvals(receipt_hash) WHERE receipt_hash IS NOT NULL`.execute(kysely);
+      await nativeGmailStore.migrate();
+      await pipedreamGmailAttempts.migrate();
+      await googleData.migrate();
     },
 
     async createUser(input: CreateUserInput): Promise<UsersTable> {
@@ -594,19 +640,17 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
     },
 
     async disconnectService(id: string): Promise<void> {
-      await kysely
-        .updateTable("connected_services")
-        .set({ status: "revoked" })
-        .where("id", "=", id)
-        .execute();
+      await kysely.transaction().execute(async tx=>{
+        await revokeGoogleConnectedAccount(tx,id);
+        await tx.updateTable('connected_services').set({status:'revoked'}).where('id','=',id).execute();
+      });
     },
 
     async updateServiceStatus(id: string, status: ServiceStatus): Promise<void> {
-      await kysely
-        .updateTable("connected_services")
-        .set({ status })
-        .where("id", "=", id)
-        .execute();
+      await kysely.transaction().execute(async tx=>{
+        if(status!=='active')await revokeGoogleConnectedAccount(tx,id);
+        await tx.updateTable('connected_services').set({status}).where('id','=',id).execute();
+      });
     },
 
     async updateAccountEmail(id: string, email: string): Promise<void> {
@@ -783,6 +827,28 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
         .execute();
     },
 
+    async listCustomMcpDiagnostics(userId) {
+      const result = await sql<McpServerDiagnostics & { id: string; revision: number }>`
+        SELECT s.id, d.revision, d.attempts, d.last_error AS "lastError"
+        FROM custom_mcp_servers s
+        JOIN custom_mcp_retry_diagnostics d ON d.server_id = s.id AND d.revision = s.revision
+        WHERE s.user_id = ${userId}
+        ORDER BY s.id LIMIT 100
+      `.execute(kysely);
+      return new Map(result.rows.map(({ id, ...data }) => [id, data]));
+    },
+
+    async recordCustomMcpDiagnostics(userId, id, data) {
+      await sql`
+        INSERT INTO custom_mcp_retry_diagnostics (server_id, revision, attempts, last_error)
+        SELECT id, revision, ${data.attempts}, ${data.lastError}
+        FROM custom_mcp_servers WHERE id = ${id} AND user_id = ${userId} AND revision = ${data.revision}
+        ON CONFLICT (server_id) DO UPDATE SET revision = excluded.revision,
+          attempts = excluded.attempts, last_error = excluded.last_error
+        WHERE custom_mcp_retry_diagnostics.revision <= excluded.revision
+      `.execute(kysely);
+    },
+
     async getCustomMcpServerForBroker(id: string, userId: string): Promise<CustomMcpServerBrokerRow | null> {
       return await kysely
         .selectFrom("custom_mcp_servers")
@@ -904,6 +970,8 @@ export function createPlatformDb(opts: string | { dialect: any; now?: () => Date
     },
 
     async destroy(): Promise<void> {
+      await googleData.close();
+      await pipedreamGmailAttempts.shutdown();
       await kysely.destroy();
       if (pool) {
         await pool.end();

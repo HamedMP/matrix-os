@@ -107,9 +107,16 @@ describe("WebDesktopSurface", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Focus Terminal" }));
     expect(onActivateWindow).toHaveBeenCalledWith("terminal-window");
+
+    // Copy pass (visual-copy-desktop.md #2): names wrap to two lines, full name on hover.
+    const whiteboard = screen.getByRole("button", { name: "Whiteboard" });
+    const label = [...whiteboard.querySelectorAll("span")].find((span) => span.textContent === "Whiteboard")!;
+    expect(label.className).toContain("line-clamp-2");
+    expect(label.className).not.toContain("truncate");
+    expect(whiteboard.getAttribute("title")).toBe("Whiteboard");
   });
 
-  it("removes a configured Desktop icon from its context menu", () => {
+  it("removes a configured Desktop icon from its context menu", async () => {
     const onRemoveDesktopIcon = vi.fn();
     render(
       <WebDesktopSurface
@@ -131,7 +138,7 @@ describe("WebDesktopSurface", () => {
     );
 
     fireEvent.contextMenu(screen.getByRole("button", { name: "Chat" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Remove Chat from Desktop" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove Chat from Desktop" }));
     expect(onRemoveDesktopIcon).toHaveBeenCalledWith("__chat__");
   });
 
@@ -327,49 +334,39 @@ describe("WebDesktopSurface", () => {
     });
   });
 
-  it("shows an app in the top bar only while that window is fullscreen", () => {
+  it("keeps maximized apps in Workspace tabs and provides a restore action for each", () => {
+    const onActivateWindow = vi.fn();
     const onToggleFullscreen = vi.fn();
-    const { rerender } = render(
-      <WebDesktopSurface
-        apps={apps}
-        windows={windows}
-        fullscreenWindowId={null}
-        launcherOpen={false}
-        onOpenApp={vi.fn()}
-        onOpenLauncher={vi.fn()}
-        onOpenSettings={vi.fn()}
-        onActivateWindow={vi.fn()}
-        onCloseWindow={vi.fn()}
-        onShowDesktop={vi.fn()}
-        onToggleFullscreen={onToggleFullscreen}
-      />,
-    );
+    const chat = { ...windows[0]!, id: "chat-window", title: "Chat", path: "__chat__" };
+    const files = { ...windows[0]!, id: "files-window", title: "Files", path: "__file-browser__" };
+    const props = {
+      apps,
+      windows: [chat, files, ...windows],
+      desktopMaximizedWindowIds: [chat.id, files.id],
+      launcherOpen: false,
+      onOpenApp: vi.fn(),
+      onOpenLauncher: vi.fn(),
+      onOpenSettings: vi.fn(),
+      onActivateWindow,
+      onCloseWindow: vi.fn(),
+      onShowDesktop: vi.fn(),
+      onToggleFullscreen,
+    };
+    const { rerender } = render(<WebDesktopSurface {...props} fullscreenWindowId={files.id} />);
 
+    const chatTab = screen.getByRole("tab", { name: "Chat", selected: false });
+    expect(screen.getByRole("tab", { name: "Files", selected: true })).toBeTruthy();
     expect(screen.queryByRole("tab", { name: "Terminal" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Focus Terminal" })).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Running apps" })).toBeNull();
+    fireEvent.click(chatTab);
+    expect(onActivateWindow).toHaveBeenCalledWith(chat.id);
+    fireEvent.click(screen.getByRole("button", { name: "Restore Chat as window" }));
+    expect(onToggleFullscreen).toHaveBeenCalledWith(chat.id);
 
-    rerender(
-      <WebDesktopSurface
-        apps={apps}
-        windows={windows}
-        fullscreenWindowId="terminal-window"
-        launcherOpen={false}
-        onOpenApp={vi.fn()}
-        onOpenLauncher={vi.fn()}
-        onOpenSettings={vi.fn()}
-        onActivateWindow={vi.fn()}
-        onCloseWindow={vi.fn()}
-        onShowDesktop={vi.fn()}
-        onToggleFullscreen={onToggleFullscreen}
-      />,
-    );
-
-    expect(screen.getByRole("tab", { name: "Terminal" })).toBeTruthy();
-    // The launch bar hides while the app is maximized; the header tab takes its place.
-    expect(screen.queryByRole("button", { name: "Focus Terminal" })).toBeNull();
-
-    fireEvent.doubleClick(screen.getByRole("tab", { name: "Terminal" }));
-    expect(onToggleFullscreen).toHaveBeenCalledWith("terminal-window");
+    rerender(<WebDesktopSurface {...props} fullscreenWindowId={null} />);
+    expect(screen.getByRole("tab", { name: "Desktop", selected: true })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Files", selected: false })).toBeTruthy();
+    expect(screen.getByRole("navigation", { name: "Running apps" })).toBeTruthy();
   });
 
   it("shows the desktop and exposes open-window previews from the header", () => {
@@ -409,7 +406,7 @@ describe("WebDesktopSurface", () => {
   });
 });
 
-it("keeps a saved moved-app placement visible and launches its manifest identity without changing its owner coordinates", () => {
+it("keeps a saved moved-app placement visible and launches its manifest identity without changing its owner coordinates", async () => {
   const onOpenApp = vi.fn(); const onRemoveDesktopIcon = vi.fn();
   render(<WebDesktopSurface apps={[{ name: "Folio", path: "apps/folio/index.html", ownerPath: "apps/finance/ledger/index.html" } as typeof apps[number]]}
     windows={[]} fullscreenWindowId={null} launcherOpen={false}
@@ -421,7 +418,7 @@ it("keeps a saved moved-app placement visible and launches its manifest identity
   fireEvent.doubleClick(icon);
   expect(onOpenApp).toHaveBeenCalledWith("apps/folio/index.html", "Folio");
   fireEvent.contextMenu(icon);
-  fireEvent.click(screen.getByRole("menuitem", { name: "Remove Folio from Desktop" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Remove Folio from Desktop" }));
   expect(onRemoveDesktopIcon).toHaveBeenCalledWith("apps/finance/ledger/index.html");
 });
 

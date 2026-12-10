@@ -1,10 +1,19 @@
 // The "+" choices and inline rename for This Computer terminals, as in Herdr's
 // tab bar: a plain shell or one of the known coding agents.
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Plus } from "lucide-react";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
 import type { LocalTerminalAgent } from "../../../../shared/local-terminals";
+import { invoke } from "../../lib/operator";
+
+type AgentAvailability = Record<LocalTerminalAgent, boolean>;
+
+/** Which agents This computer's login shell can start (main process, cached briefly); null when unknown. */
+async function loadLocalAgents(): Promise<AgentAvailability | null> {
+  const result = await invoke("local-terminal:agents", {});
+  return result.status === "ready" ? result.agents : null;
+}
 
 const AGENTS: Array<{ id: LocalTerminalAgent; label: string }> = [
   { id: "claude", label: "Claude Code" },
@@ -17,14 +26,30 @@ const secondaryText = { color: "var(--text-secondary, var(--color-muted-foregrou
 const itemClass = "flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[12px] outline-none hover:bg-black/5 focus-visible:ring-2 focus-visible:ring-current disabled:opacity-50";
 
 /** The "+" menu, as the app's other menus: it overlays the list and closes on any outside click or Escape. */
-export function NewLocalTerminalMenu({ creating, onCreate, compact = false }: {
+export function NewLocalTerminalMenu({ creating, onCreate, compact = false, loadAgents = loadLocalAgents }: {
   creating: boolean;
+  /** Replaced in tests. */
+  loadAgents?: () => Promise<AgentAvailability | null>;
   onCreate(launch: { agent?: LocalTerminalAgent }): void;
   /** Just the `+`, as beside a machine in the sidebar. */
   compact?: boolean;
 }) {
+  // Asked each time the menu opens, so an agent installed meanwhile shows up. Unknown keeps every agent startable.
+  const [agents, setAgents] = useState<AgentAvailability | null>(null);
+  const check = useRef(0);
+  const onOpenChange = (open: boolean) => {
+    if (!open) return;
+    const current = ++check.current;
+    loadAgents().then(
+      (value) => { if (current === check.current) setAgents(value); },
+      (error: unknown) => {
+        console.warn("[terminal-window] agent check unavailable:", error instanceof Error ? error.name : "UnknownError");
+        if (current === check.current) setAgents(null);
+      },
+    );
+  };
   return (
-    <DropdownMenu.Root>
+    <DropdownMenu.Root onOpenChange={onOpenChange}>
       <DropdownMenu.Trigger asChild>
         {compact ? (
           <button type="button" disabled={creating} aria-label="New terminal" title={creating ? "Starting…" : "New terminal"}
@@ -50,7 +75,9 @@ export function NewLocalTerminalMenu({ creating, onCreate, compact = false }: {
           <MenuChoice label="Shell" onSelect={() => onCreate({})} />
           <DropdownMenu.Separator className="my-1 h-px" style={{ background: "var(--border-subtle)" }} />
           {AGENTS.map((agent) => (
-            <MenuChoice key={agent.id} label={agent.label} onSelect={() => onCreate({ agent: agent.id })} />
+            <MenuChoice key={agent.id} label={agent.label} onSelect={() => onCreate({ agent: agent.id })}
+              status={agents ? (agents[agent.id] ? "Installed" : "Not found in your shell") : undefined}
+              disabled={agents ? !agents[agent.id] : false} />
           ))}
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
@@ -58,14 +85,19 @@ export function NewLocalTerminalMenu({ creating, onCreate, compact = false }: {
   );
 }
 
-function MenuChoice({ label, onSelect }: { label: string; onSelect(): void }) {
+function MenuChoice({ label, onSelect, status, disabled = false }: { label: string; onSelect(): void; status?: string; disabled?: boolean }) {
+  const statusId = useId();
   return (
     <DropdownMenu.Item
       onSelect={onSelect}
-      className="flex cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-[12px] outline-none data-[highlighted]:bg-[var(--bg-hover)]"
+      disabled={disabled}
+      aria-label={label}
+      aria-describedby={status ? statusId : undefined}
+      className="flex cursor-default flex-col items-start rounded-md px-2.5 py-1.5 text-[12px] outline-none data-[highlighted]:bg-[var(--bg-hover)] data-[disabled]:opacity-60"
       style={{ color: "var(--text-primary)" }}
     >
-      {label}
+      <span>{label}</span>
+      {status && <span id={statusId} className="text-[11px]" style={secondaryText}>{status}</span>}
     </DropdownMenu.Item>
   );
 }

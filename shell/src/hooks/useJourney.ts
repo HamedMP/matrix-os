@@ -27,6 +27,7 @@ export type JourneyActionKind =
   | "none";
 
 export interface JourneyState {
+  ownHostSetup?: true;
   phase: JourneyPhase;
   detail: string;
   nextAction: { kind: JourneyActionKind; url?: string };

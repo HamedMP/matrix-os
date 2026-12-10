@@ -14,7 +14,7 @@ export function createInitialChatAdapters(options:{
 }):CanonicalChatProviderAdapter[] {
   const shared=options.sharedBrowser?{sharedBrowser:options.sharedBrowser,sharedBrowserGatewayPort:options.gatewayPort}:{};
   return[
-    createKernelChatProviderAdapter({dispatcher:options.dispatcher}),
+    createKernelChatProviderAdapter({dispatcher:options.dispatcher,homePath:options.homePath}),
     createHermesChatProviderAdapter({homePath:options.homePath,toolOutputKey:options.toolOutputKey,
       ...(options.routineCli?{routineCli:options.routineCli}:{}),
       ...(options.jev?{jev:options.jev}:{}),...shared}),

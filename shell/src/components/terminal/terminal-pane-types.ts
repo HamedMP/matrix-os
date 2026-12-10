@@ -1,23 +1,31 @@
 import type { Theme } from "@/hooks/useTheme";
 import type { TerminalCompatMode } from "@/stores/terminal-store";
+import type { XtermThemeOptions } from "@matrix-os/terminal-themes";
+
+export type TerminalPaneOwnership = "observe-first";
 
 export interface TerminalPaneProps {
   paneId: string;
   cwd: string;
   theme: Theme;
+  paneTheme?: XtermThemeOptions;
   isFocused: boolean;
   focusRequestId?: number;
   sessionId?: string;
+  chatId?: string;
   claudeMode?: boolean;
   startupCommand?: string;
   compatMode?: TerminalCompatMode;
   onFocus?: (paneId: string) => void;
   onSessionAttached?: (paneId: string, sessionId: string) => void;
+  /** The server said this terminal is gone for good (session_not_found); the pane stopped reconnecting. */
+  onSessionEnded?: (sessionId: string) => void;
   isClosing?: boolean;
   shouldCacheOnUnmount?: (paneId: string) => boolean;
   shouldDestroyOnUnmount?: (paneId: string) => boolean | string;
   allowRemoteResize?: boolean;
   suppressNativeKeyboard?: boolean;
+  ownership?: TerminalPaneOwnership;
   /**
    * The CSS transform scale applied to the canvas ancestor. When the canvas is
    * zoomed via `transform: scale(z)`, xterm's mouse-to-cell mapping breaks

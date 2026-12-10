@@ -136,14 +136,20 @@ describe("AppLauncher", () => {
     expect(await screen.findByText("Loading shared apps…")).toBeTruthy();
   });
 
-  it("offers shared discovery Retry when there are no installed apps", async () => {
+  it("recovers shared discovery on Retry when there are no installed apps", async () => {
     clearDesktopApps();seedDesktopApps([]);
     useConnection.setState({ userId: "user_member", organizationId: "org_team", organizationStatus: "member" });
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 503 })));
+    const fetchDirectory = vi.fn(async () => new Response("{}", { status: 503 }));
+    vi.stubGlobal("fetch", fetchDirectory);
     render(<AppLauncher />);
-    expect(await screen.findByText("Shared apps are unavailable.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(await screen.findByText("Shared apps unavailable")).toBeTruthy();
+    fetchDirectory.mockImplementation(async () => Response.json({ items: [] }));
+    fetchDirectory.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(fetchDirectory).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByText("Loading shared apps…")).toBeNull());
+    expect(screen.queryByText("Shared apps unavailable")).toBeNull();
   });
 
   it("falls back to slug names and skips invalid app rows", async () => {
@@ -172,6 +178,29 @@ describe("AppLauncher", () => {
     expect(screen.getByRole("button", { name: /chat/i })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /blank/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /missing slug/i })).toBeNull();
+  });
+
+  // Copy P1 (bugs/visual-copy-studio-shell.md #3): tiles cut names to "Expense Track…". Names wrap to two lines
+  // and the full name shows on hover.
+  it("wraps long app names to two lines with the full name on hover", async () => {
+    useConnection.setState({
+      status: "signed-in",
+      handle: "operator",
+      platformHost: "https://platform.test",
+      runtimeSlot: "primary",
+      api: {
+        forRuntime() { return this; },
+        get: vi.fn().mockResolvedValue({ apps: [{ slug: "expense", name: "Expense Tracker Pro" }] }),
+      } as never,
+    });
+    clearDesktopApps();
+
+    render(<AppLauncher presentation="surface" />);
+
+    const label = await screen.findByTitle("Expense Tracker Pro");
+    expect(label.textContent).toContain("Expense Tracker Pro");
+    expect(label.className).toContain("line-clamp-2");
+    expect(label.className).not.toContain("truncate");
   });
 
   it("offers no standalone app share: projects are the only live-shareable resource", async () => {

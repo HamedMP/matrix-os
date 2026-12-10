@@ -16,6 +16,7 @@ export async function migrateFundedProbeCache(db: PlatformMigrationExecutor): Pr
   `.execute(db);
   await sql`
     ALTER TABLE ai_funded_model_probe_cache
+      ADD COLUMN IF NOT EXISTS bedrock_route_fingerprint TEXT CHECK (bedrock_route_fingerprint ~ '^[a-f0-9]{64}$'),
       ADD COLUMN IF NOT EXISTS regular_after_ms BIGINT NOT NULL DEFAULT 0 CHECK (regular_after_ms >= 0),
       ADD COLUMN IF NOT EXISTS failure_streak INTEGER NOT NULL DEFAULT 0 CHECK (failure_streak BETWEEN 0 AND 3),
       DROP CONSTRAINT IF EXISTS ai_funded_model_probe_cache_check,

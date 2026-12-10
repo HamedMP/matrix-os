@@ -1,6 +1,11 @@
 import { APP_GENERATE_CHANNEL, AppGenerateContextSchema, APP_AI_CHANNEL, CollaborationSafeErrorCodeSchema, MAX_APP_DATABASE_REPLY_BYTES, MAX_APP_DATABASE_REQUEST_BYTES, MAX_APP_RESPONSE_CHUNKS, AppAiInputSchema, AppCapabilityInputSchema, type AppCapabilityInput, type AppAiInput } from "@matrix-os/contracts";
 import type { IpcMain, IpcMainInvokeEvent } from "electron";
 import { registerNativeAppCapabilityIpc } from "./native-app-capabilities";
+import { registerNativeAppFilesIpc, type NativeAppFilesRequester } from "./native-app-files";
+import { registerNativeAppOfficeHomeIpc, type NativeAppOfficeHomeRequester } from "./native-app-office-home";
+import { registerNativeAppDataIpc, type NativeAppDataRequester } from "./native-app-data";
+import type { NativeAppDataChangeStream } from "./native-app-data-changes";
+import { APP_DATA_CHANGE_CHANNEL, AppDataChangeSchema, isAppDataChangeForIdentity } from "@matrix-os/contracts/app-data";
 export { createNativeAppAiRequester } from "./native-app-ai";
 import { z } from "zod/v4";
 import { nativeBrowserProduct } from "../../shared/browser-products";
@@ -16,7 +21,7 @@ import {
   NATIVE_APP_COLLABORATION_CHANNEL, NATIVE_COLLABORATION_ERROR_KEY, NativeAppCollaborationError, NativeAppCollaborationRequestSchema,
   NativeAppCollaborationStateSchema, type NativeAppCollaborationRequest,
 } from "../../shared/native-app-collaboration";
-import { CollaborationAppActionResponseSchema, CollaborativeAppQueryResponseSchema } from "@matrix-os/contracts";
+import { CollaborationAppActionResponseSchema, CollaborativeAppQueryResponseSchema, parseSettingsConnectLink, type SettingsConnectLink } from "@matrix-os/contracts";
 
 import {
   NATIVE_APP_GATEWAY_CHANNEL,
@@ -70,23 +75,32 @@ function isSafeAppIdentity(value: string): boolean {
 
 interface NativeAppBridgeOptions {
   authGeneration: () => number;
-  generate: (app: string, context: string) => void;
+  /** `isCurrent` reports whether the same registered app document, under the same session, still asks. */
+  generate: (app: string, context: string, isCurrent: () => boolean) => void | Promise<void>;
   aiRequest: (slug: string, input: AppAiInput, signal?: AbortSignal) => Promise<unknown>;
   capabilityRequest?: (app: string, input: AppCapabilityInput, signal?: AbortSignal) => Promise<unknown>;
   aiRoutesRequest?: (app: string, signal?: AbortSignal) => Promise<unknown>;
+  filesRequest?: NativeAppFilesRequester;
+  officeHomeRequest?: NativeAppOfficeHomeRequester;
+  dataRequest?: NativeAppDataRequester;
+  /** The gateway `data:change` subscription, held open while any app view is registered. */
+  dataChanges?: NativeAppDataChangeStream;
   request: (slug: string, query: NativeAppQuery) => Promise<unknown>;
   collaborationRequest?: (slug: string, request: NativeAppCollaborationRequest) => Promise<unknown>;
   gatewayRequest: (slug: string, request: NativeAppGatewayRequest, routeSlug?: string) => Promise<unknown>;
   gatewayOrigin: () => string;
   resolveApp?: (request: NativeAppOpenRequest) => Promise<NativeAppOpenTarget>;
-  openApp?: (app: NativeAppOpenTarget) => void;
-  openChat?: (request: NativeAppOpenChatRequest, signal: AbortSignal) => Promise<void>;
+  openApp?: (app: NativeAppOpenTarget, isCurrent: () => boolean) => void | Promise<void>;
+  /** D29: Settings › Connect Apps with a service, the only Settings link an app may open. */
+  openSettings?: (link: SettingsConnectLink, isCurrent: () => boolean) => void | Promise<void>;
+  openChat?: (request: NativeAppOpenChatRequest, signal: AbortSignal, isCurrent: () => boolean) => Promise<void>;
   maxSenders?: number;
   getSenderLifecycle?: (senderId: number) => NativeAppDocumentLifecycle | undefined;
 }
 
 interface NativeAppDocumentLifecycle {
   isDestroyed(): boolean;
+  send?(channel: string, payload: unknown): void;
   on(event: "did-start-navigation", listener: (details: { isMainFrame: boolean; isSameDocument: boolean }) => void): unknown;
   on(event: "destroyed", listener: () => void): unknown;
   removeListener(event: "did-start-navigation", listener: (details: { isMainFrame: boolean; isSameDocument: boolean }) => void): unknown;
@@ -323,7 +337,7 @@ export class NativeAppBridge {
     ) {
       throw new Error("invalid app bridge identity");
     }
-    this.unregister(senderId);
+    this.removeSender(senderId);
     const lifetime = this.options.getSenderLifecycle?.(senderId);
     if (this.options.getSenderLifecycle && (!lifetime || lifetime.isDestroyed())) throw new Error("App document is unavailable");
     const identity: NativeAppRegistration = { appIdentity, routeSlug, gatewayOrigin: new URL(this.options.gatewayOrigin()).origin, authGeneration: this.options.authGeneration(), controller: new AbortController(), openWindow: 0, openCount: 0 };
@@ -350,19 +364,54 @@ export class NativeAppBridge {
     while (this.senders.size > this.maxSenders) {
       const oldest = this.senders.keys().next().value as number | undefined;
       if (oldest === undefined) break;
-      this.unregister(oldest);
+      this.removeSender(oldest);
     }
+    this.syncDataChanges();
   }
 
   unregister(senderId: number): void {
+    this.removeSender(senderId);
+    this.syncDataChanges();
+  }
+
+  clear(): void {
+    for (const senderId of this.senders.keys()) this.removeSender(senderId);
+    this.syncDataChanges();
+  }
+
+  private removeSender(senderId: number): void {
     const identity = this.senders.get(senderId);
     identity?.controller.abort();
     identity?.dispose?.();
     this.senders.delete(senderId);
   }
 
-  clear(): void {
-    for (const senderId of this.senders.keys()) this.unregister(senderId);
+  /** Keeps the change subscription open, for the current sign-in, exactly while app views exist. */
+  private syncDataChanges(): void {
+    const session = this.senders.size > 0 ? `${this.options.authGeneration()}|${this.options.gatewayOrigin()}` : null;
+    this.options.dataChanges?.update(session, (change) => this.publishDataChange(change));
+  }
+
+  /**
+   * Sends a gateway `data:change` to every current view of the changed app,
+   * named by its own identity as the web shell does. One failed view does not
+   * stop delivery to the rest.
+   */
+  publishDataChange(rawChange: unknown): void {
+    const change = AppDataChangeSchema.safeParse(rawChange);
+    if (!change.success) return;
+    const generation = this.options.authGeneration();
+    const origin = new URL(this.options.gatewayOrigin()).origin;
+    for (const [senderId, identity] of this.senders) {
+      if (identity.authGeneration !== generation || identity.gatewayOrigin !== origin) continue;
+      if (!isAppDataChangeForIdentity(identity.appIdentity, change.data.app)) continue;
+      const view = this.options.getSenderLifecycle?.(senderId);
+      if (!view?.send || view.isDestroyed()) continue;
+      try { view.send(APP_DATA_CHANGE_CHANNEL, { app: identity.appIdentity, key: change.data.key }); }
+      catch (error: unknown) {
+        console.warn("[native-app-bridge] data change delivery failed", error instanceof Error ? error.name : "UnknownError");
+      }
+    }
   }
 
   async query(sender: NativeAppSender, rawQuery: unknown): Promise<unknown> {
@@ -442,9 +491,13 @@ export class NativeAppBridge {
     } finally { this.pendingCapabilities--; }
   }
 
-  generate(sender: NativeAppSender, rawContext: unknown): void {
+  /** Validation and rate limits fail synchronously; delivery may wait for a reopened main window. */
+  generate(sender: NativeAppSender, rawContext: unknown): void | Promise<void> {
     const identity = this.senders.get(sender.id);
-    if (!identity || identity.authGeneration !== this.options.authGeneration() || !isSenderAtApp(sender, this.options.gatewayOrigin(), identity.routeSlug)) {
+    const authorized = () => !!identity && this.senders.get(sender.id) === identity
+      && identity.authGeneration === this.options.authGeneration()
+      && isSenderAtApp(sender, this.options.gatewayOrigin(), identity.routeSlug);
+    if (!identity || !authorized()) {
       throw new Error("not authorized");
     }
     const context = AppGenerateContextSchema.parse(rawContext);
@@ -452,12 +505,12 @@ export class NativeAppBridge {
     if (now - this.generateWindow >= 60_000) { this.generateWindow = now; this.generateCount = 0; }
     if (this.generateCount >= 10) throw new Error("App task rate limit exceeded");
     this.generateCount++;
-    this.options.generate(identity.appIdentity, context);
+    return this.options.generate(identity.appIdentity, context, authorized);
   }
 
   async openApp(sender: NativeAppSender, rawRequest: unknown): Promise<void> {
     const identity = this.senders.get(sender.id);
-    const authorized = () => identity && this.senders.get(sender.id) === identity
+    const authorized = () => !!identity && this.senders.get(sender.id) === identity
       && identity.authGeneration === this.options.authGeneration()
       && isSenderAtApp(sender, this.options.gatewayOrigin(), identity.routeSlug);
     if (!identity || !authorized()) throw new Error("not authorized");
@@ -469,6 +522,12 @@ export class NativeAppBridge {
     identity.openCount++;
     this.pendingOpens++;
     try {
+      const settings = parseSettingsConnectLink(request.path);
+      if (settings) {
+        if (!this.options.openSettings) throw new Error("Settings navigation is unavailable");
+        await this.options.openSettings(settings, authorized);
+        return;
+      }
       const productIdentity = request.path === "matrix-app:matrix-browser" ? "matrix-browser"
         : request.path === "matrix-app:matrix-cloud-desktop" ? "matrix-cloud-desktop" : null;
       const product = productIdentity && nativeBrowserProduct(identity.appIdentity, identity.routeSlug)
@@ -477,7 +536,7 @@ export class NativeAppBridge {
         ? { slug: "browser-lab", appIdentity: productIdentity, name: product.name }
         : await this.options.resolveApp(request));
       if (!authorized()) throw new Error("not authorized");
-      this.options.openApp(app);
+      await this.options.openApp(app, authorized);
     } finally {
       this.pendingOpens--;
     }
@@ -485,7 +544,7 @@ export class NativeAppBridge {
 
   async openChat(sender: NativeAppSender, rawRequest: unknown): Promise<void> {
     const identity = this.senders.get(sender.id);
-    const authorized = () => identity && this.senders.get(sender.id) === identity
+    const authorized = () => !!identity && this.senders.get(sender.id) === identity
       && identity.authGeneration === this.options.authGeneration()
       && isSenderAtApp(sender, this.options.gatewayOrigin(), identity.routeSlug);
     if (!identity || !authorized()) throw new Error("not authorized");
@@ -497,7 +556,7 @@ export class NativeAppBridge {
     identity.openCount++;
     this.pendingChatOpens++;
     try {
-      await this.options.openChat(request, identity.controller.signal);
+      await this.options.openChat(request, identity.controller.signal, authorized);
       if (!authorized()) throw new Error("not authorized");
     } finally {
       this.pendingChatOpens--;
@@ -524,6 +583,9 @@ export class NativeAppBridge {
         aiRoutes: (sender) => this.aiRoutes(sender),
       });
     }
+    if (this.options.filesRequest) registerNativeAppFilesIpc(ipcMain, this.options.filesRequest, (sender) => this.authorizeCapability(sender));
+    if (this.options.officeHomeRequest) registerNativeAppOfficeHomeIpc(ipcMain, this.options.officeHomeRequest, (sender) => this.authorizeCapability(sender));
+    if (this.options.dataRequest) registerNativeAppDataIpc(ipcMain, this.options.dataRequest, (sender) => this.authorizeCapability(sender));
     if (this.options.resolveApp || this.options.openApp) {
       if (!this.options.resolveApp || !this.options.openApp) throw new Error("App launch dependencies are required");
       ipcMain.handle(NATIVE_APP_OPEN_CHANNEL, async (event: IpcMainInvokeEvent, rawRequest: unknown) => {
@@ -555,10 +617,13 @@ export class NativeAppBridge {
         }
       });
     }
-    ipcMain.handle(APP_GENERATE_CHANNEL, (event: IpcMainInvokeEvent, rawContext: unknown) => {
+    ipcMain.handle(APP_GENERATE_CHANNEL, async (event: IpcMainInvokeEvent, rawContext: unknown) => {
       try {
         if (event.senderFrame !== event.sender.mainFrame) throw new Error("not authorized");
-        this.generate({ id: event.sender.id, url: event.sender.getURL() }, rawContext);
+        await this.generate({ id: event.sender.id, get url() {
+          if (event.senderFrame !== event.sender.mainFrame || event.sender.isDestroyed()) return "";
+          return event.sender.getURL();
+        } }, rawContext);
         return { ok: true };
       } catch (error) {
         console.warn("[native-app-bridge] task failed:", error instanceof Error ? error.name : "UnknownError");

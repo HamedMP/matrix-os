@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Root-only customer Browser lifecycle. Preview admission remains separate."""
 import base64
+import errno
 import fcntl
 import grp
 import hashlib
@@ -41,6 +42,49 @@ def viewer_location(source):
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, request, fp, code, message, headers, newurl):
         raise ValueError('Browser health redirects are forbidden')
+
+
+# A nominal 2 GiB machine: the kernel reserves part of RAM, so MemTotal reads
+# below 2 GiB (a 2048 MiB Cloud Hypervisor guest, the free metal shape, reports
+# about 1.9 GiB and grows through virtio-mem under pressure). Refuse only
+# machines clearly smaller than 2 GiB.
+# KasmVNC links against the distribution's libraries, so each release has its own package.
+KASM_PACKAGES = {
+    '24.04': ('v1.5.0/kasmvncserver_noble_1.5.0_amd64.deb', 'f599fe02e2175b9817b6165f74a5d2bebdc73118dde9181ba3410963bed7ae1e'),
+    '26.04': ('v1.5.2/kasmvncserver_ubuntu_resolute_1.5.2_amd64.deb', 'caaae8b563570cabed436914187b961f7b563f9e4473e3bb3b09d99e0fd3348d'),
+}
+MIN_MEMORY_KB = 1792 * 1024
+# Our own ValueError messages are fixed sentences; library ValueErrors can carry
+# input values, so only messages of this shape are logged.
+SAFE_REASON = re.compile(r'[A-Z][A-Za-z0-9 ;,()/.-]{0,160}')
+
+
+def program_name(command):
+    """The program's basename only: arguments (URLs, tokens) are never logged."""
+    if isinstance(command, (list, tuple)):
+        command = command[0] if command else ''
+    if isinstance(command, bytes):
+        command = command.decode('utf-8', 'replace')
+    if not isinstance(command, str):
+        return ''
+    words = command.split()
+    name = PurePosixPath(words[0]).name if words else ''
+    return name if re.fullmatch(r'[A-Za-z0-9._+-]{1,64}', name) else ''
+
+
+def failure_reason(error):
+    """A specific reason for the journal that never includes user data, paths or secrets."""
+    name = type(error).__name__
+    if isinstance(error, subprocess.CalledProcessError):
+        return ' '.join(part for part in (name, program_name(error.cmd), f'exit {error.returncode}') if part)
+    if isinstance(error, subprocess.TimeoutExpired):
+        return ' '.join(part for part in (name, program_name(error.cmd)) if part)
+    if isinstance(error, OSError):
+        return f'{name} {errno.errorcode.get(error.errno, "")}'.strip()
+    if type(error) is ValueError and len(error.args) == 1 and isinstance(error.args[0], str) \
+            and 'Browser' in error.args[0] and SAFE_REASON.fullmatch(error.args[0]):
+        return error.args[0]
+    return name
 
 
 class Runtime:
@@ -202,7 +246,8 @@ class Runtime:
         values = {}
         for line in text.splitlines():
             if line.startswith(('MATRIX_MACHINE_ID=', 'MATRIX_HANDLE=', 'MATRIX_RUNTIME_SLOT=', 'MATRIX_CLERK_USER_ID=',
-                                'MATRIX_USER_ID=', 'MATRIX_BROWSER_LAB=', 'MATRIX_BROWSER_LAB_VIEWER_AUTH=', 'MATRIX_BROWSER_DEV_SETUP=')):
+                                'MATRIX_USER_ID=', 'MATRIX_BROWSER_LAB=', 'MATRIX_BROWSER_LAB_VIEWER_AUTH=', 'MATRIX_BROWSER_DEV_SETUP=',
+                                'MATRIX_SELF_HOSTED=', 'MATRIX_BROWSER_ACCOUNT=', 'MATRIX_SUBSTRATE=')):
                 key, value = line.split('=', 1)
                 if key in values:
                     raise ValueError('Duplicate Browser host configuration')
@@ -211,14 +256,89 @@ class Runtime:
         # A root-owned journal can still be rolled back after the opt-in is withdrawn.
         eligible_slot = slot == 'primary' or (slot == 'dev'
             and (recovering_activation or values.get('MATRIX_BROWSER_DEV_SETUP') == 'true'))
-        if (not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', values.get('MATRIX_MACHINE_ID', ''))
+        # Self-host (spec 2701) has no Clerk or platform machine id; the installer writes
+        # self-host-<handle> for both. The flag must be exact and the Clerk shape is then refused.
+        self_hosted = 'MATRIX_SELF_HOSTED' in values
+        # Spec 2707: a connected self-hosted computer carries its platform machine id, Clerk
+        # owner and owned-<8 hex> slot instead, and only with the exact owned substrate.
+        connected = self_hosted and values.get('MATRIX_SUBSTRATE') == 'owned'
+        if values.get('MATRIX_SUBSTRATE') == 'owned' and not connected:
+            raise ValueError('Customer Browser requires bound owner identity')
+        standalone = self_hosted and not connected
+        machine_pattern = r'self-host-[A-Za-z0-9_-]{1,64}' if standalone else r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+        owner_pattern = r'self-host-[A-Za-z0-9_-]{1,64}' if standalone else r'user_[A-Za-z0-9]{1,128}'
+        if connected:
+            eligible_slot = re.fullmatch(r'owned-[0-9a-f]{8}', slot or '') is not None
+        if ((self_hosted and (values['MATRIX_SELF_HOSTED'] != '1' or (standalone and slot != 'primary')))
+            or not re.fullmatch(machine_pattern, values.get('MATRIX_MACHINE_ID', ''))
             or not re.fullmatch(r'[a-z][a-z0-9-]{0,62}', values.get('MATRIX_HANDLE', ''))
             or values['MATRIX_HANDLE'].startswith(('pv-', 'pr-')) or not eligible_slot
-            or not re.fullmatch(r'user_[A-Za-z0-9]{1,128}', values.get('MATRIX_CLERK_USER_ID', ''))
+            or not re.fullmatch(owner_pattern, values.get('MATRIX_CLERK_USER_ID', ''))
             or values.get('MATRIX_USER_ID', values.get('MATRIX_CLERK_USER_ID')) != values.get('MATRIX_CLERK_USER_ID')
             or values.get('MATRIX_BROWSER_LAB', 'true') not in ('true', 'false')):
             raise ValueError('Customer Browser requires bound owner identity')
         return text, values
+
+    def browser_account(self, values):
+        """The account every native Browser unit runs as. Managed hosts keep matrix;
+        a self-host install names a dedicated account that must hold neither the
+        matrix group (host.env, postgres.env) nor the docker group (root)."""
+        name = values.get('MATRIX_BROWSER_ACCOUNT', 'matrix')
+        if not re.fullmatch(r'[a-z_][a-z0-9_-]{0,31}', name) or name == 'root':
+            raise ValueError('Invalid Browser account')
+        if name == 'matrix':
+            return name, None
+        owner = pwd.getpwnam(name)
+        if owner.pw_uid == 0 or not re.fullmatch(r'/[A-Za-z0-9._/-]{1,200}', owner.pw_dir) or '..' in Path(owner.pw_dir).parts:
+            raise ValueError('Unsafe Browser account')
+        for group in ('matrix', 'docker'):
+            try:
+                entry = grp.getgrnam(group)
+            except KeyError:
+                continue
+            if owner.pw_gid == entry.gr_gid or name in entry.gr_mem:
+                raise ValueError('Browser account must not hold Matrix or Docker access')
+        return name, owner
+
+    def regroup(self, path, gid):
+        """Give a root-owned 0640 file to a group, never following a link or touching contents."""
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != self.uid or info.st_nlink != 1:
+                raise ValueError('Unsafe Browser credential file')
+            if info.st_gid != gid and os.getuid() == 0:
+                os.fchown(descriptor, -1, gid)
+            if stat.S_IMODE(info.st_mode) != 0o640:
+                os.fchmod(descriptor, 0o640)
+        finally:
+            os.close(descriptor)
+
+    def account_units(self, files, name, owner, profile):
+        """Payload units name the matrix account; a dedicated account replaces it exactly."""
+        if name == 'matrix':
+            return files
+        group = grp.getgrgid(owner.pw_gid).gr_name
+        if not re.fullmatch(r'[a-z_][a-z0-9_-]{0,31}', group):
+            raise ValueError('Invalid Browser account group')
+        result = dict(files)
+        for unit in self.service_names:
+            content = result[unit]
+            if content.count('User=matrix\nGroup=matrix\n') != 1:
+                raise ValueError('Unexpected Browser unit account')
+            account = f'User={name}\nGroup={group}\n'
+            if unit == 'matrix-browser-lab.service':
+                # The supervisor's native helpers accept this profile and open this home.
+                home = owner.pw_dir.rstrip('/')
+                account += (f'Environment=MATRIX_BROWSER_CHROME_PROFILE={profile}\n'
+                            f'Environment=MATRIX_BROWSER_HOME={home}\nEnvironment=MATRIX_BROWSER_WORKDIR={home}\n'
+                            f'Environment=MATRIX_BROWSER_AGENT_SOCKET_DIR={home}/.cache/matrix-browser-lab-agent\n')
+            content = content.replace('User=matrix\nGroup=matrix\n', account)
+            content = content.replace('/home/matrix/.local/share/matrix-browser-lab/chrome', profile)
+            if '/home/matrix' in content:
+                raise ValueError('Unexpected Browser unit path')
+            result[unit] = content
+        return result
 
     def enable_environment(self):
         text, values = self.environment()
@@ -231,6 +351,9 @@ class Runtime:
     def credentials(self):
         text, values = self.environment()
         password_file, journal = self.prefix / 'viewer.passwd', self.prefix / 'credential-pending.json'
+        # The viewer (Xvnc) runs as the Browser account and reads the password through its group.
+        name, owner = self.browser_account(values)
+        password_gid = self.gid if name == 'matrix' else owner.pw_gid
         if journal.exists() or journal.is_symlink():
             pending = json.loads(self.read(journal, 32768))
             authorization = pending['authorization']
@@ -241,7 +364,7 @@ class Runtime:
                 raise ValueError('Browser credential changed during recovery')
             if password_file.exists() and self.read(password_file, 16384) != password_data:
                 raise ValueError('Browser password changed during recovery')
-            self.write(password_file, password_data, 0o640, self.gid)
+            self.write(password_file, password_data, 0o640, password_gid)
             lines = [line for line in text.splitlines() if not line.startswith('MATRIX_BROWSER_LAB_VIEWER_AUTH=')]
             self.write(self.env, '\n'.join(lines) + '\nMATRIX_BROWSER_LAB_VIEWER_AUTH="' + authorization + '"\n', 0o640, self.gid)
             self.unlink_durable(journal)
@@ -254,6 +377,8 @@ class Runtime:
             self.read(password_file, 16384)
             if not re.fullmatch(r'Basic [A-Za-z0-9+/]+={0,2}', values['MATRIX_BROWSER_LAB_VIEWER_AUTH']):
                 raise ValueError('Invalid Browser credential')
+            # The saved pair stays as it is; only its group follows the Browser account.
+            self.regroup(password_file, password_gid)
             return
         password = secrets.token_hex(32)
         temporary = self.prefix / ('.viewer.' + secrets.token_hex(12))
@@ -286,7 +411,8 @@ class Runtime:
             self.run(['/usr/bin/apt-get', 'update', '-qq'], timeout=300)
             self.run(['/usr/bin/apt-get', 'install', '-y', '--no-install-recommends', 'openbox', 'dbus-x11', 'xauth', 'x11-utils', 'xfonts-base', 'fonts-liberation', 'libnss3', 'libsecret-1-0', 'ca-certificates', 'curl', 'wmctrl', 'thunar', 'xfce4-terminal', 'xfdesktop4', 'tint2'], timeout=900)
             kasm = temporary / 'kasm.deb'
-            self.download('https://github.com/kasmtech/KasmVNC/releases/download/v1.5.0/kasmvncserver_noble_1.5.0_amd64.deb', kasm, 'f599fe02e2175b9817b6165f74a5d2bebdc73118dde9181ba3410963bed7ae1e')
+            package, checksum = KASM_PACKAGES[self.ubuntu_version()]
+            self.download('https://github.com/kasmtech/KasmVNC/releases/download/' + package, kasm, checksum)
             chrome = temporary / 'chrome.deb'
             self.download('https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb', chrome)
             self.run(['/usr/bin/apt-get', 'install', '-y', str(kasm), str(chrome)], timeout=900)
@@ -358,9 +484,20 @@ class Runtime:
 
     service_names = ('matrix-browser-lab-vnc.service', 'matrix-browser-lab-wm.service', 'matrix-browser-lab-desktop.service', 'matrix-browser-lab-panel.service', 'matrix-browser-lab-chrome.service', 'matrix-browser-lab.service')
 
+    def nginx_site(self):
+        # The self-host installer owns a separately named site; managed hosts keep theirs.
+        _, values = self.environment(recovering_activation=True)
+        return self.path('/etc/nginx/sites-available/matrix-self-host' if 'MATRIX_SELF_HOSTED' in values
+                         else '/etc/nginx/sites-available/matrix')
+
+    def test_nginx(self):
+        # Present only while matrix-nginx-switch has nginx.service run it (ENG-694).
+        bundled = self.path('/usr/local/libexec/matrix-nginx/nginx')
+        self.run([str(bundled) if bundled.exists() else '/usr/sbin/nginx', '-t'], timeout=10)
+
     def destination(self, name):
         if name == 'nginx':
-            return self.path('/etc/nginx/sites-available/matrix')
+            return self.nginx_site()
         if name == 'tint2rc':
             return self.prefix / name
         if name not in self.service_names:
@@ -406,7 +543,7 @@ class Runtime:
             else:
                 self.write(destination, base64.b64decode(value, validate=True))
         if 'nginx' in state['files']:
-            self.run(['/usr/sbin/nginx', '-t'], timeout=10)
+            self.test_nginx()
             self.run(['/usr/bin/systemctl', 'reload', 'nginx'])
         self.run(['/usr/bin/systemctl', 'daemon-reload'])
         if state['hadApp']:
@@ -438,7 +575,7 @@ class Runtime:
             for name, content in files.items():
                 self.write(self.destination(name), content)
             if 'nginx' in files:
-                self.run(['/usr/sbin/nginx', '-t'], timeout=10)
+                self.test_nginx()
                 self.run(['/usr/bin/systemctl', 'reload', 'nginx'])
             self.run(['/usr/bin/systemctl', 'daemon-reload'])
             self.run(['/usr/bin/systemctl', 'enable', '--now', *self.service_names])
@@ -469,14 +606,21 @@ class Runtime:
             shutil.rmtree(previous)
             self.sync_directory(self.prefix)
 
-    def preflight(self):
+    def ubuntu_version(self):
         release = self.path('/etc/os-release').read_text()
-        if 'ID=ubuntu\n' not in release or 'VERSION_ID="24.04"' not in release or os.uname().machine != 'x86_64':
-            raise ValueError('Browser requires Ubuntu 24.04 x86_64')
+        if 'ID=ubuntu\n' not in release:
+            return None
+        return next((version for version in KASM_PACKAGES if f'VERSION_ID="{version}"' in release), None)
+
+    def preflight(self):
+        if self.ubuntu_version() is None or os.uname().machine != 'x86_64':
+            raise ValueError('Browser requires Ubuntu 24.04 or 26.04 x86_64')
         memory = self.path('/proc/meminfo').read_text()
         match = re.search(r'^MemTotal:\s+(\d+) kB$', memory, re.M)
-        if not match or int(match.group(1)) < 2 * 1024 * 1024 or shutil.disk_usage(self.prefix).free < 2 * 1024 ** 3:
-            raise ValueError('Browser requires 2 GiB RAM and free storage')
+        if not match or int(match.group(1)) < MIN_MEMORY_KB:
+            raise ValueError('Browser requires 2 GiB RAM')
+        if shutil.disk_usage(self.prefix).free < 2 * 1024 ** 3:
+            raise ValueError('Browser requires 2 GiB free storage')
 
     def verified_archive(self):
         archive = self.bin / 'matrix-browser-runtime.tar.gz'
@@ -612,20 +756,27 @@ class Runtime:
                 pass  # Explicitly repair failed native health, retaining data.
         self.preflight()
         self.verified_archive()
-        owner = pwd.getpwnam('matrix')
-        profile = self.path('/home/matrix/.local/share/matrix-browser-lab/chrome')
-        local = self.path('/home/matrix/.local')
-        owner_local = self.path('/home/matrix/home/.local')
+        account, owner = self.browser_account(self.environment()[1])
+        if account == 'matrix':
+            owner = pwd.getpwnam('matrix')
+            profile_path = '/home/matrix/.local/share/matrix-browser-lab/chrome'
+            local = self.path('/home/matrix/.local')
+            owner_local = self.path('/home/matrix/home/.local')
+        else:
+            # A dedicated account has its own private home and no compatibility alias.
+            profile_path = owner.pw_dir.rstrip('/') + '/.local/share/matrix-browser-lab/chrome'
+            local = owner_local = None
+        profile = self.path(profile_path)
         # Customer cloud-init keeps this exact compatibility alias. Preserve the
         # established Chrome path/profile; every other symlink remains refused.
         for path in (profile, *profile.parents):
-            if path.is_symlink() and (path != local or path.readlink() != owner_local
+            if path.is_symlink() and (local is None or path != local or path.readlink() != owner_local
                     or any(parent.is_symlink() for parent in (owner_local, *owner_local.parents))):
                 raise ValueError('Unsafe Browser owner profile')
         self.dependencies()
         self.credentials()
         # Owner profile is never recursively chowned, copied, removed or reset.
-        self.run(['/usr/sbin/runuser', '-u', 'matrix', '--', '/usr/bin/mkdir', '-p', str(profile)])
+        self.run(['/usr/sbin/runuser', '-u', account, '--', '/usr/bin/mkdir', '-p', str(profile)])
         if not profile.is_dir() or profile.stat().st_uid != owner.pw_uid:
             raise ValueError('Unsafe Browser owner profile')
         with tempfile.TemporaryDirectory(prefix='.payload-', dir=self.prefix) as temporary:
@@ -636,9 +787,10 @@ class Runtime:
             files = json.loads((incoming / 'runtime-services.json').read_text())
             if set(files) != {*self.service_names, 'tint2rc'} or any(not isinstance(value, str) or len(value) > 32768 for value in files.values()):
                 raise ValueError('Invalid Browser service payload')
+            files = self.account_units(files, account, owner, profile_path)
             if json.loads(self.read(self.path('/opt/matrix/release.json'))).get('version') != version or self.installed_version() != version:
                 raise ValueError('Browser release changed during reconciliation')
-            nginx = self.path('/etc/nginx/sites-available/matrix')
+            nginx = self.nginx_site()
             files['nginx'] = viewer_location(self.read(nginx).decode())
             self.activate(incoming, files)
         self.write(self.prefix / 'installed-release', version + '\n')
@@ -671,9 +823,15 @@ def main(arguments):
         os.close(lock)
 
 
-if __name__ == '__main__':
+def run_main(arguments, entry=None):
+    """Every failure logs one safe line: no traceback, whose frames and messages
+    (KeyError, JSON decoding) can carry configuration values."""
     try:
-        main(sys.argv[1:])
-    except (ValueError, OSError, subprocess.SubprocessError) as error:
-        print('Customer Browser setup failed: ' + type(error).__name__, file=sys.stderr)
-        raise SystemExit(1)
+        (entry or main)(arguments)
+    except Exception as error:  # noqa: BLE001 - reduced to a safe reason, then exit 1
+        print('Customer Browser setup failed: ' + failure_reason(error), file=sys.stderr)
+        raise SystemExit(1) from None
+
+
+if __name__ == '__main__':
+    run_main(sys.argv[1:])

@@ -1,4 +1,4 @@
-import { Bell, ChevronRight, GitBranch } from "@renderer/lib/hugeicons";
+import { ChevronRight, GitBranch } from "@renderer/lib/hugeicons";
 import type { RuntimeSummary } from "@matrix-os/contracts";
 import { StatusDot } from "../../design/primitives";
 import { useCodingAgentWorkspace } from "../../stores/coding-agent-workspace";
@@ -19,7 +19,6 @@ const STATUS_COLOR: Record<string, string> = {
   unknown: "var(--text-tertiary)",
 };
 const DEFAULT_STATUS_COLOR = "var(--text-tertiary)";
-type NotificationPreferenceKey = "approval" | "input" | "failed" | "completed";
 
 export function InspectorEmptyState({ message }: { message: string }) {
   return (
@@ -29,66 +28,6 @@ export function InspectorEmptyState({ message }: { message: string }) {
     >
       {message}
     </p>
-  );
-}
-
-const NOTIFICATION_TOGGLES: Array<{ key: NotificationPreferenceKey; label: string; detail: string }> = [
-  { key: "approval", label: "Approval alerts", detail: "Approval-required runs" },
-  { key: "input", label: "Input request alerts", detail: "Runs waiting for a response" },
-  { key: "failed", label: "Failed run alerts", detail: "Runs that need recovery" },
-  { key: "completed", label: "Completion alerts", detail: "Runs that finish successfully" },
-];
-
-export function NotificationPreferencesPanel() {
-  const status = useCodingAgentWorkspace((s) => s.notificationPreferencesStatus);
-  const preferences = useCodingAgentWorkspace((s) => s.notificationPreferences);
-  const error = useCodingAgentWorkspace((s) => s.notificationPreferencesError);
-  const updateNotificationPreferences = useCodingAgentWorkspace((s) => s.updateNotificationPreferences);
-  const disabled = status === "loading" || status === "saving" || !preferences;
-
-  return (
-    <Section title="Notifications">
-      <div
-        className="grid gap-2 rounded-md border p-3"
-        style={{ borderColor: "var(--border-subtle)", background: "var(--bg-surface)" }}
-      >
-        {NOTIFICATION_TOGGLES.map((item) => (
-          <label
-            key={item.key}
-            className="flex min-w-0 items-center justify-between gap-3 rounded-md border px-3 py-2"
-            style={{ borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <Bell size={14} aria-hidden="true" />
-              <span className="min-w-0">
-                <span className="block truncate text-sm font-medium">{item.label}</span>
-                <span className="block truncate text-xs" style={{ color: "var(--text-tertiary)" }}>
-                  {item.detail}
-                </span>
-              </span>
-            </span>
-            <input
-              aria-label={item.label}
-              type="checkbox"
-              className="h-4 w-4 shrink-0"
-              checked={Boolean(preferences?.attentionPush[item.key])}
-              disabled={disabled}
-              onChange={(event) => {
-                if (!preferences) return;
-                void updateNotificationPreferences({
-                  attentionPush: { [item.key]: event.currentTarget.checked },
-                });
-              }}
-            />
-          </label>
-        ))}
-        {error ? (
-          <p className="text-xs" style={{ color: "var(--danger-text)" }}>
-            {error}
-          </p>
-        ) : null}
-      </div>
-    </Section>
   );
 }
 

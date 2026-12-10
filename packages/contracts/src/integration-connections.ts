@@ -4,6 +4,7 @@
 // only ever handle display-safe fields: no tokens, no scopes beyond counts,
 // no provider error text. Logo URLs are accepted only from the HTTPS catalog
 // response and remain display-only.
+import type { GmailConnectionMethod } from "./integration-marketplace.js";
 
 export const MAX_AVAILABLE_INTEGRATIONS = 200;
 export const MAX_CONNECTED_INTEGRATIONS = 200;
@@ -33,6 +34,18 @@ export interface ConnectedIntegration {
   accountEmail: string | null;
   status: string;
   connectedAt: string;
+  connectionMethod?: GmailConnectionMethod;
+}
+
+/** Missing or future transport metadata remains unknown on older client/server pairs. */
+export function parseIntegrationConnectionMethod(service: string, value: unknown): GmailConnectionMethod | undefined {
+  return service === "gmail" && (value === "matrix" || value === "pipedream") ? value : undefined;
+}
+
+export function integrationConnectionMethodLabel(service: string, value: unknown): string | undefined {
+  if (service !== "gmail") return undefined;
+  const method = parseIntegrationConnectionMethod(service, value);
+  return method === "matrix" ? "Matrix" : method === "pipedream" ? "Pipedream" : "Method unavailable";
 }
 
 // Service ids are registry slugs (e.g. "gmail", "google_calendar"). Validated
@@ -126,7 +139,9 @@ export function parseConnectedIntegrations(value: unknown): ConnectedIntegration
     const accountEmail = asTrimmedString(record.account_email, 256);
     const status = asTrimmedString(record.status, 32) ?? "active";
     const connectedAt = asTrimmedString(record.connected_at, 64) ?? "";
-    out.push({ id, service, accountLabel, accountEmail, status, connectedAt });
+    const connectionMethod = parseIntegrationConnectionMethod(service, record.connection_method);
+    out.push({ id, service, accountLabel, accountEmail, status, connectedAt,
+      ...(connectionMethod ? { connectionMethod } : {}) });
   }
   return out;
 }
@@ -139,4 +154,47 @@ export function parseConnectUrl(value: unknown): string | null {
   const url = asTrimmedString(record.url, 2048);
   if (!url || !URL.canParse(url)) return null;
   return new URL(url).protocol === "https:" ? url : null;
+}
+
+export type IntegrationConnectionSnapshot = Pick<ConnectedIntegration, "id" | "service" | "status" | "connectedAt">;
+
+/** Compare the same account against its pre-consent snapshot; reauthorization keeps its ID. */
+export function hasCompletedIntegrationConnection(
+  previous: readonly IntegrationConnectionSnapshot[],
+  service: string,
+  current: readonly IntegrationConnectionSnapshot[],
+): boolean {
+  return current.some(connection => {
+    if (connection.service !== service || connection.status !== "active") return false;
+    const before = previous.find(item => item.id === connection.id);
+    if (!before) return true;
+    if (before.service !== service) return false;
+    if (before.status !== "active") return true;
+    const priorTime = Date.parse(before.connectedAt);
+    const currentTime = Date.parse(connection.connectedAt);
+    return Number.isFinite(priorTime) && Number.isFinite(currentTime) && currentTime > priorTime;
+  });
+}
+
+
+export interface IntegrationConnectResponse { url: string; attemptId?: string }
+export type IntegrationAttemptStatus = { status: "pending" | "failed" | "expired" } | { status: "succeeded"; accountId: string };
+
+/** A malformed supplied receipt must never silently become a legacy response. */
+export function parseIntegrationConnectResponse(value: unknown): IntegrationConnectResponse | null {
+  const record = asRecord(value);
+  const url = parseConnectUrl(value);
+  if (!record || !url || ("attemptId" in record && !isValidConnectionId(record.attemptId))) return null;
+  return { url, ...(typeof record.attemptId === "string" ? { attemptId: record.attemptId } : {}) };
+}
+
+export function parseIntegrationAttemptStatus(value: unknown): IntegrationAttemptStatus | null {
+  const record = asRecord(value);
+  if (!record) return null;
+  if (record.status === "succeeded") return isValidConnectionId(record.accountId) ? { status: "succeeded", accountId: record.accountId } : null;
+  return record.status === "pending" || record.status === "failed" || record.status === "expired" ? { status: record.status } : null;
+}
+
+export function isCompletedIntegrationAttempt(receipt: IntegrationAttemptStatus, service: string, connections: readonly IntegrationConnectionSnapshot[]): boolean {
+  return receipt.status === "succeeded" && connections.some(connection => connection.id === receipt.accountId && connection.service === service && connection.status === "active");
 }

@@ -504,6 +504,45 @@ describe('platform host bundle route', () => {
     );
   });
 
+  it('records validated supported base images and defaults omitted ones to Ubuntu 24.04 only', async () => {
+    const app = createApp({
+      db,
+      orchestrator,
+      platformSecret: 'secret',
+      goldenSnapshotConfig,
+      customerVpsObjectStore: { getObject: vi.fn(), putObject: vi.fn() } as unknown as CustomerVpsObjectStore,
+    });
+    const register = (version: string, extra: Record<string, unknown>) => app.request('/system-bundles/releases', {
+      method: 'POST',
+      headers: { authorization: 'Bearer secret', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        version,
+        gitCommit: 'c15982181234567890',
+        buildTime: '2026-12-01T01:00:00.000Z',
+        bundleKey: `system-bundles/${version}/matrix-host-bundle.tar.gz`,
+        sha256: 'b'.repeat(64),
+        size: 5678,
+        ...extra,
+      }),
+    });
+
+    const declared = await register('v2026.12.01-10', { supportedImages: ['ubuntu-26.04', 'ubuntu-24.04'] });
+    expect(declared.status).toBe(200);
+    await expect(declared.json()).resolves.toMatchObject({
+      release: { supportedImages: ['ubuntu-24.04', 'ubuntu-26.04'] },
+    });
+    const omitted = await register('v2026.12.01-11', {});
+    expect(omitted.status).toBe(200);
+    await expect(omitted.json()).resolves.toMatchObject({ release: { supportedImages: ['ubuntu-24.04'] } });
+
+    for (const supportedImages of [[], ['debian-12'], ['ubuntu-26.04; rm -rf /'], 'ubuntu-26.04',
+      Array.from({ length: 20 }, () => 'ubuntu-24.04')]) {
+      const rejected = await register('v2026.12.01-12', { supportedImages });
+      expect(rejected.status).toBe(400);
+    }
+    expect(await getHostBundleRelease(db, 'v2026.12.01-12')).toBeUndefined();
+  });
+
   it('registers release metadata in platform DB and promotes channels', async () => {
     const app = createApp({
       db,

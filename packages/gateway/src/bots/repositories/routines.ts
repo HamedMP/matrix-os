@@ -1,7 +1,7 @@
 import { findLiveRoutineChatBinding, RoutineAuthorizationSchema, type RoutineAuthorization } from "../routine-authorization.js";
 import cron from "node-cron";
 import { randomBytes } from "node:crypto";
-import { sql, type Selectable } from "kysely";
+import { sql, type Expression, type Selectable } from "kysely";
 import { BotRoutineProposalSchema, type BotRoutineProposal, type BotRoutineStatus, type BotRoutineFireStatus } from "@matrix-os/contracts";
 import type { OwnerBotDatabase } from "../database.js";
 import { BotStateError, isoTimestamp, optionalIsoTimestamp, toSafeInteger, withTransaction, type BotExecutor } from "./shared.js";
@@ -67,7 +67,25 @@ export interface RoutineFinishInput {
   leaseExpiredBefore?: string;
   now: string;
 }
-export function createBotRoutinesRepository(db: BotExecutor, options: { now?: () => string } = {}) {
+/**
+ * An owner pause on a routine's bot (a paused rabbit, FR-35), read inside this repository's own statements so the
+ * pause and the occurrence it holds are decided together. Without one, no routine is held here.
+ */
+export interface BotRoutinePauseHold {
+  /** SQL for "the bot in these columns is paused at `now`", or null when no bot can be paused. */
+  condition(executor: BotExecutor, bot: { ownerId: Expression<string>; botId: Expression<string>; now: string }): Promise<Expression<boolean> | null>;
+  /** Reads the pause inside `transaction` and keeps a pause write waiting until that transaction ends. */
+  locked(transaction: BotExecutor, bot: { ownerId: string; botId: string; now: string }): Promise<boolean>;
+}
+export function createBotRoutinesRepository(db: BotExecutor, options: { now?: () => string; pause?: BotRoutinePauseHold } = {}) {
+  /**
+   * For the scheduler's paged scans, applied before their LIMIT: a paused bot's routines and claimed occurrences stay
+   * as they are for the resume, and never fill a page that other bots' and other owners' due work is waiting behind.
+   */
+  async function notPaused(now: string) {
+    const paused = await options.pause?.condition(db, { ownerId: sql.ref<string>("bot_routines.owner_id"), botId: sql.ref<string>("bot_routines.bot_id"), now });
+    return paused ? sql<boolean>`NOT ${paused}` : sql<boolean>`TRUE`;
+  }
   async function get(ownerId: string, routineId: string, ex: BotExecutor = db) {
     const row = await ex.selectFrom("bot_routines").selectAll().where("owner_id", "=", ownerId).where("routine_id", "=", routineId).executeTakeFirst();
     return row ? routine(row) : undefined;
@@ -206,8 +224,33 @@ export function createBotRoutinesRepository(db: BotExecutor, options: { now?: ()
         .orderBy("scheduled_for", "desc").orderBy("fire_id").limit(21).execute();
       return { fires: rows.slice(0, 20).map(fire), truncated: rows.length > 20, requiresReview: await repository.hasUncertain(ownerId, routineId, ex) };
     },
+    /**
+     * Whether a live occurrence is executing, retrying now, or due but not yet claimed by the scheduler pass.
+     * Expired dispatch leases belong to recovery; routines held by an unfinished or uncertain fire are excluded
+     * exactly as in `due()`. Uses idx_bot_routine_fires_pending and idx_bot_routines_due.
+     */
+    async hasActiveFire(now: string) {
+      const due = await db.selectFrom("bot_routines").select("routine_id").where("status", "=", "active")
+        .where("next_fire_at", "<=", now).where(LIVE_ROUTINE).where(NO_UNFINISHED_FIRE).limit(1).executeTakeFirst();
+      if (due) return true;
+      return Boolean(await db.selectFrom("bot_routine_fires").select("fire_id").where("status", "in", ["claimed", "dispatched"])
+        .where(eb => eb.or([
+          eb.and([eb("status", "=", "dispatched"), eb("lease_expires_at", ">", now)]),
+          eb.and([eb("status", "=", "claimed"), eb.or([eb("retry_after", "is", null), eb("retry_after", "<=", now)])]),
+        ])).limit(1).executeTakeFirst());
+    },
+    /** Earliest future live scheduled fire or deferred retry (past rows such as review-held routines are skipped); uses idx_bot_routines_due and idx_bot_routine_fires_pending. */
+    async nextFireAt(now: string = new Date().toISOString()): Promise<Date | null> {
+      const scheduled = await db.selectFrom("bot_routines").select("next_fire_at").where("status", "=", "active")
+        .where("next_fire_at", ">", now).where(LIVE_ROUTINE).orderBy("next_fire_at").limit(1).executeTakeFirst();
+      const retry = await db.selectFrom("bot_routine_fires").select("retry_after")
+        .where("status", "=", "claimed").where("retry_after", ">", now).orderBy("retry_after").limit(1).executeTakeFirst();
+      const times = [optionalIsoTimestamp(scheduled?.next_fire_at ?? null), optionalIsoTimestamp(retry?.retry_after ?? null)]
+        .filter((value): value is string => value !== null).map(value => Date.parse(value));
+      return times.length === 0 ? null : new Date(Math.min(...times));
+    },
     async due(now: string) {
-      return (await db.selectFrom("bot_routines").selectAll().where("status", "=", "active").where("next_fire_at", "<=", now).where(LIVE_ROUTINE).where(NO_UNFINISHED_FIRE).orderBy("next_fire_at").limit(32).execute()).map(routine);
+      return (await db.selectFrom("bot_routines").selectAll().where("status", "=", "active").where("next_fire_at", "<=", now).where(LIVE_ROUTINE).where(NO_UNFINISHED_FIRE).where(await notPaused(now)).orderBy("next_fire_at").limit(32).execute()).map(routine);
     },
     async listOwner(ownerId: string, input: { before?: string; beforeId?: string; archived?: "true" | "false" },
       options: { includeDirect?: boolean } = {}) {
@@ -331,7 +374,7 @@ export function createBotRoutinesRepository(db: BotExecutor, options: { now?: ()
       return (await db.selectFrom("bot_routine_fires").selectAll().where("owner_id", "=", ownerId).where("routine_id", "=", routineId).orderBy("scheduled_for", "desc").limit(20).execute()).map(fire);
     },
     async pending(now: string) {
-      return (await db.selectFrom("bot_routine_fires").innerJoin("bot_routines", join => join.onRef("bot_routines.routine_id", "=", "bot_routine_fires.routine_id").onRef("bot_routines.owner_id", "=", "bot_routine_fires.owner_id")).selectAll("bot_routine_fires").where("bot_routine_fires.status", "=", "claimed").where("bot_routines.status", "=", "active").where(LIVE_ROUTINE).where(eb => eb.or([eb("retry_after", "is", null), eb("retry_after", "<=", now)])).orderBy("bot_routine_fires.created_at").limit(32).execute()).map(fire);
+      return (await db.selectFrom("bot_routine_fires").innerJoin("bot_routines", join => join.onRef("bot_routines.routine_id", "=", "bot_routine_fires.routine_id").onRef("bot_routines.owner_id", "=", "bot_routine_fires.owner_id")).selectAll("bot_routine_fires").where("bot_routine_fires.status", "=", "claimed").where("bot_routines.status", "=", "active").where(LIVE_ROUTINE).where(await notPaused(now)).where(eb => eb.or([eb("retry_after", "is", null), eb("retry_after", "<=", now)])).orderBy("bot_routine_fires.created_at").limit(32).execute()).map(fire);
     },
     async dispatch(input: {
       ownerId: string;
@@ -348,6 +391,10 @@ export function createBotRoutinesRepository(db: BotExecutor, options: { now?: ()
         const r = await tx.selectFrom("bot_routines").select(["status", "bot_id", "chat_id"]).where("owner_id", "=", input.ownerId)
           .where("routine_id", "=", existing.routine_id).where(LIVE_DIRECT_ORIGIN).forUpdate().executeTakeFirst();
         if (!r || r.status !== "active" || !(await liveBinding(input.ownerId, r.bot_id, r.chat_id, tx))) return;
+        // Read last, under a lock the owner's pause also needs. A pause that committed while this transaction waited
+        // for the locks above is seen here, and the fire stays claimed for the resume. A pause that comes later waits
+        // for this commit and finds the occurrence already dispatched; the broker stops that run.
+        if (await options.pause?.locked(tx, { ownerId: input.ownerId, botId: r.bot_id, now: input.now })) return;
         const row = await tx.updateTable("bot_routine_fires").set({
           status: "dispatched",
           attempts: sql<number>`attempts+1`,

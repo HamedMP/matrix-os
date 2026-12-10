@@ -2,16 +2,20 @@
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir as mkdirAsync, writeFile as writeFileAsync } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { createTask, getTask, listTasks, loadHandle } from "@matrix-os/kernel";
 import type { CanvasService } from "../canvas/service.js";
 import type { ChannelManager } from "../channels/manager.js";
 import type { ConversationStore } from "../conversations.js";
 import type { CronService } from "../cron/service.js";
+import { registerCronRunRoutes, toCronRun, type CronRunsAccess } from "../cron/run-routes.js";
+import { CreateCronJobBodySchema, CronJobIdSchema, PatchCronJobBodySchema, agentCronScheduleAllowed } from "../cron/schemas.js";
+import type { CronJob } from "../cron/types.js";
 import type { Dispatcher } from "../dispatcher.js";
 import type { InteractionLogger } from "../logger.js";
 import { isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal } from "../request-principal.js";
+import type { AppRemoval } from "../app-os/grant-store.js";
 import { registerAppManagementRoutes } from "./app-management-routes.js";
 import type { ServerMessage } from "./types.js";
 
@@ -26,6 +30,9 @@ export interface HomeUtilityRouteOptions {
   interactionLogger: InteractionLogger;
   broadcast(message: ServerMessage): void;
   logBestEffortFailure(context: string, error: unknown): void;
+  appRemoval?: AppRemoval;
+  /** Cron run history and run-now (spec 2796); absent without an owner database. */
+  cronRuns?: CronRunsAccess;
 }
 
 export function registerHomeUtilityRoutes(options: HomeUtilityRouteOptions): void {
@@ -196,49 +203,91 @@ export function registerHomeUtilityRoutes(options: HomeUtilityRouteOptions): voi
     return c.json(task);
   });
 
-  registerAppManagementRoutes(app, { homePath });
+  registerAppManagementRoutes(app, { homePath, ...(options.appRemoval ? { appRemoval: options.appRemoval } : {}) });
 
-  app.get("/api/cron", (c) => {
-    return c.json(cronService.listJobs());
+  const { cronRuns } = options;
+  app.get("/api/cron", async (c) => {
+    const jobs = cronService.listJobs();
+    if (!cronRuns?.runs || jobs.length === 0) return c.json(jobs);
+    try {
+      const latest = await cronRuns.runs.latestByJob(cronRuns.ownerId, jobs.map((job) => job.id));
+      return c.json(jobs.map((job) => {
+        const run = latest.get(job.id);
+        return run ? { ...job, lastRun: toCronRun(run) } : job;
+      }));
+    } catch (error: unknown) {
+      // The schedules still list; only their latest run is missing.
+      logBestEffortFailure("Cron latest runs unavailable", error);
+      return c.json(jobs);
+    }
   });
 
+  registerCronRunRoutes(app, { cronService, access: cronRuns, bodyLimit: bodyLimit({ maxSize: 4096 }), logBestEffortFailure });
+
+  /** Parsed JSON body, or undefined when the body is not JSON. */
+  async function readCronBody(c: Context, route: string): Promise<unknown> {
+    try {
+      return await c.req.json<unknown>();
+    } catch (err: unknown) {
+      if (!(err instanceof SyntaxError)) {
+        console.warn(`[gateway] Could not read ${route} body:`, err instanceof Error ? err.name : "UnknownError");
+      }
+      return undefined;
+    }
+  }
+
   app.post("/api/cron", cronBodyLimit, async (c) => {
-    const body = await c.req.json<{
-      name: string;
-      message: string;
-      schedule: { type: string; intervalMs?: number; cron?: string; at?: string };
-      target?: { channel: string; chatId: string };
-    }>();
-    if (!body.name || !body.message || !body.schedule?.type) {
-      return c.json({ error: "name, message, and schedule.type are required" }, 400);
-    }
-    const { type } = body.schedule;
-    let schedule: import("../cron/types.js").CronSchedule;
-    if (type === "interval" && body.schedule.intervalMs) {
-      schedule = { type: "interval", intervalMs: body.schedule.intervalMs };
-    } else if (type === "cron" && body.schedule.cron) {
-      schedule = { type: "cron", cron: body.schedule.cron };
-    } else if (type === "once" && body.schedule.at) {
-      schedule = { type: "once", at: body.schedule.at };
-    } else {
-      return c.json({ error: "Invalid schedule" }, 400);
-    }
-    const job: import("../cron/types.js").CronJob = {
+    const parsed = CreateCronJobBodySchema.safeParse(await readCronBody(c, "cron create"));
+    if (!parsed.success) return c.json({ error: "Invalid cron job" }, 400);
+    const { name, message, schedule, target, notify, runAs } = parsed.data;
+    // A job without a channel to remind runs through the Matrix agent (spec 2796); runAs marks it so.
+    const reminder = Boolean(target?.channel && target?.chatId);
+    if (!reminder && !agentCronScheduleAllowed(schedule)) return c.json({ error: "Agent schedules run at most once a minute" }, 400);
+    const job: CronJob = {
       id: crypto.randomUUID(),
-      name: body.name,
-      message: body.message,
+      name,
+      message,
       schedule,
-      target: body.target as import("../cron/types.js").CronTarget | undefined,
+      ...(target ? { target } : {}),
+      notify: notify ?? true,
+      ...(runAs || !reminder ? { runAs: runAs ?? { kind: "agent", label: "Matrix", project: null } } : {}),
       createdAt: new Date().toISOString(),
     };
     cronService.addJob(job);
     return c.json(job, 201);
   });
 
-  app.delete("/api/cron/:id", cronBodyLimit, (c) => {
+  app.patch("/api/cron/:id", cronBodyLimit, async (c) => {
+    const id = CronJobIdSchema.safeParse(c.req.param("id"));
+    if (!id.success) return c.json({ error: "Invalid cron job id" }, 400);
+    const parsed = PatchCronJobBodySchema.safeParse(await readCronBody(c, "cron update"));
+    if (!parsed.success) return c.json({ error: "Invalid cron job update" }, 400);
+    const { paused, notify } = parsed.data;
+    let job: CronJob | null = null;
+    // Pause first: a refused resume leaves the notify switch as it was too.
+    if (paused !== undefined) {
+      const result = cronService.setPaused(id.data, paused);
+      if (result.status === "not_found") return c.json({ error: "Not found" }, 404);
+      if (result.status === "expired") return c.json({ error: "This one-time schedule has already passed" }, 409);
+      job = result.job;
+    }
+    if (notify !== undefined) job = cronService.setNotify(id.data, notify);
+    if (!job) return c.json({ error: "Not found" }, 404);
+    return c.json(job);
+  });
+
+  app.delete("/api/cron/:id", cronBodyLimit, async (c) => {
     const id = c.req.param("id");
     const removed = cronService.removeJob(id);
     if (!removed) return c.json({ error: "Not found" }, 404);
+    if (cronRuns?.runs && CronJobIdSchema.safeParse(id).success) {
+      try {
+        await cronRuns.runs.deleteForJob(cronRuns.ownerId, id);
+      } catch (error: unknown) {
+        // The job is gone; its bounded history is pruned with later writes.
+        logBestEffortFailure("Cron run history delete failed", error);
+      }
+    }
     return c.json({ ok: true });
   });
 

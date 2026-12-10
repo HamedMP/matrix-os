@@ -2,6 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Studio v2 dev build only (ENG-756): bake every studio_v2* flag into the preview bundle.
+source "$ROOT_DIR/distro/customer-vps/host-bin/matrix-studio-v2-dev-flags"
 DIST_DIR="${HOST_BUNDLE_DIST_DIR:-$ROOT_DIR/dist/host-bundle}"
 STAGE_DIR="$DIST_DIR/stage"
 BUNDLE_NAME="matrix-host-bundle.tar.gz"
@@ -26,6 +28,13 @@ if [[ ! "$ZELLIJ_BINARY_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
 fi
 ZELLIJ_ARCHIVE="zellij-x86_64-unknown-linux-musl.tar.gz"
 ZELLIJ_URL="https://github.com/zellij-org/zellij/releases/download/v${ZELLIJ_VERSION}/${ZELLIJ_ARCHIVE}"
+CODEX_VERSION="0.171.0"
+CODEX_ARCHIVE="codex-x86_64-unknown-linux-musl.tar.gz"
+CODEX_ARCHIVE_SHA256="01baa2e47809f8597be5b2f8abd4e4dfe3fb5bcb6e504c2fbaaad97056c15e8d"
+CODEX_URL="https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/${CODEX_ARCHIVE}"
+CODEX_CODE_MODE_HOST_ARCHIVE="codex-code-mode-host-x86_64-unknown-linux-musl.tar.gz"
+CODEX_CODE_MODE_HOST_ARCHIVE_SHA256="d78619030c1b8d0a4d9c9c67667c1bfa23ad9d9edc63d87ffeaa86796f3d868c"
+CODEX_CODE_MODE_HOST_URL="https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/${CODEX_CODE_MODE_HOST_ARCHIVE}"
 GH_VERSION="${HOST_BUNDLE_GH_VERSION:-2.86.0}"
 GH_DIST="gh_${GH_VERSION}_linux_amd64"
 GH_ARCHIVE="${GH_DIST}.tar.gz"
@@ -44,6 +53,8 @@ mkdir -p "$STAGE_DIR/bin" "$STAGE_DIR/app" "$STAGE_DIR/runtime" "$STAGE_DIR/syst
 # Runtime dependencies must resolve inside the copied app payload, even when
 # the calling environment is a developer shell with the shared store enabled.
 pnpm install --frozen-lockfile --config.enableGlobalVirtualStore=false
+# Early, so a missing header or a bad pin fails before the long builds.
+bash "$ROOT_DIR/scripts/build-host-nginx.sh" "$STAGE_DIR/bin/matrix-nginx"
 # node-pty belongs to the gateway workspace; a root-only rebuild skips it.
 pnpm --filter '@matrix-os/gateway' rebuild node-pty
 pnpm --filter '@matrix-os/observability' build
@@ -108,6 +119,13 @@ ZELLIJ_ACTUAL_VERSION="$("$STAGE_DIR/bin/zellij" --version)"
 timeout --signal=KILL 15s node "$ROOT_DIR/scripts/smoke-zellij-host-query.mjs" "$STAGE_DIR/bin/zellij"
 timeout --signal=KILL 15s node "$ROOT_DIR/scripts/smoke-zellij-watcher-sizing.mjs" "$STAGE_DIR/bin/zellij"
 node --import tsx "$ROOT_DIR/scripts/smoke-zellij-session-config.ts" "$STAGE_DIR/bin/zellij"
+# Pinned herdr-core (spec 2772 A1): verified against desktop/herdr-core.json, then smoke-tested.
+HERDR_CORE_VERSION="$(node "$ROOT_DIR/scripts/host-bundle/herdr-core-artifact.mjs" x86_64 "$DIST_DIR/herdr-core")"
+install -m 0755 "$DIST_DIR/herdr-core/hc" "$STAGE_DIR/bin/hc"
+install -m 0644 "$DIST_DIR/herdr-core/NOTICES.txt" "$STAGE_DIR/bin/HERDR_CORE_NOTICES.txt"
+printf '%s\n' "$HERDR_CORE_VERSION" > "$STAGE_DIR/bin/HERDR_CORE_VERSION"
+[ "$("$STAGE_DIR/bin/hc" --version)" = "hc $HERDR_CORE_VERSION" ]
+timeout --signal=KILL 60s node "$ROOT_DIR/scripts/smoke-herdr-core.mjs" "$STAGE_DIR/bin/hc" "$HERDR_CORE_VERSION"
 # Package pinned Node + complete native/JS/protocol closure before selecting a generation.
 TERMINAL_RUNTIME_GENERATION="$(node "$ROOT_DIR/scripts/build-terminal-generation.mjs" \
   "$STAGE_DIR/runtime/node/bin/node" "$STAGE_DIR/bin/zellij" "$STAGE_DIR/terminal-runtime")"
@@ -128,6 +146,17 @@ chmod -R g+rwX "$STAGE_DIR/runtime/node/lib/node_modules" "$STAGE_DIR/runtime/no
 find "$STAGE_DIR/runtime/node/lib/node_modules" "$STAGE_DIR/runtime/node/bin" -type d -exec chmod g+s {} +
 
 cp -a "$ROOT_DIR/distro/customer-vps/host-bin/." "$STAGE_DIR/bin/"
+# A flat host-bin artifact is installed and restored by the already-running updater.
+curl --fail --location --max-time 240 "$CODEX_URL" -o "$DIST_DIR/$CODEX_ARCHIVE"
+curl --fail --location --max-time 240 "$CODEX_CODE_MODE_HOST_URL" -o "$DIST_DIR/$CODEX_CODE_MODE_HOST_ARCHIVE"
+bash "$ROOT_DIR/scripts/stage-host-codex.sh" \
+  "$DIST_DIR/$CODEX_ARCHIVE" "$CODEX_ARCHIVE_SHA256" \
+  "$DIST_DIR/$CODEX_CODE_MODE_HOST_ARCHIVE" "$CODEX_CODE_MODE_HOST_ARCHIVE_SHA256" \
+  "$STAGE_DIR/bin"
+test "$(timeout --kill-after=5 15 "$STAGE_DIR/bin/matrix-codex" --version)" = "codex-cli $CODEX_VERSION"
+# Without the sidecar, --version passes but every chat shell tool call fails to launch.
+timeout --kill-after=5 15 "$STAGE_DIR/bin/codex-code-mode-host" --help > /dev/null
+rm -f -- "$DIST_DIR/$CODEX_ARCHIVE" "$DIST_DIR/$CODEX_CODE_MODE_HOST_ARCHIVE"
 chmod 0644 "$STAGE_DIR/bin/matrix-claude-native-recovery.py"
 # Native Browser services live outside app/. Stage separate guarded Preview and
 # customer lifecycle payloads; customer setup is scheduled after core readiness.
@@ -148,6 +177,7 @@ cp -a "$ROOT_DIR/distro/customer-vps/systemd-user/." "$STAGE_DIR/user-systemd/"
 # The bundle is usually extracted as root:root during in-place upgrades, while
 # the systemd units execute these wrappers as the matrix user.
 chmod 0755 "$STAGE_DIR/bin/matrix-configure-platform-speech.py"
+chmod 0755 "$STAGE_DIR/bin/matrix-configure-bwrap"
 chmod 0755 "$STAGE_DIR/bin/matrix-owner-env" "$STAGE_DIR/bin/matrix-gateway" "$STAGE_DIR/bin/matrix-register-vps" "$STAGE_DIR/bin/matrix-terminal-runtime" "$STAGE_DIR/bin/matrix-agent-bridge" "$STAGE_DIR/bin/matrix-integrations" "$STAGE_DIR/bin/matrix-integrations-mcp" "$STAGE_DIR/bin/matrix-register-integrations-mcp" "$STAGE_DIR/bin/matrix-sync-bundled-home-assets" "$STAGE_DIR/bin/matrix-shell" "$STAGE_DIR/bin/matrix-code" "$STAGE_DIR/bin/matrix-sync-agent" "$STAGE_DIR/bin/matrix-scope-runtime" "$STAGE_DIR/bin/matrix-update" "$STAGE_DIR/bin/matrix-ensure-swap" "$STAGE_DIR/bin/matrix-install-hermes" "$STAGE_DIR/bin/matrix-hermes-dashboard" "$STAGE_DIR/bin/matrix-install-openclaw" "$STAGE_DIR/bin/matrix-openclaw-gateway" "$STAGE_DIR/bin/matrix-agent-runtime-control" "$STAGE_DIR/bin/matrix-install-linux-tools" "$STAGE_DIR/bin/matrix-install-tool-pack" "$STAGE_DIR/bin/matrix-install-developer-tools" "$STAGE_DIR/bin/matrix-messaging-health" "$STAGE_DIR/bin/matrix-messaging-backup" "$STAGE_DIR/bin/matrix-messaging-restore" "$STAGE_DIR/bin/matrix-prepare-host-prerequisites" "$STAGE_DIR/bin/matrix-aws-cli-smoke" "$STAGE_DIR/bin/matrix-golden-service-diagnostics" "$STAGE_DIR/bin/matrix-golden-snapshot-activate" "$STAGE_DIR/bin/matrix-golden-snapshot-fast-path" "$STAGE_DIR/bin/matrix-golden-snapshot-sanitize" "$STAGE_DIR/bin/matrix-golden-snapshot-validate" "$STAGE_DIR/bin/matrix-write-bootstrap-attestation" "$STAGE_DIR/bin/zellij" "$STAGE_DIR/runtime/node/bin/gh"
 # Terminal programs report their agent status through this (specs/2692-herdr-parity).
 chmod 0755 "$STAGE_DIR/bin/matrix-status"
@@ -155,6 +185,21 @@ chmod 0755 "$STAGE_DIR/bin/matrix-status"
 chmod 0755 "$STAGE_DIR/bin/matrix"
 
 chmod 0755 "$STAGE_DIR/bin/matrix-support-access"
+chmod 0755 "$STAGE_DIR/bin/matrix-ensure-support-login"
+chmod 0755 "$STAGE_DIR/bin/matrix-tls-identity" "$STAGE_DIR/bin/matrix-nginx-switch"
+# BEGIN support public key
+# Always staged: an empty file also clears a key that an earlier release left behind.
+# A .pub file ends in a line break; drop trailing ones and stage exactly one.
+# The validator still rejects any embedded line break (a second key).
+support_key="${MATRIX_SUPPORT_SSH_PUBLIC_KEY:-}"
+while [[ "$support_key" == *$'\n' || "$support_key" == *$'\r' ]]; do support_key="${support_key%?}"; done
+if [ -n "$support_key" ]; then
+  printf '%s\n' "$support_key" >"$STAGE_DIR/bin/matrix-support-public-key"
+  bash "$STAGE_DIR/bin/matrix-support-access" --validate-key "$STAGE_DIR/bin/matrix-support-public-key"
+else
+  : >"$STAGE_DIR/bin/matrix-support-public-key"
+fi
+# END support public key
 
 cp -a "$ROOT_DIR/node_modules" "$STAGE_DIR/app/node_modules"
 bash "$ROOT_DIR/scripts/stage-host-pnpm.sh" "$STAGE_DIR"

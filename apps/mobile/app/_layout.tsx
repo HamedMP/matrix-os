@@ -1,6 +1,6 @@
 import "@/lib/hermes-polyfills";
 import "@/lib/unistyles";
-import { use, useEffect, useMemo, useState, createContext, useCallback, useRef } from "react";
+import { use, useEffect, useLayoutEffect, useMemo, useState, createContext, useCallback, useRef } from "react";
 import { Stack, usePathname } from "expo-router";
 import { PostHogProvider } from "posthog-react-native";
 import { Text } from "react-native";
@@ -34,6 +34,7 @@ import { KeyboardProvider } from "react-native-keyboard-controller";
 import { ClerkProvider, useAuth } from "@clerk/clerk-expo";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { GatewayClient } from "@/lib/gateway-client";
+import { VisibleNotificationChatProvider } from "@/lib/notifications/visible-chat";
 import { CanonicalChatSessionProvider } from "@/lib/canonical-chat-session-context";
 import { mobileQueryClient } from "@/lib/query-client";
 import { mobileQueryPersistence } from "@/lib/query-cache-persistence";
@@ -41,10 +42,13 @@ import { ROOT_SCREEN_OPTIONS } from "@/lib/root-screens";
 import { forgetJourneyConnectable } from "@/lib/journey-cache";
 import { getSelectedGatewayConnection, isHostedGatewayUrl, type GatewayConnection } from "@/lib/storage";
 import { authenticateBiometric } from "@/lib/auth";
+import { NativeNotificationSync } from "@/components/NativeNotificationSync";
 import { NotificationRouter } from "@/components/NotificationRouter";
 import { PushRegistrationSync } from "@/components/PushRegistrationSync";
+import { MobileActionResponder } from "@/components/MobileActionResponder";
 import { AppStatusBar } from "@/components/AppStatusBar";
 import { StartupLoading, StartupScreen } from "@/components/StartupScreen";
+import { NativeBuildBoundary } from "@/components/NativeBuildBoundary";
 import { startMobileThemeController } from "@/lib/theme-preference";
 import { createNotificationChannelsAtStartup } from "@/lib/notification-channels";
 import { motion } from "@/lib/theme-v2";
@@ -57,6 +61,7 @@ import {
   identifyUser,
   sanitizeScreenName,
 } from "@/lib/analytics";
+import { setWs17FlagIdentity } from "@/lib/ws17-flags";
 
 let nativeSplashRegistered = false;
 const nativeSplashRegistration = SplashScreen.preventAutoHideAsync()
@@ -177,15 +182,17 @@ function RootContent({ fontsLoaded }: { fontsLoaded: boolean }) {
   }
 
   return (
-    <ClerkProvider publishableKey={clerkPublishableKey} tokenCache={tokenCache}>
-      <QueryClientProvider client={mobileQueryClient}>
-        <AnalyticsProvider>
-          <BiometricGate>
-            <GatewayShell />
-          </BiometricGate>
-        </AnalyticsProvider>
-      </QueryClientProvider>
-    </ClerkProvider>
+    <NativeBuildBoundary>
+      <ClerkProvider publishableKey={clerkPublishableKey} tokenCache={tokenCache}>
+        <QueryClientProvider client={mobileQueryClient}>
+          <AnalyticsProvider>
+            <BiometricGate>
+              <GatewayShell />
+            </BiometricGate>
+          </AnalyticsProvider>
+        </QueryClientProvider>
+      </ClerkProvider>
+    </NativeBuildBoundary>
   );
 }
 
@@ -260,17 +267,26 @@ function GatewayShell() {
   const [client, setClient] = useState<GatewayClient | null>(null);
   const [gateway, setGatewayState] = useState<GatewayConnection | null>(null);
   const [unreadCount, setUnreadCount] = useState(0);
-  const getTokenRef = useRef(getToken);
+  const hostedOwner = isSignedIn ? userId : null;
+  const authRef = useRef({ getToken, hostedOwner });
   const connectionKeyRef = useRef<string | null>(null);
 
-  useEffect(() => {
-    getTokenRef.current = getToken;
-  }, [getToken]);
+  useLayoutEffect(() => {
+    authRef.current = { getToken, hostedOwner };
+  }, [getToken, hostedOwner]);
 
-  // Associate analytics with the Clerk user id (id only) once signed in.
+  const getScopedToken = useCallback(async () => {
+    if (authRef.current.hostedOwner !== hostedOwner) return null;
+    const token = await authRef.current.getToken();
+    return authRef.current.hostedOwner === hostedOwner ? token : null;
+  }, [hostedOwner]);
+
+  // Associate analytics with the Clerk user id (id only) once signed in, then let rollout
+  // flags read that person's assignment (never the anonymous or previous account's).
   useEffect(() => {
     if (isSignedIn && userId) identifyUser(userId);
-  }, [isSignedIn, userId]);
+    if (isLoaded) setWs17FlagIdentity(isSignedIn && userId ? userId : "anonymous");
+  }, [isLoaded, isSignedIn, userId]);
 
   // What was kept on disk for the next launch belongs to one user: signing
   // out, or signing in as someone else, removes it.
@@ -289,23 +305,19 @@ function GatewayShell() {
     setUnreadCount(0);
   }, []);
 
-  // The client is held for its REST helpers and terminal WebSocket URLs only.
-  // Chat runs over the canonical event stream and nothing consumes the legacy
-  // main chat WebSocket, so it is never opened here; the terminal mints its
-  // own ws-token on each attach.
+  // Chat uses the canonical event stream. The terminal and notification
+  // features manage their own socket lifecycles for this client.
   const setGateway = useCallback((gw: GatewayConnection) => {
-    const nextKey = `${gw.url}:${gw.token ?? ""}`;
+    const nextKey = JSON.stringify([gw.url, gw.token ?? hostedOwner]);
     if (connectionKeyRef.current === nextKey) return;
     connectionKeyRef.current = nextKey;
     // Hosted computers carry no stored credential: authenticate with the live
     // Clerk token provider, mirroring the mount path. Self-hosted gateways
     // keep their session credential.
-    const newClient = gw.token
-      ? new GatewayClient(gw.url, gw.token)
-      : new GatewayClient(gw.url, () => getTokenRef.current());
+    const newClient = new GatewayClient(gw.url, gw.token ?? getScopedToken);
     setClient(newClient);
     setGatewayState(gw);
-  }, []);
+  }, [getScopedToken, hostedOwner]);
 
   useEffect(() => {
     if (!isLoaded) return;
@@ -318,7 +330,7 @@ function GatewayShell() {
 
       if (!isSignedIn) {
         if (!isHostedGatewayUrl(selectedGateway.url) && selectedGateway.token) {
-          const nextKey = `${selectedGateway.url}:${selectedGateway.token}`;
+          const nextKey = JSON.stringify([selectedGateway.url, selectedGateway.token]);
           if (connectionKeyRef.current === nextKey) return;
           connectionKeyRef.current = nextKey;
 
@@ -334,7 +346,7 @@ function GatewayShell() {
         return;
       }
 
-      const token = await getTokenRef.current();
+      const token = await getScopedToken();
       if (cancelled) return;
       if (!token) {
         connectionKeyRef.current = null;
@@ -348,13 +360,11 @@ function GatewayShell() {
         ...selectedGateway,
         token: selectedGateway.token ?? token,
       };
-      const nextKey = `${authenticatedGateway.url}:${authenticatedGateway.token ?? ""}`;
+      const nextKey = JSON.stringify([authenticatedGateway.url, selectedGateway.token ?? hostedOwner]);
       if (connectionKeyRef.current === nextKey) return;
       connectionKeyRef.current = nextKey;
 
-      setClient(selectedGateway.token
-        ? new GatewayClient(authenticatedGateway.url, selectedGateway.token)
-        : new GatewayClient(authenticatedGateway.url, () => getTokenRef.current()));
+      setClient(new GatewayClient(authenticatedGateway.url, selectedGateway.token ?? getScopedToken));
       setGatewayState(authenticatedGateway);
     }
 
@@ -363,7 +373,7 @@ function GatewayShell() {
     return () => {
       cancelled = true;
     };
-  }, [isLoaded, isSignedIn]);
+  }, [isLoaded, isSignedIn, getScopedToken, hostedOwner]);
 
   const contextValue = useMemo<GatewayContextValue>(
     () => ({ client, gateway, setGateway, unreadCount, incrementUnread, clearUnread }),
@@ -377,41 +387,46 @@ function GatewayShell() {
           navigation bars translucent by itself. */}
       <KeyboardProvider>
         <GatewayContext.Provider value={contextValue}>
-          <CanonicalChatSessionProvider>
-            <Stack
-              screenOptions={{
-                headerStyle: { backgroundColor: theme.colors.background },
-                headerTintColor: theme.colors.foreground,
-                headerTitleStyle: { fontFamily: theme.fonts.sansSemiBold },
-                contentStyle: { backgroundColor: theme.colors.background },
-              }}
-            >
-              {/* How each one comes and goes is in lib/root-screens. */}
-              <Stack.Screen name="index" options={ROOT_SCREEN_OPTIONS.index} />
-              <Stack.Screen name="(drawer)" options={ROOT_SCREEN_OPTIONS["(drawer)"]} />
-              <Stack.Screen name="file-browser" options={ROOT_SCREEN_OPTIONS["file-browser"]} />
-              <Stack.Screen name="terminal-session" options={ROOT_SCREEN_OPTIONS["terminal-session"]} />
-              <Stack.Screen name="app-preview" options={ROOT_SCREEN_OPTIONS["app-preview"]} />
-              <Stack.Screen name="integrations-installed" options={ROOT_SCREEN_OPTIONS["integrations-installed"]} />
-              <Stack.Screen name="integration-detail" options={ROOT_SCREEN_OPTIONS["integration-detail"]} />
-              <Stack.Screen name="settings-detail" options={ROOT_SCREEN_OPTIONS["settings-detail"]} />
-              <Stack.Screen name="sign-in" options={ROOT_SCREEN_OPTIONS["sign-in"]} />
-              <Stack.Screen
-                name="sign-in-computer"
-                options={{
-                  title: "Sign in with computer URL",
-                  presentation: "modal",
-                  headerStyle: { backgroundColor: theme.v2.appColors.canvas },
-                  headerTintColor: theme.v2.appColors.ink,
+          <VisibleNotificationChatProvider>
+            <CanonicalChatSessionProvider>
+              <Stack
+                screenOptions={{
+                  headerStyle: { backgroundColor: theme.colors.background },
+                  headerTintColor: theme.colors.foreground,
+                  headerTitleStyle: { fontFamily: theme.fonts.sansSemiBold },
+                  contentStyle: { backgroundColor: theme.colors.background },
                 }}
-              />
-            </Stack>
-            <ToastHost />
-            <NotificationRouter connected={gateway !== null} setGateway={setGateway} />
-            <PushRegistrationSync />
-            <OtaUpdatePrompt />
-            <AnalyticsScreenTracker />
-          </CanonicalChatSessionProvider>
+              >
+                {/* How each one comes and goes is in lib/root-screens. */}
+                <Stack.Screen name="index" options={ROOT_SCREEN_OPTIONS.index} />
+                <Stack.Screen name="(drawer)" options={ROOT_SCREEN_OPTIONS["(drawer)"]} />
+                <Stack.Screen name="(studio)" options={ROOT_SCREEN_OPTIONS["(studio)"]} />
+                <Stack.Screen name="file-browser" options={ROOT_SCREEN_OPTIONS["file-browser"]} />
+                <Stack.Screen name="terminal-session" options={ROOT_SCREEN_OPTIONS["terminal-session"]} />
+                <Stack.Screen name="app-preview" options={ROOT_SCREEN_OPTIONS["app-preview"]} />
+                <Stack.Screen name="integrations-installed" options={ROOT_SCREEN_OPTIONS["integrations-installed"]} />
+                <Stack.Screen name="integration-detail" options={ROOT_SCREEN_OPTIONS["integration-detail"]} />
+                <Stack.Screen name="settings-detail" options={ROOT_SCREEN_OPTIONS["settings-detail"]} />
+                <Stack.Screen name="sign-in" options={ROOT_SCREEN_OPTIONS["sign-in"]} />
+                <Stack.Screen
+                  name="sign-in-computer"
+                  options={{
+                    title: "Sign in with computer URL",
+                    presentation: "modal",
+                    headerStyle: { backgroundColor: theme.v2.appColors.canvas },
+                    headerTintColor: theme.v2.appColors.ink,
+                  }}
+                />
+              </Stack>
+              <ToastHost />
+              <NotificationRouter connected={gateway !== null} selectedGatewayUrl={gateway?.url} setGateway={setGateway} />
+              <PushRegistrationSync />
+              <MobileActionResponder />
+              <NativeNotificationSync />
+              <OtaUpdatePrompt />
+              <AnalyticsScreenTracker />
+            </CanonicalChatSessionProvider>
+          </VisibleNotificationChatProvider>
         </GatewayContext.Provider>
       </KeyboardProvider>
     </GestureHandlerRootView>

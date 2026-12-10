@@ -37,6 +37,8 @@ function mergeStreamPatch(current: CanonicalChatNavigationItem, incoming: ChatNa
   }, readState: { ...read, latestIncomingSeq: Math.max(current.readState.latestIncomingSeq, incoming.readState?.latestIncomingSeq ?? 0) } });
 }
 /** Disposable, authenticated-scope UI state. A mutation invalidates older reads. */
+/** Backoff for a failed navigation read; the last step repeats while the read keeps failing. */
+export const CHAT_NAVIGATION_RETRY_MS = [2_000, 5_000, 10_000, 30_000] as const;
 export function createChatNavigationStore(options: {
   load(): Promise<CanonicalChatNavigationResponse>;
   persistence?: ChatNavigationPersistence;
@@ -64,6 +66,13 @@ export function createChatNavigationStore(options: {
   let inFlight: Promise<void> | undefined;
   let dirty = false;
   let writeTimer: ReturnType<typeof setTimeout> | undefined;
+  // A failed read retries on its own (gateway restart, flaky link) instead of waiting for a Chat event or focus.
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryAttempt = 0;
+  const cancelRetry = () => {
+    if (retryTimer !== undefined) clearTimeout(retryTimer);
+    retryTimer = undefined;
+  };
   const publish = (next: ChatNavigationState) => {
     state = next;
     for (const listener of listeners) {
@@ -91,6 +100,7 @@ export function createChatNavigationStore(options: {
     hydrated = true;
     if (writeTimer !== undefined) clearTimeout(writeTimer);
     writeTimer = undefined;
+    cancelRetry();
     clearCache();
     publish({ ...EMPTY_CHAT_NAVIGATION, status: "error", error: "Your session has expired. Please sign in again." });
   };
@@ -179,6 +189,8 @@ export function createChatNavigationStore(options: {
             return merged;
           });
           prunePatches(items);
+          retryAttempt = 0;
+          cancelRetry();
           publish({ items, status: "ready", fresh: true, truncated: value.truncated, updatedAt: now(), error: null });
           persist(value, fence, version);
         }
@@ -192,8 +204,16 @@ export function createChatNavigationStore(options: {
             return;
           }
           publish({ ...state, status: "error", fresh: false, error: "Chats could not be loaded. Try again." });
-          // A failed fetch needs an explicit retry/focus, not a tight error loop.
+          // No tight error loop: one backed-off retry is pending at a time (2 s, 5 s, 10 s, then every 30 s).
           dirty = false;
+          if (retryTimer === undefined) {
+            const delay = CHAT_NAVIGATION_RETRY_MS[Math.min(retryAttempt, CHAT_NAVIGATION_RETRY_MS.length - 1)]!;
+            retryAttempt++;
+            retryTimer = setTimeout(() => {
+              retryTimer = undefined;
+              if (!disposed && !revoked) void refresh();
+            }, delay);
+          }
         }
       } while (dirty && !disposed && fence === generation);
     })().finally(() => {
@@ -272,6 +292,7 @@ export function createChatNavigationStore(options: {
     },
     dispose(clear = false) {
       disposed = true;
+      cancelRetry();
       patches.clear();
       generation++;
       dirty = false;

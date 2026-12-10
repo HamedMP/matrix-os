@@ -15,6 +15,7 @@ const fixtureParams = new URL(window.location.href).searchParams;
 const empty = fixtureParams.get("empty") === "true";
 const matrixFiles = fixtureParams.get("matrixFiles") === "true";
 const pickerState = fixtureParams.get("pickerState");
+const followUp = fixtureParams.get("followUp");
 window.fetch = async request => {
   if (matrixFiles) {
     const url = new URL(typeof request === "string" ? request : request instanceof URL ? request.href : request.url, window.location.origin);
@@ -46,7 +47,9 @@ const client = {
 
 const root = document.getElementById("root")!;
 const chat = <ChatApp
-  messages={empty ? [] : [{ id: "msg_layout", role: "assistant", content: "Layout fixture ready", timestamp: 0 }]}
+  messages={empty ? [] : [{ id: "msg_layout", role: "assistant", content: "Layout fixture ready", timestamp: 0,
+    ...(followUp ? { suggestedFollowUp: followUp } : {}) }]}
+  mobile={fixtureParams.get("mobile") === "true"}
   sessionId="chat_layout" agentClient={client} busy={false} connected navigationFresh isCurrentAuthority={() => true}
   conversations={[]} onNewChat={() => undefined} onSwitchConversation={() => undefined} onSubmit={async (text, files, options) => {
     const hasRoutineCreation = options && Object.hasOwn(options, "routineCreation");

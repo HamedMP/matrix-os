@@ -1,0 +1,202 @@
+[
+  {
+    "path": "/definitions/ClientRequest/oneOf/165",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/ClientRequest/oneOf/164",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/ClientRequest/oneOf/71/description",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/DynamicToolCallContentItems",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/DynamicToolCallParams/properties/supportedResultFormat",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/DynamicToolCallResponse/anyOf",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/DynamicToolCallResponse/description",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/DynamicToolCallResponse/oneOf",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/DynamicToolCallResponse/properties",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/DynamicToolCallResponse/required",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/DynamicToolCallResponse/title",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/DynamicToolCallResponse/type",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/DynamicToolResultFormat",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/AccountVoiceOption",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/AccountVoiceSettingsReadResponse",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/AccountVoiceSettingsWriteParams",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/AccountVoiceSettingsWriteResponse",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/AgentMessageModeration/properties/promptWellbeingResults",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/Config/properties/client_search_provider",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/ConfiguredHookFailurePolicy",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/FsGetMetadataResponse/properties/sizeBytes",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/GatewayOAuthLoginParams/description",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/GatewayOAuthLoginParams/properties/target",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/GatewayOAuthTarget",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/GuardianRootEvidence",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/GuardianRootEvidenceMessage",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/HookMetadata/properties/additionalContextLimit/description",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/ListMcpServerStatusParams/properties/connectorId",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/McpServerStatusUpdatedNotification/properties/durationMs",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/PromptWellbeingResult",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/StartupGatewayOAuthChangedNotification",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadDeleteParams/properties/savedSideChatIds",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadGuardianReviewParams/description",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/ThreadGuardianReviewParams/properties/rootEvidence",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadGuardianReviewParams/properties/toolCall",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadGuardianReviewParams/required",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/ThreadGuardianReviewResponse/properties/assessment/$ref",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadGuardianReviewResponse/properties/assessment/anyOf",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/ThreadGuardianReviewResponse/properties/assessment/description",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/ThreadGuardianReviewResponse/properties/usedRootEvidence",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadGuardianReviewResponse/required",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/ThreadItem/oneOf/15/properties/imageMetadata",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ThreadRealtimeStartParams/properties/outputModality/description",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/ThreadRealtimeStartParams/properties/voice",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/TurnStartParams/properties/additionalContext/description",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/TurnSteerParams/properties/additionalContext/description",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/WebSearchProvider",
+    "operation": "restore"
+  },
+  {
+    "path": "/definitions/v2/ConfiguredHookHandler/oneOf/0/properties/onFailure",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ConfiguredHookHandler/oneOf/1/properties/additionalContextLimit",
+    "operation": "remove"
+  },
+  {
+    "path": "/definitions/v2/ConfiguredHookHandler/oneOf/1/properties/onFailure",
+    "operation": "remove"
+  }
+]

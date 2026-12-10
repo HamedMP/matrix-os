@@ -14,6 +14,7 @@ import { terminalRefKey } from "../../lib/terminal-workspaces";
 import type { LocalTerminalAgent, SshOptions } from "../../../../shared/local-terminals";
 import type { TerminalWindowCommand } from "../../../../shared/terminal-window";
 import { closeComputerTab, createComputerTab, renameComputerTab } from "./computer-terminals";
+import { friendlyTerminalName } from "./terminal-friendly-name";
 import { useTerminalPanes } from "./use-terminal-panes";
 import { useOpenTabs } from "./use-open-tabs";
 import { leaves } from "@matrix-os/ui/terminal-pane-tree";
@@ -22,10 +23,14 @@ import { useSshMachines } from "./use-ssh-machines";
 import { useComputerTerminals } from "./use-computer-terminals";
 import { useLocalTerminals } from "./use-local-terminals";
 import { useSidebarPrefs } from "./use-sidebar-prefs";
-import { filterRows, spacesInOrder, type SidebarFilter } from "./TerminalWindowSidebar";
-import { inOrder } from "./SidebarSpaces";
+import { filterRows, machineSpaces, spacesInOrder, type SidebarFilter } from "./TerminalWindowSidebar";
+import {
+  computerSpaceGroup, filterSpaces, previewsFoldOpen, shownMachineOrder, spacesQueryKey, type FilterableMachine, type PreviewsFoldChoice,
+} from "./spaces-filter";
+import { inOrder, spaceId } from "./SidebarSpaces";
 import { teamRowKey, teamScopeFromKey } from "./team/team-terminals";
 import { useTerminalMachines } from "./use-terminal-machines";
+import { useTerminalWindowKeys } from "./use-terminal-window-keys";
 import {
   computerMachineId, localMachine, localRowKey, sshMachineId, terminalRowTarget, useTerminalStatus, type LocalTerminalFactsState,
 } from "./use-terminal-status";
@@ -58,8 +63,11 @@ export function useTerminalWindow() {
   // Each Cmd+F belongs to the terminal it was pressed on.
   const [find, setFind] = useState<{ request: number; key: string | null }>({ request: 0, key: null });
   const [pickerOpen, setPickerOpen] = useState(false);
+  // The overview of every terminal in the active space, in place of the panes.
+  const [overviewOpen, setOverviewOpen] = useState(false);
   const [renaming, setRenaming] = useState<{ key: string; name: string } | null>(null);
-  const [closing, setClosing] = useState<{ key: string; name: string } | null>(null);
+  // A terminal about to be ended: its friendly name, and whether it is one pane of a split.
+  const [closing, setClosing] = useState<{ key: string; name: string; pane: boolean } | null>(null);
   // The last computer action that did not take effect, shown until the next one.
   const [computerNotice, setComputerNotice] = useState<"rename-failed" | "end-failed" | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -99,14 +107,15 @@ export function useTerminalWindow() {
   const { markSeen } = status;
 
   // Done since the person last looked: looking at it now counts, in this window and theirs elsewhere.
+  // The overview hides the selected terminal, so it is not looked at until the overview gives way.
   useEffect(() => {
-    if (!selectedRow || selectedRow.status !== "done" || selectedRow.seen) return;
+    if (overviewOpen || !selectedRow || selectedRow.status !== "done" || selectedRow.seen) return;
     if (document.visibilityState !== "visible" || !document.hasFocus()) return;
     markSeen(selectedRow.key);
-  }, [markSeen, selectedRow]);
+  }, [markSeen, overviewOpen, selectedRow]);
   useEffect(() => onEvent("window:focus-changed", ({ focused }) => {
-    if (focused && selectedRow?.status === "done" && !selectedRow.seen) markSeen(selectedRow.key);
-  }), [markSeen, selectedRow]);
+    if (focused && !overviewOpen && selectedRow?.status === "done" && !selectedRow.seen) markSeen(selectedRow.key);
+  }), [markSeen, overviewOpen, selectedRow]);
 
   const openLocal = useCallback((id: string, title?: string) => {
     localChoice.current += 1;
@@ -204,14 +213,38 @@ export function useTerminalWindow() {
     });
   }, [cloud, local]);
 
-  // The machines whose spaces the sidebar lists, in the person's order: this device, its ssh machines, then every usable computer.
+  // The machines Spaces lists, in the person's order: this device, its ssh machines, then every computer
+  // not unavailable (a starting one too, as the sidebar shows it). Only available ones take Ctrl+1…9.
   const sshMachines = ssh.state.status === "ready" ? ssh.state.machines : null;
-  const spaceMachines = useMemo(() => inOrder([
-    here.id,
-    ...(sshMachines ?? []).map((machine) => sshMachineId(machine.name)),
-    ...computers.filter((computer) => computer.availability === "available").map((computer) => computerMachineId(computer.runtimeSlot)),
-  ], (id) => id, sidebar.prefs.machineOrder), [computers, here.id, sidebar.prefs.machineOrder, sshMachines]);
-  const spaces = useMemo(() => spacesInOrder(spaceMachines, status.rows, sidebar.prefs.spaceOrder), [sidebar.prefs.spaceOrder, spaceMachines, status.rows]);
+  const spaceMachines = useMemo((): (FilterableMachine & { available: boolean })[] => inOrder([
+    { id: here.id, name: here.name, group: "this" as const, available: true },
+    ...(sshMachines ?? []).map((machine) => ({ id: sshMachineId(machine.name), name: machine.name, group: "additional" as const, available: true })),
+    ...computers.filter((computer) => computer.availability !== "unavailable").map((computer) => ({
+      id: computerMachineId(computer.runtimeSlot), name: computer.handle, group: computerSpaceGroup(computer),
+      available: computer.availability === "available",
+    })),
+  ], (machine) => machine.id, sidebar.prefs.machineOrder), [computers, here.id, here.name, sidebar.prefs.machineOrder, sshMachines]);
+  // The Spaces filter (typed text lasts while the window is open; kinds and the previews fold are kept).
+  const [spacesQuery, setSpacesQuery] = useState("");
+  const spacesFilter = useMemo(() => filterSpaces(spaceMachines, spacesQuery, sidebar.prefs.hiddenSpaceGroups,
+    (machineId) => machineSpaces(status.rows, machineId).map((item) => item.space),
+    (machineId, space) => sidebar.prefs.spaceStyles[space === undefined ? machineId : spaceId(machineId, space)]?.name,
+  ), [sidebar.prefs.hiddenSpaceGroups, sidebar.prefs.spaceStyles, spaceMachines, spacesQuery, status.rows]);
+  // The Previews fold: the saved one, or, while a filter matches a preview, that filter's own choice.
+  const [previewsFold, setPreviewsFold] = useState<PreviewsFoldChoice | null>(null);
+  const previewsOpen = previewsFoldOpen(sidebar.prefs.previewsOpen, spacesQuery, spacesFilter.previews.length, previewsFold);
+  const { togglePreviews: toggleSavedPreviews } = sidebar;
+  const togglePreviews = useCallback(() => {
+    const key = spacesQueryKey(spacesQuery);
+    if (key !== "" && spacesFilter.previews.length > 0) setPreviewsFold({ query: key, open: !previewsOpen });
+    else toggleSavedPreviews();
+  }, [previewsOpen, spacesFilter.previews.length, spacesQuery, toggleSavedPreviews]);
+  // Ctrl+1…9 follow the spaces as Spaces shows them: filtered, with previews after the rest.
+  const spaces = useMemo(() => {
+    const available = new Set(spaceMachines.filter((machine) => machine.available).map((machine) => machine.id));
+    return spacesInOrder(shownMachineOrder(spacesFilter, previewsOpen).filter((id) => available.has(id)), status.rows, sidebar.prefs.spaceOrder)
+      .filter((space) => !space.space || (spacesFilter.projectsOf(space.machineId)?.(space.space) ?? true));
+  }, [previewsOpen, sidebar.prefs.spaceOrder, spaceMachines, spacesFilter, status.rows]);
 
   /** A terminal's ↗: show it, as a tab of its own space (its project, or its machine), and make that space active. */
   const openInTab = useCallback((key: string) => {
@@ -241,7 +274,8 @@ export function useTerminalWindow() {
     // In the same workspace and folder; a folder the stream had to shorten is not guessed at.
     const cwd = status.states[target.slot]?.tabs[terminalRefKey(target.ref)]?.cwd ?? "";
     try {
-      return `${machineId}|${await createComputerTab(api, "Terminal", { workspaceId: target.ref.workspaceId, cwd: cwd.length < 256 ? cwd : "" })}`;
+      const taken = Object.values(status.states[target.slot]?.tabs ?? {}).map((tab) => tab.name);
+      return `${machineId}|${await createComputerTab(api, { workspaceId: target.ref.workspaceId, cwd: cwd.length < 256 ? cwd : "" }, taken)}`;
     } catch (error: unknown) {
       console.warn("[terminal-window] pane terminal failed:", error instanceof Error ? error.name : "UnknownError");
       return null;
@@ -336,8 +370,10 @@ export function useTerminalWindow() {
   /** Closes a terminal's pane by ending it: a finished one goes at once, a running program asks first. */
   const requestClose = useCallback((key: string) => {
     if (teamScopeFromKey(key) || isFinished(key, local.state, status.states)) { close(key); return; }
-    setClosing({ key, name: status.rows.find((row) => row.key === key)?.name ?? "Terminal" });
-  }, [close, local.state, status.rows, status.states]);
+    setClosing({
+      key, name: friendlyTerminalName(status.rows.find((row) => row.key === key)), pane: panes.groupOf(key).terminals.length > 1,
+    });
+  }, [close, local.state, panes, status.rows, status.states]);
 
   /** Shows nothing: the last tab on the bar was closed. */
   const deselect = useCallback(() => {
@@ -384,13 +420,17 @@ export function useTerminalWindow() {
 
   const run = useCallback((command: TerminalWindowCommand) => {
     switch (command.command) {
+      // Actions on a pane show the panes: the overview gives way so the result is in view.
       case "split-right": case "split-down": case "close-pane": case "zoom-pane":
+        setOverviewOpen(false);
         panes.run({ command: command.command });
         return;
       case "focus-pane": case "swap-pane":
+        setOverviewOpen(false);
         panes.run({ command: command.command, direction: command.direction });
         return;
       case "new-terminal": {
+        setOverviewOpen(false);
         // Cmd+T / Cmd+N start the terminal in the active space: in a project, beside one of its terminals
         // (same workspace and folder); on a machine, on that machine.
         const space = sidebar.prefs.filter;
@@ -410,7 +450,8 @@ export function useTerminalWindow() {
         return;
       }
       case "close-terminal":
-        // Cmd+W closes the focused pane, ending its terminal.
+        // Cmd+W closes the focused pane, ending its terminal; the pane comes into view first.
+        setOverviewOpen(false);
         if (selectedKey) requestClose(selectedKey);
         return;
       case "space": {
@@ -423,19 +464,24 @@ export function useTerminalWindow() {
       case "select": {
         // Cmd+1…9: that tab of the active space, in tab-bar order.
         const tab = shownTabs[command.index - 1];
-        if (tab) select(tab.key);
+        if (tab) { setOverviewOpen(false); select(tab.key); }
         return;
       }
-      case "next": step(1); return;
-      case "previous": step(-1); return;
-      case "next-tab": stepTab(1); return;
-      case "previous-tab": stepTab(-1); return;
+      case "next": setOverviewOpen(false); step(1); return;
+      case "previous": setOverviewOpen(false); step(-1); return;
+      case "next-tab": setOverviewOpen(false); stepTab(1); return;
+      case "previous-tab": setOverviewOpen(false); stepTab(-1); return;
       case "rename":
         if (selectedRow) setRenaming({ key: selectedRow.key, name: selectedRow.name });
         return;
       case "toggle-sidebar": sidebar.toggleRail(); return;
       case "picker": setPickerOpen(true); return;
-      case "find": setFind((current) => ({ request: current.request + 1, key: selectedKey })); return;
+      case "overview": setOverviewOpen((open) => !open); return;
+      case "find":
+        // Find searches the focused terminal, which the overview covers.
+        setOverviewOpen(false);
+        setFind((current) => ({ request: current.request + 1, key: selectedKey }));
+        return;
     }
   }, [chooseSpace, createCloud, createInSpace, createLocal, panes, requestClose, select, selectedKey, selectedRow, shownTabs, sidebar, spaces, step, stepTab, visibleRows]);
   // One listener for the window's life that runs the handler of the last commit: a shortcut pressed
@@ -444,15 +490,31 @@ export function useTerminalWindow() {
   useLayoutEffect(() => { latestRun.current = run; }, [run]);
   useEffect(() => onEvent("terminal-window:command", (command) => latestRun.current(command)), []);
 
+  // What the person opens or starts themselves is shown: the overview gives way to it.
+  const show = useCallback((key: string) => { setOverviewOpen(false); select(key); }, [select]);
+  const showInTab = useCallback((key: string) => { setOverviewOpen(false); openInTab(key); }, [openInTab]);
+  const startLocal = useCallback((launch?: Parameters<typeof createLocal>[0]) => { setOverviewOpen(false); createLocal(launch); }, [createLocal]);
+  const startCloud = useCallback((slot: string) => { setOverviewOpen(false); createCloud(slot); }, [createCloud]);
+
+  const reservedKeys = useTerminalWindowKeys();
+
   return {
+    reservedKeys,
+    spacesQuery, setSpacesQuery, previewsOpen, togglePreviews,
     machines, ready, cloud, local, here, sidebar, status, now, computerNotice, panes, ssh, openSshLogin, openMachineLogin, sshLoginFailed,
     localTerminal, endedLocal, selectedKey, selectedRow, order: order as TerminalSidebarEntry[],
     /** The find request for this terminal: only the one it was made on sees it. */
     findRequestFor: (key: string | null) => (key && find.key === key ? find.request : 0),
     picker: { open: pickerOpen, close: () => setPickerOpen(false) },
     renaming, setRenaming, closing, setClosing,
-    select, createLocal, createCloud, rename, close, requestClose, openInTab, paneButton,
+    select: show, createLocal: startLocal, createCloud: startCloud, rename, close, requestClose, openInTab: showInTab, paneButton,
     tabs: shownTabs, closeTab, chooseSpace,
+    overview: {
+      open: overviewOpen,
+      toggle: () => setOverviewOpen((open) => !open),
+      /** A card's click: show that terminal and leave the overview. */
+      openTerminal: show,
+    },
     /** The bar's +: a new terminal on the machine on screen. */
     newTerminal: () => run({ command: "new-terminal" }),
     dismissEndedLocal: () => { localChoice.current += 1; setLocalOpen(null); },

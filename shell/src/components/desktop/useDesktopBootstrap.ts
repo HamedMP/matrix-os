@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useWindowManager, type LayoutWindow, type AppWindow } from "@/hooks/useWindowManager";
 import { useDesktopMode } from "@/stores/desktop-mode";
 import { useCanvasTransform } from "@/hooks/useCanvasTransform";
@@ -13,6 +13,21 @@ import { isRestorableBuiltInAppPath, normalizeBuiltInAppPath, normalizeBuiltInLa
 import { gatewayFetchSignal, registryPathToRelativePath, type ModuleMeta, type ShellBootstrap } from "./desktop-app-routing";
 
 /** Restore owner layout once; subsequent module refreshes cannot undo live navigation. */
+/**
+ * Entries whose saved layout already restored in this page session. A view switch remounts the bootstrap
+ * (Web Desktop <-> Studio); restoring again would reopen apps closed since. Bounded; oldest drops first.
+ */
+const restoredEntries = new Set<string>();
+const RESTORED_ENTRIES_CAP = 16;
+function rememberRestoredEntry(entryKey: string): void {
+  restoredEntries.delete(entryKey);
+  if (restoredEntries.size >= RESTORED_ENTRIES_CAP) restoredEntries.delete(restoredEntries.values().next().value!);
+  restoredEntries.add(entryKey);
+}
+export function resetRestoredDesktopEntriesForTests(): void {
+  restoredEntries.clear();
+}
+
 export function useDesktopBootstrap({ cacheScope, entryKey, openWindow }: {
   cacheScope?: ShellSnapshotScope | null;
   entryKey: string;
@@ -21,7 +36,11 @@ export function useDesktopBootstrap({ cacheScope, entryKey, openWindow }: {
   const gatewayUrl = getGatewayUrl();
   const [settledEntry, setSettledEntry] = useState<string | null>(null);
   const currentEntryRef = useRef(entryKey);
-  const completedRef = useRef(false);
+  useLayoutEffect(() => {
+    useWindowManager.getState().bindWorkspaceScope(entryKey);
+  }, [entryKey]);
+  // react-doctor-disable-next-line react-doctor/rerender-lazy-ref-init -- a bounded Set lookup; it must reflect the entry at mount, so a lazy one-shot read would add a render-time ref read instead
+  const completedRef = useRef(restoredEntries.has(entryKey));
   const restoringRef = useRef(false);
   const loadGenerationRef = useRef(0);
   const navigationChangedRef = useRef(false);
@@ -228,6 +247,7 @@ export function useDesktopBootstrap({ cacheScope, entryKey, openWindow }: {
     } finally {
       if (!isLoadAborted()) {
         completedRef.current = true;
+        rememberRestoredEntry(entryKey);
         initialWindowsRef.current = null;
         setSettledEntry(entryKey);
       }

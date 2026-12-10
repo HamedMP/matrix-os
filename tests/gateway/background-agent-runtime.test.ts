@@ -50,6 +50,17 @@ describe("background agent runtime", () => {
     await vi.waitFor(() => expect(sweepBrowserTokens).toHaveBeenCalledTimes(1));
   });
 
+  it("allows 64 background jobs by default and rejects the 65th", async () => {
+    const h = await harness();
+    const runtime = createBackgroundAgentRuntime({ homePath: h.homePath, runCommand: h.runCommand, withLock });
+    runtimes.push(runtime);
+    for (let index = 0; index < 64; index += 1) {
+      await expect(runtime.start({ sessionId: `sess_capacity_${index}`, launch: h.launch })).resolves.toBeDefined();
+    }
+    await expect(runtime.start({ sessionId: "sess_capacity_overflow", launch: h.launch })).rejects.toThrow(/capacity/i);
+    expect([...h.units.values()].filter(state => state === "active")).toHaveLength(64);
+  });
+
   it("supervises a private launch independently of terminal tabs", async () => {
     const h = await harness();
     const ref = await h.runtime.start({ sessionId: "sess_test", launch: h.launch });
@@ -60,6 +71,15 @@ describe("background agent runtime", () => {
     expect(ref).not.toHaveProperty("terminalRef");
     await h.runtime.stop(ref);
     expect(await h.runtime.isRunning(ref)).toBe(false);
+  });
+
+  it("reports whether any background agent service is running", async () => {
+    const h = await harness();
+    expect(await h.runtime.anyRunning()).toBe(false);
+    const ref = await h.runtime.start({ sessionId: "sess_any", launch: h.launch });
+    expect(await h.runtime.anyRunning()).toBe(true);
+    await h.runtime.stop(ref);
+    expect(await h.runtime.anyRunning()).toBe(false);
   });
 
   it("selects a retained anonymous-pipe launch only for an explicit private host callback", async () => {
