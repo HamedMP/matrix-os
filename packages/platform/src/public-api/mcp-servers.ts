@@ -1,15 +1,18 @@
 import { appOsFailure, type AppOsCallReply } from '@matrix-os/contracts/app-os';
-import type { McpServerSummary } from '@matrix-os/contracts/public-api/mcp';
+import type { McpServerDiagnostics, McpServerSummary } from '@matrix-os/contracts/public-api/mcp';
 import { registerPlatformOperationHandler } from './operation-handlers.js';
 
 /** What these operations read from the Custom MCP broker (`packages/gateway/src/integrations/custom-mcp/broker.ts`). */
 export interface McpBrokerServer {
-  id: string; name: string; url: string; status: string; enabled: boolean; tools: unknown[];
+  id: string; name: string; url: string; status: string; enabled: boolean; tools: unknown[]; revision?: number;
 }
+export type RevisionedMcpDiagnostics = McpServerDiagnostics & { revision: number };
 export interface McpServerHandlerDeps {
   resolveUserId(clerkUserId: string): Promise<string | null>;
   list(userId: string): Promise<McpBrokerServer[]>;
   discover(userId: string, serverId: string): Promise<McpBrokerServer>;
+  listDiagnostics?(userId: string): Promise<ReadonlyMap<string, RevisionedMcpDiagnostics>>;
+  recordDiagnostics?(userId: string, serverId: string, diagnostics: RevisionedMcpDiagnostics): Promise<void>;
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -69,23 +72,40 @@ export function mcpFailureReason(error: unknown): McpServerSummary['reason'] | '
 export function createMcpServerHandlers(deps: McpServerHandlerDeps) {
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
-  async function list(clerkUserId: string): Promise<AppOsCallReply> {
+  async function list(clerkUserId: string, includeDiagnostics = false): Promise<AppOsCallReply> {
     const userId = await deps.resolveUserId(clerkUserId);
     if (!userId) return { ok: true, result: { items: [] } };
     const servers = await deps.list(userId);
-    return { ok: true, result: { items: servers.slice(0, MAX_SERVERS).map((server) => summarizeMcpServer(server)) } };
+    const diagnostics = includeDiagnostics ? await deps.listDiagnostics?.(userId) : undefined;
+    const items = servers.slice(0, MAX_SERVERS).map(server => {
+      if (!includeDiagnostics) return summarizeMcpServer(server);
+      const saved = diagnostics?.get(server.id);
+      if (!saved || saved.revision !== server.revision) {
+        const summary = summarizeMcpServer(server);
+        return { ...summary, attempts: 0, lastError: summary.reason };
+      }
+      return { ...summarizeMcpServer(server, saved.lastError), attempts: saved.attempts, lastError: saved.lastError };
+    });
+    return { ok: true, result: { items } };
   }
 
-  async function retry(clerkUserId: string, serverId: string): Promise<AppOsCallReply> {
+  async function retry(clerkUserId: string, serverId: string, includeDiagnostics = false): Promise<AppOsCallReply> {
     const userId = await deps.resolveUserId(clerkUserId);
     if (!userId) return appOsFailure('not_found');
+    const original = deps.recordDiagnostics ? (await deps.list(userId)).find(server => server.id === serverId) : undefined;
+    if (deps.recordDiagnostics && !original) return appOsFailure('not_found');
+    async function finish(server: McpBrokerServer, attempts: number, lastError: McpServerSummary['reason']): Promise<AppOsCallReply> {
+      if (server.revision !== undefined) await deps.recordDiagnostics?.(userId, serverId, { revision: server.revision, attempts, lastError });
+      const summary = summarizeMcpServer(server, lastError);
+      return { ok: true, result: { attempts, server: includeDiagnostics ? { ...summary, attempts, lastError } : summary } };
+    }
     let lastReason: McpServerSummary['reason'] = 'unreachable';
     let attempts = 0;
     for (let attempt = 1; attempt <= MCP_RETRY_ATTEMPTS; attempt++) {
       attempts = attempt;
       try {
         const server = await deps.discover(userId, serverId);
-        return { ok: true, result: { server: summarizeMcpServer(server), attempts } };
+        return finish(server, attempts, null);
       } catch (error: unknown) {
         const reason = mcpFailureReason(error);
         if (reason === 'not_found') return appOsFailure('not_found');
@@ -96,7 +116,9 @@ export function createMcpServerHandlers(deps: McpServerHandlerDeps) {
     }
     const current = (await deps.list(userId)).find((server) => server.id === serverId);
     if (!current) return appOsFailure('not_found');
-    return { ok: true, result: { server: summarizeMcpServer(current, lastReason), attempts } };
+    // A concurrent edit or connection replacement is already authoritative.
+    if (original && current.revision !== original.revision) return appOsFailure('conflict');
+    return finish(current, attempts, lastReason);
   }
 
   return { list, retry };
@@ -105,6 +127,6 @@ export function createMcpServerHandlers(deps: McpServerHandlerDeps) {
 /** Serves `mcp.servers.list|retry` from the platform's Custom MCP broker. Called once at startup. */
 export function registerMcpServerOperations(deps: McpServerHandlerDeps): void {
   const handlers = createMcpServerHandlers(deps);
-  registerPlatformOperationHandler('mcp.servers.list', (owner) => handlers.list(owner.clerkUserId));
-  registerPlatformOperationHandler('mcp.servers.retry', (owner, input) => handlers.retry(owner.clerkUserId, input.serverId));
+  registerPlatformOperationHandler('mcp.servers.list', (owner, input) => handlers.list(owner.clerkUserId, input.includeDiagnostics));
+  registerPlatformOperationHandler('mcp.servers.retry', (owner, input) => handlers.retry(owner.clerkUserId, input.serverId, input.includeDiagnostics));
 }
