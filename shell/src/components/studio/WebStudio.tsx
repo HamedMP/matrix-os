@@ -18,7 +18,7 @@ import {
   useSidebarThenBy, terminalFolderNow, withEventFolders, type InlineCreateModeId, type InlineCreatePlace,
   buildInboxModel, openStudioInbox, STUDIO_INBOX_PATH, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
   useStudioAttention, type AttentionNotify, type AttentionSdkClient,
-  openFolderPage, studioScopeOpener, StudioScopePageContext, type StudioScopePageHost,
+  openFolderPage, sidebarSelectedFolderKey, studioScopeOpener, StudioScopePageContext, type StudioScopePageHost,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
@@ -443,6 +443,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const terminalTabIds = useMemo(() => windows.filter((win) => win.path.startsWith("__terminal__")).map((win) => win.id), [windows]);
   const warmTerminals = useWarmTerminalTabs(activeId ?? null, terminalTabIds);
   const selectedTerminalKey = openedTerminal && activeWindow?.path === "__terminal__" ? sidebarTerminalKey(COMPUTER_ID, openedTerminal) : null;
+  // A folder page tab selects its project or folder group, as a terminal tab selects its row.
+  const selectedSidebarKey = selectedTerminalKey ?? sidebarSelectedFolderKey(rows, activeWindow ? webWindowRef(activeWindow.path, COMPUTER_ID) : null, placedSources);
   // Herdr Cmd+] / Cmd+[: next / previous terminal in sidebar order, also while a terminal has focus.
   useTerminalNavigationKeys(rows, selectedTerminalKey, openRow);
   useNextNeedingYouCommand(rows, selectedTerminalKey, openRow, toast);
@@ -592,7 +594,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             onAddComputer={() => open("Computers", "__computers__")}
             inbox={{ count: inboxCount, selected: activeWindow?.path === STUDIO_INBOX_PATH, onOpen: () => openStudioInbox() }}
             archivedCount={attention.counts?.archivedTotal} onOpenArchive={() => openStudioInbox("archive")}
-            selectedKey={selectedTerminalKey}
+            selectedKey={selectedSidebarKey}
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup}>{element}</RegistryRowMenu>}
             onOpenScope={scopeOpener.open} canOpenScope={scopeOpener.canOpen}
           />}

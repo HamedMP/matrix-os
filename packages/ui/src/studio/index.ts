@@ -94,6 +94,7 @@ export * from "./shell/StudioSpacePage.js";
 export * from "./shell/StudioComputerPage.js";
 export * from "./shell/scope-page-surfaces.js";
 export * from "./shell/scope-page-open.js";
+export * from "./shell/sidebar-selected-folder.js";
 export * from "./shell/scope-page-register.js";
 export * from "./shell/studio-attention.js";
 export * from "./shell/attention-actions.js";

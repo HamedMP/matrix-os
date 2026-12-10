@@ -11,7 +11,7 @@ import {
   useSidebarThenBy, terminalFolderNow, withEventFolders, withNativeFolders, type InlineCreateModeId, type InlineCreatePlace,
   buildInboxModel, isStudioInboxRef, openStudioInbox, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
   useStudioAttention, type AttentionNotify, type AttentionSdkClient, type InboxTabId,
-  openFolderPage, studioScopeOpener, StudioScopePageContext, type SidebarScope, type StudioScopePageHost,
+  openFolderPage, sidebarSelectedFolderKey, studioScopeOpener, StudioScopePageContext, type SidebarScope, type StudioScopePageHost,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
 } from "@matrix-os/ui/studio";
 import { desktopInlineCreateModes } from "./desktop-inline-create-modes";
@@ -456,17 +456,22 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const [inlineCreate, setInlineCreate] = useState<{ place: InlineCreatePlace; initialMode: InlineCreateModeId } | null>(null);
   const inlineModes = useMemo(() => desktopInlineCreateModes(), []);
   // Figma 99.1 folder page (fid-team): the current Matrix computer's folder metadata, WS-9's Files tab, live sessions.
-  const computerLabels = useMemo(() => new Map(computers.map((entry) => [entry.id, entry.label])), [computers]);
+  // Names are read through a ref so the host stays one object while the fleet refreshes (react-doctor; context churn).
+  const computerLabels = useRef(new Map<string, string>());
+  useEffect(() => { computerLabels.current = new Map(computers.map((entry) => [entry.id, entry.label])); }, [computers]);
   const folderHost = useMemo(() => createDesktopFolderPageHost({
-    computerName: (id) => computerLabels.get(id) ?? "this computer",
+    computerName: (id) => computerLabels.current.get(id) ?? "this computer",
     openNew: (placeComputerId, path) => setInlineCreate({ place: { computerId: placeComputerId, parentFolder: path }, initialMode: "folder" }),
     openFiles: () => { useTabs.getState().openTab(FILES_WORKSPACE_TAB_SPEC); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); },
-  }), [computerLabels]);
+  }), []);
   // Slice 5 (Figma 97.3, 97.5): the space and computer pages read the sidebar's sources and open rows like a sidebar
   // click; a group header's ↗ opens them (shown, like the Inbox), and a project/folder header's ↗ the folder page.
   const showActiveTab = () => { const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
   const openFolderTab = (target: { computerId: string; path: string }) => { openFolderPage(target); showActiveTab(); };
   const scopeOpener = studioScopeOpener(placedSources, { openFolder: openFolderTab });
+  // A folder page tab selects its project or folder group, as a terminal tab selects its row.
+  const activeTab = tabs.find((t) => t.id === activeTabId);
+  const selectedSidebarKey = sidebarKeyForTab(activeTab, computerId) ?? sidebarSelectedFolderKey(rows, activeTab?.studioRef, placedSources);
   const openScope = (scope: SidebarScope) => { scopeOpener.open(scope); showActiveTab(); };
   const scopeHost: StudioScopePageHost = {
     // ui-review P2: until the first session list answer, a missing space/computer is "loading", not "gone".
@@ -646,7 +651,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onAddComputer={openComputersPage}
             inbox={{ count: inboxCount, selected: inboxSelected, onOpen: () => openInbox() }}
             archivedCount={attention.counts?.archivedTotal} onOpenArchive={() => openInbox("archive")}
-            selectedKey={sidebarKeyForTab(tabs.find((t) => t.id === activeTabId), computerId)}
+            selectedKey={selectedSidebarKey}
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn}>{element}</RegistryRowMenu>}
             onOpenScope={openScope} canOpenScope={scopeOpener.canOpen}
           />
