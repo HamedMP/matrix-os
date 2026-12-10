@@ -516,6 +516,16 @@ pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
             "This machine's key is missing. Run `matrix-node disconnect --yes --local`, then `matrix-node pair`.",
         )
     })?;
+    // Matrix on this machine asks the running node what it is bound to.
+    // The node's own work does not depend on being asked, so a socket that
+    // cannot be opened is reported and the node carries on.
+    let _computer_socket = match crate::computer::server::start_for_node(&ctx.paths) {
+        Ok(server) => Some(server),
+        Err(err) => {
+            ctx.logger.warn("computer_socket_unavailable", &[("reason", serde_json::json!(err.to_string()))]);
+            None
+        }
+    };
     let arch = crate::hostinfo::arch_name(std::env::consts::ARCH);
     let mut herdr_core = crate::herdr::Upkeep::new(&ctx.paths, env);
     let mut tailscale = crate::tailscale::Upkeep::new(&ctx.paths, env);
