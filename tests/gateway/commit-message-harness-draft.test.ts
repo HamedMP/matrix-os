@@ -7,6 +7,11 @@ import type { CanonicalProviderCatalog, CanonicalProviderInstanceDescriptor, Cha
 import { makeAiProviderSnapshot } from "../fixtures/ai-provider-snapshot.js";
 import { CommitMessageDraftError, createCommitMessageDrafter } from "../../packages/gateway/src/chat/commit-message-draft.js";
 import type { HarnessSettingsSnapshotReader } from "../../packages/gateway/src/chat/provider-catalog.js";
+import { EventEmitter } from "node:events";
+import type { CanonicalCliSpawn } from "../../packages/gateway/src/chat/cli-process.js";
+import { CLAUDE_CREDENTIAL_ENV } from "../../packages/gateway/src/chat/claude-credential-env.js";
+import { CLAUDE_DRAFT_ENV_ALLOWLIST } from "../../packages/gateway/src/chat/commit-message-harness-draft.js";
+import { runClaudeProjectSetupInterview } from "../../packages/gateway/src/chat/claude-project-setup-interview.js";
 import { createNativeCodexSettings, type NativeCodexIdentity } from "../fixtures/native-codex-settings.js";
 
 const sdk = vi.hoisted(() => ({ query: vi.fn() }));
@@ -42,7 +47,7 @@ const codexDefault: ChatDefaults = { revision: 1, newChat: { instanceId: "codex_
  * What a Chat credential resolver might hand back: the variables Claude needs, plus gateway and platform secrets and
  * unrelated ambient values that must never reach the hidden child.
  */
-const CLAUDE_CREDENTIAL_ENV = (home: string) => ({
+const CHAT_RESOLVER_ENV = (home: string) => ({
   HOME: home, PATH: "/usr/bin", ANTHROPIC_API_KEY: "sk-ant-owner", LANG: "C.UTF-8", HTTPS_PROXY: "http://proxy.internal:3128",
   MATRIX_AUTH_TOKEN: "gateway-secret", UPGRADE_TOKEN: "platform-secret", MATRIX_TEST_SECRET: "test-secret",
   PLATFORM_SECRET_KEY: "platform-key", DATABASE_URL: "postgres://owner:pw@db/owner", MATRIX_HOME: home, NODE_OPTIONS: "--inspect=0.0.0.0",
@@ -68,7 +73,7 @@ function drafter(options: {
     chatDefaults: { get: async () => options.defaults },
     catalog: { getCatalog: async () => catalog },
     providers: { getSnapshot: async () => makeAiProviderSnapshot() },
-    claude: { resolveCredentialLaunch: options.claudeEnv ?? (async () => ({ env: CLAUDE_CREDENTIAL_ENV(scratch) })) },
+    claude: { resolveCredentialLaunch: options.claudeEnv ?? (async () => ({ env: CHAT_RESOLVER_ENV(scratch) })) },
     codex: {
       executable: join(scratch, "fake-codex.mjs"),
       environment: () => ({ HOME: scratch, CODEX_HOME: join(scratch, ".codex"), PATH: process.env.PATH ?? "/usr/bin",
@@ -191,7 +196,69 @@ describe("commit drafts on the owner's Claude Code default", () => {
     await expectCode(run.draft({ owner, diff: DIFF, signal: new AbortController().signal }), "not_ready");
     expect(sdk.query).not.toHaveBeenCalled();
   });
+
+  /** The child environment of one draft whose Chat credential resolver returned `env`. */
+  async function draftChildEnv(env: Record<string, string>): Promise<Record<string, string>> {
+    fakeSdk(async function* () { yield { type: "result", subtype: "success", result: "chore: ok" }; });
+    await drafter({ defaults: claudeDefault, claudeEnv: async () => ({ env }) }).draft({ owner, diff: DIFF, signal: new AbortController().signal });
+    return sdk.query.mock.calls.at(-1)![0].options.env;
+  }
+  const secrets = { MATRIX_AUTH_TOKEN: "gateway-secret", UPGRADE_TOKEN: "platform-secret", PLATFORM_SECRET_KEY: "platform-key",
+    DATABASE_URL: "postgres://owner:pw@db/owner", MATRIX_HOME: "/home/matrix/home", NODE_OPTIONS: "--inspect=0.0.0.0" };
+
+  it("keeps an OAuth-token route on that token, so the run never falls back to the login under HOME", async () => {
+    const env = await draftChildEnv({ HOME: scratch, PATH: "/usr/bin", CLAUDE_CODE_OAUTH_TOKEN: "oauth-owner", ANTHROPIC_AUTH_TOKEN: "auth-owner", ...secrets });
+    expect(env).toEqual({ HOME: scratch, PATH: "/usr/bin", CLAUDE_CODE_OAUTH_TOKEN: "oauth-owner", ANTHROPIC_AUTH_TOKEN: "auth-owner" });
+  });
+
+  it("keeps a key route on its own endpoint and headers, so the key never goes to the default endpoint", async () => {
+    const env = await draftChildEnv({ HOME: scratch, PATH: "/usr/bin", ANTHROPIC_API_KEY: "sk-owner", ANTHROPIC_BASE_URL: "https://gateway.example.test",
+      ANTHROPIC_CUSTOM_HEADERS: "x-owner-route: draft", ...secrets });
+    expect(env).toEqual({ HOME: scratch, PATH: "/usr/bin", ANTHROPIC_API_KEY: "sk-owner", ANTHROPIC_BASE_URL: "https://gateway.example.test",
+      ANTHROPIC_CUSTOM_HEADERS: "x-owner-route: draft" });
+  });
+
+  it("passes the same credential set as the project setup interview, from one shared list", async () => {
+    // Every credential, proxy and locale value either Claude path accepts, plus secrets neither may pass.
+    const credentials = Object.fromEntries(CLAUDE_CREDENTIAL_ENV.map((name) => [name, `value-${name}`]));
+    const env = { HOME: scratch, PATH: "/usr/bin", ...credentials, ...secrets };
+    expect(CLAUDE_CREDENTIAL_ENV.every((name) => CLAUDE_DRAFT_ENV_ALLOWLIST.includes(name))).toBe(true);
+    const draft = await draftChildEnv(env);
+    const spawnFn = vi.fn<CanonicalCliSpawn>(() => interviewChild());
+    for await (const event of runClaudeProjectSetupInterview({ ...interviewInput, signal: new AbortController().signal },
+      { homePath: scratch, spawnFn, resolveCredentials: async () => ({ env }) })) void event;
+    const interview = spawnFn.mock.calls[0]![2].env;
+    const credentialsOf = (value: Record<string, string>) => Object.fromEntries(Object.entries(value).filter(([name]) => (CLAUDE_CREDENTIAL_ENV as readonly string[]).includes(name)));
+    expect(credentialsOf(draft)).toEqual(credentials);
+    expect(credentialsOf(interview)).toEqual(credentials);
+    for (const name of Object.keys(secrets)) {
+      expect(draft).not.toHaveProperty(name);
+      if (name !== "MATRIX_HOME") expect(interview).not.toHaveProperty(name);
+    }
+  });
 });
+
+/** A fake Claude CLI process for the setup interview: one successful result frame, then exit. */
+function interviewChild() {
+  const stdout = new EventEmitter();
+  const child = Object.assign(new EventEmitter(), {
+    stdout, stderr: new EventEmitter(), kill: vi.fn(),
+    stdin: { write: (_chunk: string, callback?: (error?: Error | null) => void) => { callback?.(); return true; }, end() {} },
+  });
+  queueMicrotask(() => {
+    stdout.emit("data", Buffer.from(`${JSON.stringify({ type: "result", subtype: "success", result: "Tell me about it." })}\n`));
+    child.emit("exit", 0, null);
+  });
+  return child as unknown as ReturnType<CanonicalCliSpawn>;
+}
+
+const interviewInput = {
+  owner: { type: "personal" as const, ownerId: "owner_claude" }, chatId: "chat_claude", turnId: "cturn_claude", runId: "run_claude",
+  prompt: "inspect it", parts: [{ type: "text" as const, text: "inspect it" }],
+  selection: { instanceId: "claude_code_default", model: "claude-sonnet-4-5" },
+  interactionMode: "review", permissionMode: "supervised", executionRoot: "/safe/project",
+  context: { version: 1, requestHash: "a".repeat(64), chats: [], projectSetupDraft: { revision: 1, mode: "interview" } },
+};
 
 /** A fake `codex` executable: logs what it was launched with, then behaves per FAKE_CODEX_MODE. */
 const FAKE_CODEX = `#!/usr/bin/env node

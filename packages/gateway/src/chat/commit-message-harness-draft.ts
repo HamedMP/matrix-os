@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { generateToolFreeText, ToolUseRefusedError } from "@matrix-os/kernel";
 import { NATIVE_CODEX_SUBSCRIPTION_ARGS } from "../coding-agents/native-codex-launch-policy.js";
 import { createBoundedCliLines } from "./bounded-cli-lines.js";
+import { CLAUDE_CREDENTIAL_ENV } from "./claude-credential-env.js";
 import { runCanonicalCli, type CanonicalCliSpawn } from "./cli-process.js";
 
 /**
@@ -22,14 +23,15 @@ const CODEX_MAX_FRAME_BYTES = 128 * 1024;
 const CODEX_MODEL = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$/;
 
 /**
- * The only variables the hidden Claude child receives: where to find itself and the owner's home (PATH, HOME), the
- * credential the Chat resolver sets (the owner's own Anthropic key, or the Claude login under HOME / CLAUDE_CONFIG_DIR),
- * locale and temp, and proxy settings when the Chat resolver passes them. Everything else is dropped, so gateway or
- * platform secrets in the resolver's environment never reach this run, whatever their names.
+ * The only variables the hidden Claude child receives: the shared Claude credential set the project setup interview
+ * uses ({@link CLAUDE_CREDENTIAL_ENV}: key with its base URL and headers, or an OAuth/auth token, plus proxy and
+ * locale), and what the CLI needs to find itself and the owner's Claude login (PATH, HOME, CLAUDE_CONFIG_DIR), temp and
+ * the remaining locale and lower-case proxy forms. Everything else is dropped, so gateway or platform secrets in the
+ * resolver's environment never reach this run, whatever their names.
  */
 export const CLAUDE_DRAFT_ENV_ALLOWLIST: readonly string[] = [
-  "PATH", "HOME", "ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR",
-  "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy",
+  ...CLAUDE_CREDENTIAL_ENV,
+  "PATH", "HOME", "CLAUDE_CONFIG_DIR", "LC_CTYPE", "TMPDIR", "https_proxy", "http_proxy", "no_proxy",
 ];
 
 export function claudeDraftEnvironment(credentialEnv: Record<string, string | undefined>): Record<string, string> {
