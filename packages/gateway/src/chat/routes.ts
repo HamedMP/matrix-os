@@ -1,4 +1,5 @@
 import { CanonicalDeleteArchivedChatRequestSchema, ROUTINE_CREATION_PROOF_HEADER, ROUTINE_FULL_ACCESS_PROOF_HEADER } from "@matrix-os/contracts";
+import type { ResolveFolderProject } from "../project-folder-metadata.js";
 import { isRoutineDirectResourcePath } from "./routine-direct-visibility.js";
 import { isRoutineDirectChatId } from "../bots/routine-direct-chat-identity.js";
 import type { ApprovalProvenance } from "./approval-submission.js";
@@ -43,6 +44,7 @@ import {
   CanonicalChatTurnAdmissionResponseSchema,
   CanonicalChatSafeErrorSchema,
   CanonicalCreateChatRequestSchema,
+  CanonicalCreateChatTargetRequestSchema,
   CanonicalCreateChatTurnRequestSchema,
   CanonicalQueueChatTurnRequestSchema,
   CanonicalReorderQueuedChatTurnsRequestSchema,
@@ -338,6 +340,7 @@ function chatJson(context: Context, value: object, status: 200 | 201 | 202 = 200
 
 export function createCanonicalChatRoutes(options: {
   service: CanonicalChatRouteService;
+  folderProject?: { ownerId: string; resolve: ResolveFolderProject };
   getPrincipal: (context: Context) => RequestPrincipal;
 }): Hono {
   const routes = new Hono();
@@ -413,14 +416,22 @@ export function createCanonicalChatRoutes(options: {
 
   routes.post("/api/chats", createBodyLimit, async (context) => {
     try {
-      const parsed = CanonicalCreateChatRequestSchema.safeParse(await context.req.json());
+      const parsed = CanonicalCreateChatTargetRequestSchema.safeParse(await context.req.json());
       if (!parsed.success) return validationError(context);
       // The schema guarantees req_. Keep scheduler backing Chat keys private across retries.
       if (isRoutineDirectChatId(parsed.data.clientRequestId.slice("req_".length))) return validationError(context);
-      const result = await options.service.create(
-        ownerFromPrincipal(options.getPrincipal(context)),
-        parsed.data,
-      );
+      const principal = options.getPrincipal(context);
+      const { folderPath, ...input } = parsed.data;
+      if (folderPath !== undefined) {
+        if (!options.folderProject) return context.json({ error: "Project workspace unavailable" }, 503);
+        if (principal.userId !== options.folderProject.ownerId || !isInteractiveOwnerPrincipal(context, principal)) {
+          return notFound(context);
+        }
+        const folder = await options.folderProject.resolve({ path: folderPath, ownerScope: { type: "user", id: principal.userId } });
+        if (!folder.ok) return context.json({ error: folder.error }, folder.status);
+        input.projectId = folder.project.id;
+      }
+      const result = await options.service.create(ownerFromPrincipal(principal), input);
       return chatJson(context, CanonicalChatRecordSchema.parse(result), 201);
     } catch (error: unknown) {
       return handleError(context, error);

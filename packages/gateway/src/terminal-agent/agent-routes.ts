@@ -83,7 +83,8 @@ export function createTerminalAgentOrchestrationRoutes(options: {
   app.post("/agents/run", mutationLimit, async (c) => {
     try {
       const body = RunSchema.parse(await c.req.json());
-      const projectId = await options.launchProjects.forLaunch(body.projectId, body.cwd);
+      const isOwner = terminalRuntimeOwnerAccess(options.getPrincipal(c), options.terminalOwnerIds) === "allowed";
+      const projectId = await options.launchProjects.forLaunch(body.projectId, body.cwd, isOwner);
       return await options.projectAdmission.withProject(ownerId(c), projectId, "run", async () => (
         c.json(await options.agents.run({ ...body, ...(projectId ? { projectId } : {}) }), 201)
       ));
