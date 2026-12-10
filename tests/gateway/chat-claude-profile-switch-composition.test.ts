@@ -48,7 +48,7 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
-type Options = { optedIn?: boolean; lostAck?: boolean; sourceInstance?: string; prepare?: (scene: Scene) => void };
+type Options = { optedIn?: boolean; lostAck?: boolean; sourceInstance?: string; prepare?: (scene: Scene) => void; gateOff?: boolean };
 type Scene = Awaited<ReturnType<typeof claudeProfileWorld>> & { workInstance: string; maxInstance: string;
   rechecks: { counts: Map<string, number>; before?: (n: number, instanceId: string) => void } };
 
@@ -85,8 +85,8 @@ async function scenario(options: Options = {}) {
     scene.rechecks.before?.(n, handle.instanceId);
     return profiles.resolver.recheck(handle);
   } };
-  const claudeProfiles = createClaudeProfileConsumer({ enabled: true, runtime, resolver, readBinding: profiles.readBinding,
-    readRunAdmission: (scope, chatId, runId) => readChatSwitchSourceRun(chatRepository.kysely, scope as typeof owner, chatId, runId) })!;
+  const claudeProfiles = createClaudeProfileConsumer({ enabled: options.gateOff !== true, runtime, resolver, readBinding: profiles.readBinding,
+    readRunAdmission: (scope, chatId, runId) => readChatSwitchSourceRun(chatRepository.kysely, scope as typeof owner, chatId, runId) });
 
   // The fake Claude CLI: every account but the work profile is at its weekly limit.
   const maxDir = profiles.directories.claude_code_max!;
@@ -208,6 +208,19 @@ describe("Claude Max to a separate work account", () => {
     expect((await s.runs("chat_parser")).map((run) => run.status)).toEqual(["failed"]);
     expect(await s.forks()).toEqual([]);
     expect((await s.events.recent()).map((event) => event.outcome)).not.toContain("switched");
+  }, 60_000);
+
+  it("stays on today's launch and never switches while the gate is off, even with a resolver injected", async () => {
+    const s = await scenario({ gateOff: true });
+    // The pool instance runs exactly as any Claude instance does today: the shared credential path, no profile.
+    expect(s.spawns).toHaveLength(1);
+    expect(s.spawns[0]!.env).toMatchObject({ ANTHROPIC_API_KEY: "shared-login-key", HOME: home });
+    expect(s.spawns[0]!.env).not.toHaveProperty("CLAUDE_CONFIG_DIR");
+    expect(s.scene.readBinding).not.toHaveBeenCalled();
+    expect(s.scene.runCommand).not.toHaveBeenCalled();
+    // Without a proven account the run is unverified, so no switch is offered.
+    expect(await s.runs("chat_parser")).toEqual([expect.objectContaining({ status: "failed", account_ref: null })]);
+    expect(await s.forks()).toEqual([]);
   }, 60_000);
 
   // Work-profile rechecks: 1 is the executor's proof, 2 the launch admission, 3 the pre-spawn recheck.
