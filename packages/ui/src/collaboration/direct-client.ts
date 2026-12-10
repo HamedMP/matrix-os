@@ -121,6 +121,12 @@ export interface CollaborationDirectClientOptions {
 export interface CollaborationDirectClient {
   request(scopeId: string, method: DirectMethod, path: string, body?: unknown,
     conditions?: DirectDeleteConditions, signal?: AbortSignal): Promise<unknown>;
+  /**
+   * `request`, plus the runtime of the signed direct session that answered it (after any one-ticket retry), so a
+   * caller can bind the answer to an exact runtime without racing a later reconnect (ENG-767 shared-tab restore).
+   */
+  requestScope(scopeId: string, method: DirectMethod, path: string, body?: unknown,
+    conditions?: DirectDeleteConditions, signal?: AbortSignal): Promise<{ body: unknown; runtimeId: string }>;
   requestOwnerRuntime(runtimeId: string, organizationId: string, path: string, body: unknown): Promise<unknown>;
   requestOwnerProject(runtimeId: string, organizationId: string, method: OwnerProjectMethod, path: string, body?: unknown,
     conditions?: DirectDeleteConditions): Promise<unknown>;
@@ -433,7 +439,7 @@ export function createCollaborationDirectClient(options: CollaborationDirectClie
       .catch((error: unknown) => { console.warn("[collaboration-direct] session close failed", error instanceof Error ? error.name : "UnknownError"); });
   };
 
-  const request: CollaborationDirectClient["request"] = async (scopeId, method, rawPath, body, conditions, signal) => {
+  const requestScope: CollaborationDirectClient["requestScope"] = async (scopeId, method, rawPath, body, conditions, signal) => {
     if (signal?.aborted) throw new DOMException("Request cancelled", "AbortError");
     if (!UUID.test(scopeId)) throw new CollaborationDirectError("invalid_request", "Invalid collaboration request");
     const { path, query } = splitPath(rawPath, scopeId);
@@ -466,10 +472,12 @@ export function createCollaborationDirectClient(options: CollaborationDirectClie
     throwForStatus(response.status, challenged);
     if (response.status === 204) {
       await response.body?.cancel();
-      return null;
+      return { body: null, runtimeId: connected.session.runtimeId };
     }
-    return readJson(response);
+    return { body: await readJson(response), runtimeId: connected.session.runtimeId };
   };
+
+  const request: CollaborationDirectClient["request"] = async (...args) => (await requestScope(...args)).body;
 
   const requestOwnerRuntime: CollaborationDirectClient["requestOwnerRuntime"] = async (runtimeId, organizationId, path, body) => {
     if (!CollaborationRuntimeIdSchema.safeParse(runtimeId).success || !CollaborationOrganizationIdSchema.safeParse(organizationId).success
@@ -549,6 +557,7 @@ export function createCollaborationDirectClient(options: CollaborationDirectClie
 
   return {
     request,
+    requestScope,
     requestOwnerRuntime,
     requestOwnerProject,
     subscribeEvents: streams.subscribeEvents,

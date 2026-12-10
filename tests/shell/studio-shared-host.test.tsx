@@ -12,7 +12,7 @@ import { useContext } from "react";
 
 const request = vi.fn();
 vi.mock("../../shell/src/lib/collaboration-organization", () => ({
-  useShellCollaborationApi: () => ({ direct: { request, describe: () => ({ state: "connected", origin: "https://owner", expiresAt: null, runtimeId: "vps:0f9e8d7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f" }) } }),
+  useShellCollaborationApi: () => ({ direct: { request, requestScope: async (...args: unknown[]) => ({ body: await request(...args), runtimeId: "vps:0f9e8d7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f" }) } }),
 }));
 
 import { createStudioSharedReauthorize, parseStudioSharedPath, StudioSharedContext, studioSharedPath, studioSharedRef, StudioSharedSurface, type StudioSharedHost } from "@matrix-os/ui/studio";
@@ -34,19 +34,23 @@ describe("Web Studio shared-item host", () => {
   it("reads the exact scope route on the owner runtime, with the caller's signal", async () => {
     request.mockResolvedValue(SCOPE);
     const signal = new AbortController().signal;
-    const read = await readShellSharedScope({ direct: { request, describe: () => ({ state: "connected", origin: "https://owner", expiresAt: null, runtimeId: LOCATOR.runtimeId }) } } as never)(SCOPE_ID, signal);
-    expect(request).toHaveBeenCalledWith(SCOPE_ID, "GET", `/api/collaboration/scopes/${SCOPE_ID}`, undefined, undefined, signal);
+    // ui-review: the runtime is the one of the session that answered THIS request (requestScope), not a later describe().
+    const requestScope = vi.fn(async () => ({ body: SCOPE, runtimeId: LOCATOR.runtimeId }));
+    const describe = vi.fn(() => ({ state: "connected", origin: "https://owner", expiresAt: null, runtimeId: "owned-reconnected" }));
+    const read = await readShellSharedScope({ direct: { requestScope, describe } } as never)(SCOPE_ID, signal);
+    expect(requestScope).toHaveBeenCalledWith(SCOPE_ID, "GET", `/api/collaboration/scopes/${SCOPE_ID}`, undefined, undefined, signal);
     expect(read).toEqual({ scope: SCOPE, runtimeId: LOCATOR.runtimeId });
+    expect(describe).not.toHaveBeenCalled();
   });
 
   // WS-11 (ENG-767): the runtime comes from the signed direct session (validated against the platform ticket), so a tab
   // persisted for one runtime can't restore against another. Fault: the gate trusting routing alone.
   it("a persisted runtime that differs from the signed session's runtime is unavailable", async () => {
     request.mockResolvedValue(SCOPE);
-    const api = { direct: { request, describe: () => ({ state: "connected", origin: "https://owner", expiresAt: null, runtimeId: "owned-elsewhere" }) } };
+    const api = { direct: { request, requestScope: async (...args: unknown[]) => ({ body: await request(...args), runtimeId: "owned-elsewhere" }) } };
     const reauthorize = createStudioSharedReauthorize(readShellSharedScope(api as never));
     await expect(reauthorize(LOCATOR, { organizationId: "org_alpha", signal: new AbortController().signal })).resolves.toEqual({ status: "unavailable", reason: "not_found" });
-    const same = { direct: { request, describe: () => ({ state: "connected", origin: "https://owner", expiresAt: null, runtimeId: LOCATOR.runtimeId }) } };
+    const same = { direct: { request, requestScope: async (...args: unknown[]) => ({ body: await request(...args), runtimeId: LOCATOR.runtimeId }) } };
     await expect(createStudioSharedReauthorize(readShellSharedScope(same as never))(LOCATOR, { organizationId: "org_alpha", signal: new AbortController().signal })).resolves.toMatchObject({ status: "ok" });
   });
 

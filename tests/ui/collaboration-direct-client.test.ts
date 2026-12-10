@@ -147,6 +147,18 @@ describe("collaboration direct client", () => {
     await expect(direct.request(scopeId, "GET", `/api/collaboration/scopes/${scopeId}`)).rejects.toBeInstanceOf(CollaborationDirectError);
   });
 
+  // ENG-767 (ui-review): requestScope names the runtime of the signed session that answered that very request, even
+  // when the request needed its one fresh-ticket retry, so callers bind the answer without racing a later reconnect.
+  it("requestScope returns the answer with the runtime of the session that served it, across the one retry", async () => {
+    const direct = client();
+    await expect(direct.requestScope(scopeId, "GET", `/api/collaboration/scopes/${scopeId}`)).resolves.toEqual({ body: { id: scopeId, kind: "chat", role: "editor" }, runtimeId });
+    world.home.generation = 4;
+    const retried = await direct.requestScope(scopeId, "GET", `/api/collaboration/scopes/${scopeId}`);
+    expect(world.platform.tickets).toHaveLength(2);
+    expect(retried.runtimeId).toBe(runtimeId);
+    expect(world.home.requests.at(-1)!.headers.get("x-matrix-collaboration-runtime")).toBe(retried.runtimeId);
+  });
+
   it("reports an offline home safely and does not fall back to the platform", async () => {
     world.platform.offlineScopes.add(scopeId);
     const direct = client();
