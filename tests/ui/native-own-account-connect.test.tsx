@@ -178,6 +178,28 @@ describe("Pi on a locally saved owner key", () => {
     }));
   });
 
+  // WS-15 (QA's saved Fable route): the reviewed key offers Sonnet only. Own account then asks for the model
+  // explicitly and recovers both a null source and a saved one. Fault: a saved route to an unoffered model blocks Pi.
+  it.each([null, "owner_anthropic_key"])("recovers a %s source onto an explicitly chosen offered model", async (configured) => {
+    const value = piOwnerKey();
+    value.snapshot.modelProviders = [{ id: "anthropic", displayName: "Anthropic", models: [
+      { id: "claude-fable-5", displayName: "Claude Fable 5", enabled: true }, { id: "claude-sonnet-5", displayName: "Claude Sonnet 5", enabled: true }] }];
+    value.snapshot.accessSources[0]!.eligibleModelIds = ["claude-sonnet-5"];
+    // qa-env #24e snapshots: after key-revoke both null; after key-install the saved key + its account are set.
+    value.harness.configuredAccessSourceId = configured;
+    value.harness.accessSourceId = configured;
+    value.harness.selectedAccountId = configured ? "owner_anthropic" : null;
+    value.harness.route = { kind: "configurable", providerId: "anthropic", modelId: "claude-fable-5" };
+    const onMutate = vi.fn().mockResolvedValue(true);
+    render(<ConnectionChoices {...value} gatewaySource={null} gatewaySelected={false} canSetRoute disabled={false} onMutate={onMutate} />);
+    expect(screen.getByRole("combobox", { name: "Model for Own account" })).toHaveTextContent("Claude Sonnet 5");
+    fireEvent.click(screen.getByRole("button", { name: /Own account/ }));
+    await waitFor(() => expect(onMutate).toHaveBeenCalledWith(expect.objectContaining({
+      type: "set_route", route: { kind: "configurable", providerId: "anthropic", modelId: "claude-sonnet-5" },
+      accessSourceId: "owner_anthropic_key", accountId: "owner_anthropic", enableHarness: true,
+    })));
+  });
+
   it("does not offer a saved key whose observation went stale", () => {
     const value = piOwnerKey(-1);
     render(<ConnectionChoices {...value} gatewaySource={null} gatewaySelected={false} canSetRoute disabled={false} onMutate={vi.fn()} />);
