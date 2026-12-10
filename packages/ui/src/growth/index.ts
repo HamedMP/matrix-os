@@ -17,3 +17,4 @@ export { useGrowthEnabled } from "./use-growth-enabled.js";
 export { GmailLimitedBeta, type GmailLimitedBetaProps } from "./GmailLimitedBeta.js";
 export { GmailConnectCard, type GmailConnectCardProps } from "./GmailConnectCard.js";
 export { InboxSummaryCard, type InboxSummaryCardProps } from "./InboxSummaryCard.js";
+export { ImportInsightsGallery } from "./ImportInsightsGallery.js";
