@@ -11,7 +11,7 @@ import {
   usePrimaryComputer,
   type HostedRegion,
 } from "@matrix-os/ui/owned-computers";
-import { getShellMatrixClient } from "@/lib/matrix-client";
+import { listComputersWithRegion } from "@/lib/main-gateway";
 import { openComputer, studioHost } from "@matrix-os/ui/studio";
 import { useConnectionHealth } from "@/hooks/useConnectionHealth";
 import { WEB_COMPUTER_ID } from "@/components/studio/WebComputersPage";
@@ -125,10 +125,6 @@ function ManagedComputers() {
 }
 
 const rejectDefaults = async (): Promise<never> => { throw new Error("Main computer unavailable"); };
-
-// Stable for usePrimaryComputer's effect: one inventory read per mount.
-const listComputersWithRegion = (input: { includeHostedRegion: true }, options: { signal: AbortSignal }) =>
-  getShellMatrixClient().computers.list(input, options);
 
 /** The hosted computer this shell runs on, from its live connection (WS-15: runtime inventory, not the owned list). */
 function MainComputerRow({ region }: { region: HostedRegion | null }) {

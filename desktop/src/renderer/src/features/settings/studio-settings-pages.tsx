@@ -56,10 +56,11 @@ const PAGES: SettingsPage[] = [
   {
     id: "mcp", group: "ai", order: 2, label: "MCP & connectors", icon: icon(Server), keywords: ["mcps", "servers"],
     load: async () => {
-      const [{ default: McpServersSection }, { default: ExternalMcpApprovalsSection }] = await Promise.all([
-        import("../plugins/McpServersSection"), import("../plugins/ExternalMcpApprovalsSection"),
+      const [{ default: McpServersSection }, { default: ExternalMcpApprovalsSection }, { default: DesktopMcpApprovals }] = await Promise.all([
+        import("../plugins/McpServersSection"), import("../plugins/ExternalMcpApprovalsSection"), import("./DesktopMcpApprovals"),
       ]);
-      return function McpPage() { return <><McpServersSection /><ExternalMcpApprovalsSection /></>; };
+      // Figma 3g.19 Approvals (owner policy) sits above the pending external writes, as on Web.
+      return function McpPage() { return <><McpServersSection /><DesktopMcpApprovals /><ExternalMcpApprovalsSection /></>; };
     },
   },
   { id: "skills", group: "ai", order: 3, label: "Skills", icon: icon(Sparkles), load: async () => (await import("../plugins/SkillsSection")).default },

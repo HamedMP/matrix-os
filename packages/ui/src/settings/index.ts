@@ -20,3 +20,5 @@ export * from "./system/SystemPage.js";
 export * from "./system/system-client.js";
 export * from "./SettingsSegmented.js";
 export * from "./settings-flags.js";
+export * from "./use-revisioned-preference.js";
+export * from "./studio-preferences-client.js";
