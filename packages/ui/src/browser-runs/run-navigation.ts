@@ -16,6 +16,8 @@ const RUN_PARAM = /^[a-z0-9][a-z0-9_-]{0,79}$/;
 export interface BrowserRunNavigation {
   /** Watch / Steps: show the run and its steps. */
   watch?: (run: BrowserRun) => void;
+  /** Open in Browser (84.6): promote a finished run's page to a Browser tab on its computer. */
+  openInBrowser?: (url: string, run: BrowserRun) => void;
   /** Settings › Browser. */
   openSettings?: () => void;
   /**
@@ -25,11 +27,25 @@ export interface BrowserRunNavigation {
   openRunWindow?: (run: BrowserRun) => void;
 }
 
+function isHttpUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch (error: unknown) {
+    if (error instanceof TypeError) return false;
+    throw error;
+  }
+}
+
 /** Studio's routes; bound by `useStudioBrowserRuns` while Studio is mounted. */
 export const studioBrowserRunNavigation: BrowserRunNavigation = {
   watch: (run) => {
     focusBrowserRun(run.runId);
     studioHost.host.openTab(browserRunsTabRef(run.computerId), { title: BROWSER_RUNS_TITLE });
+  },
+  openInBrowser: (url, run) => {
+    if (!isHttpUrl(url)) return;
+    studioHost.host.openTab({ kind: "builtin", computerId: run.computerId, path: BROWSER_BUILTIN_PATH }, { title: "Browser" });
   },
   openSettings: () => studioHost.host.openSettings("browser"),
   openRunWindow: (run) => {
@@ -53,6 +69,7 @@ function gated(navigation: BrowserRunNavigation): BrowserRunNavigation {
   if (runWindowDeclarations > 0 || !navigation.openRunWindow) return navigation;
   return {
     ...(navigation.watch ? { watch: navigation.watch } : {}),
+    ...(navigation.openInBrowser ? { openInBrowser: navigation.openInBrowser } : {}),
     ...(navigation.openSettings ? { openSettings: navigation.openSettings } : {}),
   };
 }

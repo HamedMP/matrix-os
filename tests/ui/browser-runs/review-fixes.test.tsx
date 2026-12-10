@@ -154,6 +154,14 @@ describe("Greptile on b22e9f6f2a", () => {
     act(() => studioBrowserRunNavigation.openRunWindow!(run));
     expect(result.current).toBe(run.runId);
     expect(openTab).toHaveBeenCalledWith({ kind: "builtin", computerId: "computer:primary", path: "__browser__", params: { runId: run.runId } }, { title: "Browser" });
+    // Fault: 84.6 finished card in Studio Chat hides "Open in Browser" because Studio navigation omits openInBrowser.
+    expect(studioBrowserRunNavigation.openInBrowser).toBeDefined();
+    openTab.mockClear();
+    studioBrowserRunNavigation.openInBrowser!("https://example.com/booking/confirmed", run);
+    expect(openTab).toHaveBeenCalledWith({ kind: "builtin", computerId: "computer:primary", path: "__browser__" }, { title: "Browser" });
+    openTab.mockClear();
+    studioBrowserRunNavigation.openInBrowser!("javascript:alert(1)", run);
+    expect(openTab).not.toHaveBeenCalled();
     openTab.mockRestore();
   });
 

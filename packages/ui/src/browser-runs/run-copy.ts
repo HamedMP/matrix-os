@@ -52,6 +52,22 @@ function runDuration(run: BrowserRun): string | null {
   return formatRunDuration(Date.parse(run.endedAt) - Date.parse(run.startedAt));
 }
 
+/**
+ * Collapsible work summary above a Chat browser run (Figma 84.1 / 84.6):
+ * "Working for 41s · 6 steps" while browsing, "Worked for 2m 10s · 14 steps" once done.
+ */
+export function runWorkDisclosure(run: BrowserRun, nowMs: number): string | null {
+  if (run.state !== "browsing" && run.state !== "done") return null;
+  const startMs = Date.parse(run.startedAt);
+  if (!Number.isFinite(startMs)) return null;
+  const endMs = run.state === "done" && run.endedAt ? Date.parse(run.endedAt) : nowMs;
+  if (!Number.isFinite(endMs)) return null;
+  const duration = formatRunDuration(Math.max(0, endMs - startMs));
+  const verb = run.state === "done" ? "Worked for" : "Working for";
+  const steps = run.stepCount > 0 ? ` · ${run.stepCount === 1 ? "1 step" : `${run.stepCount} steps`}` : "";
+  return `${verb} ${duration}${steps}`;
+}
+
 /** "codex · Main computer · Agents profile". */
 export function runWhere(run: BrowserRun): string {
   return `${run.actorLabel} · ${run.computerName} · Agents profile`;
