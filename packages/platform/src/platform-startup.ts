@@ -3,6 +3,7 @@ import { registerGrowthWorkers } from './growth/register.js';
 import { startPlatformExternalActionSweep } from './public-api/external-action-log.js';
 import { registerMcpServerOperations, type McpBrokerServer, type RevisionedMcpDiagnostics } from './public-api/mcp-servers.js';
 import { startStudioRail } from './studio-rail/startup.js';
+import { startComputerIdentities } from './computer-identities/startup.js';
 import { createGoogleQualifiedPlatformRuntime } from './google-qualified-startup.js';
 import { loadNativeMobileTarget, type NativeMobileTarget } from '@matrix-os/contracts';
 import type { ManagedGoogleRouteResolveRequest, GoogleQualifiedFundedRoute } from '@matrix-os/contracts';
@@ -462,6 +463,7 @@ async function startPlatformServerWithCleanup(
   registerCustomMcpStartupCleanup(closePrimaryDb);
   await db.ready;
   startStudioRail(db);
+  startComputerIdentities(db);
   const fundedAiConfig = loadAiFundedControlPlaneConfig({
     ...process.env,
     PLATFORM_SECRET: platformSecret,
