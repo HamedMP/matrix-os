@@ -16,6 +16,25 @@
   padding: 12px 14px;
 }
 
+.team-share-picker > header {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.team-share-picker > header > div { min-width: 0; }
+
+.team-share-picker-icon {
+  display: grid;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border-radius: var(--studio-radius-md);
+  background: var(--studio-surface-sunken);
+  color: var(--studio-text-muted);
+}
+
 .team-share-picker h2,
 .team-share-picker h3,
 .team-share-picker p,
@@ -41,7 +60,17 @@
 
 .team-share-picker .team-share-picker-path {
   font: var(--studio-text-mono);
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-share-picker label.team-share-picker-consent {
+  align-items: flex-start;
+  padding: 8px;
+  border-radius: var(--studio-radius-md);
+  background: var(--studio-tint-needs-you);
+  color: var(--studio-tint-text-needs-you);
 }
 
 .team-share-picker [data-slot="radio-group"] {
@@ -74,6 +103,12 @@
   margin-bottom: 4px;
   font-size: 12px;
   font-weight: 600;
+}
+
+.team-share-picker-summary {
+  padding: 8px;
+  border-radius: var(--studio-radius-md);
+  background: var(--studio-surface-sunken);
 }
 
 .team-share-picker-summary p + p {
