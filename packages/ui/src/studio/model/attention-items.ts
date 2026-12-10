@@ -1,5 +1,5 @@
 import {
-  ATTENTION_MAX_SCOPES, AttentionItemRefSchema, AttentionScopeTagSchema, attentionItemKey, type AttentionItemRef, type AttentionState,
+  ATTENTION_MAX_SCOPES, AttentionItemRefSchema, AttentionScopeTagSchema, STUDIO_LOCAL_COMPUTER_ID, attentionItemKey, type AttentionItemRef, type AttentionState,
 } from "@matrix-os/contracts/studio";
 import type { StudioStatusKind } from "../icon-map.js";
 import { sidebarAgentKey, sidebarTerminalKey } from "./sidebar-forest.js";
@@ -15,7 +15,8 @@ import type { SidebarLifecycleFacts } from "./sidebar-shelves.js";
  * module reports to analytics.
  *
  * Item refs (contract `AttentionItemRefSchema`; ids the contract rejects get no ref, so a get never fails on them):
- * - terminal: its canonical `workspaceId:tabId` on its computer, plus the program's incarnation when known;
+ * - terminal: its canonical `workspaceId:tabId` on its computer, plus the program's incarnation when known; on This
+ *   computer and SSH, its native address (`native-terminal`);
  * - agent: its WS-4 node id on its computer;
  * - chat: its chat id on the computer it ran on (the host's default computer when the chat names none).
  * Scope tags (`computer:<id>`, `project:<id>`, `space:<id>`, at most 4) let the server count archived items per scope.
@@ -51,8 +52,15 @@ function parseRef(candidate: unknown): AttentionItemRef | null {
   return parsed.success ? parsed.data : null;
 }
 
-/** A terminal's ref from its canonical `workspaceId:tabId`; a local address or malformed id has none. */
+/**
+ * A terminal's ref: a gateway computer's canonical `workspaceId:tabId`, or a This computer / SSH terminal's native
+ * address (`t7`, `vps/t7`). Native refs carry no incarnation, so a reused address inherits the shelf state (accepted,
+ * attention-shelves spec). A malformed id has none.
+ */
 export function terminalAttentionRef(computerId: string, terminalId: string, incarnation?: string | null): AttentionItemRef | null {
+  if (computerId === STUDIO_LOCAL_COMPUTER_ID || computerId.startsWith("ssh:")) {
+    return parseRef({ kind: "native-terminal", computerId, address: terminalId });
+  }
   const [workspaceId, tabId, extra] = terminalId.split(":");
   if (extra !== undefined || !workspaceId || !tabId) return null;
   const withIncarnation = incarnation ? parseRef({ kind: "terminal", computerId, workspaceId, tabId, incarnation }) : null;

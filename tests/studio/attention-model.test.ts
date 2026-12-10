@@ -81,6 +81,20 @@ describe("attention entries", () => {
     expect(attentionEntries(many, { defaultComputerId: "computer:main" })).toHaveLength(ATTENTION_ITEMS_CAP);
   });
 
+  it("This computer and SSH terminals get native-terminal refs by address (no incarnation: a reused address inherits shelf state)", () => {
+    const native: SidebarSources = {
+      computers: [
+        { id: "local", label: "This Mac", kind: "local", connection: "connected", projects: [], terminals: [{ id: "t7", title: "scratch", status: "idle", incarnation: inc("e") }] },
+        { id: "ssh:vps", label: "vps", kind: "ssh", connection: "connected", projects: [], terminals: [{ id: "vps/t3", title: "deploy", status: "needs-you" }, { id: "not an address", title: "bad", status: "idle" }] },
+      ],
+      now: NOW,
+    };
+    const byKey = new Map(attentionEntries(native).map((entry) => [entry.sidebarKey, entry]));
+    expect(byKey.get("t:local:t7")?.ref).toEqual({ kind: "native-terminal", computerId: "local", address: "t7" });
+    expect(byKey.get("t:ssh:vps:vps/t3")?.ref).toEqual({ kind: "native-terminal", computerId: "ssh:vps", address: "vps/t3" });
+    expect(byKey.has("t:ssh:vps:not an address")).toBe(false);
+  });
+
   it("chats without any computer get no ref", () => {
     expect(attentionEntries({ computers: [], chats: [{ id: "c1", title: "x", status: "idle" }], now: NOW })).toEqual([]);
   });
