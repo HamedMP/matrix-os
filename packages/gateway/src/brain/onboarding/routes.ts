@@ -65,14 +65,15 @@ export function createBrainOnboardingRoutes(runtime: () => BrainOnboardingRuntim
     // Learned entities belong to personal apps: with that flag off they stay candidates.
     const repository = runtime().entities;
     const learn = repository && (await flags.isEnabled("brain_personal_apps")) ? repository : null;
-    // One transaction: every learned entity (with its app row) and the move to suggestions commit
-    // together, so a stale or failed attempt changes nothing and can simply be retried.
+    const onboarding = service();
+    // Claim the reviewed stage before confirming entities. Both writes use the same transaction.
     const { session, confirmed } = learn
       ? await learn.transaction(async (trx) => {
-        const result = await learn.confirmAllIn(trx, owner(c));
-        return { session: await service().advance(owner(c), input.sessionId, input.baseRevision, "suggestions", trx), confirmed: result };
+        const session = await onboarding.confirmLearned(owner(c), input.sessionId, input.baseRevision, trx);
+        return { session, confirmed: await learn.confirmAllIn(trx, owner(c)) };
       })
-      : { session: await service().advance(owner(c), input.sessionId, input.baseRevision, "suggestions"), confirmed: null };
+      : { session: await onboarding.confirmLearned(owner(c), input.sessionId, input.baseRevision), confirmed: null };
+    onboarding.reportStage(session);
     // After the commit: notes are files (not transactional) and create-only, so a retry never overwrites.
     const people = await writePersonNotes(runtime().vault, session.noted);
     if (learn && confirmed) await learn.afterConfirmed(owner(c), confirmed);

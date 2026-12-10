@@ -82,8 +82,12 @@ export class BrainOnboardingService {
     return started;
   }
 
-  private async write(ownerId: string, sessionId: string, baseRevision: number, patch: { stage?: BrainOnboardingStage; noted?: BrainNotedChip[]; notedBy?: BrainNotedBy; transcript?: unknown[]; status?: "completed" }, db: Kysely<BrainDatabase> = this.db): Promise<BrainOnboardingState> {
-    const row = await db.updateTable("brain_onboarding_sessions")
+  private async write(
+    ownerId: string, sessionId: string, baseRevision: number,
+    patch: { stage?: BrainOnboardingStage; noted?: BrainNotedChip[]; notedBy?: BrainNotedBy; transcript?: unknown[]; status?: "completed" },
+    db: Kysely<BrainDatabase> = this.db, fromStage?: BrainOnboardingStage,
+  ): Promise<BrainOnboardingState> {
+    let update = db.updateTable("brain_onboarding_sessions")
       .set({
         ...(patch.stage ? { stage: patch.stage } : {}),
         ...(patch.noted ? { noted: JSON.stringify(patch.noted) } : {}),
@@ -94,10 +98,25 @@ export class BrainOnboardingService {
       })
       // Expiry is enforced in the write itself, so a tab left open past the limit cannot save or finish.
       .where("owner_id", "=", ownerId).where("id", "=", sessionId).where("status", "=", "active").where("revision", "=", baseRevision)
-      .where("expires_at", ">", this.now())
-      .returningAll().executeTakeFirst();
-    if (!row) throw new BrainOnboardingConflict(await this.get(ownerId));
+      .where("expires_at", ">", this.now());
+    if (fromStage) update = update.where("stage", "=", fromStage);
+    const row = await update.returningAll().executeTakeFirst();
+    if (!row) {
+      if (db === this.db) throw new BrainOnboardingConflict(await this.get(ownerId));
+      // Use the caller's connection when confirmation runs in a transaction.
+      const current = await db.selectFrom("brain_onboarding_sessions").selectAll()
+        .where("owner_id", "=", ownerId).where("status", "=", "active").where("expires_at", ">", this.now()).executeTakeFirst();
+      throw new BrainOnboardingConflict(current ? toState(current as unknown as Record<string, unknown>) : null);
+    }
     return toState(row as unknown as Record<string, unknown>);
+  }
+
+  confirmLearned(ownerId: string, sessionId: string, baseRevision: number, db = this.db): Promise<BrainOnboardingState> {
+    return this.write(ownerId, sessionId, baseRevision, { stage: "suggestions" }, db, "learned");
+  }
+
+  reportStage(session: BrainOnboardingState): void {
+    this.analytics("brain_onboarding_stage", { stage: session.stage, noted: session.noted.length });
   }
 
   private async active(ownerId: string): Promise<BrainOnboardingState> {
@@ -126,7 +145,7 @@ export class BrainOnboardingService {
   async advance(ownerId: string, sessionId: string, baseRevision: number, stage: BrainOnboardingStage, db: Kysely<BrainDatabase> = this.db): Promise<BrainOnboardingState> {
     if (stage === "done" || !BRAIN_ONBOARDING_STAGES.includes(stage)) throw new BrainError("invalid");
     const session = await this.write(ownerId, sessionId, baseRevision, { stage }, db);
-    this.analytics("brain_onboarding_stage", { stage, noted: session.noted.length });
+    this.reportStage(session);
     return session;
   }
 
