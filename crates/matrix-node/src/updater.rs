@@ -220,12 +220,18 @@ pub fn extract_binary(archive: impl Read, dest: &Path) -> Result<()> {
 
 /// The same for a single file called `name` at the top of the archive.
 pub fn extract_named(archive: impl Read, name: &str, dest: &Path) -> Result<()> {
+    extract_named_within(archive, name, dest, MAX_BINARY_BYTES)
+}
+
+/// The same with the largest size the file may have. Twice that is the
+/// most the whole archive may unpack to.
+pub fn extract_named_within(archive: impl Read, name: &str, dest: &Path, max_file_bytes: u64) -> Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let unusable =
         || Error::remote("The update archive is not a valid matrix-node package. Nothing was installed.");
     // Bound the total bytes decompressed, so a crafted archive cannot make
     // the node spin through gigabytes of padding.
-    let decoder = Capped { inner: flate2::read::GzDecoder::new(archive), left: MAX_BINARY_BYTES * 2 };
+    let decoder = Capped { inner: flate2::read::GzDecoder::new(archive), left: max_file_bytes * 2 };
     let mut tar = tar::Archive::new(decoder);
     let mut found = false;
     // The whole archive is read, so a truncated stream, a bad gzip trailer
@@ -240,7 +246,7 @@ pub fn extract_named(archive: impl Read, name: &str, dest: &Path) -> Result<()> 
                 continue;
             }
             let size = entry.size();
-            if found || !entry.header().entry_type().is_file() || size == 0 || size > MAX_BINARY_BYTES {
+            if found || !entry.header().entry_type().is_file() || size == 0 || size > max_file_bytes {
                 return Err(unusable());
             }
             let mut out = std::fs::OpenOptions::new()
@@ -250,7 +256,7 @@ pub fn extract_named(archive: impl Read, name: &str, dest: &Path) -> Result<()> 
                 .open(dest)
                 .map_err(|err| Error::io("create", dest, err))?;
             found = true;
-            let copied = std::io::copy(&mut entry.by_ref().take(MAX_BINARY_BYTES), &mut out)
+            let copied = std::io::copy(&mut entry.by_ref().take(max_file_bytes), &mut out)
                 .and_then(|copied| out.flush().map(|()| copied))
                 .and_then(|copied| out.sync_all().map(|()| copied))
                 .map_err(|err| Error::io("unpack", dest, err))?;
