@@ -16,6 +16,7 @@ import {
 } from "./preview-terminal-access.js";
 import { randomBytes } from 'node:crypto';
 import { authenticatedApprovalProxyProofs } from './owner-approval-proofs.js';
+import { attachRabbitTemplateSessionProof } from './rabbit-template-sessions.js';
 import { setGmailHostedConsentProof } from './gmail-hosted-revocation-proof.js';
 import type { BrowserApprovalMachineLookup } from './browser-approval-machine-lookup.js';
 import type { BrowserApprovalPolicy } from './browser-dev-approval-policy.js';
@@ -986,6 +987,10 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
 
       try {
         const explicitBody = ['GET', 'HEAD'].includes(c.req.method) ? undefined : await c.req.blob();
+        if (runtimeToken && explicitVmRoute.upstreamPath.startsWith('/api/rabbits/')) {
+          await attachRabbitTemplateSessionProof(headers, { method: c.req.method, upstream: targetUrl,
+            body: explicitBody, identity, machine, platformSecret });
+        }
         if (platformSecret && !explicitVmRouteHasNativeAppStreamCapability && !explicitVmRouteHasMobileActionCapability) {
           await attachMissionWorkerAdmission(headers, c.req.method, explicitVmRoute.upstreamPath, explicitBody, identity, machine, platformSecret, accessClaims);
         }
@@ -1205,6 +1210,10 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
       applyUpstreamCredentials(headers, resolution.upstream);
 
       try {
+        if (isAppDomain && runtimeToken && path.startsWith('/api/rabbits/')) {
+          await attachRabbitTemplateSessionProof(headers, { method: c.req.method, upstream: targetUrl,
+            body, identity, machine: runningMachine, platformSecret });
+        }
         const sent = await sendWithAsleepRetry({ db, substrates, machine: runningMachine, identity, send: () => fetchRuntimeProxy(targetUrl, {
           signal: c.req.raw.signal,
           method: c.req.method,
