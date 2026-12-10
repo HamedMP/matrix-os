@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore } from "react";
-import { studioComputerKind } from "@matrix-os/contracts/studio";
+import { studioComputerKind, studioRefComputerId } from "@matrix-os/contracts/studio";
 import type { InventoryAgentsSource } from "../studio/computers/agents-inventory-source.js";
 import type { RightPanelContext } from "../studio/registry/registries.js";
 import type { SharedAgentsInbox } from "./shared-inbox.js";
@@ -14,7 +14,8 @@ interface PanelProps {
 /** Subscribe at the host panel boundary. Only a change to this slot's client resets its results. */
 export function useStudioTestsCiPanel({ context, inbox, source }: PanelProps) {
   const { activeTab, computerId, projectPath } = context;
-  const tabMatches = !activeTab || activeTab.computerId === computerId;
+  // A shared tab is on no computer of the owner's, so it never matches one (no client, no results).
+  const tabMatches = !activeTab || studioRefComputerId(activeTab) === computerId;
   const kind = studioComputerKind(computerId);
   const slot = tabMatches && kind === "matrix" ? computerId.slice("computer:".length) : null;
   const client = useSyncExternalStore(source.subscribe, () => slot === null ? null : inbox.store().clientFor(slot), () => null);

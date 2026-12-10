@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { FileText, GitBranch } from "lucide-react";
-import { STUDIO_LOCAL_COMPUTER_ID, studioComputerKind, type StudioComputerId } from "@matrix-os/contracts/studio";
+import { STUDIO_LOCAL_COMPUTER_ID, studioComputerKind, studioRefComputerId, type StudioComputerId } from "@matrix-os/contracts/studio";
 import {
   registerRightPanelTab, registerStudioCommand, registerTabSurface, rightPanelTabs, studioCommands, tabSurfaces,
   type RightPanelContext, type TabSurfaceProps,
@@ -167,7 +167,8 @@ export function registerSourceControlStudio(host: StudioHost, createPort: Create
     return <SourceControlChangesPanel key={`${computerId}:${projectPath ?? ""}`} port={port} onCount={(count) => publishChangesCount(key, count)} onOpenDiff={openDiff} />;
   }
   function SourceControlTab({ tabRef, tabId, active }: TabSurfaceProps) {
-    const computerId = tabRef.computerId;
+    // A built-in surface never gets a shared ref; "" matches no computer, so it would get no port.
+    const computerId = studioRefComputerId(tabRef) ?? "";
     const target = tabRef.kind === "builtin" && tabRef.instance ? diffTargets.get(tabRef.instance) : undefined;
     const [chosenProject, setProjectPath] = useState<string | null>(() => lastProject.get(computerId) ?? null);
     // A diff tab names its project; Web reuses one window for every diff, so the newest target wins.
