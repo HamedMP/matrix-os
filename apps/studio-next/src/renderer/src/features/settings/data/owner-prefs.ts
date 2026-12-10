@@ -3,7 +3,7 @@ import {
 } from "@matrix-os/contracts/lifecycle";
 import { useEffect } from "react";
 import { create } from "zustand";
-import type { z } from "zod/v4";
+import { z } from "zod/v4";
 import { notify } from "@/platform/notifications";
 import { request, SettingsRequestError } from "./api";
 import { useLocalPrefs, type LocalPrefs } from "./local-prefs";
@@ -38,11 +38,42 @@ const SCHEMA: Record<OwnerResource, z.ZodType<{ revision: number }>> = {
 };
 
 /**
- * Server snapshot -> the local fields it owns. Computer defaults: Main names a non-Main default by a
- * compute-node uuid that the computer list doesn't carry, so "start on" stays this device's pick and
- * only "Keep agents running" follows the owner record.
+ * Runtime slot -> machine uuid for the owner's paired computers (`GET /api/auth/owned-computers`).
+ * Main names a non-Main default by that uuid; Main itself is "primary".
  */
-export function toLocal(resource: OwnerResource, snapshot: Record<string, unknown>): PrefsPatch {
+export type OwnedMachines = ReadonlyMap<string, string>;
+
+const OwnedComputersSchema = z.object({
+  computers: z.array(z.object({ machineId: z.uuid(), runtimeSlot: z.string().regex(/^owned-[0-9a-f]{8}$/) }).passthrough()).max(64),
+}).passthrough();
+
+let ownedMachines: OwnedMachines | null = null;
+
+/** Reads the owned-computer inventory; keeps the last good copy when it can't be read. */
+export async function loadOwnedMachines(): Promise<OwnedMachines | null> {
+  try {
+    const body = await request("/api/auth/owned-computers", OwnedComputersSchema, { timeoutMs: 10_000 });
+    ownedMachines = new Map(body.computers.map((entry) => [entry.runtimeSlot, entry.machineId]));
+  } catch (error: unknown) {
+    if (!isDeviceOnly(error)) console.warn("[settings] owned computers read failed", error instanceof Error ? error.message : typeof error);
+  }
+  return ownedMachines;
+}
+
+/** Owner uuid -> the runtime slot the computer list uses ("primary" for Main); null when unknown. */
+export function slotForDefault(value: unknown, machines: OwnedMachines | null): string | null {
+  if (value === "primary") return "primary";
+  if (typeof value !== "string" || !machines) return null;
+  for (const [slot, id] of machines) if (id === value) return slot;
+  return null;
+}
+
+/**
+ * Server snapshot -> the local fields it owns. Computer defaults: a non-Main default is a machine uuid,
+ * mapped to its runtime slot through the owned-computer inventory; when the inventory can't name it,
+ * this device keeps its own pick and only "Keep agents running" follows the owner record.
+ */
+export function toLocal(resource: OwnerResource, snapshot: Record<string, unknown>, machines: OwnedMachines | null = ownedMachines): PrefsPatch {
   switch (resource) {
     case "cli":
       return { cliOpenLinks: Boolean(snapshot.openLinks), cliShellIntegration: Boolean(snapshot.shellIntegration) };
@@ -50,13 +81,15 @@ export function toLocal(resource: OwnerResource, snapshot: Record<string, unknow
       return { mcpAskWrites: Boolean(snapshot.askWrites), mcpAutoReadOnly: Boolean(snapshot.autoReadOnly), mcpCoordinators: Boolean(snapshot.coordinators) };
     case "keybindings":
       return { shortcuts: { ...(snapshot.overrides as Record<string, string>) } };
-    case "computer-defaults":
-      return { keepAgentsRunning: Boolean(snapshot.keepAgentsRunning) };
+    case "computer-defaults": {
+      const slot = slotForDefault(snapshot.defaultComputer, machines);
+      return slot ? { keepAgentsRunning: Boolean(snapshot.keepAgentsRunning), defaultComputer: slot } : { keepAgentsRunning: Boolean(snapshot.keepAgentsRunning) };
+    }
   }
 }
 
 /** Local change -> the body the route takes (`changes` for the field resources, a full record for computer defaults). */
-export function toChanges(resource: OwnerResource, patch: PrefsPatch, server: Record<string, unknown> | null): Record<string, unknown> | null {
+export function toChanges(resource: OwnerResource, patch: PrefsPatch, server: Record<string, unknown> | null, machines: OwnedMachines | null = ownedMachines): Record<string, unknown> | null {
   switch (resource) {
     case "cli": {
       const changes: Record<string, boolean> = {};
@@ -74,11 +107,14 @@ export function toChanges(resource: OwnerResource, patch: PrefsPatch, server: Re
     case "keybindings":
       return null; // keybindings send per-command diffs: see keybindingChanges
     case "computer-defaults": {
-      // "Start on" a non-Main computer stays on this device (no uuid to send); picking Main again is sent.
-      const toMain = patch.defaultComputer === "primary" && server?.defaultComputer !== "primary";
-      if (patch.keepAgentsRunning === undefined && !toMain) return null;
+      // Main is "primary"; a paired computer is sent by its machine uuid. A pick the inventory can't
+      // name (This Mac, an unlisted computer) stays on this device and Main's saved value is kept.
+      const target = patch.defaultComputer === undefined ? undefined
+        : patch.defaultComputer === "primary" ? "primary" : machines?.get(patch.defaultComputer);
+      const moves = target !== undefined && target !== server?.defaultComputer;
+      if (patch.keepAgentsRunning === undefined && !moves) return null;
       return {
-        defaultComputer: toMain ? "primary" : typeof server?.defaultComputer === "string" ? server.defaultComputer : "primary",
+        defaultComputer: moves ? target : typeof server?.defaultComputer === "string" ? server.defaultComputer : "primary",
         keepAgentsRunning: patch.keepAgentsRunning ?? Boolean(server?.keepAgentsRunning ?? true),
       };
     }
@@ -127,7 +163,10 @@ export function pullOwnerPref(resource: OwnerResource): Promise<void> {
   if (pending) return pending;
   const run = (async () => {
     try {
-      const snapshot = await request(PATH[resource], SCHEMA[resource], { timeoutMs: 10_000 }) as Record<string, unknown> & { revision: number };
+      const [snapshot] = await Promise.all([
+        request(PATH[resource], SCHEMA[resource], { timeoutMs: 10_000 }) as Promise<Record<string, unknown> & { revision: number }>,
+        resource === "computer-defaults" ? loadOwnedMachines() : null,
+      ]);
       const prefs = useLocalPrefs.getState();
       const patch = toLocal(resource, snapshot);
       for (const [key, value] of Object.entries(patch)) prefs.set(key as keyof Prefs, value as never);
@@ -196,5 +235,6 @@ export const DEVICE_ONLY_TIP = "Your Main computer doesn't keep this for your si
 /** Reset between tests. */
 export function resetOwnerPrefSync(): void {
   inflight.clear();
+  ownedMachines = null;
   useOwnerPrefSync.setState({ mode: { cli: "loading", "mcp-approvals": "loading", keybindings: "loading", "computer-defaults": "loading" }, snapshot: {} });
 }

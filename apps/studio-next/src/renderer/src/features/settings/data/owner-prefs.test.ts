@@ -86,4 +86,32 @@ describe("owner Studio preferences", () => {
     expect(toChanges("computer-defaults", { defaultComputer: "primary" }, server)).toEqual({ defaultComputer: "primary", keepAgentsRunning: true });
     expect(toChanges("computer-defaults", { defaultComputer: "owned-9a7e0001" }, server)).toBeNull();
   });
+
+  it("names a paired computer by its machine uuid from the owned-computer inventory, both ways", async () => {
+    const laptop = "9a7e0001-0000-4000-8000-000000000001";
+    serve((call) => {
+      if (call.url === "/api/auth/owned-computers") return { status: 200, body: { computers: [{ machineId: laptop, runtimeSlot: "owned-9a7e0001", name: "QA Laptop" }], limit: 3 } };
+      if (call.method === "GET") return { status: 200, body: { defaultComputer: laptop, keepAgentsRunning: false, revision: 3 } };
+      return { status: 200, body: { defaultComputer: "primary", keepAgentsRunning: false, revision: 4 } };
+    });
+    await pullOwnerPref("computer-defaults");
+    expect(useLocalPrefs.getState().defaultComputer).toBe("owned-9a7e0001");
+    expect(useLocalPrefs.getState().keepAgentsRunning).toBe(false);
+    await saveOwnerPref("computer-defaults", { defaultComputer: "primary" });
+    expect(calls.find((call) => call.method === "PUT")?.body).toEqual({ defaultComputer: "primary", keepAgentsRunning: false, baseRevision: 3 });
+    const machines = new Map([["owned-9a7e0001", laptop]]);
+    expect(toChanges("computer-defaults", { defaultComputer: "owned-9a7e0001" }, { defaultComputer: "primary", keepAgentsRunning: true }, machines))
+      .toEqual({ defaultComputer: laptop, keepAgentsRunning: true });
+    expect(toChanges("computer-defaults", { defaultComputer: "this-mac" }, { defaultComputer: "primary", keepAgentsRunning: true }, machines)).toBeNull();
+  });
+
+  it("keeps this device's pick when the inventory can't name Main's saved computer", async () => {
+    serve((call) => call.url === "/api/auth/owned-computers"
+      ? { status: 503, body: { error: "unavailable" } }
+      : { status: 200, body: { defaultComputer: "4b5f0c1e-2a3d-4e5f-8a9b-0c1d2e3f4a5b", keepAgentsRunning: true, revision: 1 } });
+    useLocalPrefs.setState({ defaultComputer: "owned-12345678" });
+    await pullOwnerPref("computer-defaults");
+    expect(useLocalPrefs.getState().defaultComputer).toBe("owned-12345678");
+    expect(useOwnerPrefSync.getState().mode["computer-defaults"]).toBe("owner");
+  });
 });
