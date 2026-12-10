@@ -262,6 +262,11 @@
 /* Dark: pi and OpenCode sit on a dark tile with a hairline, not a white square. */
 [data-studio-theme="dark"] .st-agent-mark[data-agent="pi"],
 [data-studio-theme="dark"] .st-agent-mark[data-agent="opencode"] { background: var(--studio-surface-raised); border: 1px solid var(--studio-border-strong, var(--studio-border-default)); }
+/* Appearance = System drops the attribute; tokens.css applies Dark through the media query, so the marks follow it. */
+@media (prefers-color-scheme: dark) {
+  [data-studio-v2]:not([data-studio-theme="light"]) .st-agent-mark[data-agent="pi"],
+  [data-studio-v2]:not([data-studio-theme="light"]) .st-agent-mark[data-agent="opencode"] { background: var(--studio-surface-raised); border: 1px solid var(--studio-border-strong, var(--studio-border-default)); }
+}
 
 /* Machine chip `3031:674` */
 .st-machine-chip {
