@@ -690,26 +690,24 @@ function useSharedChatController({ api, actorId, runtimeId, scopeId, storage, on
     dispatch({ type: "draft_changed", draft: draftStore.load(collaborationDraftModeKey(key, mode), mode) });
   }, [actorId, draftStore, runtimeId, state.scope, scopeId]);
   useEffect(() => {
-    let stopped = false;
-    let unsubscribe: (() => void) | undefined;
-    const stop = () => {
-      if (stopped) return;
-      stopped = true;
+    let closed = false;
+    const close = () => {
+      if (closed) return;
+      closed = true;
       unsubscribe?.();
     };
-    unsubscribe = api.subscribe?.(
+    const unsubscribe = api.subscribe?.(
       scopeId,
       recoverCanonical,
       () => {
         // The authority ended access: stop this stream and let the host clear the view.
         dispatch({ type: "unavailable" });
-        stop();
+        queueMicrotask(close);
         onUnavailableRef.current?.();
       },
       (connection) => dispatch({ type: "connection_changed", connection }),
     );
-    if (stopped) unsubscribe?.();
-    return stop;
+    return () => close();
   }, [api, recoverCanonical, scopeId]);
   const updateDraft = (text: string, mode: CollaborationDraft["mode"] = state.draft.mode) => {
     const next = { text, mode };
