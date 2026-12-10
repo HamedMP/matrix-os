@@ -301,11 +301,14 @@
 [data-color="fuchsia"], [data-accent="fuchsia"] { --st-computer-accent: var(--studio-computer-fuchsia); --st-computer-tint: var(--studio-computer-tint-fuchsia); }
 [data-color="slate"], [data-accent="slate"] { --st-computer-accent: var(--studio-computer-slate); --st-computer-tint: var(--studio-computer-tint-slate); }
 .st-computer-mark {
-  display: inline-flex; align-items: center; justify-content: center; flex: none; line-height: 1; border-radius: 4px;
-  background: var(--st-computer-tint); border: 1px solid color-mix(in srgb, var(--st-computer-accent) 45%, transparent);
+  display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; overflow: hidden;
+  line-height: normal; border-radius: 4px; color: var(--st-computer-accent);
+  background: var(--st-computer-tint); border: 1px solid var(--st-computer-accent);
 }
-.st-computer-mark[data-size="sm"] { width: 16px; height: 16px; font-size: 10px; }
-.st-computer-mark[data-size="lg"] { width: 28px; height: 28px; font-size: 16px; border-radius: 7px; }
+.st-computer-mark[data-size="sm"] { width: 16px; height: 16px; font-size: 11px; }
+.st-computer-mark[data-size="lg"] { width: 28px; height: 28px; font-size: 17px; border-radius: 7px; }
+/* Figma Studio/Computer row: an offline computer's mark is dimmed */
+[data-dim="true"] > .st-computer-mark { opacity: 0.5; }
 .st-tab[data-selected="true"][data-accent] { box-shadow: inset 0 -2px 0 var(--st-computer-accent); }
 /* Status bar · computers `3432:237192`: overlapping marks, then "N computers" */
 .st-mark-stack-row { display: inline-flex; align-items: center; gap: 6px; }
