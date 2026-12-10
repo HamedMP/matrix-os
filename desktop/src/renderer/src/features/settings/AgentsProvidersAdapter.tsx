@@ -118,7 +118,8 @@ function ConnectedAgentsProvidersAdapter({
     invalidateDesktopProviderCatalog(identityKey, intent, snapshot, receipt);
   }, [identityKey]);
   const controller = useProviderSettingsController({ identityKey: binding ? computerBindingKey(binding) : identityKey,
-    progressiveDiscovery: studioRoutes === true, transport, onCatalogChanged, snapshotCache: sessionProviderSettingsSnapshotCache, automaticCreditRefreshEnabled, automaticNativeAuthRefreshEnabled: automaticCreditRefreshEnabled });
+    progressiveDiscovery: studioRoutes === true, transport, onCatalogChanged, snapshotCache: sessionProviderSettingsSnapshotCache,
+    automaticCreditRefreshEnabled, automaticNativeAuthRefreshEnabled: studioRoutes === true || automaticCreditRefreshEnabled });
   const [actionError, setActionError] = useState<string | null>(null);
   const checkoutLifetime = useRef<AbortController | null>(null);
   const synchronizedInitialSnapshot = useRef(false);

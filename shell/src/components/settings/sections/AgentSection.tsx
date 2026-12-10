@@ -105,7 +105,7 @@ function ConnectedAgentSection({ onOpenTerminal, studioRoutes, studioAccounts, a
     identityKey: binding ? computerBindingKey(binding) : mountedGateway ? JSON.stringify([identityKey, runtimeSlot, chat?.authorityKey]) : `${gatewayUrl}:${routeRuntimeSlot}`,
     automaticCreditRefreshEnabled,
     progressiveDiscovery: studioRoutes === true,
-    automaticNativeAuthRefreshEnabled: automaticCreditRefreshEnabled,
+    automaticNativeAuthRefreshEnabled: studioRoutes === true || automaticCreditRefreshEnabled,
     transport,
     onCatalogChanged,
     snapshotCache: sessionProviderSettingsSnapshotCache,
