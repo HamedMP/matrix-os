@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, type ComponentProps } from "react";
-import type { CollaborativeAppDirectoryItem } from "@matrix-os/contracts";
+import { supervisedToolHarnessName, type CollaborativeAppDirectoryItem } from "@matrix-os/contracts";
 import { ChatApp } from "@/components/ChatApp";
 import type { ChatState } from "@/hooks/useChatState";
 import { useWindowManager } from "@/hooks/useWindowManager";
@@ -37,7 +37,7 @@ function chatAppProps(chat: ChatState): Omit<ChatAppProps, "active" | "visible" 
     chatReadStateUpdates: chat.chatReadStateUpdates, chatRunStatusChange: chat.chatRunStatusChange,
     planAwaitingApproval: chat.planAwaitingApproval, onSubmitApproval: chat.submitApproval, onRetryTurn: chat.retryTurn,
     browserPermissions: chat.browserPermissions, onSubmitInput: chat.submitInput, providerSelection: chat.providerSelection,
-    executionControls: chat.executionControls, boundProviderInstanceId: chat.boundProviderInstanceId,
+    executionControls: chat.executionControls, boundProviderInstanceId: chat.boundProviderInstanceId, replyRuns: chat.replyRuns,
     composerDraftRequest: chat.composerDraftRequest, onComposerDraftConsumed: chat.consumeComposerDraft,
   };
 }
@@ -62,7 +62,7 @@ export function WebChatTabSurface({ chat, active, visible, computerLabel }: {
   return (
     <div className="h-full overflow-hidden" data-slot={studio ? "shared-chat-surface" : undefined}>
       <ChatApp {...chatAppProps(chat)} active={active} visible={visible} onOpenSharedApp={onSharedAppOpen}
-        studioTab={studio ? { computerLabel } : undefined} />
+        studioTab={studio ? { computerLabel, agent: supervisedToolHarnessName(chat.boundProviderDriverKind) } : undefined} />
     </div>
   );
 }

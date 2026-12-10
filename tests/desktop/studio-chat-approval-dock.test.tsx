@@ -24,14 +24,14 @@ function detail(): CanonicalChatDetailResponse {
   const { snapshot } = createCanonicalChatFixture("approval_required");
   const run = snapshot.runs[0]!;
   return { ...snapshot, activities: [{ id: "evt_request", chatId: run.chatId, runId: run.id, occurredAt: run.updatedAt,
-    type: "approval.requested", approvalId: "approval_cmd", title: "Run a command", safeDescription: "bun run test",
+    type: "approval.requested", approvalId: "approval_cmd", title: "Run a command · “bun run test”", safeDescription: "bun run test",
     actionDigest: "a".repeat(64), risk: "high", allowedDecisions: ["approve", "approve_for_session", "decline", "cancel"] }] } as CanonicalChatDetailResponse;
 }
 
 function Chat({ performAction, onSubmit }: { performAction: (...args: unknown[]) => Promise<void>; onSubmit: () => void }) {
   const [value, setValue] = useState("Ship it");
   return (
-    <DesktopChatApprovalScope projectId="proj_demo">
+    <DesktopChatApprovalScope projectId="proj_demo" driverKind="codex">
       <ConversationTranscript turns={canonicalChatPresentation(detail())} callbacks={{ copyText: vi.fn(), performAction }} />
       <div data-testid="composer-area">
         <ChatApprovalDock />
@@ -66,6 +66,19 @@ describe("Electron Studio Chat docked approval (Figma 4.2)", () => {
     fireEvent.click(within(card).getByRole("button", { name: "Approve for this chat" }));
     await waitFor(() => expect(performAction).toHaveBeenCalledWith(
       expect.objectContaining({ requestId: "approval_cmd", decision: "approve_for_session" }), undefined));
+  });
+
+  // Fault (QA): the caption never arrived because the computer list was not loaded (or named the primary computer
+  // differently), and the card named no agent. Figma 4.2 names the chat's harness over the bare command.
+  it("names the chat's harness, shows the bare command, and captions the primary computer before the list loads", () => {
+    useRuntimeComputers.setState({ computers: [], runtimeSlot: null } as never);
+    const { container } = render(<Chat performAction={vi.fn(async () => undefined)} onSubmit={vi.fn()} />);
+    const card = within(dockOf(container)!).getByRole("group", { name: "Needs your approval" });
+    expect(within(card).getByText("codex wants to run a command")).toBeInTheDocument();
+    expect(within(card).getByText("bun run test").tagName).toBe("CODE");
+    expect(within(card).getByText("in Demo · Main computer")).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Approve" })).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Deny" })).toBeInTheDocument();
   });
 
   // Fault: the shortcut missed the Lexical composer, so ⌘↵ sent the draft instead of approving.

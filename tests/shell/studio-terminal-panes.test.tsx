@@ -99,6 +99,8 @@ describe("Studio Terminal tab panes run on the client pane tree", () => {
     await settle();
     expect(tabPosts()).toHaveLength(1);
     expect(JSON.parse(String(tabPosts()[0]![1]!.body))).not.toHaveProperty("command");
+    // Named after the folder it starts in (the split pane's), not a random two-word handle.
+    expect(JSON.parse(String(tabPosts()[0]![1]!.body))).toMatchObject({ name: "projects", cwd: "projects" });
     expect(lastTree()).toMatchObject({ type: "split", direction: "horizontal", children: [{ id: paneId, sessionId: REF_KEY }, { type: "pane", sessionId: NEW_REF_KEY }] });
     const added = (lastTree() as { children: [PaneTreeLike, PaneTreeLike] }).children[1] as { id: string };
     expect(grid.props.at(-1)!.focusedPaneId).toBe(added.id);
@@ -125,6 +127,16 @@ describe("Studio Terminal tab panes run on the client pane tree", () => {
     act(() => dispatchStudioOpenBeside(OTHER_REF_KEY, "another-terminal-tab"));
     await settle();
     expect((lastTree() as { children: unknown[] }).children).toHaveLength(2);
+  });
+
+  it("Split numbers the folder name past the computer's terminals the Studio already lists", async () => {
+    const listed = { ...chrome, terminalNames: () => ["Projects", "projects-2"] };
+    render(<StudioPaneChromeContext.Provider value={listed}><TerminalApp launchTargetId="studio-terminal" embeddedChrome sessionList={false} /></StudioPaneChromeContext.Provider>);
+    await settle();
+    const paneId = (lastTree() as { id: string }).id;
+    act(() => lastRun()!(paneId, { type: "split", direction: "right" }));
+    await settle();
+    expect(JSON.parse(String(tabPosts()[0]![1]!.body))).toMatchObject({ name: "projects-3" });
   });
 
   it("Split down puts the new pane below", async () => {
@@ -257,6 +269,7 @@ describe("Studio New terminal", () => {
     await act(async () => { enqueueTerminalLaunch("shell", "studio-terminal"); for (let i = 0; i < 6; i += 1) await Promise.resolve(); });
     expect(tabPosts()).toHaveLength(1);
     expect(JSON.parse(String(tabPosts()[0]![1]!.body))).not.toHaveProperty("command");
+    expect(JSON.parse(String(tabPosts()[0]![1]!.body))).toMatchObject({ name: "projects", cwd: "projects" });
     expect(lastTree()).toMatchObject({ type: "pane", sessionId: NEW_REF_KEY });
   });
 

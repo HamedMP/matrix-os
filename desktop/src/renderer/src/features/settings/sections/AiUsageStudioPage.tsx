@@ -47,8 +47,7 @@ export default function AiUsageStudioPage() {
   const budgets = useMemo(() => (api ? createDesktopBudgetsClient(api) : null), [api]);
   return (
     <div className="px-5 py-4">
-      <AiUsagePage computers={computers} load={load}>
-        {budgets ? <BudgetsPanel client={budgets} /> : null}
+      <AiUsagePage computers={computers} load={load} limits={budgets ? <BudgetsPanel client={budgets} /> : null}>
         {chatUsage && <ChatUsagePanel key={identityKey} client={chatUsage} identityKey={identityKey} />}
       </AiUsagePage>
     </div>

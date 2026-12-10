@@ -41,7 +41,7 @@ export function describeMcpServer(server: McpServerSummary): { label: string; to
 
 export const MCP_REASON_COPY: Record<NonNullable<McpServerSummary["reason"]>, string> = {
   auth_expired: "Its sign-in expired. Reconnect it in MCP servers to use its tools again.",
-  unreachable: "Matrix couldn't reach it. Check that the server is running, then retry.",
+  unreachable: "Exited: Matrix can't reach the server. Tools paused.",
   too_many_tools: "It offers more tools than Matrix accepts.",
   conflict: "It changed while Matrix was checking it. Retry.",
   managed_elsewhere: "It's managed by a preset or your organization. Change it there.",

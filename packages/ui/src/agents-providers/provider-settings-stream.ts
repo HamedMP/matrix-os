@@ -7,7 +7,7 @@ const invalid = () => new Error("Invalid provider settings response");
 export async function readProviderSettingsStream(response: Response, signal: AbortSignal,
   onPreview: (snapshot: ProviderSettingsSnapshot) => void): Promise<ProviderSettingsSnapshot> {
   if (!response.ok || !response.body) throw invalid();
-  const events = response.headers.get("content-type")?.split(";")[0].trim() === "text/event-stream";
+  const events = response.headers.get("content-type")?.split(";", 1)[0]?.trim() === "text/event-stream";
   const reader = response.body.getReader();
   const abort = () => {
     void reader.cancel().catch((error: unknown) => {

@@ -593,10 +593,33 @@ describe("TerminalApp workspace contract", () => {
     ));
     expect(createCall).toBeDefined();
     const requestBody = JSON.parse(String(createCall?.[1]?.body)) as { name: string };
-    expect(requestBody).toMatchObject({
-      name: expect.stringMatching(/^[a-z]+-[a-z]+$/),
-    });
+    // Named after its start folder: no other terminal here is called that.
+    expect(requestBody).toMatchObject({ name: "projects", cwd: "projects" });
     expect(screen.queryByText(requestBody.name)).not.toBeNull();
+  });
+
+  it("numbers a new terminal's folder name when a terminal on the computer already has it", async () => {
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/terminal/workspaces")) return json({ workspaces: [workspace([tab(TAB_ID, "Projects")])] });
+      if (url.endsWith("/api/terminal/workspaces/ensure")) return json({ workspace: workspace([tab(TAB_ID, "Projects")]) });
+      if (url.endsWith(`/api/terminal/workspaces/${WORKSPACE_ID}/tabs`) && init?.method === "POST") return json({ tab: tab(SECOND_TAB_ID, "projects-2") }, 201);
+      if (url.endsWith("/api/terminal/preferences")) return json({ preferences: {} });
+      if (url.includes("/api/terminal/layout")) return json({});
+      if (url.endsWith("/api/agents")) return json({ agents: [] });
+      if (url.endsWith("/api/files/tree")) return json([]);
+      return json({});
+    });
+    render(<TerminalApp initialSessionId={REF_KEY} desktopParity />);
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "New shell session" }));
+    await settle();
+
+    const createCall = vi.mocked(fetch).mock.calls.find(([input, init]) => (
+      String(input).endsWith(`/api/terminal/workspaces/${WORKSPACE_ID}/tabs`)
+      && init?.method === "POST"
+    ));
+    expect(JSON.parse(String(createCall?.[1]?.body))).toMatchObject({ name: "projects-2" });
   });
 
   it("creates queued runtime launches as canonical workspace tabs", async () => {

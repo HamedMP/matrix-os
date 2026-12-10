@@ -24,6 +24,18 @@ export function findStudioSession(name: string): ShellSessionSummary | undefined
   return useShellSessions.getState().sessions.find((session) => session.name === name);
 }
 
+/** Renames a current-computer terminal (sidebar inline rename); false when signed out or the gateway refused it. */
+export async function renameStudioSession(name: string, nextName: string): Promise<boolean> {
+  const api = studioApi();
+  if (!api) return false;
+  return useShellSessions.getState().rename(api, name, nextName);
+}
+
+/** The display names of the current computer's terminals the sidebar lists: a new one is numbered past them. */
+export function studioTerminalNames(): string[] {
+  return useShellSessions.getState().sessions.flatMap((session) => (session.subtitle ? [session.subtitle] : []));
+}
+
 /** Adds a terminal created outside the session store (a split's new pane) to the sidebar list. */
 export function adoptStudioSession(name: string): void {
   useShellSessions.getState().adoptCreatedSession(name);

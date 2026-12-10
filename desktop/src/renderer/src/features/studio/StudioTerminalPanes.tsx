@@ -19,7 +19,8 @@ import { localSessionName } from "../terminal-window/use-local-terminals";
 import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../../shared/local-terminals";
 import { invoke } from "../../lib/operator";
 import {
-  adoptStudioSession, captureRuntimeGeneration, createStudioSession, findStudioSession, isCurrentRuntimeGeneration, studioApi, useStudioPaneTrees,
+  adoptStudioSession, captureRuntimeGeneration, createStudioSession, findStudioSession, isCurrentRuntimeGeneration, studioApi,
+  studioTerminalNames, useStudioPaneTrees,
 } from "../../lib/studio-terminal-host";
 
 const GAP_PX = 8;
@@ -61,7 +62,7 @@ export async function startTerminalBeside(sessionName: string): Promise<string |
   try {
     // Herdr's workspace is herdr-core's, and a folder the list had to shorten is not guessed at.
     if (source?.cwd && source.workspaceId !== HERDR_TERMINAL_WORKSPACE_ID && source.cwd.length < MAX_FOLDER_LENGTH) {
-      const name = await createComputerTab(api, "Terminal", { workspaceId: source.workspaceId, cwd: source.cwd });
+      const name = await createComputerTab(api, { workspaceId: source.workspaceId, cwd: source.cwd }, studioTerminalNames());
       // A computer switch meanwhile: the terminal belongs to the previous computer's list.
       if (!isCurrentRuntimeGeneration(generation)) return null;
       adoptStudioSession(name);

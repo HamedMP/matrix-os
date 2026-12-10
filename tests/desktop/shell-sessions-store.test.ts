@@ -127,11 +127,22 @@ describe("useShellSessions workspace/tab contract", () => {
 
     expect(post).toHaveBeenNthCalledWith(1, "/api/terminal/workspaces/ensure", {});
     expect(post).toHaveBeenNthCalledWith(2, `/api/terminal/workspaces/${WORKSPACE_ID}/tabs`, expect.objectContaining({
+      name: "projects",
       cwd: "projects",
       command: ["sh", "-lc", "codex --no-alt-screen"],
       agent: { providerId: "codex" },
     }));
     expect(created).toMatchObject({ name: REF_TWO, tabId: TAB_TWO, workspaceId: WORKSPACE_ID });
+  });
+
+  it("numbers the new terminal's folder name past the terminals it already lists", async () => {
+    useShellSessions.setState({ sessions: [{ name: `${WORKSPACE_ID}:${TAB_ONE}`, workspaceId: WORKSPACE_ID, tabId: TAB_ONE, revision: 1, workspaceRevision: 7, cwd: "projects", subtitle: "Projects" }] as never });
+    const post = vi.fn(async (path: string) => path.endsWith("/ensure")
+      ? { workspace: { id: WORKSPACE_ID, revision: 7 } }
+      : { tab: tab(TAB_TWO, "projects-2") });
+    const get = vi.fn().mockResolvedValue(workspaces([tab(TAB_TWO, "projects-2")]));
+    await useShellSessions.getState().create(makeApi({ post, get }));
+    expect(post).toHaveBeenNthCalledWith(2, `/api/terminal/workspaces/${WORKSPACE_ID}/tabs`, expect.objectContaining({ name: "projects-2" }));
   });
 
   it("opens the acknowledged Studio terminal before inventory and keeps a later close authoritative", async () => {

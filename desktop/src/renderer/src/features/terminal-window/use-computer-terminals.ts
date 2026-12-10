@@ -114,7 +114,9 @@ export function useComputerTerminals(platformHost: string | null, sessionKey: st
     setCreating(slot);
     setCreateFailed(null);
     try {
-      const refKey = await createComputerTab(client.forRuntime(slot), "Terminal");
+      const listing = terminals[slot];
+      const taken = listing?.status === "ready" ? listing.tabs.map((tab) => tab.name) : [];
+      const refKey = await createComputerTab(client.forRuntime(slot), undefined, taken);
       if (!current()) return;
       await load(slot);
       // Signed out, or signed in as someone else, while the computer answered:
@@ -139,7 +141,7 @@ export function useComputerTerminals(platformHost: string | null, sessionKey: st
       // The session change already cleared this; do not clear the next session's.
       if (current()) setCreating(null);
     }
-  }, [client, creating, load, open]);
+  }, [client, creating, load, open, terminals]);
 
   // Showing something else (a local terminal) is a choice too: a cloud
   // terminal still being created must not replace it when it arrives.

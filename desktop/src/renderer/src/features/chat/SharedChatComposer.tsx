@@ -37,8 +37,7 @@ import {
 } from "./composer-reference-tokens";
 import { useConnectedDesktopSpeechInput } from "./DesktopSpeechInputControl";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
-import { useConnection } from "../../stores/connection";
-import { useRuntimeComputers } from "../../stores/runtime-computers";
+import { useConnectedComputerLabel } from "../files/use-active-computer-label";
 
 export type { ComposerReferenceToken, SharedChatComposerSubmission } from "./composer-reference-tokens";
 
@@ -233,10 +232,7 @@ export function SharedChatComposer({
   const studioChat = useDesktopStudioV2Chat() === true;
   const dictation = useDesktopChatDictation({ studioChat: studioChat && !setupAnswer, disabled, editorRef });
   const speechActive = (speechDraft ? platformSpeechControlState(speechDraft).active : false) || Boolean(dictation?.active);
-  const runtimeSlot = useConnection((state) => state.runtimeSlot);
-  const computerLabel = useRuntimeComputers((state) => studioChat
-    ? state.computers.find((computer) => computer.runtimeSlot === runtimeSlot)?.label
-    : undefined);
+  const computerLabel = useConnectedComputerLabel(studioChat);
   const composerPlaceholder = studioChat && placeholder === DEFAULT_PLACEHOLDER
     ? "Ask anything. @ files, / commands"
     : placeholder;

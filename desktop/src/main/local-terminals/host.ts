@@ -5,6 +5,7 @@
 import { lstat, mkdir, realpath, stat } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { z } from "zod/v4";
+import { terminalNameForFolder } from "@matrix-os/contracts";
 import {
   LOCAL_TERMINAL_PREVIEW_MAX_CHARS, SshTargetSchema, type LocalMachine, type LocalTerminalAgent, type LocalTerminalFact, type SshOptions,
 } from "../../shared/local-terminals";
@@ -403,12 +404,15 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
       const unset = CORE_ONLY_ENV.flatMap((name) => ["-u", name]);
       const folder = launch.agent ? await agentFolder(launch.agent) : undefined;
       const command = launch.agent ? (folder ? withAgentFolder(AGENT_COMMANDS[launch.agent]) : AGENT_COMMANDS[launch.agent]) : undefined;
+      // A plain shell is named after the folder it starts in (relative to home), numbered past the names this
+      // core's terminals already show; an agent keeps its own label.
+      const title = terminalNameForFolder(launch.folder ?? "", events.facts().filter((fact) => !fact.finished).map((fact) => fact.title));
       return sessions.run({
         argv: command
           ? ["/usr/bin/env", ...unset, "/bin/sh", "-c", AGENT_LAUNCHER, "matrix-agent", options.shell, command]
           : ["/usr/bin/env", ...unset, options.shell, "-l"],
         cwd,
-        ...(launch.agent ? { labels: { "matrix.agent": launch.agent } } : {}),
+        labels: launch.agent ? { "matrix.agent": launch.agent } : { [TERMINAL_TITLE_LABEL]: title },
         env: { TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "MatrixOS",
           PATH: `${join(options.dataDir, "bin")}:${options.env.PATH ?? "/usr/bin:/bin:/usr/sbin:/sbin"}`,
           ...(folder ? { MATRIX_AGENT_DIR: folder } : {}) },

@@ -227,7 +227,7 @@ describe("Terminal window computers", () => {
     act(() => emit("terminal-window:command", { command: "new-terminal" }));
     await waitFor(() => expect(requests()).toContain(`POST ${HOST}/api/terminal/workspaces/${WEB_WS}/tabs`));
     const createCall = fetchMock.mock.calls.find(([url, init]) => String(url).endsWith("/tabs") && (init as RequestInit).method === "POST")!;
-    expect(JSON.parse(String((createCall[1] as RequestInit).body))).toEqual({ name: "Terminal", cwd: "/srv/web" });
+    expect(JSON.parse(String((createCall[1] as RequestInit).body))).toEqual({ name: "web", cwd: "/srv/web" });
 
     // A computer is a space itself: its chip names it, and Cmd+T starts the terminal on it (its main workspace).
     act(() => emit("terminal-window:command", { command: "space", index: 2 }));
@@ -315,7 +315,7 @@ describe("Terminal window computers", () => {
     expect(requests()).toContain(`POST ${HOST}/api/terminal/workspaces/ensure`);
     expect(requests()).toContain(`POST ${HOST}/api/terminal/workspaces/${WS}/tabs`);
     const createCall = fetchMock.mock.calls.find(([url, init]) => String(url).endsWith("/tabs") && (init as RequestInit).method === "POST")!;
-    expect(JSON.parse(String((createCall[1] as RequestInit).body))).toEqual({ name: "Terminal", cwd: "" });
+    expect(JSON.parse(String((createCall[1] as RequestInit).body))).toEqual({ name: "home", cwd: "" });
   });
 
   it("keeps a computer's terminals when starting another one fails", async () => {
@@ -479,7 +479,7 @@ describe("Terminal window computers", () => {
     await waitFor(() => expect(requests()).toContain(`POST ${HOST}/api/terminal/workspaces/${WS}/tabs`));
     expect(requests()).not.toContain(`POST ${HOST}/api/terminal/workspaces/ensure`);
     const create = fetchMock.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === "POST")!;
-    expect(JSON.parse(String((create[1] as RequestInit).body))).toEqual({ name: "Terminal", cwd: "projects/app" });
+    expect(JSON.parse(String((create[1] as RequestInit).body))).toEqual({ name: "app", cwd: "projects/app" });
   });
 
   it("refreshes a newly committed listing when focus arrives before passive effects", async () => {

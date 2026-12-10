@@ -9,8 +9,8 @@ import type { SupervisedToolApproval } from "../../packages/contracts/src/superv
 
 // Figma 4.2 Studio/Approval `3064:23226`: the oldest waiting approval docks above the composer, ⌘↵ approves it.
 const waiting: Extract<SupervisedToolApproval, { kind: "waiting" }> = {
-  kind: "waiting", title: "Run a command", summary: "Matrix wants to run a command on your computer.",
-  bar: "Run a command", allowOnce: true, allowForChat: false, decline: true,
+  kind: "waiting", title: "Run a command · “bun run test -- terminal/reconnect”", summary: "Matrix wants to run a command on your computer.",
+  bar: "Run a command", ask: "run a command", subject: "bun run test -- terminal/reconnect", allowOnce: true, allowForChat: false, decline: true,
 };
 
 type Item = { id: string; approval: SupervisedToolApproval; submitting?: boolean };
@@ -22,7 +22,7 @@ function Chat({ items, onDecision, studio = true, composerKey = vi.fn() }: {
   composerKey?: (event: React.KeyboardEvent) => void;
 }) {
   return (
-    <ChatApprovalDockProvider studio={studio} context="in matrix-os · Main computer">
+    <ChatApprovalDockProvider studio={studio} context="in matrix-os · Main computer" agent="claude">
       <div data-testid="transcript" style={{ overflowY: "auto" }}>
         {items.map((item) => (
           <SupervisedToolApprovalCard key={item.id} approval={item.approval} anchorId={`tool-approval-${item.id}`}
@@ -56,7 +56,7 @@ describe("Approve shortcut", () => {
   it("shows the ⌘↵ hint and aria-keyshortcuts in Studio only", () => {
     const view = render(<Chat items={[{ id: "a", approval: waiting }]} onDecision={vi.fn()} />);
     const dock = view.container.querySelector("[data-chat-approval-dock]")!;
-    expect(within(dock as HTMLElement).getByRole("button", { name: "Allow once" })).toHaveAttribute("aria-keyshortcuts", "Control+Enter");
+    expect(within(dock as HTMLElement).getByRole("button", { name: "Approve" })).toHaveAttribute("aria-keyshortcuts", "Control+Enter");
     expect(dock.querySelector("kbd")).toHaveTextContent("Ctrl+Enter");
     expect(within(dock as HTMLElement).getByText("in matrix-os · Main computer")).toBeInTheDocument();
     cleanup();
@@ -70,12 +70,12 @@ describe("Approve shortcut", () => {
   it("approves once from inside the card, never while submitting or when Allow once is not offered", () => {
     const onDecision = vi.fn();
     const view = render(<Chat items={[{ id: "a", approval: { ...waiting, allowForChat: true } }]} onDecision={onDecision} />);
-    fireEvent.keyDown(screen.getByRole("button", { name: "Not now" }), modEnter);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Deny" }), modEnter);
     expect(onDecision.mock.calls).toEqual([["a", "approve"]]);
     view.rerender(<Chat items={[{ id: "a", approval: waiting, submitting: true }]} onDecision={onDecision} />);
-    fireEvent.keyDown(screen.getByRole("button", { name: "Not now" }), modEnter);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Deny" }), modEnter);
     view.rerender(<Chat items={[{ id: "a", approval: { ...waiting, allowOnce: false } }]} onDecision={onDecision} />);
-    fireEvent.keyDown(screen.getByRole("button", { name: "Not now" }), modEnter);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Deny" }), modEnter);
     expect(onDecision).toHaveBeenCalledTimes(1);
   });
 
@@ -106,7 +106,7 @@ describe("Approve shortcut", () => {
     expect(onDecision.mock.calls).toEqual([["a", "approve"]]);
     const next = document.getElementById("tool-approval-b")!;
     expect(next.contains(document.activeElement)).toBe(true);
-    expect(document.activeElement).toHaveTextContent("Allow once");
+    expect(document.activeElement).toHaveTextContent("Approve");
   });
 
   // Fault: a second ⌘↵ while the first decision was in flight sent the draft, or approved twice.
@@ -133,6 +133,48 @@ describe("Approve shortcut", () => {
   });
 });
 
+describe("Studio approval copy (Figma 4.2 `3064:23226`)", () => {
+  // Fault (QA :3890): Studio showed "Run a command · “echo hi”", an explanation sentence, Allow once / Not now and no
+  // agent name, where Figma names the agent, puts the bare command in a mono box and says Approve / Deny.
+  it("names the agent, shows the bare command in a mono box, and labels Approve, Approve for this chat, Deny", () => {
+    const onDecision = vi.fn();
+    const view = render(<Chat items={[{ id: "a", approval: { ...waiting, allowForChat: true } }]} onDecision={onDecision} />);
+    const dock = view.container.querySelector<HTMLElement>("[data-chat-approval-dock]")!;
+    expect(within(dock).getByText("claude wants to run a command")).toBeInTheDocument();
+    expect(within(dock).getByText("bun run test -- terminal/reconnect").tagName).toBe("CODE");
+    expect(within(dock).queryByText("Matrix wants to run a command on your computer.")).toBeNull();
+    expect(within(dock).getAllByRole("button").map((button) => button.textContent)).toEqual(
+      expect.arrayContaining(["Approve", "Approve for this chat", "Deny"]));
+    fireEvent.click(within(dock).getByRole("button", { name: "Approve" }));
+    fireEvent.click(within(dock).getByRole("button", { name: "Approve for this chat" }));
+    fireEvent.click(within(dock).getByRole("button", { name: "Deny" }));
+    expect(onDecision.mock.calls).toEqual([["a", "approve"], ["a", "approve_for_session"], ["a", "decline"]]);
+    // Consent: while ⌘↵ is live the command and its hint stay on screen.
+    expect(dock.querySelector("kbd")).not.toBeNull();
+  });
+
+  it("says Matrix when the host does not know the agent, and keeps the explanation when there is no command", () => {
+    const { subject: _subject, ...plain } = waiting;
+    const view = render(
+      <ChatApprovalDockProvider studio>
+        <SupervisedToolApprovalCard approval={plain} anchorId="tool-approval-a" onDecision={vi.fn()} />
+        <ChatApprovalDock />
+      </ChatApprovalDockProvider>,
+    );
+    const dock = view.container.querySelector<HTMLElement>("[data-chat-approval-dock]")!;
+    expect(within(dock).getByText("Matrix wants to run a command")).toBeInTheDocument();
+    expect(within(dock).getByText("Matrix wants to run a command on your computer.")).toBeInTheDocument();
+  });
+
+  it("keeps the classic card's copy", () => {
+    render(<Chat studio={false} items={[{ id: "a", approval: waiting }]} onDecision={vi.fn()} />);
+    expect(screen.getByText("Run a command · “bun run test -- terminal/reconnect”")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Not now" })).toBeInTheDocument();
+    expect(screen.queryByText("claude wants to run a command")).toBeNull();
+  });
+});
+
 describe("Docked approval", () => {
   // Fault: every waiting card docked, a newer one took the dock, or settled cards left the transcript.
   it("docks the oldest waiting approval above the composer and keeps a marker in its place", () => {
@@ -153,7 +195,7 @@ describe("Docked approval", () => {
     // The dock replaces the "Waiting for you" bar.
     expect(screen.queryByText("Waiting for you · Run a command")).toBeNull();
     fireEvent.click(marker);
-    expect(document.activeElement).toBe(within(dock).getByRole("button", { name: "Allow once" }));
+    expect(document.activeElement).toBe(within(dock).getByRole("button", { name: "Approve" }));
   });
 
   it("hands the dock to the next waiting approval once the docked one settles", () => {

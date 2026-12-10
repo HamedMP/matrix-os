@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { FleetUsage, UsageAgent } from "@matrix-os/contracts/ai-usage";
+import type { FleetUsage, UsageAgent, UsageSummary } from "@matrix-os/contracts/ai-usage";
 import { money, number } from "../../ai-usage/format.js";
 import { HarnessIcon } from "../../agents-providers/AgentRow.js";
 import { SettingsSegmented } from "../SettingsSegmented.js";
@@ -10,7 +10,7 @@ const W = 400;
 const H = 180;
 const dayLabel = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 
-function dayText(day: string): string {
+export function dayText(day: string): string {
   const parsed = Date.parse(`${day}T00:00:00Z`);
   return Number.isFinite(parsed) ? dayLabel.format(new Date(parsed)).toUpperCase() : day;
 }
@@ -28,19 +28,24 @@ function axisValue(view: UsageView, value: number): string {
   return view === "cost" ? `$${number(value)}` : number(value);
 }
 
-/**
- * Figma 3g.2 daily chart: one area series with a value axis (three gridlines) and first / middle / last dates.
- * The report has one total per day, so there is one series (Figma's per-harness lines need per-day harness totals).
- */
-export function DailyUsageChart({ usage, view }: { usage: FleetUsage; view: UsageView }) {
-  const days = usage.summary.daily;
-  const values = days.map((day) => (view === "cost" ? day.estimatedUsd ?? 0 : day.tokens));
-  const top = niceCeiling(Math.max(...values, 0));
+export function DailyUsageChart({ usage, view, harnessReports }: {
+  usage: FleetUsage;
+  view: UsageView;
+  harnessReports: readonly { agent: UsageAgent; summary: UsageSummary }[];
+}) {
+  const { daily: days, requests } = usage.summary;
+  const reported = harnessReports.filter(report => report.summary.requests > 0);
+  const coversTotal = reported.reduce((sum, report) => sum + report.summary.requests, 0) === requests;
+  const measure = (day: UsageSummary["daily"][number]) => view === "cost" ? day.estimatedUsd ?? 0 : day.tokens;
+  const series = coversTotal && reported.length
+    ? reported.map(({ agent, summary }) => {
+        const values = new Map(summary.daily.map(day => [day.day, measure(day)]));
+        return { agent, points: days.map(day => values.get(day.day) ?? 0) };
+      })
+    : [{ agent: "total", points: days.map(measure) }];
+  const top = niceCeiling(Math.max(...series.flatMap(row => row.points), 0));
   const x = (index: number) => (days.length <= 1 ? W / 2 : (index / (days.length - 1)) * W);
   const y = (value: number) => H - (value / top) * H;
-  const points = values.map((value, index) => `${x(index).toFixed(1)},${y(value).toFixed(1)}`);
-  const line = points.length > 0 ? `M${points.join(" L")}` : "";
-  const area = points.length > 0 ? `${line} L${x(values.length - 1).toFixed(1)},${H} L${x(0).toFixed(1)},${H} Z` : "";
   const ticks = [top, top / 2, 0];
   const dateIndexes = days.length > 2 ? [0, Math.floor((days.length - 1) / 2), days.length - 1] : days.map((_, index) => index);
   const title = view === "cost" ? "Daily cost" : "Daily tokens";
@@ -54,8 +59,17 @@ export function DailyUsageChart({ usage, view }: { usage: FleetUsage; view: Usag
         <div className="mx-usage-chart__canvas">
           <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={`${title}, ${days.length} days`}>
             {ticks.map((tick) => <line key={tick} className="mx-usage-chart__grid" x1="0" x2={W} y1={y(tick)} y2={y(tick)} vectorEffect="non-scaling-stroke" />)}
-            {area ? <path className="mx-usage-chart__area" d={area} /> : null}
-            {line ? <path className="mx-usage-chart__line" d={line} vectorEffect="non-scaling-stroke" /> : null}
+            {series.map(({ agent, points }) => {
+              if (!points.length) return null;
+              const line = `M${points.map((value, index) => `${x(index).toFixed(1)},${y(value).toFixed(1)}`).join(" L")}`;
+              const area = `${line} L${x(points.length - 1).toFixed(1)},${H} L${x(0).toFixed(1)},${H} Z`;
+              return (
+                <g key={agent} data-harness={agent}>
+                  <path className="mx-usage-chart__area" d={area} />
+                  <path className="mx-usage-chart__line" d={line} vectorEffect="non-scaling-stroke" />
+                </g>
+              );
+            })}
           </svg>
           <div className="mx-usage-chart__dates" aria-hidden="true">
             {dateIndexes.map((index) => <span key={index} className="mx-usage-chart__x">{dayText(days[index]!.day)}</span>)}

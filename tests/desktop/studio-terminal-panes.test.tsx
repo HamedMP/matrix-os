@@ -167,10 +167,20 @@ describe("Studio terminal panes", () => {
     render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
     await act$(ORIGIN, { type: "split", direction: "right" });
     await waitFor(() => expect(sessionsShown()).toEqual([ORIGIN, session(9)]));
-    expect(api.post).toHaveBeenCalledWith(`/api/terminal/workspaces/${WS}/tabs`, { name: "Terminal", cwd: "projects/app" });
+    // Named after the folder it starts in, not "Terminal" or a random handle.
+    expect(api.post).toHaveBeenCalledWith(`/api/terminal/workspaces/${WS}/tabs`, { name: "app", cwd: "projects/app" });
     expect(create).not.toHaveBeenCalled();
     // The sidebar lists it at once.
     expect(useShellSessions.getState().sessions.some((entry) => entry.name === session(9))).toBe(true);
+  });
+
+  it("numbers the split terminal's folder name past the terminals the sidebar lists", async () => {
+    useShellSessions.setState({ sessions: [{ name: ORIGIN, workspaceId: WS, tabId: `tt_${hex(1)}`, cwd: "projects/app", subtitle: "App" } as ShellSessionSummary] });
+    api.post.mockResolvedValue({ tab: { id: `tt_${hex(9)}`, name: "app-2" } });
+    render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
+    await act$(ORIGIN, { type: "split", direction: "right" });
+    await waitFor(() => expect(sessionsShown()).toEqual([ORIGIN, session(9)]));
+    expect(api.post).toHaveBeenCalledWith(`/api/terminal/workspaces/${WS}/tabs`, { name: "app-2", cwd: "projects/app" });
   });
 
   it("a This Mac terminal splits with another This Mac terminal", async () => {

@@ -140,6 +140,39 @@ describe("resolveTerminalAgentStatus precedence (spec 2772 S2)", () => {
   });
 });
 
+describe("account limit (launch: observation only, shown as Needs you)", () => {
+  const limit = {
+    agent: "claude" as const, window: "week" as const, resetsAt: "2026-12-15T01:00:00.000Z",
+    line: "You've hit your weekly limit · resets Dec 15, 2am (Europe/Berlin)",
+    episodeId: "0f8c2f6e-3b1a-4c55-9d2e-1a2b3c4d5e6f", observedAtMs: NOW - 2_000,
+  };
+
+  it("a stopped agent at a limit screen needs you, with the reset time, over its idle report", () => {
+    const status = resolve({
+      report: { state: "idle", app: "claude-code", atMs: NOW - 5_000 },
+      foreground: claudeForeground, limit, observedAtMs: NOW,
+    });
+    expect(status).toMatchObject({
+      agent: "claude", status: "needs-you", kind: "limit", source: "screen",
+      limit: { window: "week", resetsAt: "2026-12-15T01:00:00.000Z" },
+      activity: "You've hit your weekly limit · resets Dec 15, 2am (Europe/Berlin)",
+    });
+    expect(status.explain.join("\n")).toMatch(/limit screen: week, resets 2026-12-15T01:00:00.000Z → needs-you \(observation\)/);
+  });
+
+  it("an agent working again is no longer at the limit; an exit still wins", () => {
+    expect(resolve({ report: { state: "working", app: "claude-code", atMs: NOW }, foreground: claudeForeground, limit, observedAtMs: NOW }))
+      .toMatchObject({ status: "working", source: "osc7501" });
+    expect(resolve({ finished: true, exitCode: 1, limit, observedAtMs: NOW })).toMatchObject({ status: "failed", source: "exit" });
+  });
+
+  it("wire facts carry the limit and reject junk", () => {
+    expect(TerminalAgentWireFactsSchema.safeParse({ observedAtMs: NOW, limit }).success).toBe(true);
+    expect(TerminalAgentWireFactsSchema.safeParse({ observedAtMs: NOW, limit: { ...limit, episodeId: "x" } }).success).toBe(false);
+    expect(TerminalAgentWireFactsSchema.safeParse({ observedAtMs: NOW, limit: { ...limit, line: "x".repeat(401) } }).success).toBe(false);
+  });
+});
+
 describe("wire facts (gateway → every surface)", () => {
   it("builds bounded wire facts from an hc terminal without argv, and resolves them the same way", () => {
     const wire = agentWireFactsFromHc({

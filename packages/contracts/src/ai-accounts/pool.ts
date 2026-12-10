@@ -22,6 +22,8 @@ export const MAX_POOL_MEMBERS_PER_HARNESS = 8;
 export const MAX_POOL_MEMBERS = 16;
 /** Older hosts strictly validate the original JSON representation. */
 export const RUN_POLICY_MEDIA_TYPE = "application/vnd.matrix.account-pool-policy.v2+json";
+/** Separately negotiates the new explicit consent on a v2 pool response. */
+export const MID_TASK_SWITCH_PREFERENCE = "include-mid-task-switch";
 export const MEMBER_LIMIT_PREFERENCE = "include-member-limits";
 export const PoolLimitResetRequestSchema = z.strictObject({ observationId: z.uuid() });
 export const PoolLimitResetReceiptSchema = z.strictObject({
@@ -30,6 +32,7 @@ export const PoolLimitResetReceiptSchema = z.strictObject({
 export type PoolLimitResetReceipt = z.infer<typeof PoolLimitResetReceiptSchema>;
 const runPreferences = {
   offerResumeOnAnotherAccount: z.boolean().optional(),
+  midTaskAutoSwitch: z.boolean().optional(),
   askBeforePayAsYouGo: z.boolean().optional(),
 };
 

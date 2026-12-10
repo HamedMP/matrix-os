@@ -126,6 +126,7 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
   const switcher = createAccountSwitcher({
     homePath: options.homePath, pool: () => poolReady, events: () => switchesReady, prompts: () => promptsReady, env: options.env ?? process.env,
     ...(options.flagOn ? { flagOn: options.flagOn } : {}),
+    ...(options.now ? { now: options.now } : {}),
     ...(options.capture ? { capture: options.capture } : {}),
   });
   app.route("/", createSwitchRoutes({
@@ -137,6 +138,7 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
     },
     ...(options.env ? { env: options.env } : {}),
     ...(options.flagOn ? { flagOn: options.flagOn } : {}),
+    ...(options.now ? { now: options.now } : {}),
   }));
   const sweep = setInterval(() => {
     void Promise.all([switchesReady, promptsReady]).then(([events, prompts]) => Promise.all([events?.sweep(new Date()), prompts?.sweep(new Date())])).catch((error: unknown) => {

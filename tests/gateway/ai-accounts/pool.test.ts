@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { Kysely } from "kysely";
 import { KyselyPGlite } from "kysely-pglite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AccountPoolSchema } from "@matrix-os/contracts/ai-accounts";
+import { AccountPoolSchema, MEMBER_LIMIT_PREFERENCE, MID_TASK_SWITCH_PREFERENCE, RUN_POLICY_MEDIA_TYPE } from "@matrix-os/contracts/ai-accounts";
 import { AccountPoolRepository } from "../../../packages/gateway/src/ai-accounts/repository.js";
 import { createAccountPoolRoutes, poolCandidatesFromAccounts } from "../../../packages/gateway/src/ai-accounts/pool-routes.js";
 
@@ -23,10 +23,10 @@ beforeEach(async () => {
 });
 afterEach(async () => { await db.destroy(); });
 
-function app(owner = "user_owner") {
+function app(owner = "user_owner", interactive = true) {
   const root = new Hono();
   root.route("/", createAccountPoolRoutes({
-    repository: async () => repository, runtimeOwnerId: "user_owner", getOwnerId: () => owner, env: { MATRIX_FLAGS: "all" },
+    repository: async () => repository, runtimeOwnerId: "user_owner", getOwnerId: () => owner, isInteractiveOwner: () => interactive, env: { MATRIX_FLAGS: "all" },
   }));
   return root;
 }
@@ -52,6 +52,19 @@ describe("account pool", () => {
     expect(await read("claude")).toMatchObject(defaults);
     expect(await (await root.request("/api/ai/accounts/pool?harness=codex")).json()).not.toHaveProperty("offerResumeOnAnotherAccount");
   });
+  it("accepts new mid-task consent only from the interactive owner and negotiates it with modern clients", async () => {
+    const update = { harness: "claude", onLimit: "handoff", autoContinue: false, members: [], baseRevision: 0, midTaskAutoSwitch: true };
+    expect((await put(app("user_owner", false), update)).status).toBe(403);
+    const root = app();
+    expect((await put(root, update)).status).toBe(200);
+    const url = "/api/ai/accounts/pool?harness=claude";
+    const original = await root.request(url, { headers: { accept: RUN_POLICY_MEDIA_TYPE, prefer: MEMBER_LIMIT_PREFERENCE } });
+    expect(await original.json()).not.toHaveProperty("midTaskAutoSwitch");
+    const modern = await root.request(url, { headers: { accept: RUN_POLICY_MEDIA_TYPE,
+      prefer: `${MEMBER_LIMIT_PREFERENCE}, ${MID_TASK_SWITCH_PREFERENCE}` } });
+    expect(await modern.json()).toMatchObject({ onLimit: "handoff", midTaskAutoSwitch: true, revision: 1 });
+  });
+
   it("saves an ordered list and policy, and marks a personal subscription manual only", async () => {
     const root = app();
     const res = await put(root, {

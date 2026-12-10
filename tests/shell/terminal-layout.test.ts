@@ -34,9 +34,11 @@ const splitTree: PaneNode = {
 };
 
 describe("terminal layout helpers", () => {
-  it("turns the generic Shell action into a friendly generated session name", () => {
-    expect(terminalSessionName("Shell")).toMatch(/^[a-z]+-[a-z]+$/);
-    expect(terminalSessionName("  Build logs  ")).toBe("Build logs");
+  it("names the generic Shell action after its start folder, with -2 on a clash", () => {
+    expect(terminalSessionName("Shell")).toBe("projects");
+    expect(terminalSessionName("", "projects/fid-team-wt2/repo")).toBe("fid-team-wt2");
+    expect(terminalSessionName("shell", "projects", ["Projects"])).toBe("projects-2");
+    expect(terminalSessionName("  Build logs  ", "projects", ["Build logs"])).toBe("Build logs");
   });
 
   it("splits, closes, and finds panes without mutating the original tree", () => {

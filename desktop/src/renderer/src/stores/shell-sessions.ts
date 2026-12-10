@@ -2,7 +2,7 @@ import { terminalTabLaunchFields, isTerminalAgentId } from "@matrix-os/ui/termin
 import { create } from "zustand";
 import { AppError, type AppErrorCategory } from "../../../shared/app-error";
 import type { ApiClient } from "../lib/api";
-import { twoWordShellSessionName } from "../lib/shell-session-names";
+import { terminalNameForFolder } from "@matrix-os/contracts";
 import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "./runtime-generation";
 
 export type ShellSessionPlacement = "active" | "background";
@@ -90,8 +90,9 @@ function shellConnectCommand(shell: Pick<ShellSessionSummary, "projectId" | "tab
   return `matrix shell connect --project ${shell.projectId ?? "main"} --tab ${shell.tabId}`;
 }
 
-function nextShellName(): string {
-  return twoWordShellSessionName();
+/** A new terminal is named after its start folder, numbered past the display names this computer lists. */
+function nextShellName(sessions: readonly ShellSessionSummary[]): string {
+  return terminalNameForFolder(DEFAULT_CWD, sessions.flatMap((session) => (session.subtitle ? [session.subtitle] : [])));
 }
 
 function errorCategory(err: unknown): AppErrorCategory {
@@ -330,7 +331,7 @@ export const useShellSessions = create<ShellSessionsState>()((set, get) => ({
     // must not repopulate the new one (the transition already reset `creating`).
     const generation = captureRuntimeGeneration();
     set({ creating: true, error: null });
-    const displayName = nextShellName();
+    const displayName = nextShellName(get().sessions);
     try {
       const ensured = await api.post<{ workspace?: Record<string, unknown> }>("/api/terminal/workspaces/ensure", {});
       if (!isCurrentRuntimeGeneration(generation)) return null;

@@ -11,7 +11,9 @@ export interface StudioTerminalPresence {
   children?: Array<{ id: string; title: string; status: StudioStatusKind; agent?: string | null }>;
   program?: { name: string; pid?: number | null } | null;
   cwd?: string | null;
-  kind?: "permission" | "question" | "auth" | null;
+  kind?: "permission" | "question" | "auth" | "limit" | null;
+  /** Set with kind `limit`: when the agent says its account limit resets. */
+  limit?: { window: "5h" | "week" | "unknown"; resetsAt: string | null } | null;
   observedAt?: number | null;
   stale?: boolean;
   explain?: readonly string[];
@@ -22,7 +24,26 @@ export function presenceFromAgentStatus(resolved: TerminalAgentStatus): StudioTe
   return {
     agent: resolved.agent, status: resolved.status, activity: resolved.activity, program: resolved.program, cwd: resolved.cwd,
     kind: resolved.kind ?? null, observedAt: resolved.observedAt, stale: resolved.stale, explain: resolved.explain,
+    ...(resolved.limit ? { limit: resolved.limit } : {}),
   };
+}
+
+/** The account pool's harnesses, by the agent ids the status model reports. */
+const POOL_HARNESS: Readonly<Record<string, "claude" | "codex" | "opencode" | "pi" | "antigravity" | "hermes">> = {
+  claude: "claude", codex: "codex", opencode: "opencode", pi: "pi", antigravity: "antigravity", hermes: "hermes",
+};
+
+/**
+ * Launch action for a terminal agent at a usage limit (both hosts, header and row menu):
+ * open Settings › Account pool for its harness, with
+ * `openSettings("agents-providers", { pool: harness })`. Never relaunches on its own.
+ */
+export function presenceLimitAction(
+  presence: Pick<StudioTerminalPresence, "agent" | "status" | "kind"> | null | undefined,
+): { label: "Choose another account"; harness: (typeof POOL_HARNESS)[string] } | null {
+  if (!presence || presence.status !== "needs-you" || presence.kind !== "limit" || !presence.agent) return null;
+  const harness = Object.hasOwn(POOL_HARNESS, presence.agent) ? POOL_HARNESS[presence.agent] : undefined;
+  return harness ? { label: "Choose another account", harness } : null;
 }
 
 /**
@@ -44,7 +65,7 @@ export function gatewayTerminalPresence(sessionName: string, tabs: Readonly<Reco
   return children.length > 0 ? { ...presence, children } : presence;
 }
 
-const NEEDS_LABEL = { permission: "Needs approval", question: "Asked a question", auth: "Needs sign-in" } as const;
+const NEEDS_LABEL = { permission: "Needs approval", question: "Asked a question", auth: "Needs sign-in", limit: "Usage limit" } as const;
 
 /** The header's activity line on both hosts: why it needs you first ("Needs approval"), then what it is doing. */
 export function presenceActivity(presence: Pick<StudioTerminalPresence, "status" | "kind" | "activity"> | null | undefined): string | null {

@@ -87,6 +87,10 @@ export interface ChatState {
   providerSelection?: CanonicalChatModelSelection;
   executionControls?: import("@matrix-os/contracts").CanonicalChatExecutionControls;
   boundProviderInstanceId?: string;
+  /** The harness the open Chat is bound to (its first Turn locks it), for Studio's approval title. */
+  boundProviderDriverKind?: import("@matrix-os/contracts").CanonicalProviderDriverKind;
+  /** Settled replies by message id and the completed run behind each, for Studio's reply meta row (Figma 34.12). */
+  replyRuns?: ReadonlyMap<string, import("@matrix-os/ui").ChatReplyRun>;
   conversations: ReturnType<typeof useConversation>["conversations"];
   activeConversationTitle?: string;
   renameConversation?: (id: string, title: string) => Promise<boolean>;

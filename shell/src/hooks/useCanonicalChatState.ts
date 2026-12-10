@@ -1,5 +1,5 @@
 "use client";
-import { planAwaitingApproval, type CanonicalChatClientAdmission } from "@matrix-os/ui";
+import { chatReplyRuns, planAwaitingApproval, type CanonicalChatClientAdmission } from "@matrix-os/ui";
 import { randomUUID } from "@matrix-os/ui/random-uuid";
 import { createCanonicalChatRowActions } from "@/lib/canonical-chat-client";
 import { browserPermissionRequest, canonicalChatFileScope, type BrowserPermissionChoice } from "@matrix-os/contracts";
@@ -1155,6 +1155,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
   }, [client, setRecords, isCurrent, rememberReadState]);
 
   const selectedDetail = sameAuthority && detail?.record.chat.id === activeChatId ? detail : null;
+  const replyRuns = useMemo(() => chatReplyRuns(selectedDetail), [selectedDetail]);
   const messages = canonicalTranscriptWithPendingSend({ detail: selectedDetail, activeChatId, draftSession,
     pending: sameAuthority && pendingSend?.identity === navigationIdentity ? pendingSend : null,
     collaborationViewOpen: Boolean(selectedCollaborationView) });
@@ -1226,6 +1227,8 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
       chatId: selectedDetail.record.chat.id, currentSelection: selectedDetail.record.chat.currentSelection, runs: selectedDetail.runs,
     }) : undefined,
     boundProviderInstanceId: selectedDetail?.record.providerBinding?.instanceId,
+    boundProviderDriverKind: selectedDetail?.record.providerBinding?.driverKind,
+    replyRuns,
     conversations: records.map(conversationMeta),
     navigationFresh:navigation.fresh,
     navigationTruncated:navigation.truncated,

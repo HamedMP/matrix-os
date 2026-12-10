@@ -18,7 +18,7 @@ export function WebChatSurface({ chat, active, visible, computerLabel }: {
 }) {
   const studio = useWebStudioV2Chat() === true;
   return (
-    <WebStudioChatChrome enabled={studio}>
+    <WebStudioChatChrome enabled={studio} chatId={chat.sessionId}>
       <WebChatTabSurface chat={chat} active={active} visible={visible} computerLabel={computerLabel} />
     </WebStudioChatChrome>
   );

@@ -2,7 +2,7 @@
 // gateway. The gateway is the only source of truth: nothing here is cached
 // beyond the last listing shown in the sidebar.
 import { z } from "zod/v4";
-import { TerminalTabIdSchema, TerminalWorkspaceIdSchema } from "@matrix-os/contracts";
+import { terminalNameForFolder, TerminalTabIdSchema, TerminalWorkspaceIdSchema } from "@matrix-os/contracts";
 import { AppError } from "../../../../shared/app-error";
 import type { ApiClient } from "../../lib/api";
 import { terminalRefKey } from "../../lib/terminal-workspaces";
@@ -105,13 +105,22 @@ export async function listComputerTabs(api: ApiClient): Promise<ComputerTerminal
  * Creates a tab and returns its key: in the computer's unscoped `main`
  * workspace, or beside another tab (its workspace and folder) for a split.
  */
-export async function createComputerTab(api: ApiClient, name: string, beside?: { workspaceId: string; cwd: string }): Promise<string> {
+/**
+ * Starts a terminal on a computer, beside another one (same workspace and folder) or at home in `main`. It is
+ * named after the folder it starts in, numbered past `takenNames` (the computer's terminals the caller lists).
+ */
+export async function createComputerTab(
+  api: ApiClient,
+  beside?: { workspaceId: string; cwd: string },
+  takenNames: readonly string[] = [],
+): Promise<string> {
   // A Herdr terminal's workspace is herdr-core's, not Matrix's: a split beside one opens in `main`.
   const near = beside?.workspaceId === HERDR_TERMINAL_WORKSPACE_ID ? undefined : beside;
   const workspaceId = near?.workspaceId
     ?? EnsuredSchema.parse(await api.post("/api/terminal/workspaces/ensure", {})).workspace.id;
+  const cwd = near?.cwd ?? "";
   const { tab } = CreatedSchema.parse(
-    await api.post(`/api/terminal/workspaces/${encodeURIComponent(workspaceId)}/tabs`, { name, cwd: near?.cwd ?? "" }),
+    await api.post(`/api/terminal/workspaces/${encodeURIComponent(workspaceId)}/tabs`, { name: terminalNameForFolder(cwd, takenNames), cwd }),
   );
   return terminalRefKey({ workspaceId, tabId: tab.id });
 }

@@ -44,7 +44,8 @@ export class AccountPoolRepository {
         )`.execute(tx);
       await sql`ALTER TABLE ai_account_pool_policy
         ADD COLUMN IF NOT EXISTS offer_resume BOOLEAN NOT NULL DEFAULT true,
-        ADD COLUMN IF NOT EXISTS ask_before_payg BOOLEAN NOT NULL DEFAULT true`.execute(tx);
+        ADD COLUMN IF NOT EXISTS ask_before_payg BOOLEAN NOT NULL DEFAULT true,
+        ADD COLUMN IF NOT EXISTS mid_task_auto_switch BOOLEAN NOT NULL DEFAULT false`.execute(tx);
       await sql`
         CREATE TABLE IF NOT EXISTS ai_account_pool_members (
           id UUID PRIMARY KEY,
@@ -86,25 +87,28 @@ export class AccountPoolRepository {
       autoContinue: policy?.auto_continue ?? false,
       offerResumeOnAnotherAccount: policy?.offer_resume ?? true,
       askBeforePayAsYouGo: policy?.ask_before_payg ?? true,
+      midTaskAutoSwitch: policy?.mid_task_auto_switch ?? false,
       revision: policy?.revision ?? 0,
     };
   }
 
   /** Replaces the harness's list and policy in one transaction, if `baseRevision` still matches. */
   async update(input: AccountPoolUpdate): Promise<AccountPool> {
+    const midTask = input.onLimit === "ask" ? false : input.midTaskAutoSwitch;
     await this.db.transaction().execute(async (tx) => {
       // The revision check is in the write: a first write inserts revision 1 only if no row exists.
       if (input.baseRevision === 0) {
         const inserted = await sql`
-          INSERT INTO ai_account_pool_policy (harness, on_limit, auto_continue, offer_resume, ask_before_payg, revision)
+          INSERT INTO ai_account_pool_policy (harness, on_limit, auto_continue, offer_resume, ask_before_payg, mid_task_auto_switch, revision)
           VALUES (${input.harness}, ${input.onLimit}, ${input.autoContinue},
-                  ${input.offerResumeOnAnotherAccount ?? true}, ${input.askBeforePayAsYouGo ?? true}, 1)
+                  ${input.offerResumeOnAnotherAccount ?? true}, ${input.askBeforePayAsYouGo ?? true}, ${midTask ?? false}, 1)
           ON CONFLICT (harness) DO NOTHING RETURNING harness`.execute(tx);
         if (inserted.rows.length === 0) throw new PoolRevisionConflict();
       } else {
         const updated = await tx.updateTable("ai_account_pool_policy")
           .set({ on_limit: input.onLimit, auto_continue: input.autoContinue,
             offer_resume: input.offerResumeOnAnotherAccount, ask_before_payg: input.askBeforePayAsYouGo,
+            mid_task_auto_switch: midTask ?? sql`CASE WHEN on_limit = ${input.onLimit} THEN mid_task_auto_switch ELSE false END`,
             revision: sql`revision + 1` })
           .where("harness", "=", input.harness).where("revision", "=", input.baseRevision)
           .returning("harness").executeTakeFirst();

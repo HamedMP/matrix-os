@@ -93,6 +93,7 @@ export function ResponseMessage({
           {callbacks.renderPlanReply?.(message, body) ?? <Bubble variant="ghost">
             <BubbleContent className="w-full max-w-full overflow-visible">{body}</BubbleContent>
           </Bubble>}
+          {streaming ? null : callbacks.renderMessageMeta?.(message)}
           {showMetadata ? (
             <MessageMetadata
               content={message.copyText}

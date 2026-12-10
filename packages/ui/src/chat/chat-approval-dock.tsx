@@ -89,14 +89,16 @@ interface DockContextValue {
   store: ChatApprovalDockStore;
   /** "in <project> · <computer>" for the cards in this Chat. */
   context?: string;
+  /** The Chat's agent for the Studio title ("claude wants to run a command"); the cards say "Matrix" without it. */
+  agent?: string;
 }
 
 const DockContext = createContext<DockContextValue | null>(null);
 
 /** Docking and the ⌘↵ shortcut are Studio-only: with `studio` off the cards keep the classic inline layout. */
-export function ChatApprovalDockProvider({ studio, context, children }: { studio: boolean; context?: string; children: ReactNode }) {
+export function ChatApprovalDockProvider({ studio, context, agent, children }: { studio: boolean; context?: string; agent?: string; children: ReactNode }) {
   const [store] = useState(createChatApprovalDockStore);
-  return <DockContext.Provider value={studio ? { store, context } : null}>{children}</DockContext.Provider>;
+  return <DockContext.Provider value={studio ? { store, context, agent } : null}>{children}</DockContext.Provider>;
 }
 
 export function useChatApprovalDock(): DockContextValue | null {

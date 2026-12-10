@@ -224,6 +224,7 @@
     "#terminal-clipboard": "./src/terminal-clipboard.ts",
     "#terminal-keyboard": "./src/terminal-keyboard.ts",
     "#terminal-scroll": "./src/terminal-scroll.ts",
+    "#terminal-names": "./src/terminal-names.ts",
     "#terminal-snapshot": "./src/terminal-snapshot.ts",
     "#terminal-links": "./src/terminal-links.ts",
     "#collaboration-identity": "./src/collaboration-identity.ts",
