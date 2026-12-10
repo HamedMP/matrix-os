@@ -8,7 +8,8 @@ const COLLABORATION_LAYERS = { dialog: DESKTOP_Z_INDEX.dialog, popover: DESKTOP_
 /**
  * Electron's mountable shared Chat (spec 2789 §19, 100.4 / 100.9): the shared conversation for one scope. `role` is the
  * Studio gate's verified role and decides what the composer offers (it can only lower the panel's own read; the server
- * still enforces every write). `onUnavailable` fires when the conversation's stream reports the scope gone.
+ * still enforces every write). `onUnavailable` fires when the conversation's stream reports the scope gone. Team notes
+ * are read in the conversation itself, so this view has no separate Discussion panel (WS-11).
  */
 export function SharedChatView({ scopeId, role, onUnavailable }: {
   scopeId: string;
@@ -32,6 +33,6 @@ export function SharedChatView({ scopeId, role, onUnavailable }: {
   }
   return <div data-slot="studio-shared-chat" className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
     <SharedChatPanel api={api} actorId={actorId} runtimeId={`desktop:${runtimeSlot}`} scopeId={scopeId} accessRole={role}
-      layers={COLLABORATION_LAYERS} onUnavailable={onUnavailable} />
+      layers={COLLABORATION_LAYERS} onUnavailable={onUnavailable} discussionPanel={false} />
   </div>;
 }

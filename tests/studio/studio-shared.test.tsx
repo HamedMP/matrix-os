@@ -493,23 +493,4 @@ describe("StudioSharedSurface", () => {
     fireEvent.click(screen.getByRole("button", { name: "same" }));
     expect(bindTerminalIncarnation).not.toHaveBeenCalled();
   });
-
-  // WS-5 (ENG-767): a mounted view whose stream reports the scope gone clears through the gate. Fault: the tab keeping a
-  // dead view, or re-authorizing (and reopening) an item whose authority already ended.
-  it("a view reporting the item unavailable clears it to the unavailable state and stops re-checking", async () => {
-    let invalidate: () => void = () => undefined;
-    const host = makeHost({
-      subscribe: (_locator, onInvalidate) => { invalidate = onInvalidate; return () => undefined; },
-      renderShared: (_access, _locator, view) => (
-        <button type="button" data-testid="resource" onClick={() => view?.onUnavailable?.()}>conversation</button>
-      ),
-    });
-    mount(host);
-    fireEvent.click(await screen.findByTestId("resource"));
-    expect(screen.queryByTestId("resource")).toBeNull();
-    expect(screen.getByRole("region", { name: "This shared item isn't available" })).toBeInTheDocument();
-    act(() => invalidate());
-    expect(host.reauthorize).toHaveBeenCalledTimes(1);
-    expect(screen.queryByTestId("resource")).toBeNull();
-  });
 });

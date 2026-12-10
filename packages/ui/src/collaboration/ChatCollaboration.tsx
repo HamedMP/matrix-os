@@ -757,6 +757,11 @@ export function SharedChatPanel(props: Parameters<typeof useSharedChatController
   layers?: CollaborationOverlayLayers;
   /** A Studio shared tab's verified role; it can only lower what this panel offers. */
   accessRole?: "owner" | "editor" | "viewer";
+  /**
+   * The separate Discussion panel and its header button. Studio's shared Chat passes false: there the conversation is
+   * the one place to read team notes (WS-11). Older hosts keep the panel.
+   */
+  discussionPanel?: boolean;
 }) {
   const { state, loadMoreMessages, updateDraft, changeDraftMode, send } = useSharedChatController(props);
   if (state.loading) return <p role="status" className="p-8">Loading shared Chat…</p>;
@@ -768,7 +773,7 @@ export function SharedChatPanel(props: Parameters<typeof useSharedChatController
 }
 
 function NativeSharedChatPanel({ api, actorId, runtimeId, storage, state, loadMoreMessages, updateDraft, changeDraftMode, send,
-  headerContainer, layers, accessRole }: {
+  headerContainer, layers, accessRole, discussionPanel = true }: {
   api: CollaborationApi;
   actorId: string;
   runtimeId: string;
@@ -782,6 +787,7 @@ function NativeSharedChatPanel({ api, actorId, runtimeId, storage, state, loadMo
   headerContainer?: HTMLElement | null;
   layers?: CollaborationOverlayLayers;
   accessRole?: "owner" | "editor" | "viewer";
+  discussionPanel?: boolean;
 }) {
   const scope = useMemo(() => sharedChatScopeForAccessRole(state.scope, accessRole), [state.scope, accessRole]);
   const [discussionOpen, setDiscussionOpen] = useState(false);
@@ -796,11 +802,11 @@ function NativeSharedChatPanel({ api, actorId, runtimeId, storage, state, loadMo
       {state.connection !== "connected" ? <span role="status" className="sr-only sm:not-sr-only sm:px-2 sm:text-xs sm:text-muted-foreground">
         {state.connection === "reconnecting" ? "Reconnecting…" : "Connecting…"}
       </span> : null}
-      <button ref={discussionTrigger} type="button" aria-label={discussionOpen ? "Close discussion" : "Open discussion"} aria-expanded={discussionOpen}
+      {discussionPanel ? <button ref={discussionTrigger} type="button" aria-label={discussionOpen ? "Close discussion" : "Open discussion"} aria-expanded={discussionOpen}
         onClick={() => setDiscussionOpen((current) => !current)} className="rounded-lg px-2.5 py-2 text-xs hover:bg-[var(--bg-hover)]">
         <span className="hidden sm:inline">Discussion</span><span aria-hidden className="sm:hidden">Notes</span>
         {BigInt(discussion.latestSequence) > BigInt(0) ? <span className="ml-1" aria-label="Discussion has notes">•</span> : null}
-      </button>
+      </button> : null}
       <SessionAccessControl key={scope.id} api={api} scope={scope} zIndex={layers?.popover} />
     </div>;
   return <main data-slot="native-shared-chat" className="relative mx-auto flex h-full min-h-0 w-full flex-col overflow-hidden">
@@ -816,7 +822,9 @@ function NativeSharedChatPanel({ api, actorId, runtimeId, storage, state, loadMo
       renderedMessageIds={timeline.map(message => message.id)}
       renderHistory={renderStatus => <SharedChatHistory state={state} actorId={actorId}
         timeline={timeline} loadMoreMessages={loadMoreMessages} renderRequestStatus={renderStatus} />} />
-    <SessionDiscussionLayer open={discussionOpen} onClose={closeDiscussion} discussion={discussion} zIndex={layers?.dialog} />
+    {discussionPanel
+      ? <SessionDiscussionLayer open={discussionOpen} onClose={closeDiscussion} discussion={discussion} zIndex={layers?.dialog} />
+      : null}
   </main>;
 }
 

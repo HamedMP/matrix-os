@@ -17,6 +17,10 @@ const mock = vi.hoisted(() => ({
   gateReads: 0,
   posts: [] as string[],
   onUnavailable: null as null | (() => void),
+  unsubscribe: vi.fn(),
+  /** The next owner read waits on this, so a test can see the tab while the gate re-checks. */
+  heldRead: null as null | Promise<void>,
+  revoked: false,
 }));
 
 function scope(role: "viewer" | "editor" | "owner") {
@@ -34,7 +38,13 @@ vi.mock("../../shell/src/hooks/useBrowserOrigin", () => ({ useBrowserOrigin: () 
 vi.mock("../../shell/src/lib/collaboration-organization", () => {
   const api = {
     baseUrl: "https://app.matrix-os.com",
-    direct: { requestScope: async () => { mock.gateReads += 1; return { body: scope(mock.gateRole), runtimeId: RUNTIME }; } },
+    direct: { requestScope: async () => {
+      mock.gateReads += 1;
+      if (mock.heldRead) await mock.heldRead;
+      // A revoked share still answers the read, without read access.
+      const body = mock.revoked ? { ...scope(mock.gateRole), capabilities: { read: false, discuss: false, manageMembers: false, requestAi: false } } : scope(mock.gateRole);
+      return { body, runtimeId: RUNTIME };
+    } },
     get: vi.fn(async (path: string) => {
       if (path.includes("/discussion/messages")) return { messages: [], latestSequence: "0" };
       if (path.split("?")[0]!.endsWith("/chat/requests")) return { requests: [], approvals: [], capability: { status: "available" }, resourceRevision: "1" };
@@ -52,7 +62,7 @@ vi.mock("../../shell/src/lib/collaboration-organization", () => {
     delete: vi.fn(),
     subscribe: vi.fn((_scope: string, _onEvent: () => void, onUnavailable: () => void) => {
       mock.onUnavailable = onUnavailable;
-      return () => undefined;
+      return mock.unsubscribe;
     }),
   };
   return { useShellCollaborationApi: () => api };
@@ -79,6 +89,9 @@ describe("Web Studio shared Chat tab", () => {
     mock.gateReads = 0;
     mock.posts = [];
     mock.onUnavailable = null;
+    mock.unsubscribe.mockClear();
+    mock.heldRead = null;
+    mock.revoked = false;
     window.localStorage.clear();
   });
   afterEach(cleanup);
@@ -114,14 +127,34 @@ describe("Web Studio shared Chat tab", () => {
     expect(document.querySelector('[data-slot="native-shared-chat"]')).toBeNull();
   });
 
-  it("clears through the gate when the conversation's stream reports the scope gone", async () => {
+  it("puts team notes in the conversation, with no separate Discussion panel or button", async () => {
+    surface();
+    const note = (await screen.findByText("Fails 1 in 5 runs")).closest("article")!;
+    expect(note).toHaveTextContent("Nima");
+    expect(note).toHaveTextContent("To the team");
+    expect(screen.queryByRole("button", { name: "Open discussion" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Discussion" })).toBeNull();
+    expect(screen.queryByText("Discussion")).toBeNull();
+  });
+
+  // fid-shell's gate: the view's unavailable report hides the view at once and re-checks the owner exactly once.
+  it("hides the conversation at once when its stream reports the scope gone, re-checks once, and a revoked answer ends it", async () => {
     surface();
     expect(await screen.findByText("Fails 1 in 5 runs")).toBeVisible();
     await waitFor(() => expect(mock.onUnavailable).toBeTypeOf("function"));
     const reads = mock.gateReads;
+    let release!: () => void;
+    mock.heldRead = new Promise<void>((resolve) => { release = resolve; });
+    mock.revoked = true;
     act(() => mock.onUnavailable!());
-    expect(await screen.findByRole("region", { name: "This shared item isn't available" })).toBeInTheDocument();
+
     expect(document.querySelector('[data-slot="native-shared-chat"]')).toBeNull();
-    expect(mock.gateReads).toBe(reads);
+    expect(screen.queryByText("Fails 1 in 5 runs")).toBeNull();
+    expect(mock.unsubscribe).toHaveBeenCalled();
+    await waitFor(() => expect(mock.gateReads).toBe(reads + 1));
+    await act(async () => { release(); });
+    expect(await screen.findByRole("region", { name: "You no longer have access" })).toBeInTheDocument();
+    expect(mock.gateReads).toBe(reads + 1);
+    expect(document.querySelector('[data-slot="native-shared-chat"]')).toBeNull();
   });
 });
