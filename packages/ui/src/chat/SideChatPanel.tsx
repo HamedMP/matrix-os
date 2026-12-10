@@ -82,6 +82,11 @@ export function SideChatPanel({ chatId, chatTitle = "the main chat", client, onS
     }
   };
   return <section aria-label="Side chat" className="desktop-chat-design side-chat-panel">
+    {/* Figma 5.12: the turn a forked thread reads up to (none for the whole-chat /btw thread), then what it may do. */}
+    <div className="side-chat-head" data-testid="side-chat-head">
+      {snapshot?.forkedFrom ? <p className="side-chat-meta">forked from turn {snapshot.forkedFrom.turn}</p> : null}
+      <p className="side-chat-reads">Reads the main run; never interrupts it.</p>
+    </div>
     <div className="side-chat-transcript">
       <div role="note" className="side-chat-note"><Info size={14} aria-hidden/><p>{snapshot?.forkedFrom ? `Forked from turn ${snapshot.forkedFrom.turn}. ` : ""}Side chat can read {chatTitle}{snapshot?.forkedFrom ? " up to that turn" : ""}. Nothing here changes it.</p></div>
       {loading ? <p role="status" className="text-sm">Loading side chat…</p> : null}

@@ -16,6 +16,11 @@
   color: var(--studio-text-primary, #0a0a0a); font-weight: 500;
 }
 .st-steer-option:disabled { cursor: default; opacity: 0.45; }
+/* The "|" between the two choices and the "·" before the caption (Figma 5.12's one-line hint). */
+.st-steer-divider {
+  display: inline-flex; align-items: center; white-space: pre;
+  font: 400 12px/16px var(--studio-font-sans, inherit); color: var(--studio-text-muted, #696969);
+}
 .st-steer-option:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--accent, #2563eb)); outline-offset: var(--studio-focus-offset, 1px); }
 .st-steer-caption {
   flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

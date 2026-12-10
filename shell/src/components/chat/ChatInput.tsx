@@ -16,7 +16,6 @@ import {
   ChatPromptInput,
   ChatSteerQueueSwitch,
   CHAT_QUEUE_PLACEHOLDER,
-  CHAT_STEER_SEND_LABEL,
   useChatFollowUpMode,
   useChatComposerFocusRequest,
   ChatSpeechInputButton,
@@ -138,9 +137,10 @@ export function ChatInput({
   const queueWhileRunning = Boolean(studio) && !setupAnswer && Boolean(activeRunId);
   const mayQueue = !setupAnswer && (referenceCount > 0 || queueWhileRunning);
   const steerAvailable = Boolean(studio?.steerAvailable);
-  // Which action the Send button takes while a run is active; ↵ always queues and ⌘↵ always steers.
+  // What ↵ does while a run is active (Queue by default; Steer now when picked); ⌘↵ always steers. The round action
+  // stays Stop during the run (Figma 5.12), so there is no Send button to retarget.
   const followUpMode = useChatFollowUpMode({ running: queueWhileRunning, steerAvailable });
-  const sendSteers = followUpMode.sendSteers;
+  const enterSteers = followUpMode.sendSteers;
   const canAbort = Boolean(activeRunId && onAbortCurrent);
 
 
@@ -485,12 +485,12 @@ export function ChatInput({
         <ChatPromptInput
           value={input}
           onChange={setInput}
-          onSubmit={() => void handleSubmit(sendSteers)}
+          onSubmit={() => void handleSubmit()}
           onAbort={canAbort ? onAbortCurrent : undefined}
           busy={busy}
-          submitWhileBusy={mayQueue}
+          submitWhileBusy={mayQueue && !queueWhileRunning}
           canSubmit={canSend}
-          sendLabel={sendSteers ? CHAT_STEER_SEND_LABEL : busy && mayQueue ? "Queue next" : "Send"}
+          sendLabel={busy && mayQueue && !queueWhileRunning ? "Queue next" : "Send"}
           sendInline={dictation?.active}
           placeholder={editorPlaceholder}
           attachments={attachments.length || resources.length || projectSkillDraft.paths.length ? (
@@ -519,7 +519,7 @@ export function ChatInput({
                         return;
                       }
                     }
-                    handleChatInputKey(event, { query, mentionListRef, onDismiss: () => setDismissedQuery(input), onSubmit: () => void handleSubmit(),
+                    handleChatInputKey(event, { query, mentionListRef, onDismiss: () => setDismissedQuery(input), onSubmit: () => void handleSubmit(enterSteers),
                       ...(queueWhileRunning ? { onSteer: () => void handleSubmit(true) } : {}) });
                   }}
                   placeholder={suggestion ? "" : editorPlaceholder}
