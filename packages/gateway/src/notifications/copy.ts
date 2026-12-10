@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod/v4";
 import { CanonicalChatIdSchema, NotificationRuntimeIdentitySchema, ThreadIdSchema, type NotificationPreferences } from "@matrix-os/contracts";
 import type { NotificationEvent, NotificationWork } from "./repository.js";
@@ -25,6 +26,19 @@ export interface NotificationTransport {
 /** Local capacity deferral is not a failed provider attempt. */
 export class NotificationDeferredError extends Error {
   constructor(readonly retryAt: number) { super("Notification delivery deferred"); this.name = "NotificationDeferredError"; }
+}
+/** The delivery service refused this request for good (relay 4xx other than 429): never retried or sent another way. */
+export class NotificationPermanentError extends Error {
+  constructor() { super("Notification delivery refused"); this.name = "NotificationPermanentError"; }
+}
+/**
+ * Expo `collapseId` (APNs `apns-collapse-id`, at most 64 bytes) shared by the direct and relay paths:
+ * replies collapse per chat or thread, other kinds per event. Longer ids collapse by their SHA-256 hex.
+ */
+export function attentionCollapseKey(attention: Pick<AttentionPush, "id" | "kind" | "target">): string {
+  if (attention.kind !== "reply_finished") return attention.id;
+  const key = attention.target.type === "chat" ? attention.target.chatId : attention.target.threadId;
+  return key.length <= 64 ? key : createHash("sha256").update(key).digest("hex");
 }
 
 /** Only an allowlisted request title may leave the VPS. Never tool args, descriptions, or bot previews. */

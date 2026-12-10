@@ -33,6 +33,8 @@ export interface PushTokenStore {
   removeDeviceTokens(tokens: readonly string[]): Promise<void>;
   /** The owner's newest tokens seen since `seenSince`. There is no query across owners. */
   listRecent(input: { ownerId: string; seenSince: Date; limit: number }): Promise<string[]>;
+  /** Same rows as `listRecent`, with each phone's retained push identity: only phones whose switch is on. */
+  listRecentPhones(input: { ownerId: string; seenSince: Date; limit: number }): Promise<Array<{ token: string; identity: string }>>;
   /** Deletes tokens last seen before `cutoff` and returns how many. */
   deleteUnseenBefore(cutoff: Date): Promise<number>;
 }
@@ -69,6 +71,14 @@ export function createPushTokenStore(db: Kysely<NotificationDatabase>): PushToke
       .orderBy("last_seen_at", "desc").orderBy("token", "desc").limit(maxPerOwner);
     await trx.deleteFrom("notification_push_tokens").where("owner_id", "=", ownerId).where("token", "not in", kept).execute();
   }
+
+  const listRecentPhones: PushTokenStore["listRecentPhones"] = async ({ ownerId, seenSince, limit }) =>
+    db.selectFrom("notification_push_tokens as delivery")
+      .innerJoin("notification_push_consents as consent", (join) => join
+        .onRef("consent.owner_id", "=", "delivery.owner_id").onRef("consent.identity", "=", "delivery.identity"))
+      .select(["delivery.token", "consent.identity"]).where("delivery.owner_id", "=", ownerId).where("consent.enabled", "=", true)
+      .where("delivery.last_seen_at", ">=", seenSince)
+      .orderBy("delivery.last_seen_at", "desc").orderBy("delivery.token", "desc").limit(limit).execute();
 
   return {
     async register(input) {
@@ -171,15 +181,11 @@ export function createPushTokenStore(db: Kysely<NotificationDatabase>): PushToke
       await db.deleteFrom("notification_push_tokens").where("token", "in", [...tokens]).execute();
     },
 
-    async listRecent({ ownerId, seenSince, limit }) {
-      const rows = await db.selectFrom("notification_push_tokens as delivery")
-        .innerJoin("notification_push_consents as consent", (join) => join
-          .onRef("consent.owner_id", "=", "delivery.owner_id").onRef("consent.identity", "=", "delivery.identity"))
-        .select("delivery.token").where("delivery.owner_id", "=", ownerId).where("consent.enabled", "=", true)
-        .where("delivery.last_seen_at", ">=", seenSince)
-        .orderBy("delivery.last_seen_at", "desc").orderBy("delivery.token", "desc").limit(limit).execute();
-      return rows.map((row) => row.token);
+    async listRecent(input) {
+      return (await listRecentPhones(input)).map((row) => row.token);
     },
+
+    listRecentPhones,
 
     async deleteUnseenBefore(cutoff) {
       const result = await db.deleteFrom("notification_push_tokens")

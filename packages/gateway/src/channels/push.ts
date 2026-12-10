@@ -9,7 +9,7 @@ import { SAFE_PRINCIPAL_USER_ID } from "../request-principal.js";
 import { AttentionPushSchema, AttentionPhoneDataSchema, type AttentionPush } from "../notifications/copy.js";
 import type { PushDeliveryReceipts } from "../notifications/delivery-receipts.js";
 import type { NotificationDismissal } from "../notifications/dismissal-worker.js";
-import { NotificationDeferredError } from "../notifications/copy.js";
+import { attentionCollapseKey, NotificationDeferredError } from "../notifications/copy.js";
 import { createHash } from "node:crypto";
 
 const EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send";
@@ -59,10 +59,18 @@ export interface PushAdapter extends ChannelAdapter {
   removeToken(token: string, ownerId: string, deliveryToken?: string): Promise<void>;
   unregisterToken(identity: string, ownerId: string, deliveryToken?: string): Promise<void>;
   getRegistrationStatus(identity: string, ownerId: string): Promise<PushRegistrationStatus>;
+  /** This owner's phones whose switch is on and that were seen within the token TTL, as hashes only (relay, spec 652 C4). */
+  listPhones(ownerId: string, limit: number): Promise<PushPhone[]>;
+  /** `sendAttention` limited to the phones whose identity hash is listed: the relay's direct fallback. */
+  sendAttentionToPhones(notification: AttentionPush, badge: number, canSend: () => Promise<boolean>,
+    phones: ReadonlySet<string>): Promise<void | false>;
   /** Deletes tokens unseen for the TTL. Runs hourly until `dispose()`. */
   sweepExpiredTokens(): Promise<number>;
   dispose(): void;
 }
+
+/** `phone` is the SHA-256 hex of the phone's push identity (the relay's key); `delivery` that of its Expo token (receipts). */
+export interface PushPhone { phone: string; delivery: string }
 
 const PushDataValueSchema = z.union([
   z.string().max(160),
@@ -78,6 +86,7 @@ const ExpoTicketsSchema = z.object({
   })).max(DEFAULT_MAX_FANOUT_TOKENS * 8),
 });
 const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
+const phoneHash = (identity: string) => createHash("sha256").update(identity, "utf8").digest("hex");
 const PERMANENT_DISMISS_ERRORS = ["DeviceNotRegistered", "MessageTooBig", "MismatchSenderId", "InvalidCredentials"];
 
 function clampInteger(value: number | undefined, fallback: number, min: number, max: number): number {
@@ -204,8 +213,7 @@ export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
       ...(attention ? { title: attention.title, sound: attention.sound ? "default" : null,
         channelId: attention.kind === "reply_finished" || attention.kind === "run_failed" ? "replies" : "attention",
         interruptionLevel: attention.timeSensitive ? "time-sensitive" : "active",
-        collapseId: attention.kind === "reply_finished"
-          ? (attention.target.type === "chat" ? attention.target.chatId : attention.target.threadId) : attention.id,
+        collapseId: attentionCollapseKey(attention),
         priority: "high", ttl: Math.max(0, Math.floor((Date.parse(attention.expiresAt) - now()) / 1000)) } : {}),
       ...(badge === undefined ? {} : { badge: NotificationBadgeSchema.parse(badge) }),
     }));
@@ -232,24 +240,34 @@ export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
     }
   }
 
+  async function deliverAttention(input: AttentionPush, badge: number | undefined,
+    canSend: (() => Promise<boolean>) | undefined, phones?: ReadonlySet<string>): Promise<void | false> {
+    const notification = AttentionPushSchema.parse(input);
+    const data = AttentionPhoneDataSchema.parse({ v: 1, notificationId: notification.id, handle, runtimeSlot,
+      target: notification.target });
+    if (computerOwnerId !== notification.ownerId) throw new Error("Push owner unavailable");
+    if (Date.parse(notification.expiresAt) <= now()) return false;
+    if (isRateLimited()) throw new NotificationDeferredError(sendTimestamps[0]! + RATE_LIMIT_WINDOW_MS + 1);
+    const store = requireTokens();
+    const delivered = await options.attentionReceipts?.delivered(notification.id, notification.ownerId) ?? [];
+    const recipients = (await store.listRecentPhones({ ownerId: notification.ownerId, seenSince: tokenCutoff(), limit: maxFanoutTokens }))
+      .filter(row => !delivered.includes(tokenHash(row.token)) && (!phones || phones.has(phoneHash(row.identity))))
+      .map(row => row.token);
+    if (!recipients.length) return;
+    if ((canSend && !await canSend()) || Date.parse(notification.expiresAt) <= now()) return false;
+    sendTimestamps.push(now());
+    await sendPush(store, recipients, notification.body, data, notification, badge);
+  }
+
   return {
     id: "push",
 
     async sendAttention(input, badge, canSend) {
-      const notification = AttentionPushSchema.parse(input);
-      const data = AttentionPhoneDataSchema.parse({ v: 1, notificationId: notification.id, handle, runtimeSlot,
-        target: notification.target });
-      if (computerOwnerId !== notification.ownerId) throw new Error("Push owner unavailable");
-      if (Date.parse(notification.expiresAt) <= now()) return false;
-      if (isRateLimited()) throw new NotificationDeferredError(sendTimestamps[0]! + RATE_LIMIT_WINDOW_MS + 1);
-      const store = requireTokens();
-      const delivered = await options.attentionReceipts?.delivered(notification.id, notification.ownerId) ?? [];
-      const recipients = (await store.listRecent({ ownerId: notification.ownerId, seenSince: tokenCutoff(), limit: maxFanoutTokens }))
-        .filter(token => !delivered.includes(tokenHash(token)));
-      if (!recipients.length) return;
-      if ((canSend && !await canSend()) || Date.parse(notification.expiresAt) <= now()) return false;
-      sendTimestamps.push(now());
-      await sendPush(store, recipients, notification.body, data, notification, badge);
+      return deliverAttention(input, badge, canSend);
+    },
+
+    async sendAttentionToPhones(input, badge, canSend, phones) {
+      return deliverAttention(input, badge, canSend, phones);
     },
 
     async sendDismiss(ownerId, deliveries, badge) {
@@ -302,6 +320,13 @@ export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
 
     async getRegistrationStatus(identity: string, ownerId: string) {
       return requireTokens().status({ identity, ownerId, seenSince: tokenCutoff() });
+    },
+
+    async listPhones(ownerId: string, limit: number) {
+      if (computerOwnerId !== ownerId) throw new Error("Push owner unavailable");
+      const rows = await requireTokens().listRecentPhones({ ownerId, seenSince: tokenCutoff(),
+        limit: clampInteger(limit, maxFanoutTokens, 1, maxFanoutTokens) });
+      return rows.map(row => ({ phone: phoneHash(row.identity), delivery: tokenHash(row.token) }));
     },
 
     sweepExpiredTokens,
