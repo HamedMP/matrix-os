@@ -1,4 +1,6 @@
-import { CODEX_TERMINAL_LAUNCH_COMMAND, CODEX_VERIFIED_NPM_PACKAGE } from "@matrix-os/contracts";
+import { z } from "zod/v4";
+import { CODEX_TERMINAL_LAUNCH_COMMAND, CODEX_VERIFIED_NPM_PACKAGE, TerminalTabIdSchema, TerminalWorkspaceIdSchema } from "@matrix-os/contracts";
+import type { ComputerBinding, ComputerRequestInit } from "../computers/computer-binding.js";
 
 export type TerminalAgentId = "claude" | "codex" | "hermes" | "opencode" | "pi";
 export type TerminalAgentInstallState = "installed" | "missing" | "unknown";
@@ -143,4 +145,40 @@ export function terminalTabLaunchFields(options: { cmd?: string; agent?: Termina
   if (options.managedAgent) return { managedLaunch: { harness: options.managedAgent } };
   return { ...(options.cmd ? { command: ["sh", "-lc", options.cmd] } : {}),
     ...(options.agent ? { agent: { providerId: options.agent } } : {}) };
+}
+
+const EnsuredWorkspace = z.object({ workspace: z.object({ id: TerminalWorkspaceIdSchema }) });
+const CreatedTab = z.object({ tab: z.object({ id: TerminalTabIdSchema }) });
+const CHOOSER_TIMEOUT_MS = 10_000;
+
+/** Both chooser actions use the exact same authenticated computer binding. */
+export function bindTerminalChooser(computerId: string, binding: ComputerBinding) {
+  if (computerId !== binding.computerId || binding.signal.aborted) return null;
+
+  async function json(path: string, init?: ComputerRequestInit): Promise<unknown> {
+    binding.signal.throwIfAborted();
+    init?.signal?.throwIfAborted();
+    const response = await binding.request(path, { ...init, timeoutMs: CHOOSER_TIMEOUT_MS });
+    if (!response.ok) throw new Error("Terminal computer unavailable");
+    const body: unknown = await response.json();
+    binding.signal.throwIfAborted();
+    init?.signal?.throwIfAborted();
+    return body;
+  }
+
+  return {
+    async inventory(signal?: AbortSignal): Promise<TerminalAgentStatus[]> {
+      return parseTerminalAgentStatuses(await json("/api/agents", { signal }));
+    },
+    async create(agent: TerminalAgentId | "shell", signal?: AbortSignal) {
+      const option = TERMINAL_AGENT_OPTIONS.find(({ id }) => id === agent);
+      if (agent !== "shell" && !option) throw new Error("Terminal agent unavailable");
+      const { workspace } = EnsuredWorkspace.parse(await json("/api/terminal/workspaces/ensure", { method: "POST", body: {}, signal }));
+      const launch = option ? terminalTabLaunchFields(terminalAgentCreateOptions(option, "launch")) : {};
+      const { tab } = CreatedTab.parse(await json(`/api/terminal/workspaces/${workspace.id}/tabs`, {
+        method: "POST", body: { name: option?.shortLabel ?? "Terminal", cwd: "", ...launch }, signal,
+      }));
+      return { computerId, runtimeSlot: binding.target.runtimeSlot, workspaceId: workspace.id, tabId: tab.id };
+    },
+  };
 }
