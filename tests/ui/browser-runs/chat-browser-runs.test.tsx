@@ -10,6 +10,7 @@ import { AgentBrowserPanel } from "../../../packages/ui/src/browser-runs/AgentBr
 import { studioHost } from "../../../packages/ui/src/studio/registry/studio-host.js";
 import { renderHook } from "@testing-library/react";
 import { showRunInAgentPanel, useAgentPanelRun } from "../../../packages/ui/src/browser-runs/run-focus.js";
+import { computerIdentityStore, setComputerName } from "../../../packages/ui/src/studio/computers/computer-identity-store.js";
 
 const now = () => new Date("2026-12-09T10:00:00.000Z");
 afterEach(cleanup);
@@ -162,6 +163,34 @@ describe("Agent browser panel shows only the open Chat's run", () => {
     // ui-review: "No agent is browsing" would be untrue; the panel names the computer the Chat's run is on.
     expect(await panel.findByText("This chat's agent uses Main computer")).toBeTruthy();
     expect(panel.queryByText("No agent is browsing for this chat")).toBeNull();
+  });
+
+  // t1jb: the computer is named like everywhere else (the identity-store name over the inventory label, e56e24cec1),
+  // not from the run row's copy of the name.
+  it("names the other computer by its Studio display name", async () => {
+    const stored = new Map<string, string>();
+    computerIdentityStore.bindLocal({ storage: { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => { stored.set(key, value); } } });
+    expect(await setComputerName("computer:primary", "Studio box")).toEqual({ ok: true });
+    try {
+      const client = createBrowserRunsFixtureClient({ now });
+      act(() => showRunInAgentPanel("run-booking"));
+      const panel = within(render(<AgentBrowserPanel client={client} computerId="computer:build-server" refreshMs={0} />).container);
+      expect(await panel.findByText("This chat's agent uses Studio box")).toBeTruthy();
+    } finally {
+      await setComputerName("computer:primary", null);
+    }
+  });
+
+  // ui-review nit: a run this computer never lists must not leave the panel loading and polling forever.
+  it("stops waiting for a run this computer never lists and shows the Chat's empty state", async () => {
+    const base = createBrowserRunsFixtureClient({ now });
+    const list = vi.fn(async (...args: Parameters<typeof base.list>) => ({ ...(await base.list(...args)), runs: [] }));
+    act(() => showRunInAgentPanel("run-flights"));
+    const panel = within(render(<AgentBrowserPanel client={{ ...base, list }} computerId="computer:primary" refreshMs={5} />).container);
+    expect(await panel.findByText("No agent is browsing for this chat", {}, { timeout: 2000 })).toBeTruthy();
+    const calls = list.mock.calls.length;
+    await act(() => new Promise((resolve) => setTimeout(resolve, 60)));
+    expect(list.mock.calls.length).toBe(calls);
   });
 
   // ui-review: the panel only polls while its list has an active run, so a Chat's just-started run that the
