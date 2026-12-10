@@ -645,11 +645,13 @@
 .st-sidebar-dock > .st-vlist { flex: 0 1 auto; }
 /* Sidebar option A (Figma 95.1 / 95.1b): Group by under search, the Spaces pane, space squares and group heads. */
 /* Slice 3 (Figma 97.2 `3617:2`): a segmented lens switch (the current lens raised) and a square filter button. */
-.st-group-by { display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 4px 0 6px; flex: none; }
-.st-lens-switch { display: flex; align-items: center; gap: 0; flex: 1; min-width: 0; }
+.st-group-by { display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 4px; flex: none; }
+/* QA c12cf3d727: at the default 260px the four lenses must fit beside the filter button (Figma 97.2); below that they
+   shrink and ellipsize instead of sliding under it. */
+.st-lens-switch { display: flex; align-items: center; gap: 0; flex: 1; min-width: 0; overflow: hidden; }
 .st-lens-option {
-  flex: none; height: 24px; padding: 0 6px; border: 1px solid transparent; border-radius: 6px; background: transparent;
-  color: var(--studio-text-muted); font: var(--studio-text-small); cursor: pointer; white-space: nowrap;
+  flex: 0 1 auto; min-width: 0; height: 24px; padding: 0 5px; border: 1px solid transparent; border-radius: 6px; background: transparent;
+  color: var(--studio-text-muted); font: var(--studio-text-small); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .st-lens-option:hover { color: var(--studio-text-primary); }
 .st-lens-option[aria-checked="true"] {
