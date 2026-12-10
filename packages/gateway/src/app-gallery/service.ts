@@ -34,6 +34,13 @@ export interface GalleryInstallOptions {
    * nothing is published. The caller bounds it: the lock is held for as long as it takes.
    */
   authorize?: () => Promise<void>;
+  /**
+   * Asked once more at the visibility boundary: after the template was read and copied (which
+   * takes time, with the lock held), right before the record and the manifest that make the copy
+   * an app. A rejection is thrown as it is; the copy never becomes visible and leaves as any
+   * unfinished copy does (to Trash). The caller bounds it, like `authorize`.
+   */
+  beforeVisible?: () => Promise<void>;
 }
 export interface AppGalleryService {
   list(): Promise<GalleryAppListing[]>;
@@ -138,9 +145,11 @@ export function createAppGalleryService(options: AppGalleryOptions): AppGalleryS
     await removeGalleryInstallRecord(owner, id);
     return true;
   }
-  async function installDefinition(definition: GalleryApp): Promise<GalleryInstallResult> {
+  async function installDefinition(definition: GalleryApp, beforeVisible?: () => Promise<void>): Promise<GalleryInstallResult> {
     const owner = await pinDirectory(home);
     let apps: PinnedDirectory | undefined;
+    // The caller refused at the visibility boundary: the copy made here is taken out again.
+    let refused = false;
     try {
       try { apps = await owner.child("apps"); }
       catch (error) { if (!isFsError(error, "ENOENT")) throw error; }
@@ -233,6 +242,11 @@ export function createAppGalleryService(options: AppGalleryOptions): AppGalleryS
         }
         const finalIndex = await indexOwnerApps(apps, await resolveActiveDesignId(home));
         if (finalIndex.unavailable || finalIndex.entries.has(definition.id)) throw new GalleryError(409, "Owner app changed before publication");
+        // The caller's last word: only the record and the manifest are written after it.
+        if (beforeVisible) {
+          try { await beforeVisible(); }
+          catch (error) { refused = true; throw error; }
+        }
         // Recorded before the app is visible, so a published starter always has its record.
         // It keeps the folder's identity: a stop before the manifest is still recoverable.
         await writeGalleryInstallRecord(owner, { id: definition.id, state: "installed", at: new Date().toISOString(), dev: unfinished.dev, ino: unfinished.ino });
@@ -248,6 +262,11 @@ export function createAppGalleryService(options: AppGalleryOptions): AppGalleryS
         for (const result of closed) if (result.status === "rejected") console.warn("[app-gallery] Failed to close app directory", result.reason);
         await stage.release();
       }
+    } catch (error) {
+      // The record still says "copying" and names the folder, so this takes out exactly that copy.
+      // When it cannot, the next install of this starter (or recoverIncomplete) does.
+      if (refused && apps) await recoverIncompleteCopy(owner, apps, definition.id).catch((cleanupError: unknown) => console.warn("[app-gallery] refused copy not cleared", cleanupError instanceof Error ? cleanupError.name : "UnknownError"));
+      throw error;
     } finally { try { await apps?.close(); } finally { await owner.close(); } }
   }
   async function isVerifiedStarter(id: string): Promise<boolean> {
@@ -313,7 +332,7 @@ export function createAppGalleryService(options: AppGalleryOptions): AppGalleryS
       if (inFlight.size >= 2) throw new GalleryError(503, "Gallery is busy");
       const job = withOwnerFileMutation(home, async () => {
         await options?.authorize?.();
-        return installDefinition(definition);
+        return installDefinition(definition, options?.beforeVisible);
       });
       inFlight.set(id, job);
       try { return await job; } finally { inFlight.delete(id); }

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { StoreInstallJobSchema, StoreInstallPlanSchema, StoreInstalledPageSchema, storeSignaturePayload, type StoreInstallJob, type StoreListing, type StoreSignedArtifact } from "../../../packages/contracts/src/store/index.js";
+import { StoreInstallJobSchema, StoreInstallPlanSchema, StoreInstalledPageSchema, StoreUpdatesPageSchema, storeSignaturePayload, type StoreInstallJob, type StoreListing, type StoreSignedArtifact } from "../../../packages/contracts/src/store/index.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { installCommunityApp, reconcileInterruptedInstalls, replaceWithTrash, StoreCommitPendingError, type StoreAppRegistry } from "../../../packages/gateway/src/store/community-installer.js";
 import { createStorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
@@ -88,6 +88,7 @@ function gateway(retryMs = 20): Hono {
       if (path.endsWith("/store/switches")) return Response.json({ install: installSwitch, publish: true });
       if (path.endsWith("/artifact")) { artifactRequests += 1; return Response.json(signedArtifact()); }
       if (path === `/api/store/v2/listings/${LISTING_ID}`) return Response.json(listing);
+      if (path.endsWith("/store/listings/lookup")) return Response.json({ items: [{ id: LISTING_ID, version: served.version, worksWith: [CALENDAR] }] });
       if (path.endsWith("/store/installs")) { installReports.push("installed"); return Response.json({ recorded: true }); }
       if (init?.method === "DELETE" && path.endsWith("/install")) { installReports.push("uninstalled"); return Response.json({ removed: true }); }
       if (path.endsWith("/store/orgs")) return Response.json({ items: [] });
@@ -275,6 +276,51 @@ describe.skipIf(process.platform !== "linux")("an update whose commit result is 
     expect(JSON.parse(await readFile(RECORD(), "utf8"))).toMatchObject({ versionId: V1 });
     expect(await checkpoints()).toEqual([]);
   });
+
+  const updates = async (app: Hono) => StoreUpdatesPageSchema.parse(await (await app.request("/api/store/updates")).json());
+
+  // Outcome: after My apps is reloaded, the owner still sees that an update is waiting, with the
+  // row that carries its retry, until the computer knows how the update ended.
+  // Fault (Codex r10 P2-1): the update check compared the version on disk (already the new one)
+  // with the live release, found them equal and dropped the row: "up to date", while recovery
+  // could still take that version back.
+  it("stays in the list of updates, marked as waiting, until it is decided", async () => {
+    const app = await updatedWithoutAnAnswer();
+    expect(await updates(app)).toEqual({ items: [{ slug: "garden", name: "Garden Planner", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [], pending: true }] });
+
+    answer.committed = true;
+    expect((await update(app)).status).toBe(200);
+    expect(await updates(app)).toEqual({ items: [] });
+  });
+
+  // Outcome: an update nobody could decide is decided as soon as the owner database answers,
+  // with no click and no restart.
+  // Fault (Codex r10 P2-1): only install jobs were asked about again in the background. An
+  // update has no job, so its checkpoint waited for another request for that app, or a restart.
+  it("is asked about again in the background, and settled when the database answers", async () => {
+    await updatedWithoutAnAnswer();
+    await new Promise(r => setTimeout(r, 100));
+    expect(await checkpoints()).toEqual(["garden.json"]);
+
+    answer.committed = true;
+    await vi.waitFor(async () => expect(await checkpoints()).toEqual([]), { timeout: 3000 });
+    expect(await page()).toBe(FILES["index.html"]);
+    expect(JSON.parse(await readFile(RECORD(), "utf8"))).toMatchObject({ versionId: V2 });
+  });
+
+  it("is asked about again after a restart too, and taken back when the database says it never committed", async () => {
+    await updatedWithoutAnAnswer();
+    await runtime!.close();
+    const restarted = gateway();
+    await runtime!.ready;
+    expect(await updates(restarted)).toMatchObject({ items: [{ slug: "garden", pending: true }] });
+
+    answer.committed = false;
+    await vi.waitFor(async () => expect(await checkpoints()).toEqual([]), { timeout: 3000 });
+    expect(await page()).toBe("<html>v1</html>");
+    // v1 is installed and settled; the release is offered again as an ordinary update.
+    expect(await updates(restarted)).toEqual({ items: [{ slug: "garden", name: "Garden", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [] }] });
+  });
 });
 
 describe.skipIf(process.platform !== "linux")("a checkpoint that does not say what its install wrote (ENG-764 Codex r9, r8 P0-3 partial)", () => {
@@ -401,6 +447,32 @@ describe.skipIf(process.platform !== "linux")("a gateway that stops before it sa
     answer.committed = true;
     expect(await waitFor(restarted, id, "installed")).toMatchObject({ launchPath: "apps/garden" });
     expect(await myApps()).toEqual([{ slug: "garden", pendingPublication: undefined }]);
+  });
+
+  // Outcome: the same for a job an earlier gateway's watchdog saved as stalled while it was
+  // publishing: the publication is still undecided, so the job is still someone's question.
+  // Fault (Codex r10, r9 P1-7 partial): that job is "finished", so the day-old prune erased it
+  // before the start looked at what is on the computer; and a start that did look left it failed
+  // while its checkpoint still waited.
+  it("a day-old job saved as stalled while it was publishing waits for the undecided publication, and is settled by it", async () => {
+    const { id } = await publishedWithoutAnAnswer();
+    await runtime!.close();
+    const saved = JSON.parse(await readFile(JOBS(), "utf8")) as { job: StoreInstallJob; awaitingCommit?: boolean }[];
+    for (const entry of saved) {
+      delete entry.awaitingCommit;
+      entry.job = { ...entry.job, state: "failed", errorCode: "stalled", failedStep: 4, stepsDone: 4, launchPath: null, updatedAt: new Date(Date.now() - 25 * 60 * 60_000).toISOString() };
+    }
+    await writeFile(JOBS(), JSON.stringify(saved));
+
+    const restarted = gateway();
+    await runtime!.ready;
+    const status = await restarted.request(`/api/store/installs/${id}`);
+    expect(status.status).toBe(200);
+    expect(StoreInstallJobSchema.parse(await status.json())).toMatchObject({ state: "publishing", errorCode: null });
+
+    answer.committed = true;
+    expect(await waitFor(restarted, id, "installed")).toMatchObject({ launchPath: "apps/garden" });
+    await vi.waitFor(() => expect(installReports).toEqual(["installed"]));
   });
 
   it("a finished job older than a day is still dropped at a start", async () => {

@@ -50,6 +50,13 @@ export const StoreUpdateSchema = z.strictObject({
   newAccess: z.array(z.string().max(130)).max(128),
   /** The new release needs a newer Matrix than this computer runs: shown instead of Update. */
   incompatible: StoreIncompatibilitySchema.optional(),
+  /**
+   * The app's last install or update on this computer is not settled yet (the same state as
+   * `pendingPublication` in My apps): it may still be kept or taken back, so this row is neither
+   * "updated" nor an update to start. Asking for the update again asks for that decision first,
+   * and answers `busy` while there is none. Absent once it is settled.
+   */
+  pending: z.literal(true).optional(),
 });
 export type StoreUpdate = z.infer<typeof StoreUpdateSchema>;
 

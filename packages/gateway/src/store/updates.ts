@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { z } from "zod/v4";
 import { isFirstPartyListingId, STORE_LISTING_LOOKUP_MAX, STORE_UPDATES_PAGE_MAX, StoreError, type StoreListingRelease, type StoreUpdate, type StoreUpdatesPage } from "@matrix-os/contracts/store";
 import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
 import { storeIncompatibility } from "./compatibility.js";
@@ -54,6 +55,13 @@ function liveAccess(grant: CapabilityGrant | null): Set<string> {
 function newAccess(live: CapabilityGrant | null, next: readonly { id: string; actions: readonly string[] }[]): string[] {
   const has = liveAccess(live);
   return next.flatMap(c => c.actions.map(a => `${c.id}.${a}`)).filter(x => !has.has(x));
+}
+
+/** The version an install record's text names; null when there is none or it does not name one. */
+function recordedVersionNumber(recordText: string | null): string | null {
+  if (recordText === null) return null;
+  try { return z.object({ version: z.string().min(1).max(16) }).safeParse(JSON.parse(recordText)).data?.version ?? null; }
+  catch (error) { if (error instanceof SyntaxError) return null; throw error; }
 }
 
 /** Bound concurrent Store mutations and release each slug when its operation settles. */
@@ -182,13 +190,24 @@ export function createStoreUpdates(options: {
             if (!release) continue;
             const record = await readRecord(homePath, app.slug);
             signal.throwIfAborted();
-            if (!record || release.version === record.version) continue;
+            if (!record) continue;
+            // A checkpoint: the app's last install or update is not settled. An update's (or one
+            // this build cannot read) may already have put the new version in the record, and
+            // recovery can still take it back: the versions being equal is not "up to date" then.
+            // The row stays, marked, until the checkpoint is decided.
+            const saved = await readInstallCheckpoint(homePath, app.slug);
+            signal.throwIfAborted();
+            const undecidedUpdate = saved !== null && (saved.checkpoint ? saved.checkpoint.replacing : true);
+            if (release.version === record.version && !undecidedUpdate) continue;
             const incompatible = storeIncompatibility(options.computer, release.minMatrixVersion);
             updates[index] = {
-              slug: app.slug, name: app.name, fromVersion: record.version, toVersion: release.version,
+              slug: app.slug, name: app.name, toVersion: release.version,
+              // The version the update is replacing, while it can still come back.
+              fromVersion: (saved?.checkpoint?.replacing ? recordedVersionNumber(saved.checkpoint.previousRecord) : null) ?? record.version,
               edited: await isEdited(homePath, app.slug, record, signal),
               newAccess: newAccess(await readCapabilityGrant(homePath, app.slug), release.worksWith),
               ...(incompatible ? { incompatible } : {}),
+              ...(saved ? { pending: true as const } : {}),
             };
           }
         }

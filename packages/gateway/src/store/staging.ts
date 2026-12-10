@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, opendir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isFsError, pinDirectory, type PinnedDirectory } from "../app-gallery/pinned-directory.js";
 import { resolveWithinHome } from "../path-security.js";
@@ -232,10 +232,9 @@ export function isUndecidedCheckpoint(saved: SavedInstallCheckpoint | null): boo
  * (sweepInstallCheckpointTemporaries removes what a crash left, at a start).
  */
 export async function readInstallCheckpoints(homePath: string): Promise<({ slug: string } & SavedInstallCheckpoint)[]> {
-  const dir = checkpointDir(homePath);
-  let names: string[];
-  try { names = await readdir(dir); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
+  // A checkpoint past the entries looked at stays on disk, and its app stays undecided (every
+  // reader of one app's checkpoint still finds it) until a later start reaches it.
+  const names = await firstNames(checkpointDir(homePath), SWEEP_MAX_ENTRIES);
   const found: ({ slug: string } & SavedInstallCheckpoint)[] = [];
   for (const name of names.sort()) {
     const slug = CHECKPOINT_FILE.exec(name)?.[1];
@@ -253,20 +252,36 @@ export async function readInstallCheckpoints(homePath: string): Promise<({ slug:
  */
 export async function sweepInstallCheckpointTemporaries(homePath: string): Promise<void> {
   const dir = checkpointDir(homePath);
-  let names: string[];
-  try { names = await readdir(dir); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return; throw error; }
-  for (const name of names.slice(0, SWEEP_MAX_ENTRIES)) if (CHECKPOINT_TMP.test(name)) await rm(join(dir, name), { force: true });
+  for (const name of await firstNames(dir, SWEEP_MAX_ENTRIES)) if (CHECKPOINT_TMP.test(name)) await rm(join(dir, name), { force: true });
   // The same for what is kept beside the checkpoints, and for an entry whose checkpoint is gone
-  // (removed by an earlier build, which does not know this folder, or by a stop between the two removals).
+  // (removed by an earlier build, which does not know this folder, or by a stop between the two
+  // removals). Each entry's checkpoint is looked for by name: the checkpoint folder is never listed for it.
   const writesDir = checkpointWritesDir(homePath);
-  let writes: string[];
-  try { writes = await readdir(writesDir); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return; throw error; }
-  const checkpoints = new Set(names);
-  for (const name of writes.slice(0, SWEEP_MAX_ENTRIES)) {
-    if (CHECKPOINT_TMP.test(name) || (CHECKPOINT_FILE.test(name) && !checkpoints.has(name))) await rm(join(writesDir, name), { force: true });
+  for (const name of await firstNames(writesDir, SWEEP_MAX_ENTRIES)) {
+    if (CHECKPOINT_TMP.test(name) || (CHECKPOINT_FILE.test(name) && !await entryExists(join(dir, name)))) await rm(join(writesDir, name), { force: true });
   }
+}
+
+/**
+ * The first `max` names in a folder (none when it is absent), read one entry at a time: a folder
+ * that grew very large is never held in memory whole.
+ */
+async function firstNames(dir: string, max: number): Promise<string[]> {
+  let entries: Awaited<ReturnType<typeof opendir>>;
+  try { entries = await opendir(dir); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
+  const names: string[] = [];
+  // Leaving the loop closes the folder.
+  for await (const entry of entries) {
+    names.push(entry.name);
+    if (names.length >= max) break;
+  }
+  return names;
+}
+
+async function entryExists(path: string): Promise<boolean> {
+  try { await lstat(path); return true; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
 }
 
 /**

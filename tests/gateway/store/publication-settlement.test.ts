@@ -1,0 +1,113 @@
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Hono } from "hono";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createAppCapabilityRoutes } from "../../../packages/gateway/src/app-capabilities/routes.js";
+import { invalidateAppIndexCache } from "../../../packages/gateway/src/app-runtime/app-index.js";
+import { createBotIntegrationClient } from "../../../packages/gateway/src/bots/integration-client.js";
+import { registerAppRuntimeRoutes } from "../../../packages/gateway/src/server/app-runtime-routes.js";
+
+/**
+ * Outcome: an app whose install or update is not settled (its checkpoint is still on the
+ * computer: the owner database has not said whether its tables committed, or a rollback has not
+ * finished) does not run and reaches no connected service until it is. A release that may still
+ * be taken back never runs against the previous schema or acts on the owner's accounts.
+ * Fault (ENG-764 Codex r10 P1-1): My apps marked the release pending, and the runtime opened it
+ * and authorized its capability calls all the same.
+ */
+const KEY = "publication-settlement-test-32-by";
+const CHECKPOINT = JSON.stringify({
+  slug: "garden", listingId: "abc123:garden", startedAt: "2026-12-08T00:00:00.000Z", replacing: true, previousGrant: null, previousRecord: null, trash: null,
+  commit: { token: "11111111-2222-4333-8444-555555555555", versionId: "22222222-2222-4333-8444-555555555555" },
+});
+
+let root: string, homePath: string;
+const managers: Array<ReturnType<typeof registerAppRuntimeRoutes>> = [];
+const transport = vi.fn(async (_owner: string, request: { path: string }) => {
+  if (request.path === "/") return Response.json([{ id: "conn", service: "google_calendar", account_label: "Home", status: "active" }]);
+  if (request.path === "/agent-catalog") return Response.json([{ id: "google_calendar", actions: { list_events: { description: "List events", risk: "read", params: {} } } }]);
+  return Response.json({ data: { events: [] } });
+});
+
+beforeEach(async () => {
+  root = await mkdtemp(join(await realpath(tmpdir()), "matrix-store-settlement-"));
+  homePath = join(root, "home");
+  await mkdir(join(homePath, "apps/garden"), { recursive: true });
+  await mkdir(join(homePath, "system"), { recursive: true });
+  await mkdir(join(homePath, "data/store-staging/checkpoints"), { recursive: true });
+  await writeFile(join(homePath, "apps/garden/matrix.json"), JSON.stringify({ name: "Garden", slug: "garden", runtime: "static", version: "1.1.0", runtimeVersion: "^1.0.0", scope: "personal", listingTrust: "first_party" }));
+  await writeFile(join(homePath, "apps/garden/index.html"), "<!doctype html><title>Garden 1.1.0</title>");
+  await writeFile(join(homePath, "system/app-capabilities.json"), JSON.stringify({ apps: { garden: { services: { google_calendar: ["list_events"] } } } }));
+  invalidateAppIndexCache();
+  transport.mockClear();
+});
+afterEach(async () => {
+  for (const manager of managers.splice(0)) await manager.shutdownAll();
+  await rm(root, { recursive: true, force: true });
+});
+
+const checkpointPath = () => join(homePath, "data/store-staging/checkpoints/garden.json");
+const pending = () => writeFile(checkpointPath(), CHECKPOINT);
+const settled = () => rm(checkpointPath(), { force: true });
+
+function runtime(): Hono {
+  const app = new Hono();
+  managers.push(registerAppRuntimeRoutes(app, { homePath, appSessionMasterSecret: KEY, devAppAuthBypass: false, publicHost: "app.matrix-os.com", onAppError: () => undefined }));
+  return app;
+}
+function capability(input: unknown): Promise<Response> {
+  const host = new Hono();
+  host.route("/", createAppCapabilityRoutes({ homePath, ownerIds: ["owner"], resolveOwner: () => "owner", integrations: createBotIntegrationClient(transport as never), aiAllowed: async () => true }));
+  return host.request("/", { method: "POST", body: JSON.stringify({ app: "garden", input }) });
+}
+const CALL = { kind: "integrations.call", service: "google_calendar", action: "list_events", params: {} };
+
+describe("an app whose publication is not settled", () => {
+  it("is not opened: no session, no launch token and no document until it is settled", async () => {
+    const app = runtime();
+    await pending();
+
+    const session = await app.request("/api/apps/garden/session", { method: "POST", body: "{}" });
+    expect({ status: session.status, body: await session.json(), cookie: session.headers.get("set-cookie") }).toEqual({ status: 409, body: { error: "publication_pending" }, cookie: null });
+    const token = await app.request("/api/apps/garden/session-token", { method: "POST", body: "{}" });
+    expect({ status: token.status, body: await token.json() }).toEqual({ status: 409, body: { error: "publication_pending" } });
+    expect(await (await app.request("/api/apps/garden/manifest")).json()).toMatchObject({ publicationPending: true });
+
+    // Settled (kept or taken back): what is on the computer opens as before.
+    await settled();
+    const opened = await app.request("/api/apps/garden/session", { method: "POST", body: "{}" });
+    expect(opened.status).toBe(200);
+    expect(await (await app.request("/api/apps/garden/manifest")).json()).not.toHaveProperty("publicationPending");
+    const cookie = opened.headers.get("set-cookie")!.split(";")[0]!;
+    const page = await app.request("/apps/garden/", { headers: { cookie } });
+    expect({ status: page.status, text: await page.text() }).toEqual({ status: 200, text: "<!doctype html><title>Garden 1.1.0</title>" });
+
+    // A window that was open when an update began holds a session: its documents stop as well.
+    await pending();
+    const refused = await app.request("/apps/garden/", { headers: { cookie } });
+    expect(refused.status).toBe(409);
+    expect(await refused.text()).not.toContain("Garden 1.1.0");
+    expect(refused.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("reaches no connected service: every capability request is refused before the provider is asked", async () => {
+    await pending();
+    for (const input of [{ kind: "capabilities" }, { kind: "integrations.list" }, { kind: "integrations.describe", service: "google_calendar" }, CALL]) {
+      const response = await capability(input);
+      expect({ status: response.status, body: await response.json() }).toEqual({ status: 409, body: { error: "This app is still being installed or updated", code: "publication_pending" } });
+    }
+    expect(transport).not.toHaveBeenCalled();
+
+    await settled();
+    expect((await capability(CALL)).status).toBe(200);
+    expect(transport).toHaveBeenCalled();
+  });
+
+  it("stays closed while its checkpoint is one this build cannot read", async () => {
+    await writeFile(checkpointPath(), JSON.stringify({ slug: "garden", format: 3 }));
+    expect((await runtime().request("/api/apps/garden/session", { method: "POST", body: "{}" })).status).toBe(409);
+    expect((await capability(CALL)).status).toBe(409);
+    expect(transport).not.toHaveBeenCalled();
+  });
+});

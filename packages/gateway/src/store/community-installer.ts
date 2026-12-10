@@ -3,7 +3,7 @@ import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path";
 import { sql, type Kysely } from "kysely";
 import { z } from "zod/v4";
-import { StoreError, StoreSlugSchema, isReservedStoreSlug, validateStoreStorage, type StoreSignedArtifact } from "@matrix-os/contracts/store";
+import { StoreError, StoreSlugSchema, isFirstPartyListingId, isReservedStoreSlug, validateStoreStorage, type StoreSignedArtifact } from "@matrix-os/contracts/store";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
 import { AppManifestSchema } from "../app-runtime/manifest-schema.js";
 import { hasAppCommit, type AppRegistry } from "../app-db-registry.js";
@@ -773,8 +773,14 @@ export async function findTrashedApp(homePath: string, slug: string, since: stri
  * record and holds no retired grant (an uninstall's rewrite); the grant it wrote is the one that
  * record says was granted. null: the record on disk is not that install's any more, so nothing
  * tells its grant from one set since.
+ *
+ * The form of a grant that names no action comes from what kind of install it was, never from
+ * what the policy holds now (the owner may have changed that since): a Made by Matrix install
+ * always wrote an explicit empty entry. A community install that granted nothing left no entry
+ * or an empty one, depending on the build, so neither is known to be its write: `grant` is
+ * "unknown" and the owner's entry, whatever it is, is kept.
  */
-async function writtenByEarlierCheckpoint(homePath: string, slug: string, checkpoint: InstallCheckpoint): Promise<NonNullable<InstallCheckpoint["written"]> | null> {
+async function writtenByEarlierCheckpoint(homePath: string, slug: string, checkpoint: InstallCheckpoint): Promise<{ grant: CapabilityGrant | null | "unknown"; recordSha256: string } | null> {
   const text = await readRecordFile(installRecordPath(homePath, slug));
   if (text === null || text === checkpoint.previousRecord) return null;
   let value: unknown;
@@ -783,10 +789,9 @@ async function writtenByEarlierCheckpoint(homePath: string, slug: string, checkp
   const record = InstallRecordSchema.safeParse(value).data;
   if (!record || record.listingId !== checkpoint.listingId || (value as Record<string, unknown>).retired !== undefined) return null;
   if (checkpoint.commit && record.versionId !== checkpoint.commit.versionId) return null;
-  // A community app that was granted nothing has no entry; a Made by Matrix app has an empty one.
-  const live = grantKey(await readCapabilityGrant(homePath, slug));
-  const forms = [capabilityGrantFor(record.capabilities, [], "none"), capabilityGrantFor(record.capabilities, [], "explicit")];
-  return { grant: forms.find(form => grantKey(form) === live) ?? forms[0]!, recordSha256: sha256(text) };
+  const recordSha256 = sha256(text);
+  if (isFirstPartyListingId(checkpoint.listingId)) return { grant: capabilityGrantFor(record.capabilities, [], "explicit"), recordSha256 };
+  return { grant: capabilityGrantFor(record.capabilities, [], "none") ?? "unknown", recordSha256 };
 }
 
 /**
@@ -805,7 +810,11 @@ async function undoCheckpointWrites(homePath: string, slug: string, checkpoint: 
     if (await readRecordFile(installRecordPath(homePath, slug)) !== checkpoint.previousRecord) console.warn("[store] install record not known to be the install's; it is kept");
     return;
   }
-  if (!await restoreCapabilityGrantIfUnchanged(homePath, slug, written.grant, checkpoint.previousGrant)) console.warn("[store] grant changed since the install; the owner's grant is kept");
+  if (written.grant === "unknown") {
+    if (grantKey(await readCapabilityGrant(homePath, slug)) !== grantKey(checkpoint.previousGrant)) console.warn("[store] grant not known to be the install's; it is kept");
+  } else if (!await restoreCapabilityGrantIfUnchanged(homePath, slug, written.grant, checkpoint.previousGrant)) {
+    console.warn("[store] grant changed since the install; the owner's grant is kept");
+  }
   if (!await restoreInstallRecordIfUnchanged(homePath, slug, written.recordSha256, checkpoint.previousRecord)) console.warn("[store] install record changed since the install; it is kept");
 }
 

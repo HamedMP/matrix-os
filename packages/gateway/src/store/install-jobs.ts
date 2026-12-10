@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod/v4";
-import { StoreError, StoreInstallJobSchema, StoreInstallSourceSchema, StoreServiceIdSchema, StoreSlugSchema, StoreWorksWithSchema, type StoreInstallFailureCode, type StoreInstallJob, type StoreInstallSource, type StoreListingView } from "@matrix-os/contracts/store";
+import { StoreError, StoreInstallJobSchema, StoreInstallSourceSchema, StoreServiceIdSchema, StoreSlugSchema, StoreWorksWithSchema, firstPartyListingFromGalleryApp, type StoreInstallFailureCode, type StoreInstallJob, type StoreInstallSource, type StoreListing, type StoreListingView } from "@matrix-os/contracts/store";
+import type { GalleryAppListing } from "@matrix-os/contracts/app-gallery";
 import type { AppGalleryService } from "../app-gallery/service.js";
+import { starterRelease } from "./scope-digest.js";
 import { GalleryError } from "../app-gallery/filesystem.js";
 import type { StoredPlan } from "./install-plan.js";
 import type { StoreSignedArtifact } from "@matrix-os/contracts/store";
@@ -11,7 +13,7 @@ import { isGalleryInstall } from "./installed.js";
 import { resolveWithinHome } from "../path-security.js";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
 // From the contracts, not the gallery service: that module resolves bundled files when it loads.
-import { createStoreStateFile, readInstallCheckpoint, removeInstallCheckpoint, writeInstallCheckpoint } from "./staging.js";
+import { createStoreStateFile, isUndecidedCheckpoint, readInstallCheckpoint, readInstallCheckpoints, removeInstallCheckpoint, writeInstallCheckpoint } from "./staging.js";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
 import { MAX_APP_MANIFEST_BYTES } from "../app-runtime/app-index.js";
 import { GALLERY_APP_TABLES } from "@matrix-os/contracts/app-gallery";
@@ -31,6 +33,8 @@ const SHUTDOWN_MS = 5_000;
 /** Saved work that waits for an answer (a commit's result, the install switch) asks again after this long, doubling up to the cap. */
 const RETRY_MS = 1_000;
 const MAX_RETRY_MS = 60_000;
+/** Apps without a job whose publication is asked about again in the background (the checkpoint reader's own cap). */
+const MAX_UNDECIDED_APPS = 50;
 
 const JobEntrySchema = z.strictObject({
   job: StoreInstallJobSchema,
@@ -102,6 +106,19 @@ function matchesPlan(signed: StoreSignedArtifact, listing: JobListing): boolean 
   return signed.version === listing.version && actionSet(signed.capabilities) === actionSet(listing.worksWith);
 }
 
+/** The bundled starter is not the release this job's plan was made for: the owner reviews again. */
+class StarterChangedError extends StoreError {
+  constructor() { super("conflict"); }
+}
+
+/** The Store listing of a starter as the gallery's bundle defines it now; null when it has none, or not one the Store can list. */
+function bundledStarterListing(app: GalleryAppListing | undefined): StoreListing | null {
+  if (!app) return null;
+  // The date is not compared: only the release and the access it declares are.
+  try { return firstPartyListingFromGalleryApp(app, new Date(0).toISOString()); }
+  catch (error) { if (error instanceof z.ZodError) return null; throw error; }
+}
+
 export interface CommunityInstallDeps {
   homePath: string;
   download(listingId: string, signal: AbortSignal): Promise<StoreSignedArtifact>;
@@ -162,8 +179,15 @@ export function createStoreInstallJobs(options: {
   let closed = false;
   let closing: Promise<void> | undefined;
 
+  /**
+   * False until the start has looked at every saved job (recover). A job saved as `stalled` at
+   * its publishing step is not final before that: the start may find its app installed, or its
+   * publication still undecided. Until then it does not age out, however old it is.
+   */
+  let savedJobsExamined = false;
+
   function prune(entries: Map<string, JobEntry>): void {
-    const finished = [...entries.values()].filter(entry => terminal(entry.job))
+    const finished = [...entries.values()].filter(entry => terminal(entry.job) && (savedJobsExamined || !stalledWhilePublishing(entry.job)))
       .sort((a, b) => a.job.updatedAt.localeCompare(b.job.updatedAt));
     for (const { job } of finished) {
       if (entries.size > MAX_RETAINED_JOBS || now() - Date.parse(job.updatedAt) >= JOB_RETENTION_MS) entries.delete(job.id);
@@ -274,7 +298,8 @@ export function createStoreInstallJobs(options: {
     if (!checkpoint?.commit || checkpoint.listingId !== entry.job.listingId || checkpoint.commit.versionId !== entry.artifactVersionId) return;
     const job = await save(entries => {
       const current = entries.get(entry.job.id);
-      if (!current || terminal(current.job)) return undefined;
+      // `stalled` at the publishing step was a watchdog's guess; the checkpoint says it published.
+      if (!current || (terminal(current.job) && !stalledWhilePublishing(current.job))) return undefined;
       const next: StoreInstallJob = { ...current.job, state: "publishing", stepsDone: 4, errorCode: null, failedStep: null, launchPath: null, revision: current.job.revision + 1, updatedAt: new Date(now()).toISOString() };
       entries.set(entry.job.id, { ...current, job: next, awaitingCommit: true });
       return next;
@@ -332,6 +357,45 @@ export function createStoreInstallJobs(options: {
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let retryDelay = options.timing?.retryMs ?? RETRY_MS;
   let retrying: Promise<void> | null = null;
+  /**
+   * Apps whose publication waits for its commit result with no job to settle it: an update (it
+   * runs inside its request, which has answered by then). They are asked about again with the
+   * waiting jobs. An app leaves once its checkpoint is decided; there is one checkpoint an app,
+   * and past the cap an app is left to its next request or the next start.
+   */
+  const undecidedApps = new Set<string>();
+
+  /** Asks for the decision of one such app. True once nothing of it waits here any more. */
+  async function decideUndecidedApp(slug: string): Promise<boolean> {
+    if (!home) return true;
+    const decide = async (): Promise<boolean> => {
+      // Gone, or not one this build can decide (an unreadable journal waits for a build that can).
+      if (!(await readInstallCheckpoint(home, slug))?.checkpoint?.commit) return true;
+      // A job waits for this checkpoint: it settles it, and reports the install.
+      if ([...jobs.values()].some(entry => entry.slug === slug && entry.awaitingCommit && !terminal(entry.job))) return true;
+      await options.decideCommit!(slug);
+      return !(await readInstallCheckpoint(home, slug))?.checkpoint?.commit;
+    };
+    try { return await (options.mutateApp ? options.mutateApp(slug, decide) : decide()); }
+    catch (error) {
+      // Busy with another change of this app, or the files could not be read: asked again later.
+      console.warn("[store] pending publication not decided yet", error instanceof StoreError ? error.code : error instanceof Error ? error.name : "UnknownError");
+      return false;
+    }
+  }
+
+  /** Starts asking again for this app when its checkpoint waits for a commit result. It never rejects. */
+  async function watchUndecidedApp(slug: string): Promise<void> {
+    try {
+      if (closed || !home || !options.decideCommit || undecidedApps.has(slug) || undecidedApps.size >= MAX_UNDECIDED_APPS) return;
+      if (!(await readInstallCheckpoint(home, slug))?.checkpoint?.commit) return;
+      undecidedApps.add(slug);
+      retryDelay = options.timing?.retryMs ?? RETRY_MS;
+      scheduleRetry();
+    } catch (error) {
+      console.warn("[store] pending publication not watched", error instanceof Error ? error.name : "UnknownError");
+    }
+  }
 
   function scheduleRetry(): void {
     if (closed || retryTimer) return;
@@ -347,6 +411,11 @@ export function createStoreInstallJobs(options: {
       for (const entry of [...jobs.values()]) {
         if (closed) return;
         if (entry.awaitingCommit && !terminal(entry.job) && !await settleAwaitingCommit(entry, true)) waiting = true;
+      }
+      for (const slug of [...undecidedApps]) {
+        if (closed) return;
+        if (await decideUndecidedApp(slug)) undecidedApps.delete(slug);
+        else waiting = true;
       }
       if (!closed && deferred.size > 0 && !await resumeSaved([...deferred])) waiting = true;
       if (waiting) scheduleRetry();
@@ -436,16 +505,20 @@ export function createStoreInstallJobs(options: {
           if (job) await reportInstalled(job);
           continue;
         }
-        if (terminal(entry.job)) continue;
+        // Saved as `stalled` while it was publishing (see above); otherwise not finished.
+        const stalledJob = terminal(entry.job);
         // `options.recovered` has asked the database about every checkpoint. One that is still
         // there for this job's release is a publication nobody could decide: the job waits for
-        // that answer, whether or not the gateway that published it got to save that it waits.
-        const waiting = entry.awaitingCommit ? entry : await waitingForCommit(entry);
+        // that answer, whether or not the gateway that published it got to save that it waits
+        // (and even when its watchdog saved it as stalled meanwhile).
+        const waiting = entry.awaitingCommit && !stalledJob ? entry : await waitingForCommit(entry);
         if (waiting) {
           // The checkpoint is gone (taken back: not installed), or still undecided.
           if (!await settleAwaitingCommit(waiting, false)) scheduleRetry();
           continue;
         }
+        // Not on the computer and nothing left to decide: `stalled` was the answer.
+        if (stalledJob) continue;
         // Queued, or interrupted while it ran: `options.recovered` has put its half-done changes
         // back, so it runs again from its saved inputs. Not while installs are paused; and while
         // nobody can say whether they are (no switch answer yet), it stays saved as it is.
@@ -455,9 +528,25 @@ export function createStoreInstallJobs(options: {
       pump();
     } catch (error) {
       console.warn("[store] install progress recovery failed", error instanceof Error ? error.name : "UnknownError");
+    } finally {
+      // Every saved job was looked at (or could not be read): from here `stalled` jobs age out too.
+      savedJobsExamined = true;
+      await save(() => undefined).catch((error: unknown) => console.warn("[store] install progress sweep failed", error instanceof Error ? error.name : "UnknownError"));
     }
   }
-  const ready = recover();
+  /**
+   * After the saved jobs, whatever they were: a checkpoint the start could not decide (the owner
+   * database was away) and that no job waits for is an update's. It is asked about again from
+   * here on.
+   */
+  async function watchUndecidedCheckpoints(): Promise<void> {
+    try {
+      if (home && !closed) for (const { slug } of await readInstallCheckpoints(home)) await watchUndecidedApp(slug);
+    } catch (error) {
+      console.warn("[store] pending publications not read", error instanceof Error ? error.name : "UnknownError");
+    }
+  }
+  const ready = recover().then(watchUndecidedCheckpoints);
   const sweeper = setInterval(() => {
     void ready.then(() => save(() => undefined)).catch((error: unknown) => {
       console.warn("[store] install progress sweep failed", error instanceof Error ? error.name : "UnknownError");
@@ -491,9 +580,30 @@ export function createStoreInstallJobs(options: {
       const launchPath = `apps/${slug}`;
       const target = resolveWithinHome(homePath, launchPath);
       if (!target) throw new StoreError("invalid_request");
-      // The job may have waited in the queue (or through a restart) since it was accepted.
-      const authorize = options.authorizeStarter ? () => options.authorizeStarter!(listing) : undefined;
-      await authorize?.();
+      // The job may have waited in the queue (or through a restart) since it was accepted: Matrix
+      // may have been updated meanwhile. The gallery copies what the bundle holds under this name
+      // now, while the grant and the org's answer are for the release saved with the plan. They
+      // must be the same release with the same declared access, or the owner reviews again
+      // (`changed`). Asked with every authorization, the last one included.
+      const sameBundle = async () => {
+        const bundled = bundledStarterListing((await options.gallery.list()).find(app => app.id === slug));
+        const planned = starterRelease(listing);
+        const current = bundled && starterRelease(bundled);
+        if (current?.versionId !== planned.versionId || current.scopesDigest !== planned.scopesDigest) throw new StarterChangedError();
+      };
+      const allowed = options.authorizeStarter;
+      const authorize = async () => { await allowed?.(listing); await sameBundle(); };
+      await authorize();
+      signal.throwIfAborted();
+      // A journal for this app that waits for its commit result, or that this build cannot read
+      // (a later build's, after a rollback), is the only record of an install nobody has decided.
+      // Nothing of this install may replace it or change what it describes: `busy`, before the
+      // unfinished copy is cleared, a table is created or a checkpoint is written. Asked with the
+      // owner-file lock held, like every writer of a checkpoint.
+      const refuseUndecidedJournal = async () => {
+        if (isUndecidedCheckpoint(await readInstallCheckpoint(homePath, slug))) throw new StoreError("busy");
+      };
+      await withOwnerFileMutation(homePath, refuseUndecidedJournal);
       signal.throwIfAborted();
       const alreadyInstalled = async (claimNamespace = false) => {
         signal.throwIfAborted();
@@ -530,6 +640,8 @@ export function createStoreInstallJobs(options: {
       // The same owner-file lock as community installs and the File API: no lost policy writes.
       const undo = await withOwnerFileMutation(homePath, async () => {
         if (await alreadyInstalled()) return null;
+        // Again under the lock that writes this install's checkpoint: one may have appeared since.
+        await refuseUndecidedJournal();
         const before = await readCapabilityGrant(homePath, slug);
         const previousRecord = await readRecordFile(installRecordPath(homePath, slug));
         signal.throwIfAborted();
@@ -565,9 +677,12 @@ export function createStoreInstallJobs(options: {
       await transition(id, { state: "publishing", stepsDone: 3 });
       signal.throwIfAborted();
       // Known before the wait for the lock, and asked a last time with the lock held.
-      await authorize?.();
+      await authorize();
       signal.throwIfAborted();
-      const result = await options.gallery.install(slug, authorize ? { authorize: () => authorizePublication(authorize, options.timing?.authorizeMs) } : undefined);
+      // With the lock held: when the publication gets it, and again once the copy is made, right
+      // before the manifest that makes it visible (a pause or a revocation during the copy).
+      const lastWord = () => authorizePublication(authorize, options.timing?.authorizeMs);
+      const result = await options.gallery.install(slug, { authorize: lastWord, beforeVisible: lastWord });
       // The app was already there, so nothing was installed: what the owner set for it (a
       // revocation included) and its install record stay exactly as they were.
       if (result.status === "already_installed") {
@@ -583,7 +698,8 @@ export function createStoreInstallJobs(options: {
       if (signal.aborted) return;
       console.warn("[store] first-party install failed", error instanceof Error ? error.name : "UnknownError");
       const current = jobs.get(id)!.job;
-      await transition(id, { state: "failed", errorCode: tablesFailed ? "tables_failed" : failureCode(error), failedStep: Math.min(current.stepsDone, 3) });
+      const errorCode = error instanceof StarterChangedError ? "changed" : tablesFailed ? "tables_failed" : failureCode(error);
+      await transition(id, { state: "failed", errorCode, failedStep: Math.min(current.stepsDone, 3) });
     }
   }
 
@@ -793,6 +909,15 @@ export function createStoreInstallJobs(options: {
       } catch (error) {
         console.warn("[store] pending publication not decided", error instanceof StoreError ? error.code : error instanceof Error ? error.name : "UnknownError");
       }
+    },
+    /**
+     * For a publication that ran outside a job (an update): when it left a checkpoint that waits
+     * for its commit result, the app is asked about again in the background until it is decided.
+     * Nothing happens for an app without such a checkpoint. It never rejects.
+     */
+    async watchPending(slug: string): Promise<void> {
+      await ready;
+      await watchUndecidedApp(slug);
     },
     close(): Promise<void> {
       if (closing) return closing;
