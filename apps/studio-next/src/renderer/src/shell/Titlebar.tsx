@@ -1,8 +1,7 @@
-import { ArrowLeft, Check, Layers, Mic, PanelLeft, Plus } from "lucide-react";
+import { ArrowLeft, Check, Layers, Mic, Minus, PanelLeft, Plus, Square, X } from "lucide-react";
 import { useRef, useState } from "react";
 import mascotUrl from "@/assets/mascot-rabbit-flat.svg";
 import rabbitMarkUrl from "@/assets/rabbit-mark.svg";
-import trafficLightsUrl from "@/assets/traffic-lights.svg";
 import { host } from "@/platform/client";
 import { registry } from "@/platform/registry";
 import { useComputers } from "@/platform/use-computers";
@@ -22,9 +21,9 @@ export function Titlebar({ width }: { width: number | "full" }) {
       className="app-drag flex h-9 shrink-0 items-center gap-1.5 bg-surface-chrome pr-2 pl-3.5"
       style={{ width: width === "full" ? "100%" : width }}
     >
-      {/* macOS draws real traffic lights here; the frameless Windows/Linux window needs ours to close it;
-          the web page is a browser tab, so it gets none (fake window dots there would do nothing). */}
-      {native ? <div className="h-3 w-[52px] shrink-0" /> : host ? <TrafficLights /> : null}
+      {/* macOS draws real traffic lights here; the frameless Windows/Linux window needs its own controls to close it;
+          the web page is a browser tab, so it gets none (fake window buttons there would do nothing). */}
+      {native ? <div className="h-3 w-[52px] shrink-0" /> : host ? <WindowControls /> : null}
       {host ? <div className="h-px w-2 shrink-0" /> : null}
       <BrandPicker />
       <div className="min-w-0 flex-1" />
@@ -42,18 +41,14 @@ export function Titlebar({ width }: { width: number | "full" }) {
   );
 }
 
-function TrafficLights() {
+/** Windows and Linux: plain close / minimize / maximize buttons in the app's own style (macOS dots there would look borrowed). */
+function WindowControls() {
   const act = (action: "close" | "minimize" | "zoom") => host?.window(action);
   return (
-    <div className="app-no-drag relative h-3 w-[52px] shrink-0">
-      <img src={trafficLightsUrl} alt="" className="absolute inset-0 size-full" draggable={false} />
-      {host ? (
-        <>
-          <button type="button" aria-label="Close window" className="absolute top-0 left-0 size-3 rounded-full" onClick={() => act("close")} />
-          <button type="button" aria-label="Minimize window" className="absolute top-0 left-5 size-3 rounded-full" onClick={() => act("minimize")} />
-          <button type="button" aria-label="Zoom window" className="absolute top-0 left-10 size-3 rounded-full" onClick={() => act("zoom")} />
-        </>
-      ) : null}
+    <div className="app-no-drag flex shrink-0 items-center gap-0.5">
+      <IconButton icon={X} label="Close window" onClick={() => act("close")} />
+      <IconButton icon={Minus} label="Minimize window" onClick={() => act("minimize")} />
+      <IconButton icon={Square} label="Maximize window" onClick={() => act("zoom")} />
     </div>
   );
 }
