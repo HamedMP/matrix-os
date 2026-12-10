@@ -84,3 +84,22 @@ describe("studio ui config", () => {
     expect(await r.undo(alice, "rail", { baseRevision: 2 })).toMatchObject({ status: "committed", config: { revision: 3, hidden: ["brain"] } });
   });
 });
+
+describe("studio.ui operations", () => {
+  it("serve get/patch/undo/reset for the session's owner, with conflict and invalid_request", async () => {
+    const { registerStudioUiOperations } = await import("../../packages/platform/src/studio-ui/operations.js");
+    const { clearPlatformOperationHandlers, platformOperationHandlerFor } = await import("../../packages/platform/src/public-api/operation-handlers.js");
+    registerStudioUiOperations(repo());
+    try {
+      const owner = { clerkUserId: alice } as never;
+      const patch = platformOperationHandlerFor("studio.ui.patch")!;
+      expect(await patch(owner, { surface: "sidebar", baseRevision: 0, patch: { groupBy: "status" } })).toMatchObject({ ok: true, result: { revision: 1, groupBy: "status" } });
+      expect(await patch(owner, { surface: "sidebar", baseRevision: 0, patch: { groupBy: "space" } })).toMatchObject({ ok: false, error: { code: "conflict" } });
+      expect(await patch(owner, { surface: "sidebar", baseRevision: 1, patch: { nope: 1 } })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+      expect(await platformOperationHandlerFor("studio.ui.undo")!(owner, { surface: "sidebar", baseRevision: 1 })).toMatchObject({ ok: true, result: { revision: 2, groupBy: "space" } });
+      expect(await platformOperationHandlerFor("studio.ui.get")!({ clerkUserId: bob } as never, { surface: "sidebar" })).toMatchObject({ ok: true, result: { revision: 0 } });
+    } finally {
+      clearPlatformOperationHandlers();
+    }
+  });
+});
