@@ -81,6 +81,22 @@ describe("durable Slack authorization metadata", () => {
     await repository.createChallenge({hash:"a".repeat(64),appId:"A123",teamId:"T123",slackUserId:"U123"});await repository.completeLink({hash:"a".repeat(64),actorId:"user_employee",organizationId:"org_company"});
     await repository.createChallenge({hash:"b".repeat(64),appId:"A123",teamId:"T123",slackUserId:"U999"});await expect(repository.completeLink({hash:"b".repeat(64),actorId:"user_employee",organizationId:"org_company"})).rejects.toMatchObject({code:"conflict"});
   });
+  it("redeems an older issuer's newly inserted challenge only on the installation it locked", async () => {
+    const current = "a".repeat(64), stale = "b".repeat(64);
+    await db.transaction().execute(async trx => {
+      // The preceding issuer locks the active installation and omits the generation column.
+      await trx.selectFrom("slack_installations").select("generation").where("app_id", "=", "A123")
+        .where("team_id", "=", "T123").forUpdate().executeTakeFirstOrThrow();
+      for (const hash of [current, stale]) {
+        await sql`INSERT INTO slack_link_challenges(hash,app_id,team_id,slack_user_id,expires_at)
+          VALUES (${hash},'A123','T123','U123',${new Date(clock.getTime() + 60_000)})`.execute(trx);
+      }
+    });
+    await repository.completeLink({ hash: current, actorId: "user_employee", organizationId: "org_company" });
+    await repository.saveInstallation(installation);
+    await expect(repository.completeLink({ hash: stale, actorId: "user_employee", organizationId: "org_company" }))
+      .rejects.toMatchObject({ code: "conflict" });
+  });
   it("never authorizes incomplete, pending or expired reply destinations",async()=>{
     const key={appId:"A123",teamId:"T123",eventId:"Ev123"},claim=await repository.claimEvent(key,"a".repeat(64));if(claim.outcome!=="claimed")throw new Error("Expected claim");
     expect(await repository.getReplyDestination(key)).toBeNull();await expect(repository.claimReply(key,"b".repeat(64))).rejects.toMatchObject({code:"forbidden"});
