@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OrganizationMcpVisibilityNotice } from "@matrix-os/ui";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
@@ -227,6 +227,77 @@ describe("web organization settings", () => {
     expect(apiState.get).toHaveBeenCalledWith("/api/organizations/org_northwind/members");
     expect(apiState.get).toHaveBeenCalledWith("/api/organizations/org_northwind/members?cursor=next-page");
     expect(apiState.get).toHaveBeenCalledWith("/api/organizations/org_northwind/invitations");
+  });
+
+  it("renders members while invitations are pending and retries an invitation failure in place", async () => {
+    let rejectInvitations!: (error: Error) => void;
+    let recovered = false;
+    apiState.get.mockImplementation(async (path: string) => {
+      if (path === "/api/organizations") return { complete: true, organizations: [northwind] };
+      if (path.endsWith("/members")) return { members };
+      if (path.endsWith("/invitations")) return recovered ? { invitations } : new Promise((_, reject) => { rejectInvitations = reject; });
+      throw new Error("Unexpected route");
+    });
+    render(<OrganizationSection />);
+    expect(await screen.findByText("nima@example.com")).toBeTruthy();
+    await act(async () => rejectInvitations(new Error("Service unavailable")));
+    expect(await screen.findByText("Invitations couldn’t be loaded.")).toBeTruthy();
+    recovered = true;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(screen.getByText("nima@example.com")).toBeTruthy();
+    expect(await screen.findByText("sam@example.com")).toBeTruthy();
+    expect(apiState.get.mock.calls.filter(([path]) => path.endsWith("/members"))).toHaveLength(1);
+  });
+
+  it("keeps the directory visible when invitations time out and ignores their late reply after retry", async () => {
+    vi.useFakeTimers();
+    let finish!: (value: unknown) => void;
+    let retrying = false;
+    apiState.get.mockImplementation(async (path: string) => {
+      if (path === "/api/organizations") return { complete: true, organizations: [northwind] };
+      if (path.endsWith("/members")) return { members };
+      return retrying ? { invitations } : new Promise((resolve) => { finish = resolve; });
+    });
+    try {
+      await act(async () => { render(<OrganizationSection />); });
+      expect(screen.getByText("nima@example.com")).toBeTruthy();
+      await act(async () => vi.advanceTimersByTimeAsync(10_001));
+      expect(screen.getByText("Invitations couldn’t be loaded.")).toBeTruthy();
+      retrying = true;
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Retry" })); });
+      await act(async () => finish({ invitations: [] }));
+      expect(screen.getByText("sam@example.com")).toBeTruthy();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("shows a retry after the identity deadline and recovers when the account arrives", async () => {
+    vi.useFakeTimers();
+    clerkState.userId = null;
+    try {
+      render(<OrganizationSection />);
+      await act(async () => vi.advanceTimersByTimeAsync(10_001));
+      const retry = screen.getByRole("button", { name: "Retry" });
+      expect(apiState.get).not.toHaveBeenCalled();
+      clerkState.userId = "user_nima";
+      apiState.get.mockImplementation(async (path: string) => path === "/api/organizations"
+        ? { complete: true, organizations: [northwind] } : path.endsWith("/members") ? { members } : { invitations });
+      await act(async () => { fireEvent.click(retry); });
+      expect(screen.getByText("nima@example.com")).toBeTruthy();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("reads the local door’s organization without Clerk and offers no management actions", async () => {
+    clerkState.userId = null;
+    clerkState.organization = null;
+    document.documentElement.dataset.matrixDevOwnerInventory = "1";
+    try {
+      apiState.get.mockImplementation(async (path: string) => path === "/api/organizations"
+        ? { complete: true, organizations: [northwind] } : path.endsWith("/members") ? { members } : { invitations: [] });
+      render(<OrganizationSection />);
+      expect(await screen.findByText("nima@example.com")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: /Rename|Invite members|Leave organization|Delete organization/ })).toBeNull();
+      expect(clerkState.setActive).not.toHaveBeenCalled();
+    } finally { delete document.documentElement.dataset.matrixDevOwnerInventory; }
   });
 
   it("wires rename and member removal to the organization mutation API", async () => {
