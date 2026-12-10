@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type ClipboardEvent } from "react";
 import type { TerminalThemeColors } from "@matrix-os/brand/themes";
 import { Button } from "../Button.js";
+import { Pill } from "../studio/primitives/Pill.js";
+import { StudioTeamTerminalInputControl, StudioTeamTerminalPresence } from "./StudioTeamTerminalPresence.js";
+import "./studio-team-terminal.css";
 import type { CollaborationDirectClient } from "./direct-client.js";
 import { connectStudioTeamTerminal, type StudioTeamTerminalState, type StudioTeamTerminalTarget } from "./studio-team-terminal.js";
 
@@ -112,18 +115,10 @@ function TeamPane({ client, target, actorId, createViewport, appearance, onIncar
     event.preventDefault();
     if (state.canType) controller.current?.sendInput(event.clipboardData.getData("text/plain"), "paste_shared");
   };
-  return <section className="ph-no-capture flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Shared terminal">
-    <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-2 text-sm">
-      <h2 className="font-medium">{projection?.terminalName ?? "Shared terminal"}</h2>
-      {projection && <span>{projection.owner.displayName}{projection.computerLabel ? ` · ${projection.computerLabel}` : ""}</span>}
-      {projection && <span>{watching ? "Watching only" : mode === "owner" ? "Owner has control" : "Shared input"}</span>}
-      {participants.length > 0 && <span aria-label="Participants">{participants.map((entry) => entry.displayName).join(", ")}</span>}
-      {lastActor && <span>{lastActor} pressed Enter</span>}
-      {isOwner && state.status === "connected" && <Button variant="secondary" size="sm" className="ml-auto"
-        disabled={state.controlPending} onClick={() => void controller.current?.setInputMode(mode === "owner" ? "shared" : "owner")}>
-        {mode === "owner" ? "Hand back" : "Take control"}
-      </Button>}
-    </header>
+  return <section className="st-team-terminal ph-no-capture flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Shared terminal">
+    {projection ? <StudioTeamTerminalPresence projection={projection} presence={state.presence} actorId={actorId}
+      isOwner={isOwner} canControl={state.status === "connected"} controlPending={state.controlPending === true}
+      watching={watching} onControl={() => void controller.current?.setInputMode("owner")} /> : <h2>Shared terminal</h2>}
     {state.status === "unavailable" && <div role="alert" className="px-4 py-3">
       <p>{state.unavailableCode === "revoked" ? "Access to this terminal was removed." : "Shared terminal unavailable."}</p>
       {state.unavailableCode === "exited" && <p>This terminal ended.</p>}
@@ -135,7 +130,13 @@ function TeamPane({ client, target, actorId, createViewport, appearance, onIncar
       <Button variant="secondary" size="sm" onClick={() => retry((value) => value + 1)}>Retry</Button>
     </div>}
     {state.error && <p role="status" className="px-4 py-2">{state.error === "control" ? "Couldn’t change control." : "Input wasn’t sent."}</p>}
-    <div ref={viewportHost} onPasteCapture={paste} className="min-h-0 flex-1 overflow-auto p-2" aria-label="Shared terminal output"
+    <div ref={viewportHost} onPasteCapture={paste} className="st-team-terminal-output min-h-0 flex-1 overflow-auto p-2" aria-label="Shared terminal output"
       style={{ backgroundColor: appearance.theme.background }} />
+    {lastActor ? <div className="st-team-terminal-attribution" aria-label="Last terminal submission">
+      <Pill tone="info">{lastActor} pressed Enter</Pill>
+    </div> : null}
+    {projection ? <StudioTeamTerminalInputControl watching={watching} isOwner={isOwner} canControl={state.status === "connected"}
+      paused={mode === "owner"} pending={state.controlPending === true}
+      onHandBack={() => void controller.current?.setInputMode("shared")} /> : null}
   </section>;
 }

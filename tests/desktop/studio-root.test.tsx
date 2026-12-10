@@ -15,7 +15,7 @@ vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () =>
   const { useSurfaceChromeHost } = await import("@desktop/renderer/src/features/desktop-shell/SurfaceChrome");
   const { InStudioPaneContext } = await import("@desktop/renderer/src/features/studio/studio-pane-context");
   const { useContext } = await import("react");
-  const { useStudioPageBack, StudioInboxSurface, isStudioInboxRef, FolderPageSurface, isFolderPageRef, isStudioScopePageRef, StudioSpacePageSurface, StudioComputerPageSurface, STUDIO_SPACE_PAGE_PATH, StudioInboxContext, StudioScopePageContext, isStudioSharedRef, StudioSharedSurface } = await import("@matrix-os/ui/studio");
+  const { useStudioPageBack, StudioInboxSurface, isStudioInboxRef, FolderPageSurface, isFolderPageRef, isStudioScopePageRef, StudioSpacePageSurface, StudioComputerPageSurface, STUDIO_SPACE_PAGE_PATH, isStudioQueuePageRef, StudioQueuePageSurface, StudioInboxContext, StudioScopePageContext, isStudioSharedRef, StudioSharedSurface } = await import("@matrix-os/ui/studio");
   function HostProbe() {
     hostProbe.inbox.push(useContext(StudioInboxContext));
     hostProbe.scope.push(useContext(StudioScopePageContext));
@@ -34,6 +34,8 @@ vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () =>
     if (isFolderPageRef(tab.studioRef)) return <FolderPageSurface tabRef={tab.studioRef} />;
     // The real shared-item surface (spec 2789 §19), so the host's StudioSharedContext is exercised.
     if (tab.studioRef && isStudioSharedRef(tab.studioRef)) return <StudioSharedSurface tabRef={tab.studioRef} />;
+    // The real status queue page (97.6), so the host's StudioInboxContext reaches it.
+    if (tab.studioRef && isStudioQueuePageRef(tab.studioRef)) return <StudioQueuePageSurface tabRef={tab.studioRef} />;
     // The real scope pages (slice 5), so the host's StudioScopePageContext is exercised.
     if (tab.studioRef && isStudioScopePageRef(tab.studioRef)) {
       return tab.studioRef.kind === "builtin" && tab.studioRef.path === STUDIO_SPACE_PAGE_PATH ? <StudioSpacePageSurface tabRef={tab.studioRef} /> : <StudioComputerPageSurface tabRef={tab.studioRef} />;
@@ -1025,6 +1027,31 @@ describe("Electron Studio root", () => {
       unbind();
       useShellSessions.setState({ sessions: [] } as never);
       useBoard.setState({ projects: projectsBefore } as never);
+    }
+  });
+
+  // Figma 97.6. Fault: a Status lens shelf header with no ↗ on Electron, the queue tab opened but not shown, or the page
+  // not getting the host's Inbox sources (it would say "Open this queue in Studio").
+  it("a Status lens shelf's ↗ opens its queue page from the sidebar's sources", async () => {
+    const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
+    const { bindDesktopStudioHost } = await import("@desktop/renderer/src/features/studio/desktop-studio-host");
+    (await import("@matrix-os/ui/studio")).registerStudioBuiltins();
+    const unbind = bindDesktopStudioHost();
+    try {
+      useShellSessions.setState({ sessions: [{ name: "main:t1", subtitle: "api", workspaceId: "main", tabId: "t1", revision: 1, workspaceRevision: 1 }] as never });
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      await act(async () => { fireEvent.click(within(screen.getByRole("radiogroup", { name: "Group by" })).getByRole("radio", { name: "Status" })); });
+      const shelfOpen = screen.getAllByRole("button", { name: /^Open (Needs you|Review|Working|Idle|Done)$/ })[0]!;
+      const shelfName = shelfOpen.getAttribute("aria-label")!.slice("Open ".length);
+      fireEvent.click(shelfOpen);
+      const queueTab = useTabs.getState().tabs.find((tab) => tab.kind === "studio" && tab.studioRef?.kind === "builtin" && tab.studioRef.path === "__queue__");
+      expect(queueTab?.title).toBe(shelfName);
+      expect(useTabs.getState().activeTabId).toBe(queueTab?.id);
+      expect(screen.getByRole("heading", { level: 1, name: shelfName })).toBeInTheDocument();
+      expect(within(screen.getByRole("list", { name: shelfName })).getByRole("listitem", { name: /^api/ })).toBeInTheDocument();
+    } finally {
+      unbind();
+      useShellSessions.setState({ sessions: [] } as never);
     }
   });
 

@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { TeamTerminalOwnerEntry } from "@matrix-os/contracts";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StudioWebTerminalSharing } from "../../shell/src/components/terminal/TerminalSharing";
 import { StudioDesktopTerminalSharing } from "../../desktop/src/renderer/src/features/terminal/DesktopTerminalSharing";
 
 const fixture = vi.hoisted(() => ({
-  api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn() },
+  api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), direct: { request: vi.fn() } },
+  ownerEntries: {} as Record<string, TeamTerminalOwnerEntry>,
   runtimeId: "vps:11111111-1111-4111-8111-111111111111",
   organization: { status: "member", organizationId: "org_acme" },
 }));
@@ -17,6 +19,12 @@ vi.mock("@/lib/gateway", () => ({}));
 vi.mock("@/lib/collaboration", () => ({}));
 vi.mock("@/lib/collaboration-organization", () => ({ useShellCollaborationApi: () => fixture.api }));
 vi.mock("@/lib/collaboration-organization-state", () => ({ useCollaborationOrganization: () => fixture.organization }));
+const fakeEventStore = vi.hoisted(() => ({
+  useTerminalAgentEvents: (select: (state: { team: Record<string, TeamTerminalOwnerEntry> }) => unknown) =>
+    select({ team: fixture.ownerEntries }),
+}));
+vi.mock("@/stores/terminal-agent-events", () => fakeEventStore);
+vi.mock("../../desktop/src/renderer/src/stores/terminal-agent-events", () => fakeEventStore);
 vi.mock("../../desktop/src/renderer/src/stores/connection", () => ({
   useConnection: (select: (state: object) => unknown) => select({
     ...fixture.organization, organizationStatus: fixture.organization.status,
@@ -50,6 +58,7 @@ const grant = {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  fixture.ownerEntries = {};
   let grants: object[] = [];
   fixture.api.get.mockImplementation(async (path: string) => {
     if (path === "/api/organizations") return { complete: true, organizations: [
@@ -66,7 +75,7 @@ beforeEach(() => {
   });
   fixture.api.patch.mockResolvedValue({ contributorControl: true });
   fixture.api.post.mockImplementation(async (path: string, body: { audience: object; preset: string }) => {
-    if (path === preflightRoute) return { eligible: true, resourceRevision: "4", confirmationToken: "c".repeat(64), existingScopeId: scopeId };
+    if (path === preflightRoute) return { eligible: true, resourceRevision: "4", confirmationToken: "c".repeat(64), existingScopeId: scopeId, existingLifecycle: "shared" };
     if (path === `${scopeRoute}/grants`) {
       const row = { ...grant, audience: body.audience, preset: body.preset };
       grants = [row];
@@ -76,6 +85,55 @@ beforeEach(() => {
   });
 });
 afterEach(cleanup);
+
+const ownerIncarnation = `terminal-${"1".repeat(32)}`;
+const ownerTarget = { actorId: "user_owner", runtimeId: fixture.runtimeId, organizationId: "org_acme" };
+
+function ownerPresence(inputMode: TeamTerminalOwnerEntry["inputMode"] = "shared") {
+  const [workspaceId, tabId] = tab.terminalId.split(":");
+  fixture.ownerEntries[tab.terminalId] = {
+    scopeId, ref: { workspaceId: workspaceId!, tabId: tabId! }, inputMode,
+    participants: [{ actorId: "user_riley", displayName: "Riley Hart", role: "editor", connections: 1 }],
+    marks: [],
+  };
+}
+
+describe("control from the owner's original Studio pane", () => {
+  it.each([
+    ["Web", () => <StudioWebTerminalSharing {...tab} runtimeId={fixture.runtimeId} />],
+    ["Electron", () => <StudioDesktopTerminalSharing {...tab} />],
+  ] as const)("%s verifies and changes input for the exact shared pane", async (_host, mount) => {
+    ownerPresence();
+    fixture.api.direct.request.mockImplementation(async (_scopeId, method, _path, action) => method === "GET"
+      ? { scopeId, incarnation: ownerIncarnation, terminalName: tab.name, owner: { actorId: ownerTarget.actorId, displayName: "Owner" },
+        role: "owner", status: "active", inputMode: fixture.ownerEntries[tab.terminalId]!.inputMode }
+      : { scopeId, incarnation: ownerIncarnation, inputMode: action.mode });
+    const pane = render(mount());
+    expect(screen.getByText("1 here")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Take control" }));
+    const verify = { kind: "terminal", resourceId: tab.terminalId, expectedTerminalIncarnation: tab.version, organizationId: "org_acme" };
+    await waitFor(() => expect(fixture.api.post).toHaveBeenCalledExactlyOnceWith(preflightRoute, verify));
+    await waitFor(() => expect(fixture.api.direct.request).toHaveBeenNthCalledWith(2, scopeId, "POST", `${scopeRoute}/terminal/actions`,
+      expect.objectContaining({ type: "input_mode", mode: "owner", incarnation: ownerIncarnation }), undefined, undefined, ownerTarget));
+    ownerPresence("owner");
+    pane.rerender(mount());
+    fireEvent.click(screen.getByRole("button", { name: "Hand back" }));
+    await waitFor(() => expect(fixture.api.direct.request).toHaveBeenNthCalledWith(4, scopeId, "POST", `${scopeRoute}/terminal/actions`,
+      expect.objectContaining({ type: "input_mode", mode: "shared", incarnation: ownerIncarnation }), undefined, undefined, ownerTarget));
+  });
+
+  it("does not control a replacement after an owner presence entry has gone stale", async () => {
+    ownerPresence();
+    fixture.api.post.mockResolvedValue({
+      eligible: true, resourceRevision: "4", confirmationToken: "c".repeat(64),
+      existingScopeId: "10000000-0000-4000-8000-000000000002", existingLifecycle: "shared",
+    });
+    render(<StudioWebTerminalSharing {...tab} runtimeId={fixture.runtimeId} />);
+    fireEvent.click(screen.getByRole("button", { name: "Take control" }));
+    expect((await screen.findByRole("status")).textContent).toBe("Couldn’t change control.");
+    expect(fixture.api.direct.request).not.toHaveBeenCalled();
+  });
+});
 
 async function openPicker() {
   fireEvent.click(screen.getByRole("button", { name: "Share…" }));
@@ -88,10 +146,12 @@ describe("Studio owner terminal Share on both hosts", () => {
     ["Electron", (props: typeof tab) => <StudioDesktopTerminalSharing {...props} />],
   ] as const)("%s sends only the selected Viewer and the clicked pane's exact incarnation", async (_host, mount) => {
     render(mount(tab));
-    fireEvent.click(await openPicker());
+    const recipient = await openPicker();
+    expect((screen.getByRole("button", { name: "Share" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(recipient);
     expect(screen.getByRole("radio", { name: "Viewer" }).getAttribute("aria-checked")).toBe("true");
     expect(fixture.api.post).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    fireEvent.click(screen.getByRole("button", { name: "Share with 1 person" }));
     expect(await screen.findByRole("button", { name: "Shared" })).toBeTruthy();
     expect(fixture.api.post).toHaveBeenNthCalledWith(1, preflightRoute, {
       kind: "terminal", resourceId: tab.terminalId, expectedTerminalIncarnation: tab.version, organizationId: "org_acme",
@@ -120,11 +180,11 @@ describe("Studio owner terminal Share on both hosts", () => {
     render(<StudioWebTerminalSharing {...tab} runtimeId={fixture.runtimeId} />);
     fireEvent.click(await openPicker());
     fireEvent.click(screen.getByRole("checkbox", { name: "Morgan Bell" }));
-    fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    fireEvent.click(screen.getByRole("button", { name: "Share with 2 people" }));
     expect((await screen.findByRole("alert")).textContent).toContain("Some people may already have access.");
     expect(screen.queryByRole("button", { name: "Shared" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    fireEvent.click(screen.getByRole("button", { name: "Share with 2 people" }));
     expect(await screen.findByRole("button", { name: "Shared" })).toBeTruthy();
     expect(fixture.api.post).toHaveBeenCalledTimes(5);
     expect(fixture.api.post).toHaveBeenLastCalledWith(`${scopeRoute}/grants`, expect.objectContaining({
@@ -137,7 +197,7 @@ describe("Studio owner terminal Share on both hosts", () => {
     render(<StudioDesktopTerminalSharing {...tab} />);
     fireEvent.click(await openPicker());
     fireEvent.click(screen.getByRole("radio", { name: "Editor" }));
-    fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    fireEvent.click(screen.getByRole("button", { name: "Share with 1 person" }));
     expect((await screen.findByRole("alert")).textContent).toContain("Some people may already have access.");
     expect(screen.queryByRole("button", { name: "Shared" })).toBeNull();
   });
@@ -148,18 +208,18 @@ describe("Studio owner terminal Share on both hosts", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Everyone in Acme" }));
     fireEvent.click(screen.getByRole("radio", { name: "Editor" }));
     const acknowledgement = /allow everyone in Acme to run commands/i;
-    expect((screen.getByRole("button", { name: "Share" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Share with everyone in Acme" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("checkbox", { name: acknowledgement }));
     const replacement = { ...tab, version: `ti_${"e".repeat(32)}` };
     mounted.rerender(<StudioDesktopTerminalSharing {...replacement} />);
-    expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Share terminal" })).toBeNull();
     expect(fixture.api.post).not.toHaveBeenCalled();
     await openPicker();
     fireEvent.click(screen.getByRole("radio", { name: "Everyone in Acme" }));
     fireEvent.click(screen.getByRole("radio", { name: "Editor" }));
-    expect((screen.getByRole("button", { name: "Share" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Share with everyone in Acme" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("checkbox", { name: acknowledgement }));
-    fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    fireEvent.click(screen.getByRole("button", { name: "Share with everyone in Acme" }));
     expect(await screen.findByRole("button", { name: "Shared" })).toBeTruthy();
     expect(fixture.api.post).toHaveBeenNthCalledWith(1, preflightRoute, expect.objectContaining({ expectedTerminalIncarnation: replacement.version }));
     expect(fixture.api.post).toHaveBeenNthCalledWith(2, `${scopeRoute}/grants`, expect.objectContaining({

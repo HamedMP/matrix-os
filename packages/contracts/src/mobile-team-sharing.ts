@@ -29,6 +29,26 @@ export const MOBILE_SHARING_COPY = {
   empty: "Nothing is shared with you yet.",
 } as const;
 
+/** The only error copy a phone shows for team sharing: its own refusals, else a generic line. */
+export const MOBILE_SHARING_ERRORS = {
+  homeOffline: "Their computer isn't answering. Try again later.",
+  gone: "This invitation is no longer here.",
+  grantDecline: "Declining a team share isn't available yet.",
+  signIn: "Sign in again to see shared items.",
+  generic: "Couldn't do that. Try again.",
+} as const;
+
+const REVIEWED_ERRORS = new Set<string>(Object.values(MOBILE_SHARING_ERRORS));
+
+/**
+ * What to show for a failed team sharing action (t22n P2): reviewed copy only, never a
+ * raw message (Zod issues, transport or provider errors). Callers log the error by name.
+ */
+export function teamSharingErrorText(error: unknown): string | null {
+  if (error === null || error === undefined) return null;
+  return error instanceof Error && REVIEWED_ERRORS.has(error.message) ? error.message : MOBILE_SHARING_ERRORS.generic;
+}
+
 type ScopeKind = MobileDiscoveryItem["kind"];
 
 const KIND_LABEL: Record<ScopeKind, string> = { chat: "Chat", terminal: "Terminal", project: "Project", folder: "Folder", file: "File", app: "App" };

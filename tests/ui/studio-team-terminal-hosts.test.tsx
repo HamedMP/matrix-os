@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import React from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCollaborationDirectApi } from "../../packages/ui/src/collaboration/direct-api";
 import { CLIENT_ORIGIN, PLATFORM, actorId, fakeDirectWorld, organizationId, runtimeId, scopeId } from "../helpers/collaboration-direct-world";
@@ -98,7 +98,11 @@ async function attach(world: ReturnType<typeof fakeDirectWorld>) {
     output: (data: string) => act(() => socket.onmessage?.({ data: JSON.stringify({ ...frame, type: "terminal.output", sequence: "1", data }) })),
     presence: (role: "viewer" | "owner" | "editor", inputMode: "owner" | "shared") => act(() => socket.onmessage?.({ data: JSON.stringify({
       version: 1, type: "terminal.presence", scopeId, incarnation, inputMode,
-      participants: [{ actorId, displayName: "Member", role, connections: 1 }],
+      participants: [
+        { actorId, displayName: "Member", role, connections: 1 },
+        { actorId: "user_riley", displayName: "Riley Hart", role: "editor", connections: 1 },
+        { actorId: "user_sam", displayName: "Sam Ortiz", role: "viewer", connections: 1 },
+      ],
       marks: [{ actorId, at: "2026-09-21T10:00:00.000Z", outputSeq: "1", bytes: 1, enter: true }],
     }) })),
   };
@@ -132,6 +136,7 @@ describe.each([["Web", ShellSharedTerminal], ["Electron", DesktopSharedTerminal]
     expect(onIncarnation).toHaveBeenCalledExactlyOnceWith(incarnation);
     expect(setup.resize).toHaveBeenCalledWith(101, 27);
     expect(actions()).toContainEqual(expect.objectContaining({ type: "presence_subscribe", incarnation }));
+    expect(within(screen.getByRole("region", { name: "Terminal input control" })).getByText("Read only")).toBeTruthy();
     output("retained pane output");
     expect(screen.getByText("retained pane output")).toBeTruthy();
     act(() => setup.receiveInput?.("disallowed"));
@@ -148,8 +153,18 @@ describe.each([["Web", ShellSharedTerminal], ["Electron", DesktopSharedTerminal]
     const { actions, presence } = await attach(world);
     presence("owner", "shared");
     expect(await screen.findByText("Member pressed Enter")).toBeTruthy();
+    expect(screen.getByText("3 here")).toBeTruthy();
+    const roster = screen.getByRole("list", { name: "People in this terminal" });
+    expect(within(roster).getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+      expect.stringContaining("Member (you)Owner"), expect.stringContaining("Riley HartEditor"), expect.stringContaining("Sam OrtizViewer"),
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "People" }));
+    expect(await screen.findByRole("dialog", { name: "People in this terminal" })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "People in this terminal" }), { key: "Escape" });
     fireEvent.click(await screen.findByRole("button", { name: "Take control" }));
-    expect(await screen.findByRole("button", { name: "Hand back" })).toBeTruthy();
+    const control = await screen.findByRole("region", { name: "Terminal input control" });
+    expect(within(control).getByText("You have control. Editors are paused.")).toBeTruthy();
+    expect(within(control).getByRole("button", { name: "Hand back" })).toBeTruthy();
     expect(screen.getByText("Member pressed Enter")).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "Hand back" }));
     await screen.findByRole("button", { name: "Take control" });
@@ -180,8 +195,10 @@ it("types and pastes as an Editor only while live presence admits shared input",
   act(() => setup.receiveInput?.("editor input"));
   fireEvent.paste(screen.getByLabelText("Shared terminal output"), { clipboardData: { getData: () => "editor paste" } });
   presence("editor", "owner");
+  expect(within(screen.getByRole("region", { name: "Terminal input control" })).getByText("Owner has control. Your typing is paused.")).toBeTruthy();
   act(() => setup.receiveInput?.("paused input"));
   presence("viewer", "shared");
+  expect(within(screen.getByRole("region", { name: "Terminal input control" })).getByText("Read only")).toBeTruthy();
   act(() => setup.receiveInput?.("downgraded input"));
   output("shared screen");
   expect(actions().map((action) => action.type)).toEqual(["handshake", "presence_subscribe", "input_shared", "paste_shared"]);

@@ -27,10 +27,10 @@ export interface StudioSharedViewCallbacks {
   /** ENG-570: the terminal incarnation the view attached to; ignored when invalid or unchanged. */
   onTerminalBound(incarnation: string): void;
   /**
-   * WS-5: the view's own authority stream says the item is gone (denied, removed or not found). The surface drops the
-   * view, shows the unavailable state and stops re-checking this item.
+   * The view learned its access ended (its stream says so, or its first load was denied/not found; not a network blip):
+   * the gate hides the view at once and re-authorizes; a revoked answer is final (WS-5, ENG-767).
    */
-  onUnavailable?(): void;
+  onUnavailable(): void;
 }
 
 /** What both hosts provide around their tab panels (StudioSharedContext). */

@@ -42,9 +42,8 @@ interface SharedAuthorization {
   lastSeen: string | null;
   canRetry: boolean;
   retry: () => void;
-  /** The mounted view reported the item gone: no view, no further checks for this mount. */
-  ended: boolean;
-  end: () => void;
+  /** A fresh check (the view reported its access ended); never counts against Retry. */
+  recheck: () => void;
 }
 
 /** Re-authorizes on mount, on organization change, on invalidation and on Retry; never again once revoked. */
@@ -59,13 +58,13 @@ function useSharedAuthorization(host: StudioSharedHost, locator: StudioSharedLoc
   const [attempt, setAttempt] = useState(0);
   const [retries, setRetries] = useState(0);
   const [revoked, setRevoked] = useState(false);
-  const [ended, setEnded] = useState(false);
-  const end = useCallback(() => setEnded(true), []);
   const [answer, setAnswer] = useState<{ request: string; access: StudioSharedAccess } | null>(null);
   const request = `${organizationId ?? ""}|${invalidations}|${attempt}`;
+  // Stable, so the view callbacks built from it don't change on every render.
+  const recheck = useCallback(() => setAttempt((value) => value + 1), []);
 
   useEffect(() => {
-    if (revoked || ended || !organizationId) return;
+    if (revoked || !organizationId) return;
     const controller = new AbortController();
     void reauthorize({ ...locator, authorityGeneration: floor.current }, { organizationId, signal: controller.signal })
       .catch((): StudioSharedAccess => ({ status: "unavailable", reason: "offline" }))
@@ -82,13 +81,14 @@ function useSharedAuthorization(host: StudioSharedHost, locator: StudioSharedLoc
         setAnswer({ request, access: next });
       });
     return () => controller.abort();
-  }, [reauthorize, locator, organizationId, revoked, ended, request]);
+  }, [reauthorize, locator, organizationId, revoked, request]);
 
   return {
-    ready, organizationId, revoked, lastSeen, ended, end,
+    ready, organizationId, revoked, lastSeen,
     access: answer?.request === request ? answer.access : null,
     canRetry: retries < STUDIO_SHARED_MAX_RETRIES,
     retry: () => { setRetries((value) => value + 1); setAttempt((value) => value + 1); },
+    recheck,
   };
 }
 
@@ -112,19 +112,19 @@ function Offline({ lastSeen, canRetry, retry, close }: { lastSeen: string | null
 }
 
 /**
- * ENG-570: reports a terminal view's bound incarnation to the host once it is valid for the tab and new. WS-5: a view
- * whose own stream reports the item gone ends it here.
+ * The per-kind view's callbacks. ENG-570: reports a terminal view's bound incarnation to the host once it is valid for
+ * the tab and new. WS-5: onUnavailable re-checks access (the view hides while it does).
  */
-function useViewCallbacks(host: StudioSharedHost, tabId: string | undefined, locator: StudioSharedLocator, end: () => void): StudioSharedViewCallbacks {
+function useViewCallbacks(host: StudioSharedHost, tabId: string | undefined, locator: StudioSharedLocator, recheck: () => void): StudioSharedViewCallbacks {
   const { bindTerminalIncarnation } = host;
   return useMemo(() => ({
+    onUnavailable: recheck,
     onTerminalBound: (incarnation: string) => {
       if (!tabId || !bindTerminalIncarnation || incarnation === locator.terminalIncarnation) return;
       if (!studioSharedRef({ ...locator, terminalIncarnation: incarnation })) return;
       bindTerminalIncarnation(tabId, incarnation);
     },
-    onUnavailable: end,
-  }), [bindTerminalIncarnation, tabId, locator, end]);
+  }), [bindTerminalIncarnation, tabId, locator, recheck]);
 }
 
 /** One item's authorization and view; keyed by locator (incarnation aside), so nothing survives a change of item. */
@@ -137,8 +137,7 @@ function SharedItem({ host, tabId, locator: current, close }: { host: StudioShar
     return current.terminalIncarnation === undefined ? rest : { ...rest, terminalIncarnation: current.terminalIncarnation };
   }, [initial, current.terminalIncarnation]);
   const auth = useSharedAuthorization(host, initial);
-  const view = useViewCallbacks(host, tabId, locator, auth.end);
-  if (auth.ended) return <Unavailable close={close} />;
+  const view = useViewCallbacks(host, tabId, locator, auth.recheck);
   if (auth.revoked) return <Unavailable title="You no longer have access" description="The owner stopped sharing this with you, or changed who can see it." close={close} />;
   if (!auth.ready) return <Checking locator={locator} />;
   if (!auth.organizationId) return <Unavailable close={close} />;

@@ -132,11 +132,11 @@ function undiscoveredFreeOpenCode(): ProviderSettingsSnapshot {
   } as unknown as ProviderSettingsSnapshot;
 }
 
-function renderUndiscovered({ studioRoutes, guided, mutateResult = true }: { studioRoutes: boolean; guided: boolean; mutateResult?: boolean }) {
+function renderUndiscovered({ studioRoutes, guided, mutateResult = true, capabilitiesFail = false, capabilitiesPending = false }: { studioRoutes: boolean; guided: boolean; mutateResult?: boolean; capabilitiesFail?: boolean; capabilitiesPending?: boolean }) {
   const mutate = vi.fn().mockResolvedValue(mutateResult); const refresh = vi.fn().mockResolvedValue(undiscoveredFreeOpenCode());
-  const client = { capabilities: vi.fn().mockResolvedValue([{ harnessInstanceId: "harness_opencode", harness: "opencode", displayName: "OpenCode", installState: "installed", loginMethods: [], apiKeyProviders: ["openai"], install: false, uninstall: false, logs: false }]), start: vi.fn(), get: vi.fn(), cancel: vi.fn(), logs: vi.fn(), submitKey: vi.fn() };
+  const client = { capabilities: capabilitiesPending ? vi.fn(() => new Promise(() => undefined)) : capabilitiesFail ? vi.fn().mockRejectedValue(new Error("unavailable")) : vi.fn().mockResolvedValue([{ harnessInstanceId: "harness_opencode", harness: "opencode", displayName: "OpenCode", installState: "installed", loginMethods: [], apiKeyProviders: ["openai"], install: false, uninstall: false, logs: false }]), start: vi.fn(), get: vi.fn(), cancel: vi.fn(), logs: vi.fn(), submitKey: vi.fn() };
   render(<AgentsProvidersView studioRoutes={studioRoutes} snapshot={undiscoveredFreeOpenCode()} selectedHarnessId="harness_opencode" onSelectHarness={vi.fn()} onRefresh={vi.fn()}
-    onRefreshForConnection={refresh} onMutate={mutate} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} {...(guided ? { workflowClient: client as never } : {})} />);
+    onRefreshForConnection={refresh} onMutate={mutate} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} {...(guided || capabilitiesFail || capabilitiesPending ? { workflowClient: client as never } : {})} />);
   const row = screen.getByRole("button", { name: /^OpenCode/ });
   if (row.getAttribute("aria-expanded") !== "true") fireEvent.click(row);
   return { mutate, client };
@@ -147,6 +147,8 @@ it.each([
   { studioRoutes: false, guided: true }, { studioRoutes: true, guided: true },
 ])("turns on a saved-off free OpenCode route whose source isn't listed while it's off (%o)", async (mode) => {
   const { mutate, client } = renderUndiscovered(mode);
+  // Guided: the panel becomes the workflow panel once the capabilities load; click its Turn on, not the interim one.
+  if (mode.guided) await act(async () => { await client.capabilities.mock.results[0]?.value; });
   const turnOn = await screen.findByRole("button", { name: "Turn on" });
   expect(screen.queryByRole("button", { name: "Connect saved connection" })).toBeNull();
   expect(screen.queryByText(/Saved connection unavailable/)).toBeNull();
@@ -166,4 +168,16 @@ it("shows the free card while off, and the connection choices only after Turn on
   await act(async () => { fireEvent.click(turnOn); });
   await waitFor(() => expect(screen.getByText("Changes were not saved. Refresh and try again.")).toBeInTheDocument());
   expect(screen.getByText(/Own account/)).toBeInTheDocument();
+});
+
+// #14d on d2252d91a2 (Electron, QA Laptop): Electron passes a workflow client, and the Laptop's capabilities read
+// failed, so the permission stayed unknown and Turn on was hidden behind it. Turn on only sends set_harness_enabled,
+// which needs no workflow; only an explicit forbidden hides it.
+it.each([{ capabilitiesFail: true }, { capabilitiesPending: true }])("offers Turn on when the workflow capabilities can't be read (%o)", async (failure) => {
+  const { mutate } = renderUndiscovered({ studioRoutes: true, guided: false, ...failure });
+  expect(await screen.findByText("Free models · no sign-in needed")).toBeInTheDocument();
+  const turnOn = await screen.findByRole("button", { name: "Turn on" });
+  await waitFor(() => expect(turnOn).toBeEnabled());
+  fireEvent.click(turnOn);
+  await waitFor(() => expect(mutate).toHaveBeenCalledExactlyOnceWith({ type: "set_harness_enabled", harnessInstanceId: "harness_opencode", enabled: true }));
 });

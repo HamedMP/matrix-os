@@ -52,8 +52,7 @@ async function startEditing(queued = turn) {
   render(<CanonicalChatWorkspace client={client} projectId="matrix-os" initialChatId={snapshot.chat.id}
     initialView="conversation" active catalog={providerCatalog} />);
   const editor = await screen.findByRole("textbox", { name: "Reply to chat" });
-  fireEvent.pointerDown(screen.getByRole("button", { name: "More actions for Original request" }), { button: 0, ctrlKey: false });
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Edit Original request" }));
+  fireEvent.click(within(screen.getByText("Original request").closest("li")!).getByRole("button", { name: "Edit queued message" }));
   await waitFor(() => expect(editor.textContent).toBe("Original request"));
   return { client, editor, preview };
 }
