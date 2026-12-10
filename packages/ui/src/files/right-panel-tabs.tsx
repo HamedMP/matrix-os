@@ -105,7 +105,7 @@ function ProjectRootGate({ state, children }: { state: ProjectFilesRoot; childre
   return (
     <div role="status" className="flex items-center gap-2 p-4 text-[12px]">
       <span className="opacity-60">Couldn't find the project's files.</span>
-      <Button variant="ghost" size="sm" onClick={state.retry}>Retry</Button>
+      <Button tone="studio" variant="ghost" size="sm" onClick={state.retry}>Retry</Button>
     </div>
   );
 }
