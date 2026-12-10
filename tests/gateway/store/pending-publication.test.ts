@@ -112,6 +112,12 @@ function gateway(retryMs = 20): Hono {
   });
   return app;
 }
+/**
+ * A first background retry far past any test, for tests whose own request asks for the decision.
+ * The background retry holds the app while it decides, and a request that arrives right then is
+ * `busy` (429) by design, so with a short retry those tests failed whenever the two met.
+ */
+const OWN_REQUEST_DECIDES = 60_000;
 const post = (app: Hono, path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 const uninstall = (app: Hono) => app.request("/api/store/installed/garden", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "uninstall", data: "keep" }) });
 const readJob = async (app: Hono, id: string) => StoreInstallJobSchema.parse(await (await app.request(`/api/store/installs/${id}`)).json());
@@ -225,7 +231,7 @@ describe.skipIf(process.platform !== "linux")("a pending publication and the own
   it("an update whose commit result is unknown (no job waits for it) is decided by the uninstall that needs the answer", async () => {
     await release(V1, committing, false);
     await expect(release(V2, lostAcknowledgement(), true)).rejects.toBeInstanceOf(StoreCommitPendingError);
-    const app = gateway();
+    const app = gateway(OWN_REQUEST_DECIDES);
     await runtime!.ready;
     expect(await checkpoints()).toEqual(["garden.json"]);
     expect((await uninstall(app)).status).toBe(429);
@@ -242,10 +248,10 @@ describe.skipIf(process.platform !== "linux")("an update whose commit result is 
   const update = (app: Hono) => post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false });
   const page = () => readFile(join(homePath, "apps/garden/index.html"), "utf8");
   /** v1 is installed; the update to v2 published its files and nobody can say whether its tables committed. */
-  async function updatedWithoutAnAnswer(): Promise<Hono> {
+  async function updatedWithoutAnAnswer(retryMs?: number): Promise<Hono> {
     await release(V1, committing, false);
     served = { versionId: V2, version: "1.1.0" };
-    const app = gateway();
+    const app = gateway(retryMs);
     await runtime!.ready;
     const first = await update(app);
     expect(first.status).toBe(503);
@@ -266,7 +272,7 @@ describe.skipIf(process.platform !== "linux")("an update whose commit result is 
   });
 
   it("the retry asks the database itself: success once the commit is confirmed", async () => {
-    const app = await updatedWithoutAnAnswer();
+    const app = await updatedWithoutAnAnswer(OWN_REQUEST_DECIDES);
     answer.committed = true;
     const retry = await update(app);
     expect(retry.status).toBe(200);
@@ -276,7 +282,7 @@ describe.skipIf(process.platform !== "linux")("an update whose commit result is 
   });
 
   it("when the database says it never committed, the retry is not a success for the version that was taken back", async () => {
-    const app = await updatedWithoutAnAnswer();
+    const app = await updatedWithoutAnAnswer(OWN_REQUEST_DECIDES);
     answer.committed = false;
     // The decision puts v1 back; the same request then runs the update again, whose tables do
     // not commit either (this database never does): a definite failure, with v1 in place.
@@ -297,7 +303,7 @@ describe.skipIf(process.platform !== "linux")("an update whose commit result is 
   // with the live release, found them equal and dropped the row: "up to date", while recovery
   // could still take that version back.
   it("stays in the list of updates, marked as waiting, until it is decided", async () => {
-    const app = await updatedWithoutAnAnswer();
+    const app = await updatedWithoutAnAnswer(OWN_REQUEST_DECIDES);
     expect(await updates(app)).toEqual({ items: [{ slug: "garden", name: "Garden Planner", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [], pending: true }] });
     // A client from before the mark (r10 P1-2 skew) gets the row as it read rows then.
     const first = await (await app.request("/api/store/updates")).json();
