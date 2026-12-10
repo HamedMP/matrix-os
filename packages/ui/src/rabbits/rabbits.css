@@ -301,6 +301,18 @@
 .matrix-hatch-options button[aria-checked="true"] { background: var(--secondary); border-color: var(--foreground); }
 .matrix-hatch-skill-bars { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
 .matrix-hatch-skill-bars li { display: flex; justify-content: space-between; }
+.matrix-hatch-explainer { display: grid; gap: 12px; font-size: 13px; }
+.matrix-hatch-explainer h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.matrix-hatch-explainer-path > span { color: var(--muted-foreground); font-size: 10px; text-transform: uppercase; }
+.matrix-hatch-explainer-path ol { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 0; padding: 0; list-style: none; }
+.matrix-hatch-explainer-path li { display: flex; align-items: center; gap: 8px; flex: 1 0 80px; }
+.matrix-hatch-explainer-path li svg.lucide-arrow-right { flex: none; color: var(--muted-foreground); }
+.matrix-hatch-explainer-path li > span {
+  display: grid; flex: 1; justify-items: center; min-width: 0; padding: 8px; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--muted); color: var(--muted-foreground); text-align: center;
+}
+.matrix-hatch-explainer-path[data-matrix] li > span { background: color-mix(in srgb, var(--studio-status-info, var(--ring)) 12%, var(--background)); color: var(--foreground); }
+.matrix-hatch-explainer-path[data-matrix] li:last-child > span { background: color-mix(in srgb, var(--studio-status-done, var(--success, var(--ring))) 16%, var(--background)); }
 .matrix-hatch-advanced { padding: 10px 14px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; }
 .matrix-hatch-advanced summary { cursor: pointer; }
 .matrix-hatch-advanced summary span { margin-left: 8px; color: var(--muted-foreground); }

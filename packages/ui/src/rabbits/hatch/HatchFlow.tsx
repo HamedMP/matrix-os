@@ -3,6 +3,7 @@ import { DEFAULT_RABBIT_SLIDERS, HATCH_STEPS, compileRabbitInstructions, type Ha
 import type { RabbitsClient } from "../rabbits-client.js";
 import { useHatchDraft } from "../use-hatch-draft.js";
 import { Button } from "../../Button.js";
+import { HowToHatch } from "../HowToHatch.js";
 import { RabbitStudioPresentation } from "../studio-rabbit-navigation.js";
 import { EggAnimation } from "./EggAnimation.js";
 import { prefersReducedMotion } from "./motion.js";
@@ -160,6 +161,7 @@ export function HatchFlow({ client, onHatched, onCancel, templateId, templates =
           <fieldset className="matrix-hatch-fields" disabled={!hatch.ready || hatch.hatching || hatch.claimed || hatch.hasConflict}>
             <StepBody hatch={hatch} rabbits={rabbits} templateShortcuts={templateShortcuts} />
           </fieldset>
+          {hatch.ready && hatch.step === "purpose" && !hatch.payload.purpose?.trim() ? <HowToHatch /> : null}
           {hatch.hasConflict ? <div className="matrix-rabbits-stale" role="alert">
             These fields changed in another window. Choose which edits to keep.
             <button type="button" onClick={() => hatch.resolveConflict("mine")}>Use mine</button>
