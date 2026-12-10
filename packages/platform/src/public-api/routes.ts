@@ -41,6 +41,7 @@ function failure(c: Context, code: Exclude<AppOsErrorCode, 'approval_required'>)
 type PlatformCall = (userId: string, input: unknown, flags: Readonly<Record<StudioV2Flag, boolean>>, computers: readonly string[] | null) => Promise<AppOsCallReply>;
 
 export interface PlatformPublicApiDeps {
+  appOrigin?: string;
   db: PlatformDB;
   clerkAuth?: ClerkAuth;
   platformJwtSecret: string;
@@ -73,9 +74,17 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
       return { ok: true, result: await listOwnerComputersPage(deps.db, userId, { ...parsed, slots: computers }) };
     },
     'computers.get': async (userId, input, _flags, computers) => {
-      const { computer } = APP_OS_OPERATIONS['computers.get'].input.parse(input);
+      const { computer, includeShareBaseUrl } = APP_OS_OPERATIONS['computers.get'].input.parse(input);
       const found = await getOwnerComputer(deps.db, userId, computer, computers);
-      return found ? { ok: true, result: found } : appOsFailure('not_found');
+      if (!found) return appOsFailure('not_found');
+      if (includeShareBaseUrl && deps.appOrigin && URL.canParse(deps.appOrigin)) {
+        const base = new URL(deps.appOrigin);
+        if (base.protocol === 'https:') {
+          const shareBaseUrl = new URL(`/shared/chat/${found.handle}/${found.runtimeSlot}/`, base.origin).href;
+          return { ok: true, result: { ...found, shareBaseUrl } };
+        }
+      }
+      return { ok: true, result: found };
     },
     // Admin tokens can list and revoke (spec 2773 22.2); none can create a token.
     'tokens.list': async (userId) => {
