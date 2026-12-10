@@ -39,6 +39,7 @@ import type { AgentsProvidersViewProps, ProviderSettingsMutationIntent } from ".
 import { selectedHarness } from "./utils.js";
 import {legacyClaudeNativeConnection} from "./legacy-claude-connection.js";
 import {useNativeObservationClock} from "./use-native-observation-clock.js";
+import { useInSettingsFrame, useSettingsSubpage } from "../settings/subpage.js";
 
 export type { AgentsProvidersViewProps, ProviderSettingsMutationIntent } from "./types.js";
 
@@ -106,6 +107,9 @@ function VerifiedAgentsProvidersView({
   };
   // Figma 93.7 'All harnesses' (t14m): a sub-view like Accounts; focus moves to its back link and returns to the opener.
   const [harnessesPage, setHarnessesPage] = useState(false);
+  // Figma 93.7 'Settings / Harnesses': inside the Settings frame the breadcrumb names this sub-view and leads back.
+  const inFrame = useInSettingsFrame();
+  useSettingsSubpage(harnessesPage ? { label: "Harnesses", onBack: () => setHarnessesPage(false) } : null);
   const harnessesButton = useRef<HTMLButtonElement>(null);
   const harnessesBack = useRef<HTMLButtonElement>(null);
   const harnessesOpened = useRef(false);
@@ -349,7 +353,7 @@ function VerifiedAgentsProvidersView({
           }
         } : undefined}>
         {/* Its own row, so the workspace grid doesn't stretch the back link to full width (QA 64d1d1defe). */}
-        {harnessesPage ? <div className="matrix-ap-subview-head">
+        {harnessesPage && !inFrame ? <div className="matrix-ap-subview-head">
           <Button ref={harnessesBack} tone="studio" size="sm" variant="ghost" className="matrix-ap-accounts-back" aria-label="Back to agents and providers"
             onClick={() => setHarnessesPage(false)}><ArrowLeft size={14} aria-hidden />Agents &amp; providers</Button>
         </div> : null}

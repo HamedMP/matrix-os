@@ -40,6 +40,10 @@
   border-bottom: 1px solid var(--border, #e4e4e4);
 }
 .mx-settings-breadcrumb__current { color: var(--foreground, #1a1a1a); }
+/* A sub-view's 'Settings' crumb leads back to its page (Figma 93.7 'Settings / Harnesses'): reads as the crumb. */
+.mx-settings-breadcrumb__back { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; border-radius: 3px; }
+.mx-settings-breadcrumb__back:hover { color: var(--foreground, #1a1a1a); text-decoration: underline; }
+.mx-settings-breadcrumb__back:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--ring, #1a1a1a)); outline-offset: 2px; }
 /* Web Studio sidebar slot Settings portals its nav into (Figma 3g.1). */
 .st-settings-slot { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
 /* The covered tabs keep their own z-indexes (Chat's sidebar is z-20) under the Settings page. */
