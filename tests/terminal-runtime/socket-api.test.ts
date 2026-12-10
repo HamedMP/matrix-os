@@ -78,6 +78,7 @@ describe("terminal runtime Unix socket API", () => {
     const tab = {
       id: "tt_0123456789abcdef0123456789abcdef",
       workspaceId: workspace.id,
+      incarnation: `ti_${"1".repeat(32)}`,
       name: "main",
       cwd: "",
       status: "running" as const,
@@ -124,6 +125,7 @@ describe("terminal runtime Unix socket API", () => {
             placement: input.placement ?? "active",
             lastSeenSeq: input.lastSeenSeq ?? null,
             pinned: input.pinned ?? false,
+            themeOverrideId: input.themeOverrideId ?? undefined,
           },
         }),
       },
@@ -180,8 +182,8 @@ describe("terminal runtime Unix socket API", () => {
     expect(streamedSnapshot.presentationRevision).toBe(7);
     await expect(client.updateTabUiState(
       { workspaceId: workspace.id, tabId: created.id },
-      { pinned: true, baseRevision: created.revision },
-    )).resolves.toMatchObject({ uiState: { pinned: true } });
+      { pinned: true, themeOverrideId: "paper", baseRevision: created.revision, expectedIncarnation: created.incarnation },
+    )).resolves.toMatchObject({ uiState: { pinned: true, themeOverrideId: "paper" } });
 
     await server.close();
   });

@@ -317,7 +317,9 @@ a.agents-ci-name:hover { text-decoration: underline; text-underline-offset: 2px;
 .agents-running-sources { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 20px 24px 16px; }
 .agents-running-sources h2 { font-size: 18px; font-weight: 600; }
 .agents-running-sources [role="group"] { display: flex; flex-wrap: wrap; gap: 8px; }
-.agents-running-sources button { height: auto; padding: 0; }
+.agents-running-sources [role="group"] button { height: auto; padding: 0; }
+.agents-running-swarm-caption { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; min-width: 0; color: var(--studio-text-muted); font: var(--studio-text-caption); }
+.agents-running-swarm-caption > span:first-child { overflow-wrap: anywhere; }
 .agents-running-chat-list, .agents-running-browsers { padding-inline: var(--agents-gutter); }
 .agents-running-chat { display: flex; align-items: baseline; gap: 8px; padding-block: 5px; font-size: 13px; }
 .agents-running-chat span { color: var(--studio-text-faint); }

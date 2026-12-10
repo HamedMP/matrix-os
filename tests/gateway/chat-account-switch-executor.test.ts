@@ -131,7 +131,7 @@ describe("definite refusals create no run", () => {
     ["a personal subscription labelled as an API key", { mode: "handoff", targetHarness: "claude", accountRef: "owner_claude_profile", accountKind: "api_key" }],
     ["a model the destination does not offer", { mode: "switch", model: "gpt-5.6-sol", fromHarness: "codex", targetHarness: "pi" }],
     ["another session", { mode: "handoff", sessionRef: "chat:chat_source/run_other" }],
-    ["the source account itself", { mode: "handoff", targetHarness: "codex", accountRef: "owner_openai_profile", accountKind: "personal_subscription" }],
+    ["the source account itself", { mode: "handoff", targetHarness: "codex", accountRef: "owner_codex", accountKind: "personal_subscription" }],
   ] as const)("refuses %s", async (_case, fields) => {
     const source = await limitedRun();
     const execute = createChatAccountSwitchExecutor(deps(), world.owner, source);

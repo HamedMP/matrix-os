@@ -1,8 +1,10 @@
 import { CollaborativeAppParticipantSchema, CollaborationIdSchema, CollaborationRevisionSchema, CollaborationSafeErrorCodeSchema, MAX_APP_DATABASE_REQUEST_BYTES } from "@matrix-os/contracts";
+import { isPersonalAppWriteAction } from "@matrix-os/contracts/app-data";
 import { z } from "zod/v4";
 
 export const NATIVE_APP_COLLABORATION_CHANNEL = "native-app:collaboration";
-const ActionSchema = z.object({ action: z.string().min(1).max(64) }).passthrough();
+const ActionSchema = z.object({ action: z.string().min(1).max(64) }).passthrough()
+  .refine(({ action }) => !isPersonalAppWriteAction(action));
 export const NativeAppCollaborationRequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("state") }),
   z.strictObject({ kind: z.literal("query"), action: ActionSchema }),

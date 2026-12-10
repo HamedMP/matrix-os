@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
 import {
   AgentAccessSettings, AgentBrowserPanel, ApprovalCard, BrowserHandoffCard, BrowserRunsView, ChatBrowserRuns, CHANGED_REQUEST_COPY,
-  LIVE_VIEW_UNAVAILABLE, RunCard, browserRunsEnabled, bindBrowserRunNavigation, consumeRequestedBrowserUrl, createBrowserRunsFixtureClient, declareBrowserRunWindow, studioBrowserRunNavigation, useBrowserRunNavigation, useFocusedBrowserRun, useRequestedBrowserUrl, useRunActions,
+  LIVE_VIEW_UNAVAILABLE, RunCard, browserRunsEnabled, bindBrowserRunNavigation, consumeRequestedBrowserUrl, createBrowserRunsFixtureClient, dismissBrowserNotice, useBrowserNotice, declareBrowserRunWindow, studioBrowserRunNavigation, useBrowserRunNavigation, useFocusedBrowserRun, useRequestedBrowserUrl, useRunActions,
 } from "../../../packages/ui/src/browser-runs/index.js";
 import { BrowserApp } from "../../../packages/ui/src/browser-app/BrowserApp.js";
 import { studioHost } from "../../../packages/ui/src/studio/registry/studio-host.js";
@@ -204,6 +204,78 @@ describe("Greptile on b22e9f6f2a", () => {
     const after = renderHook(() => useRequestedBrowserUrl());
     expect(after.result.current).toBeNull();
     after.unmount();
+  });
+
+  // Fault: a stale Open in Browser request lingers past its TTL and hijacks a later Browser open, or opens on the wrong computer when the run's computer is offline.
+  it("expires stale Open in Browser URL requests after 10s and skips offline/missing computers without falling back", async () => {
+    vi.useFakeTimers();
+    try {
+      const run = { runId: "run_3f2a9c1e-0000-4000-8000-000000000001", computerId: "computer:offline-box" } as BrowserRun;
+      const openTab = vi.spyOn(studioHost.host, "openTab");
+      const urlHook = renderHook(() => useRequestedBrowserUrl());
+      act(() => studioBrowserRunNavigation.openInBrowser!("https://example.com/stale", run));
+      expect(urlHook.result.current?.url).toBe("https://example.com/stale");
+      act(() => { vi.advanceTimersByTime(10_001); });
+      expect(urlHook.result.current).toBeNull();
+      urlHook.unmount();
+
+      act(() => studioBrowserRunNavigation.openInBrowser!("https://example.com/wrong-computer", run));
+      openTab.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
+    render(
+      <BrowserApp
+        platform="electron"
+        computers={[
+          { id: "computer:primary", name: "Main computer", kind: "cloud", status: "online", streamed: false },
+          { id: "computer:offline-box", name: "Offline box", kind: "cloud", status: "offline", streamed: false },
+        ]}
+        renderPage={(tab) => <div data-testid="page-url">{tab.url}</div>}
+      />,
+    );
+    await waitFor(() => {
+      const check = renderHook(() => useRequestedBrowserUrl());
+      const value = check.result.current;
+      check.unmount();
+      expect(value).toBeNull();
+    });
+    expect(screen.queryByText("https://example.com/wrong-computer")).toBeNull();
+  });
+
+  // ui-review on 0868ec9b56: a dropped Open in Browser request left the Browser on its current page with no reason.
+  it("says why an Open in Browser page didn't open: offline, missing or not streamed here", async () => {
+    const cases: { computerId: string; platform: "electron" | "web"; notice: string }[] = [
+      { computerId: "computer:offline-box", platform: "electron", notice: "Offline box is offline, so the page didn't open." },
+      { computerId: "computer:gone-box", platform: "electron", notice: "That computer isn't available, so the page didn't open." },
+      { computerId: "computer:routed-box", platform: "web", notice: "Routed box can't stream pages to the web, so the page didn't open." },
+    ];
+    for (const { computerId, platform, notice } of cases) {
+      const openTab = vi.spyOn(studioHost.host, "openTab");
+      act(() => studioBrowserRunNavigation.openInBrowser!("https://example.com/booking/confirmed", { runId: "run_3f2a9c1e-0000-4000-8000-000000000001", computerId } as BrowserRun));
+      openTab.mockRestore();
+      const notices = renderHook(() => useBrowserNotice());
+      render(
+        <BrowserApp
+          platform={platform}
+          computers={[
+            { id: "computer:primary", name: "Main computer", kind: "cloud", status: "online", streamed: true },
+            { id: "computer:offline-box", name: "Offline box", kind: "cloud", status: "offline", streamed: false },
+            { id: "computer:routed-box", name: "Routed box", kind: "cloud", status: "online", streamed: false },
+          ]}
+          renderStreamed={() => null}
+          renderPage={(tab) => <div data-testid="page-url">{tab.url}</div>}
+        />,
+      );
+      await waitFor(() => expect(notices.result.current?.message).toBe(notice));
+      const shown = notices.result.current!.seq;
+      expect(screen.queryByText("https://example.com/booking/confirmed")).toBeNull();
+      // One notice per dropped request: nothing republishes it once the request is consumed.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+      expect(notices.result.current?.seq).toBe(shown);
+      act(() => dismissBrowserNotice(shown));
+      cleanup();
+    }
   });
 
   // Fault: Take control opens a Browser that can't show the agent's window yet (WS-9 not wired), a dead end.

@@ -1,5 +1,5 @@
 import { invalidateDesktopProviderCatalog, invalidateDesktopChatgptPlanCatalog } from "../chat/provider-catalog-invalidation";
-import { computerCardName, createHarnessHomeClient, isHostedMainComputer, setHarnessPathAndRefresh, ThisComputerCard, type ProviderSettingsMutationIntent } from "@matrix-os/ui";
+import { computerCardId, computerCardName, createHarnessHomeClient, isHostedMainComputer, setHarnessPathAndRefresh, ThisComputerCard, type ProviderSettingsMutationIntent } from "@matrix-os/ui";
 import { desktopPrivateNetworkClient } from "./sections/PrivateNetworkSection";
 import type { ProviderSettingsSnapshot, ProviderWorkflow } from "@matrix-os/contracts";
 import {
@@ -10,11 +10,12 @@ import {
   useProviderSettingsController,
 } from "@matrix-os/ui";
 import "@matrix-os/ui/agents-providers.css";
-import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ComputerBindingContext, computerBindingKey, useComputerBinding, useComputerClient, type ComputerBinding } from "@matrix-os/ui/computers";
-import { createBoundProviderSettingsTransport, withHarnessDiscovery, type ValidatedSettingsTransport } from "@matrix-os/ui/provider-settings-transport";
+import { createBoundProviderSettingsTransport, createHarnessDiscoveryState, withHarnessDiscovery, type ValidatedSettingsTransport } from "@matrix-os/ui/provider-settings-transport";
 import type { ApiClient } from "../../lib/api";
 import { useConnection } from "../../stores/connection";
+import { useRuntimeComputers } from "../../stores/runtime-computers";
 import { useStudioTarget } from "../studio/studio-actions";
 import { localComputerLabel } from "@matrix-os/ui/studio";
 import { Button } from "../../design/primitives";
@@ -96,6 +97,7 @@ function ConnectedAgentsProvidersAdapter({
   identityKey,
   platformHost,
   runtimeSlot,
+  selection,
   automaticCreditRefreshEnabled,
 }: {
   binding?: ComputerBinding;
@@ -107,15 +109,20 @@ function ConnectedAgentsProvidersAdapter({
   identityKey: string;
   platformHost: string;
   runtimeSlot: string;
+  /** The Studio selection (#14d): a dependency, so a change rebuilds the scoped clients and re-reads capabilities. */
+  selection: string;
   automaticCreditRefreshEnabled: boolean;
 }) {
   const runtimeApi = useMemo(() => api.forRuntime(runtimeSlot), [api, runtimeSlot]);
   const privateNetwork = useMemo(() => desktopPrivateNetworkClient(runtimeApi), [runtimeApi]);
   const harnessHome = useMemo(() => (binding ? createHarnessHomeClient(binding) : null), [binding]);
+  // Lead #14d: the card names the computer shown (inventory label), never 'This computer' for a remote one.
+  const runtimeLabel = useRuntimeComputers((state) => state.computers.find((computer) => computer.runtimeSlot === runtimeSlot)?.label ?? null);
   // Lead #24e: harness discovery (CLI probes) only while All harnesses is open.
-  const harnessDiscovery = useRef(false);
-  const transport = useMemo(() => boundClient ? withHarnessDiscovery(boundClient, harnessDiscovery)
-    : createDesktopProviderSettingsTransport(runtimeApi), [boundClient, runtimeApi]);
+  const [harnessDiscovery] = useState(createHarnessDiscoveryState);
+  const transport = useMemo(() => withHarnessDiscovery(
+    boundClient ?? createDesktopProviderSettingsTransport(runtimeApi), harnessDiscovery.isOpen,
+  ), [boundClient, runtimeApi, harnessDiscovery]);
   const speechClient = useMemo(() => createBrowserSpeechClient({ baseUrl: platformHost, runtimeSlot }), [platformHost, runtimeSlot]);
   const onCatalogChanged = useCallback((intent?: ProviderSettingsMutationIntent, snapshot?: ProviderSettingsSnapshot, receipt?: ProviderWorkflow) => {
     invalidateDesktopProviderCatalog(identityKey, intent, snapshot, receipt);
@@ -126,7 +133,10 @@ function ConnectedAgentsProvidersAdapter({
   const [actionError, setActionError] = useState<string | null>(null);
   const checkoutLifetime = useRef<AbortController | null>(null);
   const synchronizedInitialSnapshot = useRef(false);
-  useEffect(() => {
+  // A layout effect (#14d): React runs the child view's effects before this component's passive effects, so a lifetime
+  // set in useEffect didn't exist yet when the view's mount-time capability read ran, which refused it for good.
+  // Layout effects all run before any passive effect.
+  useLayoutEffect(() => {
     const lifetime = new AbortController();
     checkoutLifetime.current = lifetime;
     return () => {
@@ -140,7 +150,9 @@ function ConnectedAgentsProvidersAdapter({
       && !binding?.signal.aborted
       && desktopProviderIdentityKey(useConnection.getState()) === identityKey
       && (!studioRoutes || usesConnectedComputer(useStudioTarget.getState().selection, runtimeSlot)),
-    [binding, identityKey, studioRoutes, runtimeSlot],
+    // `selection` (#14d): a reply dropped while the selection still named the pre-switch computer is re-read once the
+    // selection catches up, because the clients built on this check are rebuilt.
+    [binding, identityKey, studioRoutes, runtimeSlot, selection],
   );
   useEffect(() => {
     // A snapshot shown from an earlier open is not authoritative yet; wait for this open's read.
@@ -222,7 +234,8 @@ function ConnectedAgentsProvidersAdapter({
         api={runtimeApi} authGeneration={authGeneration} runtimeSlot={runtimeSlot} isIdentityCurrent={isIdentityCurrent} /></Suspense>}
       studioComputer={studioRoutes && <ThisComputerCard key={`${runtimeSlot}:${authGeneration}`} privateNetwork={privateNetwork} harnessHome={harnessHome}
         hosted={isHostedMainComputer({ local: binding?.kind === "local-node", runtimeSlot })}
-        name={computerCardName({ local: binding?.kind === "local-node", runtimeSlot, platform: navigator.platform })} />}
+        computerId={computerCardId({ local: binding?.kind === "local-node", runtimeSlot })}
+        name={computerCardName({ local: binding?.kind === "local-node", runtimeSlot, label: runtimeLabel, platform: navigator.platform })} />}
       snapshot={controller.snapshot}
       discoveryPending={controller.discoveryPending}
       capabilityRefreshRevision={controller.capabilityRefreshRevision}
@@ -231,7 +244,7 @@ function ConnectedAgentsProvidersAdapter({
       busy={controller.busy}
       error={controller.error ?? actionError}
       onSelectHarness={controller.onSelectHarness}
-      onHarnessesOpen={(open) => { harnessDiscovery.current = open; if (open) void controller.refresh(); }}
+      onHarnessesOpen={(open) => { harnessDiscovery.setOpen(open); if (open) void controller.refresh(); }}
       onRefresh={() => {
         setActionError(null);
         void controller.refresh();
@@ -327,6 +340,7 @@ export default function AgentsProvidersAdapter({ automaticCreditRefreshEnabled =
       identityKey={identityKey}
       platformHost={platformHost}
       runtimeSlot={runtimeSlot}
+      selection={selection}
       automaticCreditRefreshEnabled={automaticCreditRefreshEnabled}
     />
   );

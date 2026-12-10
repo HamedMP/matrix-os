@@ -40,6 +40,10 @@
   border-bottom: 1px solid var(--border, #e4e4e4);
 }
 .mx-settings-breadcrumb__current { color: var(--foreground, #1a1a1a); }
+/* A sub-view's 'Settings' crumb leads back to its page (Figma 93.7 'Settings / Harnesses'): reads as the crumb. */
+.mx-settings-breadcrumb__back { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; border-radius: 3px; }
+.mx-settings-breadcrumb__back:hover { color: var(--foreground, #1a1a1a); text-decoration: underline; }
+.mx-settings-breadcrumb__back:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--ring, #1a1a1a)); outline-offset: 2px; }
 /* Web Studio sidebar slot Settings portals its nav into (Figma 3g.1). */
 .st-settings-slot { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
 /* The covered tabs keep their own z-indexes (Chat's sidebar is z-20) under the Settings page. */
@@ -78,6 +82,8 @@
 .mx-settings-card__description { margin: 2px 0 0; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
 .mx-settings-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 16px; border-top: 1px solid var(--border, #e4e4e4); }
 .mx-settings-card__body > .mx-settings-row:first-child { border-top: 0; }
+/* A card's status line (save/refresh messages): padded like a row, quieter text. */
+.mx-settings-row__note { margin: 0; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
 .mx-settings-row__text { display: flex; flex-direction: column; min-width: 0; }
 .mx-settings-row__label { font-weight: 500; }
 .mx-settings-row__description { font-size: 12px; color: var(--muted-foreground, #6b6b6b); }

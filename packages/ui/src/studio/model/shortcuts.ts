@@ -14,9 +14,10 @@ export const STUDIO_CORE_SHORTCUTS: readonly ShortcutEntry[] = [
   { id: "studio.sidebar", title: "Toggle sidebar", group: "General", shortcut: "Mod+B", otherShortcut: "Ctrl+Shift+B" },
   { id: "studio.right-panel", title: "Toggle right panel", group: "General", shortcut: "Mod+Alt+B" },
   { id: "studio.sheet", title: "Shortcut sheet", group: "General", shortcut: "?" },
-  { id: "studio.view-desktop", title: "Switch to Desktop", group: "General", shortcut: "Ctrl+Meta+1" },
-  { id: "studio.view-canvas", title: "Switch to Canvas", group: "General", shortcut: "Ctrl+Meta+2" },
-  { id: "studio.view-studio", title: "Switch to Studio", group: "General", shortcut: "Ctrl+Meta+3" },
+  // Live-only (not in Figma 3b.12): listed after Figma's groups.
+  { id: "studio.view-desktop", title: "Switch to Desktop", group: "Views", shortcut: "Ctrl+Meta+1" },
+  { id: "studio.view-canvas", title: "Switch to Canvas", group: "Views", shortcut: "Ctrl+Meta+2" },
+  { id: "studio.view-studio", title: "Switch to Studio", group: "Views", shortcut: "Ctrl+Meta+3" },
   { id: "studio.new-terminal", title: "New terminal", group: "Tabs", shortcut: "Mod+T" },
   { id: "studio.tab-close", title: "Close tab", group: "Tabs", shortcut: "Mod+W" },
   { id: "studio.tab-n", title: "Go to tab 1–9", group: "Tabs", shortcut: "Mod+1" },
@@ -155,10 +156,28 @@ export function shortcutEntries(commands: readonly StudioCommand[], query = "", 
   return q ? all.filter((entry) => entry.title.toLowerCase().includes(q) || entry.group.toLowerCase().includes(q)) : all;
 }
 
+/** Figma 3b.12's groups, in its order; any other group (Views, Matrix, Brain…) follows in first-seen order. */
+export const FIGMA_SHORTCUT_GROUPS: readonly string[] = ["General", "Attention", "Tabs", "Chat", "Terminal panes", "Computers"];
+
 export function groupShortcuts(entries: readonly ShortcutEntry[]): Array<{ group: string; entries: ShortcutEntry[] }> {
   const groups = new Map<string, ShortcutEntry[]>();
   for (const entry of entries) groups.set(entry.group, [...(groups.get(entry.group) ?? []), entry]);
-  return [...groups.entries()].map(([group, list]) => ({ group, entries: list }));
+  const rank = (group: string) => { const index = FIGMA_SHORTCUT_GROUPS.indexOf(group); return index < 0 ? FIGMA_SHORTCUT_GROUPS.length : index; };
+  // Array sort is stable, so groups outside Figma's keep their first-seen order.
+  return [...groups.entries()].map(([group, list]) => ({ group, entries: list })).sort((a, b) => rank(a.group) - rank(b.group));
+}
+
+/** A key the host binds outside the registry (Electron's Settings ⌘, from its own catalog), placed after `after`. */
+export type HostShortcut = ShortcutEntry & { after?: string };
+
+/** Inserts each host key after the entry it names (else at the end), so the sheet keeps Figma's row order. */
+export function withHostShortcuts(entries: readonly ShortcutEntry[], host: readonly HostShortcut[]): ShortcutEntry[] {
+  const merged = [...entries];
+  for (const { after, ...entry } of host) {
+    const index = after ? merged.findIndex((existing) => existing.id === after) : -1;
+    merged.splice(index < 0 ? merged.length : index + 1, 0, entry);
+  }
+  return merged;
 }
 
 /** `?` opens the sheet only outside text inputs. */

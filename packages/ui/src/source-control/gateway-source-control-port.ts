@@ -1,5 +1,7 @@
-import { StudioSourceControlGatewayError, type StudioSourceControlGateway } from "@matrix-os/client";
+import { StudioSourceControlGatewayError, type StudioSourceControlGateway, type StudioSourceControlProject } from "@matrix-os/client";
+import { z } from "zod/v4";
 import {
+  isHomeRelativeFolderPath,
   StudioSourceControlCommitResponseSchema,
   StudioSourceControlCreatePullRequestResponseSchema,
   StudioSourceControlPullRequestResponseSchema,
@@ -7,6 +9,7 @@ import {
   StudioSourceControlErrorCodeSchema,
   StudioSourceControlCommitMessageResponseSchema,
   StudioSourceControlDraftAgentResponseSchema,
+  StudioSourceControlProjectQuerySchema,
   StudioSourceControlStatusSchema,
   type StudioSourceControlErrorCode,
 } from "@matrix-os/contracts/studio";
@@ -53,11 +56,11 @@ async function guarded<T>(run: () => Promise<T>): Promise<T> {
 
 /**
  * The real Source control port (Figma 3h.1 / 83.7): one project's git work tree through the computer's gateway.
- * `gateway` is `createStudioSourceControlGateway(hostRequest)` from `@matrix-os/client`; `project` is the
- * project's folder as the right panel names it. Suggested commit messages aren't offered yet.
+ * `gateway` is `createStudioSourceControlGateway(hostRequest)` from `@matrix-os/client`; the right panel
+ * names the project by absolute folder, and the folder page names it by the registered slug.
  */
-export function createGatewaySourceControlPort(options: { gateway: StudioSourceControlGateway; project: string }): SourceControlPort {
-  const project = { project: options.project };
+export function createGatewaySourceControlPort(options: { gateway: StudioSourceControlGateway; project: string | StudioSourceControlProject }): SourceControlPort {
+  const project = typeof options.project === "string" ? { project: options.project } : options.project;
   const { gateway } = options;
   /** The branch's PR; GitHub being unreadable shows no PR (and no way to open one) rather than failing the view. */
   async function readPullRequest() {
@@ -92,4 +95,16 @@ export function createGatewaySourceControlPort(options: { gateway: StudioSourceC
       return draft.body ? `${draft.subject}\n\n${draft.body}` : draft.subject;
     }),
   };
+}
+
+const FolderTargetSchema = z.object({ path: z.string(), projectSlug: z.string() });
+
+/** Resolve the exact git folder on demand before using its project slug for Source control. */
+export async function openFolderSourceControlPort(gateway: StudioSourceControlGateway, path: string, signal: AbortSignal): Promise<SourceControlPort> {
+  if (!path || !isHomeRelativeFolderPath(path)) throw new Error("Invalid Source control folder");
+  const { path: registeredPath, projectSlug } = FolderTargetSchema.parse(await gateway.folderTarget(path, signal));
+  if (registeredPath !== path || !StudioSourceControlProjectQuerySchema.safeParse({ slug: projectSlug }).success) {
+    throw new Error("Invalid Source control folder target");
+  }
+  return createGatewaySourceControlPort({ gateway, project: { slug: projectSlug } });
 }

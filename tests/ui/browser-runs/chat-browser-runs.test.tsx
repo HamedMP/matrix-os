@@ -10,13 +10,14 @@ import { AgentBrowserPanel } from "../../../packages/ui/src/browser-runs/AgentBr
 import { studioHost } from "../../../packages/ui/src/studio/registry/studio-host.js";
 import { renderHook } from "@testing-library/react";
 import { showRunInAgentPanel, useAgentPanelRun } from "../../../packages/ui/src/browser-runs/run-focus.js";
+import { computerIdentityStore, setComputerName } from "../../../packages/ui/src/studio/computers/computer-identity-store.js";
 
 const now = () => new Date("2026-12-09T10:00:00.000Z");
 afterEach(cleanup);
 
 function mount(chatId: string, extra: Partial<React.ComponentProps<typeof ChatBrowserRuns>> = {}) {
   const client = createBrowserRunsFixtureClient({ now });
-  render(<ChatBrowserRuns client={client} chatId={chatId} refreshMs={0} onWatch={vi.fn()} onOpenInBrowser={vi.fn()} onRetry={vi.fn()} onOpenRunWindow={vi.fn()} {...extra} />);
+  render(<ChatBrowserRuns client={client} chatId={chatId} refreshMs={0} onWatch={vi.fn()} onOpenInBrowser={vi.fn()} onOpenRunWindow={vi.fn()} {...extra} />);
   return client;
 }
 
@@ -146,6 +147,70 @@ describe("Agent browser panel shows only the open Chat's run", () => {
     expect(panel.queryByTestId("browser-control-bar")).toBeNull();
     expect(panel.queryByText("united.com/en/us/fsr/choose-flights")).toBeNull();
   });
+
+  // Fault (#28e 84.8 on QA): the Chat's active run is on another computer (the QA Laptop), the panel lists this
+  // computer's runs only, misses it and falls back to another Chat's live run (claude's sign-in).
+  it("is empty when the Chat's active run is on another computer, instead of another Chat's run here", async () => {
+    const client = createBrowserRunsFixtureClient({ now });
+    // The panel starts on this computer's own live run (another Chat's), whatever an earlier test left requested.
+    act(() => showRunInAgentPanel("run-2fa"));
+    const panel = within(render(<AgentBrowserPanel client={client} computerId="computer:build-server" refreshMs={0} />).container);
+    await panel.findByTestId("browser-control-bar");
+    const chat = within(render(<ChatBrowserRuns client={client} chatId="chat-booking" refreshMs={0} onWatch={vi.fn()} />).container);
+    // Once the Chat shows its run it has named it to the panel; judge the settled panel, not a loading moment.
+    await chat.findByTestId("browser-run-card");
+    await waitFor(() => expect(panel.queryByTestId("browser-control-bar")).toBeNull());
+    // ui-review: "No agent is browsing" would be untrue; the panel names the computer the Chat's run is on.
+    expect(await panel.findByText("This chat's agent uses Main computer")).toBeTruthy();
+    expect(panel.queryByText("No agent is browsing for this chat")).toBeNull();
+  });
+
+  // t1jb: the computer is named like everywhere else (the identity-store name over the inventory label, e56e24cec1),
+  // not from the run row's copy of the name.
+  it("names the other computer by its Studio display name", async () => {
+    const stored = new Map<string, string>();
+    computerIdentityStore.bindLocal({ storage: { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => { stored.set(key, value); } } });
+    expect(await setComputerName("computer:primary", "Studio box")).toEqual({ ok: true });
+    try {
+      const client = createBrowserRunsFixtureClient({ now });
+      act(() => showRunInAgentPanel("run-booking"));
+      const panel = within(render(<AgentBrowserPanel client={client} computerId="computer:build-server" refreshMs={0} />).container);
+      expect(await panel.findByText("This chat's agent uses Studio box")).toBeTruthy();
+    } finally {
+      await setComputerName("computer:primary", null);
+    }
+  });
+
+  // ui-review nit: a run this computer never lists must not leave the panel loading and polling forever.
+  it("stops waiting for a run this computer never lists and shows the Chat's empty state", async () => {
+    const base = createBrowserRunsFixtureClient({ now });
+    const list = vi.fn(async (...args: Parameters<typeof base.list>) => ({ ...(await base.list(...args)), runs: [] }));
+    act(() => showRunInAgentPanel("run-flights"));
+    const panel = within(render(<AgentBrowserPanel client={{ ...base, list }} computerId="computer:primary" refreshMs={5} />).container);
+    expect(await panel.findByText("No agent is browsing for this chat", {}, { timeout: 2000 })).toBeTruthy();
+    const calls = list.mock.calls.length;
+    await act(() => new Promise((resolve) => setTimeout(resolve, 60)));
+    expect(list.mock.calls.length).toBe(calls);
+  });
+
+  // ui-review: the panel only polls while its list has an active run, so a Chat's just-started run that the
+  // first list missed stayed hidden. It keeps polling while the Chat's run is absent from this computer's list.
+  it("picks up the Chat's run once this computer lists it, even with no other active run here", async () => {
+    const base = createBrowserRunsFixtureClient({ now });
+    let listed = false;
+    const client = { ...base, list: async (...args: Parameters<typeof base.list>) => {
+      const page = await base.list(...args);
+      return listed ? page : { ...page, runs: [] };
+    } };
+    act(() => showRunInAgentPanel("run-flights"));
+    const panel = within(render(<AgentBrowserPanel client={client} computerId="computer:primary" refreshMs={40} />).container);
+    // A few poll intervals with the run unlisted: no run shows, and it isn't called another computer's.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 150)));
+    expect(panel.queryByTestId("browser-control-bar")).toBeNull();
+    expect(panel.queryByText(/This chat's agent uses/)).toBeNull();
+    listed = true;
+    expect(await panel.findByText("united.com/en/us/fsr/choose-flights", {}, { timeout: 2000 })).toBeTruthy();
+  });
 });
 
 // UI review nit: Review on the same run again is a new request, so it replaces a pin chosen in the panel since.
@@ -217,18 +282,77 @@ describe("Chat · finished (84.6)", () => {
 });
 
 describe("Chat · failed, stopped and queued (84.7)", () => {
+  const target = { chatId: "chat-expenses", turnId: "cturn_expenses", runId: "turn-6", busy: false };
+
   it("says what did not happen, offers Retry, and shows the queued run waiting for a window", async () => {
-    const onRetry = vi.fn();
-    mount("chat-expenses", { onRetry });
+    const start = vi.fn(async () => true);
+    mount("chat-expenses", { retry: { target, start } });
     const cards = await screen.findAllByTestId("browser-run-card");
     expect(cards.map((card) => card.getAttribute("data-state"))).toEqual(["failed", "queued"]);
     expect(within(cards[0]!).getByText("Failed")).toBeTruthy();
     expect(within(cards[0]!).getByText("Timed out (3 tries) · form not submitted")).toBeTruthy();
     fireEvent.click(within(cards[0]!).getByRole("button", { name: "Retry" }));
-    expect(onRetry).toHaveBeenCalled();
+    expect(start).toHaveBeenCalledWith("cturn_expenses");
     expect(within(cards[1]!).getByText("Waiting to browse vercel.com")).toBeTruthy();
     expect(within(cards[1]!).getByText("2/2 windows busy · queued next")).toBeTruthy();
     expect(within(cards[1]!).queryByTestId("browser-live-view")).toBeNull();
+  });
+
+  // #28f 84.7 (t1jb): the Chat hosts' slot never wired Retry, so QA's failed card had only Open in Browser. The slot
+  // takes the Chat's retry-turn action and Retry re-runs the turn that started the run.
+  it("retries the run's Chat turn from the slot the Chat hosts mount", async () => {
+    const start = vi.fn(async () => true);
+    const client = createBrowserRunsFixtureClient({ now });
+    let unbind = () => {};
+    act(() => { unbind = bindBrowserRunsClient(client); });
+    try {
+      render(<ChatBrowserRunsSlot chatId="chat-expenses" retry={{ target, start }} />);
+      const cards = await screen.findAllByTestId("browser-run-card");
+      fireEvent.click(within(cards[0]!).getByRole("button", { name: "Retry" }));
+      expect(start).toHaveBeenCalledWith("cturn_expenses");
+    } finally {
+      act(() => unbind());
+    }
+  });
+
+  it("shows a pending retry, admits one click across cards, and says when Chat refuses", async () => {
+    const admission = Promise.withResolvers<boolean>();
+    const start = vi.fn(() => admission.promise);
+    const client = createBrowserRunsFixtureClient({ now });
+    const failed = (await client.list({ chatId: target.chatId })).runs.find((run) => run.state === "failed")!;
+    const duplicate = { ...failed, runId: "another-browser-run-from-the-same-attempt" };
+    vi.spyOn(client, "list").mockResolvedValue({ runs: [failed, duplicate], nextCursor: null });
+    render(<ChatBrowserRuns client={client} chatId={target.chatId} refreshMs={0}
+      onOpenInBrowser={vi.fn()} retry={{ target, start }} />);
+    const cards = await screen.findAllByTestId("browser-run-card");
+    const first = within(cards[0]!).getByRole("button", { name: "Retry" });
+    const second = within(cards[1]!).getByRole("button", { name: "Retry" });
+    act(() => { fireEvent.click(first); fireEvent.click(second); });
+    expect(start).toHaveBeenCalledExactlyOnceWith(target.turnId);
+    expect((within(cards[0]!).getByRole("button", { name: "Retrying…" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(cards[0]!).getByRole("button", { name: "Open in Browser" }) as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => admission.resolve(false));
+    expect(screen.getByRole("alert").textContent).toBe("Couldn't retry this browser run. Check the Chat and try again.");
+    expect((within(cards[0]!).getByRole("button", { name: "Retry" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("keeps historical and rabbit cards free of Retry and explains when Chat is busy", async () => {
+    const start = vi.fn(async () => true);
+    const client = createBrowserRunsFixtureClient({ now });
+    const failed = (await client.list({ chatId: target.chatId })).runs.find((run) => run.state === "failed")!;
+    const historical: BrowserRun = { ...failed, runId: "historical", actor: { kind: "chat_agent", chatId: target.chatId, turnId: "run_historical", harness: "codex" } };
+    const turnOnly: BrowserRun = { ...historical, runId: "without-attempt", actor: { kind: "chat_agent", chatId: target.chatId, turnId: target.turnId, harness: "codex" } };
+    const rabbit: BrowserRun = { ...failed, runId: "rabbit", actor: { kind: "matrix_rabbit", rabbitId: "rabbit_1", chatId: target.chatId, turnId: target.turnId } };
+    vi.spyOn(client, "list").mockResolvedValue({ runs: [historical, turnOnly, rabbit, failed], nextCursor: null });
+    render(<ChatBrowserRuns client={client} chatId={target.chatId} refreshMs={0}
+      onOpenInBrowser={vi.fn()} retry={{ target: { ...target, busy: true }, start }} />);
+    const cards = await screen.findAllByTestId("browser-run-card");
+    expect(within(cards[0]!).queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(within(cards[1]!).queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(within(cards[2]!).queryByRole("button", { name: "Retry" })).toBeNull();
+    expect((within(cards[3]!).getByRole("button", { name: "Retry" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(cards[3]!).getByText("Wait for the current Chat run to finish.")).toBeTruthy();
+    expect(start).not.toHaveBeenCalled();
   });
 
   // Fault: a host with no retry path shows a Retry button that does nothing.

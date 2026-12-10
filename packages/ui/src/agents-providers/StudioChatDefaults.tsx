@@ -1,6 +1,6 @@
 "use client";
 
-import { AskBeforeCommandsRow, StudioDefaultsGroup, NewChatDefaultRow, NewTerminalDefaultRow } from "./StudioDefaultsGroup.js";
+import { AskBeforeCommandsRow, DEFAULTS_UNAVAILABLE_LABEL, StudioDefaultsGroup, NewChatDefaultRow, NewTerminalDefaultRow } from "./StudioDefaultsGroup.js";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CanonicalProviderCatalogSchema, type CanonicalProviderCatalog, type ChatDefaultSelection, type ChatDefaults, type ChatDefaultsWriteTarget } from "@matrix-os/contracts";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
@@ -69,7 +69,7 @@ export function StudioChatDefaults({ request, expectedTarget, newTerminal, askBe
         if (!lifetime.signal.aborted) {
           console.warn("[settings] Chat defaults unavailable", error instanceof Error ? error.name : "UnknownError");
           setLoadFailed(true);
-          setMessage("Could not load chat defaults.");
+          setMessage("");
         }
       });
     return () => lifetime.abort();
@@ -106,7 +106,7 @@ export function StudioChatDefaults({ request, expectedTarget, newTerminal, askBe
             console.warn("[settings] Chat defaults refresh failed", refreshError instanceof Error ? refreshError.name : "UnknownError");
             setSnapshot(null);
             setLoadFailed(true);
-            setMessage("Could not reload chat defaults.");
+            setMessage("");
           }
         }
       } else if (projectId && code === "resource_unavailable") {
@@ -135,10 +135,12 @@ export function StudioChatDefaults({ request, expectedTarget, newTerminal, askBe
   return <StudioDefaultsGroup>
     {snapshot && !catalog && <SettingsRow label="Could not load models" control={<button type="button" className="matrix-ap-button"
       disabled={saving} onClick={() => setGeneration(previous => previous + 1)}>Retry</button>} />}
-    <NewChatDefaultRow control={snapshot
-      ? modelSelect("New chats use", "Last choice on this device", snapshot.defaults.newChat)
-      : loadFailed ? <button className="matrix-ap-button" type="button" onClick={() => { setMessage(""); setGeneration(previous => previous + 1); }}>Retry</button>
-      : <span role="status">Loading…</span>} />
+    {/* Lead #14d (c): a load failure is one padded row, worded like the Computers Defaults card. */}
+    {!snapshot && loadFailed ? <SettingsRow label={DEFAULTS_UNAVAILABLE_LABEL} description="The computer couldn't be reached. Try again."
+      control={<button className="matrix-ap-button" type="button" onClick={() => { setMessage(""); setGeneration(previous => previous + 1); }}>Retry</button>} />
+      : <NewChatDefaultRow control={snapshot
+        ? modelSelect("New chats use", "Last choice on this device", snapshot.defaults.newChat)
+        : <span role="status">Loading…</span>} />}
     {newTerminal ? <NewTerminalDefaultRow control={newTerminal} /> : null}
     {askBeforeCommands ? <AskBeforeCommandsRow {...askBeforeCommands} /> : null}
     {snapshot && <StudioProjectDefaults request={request} saved={snapshot.defaults.projects} renderModel={(project, activeProject) => {
@@ -153,6 +155,6 @@ export function StudioChatDefaults({ request, expectedTarget, newTerminal, askBe
       return <SettingsRow label={label} {...(description && { description })}
         control={modelSelect(label, "Use project recall", entry?.source === "setting" ? entry.selection : null, project.id)} />;
     }} />}
-    {message && <p role="status">{message}</p>}
+    {message && <p role="status" className="mx-settings-row mx-settings-row__note">{message}</p>}
   </StudioDefaultsGroup>;
 }

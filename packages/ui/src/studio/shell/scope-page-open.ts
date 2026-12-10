@@ -4,10 +4,16 @@ import { studioScopeToken } from "../model/scope-pages.js";
 import type { SidebarModelConfig } from "../model/sidebar-config.js";
 import type { SidebarRow, SidebarScope } from "../model/session-tree.js";
 import { sidebarSpaceLabel, type SidebarSources } from "../model/sidebar-model.js";
+import { isSidebarStatusShelf } from "../model/queue-model.js";
+import { shelfLabel, type SidebarStatusShelf } from "../model/sidebar-shelves.js";
 import { studioHost } from "../registry/studio-host.js";
 import type { AttentionNotify } from "./attention-actions.js";
 import type { ScopeRowElement } from "./ScopePageRows.js";
 import type { StudioAttention } from "./studio-attention.js";
+import type { StudioInboxHost } from "./StudioInbox.js";
+
+/** The Inbox's per-row action adapters; hosts hand their Inbox host, so page rows get the Inbox's exact actions. */
+export type StudioScopeRowActionsSource = Pick<StudioInboxHost, "actionsFor" | "openExternal" | "approvals" | "terminalOps" | "notify">;
 
 /**
  * Sidebar slice 5 (fid-shell): the space page (Figma 97.3) and the computer page (97.5) as scoped builtin tabs, opened
@@ -21,6 +27,12 @@ import type { StudioAttention } from "./studio-attention.js";
 
 export const STUDIO_SPACE_PAGE_PATH = "__space__";
 export const STUDIO_COMPUTER_PAGE_PATH = "__computer__";
+/**
+ * Figma 97.6: a Status lens shelf's queue page (`params.shelf`, a shelf id). Its own path, not the Inbox with a tab: the
+ * Inbox covers Needs you / Review / Snoozed / Settled, while every shelf (Working, Idle, Done too) has a queue, and 97.6
+ * shows it as its own tab ("Needs you") beside the Inbox. Its rows and actions are the Inbox's.
+ */
+export const STUDIO_QUEUE_PAGE_PATH = "__queue__";
 
 /** What a host hands the scope pages: the sidebar's own (attention-placed) sources and its row actions. */
 export interface StudioScopePageHost {
@@ -41,6 +53,8 @@ export interface StudioScopePageHost {
   notify?: AttentionNotify;
   /** Opens a folder's page (fid-team's folder page); without it, no project Open buttons. */
   openFolder?: (target: { computerId: string; path: string }) => void;
+  /** ENG-767: Share… for a project's folder (`studioFolderShareOpener(isFlagOn)`); absent hides it. */
+  shareFolder?: (target: { computerId: string; path: string }) => void;
   /**
    * Starts a terminal on a computer, in `folder` (home-relative) when given: the space page passes its linked project's
    * root, so the terminal joins the space by its repo rule. Without it, no New terminal button.
@@ -50,6 +64,11 @@ export interface StudioScopePageHost {
   canStartTerminal?: (computerId: string) => boolean;
   /** Opens a scope page the host's way (Electron also shows the tab); the pages' own space links use it. */
   openScope?: (scope: SidebarScope) => void;
+  /**
+   * The Inbox's row action adapters (Approve, Open logs, Restart, Reply, Open PR): a page row offers what its Inbox row
+   * offers, built by the Inbox's own builders. Without it, rows offer Open (and attention actions) only.
+   */
+  rowActions?: StudioScopeRowActionsSource | null;
 }
 
 export const StudioScopePageContext = createContext<StudioScopePageHost | null>(null);
@@ -75,14 +94,21 @@ export function openStudioComputerPage({ computerId, title }: { computerId: stri
   );
 }
 
-/** Whether a sidebar scope has a page here (the ↗ shows only then). Project and folder pages are fid-team's. */
-export function canOpenStudioScope(scope: SidebarScope): boolean {
-  return scope.kind === "space" || scope.kind === "computer";
+/** Opens (or focuses) a Status lens shelf's queue page (Figma 97.6), titled with the shelf's name. */
+export function openStudioQueuePage(shelf: SidebarStatusShelf): void {
+  studioHost.host.openTab({ kind: "builtin", computerId: "local", path: STUDIO_QUEUE_PAGE_PATH, params: { shelf } }, { title: shelfLabel(shelf) });
 }
 
-/** A group header's ↗ for a space or computer, titled from the sidebar sources. Other kinds do nothing here. */
+/** Whether a sidebar scope has a page here (the ↗ shows only then). Project and folder pages are fid-team's. */
+export function canOpenStudioScope(scope: SidebarScope): boolean {
+  return scope.kind === "space" || scope.kind === "computer" || (scope.kind === "status" && isSidebarStatusShelf(scope.id));
+}
+
+/** A group header's ↗ for a space, computer or status shelf, titled from the sidebar sources. Other kinds do nothing here. */
 export function openStudioScope(scope: SidebarScope, sources?: SidebarSources): void {
-  if (scope.kind === "space") {
+  if (scope.kind === "status") {
+    if (isSidebarStatusShelf(scope.id)) openStudioQueuePage(scope.id);
+  } else if (scope.kind === "space") {
     openStudioSpacePage({ spaceId: scope.id, ...(scope.computerId ? { computerId: scope.computerId } : {}), ...(sources ? { title: sidebarSpaceLabel(sources, scope.id) } : {}) });
   } else if (scope.kind === "computer") {
     const label = sources?.computers.find((computer) => computer.id === scope.id)?.label;
@@ -132,6 +158,11 @@ export function scopePageToken(ref: StudioTabRef | null | undefined, path: strin
   if (ref?.kind !== "builtin" || ref.path !== path) return null;
   const value = ref.params?.[key];
   return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+/** Whether a tab ref is a shelf's queue page. */
+export function isStudioQueuePageRef(ref: StudioTabRef | null | undefined): boolean {
+  return ref?.kind === "builtin" && ref.path === STUDIO_QUEUE_PAGE_PATH;
 }
 
 /** Whether a tab ref is a scope page (a host's selected state). */

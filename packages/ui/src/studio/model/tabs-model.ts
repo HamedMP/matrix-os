@@ -1,5 +1,5 @@
 import {
-  STUDIO_MAX_CLOSED_TABS, STUDIO_MAX_OPEN_TABS, studioTabKey,
+  STUDIO_MAX_CLOSED_TABS, STUDIO_MAX_OPEN_TABS, studioRefComputerId, studioTabKey,
   type StudioTabEntry, type StudioTabRef, type StudioTabsPrefsV1,
 } from "@matrix-os/contracts/studio";
 
@@ -103,7 +103,8 @@ export function renameTab(state: TabsState, id: string, title: string): TabsStat
 /** Drops every tab on a computer (sign-out, computer removed); they stay in the reopen history. */
 export function dropComputerTabs(state: TabsState, computerId: string): TabsState {
   let next = state;
-  for (const tab of state.open) if (tab.ref.computerId === computerId) next = closeTab(next, tab.id);
+  // A shared tab is on no computer of the owner's, so removing a computer never closes it.
+  for (const tab of state.open) if (studioRefComputerId(tab.ref) === computerId) next = closeTab(next, tab.id);
   return next;
 }
 

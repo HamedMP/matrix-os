@@ -93,7 +93,7 @@ export function TeamNotEnabled() {
     <section className="sx-card ac-col" style={{ maxWidth: 620, margin: "var(--studio-space-6) auto 0", padding: "var(--studio-space-8)", gap: "var(--studio-space-3)" }} aria-label="Academy for teams" data-testid="academy-team-off">
       <IconTile icon={Users} size="lg" />
       <h2 className="ac-display">Academy for teams</h2>
-      <span className="sx-meta">Org analytics, assigned tracks, and live workshops.</span>
+      <span className="sx-meta">Academy for teams is off for this organization.</span>
       {FEATURES.map(({ icon: Icon, title, detail }) => (
         <div key={title} className="ac-row" style={{ alignItems: "flex-start" }}>
           <Icon aria-hidden size={16} style={{ color: "var(--studio-status-info)" }} />

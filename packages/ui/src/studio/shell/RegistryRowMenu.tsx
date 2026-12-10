@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useState, type ReactElement, type KeyboardEvent } from "react";
 import { useRegistry } from "../registry/create-registry.js";
 import { buildRowMenu, rowMenuCandidates, sidebarRowMenus, type RowMenuContext, type SidebarRowMenuItem } from "../registry/registries.js";
-import { rowMenuContext, rowMenuToSections } from "./menu-model.js";
+import { rowMenuContext, rowMenuToSections, type RowFolderLookup } from "./menu-model.js";
 import type { SidebarRow } from "../model/session-tree.js";
 import { ContextMenu } from "./Menu.js";
 
@@ -48,11 +48,14 @@ function useMenuOpenCount(): [number | null, (next: boolean) => void] {
   return [state.open ? state.count : null, onOpenChange];
 }
 
-/** Right-click, ⇧F10 and the context-menu key open the row's registered menu. */
-export function RegistryRowMenu({ row, isFlagOn, children }: { row: SidebarRow; isFlagOn: (flag: string) => boolean; children: ReactElement<{ onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void }> }) {
+/**
+ * Right-click, ⇧F10 and the context-menu key open the row's registered menu. `folderFor` (the host's sidebar sources)
+ * gives project and folder group headers their folder, so folder rows get a menu (ENG-767 Share…).
+ */
+export function RegistryRowMenu({ row, isFlagOn, folderFor, children }: { row: SidebarRow; isFlagOn: (flag: string) => boolean; folderFor?: RowFolderLookup; children: ReactElement<{ onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void }> }) {
   const entries = useRegistry(sidebarRowMenus);
   const [open, onOpenChange] = useMenuOpenCount();
-  const ctx = rowMenuContext(row);
+  const ctx = rowMenuContext(row, { folderFor });
   const resolved = useResolvedRowItems(ctx, ctx ? rowMenuCandidates(ctx, entries, isFlagOn) : [], open);
   if (!ctx) return children;
   const sections = rowMenuToSections(buildRowMenu(ctx, entries, isFlagOn, resolved), ctx);

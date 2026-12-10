@@ -19,7 +19,7 @@ vi.mock("@/components/studio/use-web-studio-terminals", () => ({
 }));
 vi.mock("@matrix-os/ui/files-explorer", async (importOriginal) => ({ ...(await importOriginal<object>()), requestFilesLocation: files.requestFilesLocation }));
 
-import { createWebFolderPageHost, readWebFolderInfo } from "../../shell/src/components/studio/web-folder-page-host";
+import { createWebFolderPageHost, readWebFolderInfo, registerWebShareFolder } from "../../shell/src/components/studio/web-folder-page-host";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
@@ -39,7 +39,40 @@ describe("readWebFolderInfo", () => {
   });
 });
 
+// ENG-767 TS-02. Fault: Share registering through anything but this computer's folder-target with the exact path, or
+// a refusal's code lost.
+describe("registerWebShareFolder", () => {
+  it("posts the exact folder to folder-target and returns the canonical path and project, or the refusal code", async () => {
+    const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ path: "code/kiki-tools/web", projectId: "proj_web", projectSlug: "folder-ab" }, { status: 200 }));
+    const options = { gatewayUrl: "http://gw", fetchImpl: fetchImpl as unknown as typeof fetch };
+    expect(await registerWebShareFolder("code/kiki-tools/web", new AbortController().signal, options)).toEqual({ ok: true, path: "code/kiki-tools/web", projectId: "proj_web" });
+    const [url, init] = fetchImpl.mock.calls[0]!;
+    expect(url).toBe("http://gw/api/projects/folder-target");
+    expect(init).toMatchObject({ method: "POST", body: JSON.stringify({ path: "code/kiki-tools/web" }), signal: expect.any(AbortSignal) });
+    fetchImpl.mockResolvedValueOnce(Response.json({ error: { code: "folder_project_limit", message: "x" } }, { status: 409 }));
+    expect(await registerWebShareFolder("code", new AbortController().signal, options)).toEqual({ ok: false, code: "folder_project_limit" });
+  });
+});
+
 describe("createWebFolderPageHost", () => {
+  it("uses the exact folder and its returned slug for Source control on this computer", async () => {
+    const fixture = vi.fn(async (url: string, _init?: RequestInit) => {
+      if (url.endsWith("/api/projects/folder-target")) return Response.json({ path: "code/kiki-tools", projectId: "p1", projectSlug: "folder-ab" });
+      return Response.json({ commitId: "abc1234" });
+    });
+    vi.stubGlobal("fetch", fixture);
+    const host = createWebFolderPageHost({ thisComputerId: "computer:primary", thisComputerName: "Main computer", open: vi.fn(), openNew: vi.fn() });
+    const signal = new AbortController().signal;
+    const port = await host.openSourceControl!("computer:primary", "code/kiki-tools", signal);
+    await port.commit("Fix", { paths: ["src/a.ts"] });
+    expect(fixture.mock.calls.map(([url, init]) => [url, init?.method, JSON.parse(String(init?.body))])).toEqual([
+      [expect.stringMatching(/\/api\/projects\/folder-target$/), "POST", { path: "code/kiki-tools" }],
+      [expect.stringMatching(/\/api\/studio\/source-control\/commit$/), "POST", { slug: "folder-ab", message: "Fix", paths: ["src/a.ts"] }],
+    ]);
+    await expect(host.openSourceControl!("computer:other", "code/kiki-tools", signal)).rejects.toThrow();
+    expect(fixture).toHaveBeenCalledTimes(2);
+  });
+
   it("opens a terminal in the folder, shows it in Files, starts an inline New row there, and opens live rows", () => {
     const open = vi.fn();
     const openNew = vi.fn();

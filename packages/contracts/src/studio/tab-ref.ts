@@ -56,6 +56,7 @@ export const StudioBuiltinParamsSchema = z.record(z.string().regex(PARAM_KEY), z
 export type StudioBuiltinParams = z.infer<typeof StudioBuiltinParamsSchema>;
 
 const SafeId = z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
+export const STUDIO_SHARED_RESOURCE_KINDS = ["chat", "terminal", "project", "folder", "file"] as const;
 const AppPath = z.string().min(1).max(256).refine((p) => !p.includes("..") && !p.startsWith("/") && !p.startsWith("__"), "Invalid app path");
 
 export const StudioTabRefSchema = z.discriminatedUnion("kind", [
@@ -65,8 +66,27 @@ export const StudioTabRefSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("computer"), computerId: StudioComputerIdSchema }),
   z.strictObject({ kind: z.literal("project"), computerId: StudioComputerIdSchema, projectId: SafeId }),
   z.strictObject({ kind: z.literal("builtin"), computerId: StudioComputerIdSchema, path: StudioBuiltinPathSchema, instance: SafeId.optional(), params: StudioBuiltinParamsSchema.optional() }),
+  // ENG-767: a resource another owner shared, reached by scope on that owner's runtime, so no computerId. The rest is
+  // the directory locator restore reauthorizes against (owner + runtime + generation; WS-11 §19).
+  z.strictObject({
+    kind: z.literal("shared"),
+    resourceKind: z.enum(STUDIO_SHARED_RESOURCE_KINDS),
+    scopeId: z.uuid(),
+    runtimeId: SafeId,
+    ownerId: SafeId,
+    authorityGeneration: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    terminalIncarnation: SafeId.optional(),
+  }),
 ]);
 export type StudioTabRef = z.infer<typeof StudioTabRefSchema>;
+export type StudioSharedTabRef = Extract<StudioTabRef, { kind: "shared" }>;
+/** Every ref that names its computer (all but `shared`). */
+export type StudioComputerTabRef = Exclude<StudioTabRef, { kind: "shared" }>;
+
+/** The computer a ref is on; null for a shared ref (another owner's runtime, reached by scope, never a local computer). */
+export function studioRefComputerId(ref: StudioTabRef): string | null {
+  return ref.kind === "shared" ? null : ref.computerId;
+}
 export type StudioTabKind = StudioTabRef["kind"];
 
 /** One stable key per surface instance, so opening a row focuses its existing tab (R10). */
@@ -82,6 +102,8 @@ export function studioTabKey(ref: StudioTabRef): string {
       const params = ref.params ? Object.keys(ref.params).sort().map((k) => `${k}=${encodeURIComponent(ref.params![k]!)}`).join("&") : "";
       return `builtin|${ref.computerId}|${ref.path}|${ref.instance ?? ""}|${params}`;
     }
+    // One scope per resource: a restore with a newer generation or runtime reopens the same tab.
+    case "shared": return `shared|${ref.scopeId}`;
     default: {
       const never: never = ref;
       return never;

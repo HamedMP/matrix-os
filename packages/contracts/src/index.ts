@@ -1,3 +1,4 @@
+import { TerminalThemeIdSchema } from "@matrix-os/contracts/terminal-themes";
 export * from "#notifications";
 export * from "#messaging-origin";
 export * from "#preview-pair";
@@ -90,6 +91,7 @@ export * from "#shared-app-link";
 export * from "#collaboration-direct";
 export * from "#collaboration-execution";
 export * from "#collaboration-peer";
+export * from "#collaboration-team-terminal";
 export * from "#collaboration-resources";
 export * from "#organization-billing";
 export * from "#organization-drive";
@@ -234,6 +236,16 @@ export const TerminalNativeHostStateSchema = TerminalNativeHostRefSchema.extend(
 }).strict();
 export type TerminalNativeHostRef = z.infer<typeof TerminalNativeHostRefSchema>;
 
+export const TerminalTabUiStatePatchSchema = z.strictObject({
+  placement: z.enum(["active", "background"]).optional(),
+  lastSeenSeq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().optional(),
+  pinned: z.boolean().optional(),
+  themeOverrideId: TerminalThemeIdSchema.nullable().optional(),
+  expectedIncarnation: z.string().regex(/^ti_[a-f0-9]{32}$/).optional(),
+  baseRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+}).refine((patch) => patch.themeOverrideId === undefined || patch.expectedIncarnation !== undefined);
+export type TerminalTabUiStatePatch = z.infer<typeof TerminalTabUiStatePatchSchema>;
+
 export const TerminalTabSchema = z.object({
   id: TerminalTabIdSchema,
   workspaceId: TerminalWorkspaceIdSchema,
@@ -263,6 +275,7 @@ export const TerminalTabSchema = z.object({
     placement: z.enum(["active", "background"]).default("active"),
     lastSeenSeq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().default(null),
     pinned: z.boolean().optional(),
+    themeOverrideId: TerminalThemeIdSchema.optional(),
     layoutName: SafeDisplayStringSchema.optional(),
     legacyTabs: z.array(z.object({
       name: SafeDisplayStringSchema.optional(),

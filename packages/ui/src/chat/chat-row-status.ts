@@ -1,4 +1,4 @@
-import type { CanonicalChatReadState, CanonicalChatRecord } from "@matrix-os/contracts";
+import { chatNavigationFailureReason, type CanonicalChatNavigationFailure, type CanonicalChatReadState, type CanonicalChatRecord } from "@matrix-os/contracts";
 import type { StudioStatusKind } from "../studio/icon-map.js";
 
 /** Chat row status for WS-3's sidebar, tabs and WS-4's inbox (spec 2783 "Liveness"). */
@@ -48,4 +48,13 @@ export function chatRowStudioStatus(record: ChatRowStatusSource, readState?: Can
   if (kind === "needs_you") return "needs-you";
   if (kind !== "idle") return kind;
   return readState?.unread ? "done" : "idle";
+}
+
+/**
+ * A chat row's Inbox failure line (Figma 97.9) from its navigation record's latest-run failure: reviewed app copy only,
+ * the generic line for an unknown code or odd summary, undefined when the latest run did not fail. Shared by Web and
+ * Electron.
+ */
+export function chatRowFailureReason(record: { lastFailure?: CanonicalChatNavigationFailure | null }): string | undefined {
+  return chatNavigationFailureReason(record.lastFailure);
 }

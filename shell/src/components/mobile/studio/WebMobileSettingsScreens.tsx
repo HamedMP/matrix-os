@@ -2,9 +2,12 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { harnessRowStatusFromSnapshot } from "@matrix-os/ui/provider-harness-status";
 import {
+  ACCOUNT_SCREEN,
   accountUsageRows,
   ageLabel,
+  signOutLabel,
   harnessRowsFromSnapshot,
   providerRowDetail,
   settingsComputerDetail,
@@ -20,10 +23,12 @@ import { useAppearanceMode } from "@/hooks/use-appearance-mode";
 import { TerminalAgentLogo } from "@/components/terminal/TerminalAgentLogo";
 import { isTerminalAgentId } from "@/components/terminal/terminal-agent-options";
 import { createProviderSettingsTransport } from "@/lib/provider-settings-transport";
+import type { ShellAccount } from "@/lib/shell-account";
 import { useShellSignOut } from "@/lib/use-shell-sign-out";
-import { AddGlyph, BackGlyph } from "../m/icons";
+import { AddGlyph, BackGlyph, ChevronGlyph, DeleteGlyph, DownloadGlyph, SignOutGlyph } from "../m/icons";
 import { WebPushSettingsRow } from "../web-push/WebPushSettingsRow";
 import { PairComputer } from "./PairComputer";
+import { useNow } from "./use-now";
 import { WebSegmented } from "./WebSegmented";
 import { fleetQueryKey, WebFleetAccountCard } from "./WebFleetScreen";
 import { readFleet } from "./web-mobile-reach";
@@ -52,9 +57,9 @@ const WORD: Record<SettingsComputerTone, string> = { online: "text-muted-foregro
 /** M12.4 Computers `3233:10646` on Web Mobile: the same rows as Native, then Add a computer with its code (M19). */
 export function ComputersScreen({ computers, onBack }: { computers: readonly StudioComputer[]; onBack: () => void }) {
   const [pairing, setPairing] = useState(false);
+  const now = useNow(30_000);
   if (pairing) return <PairComputer onBack={() => setPairing(false)} />;
   const rows = computers.map(settingsComputerOf);
-  const now = Date.now();
   return (
     <div className="flex flex-1 flex-col overflow-y-auto pb-4">
       <ScreenHeader title="Computers" back="Settings" subtitle={settingsComputersSubtitle(rows)} onBack={onBack} />
@@ -156,7 +161,7 @@ function useProviderSnapshot() {
 /** The harness rows, shared with Native's M12.5 derivation. */
 export function useProviderRows() {
   const snapshot = useProviderSnapshot();
-  return snapshot ? harnessRowsFromSnapshot(snapshot) : null;
+  return snapshot ? harnessRowsFromSnapshot(snapshot, (harness) => harnessRowStatusFromSnapshot(harness, snapshot)) : null;
 }
 
 /**
@@ -172,9 +177,9 @@ function UsageSection({ home }: { home: StudioComputer | null }) {
     enabled: home !== null,
     retry: false,
   });
+  const now = useNow(30_000);
   const rows = snapshot ? accountUsageRows(snapshot) : null;
   if (!rows || rows.length === 0) return null;
-  const now = Date.now();
   return (
     <section aria-label="Usage">
       <SectionTitle>Usage</SectionTitle>
@@ -241,30 +246,51 @@ export function ProvidersScreen({ home, onBack, onOpenSettings }: { home: Studio
  * M12.10 Account `3233:11519` on Web Mobile: who is signed in, and Sign out.
  * Export and delete are Native-only today (Web Desktop has neither).
  */
-export function AccountScreen({ email, onBack }: { email: string | null; onBack: () => void }) {
+/** M12.11: export and deletion live on the platform's own page, the one Web Desktop's account menu opens. */
+const ACCOUNT_PAGE_URL = "https://app.matrix-os.com/account/delete";
+
+function AccountRow({ label, value, detail }: { label: string; value: string; detail?: string }) {
+  return (
+    <li className="flex min-h-[52px] items-center gap-3 border-b border-border px-4 py-2 last:border-b-0">
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="text-base">{label}</span>
+        {detail ? <span className="truncate text-xs text-muted-foreground">{detail}</span> : null}
+      </span>
+      <span className="truncate text-sm text-muted-foreground">{value}</span>
+    </li>
+  );
+}
+
+/** M12.10 Account `3233:11519`: who is signed in, export, sign out of this device, and a separate Delete account. */
+export function AccountScreen({ account, onBack }: { account: ShellAccount | null; onBack: () => void }) {
   const signOut = useShellSignOut();
   return (
     <div className="flex flex-1 flex-col overflow-y-auto pb-4">
-      <ScreenHeader title="Account" back="Settings" onBack={onBack} />
-      {email ? (
-        <div className="mx-4 mt-2 rounded-[12px] border border-border px-4 py-3">
-          <p className="text-xs text-muted-foreground">Signed in as</p>
-          <p className="truncate text-base">{email}</p>
-        </div>
+      <ScreenHeader title={ACCOUNT_SCREEN.title} back="Settings" onBack={onBack} />
+      {account ? (
+        <ul aria-label={ACCOUNT_SCREEN.title} className="mx-4 mt-2 overflow-hidden rounded-[12px] border border-border">
+          {account.email ? <AccountRow label={ACCOUNT_SCREEN.email} value={account.email} /> : null}
+          <AccountRow label={ACCOUNT_SCREEN.signInMethods} value={account.signInMethods} />
+          {account.devices ? <AccountRow label={ACCOUNT_SCREEN.devices} value={String(account.devices.count)} detail={account.devices.detail} /> : null}
+        </ul>
       ) : null}
-      <Button variant="outline" className="mx-4 mt-4 min-h-12 border-destructive text-base text-destructive" disabled={signOut.signingOut} onClick={() => void signOut.signOut()}>
-        {signOut.signingOut ? "Signing out…" : "Sign out"}
+      <h2 className="px-4 pb-2 pt-6 text-xs font-medium text-muted-foreground">{ACCOUNT_SCREEN.yourData}</h2>
+      <a href={ACCOUNT_PAGE_URL} target="_blank" rel="noreferrer" className="mx-4 flex min-h-[60px] items-center gap-3 rounded-[12px] border border-border px-4 py-2">
+        <span aria-hidden="true" className="flex size-8 items-center justify-center rounded-md bg-secondary"><DownloadGlyph className="size-5" aria-hidden /></span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="text-base">{ACCOUNT_SCREEN.exportTitle}</span>
+          <span className="text-xs text-muted-foreground">{ACCOUNT_SCREEN.exportDetail}</span>
+        </span>
+        <ChevronGlyph className="size-4 text-muted-foreground" aria-hidden />
+      </a>
+      <Button variant="secondary" className="mx-4 mt-6 min-h-12 gap-2 text-base font-semibold" disabled={signOut.signingOut} onClick={() => void signOut.signOut()}>
+        <SignOutGlyph className="size-5" aria-hidden />
+        {signOut.signingOut ? "Signing out…" : signOutLabel("web")}
       </Button>
       {signOut.error ? <p role="alert" className="mx-4 mt-2 text-sm text-destructive">{signOut.error}</p> : null}
-      {/* M12.10/M12.11: export and deletion live on the platform's own page, the one Web Desktop's account menu opens. */}
-      <a
-        href="https://app.matrix-os.com/account/delete"
-        target="_blank"
-        rel="noreferrer"
-        className="mx-4 mt-3 flex min-h-12 flex-col justify-center rounded-[12px] border border-border px-4 py-2"
-      >
-        <span className="text-base">Export or delete your account</span>
-        <span className="text-xs text-muted-foreground">Download your data, or schedule deletion. Opens your account page.</span>
+      <a href={ACCOUNT_PAGE_URL} target="_blank" rel="noreferrer" className="mx-4 mt-2 flex min-h-12 items-center justify-center gap-2 rounded-md bg-destructive/10 text-base font-semibold text-destructive">
+        <DeleteGlyph className="size-5" aria-hidden />
+        {ACCOUNT_SCREEN.deleteAccount}
       </a>
     </div>
   );

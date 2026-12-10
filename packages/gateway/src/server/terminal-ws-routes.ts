@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import type { UpgradeWebSocket, WSContext } from "hono/ws";
 import { z } from "zod/v4";
 import { CanonicalChatIdSchema, TerminalRefSchema, TerminalTabClientFrameSchema } from "@matrix-os/contracts";
+import type { TeamTerminalService } from "../collaboration/team-terminal-service.js";
 import { readPreviewTerminalOwner } from "../auth.js";
 import { terminalFailureCloseCode } from "../terminal/attachment-refusal.js";
 import { parseTerminalInputCapabilityRequest } from "../terminal-input-capabilities.js";
@@ -14,6 +15,7 @@ interface TerminalWebSocketRouteOptions extends Omit<TerminalTabSessionDeps, "te
   upgradeWebSocket: UpgradeWebSocket;
   captureTerminalEvent(event: string, properties?: Record<string, string | number | boolean | undefined>): void;
   getPrincipal(context: Context): RequestPrincipal;
+  teamTerminals?(): Pick<TeamTerminalService, "noteOwnerInput"> | undefined;
   logUnexpectedJsonParseFailure(context: string, error: unknown): void;
 }
 
@@ -28,7 +30,7 @@ export function terminalCreditEnabled(env: NodeJS.ProcessEnv = process.env): boo
 
 export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteOptions): TerminalTabSessionDeps {
   const {
-    app, upgradeWebSocket, captureTerminalEvent, getPrincipal, logUnexpectedJsonParseFailure, ...sessionOptions
+    app, upgradeWebSocket, captureTerminalEvent, getPrincipal, logUnexpectedJsonParseFailure, teamTerminals, ...sessionOptions
   } = options;
   const { logBestEffortFailure, logUnexpectedWsSendFailure } = sessionOptions;
   const reject = (ws: WSContext, code: string, message: string, closeCode: number) => {
@@ -111,6 +113,7 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
             binaryInput: binaryInputRequested,
             nativeScroll: nativeScrollRequested,
             credit: creditRequested,
+            teamTerminals,
           }, {
             send: (frame) => { ws.send(JSON.stringify(frame)); },
             close: (code, reason) => { ws.close(code, reason); },

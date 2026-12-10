@@ -8,7 +8,11 @@ import { useDesktopFlagLookup } from "../studio/use-desktop-studio-flags";
 function DesktopAcademySurface() {
   const isFlagOn = useDesktopFlagLookup();
   const api = useConnection((state) => state.api);
-  return <AcademySurface gateway={api ? matrixClientFor(api) : null} teams={isFlagOn(ACADEMY_TEAMS_FLAG)} workshops={isFlagOn(ACADEMY_WORKSHOPS_FLAG)} />;
+  const accountId = useConnection((state) => state.userId);
+  // The active organization only while the person is a member of it (WS-11); personal context hides Team.
+  const orgId = useConnection((state) => (state.organizationStatus === "member" ? state.organizationId : null));
+  const client = api ? matrixClientFor(api) : null;
+  return <AcademySurface gateway={client} platform={client} orgId={orgId} accountId={accountId} teams={isFlagOn(ACADEMY_TEAMS_FLAG)} workshops={isFlagOn(ACADEMY_WORKSHOPS_FLAG)} />;
 }
 
 /** Registers Academy with Electron Desktop's Studio host (spec 2796 §15). */

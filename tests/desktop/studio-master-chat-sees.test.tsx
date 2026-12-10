@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // Outcome (Figma 5.1 `3060:17209`, Electron Studio): the global master chat shows "Sees" with real counts from the
-// Studio's own sources (computers, projects; agents only when the agents source is on), and the master chats are
+// Studio's own sources (computers, projects; agents only when the agents source is on) and the signed-in owner's
+// connectors by name (WS-2 source, read only after sign-in, cleared on owner change), and the master chats are
 // reachable from the palette ("Open Matrix chat" plus one per scope) and from New… ("Matrix chat"), with no shortcut.
 // Faults detected: a made-up or missing count, a chip for a source this host does not have, chips on an ordinary
 // chat, palette or New… entries that open nothing or the wrong scope's chat, a keyboard shortcut on them.
@@ -38,6 +39,16 @@ const masterClient = {
 };
 vi.mock("@matrix-os/ui", async (importOriginal) => ({ ...(await importOriginal<object>()), createWs5ChatClient: () => masterClient }));
 vi.mock("@desktop/renderer/src/features/chat/use-desktop-studio-v2-chat", () => ({ useDesktopStudioV2Chat: () => true }));
+// WS-2's connector source, as the Electron root builds it from the signed-in ApiClient; each case answers its reads.
+type ConnectorsAnswer = Awaited<ReturnType<import("@matrix-os/ui/mcp-settings").StudioConnectorsSource["list"]>>;
+const connectorReads: Array<{ resolve(answer: ConnectorsAnswer): void; signal: AbortSignal }> = [];
+const connectorsSource = { list: vi.fn((signal: AbortSignal) => new Promise<ConnectorsAnswer>((resolve) => { connectorReads.push({ resolve, signal }); })) };
+const desktopStudioConnectorsSource = vi.fn((_api: unknown) => connectorsSource);
+vi.mock("@desktop/renderer/src/features/studio/desktop-studio-connectors", () => ({ desktopStudioConnectorsSource: (api: unknown) => desktopStudioConnectorsSource(api) }));
+const answer = (index: number, value: ConnectorsAnswer) => act(() => { connectorReads[index]!.resolve(value); });
+const linear = { id: "integration:linear", name: "Linear · ENG", scope: "global" as const, kind: "integration" as const };
+const github = { id: "mcp:github", name: "GitHub", scope: "global" as const, kind: "mcp" as const };
+const sessionApi = {} as never;
 
 import { clearChatNavigationScopes } from "@matrix-os/ui";
 import { createActions, studioCommands } from "@matrix-os/ui/studio";
@@ -59,8 +70,11 @@ beforeEach(() => {
   useTabs.setState({ tabs: [], activeTabId: null });
   useStudioTabsView.setState({ paletteOpen: false });
   useBoard.setState({ projects: [{ id: "proj_home", slug: "home", name: "home", kind: "scratch" }, { id: "proj_matrix", slug: "matrix-os", name: "matrix-os", kind: "scratch" }] });
-  useConnection.setState({ status: "signed-in", userId: "user_studio", platformHost: "https://platform.test", runtimeSlot: "primary", authGeneration: 1, api: {} as never });
+  useConnection.setState({ status: "signed-in", userId: "user_studio", platformHost: "https://platform.test", runtimeSlot: "primary", authGeneration: 1, api: sessionApi });
   masterClient.ensureMaster.mockClear();
+  connectorsSource.list.mockClear();
+  desktopStudioConnectorsSource.mockClear();
+  connectorReads.length = 0;
 });
 afterEach(() => { cleanup(); clearChatNavigationScopes(); useConnection.setState(initialConnection); });
 
@@ -80,9 +94,50 @@ describe("Electron Studio master chat (Figma 5.1)", () => {
     // This Studio lists two computers: this Matrix computer and This computer (the local one).
     expect(within(sees).getAllByText(/\d/).map((chip) => chip.textContent)).toEqual(["2 computers", "2 projects"]);
     expect(within(sees).getByText("Sees")).toBeInTheDocument();
-    // The agents source is off on this host (studio_v2_agents) and Studio has no connectors source: no chips for them.
+    // The agents source is off on this host (studio_v2_agents): no chip for it.
     expect(within(sees).queryByText(/agents?$/)).toBeNull();
-    expect(within(sees).queryByText(/connectors?$/)).toBeNull();
+  });
+
+  it("reads connectors through the signed-in session and names them after the counts, nothing while loading or with none", async () => {
+    renderWithGlobalMaster();
+    const sees = await screen.findByRole("group", { name: "Master chat sees" });
+    await waitFor(() => expect(connectorsSource.list).toHaveBeenCalledTimes(1));
+    expect(desktopStudioConnectorsSource).toHaveBeenCalledWith(sessionApi);
+    // Loading: the counts only.
+    expect(within(sees).getAllByText(/./).map((chip) => chip.textContent)).toEqual(["Sees", "2 computers", "2 projects"]);
+    answer(0, { status: "ready", error: null, connectors: [linear, github] });
+    await waitFor(() => expect(within(sees).getAllByText(/./).map((chip) => chip.textContent))
+      .toEqual(["Sees", "2 computers", "2 projects", "Linear · ENG", "GitHub"]));
+    // A different owner on the same session: the prior names go at once and the read starts over.
+    act(() => { useConnection.setState({ userId: "user_other" }); });
+    await waitFor(() => expect(screen.queryByText("Linear · ENG")).toBeNull());
+    await waitFor(() => expect(connectorsSource.list).toHaveBeenCalledTimes(2));
+    expect(connectorReads[0]!.signal.aborted).toBe(true);
+    answer(1, { status: "ready", error: null, connectors: [] });
+    await waitFor(() => expect(screen.queryByText("GitHub")).toBeNull());
+    expect(within(screen.getByRole("group", { name: "Master chat sees" })).getAllByText(/./).map((chip) => chip.textContent))
+      .toEqual(["Sees", "2 computers", "2 projects"]);
+  });
+
+  it("partial results keep the names that loaded; a full failure shows fixed copy, never the error text", async () => {
+    renderWithGlobalMaster();
+    await waitFor(() => expect(connectorsSource.list).toHaveBeenCalledTimes(1));
+    answer(0, { status: "error", error: "Could not load all connections.", connectors: [linear] });
+    expect(await screen.findByText("Linear · ENG")).toBeInTheDocument();
+    expect(screen.queryByText("Connectors unavailable")).toBeNull();
+    act(() => { useConnection.setState({ userId: "user_other" }); });
+    await waitFor(() => expect(connectorsSource.list).toHaveBeenCalledTimes(2));
+    answer(1, { status: "error", error: "Could not load all connections.", connectors: [] });
+    expect(await screen.findByText("Connectors unavailable")).toBeInTheDocument();
+    expect(screen.queryByText("Could not load all connections.")).toBeNull();
+  });
+
+  it("before sign-in is known the connector source is not read", async () => {
+    useConnection.setState({ userId: null });
+    renderWithGlobalMaster();
+    const sees = await screen.findByRole("group", { name: "Master chat sees" });
+    expect(connectorsSource.list).not.toHaveBeenCalled();
+    expect(within(sees).getAllByText(/./).map((chip) => chip.textContent)).toEqual(["Sees", "2 computers", "2 projects"]);
   });
 
   it("an ordinary chat shows no Sees row", async () => {

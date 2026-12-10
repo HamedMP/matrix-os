@@ -102,7 +102,8 @@ export async function startAcademyStudio(ctx: StudioV2ModuleContext): Promise<St
     await bootstrapAcademyDatabase(db);
     const ownerId = owners[0]!;
     const workspace = createAcademyWorkspace(ctx.homePath);
-    const computerName = ctx.env.MATRIX_COMPUTER_NAME?.trim().slice(0, 64) || "Main computer";
+    const defaultComputerName = ctx.env.MATRIX_PROFILE === "local" ? "This computer" : "Main computer";
+    const computerName = ctx.env.MATRIX_COMPUTER_NAME?.trim().slice(0, 64) || defaultComputerName;
     const core = createAcademyCore({ db, ownerId, computerId: ctx.handle ?? "local", computerName, workspace, scanHistory: () => scanHistorySources(homedir()) });
     const certificates = createAcademyCertificates({
       db, ownerId, holderName: ctx.env.MATRIX_OWNER_NAME?.trim().slice(0, 80) || ctx.handle || "Matrix learner", publisher: loadCertificatePublisher(ctx.env),

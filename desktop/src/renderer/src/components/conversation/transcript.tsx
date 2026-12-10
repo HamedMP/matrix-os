@@ -441,7 +441,7 @@ export function ConversationTranscript({
   });
   return (
     <Conversation>
-      <ConversationContent className={projectSetup ? `${PROJECT_SETUP_COLUMN_CLASS} justify-start gap-4 py-4 sm:px-4 lg:px-4` : "justify-end pt-8 sm:pt-12"}>
+      <ConversationContent className={projectSetup ? `${PROJECT_SETUP_COLUMN_CLASS} justify-start gap-4 py-4 sm:px-4 lg:px-4` : "st-chat-thread justify-end pt-8 sm:pt-12"}>
         {beforeTurns}
         {rows.map(row => row.kind === "occurrence" ? <RoutineOccurrenceMessage key={`scheduled:${row.occurrence.fire.fireId}`} occurrence={row.occurrence}/> : (
           <Fragment key={row.value.turn.id}>

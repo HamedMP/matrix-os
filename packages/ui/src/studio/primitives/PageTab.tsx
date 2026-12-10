@@ -31,6 +31,7 @@ export function PageTabs({ items, value, onChange, label, variant = "text" }: Pa
     <div className="st-page-tabs" data-variant={variant} role="tablist" aria-label={label} onKeyDown={onKeyDown}>
       {items.map((item) => {
         const Icon = variant === "icon" ? item.icon : undefined;
+        const badge = typeof item.badge === "number" ? ` ${item.badge}` : item.badge;
         return (
           <button
             key={item.id}
@@ -43,11 +44,11 @@ export function PageTabs({ items, value, onChange, label, variant = "text" }: Pa
             aria-selected={item.id === value}
             tabIndex={item.id === value ? 0 : -1}
             onClick={() => onChange(item.id)}
-            aria-label={Icon || item.badge ? item.label : undefined}
+            aria-label={Icon || badge ? item.label : undefined}
             title={Icon ? item.label : undefined}
           >
             {Icon ? <Icon aria-hidden strokeWidth={1.75} /> : item.label}
-            {item.badge}
+            {badge}
           </button>
         );
       })}

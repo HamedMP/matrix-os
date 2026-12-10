@@ -1,28 +1,45 @@
-import { relativeAge, tabSurfaceMeta, type TreeChat, type TreeComputer, type TreeSession, type TabView } from "@matrix-os/ui/studio";
+import { parseStudioSharedPath, relativeAge, tabSurfaceMeta, type TreeChat, type TreeComputer, type TreeSession, type TabView } from "@matrix-os/ui/studio";
 import { isStudioBuiltinPath, type StudioTabKind, type StudioTabRef } from "@matrix-os/contracts/studio";
 import type { AppWindow } from "@/hooks/useWindowManager";
-import { chatRowStudioStatus, type ChatNavigationRecord } from "@matrix-os/ui";
+import { chatRowFailureReason, chatRowStudioStatus, type ChatNavigationRecord } from "@matrix-os/ui";
+import { useMemo } from "react";
+import { createStore, useStore } from "zustand";
 
 /** Web windows keep only a path; the last ref opened per built-in path keeps its instance (D68 scope chip). */
 const MAX_REMEMBERED_REFS = 64;
-const builtinRefs = new Map<string, Extract<StudioTabRef, { kind: "builtin" }>>();
+type BuiltinRef = Extract<StudioTabRef, { kind: "builtin" }>;
+const builtinRefs = createStore<readonly BuiltinRef[]>(() => []);
 
 export function rememberWebBuiltinRef(ref: StudioTabRef): void {
   if (ref.kind !== "builtin") return;
-  builtinRefs.delete(ref.path);
-  builtinRefs.set(ref.path, ref);
-  if (builtinRefs.size > MAX_REMEMBERED_REFS) builtinRefs.delete(builtinRefs.keys().next().value!);
+  builtinRefs.setState((current) => [...current.filter((entry) => entry.path !== ref.path).slice(1 - MAX_REMEMBERED_REFS), ref], true);
 }
 
-/** The Studio ref for a Web window, so its registered surface's D68 rail and scope apply. */
-export function webWindowRef(path: string, computerId: string): StudioTabRef | null {
+/**
+ * The Studio ref for a Web window, so its registered surface's D68 rail and scope apply. A shared item's window path
+ * carries its whole ref (ENG-767, `__shared__:…`), so it survives a reload.
+ */
+function resolveWebWindowRef(path: string, computerId: string, builtin?: BuiltinRef): StudioTabRef | null {
+  const shared = parseStudioSharedPath(path);
+  if (shared) return shared;
   if (!isStudioBuiltinPath(path)) return null;
-  return builtinRefs.get(path) ?? { kind: "builtin", computerId, path };
+  return builtin ?? { kind: "builtin", computerId, path };
+}
+
+export function webWindowRef(path: string, computerId: string): StudioTabRef | null {
+  return resolveWebWindowRef(path, computerId, builtinRefs.getState().find((entry) => entry.path === path));
+}
+
+/** A reused window can change its ref even when its path and display title stay the same. */
+export function useWebWindowRef(path: string | undefined, computerId: string): StudioTabRef | null {
+  const builtin = useStore(builtinRefs, (refs) => refs.find((entry) => entry.path === path));
+  return useMemo(() => path ? resolveWebWindowRef(path, computerId, builtin) : null, [path, computerId, builtin]);
 }
 
 export function windowTabKind(path: string): StudioTabKind {
   if (path.startsWith("__terminal__")) return "terminal";
   if (path === "__chat__") return "chat";
+  if (parseStudioSharedPath(path)) return "shared";
   if (path.startsWith("__")) return "builtin";
   return "app";
 }
@@ -57,7 +74,7 @@ export function webCurrentComputer(input: WebComputerInput): TreeComputer {
  * Sidebar slice 1b: `updatedAt` lets the sidebar drop Idle/Done chats older than 7 days and shelve old ones as idle.
  * With `computerId`, each row names the computer that owns it, so its row menu (L10.1) acts on that computer only.
  */
-export function webChats(conversations: ReadonlyArray<{ id: string; preview: string; updatedAt: number; canonicalRecord?: ChatNavigationRecord }>, limit = 50, now = Date.now(), computerId?: string): Array<TreeChat & { updatedAt?: string; lastReplyAt?: string | null }> {
+export function webChats(conversations: ReadonlyArray<{ id: string; preview: string; updatedAt: number; canonicalRecord?: ChatNavigationRecord }>, limit = 50, now = Date.now(), computerId?: string): Array<TreeChat & { updatedAt?: string; lastReplyAt?: string | null; failureReason?: string }> {
   return [...conversations].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit)
     .map((c) => {
       const updatedAt = Number.isFinite(c.updatedAt) && Math.abs(c.updatedAt) <= 8.64e15 ? new Date(c.updatedAt).toISOString() : undefined;
@@ -67,9 +84,11 @@ export function webChats(conversations: ReadonlyArray<{ id: string; preview: str
       const status = c.canonicalRecord ? chatRowStudioStatus(c.canonicalRecord, c.canonicalRecord.readState) : "idle";
       // Until-reply snoozes wake on the agent's reply, never on the owner's activity (WS-5): the gateway's reply time.
       const lastReplyAt = c.canonicalRecord?.lastReplyAt;
+      // Figma 97.9: the Inbox's red subline for a failed chat, reviewed copy from the latest run's failure (WS-5).
+      const failureReason = c.canonicalRecord ? chatRowFailureReason(c.canonicalRecord) : undefined;
       return {
         id: c.id, title: c.preview.trim().slice(0, 80) || "New chat", status, ...(meta ? { meta } : {}), ...(updatedAt ? { updatedAt } : {}),
-        ...(lastReplyAt !== undefined ? { lastReplyAt } : {}),
+        ...(lastReplyAt !== undefined ? { lastReplyAt } : {}), ...(failureReason ? { failureReason } : {}),
         ...(computerId ? { ref: { kind: "chat" as const, computerId, chatId: c.id } } : {}),
       };
     });

@@ -12,7 +12,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Check } from "lucide-react";
-import { buildInboxModel, StudioInbox, StudioInboxContext, StudioInboxSurface, type InboxItem, type SidebarComputerSource, type SidebarSources } from "@matrix-os/ui/studio";
+import { buildInboxModel, StudioInbox, StudioInboxContext, StudioInboxSurface, type InboxItem, type SidebarComputerSource, type SidebarSources, studioHost } from "@matrix-os/ui/studio";
 import { registerStudioCommand, studioCommands } from "../../packages/ui/src/studio/registry/registries";
 
 beforeAll(() => {
@@ -184,16 +184,31 @@ describe("StudioInboxSurface", () => {
     expect(screen.getByRole("button", { name: /All computers/ })).toBeInTheDocument();
   });
 
-  // Inbox item 5 (WS-5). Fault: a chat waiting on the person offers no Reply, or Reply goes anywhere but the chat.
-  // Until WS-5's composer-focus open lands, Reply opens the chat like Open.
-  it("a chat that needs you offers Reply, which opens that chat", () => {
+  // Inbox item 5 (WS-5 composerFocus, merged via 19e5a98dfa). Fault: a chat waiting on the person offers no Reply, or
+  // Reply opens the chat without putting the person in its composer (a duplicate of Open), or goes anywhere else.
+  it("a chat that needs you offers Reply, which opens that chat with its composer focused", () => {
     const onOpen = vi.fn();
-    render(<StudioInboxContext.Provider value={{ sources: SOURCES, onOpen }}><StudioInboxSurface /></StudioInboxContext.Provider>);
-    const chat = screen.getByRole("listitem", { name: /Plan launch week/ });
-    fireEvent.click(within(chat).getByRole("button", { name: "Reply" }));
-    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ kind: "chat", title: "Plan launch week" }));
-    expect(within(chat).getByRole("button", { name: "Open" })).toBeInTheDocument();
-    expect(within(screen.getByRole("listitem", { name: /fix-flaky/ })).queryByRole("button", { name: "Reply" })).toBeNull();
+    const openTab = vi.fn();
+    const unbind = studioHost.bind({ openTab, openSettings: vi.fn() });
+    try {
+      const sources: SidebarSources = { ...SOURCES, chats: [{ id: "c1", title: "Plan launch week", status: "needs-you", updatedAt: ago(10), computerId: "computer:main" }] };
+      render(<StudioInboxContext.Provider value={{ sources, onOpen }}><StudioInboxSurface /></StudioInboxContext.Provider>);
+      const chat = screen.getByRole("listitem", { name: /Plan launch week/ });
+      fireEvent.click(within(chat).getByRole("button", { name: "Reply" }));
+      expect(openTab).toHaveBeenCalledWith({ kind: "chat", computerId: "computer:main", chatId: "c1" }, { title: "Plan launch week", focus: true, composerFocus: true });
+      expect(onOpen).not.toHaveBeenCalled();
+      expect(within(chat).getByRole("button", { name: "Open" })).toBeInTheDocument();
+      expect(within(screen.getByRole("listitem", { name: /fix-flaky/ })).queryByRole("button", { name: "Reply" })).toBeNull();
+    } finally {
+      unbind();
+    }
+  });
+
+  // ui-review (97.6 P2, same gap here): no false all-clear before the host's sources have loaded.
+  it("shows loading, not 'Nothing needs you', until the host's sources are ready", () => {
+    render(<StudioInboxContext.Provider value={{ sources: { computers: [], now: NOW } as SidebarSources, onOpen: vi.fn(), ready: false }}><StudioInboxSurface /></StudioInboxContext.Provider>);
+    expect(screen.getByRole("status", { name: "Loading Inbox" })).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing needs you/)).toBeNull();
   });
 
   it("outside Studio (no host) shows where the Inbox lives instead of an empty list", () => {

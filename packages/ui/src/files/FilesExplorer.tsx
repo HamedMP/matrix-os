@@ -3,6 +3,7 @@
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
   ChevronRight,
   Clock,
   Cloud,
@@ -84,7 +85,7 @@ export interface FilesExplorerProps {
   variant?: "window" | "panel";
   /** The list's look: the Files window (default) or the Folder page (Figma 99.1). */
   listStyle?: FilesListStyle;
-  /** Keeps navigation inside this folder (the Folder page's Files tab): nothing above it opens. */
+  /** Folder page root. The host owns its breadcrumb, and navigation stays inside this folder. */
   rootPath?: string;
   /** Wake/reconnect for an offline computer (F-13); hidden when absent. */
   onReconnect?: (computer: FilesComputer) => void;
@@ -658,6 +659,9 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
       ) : null}
     </div>
   );
+  const subfolder = rootPath !== undefined && location.path !== rootPath
+    ? location.path.slice(rootPath ? rootPath.length + 1 : 0)
+    : null;
   return (
     <FilesListStyleContext.Provider value={listStyle}>
     <div
@@ -737,7 +741,13 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
         </nav>
       ) : null}
       <section className="relative flex min-w-0 flex-1 flex-col" aria-label={`Files on ${computer.name}`}>
-        {variant === "panel" ? pathRow : null}
+        {variant === "panel" && rootPath === undefined ? pathRow : null}
+        {variant === "panel" && subfolder ? (
+          <div className="flex h-10 shrink-0 items-center gap-1 border-b px-2" style={{ borderColor: "var(--studio-border-default)" }}>
+            <IconButton icon={ArrowUp} label="Up one folder" onClick={() => go({ computerId: computer.id, path: parentFilePath(location.path) })} />
+            <span className="truncate" title={subfolder}>{subfolder}</span>
+          </div>
+        ) : null}
         <div className="flex min-h-0 flex-1">
           <DesktopContextMenu items={menuItems} label="Files" zIndex={1000}>
           <div

@@ -70,7 +70,7 @@ export function SourceControlView({ port, onOpenFile, review, initialPath, onSid
   };
 
   return (
-    <div className="st-sc-view">
+    <div className="st-sc-view ph-no-capture">
       <div className="st-sc-main">
         {view.loadState === "error" ? <SourceControlLoadError stale={view.status !== null} notRepository={view.loadErrorKind === "not_a_repository"} onRetry={() => void view.refresh()} /> : null}
         {view.status && files.length === 0 ? (

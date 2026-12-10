@@ -16,6 +16,7 @@ export async function startStudioSourceControlStudio(ctx: StudioV2ModuleContext)
     sourceControl: createStudioSourceControl({ homePath: ctx.homePath }),
     listPullRequests: createPullRequestLister({ homePath: ctx.homePath }),
     prFacts: createStudioPrFacts({ homePath: ctx.homePath }),
+    ...(ctx.commitMessageDrafter ? { commitMessageDrafter: ctx.commitMessageDrafter } : {}),
   }));
   return {};
 }

@@ -21,13 +21,28 @@ const snapshot = {
 } as unknown as ProviderSettingsSnapshot;
 
 describe("M12.5 Agents and providers rows (Figma 3233:10782)", () => {
-  it("reads each harness's account, status and what pays, and offers Sign in only when it can start", () => {
-    const rows = harnessRowsFromSnapshot(snapshot);
-    expect(rows.map((row) => [row.name, providerRowDetail(row), row.paidThrough, row.canSignIn])).toEqual([
-      ["Codex", "ChatGPT Pro · Ready", "Pro", false],
-      ["Pi", "Not signed in", null, true],
-      ["OpenCode", "Not installed", null, false],
+  // The status rule is the desktop's (@matrix-os/ui/provider-harness-status), passed in so contracts stays below ui.
+  const rule = (status: Record<string, { status: string; ready: boolean; paidThrough?: string; signIn?: boolean }>) =>
+    (harness: { id: string }) => status[harness.id]!;
+
+  it("reads each harness's account, and takes status, readiness, what pays and Sign in from the shared rule", () => {
+    const rows = harnessRowsFromSnapshot(snapshot, rule({
+      h_codex: { status: "Ready", ready: true, paidThrough: "Pro", signIn: false },
+      h_pi: { status: "Not connected", ready: false, signIn: true },
+      h_oc: { status: "Not installed", ready: false, signIn: true },
+    }));
+    expect(rows.map((row) => [row.name, providerRowDetail(row), row.ready, row.paidThrough, row.canSignIn])).toEqual([
+      ["Codex", "ChatGPT Pro · Ready", true, "Pro", false],
+      ["Pi", "Not connected", false, null, true],
+      // Not installed: no sign-in to offer, whatever the rule says.
+      ["OpenCode", "Not installed", false, null, false],
     ]);
+  });
+
+  it("never offers Sign in when this computer cannot start a login", () => {
+    const readOnly = { ...snapshot, access: { mode: "read_only" } } as unknown as ProviderSettingsSnapshot;
+    const rows = harnessRowsFromSnapshot(readOnly, () => ({ status: "Not connected", ready: false, signIn: true }));
+    expect(rows.map((row) => row.canSignIn)).toEqual([false, false, false]);
   });
 });
 

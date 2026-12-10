@@ -1,3 +1,5 @@
+interface ChoreAssignment { id: string; assignee: string | null }
+
 interface MatrixOSDb {
   find(table: string, opts?: {
     where?: Record<string, unknown>;
@@ -9,6 +11,12 @@ interface MatrixOSDb {
   insert(table: string, data: Record<string, unknown>): Promise<{ id: string }>;
   update(table: string, id: string, data: Record<string, unknown>): Promise<{ ok: boolean }>;
   delete(table: string, id: string): Promise<{ ok: boolean }>;
+  personalWritesAvailable?(): Promise<boolean>;
+  acceptChoreSwap?(input: { swapId: string; chore: ChoreAssignment; withChore: ChoreAssignment }): Promise<
+    | { ok: true; outcome: "accepted"; swapId: string; assignments: [ChoreAssignment, ChoreAssignment] }
+    | { ok: true; outcome: "already_accepted"; swapId: string }
+    | { ok: false; reason: "stale" }
+  >;
   count(table: string, filter?: Record<string, unknown>): Promise<number>;
   onChange(table: string, callback: (e: { table: string }) => void): (() => void) | undefined;
 }
@@ -22,4 +30,4 @@ interface MatrixOS {
 declare global {
   interface Window { MatrixOS?: MatrixOS; }
 }
-export {};
+export type { ChoreAssignment };

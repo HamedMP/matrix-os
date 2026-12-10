@@ -11,6 +11,14 @@ import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
 import "./agents-page.css";
 const POLL_MS = 10_000;
 
+function latestBatch(current: ReviewBatch | null, incoming: ReviewBatch, batchId: string): ReviewBatch | null {
+  if (incoming.id !== batchId) return current;
+  if (current && incoming.revision < current.revision) return current;
+  // Marking a comment addressed can advance progress without changing the batch revision.
+  if (current && incoming.revision === current.revision && incoming.counts.addressed < current.counts.addressed) return current;
+  return incoming;
+}
+
 function CommentRow({ comment }: { comment: ReviewComment }) {
   const done = comment.addressedCommit !== null;
   return <li className="agents-review-comment">
@@ -28,7 +36,7 @@ function CommentRow({ comment }: { comment: ReviewComment }) {
  * 3h.4 review batch (BRD-2, Figma `3095:50701`): the comments collected from a diff, which are addressed,
  * and Send to the chosen agents. Mounted by the diff surfaces (source control, Markdown review).
  */
-export function ReviewBatchPanel({ client, batchId, agents, onClose, revision = 0 }: {
+interface ReviewBatchPanelProps {
   client: AgentsClient;
   batchId: string;
   /** Agents the batch can go to; `harness` shows their mark. */
@@ -36,7 +44,13 @@ export function ReviewBatchPanel({ client, batchId, agents, onClose, revision = 
   onClose(): void;
   /** Bump when the host adds comments, so the panel re-reads the batch and keeps the chosen agents. */
   revision?: number;
-}) {
+}
+
+export function ReviewBatchPanel(props: ReviewBatchPanelProps) {
+  return <ReviewBatchContent key={props.batchId} {...props} />;
+}
+
+function ReviewBatchContent({ client, batchId, agents, onClose, revision = 0 }: ReviewBatchPanelProps) {
   const [batch, setBatch] = useState<ReviewBatch | null>(null);
   const [chosen, setChosen] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -45,7 +59,9 @@ export function ReviewBatchPanel({ client, batchId, agents, onClose, revision = 
 
   useEffect(() => {
     let live = true;
-    client.reviewBatches.get(batchId).then((value) => { if (live) setBatch(value); }, (failure: unknown) => {
+    client.reviewBatches.get(batchId).then((value) => {
+      if (live) setBatch((current) => latestBatch(current, value, batchId));
+    }, (failure: unknown) => {
       console.warn("[agents] review batch unavailable:", failure instanceof Error ? failure.name : "unknown_error");
       if (live) setError("This review batch is unavailable right now");
     });
@@ -60,11 +76,17 @@ export function ReviewBatchPanel({ client, batchId, agents, onClose, revision = 
     return () => clearInterval(timer);
   }, [waiting]);
 
+  const chosenSet = useMemo(() => new Set(chosen), [chosen]);
+  const selectedRecipients = agents.filter((agent) => chosenSet.has(agent.nodeId)).map((agent) => agent.nodeId);
+
   async function send() {
-    if (!batch || chosen.length === 0) return;
+    if (!batch || sending || selectedRecipients.length === 0) return;
     setSending(true);
     try {
-      setBatch(await client.reviewBatches.send(batch.id, chosen));
+      const sent = await client.reviewBatches.send(batch.id, selectedRecipients);
+      const failedIds = new Set(sent.recipients.filter((recipient) => recipient.state === "failed").map((recipient) => recipient.nodeId));
+      setBatch((current) => latestBatch(current, sent, batchId));
+      setChosen(selectedRecipients.filter((nodeId) => failedIds.has(nodeId)));
       setError(null);
     } catch (failure: unknown) {
       console.warn("[agents] review batch send failed:", failure instanceof Error ? failure.name : "unknown_error");
@@ -75,8 +97,8 @@ export function ReviewBatchPanel({ client, batchId, agents, onClose, revision = 
   }
 
   const toggle = (nodeId: string) => setChosen((current) => (current.includes(nodeId) ? current.filter((id) => id !== nodeId) : [...current, nodeId]));
-  const chosenSet = useMemo(() => new Set(chosen), [chosen]);
   const delivered = batch?.recipients.filter((r) => r.state === "delivered").map((r) => r.name) ?? [];
+  const failed = batch?.recipients.filter((r) => r.state === "failed").map((r) => r.name) ?? [];
   return <section aria-label="Review batch" className="agents-review">
     <header className="agents-review-head">
       <h3>Review batch</h3>
@@ -88,14 +110,15 @@ export function ReviewBatchPanel({ client, batchId, agents, onClose, revision = 
       <ul className="agents-review-comments">{batch.comments.map((comment) => <CommentRow key={comment.id} comment={comment} />)}</ul>
       <div className="agents-review-send">
         <span className="agents-review-label">Send to</span>
-        {agents.map((agent) => <button key={agent.nodeId} type="button" aria-pressed={chosenSet.has(agent.nodeId)} onClick={() => toggle(agent.nodeId)}
+        {agents.map((agent) => <button key={agent.nodeId} type="button" disabled={sending} aria-pressed={chosenSet.has(agent.nodeId)} onClick={() => toggle(agent.nodeId)}
           aria-label={agent.name} className="agents-review-agent">
           {agent.harness && isAgentMarkKind(agent.harness) ? <span aria-hidden><AgentMark agent={agent.harness} /></span> : null}{agent.name}
         </button>)}
-        <Button tone="studio" size="sm" className="agents-review-submit" disabled={sending || chosen.length === 0} onClick={() => { void send(); }}>Send batch</Button>
+        <Button tone="studio" size="sm" className="agents-review-submit" disabled={sending || selectedRecipients.length === 0} onClick={() => { void send(); }}>Send batch</Button>
       </div>
       {delivered.length ? <p role="status" className="agents-review-note">Sent to {delivered.join(", ")}</p> : null}
       <p className="agents-review-footer" data-addressed={batch.counts.addressed > 0 ? "true" : undefined}>{reviewFooter(batch)}</p>
+      {failed.length ? <p role="alert" className="agents-review-error">Couldn’t send to {failed.join(", ")}</p> : null}
       {error ? <p role="alert" className="agents-review-error">{error}</p> : null}
     </> : null}
   </section>;

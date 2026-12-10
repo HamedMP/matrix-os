@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
+import { toast } from "sonner";
 import { BrowserApp, FollowedRunGate, type BrowserAppPersistence, type BrowserComputer } from "@matrix-os/ui/browser-app";
-import { useBrowserRunsClient, useBrowserViewConnector } from "@matrix-os/ui/browser-runs";
+import { dismissBrowserNotice, useBrowserNotice, useBrowserRunsClient, useBrowserViewConnector } from "@matrix-os/ui/browser-runs";
 import { useNativeWs9Flags } from "../files/use-native-ws9-flags";
 import EmbedHost from "../embeds/EmbedHost";
 import { invoke } from "../../lib/operator";
@@ -17,6 +18,16 @@ const TABS_KEY = "matrix.ws9.browser.tabs.v1:native";
 const THIS_MAC = "local";
 
 type TabStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+/** The Browser's notices (an Open in Browser page that couldn't open) as the app's other toasts: one toast each. */
+export function useBrowserNoticeToasts(): void {
+  const notice = useBrowserNotice();
+  useEffect(() => {
+    if (!notice) return;
+    toast(notice.message);
+    dismissBrowserNotice(notice.seq);
+  }, [notice]);
+}
 
 /**
  * Saved Browser tabs for one signed-in account: the next account on a shared Mac
@@ -53,6 +64,7 @@ function Ws9NativeBrowser({ active, layoutRevision, visualScale, tabId }: { acti
   const { client: runsClient } = useBrowserRunsClient();
   const openStream = useMemo(() => runsClient?.openStream?.bind(runsClient), [runsClient]);
   const viewConnector = useBrowserViewConnector();
+  useBrowserNoticeToasts();
   // Tabs belong to the signed-in account; a different account starts its own Browser.
   const account = useConnection((state) => state.userId ?? state.handle);
   const persistence = useMemo(() => browserTabsPersistence(account), [account]);

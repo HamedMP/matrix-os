@@ -41,16 +41,19 @@ interface DetailProps {
   person: Person;
   people: readonly Person[];
   today: string;
+  mergeAvailable: boolean;
   mergeWith: string;
+  merging: boolean;
+  mergeError: string;
   onMergeWith(id: string): void;
   onMerge(): void;
   onEdit(): void;
   onDelete(): void;
 }
 
-/** The detail pane (Figma D2). Merging duplicates happens only through the explicit Merge action. */
-export function PersonDetail({ person, people, today, mergeWith, onMergeWith, onMerge, onEdit, onDelete }: DetailProps) {
-  const others = people.filter((p) => p.id !== person.id);
+/** The detail pane (Figma D2). Merge is available through the atomic app bridge. */
+export function PersonDetail({ person, people, today, mergeAvailable, mergeWith, merging, mergeError, onMergeWith, onMerge, onEdit, onDelete }: DetailProps) {
+  const others = people.filter(entry => entry.id !== person.id);
   return (
     <div className="people-detail">
       <div className="people-detail__head">
@@ -65,18 +68,19 @@ export function PersonDetail({ person, people, today, mergeWith, onMergeWith, on
       <h3 className="bp-label">Notes</h3>
       <p className="people-notes">{person.notes || <span className="bp-muted">No notes yet.</span>}</p>
       <div className="people-actions">
-        <button type="button" className="bp-btn" onClick={onEdit}>Edit</button>
-        <button type="button" className="bp-btn bp-btn--quiet" onClick={onDelete}>Delete</button>
+        <button type="button" className="bp-btn" disabled={merging} onClick={onEdit}>Edit</button>
+        <button type="button" className="bp-btn bp-btn--quiet" disabled={merging} onClick={onDelete}>Delete</button>
       </div>
-      {others.length > 0 ? (
+      {others.length > 0 && (mergeAvailable ? (
         <div className="people-merge">
-          <label className="bp-field">Same person as…<select value={mergeWith} onChange={(e) => onMergeWith(e.target.value)}>
+          <label className="bp-field">Same person as…<select value={mergeWith} disabled={merging} onChange={(event) => onMergeWith(event.target.value)}>
             <option value="">Choose a duplicate</option>
-            {others.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            {others.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
           </select></label>
-          <button type="button" className="bp-btn" disabled={!mergeWith} onClick={onMerge}>Merge into {person.name.split(" ")[0]}</button>
+          <button type="button" className="bp-btn" disabled={merging || !mergeWith} onClick={onMerge}>Merge into {person.name.split(" ")[0]}</button>
         </div>
-      ) : null}
+      ) : <p className="bp-muted">Merging is temporarily unavailable.</p>)}
+      {mergeError && <p className="bp-error" role="alert">{mergeError}</p>}
     </div>
   );
 }

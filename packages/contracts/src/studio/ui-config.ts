@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { STUDIO_LOCKED_RAIL_ITEMS, StudioRailItemIdSchema, STUDIO_MAX_RAIL_ITEMS } from "./rail-prefs.js";
+import { STUDIO_LOCKED_RAIL_ITEMS, StudioRailItemIdSchema, STUDIO_MAX_RAIL_ITEMS } from "#studio/rail-prefs";
 
 /**
  * Composable UI (Hamed 14:0x): the sidebar, rail, tabs and status bar render from one

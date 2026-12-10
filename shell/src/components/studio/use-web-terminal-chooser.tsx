@@ -1,9 +1,9 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { useComputerBinding } from "@matrix-os/ui/computers";
-import { computerIdentityStore, hostedTerminalChooserSource, SourcedTerminalChooser, type ComputerTerminalChooser } from "@matrix-os/ui/studio";
+import { useComputerBinding, type ComputerBinding } from "@matrix-os/ui/computers";
+import { computerIdentityStore, hostedTerminalChooserSource, SourcedTerminalChooser, TerminalAgentChooser, type ComputerTerminalChooser } from "@matrix-os/ui/studio";
 import { openWebAgentRow } from "@/components/agents/open-web-agent-row";
 
 /**
@@ -35,26 +35,38 @@ export function useWebRowTerminalChooser({ onManage, thisComputerId }: { onManag
 /**
  * Web's New… › New terminal chooser (Figma 25.1, t1jb): the computer this document is bound to, its inventory and
  * launches through WS-1's binding, and the created pane opened by the Agents row handoff (another computer navigates
- * to its gateway). Undefined without a live binding, so New terminal opens a plain terminal as before.
+ * to its gateway). The chooser opens whatever the binding's state (t1jb: never skip it silently): while it connects
+ * or can't be reached it says so and Shell opens a plain terminal; once bound the agents appear. Undefined only when
+ * signed out, so New terminal opens a plain terminal as before.
  */
-export function useWebTerminalChooser({ onManage }: { onManage(): void }): (() => ReactNode) | undefined {
+export function useWebTerminalChooser({ onManage, onPlainShell }: { onManage(): void; onPlainShell(): void }): (() => ReactNode) | undefined {
   const state = useComputerBinding();
-  if (state.status !== "bound") return undefined;
-  const binding = state.binding;
-  return () => {
-    const slot = binding.target.runtimeSlot;
-    const source = hostedTerminalChooserSource({
-      id: binding.computerId,
-      name: computerIdentityStore.nameOf(binding.computerId, slot === "primary" ? "Main computer" : slot),
-      kind: slot.startsWith("owned-") ? "owned" : "matrix",
-      connection: "connected",
-    }, binding, (ref) => openWebAgentRow(ref, ref.runtimeSlot));
-    if (!source) {
-      // The binding ended between render and the click: the New… menu stays, with a message.
-      toast.error("Couldn't reach this computer. Try again.");
-      return null;
-    }
-    return <SourcedTerminalChooser source={source} shellShortcut="Alt+Shift+T" onManage={onManage}
-      onError={() => toast.error("Couldn't start that terminal.")} />;
-  };
+  if (state.status === "unbound" && state.reason === "signed_out") return undefined;
+  return () => <WebTerminalChooserPanel onManage={onManage} onPlainShell={onPlainShell} />;
+}
+
+const onLaunchError = () => toast.error("Couldn't start that terminal.");
+
+/** Follows the binding while open: pending or unreachable shows a note and a plain Shell; bound shows the full chooser. */
+function WebTerminalChooserPanel({ onManage, onPlainShell }: { onManage(): void; onPlainShell(): void }) {
+  const state = useComputerBinding();
+  if (state.status === "bound") return <BoundWebTerminalChooser key={state.binding.generation} binding={state.binding} onManage={onManage} />;
+  const connecting = state.status === "connecting";
+  // While connecting, Web's binding id is the gateway address, so this falls back to 'This computer' until it binds.
+  return <TerminalAgentChooser computer={{ id: state.computerId, name: computerIdentityStore.nameOf(state.computerId, "This computer"), kind: "matrix", connection: connecting ? "reconnecting" : "offline" }} agents={[]}
+    note={connecting ? "Connecting to this computer… agents appear when it's ready." : "Couldn't reach this computer. Shell still opens a terminal."}
+    shellAvailable shellShortcut="Alt+Shift+T" onShell={onPlainShell} onStart={() => undefined} onManage={onManage} />;
+}
+
+function BoundWebTerminalChooser({ binding, onManage }: { binding: ComputerBinding; onManage(): void }) {
+  const slot = binding.target.runtimeSlot;
+  const [source] = useState(() => hostedTerminalChooserSource({
+    id: binding.computerId,
+    name: computerIdentityStore.nameOf(binding.computerId, slot === "primary" ? "Main computer" : slot),
+    kind: slot.startsWith("owned-") ? "owned" : "matrix",
+    connection: "connected",
+  }, binding, (ref) => openWebAgentRow(ref, ref.runtimeSlot)));
+  if (!source) return <TerminalAgentChooser computer={{ id: binding.computerId, name: computerIdentityStore.nameOf(binding.computerId, slot === "primary" ? "Main computer" : slot), kind: "matrix", connection: "offline" }} agents={[]}
+    onShell={() => undefined} onStart={() => undefined} onManage={onManage} />;
+  return <SourcedTerminalChooser source={source} shellShortcut="Alt+Shift+T" onManage={onManage} onError={onLaunchError} />;
 }

@@ -17,7 +17,11 @@ export interface MobileShellState {
   classic: boolean;
   /** An app or built-in path the classic launcher opens on arrival (Store Open, Build with Matrix). */
   classicLaunch: string | null;
+  /** More › Shared with me is open (ENG-767 §19); `added` names the scope just accepted. */
+  sharedWithMe: { added: string | null } | null;
   setTab: (tab: WebMobileTab) => void;
+  openSharedWithMe: (added: string | null) => void;
+  closeSharedWithMe: () => void;
   select: (selection: string) => void;
   setFilter: (filter: WebMobileFilter) => void;
   openSessionView: (key: string | null) => void;
@@ -34,8 +38,11 @@ export const useMobileShellStore = create<MobileShellState>((set) => ({
   openItem: null,
   classic: false,
   classicLaunch: null,
+  sharedWithMe: null,
   // Pressing the active tab again pops it to its root (MB-F2).
-  setTab: (tab) => set((state) => (state.tab === tab ? { openSession: null, openItem: null } : { tab, openSession: null, openItem: null })),
+  setTab: (tab) => set((state) => (state.tab === tab ? { openSession: null, openItem: null, sharedWithMe: null } : { tab, openSession: null, openItem: null, sharedWithMe: null })),
+  openSharedWithMe: (added) => set({ tab: "more", openSession: null, openItem: null, sharedWithMe: { added } }),
+  closeSharedWithMe: () => set({ sharedWithMe: null }),
   select: (selection) => set({ selection }),
   setFilter: (filter) => set({ filter }),
   openSessionView: (openSession) => set({ openSession }),

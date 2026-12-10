@@ -6,7 +6,7 @@
 // for confirmation first. The renderer only displays name/category/label/
 // email/status and public app logos — never tokens or upstream error text.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { hasCompletedIntegrationConnection, parseIntegrationAttemptStatus, isCompletedIntegrationAttempt, type IntegrationAttemptStatus, type AvailableIntegration, type ConnectedIntegration } from "@matrix-os/contracts";
+import { hasCompletedIntegrationConnection, integrationConnectionMethodLabel, parseIntegrationAttemptStatus, isCompletedIntegrationAttempt, type IntegrationAttemptStatus, type AvailableIntegration, type ConnectedIntegration } from "@matrix-os/contracts";
 import type { GmailConnectionMethod } from "@matrix-os/contracts/integration-marketplace";
 import { fetchGmailConnectionOptions } from "./gmail-connection-request";
 import { diagnosticErrorKind } from "../../lib/errors";
@@ -57,12 +57,13 @@ export interface IntegrationsSettingsSectionProps {
   // Test-only hook: override the connect poll backoff schedule.
   pollIntervals?: number[];
   active?: boolean;
+  studio?: boolean;
   /** D29: the service an app sent the owner here for (settings://integrations?connect=…). */
   preselectService?: string | null;
   onPreselectShown?: (service: string) => void;
 }
 
-export function IntegrationsSettingsSection({ pollIntervals, active = true, preselectService = null, onPreselectShown }: IntegrationsSettingsSectionProps = {}) {
+export function IntegrationsSettingsSection({ pollIntervals, active = true, studio = false, preselectService = null, onPreselectShown }: IntegrationsSettingsSectionProps = {}) {
   const api = useConnection((s) => s.api);
   const loadGmailOptions = useCallback(() => fetchGmailConnectionOptions(api), [api]);
   const gmailChoice = useGmailConnectionChoice(loadGmailOptions);
@@ -287,10 +288,30 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true, pres
     if (developer?.ready) connectedIds.push(GITHUB_DEVELOPER_SERVICE_ID);
     if (entries.length === 0) return null;
 
+    const marketplace = {
+      services: entries,
+      connectedIds,
+      connectingId: connectingService,
+      preselectId: preselectService,
+      ...(onPreselectShown ? { onPreselectShown } : {}),
+      onConnect: (id: string) => { if (id !== GITHUB_DEVELOPER_SERVICE_ID) requestConnect(id); },
+    };
+    if (studio) return (
+      <IntegrationMarketplace {...marketplace} variant="studio"
+        expiredIds={connections.filter(connection => connection.status === "expired").map(connection => connection.service)}
+        rowPresentation={service => service.id === GITHUB_DEVELOPER_SERVICE_ID ? developer : undefined}
+        canConnect={service => available.some(app => app.id === service.id)}
+        manageActions={service => connections.filter(connection => connection.service === service.id).map(account => ({
+          id: account.id,
+          label: `Disconnect ${displayIntegrationName(account.accountLabel)}`,
+          subtitle: [account.accountEmail, service.id === "gmail" ? integrationConnectionMethodLabel(account.service, account.connectionMethod) : null, account.status].filter(Boolean).join(" · "),
+          destructive: true,
+          onSelect: () => setConfirmId(account.id),
+        }))} />
+    );
+
     return (
-      <IntegrationMarketplace services={entries} connectedIds={connectedIds} connectingId={connectingService}
-        preselectId={preselectService} {...(onPreselectShown ? { onPreselectShown } : {})}
-        onConnect={id => { if (id !== GITHUB_DEVELOPER_SERVICE_ID) requestConnect(id); }}
+      <IntegrationMarketplace {...marketplace}
         renderService={service => {
           const isDeveloper = service.id === GITHUB_DEVELOPER_SERVICE_ID;
           return (
@@ -311,7 +332,9 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true, pres
     const catalogReady = status === "ready";
     let catalogState: ReactNode;
     if (status === "idle" || status === "loading") catalogState = <LoadingSkeleton />;
-    else if (status === "unavailable") catalogState = <UnavailableState />;
+    else if (status === "unavailable") catalogState = studio
+      ? <p className="mx-connect-page__notice" role="status">Some app connections are unavailable right now. MCP servers are under MCP &amp; connectors.</p>
+      : <UnavailableState />;
     else if (status === "error") catalogState = <ErrorState message={errorMessage ?? GENERIC_ERROR} onRetry={refresh} />;
     else if (catalogServices.length === 0) catalogState = <EmptyCatalogState />;
 
@@ -343,14 +366,14 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true, pres
     );
   }
 
-  return (
+  const content = (
     <>
-      <div className="flex items-start justify-between gap-4">
-        <SettingsSectionHeader
+      <div className={studio ? "mx-connect-page__bar" : "flex items-start justify-between gap-4"}>
+        {studio ? null : <SettingsSectionHeader
           className="mb-0"
           title="Connect Apps"
           description="Connect apps to let Matrix work across your tools."
-        />
+        />}
         {status === "ready" ? <RefreshButton onClick={refresh} /> : null}
       </div>
 
@@ -366,6 +389,7 @@ export function IntegrationsSettingsSection({ pollIntervals, active = true, pres
       />
     </>
   );
+  return studio ? <div className="mx-connect-page">{content}</div> : content;
 }
 
 export default IntegrationsSettingsSection;

@@ -1,6 +1,17 @@
 import { Check, Circle, Columns2, Palette, Pencil, RotateCcw, Rows2, Settings, X } from "lucide-react";
 import { terminalDefaultBindings } from "@matrix-os/contracts";
+import { BUILTIN_TERMINAL_THEMES, xtermTheme } from "@matrix-os/terminal-themes";
 import type { MenuEntry, MenuSection } from "./Menu.js";
+
+export const studioPaneThemeChoices = BUILTIN_TERMINAL_THEMES.filter(({ id }) =>
+  id === "paper" || id === "midnight" || id === "high-contrast",
+);
+
+const builtInPaneThemes = new Map(BUILTIN_TERMINAL_THEMES.map((theme) => [theme.id, xtermTheme(theme)]));
+
+export function studioPaneXtermTheme(id?: string | null) {
+  return id ? builtInPaneThemes.get(id) : undefined;
+}
 
 interface PaneThemeChoices {
   defaultName: string;

@@ -15,6 +15,8 @@ export interface StudioSpacePageProps extends ScopeRowsActions {
   model: SpacePageModel | null;
   /** Opens the linked project's folder page; without it the project shows no Open (no dead button). */
   onOpenFolder?: (target: { computerId: string; path: string }) => void;
+  /** ENG-767: Share… for the linked project's folder (never home); absent while team sharing or folder share is off. */
+  onShareFolder?: (target: { computerId: string; path: string }) => void;
   /** New terminal in this space (its project's folder); hidden when the host can't start one here. */
   onNewTerminal?: () => void;
 }
@@ -28,7 +30,17 @@ function spaceSubline(model: SpacePageModel): string {
   return ["Space", `${plural(model.facts.items, "item")}${where}`, model.facts.boundTo ? `bound to ${model.facts.boundTo}` : ""].filter(Boolean).join(" · ");
 }
 
-export function StudioSpacePage({ model, onOpenFolder, onNewTerminal, ...actions }: StudioSpacePageProps) {
+type FolderTarget = { computerId: string; path: string };
+
+/** The linked project's Share… (ENG-767; never home) and Open, or nothing when neither applies. */
+function linkedProjectActions(name: string, folder: FolderTarget | undefined, onOpen?: (target: FolderTarget) => void, onShare?: (target: FolderTarget) => void) {
+  if (!folder) return undefined;
+  const share = onShare && folder.path ? <Button tone="studio" variant="ghost" size="sm" aria-label={`Share project ${name}`} onClick={() => onShare(folder)}>Share…</Button> : null;
+  const open = onOpen ? <Button tone="studio" variant="ghost" size="sm" aria-label={`Open project ${name}`} onClick={() => onOpen(folder)}>Open</Button> : null;
+  return share || open ? <>{share}{open}</> : undefined;
+}
+
+export function StudioSpacePage({ model, onOpenFolder, onShareFolder, onNewTerminal, ...actions }: StudioSpacePageProps) {
   if (!model) {
     return (
       <div className="st-scope-page">
@@ -64,7 +76,7 @@ export function StudioSpacePage({ model, onOpenFolder, onNewTerminal, ...actions
               <ul className="st-scope-facts">
                 <ScopeFact icon={<span className="st-scope-letter">{project.name.charAt(0).toLowerCase()}</span>} label={project.name}
                   detail={[plural(project.computers, "computer"), project.branch].filter(Boolean).join(" · ")}
-                  action={folder && onOpenFolder ? <Button tone="studio" variant="ghost" size="sm" aria-label={`Open project ${project.name}`} onClick={() => onOpenFolder(folder)}>Open</Button> : undefined} />
+                  action={linkedProjectActions(project.name, folder, onOpenFolder, onShareFolder)} />
               </ul>
             ) : <p className="st-scope-quiet">No project is linked to this space.</p>}
           </ScopeCard>

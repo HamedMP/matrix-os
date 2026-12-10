@@ -19,19 +19,21 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 vi.mock("@/components/Desktop", () => ({ Desktop: () => <div data-testid="web-desktop" /> }));
 // The Inbox and scope page context values each render of the Inbox tab saw (WS-3 react-doctor: stable host objects).
 const hostProbe = vi.hoisted(() => ({ inbox: [] as unknown[], scope: [] as unknown[] }));
-vi.mock("@/components/studio/WebTabSurfaces", async () => {
+vi.mock("@/components/studio/WebTabSurfaces", async (load) => {
   const { useContext } = await import("react");
   const { WebProjectAgentContextNavigation } = await import("@/components/chat/WebProjectAgentContext");
-  const { useStudioPageBack, StudioInboxSurface, FolderPageSurface, StudioSpacePageSurface, StudioComputerPageSurface, StudioInboxContext, StudioScopePageContext } = await import("@matrix-os/ui/studio");
+  const { useStudioPageBack, StudioInboxSurface, StudioSpacePageSurface, StudioComputerPageSurface, StudioQueuePageSurface, StudioInboxContext, StudioScopePageContext, StudioSharedSurface, parseStudioSharedPath } = await import("@matrix-os/ui/studio");
   const { webWindowRef } = await import("@/components/studio/web-studio-model");
+  const { WebTabSurface: RealWebTabSurface } = await load<typeof import("@/components/studio/WebTabSurfaces")>();
   function HostProbe() {
     hostProbe.inbox.push(useContext(StudioInboxContext));
     hostProbe.scope.push(useContext(StudioScopePageContext));
     return null;
   }
-  function WebTabSurface({ win, active }: { win: { path: string; title: string }; active: boolean }) {
+  function WebTabSurface({ win, active }: React.ComponentProps<typeof RealWebTabSurface>) {
     const nav = useContext(WebProjectAgentContextNavigation);
     const back = useStudioPageBack();
+    if (win.path === "__folder__") return <RealWebTabSurface win={win} active={active} />;
     return (
       <div data-testid="surface">
         {`${win.path}:${active ? "active" : "bg"}`}
@@ -43,8 +45,10 @@ vi.mock("@/components/studio/WebTabSurfaces", async () => {
         {/* The real scope pages (slice 5), with the ref the window was opened with, so StudioScopePageContext is exercised. */}
         {win.path === "__space__" ? <StudioSpacePageSurface tabRef={webWindowRef(win.path, "local")!} /> : null}
         {win.path === "__computer__" ? <StudioComputerPageSurface tabRef={webWindowRef(win.path, "local")!} /> : null}
-        {/* The real folder page surface, so the host's StudioFolderPageContext is exercised. */}
-        {win.path === "__folder__" ? <FolderPageSurface tabRef={{ kind: "builtin", computerId: "computer:primary", path: "__folder__", params: { path: "code/kiki-tools" } }} /> : null}
+        {/* The real status queue page (97.6), so the host's StudioInboxContext reaches it. */}
+        {win.path === "__queue__" ? <StudioQueuePageSurface tabRef={webWindowRef(win.path, "local")!} /> : null}
+        {/* The real shared-item surface (spec 2789 §19), with the window's ref, so the host's StudioSharedContext is exercised. */}
+        {parseStudioSharedPath(win.path) ? <StudioSharedSurface tabRef={webWindowRef(win.path, "local")!} /> : null}
       </div>
     );
   }
@@ -67,6 +71,9 @@ vi.mock("@/components/studio/use-web-studio-terminals", () => ({
   openNewWebTerminal: () => openNewWebTerminal(),
   openWebTerminalInFolder: vi.fn(async () => true),
 }));
+// The inline New folder's exclusive mkdir (POST /api/projects/mkdir), mocked at the host call; the real module otherwise.
+const createWebFolder = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/web-new-project", async (load) => ({ ...(await load<object>()), createWebFolder }));
 // GET /api/system/info names this page's computer; a staging slot here, so nothing assumes computer:primary.
 vi.mock("@/hooks/useWebRuntimeComputerId", () => ({ useWebRuntimeComputerId: () => "computer:staging" }));
 vi.mock("@clerk/nextjs", async (importOriginal) => ({ ...(await importOriginal<object>()), useAuth: () => ({ userId: "user_web", sessionId: "sess_web" }) }));
@@ -368,6 +375,40 @@ describe("Web Studio", () => {
     }
   });
 
+  // Spec 2789 §19 (ENG-767). Fault: a restored shared-item window leaving the Computers pane instead of Team (where Shared
+  // with me lives), the window getting no shared host (it would say "Open … in Studio"), or a reopen adding a window.
+  it("a restored shared window selects the Team rail and re-authorizes; reopening the item uses that one window, a newer generation updates it", async () => {
+    const { openStudioShared, parseStudioSharedPath, registerRailItem, registerSidebarPane, studioSharedPath, studioSharedRef } = await import("@matrix-os/ui/studio");
+    const { Users } = await import("lucide-react");
+    const undoRail = registerRailItem({ id: "team", label: "Team", icon: Users });
+    const undoPane = registerSidebarPane({ id: "team", railId: "team", title: "Team", component: () => <div>Team people</div> });
+    const locator = { scopeId: "6f1c2a4e-0b7d-4c1e-9a52-3e8f7d6c5b4a", runtimeId: "vps:0f9e8d7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f", ownerId: "user_Owner", kind: "chat" as const, authorityGeneration: 3 };
+    // The window layout a reload restores: the saved path carries the full ref.
+    const path = studioSharedPath(studioSharedRef(locator)!)!;
+    try {
+      useWindowManager.setState({ windows: [{ id: "s1", title: "Shared item", path, x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "s1" });
+      useWebStudioShell.setState({ active: true });
+      render(<WebViewHost />);
+      expect(screen.getByText("Team people")).toBeInTheDocument();
+      expect(within(screen.getByRole("navigation", { name: "Studio" })).getByRole("button", { name: "Team" })).toHaveAttribute("aria-current", "page");
+      expect(screen.queryByRole("region", { name: "Open this shared item in Studio" })).toBeNull();
+      // The restored window's surface runs the gate (the organization is still loading here) before anything else.
+      expect(screen.getByRole("status", { name: "Opening shared chat" })).toBeInTheDocument();
+      act(() => { openStudioShared(locator, { title: "Design review" }); openStudioShared(locator, { title: "Design review" }); });
+      const shared = () => useWindowManager.getState().windows.filter((win) => parseStudioSharedPath(win.path));
+      expect(shared()).toHaveLength(1);
+      act(() => { openStudioShared({ ...locator, authorityGeneration: 5 }); });
+      expect(shared()).toHaveLength(1);
+      expect(shared()[0]!.id).toBe("s1");
+      expect(parseStudioSharedPath(shared()[0]!.path)).toMatchObject({ authorityGeneration: 5 });
+      expect(screen.getByRole("status", { name: "Opening shared chat" })).toBeInTheDocument();
+    } finally {
+      cleanup();
+      undoPane();
+      undoRail();
+    }
+  });
+
   // Fault (P1 on 215a05d947): Web palettes read the shell command store, so commands registered in
   // studioCommands (Team's "Open Team") showed "No commands found" on Web Desktop, Canvas and Studio.
   it.each([false, true])("the Web palette lists registered Studio commands, flag-aware (Studio view %s)", async (inStudio) => {
@@ -532,6 +573,8 @@ describe("Web Studio", () => {
     expect(before.inbox).toBeTruthy();
     expect(hostProbe.inbox.every((host) => host === before.inbox)).toBe(true);
     expect(hostProbe.scope.every((host) => host === before.scope)).toBe(true);
+    // Scope page rows get the Inbox's row actions from the same adapters (ENG-756).
+    expect((before.scope as { rowActions?: unknown } | null)?.rowActions).toBe(before.inbox);
   });
 
   // Slice 5 (Figma 97.3, 97.5). Fault: the sidebar's ↗ hidden or dead on Web, the space/computer tab not getting the
@@ -572,6 +615,19 @@ describe("Web Studio", () => {
     }
   });
 
+  // Figma 97.6. Fault: a Status lens shelf header with no ↗ on Web, or the queue window opened without the host's Inbox
+  // sources (it would say "Open this queue in Studio"), or listing the wrong shelf.
+  it("a Status lens shelf's ↗ opens its queue page from the sidebar's sources", async () => {
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    await act(async () => { fireEvent.click(within(screen.getByRole("radiogroup", { name: "Group by" })).getByRole("radio", { name: "Status" })); });
+    fireEvent.click(screen.getByRole("button", { name: "Open Idle" }));
+    expect(useWindowManager.getState().windows.map((w) => [w.path, w.title])).toEqual([["__queue__", "Idle"]]);
+    expect(screen.getByRole("heading", { level: 1, name: "Idle" })).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("Home›Status›Idle");
+    expect(within(screen.getByRole("list", { name: "Idle" })).getAllByRole("listitem").map((item) => item.getAttribute("aria-label")?.split(",")[0]).sort()).toEqual(["api", "web"]);
+  });
+
   // Fault: project Chat in Studio had no navigation provider, so Files/MCP-settings handoffs were dead.
   // Figma 4.3/4.4 (fid-polish): Agents opened as a tab under the computer sidebar instead of a full page.
   it("a full-page surface hides the sidebar and tab strip; Back and another rail item return to the tabs", async () => {
@@ -598,6 +654,17 @@ describe("Web Studio", () => {
     fireEvent.click(within(screen.getByRole("navigation", { name: "Studio" })).getByRole("button", { name: "Studio" }));
     expect(useWindowManager.getState().focusedWindowId).toBe("t1");
     expect(shell()).toHaveAttribute("data-sidebar", "open");
+    let release!: ReturnType<typeof registerRailItem>;
+    act(() => { release = registerRailItem({ id: "rabbit-test", label: "Rabbit test", icon: STUDIO_RAIL_ICONS.rabbits,
+      onSelect: () => studioHost.host.openTab({ kind: "builtin", computerId: "local", path: "__rabbit-test__" }, { title: "Rabbit test" }) }); });
+    try {
+      openPage();
+      fireEvent.click(railButton("Rabbit test"));
+      const state = useWindowManager.getState();
+      expect(state.windows.find((win) => win.id === state.focusedWindowId)?.path).toBe("__rabbit-test__");
+    } finally {
+      act(release);
+    }
   });
 
   it("provides project Chat navigation: MCP settings opens Integrations, Files opens a Files tab", () => {
@@ -817,12 +884,52 @@ describe("Web Studio", () => {
   // Figma 99.1 (fid-team): Web Studio provides the folder page's host, so a __folder__ tab shows the page, not the
   // "Open this folder in Studio" fallback that Web Desktop/Canvas get.
   it("a folder page tab renders the folder page from Web Studio's host", async () => {
-    useWindowManager.setState({ windows: [{ id: "f1", title: "kiki-tools", path: "__folder__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "f1" });
+    const { openFolderPage } = await import("@matrix-os/ui/studio");
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
+    act(() => openFolderPage({ computerId: "computer:primary", path: "code/kiki-tools" }));
     expect(await screen.findByRole("heading", { level: 1, name: "kiki-tools" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Open this folder in Studio" })).toBeNull();
     expect(screen.getByRole("button", { name: "Open terminal here" })).toBeInTheDocument();
+  });
+
+  it("opening another project's same-named folder updates its path and files and resets to Files", async () => {
+    const { openFolderPage } = await import("@matrix-os/ui/studio");
+    const first = "projects/fid-j5/repo";
+    const second = "projects/kiki/repo";
+    const previousFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input), "http://localhost");
+      const path = url.searchParams.get("path");
+      if (url.pathname === "/api/files/list" && (path === first || path === second)) {
+        return Response.json({ path, entries: [{ name: path === first ? "fid-j5-only.txt" : "kiki-only.txt", type: "file", gitStatus: null }], nextCursor: null });
+      }
+      if (url.pathname === "/api/projects/folder-metadata") return Response.json({ hasMetadata: true, tabs: [] });
+      return new Response(null, { status: 404 });
+    }));
+    try {
+      useWebStudioShell.setState({ active: true });
+      render(<WebViewHost />);
+      act(() => openFolderPage({ computerId: "computer:primary", path: first }));
+      expect(useWindowManager.getState().windows.map(({ path, title }) => [path, title])).toEqual([["__folder__", "repo"]]);
+      expect(await screen.findByRole("navigation", { name: "Folder path" })).toHaveTextContent("fid-j5");
+      expect(await screen.findByText("fid-j5-only.txt")).toBeInTheDocument();
+      const folderWindow = useWindowManager.getState().windows.find(({ path }) => path === "__folder__");
+      expect(folderWindow?.title).toBe("repo");
+      const folderTabs = within(screen.getByRole("tablist", { name: "Folder" }));
+      fireEvent.click(folderTabs.getByRole("tab", { name: /^Work/ }));
+      expect(folderTabs.getByRole("tab", { name: /^Work/ })).toHaveAttribute("aria-selected", "true");
+
+      act(() => openFolderPage({ computerId: "computer:primary", path: second }));
+      expect(screen.getByRole("navigation", { name: "Folder path" })).toHaveTextContent("kiki");
+      expect(within(screen.getByRole("tablist", { name: "Folder" })).getByRole("tab", { name: /^Files/ })).toHaveAttribute("aria-selected", "true");
+      expect(await screen.findByText("kiki-only.txt")).toBeInTheDocument();
+      expect(screen.queryByText("fid-j5-only.txt")).toBeNull();
+      expect(useWindowManager.getState().windows.filter(({ path }) => path === "__folder__").map(({ id, title }) => ({ id, title })))
+        .toEqual([{ id: folderWindow?.id, title: "repo" }]);
+    } finally {
+      vi.stubGlobal("fetch", previousFetch);
+    }
   });
 
   // Hamed 14:4x (projects are folders, no modal): the New project dialog is retired; folders come from the sidebar's
@@ -867,6 +974,29 @@ describe("Web Studio", () => {
     expect(within(git).queryByRole("radiogroup")).toBeNull();
     expect(within(git).getByRole("textbox", { name: "From a Git URL" })).toBeInTheDocument();
     expect(within(git).getByText("↵ clone on Main computer · esc cancel")).toBeInTheDocument();
+  });
+
+  // ui-review (8d7fd812c4). Fault: a folder made in the inline row is created but nothing opens, so the user has to
+  // find it in the sidebar; Web must open the new folder's page (one __folder__ window, titled and keyed by its path).
+  it("a computer row's New folder, named and confirmed with Enter, opens the new folder's page", async () => {
+    const { webWindowRef } = await import("../../shell/src/components/studio/web-studio-model");
+    createWebFolder.mockReset();
+    createWebFolder.mockResolvedValue({ ok: true, folder: "projects/kiki-notes" });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    await groupByComputer();
+    const plus = screen.getByRole("button", { name: "New in Main computer" });
+    await act(async () => { fireEvent.pointerDown(plus, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+    await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "New folder" })); });
+    const input = within(screen.getByRole("group", { name: "New in Main computer" })).getByRole("textbox", { name: "Folder name" });
+    fireEvent.change(input, { target: { value: "kiki-notes" } });
+    await act(async () => { fireEvent.keyDown(input, { key: "Enter" }); });
+    await waitFor(() => expect(useWindowManager.getState().windows.some((win) => win.path === "__folder__")).toBe(true));
+    expect(createWebFolder).toHaveBeenCalledWith(expect.objectContaining({ name: "kiki-notes" }), expect.anything());
+    const folderWindow = useWindowManager.getState().windows.find((win) => win.path === "__folder__")!;
+    expect(folderWindow.title).toBe("kiki-notes");
+    expect(useWindowManager.getState().focusedWindowId).toBe(folderWindow.id);
+    expect(webWindowRef(folderWindow.path, "computer:staging")).toMatchObject({ kind: "builtin", path: "__folder__", params: { path: "projects/kiki-notes" } });
   });
 
   // Figma 97.2 Then by: Folder: the contract has no "folder" yet, so the host keeps it for the session (not patched).

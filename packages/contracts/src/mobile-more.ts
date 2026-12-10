@@ -1,9 +1,11 @@
+import { FREE_PLAN_COPY } from "./free-plan-copy.js";
+
 /**
  * M12.1 More (`3233:10181`) and M12.2 Settings home (`3233:10423`): the rows
  * both Native and Web Mobile show, in order. Each surface maps a row id to its
  * own screen or route; labels and order live here so they cannot drift.
  */
-export type MoreLinkId = "agents" | "schedules" | "browser" | "store" | "academy" | "chats" | "apps" | "files" | "terminal" | "settings";
+export type MoreLinkId = "agents" | "schedules" | "shared" | "browser" | "store" | "academy" | "chats" | "apps" | "files" | "terminal" | "settings";
 
 export interface MoreLinkCopy {
   id: MoreLinkId;
@@ -22,6 +24,8 @@ export const MORE_GROUP_COPY: readonly MoreGroupCopy[] = [
     links: [
       { id: "agents", label: "Agents", detail: "Every agent and what it waits on" },
       { id: "schedules", label: "Schedules", detail: "Routines that run on their own" },
+      // ENG-767 §19: Figma's M12.1 has Team here; on phones that is what people share with you.
+      { id: "shared", label: "Shared with me", detail: "Folders, chats and terminals people share with you" },
       { id: "browser", label: "Browser runs", detail: "What your agents do on the web" },
     ],
   },
@@ -47,6 +51,19 @@ export function moreGroupsFor(available: ReadonlySet<MoreLinkId>): MoreGroupCopy
   return MORE_GROUP_COPY
     .map((group) => ({ ...group, links: group.links.filter((link) => available.has(link.id)) }))
     .filter((group) => group.links.length > 0);
+}
+
+const PLAN_NAMES: Record<string, string> = {
+  matrix_free: FREE_PLAN_COPY.planName,
+  matrix_starter: "Starter",
+  matrix_builder: "Builder",
+  matrix_max: "Max",
+  internal: "Internal",
+};
+
+/** The plan's display name (M12.2 Billing value, profile card); an unknown slug is shown as sent. */
+export function billingPlanName(planSlug: string): string {
+  return PLAN_NAMES[planSlug] ?? planSlug;
 }
 
 export type SettingsRowId = "computers" | "providers" | "rabbits" | "notifications" | "appearance" | "identity" | "billing" | "account";

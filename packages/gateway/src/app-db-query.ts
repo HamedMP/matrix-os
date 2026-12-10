@@ -1,3 +1,10 @@
+import { isDeepStrictEqual } from "node:util";
+import { sql } from "kysely";
+import {
+  AcceptChoreSwapResultSchema, MergePeopleResultSchema,
+  type AcceptChoreSwapInput, type AcceptChoreSwapResult, type ChoreAssignmentSnapshot,
+  type MergePeopleInput, type MergePeopleResult, type PeopleMergeSnapshot,
+} from "@matrix-os/contracts/app-data";
 import type { AppDb } from "./app-db.js";
 import { parseSafeName, type FilterOp, type FilterValue } from "./app-db-types.js";
 
@@ -53,6 +60,9 @@ export interface QueryEngine {
     table: string,
     updates: Array<{ id: string; data: Record<string, unknown> }>,
   ): Promise<void>;
+  mergePeople(input: MergePeopleInput): Promise<MergePeopleResult>;
+  acceptChoreSwap(input: AcceptChoreSwapInput): Promise<AcceptChoreSwapResult>;
+  declineChoreSwap(id: string): Promise<boolean>;
   delete(schema: string, table: string, id: string): Promise<void>;
   count(schema: string, table: string, filter?: Record<string, FilterValue>): Promise<number>;
 }
@@ -102,8 +112,89 @@ function buildWhere(filter: Record<string, FilterValue>, startIdx: number): Wher
   return { sql: clauses.join(" AND "), params };
 }
 
+const PEOPLE_COLUMNS = sql`id, name, relation, last_contact_on, last_contact_channel, rhythm_days, birthday, since, notes`;
+const STALE_PERSONAL_WRITE = { ok: false, reason: "stale" } as const;
+const MAX_MERGED_NOTES_LENGTH = 4_000;
+
+function mergePeople(db: AppDb, input: MergePeopleInput): Promise<MergePeopleResult> {
+  if (input.keep.id === input.duplicate.id) return Promise.resolve(STALE_PERSONAL_WRITE);
+  return db.transaction(async (trx) => {
+    const locked = await sql<PeopleMergeSnapshot>`
+      SELECT ${PEOPLE_COLUMNS} FROM "brain-people".people
+      WHERE id IN (${input.keep.id}, ${input.duplicate.id}) ORDER BY id FOR UPDATE
+    `.execute(trx);
+    const keep = locked.rows.find(({ id }) => id === input.keep.id);
+    const duplicate = locked.rows.find(({ id }) => id === input.duplicate.id);
+    if (!keep || !duplicate || !isDeepStrictEqual(keep, input.keep) || !isDeepStrictEqual(duplicate, input.duplicate)) {
+      return STALE_PERSONAL_WRITE;
+    }
+
+    const notes = [keep.notes, duplicate.notes].filter(Boolean).join("\n");
+    if (notes.length > MAX_MERGED_NOTES_LENGTH) return { ok: false, reason: "notes_too_long" };
+    const contact = (duplicate.last_contact_on ?? "") > (keep.last_contact_on ?? "") ? duplicate : keep;
+    const updated = await sql<PeopleMergeSnapshot>`
+      UPDATE "brain-people".people SET relation = ${keep.relation?.trim() ? keep.relation : duplicate.relation},
+        birthday = ${keep.birthday?.trim() ? keep.birthday : duplicate.birthday},
+        since = ${keep.since?.trim() ? keep.since : duplicate.since},
+        rhythm_days = ${keep.rhythm_days && keep.rhythm_days > 0 ? keep.rhythm_days : duplicate.rhythm_days},
+        last_contact_on = ${contact.last_contact_on}, last_contact_channel = ${contact.last_contact_channel},
+        notes = ${notes}, updated_at = now()
+      WHERE id = ${keep.id} RETURNING ${PEOPLE_COLUMNS}
+    `.execute(trx);
+    const removed = await sql<{ id: string }>`
+      DELETE FROM "brain-people".people WHERE id = ${duplicate.id} RETURNING id
+    `.execute(trx);
+    return MergePeopleResultSchema.parse({ ok: true, person: updated.rows[0], removedId: removed.rows[0]?.id });
+  });
+}
+
+function acceptChoreSwap(db: AppDb, input: AcceptChoreSwapInput): Promise<AcceptChoreSwapResult> {
+  const { swapId, chore, withChore } = input;
+  if (chore.id === withChore.id) return Promise.resolve(STALE_PERSONAL_WRITE);
+  return db.transaction(async (trx) => {
+    const { rows: [swap] } = await sql<{ chore_id: string; with_chore_id: string; status: string }>`
+      SELECT chore_id, with_chore_id, status FROM "chores".swaps WHERE id = ${swapId} FOR UPDATE
+    `.execute(trx);
+    if (!swap || swap.chore_id !== chore.id || swap.with_chore_id !== withChore.id) return STALE_PERSONAL_WRITE;
+    if (swap.status === "accepted") return { ok: true, outcome: "already_accepted", swapId };
+    if (swap.status !== "requested") return STALE_PERSONAL_WRITE;
+
+    const locked = await sql<ChoreAssignmentSnapshot>`
+      SELECT id, assignee FROM "chores".chores WHERE id IN (${chore.id}, ${withChore.id}) ORDER BY id FOR UPDATE
+    `.execute(trx);
+    if (!isDeepStrictEqual(locked.rows.find(({ id }) => id === chore.id), chore)
+      || !isDeepStrictEqual(locked.rows.find(({ id }) => id === withChore.id), withChore)) {
+      return STALE_PERSONAL_WRITE;
+    }
+    const updated = await sql<ChoreAssignmentSnapshot>`
+      UPDATE "chores".chores
+      SET assignee = CASE WHEN id = ${chore.id} THEN ${withChore.assignee}::text ELSE ${chore.assignee}::text END,
+        updated_at = now()
+      WHERE id IN (${chore.id}, ${withChore.id}) RETURNING id, assignee
+    `.execute(trx);
+    const accepted = await sql<{ status: string }>`
+      UPDATE "chores".swaps SET status = 'accepted', updated_at = now()
+      WHERE id = ${swapId} AND status = 'requested' RETURNING status
+    `.execute(trx);
+    const first = updated.rows.find(({ id }) => id === chore.id);
+    const second = updated.rows.find(({ id }) => id === withChore.id);
+    if (!first || !second || first.assignee !== withChore.assignee || second.assignee !== chore.assignee
+      || accepted.rows[0]?.status !== "accepted") throw new Error("Chores swap write did not apply");
+    return AcceptChoreSwapResultSchema.parse({ ok: true, outcome: "accepted", swapId, assignments: [first, second] });
+  });
+}
+
 export function createQueryEngine(db: AppDb): QueryEngine {
   return {
+    mergePeople: (input) => mergePeople(db, input),
+    acceptChoreSwap: (input) => acceptChoreSwap(db, input),
+    async declineChoreSwap(id) {
+      const { rows } = await db.raw(
+        `UPDATE "chores".swaps SET status = 'declined', updated_at = now() WHERE id = $1 AND status = 'requested' RETURNING id`,
+        [id],
+      );
+      return rows.length === 1;
+    },
     async find(schema, table, opts) {
       parseSafeName(schema, "schema");
       parseSafeName(table, "table");

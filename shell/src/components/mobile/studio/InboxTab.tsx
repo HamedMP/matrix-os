@@ -32,6 +32,7 @@ import { WebAgentPage } from "./WebAgentPage";
 import { WebCapacityCards } from "./WebCapacityCards";
 import { WebAlwaysAllowSheet } from "./WebAlwaysAllowSheet";
 import { WebRaceScreen } from "./WebRaceScreen";
+import { WebInboxInvitations } from "./web-team-sharing-mounts";
 import { homeComputer } from "./web-mobile-reach";
 
 function outcome(view: DecisionView | undefined): string | null {
@@ -150,6 +151,7 @@ export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMob
         <h1 className="text-[30px] font-semibold leading-[41px]">Inbox</h1>
         <p className="text-sm text-muted-foreground">{inboxSubtitle(total, data.computers.length)}</p>
       </header>
+      {segment === "needs_you" ? <WebInboxInvitations /> : null}
       {home && segment === "needs_you" ? <WebFleetStrip home={home} onOpen={() => setFleetOpen(true)} /> : null}
       {home && segment === "needs_you" ? <WebCapacityCards home={home} /> : null}
       <InboxSegments segment={segment} count={total} onSegment={setSegment} />

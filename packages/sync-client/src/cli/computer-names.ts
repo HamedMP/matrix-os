@@ -1,6 +1,6 @@
 import { createMatrixClient, MatrixClientError, type Computer, type MatrixClient } from "@matrix-os/client";
 import {
-  computerDisplayName, DEFAULT_COMPUTER_NAME_THEME, studioComputerIdForSlot,
+  DEFAULT_COMPUTER_NAME_THEME, resolveComputerDisplayNames, studioComputerIdForSlot,
   type ComputerIdentityNamedRecord, type ComputerNameTheme,
 } from "@matrix-os/contracts/studio";
 import type { AuthData } from "../auth/token-store.js";
@@ -54,16 +54,21 @@ export function applyCliComputerNames(
   naming: ComputerNaming | null,
 ): Computer[] {
   if (!naming) return items;
-  const names = new Map(naming.identities.flatMap(({ computerId, name }) => name ? [[computerId, name] as const] : []));
-  const taken = [...names.values()];
-  return items.map((item) => {
-    const key = studioComputerIdForSlot(item.runtimeSlot);
-    const name = names.get(key);
-    // The inventory has runtime slots rather than database machine IDs.
-    const label = computerDisplayName({ name, deviceName: item.label, machineId: key, theme: naming.theme, taken });
-    if (!name) taken.push(label);
-    return { ...item, label };
-  });
+  const identities = new Map(naming.identities.map(({ computerId, name }) => [computerId, name]));
+  const computers = new Map(items.map(({ runtimeSlot, label }) => {
+    // The Studio slot key serves as the stable machine ID in the public inventory.
+    const id: string = studioComputerIdForSlot(runtimeSlot);
+    return [id, { id, name: identities.get(id) ?? null, deviceName: label, machineId: id }];
+  }));
+  // Reserve the owner's saved names for devices outside the platform inventory too.
+  for (const [id, name] of identities) {
+    if (name && !computers.has(id)) computers.set(id, { id, name, deviceName: "", machineId: id });
+  }
+  const names = resolveComputerDisplayNames([...computers.values()], naming.theme);
+  return items.map((item) => ({
+    ...item,
+    label: names.get(studioComputerIdForSlot(item.runtimeSlot)) ?? item.label,
+  }));
 }
 
 // Interpret only gateway bases the session router can unambiguously associate
@@ -105,18 +110,12 @@ export async function readShellComputer(
 export async function nameCliComputer(client: MatrixClient, slot: string): Promise<Computer> {
   const [computer, names] = await Promise.all([client.computers.get(slot), readCliComputerNames(client)]);
   if (!names) return computer;
-  const key = studioComputerIdForSlot(computer.runtimeSlot);
-  if (!names.identities.some((entry) => entry.computerId === key && entry.name)) {
-    // Use the list's ordering for defaults, which can depend on names already in use.
-    try {
-      const inventory = await listCliComputers(client, AbortSignal.timeout(NAME_LOOKUP_TIMEOUT_MS));
-      const match = applyCliComputerNames(inventory, names).find((item) =>
-        item.runtimeSlot === computer.runtimeSlot && item.handle === computer.handle);
-      if (match) return { ...computer, label: match.label };
-    } catch (error: unknown) {
-      if (!(error instanceof MatrixClientError)) throw error;
-      return computer;
-    }
+  const inventory = await optionalRead(listCliComputers(client, AbortSignal.timeout(NAME_LOOKUP_TIMEOUT_MS)));
+  if (!inventory) {
+    const id = studioComputerIdForSlot(computer.runtimeSlot);
+    const name = names.identities.find(({ computerId }) => computerId === id)?.name;
+    return name ? { ...computer, label: name } : computer;
   }
-  return applyCliComputerNames([computer], names)[0]!;
+  const siblings = inventory.filter((item) => item.runtimeSlot !== computer.runtimeSlot);
+  return applyCliComputerNames([computer, ...siblings], names)[0]!;
 }

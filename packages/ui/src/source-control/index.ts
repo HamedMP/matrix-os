@@ -13,5 +13,5 @@ export {
   registerSourceControlStudio, SOURCE_CONTROL_FLAG, SOURCE_CONTROL_RIGHT_PANEL_ID, SOURCE_CONTROL_TAB_PATH, SOURCE_DIFF_TAB_PATH,
   type CreateSourceControlPort, type SourceControlScope, type SourceControlHostOptions, type SourceControlProject,
 } from "./register-source-control-studio.js";
-export { createGatewaySourceControlPort, SourceControlPortError } from "./gateway-source-control-port.js";
+export { createGatewaySourceControlPort, openFolderSourceControlPort, SourceControlPortError } from "./gateway-source-control-port.js";
 export { useStudioPrFacts, setStudioPrFactsLoader, type StudioPrFactView, type StudioPrFactsLoader } from "./pr-facts.js";

@@ -71,7 +71,8 @@ describe("Folder page (99.1)", () => {
     const props = setup();
     const tabs = screen.getByRole("tablist", { name: "Folder" });
     expect(within(tabs).getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
-    expect(within(tabs).getByRole("tab", { name: "Files" })).toHaveTextContent("7");
+    expect(within(tabs).getByRole("tab", { name: "Files" })).toHaveTextContent("Files 7");
+    expect(within(tabs).getByRole("tab", { name: "Work" })).toHaveTextContent("Work 3");
     expect(screen.getByText("files table")).toBeInTheDocument();
     fireEvent.click(within(tabs).getByRole("tab", { name: "Work" }));
     expect(props.onTabChange).toHaveBeenCalledWith("work");
@@ -104,6 +105,8 @@ describe("Empty folder (99.3)", () => {
       { id: "work", label: "Work", count: 0, content: <p>work list</p> },
     ] });
     expect(screen.getByText("~/code/pantry-ai · Main computer · empty")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Files" })).toHaveTextContent("Files 0");
+    expect(screen.getByRole("tab", { name: "Work" })).toHaveTextContent("Work 0");
     expect(screen.queryByText("files table")).toBeNull();
     const empty = screen.getByRole("region", { name: "pantry-ai is empty" });
     expect(empty).toHaveTextContent("Start something in it. Whatever runs here shows up in this folder.");

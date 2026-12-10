@@ -1,9 +1,10 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import {
-  MasterChatSeesRow, RoutineOriginApprovals, routineApprovalPlacement, routineOriginChatEligible, useRoutineOrigin, type ChatAgentClient, type CanonicalChatEventConsumer,
+  ChatPlanModeNotice, MasterChatSeesRow, RoutineOriginApprovals, routineApprovalPlacement, routineOriginChatEligible, useRoutineOrigin, type ChatAgentClient, type CanonicalChatEventConsumer,
 } from "@matrix-os/ui";
 import type { CanonicalChatSummary } from "@matrix-os/contracts";
 import { routineOriginBrowserUrl } from "@matrix-os/ui/routine-origin";
+import type { ChatBrowserRetry } from "@matrix-os/ui/browser-runs";
 import { ConversationTranscript } from "../../components/conversation/transcript";
 import { ChatBrowserRunsMount } from "./ChatBrowserRunsMount"; // WS-9 agent browser use (additive)
 import { desktopRoutineConfirmationDestination } from "./routine-action-confirmation";
@@ -19,13 +20,15 @@ async function openDesktopRoutineApproval(chatId: string, interactionId: string,
 }
 
 /** Place source approvals beside their turns. Native review still uses the owner browser. */
-export function SourceChatRoutines({ client, chat, ordinary, events, revision, identity, turns, callbacks, projectSetup }: {
+export function SourceChatRoutines({ client, chat, ordinary, events, revision, identity, turns, callbacks, projectSetup, showPlanMode, browserRetry }: {
   client?: ChatAgentClient;
   chat: CanonicalChatSummary;
   ordinary: boolean;
   events?: CanonicalChatEventConsumer;
   revision?: number;
   identity?: unknown;
+  showPlanMode?: boolean;
+  browserRetry?: ChatBrowserRetry;
 } & Pick<ComponentProps<typeof ConversationTranscript>, "turns" | "callbacks" | "projectSetup">) {
   const eligible = routineOriginChatEligible({ chat, ordinary, fresh: true });
   // Eligibility invalidates private data, but is not a new owner/Computer
@@ -64,6 +67,7 @@ export function SourceChatRoutines({ client, chat, ordinary, events, revision, i
   const reviewInBrowser = (id: string) => void open(id);
   return <ConversationTranscript turns={turns} callbacks={callbacks} projectSetup={projectSetup}
     beforeTurns={<>
+      {showPlanMode && !projectSetup ? <ChatPlanModeNotice /> : null}
       {/* Figma 5.1: the global master chat's "Sees" row heads its thread (nothing for any other chat). */}
       <MasterChatSeesRow chatId={chat.id} />
       <RoutineOriginApprovals state={state} items={placement.earlier} notices={false} earlier onReviewInBrowser={reviewInBrowser} />
@@ -73,7 +77,7 @@ export function SourceChatRoutines({ client, chat, ordinary, events, revision, i
       return items ? <RoutineOriginApprovals state={state} items={items} notices={false} onReviewInBrowser={reviewInBrowser} /> : null;
     }}
     afterTurns={<>
-      <ChatBrowserRunsMount chatId={chat.id} />
+      <ChatBrowserRunsMount chatId={chat.id} retry={browserRetry} />
       <RoutineOriginApprovals state={state} items={placement.currentChanges} onReviewInBrowser={reviewInBrowser} />
       {eligible && notice?.scope === scope ? <p role="status" className="text-xs">{notice.text}</p> : null}
     </>} />;

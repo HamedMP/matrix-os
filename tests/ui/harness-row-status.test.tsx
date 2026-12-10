@@ -42,6 +42,27 @@ describe("harnessRowStatus", () => {
     expect(harnessRowStatusFromSnapshot(data.harnesses[0]!, data, NOW)).toMatchObject({ status: "Disabled", ready: false });
   });
 
+  // ENG-787 skips OpenCode discovery while the owner has it off, so its free source isn't listed and the saved route
+  // points at a missing source. Off must still read Disabled (Turn on is the next step), not Route unavailable.
+  it("reads Disabled for a turned-off harness whose saved source isn't listed while it's off", () => {
+    const data = freeOpenCode(false);
+    const off = { ...data, accessSources: [],
+      harnesses: [{ ...data.harnesses[0]!, accessSourceId: null, configuredAccessSourceId: "harness_opencode_src" }] } as unknown as ProviderSettingsSnapshot;
+    expect(harnessRowStatusFromSnapshot(off.harnesses[0]!, off, NOW)).toMatchObject({ status: "Disabled", ready: false });
+  });
+
+  // Lead #14d on 1bd5da8848 (QA Laptop): the owner-disabled OpenCode row read 'Not signed in · opencode:big-pickle
+  // opencode · Route unavailable · Disabled'. While off, discovery is skipped by design, so the saved route is shown
+  // by its label, free routes say so, and Disabled stands alone. Faults: a raw model id; two problems for one state.
+  it("presents an owner-disabled free route by its label, free, with only Disabled", () => {
+    const data = freeOpenCode(false);
+    const off = { ...data, accessSources: [], modelProviders: [],
+      harnesses: [{ ...data.harnesses[0]!, accessSourceId: null, configuredAccessSourceId: "harness_opencode_opencode" }] } as unknown as ProviderSettingsSnapshot;
+    const row = harnessRowStatusFromSnapshot(off.harnesses[0]!, off, NOW);
+    expect(row).toMatchObject({ status: "Disabled", model: "Big Pickle", modelProvider: "OpenCode", loginHere: "Free · no sign-in needed" });
+    expect(row.unavailable).toBeFalsy();
+  });
+
   it("without Studio routes gives the legacy row status, which is never a Studio 'Ready'", () => {
     const data = freeOpenCode();
     const row = harnessRowStatus(data.harnesses[0]!, { sources: data.accessSources, accounts: data.accounts }, NOW);

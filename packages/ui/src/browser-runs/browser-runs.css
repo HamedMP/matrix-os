@@ -83,7 +83,7 @@
 .bu-overline { margin: 0; font: var(--studio-text-overline); letter-spacing: var(--studio-text-overline-tracking); text-transform: uppercase; color: var(--studio-text-faint); }
 
 /* Browser/Control bar */
-.bu-bar { display: flex; align-items: center; flex-wrap: nowrap; gap: 6px; min-height: 36px; padding: 6px 10px; background: var(--studio-tint-working); min-width: 0; }
+.bu-bar { container-type: inline-size; container-name: bu-bar; width: 100%; box-sizing: border-box; display: flex; align-items: center; flex-wrap: nowrap; gap: 6px; min-height: 36px; padding: 6px 10px; background: var(--studio-tint-working); min-width: 0; }
 .bu-bar[data-mode="you"] { background: var(--studio-tint-info); }
 .bu-bar[data-mode="waiting"], .bu-bar[data-mode="handoff"] { background: var(--studio-tint-needs-you); }
 .bu-bar[data-mode="ended"] { background: var(--studio-tint-done); }
@@ -93,8 +93,18 @@
 .bu-bar[data-mode="waiting"] .bu-bar-text, .bu-bar[data-mode="handoff"] .bu-bar-text { color: var(--studio-tint-text-needs-you); }
 .bu-bar[data-mode="ended"] .bu-bar-text { color: var(--studio-tint-text-done); }
 .bu-bar[data-mode="queued"] .bu-bar-text { color: var(--studio-text-muted); }
-.bu-bar .st-btn { flex: none; white-space: nowrap; padding-inline: 7px; gap: 4px; font: var(--studio-text-caption-medium); }
+.bu-bar .st-btn { position: relative; flex: none; white-space: nowrap; padding-inline: 7px; gap: 4px; font: var(--studio-text-caption-medium); }
 .bu-bar .st-btn[data-pressed="true"] { background: var(--studio-surface-base); border-color: var(--studio-border-default); }
+
+@container bu-bar (max-width: 460px) {
+  .bu-bar .st-btn[data-has-icon="true"]:not([data-variant="primary"]) { width: 24px; padding: 0; gap: 0; }
+  .bu-bar .st-btn[data-has-icon="true"]:not([data-variant="primary"]) .bu-btn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+
+@container bu-bar (max-width: 310px) {
+  .bu-bar .st-btn[data-has-icon="true"] { width: 24px; padding: 0; gap: 0; }
+  .bu-bar .st-btn[data-has-icon="true"] .bu-btn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
 
 /* Right panel › Agent browser (84.1) */
 .bu-panel { display: flex; flex-direction: column; min-height: 0; height: 100%; background: var(--studio-surface-base); color: var(--studio-text-primary); }

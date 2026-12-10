@@ -5,6 +5,7 @@ import NativeDesktopShell from "../desktop-shell/NativeDesktopShell";
 import { useClientViewMode, useStudioShell } from "../../stores/studio/studio-shell";
 import { DesktopStudioRoot } from "./DesktopStudioRoot";
 import { useDesktopStudioGate } from "./use-desktop-studio-flags";
+import { wireDesktopOpenFolderLinks } from "./desktop-folder-open";
 
 const openStudio = () => useStudioShell.getState().setView("studio");
 
@@ -23,6 +24,7 @@ export default function DesktopViewHost({ overlayOpen }: { overlayOpen: boolean 
   }, [studioAvailable]);
   // The Desktop view menu renders in NavigationHeader, outside this tree.
   usePublishStudioViewMenu(studioAvailable ? openStudio : null);
+  useEffect(() => studioAvailable ? wireDesktopOpenFolderLinks() : undefined, [studioAvailable]);
 
   useEffect(() => {
     void useStudioShell.getState().load();

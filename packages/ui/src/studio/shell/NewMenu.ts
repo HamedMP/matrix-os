@@ -76,7 +76,10 @@ export function useNewMenuSections({ isFlagOn, newChat, newTerminal, newFolder, 
 
 function scopeEntry(item: MenuEntry, scoped: Readonly<Record<string, () => void>>): MenuEntry {
   const children = item.children?.map((child) => scopeEntry(child, scoped));
-  return { ...item, ...(scoped[item.id] ? { onSelect: scoped[item.id]! } : {}), ...(children ? { children } : {}) };
+  // Own keys only: an unscoped id (or a prototype name) has no handler (the index type says always defined, TS2774).
+  const onSelect = Object.hasOwn(scoped, item.id) ? scoped[item.id] : undefined;
+  // Menu panels take precedence over onSelect. A scoped row action replaces both global paths.
+  return { ...item, ...(onSelect ? { onSelect, panel: undefined } : {}), ...(children ? { children } : {}) };
 }
 
 /**

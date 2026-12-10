@@ -117,11 +117,14 @@ export const CollaborationScopeSchema = z.object({
   }
 });
 
+export const CollaborationCanonicalTerminalIncarnationSchema = z.string().regex(/^ti_[a-f0-9]{32}$/);
+
 export const CollaborationScopePreflightRequestSchema = z.object({
   kind: CollaborationScopeKindSchema,
   resourceId: CollaborationResourceIdSchema,
   organizationId: CollaborationOrganizationIdSchema,
-}).strict();
+  expectedTerminalIncarnation: CollaborationCanonicalTerminalIncarnationSchema.optional(),
+}).strict().refine((value) => value.expectedTerminalIncarnation === undefined || value.kind === "terminal");
 
 export const CollaborationScopePreflightResponseSchema = z.object({
   eligible: z.boolean(),

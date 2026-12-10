@@ -84,9 +84,11 @@ socket requests.
 
 **J3 Type and prompt an agent together (P1).** Nima and Yuhan (editor) both type
 into a running `claude` session. Each person's keystrokes reach the PTY in arrival
-order. Avatars show who is typing. Each Enter leaves a gutter mark ("Yuhan ↵") on
-the line where it was pressed. *Check:* both prompts reach the agent; both clients
-show the same marks.
+order. Avatars show who is typing. The pane header names who pressed Enter last
+("Yuhan pressed Enter · 5s ago"); the content-free marks carry the output
+position so a later change can draw them as gutter decorations.
+The gutter design uses “Yuhan ↵” at the associated output position.
+*Check:* both prompts reach the agent; both clients show the same marks.
 
 **J4 Viewer is read-only (P1).** Sam (viewer) watches. Sam's input UI is disabled.
 A crafted input, paste, resize or stop frame is rejected by the gateway. The
@@ -190,6 +192,31 @@ treats them the same way:
   returns it on hydration, so no platform field is needed.
 - An offline owned machine shows as offline (`host_offline`) in the same way
   as a stopped VPS.
+
+## Sharing a whole computer (layer 6)
+
+The owner can share every terminal on a computer with the same people,
+from any of that computer's shared terminals ("Share whole computer").
+
+- The owner gateway keeps one policy per computer (`collaboration_team_computer_shares`,
+  migration 19): organization, computer label and up to 32 grants (audience +
+  Viewer/Editor). Each tab stays its own terminal scope, listed in
+  `collaboration_team_computer_scopes`, so roles, revocation, presence and caps
+  are exactly the per-terminal ones.
+- A sync pass gives every live owner tab (at most 64) a scope and the policy's
+  grants, and records the host-shell opt-in when any grant is Editor. It runs
+  after a policy change, after a tab is opened through the share, and every
+  15 s; one failing tab never blocks the rest. It adds and updates grants and
+  never removes ones the owner added by hand.
+- Editors (not Viewers) may open a new tab in the computer's main workspace:
+  `POST /api/collaboration/scopes/:scopeId/terminal/team/tabs`, authorized as
+  `control_execution` on a computer-shared scope, at most 10 a minute per
+  person. The tab is shared before its scope is returned.
+- Stopping removes the policy first (so nothing new is shared), then revokes
+  every live grant on the computer's tabs and re-checks their sockets.
+- Routes: `GET`/`PUT`/`DELETE /api/collaboration/scopes/:scopeId/terminal/team/computer`
+  (read for members, owner-only changes), all behind the collaboration body
+  limit and direct-session auth.
 
 ## Security architecture
 
@@ -419,7 +446,7 @@ connection store (2706 rule).
 | 2 | Gateway authority | `packages/contracts/src/collaboration.ts`, `packages/gateway/src/collaboration/{scope-routes,terminal-adapter,terminal-dispatcher,canonical-terminal-bridge,direct-websocket}.ts`, new `team-terminal-audience.ts` | Exception, audience/roles, input modes, per-frame auth, rate limits, revocation |
 | 3 | Gateway presence and attribution | new `terminal-presence.ts`, `terminal-events.ts`, terminal events publisher | Presence/attribution frames, owner feed, caps, shutdown drain |
 | 4 | Desktop owner | `desktop/.../terminal-window/` (new `share/` folder), main-process IPC | Share dialog, shared badge, presence strip, take control, audience management |
-| 5 | Desktop member + docs | `desktop/.../terminal-window/` (new `team/` folder), `packages/ui` decorations helper, `docs/` | Team section, shared pane, read-only UX, gutter marks; user docs |
+| 5 | Desktop member + docs | `desktop/.../terminal-window/` (new `team/` folder), `packages/ui` direct stream, `docs/platform/user/team-terminals.md` | Team section, shared pane, read-only UX, who-typed-what in the pane header; user docs |
 | 6 | Share a whole computer | gateway computer scope + desktop | Members see every tab on the computer and editors can open tabs; same roles, revocation and caps |
 
 Public documentation ships as a separate `FinnaAI/matrix-os-site` PR under

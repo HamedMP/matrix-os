@@ -6,6 +6,7 @@
 // projects tabs to ref/name/status and drops what the sidebar needs (revision for rename, incarnation, accessScope
 // to hide Chat tabs, pinned, agent, cwd, updatedAt).
 import { getGatewayUrl } from "@/lib/gateway";
+import type { TerminalTabUiStatePatch } from "@matrix-os/contracts";
 
 /** The sidebar's inline New folder: the exclusive `/api/projects/mkdir` New project uses (web-new-project). */
 export { createWebFolder as createStudioFolder } from "@/lib/web-new-project";
@@ -109,15 +110,24 @@ export async function restartStudioTerminalTab(workspaceId: string, tabId: strin
  * Never throws: a malformed ref is false and a failed request is logged and false.
  */
 export async function studioTerminalTabRequest(terminalRef: string, suffix: "" | "/interrupt" | "/ui-state", method: "POST" | "DELETE" | "PATCH", body?: object): Promise<boolean> {
+  return (await studioTerminalTabResponse(terminalRef, suffix, method, body))?.ok ?? false;
+}
+
+export async function writeStudioPaneTheme(terminalRef: string, patch: TerminalTabUiStatePatch): Promise<"saved" | "conflict" | "unavailable"> {
+  const response = await studioTerminalTabResponse(terminalRef, "/ui-state", "PATCH", patch);
+  if (response?.ok) return "saved";
+  return response?.status === 409 ? "conflict" : "unavailable";
+}
+
+async function studioTerminalTabResponse(terminalRef: string, suffix: "" | "/interrupt" | "/ui-state", method: "POST" | "DELETE" | "PATCH", body?: object): Promise<Response | undefined> {
   const [workspaceId, tabId] = terminalRef.split(":");
-  if (!workspaceId || !tabId) return false;
+  if (!workspaceId || !tabId) return undefined;
   try {
-    const response = await fetch(tabUrl(workspaceId, tabId, suffix), {
+    return await fetch(tabUrl(workspaceId, tabId, suffix), {
       method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : method === "POST" ? "{}" : undefined, signal: AbortSignal.timeout(API_TIMEOUT_MS),
     });
-    return response.ok;
   } catch (error: unknown) {
     console.warn("[studio] terminal request failed:", error instanceof Error ? error.name : "UnknownError");
-    return false;
+    return undefined;
   }
 }

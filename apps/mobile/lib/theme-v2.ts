@@ -202,6 +202,8 @@ const semanticColorsLight = {
   onHighlight: palette.gold[900],
   info: palette.blue[500],
   danger: palette.coral[500],
+  // The soft fill behind a destructive action, as M12.10 Delete account.
+  dangerSurface: palette.coral[50],
   disabledSurface: palette.neutral[300],
   // Buttons: filled, secondary, outline and text-only.
   controlPrimary: palette.control[800],
@@ -243,6 +245,7 @@ const semanticColorsDark = {
   onHighlight: palette.gold[900],
   info: palette.blue[400],
   danger: palette.coral[400],
+  dangerSurface: palette.coral[900],
   disabledSurface: palette.neutral[700],
   // The design is light only; these mirror the light roles until dark frames exist.
   controlPrimary: palette.control[50],

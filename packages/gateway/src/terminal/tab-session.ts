@@ -4,6 +4,7 @@ import { APP_OS_GATEWAY_TIMEOUT_MS } from "@matrix-os/contracts/app-os";
 import { TerminalFrameQueue, type TerminalRuntimeSocketClient } from "@matrix-os/terminal-runtime";
 import type { TerminalRef, TerminalTabClientFrameSchema, TerminalTabServerFrameSchema } from "@matrix-os/contracts";
 import type { ChatRepository } from "../chat/repository.js";
+import type { TeamTerminalService } from "../collaboration/team-terminal-service.js";
 import { hasActiveWorkspaceSessionForTerminalRef } from "../agent-session-manager.js";
 import { resolveTerminalAttachmentMode, TerminalAttachmentRefusal, terminalAttachmentAllowsFrame, type createSessionRuntimeBridge } from "../session-runtime-bridge.js";
 import { terminalFrameForInputCapabilities } from "../terminal-input-capabilities.js";
@@ -61,6 +62,8 @@ export interface TerminalTabRequest {
   nativeScroll: boolean;
   /** The viewer asked for credit flow control (`credit-v1`, spec 2772 P7). */
   credit?: boolean;
+  /** Content-free attribution for human input on the owner's WebSocket. */
+  teamTerminals?(): Pick<TeamTerminalService, "noteOwnerInput"> | undefined;
   /**
    * For app streams, whose approval can end at any time. Asked before the attach
    * and again before its confirmed attach takes the lease; both need true.
@@ -452,7 +455,15 @@ export function createTerminalTabSession(
             || terminalLiveOwnership.allowsMutation(ownershipKey, ownershipViewerId);
           if (terminalAttachmentAllowsFrame(attachmentMode, frame) && liveOwnershipAllowsFrame) {
             stream.send(frame);
-            if (frame.type === "input" || frame.type === "binary") terminalInputActivity?.record(terminalRef);
+            if (frame.type === "input" || frame.type === "binary") {
+              terminalInputActivity?.record(terminalRef);
+              const team = attachmentMode === "owner" ? request.teamTerminals?.() : undefined;
+              if (team) {
+                const bytes = frame.type === "input" ? Buffer.from(frame.data, "utf8") : Buffer.from(frame.dataBase64, "base64");
+                try { team.noteOwnerInput(terminalRef, { bytes: bytes.length, enter: bytes.includes(0x0d) || bytes.includes(0x0a) }, principal.userId); }
+                catch (error: unknown) { logBestEffortFailure("Terminal input attribution failed", error); }
+              }
+            }
           } else {
             sink.send({ type: "error", code: "read_only", message: "Terminal is read-only" });
           }

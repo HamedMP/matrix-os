@@ -5,6 +5,8 @@
 // Delete without its confirmation (or clearing before the server confirms), moving/archiving/deleting a running
 // chat, a Move submenu that moves to the current project, Rename/Share that open nothing, a menu that acts on the
 // master chat or on another computer's row, and a stale Delete confirmation that deletes through another computer.
+// Figma 3186:141945 follow-up: a read toggle Figma does not have, Rename ↵ / Delete ⌫ hints missing or not per platform,
+// and a menu Backspace that deletes without the confirmation, acts while the menu is closed or reaches the page.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
@@ -118,6 +120,11 @@ async function openRowMenu(title: string) {
 }
 const labels = (menu: HTMLElement) => within(menu).getAllByRole("menuitem").map((item) => item.querySelector(".st-menu-item-label")?.textContent);
 const item = (menu: HTMLElement, name: string) => within(menu).getByRole("menuitem", { name: new RegExp(`^${name}`) });
+/** The key hint each entry shows, by label (only entries that show one). */
+const hints = (menu: HTMLElement) => Object.fromEntries(within(menu).getAllByRole("menuitem").flatMap((entry) => {
+  const hint = entry.querySelector(".st-menu-item-shortcut")?.textContent;
+  return hint ? [[entry.querySelector(".st-menu-item-label")?.textContent, hint]] : [];
+}));
 
 describe("Web Studio chat row menu (L10.1)", () => {
   it("the first menu after a StrictMode mount still runs its chat action", async () => {
@@ -180,12 +187,70 @@ describe("Web Studio chat row menu (L10.1)", () => {
     expect(buildRowMenu(ctx, sidebarRowMenus.list(), () => true)).toEqual([]);
   });
 
-  it("shows the Figma entries in order, with only Delete red", async () => {
+  it("shows the Figma entries in order, with only Delete red and no read toggle", async () => {
     render(<WebViewHost chat={chatState()} />);
     const menu = await openRowMenu("Plan my week");
-    expect(labels(menu)).toEqual(["Rename", "Pin", "Move to project", "Mark as unread", "Fork", "Share…", "Archive", "Delete"]);
+    expect(labels(menu)).toEqual(["Rename", "Pin", "Move to project", "Fork", "Share…", "Archive", "Delete"]);
     expect(item(menu, "Archive")).not.toHaveAttribute("data-destructive");
     expect(item(menu, "Delete")).toHaveAttribute("data-destructive", "true");
+  });
+
+  it("Rename and Delete show their keys through the shared formatter, per platform", async () => {
+    render(<WebViewHost chat={chatState()} />);
+    let menu = await openRowMenu("Plan my week");
+    expect(hints(menu)).toEqual({ Rename: "Enter", Delete: "Backspace" });
+    fireEvent.keyDown(menu, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    const mac = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    try {
+      menu = await openRowMenu("Plan my week");
+      expect(hints(menu)).toEqual({ Rename: "↵", Delete: "⌫" });
+    } finally {
+      mac.mockRestore();
+    }
+  });
+
+  it("Backspace in the open menu asks to delete through the confirmation, and never reaches the page", async () => {
+    const chat = chatState();
+    const pageKeys: string[] = [];
+    const listen = (event: KeyboardEvent) => { pageKeys.push(event.key); };
+    document.addEventListener("keydown", listen);
+    try {
+      render(<WebViewHost chat={chat} />);
+      const menu = await openRowMenu("Plan my week");
+      fireEvent.keyDown(within(menu).getAllByRole("menuitem")[0]!, { key: "Backspace" });
+      const dialog = await screen.findByRole("alertdialog");
+      expect(dialog).toHaveAccessibleName("Delete Plan my week?");
+      expect(chat.deleteConversation).not.toHaveBeenCalled();
+      expect(pageKeys).not.toContain("Backspace");
+      expect(screen.queryByRole("menu")).toBeNull();
+    } finally {
+      document.removeEventListener("keydown", listen);
+    }
+  });
+
+  it("Delete opens the confirmation off macOS; Enter on the focused Rename runs Rename", async () => {
+    const chat = chatState();
+    render(<WebViewHost chat={chat} />);
+    fireEvent.keyDown(await openRowMenu("Plan my week"), { key: "Delete" });
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(chat.deleteConversation).not.toHaveBeenCalled();
+    const rename = item(await openRowMenu("Plan my week"), "Rename");
+    rename.focus();
+    fireEvent.keyDown(rename, { key: "Enter" });
+    expect(takeChatActionRequest("chat_week", "rename")).toBe(true);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("Backspace does nothing while the menu is closed, or for a running chat", async () => {
+    const chat = chatState();
+    render(<WebViewHost chat={chat} />);
+    fireEvent.keyDown(screen.getByRole("treeitem", { name: /Plan my week/ }), { key: "Backspace" });
+    fireEvent.keyDown(await openRowMenu("Long build"), { key: "Backspace" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(chat.deleteConversation).not.toHaveBeenCalled();
   });
 
   it("a pinned ordinary chat offers Unpin, which unpins it on the server", async () => {
@@ -279,13 +344,6 @@ describe("Web Studio chat row menu (L10.1)", () => {
     render(<WebViewHost chat={chat} />);
     fireEvent.click(item(await openRowMenu("Plan my week"), "Archive"));
     await waitFor(() => expect(chat.archiveConversation).toHaveBeenCalledWith("chat_week"));
-  });
-
-  it("Mark as unread updates the chat's read state", async () => {
-    const chat = chatState();
-    render(<WebViewHost chat={chat} />);
-    fireEvent.click(item(await openRowMenu("Plan my week"), "Mark as unread"));
-    expect(chat.updateReadState).toHaveBeenCalledWith("chat_week", { type: "mark_unread" });
   });
 
   it("Fork forks the whole chat and opens the fork", async () => {

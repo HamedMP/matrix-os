@@ -6,6 +6,7 @@
 import { lstat, opendir, readFile } from "node:fs/promises";
 import type { DetectedTool, ImportSource } from "@matrix-os/contracts/setup-import";
 import { resolveWithinHome } from "../path-security.js";
+import { isImportCredentialFile } from "./redaction.js";
 
 export const SCAN_MAX_DEPTH = 8;
 export const SCAN_MAX_ENTRIES = 20_000;
@@ -55,7 +56,7 @@ export async function countFiles(dir: string, pattern: RegExp, budget: Budget, d
       const nested = await countFiles(child, pattern, budget, depth + 1);
       found.files += nested.files;
       for (const path of nested.paths) if (found.paths.length < 10_000) found.paths.push(path);
-    } else if (entry.isFile() && pattern.test(entry.name)) {
+    } else if (entry.isFile() && !isImportCredentialFile(entry.name) && pattern.test(entry.name)) {
       found.files += 1;
       if (found.paths.length < 10_000) found.paths.push(child);
     }

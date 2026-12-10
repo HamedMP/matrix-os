@@ -5,6 +5,8 @@ import { railItems, registerRailItem, registerSidebarRowMenu, sidebarRowMenus } 
 import { openStudioInbox, registerStudioInboxSurface } from "../shell/StudioInbox.js";
 import { registerStudioScopePageSurfaces } from "../shell/scope-page-register.js";
 import { registerFolderPageSurface } from "../folder-page/folder-page-surface.js";
+import { registerStudioSharedSurface } from "../shell/shared-register.js";
+import { registerFolderShareRowMenu } from "../shell/folder-share-menu.js";
 
 /**
  * WS-3's own rail items (Studio, Apps, Files, Inbox, More, Settings). Agents, Team, Rabbits, Brain and Schedules are
@@ -36,4 +38,8 @@ export function registerStudioBuiltins(): void {
   registerStudioScopePageSurfaces();
   // Folder page (Figma 99.1, `__folder__` with params.path): its data comes from StudioFolderPageContext.
   registerFolderPageSurface();
+  // Spec 2789 §19: a shared item (`{ kind: "shared" }`, Team rail); hosts re-authorize it through StudioSharedContext.
+  registerStudioSharedSurface();
+  // ENG-767: Share… on folder and project group rows (team sharing AND folder share).
+  registerFolderShareRowMenu();
 }

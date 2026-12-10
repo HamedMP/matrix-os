@@ -10,7 +10,8 @@ import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
 import { BrowserRunStepsAside } from "../browser-runs/BrowserTabRun";
 import { ControlBar, type ControlBarProps } from "../browser-runs/ControlBar";
 import { declareBrowserRunWindow } from "../browser-runs/run-navigation";
-import { consumeRequestedBrowserUrl, useRequestedBrowserUrl } from "../browser-runs/run-focus";
+import { consumeRequestedBrowserUrl, publishBrowserNotice, useRequestedBrowserUrl } from "../browser-runs/run-focus";
+import { computerIdentityStore } from "../studio/computers/computer-identity-store";
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { fileBrowserPath, fileBrowserUrl, normalizeBrowserUrl, type BrowserTab, type BrowserTabMode, type BrowserTabsState } from "@matrix-os/contracts";
 import type { FilesProvider } from "../files/files-provider";
@@ -233,6 +234,15 @@ function modeFor(computer: BrowserComputer, platform: BrowserAppProps["platform"
 export type { BrowserDownload, BrowserLibrary, BrowserLibraryItem } from "./BrowserLibrary";
 export type { BrowserExtension, BrowserExtensionsSource } from "./BrowserExtensions";
 
+/** Why an Open in Browser page didn't open (ui-review), naming the computer as Studio does (identity store). */
+function droppedPageNotice(computer: BrowserComputer | undefined): string {
+  if (!computer) return "That computer isn't available, so the page didn't open.";
+  const name = computerIdentityStore.nameOf(computer.id, computer.name);
+  return computer.status === "offline"
+    ? `${name} is offline, so the page didn't open.`
+    : `${name} can't stream pages to the web, so the page didn't open.`;
+}
+
 export function BrowserApp({ computers, platform, renderStreamed, renderPage, agentTabsFor, agentRunFor, browserRunFor, routeStatus, onRetryRoute, onWakeComputer, signInNeeded, onSignIn, onManageProfile, extensions, onAnnotate, annotationNotice, localAgentFor, onTakeOverLocal, onStopLocal, persistence, filesFor, routedTools, onTabClosed, navigationRequest, onNavigationHandled, initialUrl, library, active = true }: BrowserAppProps) {
   const [libraryTab, setLibraryTab] = useState<BrowserLibraryTab | null>(null);
   const [extensionsOpen, setExtensionsOpen] = useState(false);
@@ -271,15 +281,23 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, ag
   }, [defaultComputer, navigationRequest, onNavigationHandled, platform]);
 
   // Section 84 (84.6): "Open in Browser" publishes a validated http/https URL request because Studio tab
-  // params cannot carry URLs; consume it once and open a tab on the matching (or default) computer.
+  // params cannot carry URLs; consume it once and open a tab on the matching computer (never fall back when offline/missing).
   const requestedUrl = useRequestedBrowserUrl();
   useEffect(() => {
-    if (!requestedUrl || !defaultComputer) return;
-    const targetComputer = computers.find((computer) => computer.id === requestedUrl.computerId && computer.status !== "offline") ?? defaultComputer;
+    if (!requestedUrl) return;
+    const targetComputer = computers.find(
+      (candidate) => candidate.id === requestedUrl.computerId && candidate.status !== "offline" && (platform !== "web" || candidate.streamed),
+    );
+    if (!targetComputer) {
+      if (computers.length === 0) return;
+      consumeRequestedBrowserUrl(requestedUrl.seq);
+      publishBrowserNotice(droppedPageNotice(computers.find((candidate) => candidate.id === requestedUrl.computerId)));
+      return;
+    }
     const url = normalizeBrowserUrl(requestedUrl.url);
     consumeRequestedBrowserUrl(requestedUrl.seq);
     if (url) dispatch({ kind: "open", tabId: newBrowserTabId(), computerId: targetComputer.id, mode: modeFor(targetComputer, platform), url });
-  }, [computers, defaultComputer, platform, requestedUrl]);
+  }, [computers, platform, requestedUrl]);
 
   const tab = state.tabs.find((candidate) => candidate.tabId === state.activeTabId) ?? null;
   const computer = tab ? computers.find((candidate) => candidate.id === tab.computerId) : undefined;

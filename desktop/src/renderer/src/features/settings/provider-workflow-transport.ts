@@ -25,7 +25,7 @@ function scopedProviderRequest(api: ApiClient, isIdentityCurrent: () => boolean)
         : error instanceof AppError && error.detail === "rejected" ? "rejected"
         : error instanceof AppError && error.detail === "key_workspace_required" ? "key_workspace_required" : "unavailable");
     }
-    if (!isIdentityCurrent() || input.signal.aborted) throw unavailable();
+    if (input.signal.aborted || !isIdentityCurrent()) throw unavailable();
     return value;
   };
 }

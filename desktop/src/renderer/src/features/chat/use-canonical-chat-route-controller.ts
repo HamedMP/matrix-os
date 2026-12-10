@@ -26,7 +26,7 @@ import { createCanonicalChatRefresh, applyCanonicalChatContent, useCanonicalChat
 import { canonicalChatSubmitFailureMessage } from "./canonical-chat-submit-error";
 import { canonicalChatRequestId } from "./canonical-chat-submission";
 import { completedResponseAnalytics } from "../../lib/canonical-chat-analytics";
-import { createCanonicalChatAdmissionTracker, ChatAdmissionUnconfirmed, CHAT_ADMISSION_UNCONFIRMED } from "@matrix-os/ui";
+import { createCanonicalChatAdmissionTracker, ChatAdmissionUnconfirmed, CHAT_ADMISSION_UNCONFIRMED, QUEUED_EDIT_SAVE_FAILED } from "@matrix-os/ui";
 import { useCanonicalPendingSend } from "./use-canonical-pending-send";
 import { admitDesktopChatTurn, resolveDesktopAdmittedDetail, withChatContinuationRoot } from "./canonical-chat-turn-admission";
 
@@ -749,7 +749,7 @@ export function useCanonicalChatRouteController({
       if (!isCurrentScope() || activeChatIdRef.current !== current.record.chat.id) return null;
       await loadDetail(current.record.chat.id);
       if (!isCurrentScope() || activeChatIdRef.current !== current.record.chat.id) return null;
-      setError("The queued message could not be saved. Refresh and try again.");
+      setError(QUEUED_EDIT_SAVE_FAILED);
       return null;
     }
   }, [client, loadDetail, updateDetail]);

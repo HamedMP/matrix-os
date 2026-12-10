@@ -28,7 +28,8 @@ const dependencies = { activeChatCount: 0, resumableChatCount: 0, harnessInstanc
 const SOURCES = {
   owner_claude_profile: { kind: "provider_account", providerId: "anthropic", fundingKind: "owner_subscription", accountId: "owner_claude_profile" },
   owner_anthropic_key: { kind: "provider_account", providerId: "anthropic", fundingKind: "owner_api_key", accountId: "owner_anthropic" },
-  owner_openai_profile: { kind: "provider_account", providerId: "openai", fundingKind: "owner_subscription", accountId: "owner_openai_profile" },
+  // The native ChatGPT login exactly as the canonical V3 inventory names it (source owner_openai_profile, account owner_codex).
+  owner_openai_profile: { kind: "provider_account", providerId: "openai", fundingKind: "owner_account", accountId: "owner_codex" },
   owner_openai_key: { kind: "provider_account", providerId: "openai", fundingKind: "owner_api_key", accountId: "owner_openai" },
   matrix_gateway: { kind: "matrix_gateway", providerId: "anthropic", fundingKind: "matrix_included", accountId: null },
   pi_native: { kind: "harness_profile", harness: "pi", providerId: "anthropic", fundingKind: "owner_account", accountId: null },
@@ -38,7 +39,7 @@ export type FixtureSourceId = keyof typeof SOURCES;
 const ACCOUNTS = [
   { id: "owner_claude_profile", providerId: "anthropic", authMethod: "terminal", accessSourceId: "owner_claude_profile" },
   { id: "owner_anthropic", providerId: "anthropic", authMethod: "api_key", accessSourceId: "owner_anthropic_key" },
-  { id: "owner_openai_profile", providerId: "openai", authMethod: "oauth", accessSourceId: "owner_openai_profile" },
+  { id: "owner_codex", providerId: "openai", authMethod: "terminal", accessSourceId: "owner_openai_profile" },
   { id: "owner_openai", providerId: "openai", authMethod: "api_key", accessSourceId: "owner_openai_key" },
 ] as const;
 
@@ -131,6 +132,8 @@ export async function createChatSwitchWorld(options: {
   executorFor?: (world: { repository: ChatRepository; orchestrator: CanonicalChatOrchestrator; settings: ReturnType<typeof settingsSource>;
     catalog: () => CanonicalProviderCatalog }) => Parameters<typeof createChatAccountLimitProducer>[0]["executorFor"];
   orchestrator?: Partial<ConstructorParameters<typeof CanonicalChatOrchestrator>[0]>;
+  /** A real Provider Settings store in place of the mutable snapshot, for the account proof. */
+  harnessSettings?: Parameters<typeof createChatRunAccountProof>[0];
 }) {
   const owner = { type: "personal" as const, ownerId: "owner_switch" };
   const principal = { userId: owner.ownerId, source: "jwt" as const };
@@ -155,7 +158,7 @@ export async function createChatSwitchWorld(options: {
       .filter((adapter) => !options.realAdapters?.some((real) => real.driverKind === adapter.driverKind)), ...options.realAdapters ?? []]),
     executionRoots: { resolve: async (_owner, ref) => root("projectId" in ref ? String(ref.projectId) : "project_switch"),
       revalidate: async (_owner, provenance) => root("projectId" in provenance.ref ? String(provenance.ref.projectId) : "project_switch") },
-    runAccounts: createChatRunAccountProof(settings), runtimeSlot: "primary",
+    runAccounts: createChatRunAccountProof(options.harnessSettings ?? settings), runtimeSlot: "primary",
     ...options.orchestrator,
   });
   orchestratorRef = orchestrator;

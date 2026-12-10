@@ -43,6 +43,8 @@ describe("Electron Settings with the Studio v2 frame", () => {
     expect((await screen.findByText("Electron agents page")).dataset.routes).toBe("true");
     const nav = screen.getByRole("navigation", { name: "Settings" });
     expect(within(nav).queryByRole("button", { name: "Installed apps" })).toBeNull();
+    // Paid-beta scope (lead): Skills isn't a Settings page on either host.
+    expect(within(nav).queryByRole("button", { name: "Skills" })).toBeNull();
     fireEvent.click(within(nav).getByRole("button", { name: "AI usage" }));
     expect(await screen.findByText("Electron usage page")).toBeTruthy();
   });

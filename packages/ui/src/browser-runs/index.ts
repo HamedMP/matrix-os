@@ -22,5 +22,6 @@ export * from "./HandoffSurfaces.js";
 export * from "./AgentAccessSettings.js";
 export * from "./default-client.js";
 export * from "./surfaces.js";
+export * from "./chat-run-retry.js";
 export * from "./studio-registration.js";
 export * from "./use-studio-browser-runs.js";

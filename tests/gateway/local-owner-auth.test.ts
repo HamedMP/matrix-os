@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer, request, type IncomingHttpHeaders, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AddressInfo, Socket } from "node:net";
+import type { AddressInfo } from "node:net";
 import { getRequestListener } from "@hono/node-server";
 import { createNodeWebSocket } from "@hono/node-ws";
 import { Hono } from "hono";
@@ -12,6 +12,7 @@ import WebSocket from "ws";
 import { LocalComputerBootstrapIdentitySchema } from "@matrix-os/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLocalOwnerAuth } from "../../packages/gateway/src/local-profile/owner-auth.js";
+import { createPrivateGatewayListener } from "../../packages/gateway/src/local-profile/private-listener.js";
 import { registerGatewayAccessMiddleware } from "../../packages/gateway/src/server/access-middleware.js";
 import { isHumanCaller } from "../../packages/gateway/src/server/agents-routes.js";
 import {
@@ -39,13 +40,16 @@ async function listen(server: Server, target: string | number) {
 }
 
 async function fixture() {
-  const directory = await mkdtemp(join(tmpdir(), "mx-local-auth-"));
+  const directory = await mkdtemp(join(await realpath(tmpdir()), "mx-local-auth-"));
   close.push(() => rm(directory, { recursive: true, force: true }));
-  const socketPath = join(directory, "gateway.sock");
+  const run = join(directory, "run");
+  await mkdir(run, { mode: 0o700 });
+  const socketPath = join(run, "gateway.sock");
   const app = new Hono();
-  const sockets = new WeakSet<Socket>();
   const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
-  const ownerAuth = createLocalOwnerAuth({ ownerId, bearer, isPrivateRequest: req => sockets.has(req.socket) });
+  const handler = getRequestListener(app.fetch);
+  const local = createPrivateGatewayListener(handler);
+  const ownerAuth = createLocalOwnerAuth({ ownerId, bearer, isPrivateRequest: local.isPrivateRequest });
   registerGatewayAccessMiddleware(app, { localOwnerAuth: ownerAuth, authToken: "hosted_token",
     auth: {}, devAppAuthBypass: false, resolveAllowedOrigin: origin => origin });
   app.get("/health", c => c.json({ state: "ready" }));
@@ -63,13 +67,14 @@ async function fixture() {
     upgrades();
     return { onOpen(_event, ws) { ws.send(JSON.stringify(principal)); ws.close(); } };
   }));
-  const handler = getRequestListener(app.fetch);
-  const local = createServer(handler);
-  local.on("connection", socket => sockets.add(socket));
-  injectWebSocket(local);
+  injectWebSocket(local.server);
   const foreign = createServer(handler);
   injectWebSocket(foreign);
-  await listen(local, socketPath);
+  await local.listen(directory, socketPath);
+  close.push(() => new Promise(resolve => {
+    local.server.close(() => resolve());
+    local.server.closeAllConnections();
+  }));
   await listen(foreign, 0);
   const port = (foreign.address() as AddressInfo).port;
   const headersFor = (headers: IncomingHttpHeaders) => ({ Host: "localhost", ...headers });
@@ -99,12 +104,14 @@ async function fixture() {
       });
       ws.once("error", reject);
     });
-  return { app, http, websocket, upgrades };
+  return { app, http, websocket, upgrades, directory, run, socketPath, local };
 }
 
 describe("private local owner authentication", () => {
   it("binds the local owner to the accepted connection on HTTP and WebSocket", async () => {
-    const { http, websocket, upgrades } = await fixture();
+    const { http, websocket, upgrades, local, socketPath } = await fixture();
+    expect(local.server.address()).toBe(socketPath);
+    expect((await lstat(socketPath)).mode & 0o777).toBe(0o600);
     const result = await http("/api/projects", authorized);
     expect(result.status).toBe(200);
     const principal = { userId: ownerId, source: "local-owner" };
@@ -113,6 +120,28 @@ describe("private local owner authentication", () => {
     expect(upgrades).toHaveBeenCalledOnce();
     expect((await http("/api/projects", authorized, "foreign")).status).toBe(401);
     expect(await http("/api/agents/owner", authorized)).toEqual({ status: 200, text: '{"localHuman":true}' });
+  });
+
+  it("refuses an unsafe directory or conflicting socket path before binding", async () => {
+    const directory = await mkdtemp(join(await realpath(tmpdir()), "mx-local-path-"));
+    close.push(() => rm(directory, { recursive: true, force: true }));
+    const run = join(directory, "run");
+    await mkdir(run, { mode: 0o700 });
+    const socketPath = join(run, "gateway.sock");
+    const local = createPrivateGatewayListener((_request, response) => response.end());
+    await expect(local.listen(directory, join(directory, "gateway.sock"))).rejects.toThrow();
+    await chmod(run, 0o755);
+    await expect(local.listen(directory, socketPath)).rejects.toThrow();
+    expect(local.server.listening).toBe(false);
+    await chmod(run, 0o700);
+    await writeFile(socketPath, "unexpected occupant");
+    await expect(local.listen(directory, socketPath)).rejects.toThrow();
+    expect((await lstat(socketPath)).isFile()).toBe(true);
+    await rm(socketPath);
+    await symlink(join(run, "missing"), socketPath);
+    await expect(local.listen(directory, socketPath)).rejects.toThrow();
+    expect((await lstat(socketPath)).isSymbolicLink()).toBe(true);
+    expect(local.server.listening).toBe(false);
   });
 
   it("refuses missing, wrong, forwarded, foreign-Origin and foreign-Host requests before route admission", async () => {

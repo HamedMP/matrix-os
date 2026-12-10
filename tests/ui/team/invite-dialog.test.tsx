@@ -78,6 +78,25 @@ describe("invite model (L8.1, L8.2)", () => {
 });
 
 describe("Team settings panel: invites (spec 2789 A2)", () => {
+  it("keeps pending-invite management in Organization settings while Studio Team can still invite", async () => {
+    const pendingEmail = "pending@example.com";
+    const invite = emailInvite(pendingEmail);
+    const { transport } = server({
+      [`GET /api/organizations/${org}/invites`]: () => ({ status: 200, body: { invites: [invite] } }),
+    });
+    const client = createTeamClient(transport);
+    const team = render(<TeamSettingsPanel studio client={client} organizationId={org} organizationName="Northwind" linksEnabled={false} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Invite person" }));
+    expect(await screen.findByRole("dialog", { name: "Invite people to Northwind" })).toBeTruthy();
+    expect(screen.queryByText(pendingEmail)).toBeNull();
+
+    team.unmount();
+    render(<TeamSettingsPanel client={client} organizationId={org} organizationName="Northwind" linksEnabled={false} />);
+    expect(await screen.findByText(pendingEmail)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Revoke" })).toBeTruthy();
+  });
+
   it("shows Pending rows at once and keeps them with 'Changed elsewhere · Review' on a 409", async () => {
     let release!: (value: { status: number; body: unknown }) => void;
     const { transport } = server({ [`POST /api/organizations/${org}/invites`]: () => new Promise((resolve) => { release = resolve; }) });

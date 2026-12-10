@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { APP_BRIDGE_STORED_VALUE_PREFIX, MAX_APP_KV_REQUEST_BYTES } from "#app-capabilities";
+import { APP_BRIDGE_STORED_VALUE_PREFIX, MAX_APP_DATABASE_REQUEST_BYTES, MAX_APP_KV_REQUEST_BYTES } from "#app-capabilities";
 
 /**
  * The owner key-value bridge behind `MatrixOS.readData`, `writeData` and
@@ -34,6 +34,53 @@ export const AppDataRequestSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("write"), key: AppDataKeySchema, value: z.string() }),
 ]);
 export type AppDataRequest = z.infer<typeof AppDataRequestSchema>;
+
+/** Fixed-table writes from the first-party People and Chores app bridges. */
+const PersonalAppRowIdSchema = z.uuid().transform((id) => id.toLowerCase());
+const RawAppTextSchema = z.string().max(MAX_APP_DATABASE_REQUEST_BYTES).nullable();
+export const PeopleMergeSnapshotSchema = z.strictObject({
+  id: PersonalAppRowIdSchema,
+  name: RawAppTextSchema,
+  relation: RawAppTextSchema,
+  last_contact_on: RawAppTextSchema,
+  last_contact_channel: RawAppTextSchema,
+  rhythm_days: z.number().int().nullable(),
+  birthday: RawAppTextSchema,
+  since: RawAppTextSchema,
+  notes: RawAppTextSchema,
+});
+export const ChoreAssignmentSnapshotSchema = z.strictObject({
+  id: PersonalAppRowIdSchema, assignee: RawAppTextSchema,
+});
+export const MergePeopleInputSchema = z.strictObject({
+  keep: PeopleMergeSnapshotSchema, duplicate: PeopleMergeSnapshotSchema,
+});
+export const AcceptChoreSwapInputSchema = z.strictObject({
+  swapId: PersonalAppRowIdSchema, chore: ChoreAssignmentSnapshotSchema, withChore: ChoreAssignmentSnapshotSchema,
+});
+export const PersonalWritesAvailableSchema = z.strictObject({ action: z.literal("personalWritesAvailable") });
+export const PersonalWritesAvailabilitySchema = z.strictObject({ available: z.boolean() });
+export const MergePeopleActionSchema = MergePeopleInputSchema.extend({ action: z.literal("mergePeople") });
+export const AcceptChoreSwapActionSchema = AcceptChoreSwapInputSchema.extend({ action: z.literal("acceptChoreSwap") });
+export function isPersonalAppWriteAction(action: string): boolean {
+  return action === "personalWritesAvailable" || action === "mergePeople" || action === "acceptChoreSwap";
+}
+export const MergePeopleResultSchema = z.union([
+  z.strictObject({ ok: z.literal(true), person: PeopleMergeSnapshotSchema, removedId: PersonalAppRowIdSchema }),
+  z.strictObject({ ok: z.literal(false), reason: z.enum(["stale", "notes_too_long"]) }),
+]);
+export const AcceptChoreSwapResultSchema = z.union([
+  z.strictObject({ ok: z.literal(true), outcome: z.literal("accepted"), swapId: PersonalAppRowIdSchema,
+    assignments: z.tuple([ChoreAssignmentSnapshotSchema, ChoreAssignmentSnapshotSchema]) }),
+  z.strictObject({ ok: z.literal(true), outcome: z.literal("already_accepted"), swapId: PersonalAppRowIdSchema }),
+  z.strictObject({ ok: z.literal(false), reason: z.literal("stale") }),
+]);
+export type PeopleMergeSnapshot = z.infer<typeof PeopleMergeSnapshotSchema>;
+export type ChoreAssignmentSnapshot = z.infer<typeof ChoreAssignmentSnapshotSchema>;
+export type MergePeopleInput = z.infer<typeof MergePeopleInputSchema>;
+export type AcceptChoreSwapInput = z.infer<typeof AcceptChoreSwapInputSchema>;
+export type MergePeopleResult = z.infer<typeof MergePeopleResultSchema>;
+export type AcceptChoreSwapResult = z.infer<typeof AcceptChoreSwapResultSchema>;
 
 /** Bytes of the gateway request body for `request` on behalf of `app`. */
 export function appDataRequestBytes(app: string, request: AppDataRequest): number {

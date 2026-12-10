@@ -2,7 +2,7 @@ import {
   ACTIVE_BROWSER_RUN_STATES, type BrowserAgentAccess, type BrowserApproval, type BrowserDecision, type BrowserRun, type BrowserRunState,
 } from "@matrix-os/contracts/browser-runs";
 import type { PillTone } from "../studio/primitives/primitive-model.js";
-import { formatMoney } from "./format.js";
+import { formatMoney, normalizeBrowserComputerId } from "./format.js";
 
 /** Actions a run card can offer; the card renders them in this order. */
 export type RunCardAction = "allow" | "not_now" | "watch" | "take_control" | "open_window" | "stop" | "review" | "hand_back" | "open" | "steps" | "retry" | "wake" | "skip";
@@ -258,15 +258,23 @@ export function followedRun(
 
 export interface ComputerRunGroup { computerId: string; computerName: string; live: BrowserRun[]; queued: BrowserRun[] }
 
-/** Runs grouped by computer, in first-seen order; queued runs come after the live ones (84.15). */
-export function groupRunsByComputer(runs: readonly BrowserRun[]): ComputerRunGroup[] {
+/** Within each computer, queued runs come after the live ones (84.15). */
+export function groupRunsByComputer(runs: readonly BrowserRun[], computerOrder?: readonly string[]): ComputerRunGroup[] {
   const groups = new Map<string, ComputerRunGroup>();
   for (const run of runs) {
-    const group = groups.get(run.computerId) ?? { computerId: run.computerId, computerName: run.computerName, live: [], queued: [] };
+    const computerId = normalizeBrowserComputerId(run.computerId) ?? run.computerId;
+    const group = groups.get(computerId) ?? { computerId, computerName: run.computerName, live: [], queued: [] };
     (run.state === "queued" ? group.queued : group.live).push(run);
-    groups.set(run.computerId, group);
+    groups.set(computerId, group);
   }
-  return [...groups.values()];
+  const ordered = [...groups.values()];
+  if (!computerOrder) return ordered;
+  const ranks = new Map(computerOrder.map((id, rank) => [id, rank]));
+  return ordered.sort((a, b) => {
+    const rankA = ranks.get(a.computerId) ?? computerOrder.length;
+    const rankB = ranks.get(b.computerId) ?? computerOrder.length;
+    return rankA - rankB || a.computerId.localeCompare(b.computerId);
+  });
 }
 
 /** Whether the live view should show input affordances (only while the owner has control). */

@@ -5,7 +5,7 @@ import type { PublicApiBinding } from "#public-api/bindings";
 import {
   ApplyImportRequestSchema, CreateImportRunRequestSchema, ImportRunControlRequestSchema, ImportRunSchema, ScanRequestSchema, ScanResultSchema,
   ScanTargetSchema, UndoImportItemRequestSchema, WelcomeReportSchema,
-} from "../../setup-import/index.js";
+} from "@matrix-os/contracts/setup-import";
 
 /**
  * Bring your setup (spec 2798 §4, Figma 87.5-87.8) as App OS operations, served by the owner's gateway

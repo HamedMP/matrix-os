@@ -8,7 +8,11 @@
  * preflight, and private-project confirmation use an exact owner-runtime
  * session while ordinary shared scopes use scope-bound direct sessions.
  */
-import { CollaborationDeleteConditionSchema, CollaborationDiscoveryResponseSchema, CollaborationIdSchema } from "@matrix-os/contracts";
+import { teamSharingPaths } from "@matrix-os/client";
+import {
+  CollaborationChatSchema, CollaborationDeleteConditionSchema, CollaborationDiscoveryResponseSchema, CollaborationIdSchema,
+  CollaborationProjectOverviewSchema, CollaborationScopeSchema, toLogicalRuntimeId, type CollaborationScope,
+} from "@matrix-os/contracts";
 import type { CollaborationApi } from "./ChatCollaboratorsDialog.js";
 import { createCollaborationBrowserApi } from "./client.js";
 import {
@@ -24,10 +28,25 @@ const INVITATION_PATH = /^\/api\/collaboration\/invitations\/([0-9a-f-]{36})(?:[
 const DISCOVERY_PATH = /^\/api\/collaboration\/(inbox|shared)(?:\?|$)/;
 const OWNER_RUNTIME_SETUP_PATH = /^\/api\/collaboration\/runtimes\/([^/?]+)\/(?:catalog\/(?:lookup|resolve|[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/reauthorization\/(?:inspect|confirm))|scopes(?:\/preflight)?)$/;
 
+export interface CollaborationOrganizationShareLocator {
+  scopeId: string;
+  runtimeId: string;
+  ownerId: string;
+  organizationId: string;
+  kind: "chat" | "terminal" | "project" | "folder";
+  authorityGeneration: number;
+}
+
+export type CollaborationOrganizationShare = CollaborationOrganizationShareLocator & (
+  { state: "available"; role: CollaborationScope["role"]; title?: string } | { state: "offline" }
+);
+
 export interface CollaborationDirectApi extends CollaborationApi {
   direct: CollaborationDirectClient;
   /** Platform metadata only, for background readers that do not need Chat or project content. */
   getDiscovery(path: string): Promise<unknown>;
+  /** Accepted Team items for the current organization, hydrated by their authorized owner runtime. */
+  getOrganizationShared(organizationId: string, cursor?: string): Promise<{ items: CollaborationOrganizationShare[]; nextCursor?: string }>;
   /** Associates an invitation with the scope whose home serves it (discovery does this automatically). */
   rememberInvitation(invitationId: string, scopeId: string): void;
 }
@@ -65,9 +84,10 @@ export function createCollaborationDirectApi(options: CollaborationDirectClientO
   };
 
   /** A project's name and Chats; an owner's home from before the overview existed has no such route. */
-  const readProjectOverview = async (scopeId: string): Promise<unknown> => {
+  const readScope = (scopeId: string, path: string) => direct.request(scopeId, "GET", path);
+  const readProjectOverview = async (scopeId: string, read = readScope): Promise<unknown> => {
     try {
-      return await direct.request(scopeId, "GET", `/api/collaboration/scopes/${scopeId}/project/overview`);
+      return await read(scopeId, `${teamSharingPaths.scope(scopeId)}/project/overview`);
     } catch (error: unknown) {
       if (error instanceof CollaborationDirectError && error.code === "not_found") return undefined;
       throw error;
@@ -90,7 +110,7 @@ export function createCollaborationDirectApi(options: CollaborationDirectClientO
         // Standalone resources are read by their file, drive or app surface. They have
         // no Chat summary; probing /chat both fails and incorrectly marks healthy homes offline.
         if (item.kind === "file" || item.kind === "folder" || item.kind === "app") return item;
-        const base = `/api/collaboration/scopes/${scopeId}`;
+        const base = teamSharingPaths.scope(scopeId);
         const [scope, content, overview] = await Promise.all([
           direct.request(scopeId, "GET", base),
           direct.request(scopeId, "GET", `${base}/${item.kind === "terminal" ? "terminal" : item.kind === "project" ? "project" : "chat"}`),
@@ -119,6 +139,51 @@ export function createCollaborationDirectApi(options: CollaborationDirectClientO
     const page = await getDiscovery(path);
     const items = await mapLimited(page.items as Array<Record<string, unknown>>, MAX_HYDRATION_CONCURRENCY, hydrate);
     return { ...page, items };
+  };
+
+  const getOrganizationShared: CollaborationDirectApi["getOrganizationShared"] = async (organizationId, cursor) => {
+    const path = teamSharingPaths.directory("shared", cursor);
+    const page = await getDiscovery(path);
+    const items = await mapLimited(page.items, MAX_HYDRATION_CONCURRENCY, async (item): Promise<CollaborationOrganizationShare | null> => {
+      const { scopeId, runtimeId, ownerId, kind, authorityGeneration } = item;
+      if (item.status !== "accepted" || item.organizationId !== organizationId
+        || (kind !== "chat" && kind !== "project" && kind !== "terminal" && kind !== "folder")) return null;
+      const locator = { scopeId, runtimeId, ownerId, kind, organizationId, authorityGeneration };
+      const base = teamSharingPaths.scope(scopeId);
+      const expectedRuntime = toLogicalRuntimeId(runtimeId);
+      const readFromOwner: typeof readScope = async (id, path) => {
+        const reply = await direct.requestScope(id, "GET", path);
+        if (toLogicalRuntimeId(reply.runtimeId) !== expectedRuntime) throw new CollaborationDirectError("not_found");
+        return reply.body;
+      };
+      try {
+        const scope = CollaborationScopeSchema.parse(await readFromOwner(scopeId, base));
+        if (!scope.capabilities.read || scope.id !== scopeId || scope.ownerId !== ownerId || scope.kind !== kind
+          || scope.organizationId !== organizationId || scope.lifecycle !== "shared"
+          || BigInt(scope.authorityGeneration) < BigInt(authorityGeneration)) return null;
+        let title: string | undefined;
+        if (kind === "chat") {
+          const chat = CollaborationChatSchema.parse(await readFromOwner(scopeId, `${base}/chat`));
+          if (chat.scopeId !== scopeId || chat.id !== scope.resourceId) return null;
+          title = chat.title;
+        } else if (kind === "project") {
+          const overview = await readProjectOverview(scopeId, readFromOwner);
+          if (overview !== undefined) {
+            const project = CollaborationProjectOverviewSchema.parse(overview);
+            if (project.scopeId !== scopeId || project.projectId !== scope.resourceId) return null;
+            title = project.name;
+          }
+        }
+        return { ...locator, state: "available", role: scope.role, ...(title ? { title } : {}) };
+      } catch (error: unknown) {
+        if (error instanceof CollaborationDirectError) {
+          return error.code === "host_offline" || error.code === "unavailable" ? { ...locator, state: "offline" } : null;
+        }
+        console.warn("[collaboration-direct] Team item unavailable", error instanceof Error ? error.name : "UnknownError");
+        return null;
+      }
+    });
+    return { items: items.filter((item) => item !== null), ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) };
   };
 
   const send = async (method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<unknown> => {
@@ -188,6 +253,7 @@ export function createCollaborationDirectApi(options: CollaborationDirectClientO
     baseUrl: platform.baseUrl,
     direct,
     getDiscovery,
+    getOrganizationShared,
     rememberInvitation,
     get: (path) => send("GET", path),
     post: (path, body) => send("POST", path, body),

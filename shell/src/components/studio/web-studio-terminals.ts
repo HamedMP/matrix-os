@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { TerminalThemeIdSchema } from "@matrix-os/contracts/terminal-themes";
 import { buildCurrentComputer, type ProjectLike, type SessionSummaryLike, type TreeComputer } from "@matrix-os/ui/studio/model";
 
 // Read leniently: a newer gateway may add fields; a malformed workspace or tab is skipped, never fatal.
@@ -9,7 +10,10 @@ const TabSchema = z.object({
   incarnation: z.string().regex(/^ti_[a-f0-9]{32}$/).optional().catch(undefined),
   revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   accessScope: z.string().max(32).optional(),
-  uiState: z.object({ pinned: z.boolean().optional() }).optional(),
+  uiState: z.object({
+    pinned: z.boolean().optional(),
+    themeOverrideId: TerminalThemeIdSchema.optional().catch(undefined),
+  }).optional(),
   updatedAt: z.string().max(64).optional(),
   agent: z.object({ providerId: z.string().max(80) }).optional(),
   /** Start folder, relative to home ("projects/<slug>/repo"); "" is home. */
@@ -31,7 +35,7 @@ const WorkspaceSchema = z.object({
 const WorkspacesSchema = z.object({ workspaces: z.array(z.unknown()).max(1_000) });
 
 /** A sidebar terminal plus the revision a rename must name (`PATCH …/tabs/:tabId` `baseRevision`). */
-export type WebTerminalSession = SessionSummaryLike & { revision?: number; cwd?: string };
+export type WebTerminalSession = SessionSummaryLike & { revision?: number; cwd?: string; themeOverrideId?: string };
 
 /** `GET /api/terminal/workspaces` → one summary per terminal tab; `name` is the canonical `workspaceId:tabId`. */
 export function webTerminalSessions(body: unknown): WebTerminalSession[] {
@@ -51,6 +55,7 @@ export function webTerminalSessions(body: unknown): WebTerminalSession[] {
         title: tab.data.name,
         incarnation: tab.data.incarnation,
         ...(tab.data.uiState?.pinned !== undefined ? { pinned: tab.data.uiState.pinned } : {}),
+        ...(tab.data.uiState?.themeOverrideId !== undefined ? { themeOverrideId: tab.data.uiState.themeOverrideId } : {}),
         status,
         // A live shell is idle until an agent reports work; agent status arrives with WS-1's events.
         ...(status === "active" ? { visualStatus: "idle" as const } : {}),

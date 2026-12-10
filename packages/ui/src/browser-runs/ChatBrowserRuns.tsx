@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
 import * as Collapsible from "@radix-ui/react-collapsible";
 import { ChevronDown } from "lucide-react";
 import type { BrowserRunsClient } from "@matrix-os/client";
@@ -8,6 +8,7 @@ import { useSectionResource } from "../studio-section/use-section-resource.js";
 import { ApprovalCard } from "./ApprovalCard.js";
 import { OverlayBrowserRun } from "./HandoffSurfaces.js";
 import { RunCard } from "./RunCard.js";
+import { resolveBrowserRetryTurn, type ChatBrowserRetry } from "./chat-run-retry.js";
 import { hasActiveRun, runWorkDisclosure, type RunCardAction } from "./run-copy.js";
 import { StepList } from "./StepList.js";
 import { showRunInAgentPanel } from "./run-focus.js";
@@ -28,8 +29,8 @@ export interface ChatBrowserRunsProps {
   onOpenInBrowser?: (url: string, run: BrowserRun) => void;
   /** First-use hint link: Settings › Browser. */
   onOpenSettings?: () => void;
-  /** Retry a failed or expired run (the Chat re-asks its agent). */
-  onRetry?: (run: BrowserRun) => void;
+  /** Latest attempt and its admission action from the same Chat host. */
+  retry?: ChatBrowserRetry;
   /** Opens the window the run drives after Take control. Without it Take control is hidden, never a dead end. */
   onOpenRunWindow?: (run: BrowserRun) => void;
   refreshMs?: number;
@@ -80,9 +81,9 @@ function useNowMs(ticking: boolean): number {
   return nowMs;
 }
 
-function ThreadRun({ client, run, actions, onAction, onOpenSettings, omit, canTakeControl }: {
+function ThreadRun({ client, run, actions, onAction, onOpenSettings, omit, retry, canTakeControl }: {
   client: BrowserRunsClient; run: BrowserRun; actions: RunActions; onAction: (action: RunCardAction, run: BrowserRun) => void;
-  onOpenSettings?: () => void; omit: readonly RunCardAction[]; canTakeControl: boolean;
+  onOpenSettings?: () => void; omit: readonly RunCardAction[]; retry?: ComponentProps<typeof RunCard>["retry"]; canTakeControl: boolean;
 }) {
   const approvalRef = useRef<HTMLElement>(null);
   const busy = actions.isBusy(run.runId);
@@ -99,7 +100,7 @@ function ThreadRun({ client, run, actions, onAction, onOpenSettings, omit, canTa
   const body = (
     <>
       {run.state === "done" ? <RunResult client={client} run={run} /> : null}
-      <RunCard run={run} busy={busy} onAction={handle} omit={omit} canTakeControl={canTakeControl} />
+      <RunCard run={run} busy={busy} retry={retry} onAction={handle} omit={omit} canTakeControl={canTakeControl} />
       {run.state === "done" ? <Touched run={run} /> : null}
       {run.state === "first_use" ? (
         <p className="bu-caption bu-first-use-note">
@@ -138,26 +139,47 @@ function ThreadRun({ client, run, actions, onAction, onOpenSettings, omit, canTa
  * when the Chat never browsed.
  */
 export function ChatBrowserRuns({
-  client, chatId, variant = "thread", onWatch, onOpenInBrowser, onOpenSettings, onRetry, onOpenRunWindow, refreshMs = BROWSER_RUNS_REFRESH_MS,
+  client, chatId, variant = "thread", onWatch, onOpenInBrowser, onOpenSettings, retry, onOpenRunWindow, refreshMs = BROWSER_RUNS_REFRESH_MS,
 }: ChatBrowserRunsProps) {
   const runs = useSectionResource((signal) => client.list({ chatId, limit: MAX_CHAT_BROWSER_RUNS }, { signal }), `chat-runs:${chatId}`);
   const health = useRefreshHealth(runs.status, refreshMs);
   const canTakeControl = Boolean(onOpenRunWindow);
+  const retryPending = useRef(false);
+  const [retryState, setRetryState] = useState<{ runId: string; status: "pending" | "failed" }>();
+  const retryRun = async (run: BrowserRun) => {
+    const turnId = resolveBrowserRetryTurn(run, retry?.target);
+    if (!retry || !turnId || retry.target.busy || retryPending.current) return;
+    retryPending.current = true;
+    setRetryState({ runId: run.runId, status: "pending" });
+    try {
+      if (await retry.start(turnId)) {
+        setRetryState(undefined);
+        runs.reload();
+      } else {
+        setRetryState({ runId: run.runId, status: "failed" });
+      }
+    } catch (error: unknown) {
+      console.warn("[browser-runs] Retry failed:", error instanceof Error ? error.name : "UnknownError");
+      setRetryState({ runId: run.runId, status: "failed" });
+    } finally {
+      retryPending.current = false;
+    }
+  };
   const actions = useRunActions(client, runs.reload, (action, run) => {
     const url = run.result?.url ?? run.url;
     if (action === "open" && url) onOpenInBrowser?.(url, run);
     else if (action === "watch" || action === "steps") onWatch?.(run);
-    else if (action === "retry") onRetry?.(run);
+    else if (action === "retry") void retryRun(run);
   }, { openRunWindow: onOpenRunWindow });
   const omit: RunCardAction[] = [
-    ...(onWatch ? [] : (["watch", "steps"] as const)), ...(onOpenInBrowser ? [] : (["open"] as const)), ...(onRetry ? [] : (["retry", "wake"] as const)),
+    ...(onWatch ? [] : (["watch", "steps"] as const)), ...(onOpenInBrowser ? [] : (["open"] as const)),
   ];
   const list = (runs.data?.runs ?? []).filter((run) => variant !== "overlay" ||
     (run.actor.kind === "matrix_rabbit" && run.actor.chatId === chatId)).sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
   // An idle overlay only checks for a new task every 15s. Active runs use the normal 3s cadence.
   const active = hasActiveRun(list);
   const interval = variant === "overlay" && !active ? health.intervalMs * 5 : health.intervalMs;
-  useLiveRefresh(variant === "overlay" ? runs.status !== "loading" : active || health.failing, runs.reload, interval);
+  useLiveRefresh(variant === "overlay" ? runs.status !== "loading" : active || health.failing || Boolean(retry?.target.busy), runs.reload, interval);
   // Figma 84.1: the right panel's Agent browser tab follows the run this Chat shows (its newest active one), the
   // same request Review makes; it only points the panel, it never opens it.
   // t1jb: never another Chat's run; a Chat with none active (finished, stopped, or on another computer) leaves the
@@ -170,13 +192,24 @@ export function ChatBrowserRuns({
     <div className="bu-thread st-root ph-no-capture" data-testid="chat-browser-runs">
       {health.failing ? <SectionStaleBanner text="Showing the last update" onRetry={runs.reload} /> : null}
       {actions.error ? <p role="alert" className="bu-caption">{actions.error}</p> : null}
-      {list.map((run) => variant === "overlay" ? (
-        <OverlayBrowserRun key={run.runId} run={run} busy={actions.isBusy(run.runId)} canTakeControl={canTakeControl}
-          onAction={actions.run} onDecide={actions.decide} omit={omit} voiceApprovalAvailable={false} />
-      ) : (
-        <ThreadRun key={run.runId} client={client} run={run} actions={actions} onAction={actions.run} onOpenSettings={onOpenSettings} omit={omit}
-          canTakeControl={canTakeControl} />
-      ))}
+      {list.map((run) => {
+        if (variant === "overlay") {
+          return <OverlayBrowserRun key={run.runId} run={run} busy={actions.isBusy(run.runId)} canTakeControl={canTakeControl}
+            onAction={actions.run} onDecide={actions.decide} omit={[...omit, "retry", "wake"]} voiceApprovalAvailable={false} />;
+        }
+        const status = retryState?.runId === run.runId ? retryState.status : undefined;
+        const pending = status === "pending";
+        const failed = status === "failed";
+        const chatBusy = Boolean(retry?.target.busy);
+        const canRetry = pending || Boolean(resolveBrowserRetryTurn(run, retry?.target));
+        const feedback = failed ? "Couldn't retry this browser run. Check the Chat and try again."
+          : chatBusy && !pending ? "Wait for the current Chat run to finish." : undefined;
+        const rowRetry = canRetry || failed
+          ? { disabled: chatBusy || retryState?.status === "pending", pending, feedback, failed }
+          : undefined;
+        return <ThreadRun key={run.runId} client={client} run={run} actions={actions} onAction={actions.run}
+          onOpenSettings={onOpenSettings} omit={canRetry ? omit : [...omit, "retry", "wake"]} retry={rowRetry} canTakeControl={canTakeControl} />;
+      })}
     </div>
   );
 }

@@ -20,7 +20,7 @@ import {
 import type { ConnectedService } from "./integrations-helpers";
 
 import { CUSTOM_MCP_UNAVAILABLE, rebaseCustomMcpPolicy } from "@matrix-os/contracts";
-import { MCP_SERVERS_UNAVAILABLE_COPY, useMcpEditRequest } from "@matrix-os/ui/mcp-settings";
+import { McpAddByUrl, MCP_SERVERS_UNAVAILABLE_COPY, useMcpEditRequest } from "@matrix-os/ui/mcp-settings";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { getGatewayUrl } from "@/lib/gateway";
 
@@ -418,16 +418,7 @@ export function CustomMcpServersPanel({ connectedApps = [], appNames = {}, view 
           {presetPicker}
           {customForm}
         </McpAddServicesSection>
-      ) : view === "connectors" ? presetPicker : (
-        // Figma 3g.19 "Add MCP by URL": the URL form is its own section on the core view.
-        <div className="space-y-3">
-          <div>
-            <h3 className="text-sm font-medium">Add MCP by URL</h3>
-            <p className="mt-1 text-sm text-muted-foreground">HTTP or SSE · credentials stay in Matrix.</p>
-          </div>
-          {customForm}
-        </div>
-      )}
+      ) : view === "connectors" ? presetPicker : <McpAddByUrl>{customForm}</McpAddByUrl>}
       </fieldset>
     </section>
   );

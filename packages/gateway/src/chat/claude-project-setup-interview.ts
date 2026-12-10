@@ -7,6 +7,7 @@ import { boundedOperation } from "../bounded-operation.js";
 import type { KernelCredentialLaunch } from "../kernel-credentials.js";
 import { createBoundedCliLines } from "./bounded-cli-lines.js";
 import { claudeChatLaunchEnvironment } from "./claude-chat-launch.js";
+import { CLAUDE_CREDENTIAL_ENV } from "./claude-credential-env.js";
 import { CanonicalCliError, runCanonicalCli, type CanonicalCliSpawn } from "./cli-process.js";
 import { validateProjectSetupInterviewInput } from "./project-setup-interview-context.js";
 import { parseCanonicalProviderRunInput, type CanonicalProviderRunEvent, type CanonicalProviderRunInput } from "./provider-adapter.js";
@@ -16,8 +17,6 @@ const MAX_STDOUT_BYTES = 1024 * 1024;
 const MAX_RESULT_BYTES = 64 * 1024;
 const RUN_TIMEOUT_MS = 90_000;
 const Frame = z.object({ type: z.string(), subtype: z.string().optional(), result: z.string().optional(), is_error: z.boolean().optional() });
-const CredentialEnv = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
-  "ANTHROPIC_CUSTOM_HEADERS", "CLAUDE_CODE_OAUTH_TOKEN", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "LANG", "LC_ALL", "TZ"] as const;
 
 /** Fresh, text-only Claude process for the setup interview. Unknown flags fail closed. */
 function buildClaudeSetupInterviewLaunch(input: Pick<AgentLaunchInput, "cwd" | "runtimeHome" | "model" | "modelOptions">): AgentLaunchSpec {
@@ -54,7 +53,7 @@ export async function* runClaudeProjectSetupInterview(inputValue: CanonicalProvi
     input.signal.throwIfAborted();
     const launch = buildClaudeSetupInterviewLaunch({ cwd, runtimeHome: options.homePath,
       model: input.selection.model, modelOptions: input.selection.options });
-    const env = claudeChatLaunchEnvironment(launch, Object.fromEntries(CredentialEnv.map(key => [key, credentials.env?.[key]])));
+    const env = claudeChatLaunchEnvironment(launch, Object.fromEntries(CLAUDE_CREDENTIAL_ENV.map(key => [key, credentials.env?.[key]])));
     env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
     env.CLAUDE_CODE_DISABLE_CRON = "1";
     const writeController = new AbortController();

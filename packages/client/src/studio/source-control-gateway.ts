@@ -6,6 +6,7 @@
 import type { StudioRequest } from "./schedule-gateways.js";
 
 const READ_TIMEOUT_MS = 15_000;
+const FOLDER_TARGET_TIMEOUT_MS = 10_000;
 /** The gateway lets a commit run the repo's hooks for 120 s; push and pull talk to the remote. */
 const WRITE_TIMEOUT_MS = 130_000;
 /** A one-shot commit message draft on the owner's default AI route. */
@@ -31,8 +32,10 @@ export function createStudioSourceControlGateway(request: StudioRequest) {
     if (!response.ok) {
       let code: string | null = null;
       try {
-        const body = await response.json() as { error?: unknown };
-        if (typeof body.error === "string" && ERROR_CODE.test(body.error)) code = body.error;
+        const body = await response.json() as { error?: string | { code?: unknown } } | null;
+        const error = body?.error;
+        const detail = typeof error === "object" && error ? error.code : error;
+        if (typeof detail === "string" && ERROR_CODE.test(detail)) code = detail;
       } catch (error: unknown) {
         console.warn("[source-control] error answer unreadable", error instanceof Error ? error.name : typeof error);
       }
@@ -45,6 +48,9 @@ export function createStudioSourceControlGateway(request: StudioRequest) {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
   }, WRITE_TIMEOUT_MS);
   return {
+    folderTarget: (path: string, signal: AbortSignal) => call("/api/projects/folder-target", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path }),
+    }, FOLDER_TARGET_TIMEOUT_MS, signal),
     status: (project: StudioSourceControlProject) => call(`/api/studio/source-control/status?${query(project)}`, {}, READ_TIMEOUT_MS),
     diff: (project: StudioSourceControlProject, path: string) => call(`/api/studio/source-control/diff?${query(project, { path })}`, {}, READ_TIMEOUT_MS),
     commit: (project: StudioSourceControlProject, message: string, paths?: readonly string[]) =>

@@ -1,5 +1,6 @@
 import type { LayoutWindow } from "@/hooks/useWindowManager";
 import { canonicalOsViewCatalogPath, isSettingsDeepLink, parseSettingsConnectLink } from "@matrix-os/contracts";
+import { parseStudioSharedPath } from "@matrix-os/ui/studio";
 import { useDesktopMode } from "@/stores/desktop-mode";
 import { useSettingsLinkRequests } from "@/stores/settings-link-requests";
 import { getCodeEditorUrl } from "./feature-flags";
@@ -130,7 +131,8 @@ export function isRetiredBuiltInAppPath(path: string): boolean {
 }
 
 export function isRestorableBuiltInAppPath(path: string): boolean {
-  return isBuiltInAppPath(path) && !isRetiredBuiltInAppPath(path);
+  // ENG-767: a Studio shared-item window restores when its saved path parses as the contract's shared ref.
+  return (isBuiltInAppPath(path) && !isRetiredBuiltInAppPath(path)) || parseStudioSharedPath(path) !== null;
 }
 
 export function normalizeBuiltInLayoutWindow(window: LayoutWindow): LayoutWindow {

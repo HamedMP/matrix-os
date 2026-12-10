@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { inboxSegmentSections, type MergedInbox, type MergedInboxItem } from "../../packages/contracts/src/mobile.js";
+import { inboxSegmentSections, needsYouCount, type MergedInbox, type MergedInboxItem } from "../../packages/contracts/src/mobile.js";
 
 const NOW = new Date(2026, 11, 8, 15, 0).getTime();
 const item = (id: string, state: MergedInboxItem["state"], minutesAgo: number): MergedInboxItem => ({
@@ -32,5 +32,11 @@ describe("M4.1 Inbox segments (Figma 3219:4018)", () => {
 
   it("leaves out empty sections", () => {
     expect(inboxSegmentSections(merged([], []), "needs_you", NOW)).toEqual([]);
+  });
+
+  it("counts every row under Needs you, so the badge, header and section agree (QA phone receipt c12cf3d727)", () => {
+    const withRetry = merged([item("approve", "needs_you", 12), item("stuck", "stalled", 8), item("claude failed", "failed", 5)], []);
+    expect(needsYouCount(withRetry)).toBe(3);
+    expect(inboxSegmentSections(withRetry, "needs_you", NOW)[0]?.title).toBe("Needs you · 3");
   });
 });

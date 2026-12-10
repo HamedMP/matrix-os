@@ -28,7 +28,7 @@ type AgentsTab = "running" | "races" | "board" | "rabbits" | "activity";
 const noCommand = () => null;
 
 /** INB-7 Agents page: header, Running · Activity tabs with counts, and "New agent" (SPN-1). */
-export function AgentsPage({ store, onOpen, device, computerCount, rabbits, board, runningSources, windowTitled, onOpenComputers, onBack, blockedActions }: {
+export function AgentsPage({ store, onOpen, device, computerCount, rabbits, board, runningMission, runningSources, windowTitled, onOpenComputers, onBack, blockedActions }: {
   store: AgentsInboxStore;
   onOpen: InboxOpenHandler;
   device: string;
@@ -39,6 +39,8 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, boar
   rabbits?: { count: number | null; content: ReactNode };
   /** Mission control's Board (Figma 90.1 Running · Board · Rabbits · Activity), supplied by hosts that run it. */
   board?: { count: number | null; content: ReactNode };
+  /** Mission Fleet and heavy queue above the Running inventory (Figma 85.10). */
+  runningMission?: ReactNode;
   /** Full-page presentation (Figma 3c.x / 4.3): the host returns to the app it covered. */
   onBack?: () => void;
   /** Figma 85.11: handlers for sign-in, switch account, move, wait for reset and not blocked; missing ones stay hidden. */
@@ -169,7 +171,7 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, boar
     </div>}
     {tab === "board" ? <div className="agents-board-body min-h-0 flex-1 overflow-y-auto" data-testid="agents-board">{board?.content}</div> :
     tab === "rabbits" ? <div className="min-h-0 flex-1 overflow-y-auto">{rabbits?.content}</div> :
-      <AgentsTabBody runningSources={runningSources} statusFilter={statusFilter} activityScope={activityScope?.computerId} onSpaceTree={id => { setStatusFilter(null); setScopeId(id); setRunningView("tree"); setTab("running"); }} onOpenComputers={onOpenComputers} tab={tab}
+      <AgentsTabBody runningMission={runningMission} runningSources={runningSources} statusFilter={statusFilter} activityScope={activityScope?.computerId} onSpaceTree={id => { setStatusFilter(null); setScopeId(id); setRunningView("tree"); setTab("running"); }} onOpenComputers={onOpenComputers} tab={tab}
         display={{ view: runningView, setView: setRunningView, selecting, setSelecting }} grouping={grouping} scope={scope?.computerId ?? null} store={store} onOpen={onOpen} device={device} computerId={spawnComputer} client={spawnClient}
         version={launchComputer?.cursor ?? 0} onNewAgent={spawnClient ? () => setTasking(true) : undefined} onNewRace={() => setRacing(true)} blockedActions={blockedActions} />}
     {tasking || spawnClient ? <NewTaskDialog open={tasking} onClose={() => setTasking(false)} initialComputerId={spawnComputer}
@@ -214,8 +216,9 @@ function AgentsPageAction({ tab, showNewAgent, canLaunch, onNewAgent, onNewRace 
   return <Button tone="studio" data-testid="new-agent" onClick={onNewAgent}><Plus aria-hidden size={14} />New agent</Button>;
 }
 
-function AgentsTabBody({ tab, runningSources, statusFilter, activityScope, display, grouping, scope, store, onOpen, device, computerId, client, version, onNewAgent, onNewRace, onOpenComputers, onSpaceTree, blockedActions }: {
+function AgentsTabBody({ tab, runningMission, runningSources, statusFilter, activityScope, display, grouping, scope, store, onOpen, device, computerId, client, version, onNewAgent, onNewRace, onOpenComputers, onSpaceTree, blockedActions }: {
   tab: AgentsTab;
+  runningMission?: ReactNode;
   runningSources?: boolean;
   activityScope?: string;
   statusFilter: AgentsStatusFilter | null;
@@ -242,11 +245,11 @@ function AgentsTabBody({ tab, runningSources, statusFilter, activityScope, displ
   }
   if (tab === "running" && display.view === "list") {
     // Figma 5.2: every agent as one list, grouped by computer, with inline answers.
-    return <div className="min-h-0 flex-1 overflow-y-auto"><SwarmOverview store={store} onOpen={onOpen} onNewTask={onNewAgent} /></div>;
+    return <div className="min-h-0 flex-1 overflow-y-auto">{runningMission}<SwarmOverview store={store} onOpen={onOpen} onNewTask={onNewAgent} /></div>;
   }
   if (tab === "running") {
     const terminals = <RunningTab key={JSON.stringify(scope)} workingOnly={statusFilter === "working"} display={display} grouping={grouping} scope={scope} store={store} onOpenNode={openTab} onNewAgent={onNewAgent} />;
-    return <div className="min-h-0 flex-1 overflow-y-auto">{runningSources && display.view === "cards" && !display.selecting && !statusFilter
+    return <div className="min-h-0 flex-1 overflow-y-auto">{runningMission}{runningSources && display.view === "cards" && !display.selecting && !statusFilter
       ? <RunningSources scope={scope} store={store} onOpen={onOpen}>{terminals}</RunningSources> : terminals}</div>;
   }
   return <ActivityView computerId={activityScope} needsYouOnly={statusFilter === "needs-you"} onSpaceTree={onSpaceTree} onOpenComputers={onOpenComputers} store={store} onOpen={onOpen} device={device} blockedActions={blockedActions} />;

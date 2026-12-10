@@ -37,6 +37,8 @@ describe("theme-v2 design tokens", () => {
     const light = semanticColorsByMode.light;
     expect(light.danger).toBe(palette.coral[500]);
     expect(light.danger).toBe("#BA5236");
+    expect(light.dangerSurface).toBe(palette.coral[50]);
+    expect(semanticColorsByMode.dark.dangerSurface).toBe(palette.coral[900]);
     expect(light.highlight).toBe("#E0AA52");
     expect(light.success).toBe("#288A5B");
   });
