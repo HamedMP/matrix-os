@@ -1,3 +1,4 @@
+import { BotCreationSnapshotSchema } from "@matrix-os/contracts";
 /**
  * Live bindings for private bot runtimes (spec 536, research R4). A binding
  * ties a scope-runtime handle and generation to the one run it serves: owner,
@@ -90,6 +91,9 @@ export interface BotRuntimeBinding {
   anthropicApi?: import("@matrix-os/contracts").MatrixAnthropicBinding;
   openaiApi?: import("@matrix-os/contracts").MatrixOpenAiBinding;
   readonlySummary?: true;
+  /** SHA-256 of the server-built review reference or the staged batch plan. */
+  readonlyReviewDigest?: string;
+  readonlyReviewBatched?: true;
   capabilities: readonly BotToolCapability[];
   /** Funded priority for this run: a person waiting in chat, or a routine. */
   requestClass: "interactive" | "background";
@@ -101,6 +105,7 @@ export interface ManagedPiRuntimeBinding extends Omit<BotRuntimeBinding, "botId"
   kind: "managed_chat";
   /** Server-validated no-tools setup source; never supplied by the worker. */
   projectSetupDraft?: { revision: number; fingerprint: string; mode?: "interview" };
+  botCreation?: import("@matrix-os/contracts").BotCreationSnapshot;
   workspace: { kind: "chat_workspace" } | import("../chat/execution-root.js").ChatExecutionRootProvenance;
 }
 export type PiRuntimeBinding = BotRuntimeBinding | ManagedPiRuntimeBinding;
@@ -146,6 +151,8 @@ const BindingSchema = z.object({
   openaiApi: z.object({ connectionRevision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER), credentialGeneration: z.uuid() }).strict().optional(),
   anthropicApi: z.object({ connectionRevision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER), credentialGeneration: z.uuid() }).strict().optional(),
   readonlySummary: z.literal(true).optional(),
+  readonlyReviewDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  readonlyReviewBatched: z.literal(true).optional(),
   capabilities: z.array(BotToolCapabilitySchema).max(16),
   requestClass: z.enum(["interactive", "background"]),
   group: GroupBotAuthoritySchema.optional(),
@@ -155,6 +162,7 @@ const ManagedBindingSchema = BindingSchema.omit({ botId: true, taskId: true }).e
   kind: z.literal("managed_chat"),
   projectSetupDraft: z.object({ revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
     fingerprint: z.string().regex(/^[a-f0-9]{64}$/), mode: z.literal("interview").optional() }).strict().optional(),
+  botCreation: BotCreationSnapshotSchema.optional(),
   workspace: z.union([
     z.object({ kind: z.literal("chat_workspace") }).strict(),
     z.object({ ref: z.union([
@@ -197,6 +205,9 @@ export class BotRuntimeRegistry {
 
   /** Expired bindings are swept before the capacity check, so stale runs never block admission. */
   bind(input: PiRuntimeBinding, releaseTracking?: () => void): void {
+    if (input.readonlyReviewDigest && !input.readonlySummary || input.readonlyReviewBatched && !input.readonlyReviewDigest) {
+      throw new BotRuntimeRegistryError("invalid_binding");
+    }
     if (input.readonlySummary && (isManagedPiBinding(input) || input.group || input.capabilities.length || input.requestClass !== "interactive" || input.route.maxOutputTokens > 2048)) throw new BotRuntimeRegistryError("invalid_binding");
 
     const parsed = (isManagedPiBinding(input) ? ManagedBindingSchema : BindingSchema).safeParse(input);
@@ -208,6 +219,15 @@ export class BotRuntimeRegistry {
     if (isManagedPiBinding(parsed.data) && parsed.data.projectSetupDraft
       && (parsed.data.capabilities.length !== 0 || parsed.data.group !== undefined || parsed.data.requestClass !== "interactive"
         || !("ref" in parsed.data.workspace) || parsed.data.workspace.ref.kind !== "project")) throw new BotRuntimeRegistryError("invalid_binding");
+    if (parsed.data.capabilities.includes("bot.settings.propose")
+      && (isManagedPiBinding(parsed.data) || parsed.data.requestClass !== "interactive" || parsed.data.group || parsed.data.readonlySummary)) {
+      throw new BotRuntimeRegistryError("invalid_binding");
+    }
+    const draft = isManagedPiBinding(parsed.data) ? parsed.data.botCreation : undefined;
+    if (parsed.data.capabilities.includes("bot.creation.propose") !== Boolean(draft)
+      || draft && (parsed.data.capabilities.length !== 1 || parsed.data.accessSourceId !== "matrix_included"
+        || parsed.data.recipeRef || parsed.data.managedDefinitionRevision || parsed.data.subscription || parsed.data.anthropicApi || parsed.data.openaiApi
+        || !isManagedPiBinding(parsed.data) || !("kind" in parsed.data.workspace))) throw new BotRuntimeRegistryError("invalid_binding");
     this.sweep();
     if (!this.entries.has(parsed.data.runtimeHandle) && this.entries.size >= this.capacity) {
       throw new BotRuntimeRegistryError("capacity_exceeded");
