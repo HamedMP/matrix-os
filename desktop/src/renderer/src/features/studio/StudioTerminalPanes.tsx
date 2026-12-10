@@ -304,6 +304,7 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
                 <StudioPaneHeader title={pane.title} path={pane.cwd} computer={pane.computer} agent={pane.agent} activity={pane.activity}
                   action={presencePaneAction(pane.status ? { agent: pane.agent ?? null, status: pane.status, kind: pane.kind } : null)}
                   status={pane.agent || (pane.status && pane.status !== "idle") ? pane.status : undefined} focused={focused}
+                  statusStale={pane.stale} statusExplain={pane.explain} children={pane.children}
                   controlsRef={paneHostRef(leaf.terminal)} onClose={() => onPaneAction(leaf.terminal, { type: "close" })} />
             ) : null}
             {teamSharing && header && session?.status === "active" && session.incarnation && pane?.computer?.kind === "matrix"

@@ -1,4 +1,5 @@
 import { createContext } from "react";
+import type { StudioTerminalPresence } from "@matrix-os/ui/studio";
 
 /**
  * True for tab panes rendered by Electron Studio (DesktopStudioRoot). Shared panes (TabPane) use it for
@@ -17,7 +18,7 @@ export const StudioPaneControlsHostContext = createContext<HTMLElement | null>(n
 export const StudioPaneFindRequestContext = createContext(0);
 
 /** What a pane header shows for a terminal in a split Studio tab (title, folder, computer, Herdr presence). */
-export interface StudioPaneDescription {
+export interface StudioPaneDescription extends Pick<StudioTerminalPresence, "stale" | "explain" | "children"> {
   title: string;
   cwd?: string | null;
   computer?: { name: string; kind: import("@matrix-os/ui/studio").StudioComputerIconKind; connection: import("@matrix-os/ui/studio").MachineConnection };
@@ -25,7 +26,7 @@ export interface StudioPaneDescription {
   status?: import("@matrix-os/ui/studio").StudioStatusKind;
   activity?: string | null;
   /** Why it needs you (Herdr): "limit" offers "Choose another account" in the pane header. */
-  kind?: import("@matrix-os/ui/studio").StudioTerminalPresence["kind"];
+  kind?: StudioTerminalPresence["kind"];
   program?: { name: string } | null;
 }
 

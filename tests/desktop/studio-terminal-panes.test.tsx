@@ -207,13 +207,23 @@ describe("Studio terminal panes", () => {
 
   // Figma 3b.1: once split, every pane carries its own header (title, status), and close hides that pane.
   it("gives each split pane its own Figma header", async () => {
-    const describe = (terminal: string) => ({ title: terminal === ORIGIN ? "fix-ci" : "tests", agent: terminal === ORIGIN ? "claude" : null, status: "working" as const });
+    const describe = (terminal: string) => terminal === ORIGIN
+      ? { title: "fix-ci", agent: "claude", status: "working" as const, stale: true, explain: ["Working reported by Claude"], children: [{ id: session(2), title: "tests", status: "done" as const }] }
+      : { title: "tests", status: "done" as const };
     render(<StudioPaneDescribeContext.Provider value={describe}><StudioTab tab={tab()} slot={document.createElement("span")} /></StudioPaneDescribeContext.Provider>);
     expect(screen.queryByRole("group", { name: "fix-ci pane" })).toBeNull();
     await act$(ORIGIN, { type: "split", direction: "right" });
     await waitFor(() => expect(screen.getByRole("group", { name: "tests pane" })).toBeInTheDocument());
-    expect(within(screen.getByRole("group", { name: "fix-ci pane" })).getByRole("img", { name: "Claude" })).toBeInTheDocument();
-    fireEvent.click(within(screen.getByRole("group", { name: "tests pane" })).getByRole("button", { name: "Close pane" }));
+    const original = within(screen.getByRole("group", { name: "fix-ci pane" }));
+    expect(original.getByRole("img", { name: "Claude" })).toBeInTheDocument();
+    expect(original.getByRole("img", { name: "Working" })).toHaveAttribute("data-stale", "true");
+    expect(original.getByRole("button", { name: "Working status details" })).toHaveAccessibleDescription(/Working reported by Claude/);
+    const childDetails = original.getByRole("button", { name: "1 agent started here" });
+    act(() => childDetails.focus());
+    expect(screen.getByRole("tooltip")).toHaveTextContent("tests · Done");
+    const split = within(screen.getByRole("group", { name: "tests pane" }));
+    expect(split.queryByRole("button", { name: /started here/ })).toBeNull();
+    fireEvent.click(split.getByRole("button", { name: "Close pane" }));
     await waitFor(() => expect(sessionsShown()).toEqual([ORIGIN]));
   });
 

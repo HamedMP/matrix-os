@@ -37,7 +37,7 @@ import { useShellSessions } from "../../stores/shell-sessions";
 import { useStudioTerminalKeys } from "./use-studio-terminal-keys";
 import { registerTerminalRowMenu, setTerminalRowMenuComputer, setTerminalRowMenuPresence } from "./terminal-row-menu";
 import { useDesktopStudioChats } from "./desktop-studio-chats";
-import { presenceBadge, terminalPresence, withLocalPresence } from "./terminal-presence";
+import { presenceBadge, presenceStale, terminalPresence, withLocalPresence } from "./terminal-presence";
 import { useDesktopAgentsInbox, useDesktopSidebarAgents, useDesktopSidebarHerdr, useDesktopSidebarSplits } from "./use-desktop-sidebar-sources";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
@@ -620,7 +620,11 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                     const view = tabViews.find((candidate) => candidate.id === tab.id);
                     // Where it is NOW: WS-1's live folder from the events stream for this incarnation, else its start folder.
                     const [live] = session ? withEventFolders([session], eventTabs) : [];
-                    return { title: session?.title || session?.name || "Terminal", cwd: terminalFolderNow(live) ?? undefined, computer: view?.computer, program: pane?.program, agent: pane?.agent, status: pane?.status, activity: pane?.activity, kind: pane?.kind };
+                    return {
+                      title: session?.title || session?.name || "Terminal", cwd: terminalFolderNow(live) ?? undefined, computer: view?.computer,
+                      program: pane?.program, agent: pane?.agent, status: pane?.status, activity: pane?.activity, kind: pane?.kind,
+                      stale: presenceStale(pane), explain: pane?.explain, children: pane?.children,
+                    };
                   }}
                   title={data.namedSessions.find((session) => session.name === tab.sessionName)?.title || tab.title}
                   renameRequest={terminalKeys.tabId === tab.id ? terminalKeys.rename : undefined}
