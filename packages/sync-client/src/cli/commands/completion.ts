@@ -8,7 +8,6 @@ const COMMANDS = [
   "join",
   "node",
   "open",
-  "project",
   "routines",
   "login",
   "logout",
