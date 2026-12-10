@@ -58,6 +58,13 @@ vi.mock("@/lib/posthog-client", () => ({ getShellFeatureFlagSource: () => undefi
 // The paired matrix-node machines the sidebar lists (empty unless a test adds some).
 const pairedNodes = vi.hoisted(() => ({ list: [] as Array<Record<string, unknown>> }));
 vi.mock("@matrix-os/ui/compute-onboarding", async (load) => ({ ...(await load<object>()), useComputeNodeComputers: () => pairedNodes.list }));
+// WS-16 growth surfaces, recorded at the producer boundary: which client each registration binds, and unregisters.
+const growth = vi.hoisted(() => ({ registered: [] as Array<{ baseUrl?: string }>, unregistered: 0 }));
+vi.mock("@matrix-os/ui/growth", async (load) => ({
+  ...(await load<object>()),
+  createGatewayGrowthClient: (options: { baseUrl?: string } = {}) => ({ options }),
+  registerGrowthStudioSurfaces: (client: { options: { baseUrl?: string } }) => { growth.registered.push(client.options); return () => { growth.unregistered += 1; }; },
+}));
 
 let WebViewHost: typeof import("../../shell/src/components/studio/WebViewHost").WebViewHost;
 let useWebStudioShell: typeof import("../../shell/src/stores/studio/studio-shell").useWebStudioShell;
@@ -587,6 +594,22 @@ describe("Web Studio", () => {
     expect(openWebTerminalRef).toHaveBeenLastCalledWith("tws_a:tt_api");
     fireEvent.keyDown(window, { code: "BracketRight", key: "]", metaKey: mac, ctrlKey: !mac, shiftKey: !mac, altKey: true });
     expect(openWebTerminalRef).toHaveBeenCalledTimes(1);
+  });
+
+  // WS-16 (requests/ws16-ws3-growth-banner-host.md): growth surfaces bind to this host's own gateway (the selected VM
+  // prefix kept) and are registered again for a new signed-in owner, so a previous owner's state is never reused.
+  // Faults: the side-effect registration's same-origin client, one registration surviving an owner switch.
+  it("registers growth surfaces with this host's gateway client, again for a new owner", () => {
+    growth.registered.length = 0; growth.unregistered = 0;
+    useWebStudioShell.setState({ active: true });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = rtlRender(<QueryClientProvider client={client}><WebViewHost cacheScope={{ userId: "user_a" } as never} /></QueryClientProvider>);
+    expect(growth.registered).toEqual([{ baseUrl: `${window.location.origin}` }]);
+    view.rerender(<QueryClientProvider client={client}><WebViewHost cacheScope={{ userId: "user_b" } as never} /></QueryClientProvider>);
+    expect(growth.registered).toHaveLength(2);
+    expect(growth.unregistered).toBe(1);
+    view.unmount();
+    expect(growth.unregistered).toBe(2);
   });
 
   // Fault (WS-3 receipt ws3-51 on stable c9de78e566): the sidebar listed Main and a paired machine, the status bar

@@ -29,6 +29,8 @@ import { isSettingsSectionId, settingsSectionForPage } from "@/components/settin
 import { useSettingsNavigation } from "@/hooks/useSettingsNavigation";
 import { useMobileViewport } from "@/hooks/useMobileViewport";
 import { useStudioLifecycleEnabled } from "@/lib/billing";
+import { getGatewayUrl } from "@/lib/gateway";
+import { createGatewayGrowthClient, registerGrowthStudioSurfaces } from "@matrix-os/ui/growth";
 import { useWebStudioStartup, type WebStudioStartupProps } from "./use-web-studio-startup";
 import { useWebStudioIntegration } from "./use-web-studio-integration";
 import { openWebStudioApp } from "./use-web-studio-apps";
@@ -242,6 +244,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // panel such as L7.1 New folder (WS-9).
   const activeProject = panelContext?.project ?? null;
   useEffect(() => { setActiveContext({ computerId: COMPUTER_ID, projectId: null, tabId: activeId, project: activeProject }); }, [activeId, activeProject]);
+  // WS-16 growth surfaces bind to this page's gateway (the selected VM prefix kept) and are registered again, with
+  // the banner outlet remounted, for a new signed-in owner, so a previous owner's state or open dialog never carries over.
+  const growthScope = `${startup.cacheScope?.userId ?? ""}\u0000${getGatewayUrl()}`;
+  useEffect(() => registerGrowthStudioSurfaces(createGatewayGrowthClient({ baseUrl: getGatewayUrl() })), [growthScope]);
   // The status bar counts the computers the sidebar lists: this one plus any paired machine (receipt ws3-51).
   const health = fleetHealth([
     { id: COMPUTER_ID, label: COMPUTER_LABEL, connection: chip.connection },
@@ -429,7 +435,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     <WebProjectAgentContextNavigation.Provider value={projectNavigation}>
     <div className="st-studio-root" data-testid="web-studio">
       <ShellLayout
-        banner={<ShellBannerOutlet isFlagOn={shellFlagLookup} />}
+        banner={<ShellBannerOutlet key={growthScope} isFlagOn={shellFlagLookup} />}
         sidebarWidth={layout.sidebarWidth}
         sidebarCollapsed={layout.sidebarCollapsed || pageActive}
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
