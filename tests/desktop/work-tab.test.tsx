@@ -265,6 +265,23 @@ function activeWorkTab() {
   return useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId);
 }
 
+const competitorRecipe = { recipeId: "competitor-watch", version: "1", name: "Competitor Watch", description: "Watch pages", output: "Change report" };
+
+function recipeFixture(path: string) {
+  if (path === "/api/chat-agents/bot-recipes") return { recipes: [competitorRecipe] };
+  if (path === "/api/chat-agents/bot-recipes/competitor-watch/1/setup-context") return {
+    ...competitorRecipe, instructions: "Track changes to competitor pages.", capabilities: [], skills: [], integrations: [], mcpServers: [],
+  };
+  return undefined;
+}
+
+async function openCompetitorRecipeModel() {
+  fireEvent.click(await screen.findByRole("button", { name: "Use Competitor Watch" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Review configuration" }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit configuration" }));
+  return screen.getByRole("combobox", { name: "Bot model" });
+}
+
 describe("WorkTab rail integration", () => {
   it("creates a recipe bot from the warm catalog after its background refresh fails", async () => {
     const api = useConnection.getState().api!;
@@ -274,19 +291,12 @@ describe("WorkTab rail integration", () => {
     api.get = vi.fn(async (path: string) => {
       if (path === canonicalChatProviderCatalogPath()) return providerCatalog;
       if (path === canonicalChatProviderCatalogPath(true)) return discovery;
-      if (path === "/api/chat-agents/bot-recipes") return { recipes: [{ recipeId: "competitor-watch", version: "1", name: "Competitor Watch", description: "Watch pages", output: "Change report" }] };
-      return originalGet(path);
+      return recipeFixture(path) ?? originalGet(path);
     }) as typeof api.get;
     api.post = vi.fn(async () => ({ chatId: "chat_bot_created", operation: "created", agent: { id: "bot_competitor1", name: "Competitor Watch", avatarSeed: "a".repeat(16), revision: 1, status: "active" } })) as typeof api.post;
     render(<WorkTab route="chat" active />);
     fireEvent.click(await screen.findByRole("button", { name: "Add new agent" }));
-    const recipe = (await screen.findByText("Watch pages")).closest("article")!;
-    const create = within(recipe).getByRole("button", { name: "Use Competitor Watch" });
-    expect((create as HTMLButtonElement).disabled).toBe(false);
-    HTMLDialogElement.prototype.showModal = function() { this.setAttribute("open", ""); };
-    HTMLDialogElement.prototype.close = function() { this.removeAttribute("open"); };
-    fireEvent.click(create);
-    const model = screen.getByRole("combobox", { name: "Bot model" });
+    const model = await openCompetitorRecipeModel();
     await waitFor(() => expect(api.get).toHaveBeenCalledWith(canonicalChatProviderCatalogPath(true),
       expect.objectContaining({ timeoutMs: FUNDED_AI_READINESS_TIMEOUTS.rendererRequestMs })));
     // A routine refresh must not hide the last trusted model catalogue or block creation.
@@ -312,18 +322,13 @@ describe("WorkTab rail integration", () => {
     const discovery = new Promise<never>((_resolve, reject) => { failDiscovery = reject; });
     api.get = vi.fn(async (path: string) => {
       if (path === canonicalChatProviderCatalogPath()) return discovery;
-      if (path === "/api/chat-agents/bot-recipes") return { recipes: [{ recipeId: "competitor-watch", version: "1", name: "Competitor Watch", description: "Watch pages", output: "Change report" }] };
-      return originalGet(path);
+      return recipeFixture(path) ?? originalGet(path);
     }) as typeof api.get;
     api.post = vi.fn(async () => ({ chatId: "chat_must_not_exist" })) as typeof api.post;
 
     render(<WorkTab route="chat" active />);
     fireEvent.click(await screen.findByRole("button", { name: "Add new agent" }));
-    const recipe = (await screen.findByText("Watch pages")).closest("article")!;
-    HTMLDialogElement.prototype.showModal = function() { this.setAttribute("open", ""); };
-    HTMLDialogElement.prototype.close = function() { this.removeAttribute("open"); };
-    fireEvent.click(within(recipe).getByRole("button", { name: "Use Competitor Watch" }));
-    const model = screen.getByRole("combobox", { name: "Bot model" });
+    const model = await openCompetitorRecipeModel();
     await waitFor(() => expect(api.get).toHaveBeenCalledWith(canonicalChatProviderCatalogPath(),
       expect.objectContaining({ timeoutMs: FUNDED_AI_READINESS_TIMEOUTS.rendererRequestMs })));
     expect((model as HTMLSelectElement).disabled).toBe(true);
@@ -346,18 +351,13 @@ describe("WorkTab rail integration", () => {
     api.get = vi.fn(async (path: string) => {
       if (path === canonicalChatProviderCatalogPath()) return providerCatalog;
       if (path === canonicalChatProviderCatalogPath(true)) return pendingRefresh;
-      if (path === "/api/chat-agents/bot-recipes") return { recipes: [{ recipeId: "competitor-watch", version: "1", name: "Competitor Watch", description: "Watch pages", output: "Change report" }] };
-      return originalGet(path);
+      return recipeFixture(path) ?? originalGet(path);
     }) as typeof api.get;
     api.post = vi.fn(async () => ({ chatId: "chat_must_not_exist" })) as typeof api.post;
 
     render(<WorkTab route="chat" active />);
     fireEvent.click(await screen.findByRole("button", { name: "Add new agent" }));
-    const recipe = (await screen.findByText("Watch pages")).closest("article")!;
-    HTMLDialogElement.prototype.showModal = function() { this.setAttribute("open", ""); };
-    HTMLDialogElement.prototype.close = function() { this.removeAttribute("open"); };
-    fireEvent.click(within(recipe).getByRole("button", { name: "Use Competitor Watch" }));
-    const model = screen.getByRole("combobox", { name: "Bot model" });
+    const model = await openCompetitorRecipeModel();
     await waitFor(() => expect((model as HTMLSelectElement).disabled).toBe(false));
 
     act(() => useConnection.setState({ providerCatalogGeneration: 1 }));

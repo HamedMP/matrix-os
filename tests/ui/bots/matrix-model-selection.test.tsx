@@ -63,15 +63,18 @@ it("never offers owner models in a recipe bot's managed model field", () => {
   expect(screen.getAllByRole("option")).toHaveLength(2);
 });
 
-it("uses a new idempotency key when the model changes after a failed creation", async () => {
-  const create = vi.fn().mockRejectedValueOnce(new Error("unavailable")).mockResolvedValueOnce("chat_abcdefgh");
+it("uses a new idempotency key when the model changes after a confirmed creation rejection", async () => {
+  const create = vi.fn().mockRejectedValueOnce(Object.assign(new Error("Model unavailable"), { status: 422 })).mockResolvedValueOnce("chat_abcdefgh");
   render(<AgentRecipesPanel botRecipes={[recipe]} matrixModels={[model]} onInstantiateBot={create} onOpenBotChat={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "Use Writing Bot" }));
   fireEvent.click(screen.getByRole("button", { name: "Create bot" }));
   await screen.findByRole("alert");
-  fireEvent.change(screen.getByRole("combobox", { name: "Bot model" }), { target: { value: "" } });
+  const picker = screen.getByRole("combobox", { name: "Bot model" });
+  expect(picker).toBeEnabled();
+  fireEvent.change(picker, { target: { value: "" } });
   fireEvent.click(screen.getByRole("button", { name: "Create bot" }));
   await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+  expect(create.mock.calls.map(call => call[2])).toEqual([selected, MATRIX_BOT_SELECTION]);
   expect(create.mock.calls[0]?.[1]).not.toBe(create.mock.calls[1]?.[1]);
 });
 

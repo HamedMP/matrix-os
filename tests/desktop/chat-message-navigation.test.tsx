@@ -4,7 +4,8 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MessageResponse } from "@desktop/renderer/src/components/conversation/message";
 import { ConversationTranscript } from "@desktop/renderer/src/components/conversation/transcript";
-import { resolveChatMessageLink } from "@matrix-os/contracts";
+import { messagePresentation } from "@desktop/renderer/src/features/chat/canonical-chat-message-presentation";
+import { CanonicalChatMessageSchema, resolveChatMessageLink } from "@matrix-os/contracts";
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
@@ -39,6 +40,23 @@ it("hands off a remote Markdown image to the browser through the existing native
   fireEvent.click(screen.getByRole("button", { name: "Open image Remote image" }));
   fireEvent.click(screen.getByRole("button", { name: "Open in browser" }));
   expect(invoke).toHaveBeenCalledWith("shell:open-external", { url: "https://example.com/chart.png" });
+});
+
+it("opens an automatic summary's exact Slack reply and preserves its thread context", () => {
+  const openWebLink = vi.fn(() => true);
+  const url = "https://app.slack.com/client/T123/C456/thread/C456-1795161601.000001/1795161602.000001";
+  const message = CanonicalChatMessageSchema.parse({
+    id: "msg_slack_summary", chatId: "chat_agent", seq: 2, role: "assistant", state: "committed",
+    turnId: "cturn_slack_summary", runId: "run_slack_summary", createdAt: "2026-11-20T08:00:03.000Z",
+    parts: [{ type: "text", text: "The release notes are ready." }, { type: "text", text: `\n\n[View Slack message](${url})` }],
+  });
+  render(<ConversationTranscript callbacks={{ copyText: vi.fn(), openWebLink }} turns={[{
+    id: "cturn_slack_summary", startedAt: 1, endedAt: 2, active: false, work: [], final: messagePresentation(message, "final"),
+  }]} />);
+  const link = screen.getByRole("link", { name: "View Slack message" });
+  expect(link.getAttribute("href")).toBe(url);
+  fireEvent.click(link);
+  expect(openWebLink).toHaveBeenCalledExactlyOnceWith(url);
 });
 
 it("turns a local Markdown image into File Preview navigation instead of a broken image", () => {
