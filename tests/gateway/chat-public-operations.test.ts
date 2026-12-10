@@ -20,7 +20,7 @@ const otherOwner = { type: "personal" as const, ownerId: "user_someone_else" };
 const saved = { ...process.env };
 let pglite: InstanceType<typeof KyselyPGlite>;
 let repository: ChatRepository;
-let release: () => void;
+let service: Parameters<typeof registerChatOperations>[0]["service"];
 
 async function token(scopes: string[]) {
   const issued = await issueApiAccessJwt({ secret: SECRET, owner: OWNER, token: {
@@ -38,6 +38,8 @@ function gateway() {
     env: { NODE_ENV: "production", MATRIX_FLAGS: "studio_v2,studio_v2_api", MATRIX_CLERK_USER_ID: OWNER, MATRIX_RUNTIME_SLOT: "build", UPGRADE_TOKEN: "machine-token" },
     version: "1.0.0", terminal: null, terminalOwnerIds: [OWNER], ownerDb: () => repository.kysely as never,
   });
+  // As in server.ts: the Chat routes register their operations after the public API is bound.
+  registerChatOperations({ service });
   return app;
 }
 
@@ -86,11 +88,9 @@ beforeEach(async () => {
   pglite = await createTestPGlite();
   repository = new ChatRepository(pglite.dialect);
   await repository.bootstrap();
-  clearOperationHandlers();
-  release = registerChatOperations({ service: createCanonicalChatService(repository) });
+  service = createCanonicalChatService(repository);
 });
 afterEach(async () => {
-  release();
   clearOperationHandlers();
   unbindPublicApi();
   process.env = { ...saved };
@@ -185,9 +185,7 @@ describe("chats.* public operations", () => {
   });
 
   it("answers unavailable, not not_found, when the Chat store is not configured", async () => {
-    release();
-    clearOperationHandlers();
-    release = registerChatOperations({ service: createUnavailableCanonicalChatService() });
+    service = createUnavailableCanonicalChatService();
     expect(await call("chats.list", {})).toMatchObject({ status: 503, body: { ok: false, error: { code: "unavailable" } } });
     expect(await call("chats.get", { chatId: "chat_ops_missing" })).toMatchObject({ status: 503, body: { ok: false, error: { code: "unavailable" } } });
   });
