@@ -132,7 +132,7 @@ export function FleetDrawer({ client, onClose, onMove, now = new Date() }: Fleet
   const fleet = useSectionResource((signal) => client.fleet.get({ signal }), "fleet");
   useLiveRefresh(fleet.reload, { intervalMs: 10_000, failing: fleet.status === "error", busy: fleet.status === "loading" });
   return (
-    <div className="mc-drawer" data-testid="fleet-drawer">
+    <div className="mc-drawer mc-fleet-drawer" data-testid="fleet-drawer">
       <div className="mc-drawer-head">
         <Gauge aria-hidden size={16} strokeWidth={1.75} />
         <h2 className="mc-drawer-title">Fleet</h2>

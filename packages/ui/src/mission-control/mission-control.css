@@ -2,9 +2,10 @@
    Settings › Appearance through the Studio root attributes (85.12, 85.18, 85.23 are the dark frames). */
 
 .mc-root { position: relative; height: 100%; }
-/* Drawers overlay the board (UX rule 3); painted above it by DOM order, so no z-index is needed. */
+/* Goal drawers follow the board in DOM order. Fleet also opens above the positioned Running cards. */
 .mc-sheet { position: absolute; top: 0; right: 0; bottom: 0; width: min(460px, 100%); overflow-y: auto; padding: var(--studio-space-6) var(--studio-space-5);
   background: var(--studio-surface-raised); border-left: 1px solid var(--studio-border-default); box-shadow: var(--studio-shadow-dialog); }
+.mc-sheet:has(> .mc-fleet-drawer) { z-index: 3; width: min(580px, 100%); }
 /* The sheet takes focus itself on open (so no tooltip pops); as a container it shows no ring, its controls do. */
 .mc-sheet:focus, .mc-sheet:focus-visible { outline: none; }
 .mc-tabs { display: flex; gap: var(--studio-space-5); border-bottom: 1px solid var(--studio-border-default); }
