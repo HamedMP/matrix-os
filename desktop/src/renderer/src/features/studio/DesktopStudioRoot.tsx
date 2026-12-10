@@ -21,6 +21,7 @@ import { desktopInlineCreateModes } from "./desktop-inline-create-modes";
 import { desktopAccountComputers } from "./desktop-account-computers";
 import { desktopInboxTerminalOps } from "./desktop-inbox-terminal-ops";
 import { DesktopStudioSharedProvider } from "../../lib/studio-shared-host";
+import { useDesktopStudioTeamSharing } from "../../lib/studio-team-sharing";
 import { createDesktopFolderPageHost } from "./desktop-folder-page-host";
 import { createWs5ChatClient, MasterChatsChromeProvider, useMasterChatCommands, useMasterChatsChrome } from "@matrix-os/ui";
 import { STUDIO_LOCAL_COMPUTER_ID, type ClientViewMode } from "@matrix-os/contracts/studio";
@@ -386,7 +387,11 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const placedSources = attention.sources;
   const sidebar = useMemo(() => buildSidebarModel({ ...sidebarConfig, thenBy: sidebarThenBy }, placedSources, { collapsed, filter: search }),
     [sidebarConfig, sidebarThenBy, placedSources, collapsed, search]);
-  const inboxCount = useMemo(() => buildInboxModel(placedSources, { idleSettleDays: sidebarConfig.idleShelfDays }).badge, [placedSources, sidebarConfig.idleShelfDays]);
+  // ENG-767 (Figma 100.7 / 100.6): Team invitations in the Inbox, the shared tab's pending row and offline presentation.
+  const teamSharing = useDesktopStudioTeamSharing(isFlagOn("studio_v2_team_sharing"));
+  const invitationCount = teamSharing.invitations?.items.length ?? 0;
+  // Figma 100.7: the Inbox badge counts waiting invitations with what needs you.
+  const inboxCount = useMemo(() => buildInboxModel(placedSources, { idleSettleDays: sidebarConfig.idleShelfDays }).badge + invitationCount, [placedSources, sidebarConfig.idleShelfDays, invitationCount]);
   // Automatic settles (idle days, merged PR) reach the Settled history once per item and activity.
   const settleDerived = attention.settleDerived;
   useEffect(() => { settleDerived(sidebar.settles); }, [settleDerived, sidebar.settles]);
@@ -474,7 +479,10 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const inboxHost = useMemo<StudioInboxHost>(() => ({
     sources: placedSources, onOpen: (item) => openRow(item.row), attention, idleShelfDays: sidebarConfig.idleShelfDays, notify: attentionNotify, accountComputers,
     openExternal: openDesktopExternal, approvals: inboxApprovals, terminalOps: desktopInboxTerminalOps,
-  }), [placedSources, openRow, attention, sidebarConfig.idleShelfDays, accountComputers, inboxApprovals]);
+    // ui-review (97.6 P2): no false all-clear before the first session list answer.
+    ready: sessionsLoaded,
+    invitations: teamSharing.invitations,
+  }), [placedSources, openRow, attention, sidebarConfig.idleShelfDays, accountComputers, inboxApprovals, sessionsLoaded, teamSharing.invitations]);
   const inboxSelected = activeTabEntry?.kind === "studio" && isStudioInboxRef(activeTabEntry.studioRef);
   const openInbox = (tab?: InboxTabId) => { openStudioInbox(tab); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
   // Herdr F2 rename, Cmd+F find, Cmd+P picker (the sidebar search) and Cmd+Shift+W hide pane, also from a focused terminal.
@@ -583,7 +591,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       <StudioInboxContext.Provider value={inboxHost}>
       <StudioFolderPageContext.Provider value={folderHost}>
       <StudioScopePageContext.Provider value={scopeHost}>
-      <DesktopStudioSharedProvider close={closeStudioTab}>
+      <DesktopStudioSharedProvider close={closeStudioTab} renderInvitation={teamSharing.renderInvitation} offlinePresentation={teamSharing.offlinePresentation}>
       <InStudioPaneContext.Provider value>
       <div className="st-tab-panels">
         {connection === "offline" && visibleTabs.length > 0 ? (

@@ -30,6 +30,7 @@ import type { ChatState } from "@/hooks/useChatState";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { useTerminalAgentEvents, useWebFirstRun, useWebStudioShell } from "@/lib/studio-host-stores";
 import { WebStudioSharedProvider } from "@/lib/studio-shared-host";
+import { useWebStudioTeamSharing } from "@/lib/studio-team-sharing";
 import { openWebSharedWindow } from "./web-shared-window";
 import { WebTabSurface } from "./WebTabSurfaces";
 import { useWarmTerminalTabs } from "./use-warm-terminal-tabs";
@@ -223,7 +224,11 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const placedSources = attention.sources;
   const sidebar = useMemo(() => buildSidebarModel({ ...sidebarConfig, thenBy: sidebarThenBy }, placedSources, { collapsed, filter: search }),
     [sidebarConfig, sidebarThenBy, placedSources, collapsed, search]);
-  const inboxCount = useMemo(() => buildInboxModel(placedSources, { idleSettleDays: sidebarConfig.idleShelfDays }).badge, [placedSources, sidebarConfig.idleShelfDays]);
+  // ENG-767 (Figma 100.7 / 100.6): Team invitations in the Inbox, the shared tab's pending row and offline presentation.
+  const teamSharing = useWebStudioTeamSharing(shellFlagLookup("studio_v2_team_sharing"));
+  const invitationCount = teamSharing.invitations?.items.length ?? 0;
+  // Figma 100.7: the Inbox badge counts waiting invitations with what needs you.
+  const inboxCount = useMemo(() => buildInboxModel(placedSources, { idleSettleDays: sidebarConfig.idleShelfDays }).badge + invitationCount, [placedSources, sidebarConfig.idleShelfDays, invitationCount]);
   // Automatic settles (idle days, merged PR) reach the Settled history once per item and activity.
   const settleDerived = attention.settleDerived;
   useEffect(() => { settleDerived(sidebar.settles); }, [settleDerived, sidebar.settles]);
@@ -519,7 +524,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const inboxHost = useMemo<StudioInboxHost>(() => ({
     sources: placedSources, onOpen: (item) => openRow(item.row), attention, idleShelfDays: sidebarConfig.idleShelfDays, notify: attentionNotify, accountComputers,
     openExternal: openWebExternal, approvals: inboxApprovals, terminalOps: inboxTerminalOps,
-  }), [placedSources, openRow, attention, sidebarConfig.idleShelfDays, accountComputers, inboxApprovals, inboxTerminalOps]);
+    // ui-review (97.6 P2): no false all-clear before the first list answer.
+    ready: terminals.loaded,
+    invitations: teamSharing.invitations,
+  }), [placedSources, openRow, attention, sidebarConfig.idleShelfDays, accountComputers, inboxApprovals, inboxTerminalOps, terminals.loaded, teamSharing.invitations]);
   const newChat = () => { void chat?.newChat(); open("Chat", "__chat__"); };
   // New terminal starts a new one in the Terminal tab, not the one that tab last showed.
   const newTerminal = useCallback(() => { open("Terminal", "__terminal__"); openNewWebTerminal(); }, [open]);
@@ -567,7 +575,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   };
   // Figma L7.1. Web binds ⌥⇧N/⌥⇧T (the browser keeps ⌘N/⌘T). No "Choose a folder…": Web has no folder picker yet.
   // Figma 25.1 (t1jb): New… › New terminal opens the chooser for this document's computer.
-  const terminalChooser = useWebTerminalChooser({ onManage: openMatrixModelSettings });
+  const terminalChooser = useWebTerminalChooser({ onManage: openMatrixModelSettings, onPlainShell: newTerminal });
   // Item 7: the bound computer's row "+" opens the chooser; New chat / New folder / From a Git URL sit under it.
   const rowTerminalChooser = useWebRowTerminalChooser({ onManage: openMatrixModelSettings, thisComputerId: COMPUTER_ID });
   const newMenu = useNewMenuSections({
@@ -692,7 +700,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             <StudioInboxContext.Provider value={inboxHost}>
             <StudioFolderPageContext.Provider value={folderHost}>
             <StudioScopePageContext.Provider value={scopeHost}>
-            <WebStudioSharedProvider close={close}>
+            <WebStudioSharedProvider close={close} renderInvitation={teamSharing.renderInvitation} offlinePresentation={teamSharing.offlinePresentation}>
             <div className="st-tab-panels">
               {windows.length === 0 ? (
                 <StudioHome place={COMPUTER_LABEL} onNewChat={newChat} onNewTerminal={newTerminal} keys={{ terminal: "Alt+Shift+T", chat: "Alt+Shift+N" }} checklist={{ facts: checklistFacts, actions: {

@@ -7,19 +7,19 @@
  * panes are listed by the scan but imported by later layers (WS-16 parsers, WS-1 live-pane adoption).
  */
 import { createHash, randomUUID } from "node:crypto";
-import { constants } from "node:fs";
 import { link, lstat, mkdir, open, unlink } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import {
   ImportSourceSchema, type ImportRun, type ImportRunControlRequest, type ImportRunItem, type ImportSource, type ScanResult, type ScanTarget, type WelcomeReport,
 } from "@matrix-os/contracts/setup-import";
 import { resolveWithinHome } from "../path-security.js";
+import { MAX_FILE_BYTES, readHistoryFile } from "./history-file.js";
 import { isImportCredentialFile, redactImportTranscript } from "./redaction.js";
 import { scanHome, type ScannedTool } from "./scanner.js";
 import { SetupImportStore, SetupImportStoreError } from "./store.js";
 
 export const LOCAL_COMPUTER_ID = "local";
-export const MAX_FILE_BYTES = 64 * 1024 * 1024;
+export { MAX_FILE_BYTES } from "./history-file.js";
 export const MAX_FILES_PER_RUN = 10_000;
 export const MAX_ACTIVE_RUNS = 2;
 const BATCH = 50;
@@ -35,19 +35,6 @@ export class SetupImportError extends Error {
 }
 
 interface CachedScan { at: number; tools: ScannedTool[] }
-
-async function readHistoryFile(path: string, limit: number): Promise<Buffer | null> {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const info = await file.stat();
-    if (!info.isFile() || info.size > limit) return null;
-    const bytes = Buffer.alloc(info.size + 1);
-    const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
-    return bytesRead === info.size ? bytes.subarray(0, bytesRead) : null;
-  } finally {
-    await file.close();
-  }
-}
 
 /** Publishes a complete file exclusively. A retry may recover an identical orphaned write. */
 async function writeHistoryFile(target: string, bytes: Buffer): Promise<boolean> {

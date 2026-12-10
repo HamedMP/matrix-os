@@ -6,14 +6,27 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const invoke = vi.fn();
 const openTab = vi.fn();
+const requestTerminalSession = vi.fn();
+const activateSurface = vi.fn();
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
-vi.mock("@desktop/renderer/src/stores/tabs", () => ({ useTabs: { getState: () => ({ openTab, openTabInBackground: openTab }) } }));
+vi.mock("@desktop/renderer/src/stores/tabs", () => ({ useTabs: { getState: () => ({ openTab, openTabInBackground: openTab, requestTerminalSession }) } }));
+vi.mock("@desktop/renderer/src/stores/desktop-surfaces", () => ({ useDesktopSurfaces: { getState: () => ({ activateSurface }) } }));
+vi.mock("@desktop/renderer/src/stores/connection", () => ({ useConnection: { getState: () => ({
+  status: "signed-in", userId: "user_owner", runtimeSlot: "primary",
+}) } }));
 vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }));
+const openNewStudioTerminal = vi.fn();
+vi.mock("@desktop/renderer/src/features/studio/studio-actions", () => ({ openNewStudioTerminal: (...args: unknown[]) => openNewStudioTerminal(...args) }));
 
-import { localTerminalChooserSource } from "@desktop/renderer/src/features/studio/desktop-terminal-chooser";
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { ComputerBindingContext, createComputerBindingStore } from "@matrix-os/ui/computers";
+import { Menu, SourcedTerminalChooserMenu } from "@matrix-os/ui/studio";
+import { localTerminalChooserSource, useDesktopRowTerminalChooser, useDesktopTerminalChooser } from "@desktop/renderer/src/features/studio/desktop-terminal-chooser";
 import { openLocalTerminalTab } from "@desktop/renderer/src/features/terminal/open-single-terminal-tab";
 
-afterEach(() => { invoke.mockReset(); openTab.mockReset(); });
+afterEach(() => { cleanup(); invoke.mockReset(); openTab.mockReset(); openNewStudioTerminal.mockReset(); });
 
 const thisComputer = { id: "local", name: "This computer", kind: "local" as const, connection: "connected" as const };
 
@@ -47,5 +60,62 @@ describe("openLocalTerminalTab with an agent", () => {
     await expect(openLocalTerminalTab(undefined, { agent: "opencode" })).resolves.toBe(true);
     expect(invoke).toHaveBeenCalledWith("local-terminal:create", { cols: 100, rows: 30, agent: "opencode" });
     expect(openTab).toHaveBeenCalledWith(expect.objectContaining({ kind: "terminal", title: "OpenCode" }));
+  });
+});
+
+// t1jb: New… › New terminal never skips the chooser silently while the Matrix computer's binding is still connecting
+// or unreachable; it says so and Shell opens the plain Studio terminal.
+describe("Electron chooser while the Matrix computer's binding is pending", () => {
+  function Harness() {
+    const chooser = useDesktopTerminalChooser({ target: { kind: "matrix" }, computerId: "computer:primary", onManage: vi.fn(), shellShortcut: "Mod+T" });
+    const sections = [{ id: "start", items: [{ id: "new-terminal", label: "New terminal", onSelect: vi.fn(), ...(chooser ? { panel: chooser } : {}) }] }];
+    return <Menu sections={sections} label="New" trigger={<button type="button">New…</button>} />;
+  }
+
+  it("opens the chooser with a note, and Shell opens the plain Studio terminal", async () => {
+    const store = createComputerBindingStore({ status: "connecting", computerId: "computer:primary" });
+    render(<ComputerBindingContext.Provider value={store}><Harness /></ComputerBindingContext.Provider>);
+    fireEvent.keyDown(screen.getByRole("button", { name: "New…" }), { key: "ArrowDown" });
+    await act(async () => { fireEvent.click(await screen.findByRole("menuitem", { name: "New terminal" })); });
+    expect(screen.getByText(/Connecting to this computer/)).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole("menuitem", { name: /^Shell/ })); });
+    expect(openNewStudioTerminal).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe.each(["tab bar", "computer row"] as const)("hosted chooser from the %s", (source) => {
+  function Harness() {
+    const computerId = "computer:primary";
+    const tabBar = useDesktopTerminalChooser({ target: { kind: "matrix" }, computerId, onManage: vi.fn() });
+    const row = useDesktopRowTerminalChooser({ onManage: vi.fn() })(computerId);
+    const trigger = <button type="button">New…</button>;
+    if (source === "computer row" && row) return <SourcedTerminalChooserMenu trigger={trigger} {...row} />;
+    return <Menu sections={[{ id: "start", items: [{
+      id: "new-terminal", label: "New terminal", onSelect: vi.fn(), panel: tabBar,
+    }] }]} label="New" trigger={trigger} />;
+  }
+
+  it.each(["Shell", "Claude"])("opens a %s in one Studio pane with its title", async (label) => {
+    const workspaceId = `tws_${"1".repeat(32)}`;
+    const tabId = `tt_${"2".repeat(32)}`;
+    const request = vi.fn(async (path: string) => {
+      if (path === "/api/agents") return Response.json({ agents: [{ id: "claude", installState: "installed" }] });
+      if (path === "/api/terminal/workspaces/ensure") return Response.json({ workspace: { id: workspaceId } });
+      if (path === `/api/terminal/workspaces/${workspaceId}/tabs`) return Response.json({ tab: { id: tabId } }, { status: 201 });
+      throw new Error("Unplanned terminal request");
+    });
+    const store = createComputerBindingStore({ status: "bound", binding: {
+      computerId: "computer:primary", kind: "hosted", generation: 1, signal: new AbortController().signal,
+      target: { ownerId: "user_owner", runtimeSlot: "primary", machineId: "machine" },
+      request,
+    } });
+    render(<ComputerBindingContext.Provider value={store}><Harness /></ComputerBindingContext.Provider>);
+    fireEvent.keyDown(screen.getByRole("button", { name: "New…" }), { key: "ArrowDown" });
+    if (source === "tab bar") fireEvent.click(await screen.findByRole("menuitem", { name: "New terminal" }));
+    await act(async () => { fireEvent.click(await screen.findByRole("menuitem", { name: new RegExp(`^${label}`) })); });
+    expect(request.mock.calls.filter(([path]) => path.endsWith("/tabs"))).toHaveLength(1);
+    expect(openTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      kind: "terminal", sessionName: `${workspaceId}:${tabId}`, title: label === "Shell" ? "Terminal" : label,
+    }));
   });
 });

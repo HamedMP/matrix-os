@@ -22,6 +22,13 @@ export type StudioSharedAccess =
   /** `lastSeen`: ISO time of the last verified availability, when the host knows it. */
   | { status: "unavailable"; reason: StudioSharedUnavailableReason; lastSeen?: string };
 export type StudioSharedOkAccess = Extract<StudioSharedAccess, { status: "ok" }>;
+export interface StudioSharedOfflinePresentation {
+  ownerName?: string;
+  computerName?: string;
+  items?: readonly { scopeId: string; title: string; kind: StudioSharedLocator["kind"]; role: StudioSharedRole }[];
+  onMessageOwner?: () => void;
+}
+
 /** What the surface hands a per-kind view. */
 export interface StudioSharedViewCallbacks {
   /** ENG-570: the terminal incarnation the view attached to; ignored when invalid or unchanged. */
@@ -47,6 +54,8 @@ export interface StudioSharedHost {
   bindTerminalIncarnation?(tabId: string, incarnation: string): void;
   /** The invitation preview for a pending item (WS-11). Absent: a generic "Waiting for you to accept". */
   renderInvitation?(preview: unknown, locator: StudioSharedLocator): ReactNode;
+  /** Current signed actor and org only. Labels and siblings must come from authorized data for this owner and runtime. */
+  offlinePresentation?(locator: StudioSharedLocator, organizationId: string): StudioSharedOfflinePresentation | null;
   /** Directory or authority events for this locator; each one re-authorizes. Returns an unsubscribe. */
   subscribe?(locator: StudioSharedLocator, onInvalidate: () => void): () => void;
   /** The live selected organization (Clerk / trusted core), read on each render; never from params or storage. */

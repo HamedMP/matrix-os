@@ -204,6 +204,13 @@ describe("StudioInboxSurface", () => {
     }
   });
 
+  // ui-review (97.6 P2, same gap here): no false all-clear before the host's sources have loaded.
+  it("shows loading, not 'Nothing needs you', until the host's sources are ready", () => {
+    render(<StudioInboxContext.Provider value={{ sources: { computers: [], now: NOW } as SidebarSources, onOpen: vi.fn(), ready: false }}><StudioInboxSurface /></StudioInboxContext.Provider>);
+    expect(screen.getByRole("status", { name: "Loading Inbox" })).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing needs you/)).toBeNull();
+  });
+
   it("outside Studio (no host) shows where the Inbox lives instead of an empty list", () => {
     render(<StudioInboxSurface />);
     expect(screen.getByRole("region", { name: "Open Studio to see your Inbox" })).toBeInTheDocument();

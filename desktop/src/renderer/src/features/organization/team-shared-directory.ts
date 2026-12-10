@@ -9,6 +9,7 @@ import { openStudioShared } from "@matrix-os/ui/studio";
 import type { TeamShareDirectory, TeamSharedLocator } from "@matrix-os/ui/team";
 import { useDesktopCollaborationApi } from "../collaboration/DesktopCollaborationOrganization";
 import { useConnection } from "../../stores/connection";
+import { desktopSharedPresentation, desktopSharedPresentationBinding } from "../../lib/studio-shared-presentation";
 
 export function useDesktopTeamSharedDirectory(organizationId: string | null): TeamShareDirectory | null {
   const platformHost = useConnection((state) => state.platformHost);
@@ -16,8 +17,16 @@ export function useDesktopTeamSharedDirectory(organizationId: string | null): Te
   const authGeneration = useConnection((state) => state.authGeneration);
   const verified = useConnection((state) => (state.organizationStatus === "member" ? state.organizationId : null));
   const scoped = Boolean(userId && organizationId && verified === organizationId);
+  const binding = desktopSharedPresentationBinding(platformHost, userId, authGeneration);
   const api = useDesktopCollaborationApi(platformHost, scoped, JSON.stringify([platformHost, userId, authGeneration, organizationId]));
-  return useMemo(() => (api && scoped ? { getOrganizationShared: api.getOrganizationShared } : null), [api, scoped]);
+  // 100.6: each page this session verified is recorded for the offline view (which never requests on its own).
+  return useMemo(() => (api && scoped && binding ? {
+    getOrganizationShared: async (...args: Parameters<TeamShareDirectory["getOrganizationShared"]>) => {
+      const page = await api.getOrganizationShared(...args);
+      desktopSharedPresentation.recordDirectory(binding, args[0], page.items, { first: args[1] === undefined });
+      return page;
+    },
+  } : null), [api, scoped, binding]);
 }
 
 /** A Team row's locator → Studio's shared tab (refused, never thrown, when invalid). */

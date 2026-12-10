@@ -63,23 +63,29 @@ export function createOrgAcademy(db: Kysely<AcademyOrgDatabase>, now: () => Date
   return {
     async overview(owner: string, orgId: string, period: 'week' | 'month' | 'quarter'): Promise<TeamOverview> {
       const org = await requireAdmin(orgId, owner);
-      const [members, byGroup, assignees] = await Promise.all([
+      const monthAgo = new Date(now().getTime() - 30 * 86_400_000);
+      const [members, byGroup, totals] = await Promise.all([
         activeMembers(orgId), groups(orgId),
         db.selectFrom('academy_org_assignees as a').innerJoin('academy_org_assignments as s', 's.id', 'a.assignment_id')
-          .select(['a.status', 'a.certificate', 'a.finished_at']).where('s.organization_id', '=', orgId).limit(50_000).execute(),
+          .innerJoin('organization_memberships as m', (join) => join
+            .onRef('m.organization_id', '=', 's.organization_id').onRef('m.actor_id', '=', 'a.actor_id').on('m.state', '=', 'active'))
+          .where('s.organization_id', '=', orgId)
+          .select([
+            sql<number>`count(distinct a.actor_id)::int`.as('contributors'),
+            sql<number>`count(*)::int`.as('assigned'),
+            sql<number>`(count(*) filter (where a.status = 'in_progress'))::int`.as('inProgress'),
+            sql<number>`(count(*) filter (where a.certificate))::int`.as('certificates'),
+            sql<number>`(count(*) filter (where a.certificate and a.finished_at >= ${monthAgo}))::int`.as('certificatesThisMonth'),
+          ]).executeTakeFirstOrThrow(),
       ]);
-      const monthAgo = now().getTime() - 30 * 86_400_000;
-      const enough = assignees.length >= MIN_AGGREGATE_GROUP;
+      const enough = totals.contributors >= MIN_AGGREGATE_GROUP;
       return {
         status: 'enabled', orgName: org.name, memberCount: members.size, period,
         tiles: {
           // Adoption and weekly activity need member contributions (spec 2796 §9); until they arrive these stay hidden.
           adoption: null, weeklyActive: null,
-          tracksInProgress: enough ? { total: assignees.filter((row) => row.status === 'in_progress').length, assigned: assignees.length, selfPicked: 0 } : null,
-          certificates: enough ? {
-            total: assignees.filter((row) => row.certificate).length,
-            thisMonth: assignees.filter((row) => row.certificate && row.finished_at && new Date(row.finished_at).getTime() >= monthAgo).length,
-          } : null,
+          tracksInProgress: enough ? { total: totals.inProgress, assigned: totals.assigned, selfPicked: 0 } : null,
+          certificates: enough ? { total: totals.certificates, thisMonth: totals.certificatesThisMonth } : null,
         },
         roles: [],
         rows: [...byGroup.entries()].slice(0, 200).map(([groupId, group]) => ({

@@ -36,8 +36,14 @@ export const renderDesktopShared: NonNullable<StudioSharedHost["renderShared"]> 
   return <DesktopSharedTerminal scopeId={locator.scopeId} team={team} {...(view ? { onIncarnation: view.onTerminalBound } : {})} />;
 };
 
-/** Provides StudioSharedContext around Electron Studio's tab panels; the organization is the trusted core's verified one. */
-export function DesktopStudioSharedProvider({ close, children }: { close: (tabId: string) => void; children: ReactNode }) {
+/**
+ * Provides StudioSharedContext around Electron Studio's tab panels; the organization is the trusted core's verified one.
+ * `renderInvitation` / `offlinePresentation`: the Team sharing host's (useDesktopStudioTeamSharing, 100.7 / 100.6).
+ */
+export function DesktopStudioSharedProvider({ close, renderInvitation, offlinePresentation, children }: {
+  close: (tabId: string) => void;
+  children: ReactNode;
+} & Pick<StudioSharedHost, "renderInvitation" | "offlinePresentation">) {
   const platformHost = useConnection((state) => state.platformHost);
   const status = useConnection((state) => state.organizationStatus);
   const organizationId = useConnection((state) => (state.organizationStatus === "member" ? state.organizationId : null));
@@ -50,6 +56,8 @@ export function DesktopStudioSharedProvider({ close, children }: { close: (tabId
     close,
     bindTerminalIncarnation: bindDesktopSharedTerminal,
     renderShared: renderDesktopShared,
+    ...(renderInvitation ? { renderInvitation } : {}),
+    ...(offlinePresentation ? { offlinePresentation } : {}),
   });
   return <StudioSharedContext.Provider value={host}>{children}</StudioSharedContext.Provider>;
 }

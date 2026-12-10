@@ -125,7 +125,8 @@ export interface InboxModelOptions {
 /** Bounds the filter's choices (Studio's per-computer cap: 1 local + 64 SSH + 20 Matrix). */
 const MAX_FILTER_COMPUTERS = 85;
 
-function filterComputers(sources: SidebarSources, account: readonly { id: string; label: string }[] = []): { id: string; label: string }[] {
+/** The sources' computers, then the account's other computers, by id (the filter's choices and the chips' labels). */
+export function inboxComputers(sources: SidebarSources, account: readonly { id: string; label: string }[] = []): { id: string; label: string }[] {
   const out = new Map<string, { id: string; label: string }>();
   for (const computer of [...sources.computers, ...account]) {
     if (out.size >= MAX_FILTER_COMPUTERS) break;
@@ -134,11 +135,13 @@ function filterComputers(sources: SidebarSources, account: readonly { id: string
   return [...out.values()];
 }
 
-interface Candidate extends Omit<InboxItem, "computerChip" | "age"> {
-  section: InboxSectionId;
+/** A listed item before its chip and age, with where `place` put it (an Inbox section, or a shelf on a queue page). */
+export interface InboxCandidate<S extends string = InboxSectionId> extends Omit<InboxItem, "computerChip" | "age"> {
+  section: S;
   /** Project identity across computers, for the subline count. */
   projectKey?: string;
 }
+type Candidate<S extends string = InboxSectionId> = InboxCandidate<S>;
 
 function parseTime(iso: string | null | undefined): number | null {
   if (!iso) return null;
@@ -150,8 +153,10 @@ function sameDay(a: number, b: number): boolean {
   return new Date(a).toDateString() === new Date(b).toDateString();
 }
 
-interface PlaceInput { status: StudioStatusKind; pr: SidebarPrFact | null | undefined; lifecycle: SidebarLifecycleFacts | null | undefined; updatedAt: string | null | undefined }
-type Place = (input: PlaceInput) => { section: InboxSectionId; failed: boolean } | null;
+export interface InboxPlaceInput { status: StudioStatusKind; pr: SidebarPrFact | null | undefined; lifecycle: SidebarLifecycleFacts | null | undefined; updatedAt: string | null | undefined }
+/** Where an item goes (null: it is left out). */
+export type InboxPlace<S extends string = InboxSectionId> = (input: InboxPlaceInput) => { section: S; failed: boolean } | null;
+type Place<S extends string = InboxSectionId> = InboxPlace<S>;
 
 /**
  * The section an item belongs to, or null when it does not wait on the person. effectiveAttention places it, like the
@@ -199,10 +204,14 @@ function terminalSpace(computer: SidebarComputerSource, terminal: ForestItem["te
 }
 
 /** Oldest first; unknown times last. */
-const byTimeAsc = (pick: (item: Candidate) => number | null) => (a: Candidate, b: Candidate) => (pick(a) ?? Number.MAX_SAFE_INTEGER) - (pick(b) ?? Number.MAX_SAFE_INTEGER);
+const byTimeAsc = (pick: (item: Candidate<string>) => number | null) => (a: Candidate<string>, b: Candidate<string>) => (pick(a) ?? Number.MAX_SAFE_INTEGER) - (pick(b) ?? Number.MAX_SAFE_INTEGER);
 
-function sortSection(id: InboxSectionId, items: Candidate[]): Candidate[] {
-  const since = (item: Candidate) => parseTime(item.since);
+/**
+ * A section's order: Needs you oldest waiting first, then failed items; Snoozed by wake time; Settled today newest
+ * first; anything else oldest first. Queue pages sort Needs you and Review the same way.
+ */
+export function sortInboxSection<C extends Candidate<string>>(id: InboxSectionId, items: readonly C[]): C[] {
+  const since = (item: Candidate<string>) => parseTime(item.since);
   switch (id) {
     case "needs-you": {
       const sorted = [...items].sort(byTimeAsc(since));
@@ -214,8 +223,8 @@ function sortSection(id: InboxSectionId, items: Candidate[]): Candidate[] {
   }
 }
 
-function nodeCandidates(sources: SidebarSources, place: Place): Candidate[] {
-  const out: Candidate[] = [];
+function nodeCandidates<S extends string>(sources: SidebarSources, place: Place<S>): Candidate<S>[] {
+  const out: Candidate<S>[] = [];
   // A cross-computer parent (a swarm coordinator on another computer) is named by its node.
   const nodeTitles = new Map((sources.agents ?? []).map((agent) => [`${agent.runtimeSlot ?? ""}\u0000${agent.nodeId}`, agent.title]));
   for (const computer of sources.computers) {
@@ -262,17 +271,20 @@ function nodeCandidates(sources: SidebarSources, place: Place): Candidate[] {
   return out;
 }
 
-function chatCandidate(sources: SidebarSources, chat: SidebarChatSource, place: Place): Candidate | null {
+function chatCandidate<S extends string>(sources: SidebarSources, chat: SidebarChatSource, place: Place<S>): Candidate<S> | null {
   const placed = place({ status: chat.status, pr: chat.pr, lifecycle: chat.lifecycle, updatedAt: chat.updatedAt });
   if (!placed) return null;
   const { id, title, status, meta, ref } = chat;
-  const project = chat.projectId ? sources.computers.find((computer) => computer.id === chat.computerId)?.projects.find((entry) => entry.id === chat.projectId) : undefined;
+  // Chats run on a computer: the hosts name it on the chat's tab ref when the source doesn't (lead, 97.9 chips).
+  const computerId = chat.computerId ?? (ref?.kind === "chat" ? ref.computerId : null);
+  const project = chat.projectId ? sources.computers.find((computer) => computer.id === computerId)?.projects.find((entry) => entry.id === chat.projectId) : undefined;
   return {
-    key: sidebarChatKey(id), kind: "chat", title, status, failed: placed.failed, inert: false, computerId: chat.computerId ?? null,
+    key: sidebarChatKey(id), kind: "chat", title, status, failed: placed.failed, inert: false, computerId,
     row: { type: "chat", key: sidebarChatKey(id), depth: 0, chat: { id, title, status, ...(meta ? { meta } : {}), ...(ref ? { ref } : {}) }, pinned: false, ...(placed.failed ? { failed: true as const } : {}) },
     since: chat.updatedAt ?? null, section: placed.section,
-    ...(placed.failed && failureReason(meta) ? { reason: failureReason(meta)! } : {}),
-    ...(project ? { project: project.name, projectKey: `${chat.computerId}\u0000${project.id}` } : {}),
+    // WS-5 (87147ba15b): the reviewed, app-safe failure copy wins; the row meta is the older fallback.
+    ...(placed.failed && (failureReason(chat.failureReason) ?? failureReason(meta)) ? { reason: (failureReason(chat.failureReason) ?? failureReason(meta))! } : {}),
+    ...(project ? { project: project.name, projectKey: `${computerId}\u0000${project.id}` } : {}),
     ...(chat.lifecycle ? { lifecycle: chat.lifecycle } : {}), ...(chat.lifecycle?.item ? { attentionRef: chat.lifecycle.item } : {}), ...linkedPr(chat.pr),
   };
 }
@@ -280,34 +292,48 @@ function chatCandidate(sources: SidebarSources, chat: SidebarChatSource, place: 
 /** Bounds the chats read per build, as the sidebar does. */
 const MAX_CHATS = 5_000;
 
-export function buildInboxModel(sources: SidebarSources, options: InboxModelOptions = {}): InboxModel {
-  const now = options.now ?? sources.now;
-  const limit = Math.max(0, options.limit ?? INBOX_LIMIT);
-  const computers = filterComputers(sources, options.accountComputers);
-  const computerId = options.computerId && computers.some((computer) => computer.id === options.computerId) ? options.computerId : null;
-  const labels = new Map(computers.map((computer) => [computer.id, computer.label]));
-  const place = placeIn(now, options.idleSettleDays);
-  const all = [
+/** Every node and chat the sources list, each placed by `place`: the one walk behind the Inbox and the queue pages. */
+export function inboxCandidates<S extends string>(sources: SidebarSources, place: InboxPlace<S>): InboxCandidate<S>[] {
+  return [
     ...nodeCandidates(sources, place),
     ...(sources.chats ?? []).slice(0, MAX_CHATS).flatMap((chat) => chatCandidate(sources, chat, place) ?? []),
   ];
+}
+
+/**
+ * Chips name each row's computer whenever there's more than one to tell apart: the items span 2+, or the account has
+ * 2+ (the filter shows; Figma 97.9). Filtered to one computer, they say nothing new and drop. Returns the labeler, or
+ * null when no row gets a chip.
+ */
+export function inboxChipLabeler(
+  computers: readonly { id: string; label: string }[], visible: readonly { computerId: string | null }[], filtered: boolean,
+): ((computerId: string) => string) | null {
+  const spanned = new Set(visible.flatMap((item) => (item.computerId ? [item.computerId] : [])));
+  if (filtered || (spanned.size < 2 && computers.length < 2)) return null;
+  const labels = new Map(computers.map((computer) => [computer.id, computer.label]));
+  return (computerId) => labels.get(computerId) ?? computerId;
+}
+
+/** Candidates as rows: their age, and their computer chip when `chip` names one. */
+export function inboxItemsFrom(candidates: readonly InboxCandidate<string>[], now: number, chip: ((computerId: string) => string) | null): InboxItem[] {
+  return candidates.map(({ section: _section, projectKey: _projectKey, ...item }): InboxItem => {
+    const age = relativeAge(item.since ?? undefined, now);
+    return { ...item, ...(age ? { age } : {}), ...(chip && item.computerId ? { computerChip: chip(item.computerId) } : {}) };
+  });
+}
+
+export function buildInboxModel(sources: SidebarSources, options: InboxModelOptions = {}): InboxModel {
+  const now = options.now ?? sources.now;
+  const limit = Math.max(0, options.limit ?? INBOX_LIMIT);
+  const computers = inboxComputers(sources, options.accountComputers);
+  const computerId = options.computerId && computers.some((computer) => computer.id === options.computerId) ? options.computerId : null;
+  const all = inboxCandidates(sources, placeIn(now, options.idleSettleDays));
   const badge = all.filter((item) => item.section === "needs-you").length;
   const visible = computerId ? all.filter((item) => item.computerId === computerId) : all;
-  const spanned = new Set(visible.flatMap((item) => (item.computerId ? [item.computerId] : [])));
-  // Chips name each row's computer whenever there's more than one to tell apart: the items span 2+, or the account has
-  // 2+ (the filter shows; Figma 97.9). Filtered to one computer, they say nothing new and drop.
-  const chips = !computerId && (spanned.size >= 2 || computers.length >= 2);
+  const chip = inboxChipLabeler(computers, visible, computerId !== null);
   const sectionFor = (id: InboxSectionId): InboxSection => {
-    const sorted = sortSection(id, visible.filter((item) => item.section === id));
-    const items = sorted.slice(0, limit).map(({ section: _section, projectKey: _projectKey, ...item }): InboxItem => {
-      const age = relativeAge(item.since ?? undefined, now);
-      return {
-        ...item,
-        ...(age ? { age } : {}),
-        ...(chips && item.computerId ? { computerChip: labels.get(item.computerId) ?? item.computerId } : {}),
-      };
-    });
-    return { id, label: SECTION_LABELS[id], items, total: sorted.length };
+    const sorted = sortInboxSection(id, visible.filter((item) => item.section === id));
+    return { id, label: SECTION_LABELS[id], items: inboxItemsFrom(sorted.slice(0, limit), now, chip), total: sorted.length };
   };
   // Spelled out (not Object.fromEntries + a cast) so a new section id fails to compile until it is listed here.
   const sections: Record<InboxSectionId, InboxSection> = {

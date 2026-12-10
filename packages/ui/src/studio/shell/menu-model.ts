@@ -11,6 +11,7 @@ export function rowMenuToSections(sections: readonly RowMenuSection[], ctx: RowM
       label: item.label,
       icon: item.icon,
       shortcut: item.shortcut,
+      ...(item.keys ? { keys: item.keys } : {}),
       destructive: item.destructive ?? section.group === "destructive",
       disabled: item.disabled?.(ctx) === true,
       onSelect: () => item.run?.(ctx),

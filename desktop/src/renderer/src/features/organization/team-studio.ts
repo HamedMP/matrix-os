@@ -8,6 +8,7 @@ import { configureShareAccessRequests, configureShareAudienceLayout } from "@mat
 import type { StudioHost } from "@matrix-os/ui/studio";
 import { useMemo, useState } from "react";
 import { createSessionMatrixClient } from "../../lib/matrix-client";
+import { withDesktopSharedPresentationMembers } from "../../lib/studio-shared-presentation";
 import { useConnection } from "../../stores/connection";
 import { bundledDesktopIconForPath } from "../desktop-shell/bundled-desktop-icon";
 import { useDesktopOrganizations } from "../collaboration/useDesktopOrganizations";
@@ -15,7 +16,8 @@ import { createDesktopFeatureFlagSource } from "../support/desktop-feature-flags
 import { useDesktopFlagLookup } from "../studio/use-desktop-studio-flags";
 import { openTeamShared, useDesktopTeamSharedDirectory } from "./team-shared-directory";
 
-const client = createTeamClient(createFetchTeamTransport({ baseUrl: () => useConnection.getState().platformHost }));
+// 100.6: roster pages also feed the offline shared view's verified owner names (no request of their own).
+const client = withDesktopSharedPresentationMembers(createTeamClient(createFetchTeamTransport({ baseUrl: () => useConnection.getState().platformHost })));
 
 function activeFrom(organizationId: string | null, name: string | undefined): ActiveOrganization | null {
   return organizationId ? { organizationId, name: name ?? "your organization" } : null;

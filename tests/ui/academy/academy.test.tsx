@@ -7,8 +7,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AcademyApp, AcademySettingsPanel, createAcademyFixtureClient, createAcademyWorkshopFixtureClient, registerAcademyStudio,
 } from "../../../packages/ui/src/academy/index.js";
-import { railItems, tabSurfaces, visibleEntries } from "../../../packages/ui/src/studio/registry/registries.js";
+import { railItems, tabSurfaceMeta, tabSurfaces, visibleEntries } from "../../../packages/ui/src/studio/registry/registries.js";
 import { settingsPages } from "../../../packages/ui/src/settings/registry.js";
+import { StudioPageBackContext } from "../../../packages/ui/src/studio/shell/StudioPage.js";
 
 const now = () => new Date("2026-12-09T10:00:00.000Z");
 afterEach(cleanup);
@@ -118,6 +119,28 @@ describe("Skill profile (86.2)", () => {
 });
 
 describe("Tracks and lessons (86.3, 86.4, 86.14)", () => {
+  it("keeps the desktop track and workshop actions beside their content", async () => {
+    const stylesheet = document.createElement("style");
+    stylesheet.textContent = ["studio-section/studio-section.css", "academy/academy.css"]
+      .map((file) => readFileSync(path.resolve("packages/ui/src", file), "utf8")).join("\n");
+    document.head.append(stylesheet);
+    try {
+      render(<AcademyApp client={createAcademyFixtureClient({ now })} workshopClient={createAcademyWorkshopFixtureClient({ now })} computerId="local" initialTab="tracks" now={now} />);
+      const card = (await screen.findAllByTestId("track-card")).find((item) => item.textContent?.includes("Agentic coding"));
+      expect(card).toBeDefined();
+      fireEvent.click(within(card!).getByRole("button", { name: "Continue" }));
+      const detail = await screen.findByTestId("track-detail");
+      const hero = within(detail).getByRole("heading", { name: "Agentic coding" }).closest(".ac-hero");
+      expect(hero).not.toBeNull();
+      expect(getComputedStyle(hero!).flexDirection).toBe("row");
+      fireEvent.click(screen.getByRole("tab", { name: "Workshops" }));
+      const exercise = await screen.findByRole("region", { name: "Exercise" });
+      expect(getComputedStyle(exercise).flexDirection).toBe("row");
+    } finally {
+      stylesheet.remove();
+    }
+  });
+
   it("shows lessons done, current, upcoming and locked with the current lesson's checks", async () => {
     render(<AcademyApp client={createAcademyFixtureClient({ now })} computerId="local" />);
     fireEvent.click((await screen.findAllByRole("button", { name: "Continue" }))[0]!);
@@ -199,7 +222,16 @@ describe("Settings › Academy", () => {
 });
 
 describe("registerAcademyStudio", () => {
-  it("adds a flagged rail item, tab surface and Settings page", () => {
+  it("returns to the previous app from the full-page Academy header", async () => {
+    const onBack = vi.fn();
+    render(<StudioPageBackContext.Provider value={onBack}>
+      <AcademyApp client={createAcademyFixtureClient()} computerId="local" />
+    </StudioPageBackContext.Provider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Back to app" }));
+    expect(onBack).toHaveBeenCalledOnce();
+  });
+
+  it("opens Academy as a full Studio page from the flagged rail item", () => {
     const host = { openTab: vi.fn(), openSettings: vi.fn() };
     const Surface = () => null;
     const remove = registerAcademyStudio(host, Surface);
@@ -207,6 +239,7 @@ describe("registerAcademyStudio", () => {
     expect(host.openTab).toHaveBeenCalledWith({ kind: "builtin", computerId: "local", path: "__academy__" }, { title: "Academy" });
     expect(visibleEntries(railItems.list(), () => false).some((item) => item.id === "academy")).toBe(false);
     expect(tabSurfaces.get("builtin:__academy__")?.component).toBe(Surface);
+    expect(tabSurfaceMeta(host.openTab.mock.calls[0]![0])).toMatchObject({ page: true, railId: "academy" });
     expect(settingsPages.get("academy")?.flag).toBe("studio_v2_academy");
     remove();
     expect(railItems.get("academy")).toBeUndefined();

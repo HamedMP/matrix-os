@@ -24,6 +24,7 @@ import { registerFactoryPreviews } from "./factory/register-previews.js";
 import { TeamBoardGallery } from "./assignment/TeamBoardGallery.js";
 import { TeamEmployeePanel, type TeamEmployeeRecordComputer } from "./TeamEmployeePanel.js";
 import { TeamSettingsPanel } from "./TeamSettingsPanel.js";
+import { registerTeamSharingPreviews } from "./register-sharing-previews.js";
 import { TeamSidebar } from "./TeamSidebar.js";
 import type { TeamShareDirectory, TeamSharedLocator } from "./TeamSharedWithMe.js";
 import type { OrgMembershipEventSource } from "./useTeamRoster.js";
@@ -174,6 +175,7 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
   };
   const disposers = [
     ...(environment.developmentPreviews ? registerFactoryPreviews(host, TEAM_STUDIO_FLAG) : []),
+    ...(environment.developmentPreviews ? registerTeamSharingPreviews(host, TEAM_SHARING_FLAG) : []),
     ...(environment.developmentPreviews ? [
       registerTabSurface({ id: `builtin:${TEAM_BOARD_PREVIEW_PATH}`, kind: "builtin", path: TEAM_BOARD_PREVIEW_PATH,
         title: "Board · matrix-os", icon: LayoutGrid, railId: "team", component: TeamBoardGallery, flag: TEAM_STUDIO_FLAG }),

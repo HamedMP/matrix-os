@@ -37,10 +37,8 @@ function labelsFrom(items: readonly MobileDiscoveryItem[]): MobileSharingLabels 
 
 function useToken() {
   const { getToken } = useAuth();
-  const ref = useRef(getToken);
-  ref.current = getToken;
   return async () => {
-    const token = await ref.current();
+    const token = await getToken();
     if (!token) throw new Error(MOBILE_SHARING_ERRORS.signIn);
     return token;
   };

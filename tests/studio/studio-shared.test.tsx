@@ -261,7 +261,7 @@ describe("createStudioSharedReauthorize", () => {
 // ── The surface ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 const REF = studioSharedRef(LOCATOR)!;
-const VERIFIED = verifyStudioSharedScope(scope(), LOCATOR, ORG) as Extract<StudioSharedAccess, { status: "ok" }>;
+const VERIFIED = verifyStudioSharedScope(read(), LOCATOR, ORG) as Extract<StudioSharedAccess, { status: "ok" }>;
 const okAccess = (generation = 4): StudioSharedAccess => ({ status: "ok", role: "editor", generation, scope: VERIFIED.scope });
 
 function deferred<T>() {
@@ -384,12 +384,12 @@ describe("StudioSharedSurface", () => {
     await act(async () => { invalidate(); });
     view.update({ ...host, activeOrganizationId: () => "org_beta" });
     expect(reauthorize).toHaveBeenCalledTimes(2);
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try now" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(host.close).toHaveBeenCalledWith("tab-1");
   });
 
-  it("an offline owner shows the last verified availability and a bounded Retry", async () => {
+  it("an offline owner shows the last verified role and availability with bounded retry", async () => {
     let invalidate = () => undefined as void;
     const reauthorize = vi.fn(async () => okAccess());
     const host = makeHost({ reauthorize, subscribe: (_locator, onInvalidate) => { invalidate = onInvalidate; return () => undefined; } });
@@ -398,21 +398,81 @@ describe("StudioSharedSurface", () => {
     reauthorize.mockResolvedValue({ status: "unavailable", reason: "offline" });
     await act(async () => { invalidate(); });
     const card = await screen.findByRole("region", { name: "The owner's computer is offline" });
-    expect(card).toHaveTextContent(/Last available/);
+    expect(card).toHaveTextContent(/Last seen/);
+    expect(card).toHaveTextContent(/Your last verified role was Editor/);
+    expect(screen.queryByTestId("resource")).toBeNull();
     expect(card.closest("[data-availability='offline']")).not.toBeNull();
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Try now" }));
       await waitFor(() => expect(reauthorize).toHaveBeenCalledTimes(3 + attempt));
     }
     await screen.findByRole("region", { name: "The owner's computer is offline" });
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try now" })).toBeNull();
     expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
+  });
+
+  it("renders scoped offline presentation only after the current check reports offline", async () => {
+    const gate = deferred<StudioSharedAccess>();
+    const onMessageOwner = vi.fn();
+    const offlinePresentation = vi.fn(() => ({ ownerName: "Riley Hart", computerName: "Studio VM", onMessageOwner,
+      items: [{ scopeId: SCOPE_ID, title: "Deploy", kind: "terminal" as const, role: "viewer" as const }] }));
+    const host = makeHost({ reauthorize: vi.fn(() => gate.promise), offlinePresentation });
+    const view = mount(host);
+    expect(offlinePresentation).not.toHaveBeenCalled();
+    await act(async () => { gate.resolve({ status: "unavailable", reason: "offline" }); });
+    expect(offlinePresentation).toHaveBeenCalledWith(LOCATOR, ORG);
+    expect(await screen.findByRole("region", { name: "Riley Hart · Studio VM is offline" })).toBeInTheDocument();
+    expect(screen.getByText("Deploy")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Message Riley Hart" }));
+    expect(onMessageOwner).toHaveBeenCalledOnce();
+    const next = deferred<StudioSharedAccess>();
+    view.update({ ...host, reauthorize: () => next.promise });
+    expect(screen.queryByText("Deploy")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Message Riley Hart" })).toBeNull();
+  });
+
+  it("clears the previously verified role and availability on an organization switch", async () => {
+    const reauthorize = vi.fn(async () => okAccess());
+    const host = makeHost({ reauthorize });
+    const view = mount(host);
+    await screen.findByTestId("resource");
+    reauthorize.mockResolvedValue({ status: "unavailable", reason: "offline" });
+    view.update({ ...host, activeOrganizationId: () => "org_beta" });
+    const card = await screen.findByRole("region", { name: "The owner's computer is offline" });
+    expect(card).not.toHaveTextContent(/Last seen|Last available|Editor/);
+    expect(screen.queryByTestId("resource")).toBeNull();
+  });
+
+  it("does not reuse a prior good answer on returning to that organization", async () => {
+    const host = makeHost();
+    const view = mount(host);
+    await screen.findByTestId("resource");
+    const gate = deferred<StudioSharedAccess>();
+    host.reauthorize.mockImplementation(() => gate.promise);
+    view.update({ ...host, activeOrganizationId: () => "org_beta" });
+    view.update(host);
+    expect(screen.queryByTestId("resource")).toBeNull();
+    expect(screen.getByRole("status", { name: "Opening shared terminal" })).toBeInTheDocument();
+    await act(async () => { gate.resolve({ status: "unavailable", reason: "offline" }); });
+    expect(await screen.findByRole("region", { name: "The owner's computer is offline" })).not.toHaveTextContent(/Last seen|Editor/);
+  });
+
+  it("clears the previous answer immediately when the same organization gets a new signed client", async () => {
+    const host = makeHost();
+    const view = mount(host);
+    await screen.findByTestId("resource");
+    const gate = deferred<StudioSharedAccess>();
+    view.update({ ...host, reauthorize: () => gate.promise });
+    expect(screen.queryByTestId("resource")).toBeNull();
+    expect(screen.getByRole("status", { name: "Opening shared terminal" })).toBeInTheDocument();
+    await act(async () => { gate.resolve({ status: "unavailable", reason: "offline" }); });
+    expect(await screen.findByRole("region", { name: "The owner's computer is offline" })).not.toHaveTextContent(/Last seen|Editor/);
   });
 
   it.each(["not_found", "unauthenticated", "wrong_org", "stale"] as const)("%s shows the generic unavailable state", async (reason) => {
     mount(makeHost({ reauthorize: vi.fn(async () => ({ status: "unavailable" as const, reason })) }));
     expect(await screen.findByRole("region", { name: "This shared item isn't available" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try now" })).toBeNull();
   });
 
   it("never shows a host error's message", async () => {

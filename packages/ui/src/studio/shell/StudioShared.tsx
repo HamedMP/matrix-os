@@ -1,10 +1,11 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Share2, CloudOff, Lock, Inbox as InboxIcon, Clock } from "lucide-react";
+import { Share2, Lock, Inbox as InboxIcon } from "lucide-react";
 import { Button } from "../../Button.js";
 import { SectionLoading } from "../../studio-section/SectionStates.js";
 import type { TabSurfaceProps } from "../registry/registries.js";
 import { EmptyState } from "./EmptyState.js";
-import { STUDIO_SHARED_MAX_RETRIES, StudioSharedContext, type StudioSharedAccess, type StudioSharedHost, type StudioSharedViewCallbacks } from "./shared-access.js";
+import { StudioSharedOffline } from "./StudioSharedOffline.js";
+import { STUDIO_SHARED_MAX_RETRIES, StudioSharedContext, type StudioSharedAccess, type StudioSharedHost, type StudioSharedRole, type StudioSharedViewCallbacks } from "./shared-access.js";
 import { studioSharedLocator, studioSharedLocatorKey, studioSharedRef, type StudioSharedLocator } from "./shared-open.js";
 
 /** Spec 2789 §19 (ENG-767): the `{ kind: "shared" }` tab surface, fed by the host's StudioSharedContext. */
@@ -16,12 +17,6 @@ const UNAVAILABLE_DESCRIPTION = "It may have been removed, or it belongs to anot
 /** Until a kind has its native Studio view (WS-5, WS-1, fid-team), the "ok" state says so. */
 export function StudioSharedComingSoon({ locator }: { locator: StudioSharedLocator }) {
   return <EmptyState icon={Share2} title={`Opening shared ${KIND_NOUN[locator.kind]}s in Studio is coming`} description="You have access. This kind of shared item gets its Studio view soon." />;
-}
-
-function formatLastSeen(iso: string): string | null {
-  const time = Date.parse(iso);
-  if (!Number.isFinite(time)) return null;
-  return new Date(time).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
 /** Counts the host's invalidations for this locator (directory or authority events); each bump re-authorizes. */
@@ -40,6 +35,7 @@ interface SharedAuthorization {
   /** The answer for the current request; null while checking. */
   access: StudioSharedAccess | null;
   lastSeen: string | null;
+  lastRole: StudioSharedRole | undefined;
   canRetry: boolean;
   retry: () => void;
   /** A fresh check (the view reported its access ended); never counts against Retry. */
@@ -51,15 +47,19 @@ function useSharedAuthorization(host: StudioSharedHost, locator: StudioSharedLoc
   const ready = host.organizationReady?.() ?? true;
   const organizationId = ready ? host.activeOrganizationId() : null;
   const { reauthorize } = host;
+  // Returning to an organization starts a fresh check even if the previous check never settled.
+  const binding = useMemo(() => ({ organizationId, reauthorize }), [organizationId, reauthorize]);
   const invalidations = useInvalidations(host.subscribe, locator);
   // The authority floor: the tab's generation, raised in memory by each verified answer, never lowered.
   const floor = useRef(locator.authorityGeneration);
-  const [lastSeen, setLastSeen] = useState<string | null>(null);
+  const [lastVerified, setLastVerified] = useState<{
+    binding: typeof binding; at: string; role: StudioSharedRole;
+  } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [retries, setRetries] = useState(0);
   const [revoked, setRevoked] = useState(false);
-  const [answer, setAnswer] = useState<{ request: string; access: StudioSharedAccess } | null>(null);
-  const request = `${organizationId ?? ""}|${invalidations}|${attempt}`;
+  const [answer, setAnswer] = useState<{ binding: typeof binding; request: string; access: StudioSharedAccess } | null>(null);
+  const request = `${invalidations}|${attempt}`;
   // Stable, so the view callbacks built from it don't change on every render.
   const recheck = useCallback(() => setAttempt((value) => value + 1), []);
 
@@ -74,18 +74,19 @@ function useSharedAuthorization(host: StudioSharedHost, locator: StudioSharedLoc
         if (access.status === "ok" && access.generation < floor.current) next = { status: "unavailable", reason: "stale" };
         else if (access.status === "ok") {
           floor.current = access.generation;
-          setLastSeen(new Date().toISOString());
+          setLastVerified({ binding, at: new Date().toISOString(), role: access.role });
           setRetries(0);
         }
         if (next.status === "unavailable" && next.reason === "revoked") setRevoked(true);
-        setAnswer({ request, access: next });
+        setAnswer({ binding, request, access: next });
       });
     return () => controller.abort();
-  }, [reauthorize, locator, organizationId, revoked, request]);
+  }, [binding, reauthorize, locator, organizationId, revoked, request]);
 
+  const verified = lastVerified?.binding === binding ? lastVerified : null;
   return {
-    ready, organizationId, revoked, lastSeen,
-    access: answer?.request === request ? answer.access : null,
+    ready, organizationId, revoked, lastSeen: verified?.at ?? null, lastRole: verified?.role,
+    access: answer?.request === request && answer.binding === binding ? answer.access : null,
     canRetry: retries < STUDIO_SHARED_MAX_RETRIES,
     retry: () => { setRetries((value) => value + 1); setAttempt((value) => value + 1); },
     recheck,
@@ -98,17 +99,6 @@ function Checking({ locator }: { locator: StudioSharedLocator }) {
 
 function Unavailable({ title = UNAVAILABLE_TITLE, description = UNAVAILABLE_DESCRIPTION, close }: { title?: string; description?: string; close: ReactNode }) {
   return <div className="st-shared ph-no-capture" data-availability="unavailable"><EmptyState icon={Lock} title={title} description={description} actions={close} /></div>;
-}
-
-function Offline({ lastSeen, canRetry, retry, close }: { lastSeen: string | null; canRetry: boolean; retry: () => void; close: ReactNode }) {
-  const when = lastSeen ? formatLastSeen(lastSeen) : null;
-  return (
-    <div className="st-shared ph-no-capture" data-availability="offline">
-      <EmptyState icon={when ? Clock : CloudOff} title="The owner's computer is offline"
-        description={`${when ? `Last available ${when}. ` : ""}${canRetry ? "It opens here when the computer is back." : "Try again later."}`}
-        actions={<>{canRetry ? <Button tone="studio" variant="secondary" size="sm" onClick={retry}>Retry</Button> : null}{close}</>} />
-    </div>
-  );
 }
 
 /**
@@ -153,7 +143,8 @@ function SharedItem({ host, tabId, locator: current, close }: { host: StudioShar
       </div>
     );
   }
-  if (access.reason === "offline") return <Offline lastSeen={access.lastSeen ?? auth.lastSeen} canRetry={auth.canRetry} retry={auth.retry} close={close} />;
+  if (access.reason === "offline") return <StudioSharedOffline {...host.offlinePresentation?.(locator, auth.organizationId)} lastSeen={access.lastSeen ?? auth.lastSeen} role={auth.lastRole}
+    {...(auth.canRetry ? { onRetry: auth.retry } : {})} close={close} />;
   return <Unavailable close={close} />;
 }
 

@@ -221,6 +221,19 @@ describe("desktop shared agents and providers adapter", () => {
     expect(second).not.toBe(first);
   });
 
+  // #14d (QA Laptop): a good capabilities reply was still dropped by the identity check. The check now names the
+  // first false term (names only, no values) so the next Laptop run tells which. Fault: a silent, unexplained drop.
+  it("names the false identity term when a scoped workflow request is refused", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    render(<AgentsProvidersAdapter />);
+    const client = mocks.view.mock.calls.at(-1)?.[0]?.workflowClient as { capabilities(signal: AbortSignal): Promise<unknown> };
+    act(() => useConnection.setState({ authGeneration: 8 }));
+    await expect(client.capabilities(new AbortController().signal)).rejects.toThrow();
+    // A new credential remounts the scope here, so the old client's first false term is its ended lifetime.
+    expect(warn).toHaveBeenCalledWith("[provider-settings] identity check failed:",
+      expect.stringMatching(/^(lifetime|binding-aborted|identity-key|selection)$/), "vm-2");
+  });
+
   it("renders the shared view with an owner-, runtime-, and credential-scoped controller", () => {
     render(<AgentsProvidersAdapter />);
 
