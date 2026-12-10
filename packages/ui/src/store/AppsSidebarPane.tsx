@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import type { AppOrigin } from "@matrix-os/contracts/store";
 import { Plus } from "lucide-react";
 import { SidebarSearch } from "../studio/primitives/SidebarSearch.js";
 import { SidebarItem } from "../studio/shell/SidebarRows.js";
@@ -14,8 +15,11 @@ export interface AppsPaneApp {
   detail?: string;
   /** Org apps: the member's role on the app; Admin shows as a pill (Figma 3b.8). */
   role?: AppsPaneRole;
-  /** Matrix ships it (manifest author "system"): it can be Recently used, never Mine (Figma 3b.8). */
-  builtIn?: boolean;
+  /**
+   * Where the app came from (`GET /api/apps` origin): only "owner" apps are Mine; Matrix's own and Store
+   * installs can be Recently used, never Mine (Figma 3b.8, Codex r10 P2-5). Absent counts as the owner's.
+   */
+  origin?: AppOrigin;
 }
 
 export type AppsPaneRole = "admin" | "editor" | "member" | "viewer";
@@ -185,7 +189,7 @@ export function AppsSidebarPane({ source, onOpenStore }: { source: AppsPaneSourc
   const [search, setSearch] = useState("");
   const needle = search.trim().toLowerCase();
   const items = list.status === "ready" ? list.items : null;
-  const owned = useMemo(() => (items ?? []).filter(app => !app.builtIn), [items]);
+  const owned = useMemo(() => (items ?? []).filter(app => (app.origin ?? "owner") === "owner"), [items]);
   const mine = useMemo(() => matching(owned, needle), [owned, needle]);
   const recent = useMemo(() => matching(readyItems(recentList), needle), [recentList, needle]);
   const shared = useMemo(() => matching(readyItems(sharedList), needle), [sharedList, needle]);

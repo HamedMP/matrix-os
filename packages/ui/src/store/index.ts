@@ -7,4 +7,5 @@ export { registerStoreStudioSurfaces, openMatrixStore, MATRIX_STORE_BUILTIN_PATH
 export { STORE_COMMANDS, storeListingFromParams, storeListingFromPath, storeListingPath, storeViewFromParams, storeViewFromPath, type StoreInitialView } from "./store-launch.js";
 export { AppsSidebarPane, type AppsPaneApp, type AppsPaneGroup, type AppsPaneGroups, type AppsPaneList, type AppsPaneRole, type AppsPaneSource } from "./AppsSidebarPane.js";
 export { recentAppsPaneList } from "./apps-pane-recent.js";
+export { appsPaneOrigin } from "./apps-pane-origin.js";
 export { registerStoreAppsPane } from "./apps-pane-registration.js";
