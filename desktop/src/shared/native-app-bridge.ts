@@ -67,9 +67,6 @@ export const NativeAppQuerySchema = queryUnion.refine((value) => {
 }, { message: "query payload too large" });
 
 export type NativeAppQuery = z.infer<typeof NativeAppQuerySchema>;
-export function isPersonalAppQuery(query: NativeAppQuery): boolean {
-  return query.action === "personalWritesAvailable" || query.action === "mergePeople" || query.action === "acceptChoreSwap";
-}
 export type NativeAppQueryInvoke = (query: NativeAppQuery) => Promise<unknown>;
 
 export interface NativeAppDatabase {

@@ -6,7 +6,7 @@ import { registerNativeAppOfficeHomeIpc, type NativeAppOfficeHomeRequester } fro
 import { registerNativeAppDataIpc, type NativeAppDataRequester } from "./native-app-data";
 import type { NativeAppDataChangeStream } from "./native-app-data-changes";
 import {
-  APP_DATA_CHANGE_CHANNEL, AcceptChoreSwapResultSchema, AppDataChangeSchema, isAppDataChangeForIdentity,
+  APP_DATA_CHANGE_CHANNEL, AcceptChoreSwapResultSchema, AppDataChangeSchema, isAppDataChangeForIdentity, isPersonalAppWriteAction,
   MergePeopleResultSchema, PersonalWritesAvailabilitySchema,
 } from "@matrix-os/contracts/app-data";
 export { createNativeAppAiRequester } from "./native-app-ai";
@@ -18,7 +18,6 @@ import { NATIVE_APP_OPEN_CHAT_CHANNEL, NativeAppOpenChatRequestSchema, type Nati
 import {
   NATIVE_APP_QUERY_CHANNEL,
   NativeAppQuerySchema,
-  isPersonalAppQuery,
   type NativeAppQuery,
 } from "../../shared/native-app-bridge";
 import {
@@ -436,7 +435,7 @@ export class NativeAppBridge {
     }
     const parsed = NativeAppQuerySchema.safeParse(rawQuery);
     if (!parsed.success) throw new Error("invalid request");
-    if (isPersonalAppQuery(parsed.data)) {
+    if (isPersonalAppWriteAction(parsed.data.action)) {
       const result = await this.options.request(identity.appIdentity, parsed.data);
       if (this.authorizeCapability(sender) !== identity) throw new Error("not authorized");
       return result;
