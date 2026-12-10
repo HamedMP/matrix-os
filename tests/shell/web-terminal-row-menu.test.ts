@@ -11,24 +11,31 @@ vi.mock("../../shell/src/components/studio/use-web-studio-terminals", () => ({ o
 vi.mock("@/lib/gateway", () => ({ getGatewayUrl: () => "http://gw" }));
 
 import { registerWebTerminalRowMenu, setWebTerminalRowMenuState } from "../../shell/src/components/studio/web-terminal-row-menu";
+import { useWebEndTerminalRequest } from "../../shell/src/components/studio/web-end-terminal";
 
 const ctx = { rowKind: "session" as const, id: "tws_a:tt_1", computerId: "computer:primary" };
 const labels = (c = ctx) => buildRowMenu(c, sidebarRowMenus.list(), () => true).flatMap((section) => section.items.map((item) => item.label));
 
-beforeEach(() => { sidebarRowMenus.clear(); registerWebTerminalRowMenu(); });
+beforeEach(() => { sidebarRowMenus.clear(); registerWebTerminalRowMenu(); useWebEndTerminalRequest.getState().clear(); });
 afterEach(() => { sidebarRowMenus.clear(); vi.restoreAllMocks(); });
 
 describe("Web terminal row menu", () => {
-  it("a running agent offers Stop agent but not Delete", () => {
-    setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", status: "active", agentVisualStatus: "running" }]);
-    expect(labels()).toEqual(["Open in new tab", "Open to the side", "Rename", "Stop agent"]);
+  // Lead (L10.2): Delete stays on a running agent's row and asks in its pane first (parity with Electron's End confirm).
+  it("a running agent's Delete opens it and asks in its pane instead of ending it", () => {
+    setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", title: "fix-ci", status: "active", agent: "claude", agentVisualStatus: "running" }]);
+    expect(labels()).toEqual(["Open in new tab", "Open to the side", "Rename", "Stop agent", "Delete"]);
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
+    sidebarRowMenus.get("web.session.delete")!.run(ctx);
+    expect(openWebTerminalRef).toHaveBeenCalledWith("tws_a:tt_1");
+    expect(useWebEndTerminalRequest.getState().pending).toEqual({ terminalRef: "tws_a:tt_1", title: "fix-ci", program: "claude" });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   // Figma L10.2: the row's actions in one group, then Stop agent / Archive / Delete (one divider, not one per item).
   it("groups like Figma: actions, then stop and delete", () => {
     setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", status: "active", agentVisualStatus: "running" }]);
     const sections = () => buildRowMenu(ctx, sidebarRowMenus.list(), () => true).map((section) => section.items.map((item) => item.label));
-    expect(sections()).toEqual([["Open in new tab", "Open to the side", "Rename"], ["Stop agent"]]);
+    expect(sections()).toEqual([["Open in new tab", "Open to the side", "Rename"], ["Stop agent", "Delete"]]);
     setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", status: "active", visualStatus: "idle" }]);
     expect(sections()).toEqual([["Open in new tab", "Open to the side", "Rename"], ["Delete"]]);
   });

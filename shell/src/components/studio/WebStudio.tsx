@@ -20,6 +20,7 @@ import { useWindowManager } from "@/hooks/useWindowManager";
 import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { WebTabSurface } from "./WebTabSurfaces";
 import { useWarmTerminalTabs } from "./use-warm-terminal-tabs";
+import { WebEndTerminalConfirm } from "./web-end-terminal";
 import { WEB_APPS_PATH, WEB_APPS_TITLE, WebAppsActionsContext, type WebAppsActions } from "./WebAppsTab";
 import { Settings } from "@/components/Settings";
 import { isSettingsSectionId, settingsSectionForPage } from "@/components/settings/settings-page-ids";
@@ -149,6 +150,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       },
       renameRequest,
       findRequest,
+      // L10.2 Delete on a running terminal asks "End X?" in its own pane.
+      paneOverlay: (sessionId) => <WebEndTerminalConfirm terminalRef={sessionId} onEnded={refreshTerminals} />,
       rename: (sessionId, name) => {
         const revision = byName.get(sessionId)?.revision;
         if (revision === undefined) { toast.error("Couldn't rename this terminal."); return; }

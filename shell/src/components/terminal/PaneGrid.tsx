@@ -192,6 +192,7 @@ function StudioPaneFrame({ chrome, paneId, sessionId, cwd, focused, split, child
         onClose={split ? () => dispatchTerminalPaneAction(paneId, { type: "close" }) : undefined}
         agent={presence?.agent} status={presence && (presence.agent || presence.status !== "idle") ? presence.status : undefined} activity={presenceActivity(presence)}
       />
+      {sessionId ? chrome.paneOverlay?.(sessionId) : null}
       <PaneControlsHostContext.Provider value={controlsHost}>
         <ContextMenu sections={menu} label="Pane">
           <div className="st-terminal-pane-body">{children}</div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext } from "react";
+import { createContext, type ReactNode } from "react";
 import type { MachineConnection, StudioComputerIconKind, StudioStatusKind } from "@matrix-os/ui/studio";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
 
@@ -23,6 +23,8 @@ export interface StudioPaneChrome {
   findRequest?: number;
   /** The hint row's right slot: "2 panes · <focused name>" (Figma 3b.1 Pane hints). */
   summarySlot?: HTMLElement | null;
+  /** Shown in that terminal's pane under its header (Web's in-pane "End X?" for L10.2 Delete). */
+  paneOverlay?: (sessionId: string) => ReactNode;
 }
 
 export const StudioPaneChromeContext = createContext<StudioPaneChrome | null>(null);
