@@ -958,6 +958,39 @@ describe("Electron Studio root", () => {
     }
   });
 
+  // ui-review (569a1f8c41). Fault: a folder page tab leaves the sidebar with nothing selected, because Electron's
+  // selectedKey only knew terminal tabs; the project group whose root the page shows must read as selected.
+  it("a folder page tab for a project's root folder selects that project's group in the Project lens", async () => {
+    const { bindDesktopStudioHost } = await import("@desktop/renderer/src/features/studio/desktop-studio-host");
+    const { openFolderPage, registerStudioBuiltins } = await import("@matrix-os/ui/studio");
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const { useBoard } = await import("@desktop/renderer/src/stores/board");
+    const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
+    registerStudioBuiltins();
+    const unbind = bindDesktopStudioHost();
+    const projectsBefore = useBoard.getState().projects;
+    useConnection.setState({ api: { forRuntime: () => ({ get: vi.fn(async () => ({ hasMetadata: false, tabs: ["files"] })) }) } as never });
+    try {
+      useBoard.setState({ projects: [{ id: "p1", slug: "kiki", name: "kiki", localPath: "code/kiki" }] } as never);
+      useShellSessions.setState({ sessions: [{ name: "main:t1", subtitle: "api", workspaceId: "main", tabId: "t1", revision: 1, workspaceRevision: 1, projectId: "kiki" }] as never });
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      await act(async () => { fireEvent.click(within(screen.getByRole("radiogroup", { name: "Group by" })).getByRole("radio", { name: "Project" })); });
+      const group = () => screen.getByRole("treeitem", { name: /^kiki/ });
+      expect(group()).toHaveAttribute("aria-selected", "false");
+      act(() => { openFolderPage({ computerId: "computer:primary", path: "code/kiki" }); });
+      expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)?.studioRef).toMatchObject({ path: "__folder__", params: { path: "code/kiki" } });
+      expect(group()).toHaveAttribute("aria-selected", "true");
+      // Another folder's page selects no project group.
+      act(() => { openFolderPage({ computerId: "computer:primary", path: "code/other" }); });
+      expect(group()).toHaveAttribute("aria-selected", "false");
+    } finally {
+      unbind();
+      useConnection.setState({ api: null });
+      useShellSessions.setState({ sessions: [] } as never);
+      useBoard.setState({ projects: projectsBefore } as never);
+    }
+  });
+
   // Attention shelves (ENG-756). Fault: the host not reading studio.attention.counts for the signed-in account, no
   // "Archive N" row, or the row not opening the Inbox on its Archive tab.
   it("signed in, the sidebar ends with Archive N from studio.attention.counts and opens the Inbox on Archive", async () => {
