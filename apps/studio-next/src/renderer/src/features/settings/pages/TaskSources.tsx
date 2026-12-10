@@ -4,19 +4,21 @@ import { BrandLogo, Button, cx, GlyphIcon, Pill, type BrandName } from "@matrix-
 import { fixtureActive } from "@/platform/launch";
 import { useLocalP1 } from "../data/local-p1";
 import { fetchConnectedServices, fetchGithubStatus } from "../data/prefs-api";
-import { taskSourceRows, type TaskSourceRow } from "../data/task-sources";
+import { fetchTaskSources, sourceKinds, taskSourceRows, type TaskSourceRow } from "../data/task-sources";
 import { useRemote } from "../data/use-remote";
 import { useSettings } from "../store";
 
 /**
- * 14.3 Settings · Task sources (`3080:30313`). Real data: GitHub readiness from the Main computer
- * (`/api/github/status`) and the other trackers from Connect apps (`/api/integrations`). Hide is kept on
+ * 14.3 Settings · Task sources (`3080:30313`). Real data: the trackers Tasks reads (`tasks.sources.list`
+ * on Main, with their labels), GitHub readiness (`/api/github/status`) and the other trackers from
+ * Connect apps (`/api/integrations`). Hide is kept on
  * this device until a task-sources route stores it (gap).
  */
 export function TaskSourcesPage() {
   const fixture = fixtureActive("figma");
   const github = useRemote("task-sources:github", () => fetchGithubStatus(), !fixture);
   const services = useRemote("task-sources:services", fetchConnectedServices, !fixture);
+  const owned = useRemote("task-sources:sources", fetchTaskSources, !fixture);
   const hidden = useLocalP1((state) => state.hiddenTaskSources);
   const setLocal = useLocalP1((state) => state.set);
   const [expanded, setExpanded] = useState<string | null>(fixture ? "gitlab" : null);
@@ -26,6 +28,7 @@ export function TaskSourcesPage() {
     connected: fixture ? new Set() : services.data ?? new Set(),
     connectAppsUnavailable: !fixture && services.status !== "ready" && services.status !== "loading",
     hidden,
+    ...(fixture ? {} : { sources: sourceKinds(owned.data) }),
   });
   const visibleCount = rows.filter((row) => !row.hidden).length;
   const toggleHidden = (row: TaskSourceRow) => setLocal("hiddenTaskSources", { ...hidden, [row.id]: !row.hidden });
