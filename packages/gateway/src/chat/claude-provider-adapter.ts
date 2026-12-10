@@ -22,7 +22,7 @@ import { createClaudeIntegrationApprovalControl } from "./claude-integration-app
 import type { PreviewDrivePlatformClient } from "./preview-drive-platform-client.js";
 import type { CustomMcpApprovalClient } from "./custom-mcp-approval-client.js";
 import { z } from "zod/v4";
-import { classifyClaudeUsageFailure } from "./claude-usage-failure.js";
+import { classifyClaudeUsageFailure, createClaudeAccountLimitObserver } from "./claude-usage-failure.js";
 import {
   ClaudeChatStateSchema, buildClaudeChatLaunch, claudeChatLaunchEnvironment, claudeChatPermissionMode,
   finishClaudeChatLaunch, prepareClaudeNativeRecovery, type ClaudeChatState, type ClaudeNativeRecoveryLaunchInput,
@@ -244,6 +244,7 @@ export function createClaudeChatProviderAdapter(options: {
     let sawResult = false;
     let resultFailed = false;
     let usageFailure: ReturnType<typeof classifyClaudeUsageFailure>;
+    const accountLimits = createClaudeAccountLimitObserver();
     let resultSubtype: "success" | "error" | "other" | undefined;
     let emittedState = resumeState;
     let protectedSessionId: string | undefined;
@@ -622,6 +623,7 @@ export function createClaudeChatProviderAdapter(options: {
       if (usageFailure?.category !== "quota_exhausted") {
         usageFailure = classifyClaudeUsageFailure(line) ?? usageFailure;
       }
+      accountLimits.observe(line);
       if (line.session_id) observeSessionState(line.session_id, line.model);
       if (line.session_id) gmail.observeSession(line.session_id);
       if (line.type === "system" && line.subtype === "init" && typeof line.claude_code_version === "string") gmail.observeHarnessVersion(line.claude_code_version);
@@ -817,6 +819,7 @@ export function createClaudeChatProviderAdapter(options: {
                   recoveryActions: ["retry", "open_setup_terminal"],
                 }
               : classifiedClaudeCliFailure(new CanonicalCliError("invalid_output"))!.safeError),
+            ...accountLimits.completion(usageFailure),
           }
         : { type: "run.completed", outcome: "completed" }));
       queue.finish();
@@ -919,6 +922,7 @@ export function createClaudeChatProviderAdapter(options: {
             retryable: true,
             recoveryActions: ["retry"],
           },
+          ...accountLimits.completion(usageFailure),
         }),
       }));
       queue.finish();

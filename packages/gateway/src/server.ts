@@ -1796,7 +1796,7 @@ export async function createGateway(config: GatewayConfig) {
     admitBotContinuation: botServices && chatRepository && canonicalChatOrchestrator
       ? createBotContinuationAdmitter({ repository: chatRepository, orchestrator: canonicalChatOrchestrator })
       : undefined,
-    appAiRoutes: appAiRuntime.routeRuntime,
+    appAiRoutes: appAiRuntime.routeRuntime, chatAccountSwitch: canonicalChatRuntime?.accountSwitch ?? null,
     readApiPublicKey: publicApiGate.apiPublicKey,
     readFleetAccounts: bindFleetAccounts(terminalRuntimeOwnerId, process.env.MATRIX_RUNTIME_SLOT ?? "primary", kyselyInstance,
       providerSettingsStore, () => publicApiGate.isEnabled("studio_v2_lifecycle")),

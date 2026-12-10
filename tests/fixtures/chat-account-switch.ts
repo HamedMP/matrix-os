@@ -11,6 +11,8 @@ import {
 } from "../../packages/gateway/src/chat/provider-adapter";
 import { ChatRepository } from "../../packages/gateway/src/chat/repository";
 import { createChatRunAccountProof } from "../../packages/gateway/src/chat/run-account-proof";
+import { createChatAccountLimitProducer } from "../../packages/gateway/src/chat/account-limit-signal";
+import { readChatSwitchSourceRun } from "../../packages/gateway/src/chat/account-switch-run";
 
 /**
  * Shared world for the 5.5 mid-task switch suites: real PGlite Chat storage, the real
@@ -121,6 +123,12 @@ export async function createChatSwitchWorld(options: {
   settings: ProviderSettingsSnapshot;
   catalog: CanonicalProviderCatalog;
   drivers: CanonicalProviderDriverKind[];
+  /** Real adapters replace the scripted one for their driver. */
+  realAdapters?: CanonicalChatProviderAdapter[];
+  /** WS-15's port as the production producer sees it. */
+  port?: Parameters<typeof createChatAccountLimitProducer>[0]["port"];
+  executorFor?: (world: { repository: ChatRepository; orchestrator: CanonicalChatOrchestrator; settings: ReturnType<typeof settingsSource>;
+    catalog: () => CanonicalProviderCatalog }) => Parameters<typeof createChatAccountLimitProducer>[0]["executorFor"];
   orchestrator?: Partial<ConstructorParameters<typeof CanonicalChatOrchestrator>[0]>;
 }) {
   const owner = { type: "personal" as const, ownerId: "owner_switch" };
@@ -133,16 +141,27 @@ export async function createChatSwitchWorld(options: {
   const root = (projectId: string) => ({ ref: { kind: "project" as const, projectId },
     fingerprint: "a".repeat(64), primaryWorkspaceRoot: "/safe/project", projectSlug: projectId });
   let catalog = options.catalog;
-  const orchestrator = new CanonicalChatOrchestrator({
+  let orchestratorRef: CanonicalChatOrchestrator | undefined;
+  const executorFor = options.executorFor?.({ repository, get orchestrator() { return orchestratorRef!; }, settings, catalog: () => catalog });
+  const limits = createChatAccountLimitProducer({
+    port: options.port ?? (() => null),
+    readRun: (scope, chatId, runId) => readChatSwitchSourceRun(repository.kysely, scope, chatId, runId),
+    ...(executorFor ? { executorFor } : {}),
+  });
+  const orchestrator = new CanonicalChatOrchestrator({ accountLimits: limits,
     repository, catalog: { getCatalog: async () => catalog },
-    adapters: new CanonicalChatProviderRegistry(Object.values(adapters)),
+    adapters: new CanonicalChatProviderRegistry([...Object.values(adapters)
+      .filter((adapter) => !options.realAdapters?.some((real) => real.driverKind === adapter.driverKind)), ...options.realAdapters ?? []]),
     executionRoots: { resolve: async (_owner, ref) => root("projectId" in ref ? String(ref.projectId) : "project_switch"),
       revalidate: async (_owner, provenance) => root("projectId" in provenance.ref ? String(provenance.ref.projectId) : "project_switch") },
     runAccounts: createChatRunAccountProof(settings), runtimeSlot: "primary",
     ...options.orchestrator,
   });
+  orchestratorRef = orchestrator;
   return {
-    owner, principal, repository, orchestrator, settings, adapters,
+    owner, principal, repository, orchestrator, settings, adapters, limits,
+    /** Every run finished and every limit report settled. */
+    async settle() { await orchestrator.drain(); await limits.settled(); await orchestrator.drain(); },
     setCatalog(next: CanonicalProviderCatalog) { catalog = next; },
     async runRow(runId: string) {
       return repository.kysely.selectFrom("chat_runs").selectAll().where("id", "=", runId).executeTakeFirstOrThrow();

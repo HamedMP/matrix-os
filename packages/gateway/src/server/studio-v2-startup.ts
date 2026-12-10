@@ -76,6 +76,8 @@ export interface StudioV2StartupContext {
   captureProductEvent: (event: string, properties?: Record<string, string | number | boolean | undefined>) => void;
   /** Read-only provider V3 snapshot (accounts, access sources). Never mutate providers from a module. */
   aiProviders: Pick<AiProviderService, "getSnapshot">;
+  /** WS-5's Chat run path, bound to `lifecycle.accountSwitch` by the ws5 module (5.5 mid-task switch). */
+  chatAccountSwitch?: Pick<import("../chat/account-switch-binding.js").ChatAccountSwitchBinding, "bind"> | null;
 }
 
 /**
@@ -154,6 +156,7 @@ export const STUDIO_V2_MODULES: readonly StudioV2Module[] = [
   { id: "ws7-brain", start: startBrainStudio },
   { id: "ws9-desktop-files", start: startDesktopFilesStudio },
   { id: "ws15-lifecycle", start: startLifecycleStudio },
+  { id: "ws5-chat-account-switch", start: (ctx) => import("../chat/account-switch-studio.js").then((m) => m.startChatAccountSwitchStudio(ctx)) },
   { id: "herdr-parity-terminal-limits", start: (ctx) => import("../terminal-agent/limit-studio.js").then((m) => m.startTerminalLimitsStudio(ctx)) },
   { id: "ws14-voice", start: startVoiceStudio },
   { id: "ws1-terminals", start: (ctx) => import("../terminal/studio-module.js").then((m) => m.startTerminalsStudio(ctx)) },

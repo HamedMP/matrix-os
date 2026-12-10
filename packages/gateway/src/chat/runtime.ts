@@ -10,6 +10,7 @@ import { hasGoogleContextMarker, lockGoogleContexts } from "../google-data/runti
 import { boundedProvenanceTransaction } from "../google-data/provenance/transaction.js";
 import type { HarnessSettingsSnapshotReader } from "./provider-catalog.js";
 import { createChatRunAccountProof } from "./run-account-proof.js";
+import { createChatAccountSwitchBinding } from "./account-switch-binding.js";
 
 /** Agent configuration shares the canonical database lock lifecycle; it owns no pool. */
 export async function createCanonicalChatRuntime(options: Omit<ConstructorParameters<typeof CanonicalChatOrchestrator>[0], "agentContext"> & {
@@ -50,9 +51,10 @@ export async function createCanonicalChatRuntime(options: Omit<ConstructorParame
     memory,
     replyResolver: createReplyResolver(options.repository.kysely as never),
   });
+  const accountSwitch = createChatAccountSwitchBinding({ repository: options.repository });
   return {
-    agents, recipes, context, recordMemoryUsage: memory.recordUsage, closeMemoryUsage: memory.close,
-    orchestrator: new CanonicalChatOrchestrator({ ...options, agentContext: context,
+    agents, recipes, context, recordMemoryUsage: memory.recordUsage, closeMemoryUsage: memory.close, accountSwitch,
+    orchestrator: new CanonicalChatOrchestrator({ ...options, agentContext: context, accountLimits: accountSwitch.sink,
       ...(options.harnessSettings ? { runAccounts: createChatRunAccountProof(options.harnessSettings) } : {}),
       runtimeSlot: options.runtimeSlot ?? (process.env.MATRIX_RUNTIME_SLOT || "primary") }),
   };
