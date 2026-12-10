@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AgentNode } from "@matrix-os/contracts/agents-orchestration";
 import { Dialog } from "../Dialog.js";
 import { Button } from "../Button.js";
@@ -50,8 +50,7 @@ export function SessionHistoryDialog({ open, onClose, store, onOpen }: {
   const restoreInFlight = useRef<{ dismissed: boolean } | null>(null);
   const computerKey = computers.map((computer) => computer.computerId).join("|");
   // The archived list is read when the dialog opens or the computers change, not on every stream frame.
-  const latestComputers = useRef(computers);
-  latestComputers.current = computers;
+  const readComputers = useEffectEvent(() => computers);
 
   useLayoutEffect(() => () => {
     if (restoreInFlight.current) restoreInFlight.current.dismissed = true;
@@ -60,7 +59,7 @@ export function SessionHistoryDialog({ open, onClose, store, onOpen }: {
   useEffect(() => {
     if (!open) return;
     let live = true;
-    void Promise.all(latestComputers.current.map(async (computer) => {
+    void Promise.all(readComputers().map(async (computer) => {
       const client = store.clientFor(computer.computerId);
       if (!client) return [];
       try {

@@ -84,9 +84,9 @@ function ReviewBatchContent({ client, batchId, agents, onClose, revision = 0 }: 
     setSending(true);
     try {
       const sent = await client.reviewBatches.send(batch.id, selectedRecipients);
-      const failedIds = sent.recipients.filter((recipient) => recipient.state === "failed").map((recipient) => recipient.nodeId);
+      const failedIds = new Set(sent.recipients.filter((recipient) => recipient.state === "failed").map((recipient) => recipient.nodeId));
       setBatch((current) => latestBatch(current, sent, batchId));
-      setChosen(selectedRecipients.filter((nodeId) => failedIds.includes(nodeId)));
+      setChosen(selectedRecipients.filter((nodeId) => failedIds.has(nodeId)));
       setError(null);
     } catch (failure: unknown) {
       console.warn("[agents] review batch send failed:", failure instanceof Error ? failure.name : "unknown_error");
