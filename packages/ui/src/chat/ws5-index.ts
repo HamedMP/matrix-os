@@ -11,6 +11,11 @@ export { chatRowStatus, chatRowStatusKind, chatRowStudioStatus, chatRowFailureRe
 export { MasterChatHeader } from "./MasterChatHeader.js";
 export { MasterChatScopeSwitch, MasterChatSeesRow, MasterChatsChromeProvider, useMasterChatChrome, useMasterChatsChrome } from "./MasterChatChrome.js";
 export { masterChatCommands, useMasterChatCommands } from "./master-chat-commands.js";
+export {
+  CHAT_MODEL_PICKER_SHORTCUT, chatSurfaceCommandEntries, chatSurfaceKeyFor, useChatSurfaceCommands, useChatSurfaceKeys, useNewChatCommand,
+  type ChatSurfaceActions, type ChatSurfaceCapabilities,
+} from "./chat-surface-commands.js";
+export { ChatSurfaceKeyScope } from "./ChatSurfaceKeyScope.js";
 export { masterChatChrome, openMasterChatScope, type MasterChatChrome, type MasterChatScopeOption, type MasterChatsChromeValue } from "./master-chat-chrome.js";
 export { masterChatRow, useMasterChats, type MasterChatRow } from "./use-master-chats.js";
 export { masterChatConnectorChips, masterChatSeesItems, type MasterChatConnectors, type MasterChatSees, type MasterChatSeesChip } from "./master-chat-sees.js";

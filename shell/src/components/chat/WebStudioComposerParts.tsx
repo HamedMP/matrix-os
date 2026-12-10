@@ -21,6 +21,11 @@ export interface WebStudioComposer {
    * Reply, `openTab(chat, { composerFocus: true })`) focuses this composer.
    */
   focusChatId?: string;
+  /**
+   * Set while this Chat is the active Studio tab: the composer binds the Chat keys (Esc stops the run, ⌘⇧M opens the
+   * model picker; Figma 3b.12) and lists them in the shortcut sheet. `openModelPicker` is unset without a picker.
+   */
+  keys?: { openModelPicker?: () => void };
 }
 
 /** Studio's `@` control: starts a mention so the composer's own picker opens. */

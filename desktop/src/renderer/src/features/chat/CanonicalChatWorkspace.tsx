@@ -52,7 +52,8 @@ import type {
   CanonicalProviderCatalog,
   CanonicalChatQueuedTurn,
 } from "@matrix-os/contracts";
-import { ChatApprovalDock, SupervisedToolApprovalBar } from "@matrix-os/ui";
+import { ChatApprovalDock, ChatSurfaceKeyScope, SupervisedToolApprovalBar } from "@matrix-os/ui";
+import { useDesktopStudioV2Chat } from "./use-desktop-studio-v2-chat";
 import { pendingSupervisedTool, supervisedToolCallbacks } from "./supervised-tool-approval-wiring";
 import { DesktopChatApprovalScope } from "./DesktopChatApprovalScope";
 import { useDesktopReplyMeta } from "./desktop-reply-meta";
@@ -177,6 +178,7 @@ function CanonicalChatWorkspaceContent({
 }) {
   const [permissionModeRequest, setPermissionModeRequest] = useState(0);
   const [modelPickerRequest, setModelPickerRequest] = useState(0);
+  const studioChat = useDesktopStudioV2Chat() === true;
   const actorId = useConnection((state) => state.userId);
   const authStatus = useConnection((state) => state.status);
   const authGeneration = useConnection((state) => state.authGeneration);
@@ -1078,7 +1080,9 @@ function CanonicalChatWorkspaceContent({
       && referenceTokens.length === 0 && attachments.items.length === 0
       && !isMacTerminalProbeDraft(draft) && !isChatElectronPreviewDraft(draft);
     const pendingCheckout = pendingChatReply()?.requestedExecutionRoot?.kind === "project";
-    return <>
+    // Figma 3b.12 Chat keys (Esc stops the run, ⌘⇧M opens the model picker), bound only while this Chat is the active Studio tab.
+    return <ChatSurfaceKeyScope enabled={studioChat && active} stop={activeRun ? () => void controller.cancelActiveRun() : undefined}
+      openModelPicker={botPresentation?.kind === "recipe" ? undefined : () => setModelPickerRequest((request) => request + 1)}>
       <QueuedTurnsPanel
         turns={queuedTurns}
         disabled={Boolean(editingQueuedTurn) || composerAction !== null || uploadingAttachments}
@@ -1214,7 +1218,7 @@ function CanonicalChatWorkspaceContent({
       <ChatMentionControls client={client.agents} resources={permissionResources} permissionMode={selection?.permissionMode ?? "supervised"}
         bot={Boolean(directBotId)} requiresFullAccess={botPresentation?.requiresFullAccess} confirmed={mentionPermission.confirmed} onConfirm={mentionPermission.confirm} />
       </></CanonicalChatIdentityGate>
-    </>
+    </ChatSurfaceKeyScope>
   };
 
   const sharingChatId = controller.detail?.record.chat.id;

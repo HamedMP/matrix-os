@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import { MasterChatsChromeProvider, OnboardingChatSlot, useMasterChatCommands, useMasterChatsChrome } from "@matrix-os/ui";
+import { MasterChatsChromeProvider, OnboardingChatSlot, useChatSurfaceCommands, useMasterChatCommands, useMasterChatsChrome, useNewChatCommand } from "@matrix-os/ui";
 import { webWs5ChatClient } from "@/components/chat/web-ws5-chat-client";
 import { useWebMasterChatFirst } from "./web-master-chat";
 import { webRailSessionFallback } from "./web-rail-fallback";
@@ -374,6 +374,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const masterProjectRef = activeProject ? activeProject.id ?? activeProject.slug : null;
   const masterProjectName = masterProjectRef ? terminals.projects.find((project) => project.id === masterProjectRef || project.slug === masterProjectRef)?.name ?? masterProjectRef : null;
   useMasterChatCommands(masterChrome, masterProjectRef && masterProjectName ? { id: masterProjectRef, label: masterProjectName } : null);
+  useChatSurfaceCommands();
   // The status bar's branch (Figma section 89): the active terminal's own branch, else its project's default branch.
   const activeSession = activePath === "__terminal__" && openedTerminal ? terminals.sessions.find((session) => session.name === openedTerminal) : undefined;
   const activeBranch = activeTabBranch({ session: activeSession, project: activeProject, projects: terminals.projects });
@@ -479,7 +480,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     if (action === "rename") setRenameRequest((n) => n + 1);
     else if (action === "find") setFindRequest((n) => n + 1);
     else if (action === "new-terminal") newTerminal();
-    else if (action === "new-chat") newChat();
+    else if (action === "new-chat" && !event.repeat) newChat();
     else if (action === "close" && activeWindow && !event.repeat) closeStudioFocusedPane(activeWindow.id);
   });
   useEffect(() => {
@@ -529,6 +530,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     invitations: teamSharing.invitations,
   }), [placedSources, openRow, attention, sidebarConfig.idleShelfDays, accountComputers, inboxApprovals, inboxTerminalOps, terminals.loaded, teamSharing.invitations]);
   const newChat = () => { void chat?.newChat(); open("Chat", "__chat__"); };
+  const newChatShortcut = useNewChatCommand("web", newChat);
   // New terminal starts a new one in the Terminal tab, not the one that tab last showed.
   const newTerminal = useCallback(() => { open("Terminal", "__terminal__"); openNewWebTerminal(); }, [open]);
   // A project row's "+" › New terminal opens in that project's own workspace (L5.1).
@@ -579,7 +581,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // Item 7: the bound computer's row "+" opens the chooser; New chat / New folder / From a Git URL sit under it.
   const rowTerminalChooser = useWebRowTerminalChooser({ onManage: openMatrixModelSettings, thisComputerId: COMPUTER_ID });
   const newMenu = useNewMenuSections({
-    isFlagOn: shellFlagLookup, newChat: { run: newChat, shortcut: "Alt+Shift+N" }, newTerminal: { run: newTerminal, shortcut: "Alt+Shift+T", chooser: terminalChooser },
+    isFlagOn: shellFlagLookup, newChat: { run: newChat, shortcut: newChatShortcut }, newTerminal: { run: newTerminal, shortcut: "Alt+Shift+T", chooser: terminalChooser },
     newFolder: { run: () => openInline(COMPUTER_ID, "folder") }, openFolder: { fromGitUrl: { run: () => openInline(COMPUTER_ID, "git-url") } },
   });
   const agentEnabled = useShellMatrixAgentEnabled();
@@ -703,7 +705,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             <WebStudioSharedProvider close={close} renderInvitation={teamSharing.renderInvitation} offlinePresentation={teamSharing.offlinePresentation}>
             <div className="st-tab-panels">
               {windows.length === 0 ? (
-                <StudioHome place={COMPUTER_LABEL} onNewChat={newChat} onNewTerminal={newTerminal} keys={{ terminal: "Alt+Shift+T", chat: "Alt+Shift+N" }} checklist={{ facts: checklistFacts, actions: {
+                <StudioHome place={COMPUTER_LABEL} onNewChat={newChat} onNewTerminal={newTerminal} keys={{ terminal: "Alt+Shift+T", chat: newChatShortcut }} checklist={{ facts: checklistFacts, actions: {
                   "terminal-opened": { label: "Open terminal", onClick: newTerminal },
                   "agent-started": { label: "Manage", onClick: openMatrixModelSettings },
                 } }} />

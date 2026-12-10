@@ -12,7 +12,8 @@ export function handleChatInputKey(event: KeyboardEvent<HTMLTextAreaElement>, op
     const first = options.mentionListRef.current?.querySelector<HTMLButtonElement>('button[role="option"]:not(:disabled)');
     if (first) { event.preventDefault(); first.focus(); return; }
   }
-  if (event.key === "Escape" && options.query !== null) { options.onDismiss(); return; }
+  // Handled: closing the @ picker must not also stop the run (Studio's Esc).
+  if (event.key === "Escape" && options.query !== null) { event.preventDefault(); options.onDismiss(); return; }
   if (options.onSteer && isSteerShortcut(event) && !event.nativeEvent.isComposing) {
     event.preventDefault(); options.onSteer(); return;
   }

@@ -138,10 +138,13 @@ export function studioChordAction(event: ChordEvent, mac = isMacPlatform()): Stu
   return null;
 }
 
-/** The registered, flag-on command whose shortcut (in this platform's form) the event presses; null for none. */
-export function studioCommandForEvent<T extends Pick<StudioCommand, "shortcut" | "flag">>(event: ChordEvent, commands: readonly T[], isFlagOn: (flag: string) => boolean, mac = isMacPlatform()): T | null {
+/**
+ * The registered, flag-on command whose shortcut (in this platform's form) the event presses; null for none. A command
+ * its surface binds (`keyBinding: "surface"`) is never matched here.
+ */
+export function studioCommandForEvent<T extends Pick<StudioCommand, "shortcut" | "flag" | "keyBinding">>(event: ChordEvent, commands: readonly T[], isFlagOn: (flag: string) => boolean, mac = isMacPlatform()): T | null {
   if (!event.metaKey && !event.ctrlKey && !event.altKey) return null;
-  return commands.find((command) => command.shortcut && (!command.flag || isFlagOn(command.flag)) && matchesShortcut(event, platformShortcut(command.shortcut, mac), mac)) ?? null;
+  return commands.find((command) => command.shortcut && command.keyBinding !== "surface" && (!command.flag || isFlagOn(command.flag)) && matchesShortcut(event, platformShortcut(command.shortcut, mac), mac)) ?? null;
 }
 
 /** Every command with a shortcut, core first; filtered by a case-insensitive query over title and group. */

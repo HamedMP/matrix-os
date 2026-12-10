@@ -23,7 +23,7 @@ import { desktopInboxTerminalOps } from "./desktop-inbox-terminal-ops";
 import { DesktopStudioSharedProvider } from "../../lib/studio-shared-host";
 import { useDesktopStudioTeamSharing } from "../../lib/studio-team-sharing";
 import { createDesktopFolderPageHost } from "./desktop-folder-page-host";
-import { createWs5ChatClient, MasterChatsChromeProvider, useMasterChatCommands, useMasterChatsChrome } from "@matrix-os/ui";
+import { createWs5ChatClient, MasterChatsChromeProvider, useChatSurfaceCommands, useMasterChatCommands, useMasterChatsChrome, useNewChatCommand } from "@matrix-os/ui";
 import { STUDIO_LOCAL_COMPUTER_ID, type ClientViewMode } from "@matrix-os/contracts/studio";
 import { desktopWs5Request } from "../chat/use-desktop-chat-branching";
 import { useDesktopStudioV2Chat } from "../chat/use-desktop-studio-v2-chat";
@@ -458,6 +458,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const masterProjectRef = scope.computerId === computerId && activeProject ? activeProject.id ?? activeProject.slug : null;
   const masterProjectName = masterProjectRef ? data.projects.find((project) => project.id === masterProjectRef || project.slug === masterProjectRef)?.name ?? masterProjectRef : null;
   useMasterChatCommands(masterChrome, masterProjectRef && masterProjectName ? { id: masterProjectRef, label: masterProjectName } : null);
+  useChatSurfaceCommands();
   // The status bar's branch (Figma section 89): the active terminal's own branch, else its project's default branch.
   const activeSessionName = activeTabEntry?.sessionName ?? null;
   const activeSession = activeSessionName ? data.namedSessions.find((session) => session.name === activeSessionName) : undefined;
@@ -495,8 +496,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     hide: closeStudioTab,
   });
 
-  // A new chat opens on a draft (not the Chat index), as the ⌘N new-context shortcut does.
+  // The home and menu actions open the Chat draft.
   const newChat = () => { useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false, chatView: "draft" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
+  const newChatShortcut = useNewChatCommand("electron", () => { runStudioShortcut("tabs.new-context"); });
   const newTerminal = () => { void openNewStudioTerminal(); };
   // Slice 1d (Figma 99.2; Hamed 14:4x: projects are folders): New folder and Open folder… › From a Git URL open the
   // sidebar's inline create row at the place whose "+" was used (the tab-strip New… uses this computer's home).
@@ -551,7 +553,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // Item 7: This computer's and the bound Matrix computer's row "+" opens the chooser; the rest of New… sits under it.
   const rowTerminalChooser = useDesktopRowTerminalChooser({ onManage: () => openSettingsSection("agents-providers") });
   const newMenu = useNewMenuSections({
-    isFlagOn, newChat: { run: newChat }, newTerminal: { run: newTerminal, shortcut: "Mod+T", chooser: terminalChooser },
+    isFlagOn, newChat: { run: newChat, shortcut: newChatShortcut }, newTerminal: { run: newTerminal, shortcut: "Mod+T", chooser: terminalChooser },
     newFolder: { run: () => openInline(computerId, "folder") }, openFolder: { fromGitUrl: { run: () => openInline(computerId, "git-url") } },
   });
   const openSettingsSection = (section: string) => { useUi.getState().requestSettingsSection(section); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };

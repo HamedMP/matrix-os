@@ -18,6 +18,7 @@ import {
   CHAT_QUEUE_PLACEHOLDER,
   useChatFollowUpMode,
   useChatComposerFocusRequest,
+  useChatSurfaceKeys,
   ChatSpeechInputButton,
   ChatSpeechQuotaStatus,
   usePlatformSpeechDraft,
@@ -142,7 +143,7 @@ export function ChatInput({
   const followUpMode = useChatFollowUpMode({ running: queueWhileRunning, steerAvailable });
   const enterSteers = followUpMode.sendSteers;
   const canAbort = Boolean(activeRunId && onAbortCurrent);
-
+  const onSurfaceKeyDown = useChatSurfaceKeys(Boolean(studio?.keys), { stop: canAbort ? onAbortCurrent : undefined, openModelPicker: studio?.keys?.openModelPicker });
 
   const mentionListRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -396,6 +397,7 @@ export function ChatInput({
 
   return (
     <div className="matrix-chat-composer @container/chat-composer relative flex flex-col gap-2" data-slot="chat-composer" data-project-setup-answer={setupAnswer || undefined} data-studio-chat={studio ? true : undefined}
+      onKeyDown={onSurfaceKeyDown}
       onDragOver={event => {
         if (event.dataTransfer && (hasMatrixFileDrag(event.dataTransfer) || event.dataTransfer.types?.includes("Files"))) {
           event.preventDefault();

@@ -653,6 +653,8 @@ function ChatAppContent({
   const composerProps: WebChatComposerProps = { leadingControls: studioTab ? undefined : projectControl, toolbarControls: composerToolbar, queue: queuePanel, attachmentPolicy: attachmentPolicy.error, matrixGatewayUrl, slashInstance, slashCatalogLoading, projectSlash, isCurrentAuthority, botControls: botComposerControls, botContext: Boolean(directBotId), composer, agentClient, onOpenBotMention: botDraftNavigation.openBotMention, scope: composerScope,
     driveContextEnabled: !directBotId && providerState.selected?.supportsCompanyDriveContext === true, botConsentResources: botExecution.consentResources, botRequiresFullAccess: botPresentation?.requiresFullAccess, permissionMode: directBotId ? botPresentation?.permissionMode ?? "default" : providerState.selected?.permissionMode ?? "supervised",
     ...(studioTab ? { studio: { steerAvailable: canSteerQueuedTurns && Boolean(onSteerQueuedTurn),
+      // Figma 3b.12 Chat keys, bound only while this Chat is the active Studio tab.
+      ...(active && visible ? { keys: composerToolbar ? { openModelPicker: () => setModelPickerRequest((request) => request + 1) } : {} } : {}),
       // Inbox Reply focuses the composer only once this chat is the visible tab and its own transcript is mounted.
       ...(watchingChat && visible && sessionId && loadedChatId === sessionId && messages.length > 0 ? { focusChatId: sessionId } : {}), contextRow: <WebStudioContextRow projectControl={projectControl} computerLabel={studioTab.computerLabel} permissionModeRequest={permissionModeRequest}
       computerControl={collaborationView ? undefined : <WebRunOnControl chatStarted={messages.length > 0 || busy} catalog={providerState.catalog} currentLabel={studioTab.computerLabel} />}

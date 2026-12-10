@@ -166,6 +166,13 @@ export interface StudioCommand extends Flagged {
   keywords?: readonly string[];
   /** Shown as palette row context ("matrix-os · Main computer"). */
   context?: string;
+  /**
+   * `"surface"`: the focused surface binds `shortcut` itself (a Chat composer key such as Esc or ⌘⇧M). The sheet lists
+   * it, but the shell's chord dispatch never runs it, so the key stays with whatever surface has focus.
+   */
+  keyBinding?: "surface";
+  /** Listed by the shortcut sheet and Settings → Shortcuts only, never the palette: a typed trigger ("@") runs nothing. */
+  sheetOnly?: boolean;
   run: () => void;
 }
 export const studioCommands = createRegistry<StudioCommand>("commands");

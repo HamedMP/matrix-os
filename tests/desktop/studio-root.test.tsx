@@ -359,10 +359,14 @@ describe("Electron Studio root", () => {
   // Figma 3b.13 advertises ⌘N for a new chat.
   it("⌘N opens a new chat draft, even with nothing open", () => {
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-    act(() => { expect(runStudioShortcut("tabs.new-context")).toBe(true); });
+    const mac = /mac/i.test(navigator.platform);
+    const modifiers = mac ? { metaKey: true } : { ctrlKey: true };
+    expect(fireEvent.keyDown(window, { key: "n", code: "KeyN", ...modifiers })).toBe(false);
     const active = useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId);
     expect(active?.kind === "work" || active?.kind === "chat").toBe(true);
     expect(active?.chatView ?? "draft").toBe("draft");
+    expect(fireEvent.keyDown(window, { key: "n", code: "KeyN", repeat: true, ...modifiers })).toBe(false);
+    expect(useTabs.getState().activeTabId).toBe(active?.id);
   });
 
   // Visual QA P1 (item 2): after ⌘W (or ⌘T, ⌘1) focus fell to <body>, so typing went nowhere. Studio moves

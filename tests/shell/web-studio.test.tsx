@@ -520,6 +520,9 @@ describe("Web Studio", () => {
     expect(within(sheet).queryByText("Close tab")).toBeNull();
     expect(within(sheet).queryByText("Reopen closed tab")).toBeNull();
     expect(within(sheet).queryByText("New terminal")).toBeNull();
+    const newChat = within(sheet).getByText("New chat").closest(".st-shortcut-row");
+    const keyChips = [...(newChat?.querySelectorAll(".st-kbd") ?? [])].map((chip) => chip.textContent);
+    expect(keyChips).toEqual(/mac/i.test(navigator.platform) ? ["⌥", "⇧", "N"] : ["Alt", "Shift", "N"]);
   });
 
   // Fault: with every window minimized Studio showed tabs but no tab body.

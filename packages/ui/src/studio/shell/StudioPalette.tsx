@@ -11,7 +11,7 @@ import { PaletteRow } from "./PaletteRow.js";
 /** The registered Studio commands whose owner flag is on, as palette Actions (the same list on both hosts). */
 export function useStudioCommandItems(isFlagOn: (flag: string) => boolean): StudioPaletteItem[] {
   const registered = useRegistry(studioCommands);
-  return useMemo(() => visibleEntries(registered, isFlagOn).map((command) => ({
+  return useMemo(() => visibleEntries(registered, isFlagOn).filter((command) => !command.sheetOnly).map((command) => ({
     id: `command:${command.id}`,
     label: command.title,
     icon: command.icon,
