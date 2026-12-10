@@ -3,6 +3,7 @@ import { loadPilotCohortPolicy } from '@matrix-os/contracts';
 import { createPilotCohortAccessGuard, restrictClerkAuthToPilot } from './pilot-cohort-access.js';
 import { registerFundedHostConfigRoutes } from "./funded-host-config-registration.js";
 import { registerBrowserChatApprovalRoutes } from "./browser-chat-approval-registration.js";
+import { createRabbitTemplateSessionRoutes } from './rabbit-template-sessions.js';
 import type { BrowserApprovalMachineLookup } from "./browser-approval-machine-lookup.js";
 import { createPreviewDriveRoutes, type PreviewDriveIntegration } from './preview-drive-routes.js';
 import { createPreviewPairRoutes, type PreviewPairRoutesDeps } from './preview-pair/routes.js';
@@ -838,6 +839,7 @@ export function createApp(deps: {
   if (deps.internalSyncRoutes) {
     app.route('/internal/containers/:handle/sync', deps.internalSyncRoutes);
   }
+  app.route('/', createRabbitTemplateSessionRoutes({ db, platformSecret }));
 
   // Matrix Store (spec 2786): mounted before session routing and its 10 MiB guard (see store/mount.ts).
   app.shutdownStore = mountMatrixStore(app, { db, edgeSecret: appEnv.EDGE_ROUTER_SECRET, platformSecret, sitesObjectStore: deps.sitesObjectStore, env: process.env, featureFlags: deps.featureFlags });
