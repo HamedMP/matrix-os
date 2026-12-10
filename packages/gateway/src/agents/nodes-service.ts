@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely } from "kysely";
 import type { AgentNode, LabelSendOutcome, SpaceNote } from "@matrix-os/contracts/agents-orchestration";
+import type { TerminalNodeReport } from "../terminal-agent/events.js";
 import type { AgentsDatabase } from "./database.js";
 import { appendAgentEvent } from "./events.js";
+import { terminalAgentsError } from "./terminal-errors.js";
 import { AgentsError } from "./errors.js";
 import { nodeFromRow, type TabRef } from "./spawn-service.js";
 
@@ -20,11 +22,12 @@ export interface NodeTabFacts {
   exitCode?: number | null;
   agentStatus?: string;
   statusMessage?: string;
+  report?: TerminalNodeReport;
 }
 
 export interface NodesService {
   /** Live nodes and those finished in the last day, newest first (Running, child strips). */
-  list(ownerId: string): Promise<AgentNode[]>;
+  list(ownerId: string, includeLastReplyAt?: boolean): Promise<AgentNode[]>;
   /** A terminal fact arrived: keep the tab's node fresh (LIV-1) and tell every surface. */
   track(ownerId: string, facts: NodeTabFacts): Promise<void>;
   removed(ownerId: string, ref: TabRef): Promise<void>;
@@ -44,7 +47,7 @@ export interface NodesService {
 export function createNodesService(options: {
   db: Kysely<AgentsDatabase>;
   sendText: (ref: TabRef, text: string) => Promise<void>;
-  terminate: (ref: TabRef) => Promise<void>;
+  terminate: (ref: TabRef, expectedIncarnation?: string) => Promise<void>;
   interrupt?: (ref: TabRef) => Promise<void>;
   envelope: (from: { tabId: string; name: string }, text: string) => string;
   now?: () => Date;
@@ -81,34 +84,39 @@ export function createNodesService(options: {
   }
 
   return {
-    async list(ownerId) {
+    async list(ownerId, includeLastReplyAt) {
       const cutoff = new Date(now().getTime() - FINISHED_VISIBLE_MS);
       const rows = await db.selectFrom("agent_nodes").selectAll().where("owner_id", "=", ownerId).where("deleted_at", "is", null)
         .where("archived_at", "is", null)
         .where((eb) => eb.or([eb("state", "in", ["starting", "live"]), eb("last_progress_at", ">", cutoff)]))
         .orderBy("created_at", "desc").limit(LIST_MAX).execute();
-      return rows.map(nodeFromRow);
+      return rows.map((row) => ({ ...nodeFromRow(row), ...(includeLastReplyAt ? { lastReplyAt: row.last_reply_at?.toISOString() ?? null } : {}) }));
     },
 
     async track(ownerId, facts) {
       const at = now();
       const finished = facts.state === "finished";
       const status = finished ? null : (facts.agentStatus ?? null);
+      const reportAt = facts.report?.reportedAt;
+      const replyTime = (finished || (status && status !== "working")) && reportAt ? Date.parse(reportAt) : NaN;
+      const lastReplyAt = Number.isFinite(replyTime) ? new Date(replyTime) : null;
       const message = facts.statusMessage ? facts.statusMessage.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 180) : null;
       const row = await db.transaction().execute(async (trx) => {
-        const updated = await trx.updateTable("agent_nodes").set({
-          agent_status: status, status_message: message, last_progress_at: at,
+        let write = trx.updateTable("agent_nodes").set({
+          agent_status: status, status_message: message, last_progress_at: at, last_reply_at: lastReplyAt,
           ...(finished ? { state: "finished", exit_code: facts.exitCode ?? null, finished_at: at } : {}),
           revision: sql<number>`revision + 1`,
         }).where("owner_id", "=", ownerId).where("workspace_id", "=", facts.ref.workspaceId).where("tab_id", "=", facts.ref.tabId)
           .where("deleted_at", "is", null).where("state", "in", ["starting", "live"])
           // Only real changes: the same status again writes nothing.
-          .where(sql<boolean>`(agent_status, status_message, state) IS DISTINCT FROM (${status}, ${message}, ${finished ? "finished" : "live"})`)
-          .returningAll().executeTakeFirst();
+          .where(sql<boolean>`(agent_status, status_message, state, last_reply_at)
+            IS DISTINCT FROM (${status}, ${message}, ${finished ? "finished" : "live"}, ${lastReplyAt}::timestamptz)`);
+        if (facts.report) write = write.where("incarnation", "=", facts.report.incarnation);
+        const updated = await write.returningAll().executeTakeFirst();
         if (!updated) return null;
         await appendAgentEvent(trx, {
           ownerId, type: finished ? "node.finished" : "node.status", subjectKind: "node", subjectId: updated.id, revision: updated.revision,
-          payload: { node: nodeFromRow(updated) }, at,
+          payload: { node: nodeFromRow(updated) }, nodeLastReplyAt: updated.last_reply_at, at,
         });
         return updated;
       });
@@ -159,7 +167,11 @@ export function createNodesService(options: {
     async stop(ownerId, nodeId) {
       const row = await load(ownerId, nodeId);
       if (row.state !== "live" && row.state !== "starting") return;
-      await options.terminate({ workspaceId: row.workspace_id, tabId: row.tab_id });
+      try {
+        await options.terminate({ workspaceId: row.workspace_id, tabId: row.tab_id }, row.incarnation);
+      } catch (error) {
+        throw terminalAgentsError(error);
+      }
     },
 
     async nudge(ref) {

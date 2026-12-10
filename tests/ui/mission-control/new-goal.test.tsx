@@ -72,8 +72,8 @@ describe("93.8 a fresh owner's first goal (no program yet)", () => {
     const client = createMissionFixtureClient({ now: () => new Date("2026-12-09T10:00:00.000Z"), story: "first-goal" });
     const create = vi.spyOn(client.goals, "create");
     render(<MissionControlApp client={client} now={new Date("2026-12-09T10:00:00.000Z")} />);
-    expect(await screen.findByText("No goals yet")).toBeTruthy();
-    fireEvent.click(await screen.findByRole("button", { name: "New goal" }));
+    expect(await screen.findByText("Your Board has no goals yet")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Add a goal" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Goal" }), { target: { value: "Verify launch" } });
     fireEvent.click(screen.getByRole("button", { name: "Start goal" }));
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
@@ -83,6 +83,7 @@ describe("93.8 a fresh owner's first goal (no program yet)", () => {
     expect(await screen.findByText("Verify launch")).toBeTruthy();
     // A goal with no planned layers says so instead of "0 of 0 layers" (seen live on QA :3890).
     const row = screen.getByText("Verify launch").closest("tr")!;
+    expect(row.textContent).toContain("1 agent · Main computer");
     expect(row.textContent).toContain("Not planned yet");
     expect(row.textContent).not.toContain("0 of 0 layers");
     expect(await screen.findByText("1 goal across 1 computer")).toBeTruthy();

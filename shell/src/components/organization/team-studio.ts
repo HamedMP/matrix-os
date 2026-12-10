@@ -13,15 +13,19 @@ import { useEffect, useMemo, useState } from "react";
 import { getShellMatrixClient, SHELL_DOCUMENT_SLOT } from "@/lib/matrix-client";
 import { getShellFeatureFlagSource } from "@/lib/posthog-client";
 import { useShellFlagLookup } from "../studio/use-shell-studio-flags";
+import { isLocalOrganizationPreview, useDirectoryWithLocalPreview } from "./local-preview-directory";
 
 const client = createTeamClient(createFetchTeamTransport({ baseUrl: () => window.location.origin }));
 /** Last organization the pane rendered with, for rail and ⌘K handlers outside React. */
 let lastActive: ActiveOrganization | null = null;
 
-function useActiveOrganization(): ActiveOrganization | null {
+export function useTeamActiveOrganization(): ActiveOrganization | null {
   const { organization } = useOrganization();
-  const organizationId = organization?.id ?? null;
-  const name = organization?.name ?? null;
+  const { userId } = useAuth();
+  const door = isLocalOrganizationPreview(userId, organization?.id);
+  const { previewOrganization: preview } = useDirectoryWithLocalPreview(door);
+  const organizationId = organization?.id ?? preview?.organizationId ?? null;
+  const name = organization?.name ?? preview?.name ?? null;
   useEffect(() => {
     lastActive = organizationId ? { organizationId, name: name ?? "your organization" } : null;
   }, [organizationId, name]);
@@ -48,7 +52,7 @@ export function registerTeamStudio(host: StudioHost): () => void {
   return registerTeamStudioWith(host, {
     developmentPreviews: process.env.NODE_ENV === "development",
     client,
-    useActiveOrganization,
+    useActiveOrganization: useTeamActiveOrganization,
     useEmployeeRecordComputer(organizationId) {
       const { userId, sessionId, orgId } = useAuth();
       return organizationId && orgId === organizationId && userId && sessionId

@@ -20,6 +20,9 @@ export function studioRoutePresentation(harness: ProviderHarnessInstance, source
   let status = connection;
   if (!activeOperation && harness.installState === "installed") {
     if (keyless && !unavailable && harness.configuredEnabled !== false) status = "Ready";
+    // Off reads Disabled whatever the route: while OpenCode is off its discovery is skipped (ENG-787), so its saved
+    // source can be missing, and Turn on (which runs discovery) is the next step either way.
+    else if (harness.configuredEnabled === false) status = "Disabled";
     else if (unavailable) {
       status = "Route unavailable";
       if (!effective && harness.harness !== "claude" && harness.routeAvailability !== "catalog_unavailable"
@@ -34,7 +37,6 @@ export function studioRoutePresentation(harness: ProviderHarnessInstance, source
         }
       }
     }
-    else if (harness.configuredEnabled === false) status = "Disabled";
     else if (!effective) status = "Not connected";
     else if (effective.readiness.state === "stale" || (effective.readiness.staleAfter && Date.parse(effective.readiness.staleAfter) <= now)) status = "Status out of date";
     else if (effective.readiness.safeReason === "credit_required") status = "Credit needed";

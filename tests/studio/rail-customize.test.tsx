@@ -72,6 +72,23 @@ async function openPicker() {
   return screen.findByRole("dialog", { name: "Customize the rail" });
 }
 
+// Fault (WS-12 via t1jb, Figma 3e.5): the active item was not on the rail (Tasks is not pinned), so nothing on the
+// rail looked selected, or the previous item stayed lit. More is lit for any registered item that is not pinned.
+describe("an active item that is not on the rail", () => {
+  it("lights More, with and without the Customize picker; a pinned item lights itself", () => {
+    registerRailItem({ id: "tasks", label: "Tasks", icon: STUDIO_RAIL_ICONS.schedules, defaultHidden: true });
+    const { rerender } = render(<Rail activeId="tasks" onSelect={vi.fn()} isFlagOn={allOn} />);
+    expect(screen.getByRole("button", { name: "More" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("button", { name: "Tasks" })).toBeNull();
+    const customize = { prefs: DEFAULT_STUDIO_RAIL_PREFS, ready: true, error: null, edit: vi.fn(), dismissError: vi.fn() };
+    rerender(<Rail activeId="tasks" onSelect={vi.fn()} isFlagOn={allOn} customize={customize} />);
+    expect(screen.getByRole("button", { name: "More" })).toHaveAttribute("aria-current", "page");
+    rerender(<Rail activeId="schedules" onSelect={vi.fn()} isFlagOn={allOn} customize={customize} />);
+    expect(screen.getByRole("button", { name: "Schedules" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "More" })).not.toHaveAttribute("aria-current");
+  });
+});
+
 describe("Customize the rail", () => {
   it("More opens the picker with Pinned and Not pinned groups; Studio and Settings are locked", async () => {
     render(<Host source={memorySource()} />);

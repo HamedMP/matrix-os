@@ -375,6 +375,8 @@ export async function startBots(options: {
   routineOriginRuntime.routineOrigin?.start();
     return {
       ...routineOriginRuntime,
+      // No scope host, so no scope workers (664604b35a made this required on BotServices).
+      hasBoundScopeWorker: false,
       mailboxes, recipes, instantiation, recovery, interactions, memory, grants, authority, botChats, tasks, routineDestination, startConnectionReconciler, providerConnections, chatgptPlanPeers, routines,
       async close() {
         await routineOriginRuntime.routineOrigin?.close();

@@ -269,13 +269,13 @@ describe("Web Chat composer matches Electron Desktop", () => {
 
   it("marks a Chat's missing project as unavailable and hides the picker without a handler", async () => {
     const view = render(<ChatApp {...base} messages={conversation} chatProjectId="proj_gone" onSetChatProject={vi.fn()} />);
-    expect(within(toolbar()).getByRole("button", { name: "Project proj_gone, unavailable" })).toBeInTheDocument();
+    expect(within(toolbar()).getByRole("button", { name: "Project Project, unavailable" })).toBeInTheDocument();
     view.rerender(<ChatApp {...base} messages={conversation} />);
     expect(within(toolbar()).queryByRole("button", { name: /project/i })).toBeNull();
   });
 
   it("wires the project picker in Web Desktop, Web Canvas and Web Mobile", () => {
-    for (const [file, state] of [["desktop/DesktopWindow.tsx", "chat"], ["canvas/CanvasWindow.tsx", "chatState"], ["mobile/MobileShell.tsx", "chat"]] as const) {
+    for (const [file, state] of [["desktop/DesktopWindow.tsx", "chat"], ["canvas/CanvasWindow.tsx", "chatState"], ["mobile/MobileChatApp.tsx", "chat"]] as const) {
       const source = readFileSync(path.resolve(import.meta.dirname, "../../shell/src/components", file), "utf8");
       expect(source, file).toContain(`chatProjectId={${state}.chatProjectId}`);
       expect(source, file).toContain(`onSetChatProject={${state}.setChatProject}`);

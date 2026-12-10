@@ -3,7 +3,9 @@ import { reconcileUsageEvents } from "./reconcile.js";
 import type {
   UsageAgent,
   UsageEvent,
+  UsageCostByType,
   UsageSummary,
+  UsageSpeedTotal,
   UsageTotals,
 } from "./types.js";
 /** USD / million tokens. Reviewed 2026-11-09; intentionally exact model allowlist.
@@ -29,22 +31,60 @@ const prices: Record<string, readonly [number, number, number]> = {
   "claude-fable-5-1": [10, 0.25, 50],
   "gpt-5.6-sol": [4, 0.4, 20],
 };
-export const PRICING_VERSION = "api-list-2026-11-09-poc";
-export function estimateUsageUsd(e: UsageEvent): number | null {
-  const p = prices[e.model];
+// Fast API list prices per million input, cache-read and output tokens.
+// https://platform.claude.com/docs/en/build-with-claude/fast-mode#pricing
+const fastPrices: Record<string, readonly [number, number, number]> = {
+  "claude-opus-5": [10, 1, 50],
+  "claude-opus-5-5": [8, 0.4, 40],
+  "claude-fable-5-2": [16, 0.4, 80],
+  "claude-mythos-5-2": [16, 0.4, 80],
+};
+export const PRICING_VERSION = "api-list-2026-12-10";
+export function priceUsageEvent(e: UsageEvent) {
+  if (e.observedSpeed === "other") return null;
+  const rates = e.observedSpeed === "fast" ? fastPrices : prices;
+  if (!Object.hasOwn(rates, e.model)) return null;
+  const p = rates[e.model];
   if (!p || e.input + e.cachedInput + e.cacheWrite > 200_000) return null;
   const short = e.cacheWrite5m ?? 0,
     long = e.cacheWrite1h ?? 0;
   if (short + long !== e.cacheWrite) return null;
-  return (
-    (e.input * p[0] +
-      e.cachedInput * p[1] +
-      e.output * p[2] +
-      short * p[0] * 1.25 +
-      long * p[0] * 2) /
-    1e6
-  );
+  const input = e.input * p[0];
+  const cacheRead = e.cachedInput * p[1];
+  const output = e.output * p[2];
+  const cacheWriteShort = short * p[0] * 1.25;
+  const cacheWriteLong = long * p[0] * 2;
+  return {
+    totalUsd: (input + cacheRead + output + cacheWriteShort + cacheWriteLong) / 1e6,
+    costByType: {
+      inputUsd: input / 1e6,
+      cacheReadUsd: cacheRead / 1e6,
+      cacheWriteUsd: (cacheWriteShort + cacheWriteLong) / 1e6,
+      outputUsd: output / 1e6,
+      cacheSavingsUsd: ((e.cachedInput + e.cacheWrite) * p[0] - cacheRead - cacheWriteShort - cacheWriteLong) / 1e6,
+      requests: 1,
+    } satisfies UsageCostByType,
+  };
 }
+
+export function estimateUsageUsd(e: UsageEvent): number | null {
+  return priceUsageEvent(e)?.totalUsd ?? null;
+}
+
+export function addCostByType(summary: UsageSummary, next: UsageCostByType) {
+  const totals = summary.costByType;
+  if (!totals) {
+    summary.costByType = { ...next };
+    return;
+  }
+  totals.inputUsd += next.inputUsd;
+  totals.cacheReadUsd += next.cacheReadUsd;
+  totals.cacheWriteUsd += next.cacheWriteUsd;
+  totals.outputUsd += next.outputUsd;
+  totals.cacheSavingsUsd += next.cacheSavingsUsd;
+  totals.requests += next.requests;
+}
+
 /** Constructing a formatter costs far more than using one; a report formats every event. */
 export function usageDayFormatter(timeZone: string) {
   const formatter = new Intl.DateTimeFormat("en-CA", {
@@ -77,14 +117,31 @@ const empty = (): UsageTotals => ({
   estimatedUsd: null,
   unpriced: 0,
 });
-function add(t: UsageTotals, e: UsageEvent) {
+/** Publish only observed speed classes. Any unpriced request leaves its class cost unknown. */
+export function addSpeedTotal(summary: UsageSummary, next: UsageSpeedTotal) {
+  const rows = summary.bySpeed ??= [];
+  const row = rows.find(item => item.speed === next.speed);
+  if (!row) {
+    if (next.speed === "standard") rows.unshift({ ...next });
+    else rows.push({ ...next });
+    return;
+  }
+  row.requests += next.requests;
+  row.unpriced += next.unpriced;
+  row.estimatedUsd = row.estimatedUsd === null || next.estimatedUsd === null ? null : row.estimatedUsd + next.estimatedUsd;
+}
+
+export function recordUsageSpeed(summary: UsageSummary, event: UsageEvent, price: number | null) {
+  const speed = event.observedSpeed;
+  if (speed && speed !== "other") addSpeedTotal(summary, { speed, requests: 1, estimatedUsd: price, unpriced: price === null ? 1 : 0 });
+}
+export function addUsageEvent(t: UsageTotals, e: UsageEvent, price: number | null) {
   t.input += e.input;
   t.cachedInput += e.cachedInput;
   t.cacheWrite += e.cacheWrite;
   t.output += e.output;
   t.tokens += e.input + e.cachedInput + e.cacheWrite + e.output;
   t.requests++;
-  const price = estimateUsageUsd(e);
   if (price === null) t.unpriced++;
   else t.estimatedUsd = (t.estimatedUsd ?? 0) + price;
 }
@@ -124,8 +181,12 @@ export function summarizeUsage(
     if (options.agent && options.agent !== e.agent) continue;
     const bucket = byDay.get(dayOf(e.timestamp));
     if (!bucket) continue;
-    add(total, e);
-    add(bucket, e);
+    const priced = priceUsageEvent(e);
+    const price = priced?.totalUsd ?? null;
+    addUsageEvent(total, e, price);
+    recordUsageSpeed(total, e, price);
+    if (priced) addCostByType(total, priced.costByType);
+    addUsageEvent(bucket, e, price);
     const modelKey = `${e.agent}:${e.model}`;
     let row = byModel.get(modelKey);
     if (!row) {
@@ -133,7 +194,7 @@ export function summarizeUsage(
       models.push(row);
       byModel.set(modelKey, row);
     }
-    add(row, e);
+    addUsageEvent(row, e, price);
     const session = `${e.agent}:${e.session}`;
     sessions.add(session);
   }

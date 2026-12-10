@@ -3,6 +3,7 @@ import {
   TERMINAL_COMMANDS,
   TERMINAL_COMMAND_LABELS,
   terminalBindings,
+  terminalKeyboardPlatform,
   type TerminalKeyboardPreferences,
 } from "@matrix-os/contracts";
 import type { TerminalControlsState } from "./use-terminal-controls.js";
@@ -16,7 +17,7 @@ export function TerminalKeyboardSettings({
   draft: TerminalKeyboardPreferences;
   setDraft: Dispatch<SetStateAction<TerminalKeyboardPreferences>>;
 }) {
-  const bindings = terminalBindings(draft, controls.isMac);
+  const bindings = terminalBindings(draft, terminalKeyboardPlatform(controls.isMac, globalThis.navigator?.platform ?? ""));
   return (
     <form
       onSubmit={(event) => {

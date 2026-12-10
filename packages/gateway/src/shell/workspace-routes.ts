@@ -1,19 +1,25 @@
+import type { ResolveFolderProject } from "../project-folder-metadata.js";
 import type { NativeTabAdmission, NativeTabCompletion, NativeTabReservation } from "@matrix-os/terminal-runtime/native-host-lifecycle";
 import { terminalNativeOrdinaryCommand, TerminalManagedLaunchSchema } from "../terminal/native-launch.js";
+import type { TerminalWindowLayoutStore } from "./terminal-window-layout-store.js";
 import type { CanonicalTerminalLaunch } from "../terminal/canonical-launch.js";
 import { bodyLimit } from "hono/body-limit";
 import { Hono } from "hono";
 import {
   CanonicalChatIdSchema,
   ProjectIdSchema,
+  ProjectFolderTargetPathSchema,
   ProviderIdSchema,
   SafeDisplayStringSchema,
+  TerminalEndedTabRestartSchema,
   TerminalPaneActionSchema,
   TerminalRefSchema,
   TerminalTabIdSchema,
+  TerminalTabUiStatePatchSchema,
   TerminalWorkspaceIdSchema,
   ThreadIdSchema,
   type TerminalTab,
+  type TerminalEndedTabRestart,
   type TerminalRef,
   type TerminalPaneAction,
   type TerminalWorkspace,
@@ -22,12 +28,17 @@ import type { Context } from "hono";
 import { TerminalRateLimitedError, TerminalRuntimeError } from "@matrix-os/terminal-runtime";
 import { isHerdrTerminalRef } from "@matrix-os/contracts/herdr-terminals";
 import type { RequestPrincipal } from "../request-principal.js";
+import { getVerifiedAgentTerminal } from "../terminal-agent/tab-credential.js";
+import { hasVerifiedLocalTerminal } from "../terminal-agent/local-token.js";
+import type { RuntimeIdentitySource } from "../chat/expected-target.js";
 import {
   ProjectFenceError,
   type LegacyProjectOperationAdmission,
 } from "../collaboration/project-fence.js";
 import { z } from "zod/v4";
+import { currentTerminalFolder, type TerminalAgentStatusSource } from "../terminal-agent/status-source.js";
 import { toShellError } from "./errors.js";
+import { terminalExpectedTargetGuard } from "./terminal-expected-target.js";
 import { createRateLimiter, type RateLimiter } from "../security/rate-limiter.js";
 import { SHELL_SESSION_CREATE_RATE_LIMIT } from "./routes.js";
 import {
@@ -38,7 +49,10 @@ import {
 const TERMINAL_PASTE_ASSET_BASE64_LIMIT = Math.ceil(TERMINAL_PASTE_ASSET_BODY_LIMIT / 3) * 4;
 const TERMINAL_PASTE_ASSET_JSON_LIMIT = TERMINAL_PASTE_ASSET_BASE64_LIMIT + 1024;
 
-const EnsureWorkspaceSchema = z.object({ projectId: ProjectIdSchema.optional() }).strict();
+const EnsureWorkspaceSchema = z.strictObject({
+  projectId: ProjectIdSchema.optional(),
+  folderPath: ProjectFolderTargetPathSchema.optional(),
+}).refine(input => input.projectId === undefined || input.folderPath === undefined);
 const CreateTabSchema = z.object({
   tabId: TerminalTabIdSchema.optional(),
   name: SafeDisplayStringSchema,
@@ -59,12 +73,6 @@ const ReorderTabsSchema = z.object({
   tabIds: z.array(TerminalTabIdSchema).max(10_000),
   baseRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
 }).strict();
-const UiStateSchema = z.object({
-  placement: z.enum(["active", "background"]).optional(),
-  lastSeenSeq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().optional(),
-  pinned: z.boolean().optional(),
-  baseRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
-}).strict();
 const DeleteWorkspaceSchema = z.object({ confirmTerminate: z.boolean() }).strict();
 const PaneActionQuerySchema = z.object({ chatId: CanonicalChatIdSchema.optional() }).strict();
 const PasteAssetsSchema = z.object({
@@ -77,9 +85,10 @@ const PasteAssetsSchema = z.object({
 }).strict();
 
 export interface TerminalWorkspaceRouteRuntime {
+  restartEndedTab?(ref: TerminalRef, input: TerminalEndedTabRestart): Promise<TerminalTab>;
   prepareNativeTab?(workspaceId: string, input: NativeTabAdmission): Promise<NativeTabReservation>;
   completeNativeTab?(ref: TerminalRef, input: NativeTabCompletion): Promise<TerminalTab>;
-  listWorkspaces(): Promise<TerminalWorkspace[]>;
+  listWorkspaces(options?: { includeHerdr?: boolean }): Promise<TerminalWorkspace[]>;
   ensureWorkspace(input?: { projectId?: string }): Promise<TerminalWorkspace>;
   createTab(workspaceId: string, input: {
     tabId?: string;
@@ -95,7 +104,7 @@ export interface TerminalWorkspaceRouteRuntime {
   terminateTab?(ref: { workspaceId: string; tabId: string }): Promise<void>;
   deleteTab?(ref: { workspaceId: string; tabId: string }): Promise<void>;
   paneAction?(ref: { workspaceId: string; tabId: string }, action: TerminalPaneAction): Promise<void>;
-  updateTabUiState?(ref: { workspaceId: string; tabId: string }, input: z.infer<typeof UiStateSchema>): Promise<TerminalTab>;
+  updateTabUiState?(ref: { workspaceId: string; tabId: string }, input: z.infer<typeof TerminalTabUiStatePatchSchema>): Promise<TerminalTab>;
   deletionImpact(workspaceId: string): Promise<{ runningTabs: number; tabs: TerminalTab[] }>;
   deleteWorkspace(workspaceId: string, input: { confirmTerminate: boolean }): Promise<void>;
 }
@@ -121,6 +130,8 @@ export interface TerminalWorkspaceProjectAdmission {
 export function createTerminalWorkspaceProjectAdmission(options: {
   runtime: Pick<TerminalWorkspaceRouteRuntime, "listWorkspaces">;
   projectOperationAdmission?: LegacyProjectOperationAdmission;
+  /** The terminal owner: an adopted Herdr space (scope `herdr`) admits only them. */
+  terminalOwnerIds?: readonly string[];
 }): TerminalWorkspaceProjectAdmission {
   async function withProject<T>(
     ownerId: string,
@@ -145,12 +156,20 @@ export function createTerminalWorkspaceProjectAdmission(options: {
       kind: "write" | "run",
       operation: () => Promise<T>,
     ): Promise<T> {
+      // Without project admission the route's own owner gate and the ref check (which keeps
+      // adopted Herdr spaces owner-only) are the whole admission.
       if (!options.projectOperationAdmission) return operation();
       // Herdr terminals (spec 2701) belong to no Matrix project; the owner gate still applies.
       if (isHerdrTerminalRef({ workspaceId })) return operation();
-      const workspace = (await options.runtime.listWorkspaces())
+      // Adopted Herdr spaces (spec 2772 herdr-import) are ordinary refs here, so look them up too.
+      const workspace = (await options.runtime.listWorkspaces({ includeHerdr: true }))
         .find((candidate) => candidate.id === workspaceId);
       if (!workspace) throw new TerminalRuntimeError("not_found");
+      // They belong to no project: admission is the owner, explicitly.
+      if (workspace.scope === "herdr") {
+        if (options.terminalOwnerIds && !options.terminalOwnerIds.includes(ownerId)) throw new TerminalRuntimeError("not_found");
+        return operation();
+      }
       const projectId = workspace.scope === "project" ? workspace.projectId : undefined;
       return withProject(ownerId, projectId, kind, operation);
     },
@@ -185,8 +204,10 @@ export async function terminalRuntimeRefAccess(
   const ownerAccess = terminalRuntimeOwnerAccess(principal, terminalOwnerIds, previewOwnerId);
   if (ownerAccess !== "allowed") return ownerAccess;
   const ref = TerminalRefSchema.parse(refInput);
-  const workspace = (await runtime.listWorkspaces())
+  const workspace = (await runtime.listWorkspaces({ includeHerdr: true }))
     .find((candidate) => candidate.id === ref.workspaceId);
+  // An adopted Herdr space is the owner's own (spec 2772 herdr-import): never through preview delegation.
+  if (workspace?.scope === "herdr" && terminalRuntimeOwnerAccess(principal, terminalOwnerIds) !== "allowed") return "not_found";
   const tab = workspace?.tabs.find((candidate) => candidate.id === ref.tabId);
   if (!tab) return "not_found";
   if (tab.accessScope === "owner") return "allowed";
@@ -197,15 +218,19 @@ export async function terminalRuntimeRefAccess(
 export function createTerminalWorkspaceRoutes(options: {
   runtime: TerminalWorkspaceRouteRuntime;
   homePath?: string;
+  layoutStore?: Pick<TerminalWindowLayoutStore, "deleteCanonicalTab">;
   managedLaunch?: Pick<CanonicalTerminalLaunch, "launch" | "fence" | "fenceWorkspace" | "available">;
   getPrincipal: (context: Context) => RequestPrincipal;
   getPreviewTerminalOwner?: (context: Context) => string | undefined;
+  resolveFolderProject?: ResolveFolderProject;
   terminalOwnerIds: readonly string[];
+  status?: Pick<TerminalAgentStatusSource, "agentFacts">;
   projectOperationAdmission?: LegacyProjectOperationAdmission;
   /** The owner's Herdr terminals (spec 2701): whether a ref is one listed now. Absent when Herdr sessions are off. */
   herdrTerminals?: { listed(ref: TerminalRef): Promise<boolean> };
   /** Tab creation is rate-limited, not count-capped (spec 2772 E4). */
   tabCreateRateLimiter?: RateLimiter;
+  runtimeIdentity?: RuntimeIdentitySource;
   chatTerminals?: {
     prepare(principal: RequestPrincipal, chatId: string): Promise<{ runId?: string; cwd?: string }>;
     bind(principal: RequestPrincipal, input: {
@@ -231,6 +256,7 @@ export function createTerminalWorkspaceRoutes(options: {
   }
   const app = new Hono();
   const mutationLimit = bodyLimit({ maxSize: 16 * 1024 });
+  const expectedTarget = terminalExpectedTargetGuard(options.getPrincipal, options.runtimeIdentity);
   const tabCreateLimiter = options.tabCreateRateLimiter ?? createRateLimiter(SHELL_SESSION_CREATE_RATE_LIMIT);
   const deleteLimit = bodyLimit({ maxSize: 1024 });
   const pasteLimit = bodyLimit({ maxSize: TERMINAL_PASTE_ASSET_JSON_LIMIT });
@@ -251,21 +277,49 @@ export function createTerminalWorkspaceRoutes(options: {
   });
 
   app.get("/workspaces", async (c) => {
-    try { return c.json({ workspaces: await options.runtime.listWorkspaces() }); }
+    // Adopted Herdr spaces only for the owner itself and only when asked (`scopes=herdr`).
+    const owner = terminalRuntimeOwnerAccess(options.getPrincipal(c), options.terminalOwnerIds) === "allowed";
+    const includeHerdr = owner && (c.req.query("scopes") ?? "").split(",").includes("herdr");
+    try {
+      const [workspaces, facts] = await Promise.all([
+        options.runtime.listWorkspaces({ includeHerdr }),
+        owner && c.req.query("cwd") === "live" ? options.status?.agentFacts?.() : undefined,
+      ]);
+      if (!facts) return c.json({ workspaces });
+      return c.json({
+        workspaces: workspaces.map((workspace) => ({
+          ...workspace,
+          tabs: workspace.tabs.map((tab) => tab.accessScope === "owner" ? {
+            ...tab,
+            currentFolder: currentTerminalFolder(facts, { workspaceId: workspace.id, tabId: tab.id }, tab) ?? null,
+          } : tab),
+        })),
+      });
+    }
     catch (error) { return runtimeFailure(c, error); }
   });
 
-  app.post("/workspaces/ensure", mutationLimit, async (c) => {
+  app.post("/workspaces/ensure", mutationLimit, expectedTarget, async (c) => {
     try {
       const body = EnsureWorkspaceSchema.parse(await c.req.json());
       const principal = options.getPrincipal(c);
-      return await projectAdmission.withProject(getResourceOwnerId(c, principal), body.projectId, "run", async () => (
-        c.json({ workspace: await options.runtime.ensureWorkspace(body) })
+      let projectId = body.projectId;
+      if (body.folderPath !== undefined) {
+        if (terminalRuntimeOwnerAccess(principal, options.terminalOwnerIds) !== "allowed") {
+          return c.json({ error: "Terminal operation failed" }, 404);
+        }
+        if (!options.resolveFolderProject) return c.json({ error: "Terminal operation unavailable" }, 503);
+        const folder = await options.resolveFolderProject({ path: body.folderPath, ownerScope: { type: "user", id: principal.userId } });
+        if (!folder.ok) return c.json({ error: folder.error }, folder.status);
+        projectId = ProjectIdSchema.parse(folder.project.id);
+      }
+      return await projectAdmission.withProject(getResourceOwnerId(c, principal), projectId, "run", async () => (
+        c.json({ workspace: await options.runtime.ensureWorkspace(projectId === undefined ? {} : { projectId }) })
       ));
     } catch (error) { return requestFailure(c, error); }
   });
 
-  app.post("/workspaces/:workspaceId/tabs", mutationLimit, async (c) => {
+  app.post("/workspaces/:workspaceId/tabs", mutationLimit, expectedTarget, async (c) => {
     try {
       const workspaceId = TerminalWorkspaceIdSchema.parse(c.req.param("workspaceId"));
       const body = CreateTabSchema.parse(await c.req.json());
@@ -318,6 +372,24 @@ export function createTerminalWorkspaceRoutes(options: {
     } catch (error) { return requestFailure(c, error); }
   });
 
+  app.post("/workspaces/:workspaceId/tabs/:tabId/restart", mutationLimit, async (c) => {
+    try {
+      const principal = options.getPrincipal(c);
+      if (hasVerifiedLocalTerminal(c) || getVerifiedAgentTerminal(c)
+        || terminalRuntimeOwnerAccess(principal, options.terminalOwnerIds) !== "allowed") {
+        return c.json({ error: "Terminal operation failed" }, 404);
+      }
+      if (!options.runtime.restartEndedTab) return c.json({ error: "Terminal operation unavailable" }, 503);
+      const ref = terminalRefFromParams(c.req.param("workspaceId"), c.req.param("tabId"));
+      const input = TerminalEndedTabRestartSchema.parse(await c.req.json());
+      if (!tabCreateLimiter.check(principal.userId)) throw new TerminalRateLimitedError(SHELL_SESSION_CREATE_RATE_LIMIT.lockoutMs);
+      const tab = await projectAdmission.withWorkspace(principal.userId, ref.workspaceId, "run",
+        () => options.runtime.restartEndedTab!(ref, input));
+      if (tab.status !== "running") return c.json({ error: "Terminal operation unavailable" }, 503);
+      return c.json({ tab }, 201);
+    } catch (error) { return requestFailure(c, error); }
+  });
+
   app.patch("/workspaces/:workspaceId/tabs/:tabId", mutationLimit, async (c) => {
     try {
       if (!options.runtime.renameTab) return c.json({ error: "Terminal operation unavailable" }, 503);
@@ -350,7 +422,8 @@ export function createTerminalWorkspaceRoutes(options: {
       const principal = options.getPrincipal(c);
       return await projectAdmission.withWorkspace(getResourceOwnerId(c, principal), ref.workspaceId, "run", async () => {
         options.managedLaunch?.fence(ref);
-        await deleteTab(ref);
+        if (options.layoutStore) await options.layoutStore.deleteCanonicalTab(ref, () => deleteTab(ref));
+        else await deleteTab(ref);
         return c.body(null, 204);
       });
     } catch (error) { return requestFailure(c, error); }
@@ -396,8 +469,11 @@ export function createTerminalWorkspaceRoutes(options: {
     try {
       if (!options.runtime.updateTabUiState) return c.json({ error: "Terminal operation unavailable" }, 503);
       const ref = terminalRefFromParams(c.req.param("workspaceId"), c.req.param("tabId"));
-      const input = UiStateSchema.parse(await c.req.json());
+      const input = TerminalTabUiStatePatchSchema.parse(await c.req.json());
       const principal = options.getPrincipal(c);
+      if (input.themeOverrideId !== undefined && terminalRuntimeOwnerAccess(principal, options.terminalOwnerIds) !== "allowed") {
+        return c.json({ error: "Terminal operation failed" }, 404);
+      }
       return await projectAdmission.withWorkspace(getResourceOwnerId(c, principal), ref.workspaceId, "write", async () => (
         c.json({ tab: await options.runtime.updateTabUiState!(ref, input) })
       ));

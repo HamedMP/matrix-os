@@ -37,9 +37,9 @@ function StudioUsage({ owner }: { owner: string | null }) {
     <div>
       {/* Start a task opens Chat (closing Settings); budgets and chat usage follow once there is usage (L6.6). */}
       <AiUsagePage computers={COMPUTERS} load={load}
+        limits={<BudgetsPanel client={budgets} />}
         onStartTask={() => studioHost.host.openTab({ kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: "__chat__" }, { title: "Chat" })}>
-        <BudgetsPanel client={budgets} />
-        <WebChatUsageSettings />
+        <WebChatUsageSettings hideWhenUnavailable />
       </AiUsagePage>
     </div>
   );

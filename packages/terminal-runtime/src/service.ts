@@ -1,3 +1,6 @@
+import { homedir } from "node:os";
+import { herdrImportFromEnv } from "./herdr-import.js";
+import { herdrAdoptionFromEnv } from "./herdr-import-wiring.js";
 import { withTerminalGenerationLock } from "./generation-lock.js";
 import { TerminalEngineMigration } from "./engine-migration.js";
 import { createEngineMigrationControl } from "./engine-migration-service.js";
@@ -184,6 +187,9 @@ async function runInstalledRuntime(options: {
   const newWorkspaceEngine = requestedEngine === "herdr" && herdrMode ? "herdr" : "zellij";
   const herdr = herdrMode ? new HerdrCoreRuntimeAdapter({ socketPath: herdrSocketPath, homePath, mode: herdrMode }) : undefined;
   const store = new TerminalWorkspaceStore({ homePath, newWorkspaceEngine });
+  // Herdr import (spec 2772 phase 3c): adopted spaces run on the owner's own cores.
+  const adoption = herdrAdoptionFromEnv(process.env, { store, homePath });
+  await adoption?.restore();
   // Next to the workspace state, private to the owner (spec 2706).
   const exits = new TerminalExitRecorder({ directory: join(homePath, "system", "terminal-workspaces", "exits") });
   // An unusable exit directory must not stop the service: commands then launch without it.
@@ -192,7 +198,10 @@ async function runInstalledRuntime(options: {
     store,
     exits,
     nativeHosts: createNativeTerminalHosts({ homePath, runtimeRoot: terminalRuntimeRoot }),
-    zellij: createEngineRoutingAdapter({ zellij, ...(herdr ? { herdr } : {}) }),
+    zellij: createEngineRoutingAdapter({
+      zellij, ...(herdr ? { herdr } : {}),
+      ...(adoption ? { herdrFor: (session: string) => adoption.herdrFor(session) } : {}),
+    }),
     ...resolveTerminalRuntimeLimits(process.env),
   });
   const engineStatus = createEngineStatusReporter({
@@ -203,7 +212,10 @@ async function runInstalledRuntime(options: {
       return ensureHerdrCore({ socketPath: herdrSocketPath, mode: herdrMode });
     },
   });
-  const agentStatus = createTerminalAgentStatusIndex({ homePath, store, ...(herdr ? { herdr } : {}) });
+  const agentStatus = createTerminalAgentStatusIndex({
+    homePath, store, ...(herdr ? { herdr } : {}),
+    ...(adoption ? { herdrFor: (session: string) => adoption.herdrFor(session) } : {}),
+  });
   const migration = herdr ? new TerminalEngineMigration({
     homePath, directory: migrationDirectory, seed: "/opt/matrix/bin/matrix-terminal-seed", env: runtimeEnvironment,
     store, runtime, herdr, zellij, requestedEngine,
@@ -246,10 +258,13 @@ async function runInstalledRuntime(options: {
       return screen ? [...screen.scrollback, ...screen.viewport] : null;
     },
   });
+  const herdrImport = herdrImportFromEnv(process.env, homedir());
   const server = new TerminalRuntimeSocketServer({
     socketPath,
     runtime,
     agentStatus,
+    ...(herdrImport ? { herdrImport } : {}),
+    ...(adoption ? { herdrAdoption: adoption } : {}),
     engineStatus: {
       async status() {
         const status = await engineStatus.status();

@@ -18,6 +18,7 @@ export async function readManagedCreditObservation(options: {
   fundingSummaryReader?: FundedAiFundingSummaryReader;
   now: () => Date;
   signal?: AbortSignal;
+  includeDailyCreditSpend?: boolean;
   serialize: <T>(operation: () => Promise<T>) => Promise<T>;
   generation: () => number;
 }): Promise<ProviderManagedCreditObservation> {
@@ -37,7 +38,7 @@ export async function readManagedCreditObservation(options: {
       return { generation: options.generation(), revision: config.revision, sourceId: config.gatewayPolicy?.accessSourceId ?? null };
     });
     signal.throwIfAborted();
-    const raw = await options.fundingSummaryReader!.getFundingSummary({ signal });
+    const raw = await options.fundingSummaryReader!.getFundingSummary({ signal, ...(options.includeDailyCreditSpend ? { includeDailyCreditSpend: true } : {}) });
     signal.throwIfAborted();
     const summary = raw.chatAvailability === undefined
       ? FundedAiRuntimeFundingSummaryResponseSchema.parse({ contractVersion: 1, ...raw })

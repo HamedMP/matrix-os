@@ -56,13 +56,18 @@ const PAGES: SettingsPage[] = [
   {
     id: "mcp", group: "ai", order: 2, label: "MCP & connectors", icon: icon(Server), keywords: ["mcps", "servers"],
     load: async () => {
-      const [{ default: McpServersSection }, { default: ExternalMcpApprovalsSection }] = await Promise.all([
-        import("../plugins/McpServersSection"), import("../plugins/ExternalMcpApprovalsSection"),
+      const [{ McpStatusPanel }, { default: McpServersSection }, { default: ExternalMcpApprovalsSection }, { default: DesktopMcpApprovals }, { McpEditRequestProvider }] = await Promise.all([
+        import("../plugins/McpStatusPanel"), import("../plugins/McpServersSection"), import("../plugins/ExternalMcpApprovalsSection"), import("./DesktopMcpApprovals"),
+        import("@matrix-os/ui/mcp-settings"),
       ]);
-      return function McpPage() { return <><McpServersSection /><ExternalMcpApprovalsSection /></>; };
+      // Figma 3g.19, as on Web: the Matrix MCP card (built-ins, status, failure cards) first; Approvals (owner policy)
+      // sits above the pending external writes.
+      return function McpPage() {
+        return <McpEditRequestProvider><McpStatusPanel /><McpServersSection /><DesktopMcpApprovals /><ExternalMcpApprovalsSection /></McpEditRequestProvider>;
+      };
     },
   },
-  { id: "skills", group: "ai", order: 3, label: "Skills", icon: icon(Sparkles), load: async () => (await import("../plugins/SkillsSection")).default },
+  // Skills isn't registered for the paid beta, as on Web (HIDDEN_SECTION_IDS rule on both hosts, lead).
   {
     id: "integrations", group: "connect", order: 0, label: "Connect apps", icon: icon(Blocks), keywords: ["services"],
     load: async () => {
@@ -79,7 +84,8 @@ const PAGES: SettingsPage[] = [
     id: "installed-apps", group: "workspace", order: 3, label: "Installed apps", icon: icon(AppWindow), flag: INSTALLED_APPS_FLAG,
     load: async () => (await import("./sections/InstalledAppsSection")).default,
   },
-  { id: "appearance", group: "interface", order: 0, label: "Appearance", icon: icon(Palette), load: async () => (await import("./sections/AppearanceSection")).default },
+  // t14m 3g.13: the shared Studio Appearance page; the classic section serves the flags-off Settings.
+  { id: "appearance", group: "interface", order: 0, label: "Appearance", icon: icon(Palette), load: async () => (await import("./sections/StudioAppearanceSection")).default },
   { id: "notifications", group: "interface", order: 1, label: "Notifications", icon: icon(Bell), load: async () => (await import("./sections/NotificationsSection")).default },
   { id: "shortcuts", group: "interface", order: 2, label: "Shortcuts", icon: icon(KeyboardIcon), load: async () => (await import("./sections/ShortcutsSection")).default },
   { id: "account", group: "account", order: 0, label: "Account", icon: icon(UserRound), keywords: ["sign out", "delete"], load: async () => (await import("./sections/AccountStudioPage")).default },

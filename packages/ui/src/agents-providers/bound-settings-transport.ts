@@ -1,8 +1,12 @@
 import { FUNDED_AI_READINESS_TIMEOUTS, ProviderManagedCreditObservationSchema, ProviderSettingsMutationResponseSchema,
   ProviderSettingsMutationSchema, ProviderSettingsSnapshotSchema, type ProviderManagedCreditObservation,
-  type ProviderSettingsMutation, type ProviderSettingsMutationResponse, type ProviderSettingsSnapshot } from "@matrix-os/contracts";
+  type ProviderSettingsMutation, type ProviderSettingsMutationResponse, type ProviderSettingsSnapshot,
+  ProviderDiscoveredHarnessIdSchema, ProviderHarnessPathInputSchema } from "@matrix-os/contracts";
+import { z } from "zod/v4";
+
+type ProviderHarnessPathInput = z.infer<typeof ProviderHarnessPathInputSchema>;
 import type { ComputerBinding } from "../computers/computer-binding.js";
-import { providerSettingsSnapshotPath, providerSettingsManagedCreditPath, providerSettingsActionsPath } from "../provider-projection-paths.js";
+import { managedCreditReadPath, providerSettingsSnapshotPath, providerSettingsManagedCreditPath, providerSettingsActionsPath } from "../provider-projection-paths.js";
 import { ProviderSettingsTransportError } from "./provider-settings-controller.js";
 export { ProviderSettingsTransportError } from "./provider-settings-controller.js";
 
@@ -11,10 +15,14 @@ const MAX_MUTATION_BYTES = 64 * 1024;
 const REQUEST_TIMEOUT_MS = 10_000;
 
 export interface ValidatedSettingsTransport {
-  getManagedCredit(signal?: AbortSignal): Promise<ProviderManagedCreditObservation>;
-  getSnapshot(signal?: AbortSignal, options?: { refresh?: boolean }): Promise<ProviderSettingsSnapshot>;
+  getManagedCredit(signal?: AbortSignal, includeDailyCreditSpend?: boolean): Promise<ProviderManagedCreditObservation>;
+  getSnapshot(signal?: AbortSignal, options?: { refresh?: boolean; harnessDiscovery?: boolean }): Promise<ProviderSettingsSnapshot>;
   mutate(mutation: ProviderSettingsMutation, signal?: AbortSignal): Promise<ProviderSettingsMutationResponse>;
+  /** WS-15 93.7: owner path override for a discovered harness (null clears it). */
+  setHarnessPath?(id: string, input: ProviderHarnessPathInput, signal?: AbortSignal): Promise<{ revision: number }>;
 }
+
+const HarnessPathResultSchema = z.object({ revision: z.number().int().nonnegative() });
 
 function requestSignal(signal?: AbortSignal, timeoutMs = REQUEST_TIMEOUT_MS): AbortSignal {
   const timeout = AbortSignal.timeout(timeoutMs);
@@ -60,7 +68,7 @@ export async function boundedProviderSettingsJson(response: Response, maxBytes =
 
 export async function readProviderSettingsResponse(response: Response, path: string): Promise<unknown> {
   if (!response.ok) {
-    if (path === providerSettingsManagedCreditPath) {
+    if (path.split("?", 1)[0] === providerSettingsManagedCreditPath) {
       const code = response.status === 404 || response.status === 405 ? "managed_credit_unsupported"
         : response.status === 401 || response.status === 403 ? "managed_credit_unauthorized" : null;
       if (code) {
@@ -88,13 +96,13 @@ export async function readProviderSettingsResponse(response: Response, path: str
     }
     throw new ProviderSettingsTransportError("unavailable");
   }
-  return await boundedProviderSettingsJson(response, path === providerSettingsManagedCreditPath ? 16 * 1024 : MAX_RESPONSE_BYTES);
+  return await boundedProviderSettingsJson(response, path.split("?", 1)[0] === providerSettingsManagedCreditPath ? 16 * 1024 : MAX_RESPONSE_BYTES);
 }
 
 export function validatedSettingsTransport(read: (path: string, init: RequestInit) => Promise<unknown>, onMutation?: () => void): ValidatedSettingsTransport {
   return {
-    async getManagedCredit(signal) {
-      const value = await read(providerSettingsManagedCreditPath, {
+    async getManagedCredit(signal, includeDailyCreditSpend = false) {
+      const value = await read(managedCreditReadPath(includeDailyCreditSpend), {
         cache: "no-store", headers: { Accept: "application/json" }, signal: requestSignal(signal),
       });
       const parsed = ProviderManagedCreditObservationSchema.safeParse(value);
@@ -102,7 +110,7 @@ export function validatedSettingsTransport(read: (path: string, init: RequestIni
       return parsed.data;
     },
     async getSnapshot(signal, options = {}) {
-      const value = await read(providerSettingsSnapshotPath(options.refresh), {
+      const value = await read(providerSettingsSnapshotPath(options.refresh, options.harnessDiscovery), {
         cache: "no-store",
         headers: { Accept: "application/json" },
         signal: requestSignal(signal, FUNDED_AI_READINESS_TIMEOUTS.rendererRequestMs),
@@ -130,13 +138,34 @@ export function validatedSettingsTransport(read: (path: string, init: RequestIni
       onMutation?.();
       return parsed.data;
     },
+    async setHarnessPath(id, input, signal) {
+      const harness = ProviderDiscoveredHarnessIdSchema.safeParse(id);
+      const body = ProviderHarnessPathInputSchema.safeParse(input);
+      if (!harness.success || !body.success) throw new ProviderSettingsTransportError("invalid_request");
+      const value = await read(`/api/ai/provider-settings/harnesses/${encodeURIComponent(harness.data)}/path`, {
+        method: "PUT", cache: "no-store", headers: { Accept: "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify(body.data), signal: requestSignal(signal),
+      });
+      const parsed = HarnessPathResultSchema.safeParse(value);
+      if (!parsed.success) throw new ProviderSettingsTransportError("invalid_response");
+      onMutation?.();
+      return parsed.data;
+    },
   };
+}
+
+/**
+ * Adds harness discovery (WS-15; it probes the computer's CLIs) to snapshot reads while `flag.current` is set, i.e.
+ * while All harnesses (93.7) is open (lead #24e), so ordinary Settings visits never probe.
+ */
+export function withHarnessDiscovery<T extends ValidatedSettingsTransport>(transport: T, flag: { readonly current: boolean }): T {
+  return { ...transport, getSnapshot: (signal, options = {}) => transport.getSnapshot(signal, { ...options, harnessDiscovery: flag.current }) };
 }
 
 export function createBoundProviderSettingsTransport(binding: ComputerBinding, onMutation?: () => void): ValidatedSettingsTransport {
   return validatedSettingsTransport(async (path, init) => {
     try {
-      const response = await binding.request(path, { method: init.method === "POST" ? "POST" : "GET",
+      const response = await binding.request(path, { method: init.method === "POST" || init.method === "PUT" ? init.method : "GET",
         timeoutMs: path.startsWith("/api/ai/provider-settings?") ? FUNDED_AI_READINESS_TIMEOUTS.rendererRequestMs : REQUEST_TIMEOUT_MS,
         signal: init.signal ?? undefined, body: typeof init.body === "string" ? JSON.parse(init.body) : undefined });
       const result = await readProviderSettingsResponse(response, path);

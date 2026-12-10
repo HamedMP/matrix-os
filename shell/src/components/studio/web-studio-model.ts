@@ -1,6 +1,7 @@
-import { tabSurfaceMeta, type TreeChat, type TreeComputer, type TreeSession, type TabView } from "@matrix-os/ui/studio";
+import { relativeAge, tabSurfaceMeta, type TreeChat, type TreeComputer, type TreeSession, type TabView } from "@matrix-os/ui/studio";
 import { isStudioBuiltinPath, type StudioTabKind, type StudioTabRef } from "@matrix-os/contracts/studio";
 import type { AppWindow } from "@/hooks/useWindowManager";
+import { chatRowStudioStatus, type ChatNavigationRecord } from "@matrix-os/ui";
 
 /** Web windows keep only a path; the last ref opened per built-in path keeps its instance (D68 scope chip). */
 const MAX_REMEMBERED_REFS = 64;
@@ -52,7 +53,24 @@ export function webCurrentComputer(input: WebComputerInput): TreeComputer {
   };
 }
 
-export function webChats(conversations: ReadonlyArray<{ id: string; preview: string; updatedAt: number }>, limit = 50): TreeChat[] {
+/**
+ * Sidebar slice 1b: `updatedAt` lets the sidebar drop Idle/Done chats older than 7 days and shelve old ones as idle.
+ * With `computerId`, each row names the computer that owns it, so its row menu (L10.1) acts on that computer only.
+ */
+export function webChats(conversations: ReadonlyArray<{ id: string; preview: string; updatedAt: number; canonicalRecord?: ChatNavigationRecord }>, limit = 50, now = Date.now(), computerId?: string): Array<TreeChat & { updatedAt?: string; lastReplyAt?: string | null }> {
   return [...conversations].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit)
-    .map((c) => ({ id: c.id, title: c.preview.trim().slice(0, 80) || "New chat", status: "idle" as const }));
+    .map((c) => {
+      const updatedAt = Number.isFinite(c.updatedAt) && Math.abs(c.updatedAt) <= 8.64e15 ? new Date(c.updatedAt).toISOString() : undefined;
+      // Figma 3b.2: each chat row shows how long ago it changed ("1h").
+      const meta = updatedAt ? relativeAge(updatedAt, now) : undefined;
+      // Figma 3b.2: the row's status (needs you, working, done, failed) from the chat record, idle without one.
+      const status = c.canonicalRecord ? chatRowStudioStatus(c.canonicalRecord, c.canonicalRecord.readState) : "idle";
+      // Until-reply snoozes wake on the agent's reply, never on the owner's activity (WS-5): the gateway's reply time.
+      const lastReplyAt = c.canonicalRecord?.lastReplyAt;
+      return {
+        id: c.id, title: c.preview.trim().slice(0, 80) || "New chat", status, ...(meta ? { meta } : {}), ...(updatedAt ? { updatedAt } : {}),
+        ...(lastReplyAt !== undefined ? { lastReplyAt } : {}),
+        ...(computerId ? { ref: { kind: "chat" as const, computerId, chatId: c.id } } : {}),
+      };
+    });
 }

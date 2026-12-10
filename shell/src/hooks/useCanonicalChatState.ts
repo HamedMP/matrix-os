@@ -1,5 +1,5 @@
 "use client";
-import { planAwaitingApproval, type CanonicalChatClientAdmission } from "@matrix-os/ui";
+import { chatReplyRuns, planAwaitingApproval, type CanonicalChatClientAdmission } from "@matrix-os/ui";
 import { randomUUID } from "@matrix-os/ui/random-uuid";
 import { createCanonicalChatRowActions } from "@/lib/canonical-chat-client";
 import { browserPermissionRequest, canonicalChatFileScope, type BrowserPermissionChoice } from "@matrix-os/contracts";
@@ -501,6 +501,20 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     };
   }, [activeChatId, Boolean(detail?.record.activeRun), eventConnectionState, loadDetail]);
 
+  /** Moves a queued turn into the Chat's active run when that run takes same-run steering; throws if refused. */
+  const steerQueuedIntoActiveRun = useCallback(async (chatId: string, queuedTurnId: string) => {
+    const current = detailRef.current;
+    const activeRun = current?.record.activeRun;
+    const run = activeRun ? current?.runs.find((candidate) => candidate.id === activeRun.runId) : undefined;
+    if (current?.record.chat.id !== chatId || !activeRun || run?.capabilitySnapshot.steering !== "same_run") return false;
+    await client.steerQueuedTurn(chatId, activeRun.runId, queuedTurnId, {
+      clientRequestId: requestId(), baseRevision: current.record.chat.revision, expectedTurnId: activeRun.turnId,
+    });
+    if (!isCurrent() || activeChatIdRef.current !== chatId) return false;
+    await loadDetail(chatId);
+    return isCurrent();
+  }, [client, isCurrent, loadDetail]);
+
   const submitMessage = useCallback(async (
     text: string,
     files?: Array<{ name: string; type: string; data: string }>,
@@ -625,7 +639,8 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
           ...(options.replyToMessageId ? { replyTo: { messageId: options.replyToMessageId } } : {}),
         };
         const requestScope = record.chat.id;
-        let operation = record.activeRun && (options.resources?.length || projectSkillProjectId) ? "queue" as const : "send" as const;
+        // Anything sent while a run is active waits behind it (Figma 5.12), as on Electron Desktop.
+        let operation = record.activeRun ? "queue" as const : "send" as const;
         {
           const { clientRequestId: _generatedId, baseRevision: _revision, ...semanticInput } = input;
           const attempt = mentionRequests.resolve(authority.summaryClient ?? client, requestScope, semanticInput, operation, draftRequestId ?? options.clientRequestId);
@@ -645,6 +660,15 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
             setDetail(next);
           }
           await loadDetail(record.chat.id);
+          if (options.steerActiveRun && !queued.alreadyClaimed && isCurrent()) {
+            // The turn is admitted either way: a refused steer leaves it queued after this turn.
+            try { await steerQueuedIntoActiveRun(record.chat.id, queued.queuedTurn.id); }
+            catch (error: unknown) {
+              if (!isCurrent()) return false;
+              console.warn("[canonical-chat] Steering the queued message failed:", error instanceof Error ? error.name : "UnknownError");
+              if (activeChatIdRef.current === record.chat.id) setSafeError("The run could not be steered. Your message is queued.");
+            }
+          }
           return isCurrent();
         }
         const submittedDraft = composerDraftSequence.current;
@@ -714,7 +738,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
       submittingRef.current = false;
       setSubmitting(false);
     });
-  }, [activeChatId, client, eventSource, loadDetail, loadList, mentionRequests, setActiveChatId, isCurrent, authority.summaryClient, admissions, navigationIdentity, draftProjectId]);
+  }, [activeChatId, client, eventSource, loadDetail, loadList, mentionRequests, setActiveChatId, isCurrent, authority.summaryClient, admissions, navigationIdentity, draftProjectId, steerQueuedIntoActiveRun]);
 
   const cancelQueuedTurn = useCallback(async (queuedTurnId: string) => {
     if (!isCurrent()) return false;
@@ -735,25 +759,16 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
   }, [activeChatId, client, loadDetail, isCurrent]);
 
   const steerQueuedTurn = useCallback(async (queuedTurnId: string) => {
-    if (!isCurrent()) return false;
-    const current = detailRef.current;
-    const activeRun = current?.record.activeRun;
-    const run = activeRun ? current?.runs.find((candidate) => candidate.id === activeRun.runId) : undefined;
-    if (!activeChatId || current?.record.chat.id !== activeChatId || !activeRun || run?.capabilitySnapshot.steering !== "same_run") return false;
+    if (!isCurrent() || !activeChatId) return false;
     try {
-      await client.steerQueuedTurn(activeChatId, activeRun.runId, queuedTurnId, {
-        clientRequestId: requestId(), baseRevision: current.record.chat.revision, expectedTurnId: activeRun.turnId,
-      });
-      if (!isCurrent() || activeChatIdRef.current !== activeChatId) return false;
-      await loadDetail(activeChatId);
-      return isCurrent();
+      return await steerQueuedIntoActiveRun(activeChatId, queuedTurnId);
     } catch (error: unknown) {
       if (!isCurrent()) return false;
       // The queue panel shows the failure next to the row; a page-level error would repeat it.
       console.warn("[canonical-chat] Queue steering failed:", error instanceof Error ? error.name : "UnknownError");
       return false;
     }
-  }, [activeChatId, client, loadDetail, isCurrent]);
+  }, [activeChatId, steerQueuedIntoActiveRun, isCurrent]);
 
   const newChat = useCallback(async (projectId?: string) => {
     if (!isCurrent()) return;
@@ -1155,6 +1170,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
   }, [client, setRecords, isCurrent, rememberReadState]);
 
   const selectedDetail = sameAuthority && detail?.record.chat.id === activeChatId ? detail : null;
+  const replyRuns = useMemo(() => chatReplyRuns(selectedDetail), [selectedDetail]);
   const messages = canonicalTranscriptWithPendingSend({ detail: selectedDetail, activeChatId, draftSession,
     pending: sameAuthority && pendingSend?.identity === navigationIdentity ? pendingSend : null,
     collaborationViewOpen: Boolean(selectedCollaborationView) });
@@ -1226,6 +1242,8 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
       chatId: selectedDetail.record.chat.id, currentSelection: selectedDetail.record.chat.currentSelection, runs: selectedDetail.runs,
     }) : undefined,
     boundProviderInstanceId: selectedDetail?.record.providerBinding?.instanceId,
+    boundProviderDriverKind: selectedDetail?.record.providerBinding?.driverKind,
+    replyRuns,
     conversations: records.map(conversationMeta),
     navigationFresh:navigation.fresh,
     navigationTruncated:navigation.truncated,

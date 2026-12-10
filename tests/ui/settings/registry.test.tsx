@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   SETTINGS_GROUPS,
@@ -8,11 +8,14 @@ import {
   SETTINGS_REGISTRY_CAP,
   SettingsEmptyCard,
   SettingsFrame,
+  SettingsPageArea,
   registerSettingsPage,
   resolveSettingsSectionId,
   settingsPages,
   visibleSettingsPages,
   type SettingsPage,
+  type SettingsPageProps,
+  useSettingsSubpage,
 } from "../../../packages/ui/src/settings/index.js";
 
 afterEach(() => {
@@ -121,6 +124,23 @@ describe("SettingsFrame", () => {
     expect(screen.getByText("Settings").closest("header")?.textContent).toContain("AI usage");
   });
 
+  // Integration lead (87.3 call A): a page can send the owner to another page, so the header and nav move with
+  // it instead of the page drawing a second location (Add a computer > "Your computers" opens Computers).
+  it("lets a page open another Settings page through the frame and a host-controlled page area", async () => {
+    const Linking = ({ onNavigate }: SettingsPageProps) => <button type="button" onClick={() => onNavigate?.("runtime")}>Open computers</button>;
+    registerSettingsPage(page("add-computer", { group: "workspace", label: "Add a computer", load: async () => Linking }));
+    registerSettingsPage(page("runtime", { group: "workspace", label: "Computers" }));
+    const onNavigate = vi.fn();
+    const { unmount } = render(<SettingsFrame activeId="add-computer" onNavigate={onNavigate} context={{}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open computers" }));
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith("runtime");
+    unmount();
+    const hostNavigate = vi.fn();
+    render(<SettingsPageArea activeId="add-computer" onNavigate={hostNavigate} context={{}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open computers" }));
+    expect(hostNavigate).toHaveBeenCalledExactlyOnceWith("runtime");
+  });
+
   it("prefetches a page's load() on hover and focus, once", async () => {
     const load = vi.fn(async () => function Later() { return <p>later page</p>; });
     registerSettingsPage(page("agents-providers"));
@@ -205,5 +225,29 @@ describe("SettingsEmptyCard", () => {
     expect(screen.getByText("No skills yet")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Add a skill" }));
     expect(onAction).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Lead qa19 (Figma 93.7 3512:248904 'Settings / Harnesses'): a page's sub-view names itself in the frame's
+// breadcrumb, and the breadcrumb is the way back. Faults: the parent page's name shown on a sub-view; no way back
+// once the body's back pill is gone; a stale sub-view crumb after leaving it.
+describe("Settings sub-view breadcrumb", () => {
+  it("shows the page's sub-view in the breadcrumb, goes back from it and clears it", async () => {
+    const onBack = vi.fn();
+    function SubPage() {
+      const [open, setOpen] = React.useState(true);
+      useSettingsSubpage(open ? { label: "Harnesses", onBack: () => { onBack(); setOpen(false); } } : null);
+      return <p>{open ? "sub view" : "main view"}</p>;
+    }
+    registerSettingsPage(page("agents-providers", { label: "Agents & providers", load: async () => SubPage }));
+    render(<SettingsPageArea activeId="agents-providers" context={{}} />);
+    await screen.findByText("sub view", {}, { timeout: 5000 });
+    // The sub-view announces itself in an effect after the lazily loaded page mounts.
+    await waitFor(() => expect(screen.getByRole("banner").textContent).toBe("Settings / Harnesses"), { timeout: 5000 });
+    const crumb = screen.getByRole("banner");
+    fireEvent.click(within(crumb).getByRole("button", { name: "Back to Agents & providers" }));
+    expect(onBack).toHaveBeenCalledOnce();
+    await screen.findByText("main view", {}, { timeout: 5000 });
+    await waitFor(() => expect(screen.getByRole("banner").textContent).toBe("Settings / Agents & providers"));
   });
 });

@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { Plus, Search } from "lucide-react";
+import { useMemo, useState, type KeyboardEvent } from "react";
+import { Laptop, Plus, Search, Server } from "lucide-react";
 import { isNeedsYou, type ActivityInboxItem, type AgentNode } from "@matrix-os/contracts/agents-orchestration";
 import { Button } from "../Button.js";
 import { AgentMark } from "../studio/primitives/AgentMark.js";
@@ -37,7 +37,7 @@ function questionFor(computer: ComputerInboxState, node: AgentNode): ActivityInb
     && item.target.workspaceId === node.workspaceId && item.target.tabId === node.tabId) ?? null;
 }
 
-function Question({ store, computer, node, item, onOpen }: { store: AgentsInboxStore; computer: ComputerInboxState; node: AgentNode; item: ActivityInboxItem; onOpen: InboxOpenHandler }) {
+function Question({ store, computer, node, item, onOpen, jumpKey }: { store: AgentsInboxStore; computer: ComputerInboxState; node: AgentNode; item: ActivityInboxItem; onOpen: InboxOpenHandler; /** ⌘J label on the first waiting agent's Jump. */ jumpKey?: string }) {
   const [reply, setReply] = useState("");
   const [state, setState] = useState<"idle" | "sending" | "sent" | "failed">("idle");
   const approval = approvalFor(store, { item, computerId: computer.computerId, computerName: computer.name }, "swarm");
@@ -57,14 +57,15 @@ function Question({ store, computer, node, item, onOpen }: { store: AgentsInboxS
     }
   }
   return <div role="group" aria-label={`${node.name} needs you`} className="agents-swarm-question">
-    <p>{item.preview ?? item.title}</p>
+    {/* An approval card already shows its command (Figma 5.2); the line is for questions. */}
+    {approval ? null : <p>{item.preview ?? item.title}</p>}
     <div className="agents-swarm-question-actions">
       {approval}
       <input aria-label={`Reply to ${node.name}`} className="agents-swarm-reply" value={reply} maxLength={4000} disabled={state === "sending"}
         placeholder={state === "sent" ? "Sent · it reads your reply in its terminal" : `Reply to ${node.harness ?? node.name}…`}
         onChange={(event) => { setReply(event.target.value); if (state !== "idle") setState("idle"); }}
         onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void send(); } }} />
-      <Button tone="studio" size="sm" variant="ghost" aria-label={`Jump to ${node.name}`} onClick={open}>Jump</Button>
+      <Button tone="studio" size="sm" variant="ghost" aria-label={`Jump to ${node.name}`} onClick={open}>Jump{jumpKey ? <kbd className="agents-swarm-kbd">{jumpKey}</kbd> : null}</Button>
     </div>
     {state === "failed" ? <p role="alert" className="agents-swarm-error">Couldn't send the reply. Try again.</p> : null}
   </div>;
@@ -94,8 +95,17 @@ export function SwarmOverview({ store, onOpen, onNewTask }: { store: AgentsInbox
   const projectKey = JSON.stringify(computers.filter((computer) => Object.keys(computer.nodes).length).map((computer) =>
     [computer.computerId, [...new Set(Object.values(computer.nodes).map((node) => node.workspaceId))].sort()]));
   const { projects } = useRunningProjects(store, projectKey);
+  // Figma 5.2: ⌘J (Ctrl+J off macOS) jumps to the first agent waiting on you, while focus is in Swarm.
+  const firstWaiting = visible.find((row) => row.attention === "needs_you");
+  const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+  function onKeyDown(event: KeyboardEvent) {
+    if (!firstWaiting || event.key.toLowerCase() !== "j" || !(mac ? event.metaKey : event.ctrlKey) || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const { computer, node } = firstWaiting;
+    onOpen({ kind: "terminal", workspaceId: node.workspaceId, tabId: node.tabId }, { computerId: computer.computerId });
+  }
 
-  return <section aria-label="Swarm" className="agents-swarm">
+  return <section aria-label="Swarm" className="agents-swarm" onKeyDown={onKeyDown}>
     <header className="agents-swarm-head">
       <h2>Swarm</h2>
       <span className="agents-swarm-meta">{all.length} {all.length === 1 ? "agent" : "agents"} · {computerCount} {computerCount === 1 ? "computer" : "computers"}</span>
@@ -113,7 +123,8 @@ export function SwarmOverview({ store, onOpen, onNewTask }: { store: AgentsInbox
       const rows = visible.filter((row) => row.computer.computerId === computer.computerId);
       if (rows.length === 0) return null;
       return <section key={computer.computerId} aria-label={computer.name} className="agents-swarm-group">
-        <h3 className="agents-swarm-group-head"><span>{computer.name}</span>
+        <h3 className="agents-swarm-group-head">{/mac|laptop|local/i.test(`${computer.computerId} ${computer.name}`)
+          ? <Laptop aria-hidden size={16} /> : <Server aria-hidden size={16} />}<span>{computer.name}</span>
           <span className="agents-swarm-group-detail">{connectionDetail(computer)}</span>
           <small>{rows.length} {rows.length === 1 ? "agent" : "agents"}</small></h3>
         <ul>
@@ -129,7 +140,8 @@ export function SwarmOverview({ store, onOpen, onNewTask }: { store: AgentsInbox
                 <span className="agents-swarm-age">{formatAge(node.lastProgressAt, now)}</span>
                 <Pill tone={PILL[attention].tone}>{PILL[attention].label}</Pill>
               </button>
-              {item ? <Question store={store} computer={computer} node={node} item={item} onOpen={onOpen} /> : null}
+              {item ? <Question store={store} computer={computer} node={node} item={item} onOpen={onOpen}
+                jumpKey={firstWaiting?.node === node ? (mac ? "⌘J" : "Ctrl+J") : undefined} /> : null}
             </li>;
           })}
         </ul>

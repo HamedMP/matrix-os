@@ -6,6 +6,7 @@ const ROWS: HarnessCatalogRow[] = [
   { id: "codex", name: "Codex", mark: { harness: "codex" }, discovery: { state: "found", version: "0.68", pathLabel: "/opt/homebrew/bin" }, models: { state: "live", count: 9 }, status: "Ready" },
   { id: "opencode", name: "OpenCode", mark: { harness: "opencode" }, discovery: { state: "found", version: "1.0.2", pathLabel: "~/.opencode/bin" }, models: { state: "live", count: 41 }, status: "Ready" },
   { id: "pi", name: "Pi", mark: { harness: "pi" }, discovery: { state: "found", version: "0.9.1", pathLabel: "npm global" }, models: { state: "live", count: 23 }, status: "Ready" },
+  { id: "antigravity", name: "Antigravity", mark: { agent: "antigravity" }, discovery: { state: "found", version: "1.11", pathLabel: "/usr/local/bin" }, models: { state: "live", count: 5 }, status: "Ready" },
   { id: "cursor", name: "Cursor", mark: { letter: "C" }, discovery: { state: "found", version: "1.7", pathLabel: "/usr/local/bin" }, models: { state: "live", count: 12 }, status: "Sign in" },
   { id: "kiro", name: "Kiro", mark: { letter: "K" }, discovery: { state: "not_found_on_path" }, models: { state: "unknown" }, status: "Not found" },
   { id: "fx", name: "Fx", mark: { letter: "F" }, discovery: { state: "found", version: "0.4", pathLabel: "~/bin" }, models: { state: "discovering" }, status: "Discovering" },

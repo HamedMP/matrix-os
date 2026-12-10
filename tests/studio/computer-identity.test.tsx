@@ -43,6 +43,18 @@ describe("status bar computer marks", () => {
     render(<FleetStatus health={{ ...health, text: "Main computer" } as never} marks={marks.slice(0, 1)} />);
     expect(screen.getByText("Main computer").closest(".st-status-item")).not.toHaveTextContent("🐇");
   });
+
+  // Figma section 89 (3435:237907): one computer reads its name with its kind's icon (a cloud for a Matrix computer),
+  // then the active tab's branch. Fault: the stack/server icon for one computer, the branch missing.
+  it("one computer shows its kind icon, then the active tab's branch", async () => {
+    const { FleetStatus, STUDIO_COMPUTER_ICONS } = await import("@matrix-os/ui/studio");
+    const health = { tone: "ok" as const, text: "Main computer", reconnecting: 0, offline: 0, total: 1, healthy: true, kind: "matrix" as const };
+    const { container } = render(<FleetStatus health={health} branch="fix-ci" />);
+    const item = screen.getByText("Main computer").closest(".st-status-item")!;
+    const cloud = render(<STUDIO_COMPUTER_ICONS.matrix />).container.querySelector("svg")!;
+    expect(item.querySelector("svg")?.getAttribute("class")).toBe(cloud.getAttribute("class"));
+    expect(container).toHaveTextContent("fix-ci");
+  });
 });
 
 describe("sidebar computer marks", () => {
@@ -86,5 +98,39 @@ describe("tab computer marks", () => {
     expect(screen.getByRole("tab", { name: /Terminal/ })).not.toHaveTextContent("🐇");
     expect(screen.getByRole("tab", { name: /Terminal/ })).not.toHaveTextContent("Main computer");
     expect(screen.getByRole("tab", { name: /Terminal/ }).closest(".st-tab")).not.toHaveAttribute("data-accent");
+  });
+});
+
+// Hamed (2026-12-10): the marks "don't look great". Figma Studio/Computer mark `3431:237118` and the Icon and
+// color picker `3433:237374` define the glyph, tile and lists; these keep the shipped code to them.
+describe("computer mark matches Figma section 89", () => {
+  it("offers the picker's 24 emoji and 16 icons, in Figma's order", async () => {
+    const { COMPUTER_ICONS } = await import("@matrix-os/ui/studio");
+    expect(COMPUTER_EMOJI).toHaveLength(24);
+    expect(COMPUTER_EMOJI.slice(-3)).toEqual(["🚀", "🌙", "🧊"]);
+    expect(COMPUTER_ICONS).toEqual(["cloud", "laptop", "server", "monitor", "cpu", "hard-drive", "box", "globe",
+      "rabbit", "brain", "zap", "flame", "house", "building-2", "package", "terminal"]);
+  });
+
+  it("draws an icon identity as its Lucide glyph and an emoji identity as its emoji", async () => {
+    const { ComputerMark } = await import("@matrix-os/ui/studio");
+    render(<><ComputerMark identity={{ color: "brown", emoji: "🐙", icon: "server" }} label="build-server" />
+      <ComputerMark identity={{ color: "violet", emoji: "🐇" }} label="Main computer" /></>);
+    const icon = screen.getByRole("img", { name: "build-server" });
+    expect(icon).toHaveAttribute("data-style", "icon");
+    expect(icon.querySelector("svg")).not.toBeNull();
+    expect(icon.textContent).toBe("");
+    expect(screen.getByRole("img", { name: "Main computer" })).toHaveTextContent("🐇");
+  });
+
+  it("ships Figma's glyph sizes and solid accent border, and dims an offline row's mark", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const { resolve } = await import("node:path");
+    const css = await readFile(resolve(process.cwd(), "packages/ui/src/studio/studio.css"), "utf8");
+    const rule = (selector: string) => css.match(new RegExp(`${selector.replace(/[[\]().]/g, "\\$&")}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
+    expect(rule(".st-computer-mark")).toMatch(/border:\s*1px solid var\(--st-computer-accent\)/);
+    expect(rule('.st-computer-mark[data-size="sm"]')).toMatch(/font-size:\s*11px/);
+    expect(rule('.st-computer-mark[data-size="lg"]')).toMatch(/font-size:\s*17px/);
+    expect(rule('[data-dim="true"] > .st-computer-mark')).toMatch(/opacity:\s*0?\.5/);
   });
 });

@@ -1,11 +1,16 @@
 "use client";
 
-import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { ComputerBindingContext, computerBindingKey, useComputerBinding, useComputerClient, type ComputerBinding } from "@matrix-os/ui/computers";
-import { providerTerminalTarget, webProviderSettingsIdentityKey, type OpenSettingsTerminal } from "@/lib/provider-settings-identity";
-import { AgentsProvidersView, sessionProviderSettingsSnapshotCache, useProviderSettingsController, type AgentsProvidersViewProps } from "@matrix-os/ui";
+import { providerTerminalTarget, type OpenSettingsTerminal } from "@/lib/provider-settings-identity";
+import { AgentsProvidersView, computerCardId, computerCardName, createHarnessHomeClient, isHostedMainComputer, sessionProviderSettingsSnapshotCache, setHarnessPathAndRefresh, ThisComputerCard,
+  useProviderSettingsController, type AgentsProvidersViewProps } from "@matrix-os/ui";
+import { createPrivateNetworkClient } from "@matrix-os/ui/private-network";
+import { withHarnessDiscovery } from "@matrix-os/ui/provider-settings-transport";
+import { createShellTransport } from "./PrivateNetworkSection";
 import { WebChatUsageSettings } from "./ChatUsageSettings";
 import { getGatewayUrl } from "@/lib/gateway";
+import { subscribeToNavigation, useGatewayUrl } from "@/lib/use-gateway-url";
 import { openProviderAuthorizationPath } from "@/lib/provider-browser-action";
 import { createBoundWebProviderSettingsTransport, createProviderSettingsTransport, openWebProviderAgentSetup, type ProviderSettingsTransport } from "@/lib/provider-settings-transport";
 import { currentAiCreditRuntimeSlot, openWebAiCreditCheckout } from "@/lib/ai-credit-checkout";
@@ -44,14 +49,21 @@ function ConnectedAgentSection({ onOpenTerminal, studioRoutes, studioAccounts, a
 }) {
   const chat = useChatContext();
   const computer = useSettingsComputer();
+  const gatewayUrl = useGatewayUrl();
+  const routeRuntimeSlot = useSyncExternalStore(subscribeToNavigation, currentAiCreditRuntimeSlot, currentAiCreditRuntimeSlot);
   const mountedGateway = studioRoutes ? computer?.gatewayUrl ?? chat?.gatewayUrl : undefined;
   const mountedAuthority = mountedGateway ? chat?.isCurrentAuthority : undefined;
-  const identityKey = mountedGateway ?? getGatewayUrl();
-  const runtimeSlot = computer?.runtimeSlot ?? mountedGateway?.match(/\/~runtime\/([^/]+)$/)?.[1] ?? currentAiCreditRuntimeSlot();
+  const identityKey = mountedGateway ?? gatewayUrl;
+  const runtimeSlot = computer?.runtimeSlot ?? mountedGateway?.match(/\/~runtime\/([^/]+)$/)?.[1] ?? routeRuntimeSlot;
   const isCurrent = useCallback(() => !binding?.signal.aborted && (mountedAuthority ? mountedAuthority()
     : getGatewayUrl() === identityKey && currentAiCreditRuntimeSlot() === runtimeSlot), [identityKey, mountedAuthority, runtimeSlot, binding]);
   const fetcher = computer?.fetch;
-  const transport = useMemo(() => boundClient ?? createProviderSettingsTransport({ gatewayUrl: identityKey, fetcher }), [identityKey, fetcher, boundClient]);
+  // Lead #24e: harness discovery (CLI probes) only while All harnesses is open.
+  const harnessDiscovery = useRef(false);
+  const transport = useMemo(() => boundClient ? withHarnessDiscovery(boundClient, harnessDiscovery)
+    : createProviderSettingsTransport({ gatewayUrl: identityKey, fetcher }), [identityKey, fetcher, boundClient]);
+  const privateNetwork = useMemo(() => createPrivateNetworkClient(createShellTransport(identityKey)), [identityKey]);
+  const harnessHome = useMemo(() => (binding ? createHarnessHomeClient(binding) : null), [binding]);
   const openTerminal = (sessionId: string) => {
     if (!onOpenTerminal || !isCurrent()) return;
     const target = mountedGateway && providerTerminalTarget(mountedGateway);
@@ -94,10 +106,10 @@ function ConnectedAgentSection({ onOpenTerminal, studioRoutes, studioAccounts, a
     });
   }, [computer, isCurrent, runtimeSlot]);
   const controller = useProviderSettingsController({
-    identityKey: binding ? computerBindingKey(binding) : mountedGateway ? JSON.stringify([identityKey, runtimeSlot, chat?.authorityKey]) : webProviderSettingsIdentityKey(),
+    identityKey: binding ? computerBindingKey(binding) : mountedGateway ? JSON.stringify([identityKey, runtimeSlot, chat?.authorityKey]) : `${gatewayUrl}:${routeRuntimeSlot}`,
     automaticCreditRefreshEnabled,
     progressiveDiscovery: studioRoutes === true,
-    automaticNativeAuthRefreshEnabled: automaticCreditRefreshEnabled,
+    automaticNativeAuthRefreshEnabled: studioRoutes === true || automaticCreditRefreshEnabled,
     transport,
     onCatalogChanged,
     snapshotCache: sessionProviderSettingsSnapshotCache,
@@ -136,6 +148,10 @@ function ConnectedAgentSection({ onOpenTerminal, studioRoutes, studioAccounts, a
         studioRoutes={studioRoutes}
         studioAccounts={studioAccounts}
         studioDefaults={studioRoutes && <Suspense fallback={null}><WebChatDefaults key={controller.capabilityRefreshRevision} /></Suspense>}
+        studioComputer={studioRoutes && <ThisComputerCard key={identityKey} privateNetwork={privateNetwork} harnessHome={harnessHome}
+          hosted={isHostedMainComputer({ local: binding?.kind === "local-node", runtimeSlot })}
+          computerId={computerCardId({ local: binding?.kind === "local-node", runtimeSlot })}
+          name={computerCardName({ local: binding?.kind === "local-node", runtimeSlot, platform: typeof navigator === "undefined" ? "" : navigator.platform })} />}
         key={`${identityKey}:${runtimeSlot}`}
         snapshot={controller.snapshot}
         discoveryPending={controller.discoveryPending}
@@ -146,6 +162,10 @@ function ConnectedAgentSection({ onOpenTerminal, studioRoutes, studioAccounts, a
         error={controller.error}
         onSelectHarness={controller.onSelectHarness}
         onRefresh={() => { void controller.refresh(); }}
+        onHarnessesOpen={(open) => { harnessDiscovery.current = open; if (open) void controller.refresh(); }}
+        onSetHarnessPath={boundClient && controller.snapshot?.harnessDiscovery ? (id, path) => isCurrent()
+          ? setHarnessPathAndRefresh(boundClient, controller.snapshot!.harnessDiscovery!, () => controller.refresh(), id, path)
+          : Promise.resolve(false) : undefined}
         onRefreshForConnection={async (receipt) => {
           if (!isCurrent()) return null;
           const snapshot = await controller.refreshForConnection(receipt);

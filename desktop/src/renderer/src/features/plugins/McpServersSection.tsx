@@ -1,6 +1,7 @@
 import { MatrixMcpEndpointCard, McpAddServicesSection, McpConnectionInventory, McpCustomServerForm, McpRowAction, McpSectionHeading, McpServerDiagnostics, McpToolPolicyList, RemoteMcpPresetPicker, connectedMcpServices, customMcpErrorMessage, matrixMcpEndpointUrl } from "@matrix-os/ui";
 import { Server } from "@renderer/lib/hugeicons";
-import { CUSTOM_MCP_UNAVAILABLE, CUSTOM_MCP_UNAVAILABLE_MESSAGE, rebaseCustomMcpPolicy } from "@matrix-os/contracts";
+import { CUSTOM_MCP_UNAVAILABLE, rebaseCustomMcpPolicy } from "@matrix-os/contracts";
+import { MCP_SERVERS_UNAVAILABLE_COPY, useMcpEditRequest } from "@matrix-os/ui/mcp-settings";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { McpCustomAuthMode } from "@matrix-os/ui";
 import { AppError } from "../../../../shared/app-error";
@@ -24,6 +25,8 @@ function presetErrorMessage(error: unknown): string {
 export function McpServersSection() {
   const api = useConnection((state) => state.api);
   const platformHost = useConnection((state) => state.platformHost);
+  // Figma 3g.19 Edit config from a failure card on the same page opens that server's row.
+  const editRequest = useMcpEditRequest()?.request ?? null;
   const [servers, setServers] = useState<McpServer[]>([]);
   const { presets, catalogState, loadCatalog, inventoryFor, appsLoaded } = useRemoteMcpPresets(api);
   const [connectingPreset, setConnectingPreset] = useState<string | null>(null);
@@ -57,7 +60,7 @@ export function McpServersSection() {
       setError(null);
     } catch (loadError: unknown) {
       setError(loadError instanceof AppError && loadError.detail === CUSTOM_MCP_UNAVAILABLE
-        ? CUSTOM_MCP_UNAVAILABLE_MESSAGE : "Could not load MCP servers.");
+        ? MCP_SERVERS_UNAVAILABLE_COPY : "Could not load MCP servers.");
       throw loadError;
     } finally {
       setLoading(false);
@@ -232,7 +235,7 @@ export function McpServersSection() {
     {api && loadedFor === api && (servers.length > 0 || !error) ? <section className="space-y-3">
       <McpSectionHeading title="Connected services" count={inventory.length || undefined} description="Choose which tools agents and clients may use." />
       <McpConnectionInventory
-      entries={inventory}
+      entries={inventory} openRequest={editRequest}
       renderActions={(entry) => {
         const server = findMcpServer(servers, entry.id);
         if (!server) return null;

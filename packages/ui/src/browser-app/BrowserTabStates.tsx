@@ -68,7 +68,7 @@ export function RouteLostState({ computerName, since, onRetry, onOpenViaMac }: {
       title={`Route to ${computerName} lost`}
       body={`No automatic fallback${since ? ` · paused at ${clock(since)}` : ""}.`}
       primary={onRetry ? { label: "Retry", onClick: onRetry } : undefined}
-      secondary={onOpenViaMac ? { label: "Open via This Mac", onClick: onOpenViaMac } : undefined}
+      secondary={onOpenViaMac ? { label: "Open via This computer", onClick: onOpenViaMac } : undefined}
     />
   );
 }

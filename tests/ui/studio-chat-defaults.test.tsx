@@ -166,3 +166,20 @@ it("clears owner and project defaults by revision while both inventories are una
   fireEvent.click(screen.getByRole("button", { name: "Clear saved model" }));
   await waitFor(() => expect(state).toEqual({ ...empty, revision: 7 }));
 });
+
+// Lead #14d (c): on QA Laptop 'Could not load chat defaults.' sat outside the card's padding and differed from the
+// Computers Defaults card. A load failure is one padded row, 'Defaults are unavailable', with its Retry; any other
+// message is padded like a row. Faults: an unpadded line under the card; two wordings for one state.
+it("shows a load failure as one padded 'Defaults are unavailable' row with Retry", async () => {
+  const request = vi.fn(async (path: string) => {
+    if (path === canonicalChatProviderCatalogPath()) return chatDefaultsCatalog();
+    throw new Error("offline");
+  });
+  const { container } = render(<StudioChatDefaults request={request} />);
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  const row = retry.closest(".mx-settings-row");
+  expect(row?.textContent).toContain("Defaults are unavailable");
+  expect(row?.textContent).toContain("couldn't be reached. Try again.");
+  expect(screen.queryByText("Could not load chat defaults.")).toBeNull();
+  for (const status of container.querySelectorAll('[role="status"]')) expect(status.closest(".mx-settings-row")).not.toBeNull();
+});

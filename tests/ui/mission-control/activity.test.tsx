@@ -3,6 +3,7 @@ import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { MissionControlApp, PermissionRulesPage, createMissionFixtureClient } from "../../../packages/ui/src/mission-control/index.js";
+import { studioHost } from "../../../packages/ui/src/studio/registry/studio-host.js";
 
 const NOW = new Date("2026-12-09T10:00:00.000Z");
 const now = () => NOW;
@@ -56,6 +57,16 @@ describe("85.8 Activity · approval with Always allow, hard denies can't be allo
 });
 
 describe("85.11 Activity · sign-in, out of usage and Maybe blocked", () => {
+  // Fault: "Sign in to Codex in Settings › …" was text only; the owner had to find the page themselves (Figma 3324:218308).
+  it("signs in from the row: Sign in to Codex opens Settings › Agents & providers", async () => {
+    const openSettings = vi.spyOn(studioHost.host, "openSettings").mockImplementation(() => undefined);
+    render(<MissionControlApp client={createMissionFixtureClient({ now })} now={NOW} initialTab="activity" />);
+    const needsYou = await screen.findByRole("region", { name: "Needs you" });
+    fireEvent.click(within(needsYou).getByRole("button", { name: "Sign in to Codex" }));
+    expect(openSettings).toHaveBeenCalledWith("agents-providers");
+    openSettings.mockRestore();
+  });
+
   it("lists every blocked kind with its action and keeps guesses apart, without actions that type into the agent", async () => {
     render(<MissionControlApp client={createMissionFixtureClient({ now })} now={NOW} initialTab="activity" />);
     const needsYou = await screen.findByRole("region", { name: "Needs you" });
@@ -83,10 +94,10 @@ describe("85.20 Memory pressure caught early · reclaim with one tap", () => {
     const fixture = createMissionFixtureClient({ now, story: "pressure" });
     const reclaim = vi.spyOn(fixture.capacity, "reclaim");
     render(<MissionControlApp client={fixture} now={NOW} initialTab="activity" />);
-    expect(await screen.findByText("Memory pressure · This Mac")).toBeTruthy();
+    expect(await screen.findByText("Memory pressure · This computer")).toBeTruthy();
     expect(screen.getByText("PSI 14% · swap +2.1 GB · 1.2/16 GB free · placements paused.")).toBeTruthy();
     const panel = screen.getByTestId("reclaim");
-    expect(within(panel).getByText("Reclaim 6.2 GB · This Mac")).toBeTruthy();
+    expect(within(panel).getByText("Reclaim 6.2 GB · This computer")).toBeTruthy();
     expect(within(panel).getByText("0.2 GB · Trash 24h")).toBeTruthy();
     expect(screen.getByText("2 unsaved editors")).toBeTruthy();
     fireEvent.click(within(panel).getByRole("button", { name: "Choose…" }));

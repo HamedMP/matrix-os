@@ -8,6 +8,17 @@ import { connectionDetail, SwarmOverview } from "../../../packages/ui/src/agents
 import { registerSwarmStudio } from "../../../packages/ui/src/agents/register-swarm";
 import { studioCommands, tabSurfaces } from "../../../packages/ui/src/studio/registry/registries";
 
+// jsdom has no modal dialogs (New task opens in one).
+HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
+HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
+
+// The approval card is the real one elsewhere (approvals-ui); here it stands in so Swarm's own layout is what's tested.
+const approvalCard = vi.hoisted(() => ({ on: false }));
+vi.mock("../../../packages/ui/src/agents/inbox-actions", async (original) => ({
+  ...(await original<object>()),
+  approvalFor: () => (approvalCard.on ? <section aria-label="Approval">Run pnpm install</section> : undefined),
+}));
+
 // Outcome (Figma 5.2): every agent on every computer in one list, grouped by computer, filterable by status
 // and name; a waiting agent shows its question inline and can be answered or opened from the row.
 // Faults detected: agents from another computer missing, the status filter or search not narrowing the list,
@@ -21,7 +32,7 @@ describe("Swarm overview (5.2)", () => {
       const send = vi.spyOn(store.clientFor("primary")!.nodes, "send");
       render(<SwarmOverview store={store} onOpen={open} />);
       expect(screen.getByRole("region", { name: "build-server" })).toBeVisible();
-      expect(within(screen.getByRole("region", { name: "This Mac" })).getByText("docs-sync")).toBeVisible();
+      expect(within(screen.getByRole("region", { name: "This computer" })).getByText("docs-sync")).toBeVisible();
       fireEvent.click(screen.getByRole("radio", { name: /Needs you/ }));
       expect(screen.queryByText("docs-sync")).toBeNull();
       const question = screen.getByRole("group", { name: "ux-pass needs you" });
@@ -52,5 +63,62 @@ describe("Swarm overview (5.2)", () => {
     expect(tabSurfaces.get("builtin:__swarm__")?.title).toBe("Swarm");
     studioCommands.get("agents.swarm.open")!.run();
     expect(openTab).toHaveBeenCalledWith({ kind: "builtin", computerId: "computer:primary", path: "__swarm__" }, { title: "Swarm", focus: true });
+  });
+
+  // Figma 5.2: a waiting approval shows its command once, in the approval card. Fault detected: the prompt
+  // line repeated above the card's own command.
+  it("shows an approval's prompt only in its approval card", async () => {
+    const store = createAgentsFixtureStore();
+    approvalCard.on = true;
+    try {
+      await waitFor(() => expect(store.getSnapshot().every((computer) => computer.nodesStatus === "ready")).toBe(true));
+      render(<SwarmOverview store={store} onOpen={vi.fn()} />);
+      const question = screen.getByRole("group", { name: "ux-pass needs you" });
+      expect(within(question).getByRole("region", { name: "Approval" })).toBeVisible();
+      expect(within(question).queryByText("Wants to edit 3 files in shell/src/components")).toBeNull();
+    } finally {
+      approvalCard.on = false;
+      store.stop();
+    }
+  });
+
+  // Figma 5.2: ⌘J / Ctrl+J from anywhere in Swarm jumps to the first waiting agent, and that Jump names the key;
+  // computer headers carry a machine icon. Fault detected: the shortcut doing nothing or opening the wrong agent.
+  it("jumps to the first waiting agent with Ctrl+J and labels that Jump", async () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const store = createAgentsFixtureStore();
+    try {
+      await waitFor(() => expect(store.getSnapshot().every((computer) => computer.nodesStatus === "ready")).toBe(true));
+      const open = vi.fn();
+      render(<SwarmOverview store={store} onOpen={open} />);
+      const swarm = screen.getByRole("region", { name: "Swarm" });
+      const jumps = within(swarm).getAllByRole("button", { name: /^Jump to/ });
+      expect(jumps[0]).toHaveTextContent("Ctrl+J");
+      expect(jumps.slice(1).every((jump) => !jump.textContent?.includes("Ctrl+J"))).toBe(true);
+      fireEvent.keyDown(within(swarm).getByRole("searchbox", { name: "Filter agents" }), { key: "j", ctrlKey: true });
+      const first = jumps[0].getAttribute("aria-label")!.replace("Jump to ", "");
+      expect(open).toHaveBeenCalledOnce();
+      expect(store.getSnapshot().some((computer) => Object.values(computer.nodes).some((node) =>
+        node.name === first && open.mock.calls[0][0].tabId === node.tabId))).toBe(true);
+      expect(within(screen.getByRole("region", { name: "Main computer" })).getByRole("heading").querySelector("svg")).not.toBeNull();
+    } finally {
+      store.stop();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("starts a task from the Swarm tab's New task", async () => {
+    const openTab = vi.fn();
+    const store = createAgentsFixtureStore();
+    try {
+      registerSwarmStudio({ openTab } as never, { store: () => store, onOpen: vi.fn(), flag: "studio_v2_agents", computerId: "computer:primary" });
+      const Tab = tabSurfaces.get("builtin:__swarm__")!.component as React.ComponentType;
+      await waitFor(() => expect(store.getSnapshot().every((computer) => computer.nodesStatus === "ready")).toBe(true));
+      render(<Tab />);
+      fireEvent.click(screen.getByRole("button", { name: "New task" }));
+      expect(await screen.findByRole("textbox", { name: "Describe the task" })).toBeVisible();
+    } finally {
+      store.stop();
+    }
   });
 });

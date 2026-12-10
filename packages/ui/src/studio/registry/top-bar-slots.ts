@@ -6,6 +6,12 @@ export interface ActiveContext {
   computerId: string | null;
   projectId: string | null;
   tabId: string | null;
+  /** The active tab's project on its computer (the right panel's identity), for actions outside the panel (L7.1 New folder). */
+  project?: { id: string | null; slug: string } | null;
+}
+
+function sameProject(a: ActiveContext["project"], b: ActiveContext["project"]): boolean {
+  return (a ?? null) === (b ?? null) || (!!a && !!b && a.id === b.id && a.slug === b.slug);
 }
 
 /**
@@ -34,7 +40,8 @@ const contextListeners = new Set<() => void>();
 
 /** Hosts publish the focused project, tab and computer; WS-14 reads it with `useActiveContext()`. */
 export function setActiveContext(next: ActiveContext): void {
-  if (next.computerId === activeContext.computerId && next.projectId === activeContext.projectId && next.tabId === activeContext.tabId) return;
+  if (next.computerId === activeContext.computerId && next.projectId === activeContext.projectId && next.tabId === activeContext.tabId
+    && sameProject(next.project, activeContext.project)) return;
   activeContext = next;
   for (const listener of [...contextListeners]) listener();
 }

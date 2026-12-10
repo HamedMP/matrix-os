@@ -43,30 +43,14 @@ describe("appearance store", () => {
     vi.restoreAllMocks();
   });
 
-  it("keeps Windows native controls aligned with the active toolbar palette", async () => {
-    Object.defineProperty(navigator, "platform", { configurable: true, value: "Win32" });
+  // The Windows titlebar overlay moved to useNativeWindowAppearance, which also follows Studio's
+  // chrome; tests/desktop/native-window-appearance.test.tsx keeps both cases.
 
-    await useAppearance.getState().setMode("dark");
-
-    expect(window.operator.invoke).toHaveBeenCalledWith("window:set-titlebar-overlay", {
-      color: document.documentElement.style.getPropertyValue("--bg-sunken"),
-      symbolColor: document.documentElement.style.getPropertyValue("--text-primary"),
-    });
-  });
-
-  it("does not ask the main process to recolour an overlay outside the Windows main window", async () => {
-    Object.defineProperty(navigator, "platform", { configurable: true, value: "MacIntel" });
-    await useAppearance.getState().setMode("dark");
-
-    Object.defineProperty(navigator, "platform", { configurable: true, value: "Win32" });
-    window.history.replaceState(null, "", "/?window=terminal");
-    try {
-      await useAppearance.getState().setMode("light");
-    } finally {
-      window.history.replaceState(null, "", "/");
-    }
-
-    expect(window.operator.invoke).not.toHaveBeenCalledWith("window:set-titlebar-overlay", expect.anything());
+  it("carries a chosen interface font into Studio and drops it on return to the default", async () => {
+    await useAppearance.getState().update({ fontId: "inter" });
+    expect(document.documentElement.style.getPropertyValue("--studio-font-sans")).toMatch(/^Inter,/);
+    await useAppearance.getState().update({ fontId: "geist" });
+    expect(document.documentElement.style.getPropertyValue("--studio-font-sans")).toBe("");
   });
 
   it('blocks writes while the initial preferences remain unread', async () => {
@@ -101,7 +85,7 @@ describe("appearance store", () => {
     expect(document.documentElement.getAttribute("data-theme-id")).toBe("nord");
     expect(window.operator.invoke).toHaveBeenCalledWith("state:set", {
       key: "appearance",
-      value: { fontId: "geist", monoFontId: "jetbrains", customTheme: null, theme: "light", themeId: "nord", zoom: 1 },
+      value: { fontId: "geist", monoFontId: "jetbrains", customTheme: null, theme: "light", themeId: "nord", zoom: 1, translucentSidebar: true },
     });
   });
 
@@ -119,7 +103,7 @@ describe("appearance store", () => {
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
     expect(window.operator.invoke).toHaveBeenCalledWith("state:set", {
       key: "appearance",
-      value: { fontId: "geist", monoFontId: "jetbrains", customTheme: null, theme: "dark", themeId: "dracula", zoom: 1 },
+      value: { fontId: "geist", monoFontId: "jetbrains", customTheme: null, theme: "dark", themeId: "dracula", zoom: 1, translucentSidebar: true },
     });
   });
 
@@ -172,7 +156,7 @@ describe("appearance store", () => {
     expect(window.operator.invoke).toHaveBeenCalledWith("app:set-zoom", { factor: 2 });
     expect(window.operator.invoke).toHaveBeenCalledWith("state:set", {
       key: "appearance",
-      value: { fontId: "geist", monoFontId: "jetbrains", customTheme: null, theme: "light", themeId: DEFAULT_THEME_ID, zoom: 2 },
+      value: { fontId: "geist", monoFontId: "jetbrains", customTheme: null, theme: "light", themeId: DEFAULT_THEME_ID, zoom: 2, translucentSidebar: true },
     });
   });
 
@@ -193,7 +177,7 @@ describe("appearance store", () => {
     expect(useAppearance.getState().zoom).toBe(0.8);
     expect(window.operator.invoke).toHaveBeenCalledWith("state:set", {
       key: "appearance",
-      value: { fontId: "geist", monoFontId: "jetbrains", customTheme: null, theme: "dark", themeId: "dracula", zoom: 0.8 },
+      value: { fontId: "geist", monoFontId: "jetbrains", customTheme: null, theme: "dark", themeId: "dracula", zoom: 0.8, translucentSidebar: true },
     });
     // Main already applied the factor for a menu step; the renderer must not
     // echo it back through app:set-zoom.

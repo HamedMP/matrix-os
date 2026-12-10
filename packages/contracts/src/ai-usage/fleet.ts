@@ -1,3 +1,4 @@
+import { addCostByType, addSpeedTotal } from "./summary.js";
 import type { UsageAgent, UsageSummary, UsageTotals } from "./types.js";
 
 /**
@@ -79,6 +80,8 @@ export function mergeFleetUsage(parts: readonly FleetComputerUsage[]): FleetUsag
   for (const part of bounded) {
     if (!part.summary) continue;
     addTotals(summary, part.summary);
+    if (part.summary.costByType) addCostByType(summary, part.summary.costByType);
+    for (const row of part.summary.bySpeed ?? []) addSpeedTotal(summary, row);
     summary.sessions += part.summary.sessions;
     for (const day of part.summary.daily) {
       let row = daily.get(day.day);

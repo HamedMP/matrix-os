@@ -11,7 +11,7 @@ import { BrowserApp, type BrowserAppProps, type BrowserComputer, type BrowserExt
 const build: BrowserComputer = { id: "build", name: "build-server", kind: "ssh", status: "online", streamed: false };
 
 const EXTENSIONS: BrowserExtension[] = [
-  { id: "1password", name: "1Password", kind: "password", scope: "This Mac · personal", enabled: true },
+  { id: "1password", name: "1Password", kind: "password", scope: "This computer · personal", enabled: true },
   { id: "bitwarden", name: "Bitwarden", kind: "password", scope: "build-server · build", enabled: true },
   { id: "adblock", name: "Ad blocker", kind: "blocker", scope: "All profiles", enabled: false },
 ];

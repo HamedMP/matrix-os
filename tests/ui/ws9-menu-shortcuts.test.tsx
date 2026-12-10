@@ -30,7 +30,8 @@ afterEach(() => {
 
 describe("Desktop and Files menu shortcuts", () => {
   it("stores shortcuts as platform-neutral tokens", () => {
-    expect(DESKTOP_MENU_SHORTCUTS).toMatchObject({ openInNewWindow: "Mod+Alt+N", newFolder: "Mod+Shift+N", getInfo: "Mod+I" });
+    // Hamed (13:0x, supersedes Decision 41): ⌘⇧N is New agent session, so New folder is ⌘⌥N and Open in new window ⌘⌥O.
+    expect(DESKTOP_MENU_SHORTCUTS).toMatchObject({ openInNewWindow: "Mod+Alt+O", newFolder: "Mod+Alt+N", getInfo: "Mod+I" });
     for (const value of Object.values(DESKTOP_MENU_SHORTCUTS)) expect(value).not.toMatch(/[⌘⇧⌥⌫]/);
     const noop = () => undefined;
     const trash = buildFileMenuItems({ trash: noop } as never).find((item) => item.kind === "action" && item.id === "trash");
@@ -41,7 +42,7 @@ describe("Desktop and Files menu shortcuts", () => {
     setPlatform("Linux x86_64");
     openMenu();
     const item = await screen.findByRole("menuitem", { name: /Open in new window/ });
-    expect(item.textContent).toContain("Ctrl+Alt+N");
+    expect(item.textContent).toContain("Ctrl+Alt+O");
     expect(item.textContent).not.toContain("⌘");
   });
 
@@ -49,6 +50,6 @@ describe("Desktop and Files menu shortcuts", () => {
     setPlatform("MacIntel");
     openMenu();
     const item = await screen.findByRole("menuitem", { name: /Open in new window/ });
-    expect(item.textContent).toContain("⌘⌥N");
+    expect(item.textContent).toContain("⌘⌥O");
   });
 });

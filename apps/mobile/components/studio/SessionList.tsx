@@ -8,8 +8,9 @@ import { MSwipeActions } from "@/components/m/SwipeActions";
 import { PressableScale } from "@/components/ui";
 import { withRefreshTap } from "@/lib/haptics";
 import { mTokens } from "@/lib/m-tokens";
+import { offlineRowDetail } from "@matrix-os/contracts/mobile";
 import type { StudioComputer, StudioSession } from "@/lib/studio/model";
-import { sessionKey, type SessionPrefs, type SessionSection } from "@/lib/studio/sessions";
+import { computerLoadFailed, sessionKey, sessionKindLabel, type SessionPrefs, type SessionSection } from "@/lib/studio/sessions";
 
 export interface SessionListProps {
   header: ReactElement;
@@ -29,13 +30,17 @@ export interface SessionListProps {
   onShowMore: (sectionKey: string) => void;
   onOpenComputer: (computerId: string) => void;
   empty: ReactElement | null;
+  /** Clock for each row's trailing time (M2.1). */
+  now?: number;
+  /** M2.12: the phone is offline; rows say how old their status is, approvals wait. */
+  offline?: { lastUpdateAt: number | null };
 }
 
 function detailFor(session: StudioSession, computer: StudioComputer | undefined, withComputer: boolean): string | undefined {
   const parts: string[] = [];
   if (session.project) parts.push(session.project);
   if (withComputer && computer) parts.push(computer.label);
-  parts.push(session.kind === "chat" ? "chat" : session.agent ? "agent" : "shell");
+  parts.push(sessionKindLabel(session));
   return parts.join(" · ");
 }
 
@@ -73,7 +78,10 @@ export function SessionList(props: SessionListProps) {
               session={shown}
               pinned={pinned}
               dimmed={section.state === "offline" || section.state === "reconnecting"}
-              detail={detailFor(item, computersById[item.computerId], props.showComputerInDetail)}
+              detail={props.offline
+                ? offlineRowDetail(item, detailFor(item, computersById[item.computerId], props.showComputerInDetail) ?? "", props.offline.lastUpdateAt, props.now ?? Date.now())
+                : detailFor(item, computersById[item.computerId], props.showComputerInDetail)}
+              now={props.now}
               onPress={() => props.onOpen(item)}
               onLongPress={() => props.onLongPress(item)}
               onAction={(action) => {
@@ -101,7 +109,7 @@ export function SessionSectionFooter({ section, onRetry, onShowMore }: { section
   if (section.state === "error") {
     banner = (
       <View style={styles.inset}>
-        <MBanner testID={`studio-section-error-${section.computerId}`} tone="error" message="Can't reach this computer." actionLabel="Retry" onAction={onRetry} />
+        <MBanner testID={`studio-section-error-${section.computerId}`} tone="error" message={computerLoadFailed(section.title)} actionLabel="Retry" onAction={onRetry} />
       </View>
     );
   } else if (section.state === "reconnecting") {

@@ -1,21 +1,28 @@
+import type { AgentsTransport } from "@matrix-os/ui/agents";
 import type { Computer } from "@matrix-os/client";
 import { createAgentsClient, createSharedAgentsInbox, type AgentsInboxComputer } from "@matrix-os/ui/agents";
 import { createInventoryAgentsSource, listInventory } from "@matrix-os/ui/studio";
+import { readShellChatNavigation } from "@/lib/canonical-chat-client";
 import { currentDocumentSlot } from "@/lib/agent-terminal-open";
 import { getGatewayUrl } from "@/lib/gateway";
 import { getShellMatrixClient, webAgentsSocketFor } from "@/lib/matrix-client";
 import { buildAuthenticatedWebSocketUrl } from "@/lib/websocket-auth";
 import { capturePostHogEvent } from "@/lib/posthog-client";
 
+function withChatNavigation(transport: AgentsTransport, lifetime?: AbortSignal): AgentsTransport {
+  return { ...transport, chatNavigation: signal =>
+    readShellChatNavigation(transport.request, lifetime ? AbortSignal.any([signal, lifetime]) : signal) };
+}
+
 /** This document's computer: served until the inventory arrives, and kept if it cannot be read. */
 function currentComputer(): AgentsInboxComputer[] {
   return [{
     computerId: typeof window === "undefined" ? "primary" : currentDocumentSlot(),
     name: "This computer",
-    client: createAgentsClient({
+    client: createAgentsClient(withChatNavigation({
       request: (path, init) => fetch(`${getGatewayUrl()}${path}`, { ...init, credentials: "include", signal: init.signal ?? AbortSignal.timeout(10_000) }),
       socketUrl: (path) => buildAuthenticatedWebSocketUrl(path),
-    }),
+    })),
   }];
 }
 
@@ -44,10 +51,10 @@ export const webAgentsSource = createInventoryAgentsSource<Computer>(webAgentsIn
     computerId: row.runtimeSlot,
     name: row.label,
     client: createAgentsClient(
-      {
+      withChatNavigation({
         request: (path, init) => fetch(rowGatewayUrl(row.gatewayPath, path), { ...init, credentials: "include", signal: init.signal ?? AbortSignal.timeout(10_000) }),
         socketUrl: webAgentsSocketFor(row, signal),
-      },
+      }, signal),
       getShellMatrixClient().computer(row.runtimeSlot),
     ),
   }),

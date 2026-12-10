@@ -1,4 +1,5 @@
 import { MatrixOpenAiConnectionSchema } from "#matrix-openai-connection";
+import { ProviderHarnessDiscoverySchema } from "#provider-harness-discovery";
 import { z } from "zod/v4";
 import { canonicalReferenceId, canonicalSafeLabel } from "#canonical-chat-primitives";
 import { IsoTimestampSchema, ProviderModelReferenceSchema } from "#contract-primitives";
@@ -154,6 +155,7 @@ export type ProviderAllowanceWindow = z.infer<typeof ProviderAllowanceWindowSche
 export const ProviderUsageSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("managed_credit"),
+    spentTodayMicrousd: MicrousdSchema.optional(),
     authority: z.literal("matrix_ledger"),
     state: UsageStateSchema,
     scope: z.enum(["access_source", "owner_entitlement"]),
@@ -436,6 +438,7 @@ export const ProviderSettingsSnapshotSchema = z.object({
   supportedActions: z.array(ProviderSettingsSupportedActionSchema).max(16),
   configurationHarnessKinds: z.array(ProviderHarnessKindSchema).max(6).optional(),
   harnessCatalog: z.array(ProviderHarnessCatalogEntrySchema).length(4),
+  harnessDiscovery: ProviderHarnessDiscoverySchema.optional(),
   modelProviders: z.array(ProviderModelProviderSchema).max(32),
   accessSources: z.array(ProviderAccessSourceSchema).max(64),
   accounts: z.array(ProviderAccountSchema).max(128),
@@ -809,8 +812,23 @@ export function isLocallyObservedNativeHarnessRoute(
 ): boolean {
   if (isKeylessNativeHarnessRoute(harness, source)) return true;
   if (!isNativeGenericHarnessCredentialRoute(harness, source) || !source
-    || !source.eligibleModelIds.includes(harness.route.modelId)
-    || source.readiness.state !== "unknown" || source.localObservation?.state !== "present_unverified") return false;
+    || !source.eligibleModelIds.includes(harness.route.modelId)) return false;
+  return hasFreshUnverifiedCredential(source, now);
+}
+
+/** A locally saved owner key permits Pi to try the selected route. Provider readiness remains unverified. */
+export function isLocallyObservedPiOwnerKeyRoute(
+  harness: Pick<ProviderHarnessInstance, "harness" | "accessSourceId" | "selectedAccountId" | "route">,
+  source: ProviderAccessSource | null | undefined, now: Date = new Date(),
+): boolean {
+  return harness.harness === "pi" && harness.selectedAccountId === "owner_anthropic"
+    && source?.id === "owner_anthropic_key" && source.accountId === harness.selectedAccountId
+    && isPortableGenericHarnessCredentialRoute(harness, source)
+    && source.eligibleModelIds.includes(harness.route.modelId) && hasFreshUnverifiedCredential(source, now);
+}
+
+function hasFreshUnverifiedCredential(source: ProviderAccessSource, now: Date): boolean {
+  if (source.readiness.state !== "unknown" || source.localObservation?.state !== "present_unverified") return false;
   const checkedAt = Date.parse(source.localObservation.checkedAt ?? "");
   const staleAfter = Date.parse(source.localObservation.staleAfter ?? "");
   return Number.isFinite(checkedAt) && Number.isFinite(staleAfter) && checkedAt <= now.getTime() && staleAfter > now.getTime();

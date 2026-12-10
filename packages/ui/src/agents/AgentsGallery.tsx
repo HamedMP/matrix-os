@@ -35,7 +35,7 @@ export function AgentsGallery() {
   }, []);
   return <section id="agents-gallery" className="st-gallery-board" aria-label="Agents preview">
     <h3>Agents · Running and Activity</h3>
-    <p>3039:4549 · 3039:5283 · fixture computers Main computer, This Mac, build-server.{opened ? ` Last opened: ${opened}.` : ""}</p>
+    <p>3039:4549 · 3039:5283 · fixture computers Main computer, This computer, build-server.{opened ? ` Last opened: ${opened}.` : ""}</p>
     {store ? <ToastsPreview store={store} onOpen={setOpened} /> : null}
     <div data-agents-gallery-frame style={{ height: 838, border: "1px solid var(--studio-border-default)", borderRadius: 10, overflow: "hidden" }}>
       {store ? <AgentsPage store={store} device="gallery" computerCount={3} board={{ count: null, content: <MissionControlApp client={missionClient} chrome="board" /> }}
@@ -70,7 +70,7 @@ function fixtureTestsClient(): AgentsClient {
     passedFiles: [{ file: "tests/gateway/terminal/attach.test.ts", tests: 18, durationMs: 800 }],
   };
   let state: ProjectTestsState = { command: ["pnpm", "test"], latest: failingRun };
-  const ci: ProjectCi = { state: "ok", pr: { number: 3772, url: "https://github.com/HamedMP/matrix-os/pull/3772" }, checks: [
+  let ci: ProjectCi = { state: "ok", pr: { number: 3772, url: "https://github.com/HamedMP/matrix-os/pull/3772" }, checks: [
     { name: "typecheck", state: "passed", startedAt: iso(300_000), completedAt: iso(258_000), url: null },
     { name: "pattern scan", state: "passed", startedAt: iso(300_000), completedAt: iso(282_000), url: null },
     { name: "unit · gateway", state: "failed", startedAt: iso(300_000), completedAt: iso(139_000), url: null },
@@ -80,6 +80,11 @@ function fixtureTestsClient(): AgentsClient {
   return { projectTests: {
     state: () => Promise.resolve(state),
     ci: () => Promise.resolve(ci),
+    // 3h.3 Rerun failed checks: the failed check goes back to running, as GitHub shows a rerun.
+    rerunFailedCi: () => new Promise((resolve) => setTimeout(() => {
+      if (ci.state === "ok") ci = { ...ci, checks: ci.checks.map((check) => check.state === "failed" ? { ...check, state: "running", startedAt: iso(0), completedAt: null } : check) };
+      resolve({ state: "ok", runs: 1 });
+    }, 1200)),
     run: (_path: string, failedOnly: boolean) => {
       const started: ProjectTestRun = { ...failingRun, id: "00000000-0000-4000-8000-0000000000a2", state: "running", failedOnly, startedAt: iso(0), finishedAt: null, exitCode: null, passed: null, failed: null, failures: [], moreFailures: 0, passedFiles: [] };
       state = { ...state, latest: started };

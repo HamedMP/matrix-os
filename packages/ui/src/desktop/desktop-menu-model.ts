@@ -1,4 +1,5 @@
 import type { DesktopIconSize, DesktopSortKey } from "@matrix-os/contracts";
+import { NEW_FOLDER_SHORTCUT, OPEN_IN_NEW_WINDOW_SHORTCUT } from "../studio/model/shortcuts.js";
 
 /**
  * The one menu model for Desktop app icons, the dock, the launcher and the
@@ -12,14 +13,15 @@ export type DesktopMenuItem =
   | { kind: "separator"; id: string };
 
 /**
- * Shortcuts follow program decision 41: Mod+Shift+N stays "New folder", so "Open in new window" is
- * Mod+Alt+N. Tokens, shown per platform by `formatShortcut` (⌘⌥N on macOS, Ctrl+Alt+N elsewhere).
+ * Shortcuts follow Hamed's L7.1 decision (Dec 10, superseding program decision 41): ⌘⇧N is New agent session, so New
+ * folder is ⌘⌥N and Open in new window ⌘⌥O (Studio's shared L7.1 tokens). Tokens, shown per platform by
+ * `formatShortcut` (⌘⌥N on macOS, Ctrl+Alt+N elsewhere).
  */
 export const DESKTOP_MENU_SHORTCUTS = Object.freeze({
-  openInNewWindow: "Mod+Alt+N",
+  openInNewWindow: OPEN_IN_NEW_WINDOW_SHORTCUT,
   fullScreen: "Mod+Shift+F",
   getInfo: "Mod+I",
-  newFolder: "Mod+Shift+N",
+  newFolder: NEW_FOLDER_SHORTCUT,
   paste: "Mod+V",
 });
 

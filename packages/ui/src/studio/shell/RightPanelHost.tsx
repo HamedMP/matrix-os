@@ -1,5 +1,5 @@
 import { useRef, useState, type PointerEvent } from "react";
-import { PanelRight, X } from "lucide-react";
+import { PanelRight } from "lucide-react";
 import { useRegistry } from "../registry/create-registry.js";
 import { rightPanelTabs, visibleEntries, type RightPanelContext, type RightPanelTab } from "../registry/registries.js";
 import { IconButton } from "../primitives/IconButton.js";
@@ -76,9 +76,10 @@ export function RightPanelHost({ tabId, onTabChange, width, onWidthChange, isFla
       {ghost !== null ? <div className="st-right-panel-ghost" style={{ width: ghost }} aria-hidden /> : null}
       {tabs.length > 0 || onClose ? (
         <div className="st-right-panel-tabs">
-          <PageTabs label="Right panel" value={active?.id ?? ""} onChange={onTabChange}
-            items={tabs.map((tab) => ({ id: tab.id, label: tab.label, badge: tab.useCount ? <TabCount key={tab.id} useTabCount={tab.useCount} context={context} /> : undefined }))} />
-          {onClose ? <IconButton icon={X} label="Close right panel" className="st-right-panel-close" onClick={onClose} /> : null}
+          {/* Figma 3b.14's icon row (t1jb: text tabs wrapped at six tabs); 83.7's count stays as the badge. */}
+          <PageTabs label="Right panel" variant="icon" value={active?.id ?? ""} onChange={onTabChange}
+            items={tabs.map((tab) => ({ id: tab.id, label: tab.label, icon: tab.icon, badge: tab.useCount ? <TabCount key={tab.id} useTabCount={tab.useCount} context={context} /> : undefined }))} />
+          {onClose ? <IconButton icon={PanelRight} label="Collapse right panel" className="st-right-panel-close" onClick={onClose} /> : null}
         </div>
       ) : null}
       <div className="st-right-panel-body">

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod/v4";
 import { ChatShareDialog } from "./ChatShareDialog.js";
+import { useChatActionRequest } from "./chat-action-request.js";
 import type { CollaborationApi } from "../collaboration/ChatCollaboratorsDialog.js";
 import { LegacyLiveAccessButton } from "../collaboration/LegacyLiveAccessButton.js";
 
@@ -50,6 +51,8 @@ export function ChatSharingButton({ api, chatId, copyText, handle, runtimeSlot, 
     } finally { if (alive.current) setPending(false); }
   };
   const close = () => { setPreview(null); };
+  // Studio row menu Share… (L10.1) opens this chat and asks for its snapshot preview.
+  useChatActionRequest(chatId, "share", () => { if (!preview && !pending) void openSnapshot(); });
   return <div className="relative inline-flex shrink-0 items-center gap-2 text-xs">
     {error ? <span role="alert" className="absolute right-0 top-full z-50 mt-2 w-64 rounded-lg border bg-[var(--bg-surface,var(--background))] p-3 shadow-lg">Sharing unavailable. Try again.</span> : null}
     <button type="button" disabled={pending} aria-expanded={preview !== null} onClick={() => preview ? close() : void openSnapshot()}

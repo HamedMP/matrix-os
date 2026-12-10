@@ -132,7 +132,8 @@ describe("shortcutLabel", () => {
     invoke.mockResolvedValueOnce(snapshot("other"));
     await store.useShortcuts.getState().load();
 
-    expect(store.shortcutLabel("nav.palette")).toBe("Ctrl+K");
+    // Off macOS Ctrl+K is the shell's kill-line; the palette is Ctrl+Shift+K (t14m, Herdr).
+    expect(store.shortcutLabel("nav.palette")).toBe("Ctrl+Shift+K");
     expect(store.shortcutLabel("nav.settings")).toBe("Ctrl+,");
   });
 

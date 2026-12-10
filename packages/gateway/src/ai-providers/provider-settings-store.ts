@@ -1,4 +1,5 @@
 import { settingsDiscoveryPreview } from "./settings-discovery-preview.js";
+import { shouldDiscoverOpenCodeForMutation } from "./opencode-discovery-policy.js";
 import { timeSettingsStage } from "./settings-timing.js";
 import { createSettingsAllowanceObservations } from "./settings-allowance-observations.js";
 import { readCollaborationNativeAccounts, qualifyNativeCodexCollaborationRoute, qualifyNativeClaudeCollaborationRoute } from "./collaboration-native-accounts.js";
@@ -99,7 +100,7 @@ export type {
 export interface ProviderSettingsStoreWriter {
   getDiscoveryPreview?(): Promise<ProviderSettingsSnapshot>;
   getSnapshot(options?: ProviderSnapshotReadOptions): Promise<ProviderSettingsSnapshot>;
-  getManagedCreditObservation?(options?: { signal?: AbortSignal }): Promise<ProviderManagedCreditObservation>;
+  getManagedCreditObservation?(options?: { signal?: AbortSignal; includeDailyCreditSpend?: boolean }): Promise<ProviderManagedCreditObservation>;
   mutate(mutation: ProviderSettingsMutation): Promise<ProviderSettingsMutationResponse>;
   /** Server-only observation. Calling this never changes the native account or saved Settings. */
   captureExistingCodexLoginProof?(): Promise<NativeAccountCompletionProof | null>;
@@ -206,6 +207,7 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
     try {
       const { refresh = false, suppressFundedProbes, ownerKeyPreflight, signal, admissionScope, nativeObservationDeadline } = options;
       const snapshot = AiProviderSnapshotV3Schema.parse(await this.#reader.getSnapshot({ refresh,
+        ...(options.includeDisabledOpenCodeDiscovery ? { includeDisabledOpenCodeDiscovery: true } : {}),
         ...(suppressFundedProbes ? { suppressFundedProbes: true } : {}),
         ...(ownerKeyPreflight ? { ownerKeyPreflight } : {}), ...(signal ? { signal } : {}),
         ...(admissionScope ? { admissionScope } : {}),
@@ -325,6 +327,7 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
     const inventory = this.#canonical(options);
     const [canonical, enrichment] = await Promise.all([inventory, readProviderSettingsEnrichment({
       canonical: inventory, fundingSummary: options.suppressFundedProbes === true ? undefined : this.#fundingSummary,
+      includeDailyCreditSpend: options.includeDailyCreditSpend,
       refresh: options.refresh === true, catalogFailureHarnesses: [],
     })]);
     const captured = await this.#serialize(async () => {
@@ -357,12 +360,13 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
     return settingsDiscoveryPreview(await readSavedProviderSettingsConfiguration(this.configurationPath), this.#now(), this.#runtime?.supportedHarnessKinds);
   }
 
-  async getManagedCreditObservation(options: { signal?: AbortSignal } = {}): Promise<ProviderManagedCreditObservation> {
+  async getManagedCreditObservation(options: { signal?: AbortSignal; includeDailyCreditSpend?: boolean } = {}): Promise<ProviderManagedCreditObservation> {
     return readManagedCreditObservation({
       configurationPath: this.configurationPath,
       fundingSummaryReader: this.#fundingSummary,
       now: this.#now,
       signal: options.signal,
+      includeDailyCreditSpend: options.includeDailyCreditSpend,
       serialize: operation => this.#serialize(operation),
       generation: () => this.#mutationGeneration,
     });
@@ -389,6 +393,7 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
           nativeObservationDeadline: observationScope.deadline }));
         const [canonical, enrichment] = await Promise.all([inventory, readProviderSettingsEnrichment({
           canonical: inventory, fundingSummary: options.suppressFundedProbes === true ? undefined : this.#fundingSummary,
+          includeDailyCreditSpend: options.includeDailyCreditSpend, includeDisabledOpenCodeDiscovery: options.includeDisabledOpenCodeDiscovery,
           genericModelCatalog: this.#genericModelCatalog, refresh: refresh && attempt === 0, catalogFailureHarnesses: ["pi", "opencode"],
         })]);
         return { canonical, enrichment };
@@ -397,7 +402,7 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
       // Start optional Settings collectors while configuration is read. A pending
       // probe contributes no metadata to this response and can serve the next one.
       const nativeReads = options.includeNativeAccountMetadata && attempt === 0
-        ? this.#prepareNativeAccounts({ generation, options, drivers: captured.canonical.drivers,
+        ? this.#prepareNativeAccounts({ generation, now: this.#now, options, drivers: captured.canonical.drivers,
           codex: this.#nativeAccountMetadata, claude: this.#claudeAccountMetadata }) : undefined;
       let claudeReadPending = false;
       let config = await this.#serialize(async () => generation === this.#mutationGeneration
@@ -488,7 +493,10 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
                 const saved = await readSavedProviderSettingsConfiguration(this.configurationPath);
                 return repaired.generation === this.#mutationGeneration && saved?.revision === recovered.revision;
               });
-              if (acceptedRepair) return enriched;
+              if (acceptedRepair) {
+                if (metadata.authMethod === "terminal") nativeReads?.startCodexUsage?.();
+                return enriched;
+              }
               continue;
             }
           } catch (error) {
@@ -496,6 +504,7 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
             throw error;
           }
         }
+        if (metadata?.authMethod === "terminal") nativeReads?.startCodexUsage?.();
         return markCodexCatalogObservation(snapshot, config, nativeObservationState);
       }
     }
@@ -788,11 +797,12 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
     if (!parsed.success) throw new ProviderSettingsStoreError("invalid_request", 400);
     return await this.#serialize(async () => {
       this.#mutationGeneration += 1;
-      let canonical = await this.#canonical();
-      const enrichment = await readProviderSettingsEnrichment({ canonical, fundingSummary: this.#fundingSummary,
-        genericModelCatalog: this.#genericModelCatalog, refresh: false, catalogFailureHarnesses: ["pi", "opencode"] });
-      let config = await this.#configuration(canonical, enrichment);
       const mutation = parsed.data;
+      const includeDisabledOpenCodeDiscovery = await shouldDiscoverOpenCodeForMutation(this.configurationPath, mutation);
+      let canonical = await this.#canonical({ includeDisabledOpenCodeDiscovery });
+      const enrichment = await readProviderSettingsEnrichment({ canonical, fundingSummary: this.#fundingSummary,
+        genericModelCatalog: this.#genericModelCatalog, refresh: false, includeDisabledOpenCodeDiscovery, catalogFailureHarnesses: ["pi", "opencode"] });
+      let config = await this.#configuration(canonical, enrichment);
       const payloadHash = hashProviderSettingsMutation(mutation);
       const duplicate = config.receipts.find((receipt) => receipt.key === mutation.idempotencyKey);
       if (duplicate) {

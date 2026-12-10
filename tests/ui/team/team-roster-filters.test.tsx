@@ -33,3 +33,20 @@ it("opens the selected person's message and the selected rabbit's computer in th
   fireEvent.click(within(rex).getByRole("button", { name: "Teleport" }));
   expect(screen.getByRole("heading", { name: "Rex’s computer" })).toBeTruthy();
 });
+
+it("opens Nova's 15.2 profile and keeps the selected section through a preview action", () => {
+  render(<TeamRosterGallery />);
+  fireEvent.click(screen.getByRole("button", { name: "Nova" }));
+  expect(screen.getByRole("heading", { name: "Nova" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Computer" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Current tasks" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("tab", { name: "Inbox" }));
+  expect(screen.getByText(/Can’t sign in after update/)).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Current tasks" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Teleport" }));
+  expect(screen.getByRole("region", { name: "Nova’s computer" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Leave" }));
+  expect(screen.getByRole("tab", { name: "Inbox" }).getAttribute("aria-selected")).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
+  expect(screen.getByRole("heading", { name: "Team" })).toBeTruthy();
+});

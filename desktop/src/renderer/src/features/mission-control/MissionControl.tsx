@@ -10,7 +10,6 @@ import NavigationHeader from "./NavigationHeader";
 import Composer from "../threads/Composer";
 import CommandPalette from "../palette/CommandPalette";
 import CreateProjectDialog from "../board/CreateProjectDialog";
-import { StudioNewProject } from "../board/StudioNewProject";
 import { useStudioShell } from "../../stores/studio/studio-shell";
 import QuickOpen from "../files/QuickOpen";
 import { useGlobalShortcuts } from "./shortcuts";
@@ -166,10 +165,9 @@ export default function MissionControl() {
       <CommandPalette />
       <QuickOpen />
       <RemoteTerminalAttention />
-      {studioActive ? (
-        // Studio's New project (Figma L5.1/L5.2) over the same submit path; Desktop and Canvas keep their dialog.
-        createProjectOpen ? <StudioNewProject onProjectReady={moveChatToCreatedProject} onClose={() => setCreateProjectOpen(false)} /> : null
-      ) : (
+      {/* Studio has no New project dialog (Hamed 14:4x: projects are folders; the sidebar's inline row creates them).
+          Desktop and Canvas keep theirs. */}
+      {studioActive ? null : (
         <CreateProjectDialog onProjectReady={moveChatToCreatedProject} open={createProjectOpen} onClose={() => setCreateProjectOpen(false)} />
       )}
     </div>

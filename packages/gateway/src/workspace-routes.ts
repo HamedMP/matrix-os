@@ -1,6 +1,5 @@
 import { getOptionalRequestPrincipal } from "./request-principal.js";
-import { createProjectFilesLocationService, createProjectMetadataService } from "./project-metadata.js";
-import { registerProjectMetadataRoutes } from "./project-metadata-routes.js";
+import { registerWorkspaceProjectMetadataRoutes } from "./project-metadata-routes.js";
 import { createProjectDeletionCleanup, type ProjectChatCleanup } from "./project-deletion-cleanup.js";
 import type { BackgroundAgentRuntime } from "./background-agent-runtime.js";
 import { Hono, type Context } from "hono";
@@ -58,6 +57,7 @@ const CreateProjectSchema = z.object({
   description: z.string().trim().max(1_000).optional(),
   path: z.string().min(1).max(4096).optional(),
   branch: GitBranchSchema.optional(),
+  worktreePerTask: z.boolean().optional(),
   clientRequestId: z.string().min(5).max(132).regex(/^req_[A-Za-z0-9_-]+$/).optional(),
   mode: z.enum(["scratch", "github", "folder"]).optional(),
   ownerScope: z.object({
@@ -101,6 +101,7 @@ const CloneProjectSchema = z.object({
   displayName: z.string().trim().min(1).max(128).optional(),
   description: z.string().trim().max(1_000).optional(),
   branch: GitBranchSchema.optional(),
+  worktreePerTask: z.boolean().optional(),
   clientRequestId: z.string().min(5).max(132).regex(/^req_[A-Za-z0-9_-]+$/),
 });
 
@@ -240,6 +241,7 @@ export function createWorkspaceRoutes(options: {
   deleteProjectChats?: ProjectChatCleanup;
   codingAgentThreadStore?: Pick<CodingAgentThreadStore, "getProjectLifecycleState" | "deleteProjectThreads">;
   getOwnerScope?: (c: Context) => OwnerScope;
+  folderRuntimeOwnerId?: string;
   listChatBoundSessionIds?: (
     ownerScope: OwnerScope,
     terminalSessionIds: readonly string[],
@@ -380,10 +382,9 @@ export function createWorkspaceRoutes(options: {
     }
   }
 
-  registerProjectMetadataRoutes(app, {
-    filesLocation: createProjectFilesLocationService({ homePath: options.homePath, projectManager }),
-    update: createProjectMetadataService({ homePath: options.homePath, projectManager }),
-    getOwnerScope, principalError, admit: withLegacyProjectOperation,
+  registerWorkspaceProjectMetadataRoutes(app, {
+    homePath: options.homePath, manager: projectManager, folders: projectFolders, getOwnerScope, principalError,
+    runtimeOwnerId: options.folderRuntimeOwnerId, admit: withLegacyProjectOperation,
   });
 
   app.get("/api/github/status", async (c) => c.json(await projectManager.getGithubStatus()));
@@ -434,6 +435,7 @@ export function createWorkspaceRoutes(options: {
       description: body.value.description || undefined,
       path: body.value.path,
       branch: body.value.branch,
+      worktreePerTask: body.value.worktreePerTask,
       clientRequestId: body.value.clientRequestId,
       mode: body.value.mode ?? (body.value.url ? "github" : "scratch"),
       ownerScope,
@@ -461,6 +463,7 @@ export function createWorkspaceRoutes(options: {
       name: body.value.displayName,
       description: body.value.description || undefined,
       branch: body.value.branch,
+      worktreePerTask: body.value.worktreePerTask,
       clientRequestId: body.value.clientRequestId,
       ownerScope,
     });

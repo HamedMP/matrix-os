@@ -2,6 +2,7 @@ import type {
   BrowserAgentAccess, BrowserAgentAccessListResponse, BrowserAgentAccessSetRequest, BrowserAgentModeSetRequest, BrowserDecideRequest,
   BrowserPreapprovalListResponse, BrowserPreapprovalRevokeRequest, BrowserRun, BrowserRunControlRequest, BrowserRunsListRequest,
   BrowserRunsListResponse, BrowserRunStepsResponse, BrowserStreamOpenResponse,
+  BrowserPreferences, BrowserPreferencesSetRequest, BrowserSettingsResponse,
 } from "@matrix-os/contracts/browser-runs";
 import type { CallOptions } from "../transport.js";
 
@@ -21,6 +22,11 @@ export interface BrowserRunsClient {
   decide(input: BrowserDecideRequest, options?: CallOptions): Promise<BrowserRun>;
   /** The live view's 60 s single-use ticket (owner session only). Optional: fixtures have no live view. */
   openStream?(input: { runId: string }, options?: CallOptions): Promise<BrowserStreamOpenResponse>;
+  /** Settings › Browser: profiles and the owner's preferences. Optional: fixtures have none. */
+  settings?: {
+    get(options?: CallOptions): Promise<BrowserSettingsResponse>;
+    set(input: BrowserPreferencesSetRequest, options?: CallOptions): Promise<BrowserPreferences>;
+  };
   agentAccess: {
     get(input: { computerId: string }, options?: CallOptions): Promise<BrowserAgentAccess>;
     set(input: BrowserAgentAccessSetRequest, options?: CallOptions): Promise<BrowserAgentAccess>;

@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { StudioRailPrefsV1Schema, type StudioRailSetInput } from "@matrix-os/contracts/studio";
+import { DEFAULT_STUDIO_RAIL_PREFS, StudioRailPrefsV1Schema, type StudioRailPrefsV1, type StudioRailSetInput } from "@matrix-os/contracts/studio";
 import { useRailPreferences, type RailCustomizeController, type RailPreferencesSource, type RailSetResult } from "./rail-preferences.js";
 
 /** The root SDK calls D66 names (`client.studio.rail.get|set`), on the authenticated platform transport. */
@@ -62,6 +62,35 @@ class RailClientUnavailable extends Error {
 }
 
 /**
+ * A rail kept in memory for one session, seeded with the defaults: never read from or written to
+ * the account. Revision-checked like the platform writer, so the store behaves the same.
+ */
+export function createSessionRailPreferencesSource(initial: StudioRailPrefsV1 = DEFAULT_STUDIO_RAIL_PREFS): RailPreferencesSource {
+  let row = initial;
+  return {
+    async get() { return row; },
+    async set(input): Promise<RailSetResult> {
+      if (input.baseRevision !== row.revision) return { ok: false, reason: "conflict" };
+      row = { version: 1, order: input.order, hidden: input.hidden, revision: row.revision + 1 };
+      return { ok: true, prefs: row };
+    },
+    subscribe(onInvalidate) {
+      let active = true;
+      queueMicrotask(() => { if (active) onInvalidate(); });
+      return () => { active = false; };
+    },
+  };
+}
+
+export interface AccountRailPreferencesOptions extends Omit<RailSdkSourceOptions, "target"> {
+  /**
+   * Dev builds only: with no signed-in owner id (the dev/stub owner), More still opens the picker
+   * on a session-only rail, so it can be checked without saved settings. Production leaves it off.
+   */
+  sessionFallback?: boolean;
+}
+
+/**
  * Both hosts' rail (D66): keyed on the signed-in account only, so a computer switch keeps the
  * same store and an account switch starts a new one. `getClient` is read on every call, so it may
  * return whichever account-scoped client the host currently holds. `null` account = signed out.
@@ -69,11 +98,11 @@ class RailClientUnavailable extends Error {
 export function useAccountRailPreferences(
   accountId: string | null,
   getClient: () => RailSdkClient | null,
-  options: Omit<RailSdkSourceOptions, "target"> = {},
+  options: AccountRailPreferencesOptions = {},
 ): RailCustomizeController | null {
-  const { events } = options;
+  const { events, sessionFallback = false } = options;
   const source = useMemo(() => {
-    if (!accountId) return null;
+    if (!accountId) return sessionFallback ? createSessionRailPreferencesSource() : null;
     const rail = () => {
       const client = getClient();
       if (!client) throw new RailClientUnavailable();
@@ -82,6 +111,6 @@ export function useAccountRailPreferences(
     return createSdkRailPreferencesSource({ studio: { rail: { get: (input) => rail().get(input), set: (input) => rail().set(input) } } }, { events });
     // getClient is read lazily on purpose; only the account (and its event stream) defines the source.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [accountId, events]);
+  }, [accountId, events, sessionFallback]);
   return useRailPreferences(source);
 }

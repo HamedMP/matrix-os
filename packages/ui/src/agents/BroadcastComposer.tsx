@@ -2,10 +2,9 @@ import { useState } from "react";
 import type { AgentsClient } from "./agents-client.js";
 import { broadcastProblems, broadcastSummary, groupTargets, resendable, type BroadcastResult, type BroadcastTarget } from "./broadcast-model.js";
 import { randomRequestId } from "./request-id.js";
-import { ArrowUp, X } from "lucide-react";
+import { ArrowUp } from "lucide-react";
 import { Button } from "../Button.js";
 import { Pill } from "../studio/primitives/Pill.js";
-import { IconButton } from "../studio/primitives/IconButton.js";
 import "./agents-page.css";
 
 function Outcome({ results, sending, onSendAgain }: { results: BroadcastResult[]; sending: boolean; onSendAgain(): void }) {
@@ -77,6 +76,6 @@ export function BroadcastComposer({ targets, clientFor, onClose }: {
       </Button>
     </>}
     {error ? <p role="alert" className="agents-broadcast-error">{error}</p> : null}
-    <IconButton icon={X} label={results ? "Done" : "Cancel"} onClick={onClose} />
+    {results ? <Button tone="studio" size="sm" variant="ghost" onClick={onClose}>Done</Button> : null}
   </section>;
 }

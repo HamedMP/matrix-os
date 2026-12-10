@@ -29,6 +29,26 @@ export function GoalPlan({ detail, client, reload, computers = [] }: {
   const costMinor = plan.stopAt.budgetMinor ?? parseSpendLimit(spend);
   const tokenCap = Number(tokens);
   const valid = /^\d{1,10}$/.test(tokens) && tokenCap <= 1_000_000_000 && costMinor !== null && costMinor <= 1_000_000_000;
+  // The plan details show only while they need the owner (85.2 shows a running goal without them); Pause / Resume all
+  // goals stays reachable while a goal runs, since that's when it's needed.
+  const needsOwner = allPaused || state === "awaiting_approval" || state === "paused" || state === "expired";
+  const pauseControl = state && control ? <>
+    <Button tone="studio" size="sm" variant="outline" disabled={action.busy !== null}
+      onClick={() => setConfirm(true)}>
+      {allPaused ? "Resume all goals" : "Pause all goals"}
+    </Button>
+    {confirm && <StudioDialog open title={allPaused ? "Resume all goals?" : "Pause all goals?"}
+      description={allPaused ? "Allow new approvals across this computer. Each paused plan needs approval again." : "This stops new conductor actions for every goal on this computer."}
+      onClose={() => setConfirm(false)} footer={<>
+        <Button tone="studio" variant="ghost" onClick={() => setConfirm(false)}>Cancel</Button>
+        <Button tone="studio" disabled={action.busy !== null}
+          onClick={() => { setConfirm(false); action.run("pause", () => control.pauseAll({ paused: !allPaused }), "Couldn't change the pause setting.", reload); }}>
+          {allPaused ? "Confirm resume" : "Confirm pause"}
+        </Button>
+      </>} />}
+    {action.error && <p role="alert">{action.error}</p>}
+  </> : null;
+  if (!needsOwner) return pauseControl ? <div className="mc-row">{pauseControl}</div> : null;
   return (
     <section aria-label="Orchestration plan">
       <div className="mc-block-head"><span>Plan</span><span>{detail.goal.layersPlanned} layers</span></div>
@@ -45,20 +65,7 @@ export function GoalPlan({ detail, client, reload, computers = [] }: {
           <Button tone="studio" size="sm" disabled={action.busy !== null || !valid}
             onClick={() => action.run("approve", () => control.approve({ goalId: detail.goal.id, revision: detail.goal.revision, tokenCap, costMinor: costMinor! }), "Couldn't approve this plan. Refresh and review it again.", reload)}>Approve plan</Button>
         </>}
-        <Button tone="studio" size="sm" variant="outline" disabled={action.busy !== null}
-          onClick={() => setConfirm(true)}>
-          {allPaused ? "Resume all goals" : "Pause all goals"}
-        </Button>
-        {confirm && <StudioDialog open title={allPaused ? "Resume all goals?" : "Pause all goals?"}
-          description={allPaused ? "Allow new approvals across this computer. Each paused plan needs approval again." : "This stops new conductor actions for every goal on this computer."}
-          onClose={() => setConfirm(false)} footer={<>
-            <Button tone="studio" variant="ghost" onClick={() => setConfirm(false)}>Cancel</Button>
-            <Button tone="studio" disabled={action.busy !== null}
-              onClick={() => { setConfirm(false); action.run("pause", () => control.pauseAll({ paused: !allPaused }), "Couldn't change the pause setting.", reload); }}>
-              {allPaused ? "Confirm resume" : "Confirm pause"}
-            </Button>
-          </>} />}
-        {action.error && <p role="alert">{action.error}</p>}
+        {pauseControl}
       </>}
     </section>
   );

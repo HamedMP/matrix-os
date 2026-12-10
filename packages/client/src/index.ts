@@ -29,7 +29,12 @@ export { browserRunsClientFor, type BrowserRunsCaller } from "./browser/runs-tra
 export type { ComputeNodesClient } from "./compute/compute-nodes-client.js"; // spec 2798 compute nodes
 export type { SetupImportClient } from "./imports/setup-import-client.js"; // spec 2798 setup import
 export { listChatDefaultProjects, type ChatDefaultProject } from "./account/chat-default-projects.js";
+export { listActiveGatewayIntegrations, type GatewayIntegrationInventoryTransport } from "./account/gateway-integrations.js";
 export {
   createStudioScheduleGateway, createStudioTaskGateway, StudioGatewayError,
   type StudioRequest, type StudioScheduleGateway, type StudioTaskGateway,
 } from "./studio/schedule-gateways.js";
+export {
+  createStudioSourceControlGateway, StudioSourceControlGatewayError,
+  type StudioSourceControlGateway, type StudioSourceControlProject,
+} from "./studio/source-control-gateway.js";

@@ -14,7 +14,7 @@ export interface AddProjectSubmitContext {
   getProjects: () => Project[];
   createProject: (
     api: ApiClient,
-    input: { name: string; description?: string; mode: "scratch" | "github" | "folder"; url?: string; path?: string },
+    input: { name: string; description?: string; mode: "scratch" | "github" | "folder"; url?: string; path?: string; worktreePerTask?: boolean },
   ) => Promise<Project | null>;
   selectProject: (api: ApiClient, slug: string) => Promise<void>;
   loadProjects: (api: ApiClient) => Promise<boolean>;
@@ -105,7 +105,7 @@ export async function submitExistingFolder(
 
 export async function submitClone(
   ctx: AddProjectSubmitContext,
-  input: { url: string; name: string; displayName: string; description?: string; branch?: string; clientRequestId: string },
+  input: { url: string; name: string; displayName: string; description?: string; branch?: string; clientRequestId: string; worktreePerTask?: boolean },
 ): Promise<void> {
   const result = await cloneProject({
     api: ctx.api,
@@ -115,6 +115,7 @@ export async function submitClone(
     description: input.description,
     branch: input.branch,
     clientRequestId: input.clientRequestId,
+    ...(input.worktreePerTask !== undefined ? { worktreePerTask: input.worktreePerTask } : {}),
   });
   if (!ctx.isCurrent()) return;
   if (!result.ok) {
@@ -142,14 +143,15 @@ export async function submitClone(
 
 export async function submitNewFolder(
   ctx: AddProjectSubmitContext,
-  input: { name: string; description?: string; parentPath: string; clientRequestId: string },
+  input: { name: string; description?: string; parentPath: string; clientRequestId: string; worktreePerTask?: boolean },
 ): Promise<void> {
   const parentPath = input.parentPath.trim().replace(/^\.\/+/, "").replace(/\/+$/, "");
+  const worktree = input.worktreePerTask !== undefined ? { worktreePerTask: input.worktreePerTask } : {};
   // Selecting the visible Projects directory is semantically identical to the
   // default location. Use the manager-owned scratch path instead of mkdir +
   // folder bind, which would pre-create the registry slot and then conflict.
   if (!parentPath || parentPath === "projects") {
-    const project = await ctx.createProject(ctx.api, { name: input.name, description: input.description, mode: "scratch" });
+    const project = await ctx.createProject(ctx.api, { name: input.name, description: input.description, mode: "scratch", ...worktree });
     if (!ctx.isCurrent()) return;
     if (!project) {
       ctx.setError("Couldn't create the project. Check the name.");
@@ -197,7 +199,7 @@ export async function submitNewFolder(
     );
     return;
   }
-  const project = await ctx.createProject(ctx.api, { name: input.name, description: input.description, mode: "folder", path: createdPath });
+  const project = await ctx.createProject(ctx.api, { name: input.name, description: input.description, mode: "folder", path: createdPath, ...worktree });
   if (!ctx.isCurrent()) return;
   if (!project) {
     ctx.setError("The folder was created but couldn't be connected. Add it with “Existing folder”.");

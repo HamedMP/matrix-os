@@ -10,6 +10,7 @@ import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
 import { BrowserRunStepsAside } from "../browser-runs/BrowserTabRun";
 import { ControlBar, type ControlBarProps } from "../browser-runs/ControlBar";
 import { declareBrowserRunWindow } from "../browser-runs/run-navigation";
+import { consumeRequestedBrowserUrl, useRequestedBrowserUrl } from "../browser-runs/run-focus";
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { fileBrowserPath, fileBrowserUrl, normalizeBrowserUrl, type BrowserTab, type BrowserTabMode, type BrowserTabsState } from "@matrix-os/contracts";
 import type { FilesProvider } from "../files/files-provider";
@@ -51,7 +52,7 @@ export interface BrowserAppProps {
   platform: "web" | "electron";
   /** The streamed browser of one computer. One remote Chrome per computer, shared by its tabs. */
   renderStreamed: (computer: BrowserComputer, active: boolean) => ReactNode;
-  /** Electron: a routed or This Mac page (a native view in that computer's partition). */
+  /** Electron: a routed or This computer page (a native view in that computer's partition). */
   renderPage?: (tab: BrowserTab, computer: BrowserComputer | undefined, active: boolean) => ReactNode;
   /** C4: a computer's agent-tabs client (stable per computer), so its streamed view shows the Agent banner; null when none. */
   agentTabsFor?: (computer: BrowserComputer) => BrowserAgentTabsClient | null;
@@ -74,7 +75,7 @@ export interface BrowserAppProps {
   onAnnotate?: (tab: BrowserTab, computer: BrowserComputer | undefined) => void;
   /** 34.14: where the last annotation went, shown over the page. */
   annotationNotice?: string | null;
-  /** 83.2: a remote agent driving a This Mac tab (section 84), with Take over and Stop. */
+  /** 83.2: a remote agent driving a This computer tab (section 84), with Take over and Stop. */
   localAgentFor?: (tab: BrowserTab) => LocalTabAgent | null;
   onTakeOverLocal?: (tab: BrowserTab) => void;
   onStopLocal?: (tab: BrowserTab) => void;
@@ -152,7 +153,7 @@ export function OpenOnPicker({
             >
               <ComputerIcon kind={computer.kind} />
               <span className="flex-1">{computer.name}</span>
-              <span className="text-[12px] opacity-60">{reason ?? (platform === "web" ? "Streamed" : computer.kind === "this_mac" ? "This Mac" : "Routed")}</span>
+              <span className="text-[12px] opacity-60">{reason ?? (platform === "web" ? "Streamed" : computer.kind === "this_mac" ? "This computer" : "Routed")}</span>
             </button>
           </li>
         );
@@ -268,6 +269,23 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, ag
     if (url) dispatch({ kind: "open", tabId: newBrowserTabId(), computerId: defaultComputer.id, mode: modeFor(defaultComputer, platform), url });
     onNavigationHandled?.(navigationRequest.id);
   }, [defaultComputer, navigationRequest, onNavigationHandled, platform]);
+
+  // Section 84 (84.6): "Open in Browser" publishes a validated http/https URL request because Studio tab
+  // params cannot carry URLs; consume it once and open a tab on the matching computer (never fall back when offline/missing).
+  const requestedUrl = useRequestedBrowserUrl();
+  useEffect(() => {
+    if (!requestedUrl) return;
+    const targetComputer = computers.find(
+      (candidate) => candidate.id === requestedUrl.computerId && candidate.status !== "offline" && (platform !== "web" || candidate.streamed),
+    );
+    if (!targetComputer) {
+      if (computers.length > 0) consumeRequestedBrowserUrl(requestedUrl.seq);
+      return;
+    }
+    const url = normalizeBrowserUrl(requestedUrl.url);
+    consumeRequestedBrowserUrl(requestedUrl.seq);
+    if (url) dispatch({ kind: "open", tabId: newBrowserTabId(), computerId: targetComputer.id, mode: modeFor(targetComputer, platform), url });
+  }, [computers, platform, requestedUrl]);
 
   const tab = state.tabs.find((candidate) => candidate.tabId === state.activeTabId) ?? null;
   const computer = tab ? computers.find((candidate) => candidate.id === tab.computerId) : undefined;
@@ -420,7 +438,7 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, ag
             {computer?.kind === "this_mac" ? (
               <div role="status" className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center" data-browser-file-view="this-mac">
                 <p className="text-[14px] font-medium">file:// works on your Matrix computers</p>
-                <p className="max-w-[380px] text-[13px] opacity-60">Choose a computer in Open on to browse its files here. Files on This Mac open in Files.</p>
+                <p className="max-w-[380px] text-[13px] opacity-60">Choose a computer in Open on to browse its files here. Files on This computer open in Files.</p>
               </div>
             ) : (
               <FileDirectoryView

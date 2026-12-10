@@ -12,7 +12,7 @@ export function FirstAgentGallery() {
   return (
     <section aria-label="L3.1 First agent" className="st-gallery-board" style={{ position: "relative", minHeight: 420 }}>
       <h3>L3.1 Start your first agent</h3>
-      <FirstAgentPrompt computerLabel="This Mac" description="Runs free on This Mac. Sign in for cloud sync." agents={AGENTS}
+      <FirstAgentPrompt computerLabel="This computer" description="Runs free on this computer. Sign in for cloud sync." agents={AGENTS}
         onStart={() => undefined} onInstall={() => undefined} onDismiss={() => undefined} />
     </section>
   );

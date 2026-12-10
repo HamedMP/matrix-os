@@ -28,7 +28,19 @@ const mockConnect = jest.fn(async (options: MobileTerminalConnectOptions) => {
 const mockChildren = jest.fn(async (_sessionId: string, _labelOf: unknown) => ({ nodeId: null as string | null, children: [] as unknown[] }));
 const mockSend = jest.fn(async () => undefined);
 const mockSpawn = jest.fn(async () => ({ node: { id: "n2" }, replayed: false }));
-const mockClient = { computer: () => ({ terminals: { connect: mockConnect }, agents: { nodes: { forSession: mockChildren, send: mockSend }, spawn: mockSpawn } }) };
+const mockBroadcast = jest.fn(async (_children: unknown, _text: string) => undefined);
+const mockCreateTab = jest.fn(async (_name: string, _inWorkspace?: string) => `tws_${"a".repeat(32)}:tt_${"e".repeat(32)}`);
+const mockClient = { computer: () => ({ terminals: { connect: mockConnect, create: mockCreateTab }, agents: { nodes: { forSession: mockChildren, send: mockSend, broadcast: mockBroadcast }, spawn: mockSpawn } }) };
+const mockDecide = jest.fn(async () => undefined);
+let mockNeedsYou: unknown[] = [];
+jest.mock("../../lib/inbox/inbox-context", () => ({
+  useInboxContext: () => ({
+    inbox: { merged: { needsYou: mockNeedsYou, earlier: [] } },
+    decide: mockDecide,
+    viewOf: () => undefined,
+    isOffline: () => false,
+  }),
+}));
 jest.mock("../../lib/client", () => ({ useMobileClient: () => mockClient, FeatureUnsupportedError: class FeatureUnsupportedError extends Error {} }));
 jest.mock("../../components/ui/Sheet", () => {
   const { View } = require("react-native");
@@ -50,6 +62,9 @@ const reattach = async () => {
   await attach(last().options.ownership === "observe" ? "observer" : "writer");
 };
 const allSent = () => sockets.flatMap((socket) => socket.sent);
+/** M3.1: the Observe | Control switch sits on Observe (watching, with Control one tap away). */
+const watchingSelected = () => screen.getByRole("radio", { name: "Observe" }).props.accessibilityState?.selected === true
+  && screen.getByRole("radio", { name: "Control" }).props.accessibilityState?.selected === false;
 const drop = async () => {
   const socket = last();
   socket.open = false;
@@ -63,18 +78,18 @@ const takeControl = async (leaseEpoch?: number) => {
 
 const testQueryClient = () => new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
 
-function sessionView(queryClient: QueryClient, onRestart: (() => Promise<string | null>) | null = async () => "next", active = true) {
+function sessionView(queryClient: QueryClient, onRestart: (() => Promise<string | null>) | null = async () => "next", active = true, status: "working" | "done" = "working") {
   return (
     <QueryClientProvider client={queryClient}>
     <SessionView
       computerId="alice:primary"
       computerLabel="Main computer"
       sessionId={REF}
-      session={{ id: REF, computerId: "alice:primary", kind: "terminal", name: "fix-ci", agent: "claude", status: "working" }}
+      session={{ id: REF, computerId: "alice:primary", kind: "terminal", name: "fix-ci", agent: "claude", status }}
       siblings={[]}
       onRestart={onRestart ?? undefined}
       active={active}
-      computers={[{ id: "alice:primary", label: "Main computer", online: true }, { id: "alice:mac", label: "This Mac", online: true }]}
+      computers={[{ id: "alice:primary", label: "Main computer", online: true }, { id: "alice:mac", label: "This computer", online: true }]}
     />
     </QueryClientProvider>
   );
@@ -91,6 +106,14 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
     mockReplace.mockClear();
   });
   afterEach(cleanup);
+
+  it("opens a completed terminal from Studio as ended without retrying its socket", () => {
+    render(sessionView(testQueryClient(), null, true, "done"));
+    expect(screen.getByText("Ended")).toBeTruthy();
+    expect(screen.getByText("Restart unavailable")).toBeTruthy();
+    expect(screen.queryByTestId("session-retry")).toBeNull();
+    expect(mockConnect).not.toHaveBeenCalled();
+  });
 
   it("opens as an observer and never steals the session", async () => {
     renderView();
@@ -115,6 +138,21 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
     expect(screen.getByTestId("session-key-bar")).toBeTruthy();
     fireEvent.press(screen.getByTestId("key-stop"));
     expect(last().sent).toEqual(["\x03"]);
+  });
+
+  it("M3.1: the Observe | Control switch shows the mode, and Observe gives the session back", async () => {
+    renderView();
+    await act(async () => undefined);
+    await attach("observer");
+    expect(watchingSelected()).toBe(true);
+    await takeControl(1);
+    expect(screen.getByRole("radio", { name: "Control" }).props.accessibilityState).toMatchObject({ selected: true });
+    fireEvent.press(screen.getByRole("radio", { name: "Observe" }));
+    await act(async () => undefined);
+    expect(last().options.ownership).toBe("observe");
+    await attach("observer");
+    expect(watchingSelected()).toBe(true);
+    expect(screen.queryByTestId("session-key-bar")).toBeNull();
   });
 
   it("falls back to watching with Resume here when another device takes control", async () => {
@@ -144,7 +182,7 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
     await reattach();
     expect(mockConnect).toHaveBeenCalledTimes(3);
     expect(screen.getByText("Main computer · Watching")).toBeTruthy();
-    expect(screen.getByText("Take control")).toBeTruthy();
+    expect(watchingSelected()).toBe(true);
     expect(screen.queryByTestId("session-lease-revoked")).toBeNull();
     expect(screen.queryByTestId("session-not-sent")).toBeNull();
   });
@@ -179,7 +217,7 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
       expect(screen.getByText("2 keystrokes were not sent")).toBeTruthy();
       expect(screen.getByText("Main computer · Watching")).toBeTruthy();
       expect(screen.queryByTestId("session-key-bar")).toBeNull();
-      expect(screen.getByText("Take control")).toBeTruthy();
+      expect(watchingSelected()).toBe(true);
     } finally {
       jest.useRealTimers();
     }
@@ -219,9 +257,29 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
       expect(last().options.ownership).toBe("observe");
       await reattach();
       expect(allSent()).toEqual([]);
-      expect(screen.getByText("Take control")).toBeTruthy();
+      expect(watchingSelected()).toBe(true);
       expect(screen.getByText("1 keystroke was not sent")).toBeTruthy();
       expect(screen.queryByTestId("session-lease-revoked")).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("a watcher whose reconnects keep failing shows Can't reach with Retry after 5 s, and watches again when one succeeds (Codex run 4 P1-7)", async () => {
+    renderView();
+    await act(async () => undefined);
+    await attach("observer");
+    jest.useFakeTimers();
+    try {
+      await drop();
+      act(() => { jest.advanceTimersByTime(4_900); });
+      expect(screen.queryByTestId("session-failed")).toBeNull();
+      act(() => { jest.advanceTimersByTime(200); });
+      expect(screen.getByTestId("session-failed")).toBeTruthy();
+      expect(screen.getByTestId("session-retry")).toBeTruthy();
+      await reattach();
+      expect(screen.queryByTestId("session-failed")).toBeNull();
+      expect(screen.getByText("Main computer · Watching")).toBeTruthy();
     } finally {
       jest.useRealTimers();
     }
@@ -368,6 +426,7 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
     await act(async () => { last().options.onMessage({ type: "exit", exitCode: 2 }); });
 
     expect(screen.getByText("Restart unavailable")).toBeTruthy();
+    expect(screen.getByText("Restart needs the computer to replay this command. Coming soon.")).toBeTruthy();
     expect(screen.queryByTestId("session-restart")).toBeNull();
     expect(mockReplace).not.toHaveBeenCalled();
   });
@@ -375,7 +434,7 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
   it("shows children, steers without stopping the run, and spawns in the background", async () => {
     mockChildren.mockImplementation(async () => ({ nodeId: "node-1", children: [
       { id: "c1", name: "lint", status: "needs_you", where: { label: "Main computer" }, sessionRef: `tws_${"c".repeat(32)}:tt_${"d".repeat(32)}`, startedAt: 1 },
-      { id: "c2", name: "docs", status: "done", where: { label: "This Mac" }, startedAt: 2 },
+      { id: "c2", name: "docs", status: "done", where: { label: "This computer" }, startedAt: 2 },
     ] }));
     renderView();
     expect(await screen.findByTestId("child-card-c1")).toBeTruthy();
@@ -390,5 +449,65 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
     await act(async () => { fireEvent.press(screen.getByTestId("spawn-start")); });
     expect(mockSpawn).toHaveBeenCalledWith(expect.objectContaining({ target: "tab", harness: "codex", parentNodeId: "node-1", background: true }));
     expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  const liveChildren = [
+    { id: "c1", name: "api-tests", harness: "codex", status: "needs_you", inboxItemId: "inb_1", where: { label: "Main computer" }, sessionRef: `tws_${"c".repeat(32)}:tt_${"d".repeat(32)}`, startedAt: 1 },
+    { id: "c3", name: "site-redesign", harness: "claude", status: "working", where: { label: "Main computer" }, startedAt: 2 },
+    { id: "c2", name: "docs", status: "done", where: { label: "This computer" }, startedAt: 3 },
+  ];
+
+  it("M3.7: sends one note to every child still running, from Steer", async () => {
+    mockChildren.mockImplementation(async () => ({ nodeId: "node-1", children: liveChildren }));
+    mockSend.mockClear();
+    renderView();
+    await screen.findByTestId("child-card-c1");
+    fireEvent.press(screen.getByTestId("session-steer"));
+    expect(screen.getByRole("header", { name: "Steer fix-ci" })).toBeTruthy();
+    fireEvent.press(screen.getByRole("radio", { name: "Send to all 2 children" }));
+    fireEvent.changeText(screen.getByTestId("steer-input"), "keep the timer injectable");
+    await act(async () => { fireEvent.press(screen.getByTestId("steer-send")); });
+    expect(mockBroadcast).toHaveBeenCalledWith(liveChildren, "keep the timer injectable");
+    expect(mockSend).not.toHaveBeenCalled();
+    expect(screen.getByText("Sent to the children. Each reads it at its next step.")).toBeTruthy();
+  });
+
+  it("M3.9: lists every child in See all, and Message all opens Steer on Send to all", async () => {
+    mockChildren.mockImplementation(async () => ({ nodeId: "node-1", children: liveChildren }));
+    renderView();
+    fireEvent.press(await screen.findByTestId("session-children"));
+    expect(screen.getByRole("header", { name: "Children · 3" })).toBeTruthy();
+    expect(screen.getByText("1 running · 1 needs you · 1 finished")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "api-tests · codex, Needs you" })).toBeTruthy();
+    fireEvent.press(screen.getByTestId("children-message-all"));
+    expect(screen.getByRole("radio", { name: "Send to all 2 children" }).props.accessibilityState).toMatchObject({ checked: true });
+  });
+
+  it("M3.5: New tab opens a terminal beside this one, in the same workspace", async () => {
+    mockReplace.mockClear();
+    renderView();
+    await act(async () => { fireEvent.press(screen.getByRole("button", { name: "New tab" })); });
+    expect(mockCreateTab).toHaveBeenCalledWith(expect.any(String), `tws_${"a".repeat(32)}`);
+    expect(mockReplace).toHaveBeenCalledWith(expect.stringContaining(`tt_${"e".repeat(32)}`));
+  });
+
+  it("M3.5: says so when a new tab could not be opened, and stays on this session", async () => {
+    mockReplace.mockClear();
+    mockCreateTab.mockRejectedValueOnce(new Error("refused"));
+    renderView();
+    await act(async () => { fireEvent.press(screen.getByRole("button", { name: "New tab" })); });
+    expect(screen.getByText("Couldn't open a new tab. Try again.")).toBeTruthy();
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  it("M3.10: shows a blocked child's request in the parent and answers it through its Inbox item", async () => {
+    const approval = { approvalId: "apr_1", revision: 7, actionDigest: "c".repeat(64), sessionGeneration: "gen-3", actionSummary: "edit tests/gateway/terminal/reconnect.test.ts", options: ["allow_once", "deny"], expiresAt: Date.now() + 60_000 };
+    mockNeedsYou = [{ id: "inb_1", computerId: "alice:primary", title: "Rewrite 2 flaky tests?", approval, actor: { name: "api-tests" } }];
+    mockChildren.mockImplementation(async () => ({ nodeId: "node-1", children: liveChildren }));
+    renderView();
+    expect(await screen.findByTestId("child-blocked")).toBeTruthy();
+    expect(screen.getByText("api-tests · child of fix-ci")).toBeTruthy();
+    expect(screen.getByRole("header", { name: "Rewrite 2 flaky tests?" })).toBeTruthy();
+    mockNeedsYou = [];
   });
 });

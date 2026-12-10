@@ -103,7 +103,7 @@ suite("Electron Desktop organization management", () => {
   const openOrganizationSettings = async () => {
     await switcher().click();
     await page.getByRole("menuitem", { name: "Organization settings", exact: true }).click();
-    await page.getByRole("heading", { name: "Organization", exact: true }).waitFor();
+    await settingsWindow().getByRole("heading", { name: "Northwind", exact: true }).waitFor();
     await fitSettingsWindow();
   };
 
@@ -135,7 +135,7 @@ suite("Electron Desktop organization management", () => {
     await settingsWindow().waitFor();
     const organizationNav = settingsWindow().getByRole("button", { name: "Organization", exact: true });
     if (await organizationNav.count()) await organizationNav.click();
-    await page.getByRole("heading", { name: "Organization", exact: true }).waitFor();
+    await settingsWindow().getByRole("heading", { name: "Acme Studio", exact: true }).waitFor();
     await fitSettingsWindow();
     await capture("05-member-settings.png");
     await settingsWindow().getByRole("button", { name: "Leave Acme Studio", exact: true }).click();

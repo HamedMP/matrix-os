@@ -88,7 +88,7 @@ describe("useSessions TerminalRef integration", () => {
     const created = await useSessions.getState().create(makeApi({ post, get }));
 
     expect(post).toHaveBeenNthCalledWith(1, "/api/terminal/workspaces/ensure", {});
-    expect(post).toHaveBeenNthCalledWith(2, `/api/terminal/workspaces/${WORKSPACE_ID}/tabs`, expect.objectContaining({ cwd: "projects" }));
+    expect(post).toHaveBeenNthCalledWith(2, `/api/terminal/workspaces/${WORKSPACE_ID}/tabs`, expect.objectContaining({ name: "projects", cwd: "projects" }));
     expect(created).toEqual({ sessionId: NEW_REF, attachName: NEW_REF });
   });
 

@@ -33,7 +33,7 @@ export interface AgentsInboxComputer {
 export type ActivityReviewTarget = { computerId: string; itemId: string };
 export type RunningCommand = "space-tree" | "swarm-list" | "send-to-several";
 export type AgentsStatusFilter = "working" | "needs-you";
-type PageCommand = RunningCommand | AgentsStatusFilter;
+type PageCommand = RunningCommand | AgentsStatusFilter | "new-task";
 
 export interface AgentsInboxStore {
   /** A toast can select a row before the host mounts its Agents page. Scoped to this store and owner. */
@@ -50,8 +50,8 @@ export interface AgentsInboxStore {
   opened(): void;
   clientFor(computerId: string): AgentsClient | null;
   workspaceProjects(computerId: string, signal: AbortSignal): Promise<ReadonlyMap<string, string | null>>;
-  /** "Mark all read" on every computer up to what this client has seen (INB-6). */
-  markAllRead(device: string): Promise<void>;
+  /** "Mark all read" up to what this client has seen on the selected computer, or all computers (INB-6). */
+  markAllRead(device: string, computerId?: string): Promise<void>;
 }
 
 type Timer = ReturnType<typeof setTimeout>;
@@ -165,11 +165,11 @@ export function createAgentsInboxStore(options: {
     /** The first page and, following `nextCursor`, up to MAX_PAGES more, as one snapshot. */
     async function listPages(signal: AbortSignal) {
       const started = now();
-      const first = await computer.client.inbox.list({ limit: FIRST_PAGE, signal });
+      const first = await computer.client.inbox.list({ limit: FIRST_PAGE, signal, includeNextRepingAt: true });
       const items = [...first.items];
       let cursor = first.nextCursor;
       for (let pages = 1; cursor && pages < MAX_PAGES && !stopped; pages += 1) {
-        const next = await computer.client.inbox.list({ limit: FIRST_PAGE, cursor, signal });
+        const next = await computer.client.inbox.list({ limit: FIRST_PAGE, cursor, signal, includeNextRepingAt: true });
         items.push(...next.items);
         cursor = next.nextCursor;
       }
@@ -187,7 +187,7 @@ export function createAgentsInboxStore(options: {
         ...state, status: state.status === "ready" ? "ready" : "loading", nodesStatus: "loading",
       }));
       const [activity, nodes] = await Promise.allSettled([
-        read(() => listPages(signal), signal), read(() => computer.client.nodes.list(signal), signal),
+        read(() => listPages(signal), signal), read(() => computer.client.nodes.list(signal, true), signal),
       ]);
       if (stopped || mine !== generation) return;
       if (activity.status === "fulfilled") snapshot = activity.value.counts;
@@ -241,6 +241,8 @@ export function createAgentsInboxStore(options: {
       const cursor = state?.cursor ?? 0;
       socket = computer.client.stream.open({
         cursor,
+        includeNextRepingAt: true,
+        includeLastReplyAt: true,
         onOpen() {
           attempt = 0;
         },
@@ -384,14 +386,15 @@ export function createAgentsInboxStore(options: {
       const scoped = AbortSignal.any([signal, lifecycle.signal]);
       return read(() => computer.client.nodes.workspaceProjects(scoped), scoped);
     },
-    async markAllRead(device) {
-      await Promise.allSettled(options.computers.map(async (computer) => {
+    async markAllRead(device, computerId) {
+      const computers = computerId ? options.computers.filter(computer => computer.computerId === computerId) : options.computers;
+      await Promise.allSettled(computers.map(async (computer) => {
         const state = states.find((candidate) => candidate.computerId === computer.computerId);
         if (!state || state.status !== "ready") return;
         const at = new Date(now()).toISOString();
         update(computer.computerId, (current) => ({
           ...current,
-          items: Object.fromEntries(Object.entries(current.items).map(([id, item]) => [id, item.readAt ? item : { ...item, readAt: at, readDevice: device }])),
+          items: Object.fromEntries(Object.entries(current.items).map(([id, item]) => [id, item.readAt ? item : { ...item, readAt: at, readDevice: device, nextRepingAt: undefined }])),
         }));
         await computer.client.inbox.markRead({ upToSeq: state.cursor, device });
       }));

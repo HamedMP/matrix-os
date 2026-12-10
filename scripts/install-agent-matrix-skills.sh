@@ -37,6 +37,7 @@ skills=(
   landing-design
   mac-verification
   matrix-agents
+  matrix-ui
   office-documents
   personal-daily-brief
   review-animations

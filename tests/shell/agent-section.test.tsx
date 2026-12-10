@@ -15,8 +15,8 @@ import type { AccountPoolClient } from "@matrix-os/ui/ai-accounts";
 
 // This suite isolates provider workflows; analytics has its own authenticated-panel coverage.
 vi.mock("../../shell/src/components/settings/sections/ChatUsageSettings", () => ({ WebChatUsageSettings: () => null }));
-vi.mock("@matrix-os/ui/ai-accounts", async () => ({
-  ...await import("../../packages/ui/src/ai-accounts/pool-client"),
+vi.mock("@matrix-os/ui/ai-accounts", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@matrix-os/ui/ai-accounts")>(),
   AccountPoolCard: ({ client }: { client: AccountPoolClient }) => <button onClick={() => void client.remove("fixture")}>Remove test account</button>,
 }));
 
@@ -36,6 +36,8 @@ vi.mock("@clerk/nextjs", () => ({ useClerk: () => managedClerk }));
 
 vi.mock("@matrix-os/ui", async () => ({
   ...await import("../../packages/ui/src/provider-projection-paths.js"),
+  ...await import("../../packages/ui/src/agents-providers/ThisComputerCard.js"),
+  ...await import("../../packages/ui/src/agents-providers/harness-catalog-rows.js"),
   ...await import("../../packages/ui/src/agents-providers/provider-workflow-client.js"),
   ...await import("../../packages/ui/src/agents-providers/matrix-anthropic-connection-client.js"),
   ...await import("../../packages/ui/src/speech/browser-client.js"),

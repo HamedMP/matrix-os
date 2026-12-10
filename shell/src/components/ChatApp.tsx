@@ -5,14 +5,14 @@ import { WebStudioContextRow } from "./chat/WebStudioComposerParts";
 import { useWebArchiveStudio } from "./chat/use-web-archive-studio";
 import { useWebProjectSetup } from "./chat/useWebProjectSetup";
 import { useRoutineOrigin, routineApprovalPlacement, routineOriginChatEligible } from "@matrix-os/ui";
-import { BrowserPermissionReviewProvider } from "@matrix-os/ui";
+import { BrowserPermissionReviewProvider, chatReplyMetaFor, type ChatReplyRun } from "@matrix-os/ui";
 import { shellChatAttachmentPolicy } from "./chat/attachment-policy";
 import { useWebChatRailOrder } from "./chat/useWebChatRailOrder";
 import { WebChatRailControls } from "./chat/WebChatRailControls";
 import { WebChatRailHeader, WEB_CHAT_RAIL_INSET } from "./chat/WebChatRailRows";
 import { ChatRailOrderContext, ChatRailOrderItem, ChatImportSourceFilter, filterChatsByImportSource, type ChatImportSourceFilterValue } from "@matrix-os/ui";
 import { WebChatLifecycleGroups, webChatLifecycleGroup } from "./chat/WebChatLifecycleGroups";
-import { APPROVE_PLAN_TEXT, ArchivedChatsPage, ChatRailSection, type ChatArchiveClient } from "@matrix-os/ui";
+import { APPROVE_PLAN_TEXT, ArchivedChatsPage, ChatRailSection, useChatActionRequest, type ChatArchiveClient } from "@matrix-os/ui";
 import { WebChatSearchDialog } from "./chat/WebChatSearchDialog";
 import { useWebChatHistory, useInlineChatSearch, useWebChatRowShortcuts } from "./chat/useWebChatHistory";
 import { WebChatInspector } from "./chat/WebChatInspector";
@@ -31,6 +31,8 @@ import { useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback, typ
 import { WebChatQueuedTurns } from "./chat/WebChatQueuedTurns";
 import { WebChatProjectPicker } from "./chat/WebChatProjectPicker";
 import { WebChatComposerControls } from "./chat/WebChatComposerControls";
+import { useWebPlanReply } from "./chat/web-plan-reply";
+import { WebRunOnControl } from "./chat/WebRunOnControl";
 import type { CanonicalChatQueuedTurn } from "@matrix-os/contracts";
 import { useChatComposerDraft, type PreparedChatSubmission, type WebChatSubmitOptions } from "./chat/useChatComposerDraft";
 import { appendSideChatAnswer } from "./chat/useWebChatHistory";
@@ -200,6 +202,8 @@ interface ChatAppProps {
   providerSelection?: CanonicalChatModelSelection;
   executionControls?: import("@matrix-os/contracts").CanonicalChatExecutionControls;
   boundProviderInstanceId?: string;
+  /** Settled replies' runs, for Studio's reply meta row (Figma 34.12). */
+  replyRuns?: ReadonlyMap<string, ChatReplyRun>;
   onSubmitInput?: (runId: string, requestId: string, input: Omit<CanonicalSubmitChatInputRequest, "clientRequestId">) => Promise<boolean>;
   onSubmitApproval?: (
     runId: string,
@@ -217,7 +221,7 @@ interface ChatAppProps {
   ) => void;
   mobile?: boolean;
   /** A Web Studio Chat tab (Figma 3b.2): Studio's sidebar owns navigation, so no rail, and the Studio composer. */
-  studioTab?: { computerLabel?: string };
+  studioTab?: { computerLabel?: string; /** The Chat's harness for the approval title ("claude wants to …"). */ agent?: string };
 }
 
 export function ChatApp(props: ChatAppProps) {
@@ -250,6 +254,7 @@ function ChatAppContent({
   providerSelection,
   executionControls,
   boundProviderInstanceId,
+  replyRuns,
   browserPermissions, agentClient, agentSummaryClient, authorityKey, gatewayUrl, sideChatClient, terminalSessionIds = [], composerIdentity, isCurrentAuthority, botEventRevision,routineOriginEvents,routineOriginChat,navigationTruncated,chatChangeRevision,chatReadStateUpdates,chatRunStatusChange,planAwaitingApproval = false,navigationClassifications,navigationFresh,loadNavigationPage,searchConversations,navigationUpdatedAt, queuedTurns = [], onCancelQueuedTurn, onSteerQueuedTurn, canSteerQueuedTurns = false, chatProjectId, chatFileScope, projectSkillRootAvailable, onSetChatProject,
   onSubmitApproval,
   onRetryTurn,
@@ -533,6 +538,7 @@ function ChatAppContent({
       ...(mentionOptions?.resources?.length ? { resources: mentionOptions.resources } : {}),
       ...(mentionOptions?.projectSkillProjectId ? { projectSkillProjectId: mentionOptions.projectSkillProjectId } : {}),
       ...(mentionOptions?.clientRequestId ? { clientRequestId: mentionOptions.clientRequestId } : {}), ...(mentionOptions?.replyToMessageId ? { replyToMessageId: mentionOptions.replyToMessageId } : {}),
+      ...(mentionOptions?.steerActiveRun ? { steerActiveRun: true } : {}),
       modelOptions: providerState.selected.selectedOptions,
     });
   };
@@ -619,10 +625,14 @@ function ChatAppContent({
     }
   };
 
+  // One Plan approve path for the composer's ⌘↵ and Studio's Plan card: Act mode, then the follow-up in Act mode.
+  const approvePlan = () => { providerState.selectInteractionMode("default"); void submitWithHermesSetup(APPROVE_PLAN_TEXT, undefined, { interactionMode: "default" }); };
   const composerToolbar = !collaborationView && !botIdentityUnknown && !directBotId
     ? <WebChatComposerControls providerState={providerState} lockedInstanceId={boundProviderInstanceId} permissionModeRequest={permissionModeRequest} modelPickerRequest={modelPickerRequest}
-      onSetupAction={(instance, action) => { void runProviderSetupAction(instance, action); }} chatId={sessionId} studio={Boolean(studioTab)} plan={{ canApprove: !busy && planAwaitingApproval, draftEmpty: !composer.text.trim(), onApprove: () => { void submitWithHermesSetup(APPROVE_PLAN_TEXT, undefined, { interactionMode: "default" }); } }} />
+      onSetupAction={(instance, action) => { void runProviderSetupAction(instance, action); }} chatId={sessionId} studio={Boolean(studioTab)} computerLabel={studioTab?.computerLabel} plan={{ canApprove: !busy && planAwaitingApproval, draftEmpty: !composer.text.trim(), onApprove: approvePlan }} />
     : undefined;
+  const planReply = useWebPlanReply({ enabled: Boolean(studioTab && composerToolbar) && !busy && planAwaitingApproval, messages, draft: composer.text, approve: approvePlan,
+    setDraft: composer.setText, rootRef });
   // Electron Desktop's pane toggle at the top-left of the Chat pane; the phone drawer has its own close button.
   // A Studio tab has no rail: Studio's sidebar holds the Chats and New chat.
   const sidebarToggle = studioTab || (mobile && sidebarOpen) ? null : (
@@ -642,7 +652,10 @@ function ChatAppContent({
   const chatProject = webProjects.projects.find(project => project.id === chatProjectId || project.slug === chatProjectId);
   const composerProps: WebChatComposerProps = { leadingControls: studioTab ? undefined : projectControl, toolbarControls: composerToolbar, queue: queuePanel, attachmentPolicy: attachmentPolicy.error, matrixGatewayUrl, slashInstance, slashCatalogLoading, projectSlash, isCurrentAuthority, botControls: botComposerControls, botContext: Boolean(directBotId), composer, agentClient, onOpenBotMention: botDraftNavigation.openBotMention, scope: composerScope,
     driveContextEnabled: !directBotId && providerState.selected?.supportsCompanyDriveContext === true, botConsentResources: botExecution.consentResources, botRequiresFullAccess: botPresentation?.requiresFullAccess, permissionMode: directBotId ? botPresentation?.permissionMode ?? "default" : providerState.selected?.permissionMode ?? "supervised",
-    ...(studioTab ? { studio: { contextRow: <WebStudioContextRow projectControl={projectControl} computerLabel={studioTab.computerLabel} permissionModeRequest={permissionModeRequest}
+    ...(studioTab ? { studio: { steerAvailable: canSteerQueuedTurns && Boolean(onSteerQueuedTurn),
+      // Inbox Reply focuses the composer only once this chat is the visible tab and its own transcript is mounted.
+      ...(watchingChat && visible && sessionId && loadedChatId === sessionId && messages.length > 0 ? { focusChatId: sessionId } : {}), contextRow: <WebStudioContextRow projectControl={projectControl} computerLabel={studioTab.computerLabel} permissionModeRequest={permissionModeRequest}
+      computerControl={collaborationView ? undefined : <WebRunOnControl chatStarted={messages.length > 0 || busy} catalog={providerState.catalog} currentLabel={studioTab.computerLabel} />}
       providerState={composerToolbar ? providerState : undefined} /> } } : {}) };
   const sessionHeader: WebChatSessionHeaderState = { mobile, chatId: sessionId, title: activeConversationTitle,
     setup: setupAnswer && (!sessionId || !activeConversationTitle), editing: editingChat?.source === "header" && editingChat.id === sessionId,
@@ -662,6 +675,8 @@ function ChatAppContent({
     },
     toggleInspector: () => setInspectorOpen(value => !value),
   };
+  // Studio row menu Rename (L10.1) opens this chat and asks its header title editor to start.
+  useChatActionRequest(sessionId, "rename", sessionHeaderActions.startRename, Boolean(onRenameConversation && activeConversationTitle && !collaborationView));
   const sessionHeaderHosted = useWebChatTabChrome({ enabled: Boolean(studioTab), state: sessionHeader, actions: sessionHeaderActions,
     collaborationSlot: setCollaborationHeaderContainer, projectName: chatProject?.name ?? focusedProject?.name, computerLabel: studioTab?.computerLabel });
 
@@ -849,7 +864,8 @@ function ChatAppContent({
             onSelectProvider={composerToolbar ? () => setModelPickerRequest((request) => request + 1) : undefined}
             onOpenPermissionMode={() => setPermissionModeRequest(value => value + 1)}
             approvalPermissionMode={approvalPermissionMode} onApprovalPermissionMode={onApprovalPermissionMode}
-            approvalContext={studioTab ? supervisedToolApprovalContext(chatProject?.name ?? focusedProject?.name, studioTab.computerLabel) : undefined} />
+            approvalContext={studioTab ? supervisedToolApprovalContext(chatProject?.name ?? focusedProject?.name, studioTab.computerLabel) : undefined} approvalAgent={studioTab?.agent} planReply={planReply}
+            replyMeta={studioTab ? (messageId) => chatReplyMetaFor(replyRuns?.get(messageId), providerState.catalog) : undefined} />
         )}</BotTranscriptLayout>
         </BotChatPanel>
         </>}

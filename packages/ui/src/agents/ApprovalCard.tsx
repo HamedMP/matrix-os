@@ -3,7 +3,7 @@ import { formatShortcut } from "../studio/primitives/primitive-model.js";
 import { digestPrefix, type AgentApproval, type ApprovalDecision } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsClientError, type AgentsClient } from "./agents-client.js";
 import { PILL_STYLE } from "./inbox-presentation.js";
-import { randomRequestId } from "./request-id.js";
+import { decideDisplayedApproval } from "./approval-actions.js";
 import { muted, border } from "./agent-styles.js";
 
 /** Hitstop: a short settle before the transition on approve (quality bar §8), skipped under reduced motion. */
@@ -12,6 +12,16 @@ export const APPROVE_SETTLE_MS = 70;
 function countdown(until: string, now: number): string {
   const left = Math.max(0, Math.floor((Date.parse(until) - now) / 1000));
   return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+}
+
+/** "Expires in 21 h 42 min" / "Expires in 12 min" / "Expires in 40 s": a plain expiry (Figma 5.2, 3c.3). */
+export function expiryText(until: string, now: number): string {
+  const left = Math.max(0, Math.floor((Date.parse(until) - now) / 1000));
+  if (left < 60) return `Expires in ${left} s`;
+  const minutes = Math.floor(left / 60);
+  if (minutes < 60) return `Expires in ${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  return minutes % 60 ? `Expires in ${hours} h ${minutes % 60} min` : `Expires in ${hours} h`;
 }
 
 function reducedMotion(): boolean {
@@ -66,10 +76,7 @@ export function ApprovalCard({ client, approvalId, device, onSettled, autoFocus 
     const approval = phase.approval;
     setPhase({ kind: "deciding", approval, decision });
     try {
-      const result = await client.approvals.decide(approval.id, {
-        decision, actionDigest: approval.actionDigest, sessionGeneration: approval.sessionGeneration,
-        revision: approval.revision, clientRequestId: randomRequestId(), device,
-      });
+      const result = await decideDisplayedApproval(client, approval, decision, device);
       if (decision !== "deny" && !reducedMotion()) await new Promise((resolve) => setTimeout(resolve, APPROVE_SETTLE_MS));
       setPhase({ kind: "done", approval: result.approval });
       onSettled?.(result.approval);
@@ -137,8 +144,10 @@ function ApprovalPhaseView({ phase, now, shortcutEnabled, onDecide }: { shortcut
         {deciding && phase.decision === option.decision ? `${option.label}…` : option.label}{shortcutEnabled && option.decision === "allow_once" ? <span className="ml-1.5 opacity-70" aria-hidden="true">{formatShortcut("Mod+Enter")}</span> : null}
       </button>)}
     </div>
-    <p className="text-[11px]" style={muted}>
-      This answer is bound to this exact prompt · gen {approval.sessionGeneration.slice(0, 8)} · request {approval.requestId.slice(0, 8)} · digest {digestPrefix(approval.actionDigest)} · expires in {countdown(approval.holdUntil, now)}
+    {/* The binding ids stay one hover away for checking; the card itself shows a plain expiry. */}
+    <p className="text-[11px]" style={muted} data-testid="approval-expiry"
+      title={`This answer is bound to this exact prompt · gen ${approval.sessionGeneration.slice(0, 8)} · request ${approval.requestId.slice(0, 8)} · digest ${digestPrefix(approval.actionDigest)} · ${countdown(approval.holdUntil, now)} left`}>
+      {expiryText(approval.holdUntil, now)}
     </p>
   </div>;
 }

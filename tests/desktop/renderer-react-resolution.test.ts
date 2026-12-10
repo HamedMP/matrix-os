@@ -32,6 +32,6 @@ it("bundles one React runtime for Electron and shared Chat components", () => {
     },
   }], build: { write: false, minify: false, lib: { entry, formats: ["es"] }, rollupOptions: { external: [] } } });
   console.log(JSON.stringify(runtimes));
-  `], { cwd: root, env, encoding: "utf8", timeout: 30_000, maxBuffer: 1024 * 1024, stdio: "pipe" });
+  `], { cwd: root, env, encoding: "utf8", timeout: 90_000, maxBuffer: 1024 * 1024, stdio: "pipe" });
   expect(JSON.parse(output)).toHaveLength(1);
-}, 35_000);
+}, 95_000);

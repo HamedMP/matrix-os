@@ -4,15 +4,16 @@
  * events use /ws/agents/stream with a cursor on the same computer.
  */
 import { z } from "zod/v4";
-import { StallDetailSchema, type StallDetail } from "@matrix-os/contracts/agents-orchestration";
-import { TerminalWorkspaceSchema } from "@matrix-os/contracts";
+import { AGENT_REPLY_ACCEPT, AGENT_REPLY_STREAM_QUERY, INBOX_REPING_ACCEPT, INBOX_REPING_STREAM_QUERY, StallDetailSchema, type StallDetail } from "@matrix-os/contracts/agents-orchestration";
+import { MatrixClientError } from "@matrix-os/client";
+import { type CanonicalChatNavigationResponse, TerminalWorkspaceSchema } from "@matrix-os/contracts";
 import { randomRequestId } from "./request-id.js";
 import {
   AgentNodeSchema, ArchivedSessionsResponseSchema, RaceBenchmarkSchema, WaitGraphSchema,
-  ProjectCiSchema, ProjectTestsStateSchema, RunProjectTestsResponseSchema, DecisionResponseSchema, BroadcastResponseSchema, ReviewBatchResponseSchema, RaceDiffResponseSchema, MergeRaceResponseSchema, SpawnResponseSchema, RaceResponseSchema, RacesListResponseSchema, NodesListResponseSchema, NotesResponseSchema, SpaceNoteSchema, AgentApprovalSchema, AgentsErrorCodeSchema, DecideApprovalResponseSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
+  ProjectCiSchema, RerunFailedCiResponseSchema, ProjectTestsStateSchema, RunProjectTestsResponseSchema, DecisionResponseSchema, BroadcastResponseSchema, ReviewBatchResponseSchema, RaceDiffResponseSchema, MergeRaceResponseSchema, SpawnResponseSchema, RaceResponseSchema, RacesListResponseSchema, NodesListResponseSchema, NotesResponseSchema, SpaceNoteSchema, AgentApprovalSchema, AgentsErrorCodeSchema, DecideApprovalResponseSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
   parseAgentsServerFrame,
   type ActivityInboxItem, type AgentsErrorCode, type AgentsServerFrame, type InboxActRequest, type InboxCounts,
-  type InboxFilter, type InboxListResponse, type AgentApproval, type SpawnRequest, type SpawnResponse, type AgentNode, type SpaceNote, type CreateRaceRequest, type Race, type RaceBenchmark, type WaitGraph, type ProjectCi, type ProjectTestRun, type ProjectTestsState, type ChooseDecisionRequest, type DecisionGate, type Broadcast, type BroadcastRequest, type ReviewBatch, type ReviewCommentInput, type RaceDiff, type MergeRaceRequest, type MergeRaceResult, type DecideApprovalRequest, type DecideApprovalResponse,
+  type InboxFilter, type InboxListResponse, type AgentApproval, type SpawnRequest, type SpawnResponse, type AgentNode, type SpaceNote, type CreateRaceRequest, type Race, type RaceBenchmark, type WaitGraph, type ProjectCi, type RerunFailedCiResponse, type ProjectTestRun, type ProjectTestsState, type ChooseDecisionRequest, type DecisionGate, type Broadcast, type BroadcastRequest, type ReviewBatch, type ReviewCommentInput, type RaceDiff, type MergeRaceRequest, type MergeRaceResult, type DecideApprovalRequest, type DecideApprovalResponse,
 } from "@matrix-os/contracts/agents-orchestration";
 
 const WorkspaceListSchema = z.object({ workspaces: z.array(TerminalWorkspaceSchema).max(1_000) });
@@ -22,6 +23,7 @@ export const REQUEST_TIMEOUT_MS = 10_000;
 
 export interface AgentsTransport {
   request(path: string, init: RequestInit): Promise<Response>;
+  chatNavigation?(signal: AbortSignal): Promise<CanonicalChatNavigationResponse>;
   /** Absolute ws(s) URL for a gateway path, with whatever auth the surface needs. */
   socketUrl(path: string): string | Promise<string>;
   createSocket?(url: string): AgentsSocket;
@@ -30,7 +32,7 @@ export interface AgentsTransport {
 /** Operations implemented by both Web and Electron slot-bound SDK clients. */
 export interface AgentsRunningOperations {
   agents: {
-    nodes: { list(input: Record<string, never>, options: { signal?: AbortSignal }): Promise<{ nodes: AgentNode[] }> };
+    nodes: { list(input: { includeLastReplyAt?: true }, options: { signal?: AbortSignal }): Promise<{ nodes: AgentNode[] }> };
     spawn(input: SpawnRequest): Promise<SpawnResponse>;
   };
   terminal: { tabs: {
@@ -55,10 +57,16 @@ export class AgentsClientError extends Error {
   }
 }
 
+export interface RunningChats {
+  chats: { id: string; title: string; needsYou: boolean }[];
+  truncated: boolean;
+}
+
 export interface AgentsClient {
+  chatRuns?(signal: AbortSignal): Promise<RunningChats>;
   inbox: {
     stall(itemId: string, signal?: AbortSignal): Promise<StallDetail>;
-    list(input?: { filter?: InboxFilter; cursor?: string; limit?: number; signal?: AbortSignal }): Promise<InboxListResponse>;
+    list(input?: { filter?: InboxFilter; cursor?: string; limit?: number; signal?: AbortSignal; includeNextRepingAt?: boolean }): Promise<InboxListResponse>;
     counts(input?: { signal?: AbortSignal }): Promise<InboxCounts>;
     act(itemId: string, request: InboxActRequest): Promise<ActivityInboxItem>;
     markRead(input: { itemIds?: string[]; upToSeq?: number; device: string }): Promise<{ itemIds: string[] }>;
@@ -86,6 +94,8 @@ export interface AgentsClient {
     state(projectPath: string): Promise<ProjectTestsState>;
     run(projectPath: string, failedOnly: boolean): Promise<ProjectTestRun>;
     ci(projectPath: string): Promise<ProjectCi>;
+    /** 3h.3 "Rerun failed": reruns the failed GitHub Actions runs of the project's PR. */
+    rerunFailedCi(projectPath: string): Promise<RerunFailedCiResponse>;
   };
   waitGraph: {
     get(cycleId?: string): Promise<WaitGraph>;
@@ -95,6 +105,7 @@ export interface AgentsClient {
     rename(nodeId: string, name: string, baseRevision: number): Promise<AgentNode>;
     pin(nodeId: string, pinned: boolean, baseRevision: number): Promise<AgentNode>;
     archive(nodeId: string, confirmStop: boolean): Promise<AgentNode>;
+    archiveTerminal(ref: { workspaceId: string; tabId: string; incarnation: string }): Promise<AgentNode>;
     restore(nodeId: string): Promise<AgentNode>;
     remove(nodeId: string): Promise<void>;
     stop(nodeId: string): Promise<void>;
@@ -114,7 +125,7 @@ export interface AgentsClient {
     merge(raceId: string, request: MergeRaceRequest): Promise<MergeRaceResult>;
   };
   nodes: {
-    list(signal?: AbortSignal): Promise<AgentNode[]>;
+    list(signal?: AbortSignal, includeLastReplyAt?: boolean): Promise<AgentNode[]>;
     workspaceProjects(signal: AbortSignal): Promise<ReadonlyMap<string, string | null>>;
     send(nodeId: string, text: string): Promise<void>;
     stop(nodeId: string): Promise<void>;
@@ -127,7 +138,7 @@ export interface AgentsClient {
   };
   stream: {
     /** Opens `/ws/agents/stream`; returns a socket the caller owns. Frames are parsed and bounded. */
-    open(input: { cursor: number | null; onFrame(frame: AgentsServerFrame): void; onOpen?(): void; onClose(): void }): { send(frame: { type: "ping" } | { type: "resume"; cursor: number }): void; close(): void };
+    open(input: { cursor: number | null; includeNextRepingAt?: boolean; includeLastReplyAt?: boolean; onFrame(frame: AgentsServerFrame): void; onOpen?(): void; onClose(): void }): { send(frame: { type: "ping" } | { type: "resume"; cursor: number }): void; close(): void };
   };
 }
 
@@ -147,11 +158,14 @@ async function errorFrom(response: Response): Promise<AgentsClientError> {
 export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunningOperations): AgentsClient {
   async function request<T>(path: string, init: RequestInit, parse: (value: unknown) => T, signal?: AbortSignal): Promise<T> {
     const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+    const headers = new Headers(init.headers);
+    if (!headers.has("Accept")) headers.set("Accept", "application/json");
+    if (init.body) headers.set("Content-Type", "application/json");
     let response: Response;
     try {
       response = await transport.request(path, {
         ...init,
-        headers: { Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}) },
+        headers,
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
     } catch (error: unknown) {
@@ -172,10 +186,18 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
       (value) => AgentNodeSchema.parse((value as { node?: unknown }).node));
   }
 
+  const { chatNavigation } = transport;
   return {
+    chatRuns: chatNavigation ? async signal => {
+      const { items, truncated } = await chatNavigation(signal);
+      return { chats: items.flatMap(({ chat, activeRun }) => activeRun ? [{
+        id: chat.id, title: chat.title, needsYou: activeRun.status === "waiting_for_input" || activeRun.status === "waiting_for_approval"
+          || chat.attention === "approval_required" || chat.attention === "input_required",
+      }] : []), truncated };
+    } : undefined,
     inbox: {
       stall(itemId, signal) {
-        return request(`/api/agents/inbox/${encodeURIComponent(itemId)}/stall`, { method: "GET" }, value => StallDetailSchema.parse(value), signal);
+        return request(`/api/agents/inbox/${encodeURIComponent(itemId)}/stall?includeCwd=1`, { method: "GET" }, value => StallDetailSchema.parse(value), signal);
       },
       list(input = {}) {
         const query = new URLSearchParams();
@@ -183,7 +205,11 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
         if (input.cursor) query.set("cursor", input.cursor);
         if (input.limit) query.set("limit", String(input.limit));
         const suffix = query.size ? `?${query.toString()}` : "";
-        return request(`/api/agents/inbox${suffix}`, { method: "GET" }, (value) => InboxListResponseSchema.parse(value), input.signal);
+        return request(`/api/agents/inbox${suffix}`, {
+          method: "GET",
+          // Keep the opt-in within a CORS-safelisted header for the cross-origin Electron renderer.
+          headers: input.includeNextRepingAt ? { Accept: INBOX_REPING_ACCEPT } : undefined,
+        }, (value) => InboxListResponseSchema.parse(value), input.signal);
       },
       counts(input = {}) {
         return request("/api/agents/inbox/counts", { method: "GET" }, (value) => InboxCountsSchema.parse(value), input.signal);
@@ -213,9 +239,20 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
             [workspace.id, workspace.scope === "project" ? workspace.projectId : null] as const),
         ), signal);
       },
-      async list(signal) {
-        if (slot) return (await slot.agents.nodes.list({}, { signal })).nodes;
-        return request("/api/agents/nodes", { method: "GET" }, (value) => NodesListResponseSchema.parse(value).nodes, signal);
+      async list(signal, includeLastReplyAt = false) {
+        if (slot) {
+          if (!includeLastReplyAt) return (await slot.agents.nodes.list({}, { signal })).nodes;
+          try {
+            return (await slot.agents.nodes.list({ includeLastReplyAt: true }, { signal })).nodes;
+          } catch (error: unknown) {
+            // Previous gateways strictly reject the optional field. Keep the read on this slot.
+            if (!(error instanceof MatrixClientError) || error.code !== "invalid_request") throw error;
+            return (await slot.agents.nodes.list({}, { signal })).nodes;
+          }
+        }
+        return request("/api/agents/nodes", {
+          method: "GET", headers: includeLastReplyAt ? { Accept: AGENT_REPLY_ACCEPT } : undefined,
+        }, (value) => NodesListResponseSchema.parse(value).nodes, signal);
       },
       async send(nodeId, text) {
         await request(`/api/agents/nodes/${encodeURIComponent(nodeId)}/send`, { method: "POST", body: JSON.stringify({ text }) }, () => undefined);
@@ -271,6 +308,9 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
       ci(projectPath) {
         return request(`/api/agents/project-tests/ci?projectPath=${encodeURIComponent(projectPath)}`, { method: "GET" }, (value) => ProjectCiSchema.parse(value));
       },
+      rerunFailedCi(projectPath) {
+        return request("/api/agents/project-tests/ci/rerun-failed", { method: "POST", body: JSON.stringify({ projectPath }) }, (value) => RerunFailedCiResponseSchema.parse(value));
+      },
     },
     waitGraph: {
       get(cycleId) {
@@ -285,6 +325,9 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
       rename: (nodeId, name, baseRevision) => sessionWrite(nodeId, "rename", { name, baseRevision }),
       pin: (nodeId, pinned, baseRevision) => sessionWrite(nodeId, "pin", { pinned, baseRevision }),
       archive: (nodeId, confirmStop) => sessionWrite(nodeId, "archive", { confirmStop }),
+      archiveTerminal: ref => request("/api/agents/sessions/archive-terminal",
+        { method: "POST", body: JSON.stringify({ ...ref, confirmStop: true }) },
+        value => AgentNodeSchema.parse((value as { node?: unknown }).node)),
       restore: (nodeId) => sessionWrite(nodeId, "restore", {}),
       async remove(nodeId) {
         await request(`/api/agents/sessions/${encodeURIComponent(nodeId)}`, { method: "DELETE" }, () => undefined);
@@ -346,7 +389,7 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
       },
     },
     stream: {
-      open({ cursor, onFrame, onOpen, onClose }) {
+      open({ cursor, includeNextRepingAt, includeLastReplyAt, onFrame, onOpen, onClose }) {
         const path = `/ws/agents/stream${cursor === null ? "" : `?after=${cursor}`}`;
         let socket: AgentsSocket | null = null;
         let closed = false;
@@ -355,12 +398,17 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
           closed = true;
           onClose();
         };
-        void Promise.resolve().then(() => transport.socketUrl(path)).then((url) => {
+        void Promise.resolve().then(() => transport.socketUrl(path)).then((boundUrl) => {
           if (closed) return;
-          const opened = transport.createSocket ? transport.createSocket(url) : (new WebSocket(url) as unknown as AgentsSocket);
+          // The slot transport accepts only the base path and resume cursor. Add the response
+          // capability after it binds the destination and credential.
+          const url = new URL(boundUrl);
+          if (includeNextRepingAt) url.searchParams.set(INBOX_REPING_STREAM_QUERY, "1");
+          if (includeLastReplyAt) url.searchParams.set(AGENT_REPLY_STREAM_QUERY, "1");
+          const opened = transport.createSocket ? transport.createSocket(url.href) : (new WebSocket(url) as unknown as AgentsSocket);
           socket = opened;
           opened.addEventListener("open", () => { if (!closed) onOpen?.(); });
-          const socketOrigin = new URL(url).origin;
+          const socketOrigin = url.origin;
           opened.addEventListener("message", (event) => {
             if (closed) return;
             // Only frames from the socket we opened; an empty origin is what some runtimes report for WebSockets.

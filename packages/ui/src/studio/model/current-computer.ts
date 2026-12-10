@@ -7,8 +7,11 @@ import type { TreeComputer, TreeProject, TreeSession } from "./session-tree.js";
 export interface SessionSummaryLike {
   /** Stable key used to open the session (Electron: the terminal address). */
   name: string;
+  incarnation?: string;
   /** What the user calls it (Electron: `subtitle`); falls back to `name`. */
   title?: string;
+  revision?: number;
+  pinned?: boolean;
   projectId?: string;
   project?: string;
   status?: "active" | "exited" | "degraded";
@@ -17,9 +20,28 @@ export interface SessionSummaryLike {
   agent?: string;
   updatedAt?: string;
   branch?: string;
+  /** Start folder (Web: relative to home, "" is home); the sidebar's Folder grouping reads it. */
+  cwd?: string;
+  /** WS-1 live folder (`?cwd=live`): where it is now, bound to an incarnation; used only when that matches `incarnation`. */
+  currentFolder?: { cwd: string; incarnation?: string; updatedAt?: string } | null;
+  /** WS-1: the program's exit code once it ended (an integer), null when it ended without one; absent while unknown. */
+  exitCode?: number | null;
 }
 
-export interface ProjectLike { id?: string; slug: string; name: string; defaultBranch?: string; archivedAt?: string }
+export interface ProjectLike { id?: string; slug: string; name: string; defaultBranch?: string; archivedAt?: string; /** The project's folder on its computer (right panel context). */ localPath?: string }
+
+/**
+ * The status bar's branch for the active tab (Figma section 89 / 3b.14): its terminal's own branch, else the default
+ * branch of the tab's project on its computer; nothing for a tab with neither.
+ */
+export function activeTabBranch({ session, project, projects }: {
+  session?: { branch?: string } | null;
+  project?: { slug: string } | null;
+  projects: readonly ProjectLike[];
+}): string | undefined {
+  if (session?.branch) return session.branch;
+  return project ? projects.find((candidate) => candidate.slug === project.slug)?.defaultBranch : undefined;
+}
 
 const VISUAL: Record<NonNullable<SessionSummaryLike["visualStatus"]>, StudioStatusKind> = {
   running: "working",
@@ -48,13 +70,21 @@ export function relativeAge(iso: string | undefined, now: number): string | unde
   return `${Math.round(hours / 24)}d`;
 }
 
-function sessionMeta(session: SessionSummaryLike, status: StudioStatusKind, now: number): string | undefined {
+/** "Exited with code N" for a program that ended with an exit code (WS-1 sends no reason text). */
+export function terminalExitText(exitCode: number | null | undefined): string | undefined {
+  return typeof exitCode === "number" && Number.isInteger(exitCode) ? `Exited with code ${exitCode}` : undefined;
+}
+
+export function sessionMeta(session: SessionSummaryLike, status: StudioStatusKind, now: number): string | undefined {
   if (status === "needs-you") return "Needs you";
+  // A failed or exited terminal names its exit code (accessible name, Inbox subline) when it has one.
+  const exited = status === "failed" || session.status === "exited" ? terminalExitText(session.exitCode) : undefined;
+  if (exited) return exited;
   if (status === "failed") return "Failed";
   return relativeAge(session.updatedAt, now);
 }
 
-function sessionTitle(session: SessionSummaryLike): string {
+export function sessionTitle(session: SessionSummaryLike): string {
   const label = session.title?.trim() || session.name;
   return session.agent ? `${label} · ${session.agent}` : label;
 }
@@ -84,7 +114,7 @@ export function buildCurrentComputer(input: CurrentComputerInput): TreeComputer 
   }
   for (const session of input.sessions) {
     const status = sessionStatus(session);
-    const tree: TreeSession = { id: session.name, title: sessionTitle(session), kind: "terminal", status, meta: sessionMeta(session, status, input.now) };
+    const tree: TreeSession = { id: session.name, incarnation: session.incarnation, title: sessionTitle(session), kind: "terminal", status, meta: sessionMeta(session, status, input.now) };
     const key = (session.projectId && projectKeys.get(session.projectId)) ?? (session.project && projectKeys.get(session.project));
     if (key) byProject.get(key)!.push(tree);
     else loose.push(tree);

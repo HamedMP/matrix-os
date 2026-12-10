@@ -67,7 +67,7 @@ for await(const line of createInterface({input:process.stdin})){
 }
 `);
   const event = codexProviderEventPath(home, "sess_nba"), attemptId = randomUUID();
-  const config = Buffer.from(JSON.stringify({ prompt: "First", approvalPolicy: "never", sandbox: "danger-full-access",
+  const config = Buffer.from(JSON.stringify({ prompt: "First", controlPath: event.replace(/\.jsonl$/, ".sock"), approvalPolicy: "never", sandbox: "danger-full-access",
     writableRoots: [], browserAttemptId: attemptId, nativeSubscription: true, expectedNativePrincipal: principal,
     expectedNativeConsent: { revision: 1, harnessInstanceId: row.id, accountId: row.selectedAccountId,
       configurationFingerprint: nativeCodexConfigurationFingerprint(row) } })).toString("base64");

@@ -1,0 +1,132 @@
+"use client";
+
+import { z } from "zod/v4";
+import { FolderFilesTab, requestFilesLocation, useFolderItemCount } from "@matrix-os/ui/files-explorer";
+import { FolderShareButton, folderLiveItems, folderRegistrationFromResponse, type FolderLiveItem, type FolderPageInfo, type FolderRegistration, type StudioFolderPageHost } from "@matrix-os/ui/studio";
+import { useBrowserOrigin } from "@/hooks/useBrowserOrigin";
+import { CollaborationOrganization, useShellCollaborationApi } from "@/lib/collaboration-organization";
+import { useCollaborationOrganization } from "@/lib/collaboration-organization-state";
+import { useWebCollaborationRuntimeId } from "@/lib/collaboration-runtime-id";
+import { getGatewayUrl } from "@/lib/gateway";
+import { SHELL_Z_INDEX } from "@/lib/shell-layering";
+import { openWebTerminalInFolder, openWebTerminalRef, useWebStudioTerminals } from "@/components/studio/use-web-studio-terminals";
+import { webPanelComputer } from "@/components/studio/web-right-panel";
+import { useShellFlagLookup } from "@/components/studio/use-shell-studio-flags";
+
+const READ_TIMEOUT_MS = 10_000;
+const REGISTER_TIMEOUT_MS = 10_000;
+const SHARE_LAYERS = { popover: SHELL_Z_INDEX.popover };
+const FolderMetadataSchema = z.object({ hasMetadata: z.boolean(), tabs: z.array(z.string().max(64)).max(32) });
+
+function folderName(path: string): string {
+  return path.split("/").filter(Boolean).at(-1) ?? "~";
+}
+
+/** WS-4's GET /api/projects/folder-metadata on this page's gateway; Web reaches only its own computer. Throws on failure. */
+export async function readWebFolderInfo(
+  computerId: string,
+  path: string,
+  signal: AbortSignal,
+  options: { thisComputerId: string; gatewayUrl?: string; fetchImpl?: typeof fetch },
+): Promise<FolderPageInfo> {
+  if (computerId !== options.thisComputerId) throw new Error("Folder metadata is only readable on this computer");
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const response = await fetchImpl(`${options.gatewayUrl ?? getGatewayUrl()}/api/projects/folder-metadata?path=${encodeURIComponent(path)}`, {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.any([signal, AbortSignal.timeout(READ_TIMEOUT_MS)]),
+  });
+  if (!response.ok) throw new Error(`Folder metadata failed (${response.status})`);
+  const parsed = FolderMetadataSchema.parse(await response.json());
+  return { hasMetadata: parsed.hasMetadata, git: parsed.tabs.includes("source-control") };
+}
+
+/**
+ * ENG-767: WS-4's POST /api/projects/folder-target on this page's gateway: reuses or registers the exact folder's own
+ * project (never an enclosing one) and answers its canonical path. Never throws for an HTTP refusal.
+ */
+export async function registerWebShareFolder(
+  path: string,
+  signal: AbortSignal,
+  options: { gatewayUrl?: string; fetchImpl?: typeof fetch } = {},
+): Promise<FolderRegistration> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const response = await fetchImpl(`${options.gatewayUrl ?? getGatewayUrl()}/api/projects/folder-target`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ path }),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(REGISTER_TIMEOUT_MS)]),
+  });
+  let body: unknown = null;
+  try { body = await response.json(); }
+  catch (error: unknown) { console.warn("[studio] folder share: unreadable registration reply", error instanceof Error ? error.name : "UnknownError"); }
+  return folderRegistrationFromResponse(response.status, body);
+}
+
+/** Share… on a folder page: this computer only (Web reaches only its own gateway), when the account has an organization. */
+function WebFolderShare({ thisComputerId, computerId, path, name, onRegistered, shareRequest }: {
+  thisComputerId: string; computerId: string; path: string; name: string; onRegistered(): void; shareRequest: number;
+}) {
+  const platformHost = useBrowserOrigin();
+  const { status } = useCollaborationOrganization();
+  const enabled = status !== "none" && computerId === thisComputerId;
+  const api = useShellCollaborationApi(platformHost, enabled);
+  const runtimeId = useWebCollaborationRuntimeId(enabled);
+  if (!enabled || !api) return null;
+  return (
+    <CollaborationOrganization>
+      {(organizationId, organizationName) => (
+        <FolderShareButton api={api} runtimeId={runtimeId} organizationId={organizationId} organizationName={organizationName}
+          path={path} folderName={name} register={(signal) => registerWebShareFolder(path, signal)} onRegistered={onRegistered} shareRequest={shareRequest} layers={SHARE_LAYERS} />
+      )}
+    </CollaborationOrganization>
+  );
+}
+
+function WebFolderFilesTab({ computerId, path }: { computerId: string; path: string }) {
+  const computer = webPanelComputer(computerId);
+  return computer ? <FolderFilesTab computer={computer} path={path} /> : <p className="st-folder-card-text">This folder's files aren't reachable from the web.</p>;
+}
+
+function useWebFolderItemCount(computerId: string, path: string): number | null {
+  return useFolderItemCount(webPanelComputer(computerId), path);
+}
+
+const NO_LIVE: readonly FolderLiveItem[] = [];
+
+/**
+ * Web Studio's StudioFolderPageContext value. Create it once (useMemo with stable callbacks): `readFolder` is a stable
+ * function, so the page reloads metadata only when its folder changes. Web has no folder-scoped agent or chat start yet,
+ * so those empty-state actions are left out.
+ */
+export function createWebFolderPageHost(options: {
+  thisComputerId: string;
+  thisComputerName: string;
+  /** WebStudio's window opener ("Files", "__file-browser__"). */
+  open(name: string, path: string): void;
+  /** The sidebar's inline New row at this folder. */
+  openNew(computerId: string, path: string): void;
+}): StudioFolderPageHost {
+  const { thisComputerId, thisComputerName } = options;
+  function useWebFolderLive(computerId: string, path: string): readonly FolderLiveItem[] {
+    const { sessions } = useWebStudioTerminals();
+    return computerId === thisComputerId ? folderLiveItems(sessions, path) : NO_LIVE;
+  }
+  return {
+    computerName: (computerId) => (computerId === thisComputerId ? thisComputerName : "another computer"),
+    readFolder: (computerId, path, signal) => readWebFolderInfo(computerId, path, signal, { thisComputerId }),
+    FilesTab: WebFolderFilesTab,
+    useFolderItemCount: useWebFolderItemCount,
+    useFolderLive: useWebFolderLive,
+    openLive: (id) => openWebTerminalRef(id),
+    openTerminal: (computerId, path) => {
+      if (computerId === thisComputerId) void openWebTerminalInFolder(path, folderName(path));
+    },
+    openNew: options.openNew,
+    showInFiles: (computerId, path) => {
+      requestFilesLocation({ computerId, path });
+      options.open("Files", "__file-browser__");
+    },
+    ShareButton: (props) => <WebFolderShare thisComputerId={thisComputerId} {...props} />,
+    useFlagLookup: useShellFlagLookup,
+  };
+}

@@ -4,9 +4,9 @@ import {
   usageDay,
   type FleetComputerUsage,
   type UsageSummary,
+  type UsageAgent,
 } from "@matrix-os/contracts/ai-usage";
 import { MAX_FLEET_COMPUTERS } from "@matrix-os/contracts/ai-usage";
-import { usageSelection } from "./usage-selection";
 
 export type UsageSnapshot = ReturnType<typeof readUsageExport>;
 export type UsageRange = "1" | "7" | "30" | "90";
@@ -18,6 +18,11 @@ export const FLEET_COMPUTER_TIMEOUT_MS = 5_000;
 const CACHE_MAX = 64;
 
 export interface FleetComputer { id: string; label: string }
+
+export const USAGE_HARNESSES = ["claude", "codex"] as const satisfies readonly UsageAgent[];
+export interface FleetUsagePart extends FleetComputerUsage {
+  harnesses?: Record<UsageAgent, RangeUsage>;
+}
 
 export interface RangeUsage {
   summary: UsageSummary;
@@ -56,14 +61,14 @@ function summaryFromDaily(daily: readonly DailyRow[], endDay: string, days: numb
  * else its events. An indexed report's days are built in its own zone, so
  * "today" is that zone's today, and the caller is told which zone it is.
  */
-export function rangeUsage(snapshot: UsageSnapshot, range: UsageRange, timeZone: string, now: Date): RangeUsage {
+export function rangeUsage(snapshot: UsageSnapshot, range: UsageRange, timeZone: string, now: Date, agent?: UsageAgent): RangeUsage {
   const days = Number(range);
   if (snapshot.history && !snapshot.events.length) {
     const reportZone = snapshot.history.timeZone ?? "UTC";
-    if (range === "1") {
+    if (range === "1" && snapshot.history.reports.some(report => report.agent === (agent ?? "") && report.id === "7")) {
       // An indexed computer keeps daily totals but no per-model or session detail for a single day.
       const endDay = usageDay(now.toISOString(), reportZone);
-      const week = usageSelection(snapshot.history, "", "7").report;
+      const week = snapshot.history.reports.find(report => report.agent === (agent ?? "") && report.id === "7");
       const today = week?.summary.daily.find((day) => day.day === endDay);
       const summary = today
         ? { ...today, sessions: 0, activeDays: today.requests > 0 ? 1 : 0, daily: [today], models: [] }
@@ -71,11 +76,11 @@ export function rangeUsage(snapshot: UsageSnapshot, range: UsageRange, timeZone:
       return { summary, dayTimeZone: reportZone, sessionsUnknown: Boolean(today && today.requests > 0) };
     }
     // Only an exact report, or one long enough to derive the window from its daily rows; never all-time for 30d.
-    const exact = snapshot.history.reports.find((report) => report.agent === "" && report.id === range);
+    const exact = snapshot.history.reports.find((report) => report.agent === (agent ?? "") && report.id === range);
     if (exact) return { summary: exact.summary, dayTimeZone: reportZone };
     const endDay = usageDay(now.toISOString(), reportZone);
     const longer = snapshot.history.reports
-      .filter((report) => report.agent === "" && report.days >= days && report.summary.daily.length > 0)
+      .filter((report) => report.agent === (agent ?? "") && report.days >= days && report.summary.daily.length > 0)
       .sort((a, b) => a.days - b.days)[0];
     if (longer) {
       const summary = summaryFromDaily(longer.summary.daily, endDay, days, reportZone);
@@ -83,7 +88,7 @@ export function rangeUsage(snapshot: UsageSnapshot, range: UsageRange, timeZone:
     }
     return { summary: summarizeUsage([], { timeZone: reportZone, endDay, days }), dayTimeZone: reportZone, rangeUnavailable: true };
   }
-  return { summary: summarizeUsage(snapshot.events, { timeZone, endDay: usageDay(now.toISOString(), timeZone), days }) };
+  return { summary: summarizeUsage(snapshot.events, { timeZone, endDay: usageDay(now.toISOString(), timeZone), days, agent }) };
 }
 
 export function summaryForRange(snapshot: UsageSnapshot, range: UsageRange, timeZone: string, now: Date): UsageSummary {
@@ -94,6 +99,7 @@ function rangeFields(snapshot: UsageSnapshot, range: UsageRange, timeZone: strin
   const result = rangeUsage(snapshot, range, timeZone, now);
   return {
     summary: result.summary,
+    harnesses: { claude: rangeUsage(snapshot, range, timeZone, now, "claude"), codex: rangeUsage(snapshot, range, timeZone, now, "codex") },
     ...(result.dayTimeZone ? { dayTimeZone: result.dayTimeZone } : {}),
     ...(result.sessionsUnknown ? { sessionsUnknown: true } : {}),
     ...(result.rangeUnavailable ? { rangeUnavailable: true } : {}),
@@ -152,7 +158,7 @@ export async function loadFleetUsage(input: {
   now?: () => Date;
   signal?: AbortSignal;
   timeoutMs?: number;
-}): Promise<FleetComputerUsage[]> {
+}): Promise<FleetUsagePart[]> {
   const now = input.now ?? (() => new Date());
   const computers = input.computers.slice(0, MAX_FLEET_COMPUTERS);
   const results = await Promise.allSettled(computers.map(async (computer) => {

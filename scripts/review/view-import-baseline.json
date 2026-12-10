@@ -50,6 +50,7 @@
     "packages/ui/src/collaboration/direct-api.ts": 3,
     "packages/ui/src/collaboration/direct-client.ts": 8,
     "packages/ui/src/collaboration/direct-streams.ts": 1,
+    "packages/ui/src/collaboration/folder-share-members.ts": 1,
     "packages/ui/src/collaboration/LegacyLiveAccessButton.tsx": 3,
     "packages/ui/src/collaboration/LegacyResourceAccessButton.tsx": 1,
     "packages/ui/src/collaboration/ProjectSharingDialog.tsx": 2,
@@ -98,6 +99,7 @@
     "packages/ui/src/messaging/messaging-client.ts": 6,
     "packages/ui/src/rabbits/rabbits-client.ts": 21,
     "desktop/src/renderer/src/features/studio/DesktopStudioRoot.tsx": 8,
+    "desktop/src/renderer/src/features/studio/desktop-folder-page-host.tsx": 5,
     "desktop/src/renderer/src/features/studio/DesktopViewHost.tsx": 1,
     "desktop/src/renderer/src/features/studio/desktop-studio-host.ts": 2,
     "desktop/src/renderer/src/features/studio/desktop-tab-views.ts": 1,
@@ -110,7 +112,6 @@
     "packages/ui/src/brain-onboarding/onboarding-client.ts": 1,
     "packages/ui/src/terminal-appearance/appearance-client.ts": 2,
     "packages/ui/src/terminal-appearance/themes-client.ts": 4,
-    "shell/src/components/studio/WebStudio.tsx": 1,
     "shell/src/components/studio/WebViewHost.tsx": 1
   }
 }

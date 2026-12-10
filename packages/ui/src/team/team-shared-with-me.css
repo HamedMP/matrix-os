@@ -1,0 +1,35 @@
+.team-shared-with-me h3,
+.team-shared-with-me h4,
+.team-shared-with-me p {
+  margin: 8px 8px 2px;
+  color: var(--matrix-muted-fg);
+  font-size: 11px;
+}
+
+.team-shared-with-me h4 {
+  font-weight: 500;
+}
+
+.team-shared-with-me ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.team-shared-with-me .team-shared-row {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.team-shared-row span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-shared-row small {
+  color: var(--matrix-muted-fg);
+}

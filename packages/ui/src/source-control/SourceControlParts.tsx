@@ -32,16 +32,18 @@ export function SourceControlAlert({ children }: { children: ReactNode }) {
  * A failed status read. With nothing loaded yet it is the empty-state card with Try again; over a stale list it is
  * a one-line alert with Try again, so the old list stays readable.
  */
-export function SourceControlLoadError({ stale, onRetry }: { stale: boolean; onRetry: () => void }) {
+export function SourceControlLoadError({ stale, onRetry, notRepository = false }: { stale: boolean; onRetry: () => void; notRepository?: boolean }) {
+  const title = notRepository ? SOURCE_CONTROL_COPY.notRepositoryTitle : SOURCE_CONTROL_COPY.loadErrorTitle;
+  const description = notRepository ? SOURCE_CONTROL_COPY.notRepositoryDescription : SOURCE_CONTROL_COPY.loadErrorDescription;
   const retry = (
     <Button tone="studio" variant="outline" size="sm" onClick={onRetry}>
       <RotateCw aria-hidden strokeWidth={1.75} />Try again
     </Button>
   );
   if (stale) {
-    return <div className="st-sc-alert-row"><SourceControlAlert>{SOURCE_CONTROL_COPY.loadErrorTitle}.</SourceControlAlert>{retry}</div>;
+    return <div className="st-sc-alert-row"><SourceControlAlert>{title}.</SourceControlAlert>{retry}</div>;
   }
-  return <EmptyState icon={RotateCw} title={SOURCE_CONTROL_COPY.loadErrorTitle} description={SOURCE_CONTROL_COPY.loadErrorDescription} actions={retry} />;
+  return <EmptyState icon={RotateCw} title={title} description={description} actions={retry} />;
 }
 
 export interface SourceControlFileButtonProps {

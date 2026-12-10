@@ -3,9 +3,9 @@ import { useState, type ComponentProps } from "react";
 import type { BrowserPermissionChoice, CanonicalChatApprovalDecision, CanonicalChatInputView, CanonicalSubmitChatInputRequest } from "@matrix-os/contracts";
 import { ChatRunContextSchema, supervisedToolApproval, supervisedToolRetryDraft } from "@matrix-os/contracts";
 import {
-  BrowserPermissionReminder, CanonicalChatInputForm, ChatApprovalDock, ChatApprovalDockProvider, ChatAttachments, ChatContextMenu, ChatContextReceipt, PROJECT_SETUP_COLUMN_CLASS,
+  BrowserPermissionReminder, CanonicalChatInputForm, ChatApprovalDock, ChatApprovalDockProvider, ChatAttachments, ChatContextMenu, ChatContextReceipt, ChatPlanReply, ChatReplyMeta, PROJECT_SETUP_COLUMN_CLASS,
   PROJECT_SETUP_COMPOSER_CLASS, RoutineMessageMeta, RoutineOriginApprovals, RoutineReceipt, ScheduledMessageMeta, SupervisedToolApprovalBar,
-  BotModelFailureNotice, type BrowserPermissionClient, type ChatAgentDraftRequest, type routineApprovalPlacement, type useRoutineOrigin,
+  BotModelFailureNotice, MasterChatSeesRow, type BrowserPermissionClient, type ChatAgentDraftRequest, type routineApprovalPlacement, type useRoutineOrigin,
 } from "@matrix-os/ui";
 import { Conversation, ConversationContent, ConversationScrollButton } from "@/components/ai-elements/conversation";
 import { Message, MessageContent } from "@/components/ai-elements/message";
@@ -31,6 +31,7 @@ import { routeBtw } from "./web-btw-requests";
 import { sendWithWebReply } from "./web-reply-target";
 import { WebChatBranchingScope } from "./WebChatBranchingScope";
 import { WebForkProvenance, WebMessageActions } from "./WebMessageActions";
+import type { WebPlanReply } from "./web-plan-reply";
 
 function loadShellChatImage(src: string) {
   const path = new URL(src, "https://matrix.invalid").searchParams.get("path");
@@ -85,6 +86,12 @@ export interface WebChatConversationColumnProps {
   onApprovalPermissionMode?: (mode: string) => void;
   /** Studio's "in <project> · <computer>" caption on the approval card (Figma 4.2). */
   approvalContext?: string;
+  /** Studio's approval title agent ("claude wants to run a command", Figma 4.2). */
+  approvalAgent?: string;
+  /** Studio's reply meta row (Figma 34.12): the model and run time of a settled reply, null for any other message. */
+  replyMeta?: (messageId: string) => Pick<ComponentProps<typeof ChatReplyMeta>, "model" | "durationMs"> | null;
+  /** Studio's Plan card (Figma 83.5) in place of the waiting Plan reply. */
+  planReply?: WebPlanReply;
 }
 
 type ScheduledOccurrence = Parameters<ComponentProps<typeof BotTranscriptMessages>["children"]>[2];
@@ -165,8 +172,21 @@ function WebChatMessageBody({ column, msg, scheduled, setupReply, ...approval }:
   // An input request renders as a form whatever its role; other system messages are failures or approvals.
   if (msg.metadata?.canonicalInput || msg.role === "system") return <WebChatSystemMessage column={column} msg={msg} {...approval} />;
   if (setupReply) return null;
-  return <AssistantBubble content={msg.content} attachments={msg.attachments} openAttachment={path => openMessageFile(path, true)}
+  const reply = <AssistantBubble content={msg.content} attachments={msg.attachments} openAttachment={path => openMessageFile(path, true)}
     openFile={openMessageFile} loadImage={loadShellChatImage} onAction={submit} />;
+  const plan = column.planReply?.messageId === msg.id ? column.planReply : undefined;
+  if (!plan) return reply;
+  return <ChatPlanReply markdown={msg.content} body={reply} onApprove={plan.onApprove} approveDisabledReason={plan.approveDisabledReason}
+    onEdit={() => plan.onEdit(msg.content)} onKeepPlanning={plan.onKeepPlanning} />;
+}
+
+/** Copy and "<model> · <run time>" under a settled reply (Figma 34.12); nothing for a reply without a settled run. */
+function WebReplyMeta({ meta, text }: { meta: ReturnType<NonNullable<WebChatConversationColumnProps["replyMeta"]>> | undefined; text: string }) {
+  if (!meta) return null;
+  const copy = text ? () => {
+    navigator.clipboard.writeText(text).catch((error: unknown) => console.warn("[chat] Copy failed:", error instanceof Error ? error.name : "UnknownError"));
+  } : undefined;
+  return <ChatReplyMeta {...meta} onCopy={copy} />;
 }
 
 /** The first supervised tool call waiting for the owner, for the bar above the composer. */
@@ -259,7 +279,7 @@ export function WebChatConversationColumn(props: WebChatConversationColumnProps)
   const [submittingApprovalId, setSubmittingApprovalId] = useState<string | null>(null);
   return (
     // Studio docks the oldest waiting approval above the composer (Figma 4.2); the classic Chat keeps it inline.
-    <ChatApprovalDockProvider studio={Boolean(composerProps.studio)} context={props.approvalContext}>
+    <ChatApprovalDockProvider studio={Boolean(composerProps.studio)} context={props.approvalContext} agent={props.approvalAgent}>
     <div className="relative flex flex-1 flex-col min-h-0">
       {/* The loaded transcript is paged, so its length can stay put after a send: key on the newest message too.
           The scope wraps the menu: the menu trigger's asChild child must stay the DOM-forwarding Conversation. */}
@@ -269,6 +289,8 @@ export function WebChatConversationColumn(props: WebChatConversationColumnProps)
         <ConversationContent data-chat-thread={setupView ? undefined : ""} className={setupView
           ? `${PROJECT_SETUP_COLUMN_CLASS} justify-start gap-4 py-4`
           : "min-h-full justify-end gap-5 px-4 py-5 md:px-0 mx-auto w-full max-w-[720px]"}>
+          {/* Figma 5.1: the global master chat's "Sees" row heads its thread (nothing for any other chat). */}
+          <MasterChatSeesRow chatId={sessionId} />
           <WebForkProvenance chatId={sessionId ?? null} onOpenChat={onOpenChat} /><RoutineOriginApprovals state={routineOrigin} items={routineApprovals.earlier} notices={false} earlier />
           <BotTranscriptMessages groups={grouped}>{(group, groupIndex, scheduled) => {
             const id = group.type === "tool_group" ? group.messages[0]!.id : group.message.id;
@@ -286,7 +308,8 @@ export function WebChatConversationColumn(props: WebChatConversationColumnProps)
                 <WebChatMessageBody column={props} msg={msg} scheduled={scheduled} setupReply={Boolean(setupReply)}
                   submittingApprovalId={submittingApprovalId} onApprovalSubmitting={setSubmittingApprovalId} />
                 {setupControls ? <div className={setupReply ? undefined : "mt-2.5"}>{setupControls(setupReply ? msg.content : undefined)}</div> : null}
-                {!setupControls && (msg.role === "assistant" || msg.role === "user") ? <WebMessageActions messageId={msg.id} messageText={msg.content} onOpenChat={onOpenChat} /> : null}
+                {!setupControls && msg.role === "assistant" ? <WebReplyMeta meta={props.replyMeta?.(msg.id)} text={msg.content} /> : null}
+                {!setupControls && (msg.role === "assistant" || msg.role === "user") ? <WebMessageActions messageId={msg.id} messageText={msg.content} role={msg.role} onOpenChat={onOpenChat} /> : null}
                 <ChatContextReceipt context={ChatRunContextSchema.safeParse(msg.metadata?.chatRunContext).data} />
                 <BotTranscriptRunState placement={botTranscript} index={groupIndex}/>
                 {review}

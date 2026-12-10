@@ -30,6 +30,37 @@ it("shows found, models and status, never inventing an unknown count", () => {
   expect(within(table.getByRole("row", { name: /Muse/ })).getAllByText("Checking…")).toHaveLength(2);
 });
 
+// WS-15: a harness the snapshot runs but active discovery didn't verify reads 'Installed · path unverified', never
+// 'Found' (which means discovery passed) and never 'Not found on PATH'.
+it("labels an installed harness whose path discovery didn't verify", () => {
+  render(<HarnessCatalogTable rows={[{ id: "opencode", name: "OpenCode", mark: { harness: "opencode" },
+    discovery: { state: "installed", version: "1.19.6" }, models: { state: "live", count: 13 }, status: "Ready" }]} />);
+  const row = screen.getByRole("row", { name: /OpenCode/ });
+  expect(within(row).getByText("Installed 1.19.6 · path unverified")).toBeInTheDocument();
+});
+
+// WS-15 safety opt-in: an installed executable the trust check rejected reads 'Blocked · unsafe folder', and offers
+// Set path like a missing one (only where the computer allows it).
+it("labels a blocked harness and offers Set path for it", () => {
+  const onSetPath = vi.fn();
+  render(<HarnessCatalogTable onSetPath={onSetPath} rows={[{ id: "opencode", name: "OpenCode", mark: { harness: "opencode" },
+    discovery: { state: "blocked" }, models: { state: "unknown" }, status: "Ready" }]} />);
+  const row = screen.getByRole("row", { name: /OpenCode/ });
+  // ui-review t22n: say what happened and what to do; no path or file mode.
+  expect(within(row).getByText("Found, but not used: the file or its folder can be changed by other users.")).toBeInTheDocument();
+  expect(within(row).getByRole("button", { name: "How to fix OpenCode's location" })).toBeInTheDocument();
+  expect(within(row).getByRole("button", { name: "Set path for OpenCode" })).toBeInTheDocument();
+});
+
+// ui-review t22n: where Set path isn't offered, the fix tip doesn't mention it.
+it("leaves Set path out of the fix tip where it isn't offered", async () => {
+  render(<HarnessCatalogTable rows={[{ id: "opencode", name: "OpenCode", mark: { harness: "opencode" },
+    discovery: { state: "blocked" }, models: { state: "unknown" }, status: "Ready" }]} />);
+  fireEvent.focus(screen.getByRole("button", { name: "How to fix OpenCode's location" }));
+  const tip = await screen.findByRole("tooltip");
+  expect(tip.textContent).toBe("Install it in a folder only you can change, then Refresh.");
+});
+
 it("sets a path for a harness not on PATH, and refuses an empty one", () => {
   const onSetPath = vi.fn();
   render(<HarnessCatalogTable rows={rows} onSetPath={onSetPath} />);
@@ -43,4 +74,14 @@ it("sets a path for a harness not on PATH, and refuses an empty one", () => {
   fireEvent.click(screen.getByRole("button", { name: "Set path for Kiro" }));
   fireEvent.keyDown(screen.getByRole("textbox", { name: "Path to Kiro" }), { key: "Escape" });
   expect(screen.queryByRole("textbox", { name: "Path to Kiro" })).toBeNull();
+});
+
+// Lead 93.7 (gallery c9de78e566): status pills carry Figma's tones (Ready green, Sign in orange) and Discovering
+// shows a spinner. Fault: every status a grey chip.
+it("tones status pills and spins while discovering", () => {
+  render(<HarnessCatalogTable rows={[...rows, { ...rows[0]!, id: "cursor", name: "Cursor", mark: { letter: "C" }, status: "Sign in" }]} onSetPath={vi.fn()} />);
+  const pill = (name: string, status: string) => within(screen.getByRole("row", { name: new RegExp(`^${name}`) })).getByText(status).closest(".st-pill");
+  expect(pill("Claude", "Ready")?.getAttribute("data-tone")).toBe("done");
+  expect(pill("Cursor", "Sign in")?.getAttribute("data-tone")).toBe("needs-you");
+  expect(pill("Fx", "Discovering")?.querySelector(".matrix-ap-catalog__spinner")).not.toBeNull();
 });

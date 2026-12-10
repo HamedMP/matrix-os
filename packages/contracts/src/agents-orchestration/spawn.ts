@@ -24,7 +24,7 @@ export const SpawnRequestSchema = z.object({
   labels: LabelsSchema.optional(),
   /** Home-relative or absolute inside the home; resolved with resolveWithinHome. */
   cwd: z.string().max(1_024).optional(),
-  projectId: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/).optional(),
+  projectId: z.string().regex(/^(?:[a-z0-9][a-z0-9-]{0,63}|proj_[A-Za-z0-9_-]{1,128})$/).optional(),
   background: z.boolean().default(true),
   lifetime: SpawnLifetimeSchema.default("outlive"),
   keep: z.boolean().default(true),
@@ -36,6 +36,10 @@ export const SpawnRequestSchema = z.object({
   clientRequestId: ClientRequestIdSchema,
 }).strict().refine((input) => !(input.harness && input.template), { message: "Use harness or template, not both" });
 export type SpawnRequest = z.infer<typeof SpawnRequestSchema>;
+
+export function spawnedNodeId(computerId: string | null | undefined, tab: { workspaceId: string; tabId: string }, incarnation: string): string {
+  return `${computerId ?? "local"}:${tab.workspaceId}:${tab.tabId}:${incarnation}`;
+}
 
 export const AgentNodeStateSchema = z.enum(["starting", "live", "finished", "removed", "failed"]);
 export const AgentNodeSchema = z.object({
@@ -66,6 +70,8 @@ export const AgentNodeSchema = z.object({
   revision: z.number().int().min(1),
   createdAt: z.string(),
   lastProgressAt: z.string(),
+  /** The current node's timed non-working report, if the caller requested reply facts. */
+  lastReplyAt: z.string().datetime().nullable().optional(),
 }).strict();
 export type AgentNode = z.infer<typeof AgentNodeSchema>;
 

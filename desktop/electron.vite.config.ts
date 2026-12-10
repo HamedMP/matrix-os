@@ -77,7 +77,9 @@ export default defineConfig((): UserConfig => ({
     },
   },
   renderer: {
-    plugins: [react(), tailwindcss()],
+    // Same React Compiler as the Web build (Next `reactCompiler`), so shared
+    // components memoize identically in Electron Desktop and Web.
+    plugins: [react({ babel: { plugins: [["babel-plugin-react-compiler", {}]] } }), tailwindcss()],
     // Reuse the web terminal's canonical agent logos so Desktop and web never
     // drift to different provider artwork.
     publicDir: resolve(__dirname, "../shell/public"),

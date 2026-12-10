@@ -2,7 +2,7 @@ import { sessionStatus, type StudioStatusKind, type TabBadge } from "@matrix-os/
 import type { ShellSessionSummary } from "../../stores/shell-sessions";
 import { LOCAL_TERMINAL_SESSION_PREFIX, type LocalTerminalFact } from "../../../../shared/local-terminals";
 import { childrenOf } from "@matrix-os/contracts/terminal-agent-status";
-import { gatewayTerminalPresence, type StudioTerminalPresence } from "@matrix-os/ui/studio/model";
+import { gatewayTerminalPresence, presenceFromAgentStatus, type SidebarTerminalSource, type StudioTerminalPresence } from "@matrix-os/ui/studio/model";
 import type { TerminalTabFacts } from "@matrix-os/ui/terminal-agents";
 import { localFactAgentStatus } from "./terminal-agent-facts";
 
@@ -21,7 +21,7 @@ export function presenceStale(presence: Pick<TerminalPresence, "observedAt" | "s
 export { presenceActivity } from "@matrix-os/ui/studio/model";
 
 /**
- * A Studio terminal's presence: This Mac / SSH terminals from herdr-core's facts (agent, status, status line,
+ * A Studio terminal's presence: This computer / SSH terminals from herdr-core's facts (agent, status, status line,
  * program), the current computer's from its sessions (agent, live agent status, last action).
  */
 export function terminalPresence(sessionName: string | undefined, sessions: readonly ShellSessionSummary[], facts: readonly LocalTerminalFact[], eventTabs: Readonly<Record<string, TerminalTabFacts>> = {}): TerminalPresence | null {
@@ -36,11 +36,8 @@ export function terminalPresence(sessionName: string | undefined, sessions: read
       const status = localFactAgentStatus(child, options);
       return { id: child.id, title: child.title || status.program?.name || "Terminal", status: status.status, agent: status.agent };
     });
-    return {
-      agent: resolved.agent, status: resolved.status, activity: resolved.activity, program: resolved.program, cwd: resolved.cwd,
-      kind: resolved.kind ?? null, observedAt: resolved.observedAt, stale: resolved.stale, explain: resolved.explain,
-      ...(children.length > 0 ? { children } : {}),
-    };
+    // The shared mapping, so This computer terminals carry the agent's reply time (lastReplyAt) like gateway ones.
+    return { ...presenceFromAgentStatus(resolved), ...(children.length > 0 ? { children } : {}) };
   }
   // Main computer: herdr-parity's agent facts from /ws/terminal/events, when the stream knows the tab.
   const live = gatewayTerminalPresence(sessionName, eventTabs, Date.now());
@@ -48,6 +45,20 @@ export function terminalPresence(sessionName: string | undefined, sessions: read
   const session = sessions.find((candidate) => candidate.name === sessionName);
   if (!session) return null;
   return { agent: session.agent ?? null, status: sessionStatus(session), activity: session.agent ? session.lastAction ?? null : null };
+}
+
+/**
+ * A This computer / SSH sidebar row (id = the native address) with its live presence, read by the local session name
+ * (`local:<address>`): the agent, the foreground program and the agent's reply time (until-reply snoozes).
+ */
+export function withLocalPresence(terminal: SidebarTerminalSource, presenceOf: (sessionName: string) => TerminalPresence | null): SidebarTerminalSource {
+  const presence = presenceOf(`${LOCAL_TERMINAL_SESSION_PREFIX}${terminal.id}`);
+  if (!presence) return terminal;
+  return {
+    ...terminal, agent: presence.agent ?? terminal.agent ?? null,
+    ...(presence.program?.name ? { process: presence.program.name } : {}),
+    ...(presence.lastReplyAt !== undefined ? { lastReplyAt: presence.lastReplyAt } : {}),
+  };
 }
 
 /** The tab badge for a status: working spins, needs-you and done get their dots. */

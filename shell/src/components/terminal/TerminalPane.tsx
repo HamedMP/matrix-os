@@ -92,6 +92,7 @@ import { afterFirstPaint, terminalWebglPool, type WebglLease } from "@matrix-os/
 import { createTerminalCreditAcker, type TerminalCreditAcker } from "@matrix-os/ui/terminal-credit";
 import { buildTerminalConnectionQuery } from "./terminal-connection-query";
 import { createColdReplayVisibility, type ColdReplayVisibility } from "./cold-replay-visibility";
+import { createTerminalReconnectPolicy } from "./terminal-reconnect-policy";
 import { parseTerminalServerMessage, stripTerminalControls } from "./terminal-server-message";
 import type { TerminalPaneProps } from "./terminal-pane-types";
 import {
@@ -143,6 +144,7 @@ export function TerminalPane({
   paneId,
   cwd,
   theme,
+  paneTheme,
   isFocused,
   focusRequestId = 0,
   sessionId: initialSessionId,
@@ -163,8 +165,8 @@ export function TerminalPane({
 }: TerminalPaneProps) {
   const observeFirst = ownership === "observe-first";
   const terminalThemeId = useTerminalSettings((s) => s.themeId);
-  // The account look (spec 2772 B1) when studio_v2_terminals is on; local settings otherwise.
-  const accountXtermTheme = useTerminalSettings((s) => s.account?.xtermTheme ?? null);
+  // The pane palette wins over the account palette. Font and input settings still come from the account.
+  const accountXtermTheme = useTerminalSettings((s) => paneTheme ?? s.account?.xtermTheme ?? null);
   const terminalFontSize = useTerminalSettings((s) => s.account?.fontSize ?? s.fontSize);
   const terminalFontFamily = useTerminalSettings((s) => s.account?.fontFamily ?? s.fontFamily);
   const terminalLigatures = useTerminalSettings((s) => s.account?.ligatures ?? s.ligatures);
@@ -192,7 +194,6 @@ export function TerminalPane({
   const hasReplayCursorRef = useRef(false);
   // No presentation has been painted yet, even if attach announces a replay cursor.
   const lastPresentationRevisionRef = useRef(-1);
-  const reconnectAttemptRef = useRef<number>(0);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingReconnectBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wsGenerationRef = useRef(0);
@@ -536,6 +537,7 @@ export function TerminalPane({
     // The server said this terminal is gone for good (session_not_found):
     // the pane keeps what it shows and stops reconnecting.
     let sessionEnded = false;
+    const reconnect = createTerminalReconnectPolicy();
     let lastRevision = -1;
     let lastWorkspaceRevision = -1;
     let destroyRequested = false;
@@ -571,7 +573,7 @@ export function TerminalPane({
           paneId,
           hasSession: Boolean(sessionIdRef.current),
           wsState: describeReadyState(wsRef.current),
-          reconnectAttempt: reconnectAttemptRef.current,
+          reconnectAttempt: reconnect.attempt,
           ...details,
         });
       };
@@ -1084,7 +1086,7 @@ export function TerminalPane({
           if (!isCurrentWs()) {
             return;
           }
-          reconnectAttemptRef.current = 0;
+          reconnect.opened();
           clearReconnectTimer();
           clearPendingReconnectBanner();
           setConnectionNotice(null);
@@ -1129,7 +1131,7 @@ export function TerminalPane({
           }
         };
 
-        ws.onclose = () => {
+        ws.onclose = (event) => {
           replayVisibility.dispose();
           if (!isCurrentWs()) {
             return;
@@ -1144,7 +1146,7 @@ export function TerminalPane({
           log("ws-close", {
             disposed,
             isClosing: isClosingRef.current,
-            reconnectAttempt: reconnectAttemptRef.current,
+            reconnectAttempt: reconnect.attempt,
           });
           track("close", {
             disposed,
@@ -1156,41 +1158,35 @@ export function TerminalPane({
             return;
           }
 
-          // Attempt reconnection with exponential backoff
-          const attempt = reconnectAttemptRef.current;
-          if (sessionIdRef.current) {
-            clearReconnectTimer();
-            const delay = Math.round(
-              Math.min(30_000, Math.pow(2, Math.min(attempt, 5)) * 1_000) * (0.8 + Math.random() * 0.4),
-            );
-            reconnectAttemptRef.current = attempt + 1;
-            log("schedule-reconnect", { delayMs: delay, nextAttempt: reconnectAttemptRef.current });
-            track("schedule-reconnect", { delayMs: delay, nextAttempt: reconnectAttemptRef.current });
-            clearPendingReconnectBanner();
-            setConnectionNotice(null);
-            if (attempt > 0) {
-              pendingReconnectBannerTimerRef.current = setTimeout(() => {
-                pendingReconnectBannerTimerRef.current = null;
-                if (isCurrentWs() || (
-                  wsGenerationRef.current === generation
-                  && !disposed
-                  && !isClosingRef.current
-                  && wsRef.current === null
-                )) {
-                  setConnectionNotice("reconnecting");
-                }
-              }, 750);
-            }
-            reconnectTimerRef.current = setTimeout(() => {
-              reconnectTimerRef.current = null;
-              if (!disposed && !isClosingRef.current) {
-                log("run-reconnect");
-                connectWs();
+          // Backoff with jitter; stop on a definitive refusal; wait while the page is hidden.
+          const decision = sessionIdRef.current ? reconnect.closed(event?.code) : { kind: "stop" as const };
+          const delayMs = decision.kind === "retry" ? decision.delayMs : undefined;
+          log("schedule-reconnect", { decision: decision.kind, closeCode: event?.code, delayMs, nextAttempt: reconnect.attempt });
+          track("schedule-reconnect", { decision: decision.kind, closeCode: event?.code, delayMs, nextAttempt: reconnect.attempt });
+          clearReconnectTimer();
+          clearPendingReconnectBanner();
+          setConnectionNotice(decision.kind === "stop" ? "disconnected" : null);
+          if (decision.kind !== "retry") return;
+          if (decision.attempt > 0) {
+            pendingReconnectBannerTimerRef.current = setTimeout(() => {
+              pendingReconnectBannerTimerRef.current = null;
+              if (isCurrentWs() || (
+                wsGenerationRef.current === generation
+                && !disposed
+                && !isClosingRef.current
+                && wsRef.current === null
+              )) {
+                setConnectionNotice("reconnecting");
               }
-            }, delay);
-          } else {
-            setConnectionNotice("disconnected");
+            }, 750);
           }
+          reconnectTimerRef.current = setTimeout(() => {
+            reconnectTimerRef.current = null;
+            if (!disposed && !isClosingRef.current && reconnect.due()) {
+              log("run-reconnect");
+              connectWs();
+            }
+          }, decision.delayMs);
         };
 
         ws.onmessage = (evt) => {
@@ -1390,6 +1386,7 @@ export function TerminalPane({
               });
               term.write(`\r\n\x1b[31m[Error: ${safeMsg}]\x1b[0m\r\n`);
               replayVisibility.revealAfterWrites();
+              reconnect.noteServerError(msg.code);
               if (msg.code === "session_not_found" && !sessionEnded) {
                 sessionEnded = true;
                 if (sessionIdRef.current) onSessionEndedRef.current?.(sessionIdRef.current);
@@ -1427,6 +1424,7 @@ export function TerminalPane({
           disposed
           || isClosingRef.current
           || sessionEnded
+          || !reconnect.mayConnect()
           || webSocketConnectPending
           || wsRef.current?.readyState === WebSocket.CONNECTING
           || wsRef.current?.readyState === WebSocket.OPEN
@@ -1462,7 +1460,7 @@ export function TerminalPane({
           wsPath,
           replayMode: replayRequest?.mode,
           requestedSeq: replayRequest?.requestedSeq,
-          reconnectAttempt: reconnectAttemptRef.current,
+          reconnectAttempt: reconnect.attempt,
         });
 
         void buildAuthenticatedWebSocketUrl(wsPath, query)
@@ -1539,7 +1537,7 @@ export function TerminalPane({
           setControlsConnection({ sessionName: null, connected: false });
           heartbeatRef.current?.stop();
         }
-        reconnectAttemptRef.current = 0;
+        reconnect.resume();
         setConnectionNotice(null);
         connectWs();
       };
@@ -1572,7 +1570,7 @@ export function TerminalPane({
             heartbeatRef.current?.pingNow();
           } else if (!disposed && !isClosingRef.current && sessionIdRef.current) {
             // Disconnected while hidden, reconnect now
-            reconnectAttemptRef.current = 0;
+            reconnect.resume();
             clearReconnectTimer();
             clearPendingReconnectBanner();
             setConnectionNotice(null);

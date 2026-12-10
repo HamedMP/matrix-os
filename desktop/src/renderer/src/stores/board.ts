@@ -212,6 +212,8 @@ interface BoardState {
     mode: "scratch" | "github" | "folder";
     url?: string;
     path?: string;
+    /** ENG-760: each task in its own worktree; omitted keeps the project's existing launch behavior. */
+    worktreePerTask?: boolean;
   }): Promise<Project | null>;
   selectProject(api: ApiClient, slug: string): Promise<void>;
   linkSession(
@@ -302,11 +304,13 @@ export const useBoard = create<BoardState>()((set, get) => {
       const runtimeGeneration = captureRuntimeGeneration();
       try {
         const clientRequestId = `req_desktop_project_${crypto.randomUUID()}`;
-        const body = input.mode === "github"
+        const worktree = input.worktreePerTask !== undefined ? { worktreePerTask: input.worktreePerTask } : {};
+        const shaped = input.mode === "github"
           ? { name: input.name, description: input.description, mode: "github" as const, url: input.url, clientRequestId }
           : input.mode === "folder"
             ? { name: input.name, description: input.description, mode: "folder" as const, path: input.path, clientRequestId }
             : { name: input.name, description: input.description, mode: "scratch" as const, clientRequestId };
+        const body = { ...shaped, ...worktree };
         const sendCreate = (timeoutMs: number) => api.post<{ project: unknown }>(
           "/api/projects",
           body,

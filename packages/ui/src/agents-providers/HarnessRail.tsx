@@ -1,11 +1,13 @@
 import { useLocalObservationExpiry } from "../local-observation-expiry.js";
-import { capabilityRowStatus, resolvedWorkflowRowStatus } from "./workflow-row-status.js";
+import { capabilityRowStatus } from "./workflow-row-status.js";
 import { AgentRow } from "./AgentRow.js";
 import { StudioRoutesTable, type HarnessRow } from "./StudioRoutesTable.js";
-import { studioCatalogStatus, studioRoutePresentation } from "./studio-route-presentation.js";
+import { HarnessCatalogTable } from "./HarnessCatalogTable.js";
+import { harnessCatalogFacts, harnessCatalogRows, type HarnessCatalogFacts } from "./harness-catalog-rows.js";
+import { studioCatalogStatus } from "./studio-route-presentation.js";
 import { gatewayCreditStaleAfter } from "./utils.js";
-import { resolveHarnessConnection } from "./harness-connection.js";
-import {nativeClaudeConnection, nativeClaudeAuthenticationExpiry} from "./legacy-claude-connection.js";
+import { harnessRowStatus, settledHarnessStatus } from "./harness-row-status.js";
+import {nativeClaudeAuthenticationExpiry} from "./legacy-claude-connection.js";
 import type {NativeObservationTime} from "./use-native-observation-clock.js";
 import type { ReactNode } from "react";
 import type {
@@ -34,9 +36,20 @@ export function HarnessRail({
   renderCatalog,
   studioSnapshot,
   studioActions,
+  catalogView = false,
+  onCatalogRefresh,
+  catalogRefreshing,
+  onCatalogSetPath,
 }: {
+  /** 93.7 Set path for a harness not on PATH (only where the computer allows it). */
+  onCatalogSetPath?: (id: string, path: string) => void;
+  /** 93.7 header Refresh (re-reads the snapshot). */
+  onCatalogRefresh?: () => void;
+  catalogRefreshing?: boolean;
   studioSnapshot?: ProviderSettingsSnapshot;
   studioActions?: ReactNode;
+  /** Figma 93.7 'All harnesses': the same rows as the 93.6 table, with Found and Models columns. */
+  catalogView?: boolean;
   harnesses: ProviderHarnessInstance[];
   inventory?: ProviderWorkflowCapability[];
   catalog?: ProviderSettingsSnapshot["harnessCatalog"];
@@ -59,20 +72,16 @@ export function HarnessRail({
     ...accounts.map(nativeClaudeAuthenticationExpiry),
     ...(studioSnapshot ? sources.flatMap(source => [source.readiness.staleAfter, gatewayCreditStaleAfter(source)]) : []),
   ]);
+  const facts = new Map<string, HarnessCatalogFacts>();
   const rows: HarnessRow[] = harnesses.map(harness => {
-    const source = resolveHarnessConnection(harness, accounts, sources).source;
-    const native = nativeClaudeConnection(harness, accounts, sources, nativeObservationTime?.now, nativeObservationTime?.observedAt);
-    const connection = resolvedWorkflowRowStatus(harness, source, statusOverride?.[harness.id]);
-    const setup = studioSnapshot?.harnessCatalog?.find(entry => entry.harness === harness.harness && entry.available && entry.setupAction === "open_terminal");
-    const route = studioSnapshot && studioRoutePresentation(harness, sources, studioSnapshot,
-      statusOverride?.[harness.id] === "Connecting" ? "Connecting" : connection, now ?? Date.now());
+    facts.set(harness.id, harnessCatalogFacts(harness, studioSnapshot));
+    // The shared rule (harness-row-status) so Web Mobile and Native Mobile show the same status (ws17).
+    const presentation = harnessRowStatus(harness, { sources, accounts, studioSnapshot,
+      statusOverride: statusOverride?.[harness.id], nativeObservation: nativeObservationTime }, now ?? Date.now());
     return {
       id: harness.id, harness: harness.harness,
       name: harness.harness === "claude" && harness.displayName === "Claude" ? "Claude Code" : harness.displayName,
-      status: native ? "Connected" : connection,
-      ...route,
-      ...(setup ? {status: studioCatalogStatus(setup, connection), disabledRoute: harness.configuredEnabled === false,
-        unavailable: route?.unavailable || route?.status === "Route unavailable"} : {}),
+      ...presentation,
       accent: harness.accentColor ?? "none",
       expanded: harness.id === selectedId,
       onToggle: () => onSelect(harness.id),
@@ -85,6 +94,7 @@ export function HarnessRail({
   ];
   for (const { item, id, details } of observed) {
     const entry = studioSnapshot?.harnessCatalog?.find(candidate => candidate.harness === item.harness);
+    facts.set(id, { installState: item.installState, modelCount: null });
     rows.push({
       id, harness: item.harness, name: item.displayName,
       status: entry ? studioCatalogStatus(entry, statusOverride?.[id]) : capabilityRowStatus(item.installState, statusOverride?.[id]),
@@ -100,6 +110,12 @@ export function HarnessRail({
   const order = groups.flatMap(group => group.kinds);
   const position = (kind: ProviderHarnessKind) => order.includes(kind) ? order.indexOf(kind) : order.length;
   rows.sort((a, b) => position(a.harness) - position(b.harness));
+  // Inventory and catalog rows settle by the same rule harnessRowStatus applies to configured harnesses.
+  if (studioSnapshot) for (const row of rows) row.status = settledHarnessStatus(row.status, row.harness, studioSnapshot);
+  if (studioSnapshot && catalogView) {
+    return <HarnessCatalogTable rows={harnessCatalogRows(rows, facts, studioSnapshot.harnessDiscovery, { checking: catalogRefreshing })}
+      onSetPath={onCatalogSetPath} onRefresh={onCatalogRefresh} refreshing={catalogRefreshing} />;
+  }
   if (studioSnapshot) return <StudioRoutesTable rows={rows} actions={studioActions} />;
   return (
     <section className="matrix-ap-agent-groups" aria-label="Installed agents">

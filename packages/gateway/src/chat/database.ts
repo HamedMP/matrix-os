@@ -181,6 +181,10 @@ export interface ChatRunsTable {
   request_hash: Generated<string | null>;
   follow_up_filtering: Generated<boolean>;
   capability_snapshot: JsonValue;
+  /** Admission-time snapshots (5.5 mid-task switch): set once on insert, never updated. */
+  account_ref: ColumnType<string | null, string | null | undefined, never>;
+  project_id: ColumnType<string | null, string | null | undefined, never>;
+  runtime_slot: ColumnType<string | null, string | null | undefined, never>;
   created_at: Timestamp;
   updated_at: Timestamp;
 }
@@ -525,6 +529,8 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
   await sql`ALTER TABLE chat_runs ADD COLUMN IF NOT EXISTS context_snapshot JSONB`.execute(db);
   await sql`ALTER TABLE chat_runs ADD COLUMN IF NOT EXISTS request_hash TEXT`.execute(db);
   await sql`ALTER TABLE chat_runs ADD COLUMN IF NOT EXISTS follow_up_filtering BOOLEAN NOT NULL DEFAULT false`.execute(db);
+  await sql`ALTER TABLE chat_runs ADD COLUMN IF NOT EXISTS account_ref TEXT, ADD COLUMN IF NOT EXISTS project_id TEXT,
+    ADD COLUMN IF NOT EXISTS runtime_slot TEXT`.execute(db);
   await sql`
     ALTER TABLE chat_runs
     ADD COLUMN IF NOT EXISTS execution_root_fingerprint TEXT

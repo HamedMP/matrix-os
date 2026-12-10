@@ -1,11 +1,11 @@
 import {
-  ACTIVE_BROWSER_RUN_STATES, type BrowserApproval, type BrowserDecision, type BrowserRun, type BrowserRunState,
+  ACTIVE_BROWSER_RUN_STATES, type BrowserAgentAccess, type BrowserApproval, type BrowserDecision, type BrowserRun, type BrowserRunState,
 } from "@matrix-os/contracts/browser-runs";
 import type { PillTone } from "../studio/primitives/primitive-model.js";
 import { formatMoney } from "./format.js";
 
 /** Actions a run card can offer; the card renders them in this order. */
-export type RunCardAction = "allow" | "not_now" | "watch" | "take_control" | "stop" | "review" | "hand_back" | "open" | "steps" | "retry" | "wake" | "skip";
+export type RunCardAction = "allow" | "not_now" | "watch" | "take_control" | "open_window" | "stop" | "review" | "hand_back" | "open" | "steps" | "retry" | "wake" | "skip";
 
 /** Figma `Browser/Run card` button weights: one dark primary, one outlined, the rest quiet. */
 export type RunActionWeight = "primary" | "outline" | "ghost";
@@ -24,7 +24,7 @@ export interface RunCardCopy {
 }
 
 export const RUN_ACTION_LABELS: Record<RunCardAction, string> = {
-  allow: "Allow", not_now: "Not now", watch: "Watch", take_control: "Take control", stop: "Stop", review: "Review", hand_back: "Hand back",
+  allow: "Allow", not_now: "Not now", watch: "Watch", take_control: "Take control", open_window: "Open window", stop: "Stop", review: "Review", hand_back: "Hand back",
   open: "Open in Browser", steps: "Steps", retry: "Retry", wake: "Wake", skip: "Skip this site",
 };
 
@@ -50,6 +50,22 @@ export function formatRunDuration(ms: number): string {
 function runDuration(run: BrowserRun): string | null {
   if (!run.endedAt) return null;
   return formatRunDuration(Date.parse(run.endedAt) - Date.parse(run.startedAt));
+}
+
+/**
+ * Collapsible work summary above a Chat browser run (Figma 84.1 / 84.6):
+ * "Working for 41s · 6 steps" while browsing, "Worked for 2m 10s · 14 steps" once done.
+ */
+export function runWorkDisclosure(run: BrowserRun, nowMs: number): string | null {
+  if (run.state !== "browsing" && run.state !== "done") return null;
+  const startMs = Date.parse(run.startedAt);
+  if (!Number.isFinite(startMs)) return null;
+  const endMs = run.state === "done" && run.endedAt ? Date.parse(run.endedAt) : nowMs;
+  if (!Number.isFinite(endMs)) return null;
+  const duration = formatRunDuration(Math.max(0, endMs - startMs));
+  const verb = run.state === "done" ? "Worked for" : "Working for";
+  const steps = run.stepCount > 0 ? ` · ${run.stepCount === 1 ? "1 step" : `${run.stepCount} steps`}` : "";
+  return `${verb} ${duration}${steps}`;
 }
 
 /** "codex · Main computer · Agents profile". */
@@ -119,7 +135,14 @@ export function runCardCopy(run: BrowserRun, options: { computerOnline?: boolean
       return { pill, tone: "needs-you", line: run.lastStep ?? `${noun} required · hidden from agent`, actions: ["take_control", "stop"], attention: true, live: true };
     }
     case "owner_control":
-      return { pill: "You have control", tone: "info", line: `${run.actorLabel} waits until you hand back`, actions: ["hand_back", "stop"], attention: false, live: true };
+      return {
+        pill: "You have control",
+        tone: "info",
+        line: `${run.actorLabel} waits until you hand back`,
+        actions: control ? ["hand_back", "open_window", "stop"] : ["hand_back", "stop"],
+        attention: false,
+        live: true,
+      };
     case "done": {
       const time = runDuration(run);
       return {
@@ -128,7 +151,7 @@ export function runCardCopy(run: BrowserRun, options: { computerOnline?: boolean
       };
     }
     case "failed":
-      return { pill: "Stopped", tone: "failed", line: run.reason, actions: ["retry", "open"], attention: false, live: true };
+      return { pill: "Failed", tone: "failed", line: run.reason, actions: ["retry", "open"], attention: false, live: true };
     case "stopped":
       return { pill: "Stopped", tone: "neutral", line: run.reason ?? "Stopped by you", actions: ["steps"], attention: false, live: false };
     case "expired":
@@ -154,7 +177,12 @@ export interface ControlBarCopy {
  * Figma `Browser/Control bar` (84.0): the strip above a watched window. `wide` is the Browser tab form
  * ("codex is browsing in this window on Main computer · Agents profile"); the right panel uses the short one.
  */
-export function controlBarCopy(run: BrowserRun, wide = false, canTakeControl = true): ControlBarCopy {
+export function controlBarCopy(
+  run: BrowserRun,
+  wide = false,
+  canTakeControl = true,
+  accessState?: BrowserAgentAccess["state"] | null,
+): ControlBarCopy {
   switch (run.state) {
     case "browsing":
       return {
@@ -172,6 +200,12 @@ export function controlBarCopy(run: BrowserRun, wide = false, canTakeControl = t
     case "owner_control":
       return { mode: "you", actions: ["hand_back", "stop"], primary: "hand_back", text: `You have control · ${run.actorLabel} paused` };
     case "first_use":
+      if (accessState === "allowed" || accessState === null) {
+        return { mode: "queued", actions: ["stop"], primary: null, text: `Waiting for a browser on ${run.computerName}` };
+      }
+      if (accessState === "denied") {
+        return { mode: "ended", actions: ["stop"], primary: null, text: `Agent access is off on ${run.computerName}` };
+      }
       return { mode: "waiting", actions: ["allow", "not_now"], primary: "allow", text: `Let agents use the browser on ${run.computerName}?` };
     case "queued":
       return { mode: "queued", actions: ["stop"], primary: null, text: `Waiting for a browser on ${run.computerName}` };
@@ -194,12 +228,32 @@ export function approvalDecisionLabel(decision: BrowserDecision, offersChatGrant
   }
 }
 
-/** The run the right panel follows: a pinned run, else the newest active one, else the newest. */
-export function followedRun(runs: readonly BrowserRun[], pinned: string | null): BrowserRun | null {
+const LIVE_WINDOW_STATES: readonly BrowserRunState[] = ["browsing", "waiting_approval", "handoff", "owner_control"];
+
+/**
+ * The run the right panel follows: a pinned run, else the newest active run holding a window (skipping stale
+ * `first_use` rows once the computer's stored access is already allowed or denied), else queued, else newest.
+ */
+export function followedRun(
+  runs: readonly BrowserRun[],
+  pinned: string | null,
+  options: { accessState?: BrowserAgentAccess["state"] | null } = {},
+): BrowserRun | null {
   const byPin = pinned ? runs.find((run) => run.runId === pinned) : undefined;
   if (byPin) return byPin;
   const newest = [...runs].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
-  return newest.find((run) => ACTIVE_BROWSER_RUN_STATES.includes(run.state)) ?? newest[0] ?? null;
+  if (options.accessState === "unset") {
+    return newest.find((run) => ACTIVE_BROWSER_RUN_STATES.includes(run.state)) ?? newest[0] ?? null;
+  }
+  const staleFirstUse = options.accessState === "allowed" || options.accessState === "denied";
+  const eligible = staleFirstUse ? newest.filter((run) => run.state !== "first_use") : newest;
+  return (
+    eligible.find((run) => LIVE_WINDOW_STATES.includes(run.state))
+    ?? eligible.find((run) => ACTIVE_BROWSER_RUN_STATES.includes(run.state))
+    ?? eligible[0]
+    ?? newest[0]
+    ?? null
+  );
 }
 
 export interface ComputerRunGroup { computerId: string; computerName: string; live: BrowserRun[]; queued: BrowserRun[] }

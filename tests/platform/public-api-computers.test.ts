@@ -1,3 +1,6 @@
+import { attachPlacementTicket } from "../../packages/platform/src/public-api/placement-ticket.js";
+import { createOwnedSlotActions } from "../../packages/platform/src/owned-machines/slot-actions.js";
+import { buildForwardedProxyHeaders } from "../../packages/platform/src/session-routing-proxy.js";
 import { sql } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createClerkAuth } from "../../packages/platform/src/clerk-auth.js";
@@ -21,6 +24,7 @@ async function machine(slot: string, clerkUserId = "user_alice", handle = `alice
 function app(env: Record<string, string> = { MATRIX_FLAGS: "studio_v2,studio_v2_api" }, user = "user_alice") {
   return createApp({
     db, orchestrator: stubOrchestrator(), platformSecret: SECRET,
+    ownedSlotActions: createOwnedSlotActions(db, []),
     clerkAuth: createClerkAuth({ verifyToken: vi.fn().mockResolvedValue({ sub: user }) }),
     env: { ...process.env, ...env },
   });
@@ -34,6 +38,142 @@ beforeEach(async () => { db = await setupProxyRoutingTest(); });
 afterEach(async () => { await cleanupProxyRoutingTest(db); });
 
 describe("platform computers.list / computers.get", () => {
+  it.each(["api.matrix-os.com", "app.matrix-os.com"])("distinguishes an unknown operation from a missing session on %s", async (host) => {
+    const target = app();
+    const init = { method: "POST", headers: { host, "content-type": "application/json" }, body: "{}" };
+    const unsupported = await target.request("/api/v1/computers.futureList", init);
+    expect(unsupported.status).toBe(404);
+    expect(unsupported.headers.get("cache-control")).toBe("no-store");
+    expect(await unsupported.json()).toEqual({
+      ok: false, error: { code: "operation_unknown", message: "This operation is not supported by this platform" },
+    });
+    expect((await target.request("/api/v1/computers.list", init)).status).toBe(401);
+  });
+
+  it("keeps registered gateway calls and explicit runtime paths on session routing", async () => {
+    await machine("primary", "user_alice", "alice");
+    const target = app();
+    const upstream = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ ok: true }));
+    expect((await call(target, "system.describe")).status).toBe(200);
+    const path = "/vm/alice/~runtime/primary/api/v1/computers.futureList";
+    const forwarded = await target.request(path, {
+      method: "POST", headers: { host: "app.matrix-os.com", authorization: "Bearer clerk-session" }, body: "{}",
+    });
+    expect(forwarded.status).toBe(200);
+    expect(upstream.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+      "/api/v1/system.describe", "/api/v1/computers.futureList",
+    ]);
+  });
+
+  it("renames an owner's slot and checks the current name before revoking access", async () => {
+    const slot = "owned-1234abcd";
+    await machine(slot);
+    const machineId = "m-alice-" + slot;
+    await db.executor.updateTable("user_machines").set({ substrate: "owned", provisioning_class: "owned", hetzner_server_id: null })
+      .where("machine_id", "=", machineId).execute();
+    await sql`INSERT INTO owned_machine_links (machine_id,clerk_user_id,display_name) VALUES
+      (${machineId}, 'user_alice', 'Build server')`.execute(db.executor);
+    const target = app();
+    const change = { runtimeSlot: slot, label: "My server" };
+    const crossSite = await target.request("/api/v1/computers.update", {
+      method: "POST", headers: { cookie: "__session=test", origin: "https://other.example", "content-type": "application/json" },
+      body: JSON.stringify(change),
+    });
+    expect(crossSite.status).toBe(403);
+    expect((await call(app(undefined, "user_bob"), "computers.update", change)).status).toBe(404);
+    const renamed = await call(target, "computers.update", change);
+    expect(renamed.status).toBe(200);
+    expect(await renamed.json()).toMatchObject({ result: change });
+    expect(await (await call(target, "computers.get", { computer: slot })).json()).toMatchObject({ result: { label: "My server" } });
+    expect((await call(target, "computers.remove", { runtimeSlot: slot, confirmName: "Build server" })).status).toBe(409);
+    expect((await call(target, "computers.remove", { runtimeSlot: "primary", confirmName: "My server" })).status).toBe(400);
+    expect((await call(app(undefined, "user_bob"), "computers.remove", { runtimeSlot: slot, confirmName: "My server" })).status).toBe(404);
+    expect((await call(target, "computers.remove", { runtimeSlot: slot, confirmName: "My server" })).status).toBe(200);
+    expect((await call(target, "computers.get", { computer: slot })).status).toBe(404);
+  });
+  it("returns a public Chat share base for the requested slot only when negotiated", async () => {
+    await machine("build");
+    const target = app({ MATRIX_FLAGS: "studio_v2,studio_v2_api", MATRIX_APP_ORIGIN: "https://app.example.test" });
+    const read = async (input: unknown) => (await call(target, "computers.get", input)).json();
+    expect(await read({ computer: "build", includeShareBaseUrl: true })).toMatchObject({
+      result: { shareBaseUrl: "https://app.example.test/shared/chat/alice-build/build/" },
+    });
+    expect((await read({ computer: "build" })).result).not.toHaveProperty("shareBaseUrl");
+    expect((await call(app(undefined, "another_owner"), "computers.get", {
+      computer: "build", includeShareBaseUrl: true,
+    })).status).toBe(404);
+  });
+  it("delegates Mission placement inventory to the owner's gateway and separates same-handle slots", async () => {
+    await machine("primary", "user_alice", "alice");
+    await machine("preview", "user_alice", "preview-alice");
+    await db.executor.updateTable("user_machines").set({ handle: "alice", provisioning_class: "preview" }).where("machine_id", "=", "m-preview-alice").execute();
+    await machine("other", "user_bob", "bob");
+    await machine("pr-654", "user_bob", "pr-654");
+    await db.executor.updateTable("user_machines")
+      .set({ provisioning_class: "preview", access_clerk_user_ids: ["user_alice"] })
+      .where("machine_id", "=", "m-pr-654").execute();
+    const platform = app();
+    const headers = buildForwardedProxyHeaders({ "x-matrix-placement-ticket": "client-input" });
+    expect(headers.has("x-matrix-placement-ticket")).toBe(false);
+    const path = "/api/v1/agents.fleet.get";
+    const identity = { handle: "alice", userId: "user_alice", source: "auth" } as const;
+    const target = { handle: "alice", runtimeSlot: "primary", clerkUserId: "user_alice" };
+    attachPlacementTicket(headers, "POST", path, identity, { ...target, clerkUserId: "user_bob" }, SECRET);
+    expect(headers.has("x-matrix-placement-ticket")).toBe(false);
+    const upstream = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ ok: true }));
+    const forwarded = await platform.request("/vm/alice/~runtime/primary" + path, {
+      method: "POST",
+      headers: { host: "app.matrix-os.com", authorization: "Bearer clerk-session", "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(forwarded.status).toBe(200);
+    const ticket = new Headers(upstream.mock.calls.at(-1)?.[1]?.headers).get("x-matrix-placement-ticket");
+    expect(ticket).toBeTruthy();
+    async function read(overrides: Record<string, string> = {}) {
+      return platform.request("/internal/mission/placements", {headers:{
+        "x-matrix-placement-ticket": ticket!, "x-matrix-placement-owner": identity.userId,
+        "x-matrix-placement-handle": target.handle, "x-matrix-placement-slot": target.runtimeSlot,
+        "x-matrix-placement-operation": "agents.fleet.get", ...overrides,
+      }});
+    }
+    const reply = await read();
+    expect(reply.status).toBe(200);
+    expect((await reply.json()).rows.map((row: {runtimeSlot:string})=>row.runtimeSlot)).toEqual(["primary", "preview"]);
+    for (const [field, value] of [["owner", "user_bob"], ["slot", "preview"], ["handle", "bob"], ["operation", "agents.goals.create"]]) {
+      expect((await read({ ["x-matrix-placement-" + field]: value })).status).toBe(403);
+    }
+    await db.executor.deleteFrom("user_machines").where("clerk_user_id", "=", "user_alice").execute();
+    expect(await (await read()).json()).toEqual({ ownerId: identity.userId, rows: [] });
+  });
+
+  it("limits Mission placements to a live token's computer set and refuses it after revocation", async () => {
+    const { issueApiAccessJwt } = await import("../../packages/platform/src/api-tokens/exchange.js");
+    const { createApiTokenRepository } = await import("../../packages/platform/src/api-tokens/repository.js");
+    const key = "test-only-placement-key".repeat(2);
+    const platform = app({ MATRIX_FLAGS: "studio_v2,studio_v2_api", PLATFORM_JWT_SECRET: key });
+    await machine("primary");
+    await machine("build");
+    const repo = createApiTokenRepository(db);
+    const owner = "user_alice";
+    const { token } = await repo.create(owner, { name: "placement", bundle: "read_only", computers: ["build"], expiresInDays: 30 }, "test");
+    const issued = await issueApiAccessJwt({ secret: key, owner, token });
+    expect(issued).not.toBeNull();
+    const read = (slot: string) => platform.request("/internal/mission/placements", {
+      headers: {
+        authorization: `Bearer ${issued!.accessToken}`,
+        "x-matrix-placement-owner": owner,
+        "x-matrix-placement-slot": slot,
+        "x-matrix-placement-operation": "agents.fleet.get",
+      },
+    });
+    const admitted = await read("build");
+    expect(admitted.status).toBe(200);
+    expect((await admitted.json()).rows.map((row: { runtimeSlot: string }) => row.runtimeSlot)).toEqual(["build"]);
+    expect((await read("primary")).status).toBe(403);
+    await repo.revoke(owner, token.id, "test");
+    expect((await read("build")).status).toBe(403);
+  });
+
   // Fault: one owner sees another owner's computers.
   it("lists only the caller's computers, primary first", async () => {
     await machine("primary");
@@ -45,6 +185,25 @@ describe("platform computers.list / computers.get", () => {
     expect(result.items.map((item) => item.runtimeSlot)).toEqual(["primary", "build"]);
     expect(result.items.some((item) => item.handle === "bob")).toBe(false);
     expect(result.nextCursor).toBeNull();
+  });
+
+  it("returns verified hosted network regions only on the requesting owner's opted-in inventory", async () => {
+    await machine("primary");
+    await machine("unknown");
+    await machine("primary", "user_bob", "bob");
+    await db.executor.updateTable("user_machines").set({ location: "nbg1" }).where("handle", "=", "alice-primary").execute();
+    await db.executor.updateTable("user_machines").set({ location: "unmapped" }).where("handle", "=", "alice-unknown").execute();
+    await db.executor.updateTable("user_machines").set({ location: "ash" }).where("handle", "=", "bob").execute();
+
+    const target = app();
+    const legacy = await call(target, "computers.list");
+    expect((await legacy.json()).result.items[0]).not.toHaveProperty("hostedRegion");
+    const optedIn = await call(target, "computers.list", { includeHostedRegion: true });
+    expect(optedIn.status).toBe(200);
+    const { items } = (await optedIn.json()).result;
+    expect(items.map((item: { handle: string }) => item.handle)).toEqual(["alice-primary", "alice-unknown"]);
+    expect(items[0].hostedRegion).toBe("eu-central");
+    expect(items[1]).not.toHaveProperty("hostedRegion");
   });
 
   it("pages with a cursor and never repeats or skips", async () => {
@@ -213,5 +372,33 @@ describe("platform view kill list (B6)", () => {
     const ok = await get(buildPlatformVerificationToken("alice", SECRET));
     expect(ok.status).toBe(200);
     expect(await ok.json()).toEqual({ version: 1, views: [] });
+  });
+});
+
+// WS-15 P1 (section 89): a cookie-authenticated identity write follows the app-origin gate computers.update and
+// computers.remove use, so another site can't change an owner's computer icons with their cookie.
+describe("computers.identity.set on the mounted platform route", () => {
+  it("refuses a cross-origin cookie write, accepts the app origin and the owner's Desktop bearer", async () => {
+    const { startComputerIdentities } = await import("../../packages/platform/src/computer-identities/startup.js");
+    const { clearPlatformOperationHandlers } = await import("../../packages/platform/src/public-api/operation-handlers.js");
+    const { appOrigin } = await import("../../packages/platform/src/origins.js");
+    const repository = startComputerIdentities(db);
+    try {
+      const target = app();
+      const origin = appOrigin({ ...process.env, MATRIX_FLAGS: "studio_v2,studio_v2_api" });
+      const write = (headers: Record<string, string>, baseRevision: number) => target.request("/api/v1/computers.identity.set", {
+        method: "POST", headers: { host: "app.matrix-os.com", "content-type": "application/json", ...headers },
+        body: JSON.stringify({ computerId: "computer:primary", identity: { color: "cyan", emoji: "🦊" }, baseRevision }),
+      });
+      expect((await write({ cookie: "__session=test", origin: "https://other.example", "sec-fetch-site": "cross-site" }, 0)).status).toBe(403);
+      expect(await repository.list("user_alice")).toEqual([]);
+      const sameOrigin = await write({ cookie: "__session=test", origin, "sec-fetch-site": "same-origin" }, 0);
+      expect(sameOrigin.status).toBe(200);
+      expect(await sameOrigin.json()).toMatchObject({ result: { revision: 1 } });
+      expect((await write({ authorization: "Bearer clerk-session" }, 1)).status).toBe(200);
+      expect(await repository.list("user_alice")).toMatchObject([{ revision: 2 }]);
+    } finally {
+      clearPlatformOperationHandlers();
+    }
   });
 });

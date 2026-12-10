@@ -136,6 +136,8 @@
 .matrix-ap-agent-logo img { display: block; height: 20px; object-fit: contain; width: 20px; }
 .matrix-ap-connection { margin-bottom: 16px; }
 .matrix-ap-connection-options { display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* Own account's explicit model when the saved one isn't offered (WS-15 #24e). */
+.matrix-ap-connection-model { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 8px; font-size: 12px; color: var(--matrix-ap-muted, var(--studio-text-muted)); }
 .matrix-ap-connection-choice { position: relative; background: var(--matrix-ap-surface); border: 1px solid var(--matrix-ap-border); border-radius: 9px; color: var(--matrix-ap-text); cursor: pointer; display: flex; flex-direction: column; gap: 5px; min-width: 0; padding: 12px; text-align: left; }
 .matrix-ap-connection-choice strong { font-size: 13px; }
 .matrix-ap-connection-choice span { color: var(--matrix-ap-muted); font-size: 11px; }
@@ -538,7 +540,7 @@
 .matrix-ap-status-chip[data-state="needs-attention"] i { background: var(--matrix-ap-warning); }
 .matrix-ap-agent-details { padding: 0 16px 20px; }
 .matrix-ap-enablement { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; color: var(--matrix-ap-muted); font-size: 11px; }
-.matrix-ap-button { border-radius: 10px; font-size: 12px; min-height: 28px; }
+.matrix-ap-button { border-radius: 10px; font-size: 12px; min-height: var(--studio-size-control, 28px); }
 @media (max-width: 520px) { .matrix-ap-agent-details { padding-left: 20px; } .matrix-ap-rail-item { padding-inline: 12px; gap: 8px; } .matrix-ap-status-chip { font-size: 11px; } }
 .matrix-ap-workflow h3, .matrix-ap-connected h3 { font-size: 12px; font-weight: 500; margin: 14px 0 8px; }
 .matrix-ap-install progress, .matrix-ap-account-usage progress { width: 100%; accent-color: var(--matrix-ap-accent); height: 6px; }

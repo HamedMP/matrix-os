@@ -6,6 +6,7 @@ import { AiUsagePage } from "../../../packages/ui/src/settings/ai-usage/AiUsageP
 import { createFleetUsageCache, loadFleetUsage } from "../../../packages/ui/src/ai-usage/fleet-usage.js";
 
 afterEach(cleanup);
+Element.prototype.scrollIntoView = vi.fn();
 
 // Spec 2792 LC-16, Figma 3g.2 (3077:27602) and L6.6 (3185:130225). User
 // outcomes: before any run the page is the empty card (never "$0.00"); usage
@@ -205,5 +206,74 @@ describe("AI usage first run (L6.6)", () => {
     expect(await screen.findByText(/sessions · API estimate/)).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Cost" })).toBeTruthy();
     expect(screen.getByText("Budgets below")).toBeTruthy();
+  });
+});
+
+// Figma 3g.2 `3077:27602` (lead 22:10 on QA 47834facdc): the daily chart has a value axis and dates; the breakdown is
+// ranked rows with a share and a bar, and switches between Model and Day. Faults: axis-less bars, a plain table.
+describe("AI usage chart and breakdown (3g.2)", () => {
+  const usage = [event("a", "claude-opus-5", 3_000_000), event("b", "gpt-5.5", 1_000_000)];
+
+  it("shows separate harness trends, real session counts, and the reported speed breakdown", async () => {
+    const load = vi.fn(async () => snapshot([
+      { ...event("standard", "claude-opus-5", 100), observedSpeed: "standard" as const },
+      { ...event("fast", "claude-opus-5", 100), observedSpeed: "fast" as const },
+      event("codex", "gpt-5.5", 100),
+    ]));
+    render(<AiUsagePage computers={[computers[0]!]} load={load} timeZone="UTC" />);
+    const chart = await screen.findByRole("figure", { name: "Daily cost" });
+    expect(chart.querySelectorAll("path.mx-usage-chart__line")).toHaveLength(2);
+    expect(screen.getByText("2 sessions")).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Harness" }).textContent).toContain("All harnesses");
+    expect(screen.getByRole("region", { name: "Cost by speed" }).textContent).toContain("Fast");
+    expect(screen.getByLabelText("Reporting period").textContent).toMatch(/ to /);
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Harness" }), { key: "Enter" });
+    fireEvent.keyDown(await screen.findByRole("option", { name: "Codex" }), { key: "Enter" });
+    expect(chart.querySelectorAll("path.mx-usage-chart__line")).toHaveLength(1);
+    expect(screen.queryByRole("row", { name: /claude-opus/ })).toBeNull();
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows token costs and cache savings for the priced subset", async () => {
+    render(<AiUsagePage computers={[computers[0]!]} timeZone="UTC" load={async () => snapshot([
+      { ...event("priced", "claude-opus-5", 400), cachedInput: 200_000, input: 0 },
+      event("unpriced", "claude-unknown", 400),
+    ])} />);
+    const breakdown = await screen.findByRole("region", { name: "Cost by type" });
+    expect(breakdown.textContent).toContain("Cache read$0.10");
+    expect(breakdown.textContent).toContain("Includes 1 of 2 requests");
+    expect(screen.getByText("Est. cache savings").parentElement?.textContent).toContain("$0.90");
+  });
+
+  it("opens the mounted budget details from Limits without reloading usage", async () => {
+    const load = vi.fn(async () => snapshot(usage));
+    render(<AiUsagePage computers={[computers[0]!]} load={load} timeZone="UTC" limits={<h3>Budgets &amp; forecast</h3>} />);
+    await screen.findByRole("figure", { name: "Daily cost" });
+    expect(screen.queryByRole("heading", { name: "Budgets & forecast" })).toBeNull();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Limits" }), { button: 0 });
+    expect(screen.getByRole("heading", { name: "Budgets & forecast" })).toBeTruthy();
+    expect(screen.queryByRole("figure", { name: "Daily cost" })).toBeNull();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Cost" }), { button: 0 });
+    expect(screen.getByRole("figure", { name: "Daily cost" })).toBeTruthy();
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("labels the daily chart's value axis and dates", async () => {
+    render(<AiUsagePage computers={computers} load={async () => snapshot(usage)} timeZone="UTC" />);
+    const chart = await screen.findByRole("figure", { name: "Daily cost" });
+    expect(chart.querySelectorAll(".mx-usage-chart__y").length).toBeGreaterThanOrEqual(2);
+    expect(chart.querySelectorAll(".mx-usage-chart__x").length).toBeGreaterThanOrEqual(2);
+    expect(chart.querySelector("svg path.mx-usage-chart__line")).not.toBeNull();
+  });
+
+  it("ranks models with share, and switches the breakdown to days", async () => {
+    render(<AiUsagePage computers={computers} load={async () => snapshot(usage)} timeZone="UTC" />);
+    const table = await screen.findByRole("table", { name: "Breakdown" });
+    const rows = table.querySelectorAll("tbody tr");
+    expect(rows[0]!.textContent).toMatch(/^1claude-opus-5/);
+    expect(rows[0]!.textContent).toMatch(/\d+(\.\d)?%/);
+    expect(rows[0]!.querySelector(".mx-usage-breakdown__bar")).not.toBeNull();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Day" }), { button: 0 });
+    expect(screen.getByRole("columnheader", { name: "Day" })).toBeTruthy();
   });
 });

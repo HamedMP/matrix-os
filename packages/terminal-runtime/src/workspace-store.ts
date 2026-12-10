@@ -8,10 +8,12 @@ import {
   TerminalRefSchema,
   TerminalTabIdSchema,
   TerminalTabSchema,
+  TerminalTabUiStatePatchSchema,
   TerminalWorkspaceIdSchema,
   TerminalWorkspaceSchema,
   type TerminalRef,
   type TerminalTab,
+  type TerminalTabUiStatePatch,
   type TerminalWorkspace,
 } from "@matrix-os/contracts";
 import { z } from "zod/v4";
@@ -22,11 +24,14 @@ import {
 } from "./address-facts.js";
 import { TerminalRuntimeError } from "./errors.js";
 import { engineSessionName, storedTabEngine, tabSessionName } from "./engine-routing-adapter.js";
-import { isHerdrSessionName } from "./herdr-labels.js";
+import { herdrAddressToTabId, herdrPaneId, isHerdrSessionName } from "./herdr-labels.js";
 import {
   LAUNCH_FACT_KEYS, launchFactsKey, readLaunchFacts, serializeLaunchFacts, type LaunchFacts,
 } from "./launch-facts.js";
 import { terminalTabIncarnation } from "./incarnation.js";
+import {
+  applyPaneThemeOverrides, extractPaneThemeOverrides, parsePaneThemeOverrides, serializePaneThemeOverrides,
+} from "./pane-theme-overrides.js";
 import { TerminalEndedTabArchiveInputSchema, type TerminalEndedTabArchiveInput } from "./terminal-ended-tab-archive.js";
 import {
   MAX_TERMINAL_SNAPSHOT_ANSI_BYTES,
@@ -89,9 +94,13 @@ const InternalWorkspaceBaseSchema = z.object({
   updatedAt: z.string().datetime({ offset: true }),
   tabs: z.record(TerminalTabIdSchema, InternalTabSchema),
 });
+const HerdrSessionSchema = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/);
+const HerdrSpaceSchema = z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), name: SafeDisplayStringSchema.nullable() }).strict();
 const InternalWorkspaceSchema = z.discriminatedUnion("scope", [
   InternalWorkspaceBaseSchema.extend({ scope: z.literal("main") }).strict(),
   InternalWorkspaceBaseSchema.extend({ scope: z.literal("project"), projectId: ProjectIdSchema }).strict(),
+  // Herdr import (spec 2772): adopted in place from the owner's own Herdr session, one per space.
+  InternalWorkspaceBaseSchema.extend({ scope: z.literal("herdr"), herdrSession: HerdrSessionSchema, herdrSpace: HerdrSpaceSchema }).strict(),
 ]);
 const StateSchema = z.object({
   schemaVersion: z.literal(2),
@@ -162,6 +171,12 @@ export class TerminalWorkspaceStore {
   /** herdr workspaces a loaded state hides behind a Zellij workspace of the same scope; every save keeps them on disk. */
   private readonly hiddenHerdrWorkspaces = new WeakMap<State, Record<string, InternalWorkspace>>();
   private warnedHiddenHerdrWorkspaces = false;
+  /**
+   * Adopted Herdr spaces (scope `herdr`) live in their own versioned file: every earlier
+   * reader of the state and herdr files has a strict main/project schema (WS-1 decision).
+   */
+  private readonly herdrImportsPath: string;
+  private herdrImportsOnDisk = serializeHerdrWorkspaces({});
   /** Tabs per workspace as loaded, so a save may shrink state that is already past a reader limit. */
   private readonly loadedTabCounts = new WeakMap<State, Map<string, number>>();
   /** The state file as last read or written, so an unchanged state is not rewritten. */
@@ -169,13 +184,17 @@ export class TerminalWorkspaceStore {
   private readonly addressFactsPath: string;
   /** The address facts file as last written. */
   private writtenAddressFacts: string | null = null;
+  private readonly paneThemesPath: string;
+  private writtenPaneThemes = serializePaneThemeOverrides({});
 
   constructor(options: TerminalWorkspaceStoreOptions) {
     this.statePath = options.statePath ?? join(options.homePath, "system", "terminal-workspaces.json");
     this.snapshotDirectory = join(dirname(this.statePath), "terminal-workspaces", "scrollback");
     this.launchFactsPath = join(dirname(this.statePath), "terminal-workspaces", "launch-facts.json");
     this.herdrWorkspacesPath = join(dirname(this.statePath), "terminal-workspaces", "herdr-workspaces.json");
+    this.herdrImportsPath = join(dirname(this.statePath), "terminal-workspaces", "herdr-imports.json");
     this.addressFactsPath = join(dirname(this.statePath), "terminal-workspaces", "address-facts.json");
+    this.paneThemesPath = join(dirname(this.statePath), "terminal-workspaces", "pane-themes.json");
     this.now = options.now ?? (() => new Date());
     this.newWorkspaceEngine = options.newWorkspaceEngine ?? "zellij";
   }
@@ -289,6 +308,87 @@ export class TerminalWorkspaceStore {
       workspace.updatedAt = now;
       state.revision += 1;
       return this.toPublicTab(tab);
+    });
+  }
+
+  /**
+   * The workspace of one adopted Herdr space (spec 2772 herdr-import 3b): one per owner
+   * session and space id, whatever the space is called now; the name follows Herdr.
+   */
+  async adoptHerdrWorkspace(input: { herdrSession: string; herdrSpace: { id: string; name: string | null } }): Promise<TerminalWorkspace> {
+    const herdrSession = HerdrSessionSchema.parse(input.herdrSession);
+    const herdrSpace = HerdrSpaceSchema.parse({ id: input.herdrSpace.id, name: input.herdrSpace.name === null ? null : input.herdrSpace.name.slice(0, 120) });
+    return this.mutate((state) => {
+      const existing = Object.values(state.workspaces).find((workspace) => workspace.scope === "herdr"
+        && workspace.herdrSession === herdrSession && workspace.herdrSpace.id === herdrSpace.id);
+      const now = this.now().toISOString();
+      if (existing && existing.scope === "herdr") {
+        if (existing.herdrSpace.name !== herdrSpace.name) {
+          existing.herdrSpace = herdrSpace;
+          existing.revision += 1;
+          existing.updatedAt = now;
+          state.revision += 1;
+        }
+        return this.toPublicWorkspace(existing);
+      }
+      const id = workspaceId();
+      const workspace: InternalWorkspace = {
+        id, scope: "herdr", herdrSession, herdrSpace,
+        zellijSessionName: herdrWorkspaceName(), engine: "herdr",
+        canonicalSize: DEFAULT_SIZE, status: "running", revision: 0, createdAt: now, updatedAt: now, tabs: {},
+      };
+      state.workspaces[id] = workspace;
+      state.revision += 1;
+      return this.toPublicWorkspace(workspace);
+    });
+  }
+
+  /** Adopted terminals as running tabs at their herdr address; once per internal name. */
+  async adoptHerdrTabs(workspaceIdInput: string, entries: ReadonlyArray<{
+    internalName: string; address: string; name: string | null; cwd: string | null;
+    herdrTab?: { id: string; name: string | null } | null;
+  }>): Promise<TerminalTab[]> {
+    const targetWorkspaceId = TerminalWorkspaceIdSchema.parse(workspaceIdInput);
+    return this.mutate((state) => {
+      const workspace = state.workspaces[targetWorkspaceId];
+      if (!workspace || workspace.scope !== "herdr") throw new TerminalRuntimeError("not_found");
+      const now = this.now().toISOString();
+      const tabs: TerminalTab[] = [];
+      for (const entry of entries) {
+        const existing = Object.values(workspace.tabs).find((tab) => tab.zellijTabName === entry.internalName);
+        if (existing) { tabs.push(this.toPublicTab(existing)); continue; }
+        const herdrTabId = herdrAddressToTabId(entry.address);
+        const paneId = herdrPaneId(entry.address);
+        if (herdrTabId === undefined || !paneId) throw new TerminalRuntimeError("invalid_request");
+        const id = tabId();
+        const tab = InternalTabSchema.parse({
+          id,
+          workspaceId: targetWorkspaceId,
+          name: SafeDisplayStringSchema.parse((entry.name ?? entry.address).slice(0, 120)),
+          cwd: entry.cwd ?? "",
+          status: "running",
+          revision: 0,
+          order: Object.keys(workspace.tabs).length,
+          accessScope: "owner",
+          createdAt: now,
+          updatedAt: now,
+          zellijTabName: entry.internalName,
+          zellijTabId: herdrTabId,
+          zellijPaneId: paneId,
+          zellijPaneAssignedAt: now,
+          startupCommand: [],
+          ...(entry.herdrTab ? { herdrTab: { id: entry.herdrTab.id, name: entry.herdrTab.name === null ? null : entry.herdrTab.name.slice(0, 120) } } : {}),
+          ...nextAddress(workspace),
+        });
+        workspace.tabs[id] = tab;
+        tabs.push(this.toPublicTab(tab));
+      }
+      if (tabs.length > 0) {
+        workspace.revision += 1;
+        workspace.updatedAt = now;
+        state.revision += 1;
+      }
+      return tabs;
     });
   }
 
@@ -730,24 +830,24 @@ export class TerminalWorkspaceStore {
     });
   }
 
-  async updateTabUiState(refInput: TerminalRef, input: {
-    placement?: "active" | "background";
-    lastSeenSeq?: number | null;
-    pinned?: boolean;
-    baseRevision: number;
-  }): Promise<TerminalTab> {
+  async updateTabUiState(refInput: TerminalRef, input: TerminalTabUiStatePatch): Promise<TerminalTab> {
     const ref = TerminalRefSchema.parse(refInput);
-    const baseRevision = z.number().int().min(0).parse(input.baseRevision);
+    const changes = TerminalTabUiStatePatchSchema.parse(input);
     const now = this.now().toISOString();
     return this.mutate((state) => {
       const workspace = state.workspaces[ref.workspaceId];
       const tab = workspace?.tabs[ref.tabId];
       if (!workspace || !tab) throw new TerminalRuntimeError("not_found");
-      if (tab.revision !== baseRevision) throw new TerminalRuntimeError("conflict");
+      if (changes.expectedIncarnation !== undefined && terminalTabIncarnation(tab) !== changes.expectedIncarnation) {
+        throw new TerminalRuntimeError("conflict");
+      }
+      if (tab.revision !== changes.baseRevision) throw new TerminalRuntimeError("conflict");
+      const themeOverrideId = changes.themeOverrideId === undefined ? tab.uiState?.themeOverrideId : changes.themeOverrideId;
       tab.uiState = {
-        placement: input.placement ?? tab.uiState?.placement ?? "active",
-        lastSeenSeq: input.lastSeenSeq === undefined ? tab.uiState?.lastSeenSeq ?? null : input.lastSeenSeq,
-        pinned: input.pinned ?? tab.uiState?.pinned ?? false,
+        placement: changes.placement ?? tab.uiState?.placement ?? "active",
+        lastSeenSeq: changes.lastSeenSeq === undefined ? tab.uiState?.lastSeenSeq ?? null : changes.lastSeenSeq,
+        pinned: changes.pinned ?? tab.uiState?.pinned ?? false,
+        ...(themeOverrideId ? { themeOverrideId } : {}),
         ...(tab.uiState?.layoutName ? { layoutName: tab.uiState.layoutName } : {}),
         ...(tab.uiState?.legacyTabs ? { legacyTabs: tab.uiState.legacyTabs } : {}),
       };
@@ -833,18 +933,23 @@ export class TerminalWorkspaceStore {
     return exited;
   }
 
-  async updateCanonicalSize(workspaceIdInput: string, sizeInput: { cols: number; rows: number }): Promise<TerminalWorkspace> {
+  async updateCanonicalSize(workspaceIdInput: string, sizeInput: { cols: number; rows: number },
+    scope: "workspace" | "herdr-tab" = "workspace"): Promise<TerminalWorkspace> {
     const workspaceId = TerminalWorkspaceIdSchema.parse(workspaceIdInput);
     const size = TerminalGridSizeSchema.parse(sizeInput);
     const now = this.now().toISOString();
     return this.mutate((state) => {
       const workspace = state.workspaces[workspaceId];
       if (!workspace) throw new TerminalRuntimeError("not_found");
-      workspace.canonicalSize = size;
+      // Legacy readers use this field for their whole Zellij session, including unattached tabs.
+      const preserveLegacyGrid = scope === "herdr-tab"
+        && Object.values(workspace.tabs).some((tab) => storedTabEngine(workspace, tab) === "zellij");
+      if (!preserveLegacyGrid) workspace.canonicalSize = size;
       workspace.revision += 1;
       workspace.updatedAt = now;
       state.revision += 1;
-      return this.toPublicWorkspace(workspace);
+      const updated = this.toPublicWorkspace(workspace);
+      return preserveLegacyGrid ? { ...updated, canonicalSize: size } : updated;
     });
   }
 
@@ -861,6 +966,23 @@ export class TerminalWorkspaceStore {
     this.tabsEnded(workspaceId, Object.values(workspace.tabs));
     await Promise.all(Object.keys(workspace.tabs).map((id) => rm(this.snapshotPath(id), { force: true })));
     return workspace;
+  }
+
+  /**
+   * Herdr import: removes an adopted Herdr space's workspace only if, inside this mutation, it is
+   * still scope `herdr` and has no tabs. A tab staged into it meanwhile (an ordinary createTab)
+   * keeps it. Returns the removed workspace's session name, or null when it stayed.
+   */
+  async removeEmptyHerdrWorkspace(workspaceIdInput: string): Promise<string | null> {
+    const workspaceId = TerminalWorkspaceIdSchema.parse(workspaceIdInput);
+    return this.mutate((state) => {
+      const existing = state.workspaces[workspaceId];
+      if (!existing || existing.scope !== "herdr" || Object.keys(existing.tabs).length > 0) return null;
+      delete state.workspaces[workspaceId];
+      retireAddressSpace(state, existing.addressSpace);
+      state.revision += 1;
+      return existing.zellijSessionName;
+    });
   }
 
   async readSnapshot(refInput: TerminalRef): Promise<TerminalSnapshot | undefined> {
@@ -912,11 +1034,16 @@ export class TerminalWorkspaceStore {
         // A workspace the previous release made for the same scope during a downgrade wins
         // until it is removed; the herdr one stays in its file and comes back then.
         const taken = Object.values(state.workspaces).some((other) => other.id === workspace.id || (other.scope === workspace.scope
-          && (other.scope === "main" || (workspace.scope === "project" && other.projectId === workspace.projectId))));
+          && (other.scope === "main" || (workspace.scope === "project" && other.scope === "project" && other.projectId === workspace.projectId))));
         if (taken) hidden[workspace.id] = workspace;
         else state.workspaces[workspace.id] = workspace;
       }
       this.hiddenHerdrWorkspaces.set(state, hidden);
+      const imports = HerdrWorkspacesSchema.parse(await readStateJson(this.herdrImportsPath, MAX_RECOVERABLE_STATE_BYTES) ?? { version: 1, workspaces: {} });
+      this.herdrImportsOnDisk = serializeHerdrWorkspaces(imports.workspaces);
+      for (const workspace of Object.values(imports.workspaces)) {
+        if (workspace.scope === "herdr" && !state.workspaces[workspace.id]) state.workspaces[workspace.id] = workspace;
+      }
       if (Object.keys(hidden).length > 0 && !this.warnedHiddenHerdrWorkspaces) {
         this.warnedHiddenHerdrWorkspaces = true;
         console.warn("[terminal-runtime] herdr workspaces hidden behind a zellij workspace of the same scope; they return when it is deleted:", Object.keys(hidden).length);
@@ -924,6 +1051,14 @@ export class TerminalWorkspaceStore {
       this.loadedTabCounts.set(state, new Map(Object.values(state.workspaces).map((workspace) => [workspace.id, Object.keys(workspace.tabs).length])));
       await this.applyLaunchFacts(state);
       applyAddressFacts(state, await readAddressFacts(this.addressFactsPath));
+      try {
+        const themes = parsePaneThemeOverrides(await readStateJson(this.paneThemesPath));
+        applyPaneThemeOverrides([...Object.values(state.workspaces), ...Object.values(hidden)], themes);
+        this.writtenPaneThemes = serializePaneThemeOverrides(themes);
+      } catch (error) {
+        console.warn("[terminal-runtime] pane themes unavailable", error instanceof Error ? error.name : "unknown_error");
+        this.writtenPaneThemes = serializePaneThemeOverrides({});
+      }
       return state;
     } catch (error) {
       if (error instanceof TerminalStateCorruptError) throw error;
@@ -977,8 +1112,22 @@ export class TerminalWorkspaceStore {
     // Address facts for every workspace (herdr ones included), as load applies them to all;
     // extracted before the split so neither the state file nor the herdr file carries them.
     const addressFacts = extractAddressFacts(parsed);
+    // Adopted Herdr spaces go to their own file first: no older reader ever sees scope `herdr`.
+    const imports: Record<string, InternalWorkspace> = {};
+    for (const [id, workspace] of Object.entries(parsed.workspaces)) {
+      if (workspace.scope !== "herdr") continue;
+      imports[id] = workspace;
+      delete parsed.workspaces[id as keyof typeof parsed.workspaces];
+    }
+    const importsSerialized = serializeHerdrWorkspaces(imports);
+    if (importsSerialized !== this.herdrImportsOnDisk) {
+      if (Buffer.byteLength(importsSerialized) > MAX_STATE_BYTES) throw new TerminalRuntimeError("capacity");
+      await writeTextAtomic(this.herdrImportsPath, importsSerialized, guard);
+      this.herdrImportsOnDisk = importsSerialized;
+    }
     // The original session name keeps each workspace in one file through tab moves.
     const herdr: Record<string, InternalWorkspace> = { ...this.hiddenHerdrWorkspaces.get(state) };
+    const paneThemes = extractPaneThemeOverrides([...Object.values(parsed.workspaces), ...Object.values(herdr)]);
     for (const [id, workspace] of Object.entries(parsed.workspaces)) {
       if (!isHerdrSessionName(workspace.zellijSessionName)) continue;
       herdr[id] = workspace;
@@ -989,7 +1138,8 @@ export class TerminalWorkspaceStore {
     const herdrChanged = herdrSerialized !== this.herdrWorkspacesOnDisk;
     const herdrBytes = herdrChanged ? Buffer.byteLength(herdrSerialized) : 0;
     if ((herdrBytes > MAX_STATE_BYTES && herdrBytes >= Buffer.byteLength(this.herdrWorkspacesOnDisk))
-      || Buffer.byteLength(stateSerialized) > MAX_STATE_BYTES) {
+      || Buffer.byteLength(stateSerialized) > MAX_STATE_BYTES
+      || Buffer.byteLength(paneThemes) > MAX_STATE_BYTES) {
       throw new TerminalRuntimeError("capacity");
     }
     const serialized = serializeLaunchFacts(facts);
@@ -1018,6 +1168,10 @@ export class TerminalWorkspaceStore {
     };
     if (herdrGains) { await writeHerdr(); await writeState(); }
     else { await writeState(); await writeHerdr(); }
+    if (paneThemes !== this.writtenPaneThemes) {
+      await writeTextAtomic(this.paneThemesPath, paneThemes, guard);
+      this.writtenPaneThemes = paneThemes;
+    }
   }
 
   private async persistSnapshot(snapshot: TerminalSnapshot): Promise<void> {
@@ -1054,7 +1208,9 @@ export class TerminalWorkspaceStore {
     };
     return TerminalWorkspaceSchema.parse(workspace.scope === "main"
       ? { ...common, scope: "main" }
-      : { ...common, scope: "project", projectId: workspace.projectId });
+      : workspace.scope === "herdr"
+        ? { ...common, scope: "herdr", herdrSession: workspace.herdrSession, herdrSpace: workspace.herdrSpace }
+        : { ...common, scope: "project", projectId: workspace.projectId });
   }
 
   private toPublicTab(tab: InternalTab): TerminalTab {

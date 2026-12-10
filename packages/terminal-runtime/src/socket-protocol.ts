@@ -1,10 +1,12 @@
 import {
   ProjectIdSchema,
   SafeDisplayStringSchema,
+  TerminalEndedTabRestartSchema,
   TerminalPaneActionSchema,
   TerminalNativeHostRefSchema,
   TerminalRefSchema,
   TerminalTabIdSchema,
+  TerminalTabUiStatePatchSchema,
   TerminalWorkspaceIdSchema,
 } from "@matrix-os/contracts";
 import { z } from "zod/v4";
@@ -32,9 +34,22 @@ const NativeTabCompletionSchema = TerminalRefSchema.extend({
 export const TerminalRuntimeRequestSchema = z.discriminatedUnion("operation", [
   z.object({ ...RequestBase, operation: z.literal("PrepareNativeTab"), input: NativeTabAdmissionSchema }).strict(),
   z.object({ ...RequestBase, operation: z.literal("CompleteNativeTab"), input: NativeTabCompletionSchema }).strict(),
-  z.object({ ...RequestBase, operation: z.literal("ListWorkspaces"), input: z.object({}).strict() }).strict(),
+  // Adopted Herdr spaces (scope `herdr`, spec 2772 herdr-import) only when asked: an older
+  // gateway's strict workspace parser never receives them.
+  z.object({ ...RequestBase, operation: z.literal("ListWorkspaces"), input: z.object({ includeHerdr: z.literal(true).optional() }).strict() }).strict(),
   z.object({ ...RequestBase, operation: z.literal("ListAgentStatuses"), input: z.object({}).strict() }).strict(),
-  z.object({ ...RequestBase, operation: z.literal("ListAgentFacts"), input: z.object({}).strict() }).strict(),
+  z.object({ ...RequestBase, operation: z.literal("ListAgentFacts"), input: z.object({ includeCwd: z.literal(true).optional() }).strict() }).strict(),
+  z.object({ ...RequestBase, operation: z.literal("ListHerdrImport"), input: z.object({}).strict() }).strict(),
+  // Herdr import phase 3c (spec 2772): adopt a Herdr space minus a checklist; un-adopt never kills.
+  z.object({ ...RequestBase, operation: z.literal("AdoptHerdrTerminals"), input: z.object({
+    session: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/),
+    spaceId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+    exclude: z.array(z.string().regex(/^t[0-9a-z]{1,10}$/)).max(256),
+  }).strict() }).strict(),
+  z.object({ ...RequestBase, operation: z.literal("UnadoptHerdrTerminals"), input: z.object({
+    workspaceId: TerminalWorkspaceIdSchema,
+    tabIds: z.array(TerminalTabIdSchema).max(256).optional(),
+  }).strict() }).strict(),
   z.object({ ...RequestBase, operation: z.literal("EngineMigration"), input: z.object({
     action: z.enum(["request", "migrate", "rollback"]),
   }).strict() }).strict(),
@@ -53,6 +68,7 @@ export const TerminalRuntimeRequestSchema = z.discriminatedUnion("operation", [
   z.object({ ...RequestBase, operation: z.literal("CaptureScreen"), input: TerminalScreenCaptureRequestSchema }).strict(),
   z.object({ ...RequestBase, operation: z.literal('GetCommandResult'), input: TerminalCommandResultRefSchema }).strict(),
   z.object({ ...RequestBase, operation: z.literal("ArchiveEndedTab"), input: TerminalEndedTabArchiveRequestSchema }).strict(),
+  z.object({ ...RequestBase, operation: z.literal("RestartEndedTab"), input: TerminalRefSchema.extend(TerminalEndedTabRestartSchema.shape).strict() }).strict(),
   z.object({
     ...RequestBase,
     operation: z.literal("EnsureWorkspace"),
@@ -78,7 +94,7 @@ export const TerminalRuntimeRequestSchema = z.discriminatedUnion("operation", [
   z.object({
     ...RequestBase,
     operation: z.literal("GetSnapshot"),
-    input: TerminalRefSchema,
+    input: TerminalCommandStateRefSchema,
   }).strict(),
   z.object({
     ...RequestBase,
@@ -115,12 +131,7 @@ export const TerminalRuntimeRequestSchema = z.discriminatedUnion("operation", [
   z.object({
     ...RequestBase,
     operation: z.literal("UpdateTabUiState"),
-    input: TerminalRefSchema.extend({
-      placement: z.enum(["active", "background"]).optional(),
-      lastSeenSeq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().optional(),
-      pinned: z.boolean().optional(),
-      baseRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
-    }).strict(),
+    input: TerminalTabUiStatePatchSchema.safeExtend(TerminalRefSchema.shape).strict(),
   }).strict(),
   z.object({
     ...RequestBase,

@@ -10,7 +10,7 @@ jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush }) }));
 
 const row = (over: Partial<RabbitRow> = {}): RabbitRow => ({
   id: "rb_1", computerId: "alice:primary", name: "Pixel", career: "Designer", state: "working", stateWord: "Working",
-  where: "Main computer", today: "$0.42 today", blockingNeed: null, revision: 1, asOf: 0, ...over,
+  where: "Main computer", today: "$0.42 today", blockingNeed: null, revision: 1, asOf: 0, spendMicroUsd: 420_000, ...over,
 });
 
 function renderScreen(data: Partial<RabbitsState>) {
@@ -38,10 +38,27 @@ describe("Rabbits tab (M6.1, M6.6)", () => {
     await act(async () => undefined);
     expect(screen.getByTestId("rabbits-empty")).toBeTruthy();
     cleanup();
-    renderScreen({ rows: [], unreachable: ["This Mac"] });
+    renderScreen({ rows: [], unreachable: ["This computer"] });
     await act(async () => undefined);
     expect(screen.queryByTestId("rabbits-empty")).toBeNull();
-    expect(screen.getByText("Can't reach This Mac.")).toBeTruthy();
+    expect(screen.getByText("Can't reach This computer.")).toBeTruthy();
+  });
+
+  it("lays rabbits out as M6.1 cards with spend, role and the gallery summary (Figma 3224:6901)", async () => {
+    renderScreen({ rows: [row(), row({ id: "rb_2", name: "Medic", state: "needs_you", stateWord: "Needs you", career: "Fixer", spendMicroUsd: 2_100_000 })] });
+    await act(async () => undefined);
+    expect(screen.getByText("2 rabbits · 1 working · 1 needs you · $2.52 today")).toBeTruthy();
+    expect(screen.getByText("Your rabbits · 2")).toBeTruthy();
+    expect(screen.getByText("$0.42")).toBeTruthy();
+    expect(screen.getByText("Designer · Main computer")).toBeTruthy();
+    expect(screen.getByText("Needs you")).toBeTruthy();
+  });
+
+  it("explains rabbits in the empty state the way M6.6 does", async () => {
+    renderScreen({ rows: [] });
+    await act(async () => undefined);
+    expect(screen.getByText("Hatch your first rabbit")).toBeTruthy();
+    expect(screen.getByText(/Hatch an agent that works in the background/)).toBeTruthy();
   });
 
   it("names a computer whose Matrix has no rabbits yet", async () => {

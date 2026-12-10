@@ -4,7 +4,7 @@ import { Button } from "../Button.js";
 import { Input } from "../Input.js";
 import { Switch } from "../studio/primitives/Switch.js";
 import { EmptyState } from "../studio/shell/EmptyState.js";
-import { branchLine, commitLabel, SOURCE_CONTROL_COPY } from "./source-control-model.js";
+import { branchLine, canOpenPullRequest, canPull, canPush, commitLabel, SOURCE_CONTROL_COPY } from "./source-control-model.js";
 import type { SourceControlPort } from "./source-control-port.js";
 import { SourceControlFileDiff } from "./SourceControlDiff.js";
 import { SourceControlAlert, SourceControlFileButton, SourceControlLoadError, SourceControlStatusLetter } from "./SourceControlParts.js";
@@ -14,10 +14,12 @@ export interface SourceControlChangesPanelProps {
   port: SourceControlPort;
   /** The changed-file count each time the status loads, for the strip's "Changes 3". */
   onCount?: (count: number) => void;
+  /** Figma 3h.1: a file click opens its "<file> (diff)" tab instead of the inline diff. */
+  onOpenDiff?: (path: string) => void;
 }
 
 /** 83.7 "Right panel · Changes" `3246:204280`: branch, switchable file list, one-line commit, inline diff. */
-export function SourceControlChangesPanel({ port, onCount }: SourceControlChangesPanelProps) {
+export function SourceControlChangesPanel({ port, onCount, onOpenDiff }: SourceControlChangesPanelProps) {
   const view = useSourceControl(port);
   const status = view.status;
   useEffect(() => { if (status) onCount?.(status.files.length); }, [onCount, status]);
@@ -37,11 +39,11 @@ export function SourceControlChangesPanel({ port, onCount }: SourceControlChange
           <span className="st-sc-panel-branch-text">{branchLine(status)}</span>
           <span className="st-sc-spacer" />
           {/* Figma 83.7 shows Pull only; Push appears while commits wait, so a commit made here can be sent. */}
-          {port.push && status.ahead > 0 ? <Button tone="studio" variant="ghost" size="sm" disabled={view.busy !== null} onClick={() => void view.push()}>Push</Button> : null}
-          {port.pull ? <Button tone="studio" variant="ghost" size="sm" disabled={view.busy !== null} onClick={() => void view.pull()}>Pull</Button> : null}
+          {canPush(port, status) && status.ahead > 0 ? <Button tone="studio" variant="ghost" size="sm" disabled={view.busy !== null} onClick={() => void view.push()}>Push</Button> : null}
+          {canPull(port, status) ? <Button tone="studio" variant="ghost" size="sm" disabled={view.busy !== null} onClick={() => void view.pull()}>Pull</Button> : null}
         </div>
       ) : null}
-      {view.loadState === "error" ? <SourceControlLoadError stale={status !== null} onRetry={() => void view.refresh()} /> : null}
+      {view.loadState === "error" ? <SourceControlLoadError stale={status !== null} notRepository={view.loadErrorKind === "not_a_repository"} onRetry={() => void view.refresh()} /> : null}
       {status && files.length === 0 ? (
         <EmptyState icon={GitBranch} title={SOURCE_CONTROL_COPY.emptyTitle} description={SOURCE_CONTROL_COPY.emptyDescription} />
       ) : null}
@@ -52,7 +54,7 @@ export function SourceControlChangesPanel({ port, onCount }: SourceControlChange
               <li key={file.path} className="st-sc-panel-row">
                 <Switch checked={!excluded.has(file.path)} label={`Include ${file.path}`} onCheckedChange={(checked) => view.setIncluded(file.path, checked)} />
                 <SourceControlStatusLetter status={file.status} />
-                <SourceControlFileButton file={file} label={file.path} current={file.path === view.selectedPath} onSelect={() => view.select(file.path)} />
+                <SourceControlFileButton file={file} label={file.path} current={file.path === view.selectedPath} onSelect={() => (onOpenDiff ? onOpenDiff(file.path) : view.select(file.path))} />
               </li>
             ))}
           </ul>
@@ -64,7 +66,7 @@ export function SourceControlChangesPanel({ port, onCount }: SourceControlChange
                 <GitCommitHorizontal aria-hidden strokeWidth={1.75} />
                 {commitLabel(view.includedPaths.length)}
               </Button>
-              {port.createDraftPullRequest ? (
+              {status && canOpenPullRequest(port, status) ? (
                 <Button tone="studio" variant="outline" size="sm" disabled={!view.canCommit} onClick={() => void view.commit({ openPullRequest: true })}>
                   <GitPullRequest aria-hidden strokeWidth={1.75} />
                   Commit and open PR

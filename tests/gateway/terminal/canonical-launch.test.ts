@@ -1,6 +1,9 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { createCanonicalTerminalLaunch } from "../../../packages/gateway/src/terminal/canonical-launch.js";
+import { claudeNativeSessionFacts } from "../../../packages/gateway/src/terminal/native-session-facts.js";
+import { createResumeFacts } from "../../../packages/gateway/src/chat/resume-facts.js";
 import type { TerminalSourcePort, RetainedTerminalStartup } from "../../../packages/gateway/src/terminal/retained-binding.js";
 import { TerminalRuntime } from "../../../packages/terminal-runtime/src/runtime.js";
 import { TerminalWorkspaceStore } from "../../../packages/terminal-runtime/src/workspace-store.js";
@@ -14,8 +17,10 @@ async function fixture(limits: { maxTabsPerWorkspace?: number; maxTabsTotal?: nu
   const isShared = vi.fn(async (_ref: import("@matrix-os/contracts").TerminalRef, _incarnation: string) => false);
   const home = await mkdtemp("/tmp/t7join-"); closes.push(() => rm(home, { recursive: true, force: true }));
   const store = new TerminalWorkspaceStore({ homePath: home }); const channel = new AbortController(); let boundCurrent = true;
+  let nativeSessionPending = false;
   const startup: RetainedTerminalStartup = { heldGeneration: "private-held-launch", signal: channel.signal, current: () => boundCurrent && !channel.signal.aborted,
     verifyCurrent: async () => boundCurrent && !channel.signal.aborted, retire: vi.fn(() => channel.abort()),
+    nativeSessionPending: () => nativeSessionPending,
     identity: { type: "terminal.bound", admissionId: "de000000-0000-4000-8000-000000000703", supervisor, host: hostIdentity, root, invocationId: "c".repeat(32), generation } };
   let beforeJoin: unknown, port: TerminalSourcePort | undefined;
   const zellij = { ensureSession: vi.fn(async () => {}), createTab: vi.fn(async () => { beforeJoin = await port?.invoke({ operation: "list" }, root, new AbortController().signal); return { tabId: 1, paneId: "terminal_1" }; }),
@@ -41,7 +46,8 @@ async function fixture(limits: { maxTabsPerWorkspace?: number; maxTabsTotal?: nu
     generation, homePath: home, computerId: unavailable === "computer" ? "" : "computer-current", ownerIds: [principal.userId, "configured_platform_owner"],
     routines: { runtime: { register }, isShared, binPath: "/fixed/matrix.mjs", endpoint: "http://127.0.0.1:4000/api/routine-cli/execute" }, readProcess: async pid => [supervisor, hostIdentity, root].find(value => value.pid === pid)! }); closes.push(coordinator.close);
   const launch = () => coordinator.launch(principal, workspace.id, { name: "Claude", cwd: "", managedLaunch: { harness: "claude" } });
-  return { coordinator, register, isShared, store, runtime, zellij, host, launch, workspace, channel, startup, home, path, credentials, token: () => token, port: () => port, beforeJoin: () => beforeJoin, loseProof: () => { boundCurrent = false; channel.abort(); } };
+  return { coordinator, register, isShared, store, runtime, zellij, host, launch, workspace, channel, startup, home, path, credentials, token: () => token, port: () => port, beforeJoin: () => beforeJoin, loseProof: () => { boundCurrent = false; channel.abort(); },
+    setNativeSessionPending(pending: boolean) { nativeSessionPending = pending; } };
 }
 
 it("binds a privately delivered native credential to the final canonical tab and revokes it on exit", async () => {
@@ -54,6 +60,67 @@ it("binds a privately delivered native credential to the final canonical tab and
   expect(JSON.stringify(await f.store.listWorkspaces())).not.toContain(token);
   await f.store.markTabExited({ workspaceId: f.workspace.id, tabId: tab.id });
   await expect(f.credentials.verify(token)).resolves.toBeUndefined();
+});
+
+it("publishes the observed native conversation only once its exact terminal is current", async () => {
+  const f = await fixture();
+  const ref = { workspaceId: f.workspace.id, tabId: "tt_" + "f".repeat(32) };
+  const nativeSessionId = "e167c027-eaeb-414c-ae73-e66e10625983";
+  const secondSessionId = "fc85c590-a5ef-4e98-8c37-409f0b2a8bdf";
+  const query = { ...ref, ownerId: principal.userId, computerId: "computer-current", incarnation: "" };
+  const cwd = join(f.home, "project");
+  let bound: TerminalSourcePort | undefined;
+  await mkdir(cwd);
+  f.host.start.mockImplementationOnce(async input => {
+    await input.onPrepared?.({ path: f.path });
+    bound = await input.onBound?.(f.startup);
+    query.incarnation = (await f.store.getTab(ref))!.incarnation!;
+    await bound?.nativeSessionStarted?.({ nativeSessionId, cwd }, AbortSignal.timeout(1000));
+    expect(await f.coordinator.readNativeSession(query)).toBeNull();
+    input.onDispatchSettled?.();
+    return { reference: { path: f.path }, status: "running" };
+  });
+  const tab = await f.coordinator.launch(principal, ref.workspaceId, {
+    tabId: ref.tabId, name: "Claude", cwd: "project", managedLaunch: { harness: "claude" },
+  });
+  expect(tab.incarnation).toBe(query.incarnation);
+  expect(await f.coordinator.readNativeSession(query)).toEqual({ harness: "claude", nativeSessionId, cwd: "project" });
+  const resumeFacts = createResumeFacts({ homePath: f.home, ownerIds: [principal.userId], chats: null, executionRoots: null,
+    terminal: f.runtime, computerId: query.computerId, readTerminalNativeSession: f.coordinator.readNativeSession });
+  const resumeInput = { sessionRef: `terminal:${ref.workspaceId}:${ref.tabId}`, incarnation: query.incarnation };
+  const ownerOperation = { caller: { kind: "owner" as const }, isEnabled: async () => true };
+  expect(await resumeFacts(principal, resumeInput, ownerOperation)).toEqual({ ok: true, result: {
+    available: true, harness: "claude", sessionId: nativeSessionId, command: `claude --resume ${nativeSessionId}`, cwd: "project",
+  } });
+  expect(await f.coordinator.readNativeSession({ ...query, computerId: "computer-other" })).toBeNull();
+  expect(await f.coordinator.readNativeSession({ ...query, ownerId: "configured_platform_owner" })).toBeNull();
+  const sibling = await f.runtime.createTab(ref.workspaceId, { name: "Sibling", cwd: "project" });
+  expect(await f.coordinator.readNativeSession({ ...query, tabId: sibling.id, incarnation: sibling.incarnation! })).toBeNull();
+  f.setNativeSessionPending(true);
+  expect(await f.coordinator.readNativeSession(query)).toBeNull();
+  await bound?.nativeSessionStarted?.({ nativeSessionId: secondSessionId, cwd }, AbortSignal.timeout(1000));
+  f.setNativeSessionPending(false);
+  expect(await f.coordinator.readNativeSession(query)).toEqual({ harness: "claude", nativeSessionId, cwd: "project" });
+  await bound?.nativeSessionStarted?.(null, AbortSignal.timeout(1000));
+  expect(await f.coordinator.readNativeSession(query)).toBeNull();
+  await f.store.removeTab(ref);
+  const replacement = await f.runtime.createTab(ref.workspaceId, { tabId: ref.tabId, name: "Replacement", cwd: "project" });
+  await bound?.nativeSessionStarted?.({ nativeSessionId, cwd }, AbortSignal.timeout(1000));
+  expect(await f.coordinator.readNativeSession(query)).toBeNull();
+  expect(await resumeFacts(principal, resumeInput, ownerOperation)).toEqual({ ok: true, result: {
+    available: false, reason: "incarnation_mismatch",
+  } });
+  expect(await f.coordinator.readNativeSession({ ...query, incarnation: replacement.incarnation! })).toBeNull();
+});
+
+it("withholds a native session when its verified working directory disappeared", async () => {
+  const f = await fixture();
+  const cwd = join(f.home, "removed");
+  await mkdir(cwd);
+  await rm(cwd, { recursive: true });
+  await expect(claudeNativeSessionFacts({
+    nativeSessionId: "e167c027-eaeb-414c-ae73-e66e10625983", cwd,
+  }, f.home)).resolves.toBeNull();
 });
 it("call-before-join is denied without registration; source identity comes only from the actual canonical record", async () => {
   const f = await fixture(), tab = await f.launch();

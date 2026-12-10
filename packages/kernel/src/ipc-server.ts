@@ -1,3 +1,5 @@
+import type { McpBuiltinId } from "@matrix-os/contracts/public-api/mcp";
+import { ipcBuiltinGroup } from "./mcp-builtin-groups.js";
 import { terminalAgentToolDefinitions, type TerminalAgentKernelTools } from "./tools/terminal-agents.js";
 import { agentOrchestrationToolDefinitions } from "./tools/agent-orchestration.js";
 import { ownerDataImportToolDefinitions } from "./tools/data-imports.js";
@@ -71,22 +73,28 @@ export interface OsViewAgentTools {
   addAppToDesktop(appId: string): Promise<{ status: OsViewDesktopAddResult }>;
 }
 
-export async function createIpcServer(
-  db: MatrixDB,
-  homePath?: string,
-  osViewTools?: OsViewAgentTools,
-  ownerAudioTranscriber?: OwnerAudioTranscriber,
-  terminalTools?: TerminalAgentKernelTools,
-  documentTools?: DocumentKernelTools,
-  memoryPort?: KernelMemoryPort,
-) {
-  const { createSdkMcpServer, tool } = await import("@anthropic-ai/claude-agent-sdk");
+type IpcToolsArgs = [
+  db: MatrixDB, homePath?: string, osViewTools?: OsViewAgentTools,
+  ownerAudioTranscriber?: OwnerAudioTranscriber, terminalTools?: TerminalAgentKernelTools,
+  documentTools?: DocumentKernelTools, memoryPort?: KernelMemoryPort,
+];
+
+export async function createIpcServer(...args: [...IpcToolsArgs, disabled?: readonly McpBuiltinId[]]) {
+  const { createSdkMcpServer } = await import("@anthropic-ai/claude-agent-sdk");
+  const [db, homePath, osViewTools, ownerAudioTranscriber, terminalTools, documentTools, memoryPort, disabled = []] = args;
+  const tools = await buildIpcTools(db, homePath, osViewTools, ownerAudioTranscriber, terminalTools, documentTools, memoryPort);
+  return createSdkMcpServer({
+    name: "matrix-os-ipc",
+    tools: tools.filter(tool => !disabled.includes(ipcBuiltinGroup(tool.name))),
+  });
+}
+
+export async function buildIpcTools(...[db, homePath, osViewTools, ownerAudioTranscriber, terminalTools, documentTools, memoryPort]: IpcToolsArgs) {
+  const { tool } = await import("@anthropic-ai/claude-agent-sdk");
   const transcribeOwnerAudio = homePath && ownerAudioTranscriber
     ? createTranscribeAudioToolHandler({ homePath, transcriber: ownerAudioTranscriber })
     : undefined;
-  return createSdkMcpServer({
-    name: "matrix-os-ipc",
-    tools: [
+  return [
       ...ownerDataImportToolDefinitions().map(definition => tool(
         definition.name, definition.description, definition.schema.shape, definition.handler,
       )),
@@ -1118,8 +1126,7 @@ export async function createIpcServer(
       ...(await createWebTools(homePath, tool)),
 
       ...createIntegrationIpcTools(tool),
-    ],
-  });
+    ];
 }
 
 async function createWebTools(homePath: string | undefined, tool: typeof import("@anthropic-ai/claude-agent-sdk").tool) {

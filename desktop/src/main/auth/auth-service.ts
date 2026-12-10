@@ -66,6 +66,13 @@ type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
 // request doesn't race the cutoff.
 const EXPIRY_SKEW_MS = 30_000;
 const RUNTIME_SELECTION_TIMEOUT_MS = 10_000;
+/** How long a platform-confirmed token is trusted before another renderer 401 checks it again. */
+const SESSION_CONFIRM_TTL_MS = 30_000;
+/** After a check that couldn't answer, how long further renderer 401s wait before checking again. */
+const SESSION_CHECK_BACKOFF_MS = 10_000;
+/** This many confirmed-valid renderer 401s within the window means the computer refuses the sign-in (t22n P2). */
+const SESSION_REJECTED_LIMIT = 3;
+const SESSION_REJECTED_WINDOW_MS = 120_000;
 const RUNTIME_SELECTION_RESPONSE_LIMIT = 16 * 1024;
 const RUNTIME_SELECTION_ERROR = "Computer switch failed. Try again.";
 const RETRY_AFTER_MIN_MS = 1_000;
@@ -121,6 +128,8 @@ interface AuthServiceDeps {
   saveProfile: (profile: ConnectionProfile) => Promise<void>;
   clearProfile: () => Promise<void>;
   onAuthChanged: (status: AuthStatus) => void;
+  /** The computer keeps refusing a token the platform keeps confirming (t22n P2): the renderer offers 'Sign in again'. */
+  onSessionRejected?: () => void;
 }
 
 export class AuthService {
@@ -132,6 +141,14 @@ export class AuthService {
   private flowFailureReason: "preview_account_mismatch" | "denied" | undefined;
   private persistenceTail: Promise<void> = Promise.resolve();
   private pendingDeviceCode: Pick<DeviceCodeResponse, "userCode" | "verificationUri" | "expiresIn"> | null = null;
+  /** The in-flight check for a renderer-reported 401, shared by concurrent reports. */
+  private sessionCheck: Promise<void> | null = null;
+  /** The credential the platform last confirmed valid, and when (ms), so repeated reports don't re-check it. */
+  private confirmedValid: { credential: StoredCredential; at: number } | null = null;
+  /** When the last check couldn't answer (ms), for the back-off. */
+  private checkUnavailableAt: number | null = null;
+  /** Times (ms) of renderer 401 reports that ended with the token still valid, for the current credential. */
+  private rejectedWhileValid: { credential: StoredCredential; at: number[] } | null = null;
   private readonly deps: AuthServiceDeps;
 
   constructor(deps: AuthServiceDeps) {
@@ -520,6 +537,7 @@ export class AuthService {
     const endpoint = new URL("/api/auth/computers", this.deps.platformHost);
     // Spec 2707: this build understands owned computers; older builds never see them.
     endpoint.searchParams.set("include", "owned");
+    endpoint.searchParams.set("includeHostedRegion", "1");
     const fetchFn = this.deps.fetchFn ?? ((input: string, init?: RequestInit) => fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(10_000) }));
     try {
       const response = await fetchFn(endpoint.toString(), {
@@ -548,6 +566,61 @@ export class AuthService {
       );
       throw new Error("Runtime computers unavailable");
     }
+  }
+
+  /**
+   * The renderer saw a 401 (`auth:session-expired`). One request's 401 is a report, not proof: an operation an older
+   * platform doesn't know can come back 401 while the token is fine (Visual QA 15:59), and an app newer than its
+   * platform must never sign the user out. So ask the platform's own auth check (the computer inventory, which drops
+   * the session itself on a real 401); keep the session on success and when the check can't answer. Concurrent
+   * reports share one check; a token confirmed valid in the last 30 s is not checked again.
+   */
+  async confirmSessionExpired(): Promise<void> {
+    const credential = this.credential;
+    if (!credential) return;
+    const now = this.deps.now();
+    const confirmed = this.confirmedValid;
+    if (confirmed?.credential === credential && now - confirmed.at < SESSION_CONFIRM_TTL_MS) {
+      this.noteRejectedWhileValid(credential);
+      return;
+    }
+    // t22n nit: a check that couldn't answer isn't retried on every report.
+    if (this.checkUnavailableAt !== null && now - this.checkUnavailableAt < SESSION_CHECK_BACKOFF_MS) return;
+    this.sessionCheck ??= (async () => {
+      try {
+        await this.listRuntimeComputers();
+        if (this.credential === credential) {
+          this.confirmedValid = { credential, at: this.deps.now() };
+          this.checkUnavailableAt = null;
+          this.noteRejectedWhileValid(credential);
+        }
+      } catch (error: unknown) {
+        // listRuntimeComputers already dropped the session on a real 401; anything else keeps it until the next report.
+        const kept = this.credential === credential;
+        if (kept) this.checkUnavailableAt = this.deps.now();
+        console.warn("[auth] session check after a renderer 401:", kept ? "kept (check unavailable)" : "expired",
+          error instanceof Error ? error.name : typeof error);
+      } finally {
+        this.sessionCheck = null;
+      }
+    })();
+    return this.sessionCheck;
+  }
+
+  /**
+   * t22n P2: a renderer 401 that ended with the token still valid. Three within two minutes means the computer keeps
+   * refusing a token the platform accepts, so tell the renderer once (it offers 'Sign in again') and start over.
+   */
+  private noteRejectedWhileValid(credential: StoredCredential): void {
+    const now = this.deps.now();
+    const prior = this.rejectedWhileValid?.credential === credential ? this.rejectedWhileValid.at : [];
+    const at = [...prior.filter((time) => now - time < SESSION_REJECTED_WINDOW_MS), now];
+    if (at.length < SESSION_REJECTED_LIMIT) {
+      this.rejectedWhileValid = { credential, at };
+      return;
+    }
+    this.rejectedWhileValid = { credential, at: [] };
+    this.deps.onSessionRejected?.();
   }
 
   // The session token expired or the gateway rejected it (401). Drop the

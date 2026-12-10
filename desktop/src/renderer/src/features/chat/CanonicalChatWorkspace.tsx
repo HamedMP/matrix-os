@@ -4,12 +4,13 @@ import { PROJECT_SETUP_COMPOSER_CLASS, projectSetupDetailPresentation, projectSe
 import { useDesktopProjectSetup } from "../project/use-desktop-project-setup";
 import { useDesktopProjectSlashScope } from "../project/desktop-project-slash-scope";
 import { SourceChatRoutines } from "./SourceChatRoutines";
+import { useDesktopPlanReply } from "./use-desktop-plan-reply";
 import { createComposerAcknowledgement } from "./composer-acknowledgement";
 import { useComposerSendHandoff } from "./use-composer-send-handoff";
 import { useChatSubmissionError } from "./use-chat-submission-error";
 import { BrowserPermissionReviewProvider, BrowserPermissionReminder, canonicalChatRunHarnessLabel } from "@matrix-os/ui";
 import { canonicalChatExecutionControls, canonicalChatFollowUp } from "@matrix-os/contracts";
-import { chatAttachmentComposerPolicy, planAwaitingApproval, subscribeToChatMemoryRemembered, useChatMemoryRememberedTick, type ChatMemoryRememberedSubscribe } from "@matrix-os/ui";
+import { chatAttachmentComposerPolicy, planAwaitingApproval, subscribeToChatMemoryRemembered, useChatComposerFocusRequest, useChatMemoryRememberedTick, type ChatMemoryRememberedSubscribe } from "@matrix-os/ui";
 import { openChatProviderSettings } from "./open-chat-provider-settings";
 import { openProviderSettings } from "../settings/open-provider-settings";
 import { useProviderPreferences } from "../settings/provider-preferences";
@@ -54,6 +55,7 @@ import type {
 import { ChatApprovalDock, SupervisedToolApprovalBar } from "@matrix-os/ui";
 import { pendingSupervisedTool, supervisedToolCallbacks } from "./supervised-tool-approval-wiring";
 import { DesktopChatApprovalScope } from "./DesktopChatApprovalScope";
+import { useDesktopReplyMeta } from "./desktop-reply-meta";
 import { Plus, Search } from "@renderer/lib/hugeicons";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type ComponentProps } from "react";
 import { flushSync } from "react-dom";
@@ -523,6 +525,8 @@ function CanonicalChatWorkspaceContent({
     streamedMessageIds: controller.streamedMessageIds,
     harnessLabel: (run) => canonicalChatRunHarnessLabel(run, providerCatalog),
   }) : [];
+  const planReply = useDesktopPlanReply({ detail: controller.detail, turns: transcript, activeRun: Boolean(activeRun), draft, setDraft,
+    focusComposer: () => setLocalComposerFocusRequestId((requestId) => requestId + 1) });
   const setupMessageId = projectSetup.draft ? projectSetupControlsMessageId(projectSetup.draft, transcript.flatMap(turn =>
     turn.final?.kind === "message" ? [{ id: turn.final.id, role: turn.final.role, runId: turn.runIds?.at(-1) }] : [])) : undefined;
   const pendingTool = pendingSupervisedTool(transcript);
@@ -581,6 +585,8 @@ function CanonicalChatWorkspaceContent({
     if (!navigator.clipboard?.writeText) throw new Error("ClipboardUnavailable");
     await navigator.clipboard.writeText(text);
   }, []);
+  // Figma 34.12: copy · model · run time under each settled reply, in Studio only.
+  const renderMessageMeta = useDesktopReplyMeta(controller.detail, providerCatalog, copyText);
   const retryTurn = controller.retryTurn;
   const submitApproval = controller.submitApproval;
   const modelPickerAvailable = botPresentation?.kind !== "recipe";
@@ -945,14 +951,26 @@ function CanonicalChatWorkspaceContent({
           for (const id of submittedAttachmentIds) attachments.remove(id);
         },
       });
+      const queueing = !editingQueuedTurn && attempt?.operation !== "send";
+      const queued = queueing ? await controller.queueTurn({ ...input, clientRequestId }, acknowledgeAccepted) : null;
       const response = editingQueuedTurn
         ? await controller.updateQueuedTurn(editingQueuedTurn.id, updatedParts, acknowledgeAccepted)
-        : attempt?.operation === "send"
-          ? await controller.submitTurn({ ...input, clientRequestId }, canonicalChatTitle(submission), draftProjectId ?? projectId, acknowledgeAccepted)
-          : await controller.queueTurn({ ...input, clientRequestId }, acknowledgeAccepted);
+        : queueing
+          ? queued
+          : await controller.submitTurn({ ...input, clientRequestId }, canonicalChatTitle(submission), draftProjectId ?? projectId, acknowledgeAccepted);
       if (!isCurrentOwner()) return;
       if (!response) return;
       setEditingQueuedTurn(null);
+      // Figma 5.12 Steer now, as on Web: the admitted queued turn moves into the active run. A refused steer leaves
+      // it queued after this turn (the controller reports the failure).
+      const steerTarget = submission.steerActiveRun && canSteerActiveRun && queued && !queued.alreadyClaimed ? queued.queuedTurn.id : null;
+      if (steerTarget) {
+        const steering = { queuedTurnId: steerTarget, action: "steer" as const };
+        setQueuePendingAction(steering);
+        // Clear only this steer's marker: a newer queue action may own the slot by now.
+        try { await controller.steerQueuedTurn(steerTarget); }
+        finally { setQueuePendingAction(current => current === steering ? null : current); }
+      }
     } catch (error) {
       console.warn("[chat] Queue submission unavailable", error instanceof Error ? error.name : "UnknownError");
       if (isCurrentOwner()) setSubmissionError(error instanceof ChatAdmissionUnconfirmed ? CHAT_ADMISSION_UNCONFIRMED : chatSendFailureMessage("submission_failed"));
@@ -1051,8 +1069,11 @@ function CanonicalChatWorkspaceContent({
   const botMention = useBotDraftNavigation({ client: client.agents, scope: draftScope, revision: draftRevision, chatId: routedComposerChatId, projectId, sourceHasAttachments: attachments.items.length > 0, seed: seedChatDraft, open: selectChat,
     restoreNewDraft: () => { controller.startNewChat(); reportedChatId.current = null; onActiveChatChanged?.(null); setGlobalView("draft"); },
   });
+  // Inbox Reply (openTab(chat, { composerFocus: true })): taken once this conversation is the active tab and loaded.
+  const replyFocusRequestId = useChatComposerFocusRequest(controller.detail?.record.chat.id,
+    active && globalView === "conversation" && controller.status !== "loading");
 
-  const renderComposer = (mentionActions?: readonly ComposerMentionAction[], verification?: MacVerificationDraft) => {
+  const renderComposer =(mentionActions?: readonly ComposerMentionAction[], verification?: MacVerificationDraft) => {
     const canUseCheckout = !directBotId && !activeRun && !editingQueuedTurn && !verification && !matrixAttachments.pending
       && referenceTokens.length === 0 && attachments.items.length === 0
       && !isMacTerminalProbeDraft(draft) && !isChatElectronPreviewDraft(draft);
@@ -1121,8 +1142,9 @@ function CanonicalChatWorkspaceContent({
           return editingQueuedTurn || activeRun ? submitQueueAction(submission) : submit(submission, verification);
         }}
         onAbort={activeRun ? () => void controller.cancelActiveRun() : undefined}
-        busy={Boolean(activeRun) || uploadingAttachments} planApprovable={!activeRun && planAwaitingApproval(controller.detail)} memorySwitch={memorySwitch} btw={branchingActions.side ? { onBtw: branchingActions.side.onBtw, sheet: branchingActions.side.sheet((text) => setDraft(text)), reply: branchingActions.side.reply } : null}
+        busy={Boolean(activeRun) || uploadingAttachments} planApprovable={!activeRun && planAwaitingApproval(controller.detail)} planApproveRequest={planReply.approveRequest} chatStarted={Boolean(activeRun || controller.detail?.messages.length)} memorySwitch={memorySwitch} btw={branchingActions.side ? { onBtw: branchingActions.side.onBtw, sheet: branchingActions.side.sheet((text) => setDraft(text)), reply: branchingActions.side.reply } : null}
         submitWhileBusy={Boolean(activeRun)}
+        midRun={activeRun && !editingQueuedTurn && !projectSetup.active ? { steerAvailable: !botIdentityUnknown && canSteerActiveRun } : undefined}
         disabled={controller.status === "loading" || uploadingAttachments || projectSetup.introductionVisible}
         canSubmit={projectSetup.active ? Boolean(draft.trim() && projectSetup.canAnswer) : Boolean(selectionAvailable && !uploadingAttachments && !matrixAttachments.pending && composerHasInput)}
         catalog={providerCatalog}
@@ -1147,7 +1169,7 @@ function CanonicalChatWorkspaceContent({
           />
         )}
         onNewChat={startNewChat}
-        focusRequestId={active ? composerFocusRequestId + localComposerFocusRequestId : 0}
+        focusRequestId={active ? composerFocusRequestId + localComposerFocusRequestId + replyFocusRequestId : 0}
         autoFocus={projectSetup.introduction}
         placeholder={projectSetup.placeholder ?? (editingQueuedTurn
           ? "Edit queued message…"
@@ -1337,7 +1359,7 @@ function CanonicalChatWorkspaceContent({
               client={client.agents} directBotId={directBotId} detailsContainer={frameDetailsContainer ?? botDetailsContainer} headerContainer={botHeaderContainer}
               headerActions={chatSharingAction}
               onModelChanged={() => setBotEventRevision(value => value + 1)} onSetup={openChatProviderSettings} onRefreshCatalog={liveCatalog.refresh} catalog={providerCatalog} catalogLoading={providerCatalogLoading} refreshKey={botEventRevision}>
-            <DesktopChatApprovalScope projectId={controller.detail.record.projectId}>
+            <DesktopChatApprovalScope projectId={controller.detail.record.projectId} driverKind={controller.detail.record.providerBinding?.driverKind}>
             <ChatContextMenu chatId={controller.detail.record.chat.id}>
             <div className="contents">
             <DesktopForkProvenance api={api} chatId={controller.detail.record.chat.id} onOpenChat={selectChat} />
@@ -1349,7 +1371,7 @@ function CanonicalChatWorkspaceContent({
               browserChatId: controller.detail.record.chat.id,
               browserPermissions: client.browserPermissions,
               openPermissionMode: () => setPermissionModeRequest(value => value + 1),
-              ...artifactActions, ...branchingActions(selectChat),
+              ...artifactActions, ...branchingActions(selectChat, copyText), renderMessageMeta,
               renderCredentialMarker: (message, offset, marker, number) => {
                 if (message.role !== "assistant" || credentialScopeKey === null) return marker;
                 const occurrence = credentialDisclosure.occurrences.find((item) =>
@@ -1383,6 +1405,7 @@ function CanonicalChatWorkspaceContent({
               performAction: performTranscriptAction,
               canPerformAction: canPerformTranscriptAction,
               ...supervisedToolCallbacks({ selection: providerSelection, catalog: providerCatalog, directBot: Boolean(directBotId), onSelectionChange, draft, setDraft }),
+              ...planReply.callbacks,
             }} />
             </div>
             </ChatContextMenu>

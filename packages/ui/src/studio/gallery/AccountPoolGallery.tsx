@@ -24,7 +24,8 @@ function galleryClient(): AccountPoolClient {
   const pools = new Map<PoolHarness, AccountPool>();
   function read(harness: PoolHarness) {
     return pools.get(harness) ?? AccountPoolSchema.parse({
-      revision: 1, harness, onLimit: "switch", autoContinue: true,
+      // Figma 5.5's default: Ask me (auto-switch is opt-in, t14m/Hamed).
+      revision: 1, harness, onLimit: "ask", autoContinue: true, midTaskAutoSwitch: false,
       members: harness === "claude" ? sources.map(([accountRef, label, provider, kind], position) => ({
         id: crypto.randomUUID(), harness, accountRef, label, provider, kind, position,
         enabled: true, autoSwitchTarget: kind !== "personal_subscription",
@@ -48,7 +49,8 @@ function galleryClient(): AccountPoolClient {
         ...member, id: current.members.find(old => old.accountRef === member.accountRef)?.id ?? crypto.randomUUID(),
         harness: update.harness, position, autoSwitchTarget: member.kind !== "personal_subscription",
       }));
-      const next = { ...current, members, onLimit: update.onLimit, autoContinue: update.autoContinue, revision: current.revision + 1 };
+      const next = { ...current, members, onLimit: update.onLimit, autoContinue: update.autoContinue,
+        midTaskAutoSwitch: update.midTaskAutoSwitch ?? current.midTaskAutoSwitch, revision: current.revision + 1 };
       pools.set(update.harness, next);
       return next;
     },
@@ -65,5 +67,5 @@ function galleryClient(): AccountPoolClient {
 
 export function AccountPoolGallery() {
   const client = useMemo(galleryClient, []);
-  return <section aria-label="5.5 Account subscriptions"><AccountPoolCard client={client} observations={observations} /></section>;
+  return <section aria-label="5.5 Account subscriptions"><AccountPoolCard client={client} observations={observations} midTaskSwitchAvailable /></section>;
 }

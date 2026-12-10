@@ -9,7 +9,7 @@ export interface BrowserExtension {
   id: string;
   name: string;
   kind: "password" | "blocker" | "other";
-  /** Where it is installed: "This Mac · personal", "All profiles". */
+  /** Where it is installed: "This computer · personal", "All profiles". */
   scope: string;
   enabled: boolean;
 }

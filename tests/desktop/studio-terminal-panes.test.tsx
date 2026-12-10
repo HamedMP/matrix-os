@@ -10,18 +10,26 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
 
 const paneActions = new Map<string, (action: TerminalPaneAction) => void>();
+const flags = vi.hoisted(() => ({ terminalLooks: false }));
+const notify = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), info: vi.fn() }));
+vi.mock("sonner", async (importOriginal) => ({ ...(await importOriginal<object>()), toast: notify }));
+
+vi.mock("@desktop/renderer/src/features/studio/use-desktop-studio-flags", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useDesktopFlagLookup: () => (flag: string) => flag === "studio_v2_terminals" && flags.terminalLooks,
+}));
 
 vi.mock("@desktop/renderer/src/features/terminal/TerminalView", () => ({
-  default: ({ sessionName, focused, controlsHost, findRequest, onPaneAction, attachManager }: {
+  default: ({ sessionName, focused, controlsHost, findRequest, onPaneAction, attachManager, paneTheme }: {
     sessionName: string; focused?: boolean; controlsHost?: HTMLElement | null; findRequest?: number;
-    onPaneAction?: (action: TerminalPaneAction) => void; attachManager?: unknown;
+    onPaneAction?: (action: TerminalPaneAction) => void; attachManager?: unknown; paneTheme?: { background: string };
   }) => {
     if (onPaneAction) paneActions.set(sessionName, onPaneAction);
     return (
       <div data-testid="terminal" data-session={sessionName} data-focused={String(focused)}
         data-controls={controlsHost === undefined ? "floating" : controlsHost ? "header" : "none"}
         data-find={String(findRequest)} data-hosts-panes={String(onPaneAction !== undefined)}
-        data-manager={attachManager ? "own" : "shared"} />
+        data-manager={attachManager ? "own" : "shared"} data-pane-background={paneTheme?.background} />
     );
   },
 }));
@@ -39,7 +47,11 @@ import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { useStudioPaneTrees } from "@desktop/renderer/src/stores/studio/studio-pane-trees";
 import { useDesktopTerminalControls } from "@desktop/renderer/src/features/terminal/use-desktop-terminal-controls";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
-import type { Tab } from "@desktop/renderer/src/stores/tabs";
+import { useTabs, type Tab } from "@desktop/renderer/src/stores/tabs";
+import { StudioTerminalPane } from "@desktop/renderer/src/features/studio/StudioTerminalPane";
+import { runStudioShortcut, useStudioTabsView } from "@desktop/renderer/src/features/studio/studio-actions";
+import { studioHost } from "@matrix-os/ui/studio";
+import { AppError } from "../../desktop/src/shared/app-error";
 
 const hex = (n: number) => n.toString(16).padStart(32, "0");
 const WS = `tws_${hex(1)}`;
@@ -71,11 +83,12 @@ function StudioTab({ tab, slot, find = 0 }: { tab: Tab; slot: HTMLElement; find?
 
 let created: number;
 let create: ReturnType<typeof vi.fn>;
-const api = { post: vi.fn(), get: vi.fn() };
+const api = { post: vi.fn(), get: vi.fn(), patch: vi.fn() };
 
 beforeEach(() => {
+  flags.terminalLooks = false;
   paneActions.clear();
-  useStudioPaneTrees.setState({ trees: {}, order: [] });
+  useStudioPaneTrees.setState({ trees: {}, order: [], besideRequest: null });
   created = 1;
   create = vi.fn(async () => {
     created += 1;
@@ -84,6 +97,10 @@ beforeEach(() => {
   useShellSessions.setState({ sessions: [], create: create as never });
   useConnection.setState({ api: api as never });
   api.post.mockReset();
+  api.get.mockReset();
+  api.patch.mockReset();
+  notify.mockClear();
+  notify.error.mockClear();
   vi.mocked(invoke).mockReset();
 });
 
@@ -112,6 +129,23 @@ describe("Studio terminal panes", () => {
     expect(terminals()[1]).toHaveAttribute("data-manager", "own");
   });
 
+  // Lead (L10.2): a terminal row's Open to the side shows that terminal beside the focused pane, starting nothing new;
+  // asked again it only focuses it; another tab's request leaves this tab alone.
+  it("Open to the side shows an existing terminal beside the focused pane", async () => {
+    render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
+    act(() => useStudioPaneTrees.getState().requestBeside("tab-1", session(7)));
+    await waitFor(() => expect(sessionsShown()).toEqual([ORIGIN, session(7)]));
+    expect(create).not.toHaveBeenCalled();
+    expect(focusedSession()).toBe(session(7));
+    expect(useStudioPaneTrees.getState().besideRequest).toBeNull();
+    await act$(session(7), { type: "focus", direction: "left" });
+    act(() => useStudioPaneTrees.getState().requestBeside("tab-1", session(7)));
+    await waitFor(() => expect(focusedSession()).toBe(session(7)));
+    expect(sessionsShown()).toEqual([ORIGIN, session(7)]);
+    act(() => useStudioPaneTrees.getState().requestBeside("tab-2", session(9)));
+    expect(sessionsShown()).toEqual([ORIGIN, session(7)]);
+  });
+
   // Figma 19.5: right-click a pane opens its menu; Split right splits that pane like ⌘D.
   it("right-click opens the Figma pane menu; Split right splits that pane", async () => {
     render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
@@ -120,6 +154,55 @@ describe("Studio terminal panes", () => {
     expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent?.replace(/[⌘⇧]|Ctrl\+|Shift\+|[A-Z]$/g, ""))).toEqual(["Split right", "Split down"]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: /Split right/ }));
     await waitFor(() => expect(sessionsShown()).toEqual([ORIGIN, session(2)]));
+  });
+
+  it("applies the canonical Paper look to the selected Studio pane and clears it from its menu", async () => {
+    flags.terminalLooks = true;
+    const side = session(2);
+    const right = { name: side, workspaceId: WS, tabId: `tt_${hex(2)}`, revision: 3, workspaceRevision: 7,
+      incarnation: `ti_${hex(2)}`, cwd: "", themeOverrideId: "paper" } as ShellSessionSummary;
+    useShellSessions.setState({ sessions: [right] });
+    const resetTab = { id: right.tabId, name: "Paper pane", cwd: "", incarnation: right.incarnation, revision: 4, status: "running" };
+    api.patch.mockResolvedValue({ tab: resetTab });
+    api.get.mockResolvedValue({ workspaces: [{ id: WS, revision: 7, scope: "main", tabs: [resetTab] }] });
+    render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
+    act(() => useStudioPaneTrees.getState().requestBeside("tab-1", side));
+    await waitFor(() => expect(terminals()).toHaveLength(2));
+    expect(terminals()[0]).not.toHaveAttribute("data-pane-background");
+    expect(terminals()[1]).toHaveAttribute("data-pane-background", "#F4EFE4");
+    fireEvent.contextMenu(terminals()[1]!);
+    const theme = await screen.findByRole("menuitem", { name: "Theme" });
+    fireEvent.keyDown(theme, { key: "ArrowRight" });
+    const reset = await screen.findByRole("menuitemradio", { name: /Use default/ });
+    fireEvent.click(reset);
+    await waitFor(() => expect(terminals()[1]).not.toHaveAttribute("data-pane-background"));
+    expect(api.patch).toHaveBeenCalledExactlyOnceWith(`/api/terminal/workspaces/${WS}/tabs/${right.tabId}/ui-state`,
+      { themeOverrideId: null, baseRevision: 3, expectedIncarnation: right.incarnation });
+    await waitFor(() => expect(useShellSessions.getState().sessions[0]?.revision).toBe(4));
+  });
+
+  it("keeps the mounted Electron pane's chosen Paper look through a revision conflict", async () => {
+    flags.terminalLooks = true;
+    const right = { name: ORIGIN, workspaceId: WS, tabId: `tt_${hex(1)}`, revision: 3, workspaceRevision: 7,
+      incarnation: `ti_${hex(2)}`, cwd: "", themeOverrideId: "matrix-night" } as ShellSessionSummary;
+    useShellSessions.setState({ sessions: [right] });
+    const winningTab = { id: right.tabId, name: "Main", cwd: "", incarnation: right.incarnation, revision: 4, status: "running",
+      uiState: { themeOverrideId: "matrix-night" } };
+    api.patch.mockRejectedValue(new AppError("unknown", { httpStatus: 409 }));
+    api.get.mockResolvedValue({ workspaces: [{ id: WS, revision: 7, scope: "main", tabs: [winningTab] }] });
+    render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
+    const original = terminals()[0]!;
+    fireEvent.contextMenu(original);
+    fireEvent.keyDown(await screen.findByRole("menuitem", { name: "Theme" }), { key: "ArrowRight" });
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: "Paper" }));
+    expect(original).toHaveAttribute("data-pane-background", "#F4EFE4");
+    await waitFor(() => expect(notify).toHaveBeenCalledWith(
+      "Changed on another device", expect.objectContaining({ cancel: expect.objectContaining({ label: "Use theirs" }) }),
+    ));
+    expect(original).toHaveAttribute("data-pane-background", "#F4EFE4");
+    act(() => { notify.mock.calls[0]?.[1].cancel.onClick(); });
+    expect(original).not.toHaveAttribute("data-pane-background", "#F4EFE4");
+    expect(terminals()[0]).toBe(original);
   });
 
   // Figma 3b.1: once split, every pane carries its own header (title, status), and close hides that pane.
@@ -132,6 +215,22 @@ describe("Studio terminal panes", () => {
     expect(within(screen.getByRole("group", { name: "fix-ci pane" })).getByRole("img", { name: "Claude" })).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole("group", { name: "tests pane" })).getByRole("button", { name: "Close pane" }));
     await waitFor(() => expect(sessionsShown()).toEqual([ORIGIN]));
+  });
+
+  // Launch item: a split pane whose agent hit a usage limit offers "Choose another account" in its own header.
+  it("offers Choose another account in the split pane at a usage limit only", async () => {
+    const opened: unknown[] = [];
+    const unbind = studioHost.bind({ openTab: () => undefined, openSettings: (pageId, options) => opened.push([pageId, options]) });
+    const describe = (terminal: string) => (terminal === ORIGIN
+      ? { title: "fix-ci", agent: "claude", status: "working" as const }
+      : { title: "tests", agent: "codex", status: "needs-you" as const, kind: "limit" as const });
+    render(<StudioPaneDescribeContext.Provider value={describe}><StudioTab tab={tab()} slot={document.createElement("span")} /></StudioPaneDescribeContext.Provider>);
+    await act$(ORIGIN, { type: "split", direction: "right" });
+    await waitFor(() => expect(screen.getByRole("group", { name: "tests pane" })).toBeInTheDocument());
+    expect(within(screen.getByRole("group", { name: "fix-ci pane" })).queryByRole("button", { name: "Choose another account" })).toBeNull();
+    fireEvent.click(within(screen.getByRole("group", { name: "tests pane" })).getByRole("button", { name: "Choose another account" }));
+    unbind();
+    expect(opened).toEqual([["agents-providers", { pool: "codex" }]]);
   });
 
   it("⌘⇧D splits down: the new pane sits below", async () => {
@@ -148,10 +247,20 @@ describe("Studio terminal panes", () => {
     render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
     await act$(ORIGIN, { type: "split", direction: "right" });
     await waitFor(() => expect(sessionsShown()).toEqual([ORIGIN, session(9)]));
-    expect(api.post).toHaveBeenCalledWith(`/api/terminal/workspaces/${WS}/tabs`, { name: "Terminal", cwd: "projects/app" });
+    // Named after the folder it starts in, not "Terminal" or a random handle.
+    expect(api.post).toHaveBeenCalledWith(`/api/terminal/workspaces/${WS}/tabs`, { name: "app", cwd: "projects/app" });
     expect(create).not.toHaveBeenCalled();
     // The sidebar lists it at once.
     expect(useShellSessions.getState().sessions.some((entry) => entry.name === session(9))).toBe(true);
+  });
+
+  it("numbers the split terminal's folder name past the terminals the sidebar lists", async () => {
+    useShellSessions.setState({ sessions: [{ name: ORIGIN, workspaceId: WS, tabId: `tt_${hex(1)}`, cwd: "projects/app", subtitle: "App" } as ShellSessionSummary] });
+    api.post.mockResolvedValue({ tab: { id: `tt_${hex(9)}`, name: "app-2" } });
+    render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
+    await act$(ORIGIN, { type: "split", direction: "right" });
+    await waitFor(() => expect(sessionsShown()).toEqual([ORIGIN, session(9)]));
+    expect(api.post).toHaveBeenCalledWith(`/api/terminal/workspaces/${WS}/tabs`, { name: "app-2", cwd: "projects/app" });
   });
 
   it("a This Mac terminal splits with another This Mac terminal", async () => {
@@ -161,6 +270,31 @@ describe("Studio terminal panes", () => {
     await waitFor(() => expect(sessionsShown()).toEqual(["local:t1", "local:t2"]));
     expect(invoke).toHaveBeenCalledWith("local-terminal:create", { cols: 100, rows: 30 });
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it("asks in the SSH split pane and ends only its named terminal", async () => {
+    const source = tab("local:box/t1");
+    const onClose = vi.fn();
+    const computer = { name: "box", kind: "ssh" as const, connection: "connected" as const };
+    useTabs.setState({ tabs: [source], activeTabId: source.id });
+    useStudioTabsView.getState().setMounted(true);
+    try {
+      render(<StudioTerminalPane tabId={source.id} computer={computer} title="shell" onClose={onClose}
+        describe={(name) => ({ title: name, program: name.endsWith("/t2") ? { name: "vim" } : null })}>
+        <InStudioPaneContext.Provider value><TabPane tab={source} active /></InStudioPaneContext.Provider>
+      </StudioTerminalPane>);
+      vi.mocked(invoke).mockResolvedValueOnce({ status: "ready", id: "box/t2" } as never);
+      await act$("local:box/t1", { type: "split", direction: "right" });
+      act(() => { runStudioShortcut("tabs.close"); });
+      const second = paneOf("local:box/t2");
+      expect(within(second).getByRole("alertdialog")).toHaveTextContent("vim is still running.");
+      expect(within(paneOf("local:box/t1")).queryByRole("alertdialog")).toBeNull();
+      vi.mocked(invoke).mockResolvedValueOnce({ ok: true });
+      fireEvent.click(within(second).getByRole("button", { name: "End" }));
+      await waitFor(() => expect(sessionsShown()).toEqual(["local:box/t1"]));
+      expect(invoke).toHaveBeenCalledWith("local-terminal:kill", { id: "box/t2" });
+      expect(onClose).not.toHaveBeenCalled();
+    } finally { useStudioTabsView.getState().setMounted(false); }
   });
 
   it("an SSH terminal splits on the same machine", async () => {

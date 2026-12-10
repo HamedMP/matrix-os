@@ -18,9 +18,11 @@ jest.mock("@react-native-async-storage/async-storage", () => ({
   getItem: jest.fn(async () => null),
   setItem: jest.fn(async () => undefined),
 }));
+let mockPhoneOffline = false;
+jest.mock("../../lib/use-phone-offline", () => ({ usePhoneOffline: () => mockPhoneOffline }));
 
 const main: StudioComputer = { id: "alice:primary", handle: "alice", slot: "primary", label: "Main Computer", kind: "customer", availability: "available", baseUrl: "https://app.matrix-os.com/vm/alice" };
-const mac: StudioComputer = { id: "alice:mac", handle: "alice", slot: "mac", label: "This Mac", kind: "owned", availability: "available", baseUrl: "https://app.matrix-os.com/vm/alice?runtime=mac" };
+const mac: StudioComputer = { id: "alice:mac", handle: "alice", slot: "mac", label: "This computer", kind: "owned", availability: "available", baseUrl: "https://app.matrix-os.com/vm/alice?runtime=mac" };
 const build: StudioComputer = { id: "alice:build", handle: "alice", slot: "build", label: "build-server", kind: "owned", availability: "unavailable", baseUrl: "https://app.matrix-os.com/vm/alice?runtime=build" };
 
 function data(over: Partial<StudioComputersState> = {}): StudioComputersState {
@@ -69,6 +71,7 @@ describe("Studio screen (M2.1, M2.3)", () => {
     renderScreen(value);
     await act(async () => undefined);
     expect(screen.getByTestId("studio-section-error-alice:mac")).toBeTruthy();
+    expect(screen.getByText("Couldn't load This computer")).toBeTruthy();
     expect(screen.queryByTestId("studio-section-error-alice:primary")).toBeNull();
     expect(screen.queryByTestId("studio-error")).toBeNull();
     fireEvent.press(screen.getAllByRole("button", { name: "Retry" })[0]!);
@@ -103,8 +106,43 @@ describe("Studio screen (M2.1, M2.3)", () => {
     renderScreen(data({ computers: [], states: {}, totals: studioTotals([]) }));
     await act(async () => undefined);
     expect(screen.getByTestId("studio-empty")).toBeTruthy();
-    expect(screen.getByText("Add a computer")).toBeTruthy();
     expect(screen.queryByText("Nothing running")).toBeNull();
+  });
+
+  it("M2.12: with the phone offline, keeps the last known rows, says how old they are, and holds approvals", async () => {
+    mockPhoneOffline = true;
+    try {
+      const asOf = Date.now() - 2 * 60_000;
+      const sessions = [
+        { id: "w:t1", computerId: main.id, kind: "terminal" as const, name: "fix-ci", agent: "claude", project: "matrix-os", status: "working" as const },
+        { id: "w:t2", computerId: main.id, kind: "terminal" as const, name: "ux-pass", agent: "codex", status: "needs_you" as const },
+      ];
+      const states: Record<string, SummaryState> = { [main.id]: { kind: "ok", summary: { computerId: main.id, running: 1, needsYou: 1, sessions, asOf } } };
+      const value = data({ states, computers: [main] });
+      renderScreen(value);
+      await act(async () => undefined);
+      expect(screen.getByText("Offline · last update 2 min ago")).toBeTruthy();
+      expect(screen.getByText("You're offline · showing last known state")).toBeTruthy();
+      expect(screen.getByText("Approve when you're back online")).toBeTruthy();
+      expect(screen.getByText(/status from 2 min ago/)).toBeTruthy();
+      fireEvent.press(screen.getByRole("button", { name: "Retry" }));
+      expect(value.refresh).toHaveBeenCalled();
+    } finally {
+      mockPhoneOffline = false;
+    }
+  });
+
+  it("M1.5: offers your own computer through matrix-node, never a cloud computer, and opens pairing", async () => {
+    mockPush.mockClear();
+    renderScreen(data({ computers: [], states: {}, totals: studioTotals([]) }));
+    await act(async () => undefined);
+    expect(screen.getByRole("header", { name: "Where should agents run?" })).toBeTruthy();
+    expect(screen.getByText("Use your own computer")).toBeTruthy();
+    expect(screen.getByText("Free")).toBeTruthy();
+    expect(screen.getByText("On that computer, install matrix-node and run matrix-node pair. Then scan or type its code here.")).toBeTruthy();
+    expect(screen.queryByText(/cloud/i)).toBeNull();
+    fireEvent.press(screen.getByRole("button", { name: "Add a computer" }));
+    expect(mockPush).toHaveBeenCalledWith("/(studio)/(tabs)/more/settings/pair");
   });
 
   it("shows the whole-list error with Retry when the inventory fails", async () => {

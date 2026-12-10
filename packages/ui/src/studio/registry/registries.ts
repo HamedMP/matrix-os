@@ -1,4 +1,4 @@
-import type { ComponentType, ReactNode } from "react";
+import type { ComponentType, ReactElement, ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { isStudioBuiltinPath, type StudioTabRef, type StudioTabKind } from "@matrix-os/contracts/studio";
 import { createRegistry } from "./create-registry.js";
@@ -85,6 +85,23 @@ export interface TabSurface extends Flagged {
    * sidebar and the tab strip, keeps the rail and status bar, and passes `onBack` ("Back to app").
    */
   page?: boolean;
+  /**
+   * The project this tab belongs to (a project slug or id on the tab's computer), for the right panel's Files and
+   * Search when the tab itself carries none (fid-files-office 3h.1: a file's diff tab). Null when unknown.
+   */
+  projectFor?: (ref: StudioTabRef) => string | null;
+}
+
+/** The project a tab's registered surface declares for `ref`; null when it has none, or its lookup throws. */
+export function surfaceProjectFor(ref: StudioTabRef | null, list = tabSurfaces.list()): string | null {
+  const surface = ref ? resolveTabSurface(ref, list) : null;
+  if (!surface?.projectFor || !ref) return null;
+  try {
+    return surface.projectFor(ref) || null;
+  } catch (error: unknown) {
+    console.warn("[studio] tab surface project lookup failed:", surface.id, error instanceof Error ? error.name : "UnknownError");
+    return null;
+  }
 }
 
 /** The D68 metadata of the surface that renders `ref`. */
@@ -123,7 +140,10 @@ export function resolveTabSurface(ref: StudioTabRef, list = tabSurfaces.list()):
  */
 export interface RightPanelContext {
   computerId: string;
+  /** The project's folder as its computer records it (absolute on a gateway computer): Source control, terminal cwd. */
   projectPath: string | null;
+  /** The active tab's project on that computer; Files/Search resolve their home-relative root from it (files-location). */
+  project?: { id: string | null; slug: string } | null;
   activeTab: StudioTabRef | null;
   openFile(path: string, at?: { line: number; column?: number }): void;
 }
@@ -152,8 +172,15 @@ export const studioCommands = createRegistry<StudioCommand>("commands");
 export const registerStudioCommand = (command: StudioCommand) => studioCommands.register(command);
 
 // ── Create actions: the New… menu (R39) ─────────────────────────────────────
-/** `group` places it in Figma L7.1's sections: "create" (project, rabbit, app; the default) or "file" (doc, sheet, schedule, folder). */
-export interface CreateAction extends Flagged { id: string; label: string; icon: LucideIcon; run: () => void; order?: number; group?: "create" | "file" }
+/**
+ * `group` places it in Figma L7.1's sections: "start" (after the host's New chat and New terminal: New agent session),
+ * "create" (project, rabbit, app; the default) or "file" (doc, sheet, schedule, folder).
+ */
+export interface CreateAction extends Flagged {
+  id: string; label: string; icon: LucideIcon; run: () => void; order?: number; group?: "start" | "create" | "file";
+  /** The key the owner binds (a StudioCommand with the same key runs it), shown in the New… menu per platform. */
+  shortcut?: string;
+}
 export const createActions = createRegistry<CreateAction>("create-actions", (a, b) => (a.order ?? 100) - (b.order ?? 100));
 export const registerCreateAction = (action: CreateAction) => createActions.register(action);
 
@@ -162,9 +189,30 @@ export const ROW_MENU_GROUPS = ["open", "place", "share", "edit", "destructive"]
 export type RowMenuGroup = (typeof ROW_MENU_GROUPS)[number];
 export type SidebarRowKind = "computer" | "project" | "workspace" | "session" | "chat" | "app" | "rabbit" | "brain" | "team";
 
-export interface RowMenuContext { rowKind: SidebarRowKind; id: string; computerId?: string; projectId?: string; ref?: StudioTabRef }
+export interface RowMenuContext {
+  incarnation?: string;
+  rowKind: SidebarRowKind;
+  id: string;
+  computerId?: string;
+  projectId?: string;
+  ref?: StudioTabRef;
+  /** Chat rows: the chat is in the sidebar's Pinned section (Pin vs Unpin). */
+  pinned?: boolean;
+}
 
-export interface SidebarRowMenuItem extends Flagged {
+/** One entry of a row submenu, e.g. a project under "Move to project ›" (L10.1). */
+export interface SidebarRowMenuChild {
+  id: string;
+  label: string;
+  icon?: LucideIcon;
+  disabled?: boolean;
+  run: (ctx: RowMenuContext) => void;
+}
+
+/** A submenu shows at most this many children. */
+export const ROW_MENU_MAX_CHILDREN = 50;
+
+interface SidebarRowMenuItemBase extends Flagged {
   id: string;
   rowKinds: readonly SidebarRowKind[];
   group: RowMenuGroup;
@@ -173,8 +221,25 @@ export interface SidebarRowMenuItem extends Flagged {
   shortcut?: string;
   /** Hide for some rows (e.g. archive on a project without a server). */
   when?: (ctx: RowMenuContext) => boolean;
-  run: (ctx: RowMenuContext) => void;
+  /** Shown but greyed for some rows (e.g. busy). */
+  disabled?: (ctx: RowMenuContext) => boolean;
+  /**
+   * Asynchronous visibility (WS-4 L10.2 copy-resume): asked once each time the menu opens, with the row's context and
+   * a signal aborted when the menu closes or the row changes. Hidden while pending, on false and on error; the next open
+   * asks again. `run` re-reads whatever it needs; nothing from the answer is kept.
+   */
+  resolve?: (ctx: RowMenuContext, signal: AbortSignal) => Promise<boolean>;
+  /** Red. Omitted: red when the group is "destructive" (Archive sets false; Delete true). */
+  destructive?: boolean;
+  /** Within its group, lower first; equal orders keep registration order. Default 100. */
+  order?: number;
 }
+
+/** A row menu entry: an action (`run`), or a submenu (`children`, computed when the menu opens). */
+export type SidebarRowMenuItem = SidebarRowMenuItemBase & (
+  | { run: (ctx: RowMenuContext) => void; children?: undefined }
+  | { children: (ctx: RowMenuContext) => readonly SidebarRowMenuChild[]; run?: undefined }
+);
 export const sidebarRowMenus = createRegistry<SidebarRowMenuItem>("row-menus");
 export const registerSidebarRowMenu = (item: SidebarRowMenuItem) => sidebarRowMenus.register(item);
 
@@ -184,7 +249,15 @@ export const paneMenuItems = createRegistry<PaneMenuItem>("pane-menu");
 export const registerPaneMenuItem = (item: PaneMenuItem) => paneMenuItems.register(item);
 
 // ── Shell banners (one gateway-unreachable banner, engine migration; R19) ──
-export interface ShellBanner extends Flagged { id: string; priority: number; useVisible: () => boolean; component: ComponentType }
+/**
+ * A signed-in Studio banner (R12). Either `useVisible` (eligibility) plus a `component`, or, for a banner whose
+ * eligibility and view share owner state (WS-16 81.4/81.5/81.8), one `useContent` hook that returns the element to
+ * show or null. The outlet calls it only when the priority chain reaches the banner; null hands over to the next.
+ */
+export type ShellBanner = Flagged & { id: string; priority: number } & (
+  | { useVisible: () => boolean; component: ComponentType; useContent?: never }
+  | { useContent: () => ReactElement | null; useVisible?: never; component?: never }
+);
 export const shellBanners = createRegistry<ShellBanner>("shell-banners", (a, b) => b.priority - a.priority);
 export const registerShellBanner = (banner: ShellBanner) => shellBanners.register(banner);
 
@@ -205,8 +278,21 @@ export function visibleEntries<T extends Flagged>(entries: readonly T[], isFlagO
 
 export interface RowMenuSection { group: RowMenuGroup; items: SidebarRowMenuItem[] }
 
+const EMPTY_RESOLVED: ReadonlySet<string> = new Set();
+
+/** The entries that apply to this row (flag, row kind, `when`), before any `resolve` answer. */
+export function rowMenuCandidates(ctx: RowMenuContext, entries: readonly SidebarRowMenuItem[], isFlagOn: (flag: string) => boolean): SidebarRowMenuItem[] {
+  return visibleEntries(entries, isFlagOn).filter((item) => item.rowKinds.includes(ctx.rowKind) && (!item.when || item.when(ctx)));
+}
+
 /** Builds a row menu in L10.6 order: open, place, share, edit, then destructive below a line. */
-export function buildRowMenu(ctx: RowMenuContext, entries: readonly SidebarRowMenuItem[], isFlagOn: (flag: string) => boolean): RowMenuSection[] {
-  const items = visibleEntries(entries, isFlagOn).filter((item) => item.rowKinds.includes(ctx.rowKind) && (!item.when || item.when(ctx)));
-  return ROW_MENU_GROUPS.map((group) => ({ group, items: items.filter((item) => item.group === group) })).filter((section) => section.items.length > 0);
+export function buildRowMenu(
+  ctx: RowMenuContext, entries: readonly SidebarRowMenuItem[], isFlagOn: (flag: string) => boolean,
+  /** Ids of `resolve` items that answered true for this open; any other `resolve` item is hidden. */
+  resolved: ReadonlySet<string> = EMPTY_RESOLVED,
+): RowMenuSection[] {
+  const items = rowMenuCandidates(ctx, entries, isFlagOn).filter((item) => !item.resolve || resolved.has(item.id));
+  // Array sort is stable, so equal orders keep registration order.
+  return ROW_MENU_GROUPS.map((group) => ({ group, items: items.filter((item) => item.group === group).sort((a, b) => (a.order ?? 100) - (b.order ?? 100)) }))
+    .filter((section) => section.items.length > 0);
 }

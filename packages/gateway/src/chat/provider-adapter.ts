@@ -26,6 +26,18 @@ import { AiTokenUsageSchema } from "../ai-analytics.js";
 import { SealedAssistantCredentialSchema } from "./assistant-credential-crypto.js";
 
 const SafeProviderRefSchema = z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/);
+/**
+ * When the provider says this step happened, for providers that report steps after the fact (OpenCode sends
+ * a finished tool's start and end together). Ingestion only: Chat dates the activity by it, bounded to the
+ * run, and never stores the field.
+ */
+const ObservedAtSchema = z.iso.datetime().optional();
+/** Window and reset exactly as the harness reported them; `resetsAt` is null unless parsed exactly. */
+export const ChatAccountLimitSchema = z.object({
+  window: z.enum(["5h", "week", "unknown"]),
+  resetsAt: z.iso.datetime().nullable(),
+}).strict();
+export type ChatAccountLimit = z.infer<typeof ChatAccountLimitSchema>;
 
 export const CanonicalProviderRunEventSchema = z.discriminatedUnion("type", [
   z.object({
@@ -43,12 +55,14 @@ export const CanonicalProviderRunEventSchema = z.discriminatedUnion("type", [
     type: z.literal("agent.activity"),
     // Ingestion remains coarse; complete owner commands arrive encrypted.
     preview: PlaintextToolPreviewSchema,
+    observedAt: ObservedAtSchema,
   }).strict(),
   z.object({
     type: z.literal("tool.progress"),
     toolCallId: SafeProviderRefSchema,
     label: z.string().trim().min(1).max(240),
     status: z.enum(["queued", "running", "completed", "failed", "cancelled"]),
+    observedAt: ObservedAtSchema,
   }).strict(),
   z.object({
     type: z.literal("tool.output"),
@@ -56,6 +70,7 @@ export const CanonicalProviderRunEventSchema = z.discriminatedUnion("type", [
     text: z.string().max(4_000),
     protectedOutput: ProtectedToolOutputSchema.optional(),
     truncated: z.boolean(),
+    observedAt: ObservedAtSchema,
   }).strict(),
   z.object({
     type: z.literal("terminal.bound"),
@@ -113,6 +128,8 @@ export const CanonicalProviderRunEventSchema = z.discriminatedUnion("type", [
     error: CanonicalChatSafeErrorSchema.optional(),
     provider: SafeProviderRefSchema.optional(),
     tokenUsage: AiTokenUsageSchema.optional(),
+    /** Internal only: the harness attested this failed Run stopped at an account usage limit. */
+    accountLimit: ChatAccountLimitSchema.optional(),
   }).strict(),
 ]);
 

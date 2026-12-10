@@ -6,7 +6,8 @@ import { IconButton } from "../studio/primitives/IconButton";
 import { Pill } from "../studio/primitives/Pill";
 import { ComputerStatusPill } from "../owned-computers/ComputerStatusPill";
 import { relativeAge } from "../studio/model/current-computer.js";
-import { useComputeNodes } from "./compute-node-tree.js";
+import { COMPUTE_NODE_TREE_PREFIX, useComputeNodes } from "./compute-node-tree.js";
+import { ComputerIdentityMarkButton } from "../studio/computers/ComputerIdentityMarkButton.js";
 import { studioHost } from "../studio/registry/studio-host.js";
 
 /** Settings deep link to Add a computer's Diagnostics step (87.4), see section-redirects. */
@@ -38,7 +39,8 @@ export function ComputeNodeRow({ node, now, onOpen }: { node: ComputeNode; now: 
   return (
     <li className="mx-computers__row">
       <div className="mx-computers__main">
-        <span className="mx-computers__mark" aria-hidden="true"><Server size={16} strokeWidth={1.75} /></span>
+        {/* Figma section 89: the node's own mark (the sidebar's), and the way to change it. */}
+        <ComputerIdentityMarkButton computerId={`${COMPUTE_NODE_TREE_PREFIX}${node.id}`} name={node.displayName} />
         <div className="min-w-0 flex-1">
           <span className="truncate text-sm font-medium">{node.displayName}</span>
           <p className="mt-1 truncate text-xs opacity-70">{subtitle(node, connection, now)}</p>
@@ -65,6 +67,8 @@ export function useComputeNodeRows({ onOpen, withDetail = false, ...options }: P
   withDetail?: boolean;
 }): {
   rows: ReactNode[];
+  /** The listed nodes (e.g. for the 3g.8 Defaults computer choices); empty while loading or after a failed read. */
+  nodes: readonly ComputeNode[];
   /** The node whose detail is open (3g.8 chevron), from the latest list; null when none is or it went away. */
   selected: ComputeNode | null;
   closeDetail: () => void;
@@ -82,7 +86,7 @@ export function useComputeNodeRows({ onOpen, withDetail = false, ...options }: P
     return nodes.map((node) => <ComputeNodeRow key={node.id} node={node} now={at} onOpen={openRow} />);
   }, [nodes, at, failed, retry, onOpen, withDetail, open]);
   const selected = selectedId === null ? null : nodes.find((node) => node.id === selectedId) ?? null;
-  return { rows, selected, closeDetail, refresh: retry, at };
+  return { rows, nodes: failed ? [] : nodes, selected, closeDetail, refresh: retry, at };
 }
 
 /** A first read that failed: said once, quietly, with Retry (no skeletons, no stale placeholders). */

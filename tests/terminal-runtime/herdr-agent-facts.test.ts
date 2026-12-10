@@ -71,6 +71,61 @@ describe("herdr agent facts", () => {
     }
   });
 
+  it("adds a stopped agent's limit screen only with MATRIX_TERMINAL_SCREEN_DETECTION=1, one screen read per pass", async () => {
+    const limited = "  ⎿  You've hit your weekly limit · resets Dec 15, 2am (Europe/Berlin) · out of usage credits\n\n╭────╮\n│ > │\n╰────╯";
+    const list = [
+      // Reported 7501 and stopped: the S4 fallback skips it, the limit watch reads it.
+      { address: herdrTabIdToAddress(5), state: "live", labels: matrixTabLabels(WS, "tab-5"), reported: true, title: "",
+        status: { state: "idle", app: "claude-code" }, foreground: { pid: 50, name: "claude", argv: ["claude"], cwd: "/home/u" } },
+      // Never reported: both detectors want its screen; the core is asked once.
+      { address: herdrTabIdToAddress(6), state: "live", labels: matrixTabLabels(WS, "tab-6"), reported: false, title: "",
+        foreground: { pid: 60, name: "claude", argv: ["claude"], cwd: "/home/u" } },
+    ];
+    const adapter = new HerdrCoreRuntimeAdapter({ socketPath: "/nonexistent/hc.sock", homePath: "/nonexistent", mode: { managed: false } } as never);
+    adapters.push(adapter);
+    const call = vi.spyOn(adapter as unknown as { call: (method: string, params: Record<string, unknown>) => Promise<unknown> }, "call")
+      .mockImplementation(async (method) => (method === "terminal.read" ? { text: limited } : { terminals: list }));
+
+    expect((await adapter.agentFacts([WS])).get("terminal_5")!.facts.limit).toBeUndefined();
+    vi.stubEnv("MATRIX_TERMINAL_SCREEN_DETECTION", "1");
+    // "Dec 15" resolves against the clock: pin it.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.UTC(2026, 11, 10, 10, 30));
+    try {
+      const on = await adapter.agentFacts([WS]);
+      expect(on.get("terminal_5")!.facts.limit).toMatchObject({
+        agent: "claude", window: "week", resetsAt: "2026-12-15T01:00:00.000Z",
+        line: "You've hit your weekly limit · resets Dec 15, 2am (Europe/Berlin) · out of usage credits",
+      });
+      expect(on.get("terminal_6")!.facts.limit?.episodeId).toMatch(/^[0-9a-f-]{36}$/);
+      const reads = call.mock.calls.filter(([method]) => method === "terminal.read").map(([, params]) => params.terminal);
+      expect(reads.sort()).toEqual([herdrTabIdToAddress(5), herdrTabIdToAddress(6)].sort());
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("reads the limit screen of an agent behind the exit-recorder wrapper, named by its own 7501 report", async () => {
+    // agents/run, templates and every command launch run under `/bin/sh -c <recorder> … cmd`,
+    // so herdr sees `sh` in front while Claude reports itself as claude-code.
+    const limited = "  ⎿  You've hit your 5-hour limit · resets 1:50pm (Europe/Berlin)\n\n╭────╮\n│ > │\n╰────╯";
+    const list = [{
+      address: herdrTabIdToAddress(9), state: "live", labels: matrixTabLabels(WS, "tab-9"), reported: true, title: "",
+      status: { state: "idle", app: "claude-code" }, foreground: { pid: 90, name: "sh", argv: ["/bin/sh", "-c", "…"], cwd: "/home/u" },
+    }];
+    const adapter = new HerdrCoreRuntimeAdapter({ socketPath: "/nonexistent/hc.sock", homePath: "/nonexistent", mode: { managed: false } } as never);
+    adapters.push(adapter);
+    vi.spyOn(adapter as unknown as { call: (method: string) => Promise<unknown> }, "call")
+      .mockImplementation(async (method) => (method === "terminal.read" ? { text: limited } : { terminals: list }));
+    vi.stubEnv("MATRIX_TERMINAL_SCREEN_DETECTION", "1");
+    try {
+      expect((await adapter.agentFacts([WS])).get("terminal_9")!.facts.limit).toMatchObject({ agent: "claude", window: "5h" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("the status index maps panes to tab refs and the parent to its tab key", async () => {
     const workspaceId = `tws_${"1".repeat(32)}`;
     const store = {

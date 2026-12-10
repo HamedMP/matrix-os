@@ -131,6 +131,7 @@ const WS_QUERY_TOKEN_PATHS = [
   "/ws/terminal/tab",
   "/ws/browser/route",
   "/ws/terminal/herdr",
+  "/ws/terminal/herdr-import",
   "/ws/terminal/events",
   "/ws/app-os",
   "/ws/agents/stream",

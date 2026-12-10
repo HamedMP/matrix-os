@@ -3,7 +3,7 @@
  * Reconciliation follows the linearizability rule: an incoming item replaces the
  * local one only when its revision is at least as new.
  */
-import { inboxPill, isNeedsYou, type ActivityInboxItem, type AgentNode, type InboxCounts } from "@matrix-os/contracts/agents-orchestration";
+import { inboxPill, isNeedsYou, PREVENTED_WAIT_SOURCE_REF, type ActivityInboxItem, type AgentNode, type InboxCounts } from "@matrix-os/contracts/agents-orchestration";
 
 /** Most rows a computer keeps in memory (spec: client store ≤ 1,000 rows per computer). */
 export const INBOX_CLIENT_MAX_ROWS = 1_000;
@@ -83,7 +83,7 @@ export function applyReadMarks(state: ComputerInboxState, itemIds: readonly stri
   const items = { ...state.items };
   for (const id of itemIds) {
     const item = items[id];
-    if (item) items[id] = { ...item, readAt, readDevice: device };
+    if (item) items[id] = { ...item, readAt, readDevice: device, nextRepingAt: undefined };
   }
   return { ...state, items, cursor: Math.max(state.cursor, seq) };
 }
@@ -129,6 +129,14 @@ export function inboxRowKey(row: { computerId: string; item: Pick<ActivityInboxI
 
 export function inboxComputerUnavailable(computer: ComputerInboxState): boolean {
   return computer.status === "error" || computer.connection === "offline";
+}
+
+export function isWatchdogAlert(item: ActivityInboxItem): boolean {
+  return item.source === "watchdog" && (item.kind === "stalled" || item.kind === "deadlock");
+}
+
+export function isPreventedWait(item: ActivityInboxItem): boolean {
+  return item.source === "watchdog" && item.kind === "info" && item.sourceRef === PREVENTED_WAIT_SOURCE_REF;
 }
 
 export function inboxRows(computers: readonly ComputerInboxState[]): InboxRowModel[] {
@@ -197,6 +205,10 @@ export function formatAge(iso: string, now: number): string {
 }
 
 /** The one "just now" rule: formatAge's "now" reads "just now", anything else "<age> ago" (never "now ago"). */
+export function formatActivityTime(timestamp: Date): string {
+  return timestamp.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+}
+
 export function agoText(age: string): string {
   return age === "now" ? "just now" : `${age} ago`;
 }

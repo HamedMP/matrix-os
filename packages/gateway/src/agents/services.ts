@@ -3,12 +3,12 @@ import type { TerminalEventHub } from "../terminal-agent/events.js";
 import { bootstrapAgentsDatabase, type AgentsDatabase } from "./database.js";
 import { createInboxService, type InboxService } from "./inbox-service.js";
 import { createApprovalsService, type ApprovalsService } from "./approvals-service.js";
-import { createApprovalDecisionPort, type ApprovalDecisionPort } from "./approvals/decision-port.js";
+import { createApprovalDecisionPort, type ApprovalDecisionTransactionPort } from "./approvals/decision-port.js";
 import { createSpawnService, type SpawnRunner, type SpawnService, type TabRef } from "./spawn-service.js";
 import { createNodesService, type NodesService } from "./nodes-service.js";
 import { createWaitGraphService, type WaitGraphService } from "./wait-graph.js";
 import { startWatchdog, type ProgressProbe, type Watchdog } from "./watchdog.js";
-import { createSessionsService, type SessionsService } from "./sessions-service.js";
+import { createSessionsService, type ArchiveTerminalObservation, type SessionsService } from "./sessions-service.js";
 import type { AgentsAnalytics } from "./analytics.js";
 import { createDecisionsService, type DecisionsService } from "./decisions-service.js";
 import { createBroadcastService, type BroadcastService } from "./broadcast-service.js";
@@ -31,7 +31,7 @@ export interface AgentOrchestrationServices {
   inbox: InboxService;
   approvals: ApprovalsService;
   /** For WS-13 C5, WS-14 B4, WS-17 B1: the one way to decide an approval. */
-  approvalDecisions: ApprovalDecisionPort;
+  approvalDecisions: ApprovalDecisionTransactionPort;
   spawn: SpawnService;
   nodes: NodesService;
   waitGraph: WaitGraphService;
@@ -63,7 +63,7 @@ export async function createAgentOrchestrationServices(options: {
   homePath?: string;
   /** Terminal verbs for send/stop (terminal-agent verbs and the runtime). */
   sendText?: (ref: TabRef, text: string) => Promise<void>;
-  terminate?: (ref: TabRef) => Promise<void>;
+  terminate?: (ref: TabRef, expectedIncarnation?: string) => Promise<void>;
   interrupt?: (ref: TabRef) => Promise<void>;
   /** Race worktrees (worktree-manager) and git; racing is unavailable without worktrees. */
   worktrees?: RaceWorktrees;
@@ -81,6 +81,7 @@ export async function createAgentOrchestrationServices(options: {
   analytics?: AgentsAnalytics;
   /** LIV-1: a tab's screen and latest hook report, so the watchdog sees a busy agent move. */
   progressProbe?: ProgressProbe;
+  archiveTerminalObservation?: (ref: TabRef) => Promise<ArchiveTerminalObservation | null>;
   /** Tests drive the watchdog by hand. */
   watchdogAutostart?: boolean;
   /** Extra sources injected at startup (never imported). */
@@ -149,7 +150,7 @@ export async function createAgentOrchestrationServices(options: {
     homePath: options.homePath ?? "/nonexistent", ...(options.now ? { now: options.now } : {}),
     ...(options.projectAdmission ? { admit: (dir, operation) => options.projectAdmission!.forPath(dir, "run", operation) } : {}),
   });
-  const sessions = createSessionsService({ db, nodes, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
+  const sessions = createSessionsService({ db, nodes, computerId: options.computerId, archiveTerminalObservation: options.archiveTerminalObservation, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
   const sources: GatewayInboxSource[] = [];
   if (options.terminalEvents) {
     sources.push(createTerminalStatusInboxSource({ hub: options.terminalEvents, inbox, ownerId, computerId: options.computerId, nodes, serializeTab, hasOpenApproval: (ref) => approvals.hasOpenItemForTab(ownerId, ref) }));

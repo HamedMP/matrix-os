@@ -92,6 +92,21 @@ describe("tab surface registration", () => {
 });
 
 describe("studio host", () => {
+  it("keeps the requested account pool when the host binds after a terminal action", async () => {
+    const { createStudioHost, openSettings } = await import("@matrix-os/ui/studio");
+    const { host, bind } = createStudioHost();
+    const opened = vi.fn();
+    host.openSettings("agents-providers", { pool: "codex" });
+    const unbind = bind({ openTab: () => undefined, openSettings: opened });
+    expect(opened).toHaveBeenLastCalledWith("agents-providers", { pool: "codex" });
+    host.openSettings("agents-providers", { pool: "pi" });
+    expect(opened).toHaveBeenLastCalledWith("agents-providers", { pool: "pi" });
+    host.openSettings("shortcuts");
+    expect(opened).toHaveBeenLastCalledWith("shortcuts");
+    unbind();
+    expect(typeof openSettings).toBe("function");
+  });
+
   it("queues calls until the shell binds, then runs them in order; bounded", async () => {
     const { createStudioHost } = await import("@matrix-os/ui/studio");
     const handle = createStudioHost();
@@ -131,5 +146,25 @@ describe("studio host", () => {
     const a = StudioTabRefSchema.parse({ ...ok, params: { organizationId: "a" } });
     const b = StudioTabRefSchema.parse({ ...ok, params: { organizationId: "b" } });
     expect(studioTabKey(a)).not.toBe(studioTabKey(b));
+  });
+
+  // fid-team (folder page, Figma 99.1; agreed with WS-3): exactly one key, 'path', holds a canonical home-relative folder.
+  it("a 'path' param carries a canonical home-relative folder; every other key keeps the slug/UUID rule", async () => {
+    const { StudioTabRefSchema, studioTabKey, isHomeRelativeFolderPath } = await import("@matrix-os/contracts/studio");
+    const folder = (path: string) => ({ kind: "builtin", computerId: "computer:primary", path: "__folder__", params: { path } });
+    for (const ok of ["", "code", "code/Kiki Tools", "Documents/R&D=2026", "a/b.c/d-e_f"]) expect(StudioTabRefSchema.safeParse(folder(ok)).success).toBe(true);
+    for (const bad of ["/etc", "../x", "code/../..", "code//x", "code/./x", "code/", "a\\b", "a\u0000b", "a\u001fb", "x".repeat(1025)]) {
+      expect(StudioTabRefSchema.safeParse(folder(bad)).success).toBe(false);
+      expect(isHomeRelativeFolderPath(bad)).toBe(false);
+    }
+    expect(StudioTabRefSchema.safeParse({ kind: "builtin", computerId: "local", path: "__team__", params: { organizationId: "code/x" } }).success).toBe(false);
+    expect(studioTabKey(StudioTabRefSchema.parse(folder("a&path=b")))).not.toBe(studioTabKey(StudioTabRefSchema.parse(folder("a"))));
+  });
+
+  it("a stored tab with today's params still parses and keeps its key", async () => {
+    const { StudioTabRefSchema, studioTabKey } = await import("@matrix-os/contracts/studio");
+    const stored = { kind: "builtin", computerId: "local", path: "__team__", params: { organizationId: "3f0c2a8e-1d4b-4c55-9a77-0e2d9b1c4f10" } };
+    expect(StudioTabRefSchema.parse(stored)).toEqual(stored);
+    expect(studioTabKey(StudioTabRefSchema.parse(stored))).toBe("builtin|local|__team__||organizationId=3f0c2a8e-1d4b-4c55-9a77-0e2d9b1c4f10");
   });
 });

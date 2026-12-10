@@ -7,7 +7,7 @@ import {
   FilesTagSetRequestSchema,
   FilesTagsQuerySchema,
 } from "@matrix-os/contracts";
-import { isLexicallyDeniedFileApiPath, resolveWithinHome } from "../path-security.js";
+import { isDeniedFileApiPath, isLexicallyDeniedFileApiPath, resolveWithinHome } from "../path-security.js";
 import { FileTagsLimitError, type FileTagsRecentsRepository } from "./tags-recents-repository.js";
 
 const BODY_LIMIT = 8 * 1024;
@@ -21,6 +21,8 @@ export function registerFileTagsRecentsRoutes(app: Hono, deps: {
 }): void {
   const limit = bodyLimit({ maxSize: BODY_LIMIT, onError: (c) => c.json({ error: "Request body too large" }, 413) });
   const validPath = (path: string) => Boolean(resolveWithinHome(deps.homePath, path)) && !isLexicallyDeniedFileApiPath(deps.homePath, path);
+  // Writes check the resolved path too: a link into a private or excluded folder (D9) can't be tagged.
+  const writablePath = (path: string) => validPath(path) && !isDeniedFileApiPath(deps.homePath, path);
 
   async function guarded(c: Context, run: (ownerId: string) => Promise<Response>): Promise<Response> {
     if (!(await deps.enabled())) return c.json({ error: "unavailable" }, 503);
@@ -62,14 +64,14 @@ export function registerFileTagsRecentsRoutes(app: Hono, deps: {
 
   app.post("/api/files/tags", limit, (c) => guarded(c, async (ownerId) => {
     const request = await body(c, FilesTagSetRequestSchema);
-    if (!request || !validPath(request.path)) return c.json({ error: "Invalid tag" }, 400);
+    if (!request || !writablePath(request.path)) return c.json({ error: "Invalid tag" }, 400);
     await deps.repository.setTag(ownerId, request.path, request.tag, request.on);
     return c.json({ ok: true });
   }));
 
   app.post("/api/files/tags/move", limit, (c) => guarded(c, async (ownerId) => {
     const request = await body(c, FilesRenameRequestSchema);
-    if (!request || !validPath(request.from) || !validPath(request.to)) return c.json({ error: "Invalid move" }, 400);
+    if (!request || !writablePath(request.from) || !writablePath(request.to)) return c.json({ error: "Invalid move" }, 400);
     await deps.repository.moveTags(ownerId, request.from, request.to);
     return c.json({ ok: true });
   }));

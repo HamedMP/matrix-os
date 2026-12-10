@@ -74,6 +74,7 @@ import { requestTerminalLineReveal } from "./terminal-line-reveal";
 import { TerminalAccountAppearanceSync } from "./TerminalAccountAppearance";
 import type { TerminalPaneOwnership } from "./terminal-pane-types";
 import { useStudioClientPanes } from "./studio-client-panes";
+import { usePublishPaneSnapshot } from "./studio-pane-snapshot";
 import { StudioClientPaneActionsContext } from "./studio-pane-chrome";
 
 export { TERMINAL_INPUT_EVENT };
@@ -354,6 +355,8 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
   const [desktopSessionState, handleDesktopSessionStateChange] = useDesktopTerminalSessionState();
   const [unavailableSessionIds, setUnavailableSessionIds] = useState<string[]>([]);
 
+  // Sidebar option A slice 2: the Studio sidebar shows this window's split tabs with their panes (read-only copy).
+  usePublishPaneSnapshot(tabStripInstanceId, tabs);
   const containerRef = useRef<HTMLDivElement>(null);
   const tabsRef = useRef<Tab[]>(tabs);
   // react-doctor-disable-next-line react-hooks-js/refs -- latest-value mirror of `tabs`, read synchronously inside stable callbacks/effects that must not re-subscribe when tabs change; writing in render keeps the mirror current
@@ -654,7 +657,11 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
     try {
       const workspace = await ensureWorkspaceForCwd(requestedCwd);
       if (!workspace) return null;
-      const name = terminalSessionName(label);
+      // Clashes are checked against the names this computer's workspace and this Terminal's tabs already show.
+      const name = terminalSessionName(label, requestedCwd, [
+        ...workspace.tabs.map((tab) => tab.name),
+        ...tabsRef.current.map((tab) => tab.label),
+      ]);
       const res = await fetch(`${getGatewayUrl()}/api/terminal/workspaces/${workspace.id}/tabs`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1222,7 +1229,7 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
   });
 
   // Studio: split, close, zoom and focus run on this pane tree (spec 2706 "Panes").
-  const studioPanes = useStudioClientPanes({ tabsRef, setTabs, requestPaneFocus, markDirty: markTerminalLayoutDirty });
+  const studioPanes = useStudioClientPanes({ tabsRef, setTabs, requestPaneFocus, markDirty: markTerminalLayoutDirty, launchTargetId, activeTabId, setActiveTabId, focusedPaneId });
 
   // Construct store-compatible interface for child components
   const storeApi = {
@@ -1354,7 +1361,8 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
                 ) : null}
                 {!suspended ? (
                   <PaneGrid
-                    paneTree={studioPanes.view(activeTab.paneTree)}
+                    paneTree={activeTab.paneTree}
+                    zoomedPaneId={studioPanes.zoomedIn(activeTab.paneTree)}
                     theme={designTheme}
                     focusedPaneId={focusedPaneId}
                     focusRequestId={focusRequestId}

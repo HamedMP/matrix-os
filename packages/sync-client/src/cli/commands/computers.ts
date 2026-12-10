@@ -1,7 +1,8 @@
 import { defineCommand } from "citty";
 import type { Computer } from "@matrix-os/client";
 import { formatCliSuccess } from "../output.js";
-import { cliApiClient } from "../api-client.js";
+import { cliApiConnection } from "../api-client.js";
+import { applyCliComputerNames, listCliComputers, nameCliComputer, readCliComputerNames } from "../computer-names.js";
 import { reportApiFailure } from "./api.js";
 
 const profileArgs = {
@@ -10,8 +11,6 @@ const profileArgs = {
   platform: { type: "string", required: false },
   json: { type: "boolean", required: false, default: false },
 } as const;
-
-const platformClient = (args: Record<string, unknown>) => cliApiClient(args);
 
 const row = (computer: Computer) =>
   `${computer.runtimeSlot.padEnd(14)} ${computer.kind.padEnd(9)} ${computer.availability.padEnd(12)} ${computer.label}`;
@@ -25,15 +24,16 @@ export const computersCommand = defineCommand({
       run: async ({ args }) => {
         const json = args.json === true;
         try {
-          const client = await platformClient(args);
-          const items: Computer[] = [];
-          let after: string | undefined;
-          // The platform caps an owner's list; eight pages of 50 is far above it.
-          for (let page = 0; page < 8; page++) {
-            const result = await client.computers.list(after ? { after } : {});
-            items.push(...result.items);
-            if (!result.nextCursor) break;
-            after = result.nextCursor;
+          const { client, scopes } = await cliApiConnection(args);
+          let items: Computer[];
+          try {
+            const [inventory, names] = await Promise.all([
+              listCliComputers(client),
+              scopes() === null ? readCliComputerNames(client) : null,
+            ]);
+            items = applyCliComputerNames(inventory, names);
+          } finally {
+            client.dispose();
           }
           if (json) {
             console.log(formatCliSuccess({ items }));
@@ -56,8 +56,16 @@ export const computersCommand = defineCommand({
       run: async ({ args }) => {
         const json = args.json === true;
         try {
-          const computer = await (await platformClient(args)).computers.get(String(args.computer));
-          console.log(json ? formatCliSuccess(computer) : row(computer));
+          const { client, scopes } = await cliApiConnection(args);
+          try {
+            const slot = String(args.computer);
+            const computer = scopes() === null
+              ? await nameCliComputer(client, slot)
+              : await client.computers.get(slot);
+            console.log(json ? formatCliSuccess(computer) : row(computer));
+          } finally {
+            client.dispose();
+          }
         } catch (error: unknown) {
           reportApiFailure(error, json);
         }

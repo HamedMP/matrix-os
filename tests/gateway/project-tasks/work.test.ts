@@ -26,6 +26,7 @@ const SELECTION = { instanceId: "claude", model: "claude-opus-5" };
 function fakePorts() {
   const state = {
     git: true,
+    worktreePerTask: undefined as boolean | undefined,
     worktrees: new Map<string, { id: string; path: string; branch: string }>(),
     bound: new Map<string, string>(),
     rootUnavailable: false,
@@ -124,9 +125,9 @@ describe("project task start work, sessions and pull requests", () => {
       comments: new ProjectTaskCommentRepository(db),
       members: async () => [],
       projects: { getProject: async (slug: string) => (slug === PROJECT.slug
-        ? { ok: true as const, project: { ...PROJECT, name: "Board demo", kind: "github" } as never }
+        ? { ok: true as const, project: { ...PROJECT, worktreePerTask: fake.state.worktreePerTask, name: "Board demo", kind: "github" } as never }
         : { ok: false as const, status: 404, error: { code: "not_found", message: "Project was not found" } }),
-        getProjectById: async () => ({ ok: true as const, project: { ...PROJECT, name: "Board demo", kind: "github" } as never }) },
+        getProjectById: async () => ({ ok: true as const, project: { ...PROJECT, worktreePerTask: fake.state.worktreePerTask, name: "Board demo", kind: "github" } as never }) },
       legacyTasks: { listTasks: async () => ({ ok: true as const, tasks: [], nextCursor: null }) },
       publish: async () => {},
       sessions,
@@ -244,6 +245,23 @@ describe("project task start work, sessions and pull requests", () => {
     expect(fake.state.bound.has(task.chatId!)).toBe(true);
     expect((await start(task, { kind: "chat", worktree: "none", clientRequestId: "req_wt_none" })).status).toBe(201);
     expect(fake.state.bound.has(task.chatId!)).toBe(false);
+  });
+
+  it("uses the project setting for board starts and direct first turns while retaining existing task branches", async () => {
+    fake.state.worktreePerTask = false;
+    const direct = await withChat(await create("Direct chat"));
+    await work.prepareFirstTurn(OWNER, direct.chatId!);
+    expect(fake.state.worktrees.size).toBe(0);
+    const task = await withChat(await create("Board chat"));
+    await start(task, { kind: "chat", clientRequestId: "req_board_policy" });
+    expect(fake.state.worktrees.size).toBe(0);
+    fake.state.worktreePerTask = true;
+    await start(task, { kind: "chat", clientRequestId: "req_board_isolate" });
+    const isolated = fake.state.bound.get(task.chatId!);
+    expect(isolated).toBeTruthy();
+    fake.state.worktreePerTask = false;
+    await start(task, { kind: "chat", clientRequestId: "req_board_resume" });
+    expect(fake.state.bound.get(task.chatId!)).toBe(isolated);
   });
 
   // Fault detected: with no checkout no lookup ran, but the empty result was stored as "no PR".

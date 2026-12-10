@@ -22,7 +22,7 @@ export function sessionMenu(node: AgentNode, available: { fork?: boolean; share?
     ...(available.share ? [{ action: "share" as const, label: "Share read-only link…" }] : []),
   ];
   const bottom: SessionMenuItem[] = [
-    ...(running ? [{ action: "stop" as const, label: "Stop agent", destructive: true }] : []),
+    ...(running ? [{ action: "stop" as const, label: "Stop agent" }] : []),
     { action: "archive", label: "Archive" },
     { action: "delete", label: "Delete", destructive: true },
   ];

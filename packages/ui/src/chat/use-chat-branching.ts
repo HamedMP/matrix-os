@@ -148,9 +148,10 @@ export function useChatBranching(options: {
   ), [confirmation, sendRewind]);
   const cancelRewindConfirm = useCallback(() => setPendingConfirm(null), []);
 
-  const undoRewind = useCallback(async () => {
-    if (!client || !chatId || !rewind) return;
-    const target = rewind;
+  /** Undoes the shown rewind, or `exact` (a toast's own rewind, captured before the marker state caught up). */
+  const undoRewind = useCallback(async (exact?: CanonicalChatRewind) => {
+    const target = exact ?? rewind;
+    if (!client || !chatId || !target) return;
     try {
       await client.undoRewind(chatId, target.id, target.revisionAfter);
       if (openChat.current !== chatId) return;

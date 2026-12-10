@@ -30,7 +30,7 @@ const NOTE_HOLD_MS = 2_000;
 const MAX_REPORT_COUNTS = 4_096;
 
 export interface TerminalAgentRuntime {
-  listWorkspaces(): Promise<TerminalWorkspace[]>;
+  listWorkspaces(options?: { includeHerdr?: boolean }): Promise<TerminalWorkspace[]>;
   ensureWorkspace(input?: { projectId?: string }): Promise<TerminalWorkspace>;
   createTab(workspaceId: string, input: { tabId?: string; name: string; cwd: string; command?: string[]; accessScope?: TerminalTab["accessScope"] }): Promise<TerminalTab>;
   terminateTab(ref: TerminalRef, expectedIncarnation?: string): Promise<void>;
@@ -287,10 +287,11 @@ export function createTerminalAgents(options: {
     },
 
     /** Ends this tab (spec 2782 SES-1 "Stop agent"); a tab that is already gone is a no-op. */
-    async stop(ref: TerminalRef): Promise<void> {
+    async stop(ref: TerminalRef, expectedIncarnation?: string): Promise<void> {
       const tab = await findTab(ref);
       if (!tab) return;
-      await admitWorkspace(ref.workspaceId, () => options.runtime.terminateTab(ref, tab.incarnation));
+      if (expectedIncarnation !== undefined && tab.incarnation !== expectedIncarnation) throw new TerminalAgentVerbError("not_found");
+      await admitWorkspace(ref.workspaceId, () => options.runtime.terminateTab(ref, expectedIncarnation ?? tab.incarnation));
     },
 
         async describe(ref: TerminalRef): Promise<TerminalAgentRecord | undefined> {

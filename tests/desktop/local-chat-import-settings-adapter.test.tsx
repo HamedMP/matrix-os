@@ -12,10 +12,13 @@ vi.mock("@matrix-os/ui", () => ({ ChatImportPanel: ({ native }: { native: Native
   mocks.adapter = native;
   return null;
 } }));
+// A real connection API answers the growth probe ChatImportSection sends on mount (ENG-772, spec 2793 D1); the
+// old `{}` fake had no get(), so the effect threw before the local-import adapter under test was exercised.
+const api = () => ({ get: vi.fn(async () => ({ enabled: false })) }) as never;
 afterEach(() => { cleanup(); mocks.invoke.mockReset(); useConnection.setState(useConnection.getInitialState(), true); });
 
 it("releases every late prepared preview before rejecting a stopped Settings request", async () => {
-  useConnection.setState({ api: {} as never, runtimeSlot: "primary", authGeneration: 7 });
+  useConnection.setState({ api: api(), runtimeSlot: "primary", authGeneration: 7 });
   let finish!: (response: unknown) => void;
   mocks.invoke.mockImplementation((channel: string) => channel === "runtime:chat-import-prepare"
     ? new Promise(resolve => { finish = resolve; }) : Promise.resolve({ ok: true }));
@@ -32,7 +35,7 @@ it("releases every late prepared preview before rejecting a stopped Settings req
 });
 
 it("leaves a completed prepare response owned by its active caller", async () => {
-  useConnection.setState({ api: {} as never });
+  useConnection.setState({ api: api() });
   const response = { status: "selected-many", selections: [{ selectionId: "preview_a" }], errors: [] };
   mocks.invoke.mockResolvedValue(response);
   render(<ChatImportSection />);

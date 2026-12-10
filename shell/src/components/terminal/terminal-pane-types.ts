@@ -1,5 +1,6 @@
 import type { Theme } from "@/hooks/useTheme";
 import type { TerminalCompatMode } from "@/stores/terminal-store";
+import type { XtermThemeOptions } from "@matrix-os/terminal-themes";
 
 export type TerminalPaneOwnership = "observe-first";
 
@@ -7,6 +8,7 @@ export interface TerminalPaneProps {
   paneId: string;
   cwd: string;
   theme: Theme;
+  paneTheme?: XtermThemeOptions;
   isFocused: boolean;
   focusRequestId?: number;
   sessionId?: string;

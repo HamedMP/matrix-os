@@ -3,7 +3,7 @@ import { ExternalLink, GitBranch, GitPullRequest, RefreshCw, Sparkles } from "lu
 import { Button } from "../Button.js";
 import { IconButton } from "../studio/primitives/IconButton.js";
 import { SectionHeader } from "../studio/shell/SectionHeader.js";
-import { commitLabel, fileName, pullRequestHref, SOURCE_CONTROL_COPY } from "./source-control-model.js";
+import { canOpenPullRequest, canPush, commitLabel, draftNotReadyCopy, fileName, pullRequestHref, SOURCE_CONTROL_COPY } from "./source-control-model.js";
 import type { SourceControlPullRequest } from "./source-control-port.js";
 import type { SourceControlPort } from "./source-control-port.js";
 import { SourceControlAlert, SourceControlFileButton } from "./SourceControlParts.js";
@@ -45,7 +45,9 @@ export function SourceControlSidebar({ view, port, activePath, onSelect }: Sourc
   const status = view.status;
   if (!status) return <aside className="st-sc-sidebar" aria-label="Source control" aria-busy={view.loadState === "loading" ? true : undefined} />;
   const files = status.files;
-  const agent = status.sessionAgent?.trim() || "Matrix";
+  const drafting = view.draftAgent;
+  // The owner's default route names the agent when the port can ask (Matrix when it can't say); else the session's agent.
+  const agent = port.getDraftAgent ? (drafting.state === "ready" && drafting.label) || "Matrix" : status.sessionAgent?.trim() || "Matrix";
   return (
     <aside className="st-sc-sidebar" aria-label="Source control">
       <div className="st-sc-branch">
@@ -63,16 +65,21 @@ export function SourceControlSidebar({ view, port, activePath, onSelect }: Sourc
             <Button tone="studio" variant="primary" size="md" className="st-sc-grow" disabled={!view.canCommit} onClick={() => void view.commit()}>
               {commitLabel(view.includedPaths.length)}
             </Button>
-            {port.push ? <Button tone="studio" variant="outline" size="md" disabled={view.busy !== null} onClick={() => void view.push()}>Push</Button> : null}
+            {canPush(port, status) ? <Button tone="studio" variant="outline" size="md" disabled={view.busy !== null} onClick={() => void view.push()}>Push</Button> : null}
           </div>
-          {port.suggestCommitMessage ? (
-            <Button tone="studio" variant="ghost" size="sm" className="st-sc-suggest" disabled={view.busy !== null} onClick={() => void view.suggestMessage()}>
-              <Sparkles aria-hidden strokeWidth={1.75} />
-              {`Ask ${agent} to write the message`}
-            </Button>
+          {port.suggestCommitMessage && drafting.state !== "hidden" ? (
+            <>
+              <Button tone="studio" variant="ghost" size="sm" className="st-sc-suggest"
+                disabled={drafting.state === "not-ready" || (view.busy === "suggest" ? false : view.busy !== null || view.includedPaths.length === 0)}
+                onClick={() => void view.suggestMessage()}>
+                <Sparkles aria-hidden strokeWidth={1.75} />
+                {view.busy === "suggest" ? "Stop writing the message" : `Ask ${agent} to write the message`}
+              </Button>
+              {drafting.state === "not-ready" ? <p className="st-sc-hint st-sc-suggest-reason">{draftNotReadyCopy(drafting.reason, drafting.harness)}</p> : null}
+            </>
           ) : null}
         </div>
-      ) : port.push && status.ahead > 0 ? (
+      ) : canPush(port, status) && status.ahead > 0 ? (
         // Everything is committed but not pushed yet: Push stays, or the commits could never leave this computer.
         <div className="st-sc-commit-row">
           <Button tone="studio" variant="outline" size="md" className="st-sc-grow" disabled={view.busy !== null} onClick={() => void view.push()}>Push</Button>
@@ -93,7 +100,7 @@ export function SourceControlSidebar({ view, port, activePath, onSelect }: Sourc
       {status.pullRequest
         ? <PullRequestRow pullRequest={status.pullRequest} />
         : <p className="st-sc-note">{`No PR yet for ${status.branch}`}</p>}
-      {!status.pullRequest && port.createDraftPullRequest ? (
+      {!status.pullRequest && canOpenPullRequest(port, status) ? (
         <div className="st-sc-pr">
           <Button tone="studio" variant="outline" size="sm" disabled={view.busy !== null} onClick={() => void view.createDraftPullRequest()}>
             <GitPullRequest aria-hidden strokeWidth={1.75} />

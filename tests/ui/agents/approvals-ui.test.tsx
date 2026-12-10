@@ -5,7 +5,9 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@t
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAgentsClient } from "../../../packages/ui/src/agents/agents-client";
 import { createAgentsInboxStore, type AgentsInboxStore } from "../../../packages/ui/src/agents/inbox-store";
-import { ApprovalCard } from "../../../packages/ui/src/agents/ApprovalCard";
+import * as approvalActions from "../../../packages/ui/src/agents";
+import { applyInboxPage, emptyComputerInbox } from "../../../packages/ui/src/agents/inbox-model";
+import { ApprovalCard, expiryText } from "../../../packages/ui/src/agents/ApprovalCard";
 import { useAgentToasts } from "../../../packages/ui/src/agents/agent-toasts";
 import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../../../packages/gateway/src/agents/services";
 import { createAgentsTestDb, OWNER, terminalItem } from "../../gateway/agents/support";
@@ -45,7 +47,11 @@ describe("approvals in the UI (real card, client, routes and service)", () => {
     const client = createAgentsClient(gatewayTransport(services));
     render(<ApprovalCard client={client} approvalId={approval.id} device={device} autoFocus />);
     expect(await screen.findByText("Bash: git push origin main")).toBeInTheDocument();
-    expect(screen.getByText(/bound to this exact prompt · gen sess-123 · request [0-9a-f]{8} ·/)).toHaveTextContent(`digest ${DIGEST.slice(0, 8)}`);
+    // The card says a plain expiry; the prompt binding (gen, request, digest) is in its tooltip.
+    const expiry = screen.getByTestId("approval-expiry");
+    expect(expiry).toHaveTextContent(/^Expires in \d+ (h|min|s)/);
+    expect(expiry.title).toMatch(/bound to this exact prompt · gen sess-123 · request [0-9a-f]{8} ·/);
+    expect(expiry.title).toContain(`digest ${DIGEST.slice(0, 8)}`);
     expect(screen.getByRole("button", { name: "Approve" })).toHaveTextContent(shortcut);
     fireEvent.keyDown(window, { key: "Enter", [modifier]: true });
     expect(await screen.findByTestId("approval-done")).toHaveTextContent(`Approved on ${device}`);
@@ -65,6 +71,29 @@ describe("approvals in the UI (real card, client, routes and service)", () => {
     expect(conflict).toHaveTextContent("Your choice: Approved");
   });
 
+  it("matches the scoped pending offer and keeps an inline decision bound to the displayed prompt", async () => {
+    const approval = await raise();
+    const client = createAgentsClient(gatewayTransport(services));
+    const page = await client.inbox.list();
+    const main = applyInboxPage({ ...emptyComputerInbox("main", "Main"), connection: "live" }, page.items, page.counts, Date.now(), true);
+    const target = { runtimeSlot: "main", workspaceId: approval.workspaceId, tabId: approval.tabId };
+    expect(approvalActions.pendingTerminalApproval([main], { ...target, runtimeSlot: "build" })).toBeNull();
+    expect(approvalActions.pendingTerminalApproval([{ ...main, connection: "offline" }], target)).toBeNull();
+    const item = approvalActions.pendingTerminalApproval([main], target);
+    expect(item?.target).toMatchObject({ kind: "approval", approvalId: approval.id });
+    await services.approvalDecisions.decide({
+      approvalId: approval.id, revision: approval.revision, decision: "deny", actionDigest: DIGEST,
+      sessionGeneration: approval.sessionGeneration, clientRequestId: "phone-req-inline",
+      actor: { kind: "human", via: "mobile_action", device: "iPhone" },
+    });
+    await expect(approvalActions.approveOnce(client, approval, "studio")).rejects.toMatchObject({
+      code: "stale_approval", approval: { id: approval.id, decision: "deny", decidedVia: "iPhone" },
+    });
+    const refreshed = await client.inbox.list();
+    const answered = applyInboxPage(main, refreshed.items, refreshed.counts, Date.now(), true);
+    expect(approvalActions.pendingTerminalApproval([answered], target)).toBeNull();
+  });
+
   it("toasts only items that arrive live, never terminal ones (they have their own card), and clears when answered elsewhere", async () => {
     await services.inbox.upsert(OWNER, terminalItem("w1:old", { source: "watchdog", kind: "stalled", title: "already open" }));
     store = createAgentsInboxStore({ computers: [{ computerId: "main", name: "Main computer", client: createAgentsClient(gatewayTransport(services)) }] });
@@ -82,4 +111,12 @@ describe("approvals in the UI (real card, client, routes and service)", () => {
     });
     await waitFor(() => expect(result.current.toasts).toHaveLength(0));
   });
+});
+
+it("says how long an approval waits in plain words", () => {
+  const now = Date.parse("2026-12-09T10:00:00.000Z");
+  expect(expiryText("2026-12-10T07:42:00.000Z", now)).toBe("Expires in 21 h 42 min");
+  expect(expiryText("2026-12-09T12:00:00.000Z", now)).toBe("Expires in 2 h");
+  expect(expiryText("2026-12-09T10:12:30.000Z", now)).toBe("Expires in 12 min");
+  expect(expiryText("2026-12-09T10:00:40.000Z", now)).toBe("Expires in 40 s");
 });

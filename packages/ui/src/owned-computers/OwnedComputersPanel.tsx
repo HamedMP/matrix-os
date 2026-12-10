@@ -1,8 +1,10 @@
 "use client";
 import type { OwnedComputerSummary } from "@matrix-os/contracts";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ComputerIdentityMarkButton } from "../studio/computers/ComputerIdentityMarkButton.js";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { setComputerName, useComputerIdentityDetails, validateComputerName } from "../studio/computers/computer-identity-store.js";
 import { Button } from "../Button";
-import { ChevronRight, Crown, Plus, RefreshCw, Server } from "lucide-react";
+import { ChevronRight, Ellipsis, Plus } from "lucide-react";
 import { IconButton } from "../studio/primitives/IconButton";
 import { ComputerStatusPill, type ComputerStatus } from "./ComputerStatusPill";
 import { ComputerDetailView, RemoveComputerDialog } from "./ComputerDetailView";
@@ -15,10 +17,8 @@ import {
   ownedComputerLastSeenLabel,
   ownedComputerPlatformLabel,
   ownedComputersAtLimit,
-  replaceOwnedComputer,
   withoutOwnedComputer,
   type OwnedComputerList,
-  type OwnedComputerUpdate,
   type OwnedComputersFailure,
   type OwnedComputersTransport,
 } from "./owned-computers-model";
@@ -44,19 +44,26 @@ export interface OwnedComputersPanelProps {
   trailingRows?: readonly ReactNode[];
   /** Opens matrix-node pairing; with it, Add becomes a menu (install Matrix / pair a node). */
   onPairNode?: () => void;
+  /** Each loaded owned list, e.g. for the 3g.8 Defaults computer choices. */
+  onLoaded?: (computers: readonly OwnedComputerSummary[]) => void;
+  /** A host action on an owned computer's row, before its status (Electron's Use / Current switch). */
+  rowAction?: (computer: OwnedComputerSummary) => ReactNode;
+  /** Also called by the header's Refresh, so the host re-reads its own rows (e.g. the runtime list). */
+  onRefresh?: () => void;
 }
 
 export function OwnedComputersPanel(props: OwnedComputersPanelProps) {
   return <OwnedComputersContent key={props.scope} transport={props.transport} onChanged={props.onChanged} leadingRow={props.leadingRow}
-    trailingRows={props.trailingRows} onPairNode={props.onPairNode} />;
+    trailingRows={props.trailingRows} onPairNode={props.onPairNode} onLoaded={props.onLoaded} rowAction={props.rowAction} onRefresh={props.onRefresh} />;
 }
 
 function logFailure(operation: OwnedComputersFailure, error: unknown) {
   console.warn(`[owned-computers] ${operation} failed`, error instanceof Error ? error.name : "UnknownError");
 }
 
-function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows = [], onPairNode }: {
+function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows = [], onPairNode, onLoaded, rowAction, onRefresh }: {
   transport: OwnedComputersTransport; onChanged?: () => void; leadingRow?: ReactNode; trailingRows?: readonly ReactNode[]; onPairNode?: () => void;
+  onLoaded?: (computers: readonly OwnedComputerSummary[]) => void; rowAction?: (computer: OwnedComputerSummary) => ReactNode; onRefresh?: () => void;
 }) {
   // The host's own rows (Main computer, paired nodes) stay listed whatever the owned-computers read does.
   const hostRows = leadingRow || trailingRows.length > 0
@@ -71,6 +78,8 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
   // Figma 3g.8 row chevron: the open computer's view replaces the list; Rename and Remove live there.
   const [openId, setOpenId] = useState<string | null>(null);
   const [showHost, setShowHost] = useState(false);
+  const loadedList = state.status === "ready" ? state.list.computers : null;
+  useEffect(() => { if (loadedList) onLoaded?.(loadedList); }, [loadedList, onLoaded]);
   const [showInstall, setShowInstall] = useState(false);
   // List loads never race changes: a load is applied only if no change was in
   // flight or started while it ran. A discarded load is retried once all
@@ -152,26 +161,6 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
     });
   }
 
-  async function update(computer: OwnedComputerSummary, patch: OwnedComputerUpdate, kind: OwnedComputersFailure): Promise<boolean> {
-    const ticket = begin(computer.machineId);
-    setFailure(null);
-    let changed = false;
-    try {
-      const next = await client.update(computer.machineId, patch);
-      changed = true;
-      if (rowSequence.current[computer.machineId] === ticket.sequence) {
-        setState((value) => (value.status === "ready" ? { status: "ready", list: replaceOwnedComputer(value.list, next) } : value));
-      }
-      return true;
-    } catch (error: unknown) {
-      logFailure(kind, error);
-      if (rowSequence.current[computer.machineId] === ticket.sequence) setFailure({ machineId: computer.machineId, kind });
-      return false;
-    } finally {
-      finish(computer.machineId, ticket.sequence, changed);
-    }
-  }
-
   // A removal that settles after the owner moved on must not close another computer's confirmation.
   function closeRemoveConfirmation(machineId: string) {
     setRemoveTarget((current) => (current?.machineId === machineId ? null : current));
@@ -197,15 +186,62 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
     }
   }
 
+  const retryLoad = () => { setState({ status: "loading" }); load("initial"); };
+  /** Figma 3g.8 header: "Your computers", one quiet overflow menu and the outline Add computer. */
+  const head = ({ atLimit, owned }: { atLimit: boolean; owned: OwnedComputerSummary[] | null }) => (
+    <div className="mx-computers__head">
+      <div className="min-w-0">
+        <h3>Your computers</h3>
+      </div>
+      <div className="mx-computers__actions">
+        {/* Choosing a host needs the owned list; without it the menu only refreshes. */}
+        <Menu label="More computer actions" align="end" trigger={<IconButton icon={Ellipsis} label="More computer actions" />}
+          sections={[{ id: "more", items: [
+            ...(owned ? [{ id: "host", label: "Choose host computer", onSelect: () => setShowHost(true) }] : []),
+            { id: "refresh", label: "Refresh", onSelect: () => { onRefresh?.(); if (owned) load("background"); else retryLoad(); } },
+          ] }]} />
+        {onPairNode ? (
+          // Pairing a node is not counted against the owned-computer limit, so Add stays open at the limit.
+          <Menu label="Add computer" align="end" trigger={
+            <Button tone="studio" variant="outline" size="sm"><Plus aria-hidden size={12} />Add computer</Button>
+          } sections={[{ id: "add", items: [
+            { id: "install", label: "Install on a computer", disabled: atLimit, onSelect: () => setShowInstall(true) },
+            { id: "pair", label: "Pair with matrix-node", onSelect: onPairNode },
+          ] }]} />
+        ) : (owned?.length ?? 0) > 0 || trailingRows.length > 0 || leadingRow ? (
+          <Button
+            tone="studio"
+            variant="outline"
+            size="sm"
+            disabled={atLimit}
+            aria-describedby={atLimit ? "owned-computers-limit" : undefined}
+            onClick={() => setShowInstall((value) => !value)}
+          >
+            <Plus aria-hidden size={12} />Add computer
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+
   if (state.status === "loading") {
     return <section aria-label="Your own computers" aria-busy="true" className="py-4 text-sm opacity-70">Loading your computers…</section>;
   }
   if (state.status === "error") {
     return (
-      <section aria-label="Your own computers" className="flex flex-col items-start gap-3 py-4">
-        {hostRows}
-        <p role="alert" className="text-sm">{OWNED_COMPUTERS_FAILURE_COPY.load}</p>
-        <Button variant="secondary" size="sm" onClick={() => { setState({ status: "loading" }); load("initial"); }}>Try again</Button>
+      // Lead 3g.8 (QA 78d7d1c4ae): the loaded layout stays (header with its actions, full-width card of the host's
+      // rows); the failure is a row inside the card.
+      <section aria-label="Your own computers" className="mx-computers">
+        {head({ atLimit: false, owned: null })}
+        {showInstall ? <InstallSteps /> : null}
+        <ul className="mx-settings-card mx-computers__list" aria-label="Connected computers">
+          {leadingRow}
+          {trailingRows}
+          <li className="mx-computers__row mx-computers__load-failure">
+            <p role="alert" className="text-sm">{OWNED_COMPUTERS_FAILURE_COPY.load}</p>
+            <Button tone="studio" variant="outline" size="sm" onClick={retryLoad}>Try again</Button>
+          </li>
+        </ul>
       </section>
     );
   }
@@ -229,20 +265,20 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
     const platform = ownedComputerPlatformLabel(opened);
     return (
       <>
-        <ComputerDetailView
-          name={opened.name}
+        <IdentityComputerDetail
+          computerId={`computer:${opened.runtimeSlot}`}
+          defaultLabel={opened.name}
           status={pillStatus(opened.status)}
           onBack={() => setOpenId(null)}
           facts={[
             { label: "Last seen", value: ownedComputerLastSeenLabel(opened.lastSeenAt, now) },
             ...(platform ? [{ label: "System", value: platform }] : []),
           ]}
-          rename={{ onSave: (name) => update(opened, { name }, "rename"), busy: pending[opened.machineId] === true }}
           remove={{ onRequest: () => setRemoveTarget(opened), busy: pending[opened.machineId] === true }}
           failure={failure?.machineId === opened.machineId ? OWNED_COMPUTERS_FAILURE_COPY[failure.kind] : null}
         >
           <p className="mx-computers__note">To update this computer, run the install command on it again.</p>
-        </ComputerDetailView>
+        </IdentityComputerDetail>
         {removeDialog}
       </>
     );
@@ -250,36 +286,7 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
   return (
     // Figma 3g.8 `3049:12637`: one "Your computers" card of compact rows; Add is the one outline action.
     <section aria-label="Your own computers" className="mx-computers">
-      <div className="mx-computers__head">
-        <div className="min-w-0">
-          <h3>Your computers</h3>
-        </div>
-        <div className="mx-computers__actions">
-          {/* Figma 3g.8 shows only Add; host choice and refresh stay one quiet icon away. */}
-          <IconButton icon={Crown} label="Host computer" onClick={() => setShowHost(true)} />
-          <IconButton icon={RefreshCw} label="Refresh" onClick={() => load("background")} />
-          {onPairNode ? (
-            // Pairing a node is not counted against the owned-computer limit, so Add stays open at the limit.
-            <Menu label="Add computer" align="end" trigger={
-              <Button tone="studio" variant="outline" size="sm"><Plus aria-hidden size={12} />Add computer</Button>
-            } sections={[{ id: "add", items: [
-              { id: "install", label: "Install on a computer", disabled: atLimit, onSelect: () => setShowInstall(true) },
-              { id: "pair", label: "Pair with matrix-node", onSelect: onPairNode },
-            ] }]} />
-          ) : list.computers.length > 0 || trailingRows.length > 0 ? (
-            <Button
-              tone="studio"
-              variant="outline"
-              size="sm"
-              disabled={atLimit}
-              aria-describedby={atLimit ? "owned-computers-limit" : undefined}
-              onClick={() => setShowInstall((value) => !value)}
-            >
-              <Plus aria-hidden size={12} />Add computer
-            </Button>
-          ) : null}
-        </div>
-      </div>
+      {head({ atLimit, owned: list.computers })}
       {atLimit ? (
         <p id="owned-computers-limit" className="text-xs opacity-70">
           You can connect up to {list.limit} of your own computers. Remove one to add another.
@@ -290,8 +297,9 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
       {list.computers.length === 0 ? (
         <>
           {hostRows}
-          {/* Paired nodes count as computers: no "use your own computer" pitch then. */}
-          {trailingRows.length > 0 ? null : <EmptyState />}
+          {/* Any listed computer (Main computer, paired nodes) means no pitch card: Add computer covers installing
+              (Figma keeps that flow on Add a computer 87.1). The pitch is for a page with no computers at all. */}
+          {trailingRows.length > 0 || leadingRow ? null : <EmptyState />}
         </>
       ) : (
         <>
@@ -304,11 +312,12 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
               now={now}
               failure={failure?.machineId === computer.machineId ? OWNED_COMPUTERS_FAILURE_COPY[failure.kind] : null}
               onOpen={() => setOpenId(computer.machineId)}
+              action={rowAction?.(computer)}
             />
           ))}
           {trailingRows}
         </ul>
-        <p className="mx-computers__note">To update this computer, run the install command on it again.</p>
+        {/* Figma 3g.8's list has no update note; it is in each owned computer's view (lead nit). */}
         </>
       )}
       {removeDialog}
@@ -341,31 +350,63 @@ function EmptyState() {
   );
 }
 
+/**
+ * A computer's view titled and renamed through the identity store (t14m (a): one display name everywhere; Rename
+ * never PATCHes the machine record). Saving the default label clears the owner's name.
+ */
+function IdentityComputerDetail({ computerId, defaultLabel, ...view }: { computerId: string; defaultLabel: string }
+  & Omit<ComponentProps<typeof ComputerDetailView>, "name" | "rename" | "renameUnavailable">) {
+  const details = useComputerIdentityDetails(computerId, defaultLabel);
+  const [saving, setSaving] = useState(false);
+  const [renameFailed, setRenameFailed] = useState(false);
+  async function rename(next: string): Promise<boolean> {
+    const checked = validateComputerName(next);
+    if (!checked.ok) return false;
+    setSaving(true);
+    setRenameFailed(false);
+    const result = await setComputerName(computerId, checked.value === defaultLabel ? null : checked.value);
+    setSaving(false);
+    if (!result.ok) setRenameFailed(true);
+    return result.ok;
+  }
+  return (
+    <ComputerDetailView {...view} name={details.name}
+      failure={renameFailed ? "Couldn't rename this computer. Try again." : view.failure}
+      {...(details.renamable ? { rename: { onSave: rename, busy: saving } } : { renameUnavailable: "Names can't be changed on this computer yet." })} />
+  );
+}
+
 function OwnedComputerRow({
   computer,
   now,
   failure,
   onOpen,
+  action,
 }: {
   computer: OwnedComputerSummary;
   now: Date;
   failure: string | null;
   onOpen: () => void;
+  action?: ReactNode;
 }) {
   const platform = ownedComputerPlatformLabel(computer);
+  // t14m (a): the identity-store name is the one display name; the machine record's name is only its default.
+  const { name } = useComputerIdentityDetails(`computer:${computer.runtimeSlot}`, computer.name);
   return (
     <li className="mx-computers__row">
       <div className="mx-computers__main">
-        <span className="mx-computers__mark" aria-hidden="true"><Server size={16} strokeWidth={1.75} /></span>
+        {/* Figma section 89: the computer's mark, as the sidebar shows it, and the way to change it. */}
+        <ComputerIdentityMarkButton computerId={`computer:${computer.runtimeSlot}`} name={name} />
         <div className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-medium">{computer.name}</span>
+          <span className="block truncate text-sm font-medium">{name}</span>
           <p className="mt-1 truncate text-xs opacity-70">
             {ownedComputerLastSeenLabel(computer.lastSeenAt, now)}{platform ? ` · ${platform}` : ""}
           </p>
         </div>
         <div className="mx-computers__row-actions">
+          {action}
           <ComputerStatusPill status={pillStatus(computer.status)} />
-          <IconButton icon={ChevronRight} label={`Open ${computer.name}`} onClick={onOpen} />
+          <IconButton icon={ChevronRight} label={`Open ${name}`} onClick={onOpen} />
         </div>
       </div>
       {failure ? <p role="alert" className="mx-computers__failure">{failure}</p> : null}

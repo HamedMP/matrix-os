@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CanonicalProviderCatalogSchema } from "@matrix-os/contracts";
 import type { ChatState } from "../../shell/src/hooks/useChatState";
+import { MasterChatsChromeProvider, requestChatAction } from "@matrix-os/ui";
 
 const flag = vi.hoisted(() => ({ value: true as boolean | null }));
 vi.mock("@clerk/nextjs", () => ({ useOrganization: () => ({ organization: null }), useAuth: () => ({ userId: null, sessionId: null }) }));
@@ -118,7 +119,7 @@ describe("Web Studio Chat tab surface (Figma 3b.2)", () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(catalog())));
     render(<WebChatTabSurface chat={chatState()} active visible computerLabel="Main computer" />);
     const row = await screen.findByTestId("composer-context-row");
-    await waitFor(() => expect(within(row).getByRole("button", { name: /Permission mode/ })).toHaveTextContent("Supervised"));
+    await waitFor(() => expect(within(row).getByRole("button", { name: /Permission mode/ })).toHaveTextContent("Ask before commands"));
     expect(within(row).getByText("Main computer")).toBeInTheDocument();
     const toolbar = document.querySelector<HTMLElement>('[data-slot="prompt-input-toolbar"]')!;
     expect(within(toolbar).queryByRole("button", { name: /Permission mode/ })).toBeNull();
@@ -168,6 +169,32 @@ describe("Web Studio Chat tab surface (Figma 3b.2)", () => {
       fireEvent.keyDown(editor, { key: "Enter" });
       await waitFor(() => expect(chat.renameConversation).toHaveBeenCalledWith("chat_tab", "Ship sprint", expect.any(Function)));
       await waitFor(() => expect(within(screen.getByTestId("host-title")).queryByRole("textbox")).toBeNull());
+    });
+
+    // Figma 5.1: the global master chat's thread starts with "Sees" and the host's counts.
+    // Fault: the row was missing from the thread, or shown on an ordinary chat.
+    it("heads the global master chat's thread with the Sees row, and no other chat's", () => {
+      const value = { rows: [{ chatId: "chat_tab", scope: "global" as const, title: "Matrix · global", scopeLabel: "Master chat · sees every computer and project" }],
+        sees: { computers: 2, projects: 3 }, openScope: vi.fn() };
+      const view = render(<MasterChatsChromeProvider value={value}><FakeChromeHost calls={[]}><WebChatTabSurface chat={openChat()} active visible /></FakeChromeHost></MasterChatsChromeProvider>);
+      const thread = view.container.querySelector<HTMLElement>("[data-chat-thread]")!;
+      const sees = within(thread).getByRole("group", { name: "Master chat sees" });
+      expect(sees).toHaveTextContent("Sees2 computers3 projects");
+      expect(thread.firstElementChild).toBe(sees);
+      view.rerender(<MasterChatsChromeProvider value={value}><FakeChromeHost calls={[]}><WebChatTabSurface chat={openChat({ sessionId: "chat_other" })} active visible /></FakeChromeHost></MasterChatsChromeProvider>);
+      expect(screen.queryByRole("group", { name: "Master chat sees" })).toBeNull();
+    });
+
+    // Studio row menu Rename (Figma L10.1) opens the chat and asks its header title for the editor.
+    // Fault: Rename from the sidebar opened the chat but no editor, or edited another chat's title.
+    it("starts the title editor when the row menu asked to rename this chat, and only this chat", async () => {
+      requestChatAction("chat_elsewhere", "rename");
+      const first = render(<FakeChromeHost calls={[]}><WebChatTabSurface chat={openChat()} active visible /></FakeChromeHost>);
+      expect(within(screen.getByTestId("host-title")).getByRole("button", { name: "Rename Plan sprint" })).toBeInTheDocument();
+      first.unmount();
+      requestChatAction("chat_tab", "rename");
+      render(<FakeChromeHost calls={[]}><WebChatTabSurface chat={openChat()} active visible /></FakeChromeHost>);
+      expect(await within(screen.getByTestId("host-title")).findByRole("textbox", { name: "Rename Plan sprint" })).toHaveValue("Plan sprint");
     });
 
     it("puts sharing, the inspector toggle and Offline in the host's right actions", () => {

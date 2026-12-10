@@ -82,5 +82,5 @@ export default function ChatImportSection() {
     }, [runtimeSlot, authGeneration, userId]);
     if (!connected)
         return <p>Connect to your Matrix computer to import a Chat.</p>;
-    return <ChatImportPanel key={`${userId ?? "signed-out"}:${runtimeSlot}:${authGeneration}`} native={native} sourcesV2={sourcesV2} chatgptUpload={chatgptUpload} deviceLabel={navigator.platform.startsWith("Mac") ? "this Mac" : "this computer"} onOpenChat={(chatId, title) => useTabs.getState().openTab({ kind: "chat", title, chatId, chatView: "conversation", closable: false })}/>;
+    return <ChatImportPanel key={`${userId ?? "signed-out"}:${runtimeSlot}:${authGeneration}`} native={native} sourcesV2={sourcesV2} chatgptUpload={chatgptUpload} deviceLabel={navigator.platform.startsWith("Mac") ? "this computer" : "this computer"} onOpenChat={(chatId, title) => useTabs.getState().openTab({ kind: "chat", title, chatId, chatView: "conversation", closable: false })}/>;
 }

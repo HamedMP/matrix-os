@@ -105,6 +105,7 @@ import { createNativeAppChatNavigationBroker, registerNativeAppChatCompletionIpc
 import { configureDesktopIdentity } from "./desktop-identity";
 import { resolveDesktopChannelIdentity } from "../shared/channel-identity";
 import { registerSharedAppDeepLinkIpc } from "./shared-app-deep-link";
+import { registerOpenFolderDeepLinkIpc } from "./open-folder-deep-link";
 import { createDesktopDeepLinkRouter } from "./deep-links/router";
 import { launcherLinkPath, retargetLauncherLink } from "./installed-apps/launcher-command";
 import { installInstalledApps } from "./installed-apps/wiring";
@@ -242,6 +243,13 @@ const deepLinks = createDesktopDeepLinkRouter({
     const win = mainWindow;
     if (!win || win.isDestroyed()) return false;
     sendEvent("deeplink:shared-app", link);
+    return true;
+  },
+  // ENG-758 `matrix open`: the renderer shows the folder in Files (or says why it can't).
+  sendOpenFolderLink: (link) => {
+    const win = mainWindow;
+    if (!win || win.isDestroyed()) return false;
+    sendEvent("deeplink:open-folder", link);
     return true;
   },
 });
@@ -425,6 +433,8 @@ if (!gotLock) {
         loadProfile: () => store.get("profile"),
         saveProfile: (profile) => store.set("profile", profile),
         clearProfile: () => store.delete("profile"),
+        // t22n P2: the computer keeps refusing a sign-in the platform accepts; the renderer offers 'Sign in again'.
+        onSessionRejected: () => sendEvent("auth:session-rejected", {}),
         onAuthChanged: (status) => {
           installedApps?.authChanged(status);
           resetRoutedBrowser(ws9Router);
@@ -874,6 +884,10 @@ if (!gotLock) {
         isMainWindowSender: (event) => senderRole(windowSenders, event) === "main",
         take: () => deepLinks.sharedApps.take(),
       });
+      registerOpenFolderDeepLinkIpc(ipcMain, {
+        isMainWindowSender: (event) => senderRole(windowSenders, event) === "main",
+        take: () => deepLinks.openFolders.take(),
+      });
       registerDesktopNotificationIpc(ipcMain, {
         isMainWindowSender: event => senderRole(windowSenders, event) === "main",
         setView: desktopNotifications.setView,
@@ -1027,6 +1041,7 @@ if (!gotLock) {
         // A reloaded or crashed renderer must take held org links again before they are sent.
         const resetRendererLinks = () => {
           deepLinks.sharedApps.rendererReset();
+          deepLinks.openFolders.rendererReset();
           notificationLinks.rendererReset();
           desktopNotifications.clearView();
         };

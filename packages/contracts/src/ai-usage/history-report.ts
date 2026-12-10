@@ -1,4 +1,4 @@
-import { estimateUsageUsd, shiftUsageDay, usageDayFormatter } from "./summary.js";
+import { addCostByType, addUsageEvent, priceUsageEvent, recordUsageSpeed, shiftUsageDay, usageDayFormatter } from "./summary.js";
 import type {
   UsageAgent,
   UsageEvent,
@@ -60,17 +60,6 @@ const totals = (): UsageTotals => ({
   estimatedUsd: null,
   unpriced: 0,
 });
-function add(t: UsageTotals, e: UsageEvent) {
-  t.input += e.input;
-  t.cachedInput += e.cachedInput;
-  t.cacheWrite += e.cacheWrite;
-  t.output += e.output;
-  t.tokens += e.input + e.cachedInput + e.cacheWrite + e.output;
-  t.requests++;
-  const p = estimateUsageUsd(e);
-  if (p === null) t.unpriced++;
-  else t.estimatedUsd = (t.estimatedUsd ?? 0) + p;
-}
 /** Receives canonical events grouped by agent/session. Memory scales with reporting days/models, never event count. */
 export function createHistoryReports(
   oldest: string | null,
@@ -139,6 +128,8 @@ export function createHistoryReports(
     push(e: UsageEvent) {
       const day = dayOf(e.timestamp);
       if (day < first || day > endDay) outside++;
+      const priced = priceUsageEvent(e);
+      const price = priced?.totalUsd ?? null;
       for (const state of states) {
         const { report } = state;
         if (
@@ -149,8 +140,10 @@ export function createHistoryReports(
           continue;
         const bucket = state.byDay.get(day);
         if (!bucket) continue;
-        add(report.summary, e);
-        add(bucket, e);
+        addUsageEvent(report.summary, e, price);
+        recordUsageSpeed(report.summary, e, price);
+        if (priced) addCostByType(report.summary, priced.costByType);
+        addUsageEvent(bucket, e, price);
         const key = `${e.agent}:${e.model}`;
         let model = state.models.get(key);
         if (!model) {
@@ -160,7 +153,7 @@ export function createHistoryReports(
           state.models.set(key, model);
           report.summary.models.push(model);
         }
-        add(model, e);
+        addUsageEvent(model, e, price);
         const session = `${e.agent}:${e.session}`;
         if (state.lastSession !== session) {
           report.summary.sessions++;

@@ -5,23 +5,23 @@ import { ScrollView, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 
 import { MBanner } from "@/components/m/Banner";
-import { MEmptyState } from "@/components/m/EmptyState";
-import { AddIcon } from "@/components/m/icons";
+import { phoneOfflineView } from "@matrix-os/contracts/mobile";
+import { OwnComputerChoice } from "@/components/studio/OwnComputerChoice";
+import { usePhoneOffline } from "@/lib/use-phone-offline";
+import { AddIcon, CloseIcon, SearchIcon } from "@/components/m/icons";
 import { MNavBar } from "@/components/m/NavBar";
 import { MToast } from "@/components/m/Toast";
 import { ComputerStrip } from "@/components/studio/ComputerStrip";
-import { NewSessionSheet, type NewSessionKind } from "@/components/studio/NewSessionSheet";
-import { Chip, ConfirmDialog, ItemRowSkeletons } from "@/components/ui";
-import { useCanonicalChatSession } from "@/lib/canonical-chat-session-context";
-import { useMobileClient } from "@/lib/client";
+import { NewSessionSheet } from "@/components/studio/NewSessionSheet";
+import { Chip, ConfirmDialog, ItemRowSkeletons, TextField } from "@/components/ui";
 import { mTokens } from "@/lib/m-tokens";
 import { studioSubtitle, type StudioComputer, type StudioSession } from "@/lib/studio/model";
 import { useStudioSelection } from "@/lib/studio/selection";
-import { allSessions, filterCounts, filterLabel, groupSessions, type SessionFilter } from "@/lib/studio/sessions";
+import { allSessions, filterCounts, filterLabel, filterSummaryStates, groupSessions, type SessionFilter } from "@/lib/studio/sessions";
 import { sessionHref } from "@/lib/studio/session-routes";
 import { studioStorageScope, useSessionActions } from "@/lib/studio/use-session-actions";
 import type { StudioComputersState } from "@/lib/studio/use-studio-computers";
-import { twoWordShellSessionName } from "@/lib/shell-session-names";
+import { useNewSession } from "@/lib/studio/use-new-session";
 import { SessionList } from "@/components/studio/SessionList";
 
 /** Ticks so "as of" labels age without new data. */
@@ -51,20 +51,54 @@ export interface StudioScreenProps {
   data: StudioComputersState;
 }
 
+/** M2.1 nav bar: Search and + on top; `query` is null while search is closed. */
+function StudioNavBar({ subtitle, query, onQuery, onNewSession }: {
+  subtitle: string | undefined;
+  query: string | null;
+  onQuery: (query: string | null) => void;
+  onNewSession: () => void;
+}) {
+  return (
+    <MNavBar
+      title="Studio"
+      subtitle={subtitle}
+      actions={[
+        query === null
+          ? { icon: SearchIcon, label: "Search sessions", onPress: () => onQuery("") }
+          : { icon: CloseIcon, label: "Close search", onPress: () => onQuery(null) },
+        { icon: AddIcon, label: "New session", onPress: onNewSession },
+      ]}
+    >
+      {query !== null ? (
+        <TextField
+          testID="studio-search"
+          accessibilityLabel="Search sessions"
+          placeholder="Search sessions"
+          value={query}
+          onChangeText={onQuery}
+          returnKeyType="search"
+          clearable
+        />
+      ) : null}
+    </MNavBar>
+  );
+}
+
 /** M2 Studio (`3215:294`, `3215:576`): computer strip, filters, and the sessions of every computer. */
 export function StudioScreen({ data }: StudioScreenProps) {
   const { userId } = useAuth();
   const router = useRouter();
-  const client = useMobileClient();
   const [selection, select] = useStudioSelection(userId);
   const [filter, setFilter] = useState<SessionFilter>("all");
   const [pages, setPages] = useState<Record<string, number>>({});
   const [refreshing, setRefreshing] = useState(false);
-  const [sheetOpen, setSheetOpen] = useState(false);
-  const [starting, setStarting] = useState(false);
-  const [startError, setStartError] = useState<string | null>(null);
+  /** M2.1 search: null while closed. */
+  const [query, setQuery] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ session: StudioSession; value: string } | null>(null);
-  const { startDraftChat } = useCanonicalChatSession();
+  const newSession = useNewSession({
+    labelOf: (computerId) => data.computers.find((c) => c.id === computerId)?.label ?? "this computer",
+    refresh: data.refresh,
+  });
   const actions = useSessionActions(userId, {
     isOffline: (computerId) => data.connection?.[computerId] === "offline" || data.connection?.[computerId] === "reconnecting",
     labelOf: (computerId) => data.computers.find((c) => c.id === computerId)?.label ?? "your computer",
@@ -78,13 +112,20 @@ export function StudioScreen({ data }: StudioScreenProps) {
   }, [connectedKey, replayOffline]);
   const now = useMinuteClock();
   const showSkeleton = useDelayedFlag(data.loading, mTokens.skeletonDelayMs);
+  // M2.12: with the phone offline, keep the last known state and say how old it is.
+  const phoneOffline = usePhoneOffline();
+  const lastUpdateAt = Object.values(data.states).reduce<number | null>((latest, state) => (
+    state?.kind === "ok" && (latest === null || state.summary.asOf > latest) ? state.summary.asOf : latest
+  ), null);
+  const offlineView = phoneOffline ? phoneOfflineView(lastUpdateAt, now) : null;
 
   const effectiveSelection = selection === "all" || data.computers.some((c) => c.id === selection) ? selection : "all";
   const computersById = useMemo(() => Object.fromEntries(data.computers.map((c) => [c.id, c])) as Record<string, StudioComputer>, [data.computers]);
+  const states = query ? filterSummaryStates(data.states, query) : data.states;
   // Counts follow the visible rows: archived sessions are hidden, so they are not counted.
-  const counts = filterCounts(allSessions(data.states).filter((s) =>
+  const counts = filterCounts(allSessions(states).filter((s) =>
     (effectiveSelection === "all" || s.computerId === effectiveSelection) && !actions.prefs.archived.has(`${s.computerId}/${s.id}`)));
-  const sections = groupSessions({ computers: data.computers, states: data.states, selection: effectiveSelection, filter, prefs: actions.prefs, pages, connection: data.connection });
+  const sections = groupSessions({ computers: data.computers, states, selection: effectiveSelection, filter, prefs: actions.prefs, pages, connection: data.connection });
 
   const refresh = async () => {
     setRefreshing(true);
@@ -95,43 +136,20 @@ export function StudioScreen({ data }: StudioScreenProps) {
     }
   };
 
-  const start = async (kind: NewSessionKind, computerId: string) => {
-    if (kind === "chat") {
-      setSheetOpen(false);
-      // A new session is a new conversation, never the chat that was open last.
-      startDraftChat();
-      router.push("/(drawer)" as never);
-      return;
-    }
-    if (kind === "agent") {
-      // swarm-stub: agents.spawn({ target: "tab" }) from WS-4; today's agent flow until it lands.
-      setSheetOpen(false);
-      router.push("/agents/new" as never);
-      return;
-    }
-    setStarting(true);
-    setStartError(null);
-    try {
-      const sessionId = await client.computer(computerId).terminals.create(twoWordShellSessionName());
-      setSheetOpen(false);
-      await data.refresh();
-      router.push(sessionHref(computerId, sessionId) as never);
-    } catch (error: unknown) {
-      console.warn("[studio] new terminal failed", error instanceof Error ? error.name : typeof error);
-      setStartError("Couldn't start a terminal. Try again.");
-    } finally {
-      setStarting(false);
-    }
-  };
-
   const header = (
     <View>
-      <MNavBar
-        title="Studio"
-        subtitle={data.loading ? undefined : studioSubtitle(data.totals)}
-        actions={[{ icon: AddIcon, label: "New session", onPress: () => setSheetOpen(true) }]}
+      <StudioNavBar
+        subtitle={offlineView ? offlineView.subtitle : data.loading ? undefined : studioSubtitle(data.totals)}
+        query={query}
+        onQuery={setQuery}
+        onNewSession={newSession.show}
       />
-      {data.failed ? (
+      {offlineView ? (
+        <View style={styles.inset}>
+          <MBanner testID="studio-phone-offline" tone="info" message={offlineView.banner} actionLabel="Retry" onAction={() => void data.refresh()} />
+        </View>
+      ) : null}
+      {data.failed && !offlineView ? (
         <View style={styles.inset}>
           <MBanner testID="studio-error" tone="error" message="Couldn't load your computers." actionLabel="Retry" onAction={() => void data.refresh()} />
         </View>
@@ -150,12 +168,9 @@ export function StudioScreen({ data }: StudioScreenProps) {
     </View>
   );
 
+  // M1.5: own compute first; a Matrix cloud computer is not offered (Hamed, 2026-12-09).
   const empty = !data.loading && data.computers.length === 0 && !data.failed ? (
-    <MEmptyState
-      testID="studio-empty"
-      title="Add a computer"
-      description="Pair a Mac or start your free Matrix computer to run agents here."
-    />
+    <OwnComputerChoice onAddComputer={() => router.push("/(studio)/(tabs)/more/settings/pair" as never)} />
   ) : null;
 
   return (
@@ -178,18 +193,20 @@ export function StudioScreen({ data }: StudioScreenProps) {
         onShowMore={(key) => setPages((current) => ({ ...current, [key]: (current[key] ?? 1) + 1 }))}
         onOpenComputer={(computerId) => select(computerId)}
         empty={empty}
+        now={now}
+        offline={phoneOffline ? { lastUpdateAt } : undefined}
       />
       {actions.toast ? (
         <MToast testID="studio-toast" message={actions.toast.message} tone={actions.toast.tone} onUndo={actions.toast.undo} />
       ) : null}
       <NewSessionSheet
-        visible={sheetOpen}
+        visible={newSession.open}
         computers={data.computers}
         defaultComputerId={effectiveSelection === "all" ? null : effectiveSelection}
-        busy={starting}
-        error={startError}
-        onClose={() => setSheetOpen(false)}
-        onStart={(kind, computerId) => void start(kind, computerId)}
+        busy={newSession.busy}
+        error={newSession.error}
+        onClose={newSession.close}
+        onStart={(choice) => void newSession.start(choice)}
       />
       <ConfirmDialog
         visible={renaming !== null}

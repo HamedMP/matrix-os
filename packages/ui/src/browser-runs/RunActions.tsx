@@ -4,7 +4,7 @@ import { Button } from "../Button.js";
 import { RUN_ACTION_LABELS, runActionWeight, type RunCardAction } from "./run-copy.js";
 
 const ACTION_ICONS: Partial<Record<RunCardAction, LucideIcon>> = {
-  watch: Eye, take_control: Keyboard, stop: Square, hand_back: Play, retry: RotateCw, open: ExternalLink, steps: List,
+  watch: Eye, take_control: Keyboard, open_window: ExternalLink, stop: Square, hand_back: Play, retry: RotateCw, open: ExternalLink, steps: List,
 };
 
 export interface RunActionButtonsProps {
@@ -28,12 +28,15 @@ export function RunActionButtons({ run, actions, busy, pressed, labels, primary,
         const Icon = ACTION_ICONS[action];
         const weight = primary === undefined ? runActionWeight(run.state, action, index) : action === primary ? "primary" : "ghost";
         const isPressed = pressed === action;
+        const label = labels?.[action] ?? RUN_ACTION_LABELS[action];
         return (
           <Button key={action} tone="studio" size="sm" variant={isPressed ? "outline" : weight} disabled={busy}
+            data-action={action} data-has-icon={Icon ? "true" : undefined}
             data-pressed={isPressed ? "true" : undefined} aria-pressed={pressed ? isPressed : undefined}
+            title={label}
             onClick={() => onAction(action, run)}>
             {Icon ? <Icon aria-hidden strokeWidth={1.75} /> : null}
-            {labels?.[action] ?? RUN_ACTION_LABELS[action]}
+            <span className="bu-btn-label">{label}</span>
           </Button>
         );
       })}

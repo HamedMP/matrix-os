@@ -42,6 +42,7 @@ import type {
   CodingAgentProviderEventPublisher,
 } from "./provider-adapter.js";
 import { hasNativeHarnessAuth } from "./native-harness-auth.js";
+import { openCodeExecutablePresent, openCodeOwnerDisabled } from "../ai-providers/opencode-discovery-policy.js";
 
 const DEFAULT_KILL_GRACE_MS = 2_000;
 const PROBE_TIMEOUT_MS = 5_000;
@@ -257,6 +258,25 @@ function eventBase(threadId: string, now: () => Date, nextEventId: () => string)
   return { eventId: nextEventId(), threadId, occurredAt: now().toISOString() };
 }
 
+const MAX_TOOL_TIME_AGE_MS = 24 * 60 * 60 * 1000;
+const MAX_TOOL_CLOCK_SKEW_MS = 5_000;
+
+/**
+ * OpenCode reports a tool once it finished, with `state.time` {start, end} in epoch ms. Use them so Chat can show
+ * how long the step took; anything that cannot be this run's tool (not numbers, reversed, from the future, more
+ * than a day old) falls back to the receipt time.
+ */
+function openCodeToolTimes(state: Record<string, unknown>, now: () => Date): { started: () => Date; ended: () => Date } {
+  const time = state.time && typeof state.time === "object" ? state.time as Record<string, unknown> : {};
+  const { start, end } = time;
+  const nowMs = now().getTime();
+  if (typeof start !== "number" || typeof end !== "number" || !Number.isFinite(start) || !Number.isFinite(end)
+    || start > end || end > nowMs + MAX_TOOL_CLOCK_SKEW_MS || start < nowMs - MAX_TOOL_TIME_AGE_MS) {
+    return { started: now, ended: now };
+  }
+  return { started: () => new Date(start), ended: () => new Date(end) };
+}
+
 function statusEvent(
   threadId: string,
   status: "running" | "completed" | "aborted",
@@ -383,21 +403,22 @@ function collectLine(input: {
         ? "The tool could not complete."
         : "Tool finished.";
     const output = rawOutput.slice(0, MAX_EVENT_TEXT_CHARS);
+    const times = openCodeToolTimes(state, input.now);
     input.events.push(
       AgentThreadEventSchema.parse({
-        ...eventBase(input.threadId, input.now, input.nextEventId),
+        ...eventBase(input.threadId, times.started, input.nextEventId),
         type: "tool.started",
         toolCallId,
         ...activity,
       }),
       AgentThreadEventSchema.parse({
-        ...eventBase(input.threadId, input.now, input.nextEventId),
+        ...eventBase(input.threadId, times.ended, input.nextEventId),
         type: "tool.output",
         toolCallId,
         text: output,
         ...(rawOutput.length > output.length ? { truncated: true } : {}),
       }),
-      AgentThreadEventSchema.parse({ ...eventBase(input.threadId, input.now, input.nextEventId), type: "tool.completed", toolCallId, outcome: state.status === "error" ? "failed" : "success" }),
+      AgentThreadEventSchema.parse({ ...eventBase(input.threadId, times.ended, input.nextEventId), type: "tool.completed", toolCallId, outcome: state.status === "error" ? "failed" : "success" }),
     );
   }
   return { sessionId };
@@ -739,12 +760,13 @@ export function createOpenCodeCodingAgentProvider(
     async getSummary({ now }) {
       let installed = false;
       try {
-        await runCommand(command, ["--version"], {
-          cwd: options.homePath,
-          timeout: PROBE_TIMEOUT_MS,
-          env: buildPiChildEnvironment({ ...options.env, HOME: options.homePath }),
-        });
-        installed = true;
+        const env = buildPiChildEnvironment({ ...options.env, HOME: options.homePath });
+        if (await openCodeOwnerDisabled(options.homePath)) {
+          installed = await openCodeExecutablePresent(command, env.PATH ?? process.env.PATH ?? "");
+        } else {
+          await runCommand(command, ["--version"], { cwd: options.homePath, timeout: PROBE_TIMEOUT_MS, env });
+          installed = true;
+        }
       }
       catch (error: unknown) { logCodingAgentWarning("OpenCode binary probe failed", error); }
       const authenticated = installed && await hasNativeHarnessAuth(options.homePath, "opencode");
