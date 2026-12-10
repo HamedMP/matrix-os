@@ -20,7 +20,7 @@ import { useWindowManager } from "@/hooks/useWindowManager";
 import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { WebTabSurface } from "./WebTabSurfaces";
 import { useWarmTerminalTabs } from "./use-warm-terminal-tabs";
-import { WebAppsPage } from "./WebAppsPage";
+import { WEB_APPS_PATH, WEB_APPS_TITLE, WebAppsActionsContext, type WebAppsActions } from "./WebAppsTab";
 import { Settings, isSettingsSectionId } from "@/components/Settings";
 import { settingsSectionForPage } from "@/components/settings/settings-page-ids";
 import { useSettingsNavigation } from "@/hooks/useSettingsNavigation";
@@ -86,7 +86,6 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const [search, setSearch] = useState("");
   const [sheetOpen, setSheetOpen] = useState(false);
   const [openedTerminal, setOpenedTerminal] = useState<string | null>(null);
-  const [page, setPage] = useState<"apps" | null>(null);
   // Figma 3g.1: with the Studio v2 Settings frame, Settings takes over the sidebar and main pane (no window).
   const settingsFrameOn = useStudioLifecycleEnabled();
   const mobileViewport = useMobileViewport();
@@ -183,8 +182,16 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const activeMeta = tabSurfaceMeta(activeWindow ? webWindowRef(activeWindow.path, COMPUTER_ID) : null);
   const activeRail = activeMeta.railId;
   useFollowTabRail(activeId, activeRail, railPane.select, (id) => !railCustomize?.prefs.hidden.includes(id));
+  // Leaving a rail-bound tab (Apps) for a tab with no rail hands the sidebar back to Studio, unless the owner
+  // has since picked another rail.
+  const leftRail = useRef<string | null>(null);
+  useEffect(() => {
+    const left = leftRail.current;
+    leftRail.current = activeRail;
+    if (left && !activeRail && railPane.activeId === left) railPane.select("studio");
+  }, [activeId, activeRail]); // eslint-disable-line react-hooks/exhaustive-deps -- runs on activation only, like useFollowTabRail
   // A full-page surface (Figma 4.3 Agents): no computer sidebar and no tab strip while its window is active.
-  const pageActive = activeMeta.page && page === null && !settingsTakeover;
+  const pageActive = activeMeta.page && !settingsTakeover;
   const lastAppWindow = useRef<string | null>(null);
   useEffect(() => { if (activeId && !activeMeta.page) lastAppWindow.current = activeId; }, [activeId, activeMeta.page]);
   const isPageWindow = (path: string) => tabSurfaceMeta(webWindowRef(path, COMPUTER_ID)).page;
@@ -217,17 +224,17 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   );
   const health = fleetHealth([{ id: COMPUTER_ID, label: COMPUTER_LABEL, connection: chip.connection }], true);
 
-  // Opening or activating a tab closes a full page over it, so the requested tab is visible.
-  // Opening or activating a tab here also leaves Settings. A focus change alone does not: window focus syncs
+  // Opening or activating a tab here leaves Settings. A focus change alone does not: window focus syncs
   // from the owner's other devices, and Settings must not close under them.
-  const openBehind = useCallback((name: string, path: string) => { setPage(null); useWindowManager.getState().openWindow(name, path, 0); }, []);
+  const openBehind = useCallback((name: string, path: string) => { useWindowManager.getState().openWindow(name, path, 0); }, []);
   const open = useCallback((name: string, path: string) => { setSettingsOpen(false); openBehind(name, path); }, [openBehind, setSettingsOpen]);
-  const activate = (id: string) => { setPage(null); setSettingsOpen(false); useWindowManager.getState().restoreAndFocusWindow(id); };
-  // Any other focus change (palette focusing an open app, a notification, a deep link) also uncovers the tab.
-  useEffect(() => useWindowManager.subscribe((state, previous) => {
-    if (state.focusedWindowId !== previous.focusedWindowId && state.focusedWindowId) setPage(null);
-  }), []);
+  const activate = (id: string) => { setSettingsOpen(false); useWindowManager.getState().restoreAndFocusWindow(id); };
   const openMatrixChat = useCallback(() => open("Chat", "__chat__"), [open]);
+  // Figma 3b.8: the Apps tab opens a picked app as its own tab and keeps itself; Build an app opens Chat.
+  const appsActions = useMemo<WebAppsActions>(() => ({
+    openApp: (app) => openWebStudioApp(app.path, app.name, { openSettings, open }),
+    build: openMatrixChat,
+  }), [openSettings, open, openMatrixChat]);
   const openOnboardingChat = useCallback((chatId: string | null) => {
     if (chatId) chat?.switchConversation(chatId);
     openMatrixChat();
@@ -336,7 +343,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   }, []);
 
   const openRow = (row: SidebarRow) => {
-    if (row.type === "session") { setPage(null); setOpenedTerminal(row.session.id); openWebTerminalRef(row.session.id); }
+    if (row.type === "session") { setOpenedTerminal(row.session.id); openWebTerminalRef(row.session.id); }
     else if (row.type === "chat") { chat?.switchConversation(row.chat.id); open("Chat", "__chat__"); }
   };
   // 6.5: the last 3 active Terminal tabs stay attached so switching back is instant; the rest suspend.
@@ -404,12 +411,12 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         sidebarCollapsed={layout.sidebarCollapsed || pageActive}
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
         titlebar={<Titlebar signedIn agentSlot={<ShellRabbitMark part="talk" />} brand={viewMenu} sidebarCollapsed={layout.sidebarCollapsed} onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })} />}
-        rail={<Rail activeId={settingsTakeover ? "settings" : page ?? (pageActive && activeRail ? activeRail : railPane.activeId)} isFlagOn={shellFlagLookup} onSelect={(id) => {
+        rail={<Rail activeId={settingsTakeover ? "settings" : pageActive && activeRail ? activeRail : railPane.activeId} isFlagOn={shellFlagLookup} onSelect={(id) => {
           // Another rail item leaves a full page (4.3) for the tabs, so its sidebar pane is visible.
           if (pageActive && id !== activeRail && id !== "apps" && id !== "settings" && id !== "files") leavePage();
           railPane.select(id);
-          if (id === "apps") setPage((current) => (current === "apps" ? null : "apps"));
-          if (id === "studio") setPage(null);
+          // Figma 3b.8: Apps opens the Apps tab, or focuses it when it is already open (as on Electron).
+          if (id === "apps") open(WEB_APPS_TITLE, WEB_APPS_PATH);
           // Settings is a takeover: its rail button toggles it, and any other rail item leaves it.
           if (id === "settings") { if (settingsTakeover) setSettingsOpen(false); else openSettings(); }
           else if (settingsTakeover) setSettingsOpen(false);
@@ -434,11 +441,11 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         )}
         main={(
           <>
-            {page === "apps" ? <div className="st-page-overlay"><WebAppsPage onBack={() => setPage(null)} onBuild={() => { setPage(null); openMatrixChat(); }} onOpen={(app) => { openWebStudioApp(app.path, app.name, { openSettings, open }); setPage(null); }} /></div> : null}
             {settingsTakeover ? <div ref={setSettingsMainSlot} className="st-page-overlay st-settings-main" /> : null}
-            <div className="st-page-covered" inert={page !== null || settingsTakeover} aria-hidden={page !== null || settingsTakeover ? true : undefined}>
+            <div className="st-page-covered" inert={settingsTakeover} aria-hidden={settingsTakeover ? true : undefined}>
             {pageActive ? null : <TabBar tabs={studioTabs} activeId={activeId} onActivate={activate} onClose={close} onNew={newTerminal} newMenu={newMenu} />}
             <StudioPageBackContext.Provider value={backFromPage}>
+            <WebAppsActionsContext.Provider value={appsActions}>
             <StudioPaneChromeContext.Provider value={paneChrome}>
             <div className="st-tab-panels">
               {windows.length === 0 ? (
@@ -453,6 +460,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
               ))}
             </div>
             </StudioPaneChromeContext.Provider>
+            </WebAppsActionsContext.Provider>
             </StudioPageBackContext.Provider>
             </div>
           </>
