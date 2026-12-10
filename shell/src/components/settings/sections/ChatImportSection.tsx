@@ -18,8 +18,8 @@ export function ChatImportSection({ onOpenChat, studio = false }: {
         ? (signal: AbortSignal) => getShellMatrixClient().growth.availability.get({}, { signal, timeoutMs: 5_000 })
         : null, [gatewayUrl, userId, sessionId]);
     const sourcesV2 = useGrowthEnabled(readAvailability);
-    const transport = useMemo(() => createLocalChatHttpTransport({ baseUrl: gatewayUrl || window.location.origin, headers: () => ({}), credentials: "include" }), [gatewayUrl]);
+    const transport = useMemo(() => createLocalChatHttpTransport({ baseUrl: gatewayUrl, headers: () => ({}), credentials: "include" }), [gatewayUrl]);
     // Spec 2793 D2: ChatGPT exports upload straight to this computer's gateway.
-    const chatgptUpload = useMemo(() => sourcesV2 ? createFetchChatGptUploadTransport({ baseUrl: gatewayUrl || window.location.origin, credentials: "include" }) : undefined, [gatewayUrl, sourcesV2]);
+    const chatgptUpload = useMemo(() => sourcesV2 ? createFetchChatGptUploadTransport({ baseUrl: gatewayUrl, credentials: "include" }) : undefined, [gatewayUrl, sourcesV2]);
     return <div className={studio ? undefined : "p-6"}><ChatImportPanel key={gatewayUrl} transport={transport} sourcesV2={sourcesV2} chatgptUpload={chatgptUpload} hideTitle={studio} onOpenChat={onOpenChat ? (chatId) => onOpenChat(chatId) : undefined}/></div>;
 }
