@@ -110,7 +110,6 @@
     "packages/ui/src/brain-onboarding/onboarding-client.ts": 1,
     "packages/ui/src/terminal-appearance/appearance-client.ts": 2,
     "packages/ui/src/terminal-appearance/themes-client.ts": 4,
-    "shell/src/components/studio/WebStudio.tsx": 1,
     "shell/src/components/studio/WebViewHost.tsx": 1
   }
 }

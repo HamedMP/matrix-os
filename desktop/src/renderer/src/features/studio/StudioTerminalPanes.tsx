@@ -18,10 +18,9 @@ import { createComputerTab } from "../terminal-window/computer-terminals";
 import { localSessionName } from "../terminal-window/use-local-terminals";
 import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../../shared/local-terminals";
 import { invoke } from "../../lib/operator";
-import { useConnection } from "../../stores/connection";
-import { useShellSessions } from "../../stores/shell-sessions";
-import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../../stores/runtime-generation";
-import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
+import {
+  adoptStudioSession, captureRuntimeGeneration, createStudioSession, findStudioSession, isCurrentRuntimeGeneration, studioApi, useStudioPaneTrees,
+} from "../../lib/studio-terminal-host";
 
 const GAP_PX = 8;
 const EDGE_PX = GAP_PX / 2;
@@ -55,20 +54,20 @@ export async function startTerminalBeside(sessionName: string): Promise<string |
       return null;
     }
   }
-  const api = useConnection.getState().api;
+  const api = studioApi();
   if (!api) return null;
   const generation = captureRuntimeGeneration();
-  const source = useShellSessions.getState().sessions.find((candidate) => candidate.name === sessionName);
+  const source = findStudioSession(sessionName);
   try {
     // Herdr's workspace is herdr-core's, and a folder the list had to shorten is not guessed at.
     if (source?.cwd && source.workspaceId !== HERDR_TERMINAL_WORKSPACE_ID && source.cwd.length < MAX_FOLDER_LENGTH) {
       const name = await createComputerTab(api, "Terminal", { workspaceId: source.workspaceId, cwd: source.cwd });
       // A computer switch meanwhile: the terminal belongs to the previous computer's list.
       if (!isCurrentRuntimeGeneration(generation)) return null;
-      useShellSessions.getState().adoptCreatedSession(name);
+      adoptStudioSession(name);
       return name;
     }
-    return (await useShellSessions.getState().create(api))?.name ?? null;
+    return (await createStudioSession(api))?.name ?? null;
   } catch (error: unknown) {
     console.warn("[studio] pane terminal failed:", error instanceof Error ? error.name : "UnknownError");
     return null;

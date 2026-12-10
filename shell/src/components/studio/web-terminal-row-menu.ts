@@ -3,14 +3,13 @@
 import { Columns2, Pencil, PanelTopOpen, Square, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { registerTerminalPinMenu, registerSidebarRowMenu, sidebarRowMenus, sessionStatus, type RowMenuContext, type SessionSummaryLike } from "@matrix-os/ui/studio";
-import { getGatewayUrl } from "@/lib/gateway";
+import { studioTerminalTabRequest as tabRequest } from "@/lib/studio-terminal-host";
 import { openWebTerminalBeside, openWebTerminalRef } from "./use-web-studio-terminals";
 import { deleteWebTerminal, useWebEndTerminalRequest } from "./web-end-terminal";
 
 /** Raised by the row menu's Rename; Web Studio opens the terminal's header field (same path as F2). */
 export const WEB_TERMINAL_RENAME_EVENT = "matrix:studio-terminal-rename";
 
-const API_TIMEOUT_MS = 10_000;
 let sessions: readonly SessionSummaryLike[] = [];
 let currentComputerId = "computer:primary";
 let onChanged: () => void = () => undefined;
@@ -28,20 +27,6 @@ let liveAgentOf: (name: string) => string | null = () => null;
 
 const sessionOf = (ctx: RowMenuContext) => (ctx.computerId === currentComputerId ? sessions.find((session) => session.name === ctx.id) : undefined);
 const running = (session: SessionSummaryLike | undefined) => Boolean(session && ["working", "needs-you"].includes(sessionStatus(session)));
-
-async function tabRequest(terminalRef: string, suffix: string, method: "POST" | "DELETE" | "PATCH", body?: object): Promise<boolean> {
-  const [workspaceId, tabId] = terminalRef.split(":");
-  if (!workspaceId || !tabId) return false;
-  try {
-    const response = await fetch(`${getGatewayUrl()}/api/terminal/workspaces/${encodeURIComponent(workspaceId)}/tabs/${encodeURIComponent(tabId)}${suffix}`, {
-      method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : method === "POST" ? "{}" : undefined, signal: AbortSignal.timeout(API_TIMEOUT_MS),
-    });
-    return response.ok;
-  } catch (error: unknown) {
-    console.warn("[studio] terminal request failed:", error instanceof Error ? error.name : "UnknownError");
-    return false;
-  }
-}
 
 /**
  * Figma L10.2 on Web: Open in new tab, Open to the side (a split beside the focused pane), Rename, Stop agent (while an agent works or waits), Delete (a running
