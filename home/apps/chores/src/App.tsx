@@ -25,6 +25,16 @@ function assignment(rows: readonly Row[], id: string): ChoreAssignment | null {
   return row && (row.assignee === null || typeof row.assignee === "string") ? { id, assignee: row.assignee } : null;
 }
 
+async function hasAtomicSwap(db: ReturnType<typeof appDb>): Promise<boolean> {
+  if (!db?.acceptChoreSwap || !db.personalWritesAvailable) return false;
+  try {
+    return (await db.personalWritesAvailable()) === true;
+  } catch (failure: unknown) {
+    console.warn("[chores] swap availability check failed:", errorText(failure));
+    return false;
+  }
+}
+
 export default function App() {
   const today = useMemo(() => todayLocal(), []);
   const week = useMemo(() => weekDays(today), [today]);
@@ -59,13 +69,9 @@ export default function App() {
   }, [reload]);
 
   useEffect(() => {
-    const db = appDb();
-    if (!db?.acceptChoreSwap || !db.personalWritesAvailable) return;
     let active = true;
-    void db.personalWritesAvailable().then(available => {
+    void hasAtomicSwap(appDb()).then(available => {
       if (active) setSwapAvailable(available);
-    }).catch((failure: unknown) => {
-      console.warn("[chores] swap availability check failed:", errorText(failure));
     });
     return () => { active = false; };
   }, []);
@@ -107,6 +113,11 @@ export default function App() {
     const db = appDb();
     if (!swapAvailable || !db || !swapDraft?.a || !swapDraft.b || swapDraft.a === swapDraft.b) return;
     void run(async () => {
+      if (!(await hasAtomicSwap(db))) {
+        setSwapAvailable(false);
+        setSwapDraft(null);
+        return;
+      }
       await db.insert(SWAPS, { chore_id: swapDraft.a, with_chore_id: swapDraft.b, status: "requested", requested_by: ME });
       setSwapDraft(null);
     });
