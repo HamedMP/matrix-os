@@ -55,6 +55,9 @@ import { SideChatRepository } from "../chat/side-chat-repository.js";
 import { generateSideChatText } from "../chat/side-chat-generation.js";
 import type { MatrixFundedCredentialProvider } from "../funded-ai-credential-manager.js";
 import { registerOwnerCollaborationRoutes } from "../startup/collaboration.js";
+import type { AppOsTerminal } from "../app-os/dispatch.js";
+import { registerResumeFactsOperation } from "../chat/resume-facts.js";
+import { ChatResumeFactsRepository } from "../chat/resume-facts-repository.js";
 
 export interface CollaborationChatRouteOptions {
   app: Hono;
@@ -85,6 +88,8 @@ export interface CollaborationChatRouteOptions {
   listGmailAccounts?: (ownerId: string) => Promise<readonly GmailAccountRow[]>;
   botServices?: BotServices;
   chatUsage?: ChatUsageRuntime;
+  /** The canonical terminal runtime, read by Copy resume command for a pane's incarnation. */
+  terminal?: AppOsTerminal | null;
 }
 
 export function registerCollaborationChatRoutes(options: CollaborationChatRouteOptions): { close(): Promise<void> } {
@@ -214,5 +219,10 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
     canAccessUpstreamPreference: (c) => Boolean(options.runtimeOwnerId) && requireRequestPrincipal(c).userId === options.runtimeOwnerId,
     getPrincipal: (c) => requireRequestPrincipal(c),
   }));
-  return localImports;
+  // Registered after the public API binds (server.ts order), which clears handlers when it unbinds.
+  const unregisterResumeFacts = registerResumeFactsOperation({
+    homePath, ownerIds: options.runtimeOwnerIds, terminal: options.terminal ?? null, executionRoots: canonicalChatExecutionRoots,
+    chats: chatRepository ? new ChatResumeFactsRepository(chatRepository.kysely) : null,
+  });
+  return { close: async () => { unregisterResumeFacts(); await localImports.close(); } };
 }
