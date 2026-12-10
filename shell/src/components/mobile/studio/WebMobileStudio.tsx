@@ -85,7 +85,9 @@ function useBottomChrome(tabBarShown: boolean) {
     if (!tabBarShown) return;
     const root = document.documentElement;
     root.style.setProperty("--mx-bottom-chrome", BOTTOM_CHROME);
-    return () => root.style.removeProperty("--mx-bottom-chrome");
+    return () => {
+      root.style.removeProperty("--mx-bottom-chrome");
+    };
   }, [tabBarShown]);
 }
 
