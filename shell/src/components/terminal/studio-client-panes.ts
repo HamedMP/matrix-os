@@ -79,6 +79,13 @@ interface StudioClientPanesOptions {
   focusedPaneId?: string | null;
 }
 
+/** A split started a terminal: lists of this computer's terminals refresh now, so the new pane gets its name. */
+export const STUDIO_TERMINAL_CREATED_EVENT = "matrix:studio-terminal-created";
+
+export function announceStudioTerminalCreated(): void {
+  window.dispatchEvent(new Event(STUDIO_TERMINAL_CREATED_EVENT));
+}
+
 /** L10.2 "Open to the side": show a terminal beside the focused pane of the Studio Terminal tab `targetId`. */
 export const STUDIO_OPEN_BESIDE_EVENT = "matrix:studio-terminal-open-beside";
 
@@ -134,6 +141,7 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
         void startPaneTerminal(leaf).then((sessionId) => {
           splitting.current = false;
           if (!sessionId) { toast.error("Couldn't start a terminal for the new pane. Try again."); return; }
+          announceStudioTerminalCreated();
           // Other pane changes may have landed while the terminal started: split the tree as it is now.
           const now = tabOf();
           if (!now) return;

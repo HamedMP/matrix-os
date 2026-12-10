@@ -1,8 +1,8 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { dispatchStudioOpenBeside } from "@/components/terminal/studio-client-panes";
-import { useCallback } from "react";
+import { dispatchStudioOpenBeside, STUDIO_TERMINAL_CREATED_EVENT } from "@/components/terminal/studio-client-panes";
+import { useCallback, useEffect } from "react";
 import { getGatewayUrl } from "@/lib/gateway";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { enqueueExistingTerminalRef } from "@/lib/provider-terminal-session";
@@ -29,6 +29,13 @@ export function useWebStudioTerminals() {
     refetchIntervalInBackground: false,
     retry: 1,
   });
+  // A split's new terminal: refresh now so its pane header and sidebar row get the name (not the 5 s poll).
+  const refetchSessions = sessions.refetch;
+  useEffect(() => {
+    const onCreated = () => { void refetchSessions(); };
+    window.addEventListener(STUDIO_TERMINAL_CREATED_EVENT, onCreated);
+    return () => window.removeEventListener(STUDIO_TERMINAL_CREATED_EVENT, onCreated);
+  }, [refetchSessions]);
   const projects = useQuery({
     queryKey: ["web-studio-projects", getGatewayUrl()],
     queryFn: async () => webProjects(await readGatewayJson("/api/workspace/projects")),
