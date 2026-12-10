@@ -1,15 +1,19 @@
 import { Globe } from "lucide-react";
-import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
+import { ACTIVE_BROWSER_RUN_STATES, type BrowserRun } from "@matrix-os/contracts/browser-runs";
 import type { SettingsPageProps } from "../settings/registry.js";
 import { EmptyState } from "../studio/shell/EmptyState.js";
 import type { RightPanelContext } from "../studio/registry/registries.js";
+import { useSectionResource } from "../studio-section/use-section-resource.js";
 import { AgentAccessSettings } from "./AgentAccessSettings.js";
 import { BrowserSettingsTabs } from "./BrowserSettingsTabs.js";
 import { AgentBrowserPanel } from "./AgentBrowserPanel.js";
-import { BrowserRunsView } from "./BrowserRunsView.js";
+import { BrowserRunsView, type BrowserRunsViewProps } from "./BrowserRunsView.js";
 import { ChatBrowserRuns, type ChatBrowserRunsProps } from "./ChatBrowserRuns.js";
 import { useBrowserRunsClient } from "./default-client.js";
+import { normalizeBrowserComputerId } from "./format.js";
+import { hasActiveRun } from "./run-copy.js";
 import { useBrowserRunNavigation } from "./run-navigation.js";
+import { BROWSER_RUNS_REFRESH_MS, useLiveRefresh, useRefreshHealth } from "./use-live-refresh.js";
 
 // Each surface is keyed by the client version and its scope (chat, computer): a host binding or unbinding
 // the client, or a switch of chat or computer, remounts it, so it never shows the previous scope's runs or
@@ -34,12 +38,70 @@ export function AgentBrowserTab({ context }: { context: RightPanelContext }) {
   );
 }
 
-/** The `__browser-runs__` surface on every host. */
-export function BrowserRunsSurface() {
+export interface BrowserRunsSurfaceProps {
+  /** Omit the outer SectionPage header when embedded inside Agents › Running (Figma 84.15). */
+  embedded?: boolean;
+  /** Optional computer filter (raw runtime slots like "primary" normalize to "computer:primary"). */
+  computerId?: string | null;
+  /** Restrict tiles and selected aside to active (non-terminal) runs. */
+  activeOnly?: boolean;
+  refreshMs?: BrowserRunsViewProps["refreshMs"];
+}
+
+/** The `__browser-runs__` surface on every host (and embedded inside Agents › Running). */
+export function BrowserRunsSurface({ embedded, computerId, activeOnly, refreshMs }: BrowserRunsSurfaceProps = {}) {
   const { client, version } = useBrowserRunsClient();
   const navigation = useBrowserRunNavigation();
+  const scopedComputerId = normalizeBrowserComputerId(computerId);
   if (!client) return <BrowserRunsUnavailable />;
-  return <BrowserRunsView key={version} client={client} onOpenRunWindow={navigation.openRunWindow} />;
+  return (
+    <BrowserRunsView key={`${version}:${scopedComputerId ?? "all"}`} client={client} computerId={scopedComputerId} embedded={embedded}
+      activeOnly={activeOnly} onOpenRunWindow={navigation.openRunWindow} refreshMs={refreshMs} />
+  );
+}
+
+export interface BrowserRunsCount {
+  total: number;
+  active: number;
+  browsing: number;
+  queued: number;
+  needsYou: number;
+  ready: boolean;
+}
+
+const EMPTY_BROWSER_RUNS_COUNT: BrowserRunsCount = { total: 0, active: 0, browsing: 0, queued: 0, needsYou: 0, ready: false };
+
+export interface BrowserRunsCountOptions {
+  /** Optional computer filter (raw runtime slots like "primary" normalize to "computer:primary"). */
+  computerId?: string | null;
+  refreshMs?: number;
+}
+
+/**
+ * Live browser run counts from the bound client for Agents › Running's "Browsers N" chip (Figma 84.15).
+ * Scoped to the same optional `computerId` as `BrowserRunsSurface`.
+ */
+export function useBrowserRunsCount(options?: number | BrowserRunsCountOptions): BrowserRunsCount {
+  const refreshMs = typeof options === "number" ? options : (options?.refreshMs ?? BROWSER_RUNS_REFRESH_MS);
+  const scopedComputerId = typeof options === "number" ? undefined : normalizeBrowserComputerId(options?.computerId);
+  const { client, version } = useBrowserRunsClient();
+  const resource = useSectionResource(
+    async (signal) => (client ? client.list({ ...(scopedComputerId ? { computerId: scopedComputerId } : {}), limit: 100 }, { signal }) : null),
+    client ? `count:${version}:${scopedComputerId ?? "all"}` : "count:unbound",
+  );
+  const health = useRefreshHealth(client ? resource.status : "ready", refreshMs);
+  const rawList = client ? (resource.data?.runs ?? []) : [];
+  const list = scopedComputerId ? rawList.filter((run) => run.computerId === scopedComputerId) : rawList;
+  useLiveRefresh(Boolean(client) && (hasActiveRun(list) || health.failing), resource.reload, health.intervalMs);
+  if (!client || !resource.data) return EMPTY_BROWSER_RUNS_COUNT;
+  return {
+    total: list.length,
+    active: list.filter((run) => ACTIVE_BROWSER_RUN_STATES.includes(run.state)).length,
+    browsing: list.filter((run) => run.state === "browsing").length,
+    queued: list.filter((run) => run.state === "queued").length,
+    needsYou: list.filter((run) => run.state === "waiting_approval" || run.state === "handoff").length,
+    ready: true,
+  };
 }
 
 /** Settings › Browser (Agent access) for every computer. */

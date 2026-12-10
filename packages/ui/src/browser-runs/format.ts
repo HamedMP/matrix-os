@@ -1,4 +1,5 @@
 import type { BrowserAgentAccess, BrowserPreapprovalGroup, BrowserRun, BrowserRunStep, RoutineBrowserPreapproval } from "@matrix-os/contracts/browser-runs";
+import { STUDIO_LOCAL_COMPUTER_ID, STUDIO_SLOT_PATTERN, studioComputerIdForSlot } from "@matrix-os/contracts/studio";
 import type { ComputerRunGroup } from "./run-copy.js";
 
 /** Strips the scheme for display: "united.com/en/us/fsr/choose-flights". */
@@ -37,17 +38,53 @@ export function cursorLabel(run: BrowserRun, steps: readonly BrowserRunStep[]): 
   return `${run.actorLabel} ${/(ed|s)$/.test(verb) ? verb : `${verb}s`} ${target}`;
 }
 
+/**
+ * Normalizes a computer filter id across Studio surfaces: raw runtime slots ("primary") map to
+ * "computer:primary", while "all" / blank means unfiltered.
+ */
+export function normalizeBrowserComputerId(computerId: string | null | undefined): string | undefined {
+  const trimmed = computerId?.trim();
+  if (!trimmed || trimmed === "all") return undefined;
+  if (trimmed === STUDIO_LOCAL_COMPUTER_ID || trimmed.startsWith("computer:") || trimmed.startsWith("ssh:")) {
+    return trimmed;
+  }
+  if (trimmed.length <= 32 && STUDIO_SLOT_PATTERN.test(trimmed)) {
+    return studioComputerIdForSlot(trimmed);
+  }
+  return trimmed;
+}
+
+/**
+ * Display label for a computer's plan or hardware (Figma 84.15 & 84.16): replaces generic "cloud"
+ * with the plan name matching its window cap (Free = 1, Starter = 2, Builder = 4+) while keeping
+ * explicit plan or machine labels unchanged.
+ */
+export function computerKindLabel(row: Pick<BrowserAgentAccess, "computerKind" | "windowCap">): string | null {
+  const raw = row.computerKind?.trim();
+  if (!raw) return null;
+  const lower = raw.toLowerCase();
+  if (lower === "cloud") {
+    if (row.windowCap >= 4) return "Builder";
+    if (row.windowCap >= 2) return "Starter";
+    return "Free";
+  }
+  if (lower === "this_mac") return "This Mac";
+  return raw;
+}
+
 /** "2 of 2 browser windows · Starter" from the computer's agent access, else the live count. */
 export function groupCapacityLine(group: ComputerRunGroup, access: BrowserAgentAccess | undefined): string {
   if (!access) return `${group.live.filter((run) => run.state !== "done").length} browsing`;
-  const kind = access.computerKind ? ` · ${access.computerKind}` : "";
+  const label = computerKindLabel(access);
+  const kind = label ? ` · ${label}` : "";
   return `${access.windowsInUse} of ${access.windowCap} browser windows${kind}`;
 }
 
 /** "Starter · 2/2 windows · 1 queued", "Your machine (8 GB) · 1 window · offline". */
 export function computerAccessLine(row: BrowserAgentAccess): string {
   const parts: string[] = [];
-  if (row.computerKind) parts.push(row.computerKind);
+  const label = computerKindLabel(row);
+  if (label) parts.push(label);
   const plural = row.windowCap === 1 ? "window" : "windows";
   parts.push(row.windowsInUse > 0 ? `${row.windowsInUse}/${row.windowCap} ${plural}` : `${row.windowCap} ${plural}`);
   if (row.online === false) parts.push("offline");

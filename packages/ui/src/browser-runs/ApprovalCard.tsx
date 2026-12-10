@@ -68,7 +68,10 @@ export function ApprovalCard({ approval, computerName, busy, onDecide, onTakeCon
       <div className="bu-details">
         <span className="bu-thumb-lg" aria-hidden />
         <dl className="bu-fields">
-          <div className="bu-fields-where"><Globe aria-hidden strokeWidth={1.75} />{approval.page ? `${approval.page} · ${approval.origin}` : approval.origin}</div>
+          <div className="bu-fields-where">
+            <Globe aria-hidden strokeWidth={1.75} />
+            <span className="bu-fields-where-text">{approval.page ? `${approval.page} · ${approval.origin}` : approval.origin}</span>
+          </div>
           {keyedFields(fields).map(({ key, field }) => (
             <div key={key} className="bu-field">
               <dt>{field.label}</dt>
