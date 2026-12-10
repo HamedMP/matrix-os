@@ -16,8 +16,10 @@ export function ComputerIdentityEditor() {
   if (!editing) return null;
   const identity = computerIdentityStore.resolve([editing.computerId], snapshot).get(editing.computerId);
   if (!identity) return null;
-  const defaultLabel = snapshot.known.get(editing.computerId) ?? editing.computerId;
-  const shownName = computerIdentityStore.nameOf(editing.computerId, defaultLabel, snapshot);
+  const label = snapshot.known.get(editing.computerId) ?? editing.computerId;
+  const shownName = computerIdentityStore.nameOf(editing.computerId, label, snapshot);
+  // The name it would show without the owner's: typing it back clears the stored name.
+  const defaultLabel = computerIdentityStore.defaultNameOf(editing.computerId, label, snapshot);
   const close = () => { setError(null); computerIdentityStore.close(); };
   const done = async (choice: ComputerIdentityPickerChoice | null, draftName: string) => {
     setBusy(true);

@@ -8,9 +8,9 @@ import {
   computerIdentityStore, ComputerIdentityEditor, useComputerIdentityState, useComputerIdentitySync, type ComputerIdentityClient,
   useSidebarCollapsed,
   scopeNewMenu,
-  useSidebarThenBy, withNativeFolders, type InlineCreateModeId, type InlineCreatePlace,
+  useSidebarThenBy, terminalFolderNow, withEventFolders, withNativeFolders, type InlineCreateModeId, type InlineCreatePlace,
   buildInboxModel, isStudioInboxRef, openStudioInbox, StudioInboxContext, type StudioInboxHost,
-  renameComputerFromSidebar, sidebarComputerNameChips, useNamedSidebarSources, withSidebarComputerNames,
+  renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
 } from "@matrix-os/ui/studio";
 import { desktopInlineCreateModes } from "./desktop-inline-create-modes";
 import { createWs5ChatClient, MasterChatsChromeProvider, useMasterChatsChrome } from "@matrix-os/ui";
@@ -322,6 +322,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const unnamedSidebarSources = useMemo(() => ({ computers: sidebarComputers, agents: sidebarAgents, now: Date.now() }), [sidebarComputers, sidebarAgents]);
   // Hamed 15:3x: the owner's computer names (identity store) for every sidebar row and the Inbox.
   const sidebarSources = useNamedSidebarSources(unnamedSidebarSources);
+  // The owner's theme for the rename chips (Settings › Computers picks it; plants until then).
+  const { theme: computerNameTheme } = useComputerNameTheme();
   const sidebarTreeComputers = useMemo(() => withSidebarComputerNames(computers, sidebarSources.computers), [computers, sidebarSources]);
   const sidebar = useMemo(() => buildSidebarModel({ ...sidebarConfig, thenBy: sidebarThenBy }, sidebarSources, { collapsed, filter: search }),
     [sidebarConfig, sidebarThenBy, sidebarSources, collapsed, search]);
@@ -473,7 +475,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                     const pane = presenceOf(terminal);
                     const session = data.namedSessions.find((candidate) => candidate.name === terminal);
                     const view = tabViews.find((candidate) => candidate.id === tab.id);
-                    return { title: session?.title || session?.name || "Terminal", cwd: session?.cwd, computer: view?.computer, program: pane?.program, agent: pane?.agent, status: pane?.status, activity: pane?.activity, kind: pane?.kind };
+                    // Where it is NOW: WS-1's live folder from the events stream for this incarnation, else its start folder.
+                    const [live] = session ? withEventFolders([session], eventTabs) : [];
+                    return { title: session?.title || session?.name || "Terminal", cwd: terminalFolderNow(live) ?? undefined, computer: view?.computer, program: pane?.program, agent: pane?.agent, status: pane?.status, activity: pane?.activity, kind: pane?.kind };
                   }}
                   title={data.namedSessions.find((session) => session.name === tab.sessionName)?.title || tab.title}
                   renameRequest={terminalKeys.tabId === tab.id ? terminalKeys.rename : undefined}
@@ -551,7 +555,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             // Hamed 2026-12-10: rename a terminal inline in the sidebar.
             onRenameSession={(row, name) => { void renameStudioSession(row.session.id, name).then((ok) => { if (!ok) toast.error("Couldn't rename this terminal. Try again."); }); }}
             onRenameComputer={(computerId, name) => { void renameComputerFromSidebar(computerId, name, { notify: (message) => toast.error(message), defaultLabel: sidebarSources.computers.find((computer) => computer.id === computerId)?.defaultLabel }); }}
-            computerNameChips={(computerId) => sidebarComputerNameChips(sidebarSources.computers, computerId)}
+            computerNameChips={(computerId) => sidebarComputerNameChips(sidebarSources.computers, computerId, computerNameTheme)}
             onNew={newTerminal}
             onNewInComputer={(id) => { void openNewStudioTerminal(id); }}
             // Hamed 2026-12-09: the computer "+" opens the New… menu; its New terminal, New folder and From a Git URL target that computer.

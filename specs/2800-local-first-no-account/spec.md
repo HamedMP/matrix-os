@@ -81,7 +81,7 @@ The local computer is the **same TypeScript gateway** every Matrix computer runs
 
 One owner Postgres, embedded. Hamed asked for PGlite: Postgres compiled to WASM, the same Kysely dialect and migrations; the gateway already runs ~184 test files on `kysely-pglite`. The constitution says "Kysely/Postgres only; never add alternative embedded databases": PGlite is Postgres but it is embedded, so D1 needs an explicit decision and a constitution note. Alternative: native Postgres bundled and supervised by matrix-node (2798 §3.4), which needs an installer.
 
-**Spike before D1 is final:** PGlite is one connection in one process (migration CLIs, sync agents must go through the gateway); behaviour after a hard kill mid-write; every extension the migrations use; whether a WASM heap cap is enforceable; first-boot time for all migrations against the health states.
+**Phase 0 spike result (fid-team, 2026-12-10; receipt `studio-v2-swarm/testruns/fid-team-2800-pglite-spike/README.md`):** D1 holds **only with PGlite ≥ 0.6.1**. The repo pins 0.4.1, which hangs at 100% CPU on reopen (even after a clean close) once the data passes about 20k rows / 70 MB; periodic `CHECKPOINT` does not help. 0.6.1 (allowed by the 7-day release-age rule) wrote 80k rows in 1.6 s and reopened in 0.26 s, and reopened with every committed row after 4 SIGKILLs mid-write at 2–4 GB. On-disk boot of the core owner schema: 4.3 s fresh (113 tables, only the built-in `plpgsql` extension), 2.5 s reopen, 43 MB. Watch item: process RSS 0.85–1.2 GB with PGlite and the gateway modules loaded (measure in the real gateway; set the WASM heap cap if enforceable). One connection in one process: migration CLIs and sync agents go through the gateway.
 
 ## 5. Web
 
@@ -156,7 +156,13 @@ Resources: one gateway and one herdr-core; PGlite memory capped if the spike sho
 - **D6 RunAsNode fuse:** on for v1, revisited when matrix-node bundles its own Node runtime and gateway.
 - **D7 Harness home without a grant:** as agreed with WS-15 (section 4.3).
 - **D8 Enrollment approval at linking:** explicit "Link this computer" confirmation (WS-15).
-- **D9 Files root for This computer:** the user's real home (`~`), excluding `~/.ssh`, keychains (`~/Library/Keychains` on macOS, the Secret Service/kwallet stores on Linux), `MATRIX_HOME` (`<home>` from section 4.1) and matrix-node's config/state. Enforced server-side in the gateway's path resolution for every file route (read, write, list, search, upload, share), not only hidden in the UI; a request into an excluded path is refused like any path outside the root.
+- **D9 Files root for This computer:** the user's real home (`~`) on macOS and Linux, set by the launcher as `MATRIX_FILES_ROOT` (resolved from the OS account database). Windows keeps Files in `MATRIX_HOME` for now, until path aliases (8.3 names, trailing dots, streams) are canonicalised. Enforced server-side by WS-9 (`packages/gateway/src/files-root.ts`, 83a7e5c3db) for every file route, not only hidden in the UI. Hidden from Files, with every descendant, compared ignoring case by both the given and the resolved spelling:
+  - Every OS: `.ssh`, `.gnupg`, `.password-store`, `.netrc`, `.aws`, `.config/gcloud`, `.kube`, `.docker/config.json`, `.config/matrix-node`, `.local/state/matrix-node`, `.local/share/matrix-node`, and `MATRIX_HOME` itself.
+  - macOS: all of `Library` (keychains, browser profiles, app data) for v1.
+  - Linux: `.local/share/keyrings`, `.mozilla`, `.config/google-chrome`, `.config/chromium`, `.config/BraveSoftware`, `.config/microsoft-edge`.
+  - Plus `MATRIX_FILES_EXCLUDE` (absolute paths, at most 64, can only add): the launcher passes matrix-node's relocated folders here.
+  - Hamed decided `~/.ssh`, keychains, `MATRIX_HOME` and the node's state; the rest are matrix-node's and WS-9's recommendation.
+  - Behaviour: listings omit these paths; reads, writes, moves and copies into them, and moving or deleting an ancestor of one, are refused (403, "Files doesn't show this folder"). Trash, versions, tags, recents, file jobs and search fail closed (503) until Files keeps their state in `MATRIX_HOME` (WS-9 Part B).
 
 ## 12. Ownership and phases
 

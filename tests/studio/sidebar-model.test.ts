@@ -45,7 +45,8 @@ const CHATS: SidebarChatSource[] = [
 ];
 const SOURCES: SidebarSources = { computers: [MAIN, BUILD], chats: CHATS, now: NOW };
 
-const config = (patch: Partial<SidebarModelConfig> = {}): SidebarConfig => ({ ...DEFAULT_SIDEBAR_CONFIG, ...patch } as SidebarConfig);
+// Pinned to the slice-1b Idle 3d+ zone until fid-shell retires it for settle-into-Done (idleShelfDays now defaults to 7).
+const config = (patch: Partial<SidebarModelConfig> = {}): SidebarConfig => ({ ...DEFAULT_SIDEBAR_CONFIG, idleShelfDays: 3, ...patch } as SidebarConfig);
 const describeRow = (row: SidebarRow): string => {
   const pad = "  ".repeat(row.depth);
   switch (row.type) {
@@ -71,7 +72,7 @@ const lines = (cfg: SidebarConfig, sources: SidebarSources = SOURCES, state = {}
 
 describe("lenses with Then by: Status", () => {
   it("Space (default): one list, project spaces then Unsorted, shelves in order, empty shelves skipped, idle zone closed", () => {
-    expect(lines(DEFAULT_SIDEBAR_CONFIG)).toEqual([
+    expect(lines(config())).toEqual([
       "zone Live",
       "group factory",
       "  shelf Working 2",
@@ -186,13 +187,13 @@ describe("lenses with Then by: Status", () => {
     expect(sidebarStatusShelf("working").shelf).toBe("working");
     expect(sidebarStatusShelf("offline").shelf).toBe("idle");
     expect(sidebarStatusShelf("done").shelf).toBe("done");
-    const deploy = rowsOf(DEFAULT_SIDEBAR_CONFIG).find((row) => row.key === "t:computer:build:tws_d:t2");
+    const deploy = rowsOf(config()).find((row) => row.key === "t:computer:build:tws_d:t2");
     expect(deploy).toMatchObject({ failed: true });
   });
 
   it("rows move between shelves as their status changes (recompute)", () => {
     const changed: SidebarComputerSource = { ...BUILD, terminals: BUILD.terminals.map((t) => (t.id === "tws_d:t1" ? { ...t, status: "needs-you" as const } : t)) };
-    const rows = lines(DEFAULT_SIDEBAR_CONFIG, { ...SOURCES, computers: [MAIN, changed] });
+    const rows = lines(config(), { ...SOURCES, computers: [MAIN, changed] });
     const at = rows.indexOf("group deploy");
     expect(rows.slice(at, at + 4)).toEqual(["group deploy", "  shelf Needs you 2", "    terminal vercel-deploy", "    terminal deploy (failed)"]);
   });
@@ -211,7 +212,7 @@ describe("zones", () => {
   });
 
   it("a collapsed zone hides its rows; zones follow config sections; slice 1 section ids map to all three zones", () => {
-    expect(lines(DEFAULT_SIDEBAR_CONFIG, SOURCES, { collapsed: { "z:live": true } })).toEqual(["zone Live (collapsed)", "zone Idle 3d+ (collapsed)"]);
+    expect(lines(config(), SOURCES, { collapsed: { "z:live": true } })).toEqual(["zone Live (collapsed)", "zone Idle 3d+ (collapsed)"]);
     expect(lines(config({ sections: [{ kind: "live" }] })).at(-1)).not.toContain("Idle 3d+");
     expect(sidebarZones({ sections: [{ kind: "spaces" }, { kind: "scoped-list" }, { kind: "chats" }] })).toEqual([
       { zone: "pinned", collapsed: false }, { zone: "live", collapsed: false }, { zone: "idle", collapsed: true },
@@ -221,7 +222,7 @@ describe("zones", () => {
 
   it("an idle item that still runs or needs you never goes to the Idle zone", () => {
     const stale: SidebarComputerSource = { ...MAIN, terminals: [{ id: "w:busy", title: "busy", status: "working", projectId: "factory", updatedAt: ago(10 * DAY) }] };
-    expect(lines(DEFAULT_SIDEBAR_CONFIG, { computers: [stale], now: NOW })).toEqual(["zone Live", "group factory", "  shelf Working 1", "    terminal busy"]);
+    expect(lines(config(), { computers: [stale], now: NOW })).toEqual(["zone Live", "group factory", "  shelf Working 1", "    terminal busy"]);
   });
 
   it("search keeps groups whose name matches and filters items elsewhere", () => {
@@ -254,7 +255,7 @@ describe("span rules", () => {
   ];
 
   it("a swarm across computers stays nested under its coordinator, each row with its chip (Space lens)", () => {
-    const rows = lines(DEFAULT_SIDEBAR_CONFIG, { computers: [SWARM_MAIN, SWARM_BUILD], agents: AGENTS, now: NOW });
+    const rows = lines(config(), { computers: [SWARM_MAIN, SWARM_BUILD], agents: AGENTS, now: NOW });
     expect(rows).toEqual([
       "zone Live",
       "group factory · 2 computers",
@@ -314,15 +315,15 @@ describe("many chats", () => {
 
   it("Idle/Done preview 6 per shelf, then Show more in place, then 'N chats · Show all' for the scope", () => {
     const list = [...chats(9, "done", 10), ...chats(2, "working", 1, "w"), ...chats(1, "done", 8 * DAY, "old")];
-    const rows = lines(DEFAULT_SIDEBAR_CONFIG, sources(list));
+    const rows = lines(config(), sources(list));
     expect(rows).toEqual([
       "zone Live", "group factory",
       "  shelf Working 2", "    chat w0", "    chat w1",
       "  shelf Done 9", "    chat c0", "    chat c1", "    chat c2", "    chat c3", "    chat c4", "    chat c5", "    more +3",
     ]);
-    const more = rowsOf(DEFAULT_SIDEBAR_CONFIG, sources(list)).find((row) => row.type === "more")!;
+    const more = rowsOf(config(), sources(list)).find((row) => row.type === "more")!;
     expect(more.key).toBe("more:g:space:proj:factory|done");
-    const open = rowsOf(DEFAULT_SIDEBAR_CONFIG, sources(list), { collapsed: { [more.key]: true } });
+    const open = rowsOf(config(), sources(list), { collapsed: { [more.key]: true } });
     expect(open.map(describeRow).slice(-5)).toEqual(["    chat c6", "    chat c7", "    chat c8", "    more less", "    show-all 12"]);
     expect(open.at(-1)).toMatchObject({ type: "show-all", scope: { scopeKind: "space", scopeId: "proj:factory" } });
   });

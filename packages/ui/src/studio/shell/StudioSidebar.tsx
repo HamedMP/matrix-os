@@ -216,7 +216,8 @@ export function StudioSidebar(props: StudioSidebarProps) {
   // Computer identity (Figma section 89): the marks the tabs use (the owner's choice, else the default), shown only
   // with several computers. The sidebar publishes its computers so Settings, the computer page and the picker resolve
   // the same identities.
-  const known = computers.map((computer) => `${computer.id}\t${computer.label}`).join("\n");
+  // Each computer's DEVICE name (else its label): the store resolves the display names from them (Hamed 16:2x).
+  const known = computers.map((computer) => `${computer.id}\t${computer.deviceName ?? computer.label}`).join("\n");
   useEffect(() => {
     computerIdentityStore.setKnown(known ? known.split("\n").map((line) => { const [id, name] = line.split("\t"); return { id: id!, name: name ?? id! }; }) : []);
   }, [known]);

@@ -51,8 +51,8 @@ function useSidebar(accountId: string | null, getClient: () => UiConfigSdkClient
 }
 
 describe("sidebar config through the ui-config source", () => {
-  it("defaults are the contract's: Space, Then by Status, zones Pinned/Live/Idle, Idle after 3 days", () => {
-    expect(DEFAULT_SIDEBAR_CONFIG).toMatchObject({ groupBy: "space", thenBy: "status", idleShelfDays: 3, pins: [] });
+  it("defaults are the contract's: Space, Then by Status, zones Pinned/Live/Idle, settle after 7 idle days", () => {
+    expect(DEFAULT_SIDEBAR_CONFIG).toMatchObject({ groupBy: "space", thenBy: "status", idleShelfDays: 7, pins: [] });
     expect(sidebarZones(DEFAULT_SIDEBAR_CONFIG)).toEqual([{ zone: "pinned", collapsed: false }, { zone: "live", collapsed: false }, { zone: "idle", collapsed: true }]);
   });
 

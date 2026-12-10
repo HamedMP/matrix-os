@@ -2,10 +2,12 @@
 // registry metadata lives separately in system/projects; projects/<name> is
 // therefore an ordinary owner workspace and may be selected or created.
 import { createHash } from "node:crypto";
-import { lstat, mkdir, readdir, realpath, rm } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, rmdir } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { z } from "zod/v4";
-import { PROJECT_SLUG_REGEX } from "./project-manager.js";
+import { PROJECT_SLUG_REGEX } from "./project-registry.js";
+import { validateGitHubUrl } from "./github-project-clone.js";
+import { canonicalProjectFolder, eligibleFolderPath } from "./project-folder-path.js";
 import {
   containsDeniedFileApiPath,
   isDeniedFileApiPath,
@@ -222,8 +224,19 @@ export function createProjectFolders(options: { homePath: string }) {
     const fingerprint = createHash("sha256")
       .update(JSON.stringify({ name: input.name, parent: parent || "projects", ownerScope }))
       .digest("hex");
-    if (input.clientRequestId) {
-      const receipt = await readReceipt(input.clientRequestId);
+    return withFolderReceipt(input.clientRequestId, ownerScope, fingerprint, () =>
+      !parent || parent === "projects" ? createRegistryFolder(input.name) : createNestedFolder(input.name, parent)
+    );
+  }
+
+  async function withFolderReceipt(
+    clientRequestId: string | undefined,
+    ownerScope: OwnerScope,
+    fingerprint: string,
+    create: () => Promise<Result<{ path: string; cleanup?: () => Promise<void> }> | Failure>,
+  ): Promise<Result<{ path: string }> | Failure> {
+    if (clientRequestId) {
+      const receipt = await readReceipt(clientRequestId);
       if (receipt) {
         if (receipt.fingerprint !== fingerprint) {
           return failure(409, "request_conflict", "Folder request conflicts with an earlier request");
@@ -231,42 +244,108 @@ export function createProjectFolders(options: { homePath: string }) {
         if (await receiptTargetExists(receipt.path)) {
           return { ok: true, status: 200, path: receipt.path };
         }
-        await rm(receiptPath(input.clientRequestId), { force: true });
+        await rm(receiptPath(clientRequestId), { force: true });
       }
       // Preserve an existing replay receipt even when the store is at its
       // cap; reserve room only for a genuinely new receipt.
       await pruneReceipts();
     }
 
-    const result = !parent || parent === "projects"
-      ? await createRegistryFolder(input.name)
-      : await createNestedFolder(input.name, parent);
+    const result = await create();
     if (!result.ok) {
-      if (input.clientRequestId && result.error.code === "folder_conflict") {
-        const reconciled = await reconcileReceipt(input.clientRequestId, fingerprint);
+      if (clientRequestId && result.error.code === "folder_conflict") {
+        const reconciled = await reconcileReceipt(clientRequestId, fingerprint);
         if (reconciled) return reconciled;
       }
       return result;
     }
-    if (!input.clientRequestId) return result;
+    if (!clientRequestId) return result;
 
-    const published = await atomicCreateJson(receiptPath(input.clientRequestId), {
+    const published = await atomicCreateJson(receiptPath(clientRequestId), {
       fingerprint,
       path: result.path,
       ownerScope,
       createdAt: new Date().toISOString(),
     } satisfies FolderRequestReceipt);
     if (published) return result;
-    const receipt = await readReceipt(input.clientRequestId);
+    const receipt = await readReceipt(clientRequestId);
     if (receipt?.fingerprint === fingerprint && receipt.path === result.path) {
       return { ok: true, status: 200, path: receipt.path };
     }
     const createdTarget = resolveWithinHome(homePath, result.path);
-    if (createdTarget) await rm(createdTarget, { recursive: true, force: true });
+    if (createdTarget && result.cleanup) await result.cleanup();
+    else if (createdTarget) await rm(createdTarget, { recursive: true, force: true });
     return failure(409, "request_conflict", "Folder request conflicts with an earlier request");
   }
 
+  async function cloneFolder(
+    input: { url: string; parentFolder: string; name: string; clientRequestId: string; ownerScope: OwnerScope },
+    clone: (url: string, destination: string, cwd: string) => Promise<void>,
+  ): Promise<Result<{ path: string }> | Failure> {
+    const repo = validateGitHubUrl(input.url);
+    if (!repo.ok) return failure(400, repo.code, repo.message);
+    if (!PROJECT_SLUG_REGEX.test(input.name)) {
+      return failure(400, "invalid_folder_name", "Folder name is invalid");
+    }
+    const parent = await canonicalProjectFolder(homePath, input.parentFolder, input.parentFolder === "");
+    if (!parent || !eligibleFolderPath(parent.home, join(parent.directory, input.name))) {
+      return failure(400, "invalid_parent", "Parent folder is invalid");
+    }
+    const path = [parent.path, input.name].filter(Boolean).join("/");
+    const fingerprint = createHash("sha256")
+      .update(JSON.stringify({ kind: "clone", repository: repo.htmlUrl, path, ownerScope: input.ownerScope }))
+      .digest("hex");
+    return withProjectLock(`folder-request:${homePath}:${input.clientRequestId}`, () =>
+      withFolderReceipt(input.clientRequestId, input.ownerScope, fingerprint, async () => {
+        const target = join(parent.directory, input.name);
+        try {
+          await mkdir(target);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+            return failure(409, "folder_conflict", "A folder with that name already exists");
+          }
+          console.warn("[clone-folder] Failed to reserve destination", (error as Error).name);
+          return failure(502, "clone_failed", "Repository clone failed");
+        }
+        const reservation = await lstat(target);
+        const isCurrentTarget = async (identity: { dev: number; ino: number }) => {
+          try {
+            const current = await lstat(target);
+            return current.dev === identity.dev && current.ino === identity.ino;
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+            throw error;
+          }
+        };
+        let staging: string | undefined;
+        try {
+          staging = await mkdtemp(join(parent.directory, ".matrix-clone-"));
+          const checkout = join(staging, "checkout");
+          await clone(repo.htmlUrl, checkout, staging);
+          if (!await isCurrentTarget(reservation)) return failure(409, "folder_conflict", "The destination folder changed");
+          const checkoutIdentity = await lstat(checkout);
+          await rename(checkout, target);
+          return { ok: true, status: 201, path, cleanup: async () => {
+            if (await isCurrentTarget(checkoutIdentity)) await rm(target, { recursive: true, force: true });
+          } };
+        } catch (error) {
+          console.warn("[clone-folder] Clone failed", (error as Error).name);
+          return failure(502, "clone_failed", "Repository clone failed");
+        } finally {
+          if (staging) await rm(staging, { recursive: true, force: true });
+          if (await isCurrentTarget(reservation)) {
+            try { await rmdir(target); }
+            catch (error) {
+              if (!["ENOENT", "ENOTEMPTY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+            }
+          }
+        }
+      })
+    );
+  }
+
   return {
+    cloneFolder,
     async createFolder(input: CreateFolderInput): Promise<Result<{ path: string }> | Failure> {
       if (!input.clientRequestId || !ClientRequestIdSchema.safeParse(input.clientRequestId).success) {
         return createFolderUnlocked(input);

@@ -131,7 +131,9 @@ describe("keyboard review fixes", () => {
     const options = screen.getAllByRole("option");
     expect(new Set(options.map((o) => o.id)).size).toBe(options.length);
     fireEvent.keyDown(screen.getByRole("listbox", { name: "Computers" }), { key: "End" });
-    expect(document.activeElement).toHaveTextContent("host-one");
+    // The last computer (ssh:host-one) takes focus. Its label is the store's display name (Hamed 16:2x: a generic
+    // hostname shows a theme word), so the test follows the option, not its text.
+    expect(document.activeElement).toBe(screen.getAllByRole("option").at(-1));
     vi.unstubAllGlobals();
   });
 

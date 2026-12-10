@@ -299,6 +299,18 @@ function createComputerIdentityStore() {
       const names = resolvedNames(snapshot);
       return names.get(computerId) ?? computerDisplayName({ name: null, deviceName: fallback, machineId: key ?? computerId, theme: themeOf(snapshot), taken: [...names.values()] });
     },
+    /**
+     * The name a computer shows when the owner hasn't named it: the same rule as `nameOf`, ignoring its own stored name
+     * (other computers' names still count as taken). Equal to `nameOf` while it isn't renamed; Rename uses it so typing
+     * the default back clears the name.
+     */
+    defaultNameOf(computerId: string, fallback: string, snapshot: State = state): string {
+      const key = keyFor(computerId);
+      const names = resolvedNames(snapshot);
+      if (names.has(computerId) && !(key && snapshot.entries.get(key)?.name)) return names.get(computerId)!;
+      const taken = [...names].filter(([id]) => id !== computerId).map(([, name]) => name);
+      return computerDisplayName({ name: null, deviceName: snapshot.known.get(computerId) ?? fallback, machineId: key ?? computerId, theme: themeOf(snapshot), taken });
+    },
     /** The owner's theme for default computer names, changed against the revision read. */
     async setTheme(theme: ComputerNameTheme): Promise<ComputerIdentitySaveResult> {
       const client = getClient?.();
