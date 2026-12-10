@@ -198,6 +198,11 @@ export const TerminalRefSchema = z.object({
   workspaceId: TerminalWorkspaceIdSchema,
   tabId: TerminalTabIdSchema,
 }).strict();
+export const TerminalEndedTabRestartSchema = z.strictObject({
+  expectedIncarnation: z.string().regex(/^ti_[a-f0-9]{32}$/),
+  requestId: z.uuid(),
+});
+export type TerminalEndedTabRestart = z.infer<typeof TerminalEndedTabRestartSchema>;
 
 export type TerminalRef = z.infer<typeof TerminalRefSchema>;
 

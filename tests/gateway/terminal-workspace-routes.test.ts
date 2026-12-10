@@ -33,6 +33,29 @@ describe("terminal workspace gateway routes", () => {
     terminalOwnerIds: ["user_owner"],
   };
 
+  it("binds Restart to the ended ref and request ID on the owner's admitted computer", async () => {
+    const ref = { workspaceId: workspace.id, tabId: `tt_${"1".repeat(32)}` };
+    const input = { expectedIncarnation: `ti_${"2".repeat(32)}`, requestId: "e123c027-eaeb-414c-ae73-e66e10625983" };
+    const fresh = { id: `tt_${"3".repeat(32)}`, workspaceId: workspace.id, status: "running" };
+    const restartEndedTab = vi.fn(async () => fresh);
+    const mount = (preview = false) => new Hono().route("/api/terminal", createTerminalWorkspaceRoutes({
+      runtime: { listWorkspaces: async () => [workspace], restartEndedTab } as never,
+      ...ownerOptions,
+      ...(preview ? { getPrincipal: () => ({ userId: "user_viewer", source: "jwt" as const }), getPreviewTerminalOwner: () => "user_owner" } : {}),
+    }));
+    const path = `/api/terminal/workspaces/${ref.workspaceId}/tabs/${ref.tabId}/restart`;
+    const restart = (app: Hono, body: object) => app.request(path, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    expect((await restart(mount(true), input)).status).toBe(404);
+    expect((await restart(mount(), { ...input, cwd: "projects/other" })).status).toBe(400);
+    expect(restartEndedTab).not.toHaveBeenCalled();
+    const response = await restart(mount(), input);
+    expect(response.status).toBe(201);
+    expect(await response.json()).toEqual({ tab: fresh });
+    expect(restartEndedTab).toHaveBeenCalledExactlyOnceWith(ref, input);
+  });
+
   it("adds the matching live folder to owner opt-in listings while preserving launch data", async () => {
     const id = "tt_0123456789abcdef0123456789abcdef";
     const incarnation = `ti_${"1".repeat(32)}`;
