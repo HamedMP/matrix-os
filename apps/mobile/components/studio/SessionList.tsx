@@ -8,6 +8,7 @@ import { MSwipeActions } from "@/components/m/SwipeActions";
 import { PressableScale } from "@/components/ui";
 import { withRefreshTap } from "@/lib/haptics";
 import { mTokens } from "@/lib/m-tokens";
+import { offlineRowDetail } from "@matrix-os/contracts/mobile";
 import type { StudioComputer, StudioSession } from "@/lib/studio/model";
 import { computerLoadFailed, sessionKey, sessionKindLabel, type SessionPrefs, type SessionSection } from "@/lib/studio/sessions";
 
@@ -31,6 +32,8 @@ export interface SessionListProps {
   empty: ReactElement | null;
   /** Clock for each row's trailing time (M2.1). */
   now?: number;
+  /** M2.12: the phone is offline; rows say how old their status is, approvals wait. */
+  offline?: { lastUpdateAt: number | null };
 }
 
 function detailFor(session: StudioSession, computer: StudioComputer | undefined, withComputer: boolean): string | undefined {
@@ -75,7 +78,9 @@ export function SessionList(props: SessionListProps) {
               session={shown}
               pinned={pinned}
               dimmed={section.state === "offline" || section.state === "reconnecting"}
-              detail={detailFor(item, computersById[item.computerId], props.showComputerInDetail)}
+              detail={props.offline
+                ? offlineRowDetail(item, detailFor(item, computersById[item.computerId], props.showComputerInDetail) ?? "", props.offline.lastUpdateAt, props.now ?? Date.now())
+                : detailFor(item, computersById[item.computerId], props.showComputerInDetail)}
               now={props.now}
               onPress={() => props.onOpen(item)}
               onLongPress={() => props.onLongPress(item)}

@@ -25,6 +25,7 @@ export * from "./mobile-chat-memory.js";
 export * from "./mobile-session-agents.js";
 export * from "./mobile-races.js";
 export * from "./mobile-own-computer.js";
+export * from "./mobile-offline.js";
 export * from "./mobile-pairing.js";
 export * from "./mobile-rabbits-view.js";
 export * from "./mobile-inbox-segments.js";
@@ -876,7 +877,11 @@ export function studioSessionsFromWorkspaces(computerId: string, body: unknown):
       const tab = TerminalTabWireSchema.safeParse(rawTab);
       if (!tab.success || tab.data.accessScope === "chat") continue;
       const status = tab.data.status === "exited" ? "exited" : tab.data.status === "failed" || tab.data.status === "unavailable" ? "degraded" : "active";
-      const visual = tab.data.status === "idle" || status === "exited" ? "idle" : status === "degraded" ? "waiting" : "running";
+      // A plain shell's "running" only means its process is alive; without an agent it is
+      // usually sitting at a prompt, so it reads Idle rather than Working.
+      const visual = tab.data.status === "idle" || status === "exited" || (status === "active" && !tab.data.agent)
+        ? "idle"
+        : status === "degraded" ? "waiting" : "running";
       const updatedAt = tab.data.updatedAt === undefined ? Number.NaN : Date.parse(tab.data.updatedAt);
       sessions.push({
         ...(Number.isFinite(updatedAt) ? { lastActivityAt: updatedAt } : {}),

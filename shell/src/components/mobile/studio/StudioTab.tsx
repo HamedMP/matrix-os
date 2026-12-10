@@ -8,6 +8,8 @@ import {
   filterSummaryStates,
   groupSessions,
   allSessions,
+  offlineRowDetail,
+  phoneOfflineView,
   sessionKindLabel,
   studioSubtitle,
   type SessionSection,
@@ -23,6 +25,7 @@ import { AddGlyph, CloseGlyph, SearchGlyph } from "../m/icons";
 import { WebSessionRow } from "../m/SessionRow";
 import { useMobileShellStore, type WebMobileFilter } from "@/stores/mobile-shell-store";
 import type { WebMobileData } from "./use-web-mobile-data";
+import { WebOwnComputerChoice } from "./WebOwnComputerChoice";
 
 function allComputersStatus({ computers, states, totals }: WebMobileData) {
   // M2.1: the All card's dot carries the attention colour while anything runs or needs you.
@@ -37,12 +40,14 @@ const FILTERS: WebMobileFilter[] = ["all", "needs_you", "working", "done"];
 const NO_PREFS = { pinned: new Set<string>(), archived: new Set<string>() };
 
 /** M2 Studio on Web Mobile (`3215:294`): the same derivations as Native. */
-export function StudioTab({ data, now, onOpen, onNewSession }: {
+export function StudioTab({ data, now, onOpen, onNewSession, onAddComputer }: {
   data: WebMobileData;
   now: number;
   onOpen: (session: StudioSession) => void;
   /** "+" (M2.1): opens the New session sheet (M2.11). */
   onNewSession: () => void;
+  /** M1.5 with no computer: opens pairing (M19). */
+  onAddComputer: () => void;
 }) {
   const selection = useMobileShellStore((state) => state.selection);
   const filter = useMobileShellStore((state) => state.filter);
@@ -56,13 +61,26 @@ export function StudioTab({ data, now, onOpen, onNewSession }: {
   const counts = filterCounts(allSessions(states).filter((s) => effective === "all" || s.computerId === effective));
   const labelOf = (id: string) => data.computers.find((c) => c.id === id)?.label ?? "";
   const aggregate = allComputersStatus(data);
-  const subtitle = data.computers.length > 0 && aggregate.status === "offline"
-    ? aggregate.caption : studioSubtitle(data.totals);
+  // M2.12: with the browser offline, keep the last known state and say how old it is.
+  const lastUpdateAt = Object.values(data.updatedAt).reduce<number | null>((latest, at) => (latest === null || at > latest ? at : latest), null);
+  const offlineView = data.online === false ? phoneOfflineView(lastUpdateAt, now) : null;
+  const subtitle = offlineView ? offlineView.subtitle
+    : data.computers.length > 0 && aggregate.status === "offline" ? aggregate.caption : studioSubtitle(data.totals);
+  const detailOf = (session: StudioSession) => {
+    const detail = [session.project, effective === "all" ? undefined : labelOf(session.computerId), sessionKindLabel(session)].filter(Boolean).join(" · ");
+    return offlineView ? offlineRowDetail(session, detail, lastUpdateAt, now) : detail;
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <StudioHeader query={query} onQuery={setQuery} onNewSession={onNewSession} subtitle={data.loading ? null : subtitle} thisComputerOnly={data.thisComputerOnly} />
-      {data.failed && data.computers.length === 0 ? (
+      <StudioHeader query={query} onQuery={setQuery} onNewSession={onNewSession} subtitle={data.loading && !offlineView ? null : subtitle} thisComputerOnly={data.thisComputerOnly} />
+      {offlineView ? (
+        <div role="status" data-testid="web-studio-phone-offline" className="mx-4 my-1 flex items-center justify-between rounded-md bg-secondary px-3 py-2 text-sm">
+          {offlineView.banner}
+          <Button variant="ghost" className="min-h-11" onClick={() => void data.refresh()}>Retry</Button>
+        </div>
+      ) : null}
+      {data.failed && data.computers.length === 0 && !offlineView ? (
         <div role="alert" className="mx-4 flex items-center justify-between rounded-md border border-destructive px-3 py-2 text-sm">
           Couldn&apos;t load your computers.
           <Button variant="ghost" className="min-h-11" onClick={() => void data.refresh()}>Retry</Button>
@@ -89,10 +107,8 @@ export function StudioTab({ data, now, onOpen, onNewSession }: {
           </div>
         </>
       ) : !data.loading && !data.failed ? (
-        <div data-testid="web-studio-empty" className="px-8 py-12 text-center">
-          <p className="font-semibold">Add a computer</p>
-          <p className="text-sm text-muted-foreground">Pair a Mac or start your free Matrix computer to run agents here.</p>
-        </div>
+        // M1.5: own compute first; a Matrix cloud computer is not offered (Hamed, 2026-12-09).
+        <WebOwnComputerChoice onAddComputer={onAddComputer} />
       ) : null}
       {sections.map((section) => (
         <SectionBlock
@@ -100,7 +116,7 @@ export function StudioTab({ data, now, onOpen, onNewSession }: {
           section={section}
           updatedAt={data.updatedAt[section.computerId]}
           now={now}
-          detailOf={(session) => [session.project, effective === "all" ? undefined : labelOf(session.computerId), sessionKindLabel(session)].filter(Boolean).join(" · ")}
+          detailOf={detailOf}
           onOpenComputer={effective === "all" ? () => select(section.computerId) : undefined}
           computerLabel={labelOf(section.computerId)}
           onOpen={onOpen}
