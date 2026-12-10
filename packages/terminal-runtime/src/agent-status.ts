@@ -1,9 +1,10 @@
 import type { TerminalEngine } from "@matrix-os/contracts/terminal-engine";
-import { TerminalAgentWireFactsSchema, type TerminalAgentWireFacts } from "@matrix-os/contracts/terminal-agent-status";
+import { TerminalAgentWireFactsSchema, TerminalFolderPathSchema, TerminalFolderSampleSchema, type TerminalAgentWireFacts } from "@matrix-os/contracts/terminal-agent-status";
 import { tabSessionName } from "./engine-routing-adapter.js";
 import { lstat, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
-import { join } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
+import { terminalTabIncarnation } from "./incarnation.js";
 import type { TerminalRef } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 import { workspaceRuntimeId } from "./user-systemd-workspace.js";
@@ -139,6 +140,7 @@ interface StatusIndexTab {
   engine?: TerminalEngine | undefined;
   status: string;
   zellijPaneId: string | null;
+  zellijTabName?: string;
   zellijPaneAssignedAt?: string | undefined;
 }
 
@@ -181,22 +183,31 @@ export interface HerdrStatusFact {
   turn?: number;
 }
 
+export interface HerdrAgentFact {
+  facts: TerminalAgentWireFacts;
+  parentPaneId?: string;
+  // Carried only inside the runtime; these are the labels and raw OS path on the same core record.
+  directory?: { session: string; internalName: string; path: string };
+}
+
 export interface HerdrStatusSource {
   /** Status of the Matrix-labelled terminals in these herdr workspaces, keyed by the store's pane id (`terminal_<n>`). */
   statuses(sessionNames: readonly string[]): Promise<ReadonlyMap<string, HerdrStatusFact>>;
   /** Herdr-style agent facts of the same terminals (spec 2772 agent-status S1), keyed by pane id. */
-  agentFacts?(sessionNames: readonly string[]): Promise<ReadonlyMap<string, { facts: TerminalAgentWireFacts; parentPaneId?: string }>>;
+  agentFacts?(sessionNames: readonly string[]): Promise<ReadonlyMap<string, HerdrAgentFact>>;
 }
 
 /** One live tab's agent facts (spec 2772 agent-status S1). */
 export interface TerminalAgentFactsEntry {
   ref: TerminalRef;
   facts: TerminalAgentWireFacts;
+  folder?: z.infer<typeof TerminalFolderSampleSchema> | undefined;
 }
 
 export const TerminalAgentFactsEntrySchema = z.object({
   ref: z.object({ workspaceId: z.string(), tabId: z.string() }).strict(),
   facts: TerminalAgentWireFactsSchema,
+  folder: TerminalFolderSampleSchema.optional(),
 }).strict();
 
 const HERDR_SESSION = /^matrix-h-[0-9a-f]{32}$/;
@@ -260,8 +271,8 @@ export function createTerminalAgentStatusIndex(options: {
      * A failed read throws, so the gateway keeps its last facts. Zellij tabs have
      * none; their status still comes from `list`.
      */
-    async agentFacts(): Promise<TerminalAgentFactsEntry[]> {
-      const tabs: Array<{ ref: TerminalRef; paneId: string; source: HerdrStatusSource }> = [];
+    async agentFacts({ includeCwd }: { includeCwd?: boolean } = {}): Promise<TerminalAgentFactsEntry[]> {
+      const tabs: Array<{ ref: TerminalRef; paneId: string; source: HerdrStatusSource; session: string; internalName?: string }> = [];
       const sessionsBySource = new Map<HerdrStatusSource, Set<string>>();
       for (const workspace of await options.store.listRuntimeWorkspaces()) {
         for (const [tabId, tab] of Object.entries(workspace.tabs)) {
@@ -272,11 +283,14 @@ export function createTerminalAgentStatusIndex(options: {
           let sessions = sessionsBySource.get(source);
           if (!sessions) { sessions = new Set(); sessionsBySource.set(source, sessions); }
           sessions.add(session);
-          tabs.push({ ref: { workspaceId: workspace.id, tabId }, paneId: tab.zellijPaneId, source });
+          tabs.push({
+            ref: { workspaceId: workspace.id, tabId }, paneId: tab.zellijPaneId, source, session,
+            ...(tab.zellijTabName ? { internalName: tab.zellijTabName } : {}),
+          });
         }
       }
       if (tabs.length === 0) return [];
-      const factsBySource = new Map<HerdrStatusSource, ReadonlyMap<string, { facts: TerminalAgentWireFacts; parentPaneId?: string }>>();
+      const factsBySource = new Map<HerdrStatusSource, ReadonlyMap<string, HerdrAgentFact>>();
       for (const [source, sessions] of sessionsBySource) factsBySource.set(source, await source.agentFacts!([...sessions]));
       // Parents are terminals on the same core: pane ids are looked up per source.
       const keyByPane = new Map<HerdrStatusSource, Map<string, string>>();
@@ -286,12 +300,20 @@ export function createTerminalAgentStatusIndex(options: {
         panes.set(paneId, `${ref.workspaceId}:${ref.tabId}`);
       }
       const entries: TerminalAgentFactsEntry[] = [];
-      for (const { ref, paneId, source } of tabs) {
+      for (const { ref, paneId, source, session, internalName } of tabs) {
         if (entries.length >= TERMINAL_AGENT_STATUS_MAX_ENTRIES) break;
         const fact = factsBySource.get(source)?.get(paneId);
         if (!fact) continue;
         const parentKey = fact.parentPaneId ? keyByPane.get(source)?.get(fact.parentPaneId) : undefined;
-        entries.push({ ref, facts: { ...fact.facts, ...(parentKey ? { parentKey } : {}) } });
+        const directory = fact.directory;
+        const path = includeCwd && internalName && directory?.internalName === internalName && directory.session === session
+          && isAbsolute(directory.path) && !directory.path.endsWith(" (deleted)")
+          ? TerminalFolderPathSchema.safeParse(relative(options.homePath, directory.path)).data
+          : undefined;
+        const folder = path !== undefined && internalName
+          ? { cwd: path, incarnation: terminalTabIncarnation({ zellijTabName: internalName }) }
+          : undefined;
+        entries.push({ ref, facts: { ...fact.facts, ...(parentKey ? { parentKey } : {}) }, ...(folder ? { folder } : {}) });
       }
       return entries;
     },

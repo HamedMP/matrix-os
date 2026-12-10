@@ -38,6 +38,7 @@ export function registerTerminalEventWebSocket(options: {
     let handle: TerminalEventSubscription | null = null;
     // Adopted Herdr spaces are opt-in (spec 2772 herdr-import): `scopes=herdr`.
     const wantsHerdr = (c.req?.query?.("scopes") ?? "").split(",").includes("herdr");
+    const wantsCwd = c.req?.query?.("cwd") === "live";
     return {
       onOpen(_event, ws) {
         let access: ReturnType<typeof terminalRuntimeOwnerAccess>;
@@ -59,6 +60,7 @@ export function registerTerminalEventWebSocket(options: {
         }
         try {
           handle = options.hub.subscribe({
+            ...(ownerItself && wantsCwd ? { includeCwd: true } : {}),
             send: (frame) => ws.send(JSON.stringify(frame)),
             close: () => ws.close(1001, "Terminal events closed"),
             backlog: () => {

@@ -225,6 +225,7 @@ export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) 
   app.route("/api/terminal", createTerminalWorkspaceRoutes({
     runtime: terminalWorkspaceRuntime,
     layoutStore: terminalWindowLayoutStore,
+    status: terminalAgentServices.status,
     managedLaunch: options.managedLaunch,
     homePath,
     getPrincipal: (c) => requireRequestPrincipal(c),
