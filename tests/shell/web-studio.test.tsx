@@ -735,8 +735,9 @@ describe("Web Studio", () => {
 
   // Slice 1d (Hamed 14:4x: projects are folders; Figma 99.2): a computer row's "+" › New folder adds the inline create
   // row under that computer (Folder · Terminal; no Chat/Agent path takes a folder yet), not a New project dialog; Esc
-  // closes it. Open folder… › From a Git URL opens the same row in git-url mode, with no picker.
-  it("a computer row's New… > New folder opens the inline row under that computer; Open folder… > From a Git URL its git-url mode", async () => {
+  // closes it. Clone from a Git URL… (Open folder… flattens to it while there is no folder picker, ui-review) opens the
+  // same row in git-url mode, with no picker.
+  it("a computer row's New… > New folder opens the inline row under that computer; Clone from a Git URL… its git-url mode", async () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
     await groupByComputer();
@@ -759,11 +760,12 @@ describe("Web Studio", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "New in Main computer" })).toHaveFocus());
 
     const again = await openPlus();
-    await act(async () => { fireEvent.pointerMove(again.getByRole("menuitem", { name: "Open folder…" })); fireEvent.keyDown(again.getByRole("menuitem", { name: "Open folder…" }), { key: "ArrowRight" }); });
-    await act(async () => { fireEvent.click(await screen.findByRole("menuitem", { name: "From a Git URL" })); });
+    expect(again.queryByRole("menuitem", { name: "Open folder…" })).toBeNull();
+    await act(async () => { fireEvent.click(again.getByRole("menuitem", { name: "Clone from a Git URL…" })); });
     const git = screen.getByRole("group", { name: "New in Main computer" });
     expect(within(git).queryByRole("radiogroup")).toBeNull();
     expect(within(git).getByRole("textbox", { name: "From a Git URL" })).toBeInTheDocument();
+    expect(within(git).getByText("↵ clone on Main computer · esc cancel")).toBeInTheDocument();
   });
 
   // Figma 97.2 Then by: Folder: the contract has no "folder" yet, so the host keeps it for the session (not patched).

@@ -55,10 +55,11 @@ describe("SidebarInlineCreate", () => {
     expect(screen.queryByText("~/code/")).toBeNull();
   });
 
-  it("git-url mode hides the picker", () => {
+  it("git-url mode hides the picker and its hint says clone", () => {
     render(<SidebarInlineCreate place={PLACE} modes={[mode("folder", "Folder", vi.fn()), mode("git-url", "From a Git URL", vi.fn())]} initialMode="git-url" computerLabel="Main computer" onClose={vi.fn()} />);
     expect(screen.queryByRole("radiogroup")).toBeNull();
     expect(screen.getByRole("textbox", { name: "From a Git URL" })).toBeInTheDocument();
+    expect(screen.getByText("↵ clone on Main computer · esc cancel")).toBeInTheDocument();
   });
 
   it("↵ validates first (error inline, no submit), then submits with an AbortSignal, shows the busy label and closes on success", async () => {
@@ -115,6 +116,34 @@ describe("SidebarInlineCreate", () => {
     render(<SidebarInlineCreate place={PLACE} modes={[mode("folder", "Folder", vi.fn())]} initialMode="folder" computerLabel="Main computer" onClose={onBlurClose} />);
     fireEvent.blur(screen.getByRole("textbox", { name: "Folder name" }));
     expect(onBlurClose).toHaveBeenCalledWith(undefined);
+  });
+
+  // ui-review P2: Tab from an empty field into the mode picker must not close the row; leaving the row does.
+  it("focus moving inside the row keeps it open; focus leaving an empty row closes it", () => {
+    const onClose = vi.fn();
+    render(<><SidebarInlineCreate place={PLACE} modes={[mode("folder", "Folder", vi.fn()), mode("terminal", "Terminal", vi.fn())]} initialMode="folder" computerLabel="Main computer" onClose={onClose} /><button type="button">outside</button></>);
+    const input = screen.getByRole("textbox", { name: "Folder name" });
+    const folder = screen.getByRole("radio", { name: "Folder" });
+    fireEvent.blur(input, { relatedTarget: folder });
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.blur(folder, { relatedTarget: screen.getByRole("button", { name: "outside" }) });
+    expect(onClose).toHaveBeenCalledWith(undefined);
+  });
+
+  // ui-review nit: the picker is a roving radio group: one tab stop (the checked mode), arrows move and choose.
+  it("the mode picker is a roving radio group with arrow keys", () => {
+    render(<SidebarInlineCreate place={PLACE} modes={[mode("folder", "Folder", vi.fn()), mode("terminal", "Terminal", vi.fn())]} initialMode="folder" computerLabel="Main computer" onClose={vi.fn()} />);
+    const folder = screen.getByRole("radio", { name: "Folder" });
+    const terminal = screen.getByRole("radio", { name: "Terminal" });
+    expect(folder).toHaveAttribute("tabindex", "0");
+    expect(terminal).toHaveAttribute("tabindex", "-1");
+    fireEvent.keyDown(folder, { key: "ArrowRight" });
+    expect(terminal).toHaveAttribute("aria-checked", "true");
+    expect(terminal).toHaveAttribute("tabindex", "0");
+    expect(terminal).toHaveFocus();
+    fireEvent.keyDown(terminal, { key: "ArrowRight" });
+    expect(folder).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("textbox", { name: "Folder name" })).toBeInTheDocument();
   });
 });
 

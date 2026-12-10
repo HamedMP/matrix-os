@@ -42,7 +42,8 @@ export function SidebarInlineCreate({ place, modes, initialMode, computerLabel, 
   const mode = modes.find((entry) => entry.id === modeId);
   const picker = modeId === "git-url" ? [] : modes.filter((entry) => entry.id !== "git-url");
 
-  useEffect(() => { input.current?.focus(); }, [modeId]);
+  // The field takes focus when the row opens. A click on a mode returns focus to it; arrow keys keep focus on the picker.
+  useEffect(() => { input.current?.focus(); }, []);
   useEffect(() => () => { controller.current?.abort(); }, []);
 
   const close = (result?: Extract<InlineCreateResult, { ok: true }>) => {
@@ -81,15 +82,34 @@ export function SidebarInlineCreate({ place, modes, initialMode, computerLabel, 
   return (
     <div className="st-inline-create" role="group" aria-label={`New in ${computerLabel}`} data-busy={busy ? "true" : undefined}
       style={{ ...style, paddingLeft: 8 + indent }}
-      onKeyDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
+      onKeyDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}
+      // Focus leaving the whole row with nothing typed cancels; moving between its own controls (Tab into the picker) never does.
+      onBlur={(event) => {
+        if (busy || value.trim() !== "") return;
+        if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+        close();
+      }}>
       {/* A picker of one choice says nothing: it shows with two or more modes. */}
       {picker.length > 1 ? (
         <div className="st-inline-create-modes" role="radiogroup" aria-label="What to create">
-          {picker.map((entry) => (
+          {picker.map((entry, index) => (
             <button key={entry.id} type="button" role="radio" aria-checked={entry.id === modeId} className="st-inline-create-mode" disabled={busy}
-              // Keep the field focused: a mousedown on the picker would blur it (and an empty blur cancels).
+              tabIndex={entry.id === modeId ? 0 : -1}
+              // Keep the field focused on a click: a mousedown on the picker would move focus off the input.
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => { setModeId(entry.id); setError(null); }}>
+              onClick={() => { setModeId(entry.id); setError(null); input.current?.focus(); }}
+              onKeyDown={(event) => {
+                // Roving radio group: ←/→ (and ↑/↓) move to the next mode and choose it, wrapping.
+                const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
+                if (step === 0) return;
+                event.preventDefault();
+                const next = picker[(index + step + picker.length) % picker.length]!;
+                setModeId(next.id);
+                setError(null);
+                // The buttons are keyed by mode, so the next one is already in the DOM.
+                event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`[data-mode="${next.id}"]`)?.focus();
+              }}
+              data-mode={entry.id}>
               {entry.label}
             </button>
           ))}
@@ -116,12 +136,11 @@ export function SidebarInlineCreate({ place, modes, initialMode, computerLabel, 
             if (event.key === "Enter") { event.preventDefault(); void submit(); }
             else if (event.key === "Escape") { event.preventDefault(); close(); }
           }}
-          onBlur={() => { if (!busy && value.trim() === "") close(); }}
         />
       </div>
       {error ? <div className="st-inline-create-error" role="alert">{error}</div>
         : busy ? <div className="st-inline-create-hint" role="status">{mode.busyLabel}</div>
-        : <div className="st-inline-create-hint">{`↵ create on ${computerLabel} · esc cancel`}</div>}
+        : <div className="st-inline-create-hint">{`↵ ${mode.id === "git-url" ? "clone" : "create"} on ${computerLabel} · esc cancel`}</div>}
     </div>
   );
 }

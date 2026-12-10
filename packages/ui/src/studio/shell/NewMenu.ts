@@ -35,6 +35,8 @@ function openFolderEntry(openFolder: NewMenuHostActions["openFolder"]): MenuEntr
     ...hostEntry("open-folder-choose", "Choose a folder…", FolderOpen, openFolder?.choose),
     ...hostEntry("open-folder-git-url", "From a Git URL", GitBranch, openFolder?.fromGitUrl),
   ];
+  // "Open folder… ›" promises a folder picker: with none, the clone stands alone (same id, so a "+" still scopes it).
+  if (!openFolder?.choose) return openFolder?.fromGitUrl ? hostEntry("open-folder-git-url", "Clone from a Git URL…", GitBranch, openFolder.fromGitUrl) : [];
   return children.length > 0 ? [{ id: "open-folder", label: "Open folder…", icon: FolderOpen, onSelect: () => undefined, children }] : [];
 }
 
