@@ -9,6 +9,7 @@ import { envRabbitFeatureGate, type RabbitFeatureGate } from "../rabbits/feature
 import { runRabbitMigrations } from "../rabbits/migrations.js";
 import { RabbitRepository } from "../rabbits/repository.js";
 import { createRabbitRoutes } from "../rabbits/routes.js";
+import { createRabbitTemplateStore } from "../rabbits/template-store.js";
 import { RabbitService, type RabbitAgentSource } from "../rabbits/service.js";
 import { RabbitProfileRepository } from "../rabbits/profile-repository.js";
 import { RabbitProfileService, type RabbitInstructionAdmission } from "../rabbits/profile-service.js";
@@ -55,6 +56,8 @@ export interface StartRabbitsOptions {
   migrate?: (db: Kysely<unknown>) => Promise<unknown>;
   /** Test seam: replaces the bot instantiation behind the hatch commit. */
   hatcher?: RabbitHatcher;
+  /** Test seam: replaces HTTP requests to the configured Store ingress. */
+  templateStoreFetch?: typeof fetch;
   /** Called once with the runtime close; lets the host drain rabbits with bot services. */
   onClose?: (close: () => Promise<void>) => void;
 }
@@ -172,6 +175,7 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
     hatching,
     db,
     ...(options.homePath ? { homePath: options.homePath } : {}),
+    templateStore: createRabbitTemplateStore(env, options.templateStoreFetch),
     warrens,
     relationships: new RabbitRelationshipService(db, lockOwner),
     gate: requestGate,

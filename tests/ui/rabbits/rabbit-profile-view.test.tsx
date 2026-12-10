@@ -425,6 +425,24 @@ describe("Autonomy page (R.11, live Figma 3157:107429)", () => {
     expect(screen.getByRole("combobox", { name: "Edit files in site/" }).textContent).toContain("Never");
   });
 
+  it("asks for review before clearing a rule after another window removes an overlapping file rule", async () => {
+    const broadRule = { "edit_path:site/**": { rule: "deny" as const } };
+    const saved = profile(3, { autonomy: "act_report", actionOverrides: { ...broadRule, "edit_path:site/private/**": { rule: "deny" } } });
+    const changed = profile(4, { autonomy: "act_report", actionOverrides: broadRule });
+    const view = client(async () => ({ ok: true, profile: saved }));
+    vi.mocked(view.profile).mockResolvedValueOnce(saved);
+    const setAutonomy = vi.fn(async () => ({ ok: false as const, conflict: changed }));
+    Object.assign(view, { setAutonomy });
+    render(<RabbitProfileView client={view} rabbitId={saved.rabbitId} onBack={() => undefined} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Autonomy and overrides" }));
+    await chooseOption("Edit files in site/", "Same as level");
+
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "That changed somewhere else first. Check it and try again.");
+    expect(setAutonomy).toHaveBeenCalledOnce();
+    expect(screen.getByRole("combobox", { name: "Edit files in site/" }).textContent).toContain("Never");
+  });
+
   it("shows saved path overrides and removes one without changing other rules", async () => {
     const saved = profile(3, { actionOverrides: { "edit_path:site/**": { rule: "deny" }, merge_pr: { rule: "ask" } } });
     const updated = profile(4, { actionOverrides: { merge_pr: { rule: "ask" } } });

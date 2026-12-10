@@ -30,6 +30,8 @@ export async function createRabbitHarness(options: {
   wrapHatcher?: (hatcher: RabbitHatcher) => RabbitHatcher;
   beforeBotWorkspace?: (botId: string) => Promise<void>;
   migrate?: (db: import("kysely").Kysely<unknown>) => Promise<unknown>;
+  templateStoreFetch?: typeof fetch;
+  getPrincipal?: typeof import("../../../packages/gateway/src/request-principal.js").requireRequestPrincipal;
 } = {}) {
   const database = await createBotStateDatabase();
   const home = await mkdtemp(join(tmpdir(), "matrix-rabbits-"));
@@ -53,13 +55,14 @@ export async function createRabbitHarness(options: {
     env: options.env ?? FLAGS_ON,
     ...(options.featureGate ? { featureGate: options.featureGate } : {}),
     ...(options.migrate ? { migrate: options.migrate } : {}),
+    ...(options.templateStoreFetch ? { templateStoreFetch: options.templateStoreFetch } : {}),
     // Session principal from a test header; `x-test-scopes` simulates a WS-2 scoped token.
-    getPrincipal: (context) => {
+    getPrincipal: options.getPrincipal ?? ((context) => {
       const userId = context.req.header("x-test-user");
       if (!userId) throw new MissingRequestPrincipalError();
       const scopes = context.req.header("x-test-scopes");
       return { userId, source: context.req.header("x-test-source") ?? "jwt", ...(scopes !== undefined ? { scopes: scopes.split(",").filter(Boolean) } : {}) } as never;
-    },
+    }),
   });
   const app = new Hono();
   app.route("/", rabbits.routes);

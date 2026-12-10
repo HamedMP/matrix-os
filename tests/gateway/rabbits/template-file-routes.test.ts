@@ -4,13 +4,17 @@ import {
   HatchDraftListResponseSchema, HatchDraftResponseSchema, RabbitProfileResponseSchema, RabbitTemplateVersionSchema,
 } from "../../../packages/contracts/src/rabbits/index.js";
 import { createRabbitHarness, OTHER, OWNER } from "./support.js";
+import { answerTemplateSession, RECIPIENT_MACHINE, SOURCE_MACHINE, templateRuntimeEnv, templateSessionHeaders } from "./template-support.js";
 
 let harness: Awaited<ReturnType<typeof createRabbitHarness>> | undefined;
-afterEach(async () => { await harness?.close(); harness = undefined; });
+let destination: Awaited<ReturnType<typeof createRabbitHarness>> | undefined;
+afterEach(async () => { await Promise.all([harness?.close(), destination?.close()]); harness = undefined; destination = undefined; });
 
 describe("portable Rabbit template routes", () => {
   it("exports from the owner runtime and imports one scrubbed draft into the authenticated recipient account", async () => {
-    harness = await createRabbitHarness();
+    const fetchVerify: typeof fetch = async (input, init) => answerTemplateSession(new URL(String(input)), init);
+    harness = await createRabbitHarness({ env: templateRuntimeEnv(OWNER, "source", "source-slot", SOURCE_MACHINE), templateStoreFetch: fetchVerify });
+    destination = await createRabbitHarness({ env: templateRuntimeEnv(OTHER, "receiver", "recipient-slot", RECIPIENT_MACHINE), templateStoreFetch: fetchVerify });
     const { id: rabbitId } = await harness.createAgent(OWNER, "Pixel", 1);
     const profilePath = `/api/rabbits/${rabbitId}/profile`;
     const { profile } = RabbitProfileResponseSchema.parse(await (await harness.request(profilePath)).json());
@@ -21,9 +25,10 @@ describe("portable Rabbit template routes", () => {
     expect(saved.status).toBe(200);
 
     const exportPath = `/api/rabbits/${rabbitId}/template`;
-    expect((await harness.request(exportPath, { user: OTHER })).status).toBe(404);
-    expect((await harness.request(exportPath, { scopes: "rabbits.read" })).status).toBe(403);
-    const exported = await harness.request(exportPath);
+    expect((await harness.request(exportPath, { headers: templateSessionHeaders, user: OTHER })).status).toBe(403);
+    expect((await harness.request(exportPath, { headers: templateSessionHeaders, scopes: "rabbits.read" })).status).toBe(403);
+    expect((await destination.request(exportPath, { headers: templateSessionHeaders, user: OTHER })).status).toBe(404);
+    const exported = await harness.request(exportPath, { headers: templateSessionHeaders });
     expect(exported.status).toBe(200);
     expect(exported.headers.get("cache-control")).toBe("private, no-store");
     const exportedBody = await exported.text();
@@ -31,9 +36,9 @@ describe("portable Rabbit template routes", () => {
     const { template } = version;
     expect(exportedBody).not.toContain("pixel@example.com");
 
-    const list = async (user: string) => HatchDraftListResponseSchema.parse(await (await harness!.request("/api/rabbits/drafts", { user })).json()).drafts;
+    const list = async (user: string) => HatchDraftListResponseSchema.parse(await (await (user === OWNER ? harness! : destination!).request("/api/rabbits/drafts", { user })).json()).drafts;
     const send = (body: string, extra: { user?: string | null; scopes?: string } = {}) =>
-      harness!.request("/api/rabbits/templates/import-file?clientRequestId=req_import_pixel", { method: "POST", body, user: OTHER, ...extra });
+      destination!.request("/api/rabbits/templates/import-file?clientRequestId=req_import_pixel", { method: "POST", headers: templateSessionHeaders, body, user: OTHER, ...extra });
     expect((await send(JSON.stringify(template), { scopes: "rabbits.write" })).status).toBe(403);
     expect((await send(JSON.stringify(template), { user: null })).status).toBe(401);
     const unsafe = { ...template, character: { ...template.character, homeComputerId: "build-server" } };

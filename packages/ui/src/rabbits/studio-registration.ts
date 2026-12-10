@@ -6,7 +6,7 @@ import type { StudioHost } from "../studio/registry/studio-host.js";
 
 export const RABBITS_FLAG = "studio_v2_rabbits";
 export const RABBITS_BUILTIN_PATH = "__rabbits__";
-const RABBITS_HATCH_PATH = "__rabbit-hatch__";
+export const RABBITS_HATCH_PATH = "__rabbit-hatch__";
 
 export type RabbitsStudioHost = StudioHost;
 
@@ -25,10 +25,9 @@ export function registerRabbitsStudio(host: RabbitsStudioHost, options: {
 } = {}): () => void {
   // The gallery spans every computer, so its tab lives on the local computer's strip.
   const openGallery = () => host.openTab({ kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: RABBITS_BUILTIN_PATH }, { title: "Rabbits", focus: true });
-  // Path-keyed hosts need a separate path from the existing gallery. A new launch also reopens Hatch after its profile view.
-  let hatchLaunch = 0;
+  // Path-keyed Web hosts use a separate window for Hatch.
   const newRabbit = () => host.openTab(options.hatch
-    ? { kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: RABBITS_HATCH_PATH, params: { view: "hatch", hatchLaunch: String(++hatchLaunch) } }
+    ? { kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: RABBITS_HATCH_PATH, params: { view: "hatch" } }
     : { kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: RABBITS_BUILTIN_PATH, instance: "hatch", params: { view: "hatch" } },
   { title: "New rabbit", focus: true });
   const surfaceId = "builtin:__rabbits__";

@@ -11,10 +11,9 @@ import { ShellRabbitsTab } from "./RabbitsTab";
 export function registerRabbitsWebStudio(host: StudioHost): () => void {
   const navigation = createStudioRabbitNavigation();
   const onOpenChat = (chatId: string) => host.openTab({ kind: "chat", computerId: STUDIO_LOCAL_COMPUTER_ID, chatId }, { focus: true });
-  function RabbitSurface({ tabRef, active }: TabSurfaceProps) {
+  function RabbitSurface({ tabId, tabRef, active }: TabSurfaceProps) {
     const navigationTarget = navigation.useTarget(active);
-    const launchKey = tabRef.kind === "builtin" ? tabRef.params?.hatchLaunch : undefined;
-    return createElement(ShellRabbitsTab, { key: launchKey, initialView: hatchView(tabRef), onOpenChat, navigationTarget, studio: true });
+    return createElement(ShellRabbitsTab, { windowId: tabId, initialView: hatchView(tabRef), onOpenChat, navigationTarget, studio: true });
   }
   return registerRabbitsStudio(host, { gallery: RabbitSurface, hatch: RabbitSurface, pane: navigation.Pane });
 }

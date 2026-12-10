@@ -23,7 +23,7 @@ export function useShellRabbitsSource(): RabbitsInventorySource {
 }
 
 /** The `__rabbits__` built-in window on Web Desktop and Web Canvas (R.1). */
-export function ShellRabbitsTab({ initialView = "gallery", onOpenChat, navigationTarget, studio = false, source, navigation = "sidebar" }: {
+export function ShellRabbitsTab({ windowId, initialView = "gallery", onOpenChat, navigationTarget, studio = false, source, navigation = "sidebar" }: {
   windowId?: string;
   initialView?: "gallery" | "hatch";
   onOpenChat?: (chatId: string) => void;
@@ -36,12 +36,18 @@ export function ShellRabbitsTab({ initialView = "gallery", onOpenChat, navigatio
 }) {
   const ownComputers = useShellRabbitComputers();
   const computers = source?.computers ?? ownComputers;
+  const hatchLaunch = useWindowManager((state) => {
+    if (initialView !== "hatch" || !windowId) return undefined;
+    const path = state.windows.find((entry) => entry.id === windowId)?.path;
+    return path ? state.appLaunchTimes[path] : undefined;
+  });
   const chat = useChatContext();
   const openChat = onOpenChat ?? (chat ? (chatId: string) => {
     chat.switchConversation(chatId);
     useWindowManager.getState().openWindow("Chat", "__chat__", 0);
   } : undefined);
-  return <RabbitsHome computers={computers} initialView={initialView} studio={studio} {...(source ? { source } : {})} navigation={navigation}
+  // Keep the client above the remount so reopening Hatch waits for its previous draft save.
+  return <RabbitsHome key={hatchLaunch} computers={computers} initialView={initialView} studio={studio} {...(source ? { source } : {})} navigation={navigation}
     navigationTarget={navigation === "none" ? null : navigationTarget}
     onOpenChat={openChat ? (computerId, chatId) => { if (computerId === SHELL_DOCUMENT_SLOT) openChat(chatId); } : undefined} />;
 }

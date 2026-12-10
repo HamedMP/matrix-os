@@ -2,7 +2,7 @@
 import React from "react";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MATRIX_RABBIT_ID, MATRIX_RABBIT_LOOK, RabbitProfileSchema, RabbitSummarySchema, type RabbitSummary } from "../../../packages/contracts/src/rabbits/index.js";
+import { HatchDraftSchema, MATRIX_RABBIT_ID, MATRIX_RABBIT_LOOK, RabbitProfileSchema, RabbitSummarySchema, type RabbitSummary } from "../../../packages/contracts/src/rabbits/index.js";
 import { RabbitsHome } from "../../../packages/ui/src/rabbits/RabbitsHome.js";
 import { RabbitsClientError, type RabbitsClient } from "../../../packages/ui/src/rabbits/rabbits-client.js";
 import { rabbitInventoryCount, useRabbitsInventorySource, type RabbitSlice } from "../../../packages/ui/src/rabbits/use-rabbits.js";
@@ -77,6 +77,20 @@ describe("Agents Rabbits tab (3d.1, live Figma 3043:6398)", () => {
     expect(card.className).toBe("matrix-rabbit-card");
     expect(view.container.querySelector(".matrix-rabbits-gallery .matrix-rabbits-header h1")?.textContent).toBe("Your rabbits");
     expect(screen.queryByRole("region", { name: "Start from a template" })).toBeNull();
+  });
+
+  it("keeps the selected template metadata when its catalog refresh fails in Hatch", async () => {
+    const selected = { ...template("pr-reviewer", "coding", "PR reviewer"), trigger: "When a pull request opens" };
+    const templates = vi.fn(async () => [selected]).mockResolvedValueOnce([selected]).mockRejectedValueOnce(new RabbitsClientError("unavailable"));
+    const draft = HatchDraftSchema.parse({ draftId: "hdr_0123456789abcdef", templateId: selected.templateId, source: "template",
+      step: "purpose", payload: { name: "PR reviewer" }, revision: 1, createdAt: now, updatedAt: now, expiresAt: now, hatchedRabbitId: null });
+    const main = Object.assign(client(), { templates, drafts: { list: vi.fn(async () => [draft]) } });
+    render(<RabbitsHome computers={[{ id: "main", label: "Main", client: main }]} navigation="none" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /^PR reviewer:/ }));
+    expect(await screen.findByText("When a pull request opens")).toBeTruthy();
+    expect(screen.getByText("Off")).toBeTruthy();
+    expect(templates).toHaveBeenCalledTimes(2);
   });
 });
 

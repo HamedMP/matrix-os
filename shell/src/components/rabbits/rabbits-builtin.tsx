@@ -2,16 +2,18 @@
 
 import type { ClientFlags } from "@matrix-os/client";
 import { getShellMatrixClient } from "@/lib/matrix-client";
+import { RABBITS_BUILTIN_PATH, RABBITS_HATCH_PATH } from "@matrix-os/ui/rabbits";
 import { useCommandStore } from "@/stores/commands";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { registerBuiltinSurface } from "@/components/desktop/ws9-builtins";
 import { ShellRabbitsTab } from "./RabbitsTab";
 
-export const RABBITS_BUILTIN_PATH = "__rabbits__";
-
 /** The Rabbits gallery window on Web Desktop and Web Canvas (WS-9 built-in registry). */
 registerBuiltinSurface(RABBITS_BUILTIN_PATH, (props) => (
   <ShellRabbitsTab windowId={props.windowId} initialView={props.path === `${RABBITS_BUILTIN_PATH}:hatch` ? "hatch" : "gallery"} />
+));
+registerBuiltinSurface(RABBITS_HATCH_PATH, (props) => (
+  <ShellRabbitsTab windowId={props.windowId} initialView="hatch" />
 ));
 
 const COMMAND_IDS = ["action:open-rabbits", "action:new-rabbit"];
@@ -39,7 +41,7 @@ export function registerRabbitsShellCommand(flags: ClientFlags = getShellMatrixC
       label: "New rabbit",
       group: "Actions",
       keywords: ["rabbit", "hatch", "create", "agent"],
-      execute: () => { useWindowManager.getState().openWindow("New rabbit", `${RABBITS_BUILTIN_PATH}:hatch`, 0); },
+      execute: () => { useWindowManager.getState().openWindow("New rabbit", RABBITS_HATCH_PATH, 0); },
     }]);
   };
   const unsubscribe = flags.subscribe(apply);
