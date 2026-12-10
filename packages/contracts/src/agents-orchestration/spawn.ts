@@ -37,6 +37,10 @@ export const SpawnRequestSchema = z.object({
 }).strict().refine((input) => !(input.harness && input.template), { message: "Use harness or template, not both" });
 export type SpawnRequest = z.infer<typeof SpawnRequestSchema>;
 
+export function spawnedNodeId(computerId: string | null | undefined, tab: { workspaceId: string; tabId: string }, incarnation: string): string {
+  return `${computerId ?? "local"}:${tab.workspaceId}:${tab.tabId}:${incarnation}`;
+}
+
 export const AgentNodeStateSchema = z.enum(["starting", "live", "finished", "removed", "failed"]);
 export const AgentNodeSchema = z.object({
   id: NodeIdSchema,

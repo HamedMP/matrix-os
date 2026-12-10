@@ -163,6 +163,7 @@ export type RowMenuGroup = (typeof ROW_MENU_GROUPS)[number];
 export type SidebarRowKind = "computer" | "project" | "workspace" | "session" | "chat" | "app" | "rabbit" | "brain" | "team";
 
 export interface RowMenuContext {
+  incarnation?: string;
   rowKind: SidebarRowKind;
   id: string;
   computerId?: string;

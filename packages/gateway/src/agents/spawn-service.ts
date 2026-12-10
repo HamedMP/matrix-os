@@ -1,6 +1,6 @@
 import { sql, type Kysely, type Selectable } from "kysely";
 import {
-  AgentNodeSchema, MAX_SPAWN_DEPTH, type AgentNode, type SpawnHarness, type SpawnRequest, type SpawnResponse,
+  AgentNodeSchema, MAX_SPAWN_DEPTH, spawnedNodeId, type AgentNode, type SpawnHarness, type SpawnRequest, type SpawnResponse,
 } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentNodesTable, AgentsDatabase } from "./database.js";
 import { AGENT_EVENT_PAYLOAD_MAX_BYTES, appendAgentEvent } from "./events.js";
@@ -107,7 +107,6 @@ export function createSpawnService(options: {
       console.warn("[agents] spawn change listener failed:", error instanceof Error ? error.name : "unknown_error");
     }
   };
-  const nodeKey = (tab: TabRef, incarnation: string) => `${options.computerId ?? "local"}:${tab.workspaceId}:${tab.tabId}:${incarnation}`;
 
   async function latestForTab(ownerId: string, tab: TabRef): Promise<Row | undefined> {
     return db.selectFrom("agent_nodes").selectAll().where("owner_id", "=", ownerId).where("workspace_id", "=", tab.workspaceId)
@@ -119,7 +118,7 @@ export function createSpawnService(options: {
     const existing = await latestForTab(ownerId, tab);
     if (existing) return existing;
     const at = now();
-    const id = nodeKey(tab, "adopted");
+    const id = spawnedNodeId(options.computerId, tab, "adopted");
     await db.insertInto("agent_nodes").values({
       id, owner_id: ownerId, computer_id: options.computerId, workspace_id: tab.workspaceId, tab_id: tab.tabId, incarnation: "adopted",
       parent_node_id: null, space_id: null, name: "Terminal", labels: "{}", harness: null, template: null, placement: "tab", focus: false,
@@ -270,7 +269,7 @@ export function createSpawnService(options: {
         background.add(tail);
 
         const at = now();
-        const id = nodeKey(start.ref, start.tab.incarnation ?? "1");
+        const id = spawnedNodeId(options.computerId, start.ref, start.tab.incarnation ?? "1");
         let row: Row;
         try {
           row = await db.transaction().execute(async (trx) => {

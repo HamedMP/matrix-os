@@ -6,6 +6,7 @@ import type { MachineConnection } from "../primitives/primitive-model.js";
 export const SIDEBAR_ROW_CAP = 10_000;
 
 export interface TreeSession {
+  incarnation?: string;
   id: string;
   title: string;
   kind: "terminal" | "chat" | "agent";
