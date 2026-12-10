@@ -37,7 +37,7 @@ export function StudioIntegrationList<T extends IntegrationCatalogItem>({
   const shownPreselect = useRef<string | null>(null);
   const failed = new Set(failedIds);
   const preselected = preselectId && services.some((service) => service.id === preselectId) ? preselectId : null;
-  const activeQuery = preselected ? "" : query.trim();
+  const activeQuery = query.trim();
   const categorized = buildIntegrationSections(services, { query: activeQuery, connectedIds, leading: { title: "Connected", ids: connectedIds } });
   const rest = categorized.filter((section) => section.title !== "Connected").flatMap((section) => section.services);
   const sections = [
@@ -49,6 +49,7 @@ export function StudioIntegrationList<T extends IntegrationCatalogItem>({
   useEffect(() => {
     if (!preselected) { shownPreselect.current = null; return; }
     if (shownPreselect.current === preselected) return;
+    if (activeQuery) { setQuery(""); return; }
     const row = [...(listRef.current?.querySelectorAll<HTMLElement>("[data-preselected]") ?? [])]
       .find((element) => element.getAttribute("data-integration-id") === preselected);
     if (!row) return;
@@ -57,9 +58,8 @@ export function StudioIntegrationList<T extends IntegrationCatalogItem>({
     row.querySelector<HTMLButtonElement>("button")?.focus();
     // Keep the focused row mounted after the host acknowledges the request.
     if (revealPopular) setShowAllPopular(true);
-    setQuery("");
     onPreselectShown?.(preselected);
-  }, [preselected, onPreselectShown, revealPopular]);
+  }, [activeQuery, preselected, onPreselectShown, revealPopular]);
 
   const expired = services.filter((service) => expiredIds.includes(service.id) && connectedIds.includes(service.id));
   const reconnectable = expired.find((service) => canConnect?.(service) !== false);

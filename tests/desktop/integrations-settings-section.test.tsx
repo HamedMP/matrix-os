@@ -153,6 +153,7 @@ describe("desktop integrations settings section", () => {
 
     await screen.findByRole("button", { name: "Connect Google tool 0" });
     expect(screen.queryByTestId("integration-card-outlook")).toBeNull();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search apps" }), { target: { value: "Google tool 0" } });
     act(() => useUi.getState().requestSettingsConnect("outlook"));
 
     expect(useUi.getState().requestedSettingsConnect).toBeNull();
