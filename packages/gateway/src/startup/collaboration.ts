@@ -105,13 +105,15 @@ export interface OwnerCollaborationRouteOptions {
   upgradeWebSocket: ReturnType<typeof createNodeWebSocket>["upgradeWebSocket"];
   gatewayCollaboration: GatewayCollaborationRuntime | null;
   collaborationFailClosedReason: GatewayCollaborationConfigurationFailure | null;
+  /** The `team_chat_shares` feature-gate reader (spec 2789 §19); absent reads as off. */
+  teamChatSharesEnabled?: () => Promise<boolean>;
 }
 
 /** Preserve registration order and make the owner-database fallback explicit. */
 export function registerOwnerCollaborationRoutes(options: OwnerCollaborationRouteOptions): void {
-  const { app, upgradeWebSocket, gatewayCollaboration, collaborationFailClosedReason } = options;
+  const { app, upgradeWebSocket, gatewayCollaboration, collaborationFailClosedReason, teamChatSharesEnabled } = options;
   if (gatewayCollaboration) {
-    gatewayCollaboration.register({ app, upgradeWebSocket });
+    gatewayCollaboration.register({ app, upgradeWebSocket, ...(teamChatSharesEnabled ? { teamChatSharesEnabled } : {}) });
   } else {
     registerFailClosedCollaborationRoutes({
       app,

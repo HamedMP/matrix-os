@@ -155,6 +155,8 @@ export interface CollaborationRouteOptions {
   standaloneScope?: StandaloneResourceScopeService;
   organizationDrive?: OrganizationDriveService;
   collaborativeAppReadiness?: CollaborativeAppReadinessRouteDependencies;
+  /** `team_chat_shares` (spec 2789 §19): new standalone org-bound Chat scopes. Absent or failing reads as off. */
+  teamChatSharesEnabled?: () => Promise<boolean>;
   resolveParticipant(actorId: string): Promise<Participant>;
   resolveInvitationIdentifier(identifier: string, organizationId: string): Promise<Participant>;
   invitationResolutionRateLimiter?: RateLimiter;
@@ -664,7 +666,8 @@ export async function handle(c: Context, operation: () => Promise<Response>): Pr
     }
     if (error instanceof CollaborationChatScopeError) {
       const status = error.code === "not_found" ? 404
-        : error.code === "active_work" || error.code === "conflict" || error.code === "invalid_confirmation" ? 409
+        : error.code === "active_work" || error.code === "conflict" || error.code === "invalid_confirmation"
+          || error.code === "project_access" ? 409
           : 503;
       return c.json({ error: "Collaboration state changed", code: error.code }, status);
     }

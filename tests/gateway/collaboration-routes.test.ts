@@ -65,8 +65,11 @@ describe("collaboration gateway routes", () => {
   let chatScope: CollaborationChatScopeService;
   let terminalAdapter: CollaborationTerminalAdapter;
   let resolveInvitationIdentifier: ReturnType<typeof vi.fn>;
+  // The `team_chat_shares` runtime switch as the gateway feature gate reports it; off unless a test turns it on.
+  let teamChatShares: () => Promise<boolean>;
 
   beforeEach(async () => {
+    teamChatShares = async () => false;
     fixture = await createCollaborationTestDatabase();
     await bootstrapChatDatabase(fixture.db);
     await bootstrapCollaborationDatabase(fixture.db);
@@ -278,6 +281,7 @@ describe("collaboration gateway routes", () => {
       projectSharing,
       resolveParticipant,
       resolveInvitationIdentifier,
+      teamChatSharesEnabled: () => teamChatShares(),
       now: () => now,
     }));
   });
@@ -358,7 +362,7 @@ describe("collaboration gateway routes", () => {
     expect(member.status).toBe("pending");
   });
 
-  it("rejects a foreign organizationId and denies standalone Chat creation without writing a scope", async () => {
+  it("rejects a foreign organizationId and denies standalone Chat creation while team_chat_shares is off", async () => {
     const precondition = createOrganizationPrecondition({ now: () => now });
     precondition.registerSource({
       assertMembership: async ({ organizationId }) => organizationId === "org_matrix_team"
@@ -388,6 +392,171 @@ describe("collaboration gateway routes", () => {
     });
     expect(swapped.status).toBe(403);
     expect(await fixture.db.selectFrom("collaboration_scopes").selectAll().execute()).toEqual([]);
+  });
+
+  describe("standalone org-bound Chat shares (spec 2789 §19 TS-03, team_chat_shares)", () => {
+    const projectChatId = "chat_collaboration_project";
+    const preflightPath = `/api/collaboration/runtimes/${collaborationIds.runtime}/scopes/preflight`;
+    const createPath = `/api/collaboration/runtimes/${collaborationIds.runtime}/scopes`;
+    const preflightChat = (chatId: string, organizationId = "org_matrix_team", actorId: string = collaborationActors.owner) =>
+      signedJson({ actorId, method: "POST", path: preflightPath, body: { kind: "chat", resourceId: chatId, organizationId } });
+    const createChat = (body: { resourceId: string; expectedRevision: string; confirmationToken: string;
+      clientRequestId?: string; organizationId?: string; kind?: string }, actorId: string = collaborationActors.owner) =>
+      signedJson({ actorId, method: "POST", path: createPath, body: {
+        kind: body.kind ?? "chat", resourceId: body.resourceId, organizationId: body.organizationId ?? "org_matrix_team",
+        clientRequestId: body.clientRequestId ?? request(80), expectedRevision: body.expectedRevision,
+        confirmationToken: body.confirmationToken } });
+    const scopeRows = () => fixture.db.selectFrom("collaboration_scopes")
+      .select(["id", "kind", "resource_id", "membership_mode", "organization_id", "lifecycle"]).orderBy("id").execute();
+    /** A real confirmation for the standalone Chat, minted by the service while the Chat is still eligible. */
+    const mintConfirmation = async () => {
+      const result = await chatScope.preflight({ ownerId: collaborationActors.owner,
+        organizationId: "org_matrix_team", chatId: collaborationIds.chat });
+      return { expectedRevision: String(result.chatRevision), confirmationToken: result.confirmationToken! };
+    };
+
+    beforeEach(() => {
+      teamChatShares = async () => true;
+    });
+
+    it("preflights and creates an org-bound standalone Chat scope, idempotently per clientRequestId", async () => {
+      const preflight = await preflightChat(collaborationIds.chat);
+      expect(preflight.status).toBe(200);
+      const eligibility = await preflight.json() as { eligible: boolean; resourceRevision: string; confirmationToken?: string };
+      expect(eligibility).toMatchObject({ eligible: true, resourceRevision: "1" });
+      expect(eligibility.confirmationToken).toEqual(expect.any(String));
+      expect(eligibility).not.toHaveProperty("reason");
+
+      const body = { resourceId: collaborationIds.chat, expectedRevision: eligibility.resourceRevision,
+        confirmationToken: eligibility.confirmationToken! };
+      const created = await createChat(body);
+      expect(created.status).toBe(201);
+      const scope = await created.json();
+      expect(scope).toMatchObject({
+        id: collaborationIds.scope, kind: "chat", resourceId: collaborationIds.chat,
+        organizationId: "org_matrix_team", membershipMode: "direct", lifecycle: "shared", role: "owner",
+        capabilities: { read: true, manageMembers: true },
+      });
+      expect(scope).not.toHaveProperty("parentScopeId");
+
+      const replay = await createChat(body);
+      expect(replay.status).toBe(201);
+      expect(await replay.json()).toEqual(scope);
+      const changed = await createChat({ ...body, confirmationToken: "e".repeat(64) });
+      expect(changed.status).toBe(409);
+      expect(await scopeRows()).toEqual([{ id: collaborationIds.scope, kind: "chat", resource_id: collaborationIds.chat,
+        membership_mode: "direct", organization_id: "org_matrix_team", lifecycle: "shared" }]);
+      expect(await fixture.db.selectFrom("collaboration_members").select(["actor_id", "role"]).execute())
+        .toEqual([{ actor_id: collaborationActors.owner, role: "owner" }]);
+
+      const existing = await preflightChat(collaborationIds.chat);
+      expect(await existing.json()).toMatchObject({ existingScopeId: collaborationIds.scope, existingLifecycle: "shared" });
+    });
+
+    it("blocks only new preflight eligibility and creation when the switch turns off or cannot be read", async () => {
+      const confirmation = await mintConfirmation();
+      for (const off of [async () => false, async () => { throw new Error("flag snapshot unavailable"); }]) {
+        teamChatShares = off;
+        const preflight = await preflightChat(collaborationIds.chat);
+        expect(preflight.status).toBe(200);
+        const result = await preflight.json();
+        expect(result).toMatchObject({ eligible: false, reason: "unsupported" });
+        expect(result).not.toHaveProperty("confirmationToken");
+        const created = await createChat({ resourceId: collaborationIds.chat, ...confirmation });
+        expect(created.status).toBe(403);
+      }
+      expect(await scopeRows()).toEqual([]);
+
+      // An existing share keeps its owner management path with the switch off (TS-06).
+      teamChatShares = async () => true;
+      const created = await createChat({ resourceId: collaborationIds.chat, ...confirmation });
+      expect(created.status).toBe(201);
+      teamChatShares = async () => false;
+      const read = await signedJson({ actorId: collaborationActors.owner, scopeId: collaborationIds.scope,
+        method: "GET", path: `/api/collaboration/scopes/${collaborationIds.scope}` });
+      expect(read.status).toBe(200);
+      expect(await read.json()).toMatchObject({ capabilities: { manageMembers: true } });
+      const preflight = await preflightChat(collaborationIds.chat);
+      expect(await preflight.json()).toMatchObject({ eligible: false, reason: "unsupported",
+        existingScopeId: collaborationIds.scope, existingLifecycle: "shared" });
+    });
+
+    it("points a project Chat to project access and refuses to create a standalone scope for it", async () => {
+      await seedChat(fixture, { id: projectChatId, projectId: "project_private" });
+      const preflight = await preflightChat(projectChatId);
+      expect(preflight.status).toBe(200);
+      const result = await preflight.json();
+      expect(result).toMatchObject({ eligible: false, reason: "project_access" });
+      expect(result).not.toHaveProperty("confirmationToken");
+
+      // A Chat moved into a project after its confirmation is refused under the Chat row lock.
+      const confirmation = await mintConfirmation();
+      await fixture.db.updateTable("chats").set({ project_id: "project_private" })
+        .where("id", "=", collaborationIds.chat).execute();
+      const created = await createChat({ resourceId: collaborationIds.chat, ...confirmation });
+      expect(created.status).toBe(409);
+      expect(await created.json()).toEqual({ error: "Collaboration state changed", code: "project_access" });
+      expect(await scopeRows()).toEqual([]);
+    });
+
+    it("refuses a Chat that already has an inherited project scope", async () => {
+      const confirmation = await mintConfirmation();
+      await insertScope({ id: projectScopeId, kind: "project", resourceId: "project_private" });
+      await insertScope({ id: request(81), kind: "chat", resourceId: collaborationIds.chat, parentScopeId: projectScopeId });
+      const preflight = await preflightChat(collaborationIds.chat);
+      const result = await preflight.json();
+      expect(result).toMatchObject({ eligible: false, reason: "project_access" });
+      expect(result).not.toHaveProperty("existingScopeId");
+      const created = await createChat({ resourceId: collaborationIds.chat, ...confirmation });
+      expect(created.status).toBe(409);
+      expect(await created.json()).toMatchObject({ code: "project_access" });
+      expect((await scopeRows()).map((row) => [row.id, row.membership_mode]))
+        .toEqual([[projectScopeId, "direct"], [request(81), "inherited"]]);
+      expect(await fixture.db.selectFrom("collaboration_members").select("actor_id").execute()).toEqual([]);
+    });
+
+    it("proves organization membership and ownership before any write", async () => {
+      const precondition = createOrganizationPrecondition({ now: () => now });
+      precondition.registerSource({
+        assertMembership: async ({ organizationId }) => organizationId === "org_matrix_team"
+          ? { member: true, expiresAt: new Date(now.getTime() + 20_000).toISOString() }
+          : { member: false },
+      });
+      activePrecondition = precondition;
+      const confirmation = await mintConfirmation();
+      expect((await preflightChat(collaborationIds.chat, "org_other_company")).status).toBe(404);
+      const foreign = await createChat({ resourceId: collaborationIds.chat, organizationId: "org_other_company", ...confirmation });
+      expect(foreign.status).toBe(404);
+      // A collaborator's proof for the owner's runtime cannot preflight or create the owner's share.
+      expect((await preflightChat(collaborationIds.chat, "org_matrix_team", collaborationActors.editor)).status).toBe(403);
+      const notOwner = await createChat({ resourceId: collaborationIds.chat, ...confirmation }, collaborationActors.editor);
+      expect(notOwner.status).toBe(403);
+      // The confirmation binds its organization even when membership in another one is proven.
+      activePrecondition = allowAllOrganizationPrecondition;
+      const swapped = await createChat({ resourceId: collaborationIds.chat, organizationId: "org_other_company", ...confirmation });
+      expect(swapped.status).toBe(409);
+      expect(await swapped.json()).toMatchObject({ code: "invalid_confirmation" });
+      expect(await scopeRows()).toEqual([]);
+    });
+
+    it("keeps every other standalone kind unavailable", async () => {
+      for (const kind of ["terminal", "file", "folder", "app"]) {
+        const created = await createChat({ kind, resourceId: kind === "terminal" ? terminalId : "70000000-0000-4000-8000-0000000000a1",
+          expectedRevision: "0", confirmationToken: "d".repeat(64) });
+        expect(created.status, kind).toBe(403);
+      }
+      expect(await scopeRows()).toEqual([]);
+    });
+
+    async function insertScope(input: { id: string; kind: "chat" | "project"; resourceId: string; parentScopeId?: string }) {
+      await fixture.db.insertInto("collaboration_scopes").values({
+        id: input.id, owner_type: "personal", owner_id: collaborationActors.owner, organization_id: "org_matrix_team",
+        kind: input.kind, resource_id: input.resourceId, parent_scope_id: input.parentScopeId ?? null,
+        membership_mode: input.parentScopeId ? "inherited" : "direct", lifecycle: "shared", revision: 1, auth_epoch: 1,
+        authority_runtime_id: collaborationIds.runtime, authority_generation: 1, execution_generation: null,
+        execution_eligibility: null, created_at: now.toISOString(), updated_at: now.toISOString(), deleted_at: null,
+      }).execute();
+    }
   });
 
   it("never routes a standalone resource scope through the project path", async () => {
@@ -1767,13 +1936,17 @@ describe("collaboration gateway routes", () => {
   }
 });
 
-async function seedChat(fixture: CollaborationTestDatabase): Promise<void> {
+/** The primary fixture is a standalone Chat: only a Chat outside any project takes a direct scope (spec 2789 §19 TS-03). */
+async function seedChat(
+  fixture: CollaborationTestDatabase,
+  input: { id: string; projectId: string | null } = { id: collaborationIds.chat, projectId: null },
+): Promise<void> {
   await fixture.db.insertInto("chats").values({
-    id: collaborationIds.chat,
+    id: input.id,
     owner_type: "personal",
     owner_id: collaborationActors.owner,
-    create_request_id: "request_routes_chat",
-    project_id: "project_private",
+    create_request_id: `request_routes_${input.id}`,
+    project_id: input.projectId,
     title: "Release discussion",
     lifecycle: "active",
     attention: "none",

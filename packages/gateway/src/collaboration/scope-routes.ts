@@ -74,15 +74,17 @@ export function registerScopeRoutes(routes: Hono, options: CollaborationRouteOpt
             projectId: input.resourceId,
           }) : options.standaloneScope ? await options.standaloneScope.preflight({ ownerId: proof.ownerId,
             organizationId: input.organizationId, kind: input.kind, resourceId: input.resourceId }) : unsupported;
-    const projectCreation = input.kind === "project";
+    // Projects, and standalone org-bound Chats while `team_chat_shares` is on, are the only creatable kinds.
+    const creatable = input.kind === "project"
+      || (input.kind === "chat" && await teamChatSharesEnabled(options));
     return c.json(CollaborationScopePreflightResponseSchema.parse({
-      eligible: projectCreation && result.eligible,
-      ...(!projectCreation ? { reason: "unsupported" as const }
+      eligible: creatable && result.eligible,
+      ...(!creatable ? { reason: "unsupported" as const }
         : "reason" in result && result.reason ? { reason: result.reason } : {}),
       resourceRevision: String("chatRevision" in result
         ? result.chatRevision
         : "projectRevision" in result ? result.projectRevision : result.resourceRevision),
-      ...(projectCreation && result.confirmationToken ? { confirmationToken: result.confirmationToken } : {}),
+      ...(creatable && result.eligible && result.confirmationToken ? { confirmationToken: result.confirmationToken } : {}),
       ...("existingScopeId" in result && result.existingScopeId
         ? { existingScopeId: result.existingScopeId, existingLifecycle: result.existingLifecycle }
         : {}),
@@ -96,10 +98,21 @@ export function registerScopeRoutes(routes: Hono, options: CollaborationRouteOpt
       CollaborationRuntimeIdSchema.parse(c.req.param("runtimeId")), input.organizationId);
     // Membership is proven before any write; the confirmation token also binds this organization.
     await requireOrganizationMembership(options, proof.actorId, input.organizationId);
-    if (input.kind !== "project") {
+    const standaloneChat = input.kind === "chat" && await teamChatSharesEnabled(options);
+    if (input.kind !== "project" && !standaloneChat) {
       throw new CollaborationAuthorizationError("forbidden", "New standalone collaboration scopes are unavailable");
     }
-    const scope = await requireProjectScope(options.projectScope).prepare({
+    // Spec 2789 §19 TS-03: one org-bound standalone Chat. The service refuses project Chats and inherited
+    // scopes under the Chat row lock; the new scope admits only its owner until explicit grants follow.
+    const scope = standaloneChat ? await options.chatScope.shareChat({
+      ownerId: proof.ownerId,
+      organizationId: input.organizationId,
+      chatId: input.resourceId,
+      clientRequestId: input.clientRequestId,
+      payloadHash: digest(bytes),
+      expectedChatRevision: Number(input.expectedRevision),
+      confirmationToken: input.confirmationToken,
+    }) : await requireProjectScope(options.projectScope).prepare({
       ownerId: proof.ownerId,
       organizationId: input.organizationId,
       projectId: input.resourceId,
@@ -272,4 +285,15 @@ export function registerScopeRoutes(routes: Hono, options: CollaborationRouteOpt
     await notifyScope(options, scopeId);
     return c.json(result);
   }));
+}
+
+/** Fails closed: an absent reader, an unknown flag or a failed read leaves new Chat scopes unavailable. */
+async function teamChatSharesEnabled(options: Pick<CollaborationRouteOptions, "teamChatSharesEnabled">): Promise<boolean> {
+  if (!options.teamChatSharesEnabled) return false;
+  try {
+    return await options.teamChatSharesEnabled() === true;
+  } catch (error: unknown) {
+    console.warn("[collaboration-routes] team_chat_shares unavailable", error instanceof Error ? error.name : "UnknownError");
+    return false;
+  }
 }
