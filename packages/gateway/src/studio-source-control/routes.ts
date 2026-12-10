@@ -12,14 +12,19 @@ import {
   StudioSourceControlStatusSchema,
   StudioSourceControlPullRequestResponseSchema,
   StudioSourceControlCreatePullRequestResponseSchema,
+  StudioPrFactsRequestSchema,
+  StudioPrFactsResponseSchema,
   type StudioSourceControlErrorCode,
   type StudioSourceControlProjectRef,
 } from "@matrix-os/contracts/studio";
 import { createProjectManager, type PullRequestSummary } from "../project-manager.js";
 import { ownerScopeFromPrincipal, type RequestPrincipal } from "../request-principal.js";
 import { SourceControlError, type StudioSourceControl } from "./git-repo.js";
+import type { StudioPrFacts } from "./pr-facts.js";
 
 const BODY_LIMIT_BYTES = 16 * 1024;
+/** 64 absolute folders of up to 1 KiB each, plus JSON. */
+const PR_FACTS_BODY_LIMIT_BYTES = 80 * 1024;
 
 const STATUS_BY_CODE: Record<StudioSourceControlErrorCode, 400 | 404 | 409 | 429 | 503> = {
   invalid_request: 400,
@@ -98,6 +103,8 @@ export function createStudioSourceControlRoutes(options: {
   resolveProject: ProjectResolver;
   sourceControl: StudioSourceControl;
   listPullRequests: PullRequestLister;
+  /** The Review shelf's `pr` fact; without it the route answers 503. */
+  prFacts?: StudioPrFacts;
 }) {
   const routes = new Hono();
   const limit = bodyLimit({ maxSize: BODY_LIMIT_BYTES, onError: (c) => c.json({ error: "invalid_request" }, 413) });
@@ -216,6 +223,20 @@ export function createStudioSourceControlRoutes(options: {
         console.warn("[studio-source-control] pull requests unavailable", error instanceof Error ? error.name : typeof error);
       }
       return c.json(StudioSourceControlPullRequestResponseSchema.parse({ pullRequest, canOpen: hasRemote && branch !== "detached" }));
+    } catch (error: unknown) {
+      return failure(c, error);
+    }
+  });
+
+  // Read-only, but a batch of up to 64 folders, so a POST body rather than a long query string.
+  routes.post("/api/studio/source-control/pr-facts", bodyLimit({ maxSize: PR_FACTS_BODY_LIMIT_BYTES, onError: (c) => c.json({ error: "invalid_request" }, 413) }), async (c) => {
+    const principal = await guard(c);
+    if (principal instanceof Response) return principal;
+    if (!options.prFacts) return c.json({ error: "unavailable" }, 503);
+    const request = await body(c, StudioPrFactsRequestSchema);
+    if (!request) return c.json({ error: "invalid_request" }, 400);
+    try {
+      return c.json(StudioPrFactsResponseSchema.parse({ facts: await options.prFacts.lookup(request.folders) }));
     } catch (error: unknown) {
       return failure(c, error);
     }

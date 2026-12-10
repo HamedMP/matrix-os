@@ -9,7 +9,8 @@ export {
 } from "./resolve-new-chat-selection.js";
 export { chatRowStatus, chatRowStatusKind, chatRowStudioStatus, chatRowStatusLabel, CHAT_ROW_STATUS_STALE_MS, type ChatRowStatus, type ChatRowStatusKind } from "./chat-row-status.js";
 export { MasterChatHeader } from "./MasterChatHeader.js";
-export { MasterChatScopeSwitch, MasterChatsChromeProvider, useMasterChatChrome, useMasterChatsChrome } from "./MasterChatChrome.js";
+export { MasterChatScopeSwitch, MasterChatSeesRow, MasterChatsChromeProvider, useMasterChatChrome, useMasterChatsChrome } from "./MasterChatChrome.js";
+export { masterChatCommands, useMasterChatCommands } from "./master-chat-commands.js";
 export { masterChatChrome, openMasterChatScope, type MasterChatChrome, type MasterChatScopeOption, type MasterChatsChromeValue } from "./master-chat-chrome.js";
 export { masterChatRow, useMasterChats, type MasterChatRow } from "./use-master-chats.js";
 export { masterChatSeesItems, type MasterChatSees } from "./master-chat-sees.js";
@@ -30,6 +31,9 @@ export { planAwaitingApproval, planModeSupported, nextPlanInteractionMode, PLAN_
 export { ChatMemorySwitch } from "./ChatMemorySwitch.js";
 export { useChatMemoryLearning, MEMORY_OFF_SENTENCE, MEMORY_SWITCH_FAILED } from "./use-chat-memory-learning.js";
 export { chatMenuItems, type ChatMenuHandlers, type ChatMenuKind } from "./chat-menu-items.js";
+export { registerStudioChatRowMenu, setStudioChatRowHost, type StudioChatRowHost } from "./studio-chat-row-menu.js";
+export { requestChatAction, takeChatActionRequest, useChatActionRequest, type ChatActionRequestKind } from "./chat-action-request.js";
+export { useChatDeleteConfirmation } from "./use-chat-delete-confirmation.js";
 export { MemoryRememberedNotices, REMEMBERED_NOTICE_WINDOW_MS } from "./MemoryRememberedNotices.js";
 export { BtwSheet } from "./BtwSheet.js";
 export { useBtwSideChat, parseBtwCommand, BTW_FAILED } from "./use-btw-side-chat.js";

@@ -14,3 +14,4 @@ export {
   type CreateSourceControlPort, type SourceControlScope, type SourceControlHostOptions, type SourceControlProject,
 } from "./register-source-control-studio.js";
 export { createGatewaySourceControlPort, SourceControlPortError } from "./gateway-source-control-port.js";
+export { useStudioPrFacts, setStudioPrFactsLoader, type StudioPrFactView, type StudioPrFactsLoader } from "./pr-facts.js";

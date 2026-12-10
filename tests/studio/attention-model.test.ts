@@ -9,9 +9,10 @@
 import { describe, expect, it } from "vitest";
 import { attentionItemKey, type AttentionItemRef, type AttentionState } from "@matrix-os/contracts/studio";
 import { DEFAULT_SIDEBAR_CONFIG, type SidebarConfig } from "../../packages/ui/src/studio/model/sidebar-config";
-import { buildSidebarModel, type SidebarComputerSource, type SidebarSources } from "../../packages/ui/src/studio/model/sidebar-model";
+import { buildSidebarModel, sidebarComputerSource, type SidebarComputerSource, type SidebarSources } from "../../packages/ui/src/studio/model/sidebar-model";
 import { buildInboxModel, inboxHistoryItems } from "../../packages/ui/src/studio/model/inbox-model";
 import { attentionEntries, withAttention, ATTENTION_ITEMS_CAP } from "../../packages/ui/src/studio/model/attention-items";
+import { sidebarAgentsFromNodes } from "../../packages/ui/src/studio/model/sidebar-sources";
 import { snoozePresets } from "../../packages/ui/src/studio/model/attention-snooze";
 import type { SidebarRow } from "../../packages/ui/src/studio/model/session-tree";
 
@@ -81,6 +82,20 @@ describe("attention entries", () => {
     expect(attentionEntries(many, { defaultComputerId: "computer:main" })).toHaveLength(ATTENTION_ITEMS_CAP);
   });
 
+  it("This computer and SSH terminals get native-terminal refs by address (no incarnation: a reused address inherits shelf state)", () => {
+    const native: SidebarSources = {
+      computers: [
+        { id: "local", label: "This Mac", kind: "local", connection: "connected", projects: [], terminals: [{ id: "t7", title: "scratch", status: "idle", incarnation: inc("e") }] },
+        { id: "ssh:vps", label: "vps", kind: "ssh", connection: "connected", projects: [], terminals: [{ id: "vps/t3", title: "deploy", status: "needs-you" }, { id: "not an address", title: "bad", status: "idle" }] },
+      ],
+      now: NOW,
+    };
+    const byKey = new Map(attentionEntries(native).map((entry) => [entry.sidebarKey, entry]));
+    expect(byKey.get("t:local:t7")?.ref).toEqual({ kind: "native-terminal", computerId: "local", address: "t7" });
+    expect(byKey.get("t:ssh:vps:vps/t3")?.ref).toEqual({ kind: "native-terminal", computerId: "ssh:vps", address: "vps/t3" });
+    expect(byKey.has("t:ssh:vps:not an address")).toBe(false);
+  });
+
   it("chats without any computer get no ref", () => {
     expect(attentionEntries({ computers: [], chats: [{ id: "c1", title: "x", status: "idle" }], now: NOW })).toEqual([]);
   });
@@ -105,6 +120,46 @@ describe("sidebar model with real attention state", () => {
     expect(liveTitles(withAttention(SOURCES, entries, quiet))).not.toContain("alpha");
     const replied = statesOf(state(refOf("alpha"), { snoozedAt: ago(20), snooze: "until-reply" }));
     expect(liveTitles(withAttention(SOURCES, entries, replied))).toContain("alpha");
+  });
+
+  it("a terminal with presence wakes an until-reply snooze on its real reply time, not on newer activity", () => {
+    const withReply = (lastReplyAt: string | null): SidebarSources => ({
+      ...SOURCES, computers: [{ ...MAIN, terminals: MAIN.terminals.map((t) => (t.title === "alpha" ? { ...t, lastReplyAt } : t)) }],
+    });
+    const snoozed = statesOf(state(refOf("alpha"), { snoozedAt: ago(20), snooze: "until-reply" }));
+    // Activity (5m ago) is newer than the snooze, but presence says the agent has not replied: it stays snoozed.
+    const quiet = withReply(null);
+    expect(liveTitles(withAttention(quiet, attentionEntries(quiet), snoozed))).not.toContain("alpha");
+    const stale = withReply(ago(30));
+    expect(liveTitles(withAttention(stale, attentionEntries(stale), snoozed))).not.toContain("alpha");
+    const replied = withReply(ago(10));
+    expect(liveTitles(withAttention(replied, attentionEntries(replied), snoozed))).toContain("alpha");
+  });
+
+  it("sidebarComputerSource carries presence's lastReplyAt on each terminal", () => {
+    const source = sidebarComputerSource({ id: "computer:main", label: "Main", kind: "matrix", connection: "connected", projects: [], now: NOW,
+      sessions: [{ name: tid("a"), title: "alpha" }, { name: tid("b"), title: "bravo" }, { name: tid("c"), title: "charlie" }] },
+    (name) => (name === tid("a") ? { agent: "claude", lastReplyAt: ago(4) } : name === tid("b") ? { agent: "codex", lastReplyAt: null } : null));
+    expect(source.terminals.map((t) => t.lastReplyAt)).toEqual([ago(4), null, undefined]);
+  });
+
+  it("keeps a spawned agent snoozed through activity and wakes it only on a timed newer reply", () => {
+    const id = `main:${tid("a")}:${inc("a")}`;
+    const ref = { kind: "agent", computerId: "computer:main", nodeId: id } as const;
+    const states = statesOf(state(ref, { snoozedAt: ago(10), snooze: "until-reply" }));
+    const rows = (lastReplyAt: string | null) => {
+      const node = {
+        id, computerId: "main", workspaceId: ws("a"), tabId: tab("a"), parentNodeId: null,
+        state: "live", name: "alpha", harness: "claude", exitCode: null, archived: false,
+        agentStatus: "blocked", lastProgressAt: ago(1), lastReplyAt,
+      };
+      const agents = sidebarAgentsFromNodes("computer:main", "main", [node], NOW);
+      const sources = { computers: [MAIN], agents, now: NOW };
+      return buildInboxModel(withAttention(sources, attentionEntries(sources), states), { now: NOW });
+    };
+    expect(rows(null).sections.snoozed.items.map(item => item.title)).toContain("alpha");
+    expect(rows(ago(11)).sections.snoozed.items.map(item => item.title)).toContain("alpha");
+    expect(rows(ago(5)).sections["needs-you"].items.map(item => item.title)).toContain("alpha");
   });
 
   it("a stored settle hides a done item until newer activity brings it back", () => {

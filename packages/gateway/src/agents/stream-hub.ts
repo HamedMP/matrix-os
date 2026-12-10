@@ -1,6 +1,6 @@
 import { sql, type Kysely } from "kysely";
 import {
-  AGENTS_STREAM_HEARTBEAT_MS, AgentsEventSchema, type ActivityInboxItem, type AgentsEvent, type AgentsServerFrame,
+  AGENTS_STREAM_HEARTBEAT_MS, AgentsEventSchema, type ActivityInboxItem, type AgentNode, type AgentsEvent, type AgentsServerFrame,
 } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsDatabase } from "./database.js";
 
@@ -15,6 +15,7 @@ const EVENT_RETENTION_ROWS = 100_000;
 
 export interface AgentsStreamSubscriber {
   includeNextRepingAt?: boolean;
+  includeLastReplyAt?: boolean;
   send(frame: AgentsServerFrame): void;
   close(): void;
   /** Bytes queued on the transport. */
@@ -39,12 +40,19 @@ interface State {
   generation: number;
 }
 
-function eventFrame(entry: { seq: number; event: AgentsEvent; nextRepingAt: Date | null }, subscriber: AgentsStreamSubscriber): AgentsServerFrame {
+type EventEntry = { seq: number; event: AgentsEvent; nextRepingAt: Date | null; lastReplyAt: Date | null };
+
+function eventFrame(entry: EventEntry, subscriber: AgentsStreamSubscriber): AgentsServerFrame {
   const { seq, event, nextRepingAt } = entry;
   if (subscriber.includeNextRepingAt && nextRepingAt && event.type === "inbox.item.upserted") {
     // The hub validated this payload against the inbox item schema while reading the page.
     const { item } = event.payload as { item: ActivityInboxItem };
     return { type: "event", seq, event: { ...event, payload: { item: { ...item, nextRepingAt: new Date(nextRepingAt).toISOString() } } } };
+  }
+  if (subscriber.includeLastReplyAt && event.type.startsWith("node.")) {
+    const { node } = event.payload as { node: AgentNode };
+    const lastReplyAt = entry.lastReplyAt?.toISOString() ?? null;
+    return { type: "event", seq, event: { ...event, payload: { node: { ...node, lastReplyAt } } } };
   }
   return { type: "event", seq, event };
 }
@@ -130,6 +138,7 @@ export function createAgentsStreamHub(options: {
     return rows.map((row) => ({
       seq: Number(row.seq),
       nextRepingAt: row.inbox_next_reping_at,
+      lastReplyAt: row.node_last_reply_at,
       event: AgentsEventSchema.parse({
         type: row.type,
         subjectKind: row.subject_kind,

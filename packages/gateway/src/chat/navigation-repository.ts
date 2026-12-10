@@ -19,7 +19,8 @@ type NavigationRow = Pick<Selectable<ChatsTable>, "id" | "title" | "title_versio
   read_through_seq: number | null; pinned: boolean | null; muted: boolean | null;
   marked_unread: boolean | null; read_state_version: number | null; attention_acknowledged_at: Date | string | null;
   incoming_seq: number | null; run_id: string | null; turn_id: string | null; run_status: string | null;
-  completion_run_id: string | null; completed_at: Date | string | null; bot_id: string | null; truncated: boolean;
+  completion_run_id: string | null; completed_at: Date | string | null; last_reply_at: Date | string | null;
+  bot_id: string | null; truncated: boolean;
 };
 
 export interface ChatNavigationReader {
@@ -70,6 +71,18 @@ export function createChatNavigationRepository(db: Kysely<ChatDatabase>): ChatNa
         FROM chat_runs r JOIN page p ON p.id=r.chat_id
         WHERE r.status='completed' AND r.outcome='completed' AND r.completed_at IS NOT NULL
         ORDER BY r.chat_id,r.completed_at DESC,r.created_at DESC,r.id DESC
+      ), replied AS (
+        -- The agent's last reply (until-reply snoozes): a turn that ended (completed, or failed by a limit or an error)
+        -- and a question or approval request of the run still in progress. A stop by the owner (aborted), reads, user
+        -- messages and progress events never count. Finished runs end after their questions, so only events of the
+        -- active run are read: one run per chat on the (run_id, occurred_at) index, which keeps this bounded.
+        SELECT o.chat_id,MAX(o.at) AS at FROM (
+          SELECT r.chat_id,r.completed_at AS at FROM chat_runs r JOIN page p ON p.id=r.chat_id
+          WHERE r.status IN ('completed','failed') AND r.completed_at IS NOT NULL
+          UNION ALL
+          SELECT e.chat_id,e.occurred_at AS at FROM chat_run_events e JOIN active a ON a.id=e.run_id AND a.chat_id=e.chat_id
+          WHERE e.event->>'type' IN ('approval.requested','input.requested')
+        ) o GROUP BY o.chat_id
       ), incoming AS (
         SELECT m.chat_id,MAX(m.seq) AS seq FROM chat_messages m JOIN page p ON p.id=m.chat_id
         WHERE ${incomingChatMessagePredicate("m")} GROUP BY m.chat_id
@@ -80,11 +93,11 @@ export function createChatNavigationRepository(db: Kysely<ChatDatabase>): ChatNa
       )
       SELECT p.*,${chatImportHarnessSql(owner, sql.ref<string>("p.id"))} AS import_harness,s.read_through_seq,s.pinned,s.muted,s.marked_unread,s.read_state_version,s.attention_acknowledged_at,
         incoming.seq AS incoming_seq,active.id AS run_id,active.turn_id,active.status AS run_status,
-        completed.id AS completion_run_id,completed.completed_at,bindings.bot_id,
+        completed.id AS completion_run_id,completed.completed_at,replied.at AS last_reply_at,bindings.bot_id,
         (SELECT COUNT(*) FROM selected) > ${input.limit} AS truncated
       FROM page p LEFT JOIN chat_user_state s ON s.chat_id=p.id AND s.principal_id=${owner.ownerId}
       LEFT JOIN active ON active.chat_id=p.id LEFT JOIN completed ON completed.chat_id=p.id
-      LEFT JOIN incoming ON incoming.chat_id=p.id LEFT JOIN bindings ON bindings.chat_id=p.id
+      LEFT JOIN replied ON replied.chat_id=p.id LEFT JOIN incoming ON incoming.chat_id=p.id LEFT JOIN bindings ON bindings.chat_id=p.id
       ORDER BY p.activity_at DESC,p.id ASC
     `.execute(db);
     const items = result.rows.map(row => {
@@ -111,6 +124,7 @@ export function createChatNavigationRepository(db: Kysely<ChatDatabase>): ChatNa
           ? { providerBinding: { driverKind: row.bound_driver_kind } } : {}),
         ...(row.run_id ? { activeRun: { runId: row.run_id, turnId: row.turn_id, status: row.run_status } } : {}),
         ...(completion ? { latestSuccessfulCompletion: completion } : {}),
+        lastReplyAt: asIso(row.last_reply_at) ?? null,
         readState, classification: row.bot_id ? { kind: "bot", agentId: row.bot_id } : { kind: "ordinary" },
         persistence: row.collaboration === null ? "personal" : "membership",
       });

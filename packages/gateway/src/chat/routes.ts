@@ -5,7 +5,7 @@ import { isRoutineDirectChatId } from "../bots/routine-direct-chat-identity.js";
 import type { ApprovalProvenance } from "./approval-submission.js";
 import { CanonicalChatNavigationQuerySchema, CanonicalChatNavigationResponseSchema, CanonicalChatNavigationPageQuerySchema, CanonicalChatNavigationPageResponseSchema, type CanonicalChatNavigationQuery, type CanonicalChatNavigationResponse, type CanonicalChatNavigationPageQuery, type CanonicalChatNavigationPageResponse } from "@matrix-os/contracts";
 import { projectChatRecipeSources } from "./recipe-source-wire.js";
-import { ChatMetadataVersionSchema, projectChatMetadata, ChatImportSourceVersionSchema, projectChatImportSource } from "./metadata-wire.js";
+import { ChatMetadataVersionSchema, projectChatMetadata, ChatImportSourceVersionSchema, projectChatImportSource, ChatLastReplyVersionSchema, projectChatLastReply } from "./metadata-wire.js";
 import { projectChatFundingErrors } from "./funding-error-wire.js";
 import { ChatFundingWireVersionSchema } from "@matrix-os/contracts";
 import { LegacyUpdateChatTitleRequestSchema, type LegacyUpdateChatTitleRequest } from "@matrix-os/contracts";
@@ -473,6 +473,8 @@ export function createCanonicalChatRoutes(options: {
       const { importSourceVersion: queryVersion, ...query } = context.req.query();
       const importSourceVersion = queryVersion ?? context.req.header("x-matrix-chat-import-source");
       if (!ChatImportSourceVersionSchema.safeParse(importSourceVersion).success) return validationError(context);
+      const lastReplyVersion = ChatLastReplyVersionSchema.safeParse(context.req.header("x-matrix-chat-last-reply"));
+      if (!lastReplyVersion.success) return validationError(context);
       const parsed = CanonicalChatNavigationQuerySchema.safeParse(query);
       if (!parsed.success || Object.keys(context.req.query()).some(key => (context.req.queries(key)?.length ?? 0) > 1)) {
         return validationError(context);
@@ -482,7 +484,7 @@ export function createCanonicalChatRoutes(options: {
       const result = await options.service.navigation(owner, parsed.data);
       const snapshot = CanonicalChatNavigationResponseSchema.safeParse(result);
       if (!snapshot.success) throw new Error("Navigation is unavailable");
-      return context.json(projectChatImportSource(snapshot.data, ChatImportSourceVersionSchema.parse(importSourceVersion)));
+      return context.json(projectChatLastReply(projectChatImportSource(snapshot.data, ChatImportSourceVersionSchema.parse(importSourceVersion)), lastReplyVersion.data));
     } catch (error: unknown) {
       return handleError(context, error);
     }
@@ -495,9 +497,11 @@ export function createCanonicalChatRoutes(options: {
       if (!parsed.success || Object.keys(context.req.query()).some(key => (context.req.queries(key)?.length ?? 0) > 1)) {
         return validationError(context);
       }
+      const lastReplyVersion = ChatLastReplyVersionSchema.safeParse(context.req.header("x-matrix-chat-last-reply"));
+      if (!lastReplyVersion.success) return validationError(context);
       if (!options.service.navigationPage) throw new Error("Navigation is unavailable");
       const result = await options.service.navigationPage(ownerFromPrincipal(options.getPrincipal(context)), parsed.data);
-      return context.json(CanonicalChatNavigationPageResponseSchema.parse(result));
+      return context.json(projectChatLastReply(CanonicalChatNavigationPageResponseSchema.parse(result), lastReplyVersion.data));
     } catch (error: unknown) {
       return handleError(context, error);
     }

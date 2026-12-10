@@ -70,6 +70,8 @@ export const AgentNodeSchema = z.object({
   revision: z.number().int().min(1),
   createdAt: z.string(),
   lastProgressAt: z.string(),
+  /** The current node's timed non-working report, if the caller requested reply facts. */
+  lastReplyAt: z.string().datetime().nullable().optional(),
 }).strict();
 export type AgentNode = z.infer<typeof AgentNodeSchema>;
 

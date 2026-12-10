@@ -69,12 +69,13 @@ it.each(["web", "electron"] as const)("opens and resumes the %s slot socket with
   const client = createAgentsClient({ request: vi.fn(), socketUrl, createSocket });
   for (const [index, cursor] of [null, 37].entries()) {
     const onClose = vi.fn();
-    const connection = client.stream.open({ cursor, includeNextRepingAt: true, onFrame: vi.fn(), onClose });
+    const connection = client.stream.open({ cursor, includeNextRepingAt: true, includeLastReplyAt: true, onFrame: vi.fn(), onClose });
     try {
       await vi.waitFor(() => expect(createSocket).toHaveBeenCalledTimes(index + 1));
       const target = new URL(createSocket.mock.calls[index]![0]);
       expect(target.origin + target.pathname).toBe("wss://app.matrix-os.com/vm/alice/~runtime/build" + path);
       expect(target.searchParams.get("includeNextRepingAt")).toBe("1");
+      expect(target.searchParams.get("includeLastReplyAt")).toBe("1");
       expect(target.searchParams.get("after")).toBe(cursor === null ? null : "37");
       expect(target.searchParams.get("token")).toBe(host === "web" ? "fixture-token" : null);
       expect(onClose).not.toHaveBeenCalled();

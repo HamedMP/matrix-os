@@ -10,6 +10,7 @@ import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
 import { BrowserRunStepsAside } from "../browser-runs/BrowserTabRun";
 import { ControlBar, type ControlBarProps } from "../browser-runs/ControlBar";
 import { declareBrowserRunWindow } from "../browser-runs/run-navigation";
+import { consumeRequestedBrowserUrl, useRequestedBrowserUrl } from "../browser-runs/run-focus";
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { fileBrowserPath, fileBrowserUrl, normalizeBrowserUrl, type BrowserTab, type BrowserTabMode, type BrowserTabsState } from "@matrix-os/contracts";
 import type { FilesProvider } from "../files/files-provider";
@@ -268,6 +269,17 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, ag
     if (url) dispatch({ kind: "open", tabId: newBrowserTabId(), computerId: defaultComputer.id, mode: modeFor(defaultComputer, platform), url });
     onNavigationHandled?.(navigationRequest.id);
   }, [defaultComputer, navigationRequest, onNavigationHandled, platform]);
+
+  // Section 84 (84.6): "Open in Browser" publishes a validated http/https URL request because Studio tab
+  // params cannot carry URLs; consume it once and open a tab on the matching (or default) computer.
+  const requestedUrl = useRequestedBrowserUrl();
+  useEffect(() => {
+    if (!requestedUrl || !defaultComputer) return;
+    const targetComputer = computers.find((computer) => computer.id === requestedUrl.computerId && computer.status !== "offline") ?? defaultComputer;
+    const url = normalizeBrowserUrl(requestedUrl.url);
+    consumeRequestedBrowserUrl(requestedUrl.seq);
+    if (url) dispatch({ kind: "open", tabId: newBrowserTabId(), computerId: targetComputer.id, mode: modeFor(targetComputer, platform), url });
+  }, [computers, defaultComputer, platform, requestedUrl]);
 
   const tab = state.tabs.find((candidate) => candidate.tabId === state.activeTabId) ?? null;
   const computer = tab ? computers.find((candidate) => candidate.id === tab.computerId) : undefined;

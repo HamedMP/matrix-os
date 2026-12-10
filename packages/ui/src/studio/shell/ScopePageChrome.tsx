@@ -7,7 +7,8 @@ export function ScopeCrumbs({ trail }: { trail: readonly string[] }) {
   return (
     <nav className="st-scope-crumbs" aria-label="Breadcrumb">
       {trail.map((crumb, index) => (
-        <Fragment key={`${index}:${crumb}`}>
+        // The path up to this crumb is its identity (a space may be named "Home").
+        <Fragment key={trail.slice(0, index + 1).join("\u0000")}>
           {index > 0 ? <span className="st-scope-crumb-sep" aria-hidden>›</span> : null}
           <span aria-current={index === trail.length - 1 ? "page" : undefined}>{crumb}</span>
         </Fragment>
@@ -56,5 +57,3 @@ export function ScopeFact({ icon, label, detail, action }: { icon?: ReactNode; l
     </li>
   );
 }
-
-export const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;

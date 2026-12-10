@@ -15,6 +15,7 @@ import { publishSourceControlSidebar, useSourceControlSidebar, type SourceContro
 import type { AgentsInboxStore } from "../agents/inbox-store.js";
 import type { SourceControlReview } from "./use-review-batch.js";
 import { changesCountKey, publishChangesCount, useChangesCount } from "./changes-count.js";
+import { setStudioPrFactsLoader, type StudioPrFactsLoader } from "./pr-facts.js";
 
 export const SOURCE_CONTROL_FLAG = "studio_v2_chat";
 export const SOURCE_CONTROL_TAB_PATH = "__source-control__";
@@ -29,6 +30,8 @@ export interface SourceControlProject { name: string; path: string }
 export interface SourceControlHostOptions {
   /** The computer's projects, for the tab when no project was focused yet. */
   listProjects?(computerId: string): Promise<SourceControlProject[]>;
+  /** The Review shelf's `pr` fact (useStudioPrFacts): the computer's gateway route, or null where it has none. */
+  loadPrFacts?: StudioPrFactsLoader;
 }
 
 const MAX_REMEMBERED = 32;
@@ -141,6 +144,7 @@ function useSourceControlReview(deps: SourceControlReviewDeps | undefined, compu
  * factory. Idempotent.
  */
 export function registerSourceControlStudio(host: StudioHost, createPort: CreateSourceControlPort, review?: SourceControlReviewDeps, options: SourceControlHostOptions = {}): void {
+  if (options.loadPrFacts) setStudioPrFactsLoader(options.loadPrFacts);
   function ChangesRightPanel({ context }: { context: RightPanelContext }) {
     const { computerId, projectPath } = context;
     const port = useMemo(() => createPort({ computerId, projectPath }), [computerId, projectPath]);

@@ -72,3 +72,20 @@ it("renders readable Markdown in the consent preview without active HTML or remo
   expect(document.querySelector("script, img")).toBeNull();
   expect(screen.getByText("Private file").closest("a")).toBeNull();
 });
+
+// Studio row menu Share… (Figma L10.1) opens the chat and asks its Share control for the snapshot preview.
+// Faults detected: Share… from the sidebar opens nothing, or opens another chat's share preview.
+it("opens the share preview when the row menu asked for this chat, and only this chat", async () => {
+  const { ChatSharingButton } = await import("../../packages/ui/src/chat/ChatSharingButton");
+  const { requestChatAction } = await import("../../packages/ui/src/chat/chat-action-request");
+  const preview = { title: "Example", revision: 1, fingerprint: "a".repeat(64), messages: [{ role: "user", text: "Hello" }] };
+  const get = vi.fn().mockResolvedValueOnce(preview).mockResolvedValueOnce({ shares: [] });
+  requestChatAction("chat_other", "share");
+  const { unmount } = render(<ChatSharingButton api={{ baseUrl: "https://matrix.test", get, post: vi.fn(), delete: vi.fn() }} chatId="chat_test" handle="example" runtimeSlot="primary" platformHost="https://matrix.test" copyText={vi.fn()} />);
+  expect(get).not.toHaveBeenCalled();
+  unmount();
+  requestChatAction("chat_test", "share");
+  render(<ChatSharingButton api={{ baseUrl: "https://matrix.test", get, post: vi.fn(), delete: vi.fn() }} chatId="chat_test" handle="example" runtimeSlot="primary" platformHost="https://matrix.test" copyText={vi.fn()} />);
+  expect(await screen.findByRole("checkbox")).toBeTruthy();
+  expect(get).toHaveBeenCalledWith("/api/chats/chat_test/shares/preview");
+});

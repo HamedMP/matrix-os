@@ -214,7 +214,7 @@ export async function readShellChatNavigation(request: (path: string, init: Requ
   markChatNavigation("request");
   const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   const response = await request("/api/chat-navigation?version=1&limit=100", {
-    headers: { "X-Matrix-Chat-Import-Source": "1" }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    headers: { "X-Matrix-Chat-Import-Source": "1", "X-Matrix-Chat-Last-Reply": "1" }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
   if (!response.ok) throw new CanonicalShellChatRequestError(response.status);
   const raw = await response.text();

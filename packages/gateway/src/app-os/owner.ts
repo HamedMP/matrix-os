@@ -1,12 +1,13 @@
-import type { Context } from "hono";
 import {
   getOptionalRequestPrincipal, isInteractiveOwnerPrincipal, isRequestPrincipalError, mapRequestPrincipalError,
   readPrincipalRuntimeConfig, DELEGATED_RUN_PRINCIPAL_CONTEXT_KEY, type RequestPrincipal,
 } from "../request-principal.js";
-import { createShellOriginCheck } from "./shell-origin.js";
+import { createShellOriginCheck, type ShellOriginContext } from "./shell-origin.js";
 
 export type AppOsOwnerResult = { ok: true; principal: RequestPrincipal } | { ok: false; status: 401 | 403 | 500 };
-export type AppOsOwnerResolver = (context: Pick<Context, "get" | "req">) => AppOsOwnerResult;
+export type AppOsOwnerResolver = (
+  context: Parameters<typeof getOptionalRequestPrincipal>[0] & ShellOriginContext,
+) => AppOsOwnerResult;
 
 /**
  * Who may use the App OS routes: the owner's own session, platform-verified or

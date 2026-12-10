@@ -82,6 +82,32 @@ export const StudioSourceControlPullRequestResponseSchema = z.strictObject({
 });
 export const StudioSourceControlCreatePullRequestResponseSchema = z.strictObject({ pullRequest: StudioSourceControlPullRequestSchema });
 
+/**
+ * The sidebar / Inbox Review shelf's `pr` fact (t14m): for an item's folder on its computer, the folder's current
+ * branch and that branch's pull request, read with the computer's own git and gh. A merged PR auto-settles Done.
+ */
+export const STUDIO_PR_FACTS_MAX_FOLDERS = 64;
+export const StudioPrFactSchema = z.strictObject({
+  state: z.enum(["open", "merged", "closed"]),
+  number: z.number().int().min(1).max(10_000_000),
+  title: z.string().max(300),
+  url: z.string().max(500).regex(/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d{1,8}$/),
+});
+/** Absolute folders on the computer (an item's live cwd or project folder); a subfolder of a repo is fine. */
+export const StudioPrFactsRequestSchema = z.strictObject({
+  folders: z.array(ProjectPath).min(1).max(STUDIO_PR_FACTS_MAX_FOLDERS),
+});
+/** One entry per requested folder, in order; null when there is no repo, no branch, no PR or gh is not signed in. */
+export const StudioPrFactsResponseSchema = z.strictObject({
+  facts: z.array(z.strictObject({
+    folder: ProjectPath,
+    branch: z.string().min(1).max(255).nullable(),
+    pr: StudioPrFactSchema.nullable(),
+  })).max(STUDIO_PR_FACTS_MAX_FOLDERS),
+});
+export type StudioPrFact = z.infer<typeof StudioPrFactSchema>;
+export type StudioPrFactsResponse = z.infer<typeof StudioPrFactsResponseSchema>;
+
 /** Error codes the client may show; anything else reads as "Source control is unavailable". */
 export const StudioSourceControlErrorCodeSchema = z.enum([
   "not_a_project", "not_a_repository", "nothing_to_commit", "identity_missing", "no_remote",
