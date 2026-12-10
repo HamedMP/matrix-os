@@ -20,6 +20,9 @@ function clampZoom(factor: number): number {
 }
 interface AppearanceState extends AppearancePreferences {
   resolvedMode: ResolvedThemeMode; zoom: number; hydrated: boolean; pending: boolean; error: string | null;
+  /** 3g.13 Material 'Rex material': macOS window vibrancy (WS-3 reads it). Per device, stored with zoom; default on. */
+  translucentSidebar: boolean;
+  setTranslucentSidebar: (on: boolean) => void;
   appliedTheme: AppliedAppearanceTheme | null;
   /** The painted theme (account or local), so editors match the window instead of the cached local themeId. */
   editorVariant: UnifiedThemeVariant | null;
@@ -63,8 +66,8 @@ function apply(value: AppearancePreferences, serverTheme: ThemeActive | null = n
 export function editorThemeVariant(painted: UnifiedThemeVariant | null, themeId: string, mode: ResolvedThemeMode, custom: AppearancePreferences['customTheme']): UnifiedThemeVariant {
   return painted ?? getThemeVariant(themeId, mode, custom);
 }
-function payload(value: AppearancePreferences, zoom: number) {
-  return { theme: value.mode, themeId: value.themeId, fontId: value.fontId, monoFontId: value.monoFontId, customTheme: value.customTheme, zoom };
+function payload(value: AppearancePreferences, zoom: number, translucentSidebar: boolean) {
+  return { theme: value.mode, themeId: value.themeId, fontId: value.fontId, monoFontId: value.monoFontId, customTheme: value.customTheme, zoom, translucentSidebar };
 }
 function applyZoomFactor(zoom: number): void {
   void invoke('app:set-zoom', { factor: zoom }).catch(error => console.warn('[appearance] zoom failed:', error));
@@ -96,7 +99,7 @@ export const useAppearance = create<AppearanceState>()((set, get) => {
     zoomWriter = (async () => {
       while (zoomDirty) {
         zoomDirty = false;
-        try { await invoke('state:set', { key: 'appearance', value: payload({ ...get(), mode: get().serverTheme ? localMode : get().mode }, get().zoom) }); }
+        try { await invoke('state:set', { key: 'appearance', value: payload({ ...get(), mode: get().serverTheme ? localMode : get().mode }, get().zoom, get().translucentSidebar) }); }
         catch (error) { console.warn('[appearance] persist failed:', error); set({ error: 'Could not save appearance. Please try again.' }); }
       }
       zoomWriting = false;
@@ -136,7 +139,7 @@ export const useAppearance = create<AppearanceState>()((set, get) => {
     unsubscribeMode = cleanup;
   }
   return {
-    ...DEFAULT_APPEARANCE, resolvedMode: "light", appliedTheme: null, editorVariant: null, zoom: DEFAULT_ZOOM, hydrated: false, pending: false, error: null,
+    ...DEFAULT_APPEARANCE, resolvedMode: "light", appliedTheme: null, editorVariant: null, translucentSidebar: true, zoom: DEFAULT_ZOOM, hydrated: false, pending: false, error: null,
     serverTheme: null,
     refreshServerTheme: async () => { await accountSync?.refresh(); },
     load: async () => {
@@ -147,10 +150,11 @@ export const useAppearance = create<AppearanceState>()((set, get) => {
         const value = result.value && typeof result.value === 'object' ? result.value as Record<string, unknown> : {};
         const preferences = normalizeAppearance({ ...value, mode: value.theme });
         const zoom = typeof value.zoom === 'number' ? clampZoom(value.zoom) : 1;
+        const translucentSidebar = typeof value.translucentSidebar === 'boolean' ? value.translucentSidebar : true;
         unsubscribeMode?.();
         unsubscribeMode = null;
         localMode = preferences.mode;
-        set({ ...preferences, ...apply(preferences), zoom, hydrated: true });
+        set({ ...preferences, ...apply(preferences), zoom, translucentSidebar, hydrated: true });
         applyZoomFactor(zoom);
       } catch (error) {
         console.warn('[appearance] load failed:', error);
@@ -192,7 +196,7 @@ export const useAppearance = create<AppearanceState>()((set, get) => {
       try {
         await zoomWriter;
         const savedZoom = get().zoom;
-        await invoke('state:set', { key: 'appearance', value: payload(next, savedZoom) });
+        await invoke('state:set', { key: 'appearance', value: payload(next, savedZoom, get().translucentSidebar) });
         localMode = next.mode;
         const active = get().serverTheme;
         set({ ...next, mode: active?.mode ?? localMode, ...apply(next, active), pending: false });
@@ -210,6 +214,8 @@ export const useAppearance = create<AppearanceState>()((set, get) => {
       if (isThemeId(themeId) || (get().serverTheme && /^(file|app):[a-z0-9][a-z0-9-]{0,47}$/.test(themeId))) await get().update({ themeId });
     },
     setZoom: factor => { if (get().pending || !get().hydrated) return; const zoom = clampZoom(factor); set({ zoom }); applyZoomFactor(zoom); persistZoom(); },
+    // Per-device like zoom, so it rides the same coalesced local writer.
+    setTranslucentSidebar: on => { if (!get().hydrated) return; set({ translucentSidebar: on }); persistZoom(); },
   };
 });
 export function resolvedAppearanceMode(): ResolvedThemeMode { return useAppearance.getState().resolvedMode; }

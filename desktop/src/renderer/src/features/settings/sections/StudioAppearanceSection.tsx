@@ -17,6 +17,7 @@ import { ZoomCard } from "./AppearanceSection";
 const BUILTIN_LIST = { items: BUILTIN_VIEW_SUMMARIES } as unknown as ViewList;
 const BUNDLED = ["matrix-dawn.webp", "matrix-dusk.webp", "matrix-night.webp", "moraine-lake.jpg", "macos-light.svg", "xp-bliss.jpg", "win11-bloom.jpg"];
 const MAX_TILES = 16;
+const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform);
 const options = { timeoutMs: 10_000, cache: "no-store" as const };
 
 function readFile(file: File): Promise<string> {
@@ -144,8 +145,10 @@ export default function StudioAppearanceSection() {
       wallpaper={api ? { tiles, selected, onSelect: (name) => void selectWallpaper(name), onUpload: (file) => void uploadWallpaper(file), busy, error } : null}
       view={{ value: currentView, onChange: (view) => setView(view) }}
       terminal={terminal}
-      // WS-3 (t1gx) adds macOS vibrancy behind a get/set pair; until then the switch stays off.
-      material={{ state: null }}
+      // Rex material = macOS window vibrancy (WS-3 reads translucentSidebar); per device, off the Mac it reads 'macOS app only'.
+      material={isMac
+        ? { state: { supported: true, enabled: appearance.translucentSidebar }, onChange: appearance.setTranslucentSidebar }
+        : { state: { supported: false, enabled: false } }}
       preview={{ label: `Studio view · ${getUnifiedTheme(themeId).name} theme`, content: <ThemePreview variant={variant} fontFamily={font} monoFamily={mono} /> }}
       more={<>{controls(false)}<ZoomCard /></>}
     />
