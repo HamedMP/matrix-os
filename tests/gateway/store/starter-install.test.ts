@@ -1,3 +1,4 @@
+import { cpSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +17,7 @@ import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../pac
 import { createStoreInstallJobs, type StoreInstallJobs, type StoreInstallJobTiming } from "../../../packages/gateway/src/store/install-jobs.js";
 import { createStoreInstallPlans } from "../../../packages/gateway/src/store/install-plan.js";
 import { firstPartyListingFromGalleryApp } from "../../../packages/contracts/src/store/index.js";
-import { installCommunityApp, ownerDatabaseHasStoreNamespace, type StoreNamespaceLookup } from "../../../packages/gateway/src/store/community-installer.js";
+import { installCommunityApp, ownerDatabaseHasStoreNamespace, reconcileInterruptedInstalls, type StoreNamespaceLookup } from "../../../packages/gateway/src/store/community-installer.js";
 import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
 import { createStorePlatformClient, type StorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
 
@@ -384,6 +385,35 @@ describe.skipIf(process.platform !== "linux")("an install job tells the truth ab
       expect(JSON.parse(await readFile(join(homePath, "apps/folio/matrix.json"), "utf8")).slug).toBe("folio");
       expect(JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8")).apps.folio).toEqual({ services: { gmail: ["list_messages"] } });
       expect(await readdir(join(homePath, "data/store-staging/checkpoints"))).toEqual([]);
+    });
+
+    // Outcome: an install that stopped leaves nothing of itself, and nothing of the owner's is undone.
+    // Fault (Codex r9, r8 P0-3 partial): a starter's checkpoint did not say what the install
+    // wrote, so its rollback could not tell the install's grant from one the owner set since.
+    it("a stop between writing the grant and the record leaves no grant; a grant the owner set in between is kept", async () => {
+      const never = new Promise<never>(() => undefined);
+      const reached = Promise.withResolvers<void>();
+      const real = realGallery();
+      const stopped = buildRuntime({ gallery: { list: () => real.list(), install: async () => { reached.resolve(); return never; } } });
+      const { id } = await startJob(stopped.app, "folio");
+      await reached.promise;
+      await waitForState(stopped.app, id, "publishing");
+      const stopHere = async (name: string, change: (home: string) => Promise<void>) => {
+        const copy = join(root, name);
+        cpSync(homePath, copy, { recursive: true });
+        // The stop came one write earlier: the grant is there, the install record is not yet.
+        await rm(join(copy, "data/store-installs/folio.json"));
+        await change(copy);
+        return copy;
+      };
+      const grantsIn = async (home: string) => (JSON.parse(await readFile(join(home, "system/app-capabilities.json"), "utf8")) as { apps: object }).apps;
+      const untouched = await stopHere("stop-untouched", async () => undefined);
+      const narrowed = await stopHere("stop-narrowed", home => writeFile(join(home, "system/app-capabilities.json"), JSON.stringify({ apps: { folio: { services: {} } } })));
+
+      expect(await reconcileInterruptedInstalls(untouched, { committed: null })).toEqual({ restored: [], cleared: ["folio"], pending: [] });
+      expect(await grantsIn(untouched)).toEqual({});
+      expect(await reconcileInterruptedInstalls(narrowed, { committed: null })).toEqual({ restored: [], cleared: ["folio"], pending: [] });
+      expect(await grantsIn(narrowed)).toEqual({ folio: { services: {} } });
     });
 
     it("after a shutdown that could not wait for it", async () => {

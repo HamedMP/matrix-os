@@ -224,6 +224,77 @@ describe.skipIf(process.platform !== "linux")("a pending publication and the own
   });
 });
 
+describe.skipIf(process.platform !== "linux")("a checkpoint that does not say what its install wrote (ENG-764 Codex r9, r8 P0-3 partial)", () => {
+  /** The checkpoint as an earlier build left it: the same file, with nothing kept beside it. */
+  const asAnEarlierBuildLeftIt = () => rm(join(homePath, "data/store-staging/checkpoint-writes/garden.json"));
+  const policyApps = async () => (JSON.parse(await readFile(POLICY(), "utf8")) as { apps: Record<string, unknown> }).apps;
+
+  // Outcome: the owner's capability decision outlives a rollback, whichever build wrote the checkpoint.
+  // Fault: a checkpoint without the written grant and record had both put back unconditionally.
+  it("a grant the owner narrowed stays narrowed, and the untouched record still goes back to the old version", async () => {
+    await release(V1, committing, false);
+    await expect(release(V2, lostAcknowledgement(), true)).rejects.toBeInstanceOf(StoreCommitPendingError);
+    await asAnEarlierBuildLeftIt();
+    await writeFile(POLICY(), JSON.stringify({ apps: { garden: { services: { google_calendar: ["list_events"] } } } }));
+
+    expect(await reconcileInterruptedInstalls(homePath, { committed: async () => false })).toEqual({ restored: ["garden"], cleared: [], pending: [] });
+    expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>v1</html>");
+    expect(await gardenGrant()).toEqual({ services: { google_calendar: ["list_events"] } });
+    expect(JSON.parse(await readFile(RECORD(), "utf8"))).toMatchObject({ versionId: V1 });
+    expect(await checkpoints()).toEqual([]);
+  });
+
+  it("an install record rewritten since (an uninstall's retired grant) is not replaced", async () => {
+    await release(V1, committing, false);
+    await expect(release(V2, lostAcknowledgement(), true)).rejects.toBeInstanceOf(StoreCommitPendingError);
+    await asAnEarlierBuildLeftIt();
+    const changed = JSON.stringify({ ...JSON.parse(await readFile(RECORD(), "utf8")) as object, retired: { entryId: randomUUID(), grant: null, createdRecord: false } });
+    await writeFile(RECORD(), changed);
+
+    await reconcileInterruptedInstalls(homePath, { committed: async () => false });
+    expect(await readFile(RECORD(), "utf8")).toBe(changed);
+  });
+
+  it("what the install wrote and nobody changed is still undone: a first install that never committed leaves no grant and no record", async () => {
+    await expect(release(V1, lostAcknowledgement(), false)).rejects.toBeInstanceOf(StoreCommitPendingError);
+    await asAnEarlierBuildLeftIt();
+    expect(await gardenGrant()).toEqual({ services: { google_calendar: ["list_events", "create_event"] } });
+
+    expect(await reconcileInterruptedInstalls(homePath, { committed: async () => false })).toEqual({ restored: [], cleared: ["garden"], pending: [] });
+    expect(await apps()).toEqual([]);
+    expect(await policyApps()).toEqual({});
+    await expect(readFile(RECORD(), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  // Fault: a rollback that put the old app back and then stopped was finished at the next start
+  // by restoring the old grant whenever the app had no entry, so a grant the owner had revoked in
+  // between came back.
+  for (const build of ["this build", "an earlier build"] as const) {
+    it(`a rollback that stopped after the old app was back does not restore a grant the owner revoked since (checkpoint of ${build})`, async () => {
+      await release(V1, committing, false);
+      const v1Record = await readFile(RECORD(), "utf8");
+      await expect(release(V2, lostAcknowledgement(), true)).rejects.toBeInstanceOf(StoreCommitPendingError);
+      const checkpoint = await readFile(join(checkpointDir(), "garden.json"), "utf8");
+      const writes = await readFile(join(homePath, "data/store-staging/checkpoint-writes/garden.json"), "utf8");
+      // The rollback: v2 leaves, v1 and its record are back. It stops before the checkpoint is removed.
+      await reconcileInterruptedInstalls(homePath, { committed: async () => false });
+      expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>v1</html>");
+      await writeFile(join(checkpointDir(), "garden.json"), checkpoint);
+      if (build === "this build") {
+        await mkdir(join(homePath, "data/store-staging/checkpoint-writes"), { recursive: true });
+        await writeFile(join(homePath, "data/store-staging/checkpoint-writes/garden.json"), writes);
+      }
+      // The owner revokes the app's access before the gateway starts again.
+      await writeFile(POLICY(), JSON.stringify({ apps: {} }));
+
+      expect(await reconcileInterruptedInstalls(homePath, { committed: async () => false })).toEqual({ restored: [], cleared: ["garden"], pending: [] });
+      expect(await policyApps()).toEqual({});
+      expect(await readFile(RECORD(), "utf8")).toBe(v1Record);
+      expect(await checkpoints()).toEqual([]);
+    });
+  }
+});
+
 describe.skipIf(process.platform !== "linux")("a gateway that stops before it saved that the publication waits (ENG-764 Codex r8 P1-2)", () => {
   /** The saved job as a gateway leaves it when it exits right after the publication. */
   async function forgetThatItWaits(): Promise<void> {

@@ -473,8 +473,23 @@ async function writeInstallRecord(homePath: string, slug: string, record: Instal
  */
 export async function writeFirstPartyInstallRecord(homePath: string, slug: string, listing: { id: string; version: string; worksWith: InstallRecord["capabilities"] }, granted: InstallRecord["capabilities"]): Promise<() => Promise<void>> {
   const previous = await readRecordFile(installRecordPath(homePath, slug));
-  await writeInstallRecord(homePath, slug, { listingId: listing.id, versionId: `${listing.id}@${listing.version}`, version: listing.version, capabilities: granted, declared: listing.worksWith, files: {} });
+  await writeInstallRecord(homePath, slug, firstPartyInstallRecord(listing, granted));
   return () => writeRecordText(homePath, slug, previous);
+}
+
+function firstPartyInstallRecord(listing: { id: string; version: string; worksWith: InstallRecord["capabilities"] }, granted: InstallRecord["capabilities"]): InstallRecord {
+  return { listingId: listing.id, versionId: `${listing.id}@${listing.version}`, version: listing.version, capabilities: granted, declared: listing.worksWith, files: {} };
+}
+
+/**
+ * What a Made by Matrix install writes besides the app, for its checkpoint
+ * (InstallCheckpoint.written): the grant entry writeCapabilityGrants leaves and the hash of the
+ * record writeFirstPartyInstallRecord writes, for the same listing and skipped services.
+ */
+export function firstPartyInstallWrites(listing: { id: string; version: string; worksWith: InstallRecord["capabilities"] }, skipped: readonly string[]): NonNullable<InstallCheckpoint["written"]> {
+  const skip = new Set(skipped);
+  const record = firstPartyInstallRecord(listing, listing.worksWith.filter(service => !skip.has(service.id)));
+  return { grant: capabilityGrantFor(listing.worksWith, skipped), recordSha256: sha256(JSON.stringify(record)) };
 }
 
 /** Whether any install record holds this slug (readable or not). */
@@ -752,6 +767,49 @@ export async function findTrashedApp(homePath: string, slug: string, since: stri
 }
 
 /**
+ * What the install of a checkpoint without `written` (an earlier build's) wrote, read back from
+ * the computer: its install record is the one on disk while that is a plain record of the
+ * checkpoint's listing (and release, when the checkpoint names one) that is not the previous
+ * record and holds no retired grant (an uninstall's rewrite); the grant it wrote is the one that
+ * record says was granted. null: the record on disk is not that install's any more, so nothing
+ * tells its grant from one set since.
+ */
+async function writtenByEarlierCheckpoint(homePath: string, slug: string, checkpoint: InstallCheckpoint): Promise<NonNullable<InstallCheckpoint["written"]> | null> {
+  const text = await readRecordFile(installRecordPath(homePath, slug));
+  if (text === null || text === checkpoint.previousRecord) return null;
+  let value: unknown;
+  try { value = JSON.parse(text); }
+  catch (error) { if (error instanceof SyntaxError) return null; throw error; }
+  const record = InstallRecordSchema.safeParse(value).data;
+  if (!record || record.listingId !== checkpoint.listingId || (value as Record<string, unknown>).retired !== undefined) return null;
+  if (checkpoint.commit && record.versionId !== checkpoint.commit.versionId) return null;
+  // A community app that was granted nothing has no entry; a Made by Matrix app has an empty one.
+  const live = grantKey(await readCapabilityGrant(homePath, slug));
+  const forms = [capabilityGrantFor(record.capabilities, [], "none"), capabilityGrantFor(record.capabilities, [], "explicit")];
+  return { grant: forms.find(form => grantKey(form) === live) ?? forms[0]!, recordSha256: sha256(text) };
+}
+
+/**
+ * A rollback's last step: the grant entry and the install record from before the install come
+ * back, but only over what that install wrote. The owner may have had the app for a while (a
+ * publication that waited for its commit result, a rollback that stopped half way): a grant
+ * changed or revoked since, or a record rewritten since, is newer than the checkpoint and stays.
+ * Callers hold withOwnerFileMutation(homePath).
+ */
+async function undoCheckpointWrites(homePath: string, slug: string, checkpoint: InstallCheckpoint): Promise<void> {
+  const written = checkpoint.written ?? await writtenByEarlierCheckpoint(homePath, slug, checkpoint);
+  if (!written) {
+    // Nothing on the computer is known to be this install's. What already is as it was needs no
+    // write; anything else is kept.
+    if (grantKey(await readCapabilityGrant(homePath, slug)) !== grantKey(checkpoint.previousGrant)) console.warn("[store] grant not known to be the install's; it is kept");
+    if (await readRecordFile(installRecordPath(homePath, slug)) !== checkpoint.previousRecord) console.warn("[store] install record not known to be the install's; it is kept");
+    return;
+  }
+  if (!await restoreCapabilityGrantIfUnchanged(homePath, slug, written.grant, checkpoint.previousGrant)) console.warn("[store] grant changed since the install; the owner's grant is kept");
+  if (!await restoreInstallRecordIfUnchanged(homePath, slug, written.recordSha256, checkpoint.previousRecord)) console.warn("[store] install record changed since the install; it is kept");
+}
+
+/**
  * Start-up recovery for installs and updates a stopped gateway left half done (install jobs are in
  * memory and are lost with the process). For every checkpoint, under the owner-file lock:
  * - The app folder is missing (the gateway stopped between moving the old version to Trash, or
@@ -846,8 +904,9 @@ export async function reconcileInterruptedInstalls(
               putBack = true;
             }
           } else if (installed !== null && installed === previous) {
-            if (recordedVersion(await readRecordFile(installRecordPath(homePath, slug))) !== previous) await writeRecordText(homePath, slug, checkpoint.previousRecord);
-            if (checkpoint.previousGrant && await readCapabilityGrant(homePath, slug) === null) await restoreCapabilityGrant(homePath, slug, checkpoint.previousGrant);
+            // A rollback put the previous app back and stopped before it was done with the grant
+            // and the record. The owner has had the app since, so the same rule finishes it.
+            await undoCheckpointWrites(homePath, slug, checkpoint);
           }
         }
         if (putBack) {
@@ -860,16 +919,7 @@ export async function reconcileInterruptedInstalls(
               restored = back.ok;
             }
           }
-          if (checkpoint.written) {
-            // The owner may have had the app for a while (a publication that waited for its commit
-            // result). Only what this install wrote is undone: a grant the owner changed since, or
-            // a record rewritten since, is newer than the checkpoint and stays.
-            if (!await restoreCapabilityGrantIfUnchanged(homePath, slug, checkpoint.written.grant, checkpoint.previousGrant)) console.warn("[store] grant changed since the install; the owner's grant is kept");
-            if (!await restoreInstallRecordIfUnchanged(homePath, slug, checkpoint.written.recordSha256, checkpoint.previousRecord)) console.warn("[store] install record changed since the install; it is kept");
-          } else {
-            await restoreCapabilityGrant(homePath, slug, checkpoint.previousGrant);
-            await writeRecordText(homePath, slug, checkpoint.previousRecord);
-          }
+          await undoCheckpointWrites(homePath, slug, checkpoint);
         }
         await removeInstallCheckpoint(homePath, slug);
         return restored ? "restored" : "cleared";

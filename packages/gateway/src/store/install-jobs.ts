@@ -6,7 +6,7 @@ import { GalleryError } from "../app-gallery/filesystem.js";
 import type { StoredPlan } from "./install-plan.js";
 import type { StoreSignedArtifact } from "@matrix-os/contracts/store";
 import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
-import { StoreCommitPendingError, assertNoAppStorageAlias, assertSlugNotHeldByAnotherListing, claimFreeStoreNamespace, installCommunityApp, installRecordPath, pathExists, provisionStoreAppTables, readCapabilityGrant, readInstallRecord, readRecordFile, restoreCapabilityGrant, restoreCapabilityGrantIfUnchanged, writeCapabilityGrants, writeFirstPartyInstallRecord, type StoreAppRegistry, type StoreNamespaceLookup } from "./community-installer.js";
+import { StoreCommitPendingError, assertNoAppStorageAlias, assertSlugNotHeldByAnotherListing, claimFreeStoreNamespace, firstPartyInstallWrites, installCommunityApp, installRecordPath, pathExists, provisionStoreAppTables, readCapabilityGrant, readInstallRecord, readRecordFile, restoreCapabilityGrant, restoreCapabilityGrantIfUnchanged, writeCapabilityGrants, writeFirstPartyInstallRecord, type StoreAppRegistry, type StoreNamespaceLookup } from "./community-installer.js";
 import { isGalleryInstall } from "./installed.js";
 import { resolveWithinHome } from "../path-security.js";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
@@ -521,8 +521,9 @@ export function createStoreInstallJobs(options: {
         const before = await readCapabilityGrant(homePath, slug);
         const previousRecord = await readRecordFile(installRecordPath(homePath, slug));
         signal.throwIfAborted();
+        // With what this install is about to write, so a rollback at a later start undoes only that.
         await writeInstallCheckpoint(homePath, { slug, listingId: listing.id, startedAt: new Date(now()).toISOString(),
-          replacing: false, previousGrant: before, previousRecord, trash: null });
+          replacing: false, previousGrant: before, previousRecord, trash: null, written: firstPartyInstallWrites(listing, skipped) });
         let written: Awaited<ReturnType<typeof writeCapabilityGrants>>;
         try { written = await writeCapabilityGrants(homePath, slug, listing.worksWith, skipped); }
         catch (error) { await removeInstallCheckpoint(homePath, slug); throw error; }

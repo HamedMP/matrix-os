@@ -1590,10 +1590,12 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
       await expect(update("update-garden-4", async target => { const replaced = await move(target); await writeFile(policy, "{ not json"); return replaced; })).rejects.toMatchObject({ code: "unavailable" });
       expect(await readFile(join(home, "apps/garden/index.html"), "utf8")).toBe("<html>Garden</html>");
       expect(await checkpoints(home)).toEqual(["garden.json"]);
-      // The owner repairs the file (garden's entry is gone); the next start puts the grant back.
+      // The owner repairs the file without garden's entry. The next start finishes the rollback,
+      // and the entry stays as the owner left it: an entry that is neither the update's nor the
+      // previous one was set since, and a removed one is a revocation (Codex r9, r8 P0-3).
       await writeFile(policy, JSON.stringify({ apps: {} }));
       await restart(home);
-      expect((await grants(home)).garden).toEqual({ services: { google_calendar: ["list_events"], gmail: ["send_email"] } });
+      expect((await grants(home)).garden).toBeUndefined();
       expect(await checkpoints(home)).toEqual([]);
     });
   });
