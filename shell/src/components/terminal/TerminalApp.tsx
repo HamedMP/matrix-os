@@ -74,6 +74,7 @@ import { requestTerminalLineReveal } from "./terminal-line-reveal";
 import { TerminalAccountAppearanceSync } from "./TerminalAccountAppearance";
 import type { TerminalPaneOwnership } from "./terminal-pane-types";
 import { useStudioClientPanes } from "./studio-client-panes";
+import { usePublishPaneSnapshot } from "./studio-pane-snapshot";
 import { StudioClientPaneActionsContext } from "./studio-pane-chrome";
 
 export { TERMINAL_INPUT_EVENT };
@@ -354,6 +355,8 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
   const [desktopSessionState, handleDesktopSessionStateChange] = useDesktopTerminalSessionState();
   const [unavailableSessionIds, setUnavailableSessionIds] = useState<string[]>([]);
 
+  // Sidebar option A slice 2: the Studio sidebar shows this window's split tabs with their panes (read-only copy).
+  usePublishPaneSnapshot(tabStripInstanceId, tabs);
   const containerRef = useRef<HTMLDivElement>(null);
   const tabsRef = useRef<Tab[]>(tabs);
   // react-doctor-disable-next-line react-hooks-js/refs -- latest-value mirror of `tabs`, read synchronously inside stable callbacks/effects that must not re-subscribe when tabs change; writing in render keeps the mirror current

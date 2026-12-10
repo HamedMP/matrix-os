@@ -21,6 +21,7 @@ import { useShellSessions } from "../../stores/shell-sessions";
 import { useStudioTerminalKeys } from "./use-studio-terminal-keys";
 import { registerTerminalRowMenu, setTerminalRowMenuComputer, setTerminalRowMenuPresence } from "./terminal-row-menu";
 import { presenceBadge, terminalPresence } from "./terminal-presence";
+import { useDesktopSidebarAgents, useDesktopSidebarHerdr, useDesktopSidebarSplits } from "./use-desktop-sidebar-sources";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
 import { useUi } from "../../stores/ui";
@@ -52,6 +53,8 @@ import { renameStudioSession } from "../../lib/studio-terminal-host";
 import { useDesktopMatrixAgentEnabled } from "../matrix-agent/use-desktop-matrix-agent-enabled";
 
 const REFRESH_MS = 30_000;
+/** WS-4's Agents surfaces (and the sidebar's agent rows) ride this flag. */
+const AGENTS_FLAG = "studio_v2_agents";
 /** 5.1: the master chat tab is added once per app start (a view switch remounts this root; it must not re-add it). */
 let masterTabEnsured = false;
 const NO_FACTS: readonly LocalTerminalFact[] = [];
@@ -245,21 +248,35 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // Sidebar option A (Figma 95.1 / 95.1b): rows come from the owner's sidebar config; the selected space lives here.
   const [sidebarConfig, patchSidebarConfig] = useSidebarConfig(useConnection((s) => s.userId));
   const [selectedSpace, setSelectedSpace] = useState<string | null>(null);
-  const sidebarComputers = useMemo(() => [
-    sidebarComputerSource({ id: computerId, label: data.label, kind: data.kind, connection, projects: data.projects, sessions: data.namedSessions, now: Date.now() }),
-    ...computers.slice(1).map(sidebarComputerFromTree),
-  ], [computerId, data.label, data.kind, connection, data.projects, data.namedSessions, computers]);
-  const sidebar = useMemo(() => buildSidebarModel(sidebarConfig, { computers: sidebarComputers, now: Date.now() }, { selectedSpace, collapsed, filter: search }),
-    [sidebarConfig, sidebarComputers, selectedSpace, collapsed, search]);
+  // Herdr presence per terminal tab: agent mark + status on the tab, in its pane header, and on its sidebar row (95.14).
+  const eventTabs = useTerminalAgentEvents((state) => state.tabs);
+  const presenceOf = useCallback((sessionName: string | undefined) => terminalPresence(sessionName, data.namedSessions, localFacts, eventTabs), [data.namedSessions, localFacts, eventTabs]);
+  // Slice 2: WS-4 agents with their subagents, split Studio tabs with their panes, and the read-only Herdr group.
+  const sidebarAgents = useDesktopSidebarAgents(isFlagOn(AGENTS_FLAG));
+  const sidebarSplits = useDesktopSidebarSplits();
+  const sidebarHerdr = useDesktopSidebarHerdr(data.connected ? computerId : null);
+  const sidebarComputers = useMemo(() => {
+    const current = sidebarComputerSource({ id: computerId, label: data.label, kind: data.kind, connection, projects: data.projects, sessions: data.namedSessions, now: Date.now() }, presenceOf);
+    return [
+      { ...current, terminals: [...current.terminals, ...sidebarHerdr.terminals], splits: sidebarSplits, herdr: sidebarHerdr.herdr },
+      ...computers.slice(1).map((tree) => {
+        const source = sidebarComputerFromTree(tree);
+        // This Mac / SSH rows: the live process from herdr-core's facts.
+        return { ...source, terminals: source.terminals.map((terminal) => {
+          const presence = presenceOf(terminal.id);
+          return presence ? { ...terminal, agent: presence.agent ?? terminal.agent ?? null, ...(presence.program?.name ? { process: presence.program.name } : {}) } : terminal;
+        }) };
+      }),
+    ];
+  }, [computerId, data.label, data.kind, connection, data.projects, data.namedSessions, computers, presenceOf, sidebarSplits, sidebarHerdr]);
+  const sidebar = useMemo(() => buildSidebarModel(sidebarConfig, { computers: sidebarComputers, agents: sidebarAgents, now: Date.now() }, { selectedSpace, collapsed, filter: search }),
+    [sidebarConfig, sidebarComputers, sidebarAgents, selectedSpace, collapsed, search]);
   const rows = sidebar.rows;
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
   // Computer identity (Figma section 89): one deterministic emoji + color per computer, shared by every tab.
   const computerIds = computers.map((entry) => entry.id).join("\n");
   const identities = useMemo(() => assignComputerIdentities(computerIds.split("\n")), [computerIds]);
   const computerMarks = useMemo(() => [...identities.values()], [identities]);
-  // Herdr presence per terminal tab: agent mark + status on the tab, and in its pane header.
-  const eventTabs = useTerminalAgentEvents((state) => state.tabs);
-  const presenceOf = useCallback((sessionName: string | undefined) => terminalPresence(sessionName, data.namedSessions, localFacts, eventTabs), [data.namedSessions, localFacts, eventTabs]);
   // The row menu's "Choose another account" reads the same live presence as the tabs and pane headers.
   useEffect(() => { setTerminalRowMenuPresence(presenceOf); }, [presenceOf]);
   const tabViews = useMemo(

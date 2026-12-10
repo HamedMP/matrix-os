@@ -4,3 +4,4 @@
 export { useWebStudioShell } from "@/stores/studio/studio-shell";
 export { useWebFirstRun } from "@/stores/studio/web-first-run";
 export { useTerminalAgentEvents } from "@/stores/terminal-agent-events";
+export { allWebPaneSplits, useWebPaneSnapshots } from "@/stores/studio/web-pane-snapshots";
