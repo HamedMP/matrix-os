@@ -115,18 +115,65 @@ const BranchSchema = z.object({
 });
 type BranchState = { branch: string; ahead?: number; behind?: number };
 
+const NOT_A_REPO_TTL_MS = 15 * 60_000;
+const MAX_NOT_A_REPO = 500;
+
+/**
+ * Projects whose folder isn't a git repository (the status route answers 409 `not_a_repository`).
+ * Remembered for 15 minutes so the sidebar's refresh (mount, focus, every minute) doesn't ask again
+ * and log a 409 each time. Bounded: oldest entries go first past 500.
+ */
+export function createNotARepoCache(now: () => number = Date.now, ttlMs = NOT_A_REPO_TTL_MS, max = MAX_NOT_A_REPO) {
+  const seen = new Map<string, number>();
+  return {
+    has(key: string): boolean {
+      const at = seen.get(key);
+      if (at === undefined) return false;
+      if (now() - at < ttlMs) return true;
+      seen.delete(key);
+      return false;
+    },
+    add(key: string): void {
+      seen.delete(key);
+      seen.set(key, now());
+      while (seen.size > max) {
+        const oldest = seen.keys().next().value;
+        if (oldest === undefined) break;
+        seen.delete(oldest);
+      }
+    },
+    get size(): number { return seen.size; },
+  };
+}
+
+const notARepo = createNotARepoCache();
+const StatusErrorSchema = z.object({ error: z.string().max(64) });
+
+async function isNotARepository(response: Response): Promise<boolean> {
+  try {
+    const parsed = StatusErrorSchema.safeParse(await response.json());
+    return parsed.success && parsed.data.error === "not_a_repository";
+  } catch (error: unknown) {
+    console.warn("[studio] project status body unreadable", error instanceof Error ? error.name : "unknown");
+    return false;
+  }
+}
+
 /**
  * Each project's current branch (the "main" beside a project row, Figma 3b.1), from the computer's
  * source-control status. Bounded: the first 12 projects, 5 s each; a project that isn't a git
- * repository, or doesn't answer, simply shows no branch.
+ * repository, or doesn't answer, simply shows no branch (and a non-repository isn't asked again for a while).
  */
 async function withBranches(base: string, projects: StudioProject[]): Promise<StudioProject[]> {
   const token = await currentBearer();
   const branches = await Promise.all(projects.slice(0, BRANCH_LOOKUPS).map(async (project): Promise<BranchState | null> => {
     if (!SLUG.test(project.slug)) return null;
+    const cacheKey = `${base}|${project.slug}`;
+    if (notARepo.has(cacheKey)) return null;
     const path = `/api/studio/source-control/status?slug=${encodeURIComponent(project.slug)}`;
     try {
       const response = await fetch(base ? joinGatewayPath(base, path) : path, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(BRANCH_TIMEOUT_MS) });
+      if (response.status === 409 && await isNotARepository(response)) notARepo.add(cacheKey);
       if (!response.ok) return null;
       const status = BranchSchema.parse(await response.json());
       if (!status.branch) return null;
