@@ -16,6 +16,7 @@ pub mod exec;
 #[cfg(test)]
 mod fixtures;
 pub mod fsutil;
+pub mod harness_home;
 pub mod health;
 pub mod heartbeat;
 pub mod herdr;

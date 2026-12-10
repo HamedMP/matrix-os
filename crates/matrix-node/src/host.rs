@@ -382,6 +382,17 @@ struct StatusView {
     runtime_slot: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     host_epoch: Option<u64>,
+    /// Whether this machine can offer "Use my home folder" to native
+    /// harnesses. Never the folders themselves.
+    harness_home: HarnessHomeView,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HarnessHomeView {
+    supported: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<crate::harness_home::Unsupported>,
 }
 
 fn status_view(paths: &NodePaths) -> Result<StatusView> {
@@ -401,6 +412,10 @@ fn status_view(paths: &NodePaths) -> Result<StatusView> {
         revision: node.as_ref().map(|node| node.revision),
         runtime_slot: grant.as_ref().map(|grant| grant.runtime_slot.clone()),
         host_epoch: grant.as_ref().map(|grant| grant.host_epoch),
+        harness_home: match crate::harness_home::resolve(paths) {
+            Ok(_) => HarnessHomeView { supported: true, reason: None },
+            Err(reason) => HarnessHomeView { supported: false, reason: Some(reason) },
+        },
     })
 }
 
@@ -767,7 +782,12 @@ mod tests {
         }
         .save(&paths)
         .unwrap();
-        let view = serde_json::to_value(status_view(&paths).unwrap()).unwrap();
+        let mut view = serde_json::to_value(status_view(&paths).unwrap()).unwrap();
+        // Whether this account's home qualifies depends on the machine the
+        // test runs on; what is fixed is that only a yes or no is shown.
+        let harness_home = view.as_object_mut().unwrap().remove("harnessHome").unwrap();
+        assert!(harness_home["supported"].is_boolean());
+        assert!(!harness_home.to_string().contains('/'), "{harness_home}");
         assert_eq!(
             view,
             serde_json::json!({
