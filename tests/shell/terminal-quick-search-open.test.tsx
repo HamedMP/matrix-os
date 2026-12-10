@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TerminalQuickSearch } from "../../shell/src/components/terminal/TerminalQuickSearch";
 import { TERMINAL_ADDRESS_OPEN_EVENT } from "../../shell/src/components/terminal/terminal-address-links";
+import { useTerminalAgentEvents } from "../../shell/src/stores/terminal-agent-events";
 
 const hit = {
   entry: {
@@ -37,7 +38,12 @@ beforeEach(() => {
     return new Response("{}", { status: 200 });
   }));
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => {
+  cleanup();
+  useTerminalAgentEvents.setState({ connected: false, tabs: {} });
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 async function openPanel(key: { key: string; shiftKey?: boolean }, label: string, query: string) {
   render(<Window />);
@@ -59,6 +65,24 @@ describe("Terminal quick search results", () => {
     screen.getByTestId("window").addEventListener(TERMINAL_ADDRESS_OPEN_EVENT, (event) => opened((event as CustomEvent).detail));
     fireEvent.keyDown(input, { key: "Enter", metaKey: true });
     expect(opened).toHaveBeenCalledWith(expect.objectContaining({ sessionId: `${hit.entry.ref.workspaceId}:${hit.entry.ref.tabId}`, split: true }));
+  });
+
+  it("uses connected agent facts for the current computer when the directory only says running", async () => {
+    const ref = hit.entry.ref;
+    const name = `${ref.workspaceId}:${ref.tabId}`;
+    const now = Date.now();
+    useTerminalAgentEvents.setState({
+      connected: true,
+      tabs: { [name]: { ref, name: hit.entry.name, cwd: "", state: "live", agentFacts: { observedAtMs: now, report: { state: "blocked", kind: "permission", atMs: now } } } },
+    });
+    await openPanel({ key: "p" }, "Find terminal", "fix tests");
+    fireEvent.click(screen.getByRole("button", { name: "Needs you" }));
+    expect(screen.getByRole("option", { name: /fix tests.*Needs you/i })).toBeTruthy();
+
+    act(() => useTerminalAgentEvents.setState({ connected: false }));
+    expect(screen.queryByRole("option")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    expect(screen.getByRole("option", { name: /fix tests.*running/i })).toBeTruthy();
   });
 
   it("Enter in ⌘⇧F asks to open the result at its line", async () => {

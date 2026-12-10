@@ -3,11 +3,13 @@
 // Opens only while focus is inside the Terminal app and only when the gateway
 // answers `/api/terminal/engine` (studio_v2_terminals on). Picking a result
 // asks the Terminal app to open it through the address-open path.
-import { useEffect, useMemo, useState, type ReactElement, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactElement, type RefObject } from "react";
 import { TerminalSearchResultSchema } from "@matrix-os/contracts/terminal-search";
 import { createFanoutCache, QuickTerminalSearch, SearchAllPanel, type SearchComputer } from "@matrix-os/ui/terminal-search";
+import { tabAgentStatus } from "@matrix-os/ui/terminal-agents";
 import type { TerminalSearchHit } from "@matrix-os/contracts/terminal-search";
 import { getGatewayUrl } from "@/lib/gateway";
+import { useTerminalAgentEvents } from "@/stores/terminal-agent-events";
 import { LOCAL_COMPUTER_SLUG, TERMINAL_ADDRESS_OPEN_EVENT, type TerminalAddressOpenDetail } from "./terminal-address-links";
 import { terminalRefKey } from "./terminal-session-id";
 
@@ -55,6 +57,12 @@ export function TerminalQuickSearch({ containerRef }: { containerRef: RefObject<
   const [attempt, setAttempt] = useState(0);
   // A new computer list per attempt makes Retry search again.
   const computers = useMemo(() => (attempt >= 0 ? [localComputer()] : []), [attempt]);
+  const liveTabs = useTerminalAgentEvents((state) => open === "find" && state.connected ? state.tabs : null);
+  const liveStatusOf = useCallback((computer: string, ref: TerminalSearchHit["entry"]["ref"]) => {
+    if (computer !== LOCAL_COMPUTER_SLUG) return null;
+    const tab = liveTabs?.[terminalRefKey(ref)];
+    return tab && (tab.agentFacts || tab.agentStatus) ? tabAgentStatus(tab, { nowMs: Date.now() }) : null;
+  }, [liveTabs]);
 
   useEffect(() => {
     if (!available) return;
@@ -90,6 +98,7 @@ export function TerminalQuickSearch({ containerRef }: { containerRef: RefObject<
       {open === "find" ? (
         <QuickTerminalSearch
           computers={computers}
+          liveStatusOf={liveStatusOf}
           onOpen={onOpen}
           onClose={() => setOpen(null)}
           onRetry={() => setAttempt((current) => current + 1)}

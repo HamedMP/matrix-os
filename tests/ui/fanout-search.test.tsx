@@ -177,6 +177,37 @@ describe("QuickTerminalSearch", () => {
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ computer: "mac", address: "mac:main/2", split: true }));
   });
 
+  it("filters by the computer's live state and only opens a visible result", async () => {
+    vi.useFakeTimers();
+    const onOpen = vi.fn();
+    const main = computer("main", "Main computer", async () => result([hit("deploy", 3, "deploy")]));
+    const mac = computer("mac", "This computer", async () => result([hit("deploy", 3, "deploy")]));
+    const liveStatusOf = (slug: string) => slug === "main" ? { status: "working" as const, stale: false } : null;
+    render(<QuickTerminalSearch computers={[main, mac]} liveStatusOf={liveStatusOf} initialQuery="deploy" onOpen={onOpen} onClose={() => undefined} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    const input = screen.getByRole("combobox");
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+
+    fireEvent.keyDown(input, { key: "b", code: "KeyB" });
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+    fireEvent.keyDown(screen.getByRole("button", { name: "All" }), { key: "b", code: "KeyB" });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Needs you", pressed: true }));
+    expect(screen.getByRole("option", { name: /mac:main\/3.*Needs you/i })).toBeTruthy();
+    expect(screen.getByText("1 match · 2 computers")).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onOpen).toHaveBeenLastCalledWith(expect.objectContaining({ computer: "mac", split: false }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Working" }));
+    expect(screen.getByRole("option", { name: /main:main\/3.*Working/i })).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+    expect(onOpen).toHaveBeenLastCalledWith(expect.objectContaining({ computer: "main", split: true }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.getByRole("status").textContent).toContain("No matches");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onOpen).toHaveBeenCalledTimes(2);
+  });
+
   it("no skeleton before 150ms, and an unreachable world offers Retry instead of 'No matches'", async () => {
     vi.useFakeTimers();
     const onRetry = vi.fn();
