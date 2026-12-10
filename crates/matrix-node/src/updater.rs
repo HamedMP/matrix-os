@@ -79,6 +79,21 @@ pub struct Manifest {
     pub channel: Channel,
     /// Keyed by Rust target triple.
     pub targets: BTreeMap<String, Artifact>,
+    /// The gateway bundle this release offers to full computers, if any.
+    /// Covered by the same signature as everything else in the manifest.
+    #[serde(default)]
+    pub gateway: Option<GatewayOffer>,
+}
+
+/// A gateway bundle version with one archive per kind of machine.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayOffer {
+    pub version: String,
+    /// Keyed by `linux-x64` or `linux-arm64`. A machine with no entry is
+    /// offered no gateway.
+    #[serde(default)]
+    pub targets: BTreeMap<String, Artifact>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -184,9 +199,9 @@ pub fn normalize_release_url(input: &str) -> Result<String> {
 /// Reads at most `left` bytes and fails, rather than quietly ending, when
 /// the source holds more. A plain `take` would report a clean end of file
 /// at the cap and let an oversized stream pass as complete.
-struct Capped<R> {
-    inner: R,
-    left: u64,
+pub(crate) struct Capped<R> {
+    pub(crate) inner: R,
+    pub(crate) left: u64,
 }
 
 impl<R: Read> Read for Capped<R> {
