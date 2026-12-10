@@ -16,6 +16,7 @@ const DEFAULTS: Record<string, { icon: Glyph; order: number; strip?: false }> = 
   "verify.search": { icon: Search, order: 30 },
   preview: { icon: Globe, order: 40 },
   "agent-browser": { icon: MousePointerClick, order: 45 },
+  "browser-use.agent": { icon: MousePointerClick, order: 45 },
   "verify.tests": { icon: ListChecks, order: 300 },
 };
 
@@ -51,7 +52,8 @@ export function resolvePanel(panels: readonly RightPanelDefinition[], id: string
   return strip.find((panel) => panel.id === FIRST_PANEL) ?? strip[0] ?? panels[0] ?? null;
 }
 
-const WIDTHS: Record<string, number> = { "verify.tests": 400, preview: 480, "agent-browser": 460 };
+// Figma: Tests & CI 3095 (400), Preview 3b.15 (480), Agent browser 84.1 (460).
+const WIDTHS: Record<string, number> = { "verify.tests": 400, preview: 480, "agent-browser": 460, "browser-use.agent": 460 };
 export const PANEL_WIDTH = 340;
 
 /** The panel's width while it shows: its own, a Figma default for well-known ids, else 340. */

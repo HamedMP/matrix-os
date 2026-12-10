@@ -29,6 +29,10 @@ describe("right panel strip (3b.14)", () => {
     expect(stripPanels([...registered, mine]).map((entry) => entry.id)).toEqual(["files", "chat.changes", "verify.search", "mine", "preview", "verify.tests"]);
   });
 
+  it("puts the Agent browser between Preview and Tests & CI", () => {
+    expect(stripPanels([...registered, panel("browser-use.agent")]).map((entry) => entry.id)).toEqual(["files", "chat.changes", "verify.search", "preview", "browser-use.agent", "verify.tests"]);
+  });
+
   it("shows source control's Changes instead of the chat's once it registers", () => {
     expect(stripPanels([...registered, panel("source-control")]).map((entry) => entry.id)).toEqual(["files", "source-control", "verify.search", "preview", "verify.tests"]);
   });
