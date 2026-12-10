@@ -2,6 +2,8 @@ import { workComputerServices } from "../work-computers/platform-client.js";
 import type { Context, Hono } from "hono";
 import type { UpgradeWebSocket } from "hono/ws";
 import type { Kysely } from "kysely";
+import { SpawnHarnessSchema } from "@matrix-os/contracts/agents-orchestration";
+import { resolveTerminalAgentStatus } from "@matrix-os/contracts/terminal-agent-status";
 import type { RequestPrincipal } from "../request-principal.js";
 import type { TerminalEventHub } from "../terminal-agent/events.js";
 import type { TerminalAgentServices } from "../terminal-agent/services.js";
@@ -119,6 +121,19 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
     : undefined);
   const sendText = options.sendText ?? (admitted ? (ref: TabRef, text: string) => admitted.send(ref, text) : undefined);
   const terminate = options.terminate ?? (admitted ? (ref: TabRef, expectedIncarnation?: string) => admitted.stop(ref, expectedIncarnation) : undefined);
+  const archiveTerminalObservation = terminalAgents ? async (ref: TabRef) => {
+    const before = await terminalAgents.verbs.get(ref);
+    if (!before.tab.incarnation || before.state !== "live") return null;
+    const observed = await terminalAgents.status.readFreshAgentFacts?.();
+    const facts = observed?.fresh ? observed.entries.get(`${ref.workspaceId}:${ref.tabId}`) : undefined;
+    if (!facts) return null;
+    const after = await terminalAgents.verbs.get(ref);
+    if (after.state !== "live" || after.tab.incarnation !== before.tab.incarnation) throw new AgentsError("stale_revision");
+    const agent = resolveTerminalAgentStatus({ ...facts, agentLabel: after.tab.agent?.providerId }, { nowMs: Date.now() }).agent;
+    const harness = SpawnHarnessSchema.safeParse(agent === "antigravity" ? "agy" : agent);
+    if (!harness.success || harness.data === "shell") return null;
+    return { incarnation: before.tab.incarnation, name: after.tab.name, harness: harness.data };
+  } : undefined;
   // Race worktrees only ever come from the worktree manager (managedWorktreePath), never from input.
   const worktreeManager = options.homePath ? createWorktreeManager({ homePath: options.homePath }) : null;
   // A losing racer's worktree is never force-deleted while dirty (race/worktrees.ts).
@@ -177,6 +192,7 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
       ...(terminate ? { terminate } : {}),
       ...(interrupt ? { interrupt } : {}),
       ...(progressProbe ? { progressProbe } : {}),
+      ...(archiveTerminalObservation ? { archiveTerminalObservation } : {}),
       ...(worktrees ? { worktrees } : {}),
       ...(projectAdmission ? { projectAdmission } : {}),
       ...(options.analytics ? { analytics: options.analytics } : {}),
