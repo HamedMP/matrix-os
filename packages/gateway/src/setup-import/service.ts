@@ -8,12 +8,13 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { link, lstat, mkdir, open, unlink } from "node:fs/promises";
-import { basename, dirname } from "node:path";
+import { basename, dirname, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import { zstdDecompress } from "node:zlib";
 import {
   ImportSourceSchema, type ImportRun, type ImportRunControlRequest, type ImportRunItem, type ImportSource, type ScanResult, type ScanTarget, type WelcomeReport,
 } from "@matrix-os/contracts/setup-import";
+import { hasSymlinkComponent } from "../app-files/paths.js";
 import { resolveWithinHome } from "../path-security.js";
 import { MAX_FILE_BYTES, readHistoryFile } from "./history-file.js";
 import { isImportCredentialFile, redactImportTranscript } from "./redaction.js";
@@ -108,7 +109,9 @@ export function createSetupImportService(deps: {
 
   async function copyOne(ownerId: string, run: ImportRun, item: ImportRunItem, path: string): Promise<"imported" | "duplicate" | "skipped"> {
     if (isImportCredentialFile(basename(path))) return "skipped";
-    const bytes = await readHistoryFile(path, MAX_FILE_BYTES);
+    const source = resolveWithinHome(deps.scanHome, path);
+    if (!source || await hasSymlinkComponent(deps.scanHome, relative(deps.scanHome, source).split(sep).join("/"))) return "skipped";
+    const bytes = await readHistoryFile(source, MAX_FILE_BYTES);
     if (!bytes) return "skipped";
     // Keep the source digest stable across redactor versions and legacy imports.
     const sha256 = createHash("sha256").update(bytes).digest("hex");

@@ -4,7 +4,9 @@
  * Every path goes through `resolveWithinHome`, so a root can never escape the home folder.
  */
 import { lstat, opendir, readFile } from "node:fs/promises";
+import { isAbsolute, relative, sep } from "node:path";
 import type { DetectedTool, ImportSource } from "@matrix-os/contracts/setup-import";
+import { hasSymlinkComponent } from "../app-files/paths.js";
 import { resolveWithinHome } from "../path-security.js";
 import { isImportCredentialFile } from "./redaction.js";
 
@@ -13,14 +15,21 @@ export const SCAN_MAX_ENTRIES = 20_000;
 export const SCAN_DEADLINE_MS = 10_000;
 const CONFIG_MAX_BYTES = 1024 * 1024;
 const CODEX_TRANSCRIPT = /(?:\.jsonl|^rollout-.+\.(?:json|jsonl\.zst))$/;
+const CLAUDE_DESKTOP_TRANSCRIPT = /\/\.claude\/projects\/[^/]+\/.+\.jsonl$/;
+const CLAUDE_DESKTOP_STORES = ["local-agent-mode-sessions", "claude-code-sessions"];
 
 type CountKind = "sessions" | "skills" | "mcpJson" | "mcpToml";
-interface Root { rel: string; count?: CountKind; pattern?: RegExp }
+interface Root { rel: string; count?: CountKind; pattern?: RegExp; pathPattern?: RegExp }
 interface SourceSpec { source: ImportSource; label: string; noun: string; roots: Root[] }
+interface ScanOptions {
+  deadlineMs?: number;
+  env?: Partial<Pick<NodeJS.ProcessEnv, "APPDATA" | "CLAUDE_CONFIG_DIR" | "XDG_CONFIG_HOME">>;
+  platform?: NodeJS.Platform;
+}
 
 /** Where each tool keeps its data (spec 2798 §4.1 mapping tables), relative to the home folder. */
 export const SOURCES: readonly SourceSpec[] = [
-  { source: "claude-code", label: "Claude Code", noun: "sessions", roots: [{ rel: ".claude/projects", count: "sessions", pattern: /\.jsonl$/ }, { rel: ".claude/skills", count: "skills" }, { rel: ".claude.json", count: "mcpJson" }] },
+  { source: "claude-code", label: "Claude Code", noun: "sessions", roots: [{ rel: ".claude/skills", count: "skills" }, { rel: ".claude.json", count: "mcpJson" }] },
   { source: "codex", label: "Codex CLI", noun: "sessions", roots: [
     { rel: ".codex/sessions", count: "sessions", pattern: CODEX_TRANSCRIPT },
     { rel: ".codex/archived_sessions", count: "sessions", pattern: CODEX_TRANSCRIPT },
@@ -40,8 +49,32 @@ export const SOURCES: readonly SourceSpec[] = [
 
 interface Budget { entries: number; deadline: number }
 
+function configuredDir(home: string, path: string | undefined): string | undefined {
+  if (!path || !isAbsolute(path)) return undefined;
+  const resolved = resolveWithinHome(home, path);
+  if (!resolved) return undefined;
+  const suffix = relative(home, resolved);
+  return suffix ? suffix.split(sep).join("/") : undefined;
+}
+
+function claudeTranscriptRoots(home: string, options: ScanOptions): Root[] {
+  const { env = process.env, platform = process.platform } = options;
+  const xdg = configuredDir(home, env.XDG_CONFIG_HOME) ?? ".config";
+  const cli = configuredDir(home, env.CLAUDE_CONFIG_DIR);
+  const cliDirs = cli ? [cli] : [".claude", `${xdg}/claude`];
+  const desktopDir = platform === "darwin" ? "Library/Application Support/Claude"
+    : platform === "win32" ? `${configuredDir(home, env.APPDATA) ?? "AppData/Roaming"}/Claude`
+    : `${xdg}/Claude`;
+  return [
+    ...cliDirs.map((dir): Root => ({ rel: `${dir}/projects`, count: "sessions", pattern: /\.jsonl$/ })),
+    ...CLAUDE_DESKTOP_STORES.map((dir): Root => ({
+      rel: `${desktopDir}/${dir}`, count: "sessions", pattern: /\.jsonl$/, pathPattern: CLAUDE_DESKTOP_TRANSCRIPT,
+    })),
+  ];
+}
+
 /** Counts matching files below `dir`, lstat-only, skipping symlinks. Stops quietly when the budget runs out. */
-export async function countFiles(dir: string, pattern: RegExp, budget: Budget, depth = 0): Promise<{ files: number; paths: string[] }> {
+export async function countFiles(dir: string, pattern: RegExp, budget: Budget, depth = 0, pathPattern?: RegExp): Promise<{ files: number; paths: string[] }> {
   const found = { files: 0, paths: [] as string[] };
   if (depth > SCAN_MAX_DEPTH || budget.entries <= 0 || Date.now() > budget.deadline) return found;
   let handle;
@@ -59,10 +92,11 @@ export async function countFiles(dir: string, pattern: RegExp, budget: Budget, d
     if (entry.isSymbolicLink()) continue;
     const child = `${dir}/${entry.name}`;
     if (entry.isDirectory()) {
-      const nested = await countFiles(child, pattern, budget, depth + 1);
+      const nested = await countFiles(child, pattern, budget, depth + 1, pathPattern);
       found.files += nested.files;
       for (const path of nested.paths) if (found.paths.length < 10_000) found.paths.push(path);
-    } else if (entry.isFile() && !isImportCredentialFile(entry.name) && pattern.test(entry.name)) {
+    } else if (entry.isFile() && !isImportCredentialFile(entry.name) && pattern.test(entry.name)
+      && (!pathPattern || pathPattern.test(child.split(sep).join("/")))) {
       found.files += 1;
       if (found.paths.length < 10_000) found.paths.push(child);
     }
@@ -100,8 +134,9 @@ function countMcp(text: string | null, kind: "mcpJson" | "mcpToml"): number {
   }
 }
 
-async function exists(path: string): Promise<boolean> {
+async function exists(home: string, relativePath: string, path: string): Promise<boolean> {
   try {
+    if (await hasSymlinkComponent(home, relativePath)) return false;
     const info = await lstat(path);
     return !info.isSymbolicLink();
   } catch (error: unknown) {
@@ -118,19 +153,20 @@ export interface ScannedTool extends DetectedTool {
 }
 
 /** Scan one home folder. Paths in the result are shown as `~/…`. */
-export async function scanHome(home: string, options: { deadlineMs?: number } = {}): Promise<ScannedTool[]> {
+export async function scanHome(home: string, options: ScanOptions = {}): Promise<ScannedTool[]> {
   const budget: Budget = { entries: SCAN_MAX_ENTRIES, deadline: Date.now() + (options.deadlineMs ?? SCAN_DEADLINE_MS) };
   const tools: ScannedTool[] = [];
   for (const spec of SOURCES) {
+    const roots = spec.source === "claude-code" ? [...claudeTranscriptRoots(home, options), ...spec.roots] : spec.roots;
     const counts = { sessions: 0, skills: 0, mcps: 0, livePanes: 0 };
     const transcriptFiles: string[] = [];
     let found = false;
-    for (const root of spec.roots) {
+    for (const root of roots) {
       const path = resolveWithinHome(home, root.rel);
-      if (!path || !(await exists(path))) continue;
+      if (!path || !(await exists(home, root.rel, path))) continue;
       found = true;
       if (root.count === "sessions" && root.pattern) {
-        const result = await countFiles(path, root.pattern, budget);
+        const result = await countFiles(path, root.pattern, budget, 0, root.pathPattern);
         counts.sessions += result.files;
         transcriptFiles.push(...result.paths);
       } else if (root.count === "skills") counts.skills += await countSkills(path, budget);
@@ -143,7 +179,7 @@ export async function scanHome(home: string, options: { deadlineMs?: number } = 
     ].filter((value): value is string => value !== null);
     tools.push({
       source: spec.source, label: spec.label, found, counts, highlights: found && highlights.length === 0 ? ["config found"] : highlights,
-      paths: spec.roots.slice(0, 4).map((root) => `~/${root.rel}`), transcriptFiles,
+      paths: roots.slice(0, 4).map((root) => `~/${root.rel}`.slice(0, 256)), transcriptFiles,
     });
   }
   tools.push({ source: "generic", label: "Generic / any agent", found: false, counts: { sessions: 0, skills: 0, mcps: 0, livePanes: 0 }, highlights: [], paths: ["Any agent on disk"], transcriptFiles: [] });
