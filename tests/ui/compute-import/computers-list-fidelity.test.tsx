@@ -2,7 +2,7 @@
 // Figma 87.3 `3381:231989` (integration lead's QA receipt, 17e4ab029c): a real platform node read only "Free" under
 // its name, the card actions were filled buttons, and inside Settings the list had no "Settings / Computers" trail.
 import React from "react";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ComputeNodesClient } from "@matrix-os/client";
 import type { ComputeNode } from "@matrix-os/contracts/compute-nodes";
@@ -51,16 +51,29 @@ describe("Computers list (87.3) from real platform data", () => {
   });
 });
 
-describe("Settings › Add a computer in-page trail", () => {
-  it("shows Settings / Computers on the list the Settings header does not name", async () => {
-    render(<AddComputerSettingsPage tab="computers" />);
-    await screen.findByText(/^Computers \(/);
-    expect(screen.getByRole("navigation", { name: "Breadcrumb" }).textContent).toBe("Settings / Computers");
-  });
-
-  it("adds no second trail on the Add step, which the Settings header already names", async () => {
-    render(<AddComputerSettingsPage />);
+// Integration lead (87.3 call A): inside Settings the computer list is Settings › Computers (3g.8), so a screen
+// never shows two locations (header "Add a computer", trail "Settings / Computers").
+describe("Settings › Add a computer hands the computer list to Settings › Computers", () => {
+  it("opens Settings › Computers from 'Your computers' instead of drawing the list under Add a computer", async () => {
+    const onNavigate = vi.fn();
+    render(<AddComputerSettingsPage context={{}} onNavigate={onNavigate} />);
     await screen.findByRole("heading", { name: "Add a computer" });
     expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Your computers" }));
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith("runtime");
+    expect(screen.queryByText(/^Computers \(/)).toBeNull();
+  });
+
+  it("sends an old 'computers' deep link to Settings › Computers", async () => {
+    const onNavigate = vi.fn();
+    render(<AddComputerSettingsPage context={{}} tab="computers" onNavigate={onNavigate} />);
+    await waitFor(() => expect(onNavigate).toHaveBeenCalledExactlyOnceWith("runtime"));
+  });
+
+  it("names its later steps under Add a computer, as the Settings header does", async () => {
+    const onNavigate = vi.fn();
+    render(<AddComputerSettingsPage context={{}} tab="issues" onNavigate={onNavigate} />);
+    await waitFor(() => expect(screen.getByRole("navigation", { name: "Breadcrumb" }).textContent).toBe("Settings / Add a computer / Diagnostics"));
+    expect(onNavigate).not.toHaveBeenCalled();
   });
 });

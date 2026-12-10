@@ -397,7 +397,7 @@ function SettingsFrame({
           studioSlots.sidebar,
         )}
         {createPortal(
-          <SettingsPageArea activeId={studioSection} context={studioContext} flagOn={settingsFlagOn} onClose={close} />,
+          <SettingsPageArea activeId={studioSection} context={studioContext} flagOn={settingsFlagOn} onClose={close} onNavigate={setStudioSection} />,
           studioSlots.main,
         )}
       </>

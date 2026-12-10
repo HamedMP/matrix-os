@@ -8,11 +8,13 @@ import {
   SETTINGS_REGISTRY_CAP,
   SettingsEmptyCard,
   SettingsFrame,
+  SettingsPageArea,
   registerSettingsPage,
   resolveSettingsSectionId,
   settingsPages,
   visibleSettingsPages,
   type SettingsPage,
+  type SettingsPageProps,
 } from "../../../packages/ui/src/settings/index.js";
 
 afterEach(() => {
@@ -119,6 +121,23 @@ describe("SettingsFrame", () => {
     fireEvent.click(screen.getByRole("button", { name: "Agents & providers" }));
     expect(onNavigate).toHaveBeenCalledWith("agents-providers");
     expect(screen.getByText("Settings").closest("header")?.textContent).toContain("AI usage");
+  });
+
+  // Integration lead (87.3 call A): a page can send the owner to another page, so the header and nav move with
+  // it instead of the page drawing a second location (Add a computer > "Your computers" opens Computers).
+  it("lets a page open another Settings page through the frame and a host-controlled page area", async () => {
+    const Linking = ({ onNavigate }: SettingsPageProps) => <button type="button" onClick={() => onNavigate?.("runtime")}>Open computers</button>;
+    registerSettingsPage(page("add-computer", { group: "workspace", label: "Add a computer", load: async () => Linking }));
+    registerSettingsPage(page("runtime", { group: "workspace", label: "Computers" }));
+    const onNavigate = vi.fn();
+    const { unmount } = render(<SettingsFrame activeId="add-computer" onNavigate={onNavigate} context={{}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open computers" }));
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith("runtime");
+    unmount();
+    const hostNavigate = vi.fn();
+    render(<SettingsPageArea activeId="add-computer" onNavigate={hostNavigate} context={{}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open computers" }));
+    expect(hostNavigate).toHaveBeenCalledExactlyOnceWith("runtime");
   });
 
   it("prefetches a page's load() on hover and focus, once", async () => {
