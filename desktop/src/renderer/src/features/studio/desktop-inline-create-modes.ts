@@ -1,4 +1,4 @@
-import { createFolderInlineMode, createTerminalInlineMode, type InlineCreateModes } from "@matrix-os/ui/studio";
+import { createFolderInlineMode, createTerminalInlineMode, openFolderPage, type InlineCreateModes } from "@matrix-os/ui/studio";
 import { createStudioTerminalInFolder, mkdirStudioFolder } from "../../lib/studio-terminal-host";
 import { useShellSessions } from "../../stores/shell-sessions";
 import { useTabs } from "../../stores/tabs";
@@ -15,7 +15,8 @@ function openTerminalTab(sessionName: string): void {
 
 /**
  * Electron's modes for the sidebar's inline create row (slice 1d, Figma 99.2), in picker order: Folder (the exclusive
- * mkdir New project uses, on the row's Matrix computer; home lands in ~/projects, the route's default), Terminal (a
+ * mkdir New project uses, on the row's Matrix computer; home lands in ~/projects, the route's default; the new folder's
+ * page opens), Terminal (a
  * terminal started in the folder on the window's Matrix computer, named after the folder, then opened; the typed name
  * is not used yet) and fid-team's From a Git URL (clone-folder). No Chat or Agent mode: no create path takes a folder.
  */
@@ -24,6 +25,7 @@ export function desktopInlineCreateModes(): InlineCreateModes {
     createFolderInlineMode({
       homeParent: "projects",
       mkdir: (input, signal) => mkdirStudioFolder({ computerId: input.computerId, name: input.name, parent: input.parentFolder, requestId: input.requestId }, signal),
+      onCreated: ({ computerId, folder }) => openFolderPage({ computerId, path: folder }),
     }),
     createTerminalInlineMode({
       open: async (input) => {

@@ -32,6 +32,8 @@ export interface FolderModeDeps {
   homeParent?: string;
   /** Exclusive create of `<parentFolder>/<name>` on the computer; `code` is the route's error code (null = unknown). */
   mkdir(input: { computerId: string; parentFolder: string; name: string; requestId: string }, signal: AbortSignal): Promise<{ ok: true; folder: string } | { ok: false; code: string | null }>;
+  /** After a create: the new home-relative folder on its computer (hosts open its folder page). */
+  onCreated?(created: { computerId: string; folder: string }): void;
 }
 
 /** "New folder" (Figma 99.2): a folder name typed after the place's prefix ("~/code/"), ↵ creates it on that computer. */
@@ -54,7 +56,9 @@ export function createFolderInlineMode(deps: FolderModeDeps): InlineCreateMode {
       const id = requestId({ url: "mkdir", name, computerId: place.computerId, parentFolder: place.parentFolder });
       try {
         const result = await deps.mkdir({ computerId: place.computerId, parentFolder: place.parentFolder, name, requestId: id }, signal);
-        return result.ok ? { ok: true, folder: result.folder } : { ok: false, error: folderCreateErrorMessage(result.code) };
+        if (!result.ok) return { ok: false, error: folderCreateErrorMessage(result.code) };
+        deps.onCreated?.({ computerId: place.computerId, folder: result.folder });
+        return { ok: true, folder: result.folder };
       } catch (error: unknown) {
         console.warn("[studio] new folder failed:", error instanceof Error ? error.name : "UnknownError");
         return { ok: false, error: FOLDER_FALLBACK };

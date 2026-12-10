@@ -2,11 +2,14 @@
 // Electron's inline create row (slice 1d): the Terminal mode starts a terminal in the place's folder on the window's
 // Matrix computer and opens its tab. Faults detected: no Terminal mode on Electron; the terminal started outside the
 // place's folder or on the wrong computer; a started terminal not opened; a failure shown as a server message or a
-// generic "there" instead of the folder copy.
+// generic "there" instead of the folder copy; a new folder that does not open its folder page.
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const createInFolder = vi.hoisted(() => vi.fn<(computerId: string, folder: string) => Promise<string | null>>());
-vi.mock("@desktop/renderer/src/lib/studio-terminal-host", () => ({ createStudioTerminalInFolder: createInFolder, mkdirStudioFolder: vi.fn() }));
+const mkdirFolder = vi.hoisted(() => vi.fn());
+const openFolderPage = vi.hoisted(() => vi.fn());
+vi.mock("@desktop/renderer/src/lib/studio-terminal-host", () => ({ createStudioTerminalInFolder: createInFolder, mkdirStudioFolder: mkdirFolder }));
+vi.mock("@matrix-os/ui/studio", async (importOriginal) => ({ ...(await importOriginal<object>()), openFolderPage }));
 vi.mock("@desktop/renderer/src/features/board/clone-folder", () => ({ createDesktopGitUrlMode: () => ({ id: "git-url", label: "From a Git URL", placeholder: () => "", busyLabel: "Cloning…", submit: vi.fn() }) }));
 vi.mock("@desktop/renderer/src/features/studio/studio-actions", () => ({ activateStudioTab: vi.fn() }));
 
@@ -29,6 +32,13 @@ describe("Electron inline create modes", () => {
     await expect(terminal.submit("", place, signal)).resolves.toEqual({ ok: true, folder: "code/kiki" });
     expect(createInFolder).toHaveBeenCalledWith("computer:primary", "code/kiki");
     expect(useTabs.getState().tabs.some((tab) => tab.kind === "terminal" && tab.sessionName === "tws_a:tt_1")).toBe(true);
+  });
+
+  it("a new folder opens its folder page on the row's computer", async () => {
+    mkdirFolder.mockResolvedValueOnce({ ok: true, folder: "code/kiki/new-app" });
+    const folder = desktopInlineCreateModes().find((mode) => mode.id === "folder")!;
+    await expect(folder.submit("new-app", place, signal)).resolves.toEqual({ ok: true, folder: "code/kiki/new-app" });
+    expect(openFolderPage).toHaveBeenCalledWith({ computerId: "computer:primary", path: "code/kiki/new-app" });
   });
 
   it("a terminal that could not start shows the folder copy", async () => {
