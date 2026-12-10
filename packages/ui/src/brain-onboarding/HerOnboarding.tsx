@@ -1,7 +1,9 @@
-import { useMemo, useState, useSyncExternalStore, type ComponentType } from "react";
+import { useMemo, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { Brain } from "lucide-react";
 import type { BrainOnboardingSummary } from "@matrix-os/contracts/brain";
 import type { BrainFetch } from "../brain/brain-client.js";
+import { createSourcesClient, type BrainSourcesClient } from "../brain/sources/sources-client.js";
+import { PickSources, SourceAnalysis } from "./SourceStages.js";
 import { DoneView } from "./DoneView.js";
 import { LifeInterview } from "./LifeInterview.js";
 import { LearnedView } from "./LearnedView.js";
@@ -18,20 +20,24 @@ export interface HerOnboardingProps {
   fetch?: BrainFetch;
   /** Tests pass a client directly. */
   client?: OnboardingClient;
+  sourcesClient?: BrainSourcesClient;
+  onPrivacy?(): void;
+  pauseControl?: ReactNode;
   /** Leaves onboarding; an unfinished session resumes next time at its stage. */
   onClose(): void;
   /** Opens Ask in the Brain surface. */
   onAsk(): void;
 }
 
-const VISIBLE_STAGES = ["hello", "life", "learned", "suggestions", "done"] as const;
+const VISIBLE_STAGES = ["hello", "life", "sources", "analysing", "learned", "suggestions", "done"] as const;
 
 /**
  * "Meet your brain" (Figma C1, C2, C6, C8; typed path). Voice joins when WS-14's voice session exists,
- * sources (C3–C5) with 7B-L1/L2, and the rabbit hatch (C7) with WS-6; until then those steps are not shown.
+ * The sources client adds C3 and C4. A stored source stage resumes even when its connector is unavailable.
  */
-export function HerOnboarding({ fetch, client: injected, onClose, onAsk }: HerOnboardingProps) {
+export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose, onAsk, onPrivacy, pauseControl }: HerOnboardingProps) {
   const client = useMemo(() => injected ?? createOnboardingClient(fetch!), [injected, fetch]);
+  const sources = useMemo(() => sourcesClient ?? (fetch ? createSourcesClient(fetch) : undefined), [sourcesClient, fetch]);
   const her = useHerOnboarding(client);
   const voice = useHerVoice(client, her.refresh);
   const extraSteps = useSyncExternalStore(onboardingSteps.subscribe, onboardingSteps.list, onboardingSteps.list);
@@ -41,7 +47,9 @@ export function HerOnboarding({ fetch, client: injected, onClose, onAsk }: HerOn
   const phase = her.phase;
   const session = phase.kind === "session" ? phase.session : null;
   const stage = phase.kind === "done" || emptyDone ? "done" : session?.stage ?? "hello";
-  const progress = Math.max(0, VISIBLE_STAGES.indexOf(stage as (typeof VISIBLE_STAGES)[number]));
+  const sourceStage = stage === "sources" || stage === "analysing";
+  const steps = sources || sourceStage ? VISIBLE_STAGES : VISIBLE_STAGES.filter(entry => entry !== "sources" && entry !== "analysing");
+  const progress = Math.max(0, steps.findIndex(entry => entry === stage));
 
   const afterSuggestions = async () => {
     const counts = (await client.suggestions()).counts;
@@ -56,30 +64,35 @@ export function HerOnboarding({ fetch, client: injected, onClose, onAsk }: HerOn
   const ExtraStep = extraIndex !== null ? extraSteps[extraIndex]?.component : undefined;
 
   const body = (
-    <HerBody phase={phase} emptyDone={emptyDone} extraStep={ExtraStep} her={her} client={client} voice={voice}
+    <HerBody phase={phase} emptyDone={emptyDone} extraStep={ExtraStep} her={her} client={client} sources={sources} voice={voice}
       onClose={onClose} onAsk={onAsk} onAfterSuggestions={() => { void afterSuggestions(); }}
       onExtraDone={() => (extraIndex! + 1 < extraSteps.length ? setExtraIndex(extraIndex! + 1) : her.finish())}
       onSeeSuggestionsAgain={() => setEmptyDone(null)} />
   );
 
   return (
-    <div className="her-root" role="region" aria-label="Meet your brain">
+    <div className={"her-root ph-no-capture" + (sourceStage ? " her-root--sources" : "")} role="region" aria-label="Meet your brain">
       <header className="her-topbar">
         <span className="her-brand">Matrix</span>
-        <ol className="her-progress" aria-label={`Step ${progress + 1} of ${VISIBLE_STAGES.length}`}>
-          {VISIBLE_STAGES.map((entry, index) => <li key={entry} className={index <= progress ? "is-done" : ""} />)}
+        <ol className="her-progress" aria-label={`Step ${progress + 1} of ${steps.length}`}>
+          {steps.map((entry, index) => <li key={entry} className={index <= progress ? "is-done" : ""} />)}
         </ol>
         <span className="her-topbar__end">
           {voice.talking && voice.locality ? <span className={`her-pill${voice.locality === "on_device" ? " her-pill--local" : ""}`}>{voiceProcessingBadge(voice.locality)}</span> : null}
-          {session && !voice.talking ? (
+          {sourceStage && onPrivacy ? <button type="button" className="her-pill her-pill--local" onClick={onPrivacy}>Processing on your computer</button>
+            : sourceStage ? <span className="her-pill her-pill--local">Processing on your computer</span> : session && !voice.talking ? (
             session.notedBy.kind === "local_rules"
               ? <span className="her-pill her-pill--local">Processing on your computer</span>
               : <span className="her-pill">Noting with {session.notedBy.label}</span>
           ) : null}
-          <button type="button" className="her-button her-button--ghost" onClick={() => { void voice.stop(); onClose(); }}>{stage === "done" ? "Close" : "Not now"}</button>
+          {sourceStage && pauseControl}
+          <button type="button" className="her-button her-button--ghost" onClick={() => { void voice.stop(); onClose(); }}>{stage === "done" || sourceStage ? "Close" : "Not now"}</button>
         </span>
       </header>
       {her.notice ? <p className="her-notice" role="status">{her.notice}</p> : null}
+      {her.notesPending && <div className="her-notice" role="status">Some person notes still need to be saved.{" "}
+        <button type="button" className="her-button" disabled={her.busy} onClick={() => void her.retryPersonNotes()}>Try again</button>
+      </div>}
       <main className="her-body">{body}</main>
     </div>
   );
@@ -110,6 +123,7 @@ interface HerBodyProps {
   extraStep: ComponentType<{ onDone(): void }> | undefined;
   her: ReturnType<typeof useHerOnboarding>;
   client: OnboardingClient;
+  sources?: BrainSourcesClient;
   voice: ReturnType<typeof useHerVoice>;
   onClose(): void;
   onAsk(): void;
@@ -119,7 +133,7 @@ interface HerBodyProps {
 }
 
 /** One view per state, in priority order. */
-function HerBody({ phase, emptyDone, extraStep: ExtraStep, her, client, voice, onClose, onAsk, onAfterSuggestions, onExtraDone, onSeeSuggestionsAgain }: HerBodyProps) {
+function HerBody({ phase, emptyDone, extraStep: ExtraStep, her, client, sources, voice, onClose, onAsk, onAfterSuggestions, onExtraDone, onSeeSuggestionsAgain }: HerBodyProps) {
   if (phase.kind === "loading") return <p className="her-subtitle" aria-busy="true">Waking up your Brain…</p>;
   if (phase.kind === "error") return <p className="her-error" role="alert">{phase.message}</p>;
   if (phase.kind === "done") return <DoneView summary={phase.summary} onClose={onClose} onAsk={onAsk} onSeeSuggestions={onClose} />;
@@ -127,11 +141,13 @@ function HerBody({ phase, emptyDone, extraStep: ExtraStep, her, client, voice, o
   if (ExtraStep) return <ExtraStep onDone={onExtraDone} />;
   const session = phase.session;
   if (session.stage === "hello") return <HelloView busy={her.busy} onStart={her.begin} voice={voice} />;
+  if (session.stage === "sources") return <PickSources client={sources} disabled={her.busy} onContinue={her.toAnalysis} onSkip={her.toLearned} />;
+  if (session.stage === "analysing") return <SourceAnalysis client={client} busy={her.busy} onReview={her.toLearned} />;
   if (session.stage === "suggestions") return <SuggestionsView client={client} onContinue={onAfterSuggestions} onBack={her.toLearned} />;
   if (session.stage === "learned") return <LearnedView client={client} session={session} busy={her.busy} onNoted={her.updateNoted} onConfirm={her.confirmLearned} onBack={her.backToLife} />;
   return (
     <LifeInterview session={session} busy={her.busy} onAnswer={her.answer} onNoted={her.updateNoted}
-      onDone={() => { void voice.stop(); her.toLearned(); }}
+      onDone={() => { void voice.stop(); if (sources) void her.toSources(); else void her.toLearned(); }}
       voice={voice.available ? { talking: voice.talking, caption: voice.caption, error: voice.error?.message ?? null, onStart: () => void voice.start(), onStop: () => void voice.stop() } : null} />
   );
 }

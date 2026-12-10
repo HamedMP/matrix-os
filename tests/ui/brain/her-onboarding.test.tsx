@@ -43,6 +43,7 @@ function fakeClient(options: { notedBy?: BrainOnboardingState["notedBy"]; voiceB
     }),
     complete: vi.fn(async () => { client.completed = true; return bump({ stage: "done" }); }),
     confirmLearned: vi.fn(async () => bump({ stage: "suggestions" })),
+    retryPersonNotes: vi.fn(async () => ({ notesPending: false })),
     learnedEntities: vi.fn(async () => learned),
     dismissEntity: vi.fn(async (id: string) => { learned = learned.filter((entity) => entity.id !== id); }),
     suggestions: async () => ({ suggestions, counts: counts() }),
@@ -134,6 +135,141 @@ describe("Her voice availability", () => {
     render(<HerOnboarding client={fakeClient({ voiceBrief: "her-onboarding" })} onClose={vi.fn()} onAsk={vi.fn()} />);
     expect(await screen.findByRole("button", { name: "Start" }, { timeout: 5_000 })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Start talking" })).not.toBeInTheDocument();
+  });
+});
+
+describe("Her saved stages and source access", () => {
+  afterEach(cleanup);
+  it("starts a first session only after the gateway confirms there is no saved session", async () => {
+    const client = fakeClient();
+    vi.spyOn(client, "get").mockResolvedValue(null);
+    const start = vi.spyOn(client, "start");
+    render(<HerOnboarding client={client} onClose={vi.fn()} onAsk={vi.fn()} />);
+    expect(await screen.findByText("Hi, I'm Matrix.")).toBeVisible();
+    expect(start).toHaveBeenCalledOnce();
+  });
+
+  it("reloads the persisted completion summary without starting a new session", async () => {
+    const client = fakeClient();
+    const start = vi.spyOn(client, "start");
+    await client.advance("s", 1, "suggestions");
+    await client.decide("22222222-2222-4222-8222-222222222222", "accept", 1);
+    await client.complete("s", 2);
+
+    render(<HerOnboarding client={client} onClose={vi.fn()} onAsk={vi.fn()} />);
+
+    expect(await screen.findByRole("heading", { name: "You're all set" })).toBeInTheDocument();
+    expect(screen.getByText("Apps: People")).toBeInTheDocument();
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("retries a pending person note without confirming the reviewed candidates again", async () => {
+    const client = fakeClient();
+    const learned = await client.advance("s", 1, "learned");
+    const suggestions = { ...learned, stage: "suggestions", revision: learned.revision + 1 };
+    const person: BrainEntity = {
+      id: "77777777-7777-4777-8777-777777777777",
+      kind: "person", status: "candidate", revision: 3, evidence: [],
+      data: { name: "Sam Reed", email: null, relation: null, sentCount: 4 },
+    };
+    const base = "/api/brain/onboarding";
+    const failNotes = { people: 0, notesFailed: 1, notesPending: true };
+    const fetch = vi.fn(async (path: string, init: { method: string; body?: string }) => {
+      switch (`${init.method} ${path}`) {
+        case `GET ${base}`:
+        case `POST ${base}/start`:
+          return Response.json({ session: learned });
+        case `GET ${base}/voice`:
+          return Response.json(await client.voice());
+        case "GET /api/brain/entities?status=candidate&limit=500":
+          return Response.json({ entities: [person], nextCursor: null });
+        case `POST ${base}/learned/confirm`:
+          return Response.json({ session: suggestions, ...failNotes, entities: null, unconfirmed: 0 });
+        case `GET ${base}/suggestions`:
+          return Response.json(await client.suggestions());
+        case `POST ${base}/learned/notes`:
+          return Response.json({ people: 1, notesFailed: 0, notesPending: false });
+        default:
+          throw new Error(`Unexpected request ${init.method} ${path}`);
+      }
+    });
+
+    render(<HerOnboarding fetch={fetch} onClose={vi.fn()} onAsk={vi.fn()} />);
+    const confirm = await screen.findByRole("button", { name: "Looks right" });
+    expect(await screen.findByText("Sam Reed")).toBeInTheDocument();
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(await screen.findByText("Here's what I can set up for you")).toBeInTheDocument();
+    fireEvent.click(retry);
+
+    await waitFor(() => expect(retry).not.toBeInTheDocument());
+    const writes = fetch.mock.calls.filter(([path, init]) => path.startsWith(`${base}/learned/`) && init.method === "POST");
+    expect(writes.map(([path]) => path)).toEqual([
+      `${base}/learned/confirm`, `${base}/learned/notes`,
+    ]);
+    expect(JSON.parse(writes[0]?.[1].body ?? "{}")).toEqual({
+      sessionId: learned.id, baseRevision: learned.revision,
+      reviewed: [{ id: person.id, revision: person.revision }],
+    });
+  });
+
+  it("can finish choosing sources while a previously connected source is being forgotten", async () => {
+    const client = fakeClient();
+    const session = await client.advance("s", 1, "sources");
+    const sourcesFetch = vi.fn(async () => Response.json({
+      sources: [{ id: "66666666-6666-4666-8666-666666666666", kind: "gmail", status: "forgetting",
+        revision: 3, scopes: null, items: 0, discovered: 0, lastSyncAt: null, error: null }],
+      complete: 0, total: 0, partial: false,
+    }));
+    render(<HerOnboarding client={client} fetch={sourcesFetch} onClose={vi.fn()} onAsk={vi.fn()} />);
+    await screen.findByText("Brain is forgetting this source.");
+    fireEvent.click(screen.getByRole("button", { name: "Continue without sources" }));
+    expect(await screen.findByRole("heading", { name: "Here's what I learned" })).toBeVisible();
+    expect(client.advance).toHaveBeenLastCalledWith(session.id, session.revision, "learned");
+    expect(sourcesFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("resumes analysis with the gateway's partial progress and lets the owner review what was found", async () => {
+    const client = fakeClient();
+    const analysing = await client.advance("s", 1, "analysing");
+    const base = "/api/brain/onboarding";
+    const progress = {
+      complete: 1, total: 2, partial: true,
+      sources: [
+        { id: "66666666-6666-4666-8666-666666666666", kind: "gmail", status: "slow", revision: 3,
+          scopes: { kind: "gmail", headers: true, receiptBodies: false, frequentContactBodies: false },
+          items: 12, discovered: 4, lastSyncAt: null, error: null },
+        { id: "77777777-7777-4777-8777-777777777777", kind: "calendar", status: "complete", revision: 4,
+          scopes: { kind: "calendar", events: true }, items: 8, discovered: 2, lastSyncAt: at, error: null },
+      ],
+    };
+    const fetch = vi.fn(async (path: string, init: { method: string; body?: string }) => {
+      switch (`${init.method} ${path}`) {
+        case `GET ${base}`:
+        case `POST ${base}/start`:
+          return Response.json({ session: analysing, progress });
+        case `GET ${base}/voice`:
+          return Response.json(await client.voice());
+        case `POST ${base}/stage`:
+          expect(JSON.parse(init.body ?? "null")).toEqual({ sessionId: analysing.id, baseRevision: analysing.revision, stage: "learned" });
+          return Response.json({ session: await client.advance(analysing.id, analysing.revision, "learned") });
+        case "GET /api/brain/entities?status=candidate&limit=500":
+          return Response.json({ entities: [], nextCursor: null });
+        default:
+          throw new Error(`Unexpected request ${init.method} ${path}`);
+      }
+    });
+
+    render(<HerOnboarding fetch={fetch} onClose={vi.fn()} onAsk={vi.fn()} />);
+
+    expect(await screen.findByRole("heading", { name: /Getting to know your life/ })).toBeInTheDocument();
+    expect(await screen.findByText(/1 of 2 done/)).toBeInTheDocument();
+    expect(screen.getByRole("listitem", { name: "Gmail" })).toHaveTextContent("Slow");
+    expect(screen.getByRole("listitem", { name: "Calendar" })).toHaveTextContent("Done");
+    fireEvent.click(screen.getByRole("button", { name: "Review what I learned" }));
+    expect(await screen.findByRole("heading", { name: "Here's what I learned" })).toBeInTheDocument();
   });
 });
 

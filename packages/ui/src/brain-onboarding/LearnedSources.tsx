@@ -25,14 +25,14 @@ function currencyFormat(currency: string): Intl.NumberFormat {
   return format;
 }
 
-function label(entity: BrainEntity): string {
+export function learnedLabel(entity: BrainEntity): string {
   if (entity.kind === "person") return entity.data.name;
   if (entity.kind === "subscription") return entity.data.name;
   if (entity.kind === "important_date") return entity.data.label;
   return entity.data.title;
 }
 
-function detail(entity: BrainEntity): string | null {
+export function learnedDetail(entity: BrainEntity): string | null {
   if (entity.kind === "subscription") {
     const { amountMinor, currency, cadence } = entity.data;
     if (amountMinor === null || !currency) return null;
@@ -89,11 +89,11 @@ export function LearnedSources({ entities, error, busy, onDismiss }: {
           <div className="her-column__label">{group.title} · {group.items.length}</div>
           <ul className="her-noted her-chips">
             {group.items.map((entity) => {
-              const extra = detail(entity);
+              const extra = learnedDetail(entity);
               return (
                 <li key={entity.id} className="her-chip">
-                  <span>{label(entity)}{extra ? <span className="her-chip__detail"> · {extra}</span> : null}</span>
-                  <button type="button" className="her-chip__remove" aria-label={`Remove ${label(entity)}`} disabled={busy} onClick={() => onDismiss(entity)}>
+                  <span>{learnedLabel(entity)}{extra ? <span className="her-chip__detail"> · {extra}</span> : null}</span>
+                  <button type="button" className="her-chip__remove" aria-label={`Remove ${learnedLabel(entity)}`} disabled={busy} onClick={() => onDismiss(entity)}>
                     <X size={12} aria-hidden="true" />
                   </button>
                 </li>

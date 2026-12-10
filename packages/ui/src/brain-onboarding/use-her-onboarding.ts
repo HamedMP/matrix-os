@@ -16,6 +16,7 @@ export function useHerOnboarding(client: OnboardingClient) {
   const [phase, setPhase] = useState<HerPhase>({ kind: "loading" });
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [pendingNotesSession, setPendingNotesSession] = useState<string | null>(null);
   const sessionRef = useRef<BrainOnboardingState | null>(null);
 
   const adopt = useCallback((session: BrainOnboardingState) => {
@@ -37,7 +38,22 @@ export function useHerOnboarding(client: OnboardingClient) {
 
   useEffect(() => {
     let cancelled = false;
-    client.start().then((session) => { if (!cancelled) adopt(session); }).catch((error: unknown) => {
+    sessionRef.current = null;
+    setPendingNotesSession(null);
+    setNotice(null);
+    setPhase({ kind: "loading" });
+    const resume = async () => {
+      const saved = await client.get();
+      if (cancelled) return;
+      if (saved?.stage === "done") {
+        const summary = await client.summary();
+        if (!cancelled) setPhase({ kind: "done", summary });
+        return;
+      }
+      const session = saved ?? await client.start();
+      if (!cancelled) adopt(session);
+    };
+    void resume().catch((error: unknown) => {
       if (!cancelled) setPhase({ kind: "error", message: brainErrorCopy(error instanceof OnboardingRequestError ? error.code : undefined) });
     });
     return () => { cancelled = true; };
@@ -60,12 +76,23 @@ export function useHerOnboarding(client: OnboardingClient) {
 
   return {
     phase, busy, notice,
+    notesPending: phase.kind === "session" && phase.session.id === pendingNotesSession,
     begin: () => run((s) => client.advance(s.id, s.revision, "life")),
     answer: (text: string) => run((s) => client.answer(s.id, s.revision, text)),
     updateNoted: (noted: BrainNotedChip[]) => run((s) => client.updateNoted(s.id, s.revision, noted)),
     toLearned: () => run((s) => client.advance(s.id, s.revision, "learned")),
+    toSources: () => run(s => client.advance(s.id, s.revision, "sources")),
+    toAnalysis: () => run(s => client.advance(s.id, s.revision, "analysing")),
     /** Confirms the candidates the owner was shown (`reviewed`), nothing added since. */
-    confirmLearned: (reviewed: ReadonlyArray<{ id: string; revision: number }>) => run((s) => client.confirmLearned(s.id, s.revision, reviewed)),
+    confirmLearned: (reviewed: ReadonlyArray<{ id: string; revision: number }>) => run(async s => {
+      const result = await client.confirmLearned(s.id, s.revision, reviewed);
+      setPendingNotesSession(result.notesPending ? s.id : null);
+      return result;
+    }),
+    retryPersonNotes: () => run(async s => {
+      const result = await client.retryPersonNotes();
+      setPendingNotesSession(result.notesPending ? s.id : null);
+    }),
     backToLife: () => run((s) => client.advance(s.id, s.revision, "life")),
     /** Picks up turns made by voice on the gateway; adopts only a newer revision. */
     refresh: async () => {

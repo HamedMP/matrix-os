@@ -1,0 +1,84 @@
+.her-root.her-root--sources {
+  background-image: url("./assets/wallpaper.svg");
+  background-size: cover;
+}
+[data-studio-theme="dark"] .her-root--sources {
+  background-color: var(--her-sunken);
+  background-blend-mode: soft-light;
+}
+.her-root--sources .her-topbar { height: 80px; padding: 20px 32px; }
+.her-root--sources .her-brand { display: flex; align-items: center; gap: 8px; }
+.her-root--sources .her-brand::before {
+  content: ""; width: 18px; height: 18px; background: var(--her-text);
+  mask: url("./assets/rabbit-flat.svg") center / contain no-repeat;
+}
+.her-root--sources .her-body { padding: 40px 24px; }
+.her-source-stage { width: min(100%, 820px); text-align: center; }
+.her-source-stage > h1 { font-size: 28px; line-height: 34px; letter-spacing: -.42px; font-weight: 500; margin: 0 0 16px; }
+.her-source-stage > .her-subtitle { max-width: none; font-size: 14px; }
+.her-source-grid, .her-analysis-grid {
+  display: grid; align-items: start; justify-content: center; text-align: start;
+  grid-template-columns: minmax(180px, 250px) minmax(260px, 480px); gap: 24px; margin: 36px auto 0;
+}
+.her-source-list, .her-analysis-list, .her-discoveries, .her-source-limits { list-style: none; margin: 0; padding: 0; }
+.her-source-list { display: grid; gap: 10px; }
+.her-source-list button, .her-source-card, .her-discoveries li, .her-thinking-status {
+  background: var(--studio-surface-raised, var(--her-surface, var(--matrix-card)));
+  color: var(--studio-text-primary, var(--her-text, var(--matrix-fg)));
+  border: 1px solid var(--studio-border-default, var(--her-border, var(--matrix-border)));
+  border-radius: 10px;
+}
+.her-source-list button { width: 100%; padding: 12px 14px; display: flex; text-align: start; align-items: center; gap: 10px; font: inherit; }
+.her-source-list button[aria-pressed="true"] { border-color: var(--her-primary); }
+.her-source-list button:disabled { cursor: default; }
+.her-source-list strong, .her-discoveries strong { font-weight: 500; }
+.her-source-list small, .her-analysis-list small { margin-inline-start: auto; font-size: 11px; color: var(--her-muted); }
+.her-source-icon { display: inline-block; flex: none; width: 20px; height: 20px; background: center / contain no-repeat; }
+.her-source-icon.is-gmail { background-image: url("./assets/gmail.svg"); }
+.her-source-icon.is-calendar { background-image: url("./assets/calendar.svg"); }
+.her-source-icon.is-users { background-image: url("./assets/users.svg"); }
+.her-source-icon.is-notion { background-image: url("./assets/notion.svg"); }
+.her-source-icon.is-slack { background-image: url("./assets/slack.svg"); }
+.her-source-icon.is-github { background-image: url("./assets/github.svg"); }
+.her-source-icon.is-credit-card { background-image: url("./assets/credit-card.svg"); }
+.her-source-icon.is-calendar-clock { background-image: url("./assets/calendar-clock.svg"); }
+.her-source-icon.is-activity { background-image: url("./assets/activity.svg"); }
+[data-studio-theme="dark"] .her-source-icon:is(.is-notion,.is-github,.is-users,.is-credit-card,.is-calendar-clock,.is-activity) { filter: invert(1); }
+.her-source-card { padding: 22px 24px; text-align: start; }
+.her-source-card header, .her-source-card footer { display: flex; align-items: center; gap: 12px; }
+.her-source-card h2 { font-size: 15px; margin: 0; }
+.her-source-card h3, .her-findings h3 {
+  margin: 20px 0 8px; color: var(--studio-text-muted, var(--her-muted, var(--matrix-muted-fg)));
+  font-size: 11px; font-weight: 550; letter-spacing: .08em; text-transform: uppercase;
+}
+.her-source-card > h3:first-child { margin-top: 0; }
+.her-scope { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 0; }
+.her-source-limits li { display: flex; align-items: center; gap: 8px; padding-block: 4px; }
+.her-source-limits li::before, .her-source-trust::before {
+  content: ""; flex: none; width: 14px; height: 14px; background: currentColor;
+  mask: url("./assets/x.svg") center / contain no-repeat;
+}
+.her-source-trust { display: flex; align-items: center; gap: 8px; margin-block: 18px; color: var(--studio-tint-text-done, var(--her-ok-text, var(--matrix-fg))); }
+.her-source-trust::before { mask-image: url("./assets/shield-check.svg"); }
+.her-source-card > .her-source-trust { padding: 10px 12px; background: var(--studio-tint-done); border-radius: 8px; }
+.her-source-grid > div > button { margin-top: 12px; }
+.her-source-stage--analysis { width: min(100%, 892px); display: flex; flex-direction: column; align-items: stretch; padding-top: 8px; }
+.her-analysis-grid { width: 100%; grid-template-columns: minmax(230px, 420px) minmax(250px, 440px); gap: 32px; margin-top: 30px; }
+.her-analysis-list li { display: grid; align-items: center; grid-template-columns: 18px minmax(65px, 1fr) minmax(56px, 1.8fr) auto; gap: 8px; padding: 6px 0; }
+.her-analysis-list progress { width: 100%; height: 6px; accent-color: var(--her-primary); }
+.her-analysis-list progress[value="1"] { accent-color: var(--her-ok); }
+.her-analysis-summary { margin: 14px 0 0; font-size: 12px; color: var(--her-muted); }
+.her-findings h3 { margin-top: 0; }
+.her-discoveries { display: grid; gap: 10px; }
+.her-discoveries li { display: flex; align-items: center; gap: 12px; padding: 12px 16px; min-height: 65px; }
+.her-discoveries small { display: block; color: var(--her-muted); }
+.her-analysis-footer { margin: auto auto 0; padding-top: 32px; display: grid; justify-items: center; gap: 10px; }
+.her-thinking-status { display: inline-flex; align-items: center; gap: 8px; border-radius: 30px; padding: 6px 16px 6px 8px; font-size: 12px; }
+.her-thinking { width: 36px; height: 36px; background: url("./assets/rabbit-thinking.png") center / contain no-repeat; }
+@media (max-width: 650px) {
+  .her-source-grid, .her-analysis-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .her-source-list { display: flex; overflow: auto; }
+  .her-source-list button { width: max-content; }
+  .her-root--sources .her-topbar { padding: 12px; gap: 6px; }
+  .her-root--sources .her-progress li { width: 5px; }
+}

@@ -1,0 +1,26 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="1440" height="900" viewBox="0 0 1440 900" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Wallpaper &#194;&#183; calm" clip-path="url(#clip0_0_129)">
+<rect width="1440" height="900" fill="#F5F5F5"/>
+<g id="Ambient glow" opacity="0.22" filter="url(#filter0_f_0_129)">
+<ellipse cx="1090" cy="720" rx="450" ry="300" fill="#748E59"/>
+</g>
+<g id="Ambient glow 2" opacity="0.08" filter="url(#filter1_f_0_129)">
+<ellipse cx="180" cy="130" rx="300" ry="210" fill="#3B82F6"/>
+</g>
+</g>
+<defs>
+<filter id="filter0_f_0_129" x="420" y="200" width="1340" height="1040" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="BackgroundImageFix"/>
+<feBlend mode="normal" in="SourceGraphic" in2="BackgroundImageFix" result="shape"/>
+<feGaussianBlur stdDeviation="110" result="effect1_foregroundBlur_0_129"/>
+</filter>
+<filter id="filter1_f_0_129" x="-320" y="-280" width="1000" height="820" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="BackgroundImageFix"/>
+<feBlend mode="normal" in="SourceGraphic" in2="BackgroundImageFix" result="shape"/>
+<feGaussianBlur stdDeviation="100" result="effect1_foregroundBlur_0_129"/>
+</filter>
+<clipPath id="clip0_0_129">
+<rect width="1440" height="900" fill="white"/>
+</clipPath>
+</defs>
+</svg>

@@ -4,6 +4,7 @@ import {
   BrainErrorCodeSchema, BrainOnboardingStateSchema, BrainOnboardingSummarySchema, BrainSuggestionSchema, BrainSuggestionsResponseSchema,
   type BrainErrorCode, type BrainNotedChip, type BrainOnboardingStage, type BrainOnboardingState, type BrainOnboardingSummary,
   type BrainSuggestion, type BrainSuggestionsResponse, BrainEntityListSchema, type BrainEntity, BRAIN_ONBOARDING_REVIEWED_MAX,
+  BrainOnboardingStateResponseSchema, type BrainSourcesProgress,
 } from "@matrix-os/contracts/brain";
 import type { BrainFetch } from "../brain/brain-client.js";
 
@@ -16,6 +17,7 @@ export class OnboardingRequestError extends Error {
 
 export interface OnboardingClient {
   get(): Promise<BrainOnboardingState | null>;
+  analysisProgress?(): Promise<BrainSourcesProgress | undefined>;
   start(): Promise<BrainOnboardingState>;
   answer(sessionId: string, baseRevision: number, text: string): Promise<BrainOnboardingState>;
   updateNoted(sessionId: string, baseRevision: number, noted: BrainNotedChip[]): Promise<BrainOnboardingState>;
@@ -25,7 +27,8 @@ export interface OnboardingClient {
    * C5 "Looks right": writes the person notes, confirms exactly the candidates the owner saw (at the
    * revisions shown), and moves on to suggestions.
    */
-  confirmLearned(sessionId: string, baseRevision: number, reviewed: ReadonlyArray<{ id: string; revision: number }>): Promise<BrainOnboardingState>;
+  confirmLearned(sessionId: string, baseRevision: number, reviewed: ReadonlyArray<{ id: string; revision: number }>): Promise<BrainOnboardingState & { notesPending?: boolean }>;
+  retryPersonNotes(): Promise<{ notesPending: boolean }>;
   /** C5: what Brain learned from sources, still to confirm (all pages, up to the reviewed cap); empty without sources. */
   learnedEntities(): Promise<BrainEntity[]>;
   dismissEntity(id: string, baseRevision: number): Promise<void>;
@@ -37,6 +40,8 @@ export interface OnboardingClient {
 }
 
 const SessionEnvelope = z.object({ session: BrainOnboardingStateSchema.nullable() });
+const NotesResult = z.object({ notesPending: z.boolean() });
+const ConfirmedSession = z.object({ session: BrainOnboardingStateSchema, notesPending: z.boolean().optional() });
 const VoiceEnvelope = z.object({ available: z.boolean(), briefId: z.string().regex(/^[a-z0-9-]{1,64}$/).nullable() });
 
 export function createOnboardingClient(fetch: BrainFetch): OnboardingClient {
@@ -65,15 +70,20 @@ export function createOnboardingClient(fetch: BrainFetch): OnboardingClient {
   const base = "/api/brain/onboarding";
   return {
     get: () => call("GET", base, (value) => SessionEnvelope.parse(value).session),
+    analysisProgress: () => call("GET", base, value => BrainOnboardingStateResponseSchema.parse(value).progress),
     start: () => call("POST", `${base}/start`, session),
     // A model route may take a few seconds to note chips.
     answer: (sessionId, baseRevision, text) => call("POST", `${base}/answers`, session, { sessionId, baseRevision, text }, 30_000),
     updateNoted: (sessionId, baseRevision, noted) => call("POST", `${base}/noted`, session, { sessionId, baseRevision, noted }),
     advance: (sessionId, baseRevision, stage) => call("POST", `${base}/stage`, session, { sessionId, baseRevision, stage }),
     complete: (sessionId, baseRevision) => call("POST", `${base}/complete`, session, { sessionId, baseRevision }),
-    confirmLearned: (sessionId, baseRevision, reviewed) => call("POST", `${base}/learned/confirm`, session, {
+    confirmLearned: (sessionId, baseRevision, reviewed) => call("POST", `${base}/learned/confirm`, value => {
+      const { session, notesPending } = ConfirmedSession.parse(value);
+      return { ...session, notesPending };
+    }, {
       sessionId, baseRevision, reviewed: reviewed.slice(0, BRAIN_ONBOARDING_REVIEWED_MAX).map(({ id, revision }) => ({ id, revision })),
     }),
+    retryPersonNotes: () => call("POST", `${base}/learned/notes`, value => NotesResult.parse(value), {}),
     learnedEntities: async () => {
       try {
         const entities: BrainEntity[] = [];
