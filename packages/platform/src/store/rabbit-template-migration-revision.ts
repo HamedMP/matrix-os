@@ -1,5 +1,5 @@
 /** Keep template-link persistence independent from the Store catalog and core schemas. */
 export const RABBIT_TEMPLATE_SCHEMA_REVISION = {
-  generation: 1,
-  fingerprint: "891a56cb144fab64b39502d0348b4747b88c3f34f3ab58dabc0fa4fbd1f1c0e3",
+  generation: 2,
+  fingerprint: "8652521a455eace867fc9a16060c3a4e5d089d42d25d95b19d1a02fe629ac43b",
 } as const;

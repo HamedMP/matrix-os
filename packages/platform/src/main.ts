@@ -845,7 +845,7 @@ export function createApp(deps: {
   app.shutdownStore = mountMatrixStore(app, {
     db, edgeSecret: appEnv.EDGE_ROUTER_SECRET, platformSecret, sitesObjectStore: deps.sitesObjectStore,
     env: appEnv, signer: storeSigner, featureFlags: deps.featureFlags,
-    rabbitTemplates: storeRabbitTemplatePolicy(clerkAuth ?? undefined, deps.collaboration, Boolean(deps.teamOrgRoutes)),
+    rabbitTemplates: storeRabbitTemplatePolicy(clerkAuth ?? undefined, deps.collaboration, Boolean(deps.teamOrgRoutes), appEnv),
   });
 
   // Session-based routing:

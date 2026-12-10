@@ -68,6 +68,13 @@ export function getAccountDeletionPage(options:{nonce:string;publishableKey?:str
      }
      delete data.growth.waitlistNextCursor;
    }
+   let nextTemplatePage=data.rabbitTemplatesNextCursor;
+   while(nextTemplatePage){
+     const page=await api(path+'?cursor='+encodeURIComponent(nextTemplatePage));
+     data.rabbitTemplates.push(...page.rabbitTemplates);
+     nextTemplatePage=page.rabbitTemplatesNextCursor;
+   }
+   delete data.rabbitTemplatesNextCursor;
    const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
    try{const a=document.createElement('a');a.href=url;a.download='matrix-account.json';a.click();}finally{URL.revokeObjectURL(url);}
  }));

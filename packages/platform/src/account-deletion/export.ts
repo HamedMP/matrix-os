@@ -6,7 +6,7 @@ import { readReferralProgress } from '../growth/referrals.js';
 import { ownerStoragePrefixes, type AccountDeletionObjectStore } from './storage.js';
 import { AccountOwnerIdSchema } from './owner-id.js';
 import { exportStudioRailOwner } from '../studio-rail/account-data.js';
-import { exportOwnerRabbitTemplateLinks } from '../store/rabbit-template-repository.js';
+import { exportOwnerRabbitTemplateLinksPage } from '../store/rabbit-template-repository.js';
 import { exportStudioUiOwner } from '../studio-ui/account-data.js';
 import { exportStudioAttentionOwner } from '../studio-attention/account-data.js';
 import { exportComputerIdentitiesOwner, exportComputerNameThemeOwner } from '../computer-identities/account-data.js';
@@ -139,8 +139,8 @@ export async function exportOwnerPlatformData(db: PlatformDB, owner: string) {
     const studioAttention = await exportStudioAttentionOwner(trx.executor as never, owner);
     const computerIdentities = await exportComputerIdentitiesOwner(trx.executor as never, owner);
     const computerNameTheme = await exportComputerNameThemeOwner(trx.executor as never, owner);
-    const rabbitTemplates = await exportOwnerRabbitTemplateLinks(trx, owner);
-    return { version:3,studioRail,studioUi,studioAttention,computerIdentities,computerNameTheme,rabbitTemplates,exportedAt:new Date().toISOString(),profile,posts,comments,likes,follows,machines,billing,onboarding,
+    const rabbitTemplates = await exportOwnerRabbitTemplateLinksPage(trx, owner);
+    return { version:3,studioRail,studioUi,studioAttention,computerIdentities,computerNameTheme,...rabbitTemplates,exportedAt:new Date().toISOString(),profile,posts,comments,likes,follows,machines,billing,onboarding,
       growth: {
         milestones, ...waitlistPage,
         referrals: { code: referral?.code ?? null, ...referralProgress },

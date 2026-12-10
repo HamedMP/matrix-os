@@ -7,6 +7,11 @@ import type { PlatformDB } from '../db.js';
  * anonymized and keeps live public listings; private, org and link listings are removed.
  */
 export async function cleanupStoreAccountData(trx: PlatformDB, owner: string, ids: RawBuilder<string>): Promise<void> {
+  // Older experimental versions could have links with no platform user row.
+  const templateLinks = await sql<{ present: boolean }>`SELECT to_regclass('store_rabbit_template_links') IS NOT NULL AS present`.execute(trx.executor);
+  if (templateLinks.rows[0]?.present) {
+    await sql`DELETE FROM store_rabbit_template_links WHERE creator_id = ${owner}`.execute(trx.executor);
+  }
   const present = await sql<{ present: boolean }>`SELECT to_regclass('store_listings') IS NOT NULL AS present`.execute(trx.executor);
   if (present.rows[0]?.present !== true) return;
   await sql`UPDATE store_listings l SET rating_sum = GREATEST(0, l.rating_sum - r.total), rating_count = GREATEST(0, l.rating_count - r.n),

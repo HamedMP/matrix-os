@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Hono } from 'hono';
-import { type Kysely } from 'kysely';
+import { sql, type Kysely } from 'kysely';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ShareLinkSchema } from '@matrix-os/contracts';
 import {
@@ -9,7 +9,7 @@ import {
 import { eraseOwnerPlatformData } from '../../../packages/platform/src/account-deletion/cleanup-data.js';
 import { exportOwnerPlatformData } from '../../../packages/platform/src/account-deletion/export.js';
 import { AccountDeletionRepository } from '../../../packages/platform/src/account-deletion/repository.js';
-import { insertUserMachine, type PlatformDatabase, type PlatformDB } from '../../../packages/platform/src/db.js';
+import { ensurePlatformUser, getPlatformUserByClerkId, insertUserMachine, type PlatformDatabase, type PlatformDB } from '../../../packages/platform/src/db.js';
 import { buildPlatformSyncVerificationToken } from '../../../packages/platform/src/platform-token.js';
 import { mountMatrixStore } from '../../../packages/platform/src/store/mount.js';
 import { runPlatformStartupMigrations } from '../../../packages/platform/src/database/run-migrations.js';
@@ -28,6 +28,13 @@ const source = { handle: 'template-source', machineId: '8b97cfc9-94c5-4581-9ae8-
 const recipient = { handle: 'template-recipient', machineId: 'aa70a7c7-a1ba-41d7-88ef-0c1b2ceec6bc', runtimeSlot: 'selected', clerkUserId: 'user_recipient' };
 const wrongSlot = { ...recipient, machineId: 'e0f3cb4d-a1de-44c8-ba63-7d833df4e82f', runtimeSlot: 'other' };
 const thirdParty = { handle: 'template-third-party', machineId: 'f5372bc4-dc8f-45bf-bc34-5f8ccdce2530', runtimeSlot: 'selected', clerkUserId: 'user_third_party' };
+const ownedOnly = {
+  handle: 'template-owned-only', machineId: '23ec40fb-f9fc-40da-aabd-69efd87a4bae',
+  runtimeSlot: 'owned', clerkUserId: 'user_new_owned_only',
+};
+const verifiedCreator = {
+  handle: 'actual-clerk-profile', displayName: 'Verified Creator', email: 'creator@example.test',
+};
 const template = RabbitTemplateV1Schema.parse({
   schemaVersion: 1,
   character: {
@@ -53,6 +60,7 @@ describe.each(['PGlite', ...(process.env.MATRIX_TEST_POSTGRES_URL ? ['PostgreSQL
   let projection: ReturnType<typeof createOrganizationMembershipProjection>;
   let orgRepository: PlatformOrganizationRepository;
   let membershipBarrier: ((actorId: string) => Promise<void>) | undefined;
+  let defaultsBarrier: (() => Promise<void>) | undefined;
 
   function reconcileTeam(organizationId: string, members: readonly string[], sourceRevision: number) {
     return orgRepository.reconcileOrganization({
@@ -89,7 +97,11 @@ describe.each(['PGlite', ...(process.env.MATRIX_TEST_POSTGRES_URL ? ['PostgreSQL
     projection = createOrganizationMembershipProjection({ repository: orgRepository, now: () => clock });
     await reconcileTeam(team.organizationId, [source.clerkUserId, recipient.clerkUserId], 1_000);
     await reconcileTeam('org_other', [thirdParty.clerkUserId], 1_000);
-    for (const machine of [source, recipient, wrongSlot, thirdParty]) {
+    for (const machine of [source, recipient, thirdParty]) {
+      await ensurePlatformUser(db, { clerkId: machine.clerkUserId, handle: machine.handle, displayName: machine.handle,
+        email: `${machine.handle}@example.test`, containerId: `clerk:${machine.clerkUserId}` });
+    }
+    for (const machine of [source, recipient, wrongSlot, thirdParty, ownedOnly]) {
       await insertUserMachine(db, { ...machine, status: 'running', provisionedAt: clock.toISOString() });
     }
     stop = mountMatrixStore(app, {
@@ -111,7 +123,11 @@ describe.each(['PGlite', ...(process.env.MATRIX_TEST_POSTGRES_URL ? ['PostgreSQL
           if (member) await membershipBarrier?.(input.actorId);
           return member;
         },
-        readDefaults: (trx, owner) => readShareLinkDefaults(trx.kysely as unknown as Kysely<TeamOrgDatabase>, owner),
+        readDefaults: async (trx, owner) => {
+          if (owner === source.clerkUserId) await defaultsBarrier?.();
+          return readShareLinkDefaults(trx.kysely as unknown as Kysely<TeamOrgDatabase>, owner);
+        },
+        readCreatorIdentity: async (_db, actorId) => actorId === ownedOnly.clerkUserId ? verifiedCreator : null,
         now: () => clock,
       },
     });
@@ -147,6 +163,34 @@ describe.each(['PGlite', ...(process.env.MATRIX_TEST_POSTGRES_URL ? ['PostgreSQL
     expect([200, 201]).toContain(response.status);
     return RabbitTemplatePublishResponseSchema.parse(await response.json()).link;
   }
+
+  it('keeps the verified Clerk profile on the first publish from an owned-only account', async () => {
+    expect(await getPlatformUserByClerkId(db, ownedOnly.clerkUserId)).toBeUndefined();
+    await readLink(await machineRequest(ownedOnly, 'publish', {
+      version, clientRequestId: 'req_verified_creator_profile', audience: publicAudience,
+    }));
+    expect(await getPlatformUserByClerkId(db, ownedOnly.clerkUserId)).toMatchObject(verifiedCreator);
+  });
+
+  it('upgrades a retained generation-one schema and keeps both owned and legacy orphan version bytes', async () => {
+    const link = await readLink(await publish('req_legacy_version_migration'));
+    await sql`ALTER TABLE store_rabbit_template_links DROP CONSTRAINT store_rabbit_template_links_creator_id_fkey`.execute(db.executor);
+    const legacy = '53753c33-26ec-4d00-8d38-fcba908377c2';
+    await sql`INSERT INTO store_rabbit_template_links (slug, creator_id, source_machine_id, source_slot,
+      client_request_id, request_fingerprint, version_sha256, template_json, title, require_sign_in, created_at)
+      SELECT ${legacy}, 'user_legacy_without_account', source_machine_id, source_slot, client_request_id,
+        request_fingerprint, version_sha256, template_json, title, require_sign_in, created_at
+      FROM store_rabbit_template_links WHERE slug = ${link.slug}`.execute(db.executor);
+    await sql`UPDATE platform_schema_revisions SET generation = 1, fingerprint = 'legacy-generation-one-fingerprint'
+      WHERE scope = 'matrix-store-rabbit-templates'`.execute(db.executor);
+
+    await runPlatformStartupMigrations(db.kysely);
+    expect((await machineRequest(recipient, 'resolve', { slug: link.slug })).status).toBe(200);
+    await expectUnavailable(await machineRequest(recipient, 'resolve', { slug: legacy }));
+    expect(await db.kysely.selectFrom('store_rabbit_template_links').select('template_json').where('slug', '=', legacy)
+      .executeTakeFirst()).toEqual({ template_json: canonicalRabbitTemplateJson(version.template) });
+    await runPlatformStartupMigrations(db.kysely);
+  });
 
   it('pins the exact contract version and default audience settings, with concurrent idempotent retry', async () => {
     const responses = await Promise.all([publish('req_same_version'), publish('req_same_version')]);
@@ -255,6 +299,69 @@ describe.each(['PGlite', ...(process.env.MATRIX_TEST_POSTGRES_URL ? ['PostgreSQL
     finally { await setRecipientMembership('active'); }
   });
 
+  if (engine === 'PostgreSQL') {
+    it('holds both authority row locks until the template insert commits', async () => {
+      const locked = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      defaultsBarrier = async () => {
+        locked.resolve();
+        await release.promise;
+      };
+      const publishing = publish('req_held_authority_locks', { audience: team });
+      try {
+        await Promise.race([locked.promise, publishing.then(() => { throw new Error('Publication should reach the held transaction'); })]);
+        await expect(sql`SELECT machine_id FROM user_machines WHERE machine_id = ${source.machineId}
+          FOR UPDATE NOWAIT`.execute(db.executor)).rejects.toMatchObject({ code: '55P03' });
+        await expect(sql`SELECT actor_id FROM organization_memberships
+          WHERE organization_id = ${team.organizationId} AND actor_id = ${source.clerkUserId}
+          FOR UPDATE NOWAIT`.execute(db.executor)).rejects.toMatchObject({ code: '55P03' });
+      } finally {
+        defaultsBarrier = undefined;
+        release.resolve();
+      }
+      expect((await publishing).status).toBe(201);
+    });
+  }
+
+  it('rolls back publication if team evidence ages out before the transaction commits', async () => {
+    const checked = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    defaultsBarrier = async () => {
+      checked.resolve();
+      await release.promise;
+    };
+    const publishing = publish('req_team_evidence_expired_in_flight', { audience: team });
+    const earlier = clock;
+    try {
+      await Promise.race([checked.promise, publishing.then(() => { throw new Error('Publication should reach defaults inside the transaction'); })]);
+      clock = new Date(earlier.getTime() + 61_000);
+      release.resolve();
+      await expectUnavailable(await publishing);
+      const leaked = await db.kysely.selectFrom('store_rabbit_template_links').select('slug')
+        .where('client_request_id', '=', 'req_team_evidence_expired_in_flight').executeTakeFirst();
+      expect(leaked).toBeUndefined();
+    } finally {
+      defaultsBarrier = undefined;
+      release.resolve();
+      clock = earlier;
+    }
+  });
+
+  it('uses the final deletion deadline even when the recipient began in grace', async () => {
+    const link = await readLink(await publish('req_grace_deadline', { expiresAt: null }));
+    const deletion = new AccountDeletionRepository(db.kysely, { secret: deletionSecret });
+    const job = await deletion.accept({ clerkUserId: recipient.clerkUserId, appleTokens: [] }, false);
+    const earlier = clock;
+    try {
+      expect((await machineRequest(recipient, 'resolve', { slug: link.slug })).status).toBe(200);
+      clock = new Date(job.due_at);
+      await expectUnavailable(await machineRequest(recipient, 'resolve', { slug: link.slug }));
+    } finally {
+      clock = earlier;
+      await db.kysely.deleteFrom('account_deletion_jobs').where('owner_hash', '=', deletion.ownerHash(recipient.clerkUserId)).execute();
+    }
+  });
+
   it('rejects a template title PostgreSQL cannot store before any record is written', async () => {
     const badTemplate = { ...template, character: { ...template.character, name: 'Pixel\u0000Test' } };
     const badVersion = { template: badTemplate, sha256: createHash('sha256').update(canonicalRabbitTemplateJson(badTemplate)).digest('hex') };
@@ -336,6 +443,38 @@ describe.each(['PGlite', ...(process.env.MATRIX_TEST_POSTGRES_URL ? ['PostgreSQL
     expect(retry).toEqual(saved);
     expect(newLink).toMatchObject({ requireSignIn: false, expiresAt: '2026-12-17T23:00:00.000Z' });
     expect(teamLink).toMatchObject({ requireSignIn: true, expiresAt: newLink.expiresAt });
+  });
+
+  it('keeps account export available and continues across more than 1,000 template links', async () => {
+    const link = await readLink(await machineRequest(ownedOnly, 'publish', {
+      version, clientRequestId: 'req_export_many_template_links', audience: publicAudience,
+    }));
+    const before = await db.kysely.selectFrom('store_rabbit_template_links')
+      .select(eb => eb.fn.countAll<number>().as('total')).where('creator_id', '=', ownedOnly.clerkUserId).executeTakeFirstOrThrow();
+    await sql`INSERT INTO store_rabbit_template_links (slug, creator_id, source_machine_id, source_slot,
+      client_request_id, request_fingerprint, version_sha256, template_json, title, require_sign_in, created_at)
+      SELECT gen_random_uuid()::text, creator_id, source_machine_id, source_slot,
+        'req_export_template_page_' || n, request_fingerprint, version_sha256, template_json, title, require_sign_in, created_at
+      FROM store_rabbit_template_links CROSS JOIN generate_series(1, 1000) n WHERE slug = ${link.slug}`.execute(db.executor);
+    const data = await exportOwnerPlatformData(db, ownedOnly.clerkUserId);
+    expect(data.profile).toContainEqual(expect.objectContaining({ clerk_id: ownedOnly.clerkUserId }));
+    const ids = data.rabbitTemplates.map(row => row.slug);
+    let cursor = data.rabbitTemplatesNextCursor;
+    expect(cursor).toMatch(/^rabbit-template:/);
+    const { exportOwnerRabbitTemplateLinksPage } = await import('../../../packages/platform/src/store/rabbit-template-repository.js');
+    const cursors = new Set<string>();
+    while (cursor) {
+      expect(cursors.has(cursor)).toBe(false);
+      cursors.add(cursor);
+      const page = await exportOwnerRabbitTemplateLinksPage(db, ownedOnly.clerkUserId, cursor);
+      ids.push(...page.rabbitTemplates.map(row => row.slug));
+      cursor = page.rabbitTemplatesNextCursor;
+    }
+    expect(ids).toHaveLength(Number(before.total) + 1000);
+    expect(ids).toContain(link.slug);
+    expect(ids).toHaveLength(new Set(ids).size);
+    const otherOwner = await exportOwnerRabbitTemplateLinksPage(db, recipient.clerkUserId, `rabbit-template:${link.slug}`);
+    expect(otherOwner.rabbitTemplates.map(row => row.slug)).not.toContain(link.slug);
   });
 
   it('exports only the creator’s templates and cascades erasure through the existing account row', async () => {

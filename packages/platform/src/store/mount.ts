@@ -4,6 +4,7 @@ import type { PlatformCollaborationComposition } from '../collaboration/wiring.j
 import type { TeamOrgDatabase } from '../team/database.js';
 import { readShareLinkDefaults } from '../team/share-link-defaults.js';
 import type { PlatformDB } from '../db.js';
+import { selectProvisionIdentityForClerkUser } from '../provisioning-identity.js';
 import type { CustomerVpsObjectStore } from '../customer-vps-r2.js';
 import { PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch, type RuntimeSwitch, type ServerFeatureFlags } from '../feature-flags/server-flags.js';
 import { resolveStoreArtifacts } from './artifact-store.js';
@@ -71,10 +72,12 @@ export function storeRabbitTemplatePolicy(
   clerkAuth: StoreRabbitTemplateOptions['clerkAuth'],
   collaboration: PlatformCollaborationComposition | undefined,
   shareDefaultsAvailable: boolean,
+  env: NodeJS.ProcessEnv,
 ): StoreRabbitTemplateOptions {
   const organizations = collaboration && 'organizations' in collaboration ? collaboration.organizations : undefined;
   return {
     clerkAuth,
+    readCreatorIdentity: (db, actorId) => selectProvisionIdentityForClerkUser(db, actorId, env),
     isCurrentMember: organizations ? (input) => organizations.projection.isCurrentMember(input) : undefined,
     readDefaults: shareDefaultsAvailable
       ? (trx, actorId) => readShareLinkDefaults(trx.kysely as unknown as Kysely<TeamOrgDatabase>, actorId)

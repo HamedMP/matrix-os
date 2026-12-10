@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod/v4';
+import { RabbitTemplateExportCursorSchema } from '../store/rabbit-template-repository.js';
 import { verifyClerkWebhookSignature } from '../organizations/webhook-signature.js';
 import { getAccountDeletionPage } from './page.js';
 import { AccountDeletionConflictError } from './repository.js';
@@ -66,7 +67,7 @@ export function createAccountDeletionRoutes(options: {
           const status=await options.service.get(owner);
           if (status.status==='processing'||status.status==='completed'||(status.status==='scheduled'&&status.erasesAfter&&Date.parse(status.erasesAfter)<=Date.now())) return c.json({error:'Data is no longer available for download.'},409);
           if (path.endsWith('/platform')) {
-            const cursor = z.uuid().optional().safeParse(query.data.cursor);
+            const cursor = z.union([z.uuid(), RabbitTemplateExportCursorSchema]).optional().safeParse(query.data.cursor);
             if (!cursor.success) return c.json({error:'Invalid request'},422);
             if (!options.exportPlatformData) return c.json(unavailable(),503);
             c.header('Content-Disposition','attachment; filename="matrix-account.json"');

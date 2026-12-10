@@ -2,14 +2,15 @@ import { createHash, randomUUID } from 'node:crypto';
 import { sql, type Selectable } from 'kysely';
 import type { ShareLink, ShareLinkDefaults } from '@matrix-os/contracts';
 import {
-  canonicalRabbitTemplateJson, RABBIT_TEMPLATE_MAX_BYTES, RabbitTemplateVersionSchema,
+  canonicalRabbitTemplateJson, RABBIT_TEMPLATE_MAX_BYTES, RabbitTemplateSlugSchema, RabbitTemplateVersionSchema,
   type RabbitTemplateLink, type RabbitTemplateMachinePublishSchema, type RabbitTemplateVersion,
 } from '@matrix-os/contracts/rabbits';
 import { StoreError } from '@matrix-os/contracts/store';
-import type { z } from 'zod/v4';
-import type { PlatformDB } from '../db.js';
-import { withAccountDeletionAdmission, withAccountDeletionOwnerLock } from '../account-deletion/admission.js';
+import { z } from 'zod/v4';
+import { getPlatformUserByClerkId, type PlatformDB } from '../db.js';
+import { getAccountDeletionAdmission, withAccountDeletionAdmission, withAccountDeletionOwnerLock } from '../account-deletion/admission.js';
 import { DEFAULT_SHARE_LINK_SETTINGS } from '../team/share-link-defaults.js';
+import type { ProvisionIdentity } from '../provisioning-identity.js';
 import { ORGANIZATION_POSITIVE_EVIDENCE_MAX_AGE_MS } from '../organizations/projection.js';
 import { lockCurrentStoreMachine, type StoreMachine } from './machine-auth.js';
 import type { StoreRabbitTemplateLinksTable } from './tables.js';
@@ -20,6 +21,7 @@ type PublishInput = z.infer<typeof RabbitTemplateMachinePublishSchema>;
 export interface RabbitTemplatePolicy {
   isCurrentMember?(input: { organizationId: string; actorId: string }): Promise<boolean>;
   readDefaults?(db: PlatformDB, actorId: string): Promise<ShareLinkDefaults>;
+  readCreatorIdentity?(db: PlatformDB, actorId: string): Promise<ProvisionIdentity | null>;
   now?: () => Date;
 }
 
@@ -48,27 +50,46 @@ function linkFromRow(row: LinkFields): RabbitTemplateLink {
   };
 }
 
+export const RABBIT_TEMPLATE_EXPORT_CURSOR_PREFIX = 'rabbit-template:';
+export const RabbitTemplateExportCursorSchema = z.string().max(RABBIT_TEMPLATE_EXPORT_CURSOR_PREFIX.length + 64)
+  .refine(value => value.startsWith(RABBIT_TEMPLATE_EXPORT_CURSOR_PREFIX)
+    && RabbitTemplateSlugSchema.safeParse(value.slice(RABBIT_TEMPLATE_EXPORT_CURSOR_PREFIX.length)).success);
+
 /** Owner export includes revoked versions and omits machine credentials and retry metadata. */
-export async function exportOwnerRabbitTemplateLinks(trx: PlatformDB, ownerId: string): Promise<Array<RabbitTemplateLink & { createdAt: string }>> {
+export async function exportOwnerRabbitTemplateLinksPage(trx: PlatformDB, ownerId: string, cursor?: string) {
   const present = await sql<{ present: boolean }>`SELECT to_regclass('store_rabbit_template_links') IS NOT NULL AS present`.execute(trx.executor);
-  if (!present.rows[0]?.present) return [];
-  const limit = 1000;
-  const rows = await trx.executor.selectFrom('store_rabbit_template_links')
+  if (!present.rows[0]?.present) return { rabbitTemplates: [], rabbitTemplatesNextCursor: null };
+  const pageSize = 100;
+  const query = trx.executor.selectFrom('store_rabbit_template_links')
     .select(['slug', 'version_sha256', 'template_json', 'team_id', 'require_sign_in', 'created_at', 'expires_at', 'revoked_at'])
-    .where('creator_id', '=', ownerId).orderBy('slug').limit(limit + 1).execute();
-  if (rows.length > limit) throw new Error('Rabbit template export capacity exceeded');
-  return rows.map(row => ({ ...linkFromRow(row), createdAt: new Date(row.created_at).toISOString() }));
+    .where('creator_id', '=', ownerId);
+  const page = cursor ? query.where('slug', '>', RabbitTemplateExportCursorSchema.parse(cursor)
+    .slice(RABBIT_TEMPLATE_EXPORT_CURSOR_PREFIX.length)) : query;
+  const rows = await page.orderBy('slug').limit(pageSize + 1).execute();
+  return {
+    rabbitTemplates: rows.slice(0, pageSize).map(row => ({ ...linkFromRow(row), createdAt: new Date(row.created_at).toISOString() })),
+    rabbitTemplatesNextCursor: rows.length > pageSize ? RABBIT_TEMPLATE_EXPORT_CURSOR_PREFIX + rows[pageSize - 1]!.slug : null,
+  };
 }
 
+type TeamEvidenceTime = Date | string;
+
 /** Pair the projection's positive decision with the rows its reconciliation updates. */
-async function lockCurrentTeamMembership(trx: PlatformDB, organizationId: string, actorId: string, now: Date): Promise<void> {
-  const evidenceCutoff = new Date(now.getTime() - ORGANIZATION_POSITIVE_EVIDENCE_MAX_AGE_MS);
-  const current = await sql`SELECT 1 FROM organizations o
+async function lockCurrentTeamMembership(trx: PlatformDB, organizationId: string, actorId: string): Promise<TeamEvidenceTime> {
+  const current = await sql<{ verified_at: TeamEvidenceTime | null }>`SELECT o.verified_at FROM organizations o
     JOIN organization_memberships m ON m.organization_id = o.organization_id
-    WHERE o.organization_id = ${organizationId} AND o.lifecycle = 'active' AND o.verified_at >= ${evidenceCutoff}
+    WHERE o.organization_id = ${organizationId} AND o.lifecycle = 'active'
       AND m.actor_id = ${actorId} AND m.state = 'active'
     FOR SHARE OF o, m`.execute(trx.executor);
-  if (!current.rows.length) throw new StoreError('not_found');
+  const recent = current.rows[0]?.verified_at;
+  if (!recent) throw new StoreError('not_found');
+  return recent;
+}
+
+function requireFreshTeamEvidence(evidence: TeamEvidenceTime | null, at: Date): void {
+  if (evidence !== null && at.getTime() - new Date(evidence).getTime() > ORGANIZATION_POSITIVE_EVIDENCE_MAX_AGE_MS) {
+    throw new StoreError('not_found');
+  }
 }
 
 export function createRabbitTemplateRepository(db: PlatformDB, policy: RabbitTemplatePolicy, env: NodeJS.ProcessEnv) {
@@ -77,6 +98,8 @@ export function createRabbitTemplateRepository(db: PlatformDB, policy: RabbitTem
   function activeLink(connection: PlatformDB, slug: string, at: Date) {
     return connection.executor.selectFrom('store_rabbit_template_links').where('slug', '=', slug)
       .where('revoked_at', 'is', null)
+      .where(eb => eb.exists(eb.selectFrom('users').select('clerk_id')
+        .whereRef('users.clerk_id', '=', 'store_rabbit_template_links.creator_id')))
       .where(eb => eb.or([eb('expires_at', 'is', null), eb('expires_at', '>', at)]));
   }
 
@@ -99,9 +122,11 @@ export function createRabbitTemplateRepository(db: PlatformDB, policy: RabbitTem
         creator_id: machine.ownerId, source_machine_id: machine.machineId,
         source_slot: machine.runtimeSlot, client_request_id: input.clientRequestId,
       };
+      const creator = await getPlatformUserByClerkId(db, machine.ownerId);
+      const identity = creator ? null : await policy.readCreatorIdentity?.(db, machine.ownerId);
       return withAccountDeletionAdmission(db, machine.ownerId, async trx => {
         await lockCurrentStoreMachine(trx, machine);
-        if (teamId !== null) await lockCurrentTeamMembership(trx, teamId, machine.ownerId, now());
+        const evidence = teamId === null ? null : await lockCurrentTeamMembership(trx, teamId, machine.ownerId);
         const findExisting = () => trx.kysely.selectFrom('store_rabbit_template_links').selectAll()
           .where('creator_id', '=', requestKey.creator_id).where('source_machine_id', '=', requestKey.source_machine_id)
           .where('source_slot', '=', requestKey.source_slot).where('client_request_id', '=', requestKey.client_request_id)
@@ -111,7 +136,10 @@ export function createRabbitTemplateRepository(db: PlatformDB, policy: RabbitTem
           return { link: linkFromRow(existing), created: false };
         };
         const existing = await findExisting();
-        if (existing) return retry(existing);
+        if (existing) {
+          requireFreshTeamEvidence(evidence, now());
+          return retry(existing);
+        }
         const defaults = await policy.readDefaults?.(trx, machine.ownerId) ?? DEFAULT_SHARE_LINK_SETTINGS;
         const createdAt = now();
         const expiresAt = requestedExpiry === undefined
@@ -119,13 +147,15 @@ export function createRabbitTemplateRepository(db: PlatformDB, policy: RabbitTem
           : requestedExpiry;
         if (expiresAt !== null && new Date(expiresAt).getTime() <= createdAt.getTime()) throw new StoreError('not_found');
 
-        // Owned-only accounts may not have a cloud profile yet. Preserve any existing
-        // profile, and tie the link to the owner row removed by all erasure revisions.
-        await sql`INSERT INTO users (clerk_id, handle, display_name, email, container_id)
-          VALUES (${machine.ownerId}, ${machine.handle}, ${machine.handle},
-            ${`${machine.handle}@matrix-os.local`}, ${`clerk:${machine.ownerId}`})
-          ON CONFLICT (clerk_id) DO NOTHING`.execute(trx.executor);
-
+        // Owned-only runtimes can publish before their first cloud provision. Use
+        // the existing Clerk-backed identity resolver and preserve concurrent inserts.
+        if (!await getPlatformUserByClerkId(trx, machine.ownerId)) {
+          if (!identity) throw new StoreError('unavailable');
+          await sql`INSERT INTO users (clerk_id, handle, display_name, email, container_id)
+            VALUES (${machine.ownerId}, ${identity.handle}, ${identity.displayName ?? identity.handle},
+              ${identity.email ?? `${identity.handle}@matrix-os.local`}, ${`clerk:${machine.ownerId}`})
+            ON CONFLICT (clerk_id) DO NOTHING`.execute(trx.executor);
+        }
         const inserted = await trx.kysely.insertInto('store_rabbit_template_links').values({
           ...requestKey, slug: randomUUID(), request_fingerprint: requestFingerprint, version_sha256: input.version.sha256,
           template_json: canonical, title, team_id: teamId,
@@ -133,6 +163,7 @@ export function createRabbitTemplateRepository(db: PlatformDB, policy: RabbitTem
           created_at: createdAt.toISOString(), expires_at: expiresAt, revoked_at: null,
         }).onConflict(conflict => conflict.columns(['creator_id', 'source_machine_id', 'source_slot', 'client_request_id']).doNothing())
           .returningAll().executeTakeFirst();
+        requireFreshTeamEvidence(evidence, now());
         if (inserted) return { link: linkFromRow(inserted), created: true };
         const winner = await findExisting();
         if (!winner) throw new StoreError('conflict');
@@ -148,17 +179,21 @@ export function createRabbitTemplateRepository(db: PlatformDB, policy: RabbitTem
         && !await policy.isCurrentMember?.({ organizationId: audience.team_id, actorId: machine.ownerId })) {
         throw new StoreError('not_found');
       }
-      return withAccountDeletionOwnerLock(db, machine.ownerId, async (trx, admission) => {
-        if (admission.runtimeAccess === 'blocked') throw new StoreError('not_found');
+      return withAccountDeletionOwnerLock(db, machine.ownerId, async (trx, initialAdmission) => {
+        if (initialAdmission.runtimeAccess === 'blocked') throw new StoreError('not_found');
         await lockCurrentStoreMachine(trx, machine);
-        if (audience.team_id !== null) await lockCurrentTeamMembership(trx, audience.team_id, machine.ownerId, now());
+        const evidence = audience.team_id === null ? null : await lockCurrentTeamMembership(trx, audience.team_id, machine.ownerId);
         // The authorization checks can wait on reconciliation or deletion. Read the
         // immutable link again and check the cutoff after the final query returns.
         const row = await activeLink(trx, slug, now()).select(['template_json', 'version_sha256', 'expires_at'])
           .forShare().executeTakeFirst();
-        if (!row || (row.expires_at !== null && new Date(row.expires_at).getTime() <= now().getTime())) {
+        if (!row) throw new StoreError('not_found');
+        const admission = await getAccountDeletionAdmission(trx, machine.ownerId, env, now());
+        const checkedAt = now();
+        if (admission.runtimeAccess === 'blocked' || (row.expires_at !== null && new Date(row.expires_at).getTime() <= checkedAt.getTime())) {
           throw new StoreError('not_found');
         }
+        requireFreshTeamEvidence(evidence, checkedAt);
         return storedVersion(row);
       }, env);
     },
