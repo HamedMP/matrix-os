@@ -194,7 +194,8 @@ function DiffColumn({ repo, repos, entry }: { repo: RepoRef; repos: readonly Rep
             maxLength={5000}
             onChange={(event) => useSourceControl.getState().setMessage(key, event.target.value)}
             onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && canCommit) { event.preventDefault(); void commit(); } }}
-            className="mt-2 min-h-16 w-full resize-none rounded-lg px-2.5 py-2"
+            style={{ resize: "none" }}
+            className="mt-2 min-h-16 w-full rounded-lg px-2.5 py-2"
           />
           <div className="mt-2 flex gap-1.5">
             <Button size="md" variant="primary" className="flex-1" loading={entry.busy === "commit"} disabled={!canCommit} onClick={() => void commit()}>{commitLabel(included.length)}</Button>
