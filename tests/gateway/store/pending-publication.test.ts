@@ -395,7 +395,7 @@ describe.skipIf(process.platform !== "linux")("a gateway that stops before it sa
     const status = await restarted.request(`/api/store/installs/${id}`);
     expect(status.status).toBe(200);
     expect(StoreInstallJobSchema.parse(await status.json())).toMatchObject({ state: "publishing", errorCode: null });
-    const myApps = async () => StoreInstalledPageSchema.parse(await (await restarted.request("/api/store/installed")).json()).items.map(item => ({ slug: item.slug, pendingPublication: item.pendingPublication }));
+    const myApps = async () => StoreInstalledPageSchema.parse(await (await restarted.request("/api/store/installed", { headers: { "x-matrix-store-client-shape": "2" } })).json()).items.map(item => ({ slug: item.slug, pendingPublication: item.pendingPublication }));
     expect(await myApps()).toEqual([{ slug: "garden", pendingPublication: true }]);
 
     answer.committed = true;

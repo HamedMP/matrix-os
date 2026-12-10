@@ -3,6 +3,7 @@ import { StoreError, type StoreInstallPlan, type StoreListingView } from "@matri
 import { StoreCatalogCache } from "./catalog-cache.js";
 import { storeIncompatibility } from "./compatibility.js";
 import type { StorePlatformClient } from "./platform-client.js";
+import { storeScopesDigest } from "./scope-digest.js";
 
 export const PLAN_TTL_MS = 10 * 60_000;
 export const PLAN_CACHE_MAX = 32;
@@ -12,6 +13,13 @@ export interface StoredPlan { plan: StoreInstallPlan; listing: StoreListingView 
 export type StoreOrgGate = NonNullable<StoreInstallPlan["org"]>;
 /** The org's current answer: its gate, null outside an org, or "unavailable" when it cannot be read. */
 export type StoreOrgDecision = StoreOrgGate | null | "unavailable";
+/**
+ * The org's answer and the release the platform judged (null: it named none). `otherScopes`: the
+ * platform refused because its release declares another scope set than the one that was named.
+ */
+interface Judged { decision: StoreOrgDecision; versionId: string | null; otherScopes?: true }
+/** What an install plan shows of a listing: its id and the access it declares. */
+type ShownListing = { id: string; worksWith: readonly { id: string; actions: readonly string[] }[] };
 
 /**
  * The org gate for installs (R-OR-2, R-OR-5), asked of the platform every time: when a plan is
@@ -30,10 +38,12 @@ export type StoreOrgDecision = StoreOrgGate | null | "unavailable";
  * platform refuses when the release it stored declares another, and only an answer that repeats
  * the digest counts. Anything else is "unavailable": an approval is never taken to cover access
  * the platform did not judge.
+ *
+ * A community plan and its start name the scope set the plan shows, the same way (`decideShown`,
+ * `requireShown`): the access in the dialog is then the access of the release the gate judged.
  */
 export function createStoreInstallApproval(platform: Pick<StorePlatformClient, "orgs" | "orgGate"> | null | undefined) {
-  /** The org's answer and the release the platform judged (null: it named none). */
-  async function judge(listingId: string, versionId?: string, scopesDigest?: string): Promise<{ decision: StoreOrgDecision; versionId: string | null }> {
+  async function judge(listingId: string, versionId?: string, scopesDigest?: string): Promise<Judged> {
     if (!platform) return { decision: null, versionId: null };
     if (!platform.orgs || !platform.orgGate) return { decision: "unavailable", versionId: null };
     try {
@@ -57,8 +67,19 @@ export function createStoreInstallApproval(platform: Pick<StorePlatformClient, "
       // The platform's own "the Store is paused" is an answer for the owner, not an unreadable policy.
       if (error.code === "paused") throw error;
       console.warn("[store] org install policy unavailable", error.code);
-      return { decision: "unavailable", versionId: null };
+      // The platform's `conflict` to a question that named a scope set: its release declares another.
+      return { decision: "unavailable", versionId: null, ...(error.code === "conflict" && scopesDigest !== undefined ? { otherScopes: true as const } : {}) };
     }
+  }
+  async function judgeShown(listing: ShownListing): Promise<Judged> {
+    const judged = await judge(listing.id, undefined, storeScopesDigest(listing.worksWith));
+    if (judged.otherScopes) throw new StoreError("conflict");
+    return judged;
+  }
+  function refuse(listingId: string, { decision, versionId: judged }: Judged, refusal: "approval_required" | "org_approval_required"): void {
+    if (decision === "unavailable") throw new StoreError("unavailable");
+    if (decision?.decision !== "approval_required") return;
+    throw new StoreError(refusal, undefined, judged ? { block: { org: { id: decision.id, name: decision.name }, listingId, versionId: judged } } : undefined);
   }
   const decide = async (listingId: string, versionId?: string, scopesDigest?: string): Promise<StoreOrgDecision> => (await judge(listingId, versionId, scopesDigest)).decision;
   return {
@@ -73,10 +94,20 @@ export function createStoreInstallApproval(platform: Pick<StorePlatformClient, "
      * (StoreOrgApprovalBlock), so the member can ask for exactly that release.
      */
     async require(listingId: string, versionId?: string, refusal: "approval_required" | "org_approval_required" = "approval_required", scopesDigest?: string): Promise<void> {
-      const { decision, versionId: judged } = await judge(listingId, versionId, scopesDigest);
-      if (decision === "unavailable") throw new StoreError("unavailable");
-      if (decision?.decision !== "approval_required") return;
-      throw new StoreError(refusal, undefined, judged ? { block: { org: { id: decision.id, name: decision.name }, listingId, versionId: judged } } : undefined);
+      refuse(listingId, await judge(listingId, versionId, scopesDigest), refusal);
+    },
+    /**
+     * The org's answer for a community listing as an install plan shows it. The plan's access is
+     * read from the public listing and the gate judges the live release, and the two reads can
+     * disagree (a listing read that is behind, a release going live in between). So the gate is
+     * asked about the scope set the plan shows: `conflict` when the live release declares another,
+     * and then no plan is made, because its access would not be what a request made from it asks
+     * the admin for. The owner plans again from a fresh listing.
+     */
+    decideShown: async (listing: ShownListing): Promise<StoreOrgDecision> => (await judgeShown(listing)).decision,
+    /** `require` for a stored plan's listing: `conflict` when the live release no longer declares what the plan showed. */
+    async requireShown(listing: ShownListing): Promise<void> {
+      refuse(listing.id, await judgeShown(listing), "approval_required");
     },
   };
 }
