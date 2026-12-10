@@ -1606,8 +1606,7 @@ describe("CanonicalChatWorkspace", () => {
     expect(editor.textContent).toBe("");
     expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
 
-    fireEvent.pointerDown(screen.getByRole("button", { name: "More actions for Second queued turn" }), { button: 0, ctrlKey: false });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit Second queued turn" }));
+    fireEvent.click(within(screen.getByText("Second queued turn").closest("li")!).getByRole("button", { name: "Edit queued message" }));
     await waitFor(() => expect(editor.textContent).toContain("Second queued turn"));
     await setSharedComposerText(editor, "Edited second queued turn");
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -1617,10 +1616,8 @@ describe("CanonicalChatWorkspace", () => {
       expect.objectContaining({ parts: [{ type: "text", text: "Edited second queued turn" }] }),
     ));
 
-    fireEvent.pointerDown(screen.getByRole("button", { name: "More actions for Edited second queued turn" }), { button: 0, ctrlKey: false });
-    expect(await screen.findByRole("menuitem", { name: "Edit Edited second queued turn" })).toBeTruthy();
-    expect(screen.queryByRole("menuitem", { name: /Move .* (up|down)/ })).toBeNull();
-    fireEvent.keyDown(document, { key: "Escape" });
+    expect(within(screen.getByText("Edited second queued turn").closest("li")!).getByRole("button", { name: "Edit queued message" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /More actions for .* queued turn/ })).toBeNull();
     const firstDragHandle = screen.getByRole("button", { name: "Reorder First queued turn" });
     const secondRow = screen.getByText("Edited second queued turn").closest("li");
     if (!secondRow) throw new Error("Second queued turn row not found");
@@ -1758,8 +1755,7 @@ describe("CanonicalChatWorkspace", () => {
     await setSharedComposerText(editor, trigger);
     expect(await screen.findByRole("option", { name: "Mac Verification", exact: true })).toBeTruthy();
     await setSharedComposerText(editor, "");
-    fireEvent.pointerDown(screen.getByRole("button", { name: "More actions for Original queued turn" }), { button: 0, ctrlKey: false });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit Original queued turn" }));
+    fireEvent.click(within(screen.getByText("Original queued turn").closest("li")!).getByRole("button", { name: "Edit queued message" }));
     await waitFor(() => expect(editor.textContent).toBe("Original queued turn"));
     act(() => editor.focus());
     await setSharedComposerText(editor, `Edited after Run ${trigger}`);
@@ -1825,8 +1821,7 @@ describe("CanonicalChatWorkspace", () => {
     );
 
     const editor = await screen.findByRole("textbox", { name: "Reply to chat" });
-    fireEvent.pointerDown(screen.getByRole("button", { name: "More actions for Original queued turn" }), { button: 0, ctrlKey: false });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit Original queued turn" }));
+    fireEvent.click(within((await screen.findByText("Original queued turn")).closest("li")!).getByRole("button", { name: "Edit queued message" }));
     await setSharedComposerText(editor, "Keep this text as a normal draft");
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
 
@@ -1874,8 +1869,7 @@ describe("CanonicalChatWorkspace", () => {
     );
 
     const editor = await screen.findByRole("textbox", { name: "Reply to chat" });
-    fireEvent.pointerDown(screen.getByRole("button", { name: "More actions for Edit before new Chat" }), { button: 0, ctrlKey: false });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit Edit before new Chat" }));
+    fireEvent.click(within((await screen.findByText("Edit before new Chat")).closest("li")!).getByRole("button", { name: "Edit queued message" }));
     expect(editor.getAttribute("aria-placeholder")).toBe("Edit queued message…");
     fireEvent.click(screen.getByRole("button", { name: "New chat" }));
 
