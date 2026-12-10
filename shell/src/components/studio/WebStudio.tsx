@@ -51,6 +51,7 @@ import { ShellNotificationStack } from "@/components/ShellNotificationStack";
 import { webInlineCreateModes } from "./web-inline-create-modes";
 import { openWebStudioAgentRow } from "./web-studio-agent-row";
 import { useWebAccountComputers } from "./use-web-account-computers";
+import { webInboxTerminalOps } from "./web-inbox-terminal-ops";
 import { createWebFolderPageHost } from "./web-folder-page-host";
 import { rememberWebBuiltinRef, webChats, webTabViews, webWindowRef } from "./web-studio-model";
 import { webStudioComputer } from "./web-studio-terminals";
@@ -471,11 +472,18 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // Slice 1c (Figma 97.9): the Inbox tab reads the sidebar's sources and opens rows like a sidebar click.
   // The filter lists every Matrix computer on the account, not only the ones this sidebar lists.
   const accountComputers = useWebAccountComputers(COMPUTER_ID);
+  // WS-1 Open logs and Restart reach the computer this document serves; a restarted tab opens like a sidebar click.
+  const refreshTerminalsRef = useRef(refreshTerminals);
+  useEffect(() => { refreshTerminalsRef.current = refreshTerminals; }, [refreshTerminals]);
+  const inboxTerminalOps = useMemo(() => {
+    const ops = webInboxTerminalOps((terminalRef) => { setOpenedTerminal(terminalRef); openWebTerminalRef(terminalRef); refreshTerminalsRef.current(); });
+    return (computerId: string) => (computerId === COMPUTER_ID ? ops : null);
+  }, []);
   // One object while its inputs hold (WS-3 react-doctor): a fresh value would re-render every Inbox consumer.
   const inboxHost = useMemo<StudioInboxHost>(() => ({
     sources: placedSources, onOpen: (item) => openRow(item.row), attention, idleShelfDays: sidebarConfig.idleShelfDays, notify: attentionNotify, accountComputers,
-    openExternal: openWebExternal, approvals: inboxApprovals,
-  }), [placedSources, openRow, attention, sidebarConfig.idleShelfDays, accountComputers, inboxApprovals]);
+    openExternal: openWebExternal, approvals: inboxApprovals, terminalOps: inboxTerminalOps,
+  }), [placedSources, openRow, attention, sidebarConfig.idleShelfDays, accountComputers, inboxApprovals, inboxTerminalOps]);
   const newChat = () => { void chat?.newChat(); open("Chat", "__chat__"); };
   // New terminal starts a new one in the Terminal tab, not the one that tab last showed.
   const newTerminal = useCallback(() => { open("Terminal", "__terminal__"); openNewWebTerminal(); }, [open]);

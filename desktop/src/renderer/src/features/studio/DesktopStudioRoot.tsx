@@ -18,6 +18,7 @@ import {
 import { invoke } from "../../lib/operator";
 import { desktopInlineCreateModes } from "./desktop-inline-create-modes";
 import { desktopAccountComputers } from "./desktop-account-computers";
+import { desktopInboxTerminalOps } from "./desktop-inbox-terminal-ops";
 import { createDesktopFolderPageHost } from "./desktop-folder-page-host";
 import { createWs5ChatClient, MasterChatsChromeProvider, useMasterChatCommands, useMasterChatsChrome } from "@matrix-os/ui";
 import { STUDIO_LOCAL_COMPUTER_ID, type ClientViewMode } from "@matrix-os/contracts/studio";
@@ -464,7 +465,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // One object while its inputs hold (WS-3 react-doctor): a fresh value would re-render every Inbox consumer.
   const inboxHost = useMemo<StudioInboxHost>(() => ({
     sources: placedSources, onOpen: (item) => openRow(item.row), attention, idleShelfDays: sidebarConfig.idleShelfDays, notify: attentionNotify, accountComputers,
-    openExternal: openDesktopExternal, approvals: inboxApprovals,
+    openExternal: openDesktopExternal, approvals: inboxApprovals, terminalOps: desktopInboxTerminalOps,
   }), [placedSources, openRow, attention, sidebarConfig.idleShelfDays, accountComputers, inboxApprovals]);
   const inboxSelected = activeTabEntry?.kind === "studio" && isStudioInboxRef(activeTabEntry.studioRef);
   const openInbox = (tab?: InboxTabId) => { openStudioInbox(tab); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };

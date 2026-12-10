@@ -1,13 +1,15 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, type ReactNode } from "react";
 import { GitPullRequest } from "lucide-react";
 import type { InboxItem, InboxModel } from "../model/inbox-model.js";
 import { useInboxApprovals } from "./inbox-approvals.js";
+import { useInboxTerminalActions } from "./inbox-terminal-actions.js";
 import type { InboxAction, StudioInboxHost } from "./StudioInbox.js";
 
 /**
  * Inbox per-row actions (requests/sidebar-option-a.md "Inbox per-row actions"), shared by both hosts: the actions a row
  * offers from what the host can reach. Hosts hand adapters through StudioInboxHost; network stays in the host.
  * - Approve (WS-4): a pending approval on the row's terminal or agent; its summary replaces the subline.
+ * - Open logs + Restart (WS-1): a failed gateway terminal with an incarnation, on its own computer.
  * - Open PR (fid-files-office PR facts): a Review row with an open PR, through the host's external-link opener.
  * A row with any of these also offers Open; a host's own `actionsFor` still wins when it returns actions.
  */
@@ -25,6 +27,8 @@ export interface InboxRowActions {
   actionsFor: (item: InboxItem) => readonly InboxAction[];
   /** A row's subline in place of its context (a pending approval's summary); null keeps the context. */
   detailFor: (item: InboxItem) => string | null;
+  /** The open logs panel (Open logs), rendered by the surface. */
+  panel: ReactNode;
 }
 
 /** The rows that wait on the person: the ones whose approvals are worth loading. */
@@ -38,16 +42,19 @@ export function useInboxRowActions(host: StudioInboxHost | null, model: InboxMod
   const onOpen = host?.onOpen;
   const items = useMemo(() => waitingItems(model), [model]);
   const approvals = useInboxApprovals(host?.approvals, items, host?.notify);
+  const terminal = useInboxTerminalActions(host?.terminalOps, host?.notify);
+  const terminalActionsFor = terminal.actionsFor;
   const actionsFor = useCallback((item: InboxItem) => {
     const own = hosted?.(item) ?? [];
     if (own.length > 0) return own;
     const actions: InboxAction[] = [];
     const approve = approvals.actionFor(item);
     if (approve) actions.push(approve);
+    actions.push(...terminalActionsFor(item));
     const prUrl = openExternal ? inboxReviewPrUrl(item) : null;
     if (prUrl && openExternal) actions.push({ id: "open-pr", label: "Open PR", icon: GitPullRequest, run: () => openExternal(prUrl) });
     if (actions.length > 0 && !item.inert && onOpen) actions.push({ id: "open", label: "Open", run: () => onOpen(item) });
     return actions;
-  }, [hosted, openExternal, onOpen, approvals]);
-  return useMemo(() => ({ actionsFor, detailFor: approvals.detailFor }), [actionsFor, approvals.detailFor]);
+  }, [hosted, openExternal, onOpen, approvals, terminalActionsFor]);
+  return useMemo(() => ({ actionsFor, detailFor: approvals.detailFor, panel: terminal.panel }), [actionsFor, approvals.detailFor, terminal.panel]);
 }

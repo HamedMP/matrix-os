@@ -131,6 +131,37 @@ function computerClient(computerId: string): ApiClient | null {
   return slot ? api.forRuntime(slot) : null;
 }
 
+/** WS-1 logs and restart answer within an API call's usual time. */
+const READ_TIMEOUT_MS = 10_000;
+const tabPath = (workspaceId: string, tabId: string, suffix: string) =>
+  `/api/terminal/workspaces/${encodeURIComponent(workspaceId)}/tabs/${encodeURIComponent(tabId)}${suffix}`;
+
+/**
+ * WS-1 Open logs on the row's Matrix computer: `GET …/logs?incarnation=…&lines=200` for an ended tab's exact incarnation;
+ * the raw JSON (the Inbox validates it). Throws when that computer is not reachable or the read fails.
+ */
+export async function readStudioTerminalLogs(computerId: string, target: { workspaceId: string; tabId: string; incarnation: string }, signal: AbortSignal): Promise<unknown> {
+  const client = computerClient(computerId);
+  if (!client) throw new Error("Computer unavailable");
+  const query = new URLSearchParams({ incarnation: target.incarnation, lines: "200" });
+  return client.get<unknown>(tabPath(target.workspaceId, target.tabId, `/logs?${query}`), { timeoutMs: READ_TIMEOUT_MS, signal });
+}
+
+/**
+ * WS-1 Restart on the row's Matrix computer: `POST …/restart {expectedIncarnation, requestId}`; the raw 201 body
+ * (`{ tab }`). The caller keeps `requestId` for retries of the same restart.
+ */
+export async function restartStudioTerminalTab(computerId: string, target: { workspaceId: string; tabId: string; incarnation: string }, requestId: string): Promise<unknown> {
+  const client = computerClient(computerId);
+  if (!client) throw new Error("Computer unavailable");
+  return client.post<unknown>(tabPath(target.workspaceId, target.tabId, "/restart"), { expectedIncarnation: target.incarnation, requestId }, { timeoutMs: READ_TIMEOUT_MS });
+}
+
+/** Whether the window reaches this Matrix computer's routes (the current one or another runtime slot). */
+export function canReachStudioComputer(computerId: string): boolean {
+  return computerClient(computerId) !== null;
+}
+
 export async function readStudioResumeCommand(
   computerId: string,
   request: AppOsInput<"agents.sessions.resumeCommand">,

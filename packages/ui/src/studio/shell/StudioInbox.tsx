@@ -14,6 +14,7 @@ import { registerTabSurface, studioCommands, tabSurfaces, type TabSurfaceProps }
 import { studioHost } from "../registry/studio-host.js";
 import { runAttentionAction, type AttentionNotify } from "./attention-actions.js";
 import type { InboxApprovalsAdapter } from "./inbox-approvals.js";
+import type { InboxTerminalOps } from "./inbox-terminal-actions.js";
 import { useInboxRowActions } from "./inbox-row-actions.js";
 import { EmptyState } from "./EmptyState.js";
 import { useInboxHistory } from "./inbox-history.js";
@@ -305,6 +306,8 @@ export interface StudioInboxHost {
   openExternal?: (url: string) => void;
   /** WS-4's shared Agents inbox for inline Approve (only while the Agents flag is on); without it, no Approve. */
   approvals?: InboxApprovalsAdapter | null;
+  /** WS-1's logs and restart routes on a computer the host reaches; null for the rest (no Open logs or Restart there). */
+  terminalOps?: (computerId: string) => InboxTerminalOps | null;
 }
 
 /** Hosts provide it around their tab panels; registered surfaces only receive tab props. */
@@ -349,8 +352,11 @@ export function StudioInboxSurface(_props: Partial<TabSurfaceProps>) {
     return <EmptyState icon={Inbox} title="Open Studio to see your Inbox" description="The Inbox collects what needs you across every computer in Studio." />;
   }
   return (
-    <StudioInbox key={request.seq} initialTab={request.tab} model={model} onOpen={host.onOpen} actionsFor={rowActions.actionsFor} detailFor={rowActions.detailFor} onNextNeedingYou={host.onNextNeedingYou ?? runNextNeedingYouCommand}
-      onComputerChange={setComputerId} onShowMore={() => setLimit((current) => current + INBOX_LIMIT)} attention={attention} />
+    <>
+      <StudioInbox key={request.seq} initialTab={request.tab} model={model} onOpen={host.onOpen} actionsFor={rowActions.actionsFor} detailFor={rowActions.detailFor} onNextNeedingYou={host.onNextNeedingYou ?? runNextNeedingYouCommand}
+        onComputerChange={setComputerId} onShowMore={() => setLimit((current) => current + INBOX_LIMIT)} attention={attention} />
+      {rowActions.panel}
+    </>
   );
 }
 
