@@ -115,6 +115,36 @@ describe("setup import scanner", () => {
     const tools = await scanHome(home);
     expect(tools.find((tool) => tool.source === "codex")).toMatchObject({ found: false, transcriptFiles: [] });
   });
+
+  it.each([
+    ["codex", "CODEX_HOME", "archived_sessions/rollout-example.json"],
+    ["cursor", "CURSOR_CONFIG_DIR", "projects/app/agent-transcripts/session/example.jsonl"],
+  ] as const)("finds %s transcripts in its configured profile", async (source, key, file) => {
+    const profile = join(home, "fixture-profile");
+    const transcript = join(profile, file);
+    await put(transcript, '{"sessionId":"fixture-session"}\n');
+    const tools = await scanHome(home, { env: { [key]: profile } });
+    expect(tools.find((tool) => tool.source === source)).toMatchObject({ counts: { sessions: 1 }, transcriptFiles: [transcript] });
+  });
+
+  it("finds the configured Pi session directory and OMP transcript profiles", async () => {
+    const sessions = join(home, "fixture-pi-sessions");
+    const transcripts = [
+      join(sessions, "project/pi.jsonl"),
+      join(home, ".omp/agent/sessions/project/omp.jsonl"),
+      join(home, ".omp/profiles/work/agent/sessions/project/profile.jsonl"),
+      join(home, ".local/share/omp/sessions/project/xdg.jsonl"),
+    ];
+    for (const [index, path] of transcripts.entries()) {
+      await put(path, JSON.stringify({ type: "session", id: `fixture-${index}` }) + "\n");
+    }
+    await put(join(home, ".omp/profiles/work/audit.jsonl"), '{"kind":"synthetic audit entry"}\n');
+
+    const tools = await scanHome(home, { env: { PI_CODING_AGENT_SESSION_DIR: sessions } });
+    const pi = tools.find((tool) => tool.source === "pi")!;
+    expect(pi.counts.sessions).toBe(transcripts.length);
+    expect(pi.transcriptFiles).toEqual(expect.arrayContaining(transcripts));
+  });
 });
 
 describe("setup import service", () => {
