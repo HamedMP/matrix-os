@@ -1,6 +1,6 @@
 import { attentionItemKey, type AttentionItemRef, type AttentionState } from "@matrix-os/contracts/studio";
 import type { StudioStatusKind } from "../icon-map.js";
-import { relativeAge } from "./current-computer.js";
+import { relativeAge, terminalExitText } from "./current-computer.js";
 import type { SidebarRow } from "./session-tree.js";
 import { computerForest, forestRow, type ForestItem, type ForestRowContext } from "./sidebar-forest.js";
 import { LOOSE_PROJECT_ID } from "./sidebar-items.js";
@@ -189,7 +189,8 @@ function nodeCandidates(sources: SidebarSources, place: Place): Candidate[] {
           const projectId = item.terminal?.projectId ?? null;
           const crossParent = !parent && item.node?.parentNodeId ? nodeTitles.get(`${item.node.runtimeSlot ?? ""}\u0000${item.node.parentNodeId}`) : undefined;
           const parentTitle = parent && parent.kind !== "split" ? parent.title : crossParent;
-          const reason = placed.failed ? failureReason(item.terminal?.meta ?? item.node?.meta) : undefined;
+          // A source's own reason wins; else a terminal's exit code ("Exited with code N").
+          const reason = placed.failed ? failureReason(item.terminal?.meta ?? item.node?.meta) ?? terminalExitText(item.terminal?.exitCode) : undefined;
           const space = terminalSpace(computer, item.terminal);
           out.push({
             key: item.key, kind: item.kind === "agent" ? "agent" : "terminal", title: item.title, status: item.status, failed: placed.failed,

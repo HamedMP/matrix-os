@@ -211,6 +211,16 @@ describe("useShellSessions workspace/tab contract", () => {
     expect(useShellSessions.getState().sessions[0]?.status).toBe(desktopStatus);
   });
 
+  it("carries each tab's exit code (WS-1), an integer or null; a malformed one is dropped", async () => {
+    const get = vi.fn().mockResolvedValue(workspaces([
+      { ...tab(TAB_ONE, "build"), status: "exited", exitCode: 2 },
+      { ...tab(TAB_TWO, "lint"), status: "failed", exitCode: null },
+      { ...tab(`tt_${"3".repeat(32)}`, "odd"), status: "exited", exitCode: "1" },
+    ]));
+    await useShellSessions.getState().load(makeApi({ get }));
+    expect(useShellSessions.getState().sessions.map((session) => session.exitCode)).toEqual([2, null, undefined]);
+  });
+
   it("terminates only the selected tab and restores it on failure", async () => {
     useShellSessions.setState({ sessions: [{
       name: REF_ONE, workspaceId: WORKSPACE_ID, tabId: TAB_ONE, revision: 3, workspaceRevision: 7, cwd: "projects", subtitle: "build",
