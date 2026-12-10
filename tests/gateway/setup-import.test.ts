@@ -5,12 +5,37 @@ import { join } from "node:path";
 import { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ImportRunSchema, ScanResultSchema, WelcomeReportSchema } from "@matrix-os/contracts/setup-import";
+import { isImportCredentialFile, redactImportTranscript } from "../../packages/gateway/src/setup-import/redaction.js";
 import { scanHome } from "../../packages/gateway/src/setup-import/scanner.js";
 import { createSetupImportService, type SetupImportService } from "../../packages/gateway/src/setup-import/service.js";
 import { bootstrapSetupImportDatabase, SetupImportStore, type SetupImportDatabase } from "../../packages/gateway/src/setup-import/store.js";
 import { createTestPGlite } from "../helpers/pglite-test-helper.js";
 
 const OWNER = "user_owner";
+
+describe("setup import credential coverage", () => {
+  it.each(["id_rsa", "id_ecdsa", "id_dsa", ".credentials.json", "oauth_creds.json", ".netrc", ".npmrc", ".pypirc", "export.key"])(
+    "recognizes %s as a credential file", (filename) => {
+      expect(isImportCredentialFile(filename)).toBe(true);
+      expect(isImportCredentialFile("id_rsa.pub")).toBe(false);
+    },
+  );
+
+  it.each([
+    ["Google", "AIza" + "F".repeat(35)],
+    ["Stripe secret", "sk_live_" + "fixture".repeat(4)],
+    ["Stripe restricted", "rk_live_" + "fixture".repeat(4)],
+    ["GitLab", "glpat-" + "fixture".repeat(4)],
+    ["npm", "npm_" + "fixture".repeat(6)],
+    ["Hugging Face", "hf_" + "fixture".repeat(6)],
+    ["Slack", "xoxe-" + "fixture".repeat(4)],
+  ])("redacts an unlabelled %s credential inside a transcript", (_provider, value) => {
+    const bytes = Buffer.from(JSON.stringify({ message: `before ${value} after` }) + "\n");
+    const result = redactImportTranscript("history.jsonl", bytes).toString();
+    expect(result.includes(value)).toBe(false);
+    expect(JSON.parse(result)).toEqual({ message: "before [redacted] after" });
+  });
+});
 
 async function put(path: string, body: string) {
   await mkdir(join(path, ".."), { recursive: true });
@@ -60,6 +85,8 @@ describe("setup import scanner", () => {
     await put(join(root, "session.json"), '{"sessionId":"sample"}');
     await put(join(root, "auth.json"), '{"fixture":"synthetic credential data"}');
     await put(join(root, "credentials.json"), '{"fixture":"synthetic credential data"}');
+    await put(join(root, ".credentials.json"), '{"fixture":"synthetic credential data"}');
+    await put(join(root, "oauth_creds.json"), '{"fixture":"synthetic credential data"}');
     const tool = (await scanHome(home)).find((candidate) => candidate.source === "antigravity");
     expect(tool).toMatchObject({ counts: { sessions: 1 }, transcriptFiles: [join(root, "session.json")] });
   });
