@@ -218,16 +218,20 @@ export function Select<T extends string>({ value, options, onChange, label, widt
  * Segmented control (Model menu effort): secondary track, selected segment raised with the card shadow.
  * `lg` is the launch picker's kind switch (3b.16 `3090:46104`): 28px segments with a 14px icon, full width.
  */
-export function SegmentedControl<T extends string>({ value, options, onChange, label, size = "sm", fill = false, className }: {
+export function SegmentedControl<T extends string>({ value, options, onChange, label, size = "sm", fill = false, variant = "track", className }: {
   value: T;
   /** Segments share the full width equally (3a.2 SSH "Sign in with" `3040:6070`). */
   fill?: boolean;
-  options: ReadonlyArray<{ value: T; label: string; icon?: Glyph }>;
+  /** A faint count after the label ("Needs you 3", 5.2 Swarm filters `3061:16660`). */
+  options: ReadonlyArray<{ value: T; label: string; icon?: Glyph; count?: number }>;
   onChange(next: T): void;
   label: string;
   size?: "sm" | "md" | "lg";
+  /** `plain`: no track; the selected segment is a bordered box (5.2 Swarm filters `3061:16660`). */
+  variant?: "track" | "plain";
   className?: string;
 }) {
+  const plain = variant === "plain";
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
     event.preventDefault();
@@ -236,7 +240,7 @@ export function SegmentedControl<T extends string>({ value, options, onChange, l
     if (next) onChange(next.value);
   };
   return (
-    <div role="radiogroup" aria-label={label} onKeyDown={onKeyDown} className={cx(fill ? "flex w-full" : "inline-flex shrink-0", "gap-0.5 rounded-md bg-action-secondary p-0.5", className)}>
+    <div role="radiogroup" aria-label={label} onKeyDown={onKeyDown} className={cx(fill ? "flex w-full" : "inline-flex shrink-0", plain ? "items-center gap-1" : "gap-0.5 rounded-md bg-action-secondary p-0.5", className)}>
       {options.map((option) => {
         const selected = option.value === value;
         return (
@@ -249,14 +253,18 @@ export function SegmentedControl<T extends string>({ value, options, onChange, l
             onClick={() => onChange(option.value)}
             className={cx(
               // Labels never wrap: in a narrow window the text beside the control truncates instead.
-              "type-small-medium flex items-center gap-1.5 whitespace-nowrap px-2.5",
+              "type-small-medium flex items-center gap-1.5 whitespace-nowrap",
+              plain ? "px-2" : "px-2.5",
               fill ? "min-w-0 flex-1 justify-center" : "shrink-0",
-              size === "sm" ? "h-[22px] rounded-sm" : size === "md" ? "h-6 rounded-sm" : "h-7 rounded-md",
-              selected ? "bg-surface-raised text-text-primary shadow-[var(--shadow-card)]" : "text-text-muted hover:text-text-primary",
+              plain ? (selected ? "h-6 rounded-md" : "h-[22px] rounded-sm") : size === "sm" ? "h-[22px] rounded-sm" : size === "md" ? "h-6 rounded-sm" : "h-7 rounded-md",
+              plain
+                ? selected ? "border border-border-default bg-surface-raised text-text-primary" : "text-text-muted hover:bg-sidebar-hover hover:text-text-primary"
+                : selected ? "bg-surface-raised text-text-primary shadow-[var(--shadow-card)]" : "text-text-muted hover:text-text-primary",
             )}
           >
             {option.icon ? <GlyphIcon glyph={option.icon} size={14} /> : null}
             {option.label}
+            {option.count !== undefined ? <span className="type-caption text-text-faint">{option.count}</span> : null}
           </button>
         );
       })}
@@ -267,7 +275,8 @@ export function SegmentedControl<T extends string>({ value, options, onChange, l
 /** Studio/Page tab (3030:224): underlined page tabs (Schedules / Runs). 2px primary underline when active. */
 export function PageTabs<T extends string>({ value, tabs, onChange, label, className }: {
   value: T;
-  tabs: ReadonlyArray<{ value: T; label: string; count?: number }>;
+  /** `attention`: a count waiting on the person draws in needs-you orange (3c.1 "Activity 2"). */
+  tabs: ReadonlyArray<{ value: T; label: string; count?: number; attention?: boolean }>;
   onChange(next: T): void;
   label: string;
   className?: string;
@@ -297,7 +306,7 @@ export function PageTabs<T extends string>({ value, tabs, onChange, label, class
             )}
           >
             {tab.label}
-            {tab.count !== undefined ? <span className="type-caption text-text-faint">{tab.count}</span> : null}
+            {tab.count !== undefined ? <span className={cx("type-caption", tab.attention && tab.count > 0 ? "text-status-needs-you" : "text-text-faint")}>{tab.count}</span> : null}
           </button>
         );
       })}

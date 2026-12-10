@@ -111,6 +111,11 @@ export function Primitives({ notify }: { notify(message: string): void }) {
       </Board>
       <Board title="Page tab · Segmented" node="3030:224" note="Underlined page tabs (Schedules / Runs). 2px primary underline when active. Segments pick one of a few values.">
         <PageTabs label="Schedules" value={page} onChange={(next) => setPage(next as typeof page)} tabs={[{ value: "schedules", label: "Schedules" }, { value: "runs", label: "Runs", count: 12 }]} />
+        <PageTabs label="Agents" value="running" onChange={() => undefined} tabs={[{ value: "running", label: "Running", count: 10 }, { value: "activity", label: "Activity", count: 2, attention: true }]} />
+        <Row>
+          <SegmentedControl label="Filter agents" variant="plain" value="all" onChange={() => undefined}
+            options={[{ value: "all", label: "All", count: 14 }, { value: "needs-you", label: "Needs you", count: 3 }, { value: "working", label: "Working", count: 7 }]} />
+        </Row>
         <Row>
           <SegmentedControl label="Effort" value={effort} onChange={(next) => setEffort(next as typeof effort)} options={[{ value: "low", label: "Low" }, { value: "medium", label: "Medium" }, { value: "high", label: "High" }]} />
         </Row>
