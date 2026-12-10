@@ -63,12 +63,28 @@ export function buildSessionTree(
     const id = row.project.id.startsWith(`${row.computer}:`) ? row.project.id : `${row.computer}:${row.project.id}`;
     let project = group.projects.find((candidate) => candidate.id === id);
     if (!project) {
-      project = { id, name: row.project.name, letter: (row.project.letter ?? row.project.name.charAt(0)).toLowerCase(), meta: row.project.meta ?? "", kinds: [] };
+      // An offline computer's list never arrives (it isn't followed), so it can't be "loading".
+      const name = displayName(row.project.name, projects[row.computer] !== undefined || group.computer.health === "offline");
+      const letter = name === row.project.name ? (row.project.letter ?? name.charAt(0)) : name.charAt(0);
+      project = { id, name, letter: letter.toLowerCase(), meta: row.project.meta ?? "", kinds: [] };
       group.projects.push(project);
     } else if (!project.meta && row.project.meta) project.meta = row.project.meta;
     addToKinds(project.kinds, kind, row);
   }
   return { computers: [...groups.values()], chats };
+}
+
+/** A gateway project id ("proj_b1b5661e-…"), which a terminal row carries until the project list names it. */
+const RAW_PROJECT_ID = /^proj_[0-9a-f-]{8,}$/i;
+
+/**
+ * The name a row-only project shows. Terminal rows know only their project's id; until the
+ * computer's project list arrives that id reads "Loading project…", and if the list has no such
+ * project (archived or removed) "Unknown project". Never the raw id.
+ */
+function displayName(name: string, listLoaded: boolean): string {
+  if (!RAW_PROJECT_ID.test(name)) return name;
+  return listLoaded ? "Unknown project" : "Loading project…";
 }
 
 /**

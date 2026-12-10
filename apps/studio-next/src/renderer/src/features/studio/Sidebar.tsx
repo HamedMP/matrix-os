@@ -46,8 +46,6 @@ export function StudioSidebar() {
   const running = FIXTURE_STATUS.running;
   const run = useRunCommand();
   const onlyComputer = computers.find((computer) => computer.slot === only);
-  const newOn = onlyComputer?.health !== "offline" && onlyComputer ? onlyComputer
-    : computers.find((computer) => computer.health === "online" && computer.kind !== "this-mac") ?? computers.find((computer) => computer.health !== "offline");
 
   return (
     <div className="flex h-full flex-col gap-px overflow-hidden px-2 pt-0.5 pb-2">
@@ -105,8 +103,7 @@ export function StudioSidebar() {
               <MenuItem key={option.id} checked={filter === option.id} onSelect={() => { close(); setFilter(option.id); }}>{option.label}</MenuItem>
             ))}
           </FilterButton>
-          {/* Figma 3088:39760: the sessions header's "+" is the same New… menu, on the shown (or first online) computer. */}
-          {newOn ? <NewButton label={`New on ${newOn.label}`} computer={newOn.slot} /> : null}
+          {/* Figma 3088:39760: the sessions header has only the filter; New… is each computer's and project's "+". */}
         </div>
         {tree.computers.map((group) => <ComputerSection key={group.computer.slot} group={group} rows={rows} />)}
         {filter !== "all" && tree.computers.every((group) => group.loose.length === 0 && group.projects.every((project) => rowCount(project.kinds) === 0)) ? (
@@ -258,13 +255,14 @@ function ComputerSection({ group, rows }: { group: ComputerGroup; rows: readonly
         onContextMenu={(event) => { if (offline) return; event.preventDefault(); setMenu({ x: event.clientX, y: event.clientY }); }}
       >
         {menu ? <ComputerMenu computer={computer.slot} label={computer.label} at={menu} onClose={() => setMenu(null)} /> : null}
-        <button type="button" aria-expanded={open} onClick={toggle} className="flex max-w-[150px] min-w-0 shrink-0 items-center gap-[7px] rounded-sm text-left">
+        {/* The label gives way before the state: "Main Computer ● 3 running" keeps "3 running" whole. */}
+        <button type="button" aria-expanded={open} onClick={toggle} className="flex min-w-0 shrink items-center gap-[7px] rounded-sm text-left">
           <Icon icon={open ? ChevronDown : ChevronRight} size={12} className="shrink-0 text-text-muted" />
           <Icon icon={computerIcon(computer.kind)} size={14} className="shrink-0 text-text-primary" />
           <span className="type-body-medium truncate text-text-primary">{computer.label}</span>
         </button>
-        {reconnecting ? <Spinner size={12} /> : offline ? <StatusGlyph status="offline" /> : <Dot tone="done" />}
-        {meta ? <span className={cx("type-caption min-w-0 truncate whitespace-nowrap", reconnecting ? "text-tint-text-working" : "text-text-faint")}>{meta}</span> : null}
+        <span className="flex shrink-0">{reconnecting ? <Spinner size={12} /> : offline ? <StatusGlyph status="offline" /> : <Dot tone="done" />}</span>
+        {meta ? <span className={cx("type-caption shrink-0 whitespace-nowrap", reconnecting ? "text-tint-text-working" : "text-text-faint")}>{meta}</span> : null}
         <NewButton label={`New on ${computer.label}`} computer={computer.slot} className="ml-auto" />
       </div>
       {open ? (

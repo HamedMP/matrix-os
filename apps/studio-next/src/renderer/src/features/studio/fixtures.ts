@@ -7,7 +7,7 @@ import { fixtureActive } from "@/platform/launch";
  * Live rows come from the terminals and chat features; this only exists for pixel checks.
  */
 const open = (title: string, kind: "terminal" | "chat", computer: string | null) => (ctx: ShellContext) => {
-  const status = ROWS.find((row) => row.title === title)?.status;
+  const status = FIXTURE_ROWS.find((row) => row.title === title)?.status;
   ctx.openTab({ id: `fixture-${title}`, kind, title, computer, ...(status ? { status } : {}), params: { fixture: true } });
 };
 
@@ -29,8 +29,30 @@ const ROWS: SessionRow[] = [
   { id: "osc", computer: null, icon: MessageSquare, title: "Research: OSC status codes", status: "done", meta: "Done", open: open("Research: OSC status codes", "chat", null) },
 ];
 
+type ChatFixture = "streaming" | "approval" | "error" | "master";
+/**
+ * The row of the chat a frame shows follows that frame (`?chat=`): 3b.3 / 5.1 Flaky working "2m",
+ * 3b.4 Flaky "Needs you", 3b.5 Landing copy "exit 1". Without it, the 3b.13 rows.
+ */
+const CHAT_ROWS: Record<ChatFixture, Partial<Record<string, Pick<SessionRow, "status" | "meta" | "metaTone">>>> = {
+  streaming: { flaky: { status: "working", meta: "2m" } },
+  master: { flaky: { status: "working", meta: "2m" } },
+  approval: { flaky: { status: "needs-you", meta: "Needs you", metaTone: "needs-you" } },
+  error: { landing: { status: "failed", meta: "exit 1", metaTone: "failed" } },
+};
+
+export function fixtureRows(chat: string | null): SessionRow[] {
+  const overrides = chat && chat in CHAT_ROWS ? CHAT_ROWS[chat as ChatFixture] : {};
+  return ROWS.map((row) => {
+    const override = overrides[row.id];
+    return override ? { ...row, ...override } : row;
+  });
+}
+
+const FIXTURE_ROWS = typeof location === "undefined" ? ROWS : fixtureRows(new URLSearchParams(location.search).get("chat"));
+
 export function useFixtureRows(): readonly SessionRow[] {
-  return fixtureActive("figma") ? ROWS : [];
+  return fixtureActive("figma") ? FIXTURE_ROWS : [];
 }
 
 /** Status items Figma draws that have no live source yet (branch, ports, spend). Fixture only. */

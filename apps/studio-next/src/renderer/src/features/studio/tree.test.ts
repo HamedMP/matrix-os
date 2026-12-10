@@ -26,6 +26,20 @@ describe("toStudioComputers", () => {
 });
 
 describe("buildSessionTree", () => {
+  it("never shows a terminal's raw project id: loading until the list arrives, then the name or Unknown project", () => {
+    const raw = "proj_b1b5661e-ae1f-48a8-ab74-40c7935610f1";
+    const loading = buildSessionTree(computers, [kinded(row("t", "primary", raw))], null);
+    expect(loading.computers[0]?.projects[0]).toMatchObject({ name: "Loading project…", letter: "l" });
+    const named = buildSessionTree(computers, [kinded(row("t", "primary", `primary:${raw}`))], null, {
+      primary: [{ id: raw, name: "fid-j5", slug: "fid-j5", cwd: "/p" }],
+    });
+    expect(named.computers[0]?.projects.map((project) => [project.name, rowCount(project.kinds)])).toEqual([["fid-j5", 1]]);
+    const gone = buildSessionTree(computers, [kinded(row("t", "primary", raw))], null, { primary: [] });
+    expect(gone.computers[0]?.projects[0]?.name).toBe("Unknown project");
+    const offline = buildSessionTree(computers, [kinded(row("t", "build", raw))], null);
+    expect(offline.computers[1]?.projects[0]?.name).toBe("Unknown project");
+  });
+
   it("groups rows computer › project › kind and sends computer-less rows to Chats", () => {
     const tree = buildSessionTree(computers, [
       kinded(row("a", "primary", "p")), kinded(row("b", "primary")), kinded(row("c", null), "chats"),

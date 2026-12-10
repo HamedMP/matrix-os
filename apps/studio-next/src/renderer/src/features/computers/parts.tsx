@@ -1,14 +1,16 @@
-import { Cloud, HardDrive, Laptop, Monitor, Server, type LucideIcon } from "lucide-react";
+import { Cloud, Laptop, Monitor, Server, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { cx, Icon, InfoTip, MachineChip } from "@matrix-os/studio-ui";
 import type { CardState, ComputerCard } from "./model";
 
-/** The glyph a computer row leads with: cloud monitor, this device's laptop, a server for SSH and nodes. */
+/**
+ * The glyph a computer row leads with: cloud monitor, this device's laptop, a server for SSH and nodes.
+ * An offline SSH laptop keeps its server glyph on cards and Settings rows (3f.2, 3g.8); only the
+ * sidebar's Computers pane draws it as a drive.
+ */
 export function computerGlyph(kind: ComputerCard["kind"]): LucideIcon {
   if (kind === "cloud") return Monitor;
   if (kind === "this-mac") return Laptop;
-  if (kind === "offline-laptop") return HardDrive;
-  if (kind === "node") return Server;
   return Server;
 }
 export { Cloud };
