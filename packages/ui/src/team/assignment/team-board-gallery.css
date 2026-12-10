@@ -75,6 +75,10 @@
 .team-board-assignee > span:last-child { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .team-board-assignee > .st-agent-mark { flex-shrink: 0; }
 .team-board-card-footer .st-pill { flex-shrink: 0; }
+.team-board-assign.st-menu { width: min(260px, calc(100vw - 16px)); min-width: 0; }
+.team-board-assign-title { padding: 6px 8px; color: var(--studio-text-muted); font: var(--studio-text-small); }
+.team-board-assign-mark { display: grid; place-items: center; flex: 0 0 16px; }
+.team-board-assign-detail { margin-inline-start: auto; color: var(--studio-text-muted); font: var(--studio-text-caption); white-space: nowrap; }
 .team-board-avatar {
   display: inline-grid;
   place-items: center;

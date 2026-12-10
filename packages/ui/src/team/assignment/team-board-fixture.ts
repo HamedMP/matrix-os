@@ -33,8 +33,12 @@ const codex = { id: "codex", name: "Codex on Main computer", initials: "X", harn
 const pool = { id: "pool", name: "Team pool worker", initials: "P", mark: "pool" } as const;
 
 export const boardAssigneeGroups = [
-  { id: "people", label: "People", options: [sara, amin, ana] },
-  { id: "agents", label: "Agents", options: [claude, codex, pool] },
+  { id: "people", label: "People", options: [
+    { ...sara, availability: "1 active" }, { ...amin, availability: "2 active" }, { ...ana, availability: "away" },
+  ] },
+  { id: "agents", label: "Agents", options: [
+    { ...claude, availability: "free slot" }, { ...codex, availability: "5h 61%" }, { ...pool, availability: "2 of 8 busy" },
+  ] },
 ] as const;
 
 export const boardTickets: readonly BoardTicket[] = [

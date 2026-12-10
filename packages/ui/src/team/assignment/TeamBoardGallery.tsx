@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
-import { Building2, Plus, Server, User } from "lucide-react";
+import { Building2, Plus } from "lucide-react";
+import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { Button } from "../../Button.js";
 import { Dialog } from "../../Dialog.js";
 import { Input } from "../../Input.js";
@@ -7,7 +8,6 @@ import { AgentMark } from "../../studio/primitives/AgentMark.js";
 import { Pill } from "../../studio/primitives/Pill.js";
 import { SidebarSearch } from "../../studio/primitives/SidebarSearch.js";
 import { Status } from "../../studio/primitives/Status.js";
-import { Menu } from "../../studio/shell/Menu.js";
 import { boardActivity, boardAssigneeGroups, boardAudience, boardColumns, boardTickets, type BoardAssignee, type BoardTicket } from "./team-board-fixture.js";
 import "./team-board-gallery.css";
 
@@ -27,11 +27,27 @@ function Ticket({ ticket, onAssign }: { ticket: BoardTicket; onAssign: (assignee
     <div className="team-board-ticket-id">{ticket.id} {ticket.priority && <span>{ticket.priority}</span>}</div>
     <div>{ticket.title}</div>
     <div className="team-board-card-footer">
-      <Menu label={`Assign ${ticket.id}`} sections={boardAssigneeGroups.map(({ id, label, options }) => ({ id, label,
-        items: options.map(assignee => ({ id: assignee.id, label: assignee.name, icon: id === "people" ? User : Server, onSelect: () => onAssign(assignee) })),
-      }))} trigger={<Button type="button" tone="studio" variant="ghost" size="sm" className="team-board-assignee" aria-label={`Assign ${ticket.id}`}>
-        {ticket.assignee ? <><AssigneeMark assignee={ticket.assignee} /><span>{ticket.assignee.name}</span></> : "Unassigned"}
-      </Button>} />
+      <Dropdown.Root modal={false}>
+        <Dropdown.Trigger asChild>
+          <Button type="button" tone="studio" variant="ghost" size="sm" className="team-board-assignee" aria-label={`Assign ${ticket.id}`}>
+            {ticket.assignee ? <><AssigneeMark assignee={ticket.assignee} /><span>{ticket.assignee.name}</span></> : "Unassigned"}
+          </Button>
+        </Dropdown.Trigger>
+        <Dropdown.Portal>
+          <Dropdown.Content className="st-root st-menu team-board-assign" align="start" sideOffset={4} collisionPadding={8} aria-label={`Assign ${ticket.id}`}>
+            <Dropdown.Label className="team-board-assign-title">Assign {ticket.id} to…</Dropdown.Label>
+            {boardAssigneeGroups.map(({ id, label, options }) => <Dropdown.Group key={id}>
+              <Dropdown.Label className="st-menu-label">{label}</Dropdown.Label>
+              {options.map(assignee => <Dropdown.Item key={assignee.id} className="st-menu-item"
+                aria-label={`${assignee.name}, ${assignee.availability}`} onSelect={() => onAssign(assignee)}>
+                <span className="team-board-assign-mark" aria-hidden><AssigneeMark assignee={assignee} /></span>
+                <span className="st-menu-item-label">{assignee.name}</span>
+                <span className="team-board-assign-detail">{assignee.availability}</span>
+              </Dropdown.Item>)}
+            </Dropdown.Group>)}
+          </Dropdown.Content>
+        </Dropdown.Portal>
+      </Dropdown.Root>
       {ticket.badge && <Pill tone={ticket.badge.tone}>{ticket.badge.label}</Pill>}
     </div>
   </article>;

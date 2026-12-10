@@ -37,7 +37,12 @@ it("keeps sample tickets development-only and lets reviewers filter and assign t
     fireEvent.change(screen.getByRole("searchbox", { name: "Find a ticket" }), { target: { value: "ENG-815" } });
     expect(screen.getAllByRole("article")).toHaveLength(1);
     fireEvent.pointerDown(screen.getByRole("button", { name: "Assign ENG-815" }), { button: 0, ctrlKey: false });
-    fireEvent.click(screen.getByRole("menuitem", { name: /Claude on build-server/i }));
+    const picker = within(screen.getByRole("menu", { name: /Assign ENG-815/ }));
+    expect(picker.getByText("Assign ENG-815 to…")).toBeTruthy();
+    expect(picker.getByRole("menuitem", { name: "Sara K., 1 active" }).textContent).toContain("SK");
+    const target = picker.getByRole("menuitem", { name: "Claude on build-server, free slot" });
+    expect(target.querySelector('[data-agent="claude"]')).toBeTruthy();
+    fireEvent.click(target);
     fireEvent.click(screen.getByRole("button", { name: "Agents" }));
     expect(screen.getByRole("article", { name: /ENG-815/ }).textContent).toContain("Claude on build-server");
     expect(request).not.toHaveBeenCalled();
