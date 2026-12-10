@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import icon from "../../../system/icons/birthdays.png";
 import { appDb, errorText, findAll, num, str, type Row } from "./db";
 import { daysUntil, nextOccurrence, todayLocal, turnsAge, type DateKind, type ImportantDate, type ReminderToggles } from "./model";
@@ -42,9 +42,13 @@ export default function App() {
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState(false);
+  const writing = useRef(false);
 
   const reload = useCallback(async () => {
     try {
+      if (!appDb()) throw new Error("Date storage unavailable");
       setItems((await findAll(TABLE)).map(toDate).filter((d): d is ImportantDate => d !== null));
       setState("ready");
     } catch (error: unknown) {
@@ -66,15 +70,24 @@ export default function App() {
     for (const row of birthdays) groups.set(label(row.next).long, [...(groups.get(label(row.next).long) ?? []), row]);
     return [...groups.entries()];
   }, [birthdays]);
-  const selected = rows.find((row) => row.item.id === selectedId) ?? null;
+  const selected = rows.find((row) => row.item.id === selectedId) ?? rows[0] ?? null;
 
-  async function run(work: () => Promise<unknown>) {
+  async function run(work: () => Promise<void>): Promise<boolean> {
+    if (writing.current) return false;
+    writing.current = true;
+    setSaving(true);
+    setSaveError(false);
     try {
       await work();
       await reload();
+      return true;
     } catch (error: unknown) {
       console.warn("[birthdays] update failed:", errorText(error));
-      setState("error");
+      setSaveError(true);
+      return false;
+    } finally {
+      writing.current = false;
+      setSaving(false);
     }
   }
 
@@ -87,30 +100,46 @@ export default function App() {
     };
     const db = appDb();
     void run(async () => {
-      if (!db) return;
-      if (draft.id) await db.update(TABLE, draft.id, payload);
-      else setSelectedId((await db.insert(TABLE, { ...payload, gift_ideas: [], remind_two_weeks: true, remind_two_days: true, remind_on_day: true })).id);
+      if (!db) throw new Error("Date storage unavailable");
+      if (draft.id) {
+        if (!(await db.update(TABLE, draft.id, payload)).ok) throw new Error("Date update refused");
+      } else {
+        const inserted = await db.insert(TABLE, { ...payload, gift_ideas: [], remind_two_weeks: true, remind_two_days: true, remind_on_day: true });
+        if (!inserted.id) throw new Error("Date insert refused");
+        setSelectedId(inserted.id);
+      }
       setDraft(null);
+    });
+  }
+
+  function updateDate(id: string, patch: Row) {
+    return run(async () => {
+      if (!(await appDb()?.update(TABLE, id, patch))?.ok) throw new Error("Date update refused");
     });
   }
 
   const setReminder = (item: ImportantDate, key: keyof ReminderToggles, value: boolean) => {
     const column = key === "twoWeeks" ? "remind_two_weeks" : key === "twoDays" ? "remind_two_days" : "remind_on_day";
-    void run(async () => appDb()?.update(TABLE, item.id, { [column]: value }));
+    void updateDate(item.id, { [column]: value });
   };
 
   const card = ({ item, next }: { item: ImportantDate; next: string }) => {
     const until = daysUntil(next, today);
     const l = label(next);
+    const active = item.id === selected?.item.id;
+    const initials = item.name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase();
     return (
-      <button type="button" key={item.id} className={`bp-card bp-item bday-item${item.id === selectedId ? " bday-item--selected" : ""}`} onClick={() => setSelectedId(item.id)}>
+      <button type="button" key={item.id} className={`bp-card bp-item bday-item${active ? " bday-item--selected" : ""}`}
+        aria-pressed={active} disabled={saving} onClick={() => { setSelectedId(item.id); setSaveError(false); }}>
         <span className={`bp-date${until <= 14 ? " bp-date--now" : ""}`}><small>{l.month}</small><strong>{l.day}</strong></span>
+        <span className="bp-avatar bday-avatar" aria-hidden="true">{initials}</span>
         <span className="bp-item__text">
           <span className="bp-item__title">{item.name}</span>
           <span className="bp-item__sub">{subtitle(item, next)}</span>
           {item.giftIdeas[0] ? <span className="bday-gift">Gift idea: {item.giftIdeas[0]}</span> : null}
         </span>
         {until <= 30 ? <span className="bp-chip bp-chip--warn">{until === 0 ? "Today" : `In ${until} days`}</span> : null}
+        <span className="bday-row-action">{item.kind === "birthday" && until <= 14 ? "Plan gift" : "Remind me"}</span>
       </button>
     );
   };
@@ -122,17 +151,18 @@ export default function App() {
         <h1>Birthdays &amp; dates</h1>
         <span className="bp-header__sub">{birthdays.length} {birthdays.length === 1 ? "birthday" : "birthdays"} · {others.length} {others.length === 1 ? "date" : "dates"}</span>
         <span className="bp-header__spacer" />
-        <button type="button" className="bp-btn" onClick={() => setDraft(blank())}>Add date</button>
+        <button type="button" className="bp-btn" disabled={saving} onClick={() => setDraft(blank())}>Add date</button>
       </header>
       <div className="bp-body">
         <main className="bp-main">
-          {state === "error" ? <p className="bp-error" role="alert">Couldn't load or save dates. Try again.</p> : null}
-          {draft ? <DateForm draft={draft} onChange={setDraft} onSubmit={save} onCancel={() => setDraft(null)} /> : null}
-          {state === "loading" ? <div className="bp-loading">Loading…</div> : rows.length === 0 ? (
+          {state === "error" && <p className="bp-error" role="alert">Couldn't load dates.{" "}<button type="button" className="bp-btn" onClick={() => { void reload(); }}>Retry</button></p>}
+          {saveError && <p className="bp-error" role="alert">Couldn't save dates. Try again.</p>}
+          {draft && <DateForm draft={draft} disabled={saving} onChange={setDraft} onSubmit={save} onCancel={() => setDraft(null)} />}
+          {state === "loading" ? <div className="bp-loading">Loading…</div> : rows.length === 0 && state === "ready" ? (
             <div className="bp-empty">
               <img src={icon} alt="" />
               <h2>No dates yet</h2>
-              <p>Add birthdays, anniversaries and expiry dates, and Matrix reminds you in time.</p>
+              <p>Add birthdays, anniversaries and expiry dates and keep them in one place.</p>
               <button type="button" className="bp-btn bp-btn--primary" onClick={() => setDraft(blank())}>Add a date</button>
             </div>
           ) : (
@@ -144,15 +174,17 @@ export default function App() {
             </>
           )}
         </main>
-        <aside className="bp-aside" aria-label="Reminders">
+        <aside className="bp-aside bday-aside" aria-label="Reminders">
           {selected ? (
-            <ReminderPanel item={selected.item} next={selected.next} timeZone={TIME_ZONE}
+            <ReminderPanel key={selected.item.id} item={selected.item} next={selected.next} timeZone={TIME_ZONE} disabled={saving}
               onReminder={(key, value) => setReminder(selected.item, key, value)}
-              onGifts={(gifts) => void run(async () => appDb()?.update(TABLE, selected.item.id, { gift_ideas: gifts }))}
+              onGifts={(gifts) => updateDate(selected.item.id, { gift_ideas: gifts })}
               onEdit={() => setDraft({ id: selected.item.id, name: selected.item.name, kind: selected.item.kind, date: `${selected.item.year ?? today.slice(0, 4)}-${String(selected.item.month).padStart(2, "0")}-${String(selected.item.day).padStart(2, "0")}`, knowsYear: selected.item.year !== null, note: selected.item.note })}
-              onDelete={() => void run(async () => { await appDb()?.delete(TABLE, selected.item.id); setSelectedId(null); })} />
+              onDelete={() => void run(async () => {
+                if (!(await appDb()?.delete(TABLE, selected.item.id))?.ok) throw new Error("Date delete refused");
+                setSelectedId(null);
+              })} />
           ) : <p className="bp-muted">Choose a date to set its reminders and gift ideas.</p>}
-          <p className="bp-note">Connect Contacts and Calendar in Brain to find dates automatically.</p>
         </aside>
       </div>
     </div>

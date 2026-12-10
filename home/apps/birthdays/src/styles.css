@@ -2,11 +2,12 @@
 
 /* Brain personal apps: a header, a main column and a quiet side panel. OS bridge tokens win. */
 :root {
+  color-scheme: var(--matrix-color-scheme, light);
   --app-bg: var(--matrix-bg, #ffffff); --app-fg: var(--matrix-fg, #1c2737); --app-card: var(--matrix-card, #ffffff);
   --app-muted: var(--matrix-muted, #f3f5f8); --app-muted-fg: var(--matrix-muted-fg, #6b7686); --app-border: var(--matrix-border, #e3e7ee);
   --app-accent: var(--matrix-accent, #2f6fdf); --app-primary: var(--matrix-primary, #17202c); --app-primary-fg: var(--matrix-primary-fg, #ffffff);
-  --app-warn-bg: color-mix(in srgb, #f26b1d 14%, transparent); --app-warn-fg: #c2410c;
-  --app-good: #5d8a3a;
+  --app-warn-bg: color-mix(in srgb, #f26b1d 14%, transparent); --app-warn-fg: light-dark(#c2410c, #fdba74);
+  --app-good: light-dark(#527333, #9cc27a);
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--app-bg); color: var(--app-fg); font: 14px/1.45 var(--matrix-font-sans, "Matrix App Geist", system-ui, sans-serif); }
@@ -60,17 +61,27 @@ button { font: inherit; color: inherit; }
 .bp-item__sub { color: var(--app-muted-fg); font-size: 13px; }
 .bp-loading { padding: 24px; color: var(--app-muted-fg); }
 @media (max-width: 760px) { .bp-body { flex-direction: column; } .bp-aside { width: auto; border-left: 0; border-top: 1px solid var(--app-border); } .bp-main { padding: 16px; } }
-@media (prefers-color-scheme: dark) { :root { --app-warn-fg: #fdba74; --app-good: #9cc27a; } }
-
 /* Birthdays & dates (Figma D4). */
+.bday-aside { background: color-mix(in srgb, var(--app-muted) 50%, var(--app-bg)); }
 .bday-group { margin-bottom: 20px; }
 .bday-item { width: 100%; text-align: left; cursor: pointer; }
 .bday-item--selected { border-color: var(--app-warn-fg); }
+.bday-avatar { width: 32px; height: 32px; }
+.bday-row-action { flex: none; padding: 3px 8px; border: 1px solid var(--app-border); border-radius: 7px; font-size: 12px; }
 .bday-gift { display: block; font-size: 13px; color: var(--app-good); }
 .bday-check { display: flex; gap: 8px; align-items: center; font-size: 13px; }
 .bday-toggle { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; }
+.bday-toggle input { appearance: none; display: flex; align-items: center; width: 28px; height: 16px; padding: 2px; margin: 0; border-radius: 9px; background: var(--app-border); cursor: pointer; }
+.bday-toggle input::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--app-bg); }
+.bday-toggle input:checked { justify-content: end; background: var(--app-primary); }
+.bday-toggle input:checked::before { background: var(--app-primary-fg); }
+.bday-toggle input:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
+.bday-toggle input:disabled { opacity: 0.6; cursor: default; }
+.bday-editor-fields { display: grid; gap: 10px; padding: 0; margin: 0; border: 0; min-width: 0; }
 .bday-gifts-label { margin-top: 20px; }
 .bday-gifts { list-style: none; padding: 0; margin: 0 0 8px; display: grid; gap: 4px; }
 .bday-gifts li { display: flex; justify-content: space-between; align-items: center; }
-.bday-gift-form input { width: 100%; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--app-border); background: var(--app-bg); color: var(--app-fg); margin-bottom: 16px; }
+.bday-gift-form { display: flex; gap: 6px; margin-bottom: 16px; }
+.bday-gift-form input { width: 100%; min-width: 0; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--app-border); background: var(--app-bg); color: var(--app-fg); }
+.bday-gift-form button { flex: none; }
 .people-actions { display: flex; gap: 8px; }
