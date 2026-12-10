@@ -351,7 +351,7 @@ export async function createGateway(config: GatewayConfig) {
   const nativeProviderProfileGuard = createNativeProviderProfileGuard({ homePath, registry: providerLoginTerminalRegistry });
   const workspaceSessionRuntimeBridge = createSessionRuntimeBridge();
   const shellPreferencesStore = new ShellPreferencesStore({ homePath });
-  const terminalWindowLayoutStore = new TerminalWindowLayoutStore({ homePath });
+  const terminalWindowLayoutStore = new TerminalWindowLayoutStore({ homePath, listCanonicalWorkspaces: () => terminalWorkspaceRuntime.listWorkspaces() });
   const forwardTunnelHub = createForwardTunnelHub();
   // One distinct id for every gateway telemetry event so all events on a
   // dev gateway without owner env vars land under the same person.
