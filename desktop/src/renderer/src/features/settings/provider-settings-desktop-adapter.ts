@@ -16,7 +16,7 @@ import {
   type ProviderHarnessKind,
   type ProviderTerminalSignIn,
 } from "@matrix-os/contracts";
-import { readProviderSettingsStream, githubDeveloperDisconnectCommand, openProviderAgentSetup, canonicalChatProviderCatalogPath, providerSettingsSnapshotPath, providerSettingsActionsPath, providerSettingsManagedCreditPath } from "@matrix-os/ui";
+import { readProviderSettingsStream, githubDeveloperDisconnectCommand, openProviderAgentSetup, canonicalChatProviderCatalogPath, providerSettingsSnapshotPath, providerSettingsActionsPath, managedCreditReadPath } from "@matrix-os/ui";
 import type {
   ProviderSettingsTransport,
   ProviderSettingsTransportErrorCode,
@@ -72,9 +72,9 @@ export function createDesktopProviderSettingsTransport(api: ApiClient): Omit<Pro
         return readProviderSettingsStream(response, lifetime, show);
       },
     }),
-    async getManagedCredit(signal) {
+    async getManagedCredit(signal, includeDailyCreditSpend = false) {
       try {
-        const value = await api.get<unknown>(providerSettingsManagedCreditPath, {
+        const value = await api.get<unknown>(managedCreditReadPath(includeDailyCreditSpend), {
           maxBytes: 16 * 1024, signal, timeoutMs: 10_000, cache: "no-store", omitErrorBody: true,
         });
         const parsed = ProviderManagedCreditObservationSchema.safeParse(value);

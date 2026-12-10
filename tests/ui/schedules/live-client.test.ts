@@ -57,7 +57,7 @@ describe("live schedule client", () => {
     expect(audit).toMatchObject({ trigger: { kind: "cron", expr: "0 9 * * 1-5", tz: "Europe/Berlin" }, enabled: true, revision: 3, nextAt: "2026-12-10T08:00:00.000Z", runsOn: { label: "Main computer" } });
     expect(audit!.lastRun).toMatchObject({ status: "succeeded", durationMs: 180_000, chatId: "chat_routine1" });
     expect(brief).toMatchObject({ enabled: false });
-    expect(brief!.lastRun).toMatchObject({ status: "failed", summary: "Failed: model unavailable" });
+    expect(brief!.lastRun).toMatchObject({ status: "failed", summary: "Failed: model unavailable", open: "logs", chatId: "chat_routine2" });
     expect(soak).toMatchObject({ trigger: { kind: "cron", expr: "0 2 * * *" }, enabled: true, pausable: true, target: { label: "Matrix" }, nextAt: "2026-12-10T02:00:00.000Z" });
     expect(soak!.lastRun).toMatchObject({ startedAt: "2026-12-09T01:00:00.000Z", summary: "Sent to Matrix" });
   });

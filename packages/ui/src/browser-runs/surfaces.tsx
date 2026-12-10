@@ -4,6 +4,7 @@ import type { SettingsPageProps } from "../settings/registry.js";
 import { EmptyState } from "../studio/shell/EmptyState.js";
 import type { RightPanelContext } from "../studio/registry/registries.js";
 import { AgentAccessSettings } from "./AgentAccessSettings.js";
+import { BrowserSettingsTabs } from "./BrowserSettingsTabs.js";
 import { AgentBrowserPanel } from "./AgentBrowserPanel.js";
 import { BrowserRunsView } from "./BrowserRunsView.js";
 import { ChatBrowserRuns, type ChatBrowserRunsProps } from "./ChatBrowserRuns.js";
@@ -45,7 +46,8 @@ export function BrowserRunsSurface() {
 export function BrowserSettingsPage(_props: SettingsPageProps) {
   const { client, version } = useBrowserRunsClient();
   if (!client) return <BrowserRunsUnavailable />;
-  return <AgentAccessSettings key={version} client={client} />;
+  // Figma 84.16: the tab strip over WS-9's Profiles / Routing / Downloads and this Agent access content.
+  return <BrowserSettingsTabs key={version} client={client} agentAccess={<AgentAccessSettings client={client} />} />;
 }
 
 export interface ChatBrowserRunsSlotProps {

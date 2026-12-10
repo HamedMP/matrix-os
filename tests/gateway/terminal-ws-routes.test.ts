@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import type { UpgradeWebSocket, WSEvents, WSContext } from "hono/ws";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerTerminalWebSocketRoutes, terminalCreditEnabled } from "../../packages/gateway/src/server/terminal-ws-routes.js";
+import { createTerminalLiveOwnership } from "../../packages/gateway/src/terminal-live-ownership.js";
 import { createShellClient } from "../../packages/sync-client/src/cli/shell-client.js";
 
 const WORKSPACE_ID = "tws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -30,6 +31,7 @@ interface RepositoryDouble {
 function authorizedRoutes(input: {
   accessScope: "owner" | "chat" | "shared";
   repository?: (order: string[]) => RepositoryDouble;
+  ownership?: ReturnType<typeof createTerminalLiveOwnership>;
 }) {
   const app = new Hono();
   const order: string[] = [];
@@ -62,12 +64,13 @@ function authorizedRoutes(input: {
   const homePath = mkdtempSync(join(tmpdir(), "terminal-ws-routes-"));
   homes.push(homePath);
 
+  const captureTerminalEvent = vi.fn();
   registerTerminalWebSocketRoutes({
     app,
     upgradeWebSocket,
     homePath,
     terminalWorkspaceRuntime: { attach, listWorkspaces } as never,
-    terminalLiveOwnership: {
+    terminalLiveOwnership: input.ownership ?? {
       attach: vi.fn(),
       detach: vi.fn(),
       touch: vi.fn(),
@@ -79,7 +82,7 @@ function authorizedRoutes(input: {
     terminalRuntimeOwnerIds: [OWNER_ID],
     chatRepository: chatRepository as never,
     terminalWorkspaceProjectAdmission: { withWorkspace } as never,
-    captureTerminalEvent: vi.fn(),
+    captureTerminalEvent,
     getPrincipal: vi.fn(() => ({ userId: OWNER_ID, source: "jwt" as const })),
     logBestEffortFailure: vi.fn(),
     logUnexpectedJsonParseFailure: vi.fn(),
@@ -91,7 +94,7 @@ function authorizedRoutes(input: {
     const close = vi.fn();
     return { sent, close, context: { send: (frame: string) => sent.push(frame), close } as unknown as WSContext };
   };
-  return { app, socket, order, attach, withWorkspace, send, chatRepository, get events() { return events; } };
+  return { app, socket, order, attach, withWorkspace, send, captureTerminalEvent, chatRepository, get events() { return events; } };
 }
 
 function repositoryDouble(bound: boolean) {
@@ -322,6 +325,29 @@ describe("terminal WebSocket route registration", () => {
     await vi.waitFor(() => expect(routes.attach).toHaveBeenCalledOnce());
     expect(routes.attach).toHaveBeenCalledWith(expect.objectContaining({ mode: "hard", size: { cols: 100, rows: 30 } }));
     expect(peer.sent).toEqual([]);
+  });
+
+  it.each(["default", "exclusive", "observe"] as const)("sizes and counts the Studio pane under its %s lease", async (lease) => {
+    const routes = authorizedRoutes({ accessScope: "owner", ownership: createTerminalLiveOwnership() });
+    const query = lease === "default" ? "&cols=132&rows=40" : `&cols=132&rows=40&lease=${lease}`;
+    const peer = await openTab(routes, query, "studio");
+    const mode = lease === "observe" ? "soft" : "hard";
+    await vi.waitFor(() => expect(routes.attach).toHaveBeenCalledOnce());
+    expect(routes.attach).toHaveBeenCalledWith(expect.objectContaining({
+      viewerId: expect.stringMatching(/^studio:/), mode, size: { cols: 132, rows: 40 },
+    }));
+    expect(routes.captureTerminalEvent).toHaveBeenCalledWith("attach-request", { client: "studio", mode });
+    const resize = { type: "resize", terminalRef: TERMINAL_REF, mode: "hard", size: { cols: 104, rows: 24 } };
+    routes.events?.onMessage?.({ data: JSON.stringify(resize) } as never, peer.context);
+    if (mode === "hard") {
+      await vi.waitFor(() => expect(routes.send).toHaveBeenCalledWith(resize));
+    } else {
+      await vi.waitFor(() => expect(peer.sent.map(frame => JSON.parse(frame))).toContainEqual(
+        expect.objectContaining({ type: "error", code: "read_only" }),
+      ));
+      expect(routes.send).not.toHaveBeenCalledWith(resize);
+    }
+    routes.events?.onClose?.(new Event("close") as CloseEvent, peer.context);
   });
 
   it("keeps accepting the sized client=hard declaration from installed CLIs", async () => {

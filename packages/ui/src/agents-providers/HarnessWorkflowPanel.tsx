@@ -42,8 +42,10 @@ export function HarnessWorkflowPanel(props: HarnessWorkflowPanelProps) {
   const canChangeAccount = Boolean(openTerminalSignIn) || (capability.connectionOptions
     ? capability.connectionOptions.some(option => option.availability === "available" && (option.authKind === "api_key" ? Boolean(client.submitConnectionKey) : Boolean(client.startConnection)))
     : inlineLogin || terminalOnly || (capability.apiKeyProviders.length > 0 && Boolean(client.submitKey)));
+  // A free OpenCode route has no account to change; it only turns off.
+  const keyless = isKeylessNativeHarnessRoute(harness, source);
   const changeAccountAction =
-    harness.harness !== "codex" && connected &&
+    harness.harness !== "codex" && connected && !keyless &&
     canChangeAccount ? (
       <button data-studio-connection-action
         type="button"
@@ -283,7 +285,19 @@ export function HarnessWorkflowPanel(props: HarnessWorkflowPanelProps) {
             Continue in Terminal
           </button>
         ) : null}
-        {connected && onDisconnect ? (
+        {connected && onDisconnect && keyless ? (
+          <button
+            type="button"
+            className="matrix-ap-button"
+            disabled={disabled || pending || connecting || reconciling}
+            onClick={() => void run(async (signal) => {
+              if ((await onDisconnect()) === false) throw new Error("turn off failed");
+              if (!signal.aborted) onRefresh();
+            })}
+          >
+            Turn off
+          </button>
+        ) : connected && onDisconnect ? (
           <button
             type="button"
             className="matrix-ap-link-button"

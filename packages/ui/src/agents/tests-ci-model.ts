@@ -1,4 +1,4 @@
-import type { CiCheck, ProjectCi, ProjectTestFailure, ProjectTestRun, ProjectTestsState } from "@matrix-os/contracts/agents-orchestration";
+import type { CiCheck, ProjectCi, ProjectTestFailure, ProjectTestRun, ProjectTestsState, RerunFailedCiResponse } from "@matrix-os/contracts/agents-orchestration";
 
 /** "214 passed, 2 failed"; without a parsed summary only the exit code (never "0 failed"). */
 export function runSummary(run: ProjectTestRun): string {
@@ -42,6 +42,18 @@ export function checkDetail(check: CiCheck, now: number): string {
     if (Number.isFinite(ms) && ms >= 0) return ms < 60_000 ? `${Math.round(ms / 1000)}s` : durationText(ms);
   }
   return check.state;
+}
+
+/** What "Rerun failed checks" says after it answers (3h.3). */
+export function ciRerunText(result: RerunFailedCiResponse): string {
+  if (result.state === "ok") return `Rerunning ${result.runs} ${result.runs === 1 ? "workflow" : "workflows"} on GitHub`;
+  switch (result.reason) {
+    case "no_failed": return "No failed GitHub Actions checks to rerun";
+    case "no_pr": return "No pull request for this branch yet";
+    case "gh_missing": return "Install the GitHub CLI (gh) to rerun checks";
+    case "gh_unauthenticated": return "Run gh auth login in a terminal to rerun checks";
+    default: return "Couldn't rerun the checks. Try again.";
+  }
 }
 
 export function ciUnavailableText(ci: Extract<ProjectCi, { state: "unavailable" }>): string {

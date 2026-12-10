@@ -122,6 +122,10 @@
 .mx-computer-pill__dot[data-status="offline"] { background: transparent; box-shadow: inset 0 0 0 1px currentColor; }
 .mx-computer-pill__icon { flex: none; opacity: 0.8; }
 .mx-computers__note { margin: 0; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
+.mx-computers__row.mx-computers__load-failure { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; }
+.mx-computers__load-failure p { margin: 0; color: var(--muted-foreground, #6b6b6b); }
+/* Figma 3g.8: the Defaults card sits apart from the computers list. */
+.mx-computer-defaults { margin-top: 24px; }
 /* 3g.8 row chevron → one computer's view (ComputerDetailView). */
 .mx-computer-detail { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
 .mx-computer-detail__back {
@@ -202,7 +206,7 @@
 .mx-segmented button[aria-selected="true"] { background: var(--background, #fff); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
 .mx-usage-stale { margin: 0; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
 .mx-usage-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 24px; }
-.mx-usage-total { margin: 0; font-size: 40px; font-weight: 600; letter-spacing: -0.03em; }
+.mx-usage-total { margin: 0; font-size: 40px; line-height: 1.2; font-weight: 600; letter-spacing: -0.03em; }
 .mx-usage-sub { margin: 0 0 12px; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
 .mx-usage-agents { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .mx-usage-agents li { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
@@ -367,6 +371,13 @@
 .mx-pool__section { margin-top: 24px; }
 .mx-pool__section > .mx-pool__rules-head h3, .mx-pool__section-title { margin: 0; font-size: 15px; font-weight: 600; }
 .mx-pool__section-title { margin-bottom: 8px; }
+.mx-pool__harness-picker {
+  display: inline-flex; align-items: center; gap: 2px; padding: 0 4px; margin-inline-start: -4px; border: 0; border-radius: 4px;
+  background: none; color: inherit; font: inherit; cursor: pointer;
+}
+.mx-pool__harness-picker:hover { background: var(--studio-surface-hover, rgba(0, 0, 0, 0.05)); }
+.mx-pool__harness-picker:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 2px); }
+.mx-pool__harness-picker svg { color: var(--muted-foreground, #6b6b6b); }
 .mx-pool__order-card { overflow: hidden; }
 .mx-pool__order-card .mx-pool__list { gap: 0; }
 .mx-pool__order-card .mx-pool__member {
@@ -381,7 +392,10 @@
 .mx-pool__usage { font-size: 12px; color: var(--muted-foreground, #6b6b6b); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .mx-pool__order-card .mx-pool__remove { margin-inline-start: 0; opacity: 0.6; }
 .mx-pool__order-card .mx-pool__member:hover .mx-pool__remove, .mx-pool__order-card .mx-pool__remove:focus-visible { opacity: 1; }
-.mx-pool__grip { opacity: 0.45; cursor: grab; }
+/* Figma 34.11 rows show no handle: it appears on hover or keyboard focus, and stays reachable by Tab. */
+.mx-pool__grip { opacity: 0; cursor: grab; transition: opacity var(--studio-motion-status, 120ms) linear; }
+.mx-pool__member:hover .mx-pool__grip, .mx-pool__grip:focus-visible { opacity: 0.6; }
+.mx-pool__note { margin: 8px 0 0; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
 .mx-pool__grip-space { flex: none; width: 24px; }
 .mx-pool__order-card .mx-pool__member .st-pill { flex: none; }
 .mx-pool__add-row { padding: 6px 10px; }
@@ -421,3 +435,31 @@
 .mx-account-quotas__signin:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 2px); }
 .mx-account-quotas__empty { margin: 0; padding: 14px; border-top: 1px solid var(--studio-border-default); font-size: 13px; color: var(--studio-text-muted); }
 .matrix-ap-accounts-back { gap: 6px; margin-inline-start: -8px; margin-bottom: 4px; color: var(--studio-text-muted); }
+/* Figma 3g.19: Core MCP / Connectors tabs over the MCP page; one heading size for every section. */
+.mx-mcp-page__panel { margin-top: 24px; display: flex; flex-direction: column; gap: 28px; }
+.mx-mcp-page__panel > * { margin: 0; }
+.mx-mcp-page__panel h3 { font-size: 15px; font-weight: 600; color: var(--foreground, #1a1a1a); }
+/* Figma 3g.2 daily chart: value axis, gridlines, one area series, first / middle / last dates (UsageCharts.tsx). */
+.mx-usage-chart__plot { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
+.mx-usage-chart__axis { display: flex; flex-direction: column; justify-content: space-between; height: 160px; padding-bottom: 18px; box-sizing: content-box; }
+.mx-usage-chart__y { font-size: 11px; color: var(--muted-foreground, #6b6b6b); font-variant-numeric: tabular-nums; text-align: right; line-height: 1; transform: translateY(-50%); }
+.mx-usage-chart__y:last-child { transform: translateY(50%); }
+.mx-usage-chart__canvas svg { display: block; width: 100%; height: 160px; overflow: visible; }
+.mx-usage-chart__grid { stroke: var(--border, #e4e4e4); stroke-width: 1; }
+.mx-usage-chart__area { fill: var(--studio-text-primary, currentColor); opacity: 0.08; }
+.mx-usage-chart__line { fill: none; stroke: var(--studio-text-primary, currentColor); stroke-width: 1.5; stroke-linejoin: round; }
+.mx-usage-chart__dates { display: flex; justify-content: space-between; margin-top: 6px; }
+.mx-usage-chart__x { font-size: 11px; letter-spacing: 0.02em; color: var(--muted-foreground, #6b6b6b); }
+/* Figma 3g.2 breakdown: ranked rows, harness mark, share bar under the name, Model / Day switch. */
+.mx-usage-breakdown { margin-top: 8px; }
+.mx-usage-breakdown__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+.mx-usage-breakdown__head .mx-settings-card__title { margin: 0; }
+.mx-usage-breakdown .mx-usage-models th { font-size: 12px; font-weight: 400; color: var(--muted-foreground, #6b6b6b); border-top: 0; }
+.mx-usage-breakdown .mx-usage-models td { padding-block: 12px; vertical-align: middle; }
+.mx-usage-breakdown__rank { width: 28px; color: var(--muted-foreground, #6b6b6b); }
+.mx-usage-breakdown__num { text-align: right !important; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mx-usage-breakdown__name { display: inline-flex; align-items: center; gap: 8px; }
+.mx-usage-breakdown__name .matrix-ap-agent-logo { width: 16px; height: 16px; min-width: 0; flex: none; padding: 0; border-radius: 4px; }
+.mx-usage-breakdown__name .matrix-ap-agent-logo img { width: 14px; height: 14px; object-fit: contain; }
+.mx-usage-breakdown__bar { display: block; height: 2px; margin-top: 8px; border-radius: 1px; background: var(--studio-text-primary, currentColor); }
+.mx-usage-breakdown__bar[data-agent="claude"] { background: #d97757; }

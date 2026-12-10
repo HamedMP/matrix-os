@@ -15,10 +15,12 @@ import {
   type OwnedTunnelWorker,
 } from './tunnel-worker.js';
 import { OWNED_REVOCATION_HOOKS } from './revocation-hooks.js';
+import { createOwnedSlotActions } from './slot-actions.js';
 import type { ServerFeatureFlags } from '../feature-flags/server-flags.js';
 
 export interface OwnedMachinesRuntime {
   routes: Hono;
+  slotActions?: ReturnType<typeof createOwnedSlotActions>;
   config: OwnedMachinesConfig | null;
   shutdown(): Promise<void>;
 }
@@ -75,6 +77,7 @@ export function createOwnedMachinesRuntime(deps: {
   if (tunnelWork && deps.backgroundWorkersEnabled) worker = startOwnedTunnelWorker(tunnelWork);
   return {
     routes,
+    ...(config ? { slotActions: createOwnedSlotActions(deps.db, revocationHooks, runTunnelWork) } : {}),
     config,
     async shutdown() {
       worker?.stop();

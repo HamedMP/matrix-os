@@ -1222,7 +1222,7 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
   });
 
   // Studio: split, close, zoom and focus run on this pane tree (spec 2706 "Panes").
-  const studioPanes = useStudioClientPanes({ tabsRef, setTabs, requestPaneFocus, markDirty: markTerminalLayoutDirty });
+  const studioPanes = useStudioClientPanes({ tabsRef, setTabs, requestPaneFocus, markDirty: markTerminalLayoutDirty, launchTargetId, activeTabId, setActiveTabId, focusedPaneId });
 
   // Construct store-compatible interface for child components
   const storeApi = {
@@ -1354,7 +1354,8 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
                 ) : null}
                 {!suspended ? (
                   <PaneGrid
-                    paneTree={studioPanes.view(activeTab.paneTree)}
+                    paneTree={activeTab.paneTree}
+                    zoomedPaneId={studioPanes.zoomedIn(activeTab.paneTree)}
                     theme={designTheme}
                     focusedPaneId={focusedPaneId}
                     focusRequestId={focusRequestId}

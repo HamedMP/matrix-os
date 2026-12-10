@@ -10,7 +10,7 @@ import { countsAsNeedsYou, runningInventory } from "./inbox-model.js";
 import { SpawnPicker } from "./SpawnPicker.js";
 import { NewTaskDialog } from "./NewTaskDialog.js";
 import { SessionHistoryDialog } from "./SessionHistoryDialog.js";
-import { SwarmOverview } from "./SwarmOverview.js";
+import { connectionDetail, SwarmOverview } from "./SwarmOverview.js";
 import type { BlockedActions } from "./BlockedRow.js";
 import { RunningControls, type RunningGrouping } from "./RunningControls.js";
 import { RunningTab, type RunningDisplay, type RunningView } from "./RunningTab.js";
@@ -101,7 +101,8 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, boar
   const runningMenu: MenuSection[] = tab === "running" && spawnClient ? [{ id: "views", items: [
       { id: "tree", label: runningView === "tree" ? "Cards" : "Space tree", onSelect: () => toggleRunningView("tree") },
       { id: "list", label: runningView === "list" ? "Cards" : "Swarm list", onSelect: () => toggleRunningView("list") },
-      { id: "several", label: "Send to several", disabled: runningView !== "cards", onSelect: () => setSelecting(true) },
+      // The send bar has no close button (Figma 3c.6): this item, Escape or sending ends it.
+      { id: "several", label: selecting ? "Stop sending to several" : "Send to several", disabled: runningView !== "cards", onSelect: () => setSelecting(!selecting) },
     ] }, { id: "more", items: [
       { id: "races", label: "Races", onSelect: () => { setStatusFilter(null); setTab("races"); } },
       { id: "open-new", label: "Open new…", onSelect: () => setSpawning(true) },
@@ -110,8 +111,9 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, boar
 
   const raceTip = tab === "races" ? <AgentsInfoTip text="One task, several agents. Compare results." /> : null;
   const actions = <>
-    {tab === "running" ? <RunningControls computers={computers} computerId={scope?.computerId ?? null}
-      grouping={grouping} onGrouping={(next) => { setStatusFilter(null); setGrouping(next); setRunningView("cards"); }} onComputer={setScopeId} /> : null}
+    {/* Figma 85.1/85.13: Running and Board share the header controls; a grouping picked on Board shows Running grouped. */}
+    {tab === "running" || tab === "board" ? <RunningControls computers={computers} computerId={scope?.computerId ?? null}
+      grouping={grouping} onGrouping={(next) => { setStatusFilter(null); setGrouping(next); setRunningView("cards"); setTab("running"); }} onComputer={setScopeId} /> : null}
     <AgentsPageAction tab={tab} canLaunch={Boolean(spawnClient)} allRead={allRead}
       onMarkAllRead={() => { void store.markAllRead(device); }}
       onNewAgent={() => setTasking(true)} onNewRace={() => setRacing(true)} />
@@ -152,6 +154,7 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, boar
         version={launchComputer?.cursor ?? 0} onNewAgent={spawnClient ? () => setTasking(true) : undefined} onNewRace={() => setRacing(true)} blockedActions={blockedActions} />}
     {tasking || spawnClient ? <NewTaskDialog open={tasking} onClose={() => setTasking(false)} initialComputerId={spawnComputer}
       computers={computers.map((computer) => ({ computerId: computer.computerId, name: computer.name, client: store.clientFor(computer.computerId),
+        connection: connectionDetail(computer),
         running: computer.nodesStatus === "ready" ? Object.values(computer.nodes).filter((node) => node.state === "live" || node.state === "starting").length : null }))}
       loadProjects={loadProjects}
       onStarted={(node, computerId) => {
@@ -177,13 +180,13 @@ function AgentsPageAction({ tab, canLaunch, allRead, onMarkAllRead, onNewAgent, 
   onNewRace(): void;
 }) {
   const reasonId = useId();
-  if (tab === "rabbits" || tab === "board") return null;
+  if (tab === "rabbits") return null;
   if (tab === "activity") {
     return allRead ? null : <Button tone="studio" variant="ghost" size="sm"
       onClick={onMarkAllRead}><CheckCheck aria-hidden size={14} />Mark all read</Button>;
   }
   if (!canLaunch) {
-    if (tab !== "running") return null;
+    if (tab !== "running" && tab !== "board") return null;
     const reason = "Connect a computer to start an agent.";
     return <Tooltip tone="studio" position="left" content={<span id={reasonId}>{reason}</span>} tabIndex={0} role="group"
       aria-label="New agent" aria-describedby={reasonId}>
@@ -192,7 +195,7 @@ function AgentsPageAction({ tab, canLaunch, allRead, onMarkAllRead, onNewAgent, 
       </Button>
     </Tooltip>;
   }
-  return tab === "running"
+  return tab === "running" || tab === "board"
     ? <Button tone="studio" data-testid="new-agent" onClick={onNewAgent}><Plus aria-hidden size={14} />New agent</Button>
     : <Button tone="studio" data-testid="new-race" onClick={onNewRace}>Race</Button>;
 }

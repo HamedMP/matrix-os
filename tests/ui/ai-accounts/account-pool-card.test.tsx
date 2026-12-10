@@ -2,6 +2,8 @@
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { providerPoolObservations } from "../../../packages/ui/src/ai-accounts/provider-observations.js";
+import { snapshot as fundedSnapshot } from "../provider-managed-credit-fixture.js";
 import type { AccountPool, AccountPoolUpdate } from "@matrix-os/contracts/ai-accounts";
 import { AccountPoolCard, POOL_UNDO_MS } from "../../../packages/ui/src/ai-accounts/AccountPoolCard.js";
 import { createAccountPoolClient, PoolConflictError, type AccountPoolClient } from "../../../packages/ui/src/ai-accounts/pool-client.js";
@@ -48,9 +50,9 @@ describe("AccountPoolCard", () => {
     expect(within(rows[1]!).queryByRole("button", { name: "Reorder personal-max" })).toBeNull();
     expect(within(rows[0]!).getByRole("button", { name: "Reorder key-a" })).toBeTruthy();
     expect(screen.queryByRole("tablist", { name: "Harness" })).toBeNull();
-    const shared = screen.getByRole("switch", { name: "Shared team workers use team keys only." });
-    expect(shared.getAttribute("aria-checked")).toBe("true");
-    expect(shared.hasAttribute("disabled")).toBe(true);
+    // Lead 34.11: Figma's Behavior card has three switches; the fixed team-keys rule is a note, not a fourth switch.
+    expect(screen.queryByRole("switch", { name: /Shared team workers/ })).toBeNull();
+    expect(screen.getByText("Shared team workers always use team keys, never personal subscriptions.")).toBeTruthy();
   });
 
   it("shows measured account windows and saves the limit rule for the selected harness", async () => {
@@ -129,6 +131,45 @@ describe("AccountPoolCard", () => {
     expect(within(screen.getByRole("list", { name: "Fallback order" })).queryByRole("switch")).toBeNull();
   });
 
+  // Orchestrator 34.11: the harness is a compact picker on the heading's harness name, not a tab row.
+  it("switches harness from the picker on the heading", async () => {
+    const api = client();
+    render(<AccountPoolCard client={api} />);
+    const picker = await screen.findByRole("button", { name: "Harness: Claude Code" });
+    expect(picker.closest("h3")?.textContent).toContain("Account pool · Claude Code");
+    expect(screen.queryByRole("tablist")).toBeNull();
+    fireEvent.keyDown(picker, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Codex" }));
+    expect(await screen.findByRole("button", { name: "Harness: Codex" })).toBeTruthy();
+    await vi.waitFor(() => expect(api.get).toHaveBeenCalledWith("codex", expect.anything()));
+  });
+
+  // Figma 34.11 "Reset now" (WS-15 contract): shown only while the pool read carries a local observedLimit for the
+  // member; it calls resetLimit(member.id, observedLimit.id) and re-reads the pool, on success or conflict.
+  it("names the account after a failed reset and clears the error after a successful retry", async () => {
+    const limited = () => {
+      const value = pool(3, ["key-a", "key-b"]);
+      (value.members[0] as typeof value.members[0] & { observedLimit?: unknown }).observedLimit =
+        { id: "obs-1", observedAt: new Date().toISOString(), cooldownUntil: new Date(Date.now() + 3_600_000).toISOString() };
+      return value;
+    };
+    const resetLimit = vi.fn(async () => ({ memberId: id(1), observationId: "obs-1", resetAt: new Date().toISOString() }));
+    resetLimit.mockRejectedValueOnce(new Error("pool unavailable"));
+    const api = Object.assign(client({ get: vi.fn().mockResolvedValueOnce(limited()).mockResolvedValueOnce(limited())
+      .mockResolvedValue(pool(4, ["key-a", "key-b"])) }), { resetLimit });
+    render(<AccountPoolCard client={api} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Reset now: key-a" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn't reset key-a. Try again.");
+    const retry = screen.getByRole("button", { name: "Reset now: key-a" });
+    await vi.waitFor(() => expect((retry as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(retry);
+    await vi.waitFor(() => expect(resetLimit).toHaveBeenLastCalledWith(id(1), "obs-1"));
+    await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Reset now: key-a" })).toBeNull());
+    expect(resetLimit).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Reset now: key-b/ })).toBeNull();
+  });
+
   it("adds Matrix AI credit from the candidates", async () => {
     const api = client();
     render(<AccountPoolCard client={api} />);
@@ -137,6 +178,23 @@ describe("AccountPoolCard", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "Matrix AI credit" }));
     await act(async () => undefined);
     expect(api.updates[0]!.members.map((m) => m.accountRef)).toEqual(["key-a", "personal-max", "matrix-ai-credit"]);
+  });
+
+  // Lead 34.11: the credit row's subline names its funding instead of repeating "Matrix AI credit".
+  it("labels a Matrix AI credit row and explains when its daily spending period starts", async () => {
+    const credit = pool(3, ["key-a"]);
+    credit.members.push({ ...credit.members[0]!, id: id(2), accountRef: "matrix-ai-credit", label: "Matrix AI credit", provider: "matrix", kind: "matrix_credit", position: 1 });
+    const now = Date.now();
+    const data = fundedSnapshot();
+    Object.assign(data.accessSources[0]!.usage, { spentTodayMicrousd: 12_000_000, asOf: new Date(now).toISOString() });
+    render(<AccountPoolCard client={client({ get: vi.fn(async () => credit) })}
+      observations={providerPoolObservations(data, now)} />);
+    const rows = within(await screen.findByRole("list", { name: "Fallback order" })).getAllByRole("listitem");
+    expect(rows[1]!.querySelector("strong")?.textContent).toBe("Matrix AI credit");
+    expect(rows[1]!.querySelector("small")?.textContent).toBe("Prepaid credit");
+    expect(within(rows[1]!).getByText("$12.00 today")).toBeTruthy();
+    fireEvent.focus(within(rows[1]!).getByRole("button", { name: "About Matrix AI credit usage" }));
+    expect((await screen.findByRole("tooltip")).textContent).toBe("Since 00:00 UTC");
   });
 });
 

@@ -28,7 +28,13 @@ function interval(everyMs: number): string {
  * "sentence" reads in Simple mode (31.2: "Every Monday at 09:30"). Both read the one shared trigger.
  * Anything this can't phrase safely says "Custom schedule" instead of showing cron syntax.
  */
-export function describeTrigger(trigger: ScheduleTrigger, style: "compact" | "sentence"): string {
+/** "UTC", "New York": the zone named after the time when it differs from the viewer's. */
+function zoneSuffix(tz: string, viewerZone: string | undefined): string {
+  if (!viewerZone || tz === viewerZone) return "";
+  return ` ${tz === "UTC" || tz === "Etc/UTC" ? "UTC" : (tz.split("/").pop() ?? tz).replaceAll("_", " ")}`;
+}
+
+export function describeTrigger(trigger: ScheduleTrigger, style: "compact" | "sentence", viewerZone?: string): string {
   if (trigger.kind === "event") return trigger.description;
   if (trigger.kind === "interval") return interval(trigger.everyMs);
   if (trigger.kind === "once") {
@@ -37,7 +43,7 @@ export function describeTrigger(trigger: ScheduleTrigger, style: "compact" | "se
   const [minute, hour, dayOfMonth, month, weekday] = trigger.expr.trim().split(/\s+/);
   const days = dayOfMonth === "*" && month === "*" ? parseDays(weekday!) : null;
   if (!days || !/^\d{1,2}$/.test(minute!) || !/^\d{1,2}$/.test(hour!)) return "Custom schedule";
-  const clock = `${hour!.padStart(2, "0")}:${minute!.padStart(2, "0")}`;
+  const clock = `${hour!.padStart(2, "0")}:${minute!.padStart(2, "0")}${zoneSuffix(trigger.tz, viewerZone)}`;
   if (style === "compact") {
     const when = days.kind === "every" ? "Every day" : days.kind === "weekdays" ? "Weekdays" : DAY_PLURAL[days.day];
     return `${when} ${clock}`;

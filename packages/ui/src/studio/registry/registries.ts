@@ -162,9 +162,29 @@ export const ROW_MENU_GROUPS = ["open", "place", "share", "edit", "destructive"]
 export type RowMenuGroup = (typeof ROW_MENU_GROUPS)[number];
 export type SidebarRowKind = "computer" | "project" | "workspace" | "session" | "chat" | "app" | "rabbit" | "brain" | "team";
 
-export interface RowMenuContext { rowKind: SidebarRowKind; id: string; computerId?: string; projectId?: string; ref?: StudioTabRef }
+export interface RowMenuContext {
+  rowKind: SidebarRowKind;
+  id: string;
+  computerId?: string;
+  projectId?: string;
+  ref?: StudioTabRef;
+  /** Chat rows: the chat is in the sidebar's Pinned section (Pin vs Unpin). */
+  pinned?: boolean;
+}
 
-export interface SidebarRowMenuItem extends Flagged {
+/** One entry of a row submenu, e.g. a project under "Move to project ›" (L10.1). */
+export interface SidebarRowMenuChild {
+  id: string;
+  label: string;
+  icon?: LucideIcon;
+  disabled?: boolean;
+  run: (ctx: RowMenuContext) => void;
+}
+
+/** A submenu shows at most this many children. */
+export const ROW_MENU_MAX_CHILDREN = 50;
+
+interface SidebarRowMenuItemBase extends Flagged {
   id: string;
   rowKinds: readonly SidebarRowKind[];
   group: RowMenuGroup;
@@ -173,8 +193,19 @@ export interface SidebarRowMenuItem extends Flagged {
   shortcut?: string;
   /** Hide for some rows (e.g. archive on a project without a server). */
   when?: (ctx: RowMenuContext) => boolean;
-  run: (ctx: RowMenuContext) => void;
+  /** Shown but greyed for some rows (e.g. busy). */
+  disabled?: (ctx: RowMenuContext) => boolean;
+  /** Red. Omitted: red when the group is "destructive" (Archive sets false; Delete true). */
+  destructive?: boolean;
+  /** Within its group, lower first; equal orders keep registration order. Default 100. */
+  order?: number;
 }
+
+/** A row menu entry: an action (`run`), or a submenu (`children`, computed when the menu opens). */
+export type SidebarRowMenuItem = SidebarRowMenuItemBase & (
+  | { run: (ctx: RowMenuContext) => void; children?: undefined }
+  | { children: (ctx: RowMenuContext) => readonly SidebarRowMenuChild[]; run?: undefined }
+);
 export const sidebarRowMenus = createRegistry<SidebarRowMenuItem>("row-menus");
 export const registerSidebarRowMenu = (item: SidebarRowMenuItem) => sidebarRowMenus.register(item);
 
@@ -208,5 +239,7 @@ export interface RowMenuSection { group: RowMenuGroup; items: SidebarRowMenuItem
 /** Builds a row menu in L10.6 order: open, place, share, edit, then destructive below a line. */
 export function buildRowMenu(ctx: RowMenuContext, entries: readonly SidebarRowMenuItem[], isFlagOn: (flag: string) => boolean): RowMenuSection[] {
   const items = visibleEntries(entries, isFlagOn).filter((item) => item.rowKinds.includes(ctx.rowKind) && (!item.when || item.when(ctx)));
-  return ROW_MENU_GROUPS.map((group) => ({ group, items: items.filter((item) => item.group === group) })).filter((section) => section.items.length > 0);
+  // Array sort is stable, so equal orders keep registration order.
+  return ROW_MENU_GROUPS.map((group) => ({ group, items: items.filter((item) => item.group === group).sort((a, b) => (a.order ?? 100) - (b.order ?? 100)) }))
+    .filter((section) => section.items.length > 0);
 }

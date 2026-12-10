@@ -14,6 +14,8 @@ export interface UserRuntimeComputerRecord {
   provisioningClass: UserMachineProvisioningClass;
   status: string;
   imageVersion: string | null;
+  /** Present only for clients that requested hosted placement. */
+  location?: string | null;
   /** Spec 2707: owned machines report liveness and their tunnel origin here. */
   lastSeenAt?: string | null;
   privateAddress?: string | null;
@@ -26,13 +28,13 @@ export async function listUserRuntimeComputersByClerkId(
   clerkUserId: string,
   limit: number,
   selectedRuntimeSlot?: string,
-  options: { includeOwned?: boolean } = {},
+  options: { includeOwned?: boolean; includeHostedRegion?: boolean } = {},
 ): Promise<UserRuntimeComputerRecord[]> {
   await db.ready;
   const boundedLimit = Math.max(1, Math.min(limit, 21));
   let query = db.executor
     .selectFrom('user_machines')
-    .select(['handle', 'runtime_slot', 'provisioning_class', 'status', 'image_version', 'last_seen_at', 'private_address'])
+    .select(['handle', 'runtime_slot', 'provisioning_class', 'status', 'location', 'image_version', 'last_seen_at', 'private_address'])
     // Spec 2707 G2: owned rows carry the owner-given name from their link row.
     .select((eb) => eb.selectFrom('owned_machine_links')
       .select('owned_machine_links.display_name')
@@ -62,6 +64,7 @@ export async function listUserRuntimeComputersByClerkId(
     provisioningClass: UserMachineProvisioningClassSchema.parse(row.provisioning_class),
     status: row.status,
     imageVersion: row.image_version,
+    ...(options.includeHostedRegion ? { location: row.location } : {}),
     ...(row.provisioning_class === 'owned'
       ? { lastSeenAt: row.last_seen_at, privateAddress: row.private_address, displayName: row.display_name ?? null }
       : {}),

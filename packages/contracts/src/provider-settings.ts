@@ -154,6 +154,7 @@ export type ProviderAllowanceWindow = z.infer<typeof ProviderAllowanceWindowSche
 export const ProviderUsageSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("managed_credit"),
+    spentTodayMicrousd: MicrousdSchema.optional(),
     authority: z.literal("matrix_ledger"),
     state: UsageStateSchema,
     scope: z.enum(["access_source", "owner_entitlement"]),

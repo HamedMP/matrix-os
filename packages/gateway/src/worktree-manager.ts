@@ -138,6 +138,19 @@ async function pathEntryExists(path: string): Promise<boolean> {
   }
 }
 
+/** Create each managed directory only after its parent is known to be a real directory. */
+async function prepareTaskParent(home: string, slug: string): Promise<boolean> {
+  for (const dir of [join(home, "worktrees"), join(home, "worktrees", slug)]) {
+    try {
+      await mkdir(dir);
+    } catch (error: unknown) {
+      if (!isErrnoCode(error, "EEXIST")) throw error;
+    }
+    if (!(await lstat(dir)).isDirectory()) return false;
+  }
+  return true;
+}
+
 async function gitRefExists(runCommand: CommandRunner, cwd: string, ref: string): Promise<boolean> {
   try {
     await runCommand("git", ["rev-parse", "--verify", "--quiet", ref], {
@@ -370,6 +383,8 @@ export function createWorktreeManager(options: {
       ownerScope?: OwnerScope;
       branch?: string;
       createBranch?: boolean;
+      /** Isolated task checkout: bind to the admitted project and never adopt an unrelated branch. */
+      taskProjectId?: string;
       baseRef?: string;
       pr?: number;
     }): Promise<{ ok: true; status: 201 | 200; worktree: WorktreeRecord } | Failure> {
@@ -395,6 +410,12 @@ export function createWorktreeManager(options: {
           return failure(404, "not_found", "Project was not found");
         }
 
+        if (input.taskProjectId && (project.id !== input.taskProjectId || !project.worktreePerTask || project.archivedAt || project.deletingAt)) {
+          return failure(409, "project_changed", "Project configuration changed");
+        }
+        if (input.taskProjectId && !await prepareTaskParent(homePath, input.projectSlug)) {
+          return failure(409, "worktree_path_conflict", "Task checkout directory is unavailable");
+        }
         const source = typeof input.pr === "number" ? `pull/${input.pr}/head` : input.branch!;
         const id = worktreeId(input.projectSlug, source);
         const path = managedWorktreePath(homePath, input.projectSlug, id);
@@ -415,7 +436,10 @@ export function createWorktreeManager(options: {
             });
           }
           let addArgs = ["worktree", "add", "--", path, currentBranch];
-          if (input.branch && input.createBranch) {
+          if (input.taskProjectId) {
+            // Git refuses an existing branch atomically. Only a recorded checkout above is a valid retry.
+            addArgs = ["worktree", "add", "-b", currentBranch, "--", path, "HEAD"];
+          } else if (input.branch && input.createBranch) {
             const branchExists = await gitRefExists(runCommand, project.localPath, `refs/heads/${currentBranch}`);
             if (!branchExists) {
               const remoteRef = `refs/remotes/origin/${currentBranch}`;

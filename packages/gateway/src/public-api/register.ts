@@ -1,3 +1,4 @@
+import { bindPlacementReader } from "./placement-reader.js";
 import type { TerminalEventHub } from "../terminal-agent/events.js";
 import { registerTerminalEventsSource } from "./terminal-events-source.js";
 import type { Hono } from "hono";
@@ -88,6 +89,7 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
     return audit;
   };
   const handle = createPublicApiRoutes({
+    bindPlacements: (request, caller, operation) => bindPlacementReader(deps.env, request, caller, operation, deps.fetch),
     dispatch, gate, resolveOwner: createAppOsOwnerResolver(deps.env), auditLog,
     runtimeSlot: deps.env.MATRIX_RUNTIME_SLOT || "primary",
     ownerIds: tokenOwnerIds(deps.env),

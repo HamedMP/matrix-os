@@ -230,6 +230,11 @@ export const ComputeNodeHostHeartbeatSchema = z.discriminatedUnion("state", [
 ]);
 export type ComputeNodeHostHeartbeat = z.infer<typeof ComputeNodeHostHeartbeatSchema>;
 
+/** Printable ASCII: the node strips everything else before sending (matrix-node machine.rs). */
+export const ComputeNodeOsLabelSchema = z.string().regex(/^[\x21-\x7e](?:[\x20-\x7e]{0,46}[\x21-\x7e])?$/);
+export const ComputeNodeMachineTypeSchema = z.enum(["laptop", "desktop", "server", "virtual"]);
+export type ComputeNodeMachineType = z.infer<typeof ComputeNodeMachineTypeSchema>;
+
 export const ComputeNodeHeartbeatRequestSchema = z.object({
   /** Running herdr-core observed by node upkeep. Older nodes and unavailable engines omit it. */
   engineVersion: ComputeNodeAgentVersionSchema.optional(),
@@ -240,6 +245,10 @@ export const ComputeNodeHeartbeatRequestSchema = z.object({
   host: ComputeNodeHostHeartbeatSchema.optional(),
   /** Present when the smallest agent footprints were dropped to fit the body limit. */
   agentFootprintsTruncated: z.literal(true).optional(),
+  /** What the owner would call the system: "Ubuntu 24.04", "macOS 15.2". Older nodes omit it. */
+  osLabel: ComputeNodeOsLabelSchema.optional(),
+  /** Left out when the machine does not say (a single-board computer, WSL). */
+  machineType: ComputeNodeMachineTypeSchema.optional(),
 });
 export type ComputeNodeHeartbeatRequest = z.infer<typeof ComputeNodeHeartbeatRequestSchema>;
 

@@ -120,6 +120,7 @@ export function fixtureFleet(now: Clock, story: MissionStory): FleetSnapshot {
         : { computerId: "computer:build-server", name: "build-server", state: "busy", cpuPct: 71, ramPct: 66, lastSeenAt: minutesAgo(now, 0), queuedCount: 0, saturatedSince: null },
       { computerId: "computer:kiki-staging", name: "kiki-staging", state: "offline", cpuPct: null, ramPct: null, lastSeenAt: minutesAgo(now, 12), queuedCount: 0, saturatedSince: null },
     ],
+    accountsSource: "ok",
     accounts: [
       { accountId: "acct-claude-max", harness: "claude", label: "Claude · Max · personal", level: hot ? "critical" : "ok", fiveHourPct: hot ? 92 : 35, weeklyPct: 71, resetsAt: minutesAgo(now, -48), weeklyResetsAt: "2026-12-10T09:00:00.000Z", agentCount: 3, runOutEstimate: "runs out in about 40 min", observedAt: minutesAgo(now, 1), stale: false },
       { accountId: "acct-claude-team", harness: "claude", label: "Claude · Team seat", level: "ok", fiveHourPct: 22, weeklyPct: 30, resetsAt: minutesAgo(now, -180), weeklyResetsAt: "2026-12-14T09:00:00.000Z", agentCount: 1, runOutEstimate: null, observedAt: minutesAgo(now, 1), stale: false },

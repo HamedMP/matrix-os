@@ -1,7 +1,7 @@
 import { cloneElement, isValidElement, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import * as ContextMenuPrimitive from "@radix-ui/react-context-menu";
 import * as DropdownPrimitive from "@radix-ui/react-dropdown-menu";
-import type { LucideIcon } from "lucide-react";
+import { ChevronRight, type LucideIcon } from "lucide-react";
 import { formatShortcut } from "../primitives/primitive-model.js";
 
 export interface MenuEntry {
@@ -12,37 +12,76 @@ export interface MenuEntry {
   destructive?: boolean;
   disabled?: boolean;
   onSelect: () => void;
+  /** A submenu (L10.1 "Move to project ›"): → opens it, ← closes it; `onSelect` is not used. */
+  children?: readonly MenuEntry[];
 }
 
 export interface MenuSection { id: string; label?: string; items: readonly MenuEntry[] }
 
-type ItemComponent = typeof ContextMenuPrimitive.Item | typeof DropdownPrimitive.Item;
-
-function MenuItems({ sections, Item, Separator, Label }: {
-  sections: readonly MenuSection[];
-  Item: ItemComponent;
+/** The Radix parts one menu kind renders with; context and dropdown menus share the markup. */
+interface MenuKit {
+  Item: typeof ContextMenuPrimitive.Item | typeof DropdownPrimitive.Item;
   Separator: typeof ContextMenuPrimitive.Separator | typeof DropdownPrimitive.Separator;
   Label: typeof ContextMenuPrimitive.Label | typeof DropdownPrimitive.Label;
-}) {
+  Sub: typeof ContextMenuPrimitive.Sub | typeof DropdownPrimitive.Sub;
+  SubTrigger: typeof ContextMenuPrimitive.SubTrigger | typeof DropdownPrimitive.SubTrigger;
+  SubContent: typeof ContextMenuPrimitive.SubContent | typeof DropdownPrimitive.SubContent;
+  Portal: typeof ContextMenuPrimitive.Portal | typeof DropdownPrimitive.Portal;
+}
+
+const CONTEXT_KIT: MenuKit = {
+  Item: ContextMenuPrimitive.Item, Separator: ContextMenuPrimitive.Separator, Label: ContextMenuPrimitive.Label,
+  Sub: ContextMenuPrimitive.Sub, SubTrigger: ContextMenuPrimitive.SubTrigger, SubContent: ContextMenuPrimitive.SubContent, Portal: ContextMenuPrimitive.Portal,
+};
+const DROPDOWN_KIT: MenuKit = {
+  Item: DropdownPrimitive.Item, Separator: DropdownPrimitive.Separator, Label: DropdownPrimitive.Label,
+  Sub: DropdownPrimitive.Sub, SubTrigger: DropdownPrimitive.SubTrigger, SubContent: DropdownPrimitive.SubContent, Portal: DropdownPrimitive.Portal,
+};
+
+function EntryBody({ item }: { item: MenuEntry }) {
+  return (
+    <>
+      {item.icon ? <item.icon aria-hidden strokeWidth={1.75} /> : null}
+      <span className="st-menu-item-label">{item.label}</span>
+      {item.shortcut ? <span className="st-menu-item-shortcut">{formatShortcut(item.shortcut)}</span> : null}
+    </>
+  );
+}
+
+function MenuEntryItem({ item, kit, container }: { item: MenuEntry; kit: MenuKit; container?: HTMLElement | null }) {
+  const { Item, Sub, SubTrigger, SubContent, Portal } = kit;
+  const destructive = item.destructive ? "true" : undefined;
+  if (!item.children) {
+    return (
+      <Item className="st-menu-item" data-destructive={destructive} disabled={item.disabled} onSelect={() => item.onSelect()}>
+        <EntryBody item={item} />
+      </Item>
+    );
+  }
+  return (
+    <Sub>
+      <SubTrigger className="st-menu-item" data-destructive={destructive} disabled={item.disabled}>
+        <EntryBody item={item} />
+        <ChevronRight aria-hidden strokeWidth={1.75} className="st-menu-item-chevron" />
+      </SubTrigger>
+      <Portal container={container ?? undefined}>
+        <SubContent className="st-root st-menu" sideOffset={2} collisionPadding={8}>
+          {item.children.map((child) => <MenuEntryItem key={child.id} item={child} kit={kit} container={container} />)}
+        </SubContent>
+      </Portal>
+    </Sub>
+  );
+}
+
+function MenuItems({ sections, kit, container }: { sections: readonly MenuSection[]; kit: MenuKit; container?: HTMLElement | null }) {
+  const { Separator, Label } = kit;
   return (
     <>
       {sections.map((section, index) => (
         <div key={section.id} role="none">
           {index > 0 ? <Separator className="st-menu-separator" /> : null}
           {section.label ? <Label className="st-menu-label">{section.label}</Label> : null}
-          {section.items.map((item) => (
-            <Item
-              key={item.id}
-              className="st-menu-item"
-              data-destructive={item.destructive ? "true" : undefined}
-              disabled={item.disabled}
-              onSelect={() => item.onSelect()}
-            >
-              {item.icon ? <item.icon aria-hidden strokeWidth={1.75} /> : null}
-              <span className="st-menu-item-label">{item.label}</span>
-              {item.shortcut ? <span className="st-menu-item-shortcut">{formatShortcut(item.shortcut)}</span> : null}
-            </Item>
-          ))}
+          {section.items.map((item) => <MenuEntryItem key={item.id} item={item} kit={kit} container={container} />)}
         </div>
       ))}
     </>
@@ -81,7 +120,7 @@ export function ContextMenu({ sections, children, label }: ContextMenuProps) {
       <ContextMenuPrimitive.Trigger asChild>{child}</ContextMenuPrimitive.Trigger>
       <ContextMenuPrimitive.Portal>
         <ContextMenuPrimitive.Content className="st-root st-menu" aria-label={label} collisionPadding={8}>
-          <MenuItems sections={sections} Item={ContextMenuPrimitive.Item} Separator={ContextMenuPrimitive.Separator} Label={ContextMenuPrimitive.Label} />
+          <MenuItems sections={sections} kit={CONTEXT_KIT} />
         </ContextMenuPrimitive.Content>
       </ContextMenuPrimitive.Portal>
     </ContextMenuPrimitive.Root>
@@ -107,7 +146,7 @@ export function Menu({ sections, trigger, label, align = "start", open, onOpenCh
       <DropdownPrimitive.Trigger asChild>{trigger}</DropdownPrimitive.Trigger>
       <DropdownPrimitive.Portal container={container ?? undefined}>
         <DropdownPrimitive.Content className="st-root st-menu" aria-label={label} align={align} sideOffset={4} collisionPadding={8}>
-          <MenuItems sections={sections} Item={DropdownPrimitive.Item} Separator={DropdownPrimitive.Separator} Label={DropdownPrimitive.Label} />
+          <MenuItems sections={sections} kit={DROPDOWN_KIT} container={container} />
         </DropdownPrimitive.Content>
       </DropdownPrimitive.Portal>
     </DropdownPrimitive.Root>

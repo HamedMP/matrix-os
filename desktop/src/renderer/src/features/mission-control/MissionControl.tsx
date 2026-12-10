@@ -11,6 +11,7 @@ import Composer from "../threads/Composer";
 import CommandPalette from "../palette/CommandPalette";
 import CreateProjectDialog from "../board/CreateProjectDialog";
 import { StudioNewProject } from "../board/StudioNewProject";
+import { closeStudioNewProject, useStudioNewProjectTarget } from "../board/studio-new-project-target";
 import { useStudioShell } from "../../stores/studio/studio-shell";
 import QuickOpen from "../files/QuickOpen";
 import { useGlobalShortcuts } from "./shortcuts";
@@ -40,6 +41,7 @@ export default function MissionControl() {
   const createProjectOpen = useUi((s) => s.createProjectOpen);
   const setCreateProjectOpen = useUi((s) => s.setCreateProjectOpen);
   const studioActive = useStudioShell((s) => s.active);
+  const newProjectTarget = useStudioNewProjectTarget((s) => s.target);
   const rendererOverlayOpen = useUi(
     (s) =>
       s.paletteOpen ||
@@ -168,7 +170,7 @@ export default function MissionControl() {
       <RemoteTerminalAttention />
       {studioActive ? (
         // Studio's New project (Figma L5.1/L5.2) over the same submit path; Desktop and Canvas keep their dialog.
-        createProjectOpen ? <StudioNewProject onProjectReady={moveChatToCreatedProject} onClose={() => setCreateProjectOpen(false)} /> : null
+        createProjectOpen ? <StudioNewProject target={newProjectTarget} onProjectReady={moveChatToCreatedProject} onClose={closeStudioNewProject} /> : null
       ) : (
         <CreateProjectDialog onProjectReady={moveChatToCreatedProject} open={createProjectOpen} onClose={() => setCreateProjectOpen(false)} />
       )}

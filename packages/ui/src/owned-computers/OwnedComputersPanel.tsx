@@ -2,7 +2,7 @@
 import type { OwnedComputerSummary } from "@matrix-os/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "../Button";
-import { ChevronRight, Crown, Plus, RefreshCw, Server } from "lucide-react";
+import { ChevronRight, Ellipsis, Plus, Server } from "lucide-react";
 import { IconButton } from "../studio/primitives/IconButton";
 import { ComputerStatusPill, type ComputerStatus } from "./ComputerStatusPill";
 import { ComputerDetailView, RemoveComputerDialog } from "./ComputerDetailView";
@@ -44,19 +44,22 @@ export interface OwnedComputersPanelProps {
   trailingRows?: readonly ReactNode[];
   /** Opens matrix-node pairing; with it, Add becomes a menu (install Matrix / pair a node). */
   onPairNode?: () => void;
+  /** Each loaded owned list, e.g. for the 3g.8 Defaults computer choices. */
+  onLoaded?: (computers: readonly OwnedComputerSummary[]) => void;
 }
 
 export function OwnedComputersPanel(props: OwnedComputersPanelProps) {
   return <OwnedComputersContent key={props.scope} transport={props.transport} onChanged={props.onChanged} leadingRow={props.leadingRow}
-    trailingRows={props.trailingRows} onPairNode={props.onPairNode} />;
+    trailingRows={props.trailingRows} onPairNode={props.onPairNode} onLoaded={props.onLoaded} />;
 }
 
 function logFailure(operation: OwnedComputersFailure, error: unknown) {
   console.warn(`[owned-computers] ${operation} failed`, error instanceof Error ? error.name : "UnknownError");
 }
 
-function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows = [], onPairNode }: {
+function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows = [], onPairNode, onLoaded }: {
   transport: OwnedComputersTransport; onChanged?: () => void; leadingRow?: ReactNode; trailingRows?: readonly ReactNode[]; onPairNode?: () => void;
+  onLoaded?: (computers: readonly OwnedComputerSummary[]) => void;
 }) {
   // The host's own rows (Main computer, paired nodes) stay listed whatever the owned-computers read does.
   const hostRows = leadingRow || trailingRows.length > 0
@@ -71,6 +74,8 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
   // Figma 3g.8 row chevron: the open computer's view replaces the list; Rename and Remove live there.
   const [openId, setOpenId] = useState<string | null>(null);
   const [showHost, setShowHost] = useState(false);
+  const loadedList = state.status === "ready" ? state.list.computers : null;
+  useEffect(() => { if (loadedList) onLoaded?.(loadedList); }, [loadedList, onLoaded]);
   const [showInstall, setShowInstall] = useState(false);
   // List loads never race changes: a load is applied only if no change was in
   // flight or started while it ran. A discarded load is retried once all
@@ -197,15 +202,62 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
     }
   }
 
+  const retryLoad = () => { setState({ status: "loading" }); load("initial"); };
+  /** Figma 3g.8 header: "Your computers", one quiet overflow menu and the outline Add computer. */
+  const head = ({ atLimit, owned }: { atLimit: boolean; owned: OwnedComputerSummary[] | null }) => (
+    <div className="mx-computers__head">
+      <div className="min-w-0">
+        <h3>Your computers</h3>
+      </div>
+      <div className="mx-computers__actions">
+        {/* Choosing a host needs the owned list; without it the menu only refreshes. */}
+        <Menu label="More computer actions" align="end" trigger={<IconButton icon={Ellipsis} label="More computer actions" />}
+          sections={[{ id: "more", items: [
+            ...(owned ? [{ id: "host", label: "Choose host computer", onSelect: () => setShowHost(true) }] : []),
+            { id: "refresh", label: "Refresh", onSelect: () => (owned ? load("background") : retryLoad()) },
+          ] }]} />
+        {onPairNode ? (
+          // Pairing a node is not counted against the owned-computer limit, so Add stays open at the limit.
+          <Menu label="Add computer" align="end" trigger={
+            <Button tone="studio" variant="outline" size="sm"><Plus aria-hidden size={12} />Add computer</Button>
+          } sections={[{ id: "add", items: [
+            { id: "install", label: "Install on a computer", disabled: atLimit, onSelect: () => setShowInstall(true) },
+            { id: "pair", label: "Pair with matrix-node", onSelect: onPairNode },
+          ] }]} />
+        ) : (owned?.length ?? 0) > 0 || trailingRows.length > 0 || leadingRow ? (
+          <Button
+            tone="studio"
+            variant="outline"
+            size="sm"
+            disabled={atLimit}
+            aria-describedby={atLimit ? "owned-computers-limit" : undefined}
+            onClick={() => setShowInstall((value) => !value)}
+          >
+            <Plus aria-hidden size={12} />Add computer
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+
   if (state.status === "loading") {
     return <section aria-label="Your own computers" aria-busy="true" className="py-4 text-sm opacity-70">Loading your computers…</section>;
   }
   if (state.status === "error") {
     return (
-      <section aria-label="Your own computers" className="flex flex-col items-start gap-3 py-4">
-        {hostRows}
-        <p role="alert" className="text-sm">{OWNED_COMPUTERS_FAILURE_COPY.load}</p>
-        <Button variant="secondary" size="sm" onClick={() => { setState({ status: "loading" }); load("initial"); }}>Try again</Button>
+      // Lead 3g.8 (QA 78d7d1c4ae): the loaded layout stays (header with its actions, full-width card of the host's
+      // rows); the failure is a row inside the card.
+      <section aria-label="Your own computers" className="mx-computers">
+        {head({ atLimit: false, owned: null })}
+        {showInstall ? <InstallSteps /> : null}
+        <ul className="mx-settings-card mx-computers__list" aria-label="Connected computers">
+          {leadingRow}
+          {trailingRows}
+          <li className="mx-computers__row mx-computers__load-failure">
+            <p role="alert" className="text-sm">{OWNED_COMPUTERS_FAILURE_COPY.load}</p>
+            <Button tone="studio" variant="outline" size="sm" onClick={retryLoad}>Try again</Button>
+          </li>
+        </ul>
       </section>
     );
   }
@@ -250,36 +302,7 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
   return (
     // Figma 3g.8 `3049:12637`: one "Your computers" card of compact rows; Add is the one outline action.
     <section aria-label="Your own computers" className="mx-computers">
-      <div className="mx-computers__head">
-        <div className="min-w-0">
-          <h3>Your computers</h3>
-        </div>
-        <div className="mx-computers__actions">
-          {/* Figma 3g.8 shows only Add; host choice and refresh stay one quiet icon away. */}
-          <IconButton icon={Crown} label="Host computer" onClick={() => setShowHost(true)} />
-          <IconButton icon={RefreshCw} label="Refresh" onClick={() => load("background")} />
-          {onPairNode ? (
-            // Pairing a node is not counted against the owned-computer limit, so Add stays open at the limit.
-            <Menu label="Add computer" align="end" trigger={
-              <Button tone="studio" variant="outline" size="sm"><Plus aria-hidden size={12} />Add computer</Button>
-            } sections={[{ id: "add", items: [
-              { id: "install", label: "Install on a computer", disabled: atLimit, onSelect: () => setShowInstall(true) },
-              { id: "pair", label: "Pair with matrix-node", onSelect: onPairNode },
-            ] }]} />
-          ) : list.computers.length > 0 || trailingRows.length > 0 ? (
-            <Button
-              tone="studio"
-              variant="outline"
-              size="sm"
-              disabled={atLimit}
-              aria-describedby={atLimit ? "owned-computers-limit" : undefined}
-              onClick={() => setShowInstall((value) => !value)}
-            >
-              <Plus aria-hidden size={12} />Add computer
-            </Button>
-          ) : null}
-        </div>
-      </div>
+      {head({ atLimit, owned: list.computers })}
       {atLimit ? (
         <p id="owned-computers-limit" className="text-xs opacity-70">
           You can connect up to {list.limit} of your own computers. Remove one to add another.
@@ -290,8 +313,9 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
       {list.computers.length === 0 ? (
         <>
           {hostRows}
-          {/* Paired nodes count as computers: no "use your own computer" pitch then. */}
-          {trailingRows.length > 0 ? null : <EmptyState />}
+          {/* Any listed computer (Main computer, paired nodes) means no pitch card: Add computer covers installing
+              (Figma keeps that flow on Add a computer 87.1). The pitch is for a page with no computers at all. */}
+          {trailingRows.length > 0 || leadingRow ? null : <EmptyState />}
         </>
       ) : (
         <>

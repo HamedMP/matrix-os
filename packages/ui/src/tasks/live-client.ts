@@ -119,7 +119,7 @@ export function createLiveTaskClient(options: LiveTaskClientOptions): TaskClient
       // A start that timed out after the gateway began keeps its id, so a retry resumes it.
       const clientRequestId = pendingStarts.get(taskId) ?? requestId();
       pendingStarts.set(taskId, clientRequestId);
-      const started = StartTaskResponseSchema.parse(await gateway.startTask(slug, taskId, { kind: "chat", worktree: "new", clientRequestId }));
+      const started = StartTaskResponseSchema.parse(await gateway.startTask(slug, taskId, { kind: "chat", clientRequestId }));
       pendingStarts.delete(taskId);
       const mapped = toTask(started.task, name);
       if (!mapped) throw new Error(UNAVAILABLE);

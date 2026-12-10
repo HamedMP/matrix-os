@@ -1,4 +1,5 @@
 import { BookOpen, Camera, Check, CheckCheck, Circle, FileText, GitBranch, GitPullRequest, History, ListChecks, Loader, MessageSquare, X } from "lucide-react";
+import { studioHost } from "../studio/registry/studio-host.js";
 import type { AgentsMissionClient } from "@matrix-os/client";
 import type { GoalArchive, GoalDetail, GoalLayer } from "@matrix-os/contracts/agents-mission";
 import { Button } from "../Button.js";
@@ -149,11 +150,17 @@ function DrawerBody({ computers, client, detail, onOpenAgent, onMove, now, reloa
   const findingsByPr = (pr: number | null) => (pr === null ? 0 : findings.filter((finding) => finding.prNumber === pr).length);
   return (
     <>
+      {/* GoalPlan shows its details only while they need the owner, and keeps Pause all goals reachable (85.2). */}
       {detail.plan && !archive && <GoalPlan computers={computers} key={goal.id + ":" + goal.revision} detail={detail} client={client} reload={reload} />}
       {archive ? <ArchiveBlock client={client} archive={archive} onDone={reload} /> : null}
       {stall && stalledChild ? <StallCallout client={client} stall={stall} child={stalledChild} now={now} onOpenAgent={onOpenAgent} onMove={onMove} /> : null}
       <div className="mc-block-head"><span>Spec</span><span>{goal.specChangedAt ? `changed ${ago(goal.specChangedAt, now)}` : "—"}</span></div>
-      <div className="mc-row"><FileText aria-hidden /><span className="mc-truncate sx-mono">{goal.specPath ?? "No spec linked"}</span></div>
+      <div className="mc-row"><FileText aria-hidden />{goal.specPath ? <span className="mc-truncate sx-mono" title={goal.specPath}>{goal.specPath}</span> : <span className="mc-truncate">No spec linked</span>}
+        {/* Open only when the persisted plan proves which computer holds this exact spec (imported goals have no plan). */}
+        {goal.specPath && detail.plan?.specComputerId && detail.plan.specPath === goal.specPath && studioHost.host.openFile ? (
+          <><span className="sx-spacer" /><Button tone="studio" variant="ghost" size="sm" aria-label="Open spec"
+            onClick={() => studioHost.host.openFile?.(detail.plan!.specComputerId!, goal.specPath!)}>Open</Button></>
+        ) : null}</div>
       <div className="mc-block-head">
         <span>{goal.layersPlanned > 0 ? `Layers · ${goal.layersDone} of ${goal.layersPlanned} merged` : "Layers"}</span>
         <span>{sinceText(sources.layers.source === "github" ? "from GitHub" : "reported by agents", sources.layers.observedAt, now)}</span>
@@ -177,7 +184,6 @@ const jobStatus = {
 export interface GoalDrawerProps {
   computers?: readonly PlanComputer[];
   jobs?: readonly import("@matrix-os/contracts/agents-mission").JobComputer[];
-  onReviewJob?(input: { goalId: string; jobLabel: string }): void;
   client: AgentsMissionClient;
   goalId: string;
   onClose: () => void;
@@ -187,7 +193,7 @@ export interface GoalDrawerProps {
 }
 
 /** Board › goal opened (Figma 85.2) and its job-computer archive (85.22): every block names its source and time. */
-export function GoalDrawer({ computers, jobs, client, goalId, onClose, onOpenAgent, onMove, onReviewJob, now = new Date() }: GoalDrawerProps) {
+export function GoalDrawer({ computers, jobs, client, goalId, onClose, onOpenAgent, onMove, now = new Date() }: GoalDrawerProps) {
   const detail = useSectionResource((signal) => client.goals.get({ goalId }, { signal }), `goal:${goalId}`);
   useLiveRefresh(detail.reload, { intervalMs: 10_000, failing: detail.status === "error", busy: detail.status === "loading" });
   const goal = detail.data?.goal;
@@ -205,7 +211,6 @@ export function GoalDrawer({ computers, jobs, client, goalId, onClose, onOpenAge
       {detail.data && detail.status === "error" ? <span className="sx-meta" role="status"><Check aria-hidden size={12} /> Showing the last good copy</span> : null}
       {/* Job computers (85.21) sit after the goal's own blocks so the 85.2 header stays: title, context, stall. */}
       {jobs && jobs.length > 0 && <div role="status">{jobs.map(job => <p key={job.id} className="mc-row"><strong>{job.label}</strong> · {jobStatus[job.state]}</p>)}</div>}
-      {goal && onReviewJob && <div><Button tone="studio" size="sm" variant="outline" onClick={() => onReviewJob({ goalId, jobLabel: goal.title.slice(0, 80) })}>Review job computer…</Button></div>}
     </div>
   );
 }

@@ -7,6 +7,24 @@
 @import "../files/files.css";
 @import "../browser-app/browser-app.css";
 
+/*
+ * Shared shadcn components rendered inside Studio (Settings Budgets, Rabbits…) take Studio's surfaces: Figma's
+ * cards are white raised surfaces with Studio borders, not the Matrix theme's grey --card. Same on Web and
+ * Electron, Light and Dark (the --studio-* values follow data-studio-theme). Only while a Studio view is shown,
+ * so Desktop and Canvas keep the Matrix theme.
+ */
+[data-studio-v2][data-studio-active] {
+  --card: var(--studio-surface-raised);
+  --popover: var(--studio-surface-raised);
+  --card-foreground: var(--studio-text-primary);
+  --popover-foreground: var(--studio-text-primary);
+  --border: var(--studio-border-default);
+  --input: var(--studio-border-default);
+  --muted: var(--studio-surface-sunken);
+  --muted-foreground: var(--studio-text-muted);
+  --ring: var(--studio-ring);
+}
+
 .st-root {
   font: var(--studio-text-body);
   letter-spacing: var(--studio-text-body-tracking);

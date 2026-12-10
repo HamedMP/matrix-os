@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ExternalLink, FlaskConical, RotateCw } from "lucide-react";
 import type { CiCheck, ProjectCi, ProjectTestFailure, ProjectTestRun, ProjectTestsState } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsClient } from "./agents-client.js";
-import { checkDetail, ciUnavailableText, durationText, failureTitle, filePath, localHeader } from "./tests-ci-model.js";
+import { checkDetail, ciRerunText, ciUnavailableText, durationText, failureTitle, filePath, localHeader } from "./tests-ci-model.js";
 import { Button } from "../Button.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import { Status } from "../studio/primitives/Status.js";
@@ -97,7 +97,26 @@ function useProjectCi(api: AgentsClient | null, projectPath: string | null, key:
     const timer = setInterval(() => setTick((n) => n + 1), CI_POLL_MS);
     return () => clearInterval(timer);
   }, []);
-  return ci?.key === key ? ci.value : null;
+  return { value: ci?.key === key ? ci.value : null, refresh: () => setTick((n) => n + 1) };
+}
+
+/** 3h.3 "Rerun failed checks": one request at a time; the answer stays until the project changes. */
+function useCiRerun(api: AgentsClient | null, projectPath: string | null, key: string, onDone: () => void) {
+  const [state, setState] = useState<{ key: string; pending: boolean; text: string | null; failed: boolean } | null>(null);
+  const current = state?.key === key ? state : null;
+  async function rerun() {
+    if (!api || !projectPath || current?.pending) return;
+    setState({ key, pending: true, text: null, failed: false });
+    try {
+      const result = await api.projectTests.rerunFailedCi(projectPath);
+      setState({ key, pending: false, text: ciRerunText(result), failed: result.state !== "ok" });
+      if (result.state === "ok") onDone();
+    } catch (failure: unknown) {
+      console.warn("[agents] CI rerun failed:", failure instanceof Error ? failure.name : "unknown_error");
+      setState({ key, pending: false, text: "Couldn't rerun the checks. Try again.", failed: true });
+    }
+  }
+  return { pending: current?.pending ?? false, text: current?.text ?? null, failed: current?.failed ?? false, rerun };
 }
 
 /** One failure in the mono block (Figma 3h.3): FAIL file, › test, message, then "at file:line" opens it. */
@@ -162,7 +181,7 @@ function CheckRow({ check, now }: { check: CiCheck; now: number }) {
   </li>;
 }
 
-function CiSection({ ci }: { ci: ProjectCi | "error" | null }) {
+function CiSection({ ci, rerun }: { ci: ProjectCi | "error" | null; rerun: ReturnType<typeof useCiRerun> }) {
   if (ci === null) return <p className="agents-ci-note">Checks · reading…</p>;
   if (ci === "error") return <p className="agents-ci-note">CI is unavailable right now</p>;
   if (ci.state === "unavailable") return <p className="agents-ci-note">{ciUnavailableText(ci)}</p>;
@@ -176,6 +195,11 @@ function CiSection({ ci }: { ci: ProjectCi | "error" | null }) {
     </header>
     {ci.checks.length === 0 ? <p className="agents-ci-note">No checks reported for this pull request</p>
       : <ul className="agents-ci-rows">{ci.checks.map((check) => <CheckRow key={`${check.name}|${check.url ?? ""}|${check.startedAt ?? ""}`} check={check} now={now} />)}</ul>}
+    {rerun.text ? <p role={rerun.failed ? "alert" : "status"} className={rerun.failed ? "agents-ci-alert" : "agents-ci-note"}>{rerun.text}</p> : null}
+    {failing > 0 || rerun.pending ? <div className="agents-ci-actions">
+      <Button tone="studio" variant="outline" size="sm" disabled={rerun.pending} aria-busy={rerun.pending || undefined} onClick={() => { void rerun.rerun(); }}>
+        <RotateCw aria-hidden size={13} />{rerun.pending ? "Rerunning checks…" : "Rerun failed checks"}</Button>
+    </div> : null}
   </>;
 }
 
@@ -194,10 +218,11 @@ export function TestsCiTab({ context, client, unavailableReason = "disconnected"
   const key = `${context.computerId}|${projectPath ?? ""}`;
   const tests = useProjectTests(api, projectPath, key);
   const ci = useProjectCi(api, projectPath, key);
+  const rerun = useCiRerun(api, projectPath, key, ci.refresh);
   if (!projectPath) return <Empty title="Open a project to see its tests" text="Tests & CI follows the active tab's project." />;
   if (!api) return <Empty {...unavailableCopy[unavailableReason]} />;
   return <div className="agents-ci" data-testid="tests-ci-tab">
-    <section aria-label="CI" className="agents-ci-section"><CiSection ci={ci} /></section>
+    <section aria-label="CI" className="agents-ci-section"><CiSection ci={ci.value} rerun={rerun} /></section>
     <LocalTests tests={tests} projectPath={projectPath} openFile={context.openFile} />
   </div>;
 }

@@ -29,7 +29,7 @@ const ERROR_COPY: Record<string, string> = {
 const PROJECT_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const RADIO_STEP: Readonly<Record<string, number | undefined>> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
 
-export interface NewTaskComputer { computerId: string; name: string; client: AgentsClient | null; running: number | null }
+export interface NewTaskComputer { computerId: string; name: string; client: AgentsClient | null; running: number | null; /** "Connected · 18 ms" (Figma 5.3). */ connection?: string }
 
 /** A short agent name from the task: its first words, lowercased, joined by dashes ("dark-mode-toggle"). */
 export function taskName(task: string): string {
@@ -170,7 +170,7 @@ export function NewTaskDialog({ open, onClose, computers, initialComputerId, loa
             <span className="agents-new-task-label">Computer</span>
             <Menu label="Computer" align="start" container={menuHost} trigger={<button type="button" className="agents-new-task-select" disabled={launchable.length === 0}>
               <HardDrive aria-hidden size={16} /><span>{computer?.name ?? (launchable.length ? "Choose a computer" : "No computer can start agents")}</span>
-              <small>{computer?.running != null ? `${computer.running} ${computer.running === 1 ? "agent" : "agents"} running` : ""}</small><ChevronDown aria-hidden size={16} />
+              <small>{[computer?.connection, computer?.running != null ? `${computer.running} ${computer.running === 1 ? "agent" : "agents"} running` : null].filter(Boolean).join(" · ")}</small><ChevronDown aria-hidden size={16} />
             </button>} sections={[{ id: "computers", items: launchable.map((entry) => ({
               id: `computer:${entry.computerId}`, label: entry.name, onSelect: () => setComputerId(entry.computerId),
             })) }]} />

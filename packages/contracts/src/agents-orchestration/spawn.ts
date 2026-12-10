@@ -24,7 +24,7 @@ export const SpawnRequestSchema = z.object({
   labels: LabelsSchema.optional(),
   /** Home-relative or absolute inside the home; resolved with resolveWithinHome. */
   cwd: z.string().max(1_024).optional(),
-  projectId: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/).optional(),
+  projectId: z.string().regex(/^(?:[a-z0-9][a-z0-9-]{0,63}|proj_[A-Za-z0-9_-]{1,128})$/).optional(),
   background: z.boolean().default(true),
   lifetime: SpawnLifetimeSchema.default("outlive"),
   keep: z.boolean().default(true),

@@ -8,6 +8,12 @@ import { useIntegrations } from "../../desktop/src/renderer/src/features/integra
 import { createApiClient } from "../../desktop/src/renderer/src/lib/api";
 import type { ApiClient } from "../../desktop/src/renderer/src/lib/api";
 
+// jsdom lacks the pointer-capture and scroll APIs Radix Select calls.
+Element.prototype.scrollIntoView ??= vi.fn();
+Element.prototype.hasPointerCapture ??= vi.fn(() => false);
+Element.prototype.setPointerCapture ??= vi.fn();
+Element.prototype.releasePointerCapture ??= vi.fn();
+
 /** The section also reads the preset catalog and legacy connected apps; route those away from the server-list sequence. */
 function routeServerList(api: ApiClient, ...lists: unknown[]) {
   vi.mocked(api.get).mockImplementation(async (path: string) => {
@@ -65,7 +71,7 @@ async function expandTools(): Promise<void> {
     render(<McpServersSection />);
     fireEvent.change(screen.getByLabelText("MCP server name"), { target: { value: "Research" } });
     fireEvent.change(screen.getByLabelText("MCP server URL"), { target: { value: "https://example.com/mcp" } });
-    expect((await screen.findByRole("alert")).textContent).toContain("MCP servers are currently unavailable.");
+    expect((await screen.findByRole("alert")).textContent).toContain("MCP servers are unavailable right now.");
     expect(screen.getByRole("button", { name: "Add MCP server" }).matches(":disabled")).toBe(true);
     expect(onUnauthorized).not.toHaveBeenCalled();
     expect(useConnection.getState().status).toBe("signed-in");
@@ -87,7 +93,9 @@ async function expandTools(): Promise<void> {
     render(<McpServersSection />);
     fireEvent.change(screen.getByLabelText("MCP server name"), { target: { value: "Research" } });
     fireEvent.change(screen.getByLabelText("MCP server URL"), { target: { value: "https://mcp.acme.tools/mcp" } });
-    fireEvent.change(screen.getByLabelText("Authentication mode"), { target: { value: "none" } });
+    // Sign-in is the shared shadcn Select (lead 3g.19): open it and pick the option, as a user does.
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Authentication mode" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("option", { name: "No authentication" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Add MCP server" }).matches(":disabled")).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: "Add MCP server" }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/api/mcp-servers", {

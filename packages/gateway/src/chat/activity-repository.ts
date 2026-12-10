@@ -126,10 +126,13 @@ export async function appendRunActivities(deps: ActivityWriteDependencies,
           if (!canTransitionAgentActivity(persisted, activity)) {
             throw new ChatConflictError(chatId, Number(current.revision));
           }
+          // The row keeps the step's start; the first settled update records when it settled.
+          const settledAt = persisted.settledAt ?? (activity.status === "running" ? undefined : activity.occurredAt);
           const updated = CanonicalChatRunActivitySchema.parse({
             ...activity,
             sequence: Number(row.run_seq ?? persisted.sequence),
             occurredAt: persisted.occurredAt,
+            ...(settledAt ? { settledAt } : {}),
           });
           if (JSON.stringify(updated) === JSON.stringify(persisted)) continue;
           await keepVersionAtReply(trx, chatId, runId, activity.id, row.write_seq ?? row.run_seq);

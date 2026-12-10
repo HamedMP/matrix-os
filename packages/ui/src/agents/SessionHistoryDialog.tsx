@@ -8,6 +8,7 @@ import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
 import type { InboxOpenHandler } from "./inbox-actions.js";
 import { useAgentsInbox } from "./use-agents-inbox.js";
+import { useRunningProjects } from "./running-projects.js";
 import "./agents-page.css";
 
 interface SessionRow { node: AgentNode; computerId: string; computerName: string }
@@ -61,6 +62,11 @@ export function SessionHistoryDialog({ open, onClose, store, onOpen }: {
     return () => { live = false; };
   }, [open, computerKey, store]);
 
+  // Figma 17.8 sublines lead with the project ("matrix-os · Main computer"), read from each computer's workspaces.
+  const projectKey = open ? JSON.stringify(computers.map((computer) =>
+    [computer.computerId, [...new Set(Object.values(computer.nodes).map((node) => node.workspaceId))].sort()])) : "";
+  const { projects } = useRunningProjects(store, projectKey);
+
   const rows = useMemo(() => {
     const current = computers.flatMap((computer) => Object.values(computer.nodes).filter((node) => !node.archived)
       .map((node) => ({ node, computerId: computer.computerId, computerName: computer.name })));
@@ -97,7 +103,7 @@ export function SessionHistoryDialog({ open, onClose, store, onOpen }: {
     {open ? <>
     <header className="agents-history-head">
       <h2>Session history</h2>
-      <span>All computers · all agents</span>
+      <span>All computers · all harnesses</span>
     </header>
     <input type="search" aria-label="Search sessions" className="agents-history-search" autoFocus value={query}
       placeholder="Search by name, agent or computer" onChange={(event) => setQuery(event.target.value)}
@@ -107,7 +113,7 @@ export function SessionHistoryDialog({ open, onClose, store, onOpen }: {
       {rows.map((row, index) => {
         const key = `${row.computerId}:${row.node.id}`;
         const running = row.node.state === "live" || row.node.state === "starting";
-        const detail = [row.computerName, running ? "running" : row.node.state === "failed" || (row.node.exitCode ?? 0) !== 0 ? `exit ${row.node.exitCode ?? "?"}` : "finished"].join(" · ");
+        const detail = [projects?.get(row.computerId)?.get(row.node.workspaceId), row.computerName, running ? "running" : row.node.state === "failed" || (row.node.exitCode ?? 0) !== 0 ? `exit ${row.node.exitCode ?? "?"}` : "finished"].filter(Boolean).join(" · ");
         return <li key={key} className="agents-history-row" data-first={index === 0 ? "true" : undefined}>
           {row.node.harness && isAgentMarkKind(row.node.harness) ? <span aria-hidden><AgentMark agent={row.node.harness} /></span> : <span className="agents-history-mark" aria-hidden />}
           <span className="agents-history-text">

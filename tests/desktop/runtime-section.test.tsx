@@ -136,4 +136,29 @@ describe("desktop runtime settings", () => {
     await waitFor(() => expect(screen.getByText("Couldn't switch computers. Try again.")).not.toBeNull());
     expect(screen.queryByText(/raw-secret|\/home\/matrix/i)).toBeNull();
   });
+
+  // Figma 3g.8 "Matrix computer · eu-central" on Electron (WS-15 775607f728): the primary card shows its verified
+  // hosted region; other computers never do. Fault: a region on the wrong card, or one invented when absent.
+  it("shows the primary computer's verified region on its card only", async () => {
+    window.operator.invoke = vi.fn(async (channel: string) => channel === "runtime:list-computers"
+      ? { ...computers, items: computers.items.map((item) => item.runtimeSlot === "primary" ? { ...item, hostedRegion: "eu-central" } : item) }
+      : { ok: true });
+    render(<RuntimeSection />);
+    expect(await screen.findByText("· eu-central")).toBeTruthy();
+    expect(screen.getAllByText(/· (eu-central|us-east|us-west)/)).toHaveLength(1);
+  });
+
+  // Figma 3g.8 Defaults on Electron (WS-15 616f386946): read from the owner's Main gateway (primary session), even
+  // while this window shows another runtime. Fault: defaults read from or written to the selected runtime.
+  it("reads the Defaults card from the owner's Main session", async () => {
+    const main = { get: vi.fn(async () => ({ revision: 1, defaultComputer: "primary", keepAgentsRunning: true })), put: vi.fn() };
+    const forSession = vi.fn(() => main);
+    useConnection.setState({ runtimeSlot: "review", authGeneration: 4,
+      api: { forSession, forRuntime: vi.fn(() => ({ get: vi.fn(async () => ({ computers: [], limit: 3 })) })),
+        get: vi.fn(async () => { throw new Error("not this one"); }) } as never });
+    render(<RuntimeSection />);
+    expect(await screen.findByRole("switch", { name: "Keep agents running when Matrix closes" })).toBeTruthy();
+    expect(forSession).toHaveBeenCalledWith({ runtimeSlot: "primary", authGeneration: 4 });
+    expect(main.get).toHaveBeenCalledWith("/api/studio/computer-defaults", expect.anything());
+  });
 });

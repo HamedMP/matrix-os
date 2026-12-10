@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SOURCE_CONTROL_COPY } from "./source-control-model.js";
 import { SOURCE_CONTROL_MESSAGE_MAX, type SourceControlDiff, type SourceControlPort, type SourceControlStatus } from "./source-control-port.js";
+import { SourceControlPortError } from "./gateway-source-control-port.js";
 
 export type SourceControlDiffEntry = { state: "loading" } | { state: "ready"; diff: SourceControlDiff } | { state: "error" };
 export type SourceControlBusy = "commit" | "push" | "pull" | "pull-request" | "suggest" | null;
@@ -103,7 +104,7 @@ export function useSourceControl(port: SourceControlPort): SourceControlView {
       await refresh();
     } catch (error) {
       console.warn(`[source-control] ${kind} failed`, error);
-      if (alive.current) setActionError(failure);
+      if (alive.current) setActionError(actionFailureCopy(error, failure));
     } finally {
       if (alive.current) setBusy(null);
     }
@@ -144,4 +145,9 @@ export function useSourceControl(port: SourceControlPort): SourceControlView {
     createDraftPullRequest: optional("pull-request", port.createDraftPullRequest?.bind(port)),
     suggestMessage,
   };
+}
+
+/** A failed action's line: the port's fixed copy for a known failure, otherwise the view's generic copy. */
+export function actionFailureCopy(error: unknown, fallback: string): string {
+  return error instanceof SourceControlPortError && error.copy ? error.copy : fallback;
 }

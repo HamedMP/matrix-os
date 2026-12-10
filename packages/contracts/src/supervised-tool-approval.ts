@@ -147,6 +147,17 @@ export function supervisedToolRetryDraft(current: string, prompt: string): strin
   return `${kept}\n\n${prompt}`;
 }
 
+/**
+ * The agent-written subject of a waiting request (the command, path or query after "<tool> · "), without its
+ * quotes, for Figma 3b.4's mono line under the tool name. Undefined when the title carries no subject.
+ */
+export function supervisedToolApprovalSubject(approval: Extract<SupervisedToolApproval, { kind: "waiting" }>): string | undefined {
+  const prefix = `${approval.bar} · `;
+  if (!approval.title.startsWith(prefix)) return undefined;
+  const subject = approval.title.slice(prefix.length).trim().replace(/^["“”']+|["“”']+$/g, "").trim();
+  return subject || undefined;
+}
+
 /** The approval card's "in <project> · <computer>" caption (Figma 4.2); unknown parts are dropped, none gives no caption. */
 export function supervisedToolApprovalContext(project: string | null | undefined, computer: string | null | undefined): string | undefined {
   const parts = [project, computer].map((part) => part?.trim()).filter((part): part is string => Boolean(part));
@@ -177,5 +188,6 @@ export function supervisedToolApproval(source: SupervisedToolApprovalSource): Su
   if (source.decision === "approve_for_session") return { kind: "allowed", line: `${tool.noun} allowed for this chat` };
   if (source.decision === "decline") return { kind: "declined", line: `${tool.noun} not allowed` };
   if (source.decision === "cancel") return { kind: "cancelled", line: `${tool.noun} was not used` };
-  return null;
+  // The run ended (Stop, crash, restart) while this still waited: settle it, never "waiting" beside "ended".
+  return { kind: "cancelled", line: `Stopped before you decided · ${tool.noun} not run` };
 }

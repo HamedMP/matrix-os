@@ -8,13 +8,13 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StudioTabRef } from "@matrix-os/contracts/studio";
-import { railItems, resolveTabSurface, tabSurfaceMeta, tabSurfaces, type StudioHost } from "@matrix-os/ui/studio";
+import { railItems, resolveTabSurface, studioCommands, tabSurfaceMeta, tabSurfaces, type StudioHost } from "@matrix-os/ui/studio";
 import { createFixtureScheduleClient } from "../../../packages/ui/src/schedules/fixture-client.js";
 import { registerSchedulesStudio, SCHEDULES_PATH, TASKS_PATH } from "../../../packages/ui/src/schedules/studio-registration.js";
 import { createFixtureTaskClient } from "../../../packages/ui/src/tasks/fixture-client.js";
 
 let undo: (() => void) | null = null;
-afterEach(() => { cleanup(); undo?.(); undo = null; railItems.clear(); tabSurfaces.clear(); });
+afterEach(() => { cleanup(); undo?.(); undo = null; railItems.clear(); tabSurfaces.clear(); studioCommands.clear(); });
 
 function register(schedules = createFixtureScheduleClient("studio")) {
   const opened: { ref: StudioTabRef; title?: string }[] = [];
@@ -42,8 +42,30 @@ describe("Schedules and Tasks in Studio", () => {
     expect(tabSurfaceMeta(opened[1]!.ref).railId).toBe("tasks");
   });
 
-  it("Back to app closes the page's tab", async () => {
+  it("offers Open Schedules and Open Tasks in the palette, behind the same flags", () => {
+    const { opened } = register();
+    const open = (title: string) => studioCommands.list().find((c) => c.title === title)!;
+    expect(open("Open Schedules").flag).toBe("studio_v2_schedules");
+    expect(open("Open Tasks").flag).toBe("studio_v2_tasks");
+    open("Open Tasks").run();
+    expect(opened.at(-1)!.ref).toMatchObject({ kind: "builtin", path: TASKS_PATH });
+  });
+
+  it("opens Schedules and Tasks as full pages (Figma 3e: no sidebar or tab strip), like Agents", () => {
+    register();
+    for (const path of [SCHEDULES_PATH, TASKS_PATH]) expect(tabSurfaceMeta({ kind: "builtin", computerId: "local", path }).page).toBe(true);
+  });
+
+  it("Back to app uses the host's page back, and closes the tab only where the host gives none", async () => {
     const { closeTab } = register();
+    const onBack = vi.fn();
+    const ref: StudioTabRef = { kind: "builtin", computerId: "local", path: SCHEDULES_PATH };
+    const Surface = resolveTabSurface(ref)!.component;
+    const { unmount } = render(<Surface tabId="tab-9" tabRef={ref} active onBack={onBack} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Back to app" }));
+    expect(onBack).toHaveBeenCalled();
+    expect(closeTab).not.toHaveBeenCalled();
+    unmount();
     page(SCHEDULES_PATH);
     fireEvent.click(await screen.findByRole("button", { name: "Back to app" }));
     expect(closeTab).toHaveBeenCalledWith("tab-9");

@@ -23,6 +23,7 @@ import { registerTeamStudio } from "@/components/organization/team-studio"; // W
 import { registerDiscoveryWebStudio } from "@/components/discovery/discovery-studio";
 import { registerSchedulesWebStudio } from "@/components/schedules/schedules-studio"; // WS-12 Schedules + Tasks (3e)
 import { registerVoiceStudio } from "../matrix-agent/studio-registrations";
+import { registerWebRightPanelTabs } from "./web-right-panel"; // WS-3 + WS-9 right panel
 import "@matrix-os/ui/studio-section.css"; // Studio v2 section skeletons
 import "@matrix-os/ui/academy.css"; // WS-18 Academy
 import { registerBrowserRunsStudioWhenEnabled } from "@matrix-os/ui/browser-runs"; // WS-9 agent browser use
@@ -43,10 +44,12 @@ import "@/components/compute/bind-compute-clients"; // spec 2798 gateway clients
 import { Server } from "lucide-react";
 import { registerStudioBuiltins, registerTabSurface, studioHost, tabSurfaces } from "@matrix-os/ui/studio";
 import { WebComputersPage } from "./WebComputersPage";
+import { registerWebAppsTab } from "./WebAppsTab";
 
 const host = studioHost.host;
 registerStudioBuiltins();
 if (!tabSurfaces.get("computers")) registerTabSurface({ id: "computers", kind: "builtin", path: "__computers__", title: "Computers", icon: Server, component: WebComputersPage });
+registerWebAppsTab(); // Figma 3b.8: Apps is a Studio tab on the Apps rail
 
 // ── Workstream registrations: add your import at the top and one call here, e.g. ──
 // registerBrainStudio(host);
@@ -63,6 +66,7 @@ registerStoreStudio(host);
 registerTeamStudio(host); // WS-11 Team
 registerBrowserRunsStudioWhenEnabled(host, shellRegistryFlagLookup()); // WS-9 agent browser use, behind all 3 flags
 registerMissionControlStudio(host); // WS-4 mission control
+registerWebRightPanelTabs(); // WS-3 + WS-9 right panel: Files, Search, Browser preview
 registerAcademyWebStudio(host); // WS-18 Academy
 registerComputeOnboardingStudio(host); // spec 2798 compute nodes
 registerSetupImportStudio(host); // spec 2798 setup import

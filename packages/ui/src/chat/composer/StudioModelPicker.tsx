@@ -17,6 +17,7 @@ import {
   deriveChatPickerModelRows,
 } from "../../chat-picker-entries.js";
 import { ChatProviderLoadingIndicator } from "../../chat-provider-loading-indicator.js";
+import { useLocalObservationExpiry } from "../../local-observation-expiry.js";
 import "./studio-model-picker.css";
 
 export interface StudioModelPickerEffort {
@@ -63,6 +64,8 @@ export function StudioModelPickerContent({
   catalog, choices, selected, onSelect, computerLabel, effort, paidThrough, lockedInstanceId, loading = false,
   renderDriverIcon, onSetupAction, onNewChat,
 }: StudioModelPickerContentProps) {
+  // Display clock as an explicit input: local login labels change when an observation expires (also under React Compiler).
+  const now = useLocalObservationExpiry(catalog.instances.map((instance) => instance.localObservation?.staleAfter)) ?? Date.now();
   const entries = deriveChatPickerEntries(catalog).filter((entry) => entry.instances.length > 0);
   const [activeId, setActiveId] = useState(() => chatPickerEntryForSelection(entries, selected?.instanceId));
   const headingId = useId();
@@ -86,7 +89,7 @@ export function StudioModelPickerContent({
           const instance = chatPickerEntryInstance(entry);
           const locked = lockedInstanceId !== undefined && !entry.instances.some((candidate) => candidate.id === lockedInstanceId);
           const checked = entry.id === active?.id;
-          const availability = instance ? canonicalProviderAvailabilityLabel(instance) : "Unavailable";
+          const availability = instance ? canonicalProviderAvailabilityLabel(instance, now) : "Unavailable";
           return (
             <button key={entry.id} type="button" role="radio" aria-checked={checked} disabled={locked}
               tabIndex={checked ? 0 : -1} title={`${entry.label} · ${availability}`}
@@ -115,7 +118,7 @@ export function StudioModelPickerContent({
             const instance = catalog.instances.find((candidate) => candidate.id === row.instanceId);
             const isSelected = row.instanceId === selected?.instanceId && row.modelId === selected.modelId;
             const locked = lockedInstanceId !== undefined && row.instanceId !== lockedInstanceId;
-            const status = chatPickerModelAvailabilityLabel(row, instance);
+            const status = chatPickerModelAvailabilityLabel(row, instance, now);
             const ready = instance?.availability === "available" && row.modelAvailability === "available";
             const note = [row.connectionLabel && row.connectionLabel !== row.harnessLabel ? row.connectionLabel : null, ready ? null : status]
               .filter(Boolean).join(" · ");
@@ -144,7 +147,7 @@ export function StudioModelPickerContent({
 
       {recovery.map((instance) => (
         <div key={instance.id} className="st-model-setup">
-          <p>{canonicalProviderAvailabilityLabel(instance)}</p>
+          <p>{canonicalProviderAvailabilityLabel(instance, now)}</p>
           {canonicalProviderFundingState(instance) === "credit_reserved" ? <p>Your credit is reserved while usage is confirmed.</p> : null}
           {onSetupAction ? (
             <div className="st-model-setup-actions">

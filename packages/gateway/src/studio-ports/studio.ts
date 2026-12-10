@@ -7,7 +7,7 @@ const FEATURE_GATE_PORT = defineStudioV2Port<{ isEnabled(flag: string): Promise<
 const MAX_FLAGS_LENGTH = 4_096;
 
 /** Studio v2 program flag; the MATRIX_FLAGS stub fails closed while no gate is provided. */
-function flagOn(ctx: StudioV2ModuleContext): () => Promise<boolean> {
+export function studioV2FlagOn(ctx: StudioV2ModuleContext): () => Promise<boolean> {
   return async () => {
     const gate = ctx.ports.get(FEATURE_GATE_PORT);
     if (gate) return gate.isEnabled("studio_v2");
@@ -22,7 +22,7 @@ export async function startStudioPortsStudio(ctx: StudioV2ModuleContext): Promis
   ctx.app.route("/", createStudioPortsRoutes({
     principal: (c) => ctx.optionalPrincipal(c),
     isOwner,
-    flagOn: flagOn(ctx),
+    flagOn: studioV2FlagOn(ctx),
     list: createListeningPortsLister(),
   }));
   return {};

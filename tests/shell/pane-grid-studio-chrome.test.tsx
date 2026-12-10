@@ -34,6 +34,15 @@ const chrome = {
 };
 
 describe("PaneGrid in Studio", () => {
+  // L10.2 Delete on Web asks "End X?" in the terminal's own pane: the host's overlay renders in that pane only.
+  it("renders the host's pane overlay inside the pane of that terminal", () => {
+    const paneOverlay = (sessionId: string) => (sessionId === "tws_a:tt_2" ? <div role="alertdialog" aria-label="End?" /> : null);
+    render(<StudioPaneChromeContext.Provider value={{ ...chrome, paneOverlay }}><PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" /></StudioPaneChromeContext.Provider>);
+    const card = (name: string) => screen.getByRole("group", { name }).closest(".st-pane-card") as HTMLElement;
+    expect(within(card("Terminal pane")).getByRole("alertdialog", { name: "End?" })).toBeInTheDocument();
+    expect(within(card("warm-tide pane")).queryByRole("alertdialog")).toBeNull();
+  });
+
   it("gives each pane the Studio header and portals its controls into that header", () => {
     render(<StudioPaneChromeContext.Provider value={chrome}><PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" /></StudioPaneChromeContext.Provider>);
     const first = screen.getByRole("group", { name: "warm-tide pane" });
@@ -88,7 +97,11 @@ describe("PaneGrid in Studio", () => {
     render(<StudioPaneChromeContext.Provider value={chrome}><PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" /></StudioPaneChromeContext.Provider>);
     fireEvent.contextMenu(screen.getAllByTestId("pane")[1]!);
     const menu = await screen.findByRole("menu", { name: "Pane" });
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Split right⌘D", "Split down⌘⇧D", "Clear scrollback⌘K", "Close pane⌘W"].map((label) => /mac/i.test(navigator.platform) ? label : label.replace("⌘⇧", "Ctrl+Shift+").replace("⌘", "Ctrl+")));
+    // Web names the keys that work there (the browser keeps ⌘W/⌘K; Ctrl+D is the shell's EOF).
+    const mac = /mac/i.test(navigator.platform);
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(mac
+      ? ["Split right⌘D", "Split down⇧⌘D", "Clear scrollback", "Close pane"]
+      : ["Split rightCtrl+Shift+D", "Split downCtrl+Alt+Shift+D", "Clear scrollback", "Close pane"]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: /Split right/ }));
     window.removeEventListener("matrix:terminal-pane-action", listener);
     expect(actions).toEqual([{ paneId: "p2", action: { type: "split", direction: "right" } }]);

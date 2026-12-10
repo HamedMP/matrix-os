@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   resolveTerminalShortcut,
+  terminalDefaultBindings,
+  terminalBindings,
   TerminalKeyboardPreferencesSchema,
   TerminalKeyboardPreferencesResponseSchema,
   TerminalPaneActionSchema,
@@ -162,6 +164,52 @@ describe("terminal shortcuts", () => {
         overrides: {},
       }),
     ).toBeNull();
+  });
+  it.each(["linux", "windows"] as const)("advertises and dispatches primary pane keys on %s", (platform) => {
+    const bindings = terminalDefaultBindings("mac", platform);
+    const windows = platform === "windows";
+    expect(bindings["split-down"]).toBe("Ctrl+Alt+Shift+D");
+    expect(bindings["split-right"]).toBe("Ctrl+Shift+D");
+    expect(bindings.fullscreen).toBe("Ctrl+Alt+Shift+Enter");
+    for (const direction of ["left", "right", "up", "down"] as const) {
+      const key = `Arrow${direction[0].toUpperCase()}${direction.slice(1)}`;
+      expect(bindings[`focus-${direction}`]).toBe(`${windows ? "Ctrl+Alt" : "Ctrl+Shift"}+${key}`);
+      const focus = (altKey: boolean, shiftKey: boolean) => resolveTerminalShortcut(
+        event(key, { isMac: false, platform, ctrlKey: true, altKey, shiftKey }), prefs(),
+      );
+      const action = { kind: "pane", action: { type: "focus", direction } };
+      expect(focus(false, true)).toEqual(action);
+      expect(focus(true, false)).toEqual(windows ? action : null);
+    }
+    const press = (key: string, altKey: boolean, shiftKey = true) => resolveTerminalShortcut(
+      event(key, { isMac: false, platform, ctrlKey: true, altKey, shiftKey }), prefs(),
+    );
+    expect(press("D", false)).toEqual({ kind: "pane", action: { type: "split", direction: "right" } });
+    expect(press("D", true)).toEqual(press("E", false));
+    expect(press("E", false)).toEqual({ kind: "pane", action: { type: "split", direction: "down" } });
+    expect(press("Enter", true)).toEqual(press("Enter", false));
+    expect(press("Enter", false)).toEqual({ kind: "pane", action: { type: "fullscreen" } });
+    for (const key of ["d", "w", "t", "l"]) expect(press(key, false, false)).toBeNull();
+  });
+  it("gives explicit remaps priority over aliases and respects disabled pane commands", () => {
+    const press = (key: string, overrides: Record<string, string | null>) => resolveTerminalShortcut(
+      event(key, { isMac: false, platform: "windows", ctrlKey: true, shiftKey: true }),
+      TerminalKeyboardPreferencesSchema.parse({ overrides }),
+    );
+    expect(press("E", { close: "Ctrl+Shift+E" })).toEqual({ kind: "pane", action: { type: "close" } });
+    expect(press("E", { "split-down": null })).toBeNull();
+    expect(press("Enter", { fullscreen: "Ctrl+Alt+Y" })).toBeNull();
+  });
+  it("preserves an existing override that already uses a new default", () => {
+    const saved = TerminalKeyboardPreferencesResponseSchema.parse({ preferences: { keyboard: {
+      overrides: { close: "Ctrl+Alt+Shift+D", "line-end": "Ctrl+Alt+ArrowLeft" },
+    } } }).preferences.keyboard;
+    expect(terminalBindings(saved, "windows")).toMatchObject({
+      "split-down": "Ctrl+Shift+E", "focus-left": "Ctrl+Shift+ArrowLeft", close: "Ctrl+Alt+Shift+D",
+    });
+    expect(resolveTerminalShortcut(event("D", {
+      isMac: false, platform: "windows", ctrlKey: true, altKey: true, shiftKey: true,
+    }), saved)).toEqual({ kind: "pane", action: { type: "close" } });
   });
   it("standard profile has cross-platform pane shortcuts and preserves OS editing", () => {
     const p = TerminalKeyboardPreferencesSchema.parse({ profile: "standard" });

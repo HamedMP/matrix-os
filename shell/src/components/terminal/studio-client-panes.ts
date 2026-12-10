@@ -1,11 +1,14 @@
 "use client";
 
-import { useCallback, useContext, useLayoutEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { toast } from "sonner";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
+import { useWebEndTerminalRequest } from "../studio/web-end-terminal";
+import { useWindowManager } from "@/hooks/useWindowManager";
 import { getGatewayUrl } from "@/lib/gateway";
 import { getAllPaneIds, type PaneNode } from "@/stores/terminal-store";
 import { isHerdrRefKey } from "./herdr-shell-session";
+import { paneRects } from "./pane-grid-layout";
 import { StudioPaneChromeContext } from "./studio-pane-chrome";
 import { closePaneInTree, genId, getFirstPaneId, hasPaneId, splitPaneWithPane, terminalSessionName, type Tab } from "./terminal-layout";
 import { parseTerminalRefKey, terminalRefKey } from "./terminal-session-id";
@@ -14,21 +17,11 @@ import { parseTerminalRefKey, terminalRefKey } from "./terminal-session-id";
 export const MAX_STUDIO_PANES = 16;
 
 type Leaf = Extract<PaneNode, { type: "pane" }>;
-type Rect = { x: number; y: number; w: number; h: number };
 type Direction = "left" | "right" | "up" | "down";
 
 function findLeaf(node: PaneNode, paneId: string): Leaf | null {
   if (node.type === "pane") return node.id === paneId ? node : null;
   return findLeaf(node.children[0], paneId) ?? findLeaf(node.children[1], paneId);
-}
-
-function paneRects(node: PaneNode, rect: Rect = { x: 0, y: 0, w: 1, h: 1 }, out = new Map<string, Rect>()): Map<string, Rect> {
-  if (node.type === "pane") return out.set(node.id, rect);
-  const row = node.direction === "horizontal";
-  const first = row ? { ...rect, w: rect.w * node.ratio } : { ...rect, h: rect.h * node.ratio };
-  const second = row ? { ...rect, x: rect.x + first.w, w: rect.w - first.w } : { ...rect, y: rect.y + first.h, h: rect.h - first.h };
-  paneRects(node.children[0], first, out);
-  return paneRects(node.children[1], second, out);
 }
 
 /** The nearest pane on `direction`'s side of `paneId` that shares part of its edge, or null. */
@@ -79,6 +72,29 @@ interface StudioClientPanesOptions {
   setTabs: Dispatch<SetStateAction<Tab[]>>;
   requestPaneFocus: (paneId: string | null) => void;
   markDirty: () => void;
+  /** This Terminal tab's launch target: "Open to the side" requests name it. */
+  launchTargetId?: string;
+  activeTabId?: string;
+  setActiveTabId: (id: string) => void;
+  focusedPaneId?: string | null;
+}
+
+/** L10.2 "Open to the side": show a terminal beside the focused pane of the Studio Terminal tab `targetId`. */
+export const STUDIO_OPEN_BESIDE_EVENT = "matrix:studio-terminal-open-beside";
+
+const STUDIO_CLOSE_FOCUSED_PANE = "matrix:studio-close-focused-pane";
+
+export function closeStudioFocusedPane(windowId: string): void {
+  window.dispatchEvent(new CustomEvent(STUDIO_CLOSE_FOCUSED_PANE, { detail: windowId }));
+}
+
+export function dispatchStudioOpenBeside(terminalRef: string, targetId: string): void {
+  window.dispatchEvent(new CustomEvent(STUDIO_OPEN_BESIDE_EVENT, { detail: { terminalRef, targetId } }));
+}
+
+function leafWithSession(node: PaneNode, sessionId: string): Leaf | null {
+  if (node.type === "pane") return node.sessionId === sessionId ? node : null;
+  return leafWithSession(node.children[0], sessionId) ?? leafWithSession(node.children[1], sessionId);
 }
 
 /**
@@ -87,9 +103,11 @@ interface StudioClientPanesOptions {
  * Closing a pane keeps its terminal running, and the last pane of a tab stays.
  */
 export function useStudioClientPanes(options: StudioClientPanesOptions) {
-  const inStudio = useContext(StudioPaneChromeContext) !== null;
+  const chrome = useContext(StudioPaneChromeContext);
+  const inStudio = chrome !== null;
   const [zoomed, setZoomed] = useState<string | null>(null);
   const splitting = useRef(false);
+  const mountedWindow = useRef<string | null>(null);
   const latest = useRef(options);
   useLayoutEffect(() => { latest.current = options; });
 
@@ -147,7 +165,93 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
     }
   }, []);
 
-  /** The tree PaneGrid shows: only the zoomed pane while one is zoomed. */
-  const view = (tree: PaneNode): PaneNode => (zoomed ? findLeaf(tree, zoomed) ?? tree : tree);
-  return { run: inStudio ? run : null, view };
+  const requestClose = useEffectEvent((event: Event) => {
+    const { launchTargetId, activeTabId, focusedPaneId, tabsRef } = latest.current;
+    if (!chrome || !launchTargetId || (event as CustomEvent<unknown>).detail !== launchTargetId) return;
+    const tab = tabsRef.current.find((entry) => entry.id === activeTabId);
+    if (!tab) return;
+    const pane = tab.paneTree.type === "pane" ? tab.paneTree : focusedPaneId && findLeaf(tab.paneTree, focusedPaneId);
+    if (!pane) return;
+    // End can finish after a focus change, split or rebind. Resolve the original pane again.
+    const closeView = () => {
+      const current = latest.current;
+      const tabs = current.tabsRef.current;
+      const target = tabs.find((entry) => entry.id === tab.id);
+      const leaf = target && findLeaf(target.paneTree, pane.id);
+      if (mountedWindow.current !== launchTargetId || !target || !leaf || leaf.sessionId !== pane.sessionId) return;
+      if (target.paneTree.type === "split") {
+        run(pane.id, { type: "close" });
+      } else if (tabs.length === 1) {
+        const windows = useWindowManager.getState();
+        // Explicit view-only close also releases the setup window's teardown ownership.
+        if (windows.windows.find((win) => win.id === launchTargetId)?.terminalPersistence === "ephemeral") current.tabsRef.current = [];
+        windows.closeWindow(launchTargetId);
+      } else {
+        const remaining = tabs.filter((entry) => entry.id !== tab.id);
+        current.markDirty();
+        current.tabsRef.current = remaining;
+        current.setTabs(remaining);
+        if (current.activeTabId === tab.id) {
+          current.setActiveTabId(remaining[0].id);
+          current.requestPaneFocus(getFirstPaneId(remaining[0].paneTree));
+        }
+      }
+    };
+    const presence = chrome.presenceOf?.(pane.sessionId);
+    const busy = presence?.status === "working" || presence?.status === "needs-you";
+    if (pane.sessionId && (presence?.program || busy)) {
+      useWebEndTerminalRequest.getState().request({
+        terminalRef: pane.sessionId, title: chrome.titleOf(pane.sessionId) ?? "Terminal",
+        program: presence?.program?.name ?? presence?.agent ?? null,
+        paneId: pane.id, windowId: launchTargetId, onEnded: closeView,
+      });
+    } else closeView();
+  });
+  const windowId = options.launchTargetId;
+  useEffect(() => {
+    if (!inStudio || !windowId) return;
+    mountedWindow.current = windowId;
+    const listener = (event: Event) => requestClose(event);
+    window.addEventListener(STUDIO_CLOSE_FOCUSED_PANE, listener);
+    return () => {
+      mountedWindow.current = null;
+      window.removeEventListener(STUDIO_CLOSE_FOCUSED_PANE, listener);
+      const store = useWebEndTerminalRequest.getState();
+      if (store.pending?.windowId === windowId) store.clear();
+    };
+  }, [inStudio, windowId]);
+
+  // L10.2 "Open to the side": the terminal joins the active tab beside the focused pane (or is focused if it is there).
+  useEffect(() => {
+    if (!inStudio) return;
+    const onOpenBeside = (event: Event) => {
+      const detail = (event as CustomEvent<{ terminalRef?: unknown; targetId?: unknown }>).detail;
+      const { tabsRef, setTabs, requestPaneFocus, markDirty, launchTargetId, activeTabId, focusedPaneId } = latest.current;
+      if (!detail || typeof detail.terminalRef !== "string" || !launchTargetId || detail.targetId !== launchTargetId) return;
+      const tab = tabsRef.current.find((candidate) => candidate.id === activeTabId) ?? tabsRef.current[0];
+      if (!tab) return;
+      setZoomed(null);
+      const already = leafWithSession(tab.paneTree, detail.terminalRef);
+      if (already) { requestPaneFocus(already.id); return; }
+      if (getAllPaneIds(tab.paneTree).length >= MAX_STUDIO_PANES) {
+        toast.error(`This tab has ${MAX_STUDIO_PANES} panes, the most it can hold. Close one to open another beside it.`);
+        return;
+      }
+      const anchorId = focusedPaneId && hasPaneId(tab.paneTree, focusedPaneId) ? focusedPaneId : getFirstPaneId(tab.paneTree);
+      const anchor = anchorId ? findLeaf(tab.paneTree, anchorId) : null;
+      if (!anchor) return;
+      const pane: Leaf = { type: "pane", id: genId(), cwd: anchor.cwd, sessionId: detail.terminalRef };
+      markDirty();
+      const next = tabsRef.current.map((candidate) => (candidate.id === tab.id ? { ...candidate, paneTree: splitPaneWithPane(candidate.paneTree, anchor.id, "horizontal", pane) } : candidate));
+      tabsRef.current = next;
+      setTabs(next);
+      requestPaneFocus(pane.id);
+    };
+    window.addEventListener(STUDIO_OPEN_BESIDE_EVENT, onOpenBeside);
+    return () => window.removeEventListener(STUDIO_OPEN_BESIDE_EVENT, onOpenBeside);
+  }, [inStudio]);
+
+  /** The pane PaneGrid shows over the others while one is zoomed; the others stay mounted behind it. */
+  const zoomedIn = (tree: PaneNode): string | null => (zoomed && findLeaf(tree, zoomed) ? zoomed : null);
+  return { run: inStudio ? run : null, zoomedIn };
 }

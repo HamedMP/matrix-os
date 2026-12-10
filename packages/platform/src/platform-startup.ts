@@ -1479,6 +1479,7 @@ async function startPlatformServerWithCleanup(
     ownerPlanSync: ownerTelemetry.planSync,
     computeNetworkRoutes: computeNetwork?.routes,
     ownedMachineRoutes: ownedMachines?.routes,
+    ownedSlotActions: ownedMachines?.slotActions,
     growthFlags: serverFlags,
     featureFlags: serverFlags,
     growthLegacyPromotion: fundedAiConfig.enabled ? fundedAiConfig.promotionalGrant : undefined,

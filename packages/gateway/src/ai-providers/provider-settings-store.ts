@@ -99,7 +99,7 @@ export type {
 export interface ProviderSettingsStoreWriter {
   getDiscoveryPreview?(): Promise<ProviderSettingsSnapshot>;
   getSnapshot(options?: ProviderSnapshotReadOptions): Promise<ProviderSettingsSnapshot>;
-  getManagedCreditObservation?(options?: { signal?: AbortSignal }): Promise<ProviderManagedCreditObservation>;
+  getManagedCreditObservation?(options?: { signal?: AbortSignal; includeDailyCreditSpend?: boolean }): Promise<ProviderManagedCreditObservation>;
   mutate(mutation: ProviderSettingsMutation): Promise<ProviderSettingsMutationResponse>;
   /** Server-only observation. Calling this never changes the native account or saved Settings. */
   captureExistingCodexLoginProof?(): Promise<NativeAccountCompletionProof | null>;
@@ -325,6 +325,7 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
     const inventory = this.#canonical(options);
     const [canonical, enrichment] = await Promise.all([inventory, readProviderSettingsEnrichment({
       canonical: inventory, fundingSummary: options.suppressFundedProbes === true ? undefined : this.#fundingSummary,
+      includeDailyCreditSpend: options.includeDailyCreditSpend,
       refresh: options.refresh === true, catalogFailureHarnesses: [],
     })]);
     const captured = await this.#serialize(async () => {
@@ -357,12 +358,13 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
     return settingsDiscoveryPreview(await readSavedProviderSettingsConfiguration(this.configurationPath), this.#now(), this.#runtime?.supportedHarnessKinds);
   }
 
-  async getManagedCreditObservation(options: { signal?: AbortSignal } = {}): Promise<ProviderManagedCreditObservation> {
+  async getManagedCreditObservation(options: { signal?: AbortSignal; includeDailyCreditSpend?: boolean } = {}): Promise<ProviderManagedCreditObservation> {
     return readManagedCreditObservation({
       configurationPath: this.configurationPath,
       fundingSummaryReader: this.#fundingSummary,
       now: this.#now,
       signal: options.signal,
+      includeDailyCreditSpend: options.includeDailyCreditSpend,
       serialize: operation => this.#serialize(operation),
       generation: () => this.#mutationGeneration,
     });
@@ -389,6 +391,7 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
           nativeObservationDeadline: observationScope.deadline }));
         const [canonical, enrichment] = await Promise.all([inventory, readProviderSettingsEnrichment({
           canonical: inventory, fundingSummary: options.suppressFundedProbes === true ? undefined : this.#fundingSummary,
+          includeDailyCreditSpend: options.includeDailyCreditSpend,
           genericModelCatalog: this.#genericModelCatalog, refresh: refresh && attempt === 0, catalogFailureHarnesses: ["pi", "opencode"],
         })]);
         return { canonical, enrichment };
