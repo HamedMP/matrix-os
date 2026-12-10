@@ -1,7 +1,7 @@
 import type { Hono } from "hono";
 import type { UpgradeWebSocket } from "hono/ws";
 import {
-  AGENTS_STREAM_PATH, AgentsStreamCursorSchema, parseAgentsClientFrame, type AgentsServerFrame,
+  AGENT_REPLY_STREAM_QUERY, AGENTS_STREAM_PATH, INBOX_REPING_STREAM_QUERY, AgentsStreamCursorSchema, parseAgentsClientFrame, type AgentsServerFrame,
 } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsError } from "../errors.js";
 import type { AgentsStreamSubscription } from "../stream-hub.js";
@@ -74,6 +74,8 @@ export function registerAgentsStreamWebSocket(options: {
             if (closed) return;
             handle = await services.stream.subscribe(services.ownerId, cursor ? cursor.data : null, {
               send,
+              includeLastReplyAt: c.req.query(AGENT_REPLY_STREAM_QUERY) === "1",
+              includeNextRepingAt: c.req.query(INBOX_REPING_STREAM_QUERY) === "1",
               close: () => { if (!gateOff) ws.close(1001, "Agents stream closed"); },
               backlog: () => {
                 const raw = ws.raw as { bufferedAmount?: unknown } | undefined;

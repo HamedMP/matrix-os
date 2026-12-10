@@ -37,6 +37,15 @@ interface EventTabLike { ref: { workspaceId: string; tabId: string }; currentFol
  * carries `currentFolder` wins (null clears it: unknown, so grouping falls back to the launch folder); one without the
  * field keeps the listed fact. Returns the same array when nothing changes.
  */
+/**
+ * Where a listed gateway terminal is now, for its pane header: the live folder bound to its incarnation, else its launch
+ * folder ("" = home); null when neither is known. Display only.
+ */
+export function terminalFolderNow(session: { cwd?: string; incarnation?: string; currentFolder?: SidebarLiveFolderFact | null } | null | undefined): string | null {
+  if (!session) return null;
+  return sidebarLiveFolder(session.incarnation, session.currentFolder) ?? session.cwd ?? null;
+}
+
 export function withEventFolders<T extends { name: string; currentFolder?: SidebarLiveFolderFact | null }>(
   sessions: T[],
   tabs: Readonly<Record<string, EventTabLike>>,

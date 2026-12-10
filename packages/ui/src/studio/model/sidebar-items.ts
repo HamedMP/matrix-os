@@ -1,8 +1,11 @@
+import type { AttentionItemFacts, EffectiveAttention } from "@matrix-os/contracts/studio";
 import type { StudioStatusKind } from "../icon-map.js";
 import type { SidebarModelConfig, SidebarThenBy } from "./sidebar-config.js";
 import type { SidebarChatScope, SidebarRow, SidebarSpanDecoration } from "./session-tree.js";
 import { filterForest, pushForest, type ForestItem, type ForestRowContext } from "./sidebar-forest.js";
-import { SIDEBAR_STATUS_SHELVES, sidebarStatusShelf, urgentShelf, type SidebarStatusShelf } from "./sidebar-shelves.js";
+import {
+  attentionStatusOf, lifecycleAttention, SIDEBAR_STATUS_SHELVES, sidebarRollup, sidebarStatusShelf, urgentShelf, type SidebarLifecycleFacts, type SidebarStatusShelf,
+} from "./sidebar-shelves.js";
 import type { SidebarChatSource, SidebarComputerSource } from "./sidebar-model.js";
 
 /**
@@ -39,6 +42,7 @@ export interface Ctx {
   /** Offline or unavailable computers: their rows are dimmed. */
   offline: ReadonlySet<string>;
   shelves: Map<Item, SidebarStatusShelf>;
+  attention: Map<Item, EffectiveAttention>;
 }
 
 export interface Builder {
@@ -110,8 +114,52 @@ function olderThan(ctx: Ctx, updatedAt: string | null | undefined, days: number)
   return Number.isFinite(at) && ctx.now - at >= days * DAY_MS;
 }
 
-/** Idle Nd+ zone: nothing in it needs you or runs, and it has not changed for `idleShelfDays`. */
-export const isIdle = (ctx: Ctx, item: Item): boolean => settled(itemShelf(ctx, item)) && olderThan(ctx, item.updatedAt, ctx.config.idleShelfDays);
+/** The attention status an item's shelf stands for (an open PR keeps the item's own status). */
+function attentionStatus(ctx: Ctx, item: Item): AttentionItemFacts["status"] {
+  const shelf = itemShelf(ctx, item);
+  if (shelf === "needs-you") return item.status === "failed" ? "failed" : "needs-you";
+  if (shelf === "working" || shelf === "idle" || shelf === "done") return shelf;
+  return attentionStatusOf(item.status);
+}
+
+const itemPr = (item: Item) => (item.kind === "chat" ? item.chat.pr : item.node.node?.pr ?? item.node.terminal?.pr) ?? null;
+
+/** The item's own lifecycle facts: an agent's, else its terminal's (the Inbox reads them the same way). */
+export const itemLifecycle = (item: Item): SidebarLifecycleFacts | null =>
+  (item.kind === "chat" ? item.chat.lifecycle : item.node.node?.lifecycle ?? item.node.terminal?.lifecycle) ?? null;
+
+/**
+ * t14m (idleShelfDays = 7, one auto-settle setting) and the attention store: `effectiveAttention` over the owner's
+ * stored state (lifecycle facts). Archived and snoozed items leave Live; a done item settles on visit, a merged PR or
+ * after `idleShelfDays` idle and leaves Live until newer activity. Idle (not done) items never settle; they stay on
+ * their group's Idle shelf. A swarm reads its most urgent shelf, so a worker that needs you keeps it from settling.
+ */
+export function itemAttention(ctx: Ctx, item: Item): EffectiveAttention {
+  const hit = ctx.attention.get(item);
+  if (hit) return hit;
+  const result = lifecycleAttention(itemLifecycle(item), { status: attentionStatus(ctx, item), updatedAt: item.updatedAt, pr: itemPr(item) },
+    { nowMs: ctx.now, idleSettleDays: ctx.config.idleShelfDays });
+  ctx.attention.set(item, result);
+  return result;
+}
+
+/** Whether an item stays out of Live: archived, snoozed or settled. */
+export function isShelved(ctx: Ctx, item: Item): boolean {
+  const attention = itemAttention(ctx, item);
+  return attention.archived || attention.snoozed || attention.settled;
+}
+
+/** A collapsed group's roll-up: one entry per item, at the item's shelf (a swarm counts once, at its most urgent). */
+export function itemsRollup(ctx: Ctx, items: readonly Item[]): string | undefined {
+  return sidebarRollup(items.map((item) => {
+    const shelf = itemShelf(ctx, item);
+    if (item.status === "failed") return { status: "failed" as const };
+    if (shelf === "review") return { status: item.status, pr: { state: "open" as const } };
+    return { status: SHELF_STATUS[shelf] };
+  }));
+}
+
+const SHELF_STATUS: Record<Exclude<SidebarStatusShelf, "review">, StudioStatusKind> = { "needs-you": "needs-you", working: "working", idle: "idle", done: "done" };
 
 /** An Idle/Done chat older than the recent window: it leaves the sidebar (pinned chats stay). */
 export const isStaleChat = (ctx: Ctx, item: Item): boolean => item.kind === "chat" && settled(itemShelf(ctx, item)) && olderThan(ctx, item.updatedAt, SIDEBAR_CHAT_RECENT_DAYS);
@@ -152,11 +200,13 @@ export interface PushOptions {
 
 /** One item's rows at `depth`: a chat row, or a node with its children, with the span decorations. */
 export function pushItem(ctx: Ctx, b: Builder, item: Item, depth: number, options: PushOptions): boolean {
+  // An open PR on the item itself (not a child) marks its row with the PR glyph.
+  const review = sidebarStatusShelf(item.status, itemPr(item)).shelf === "review";
   if (item.kind === "chat") {
     const { id, title, status, meta, ref } = item.chat;
     return b.push({
       type: "chat", key: item.key, depth, chat: { id, title, status, ...(meta ? { meta } : {}), ...(ref ? { ref } : {}) }, pinned: false,
-      ...(status === "failed" ? { failed: true as const } : {}),
+      ...(status === "failed" ? { failed: true as const } : {}), ...(review ? { review: true as const } : {}),
     });
   }
   let top = true;
@@ -171,6 +221,7 @@ export function pushItem(ctx: Ctx, b: Builder, item: Item, depth: number, option
     if (ctx.offline.has(row.computerId)) extra.offline = true;
     if (isTop && extraSpaces) extra.extraSpaces = extraSpaces;
     if (isTop && item.linkTo) extra.linkTo = item.linkTo;
+    if (isTop && review) extra.review = true;
     return Object.keys(extra).length > 0 ? { ...row, ...extra } : row;
   };
   return pushForest((row) => b.push(decorate(row)), item.node, depth, { collapsed: ctx.collapsed, filtering: Boolean(ctx.filter), row: rowContext(ctx, item.computer) });
@@ -217,7 +268,8 @@ function pushFolders(ctx: Ctx, b: Builder, items: readonly Item[], depth: number
   for (const [label, on] of folders) {
     const key = `${groupKey}|f:${label}`;
     const expanded = expandedFor(ctx, key, false);
-    if (!b.push({ type: "group", key, depth, group: "folder", label, count: on.length, collapsible: true, expanded })) return false;
+    const rollup = expanded ? undefined : itemsRollup(ctx, on);
+    if (!b.push({ type: "group", key, depth, group: "folder", label, count: on.length, collapsible: true, expanded, ...(rollup ? { rollup } : {}) })) return false;
     if (expanded && !pushList(ctx, b, on, depth + 1, key, options)) return false;
   }
   return pushList(ctx, b, loose, depth, `${groupKey}|f:`, options);
@@ -235,13 +287,13 @@ export function sidebarFolderLabel(cwd: string | null | undefined): string {
 export function pushBody(ctx: Ctx, b: Builder, items: readonly Item[], depth: number, groupKey: string, options: PushOptions & { then: SidebarThenBy }): boolean {
   if (options.then === "folder") return pushFolders(ctx, b, items, depth, groupKey, options);
   if (options.then !== "status") return pushList(ctx, b, items, depth, groupKey, options);
+  // Figma 97.2 (slice 3): shelf subheaders are quiet labels, never collapsible; a stale collapse key is ignored.
   for (const { id, label } of SIDEBAR_STATUS_SHELVES) {
     const on = items.filter((item) => itemShelf(ctx, item) === id);
     if (on.length === 0) continue;
     const key = `${groupKey}|${id}`;
-    const expanded = expandedFor(ctx, key, false);
-    if (!b.push({ type: "group", key, depth, group: "shelf", shelf: id, label, count: on.length, collapsible: true, expanded })) return false;
-    if (expanded && !pushList(ctx, b, on, depth + 1, key, options)) return false;
+    if (!b.push({ type: "group", key, depth, group: "shelf", shelf: id, label, count: on.length, collapsible: false, expanded: true })) return false;
+    if (!pushList(ctx, b, on, depth + 1, key, options)) return false;
   }
   return true;
 }

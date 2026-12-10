@@ -94,7 +94,7 @@ describe("WS-9 Browser app on the web (streamed only)", () => {
   });
 
   it("opens each link another surface asks for once, in a new tab, and tells the host", async () => {
-    const mac: BrowserComputer = { id: "local", name: "This Mac", kind: "this_mac", status: "online", streamed: false };
+    const mac: BrowserComputer = { id: "local", name: "This computer", kind: "this_mac", status: "online", streamed: false };
     const handled: number[] = [];
     const pages: string[] = [];
     const view = (request: { id: number; url: string } | null) => (
@@ -133,7 +133,7 @@ describe("WS-9 Browser app on the web (streamed only)", () => {
 describe("WS-9 Browser app on Electron (routed)", () => {
   afterEach(cleanup);
   const main: BrowserComputer = { id: "computer:main", name: "Main computer", kind: "cloud", status: "online", streamed: true };
-  const mac: BrowserComputer = { id: "local", name: "This Mac", kind: "this_mac", status: "online", streamed: false };
+  const mac: BrowserComputer = { id: "local", name: "This computer", kind: "this_mac", status: "online", streamed: false };
 
   it("opens a new tab on the routing computer, then routes the typed address through it", async () => {
     const pages: string[] = [];
@@ -151,7 +151,7 @@ describe("WS-9 Browser app on Electron (routed)", () => {
     await waitFor(() => expect(pages.at(-1)).toBe("routed:Main computer:http://10.0.0.5:3000/"));
   });
 
-  it("opens This Mac tabs directly and explains an offline routing computer without loading", async () => {
+  it("opens This computer tabs directly and explains an offline routing computer without loading", async () => {
     const pages: string[] = [];
     const persisted: BrowserTabsState = {
       version: 1,
@@ -216,9 +216,9 @@ describe("WS-9 C3 file:// on the routing computer", () => {
     expect(pages.some((url) => url.startsWith("file:"))).toBe(false);
   });
 
-  it("explains that file:// on This Mac isn't shown here", async () => {
+  it("explains that file:// on This computer isn't shown here", async () => {
     home = mkdtempSync(join(tmpdir(), "ws9-filemac-"));
-    const mac: BrowserComputer = { id: "local", name: "This Mac", kind: "this_mac", status: "online", streamed: false };
+    const mac: BrowserComputer = { id: "local", name: "This computer", kind: "this_mac", status: "online", streamed: false };
     render(<BrowserApp platform="electron" computers={[mac]} renderStreamed={() => null} renderPage={() => <p>page</p>} />);
     const address = await screen.findByRole("textbox", { name: "Search or enter address" });
     fireEvent.change(address, { target: { value: "file:///Users/me" } });

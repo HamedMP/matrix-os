@@ -206,6 +206,12 @@ interface SidebarRowMenuItemBase extends Flagged {
   when?: (ctx: RowMenuContext) => boolean;
   /** Shown but greyed for some rows (e.g. busy). */
   disabled?: (ctx: RowMenuContext) => boolean;
+  /**
+   * Asynchronous visibility (WS-4 L10.2 copy-resume): asked once each time the menu opens, with the row's context and
+   * a signal aborted when the menu closes or the row changes. Hidden while pending, on false and on error; the next open
+   * asks again. `run` re-reads whatever it needs; nothing from the answer is kept.
+   */
+  resolve?: (ctx: RowMenuContext, signal: AbortSignal) => Promise<boolean>;
   /** Red. Omitted: red when the group is "destructive" (Archive sets false; Delete true). */
   destructive?: boolean;
   /** Within its group, lower first; equal orders keep registration order. Default 100. */
@@ -255,9 +261,20 @@ export function visibleEntries<T extends Flagged>(entries: readonly T[], isFlagO
 
 export interface RowMenuSection { group: RowMenuGroup; items: SidebarRowMenuItem[] }
 
+const EMPTY_RESOLVED: ReadonlySet<string> = new Set();
+
+/** The entries that apply to this row (flag, row kind, `when`), before any `resolve` answer. */
+export function rowMenuCandidates(ctx: RowMenuContext, entries: readonly SidebarRowMenuItem[], isFlagOn: (flag: string) => boolean): SidebarRowMenuItem[] {
+  return visibleEntries(entries, isFlagOn).filter((item) => item.rowKinds.includes(ctx.rowKind) && (!item.when || item.when(ctx)));
+}
+
 /** Builds a row menu in L10.6 order: open, place, share, edit, then destructive below a line. */
-export function buildRowMenu(ctx: RowMenuContext, entries: readonly SidebarRowMenuItem[], isFlagOn: (flag: string) => boolean): RowMenuSection[] {
-  const items = visibleEntries(entries, isFlagOn).filter((item) => item.rowKinds.includes(ctx.rowKind) && (!item.when || item.when(ctx)));
+export function buildRowMenu(
+  ctx: RowMenuContext, entries: readonly SidebarRowMenuItem[], isFlagOn: (flag: string) => boolean,
+  /** Ids of `resolve` items that answered true for this open; any other `resolve` item is hidden. */
+  resolved: ReadonlySet<string> = EMPTY_RESOLVED,
+): RowMenuSection[] {
+  const items = rowMenuCandidates(ctx, entries, isFlagOn).filter((item) => !item.resolve || resolved.has(item.id));
   // Array sort is stable, so equal orders keep registration order.
   return ROW_MENU_GROUPS.map((group) => ({ group, items: items.filter((item) => item.group === group).sort((a, b) => (a.order ?? 100) - (b.order ?? 100)) }))
     .filter((section) => section.items.length > 0);

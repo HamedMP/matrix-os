@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, type KeyboardEvent, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, File as FileGlyph, Folder, RotateCw } from "lucide-react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { ChevronDown, ChevronRight, File as FileGlyph, Folder, ListFilter, RotateCw } from "lucide-react";
 import type { FileEntry } from "@matrix-os/contracts";
 import { DesktopContextMenu } from "../desktop/DesktopContextMenu";
 import { IconButton } from "../studio/primitives/IconButton";
@@ -15,12 +15,18 @@ import { cachedFilesListing, useFilesListing } from "./use-files-listing";
 
 /** Rows rendered per folder, like the list's virtual window; the rest are counted, not drawn. */
 export const FILES_TREE_FOLDER_LIMIT = 500;
+/** Folders holding changes open by themselves down to this depth; deeper ones wait for a click. */
+const REVEAL_DEPTH = 12;
+/** Bounded memory of folders already opened for changes, so a folder the user closes stays closed. */
+const REVEALED_LIMIT = 500;
 
 interface TreeState {
   computer: FilesComputer;
   expanded: readonly string[];
   toggle: (path: string, open?: boolean) => void;
   filter: string;
+  changedOnly: boolean;
+  revealChanged: (paths: readonly string[]) => void;
   reloadKey: number;
   refresh: () => void;
   selected: string | null;
@@ -28,9 +34,12 @@ interface TreeState {
 }
 
 const matches = (name: string, filter: string) => name.toLowerCase().includes(filter);
+/** A changed file, or a folder the gateway counts changes under. */
+const isChanged = (entry: FileEntry) => (entry.type === "directory" ? (entry.changedCount ?? 0) > 0 : Boolean(entry.gitStatus));
 
 /** A row stays visible while filtering when its name matches, or it is an open folder whose loaded contents lead to a match. */
 function visibleWithFilter(tree: TreeState, folder: string, entry: FileEntry, seen = 0): boolean {
+  if (tree.changedOnly && !isChanged(entry)) return false;
   if (!tree.filter || matches(entry.name, tree.filter)) return true;
   if (entry.type !== "directory" || seen > 32) return false;
   const path = joinFilePath(folder, entry.name);
@@ -103,6 +112,12 @@ function TreeFolder({ tree, folder, depth }: { tree: TreeState; folder: string; 
     showVersions: () => {},
     open: (entry) => (entry.type === "directory" ? tree.toggle(joinFilePath(folder, entry.name), true) : tree.onOpenFile(tree.computer, joinFilePath(folder, entry.name), entry)),
   });
+  // Figma 3b.6 opens the tree down to the changed files: folders the listing counts changes under open once.
+  const changedFolders = listing.status === "ready" && depth < REVEAL_DEPTH
+    ? entries.filter((entry) => entry.type === "directory" && isChanged(entry)).map((entry) => joinFilePath(folder, entry.name)).join("\n")
+    : "";
+  const { revealChanged } = tree;
+  useEffect(() => { if (changedFolders) revealChanged(changedFolders.split("\n")); }, [changedFolders, revealChanged]);
   const visible = entries.filter((entry) => visibleWithFilter(tree, folder, entry));
   const shown = visible.slice(0, FILES_TREE_FOLDER_LIMIT);
   const copy = listing.status === "error" ? errorCopy(listing.code, tree.computer) : null;
@@ -136,7 +151,8 @@ function onTreeKeyDown(event: KeyboardEvent<HTMLElement>) {
 
 /**
  * Figma 3b.6 "Files · right panel" `3037:2100`: the active project as a tree. Folders open in place, files open
- * on click or Enter, git markers come from the listing, and "Search files" filters the rows already loaded.
+ * on click or Enter, git markers come from the listing, folders holding changes open by themselves, the filter
+ * button keeps only changed files, and "Search files" filters the rows already loaded.
  */
 export function FilesTree({ computer, root, onOpenFile }: {
   computer: FilesComputer;
@@ -146,6 +162,8 @@ export function FilesTree({ computer, root, onOpenFile }: {
 }) {
   const [expanded, setExpanded] = useState<string[]>([]);
   const [filter, setFilter] = useState("");
+  const [changedOnly, setChangedOnly] = useState(false);
+  const revealed = useRef(new Set<string>());
   const [reloadKey, setReloadKey] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
   const name = root.split("/").filter(Boolean).at(-1) ?? computer.name;
@@ -159,6 +177,16 @@ export function FilesTree({ computer, root, onOpenFile }: {
       return next ? (isOpen ? current : [...current, path].slice(-200)) : current.filter((entry) => entry !== path && !entry.startsWith(`${path}/`));
     }),
     filter: filter.trim().toLowerCase(),
+    changedOnly,
+    revealChanged: (paths) => {
+      const fresh = paths.filter((path) => !revealed.current.has(path));
+      if (fresh.length === 0) return;
+      for (const path of fresh) {
+        if (revealed.current.size >= REVEALED_LIMIT) revealed.current.delete(revealed.current.values().next().value!);
+        revealed.current.add(path);
+      }
+      setExpanded((current) => [...current, ...fresh.filter((path) => !current.includes(path))].slice(-200));
+    },
     reloadKey,
     refresh: () => setReloadKey((key) => key + 1),
     selected,
@@ -168,6 +196,7 @@ export function FilesTree({ computer, root, onOpenFile }: {
     <section className="files-tree ph-no-capture" data-files-explorer="panel" aria-label={`Files on ${computer.name}`}>
       <header className="files-tree-head">
         <span className="files-tree-root" title={root}>~/{root}</span>
+        <IconButton icon={ListFilter} label="Show changed files only" active={changedOnly} aria-pressed={changedOnly} onClick={() => setChangedOnly((on) => !on)} />
         <IconButton icon={RotateCw} label="Refresh files" onClick={tree.refresh} />
       </header>
       <div className="files-tree-filter">

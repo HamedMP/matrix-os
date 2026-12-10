@@ -8,6 +8,8 @@ export interface CollaborationChatProviderRoute {
 export interface ProviderSnapshotReadOptions {
   collaborationChatRoute?: CollaborationChatProviderRoute;
   refresh?: boolean;
+  /** Explicit owner discovery or setup for OpenCode. Passive Settings reads omit this. */
+  includeDisabledOpenCodeDiscovery?: boolean;
   /** Exact managed Matrix admission skips unrelated native inventory; never cache its authority. */
   admissionScope?: "managed_matrix" | "canonical_matrix";
   /** Trusted runtime-owner-only identity/allowance enrichment; never renderer input. */

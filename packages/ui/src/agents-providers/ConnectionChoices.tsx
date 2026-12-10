@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { type ProviderAccessSource, type ProviderHarnessInstance, type ProviderSettingsSnapshot } from "@matrix-os/contracts";
 import { useLocalObservationExpiry } from "../local-observation-expiry.js";
 import type { ProviderSettingsMutationIntent } from "./types.js";
-import { ownAccountTargets, preferredOwnAccountTarget } from "./own-account-targets.js";
+import { isUncheckedSavedKeyTarget, ownAccountTargets, preferredOwnAccountTarget } from "./own-account-targets.js";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
 
 /** Connection is a funding choice, never a synthetic model provider. */
 export function ConnectionChoices({ snapshot, harness, gatewaySource, gatewaySelected, onUseGateway, canSetRoute, disabled, onMutate, onConnectSettings, onRefreshForConnection }: {
@@ -19,6 +20,7 @@ export function ConnectionChoices({ snapshot, harness, gatewaySource, gatewaySel
 }) {
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [chosenModel, setChosenModel] = useState<string | null>(null);
   const mounted = useRef(true);
   const currentHarness = useRef(harness.id);
   currentHarness.current = harness.id;
@@ -39,6 +41,12 @@ export function ConnectionChoices({ snapshot, harness, gatewaySource, gatewaySel
   const ownTarget = savedSourceId !== null
     ? freshTargets.find(({ source, model }) => source.id === savedSourceId && model.id === harness.route.modelId)
     : preferredOwnAccountTarget(freshTargets, harness);
+  // WS-15 / qa-env #24e: a saved route to a model the account doesn't offer (Fable on a Sonnet-only key) is recovered
+  // by choosing an offered model explicitly, for a saved source as well as a null one.
+  const modelSourceId = savedSourceId ?? preferredOwnAccountTarget(freshTargets, harness)?.source.id ?? null;
+  const modelTargets = freshTargets.filter(({ source }) => source.id === modelSourceId);
+  const pickModel = modelTargets.length > 0 && !modelTargets.some(({ model }) => model.id === harness.route.modelId);
+  const chosenTarget = pickModel ? modelTargets.find(({ model }) => model.id === chosenModel) ?? modelTargets[0] : undefined;
   const staleNative = savedTarget?.source.kind === "harness_profile" && savedTarget.source.readiness.state === "unknown"
     && savedTarget.source.localObservation?.state === "present_unverified" ? savedTarget : undefined;
   const ownSelected = !gatewaySelected && savedTarget !== undefined
@@ -51,10 +59,13 @@ export function ConnectionChoices({ snapshot, harness, gatewaySource, gatewaySel
     try {
       if (legacyBindingUnknown) { setFailed(true); return; }
       const freshAtClick = ownAccountTargets(snapshot, harness);
-      let target = savedSourceId !== null
-        ? freshAtClick.find(({ source, model }) => source.id === savedSourceId && model.id === harness.route.modelId)
-        : preferredOwnAccountTarget(freshAtClick, harness);
-      if (savedSourceId !== null && !savedTarget && !catalogRecovery) { setFailed(true); return; }
+      let target = chosenTarget
+        ? freshAtClick.find(({ source, model }) => source.id === chosenTarget.source.id && model.id === chosenTarget.model.id)
+        : savedSourceId !== null
+          ? freshAtClick.find(({ source, model }) => source.id === savedSourceId && model.id === harness.route.modelId)
+          : preferredOwnAccountTarget(freshAtClick, harness);
+      if (chosenTarget && !target) { setFailed(true); return; }
+      if (!chosenTarget && savedSourceId !== null && !savedTarget && !catalogRecovery) { setFailed(true); return; }
       let current = snapshot;
       if (!target && (staleNative || catalogRecovery) && canSetRoute && onRefreshForConnection) {
         const refreshed = await onRefreshForConnection();
@@ -96,10 +107,21 @@ export function ConnectionChoices({ snapshot, harness, gatewaySource, gatewaySel
         <span>{gatewaySelected ? "Matrix credit · no separate login" : gatewaySource?.readiness.state === "ready" && onUseGateway ? "Matrix credit · no separate login" : "Not available for this connection"}</span>
       </button>
       <button type="button" className="matrix-ap-connection-choice" aria-pressed={ownSelected}
-        disabled={disabled || pending || needsUpdate || !(ownTarget && canSetRoute) && !(staleNative && canSetRoute && onRefreshForConnection) && !(savedSourceId !== null && canSetRoute) && !onConnectSettings} onClick={() => { void selectOwn(); }}>
-        <strong>Own account</strong><span>{ownSelected ? "Selected" : `Connect through ${harness.displayName}`}</span>
+        disabled={disabled || pending || needsUpdate || !(ownTarget && canSetRoute) && !(chosenTarget && canSetRoute) && !(staleNative && canSetRoute && onRefreshForConnection) && !(savedSourceId !== null && canSetRoute) && !onConnectSettings} onClick={() => { void selectOwn(); }}>
+        <strong>Own account</strong><span>{ownSelected ? "Selected"
+          : isUncheckedSavedKeyTarget(chosenTarget ?? ownTarget, harness) ? "Saved key on this computer · not checked yet"
+          : `Connect through ${harness.displayName}`}</span>
       </button>
     </div>
+    {chosenTarget ? (
+      <label className="matrix-ap-connection-model">
+        <span>Model</span>
+        <Select value={chosenTarget.model.id} onValueChange={setChosenModel} disabled={disabled || pending}>
+          <SelectTrigger tone="studio" aria-label="Model for Own account"><SelectValue /></SelectTrigger>
+          <SelectContent>{modelTargets.map(({ model }) => <SelectItem key={model.id} value={model.id}>{model.displayName}</SelectItem>)}</SelectContent>
+        </Select>
+      </label>
+    ) : null}
     {catalogRecovery ? <p className="matrix-ap-help" role="status">Saved connection unavailable. Try Own account to refresh this connection.</p> : null}
     {needsUpdate ? <p className="matrix-ap-help" role="status">Update this computer to connect this agent.</p> : null}
     {failed ? <p role="alert" className="matrix-ap-help">Connection could not be updated. Try again.</p> : null}

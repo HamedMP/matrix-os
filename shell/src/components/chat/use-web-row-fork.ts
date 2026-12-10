@@ -5,6 +5,12 @@ import { forkErrorCopy, forkWholeChatOnce } from "@matrix-os/ui";
 import { webWs5ChatClient } from "./web-ws5-chat-client";
 import { useWebStudioV2Chat } from "@/components/chat/use-web-studio-v2-chat";
 
+/** Forks a whole canonical chat through its latest reply and resolves with the fork's chat id; rejects on failure. */
+export async function forkWebChat(chatId: string): Promise<string> {
+  const result = await forkWholeChatOnce(chatId, (clientRequestId) => webWs5ChatClient().fork(chatId, { clientRequestId }));
+  return result.record.chat.id;
+}
+
 /**
  * Row menu Fork (L10.1, WS-5 B2): forks the whole chat through its latest reply and opens the fork. `fork` is null
  * (item hidden) when the flags are off, the chat is not canonical, or the host cannot open chats; a failure shows
@@ -18,9 +24,7 @@ export function useWebRowFork(chatId: string, onOpenChat?: (chatId: string) => v
     error,
     fork: () => {
       setError(null);
-      void forkWholeChatOnce(chatId, (clientRequestId) => webWs5ChatClient().fork(chatId, { clientRequestId })).then((result) => {
-        onOpenChat(result.record.chat.id);
-      }).catch((cause: unknown) => {
+      void forkWebChat(chatId).then(onOpenChat).catch((cause: unknown) => {
         console.warn("[chat] Row fork failed:", cause instanceof Error ? cause.name : "UnknownError");
         setError(forkErrorCopy(cause));
       });
@@ -37,7 +41,6 @@ export function useWebRecoveryFork(chatId: string | null | undefined, onOpenChat
   const enabled = useWebStudioV2Chat() === true;
   if (!enabled || !onOpenChat || !chatId?.startsWith("chat_")) return undefined;
   return async () => {
-    const result = await forkWholeChatOnce(chatId, (clientRequestId) => webWs5ChatClient().fork(chatId, { clientRequestId }));
-    onOpenChat(result.record.chat.id);
+    onOpenChat(await forkWebChat(chatId));
   };
 }

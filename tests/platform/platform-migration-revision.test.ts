@@ -46,3 +46,10 @@ it('binds the Google tracking migration to its independent revision', async () =
   const source = await readFile('packages/platform/src/billing/google-tracking-migration.ts');
   expect(GOOGLE_TRACKING_REVISION.fingerprint).toBe(createHash('sha256').update(source).digest('hex'));
 });
+
+it('binds the Academy migration to its independent revision', async () => {
+  const { ACADEMY_SCHEMA_REVISION } = await import('../../packages/platform/src/academy/migration-revision.js');
+  const source = await readFile('packages/platform/src/academy/migration.ts');
+  expect(ACADEMY_SCHEMA_REVISION.generation).toBeGreaterThanOrEqual(1);
+  expect(ACADEMY_SCHEMA_REVISION.fingerprint).toBe(createHash('sha256').update(source).digest('hex'));
+});

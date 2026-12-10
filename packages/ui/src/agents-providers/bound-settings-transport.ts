@@ -16,7 +16,7 @@ const REQUEST_TIMEOUT_MS = 10_000;
 
 export interface ValidatedSettingsTransport {
   getManagedCredit(signal?: AbortSignal, includeDailyCreditSpend?: boolean): Promise<ProviderManagedCreditObservation>;
-  getSnapshot(signal?: AbortSignal, options?: { refresh?: boolean }): Promise<ProviderSettingsSnapshot>;
+  getSnapshot(signal?: AbortSignal, options?: { refresh?: boolean; harnessDiscovery?: boolean }): Promise<ProviderSettingsSnapshot>;
   mutate(mutation: ProviderSettingsMutation, signal?: AbortSignal): Promise<ProviderSettingsMutationResponse>;
   /** WS-15 93.7: owner path override for a discovered harness (null clears it). */
   setHarnessPath?(id: string, input: ProviderHarnessPathInput, signal?: AbortSignal): Promise<{ revision: number }>;
@@ -110,7 +110,7 @@ export function validatedSettingsTransport(read: (path: string, init: RequestIni
       return parsed.data;
     },
     async getSnapshot(signal, options = {}) {
-      const value = await read(providerSettingsSnapshotPath(options.refresh), {
+      const value = await read(providerSettingsSnapshotPath(options.refresh, options.harnessDiscovery), {
         cache: "no-store",
         headers: { Accept: "application/json" },
         signal: requestSignal(signal, FUNDED_AI_READINESS_TIMEOUTS.rendererRequestMs),
@@ -152,6 +152,14 @@ export function validatedSettingsTransport(read: (path: string, init: RequestIni
       return parsed.data;
     },
   };
+}
+
+/**
+ * Adds harness discovery (WS-15; it probes the computer's CLIs) to snapshot reads while `flag.current` is set, i.e.
+ * while All harnesses (93.7) is open (lead #24e), so ordinary Settings visits never probe.
+ */
+export function withHarnessDiscovery<T extends ValidatedSettingsTransport>(transport: T, flag: { readonly current: boolean }): T {
+  return { ...transport, getSnapshot: (signal, options = {}) => transport.getSnapshot(signal, { ...options, harnessDiscovery: flag.current }) };
 }
 
 export function createBoundProviderSettingsTransport(binding: ComputerBinding, onMutation?: () => void): ValidatedSettingsTransport {

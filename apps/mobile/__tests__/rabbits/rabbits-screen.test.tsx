@@ -38,10 +38,10 @@ describe("Rabbits tab (M6.1, M6.6)", () => {
     await act(async () => undefined);
     expect(screen.getByTestId("rabbits-empty")).toBeTruthy();
     cleanup();
-    renderScreen({ rows: [], unreachable: ["This Mac"] });
+    renderScreen({ rows: [], unreachable: ["This computer"] });
     await act(async () => undefined);
     expect(screen.queryByTestId("rabbits-empty")).toBeNull();
-    expect(screen.getByText("Can't reach This Mac.")).toBeTruthy();
+    expect(screen.getByText("Can't reach This computer.")).toBeTruthy();
   });
 
   it("lays rabbits out as M6.1 cards with spend, role and the gallery summary (Figma 3224:6901)", async () => {

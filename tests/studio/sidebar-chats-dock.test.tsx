@@ -43,7 +43,9 @@ describe("Chats docked at the bottom of the sidebar", () => {
   });
 
   // fid-chat (3b.2 `3036:826`): the Chats header lacked Filter and +, and chat rows showed no age or status.
-  it("the Chats header offers Filter and New chat, and chat rows show their meta in the status tint", async () => {
+  // Slice 3 (Figma 97.2) moved the status to a mark at the row's right and dropped the meta text (age, "Done") from
+  // item rows; the meta stays in the row's accessible name.
+  it("the Chats header offers Filter and New chat, and chat rows end with their status mark (meta in the name only)", async () => {
     const { StudioSidebar } = await import("@matrix-os/ui/studio");
     const computers = [busy(3)];
     const onNewChat = vi.fn();
@@ -54,8 +56,10 @@ describe("Chats docked at the bottom of the sidebar", () => {
     expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Search" }));
     fireEvent.click(within(dock).getByRole("button", { name: "New chat" }));
     expect(onNewChat).toHaveBeenCalledTimes(1);
-    expect(within(dock).getByText("1h")).toBeInTheDocument();
-    expect(within(dock).getByText("Done")).toHaveAttribute("data-tone", "done");
+    expect(within(dock).queryByText("1h")).toBeNull();
+    const research = within(dock).getByRole("treeitem", { name: "Research, Done" });
+    expect(research.querySelector(".st-row-status .st-status")).toHaveAttribute("data-status", "done");
+    expect(within(dock).getByRole("treeitem", { name: "Plan my week, 1h" })).toBeInTheDocument();
   });
 
   it("a session tree at its row cap still lists every chat", () => {

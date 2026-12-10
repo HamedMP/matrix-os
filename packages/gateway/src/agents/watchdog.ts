@@ -9,6 +9,8 @@ import type { InboxService } from "./inbox-service.js";
 import type { TabRef } from "./spawn-service.js";
 import type { WaitGraphService } from "./wait-graph.js";
 
+const STALL_REPING_MS = 30 * 60_000;
+
 export { STALL_AFTER_MS, stallSourceRef } from "./stall-detail.js";
 export const WATCHDOG_INTERVAL_MS = 5_000;
 /** LIV-1: how often a working agent's screen and hook report are sampled for progress. */
@@ -147,7 +149,10 @@ export function startWatchdog(options: {
   /** The Stalled item and, for a new stall, its event: one transaction, so neither exists alone. */
   async function report(node: Selectable<AgentNodesTable>, at: Date): Promise<{ changed: boolean; episode: boolean }> {
     const sourceRef = stallSourceRef(node.id);
-    const minutes = Math.floor((at.getTime() - (node.last_progress_at as Date).getTime()) / 60_000);
+    const lastProgressAt = (node.last_progress_at as Date).getTime();
+    const minutes = Math.floor((at.getTime() - lastProgressAt) / 60_000);
+    // An episode starts when verified progress stops, even if a watchdog pass discovers it later.
+    const nextRepingAt = new Date(lastProgressAt + STALL_REPING_MS);
     return db.transaction().execute(async (trx) => {
       const existing = await trx.selectFrom("agent_inbox_items").select("state").where("owner_id", "=", ownerId).where("source", "=", "watchdog")
         .where("source_ref", "=", sourceRef).executeTakeFirst();
@@ -156,7 +161,7 @@ export function startWatchdog(options: {
         preview: `No progress for ${minutes >= 60 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / 10) * 10} min`}`, harness: node.harness, computerId: options.computerId,
         target: { kind: "terminal", workspaceId: node.workspace_id, tabId: node.tab_id },
         actions: [{ type: "nudge", label: "Nudge" }, { type: "interrupt", label: "Interrupt" }, { type: "open", label: "Open" }],
-      });
+      }, nextRepingAt);
       // A stall episode starts with a new item or one that had cleared; a longer stall only updates its item.
       const episode = item !== null && (!existing || existing.state === "resolved" || existing.state === "expired");
       if (episode) await appendAgentEvent(trx, { ownerId, type: "watchdog.stall", subjectKind: "node", subjectId: node.id, revision: node.revision, payload: { nodeId: node.id, name: node.name }, at });

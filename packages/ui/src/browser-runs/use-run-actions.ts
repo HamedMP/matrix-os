@@ -85,6 +85,7 @@ export function useRunActions(
           perform(run, () => client.takeControl(control), () => open(run));
           return;
         }
+        case "open_window": options.openRunWindow?.(run); return;
         case "hand_back": perform(run, () => client.handBack(control)); return;
         case "skip": decide(run, "not_now"); return;
         case "allow":

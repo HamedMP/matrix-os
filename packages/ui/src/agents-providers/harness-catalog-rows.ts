@@ -22,15 +22,21 @@ export function harnessCatalogFacts(harness: ProviderHarnessInstance, snapshot: 
   return { installState: harness.installState, version: harness.version, modelCount: live ? provider.models.length : null };
 }
 
-function snapshotRow(row: HarnessRow, fact: HarnessCatalogFacts | undefined): HarnessCatalogRow {
+/**
+ * A row from the V3 snapshot alone. 'Found' is reserved for discovery (WS-15 753b33c6ab), so an install the snapshot
+ * reports reads 'Installed · path unverified'. An unknown install reads 'Checking…' only while a check runs (QA
+ * c12cf3d727): otherwise it settles, matching the 93.6 status beside it.
+ */
+function snapshotRow(row: HarnessRow, fact: HarnessCatalogFacts | undefined, checking: boolean): HarnessCatalogRow {
   const state = fact?.installState ?? "unknown";
+  const pending = state === "installing" || state === "unknown" && checking;
   return {
     id: row.id, name: row.name, mark: { harness: row.harness },
-    discovery: state === "unknown" || state === "installing" ? { state: "checking" }
-      : state === "installed" ? { state: "found", ...(fact?.version ? { version: fact.version } : {}) }
+    discovery: pending ? { state: "checking" } : state === "unknown" ? { state: "unknown" }
+      : state === "installed" ? { state: "installed", ...(fact?.version ? { version: fact.version } : {}) }
       : { state: "not_found_on_path" },
-    models: state === "unknown" ? { state: "discovering" }
-      : fact?.modelCount != null ? { state: "live", count: fact.modelCount } : { state: "unknown" },
+    models: pending ? { state: "discovering" }
+      : state === "installed" && fact?.modelCount != null ? { state: "live", count: fact.modelCount } : { state: "unknown" },
     status: row.status,
   };
 }
@@ -50,6 +56,8 @@ function discoveredColumns(entry: ProviderHarnessDiscoveryEntry): Pick<HarnessCa
 function discoveredStatus(entry: ProviderHarnessDiscoveryEntry): string {
   if (entry.binary.state === "checking") return "Checking";
   if (entry.binary.state === "not_found_on_path") return "Not found";
+  // WS-15 safety opt-in: installed, but its folder failed the trust check.
+  if (entry.binary.state === "blocked") return "Not used";
   return entry.models?.live ? "Ready" : "Found";
 }
 
@@ -67,17 +75,19 @@ function discoveredMark(entry: ProviderHarnessDiscoveryEntry): HarnessCatalogRow
  */
 export function harnessCatalogRows(
   rows: readonly HarnessRow[], facts: ReadonlyMap<string, HarnessCatalogFacts>, discovery?: ProviderHarnessDiscovery,
+  options: { checking?: boolean } = {},
 ): HarnessCatalogRow[] {
   const entries = discovery && discovery.state !== "unavailable" ? discovery.harnesses : [];
+  const checking = options.checking === true || discovery?.state === "checking";
   const used = new Set<string>();
   const known = rows.map((row): HarnessCatalogRow => {
     const entry = entries.find((item) => item.id === row.harness);
-    if (!entry) return snapshotRow(row, facts.get(row.id));
+    if (!entry) return snapshotRow(row, facts.get(row.id), checking);
     used.add(entry.id);
     // Discovery can miss a harness the computer runs (QA 9d3d279865); an installed one never reads 'Not found'.
     const fact = facts.get(row.id);
     if (entry.binary.state === "not_found_on_path" && fact?.installState === "installed") {
-      return { ...snapshotRow(row, fact), id: entry.id, discovery: { state: "installed", ...(fact.version ? { version: fact.version } : {}) } };
+      return { ...snapshotRow(row, fact, checking), id: entry.id, discovery: { state: "installed", ...(fact.version ? { version: fact.version } : {}) } };
     }
     // The discovery id is what Set path writes to. Without a discovered count, the snapshot's live count stays.
     const columns = discoveredColumns(entry);

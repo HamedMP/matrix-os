@@ -34,6 +34,24 @@ describe("/ws/terminal/events agent facts (spec 2772 agent-status S1)", () => {
     expect(ok.tabs[key]?.agentFacts).toBeUndefined();
   });
 
+  it("keeps live folder metadata separate from launch cwd and clears it when unknown", () => {
+    const currentFolder = { cwd: "projects/current", incarnation: `ti_${"c".repeat(32)}`, updatedAt: new Date(NOW).toISOString() };
+    const start = reduceTerminalEvents(EMPTY_TERMINAL_EVENTS_STATE, {
+      type: "snapshot", seq: 1, tabs: [{ ...tab, currentFolder }],
+    });
+    expect(start.tabs[key]).toMatchObject({ cwd: "projects/app", currentFolder });
+
+    const moved = reduceTerminalEvents(start, {
+      type: "event", seq: 2, event: { kind: "cwd", ref, currentFolder: { ...currentFolder, cwd: "" } },
+    });
+    expect(moved.tabs[key]).toMatchObject({ cwd: "projects/app", currentFolder: { cwd: "" } });
+    const cleared = reduceTerminalEvents(moved, {
+      type: "event", seq: 3, event: { kind: "cwd", ref, currentFolder: null },
+    });
+    expect(cleared.tabs[key]).toMatchObject({ cwd: "projects/app", currentFolder: null });
+    expect(reduceTerminalEvents(moved, { type: "missed", seq: 3 }).tabs[key]?.currentFolder).toBeNull();
+  });
+
   it("falls back to the legacy status word when a gateway sends no agent facts", () => {
     const state = reduceTerminalEvents(EMPTY_TERMINAL_EVENTS_STATE, { type: "snapshot", seq: 1, tabs: [{ ...tab, agentStatus: "working", statusMessage: "Editing" }] });
     expect(tabAgentStatus(state.tabs[key]!, { nowMs: NOW })).toMatchObject({ status: "working", activity: "Editing", source: "osc7501" });

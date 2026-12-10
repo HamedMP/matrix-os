@@ -30,13 +30,21 @@ export function dailyTemplate(date: string, template = BRAIN_TEMPLATES["Template
 }
 
 const marker = (id: string) => `<!-- capture:${id} -->`;
+/** Prefix of a capture sent to Todo, in the daily note's log line. */
+const TODO_BOX = "☐";
+
+/** The exact lines Brain writes for one capture: a "- HH:MM " bullet, indented continuations, the marker last. */
+function captureBlock(id: string, time: string, text: string): string[] {
+  const [first = "", ...rest] = text.trim().split(/\r?\n/);
+  const bullet = [`- ${time} ${first}`, ...rest.map((line) => `  ${line}`)];
+  bullet[bullet.length - 1] += ` ${marker(id)}`;
+  return bullet;
+}
 
 /** Appends a capture bullet under "Captured today" (added at the end when missing). Idempotent by marker. */
 export function appendCapture(content: string, id: string, time: string, text: string): string {
   if (content.includes(marker(id))) return content;
-  const [first = "", ...rest] = text.trim().split(/\r?\n/);
-  const bullet = [`- ${time} ${first}`, ...rest.map((line) => `  ${line}`)];
-  bullet[bullet.length - 1] += ` ${marker(id)}`;
+  const bullet = captureBlock(id, time, text);
   const lines = content.replace(/\s+$/, "").split("\n");
   const heading = lines.findIndex((line) => line.trim() === CAPTURED_HEADING);
   if (heading === -1) return `${lines.join("\n")}\n\n${CAPTURED_HEADING}\n${bullet.join("\n")}\n`;
@@ -51,14 +59,29 @@ export function appendCapture(content: string, id: string, time: string, text: s
  * Removes the capture bullet that carries this id's marker; text the person wrote stays. The block
  * must still look exactly as Brain wrote it (a "- HH:MM " bullet followed only by indented
  * continuation lines up to the marker); otherwise nothing is removed and undo is refused.
+ *
+ * With `capturedText` (the text saved on the capture row) the block must also equal, line for line,
+ * what Brain appended for that text: a bullet whose words the person changed is theirs, not Brain's.
  */
-export function removeCapture(content: string, id: string): { content: string; removed: boolean } {
+export function removeCapture(content: string, id: string, capturedText?: string): { content: string; removed: boolean } {
   const lines = content.split("\n");
   const at = lines.findIndex((line) => line.includes(marker(id)));
   if (at === -1) return { content, removed: false };
+  // Production Undo knows the saved text. Only marker-only callers need a fixed scan bound.
+  const maxContinuations = capturedText === undefined ? 200 : capturedText.split("\n").length - 1;
   let start = at;
-  while (start > 0 && start > at - 200 && lines[start]!.startsWith("  ")) start--;
-  if (!/^- \d\d:\d\d /.test(lines[start]!)) return { content, removed: false };
+  while (start > 0 && start > at - maxContinuations && lines[start]!.startsWith("  ")) start--;
+  const time = /^- (\d\d:\d\d) /.exec(lines[start]!)?.[1];
+  if (!time) return { content, removed: false };
+  if (capturedText !== undefined) {
+    const actual = lines.slice(start, at + 1);
+    const matches = (text: string) => {
+      const expected = captureBlock(id, time, text);
+      return actual.length === expected.length && actual.every((line, i) => line === expected[i]);
+    };
+    // A Todo capture is appended with its checkbox ("☐ text").
+    if (!matches(capturedText) && !matches(`${TODO_BOX} ${capturedText}`)) return { content, removed: false };
+  }
   lines.splice(start, at - start + 1);
   return { content: lines.join("\n"), removed: true };
 }
@@ -119,7 +142,7 @@ export class BrainCaptureService implements BrainCapturePort {
         // Re-read under the queue: an undo that ran first must not be followed by a re-append.
         const fresh = await this.options.db.selectFrom("brain_captures").select("status").where("id", "=", row.id).executeTakeFirst();
         if (fresh?.status !== "pending") return;
-        await this.mutateNote(row.target_path, (content) => appendCapture(content, row.id, localTime, todo ? `☐ ${row.text}` : row.text),
+        await this.mutateNote(row.target_path, (content) => appendCapture(content, row.id, localTime, todo ? `${TODO_BOX} ${row.text}` : row.text),
           row.target_path === dailyPath(localDateOf(row.local_date)) ? localDateOf(row.local_date) : null);
         await this.options.db.updateTable("brain_captures").set({ status: "saved" }).where("id", "=", row.id).where("status", "=", "pending").execute();
       });
@@ -142,15 +165,12 @@ export class BrainCaptureService implements BrainCapturePort {
     if (!row) throw new BrainError("not_found");
     if (row.status === "undone") return toCapture(row, true);
     if (this.now().getTime() - new Date(row.created_at).getTime() > BRAIN_UNDO_WINDOW_MS + UNDO_GRACE_MS) throw new BrainError("conflict");
-    let modified = true;
     await this.mutateNote(row.target_path, (content) => {
-      if (!content.includes(marker(row.id))) return content;
-      const result = removeCapture(content, row.id);
-      modified = result.removed;
+      // Only a verified block on the version replaced by the etag-checked write can be undone.
+      const result = removeCapture(content, row.id, row.text);
+      if (!result.removed) throw new BrainError("conflict");
       return result.content;
     }, null);
-    // The person edited the captured bullet: undo would delete their text, so it is refused.
-    if (!modified) throw new BrainError("conflict");
     const updated = await this.options.db.updateTable("brain_captures").set({ status: "undone" })
       .where("id", "=", id).where("owner_id", "=", ownerId).returningAll().executeTakeFirstOrThrow();
     return toCapture(updated, false);

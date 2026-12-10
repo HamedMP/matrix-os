@@ -8,12 +8,16 @@ import {
   computerIdentityStore, ComputerIdentityEditor, useComputerIdentityState, useComputerIdentitySync, type ComputerIdentityClient,
   useSidebarCollapsed,
   scopeNewMenu,
-  useSidebarThenBy, withNativeFolders, type InlineCreateModeId, type InlineCreatePlace,
-  buildInboxModel, isStudioInboxRef, openStudioInbox, StudioInboxContext, type StudioInboxHost,
+  useSidebarThenBy, terminalFolderNow, withEventFolders, withNativeFolders, type InlineCreateModeId, type InlineCreatePlace,
+  buildInboxModel, isStudioInboxRef, openStudioInbox, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
+  useStudioAttention, type AttentionNotify, type AttentionSdkClient, type InboxTabId,
+  openFolderPage, studioScopeOpener, StudioScopePageContext, type SidebarScope, type StudioScopePageHost,
+  renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
 } from "@matrix-os/ui/studio";
 import { desktopInlineCreateModes } from "./desktop-inline-create-modes";
-import { createWs5ChatClient, MasterChatsChromeProvider, useMasterChatsChrome } from "@matrix-os/ui";
-import type { ClientViewMode } from "@matrix-os/contracts/studio";
+import { createDesktopFolderPageHost } from "./desktop-folder-page-host";
+import { createWs5ChatClient, MasterChatsChromeProvider, useMasterChatCommands, useMasterChatsChrome } from "@matrix-os/ui";
+import { STUDIO_LOCAL_COMPUTER_ID, type ClientViewMode } from "@matrix-os/contracts/studio";
 import { desktopWs5Request } from "../chat/use-desktop-chat-branching";
 import { useDesktopStudioV2Chat } from "../chat/use-desktop-studio-v2-chat";
 import { FILES_WORKSPACE_TAB_SPEC, useTabs } from "../../stores/tabs";
@@ -23,7 +27,8 @@ import { useRuntimeComputers } from "../../stores/runtime-computers";
 import { useShellSessions } from "../../stores/shell-sessions";
 import { useStudioTerminalKeys } from "./use-studio-terminal-keys";
 import { registerTerminalRowMenu, setTerminalRowMenuComputer, setTerminalRowMenuPresence } from "./terminal-row-menu";
-import { presenceBadge, terminalPresence } from "./terminal-presence";
+import { useDesktopStudioChats } from "./desktop-studio-chats";
+import { presenceBadge, terminalPresence, withLocalPresence } from "./terminal-presence";
 import { useDesktopSidebarAgents, useDesktopSidebarHerdr, useDesktopSidebarSplits } from "./use-desktop-sidebar-sources";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
@@ -48,12 +53,13 @@ import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, use
 import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, ensureMasterChatTabFirst, isNativeEmbedTab, isStudioPageTab, openNewStudioTerminal, openStudioChatTab, openStudioRow, runStudioShortcut, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
 import { desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import { useDesktopStudioMaterial } from "../window/use-native-window-appearance";
+import { useScopedComputerProjects } from "../../lib/scoped-computer-projects";
 import { COMPUTE_NODES_FLAG, useComputeNodeComputers } from "@matrix-os/ui/compute-onboarding";
 import { registerGrowthStudioSurfaces } from "@matrix-os/ui/growth";
 import { desktopGrowthClient } from "./desktop-growth-client";
 import DesktopRabbitMark from "../matrix-agent/DesktopRabbitMark";
 import { toast } from "sonner";
-import { renameStudioSession } from "../../lib/studio-terminal-host";
+import { renameStudioSession, useStudioDeviceName, useStudioSessionsLoaded } from "../../lib/studio-terminal-host";
 import { useDesktopMatrixAgentEnabled } from "../matrix-agent/use-desktop-matrix-agent-enabled";
 
 const REFRESH_MS = 30_000;
@@ -63,6 +69,8 @@ const AGENTS_FLAG = "studio_v2_agents";
 let masterTabEnsured = false;
 const NO_FACTS: readonly LocalTerminalFact[] = [];
 const NO_MACHINES: readonly LocalMachine[] = [];
+/** After a chat's Delete is confirmed by the server: no tab keeps showing it. */
+const closeStudioChatTabs = (chatId: string) => { for (const tab of useTabs.getState().tabs) if (tab.chatId === chatId) closeStudioTab(tab.id); };
 
 const openComputersPage = () => studioHost.host.openTab({ kind: "builtin", computerId: "local", path: "__computers__" }, { title: "Computers" });
 /** D66: read at each call, so the rail follows the signed-in account and survives computer switches. */
@@ -76,6 +84,13 @@ const desktopUiConfigClient = (): UiConfigSdkClient | null => {
   const api = useConnection.getState().api;
   return api ? matrixClientFor(api) as unknown as UiConfigSdkClient : null;
 };
+
+/** Attention shelves (snooze, settle, Archive): `client.studio.attention.*` on the same account client. */
+const desktopAttentionClient = (): AttentionSdkClient | null => {
+  const api = useConnection.getState().api;
+  return api ? matrixClientFor(api) as unknown as AttentionSdkClient : null;
+};
+const attentionNotify: AttentionNotify = { message: (text, options) => { toast(text, options); }, error: (text) => { toast.error(text); } };
 
 /** Section 89: the same account client for computer identities (`client.computers.identity`). */
 const desktopIdentityClient = (): ComputerIdentityClient | null => {
@@ -188,8 +203,10 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const paneFocusRequest = useStudioTabsView((s) => s.paneFocusRequest);
   const status = useConnection((s) => s.status);
   const api = useConnection((s) => s.api);
+  const authGeneration = useConnection((s) => s.authGeneration);
   useBrowserRunsBinding(); // WS-9 agent browser use: gateway-backed client
   const data = useCurrentComputerData();
+  const sessionsLoaded = useStudioSessionsLoaded();
   const fleet = useFleetRefresh();
   // This computer and SSH machines sit next to Matrix computers (R15), from the same local engine the first run uses.
   const local = useLocalTerminals();
@@ -274,11 +291,17 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const computers = useMemo(() => [computer, ...localComputers, ...computersToTree(fleet, Date.now(), new Set([computerId])), ...nodeComputers], [computer, localComputers, fleet, computerId, nodeComputers]);
   // 5.1 (Figma 3060:17209, t1jb call): the master chat is reached as the first tab, never as a sidebar row.
   const masterClient = useMemo(() => (api ? createWs5ChatClient(desktopWs5Request(api)) : null), [api]);
-  // WS-5: the same rows give a master chat tab its "Matrix" title and Global | computer | project switch.
+  // Slice 2: WS-4 agents with their subagents (the sidebar's agent rows and the master chat's "Sees" count).
+  const agentsOn = isFlagOn(AGENTS_FLAG);
+  const sidebarAgents = useDesktopSidebarAgents(agentsOn);
+  // WS-5: the same rows give a master chat tab its "Matrix" title and Global | computer | project switch, and the
+  // global master its "Sees" counts from this Studio's computers, projects and (when on) agents. Electron Studio has
+  // no connectors source, so that chip is left out.
   const { rows: masterRows, chrome: masterChrome } = useMasterChatsChrome({ client: masterClient, enabled: useDesktopStudioV2Chat() === true,
     computer: { id: computerId, label: data.label },
     projectLabel: (projectId) => data.projects.find((project) => project.id === projectId || project.slug === projectId)?.name,
-    openChat: openStudioChatTab });
+    openChat: openStudioChatTab,
+    sees: { computers: computers.length, projects: data.projects.length, ...(agentsOn ? { agents: sidebarAgents.length } : {}) } });
   const mastersKey = masterRows.map((row) => `${row.chatId}\u0000${row.title}`).join("\n");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the rows' content: the hook returns a new [] while off
   const masters = useMemo(() => masterRows, [mastersKey]);
@@ -297,35 +320,55 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const patchSidebarConfig = useCallback((patch: Record<string, unknown>) => {
     void patchSidebar(patch).then((result) => { if (!result.ok) console.warn("[studio] sidebar config not saved", result.reason); });
   }, [patchSidebar]);
+  // Figma 3b.2 + L10.1: this computer's chats under Chats, with the chat row menu; master chats stay tab-only (5.1).
+  const masterChatIds = useMemo(() => new Set(masters.map((row) => row.chatId)), [masters]);
+  const { chats, dialog: chatDeleteDialog } = useDesktopStudioChats({ computerId, api, runtimeSlot: data.runtimeSlot, authGeneration,
+    projects: data.projects, openChat: openStudioChatTab, closeChatTabs: closeStudioChatTabs, masterChatIds });
   // Herdr presence per terminal tab: agent mark + status on the tab, in its pane header, and on its sidebar row (95.14).
   const eventTabs = useTerminalAgentEvents((state) => state.tabs);
   const presenceOf = useCallback((sessionName: string | undefined) => terminalPresence(sessionName, data.namedSessions, localFacts, eventTabs), [data.namedSessions, localFacts, eventTabs]);
-  // Slice 2: WS-4 agents with their subagents, split Studio tabs with their panes, and the read-only Herdr group.
-  const sidebarAgents = useDesktopSidebarAgents(isFlagOn(AGENTS_FLAG));
+  // Slice 2: split Studio tabs with their panes, and the read-only Herdr group.
   const sidebarSplits = useDesktopSidebarSplits();
   const sidebarHerdr = useDesktopSidebarHerdr(data.connected ? computerId : null);
+  // Hamed 16:2x: each computer's device name feeds its default name: this device's host name (until main answers, its
+  // label), "Main computer" for the primary Matrix computer, the platform or SSH name for the rest.
+  const hostName = useStudioDeviceName();
   const sidebarComputers = useMemo(() => {
     const current = sidebarComputerSource({ id: computerId, label: data.label, kind: data.kind, connection, projects: data.projects, sessions: data.namedSessions, now: Date.now() }, presenceOf);
     return [
-      { ...current, terminals: [...current.terminals, ...sidebarHerdr.terminals], splits: sidebarSplits, herdr: sidebarHerdr.herdr },
+      { ...current, deviceName: data.runtimeSlot === "primary" ? "Main computer" : data.label, machineId: computerId, terminals: [...current.terminals, ...sidebarHerdr.terminals], splits: sidebarSplits, herdr: sidebarHerdr.herdr },
       ...computers.slice(1).map((tree) => {
         // This Computer's terminals: their current folder from the native facts, by address (never an SSH machine's).
         const source = withNativeFolders(sidebarComputerFromTree(tree), localFacts);
-        // This computer / SSH rows: the live process from herdr-core's facts.
-        return { ...source, terminals: source.terminals.map((terminal) => {
+        const deviceName = tree.id === STUDIO_LOCAL_COMPUTER_ID && hostName ? hostName : tree.label;
+        // This computer / SSH rows: the live process and the agent's reply time from herdr-core's facts (by `local:<address>`).
+        const native = tree.id === STUDIO_LOCAL_COMPUTER_ID || tree.id.startsWith("ssh:");
+        return { ...source, deviceName, machineId: tree.id, terminals: source.terminals.map((terminal) => {
+          if (native) return withLocalPresence(terminal, presenceOf);
           const presence = presenceOf(terminal.id);
           return presence ? { ...terminal, agent: presence.agent ?? terminal.agent ?? null, ...(presence.program?.name ? { process: presence.program.name } : {}) } : terminal;
         }) };
       }),
     ];
-  }, [computerId, data.label, data.kind, connection, data.projects, data.namedSessions, computers, presenceOf, sidebarSplits, sidebarHerdr, localFacts]);
+  }, [computerId, data.label, data.kind, data.runtimeSlot, connection, data.projects, data.namedSessions, computers, presenceOf, sidebarSplits, sidebarHerdr, localFacts, hostName]);
   // Then by (Status · Folder · Nothing) persists in the sidebar ui-config; an unknown persisted value reads as Status.
   const [sidebarThenBy, setSidebarThenBy] = useSidebarThenBy(sidebarConfig.thenBy, patchSidebarConfig);
   // One set of sources feeds the sidebar and the Inbox (slice 1c), so they never disagree.
-  const sidebarSources = useMemo(() => ({ computers: sidebarComputers, agents: sidebarAgents, now: Date.now() }), [sidebarComputers, sidebarAgents]);
-  const sidebar = useMemo(() => buildSidebarModel({ ...sidebarConfig, thenBy: sidebarThenBy }, sidebarSources, { collapsed, filter: search }),
-    [sidebarConfig, sidebarThenBy, sidebarSources, collapsed, search]);
-  const inboxCount = useMemo(() => buildInboxModel(sidebarSources).badge, [sidebarSources]);
+  const unnamedSidebarSources = useMemo(() => ({ computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now() }), [sidebarComputers, chats, sidebarAgents]);
+  // Hamed 15:3x: the owner's computer names (identity store) for every sidebar row and the Inbox.
+  const sidebarSources = useNamedSidebarSources(unnamedSidebarSources);
+  // The owner's theme for the rename chips (Settings › Computers picks it; plants until then).
+  const { theme: computerNameTheme } = useComputerNameTheme();
+  const sidebarTreeComputers = useMemo(() => withSidebarComputerNames(computers, sidebarSources.computers), [computers, sidebarSources]);
+  // Attention shelves: the owner's snooze, settle and Archive state placed into the sources (inert signed out).
+  const attention = useStudioAttention(useConnection((s) => s.userId), desktopAttentionClient, sidebarSources, { defaultComputerId: computerId, notify: attentionNotify });
+  const placedSources = attention.sources;
+  const sidebar = useMemo(() => buildSidebarModel({ ...sidebarConfig, thenBy: sidebarThenBy }, placedSources, { collapsed, filter: search }),
+    [sidebarConfig, sidebarThenBy, placedSources, collapsed, search]);
+  const inboxCount = useMemo(() => buildInboxModel(placedSources, { idleSettleDays: sidebarConfig.idleShelfDays }).badge, [placedSources, sidebarConfig.idleShelfDays]);
+  // Automatic settles (idle days, merged PR) reach the Settled history once per item and activity.
+  const settleDerived = attention.settleDerived;
+  useEffect(() => { settleDerived(sidebar.settles); }, [settleDerived, sidebar.settles]);
   const rows = sidebar.rows;
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
   // Computer identity (Figma section 89): the owner's icon and color per computer (else the default), shared by every tab.
@@ -368,13 +411,24 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // The right panel follows the active tab's own computer and project (D22, Tests & CI 3h.3); project folders
   // are known for the connected computer only, so another computer's tab resolves no folder rather than A's.
   const scope = desktopTabScope(activeTabEntry, computerId);
-  const projectPathOf = useMemo(() => projectPathsByComputer([{ computerId, projects: data.projects }]), [computerId, data.projects]);
+  // P1: a tab on another Matrix computer B reads B's projects through B's client; folders are keyed per computer, so
+  // a slug on both resolves to B's own folder and nothing falls back to this computer's.
+  const scopedProjects = useScopedComputerProjects(scope.computerId);
+  const projectPathOf = useMemo(() => projectPathsByComputer([
+    { computerId, projects: data.projects },
+    ...(scopedProjects && scope.computerId !== computerId ? [{ computerId: scope.computerId, projects: scopedProjects }] : []),
+  ]), [computerId, data.projects, scope.computerId, scopedProjects]);
   const panelContext = useMemo<RightPanelContext>(
     () => rightPanelContextFor({ computerId: scope.computerId, projectId: scope.projectId, activeTab: scope.activeTab }, projectPathOf, (id, path, at) => studioHost.host.openFile?.(id, path, at)),
     [scope.computerId, scope.projectId, scope.activeTab, projectPathOf],
   );
   // The active context carries the active tab's project too (the right panel's identity), for L7.1 New folder (WS-9).
   const activeProject = panelContext.project ?? null;
+  // 5.1: "Open Matrix chat" and one palette entry per scope (Global, this computer, the active tab's project on this
+  // computer), plus New… › Matrix chat.
+  const masterProjectRef = scope.computerId === computerId && activeProject ? activeProject.id ?? activeProject.slug : null;
+  const masterProjectName = masterProjectRef ? data.projects.find((project) => project.id === masterProjectRef || project.slug === masterProjectRef)?.name ?? masterProjectRef : null;
+  useMasterChatCommands(masterChrome, masterProjectRef && masterProjectName ? { id: masterProjectRef, label: masterProjectName } : null);
   // The status bar's branch (Figma section 89): the active terminal's own branch, else its project's default branch.
   const activeSessionName = activeTabEntry?.sessionName ?? null;
   const activeSession = activeSessionName ? data.namedSessions.find((session) => session.name === activeSessionName) : undefined;
@@ -383,16 +437,18 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const health = fleetHealth(computers.map((c) => ({ id: c.id, label: c.label, connection: c.connection, kind: c.kind })), status === "signed-in");
 
   const openRow = (row: SidebarRow) => {
-    if (row.type === "computer") setSelection(row.computer.id);
-    else openStudioRow(row, computerId);
+    if (row.type === "computer") { setSelection(row.computer.id); return; }
+    // Settle-on-visit: opening a done item settles it (a no-op when nothing changed since).
+    attention.visitRow(row);
+    openStudioRow(row, computerId);
   };
   // Herdr Cmd+] / Cmd+[: next / previous terminal in sidebar order, also while a terminal has focus.
   useTerminalNavigationKeys(rows, sidebarKeyForTab(activeTabEntry, computerId), openRow);
   useNextNeedingYouCommand(rows, sidebarKeyForTab(activeTabEntry, computerId), openRow, toast);
   // Slice 1c (Figma 97.9): the Inbox tab reads the sidebar's sources and opens rows like a sidebar click.
-  const inboxHost: StudioInboxHost = { sources: sidebarSources, onOpen: (item) => openRow(item.row) };
+  const inboxHost: StudioInboxHost = { sources: placedSources, onOpen: (item) => openRow(item.row), attention, idleShelfDays: sidebarConfig.idleShelfDays, notify: attentionNotify };
   const inboxSelected = activeTabEntry?.kind === "studio" && isStudioInboxRef(activeTabEntry.studioRef);
-  const openInbox = () => { openStudioInbox(); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
+  const openInbox = (tab?: InboxTabId) => { openStudioInbox(tab); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
   // Herdr F2 rename, Cmd+F find, Cmd+P picker (the sidebar search) and Cmd+Shift+W hide pane, also from a focused terminal.
   const activeTerminalTabId = activeTabEntry?.kind === "terminal" && activeTabEntry.sessionName ? activeTabEntry.id : null;
   const terminalKeys = useStudioTerminalKeys(activeTerminalTabId, {
@@ -407,6 +463,32 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // sidebar's inline create row at the place whose "+" was used (the tab-strip New… uses this computer's home).
   const [inlineCreate, setInlineCreate] = useState<{ place: InlineCreatePlace; initialMode: InlineCreateModeId } | null>(null);
   const inlineModes = useMemo(() => desktopInlineCreateModes(), []);
+  // Figma 99.1 folder page (fid-team): the current Matrix computer's folder metadata, WS-9's Files tab, live sessions.
+  const computerLabels = useMemo(() => new Map(computers.map((entry) => [entry.id, entry.label])), [computers]);
+  const folderHost = useMemo(() => createDesktopFolderPageHost({
+    computerName: (id) => computerLabels.get(id) ?? "this computer",
+    openNew: (placeComputerId, path) => setInlineCreate({ place: { computerId: placeComputerId, parentFolder: path }, initialMode: "folder" }),
+    openFiles: () => { useTabs.getState().openTab(FILES_WORKSPACE_TAB_SPEC); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); },
+  }), [computerLabels]);
+  // Slice 5 (Figma 97.3, 97.5): the space and computer pages read the sidebar's sources and open rows like a sidebar
+  // click; a group header's ↗ opens them (shown, like the Inbox), and a project/folder header's ↗ the folder page.
+  const showActiveTab = () => { const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
+  const openFolderTab = (target: { computerId: string; path: string }) => { openFolderPage(target); showActiveTab(); };
+  const scopeOpener = studioScopeOpener(placedSources, { openFolder: openFolderTab });
+  const openScope = (scope: SidebarScope) => { scopeOpener.open(scope); showActiveTab(); };
+  const scopeHost: StudioScopePageHost = {
+    // ui-review P2: until the first session list answer, a missing space/computer is "loading", not "gone".
+    ready: sessionsLoaded,
+    sources: placedSources, config: { ...sidebarConfig, thenBy: sidebarThenBy }, onOpen: openRow, attention, notify: attentionNotify,
+    wrapRow: (row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn}>{element}</RegistryRowMenu>,
+    openFolder: openFolderTab, openScope,
+    // New terminal reaches This computer, SSH machines and the current Matrix computer (others say to open them first).
+    canStartTerminal: (id) => id === STUDIO_LOCAL_COMPUTER_ID || id.startsWith("ssh:") || id === computerId,
+    newTerminal: ({ computerId: id, folder }) => {
+      if (folder !== undefined && folderHost.openTerminal) void folderHost.openTerminal(id, folder);
+      else void openNewStudioTerminal(id);
+    },
+  };
   const openInline = (placeComputerId: string, initialMode: InlineCreateModeId) => setInlineCreate({ place: { computerId: placeComputerId, parentFolder: "" }, initialMode });
   // Figma L7.1 New… menu on the tab-strip +. No "Choose a folder…": Electron has no host folder picker for it yet.
   const newMenu = useNewMenuSections({
@@ -450,6 +532,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       {connection === "reconnecting" ? <ReconnectBanner computer={data.label} /> : null}
       <StudioPageBackContext.Provider value={backFromPage}>
       <StudioInboxContext.Provider value={inboxHost}>
+      <StudioFolderPageContext.Provider value={folderHost}>
+      <StudioScopePageContext.Provider value={scopeHost}>
       <InStudioPaneContext.Provider value>
       <div className="st-tab-panels">
         {connection === "offline" && visibleTabs.length > 0 ? (
@@ -473,7 +557,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                     const pane = presenceOf(terminal);
                     const session = data.namedSessions.find((candidate) => candidate.name === terminal);
                     const view = tabViews.find((candidate) => candidate.id === tab.id);
-                    return { title: session?.title || session?.name || "Terminal", cwd: session?.cwd, computer: view?.computer, program: pane?.program, agent: pane?.agent, status: pane?.status, activity: pane?.activity, kind: pane?.kind };
+                    // Where it is NOW: WS-1's live folder from the events stream for this incarnation, else its start folder.
+                    const [live] = session ? withEventFolders([session], eventTabs) : [];
+                    return { title: session?.title || session?.name || "Terminal", cwd: terminalFolderNow(live) ?? undefined, computer: view?.computer, program: pane?.program, agent: pane?.agent, status: pane?.status, activity: pane?.activity, kind: pane?.kind };
                   }}
                   title={data.namedSessions.find((session) => session.name === tab.sessionName)?.title || tab.title}
                   renameRequest={terminalKeys.tabId === tab.id ? terminalKeys.rename : undefined}
@@ -494,6 +580,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         ))}
       </div>
       </InStudioPaneContext.Provider>
+      </StudioScopePageContext.Provider>
+      </StudioFolderPageContext.Provider>
       </StudioInboxContext.Provider>
       </StudioPageBackContext.Provider>
     </MasterChatsChromeProvider>
@@ -532,7 +620,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         }} customize={railCustomize} />}
         sidebar={settingsActive ? <StudioSettingsSidebar section={settingsSection} onSectionChange={setSettingsSection} onBack={backFromSettings} /> : railPane.pane ? <RailPaneHost pane={railPane.pane} /> : (
           <StudioSidebar
-            computers={computers}
+            computers={sidebarTreeComputers}
             onNewChat={newChat}
             rows={rows}
             groupBy={sidebarConfig.groupBy}
@@ -550,6 +638,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onToggle={toggleCollapsed}
             // Hamed 2026-12-10: rename a terminal inline in the sidebar.
             onRenameSession={(row, name) => { void renameStudioSession(row.session.id, name).then((ok) => { if (!ok) toast.error("Couldn't rename this terminal. Try again."); }); }}
+            onRenameComputer={(computerId, name) => { void renameComputerFromSidebar(computerId, name, { notify: (message) => toast.error(message), defaultLabel: sidebarSources.computers.find((computer) => computer.id === computerId)?.defaultLabel }); }}
+            computerNameChips={(computerId) => sidebarComputerNameChips(sidebarSources.computers, computerId, computerNameTheme)}
             onNew={newTerminal}
             onNewInComputer={(id) => { void openNewStudioTerminal(id); }}
             // Hamed 2026-12-09: the computer "+" opens the New… menu; its New terminal, New folder and From a Git URL target that computer.
@@ -562,9 +652,11 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             // The new folder shows up through the normal refresh.
             onInlineCreateClose={() => setInlineCreate(null)}
             onAddComputer={openComputersPage}
-            inbox={{ count: inboxCount, selected: inboxSelected, onOpen: openInbox }}
+            inbox={{ count: inboxCount, selected: inboxSelected, onOpen: () => openInbox() }}
+            archivedCount={attention.counts?.archivedTotal} onOpenArchive={() => openInbox("archive")}
             selectedKey={sidebarKeyForTab(tabs.find((t) => t.id === activeTabId), computerId)}
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn}>{element}</RegistryRowMenu>}
+            onOpenScope={openScope} canOpenScope={scopeOpener.canOpen}
           />
         )}
         main={main}
@@ -608,6 +700,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       {/* Section 89: one Icon and color picker for the sidebar, Settings › Computers and the computer page. */}
       <ComputerIdentityEditor />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={isFlagOn} onOpenSettings={() => { setSheetOpen(false); useUi.getState().requestSettingsSection("shortcuts"); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); }} /> : null}
+      {chatDeleteDialog}
     </div>
   );
 }

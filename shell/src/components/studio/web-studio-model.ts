@@ -53,8 +53,11 @@ export function webCurrentComputer(input: WebComputerInput): TreeComputer {
   };
 }
 
-/** Sidebar slice 1b: `updatedAt` lets the sidebar drop Idle/Done chats older than 7 days and shelve old ones as idle. */
-export function webChats(conversations: ReadonlyArray<{ id: string; preview: string; updatedAt: number; canonicalRecord?: ChatNavigationRecord }>, limit = 50, now = Date.now()): Array<TreeChat & { updatedAt?: string }> {
+/**
+ * Sidebar slice 1b: `updatedAt` lets the sidebar drop Idle/Done chats older than 7 days and shelve old ones as idle.
+ * With `computerId`, each row names the computer that owns it, so its row menu (L10.1) acts on that computer only.
+ */
+export function webChats(conversations: ReadonlyArray<{ id: string; preview: string; updatedAt: number; canonicalRecord?: ChatNavigationRecord }>, limit = 50, now = Date.now(), computerId?: string): Array<TreeChat & { updatedAt?: string; lastReplyAt?: string | null }> {
   return [...conversations].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit)
     .map((c) => {
       const updatedAt = Number.isFinite(c.updatedAt) && Math.abs(c.updatedAt) <= 8.64e15 ? new Date(c.updatedAt).toISOString() : undefined;
@@ -62,6 +65,12 @@ export function webChats(conversations: ReadonlyArray<{ id: string; preview: str
       const meta = updatedAt ? relativeAge(updatedAt, now) : undefined;
       // Figma 3b.2: the row's status (needs you, working, done, failed) from the chat record, idle without one.
       const status = c.canonicalRecord ? chatRowStudioStatus(c.canonicalRecord, c.canonicalRecord.readState) : "idle";
-      return { id: c.id, title: c.preview.trim().slice(0, 80) || "New chat", status, ...(meta ? { meta } : {}), ...(updatedAt ? { updatedAt } : {}) };
+      // Until-reply snoozes wake on the agent's reply, never on the owner's activity (WS-5): the gateway's reply time.
+      const lastReplyAt = c.canonicalRecord?.lastReplyAt;
+      return {
+        id: c.id, title: c.preview.trim().slice(0, 80) || "New chat", status, ...(meta ? { meta } : {}), ...(updatedAt ? { updatedAt } : {}),
+        ...(lastReplyAt !== undefined ? { lastReplyAt } : {}),
+        ...(computerId ? { ref: { kind: "chat" as const, computerId, chatId: c.id } } : {}),
+      };
     });
 }

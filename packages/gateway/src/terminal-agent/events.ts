@@ -1,11 +1,9 @@
 import type { TerminalRef, TerminalWorkspace } from "@matrix-os/contracts";
-import type { TerminalAgentStatusSource } from "./status-source.js";
-import { terminalRefKey } from "./status-source.js";
+import { currentTerminalFolder, terminalRefKey, type AgentFactsRead, type TerminalAgentStatusSource } from "./status-source.js";
 import type { TerminalSeenStore } from "./seen-store.js";
 import type { TerminalAgentStatus } from "./verbs.js";
-import type { TerminalAgentWireFacts } from "@matrix-os/contracts/terminal-agent-status";
+import type { TerminalAgentWireFacts, TerminalCurrentFolder } from "@matrix-os/contracts/terminal-agent-status";
 
-type AgentFactsRead = { entries: ReadonlyMap<string, TerminalAgentWireFacts>; fresh: boolean };
 const NO_AGENT_FACTS: AgentFactsRead = { entries: new Map(), fresh: true };
 
 const DEFAULT_POLL_MS = 1_000;
@@ -29,16 +27,24 @@ function snapshotTabs(facts: Map<string, TerminalTabFacts>): TerminalTabFacts[] 
   return [...live, ...finished.slice(0, Math.max(0, TERMINAL_EVENTS_MAX_TABS - live.length))];
 }
 
+/** Private input for the Agents node projection. Never part of the terminal wire shape. */
+export interface TerminalNodeReport {
+  incarnation: string;
+  reportedAt: string | null;
+}
+
 export interface TerminalTabFacts {
   ref: TerminalRef;
   name: string;
   cwd: string;
+  currentFolder?: TerminalCurrentFolder;
   projectId?: string;
   state: "live" | "finished";
   exitCode?: number | null;
   agentStatus?: TerminalAgentStatus;
   statusMessage?: string;
   statusAt?: string;
+  nodeReport?: TerminalNodeReport;
   /**
    * Herdr-style agent facts (spec 2772 agent-status S1); each surface resolves
    * them itself. `observedAtMs` is null while fresh, and keeps the last read's
@@ -51,9 +57,11 @@ export type TerminalEvent =
   | { kind: "agent"; ref: TerminalRef; facts: TerminalAgentWireFacts }
   | { kind: "created"; ref: TerminalRef; tab: TerminalTabFacts }
   | { kind: "removed"; ref: TerminalRef }
-  | { kind: "finished"; ref: TerminalRef; exitCode: number | null }
-  | { kind: "status"; ref: TerminalRef; status: TerminalAgentStatus | null; message?: string }
-  | { kind: "title"; ref: TerminalRef; name: string };
+  | { kind: "finished"; ref: TerminalRef; exitCode: number | null; nodeReport?: TerminalNodeReport }
+  | { kind: "status"; ref: TerminalRef; status: TerminalAgentStatus | null; message?: string;
+      nodeReport?: TerminalNodeReport; reportOnly?: true }
+  | { kind: "title"; ref: TerminalRef; name: string }
+  | { kind: "cwd"; ref: TerminalRef; currentFolder: TerminalCurrentFolder | null };
 
 /** A done tab (finished, or reporting `done`): when it became done and whether it was opened since. */
 export interface TerminalTabAttention {
@@ -80,6 +88,8 @@ export interface TerminalEventSubscriber {
   backlog?(): number;
   /** Whether this subscriber may see a tab; tabs it may not see never reach it. Default: every tab. */
   visible?(ref: TerminalRef): boolean;
+  includeCwd?: boolean;
+  includeNodeReports?: boolean;
 }
 
 interface SubscriberState extends TerminalEventSubscriber {
@@ -141,20 +151,35 @@ function factsFrom(workspaces: TerminalWorkspace[], statuses: ReadonlyMap<string
     if (finished) done.set(terminalRefKey(ref), { at: tab.updatedAt, finished: true });
     // An untimed `done` is dated by the tab's last saved change, a stable time, never the read.
     else if (status?.status === "done") done.set(terminalRefKey(ref), { at: status.reportedAt ?? tab.updatedAt, finished: false });
+    const currentFolder = currentTerminalFolder(agentFacts, ref, tab);
     facts.set(terminalRefKey(ref), {
       ref,
       name: tab.name,
       // Bounded so a snapshot of every live tab stays small; full folders come from `get`.
       cwd: tab.cwd.slice(0, MAX_STREAM_CWD_CHARS),
+      ...(currentFolder ? { currentFolder } : {}),
       ...(workspace.scope === "project" ? { projectId: workspace.projectId } : {}),
       state: finished ? "finished" : "live",
       ...(finished ? { exitCode: tab.exitCode ?? null } : {}),
+      ...(tab.incarnation ? { nodeReport: {
+        incarnation: tab.incarnation, reportedAt: (finished ? tab.updatedAt : status?.reportedAt) ?? null,
+      } } : {}),
       ...(status ? { agentStatus: status.status, ...(status.reportedAt ? { statusAt: status.reportedAt } : {}) } : {}),
       ...(status?.message ? { statusMessage: status.message } : {}),
       ...(agent ? { agentFacts: agentFacts.fresh ? { ...agent, observedAtMs: null } : agent } : {}),
     });
   }
   return { facts, done };
+}
+
+/** Older clients validate terminal facts strictly. Project only the fields this subscriber requested. */
+function projectTab(tab: TerminalTabFacts, subscriber: TerminalEventSubscriber): TerminalTabFacts {
+  const { currentFolder, nodeReport, ...base } = tab;
+  return {
+    ...base,
+    ...(subscriber.includeCwd && currentFolder ? { currentFolder } : {}),
+    ...(subscriber.includeNodeReports && nodeReport ? { nodeReport } : {}),
+  };
 }
 
 /** Most attention entries sent: as many tabs as a client keeps (live tabs plus finished history). */
@@ -190,20 +215,31 @@ function diff(previous: Map<string, TerminalTabFacts>, next: Map<string, Termina
       events.push({ kind: "created", ref: tab.ref, tab });
       continue;
     }
+    if (before.currentFolder?.cwd !== tab.currentFolder?.cwd
+      || before.currentFolder?.incarnation !== tab.currentFolder?.incarnation
+      || before.currentFolder?.updatedAt !== tab.currentFolder?.updatedAt) {
+      events.push({ kind: "cwd", ref: tab.ref, currentFolder: tab.currentFolder ?? null });
+    }
     if (before.name !== tab.name) events.push({ kind: "title", ref: tab.ref, name: tab.name });
-    if (before.agentStatus !== tab.agentStatus || before.statusMessage !== tab.statusMessage) {
-      if (tab.state === "live") {
-        events.push({
-          kind: "status", ref: tab.ref, status: tab.agentStatus ?? null,
-          ...(tab.statusMessage ? { message: tab.statusMessage } : {}),
-        });
-      }
+    const statusChanged = before.agentStatus !== tab.agentStatus || before.statusMessage !== tab.statusMessage;
+    const evidenceChanged = before.nodeReport?.incarnation !== tab.nodeReport?.incarnation
+      || (tab.agentStatus && tab.agentStatus !== "working" && before.nodeReport?.reportedAt !== tab.nodeReport?.reportedAt);
+    if (tab.state === "live" && (statusChanged || evidenceChanged)) {
+      events.push({
+        kind: "status", ref: tab.ref, status: tab.agentStatus ?? null,
+        ...(tab.statusMessage ? { message: tab.statusMessage } : {}),
+        ...(tab.nodeReport ? { nodeReport: tab.nodeReport } : {}),
+        ...(!statusChanged ? { reportOnly: true } : {}),
+      });
     }
     if (tab.state === "live" && tab.agentFacts && JSON.stringify(before.agentFacts) !== JSON.stringify(tab.agentFacts)) {
       events.push({ kind: "agent", ref: tab.ref, facts: tab.agentFacts });
     }
     if (before.state === "live" && tab.state === "finished") {
-      events.push({ kind: "finished", ref: tab.ref, exitCode: tab.exitCode ?? null });
+      events.push({
+        kind: "finished", ref: tab.ref, exitCode: tab.exitCode ?? null,
+        ...(tab.nodeReport ? { nodeReport: tab.nodeReport } : {}),
+      });
     }
   }
   for (const [key, tab] of previous) {
@@ -347,12 +383,34 @@ export function createTerminalEventHub(options: {
         subscriber.needsSnapshot = false;
         subscriber.missed = false;
         const tabs = snapshotTabs(next).filter((tab) => subscriber.visible?.(tab.ref) ?? true);
-        if (!deliver(subscriber, { type: "snapshot", seq: ++seq, tabs })
+        const projected = tabs.map((tab) => projectTab(tab, subscriber));
+        if (!deliver(subscriber, { type: "snapshot", seq: ++seq, tabs: projected })
           || (options.seen && !deliver(subscriber, visibleTo(subscriber, attentionFrame())))) dead.push(subscriber);
         continue;
       }
       for (const frame of frames) {
         if (frame.type === "event" && subscriber.visible && !subscriber.visible(frame.event.ref)) continue;
+        if (frame.type === "event") {
+          const { event } = frame;
+          if (event.kind === "cwd" && !subscriber.includeCwd) continue;
+          if (event.kind === "created") {
+            if (!deliver(subscriber, { ...frame, event: { ...event, tab: projectTab(event.tab, subscriber) } })) { dead.push(subscriber); break; }
+            continue;
+          }
+          if (event.kind === "status" && !subscriber.includeNodeReports) {
+            const { nodeReport, reportOnly, ...legacy } = event;
+            void nodeReport;
+            if (reportOnly) continue;
+            if (!deliver(subscriber, { ...frame, event: legacy })) { dead.push(subscriber); break; }
+            continue;
+          }
+          if (event.kind === "finished" && !subscriber.includeNodeReports) {
+            const { nodeReport, ...legacy } = event;
+            void nodeReport;
+            if (!deliver(subscriber, { ...frame, event: legacy })) { dead.push(subscriber); break; }
+            continue;
+          }
+        }
         if (!deliver(subscriber, visibleTo(subscriber, frame))) {
           dead.push(subscriber);
           break;

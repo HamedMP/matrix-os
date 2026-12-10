@@ -15,7 +15,8 @@ export interface HarnessCatalogRow {
   mark: { harness: ProviderHarnessKind } | { agent: AgentMarkKind } | { letter: string };
   /** `installed`: the snapshot runs it but active discovery didn't verify its path (WS-15). */
   /** `blocked`: installed, but the trust check rejected its folder (WS-15 safety opt-in). */
-  discovery: { state: "checking" } | { state: "not_found_on_path" } | { state: "blocked" } | { state: "installed"; version?: string }
+  /** `unknown`: the snapshot doesn't know and no check is running (renders '—', beside the settled 93.6 status). */
+  discovery: { state: "checking" } | { state: "unknown" } | { state: "not_found_on_path" } | { state: "blocked" } | { state: "installed"; version?: string }
     | { state: "found"; version?: string; pathLabel?: string };
   models: { state: "discovering" } | { state: "unknown" } | { state: "live"; count: number };
   status: string;
@@ -27,6 +28,7 @@ const MAX_PATH = 512;
 function found(row: HarnessCatalogRow, canSetPath: boolean): ReactNode {
   const { discovery } = row;
   if (discovery.state === "checking") return <span className="matrix-ap-catalog__muted">Checking…</span>;
+  if (discovery.state === "unknown") return <span className="matrix-ap-catalog__muted">—</span>;
   if (discovery.state === "not_found_on_path") return <span className="matrix-ap-catalog__muted">Not found on PATH</span>;
   // ui-review t22n: what happened and what to do; never the path or file mode.
   if (discovery.state === "blocked") {

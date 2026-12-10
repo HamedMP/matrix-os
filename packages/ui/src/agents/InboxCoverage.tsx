@@ -61,7 +61,7 @@ export function InboxCoverage({ computers, answered, onRetry, onOpenComputers }:
             <div><p className="text-xs font-semibold" style={{ color: "var(--studio-text-primary, var(--foreground))" }}>{computer.name}</p>
               <p className="text-[11px]" style={down ? undefined : muted}>{state}
                 {ready && computer.latencyMs != null && ` · ${computer.latencyMs} ms`}
-                {age && age !== "now" && ` · ${agoText(age)}`}
+                {age && ` · ${agoText(age)}`}
               </p></div>
             {down && <Button tone="studio" variant="ghost" size="sm" aria-label={`Retry ${computer.name} connection`}
               onClick={() => onRetry(computer.computerId)}>Retry</Button>}

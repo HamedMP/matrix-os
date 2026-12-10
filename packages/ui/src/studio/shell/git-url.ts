@@ -1,3 +1,4 @@
+import { isHomeRelativeFolderPath } from "@matrix-os/contracts/studio";
 import type { InlineCreateMode, InlineCreatePlace } from "./inline-create.js";
 
 const OWNER_REPO = /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9_.-]{1,100}?)(?:\.git)?\/?$/;
@@ -37,10 +38,12 @@ export function cloneFolderErrorMessage(code: string | null): string {
   return (code && Object.hasOwn(CLONE_FOLDER_ERRORS, code) ? CLONE_FOLDER_ERRORS[code] : undefined) ?? FALLBACK;
 }
 
-/** The gateway's folder reply, accepted only as a canonical home-relative path (no root, no "..", ".", or empty part). */
+/**
+ * The gateway's folder reply, accepted only as a canonical, non-empty home-relative path. The rule is the contracts'
+ * `isHomeRelativeFolderPath` (also used by `__folder__` tab params), so the two can't drift.
+ */
 export function safeHomeRelativeFolder(folder: string): string | null {
-  if (folder.length === 0 || folder.length > 4096 || folder.startsWith("/")) return null;
-  return folder.split("/").every((part) => part !== "" && part !== "." && part !== "..") ? folder : null;
+  return folder !== "" && isHomeRelativeFolderPath(folder) ? folder : null;
 }
 
 const MAX_REQUEST_IDS = 32;

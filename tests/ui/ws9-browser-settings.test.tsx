@@ -11,7 +11,7 @@ import { BrowserSettings, browserSettingsPage, type BrowserSettingsSource } from
 function fixture(overrides: Partial<BrowserSettingsSource> = {}): BrowserSettingsSource {
   return {
     profiles: [
-      { computerId: "mac", computerName: "This Mac", kind: "this_mac", profile: "personal", signIns: 42, bytes: 1_200_000_000 },
+      { computerId: "mac", computerName: "This computer", kind: "this_mac", profile: "personal", signIns: 42, bytes: 1_200_000_000 },
       { computerId: "main", computerName: "Main computer", kind: "cloud", profile: "main", signIns: 12, bytes: 380_000_000 },
       { computerId: "staging", computerName: "kiki-staging", kind: "ssh", profile: "staging", signIns: 0 },
     ],
@@ -31,11 +31,11 @@ describe("Settings · Browser (Figma 20.7)", () => {
 
     const card = screen.getByRole("region", { name: "Profiles per computer" });
     expect(card.textContent).toContain("Cookies stay on each computer · profiles isolated.");
-    const row = within(card).getByRole("listitem", { name: "This Mac" });
+    const row = within(card).getByRole("listitem", { name: "This computer" });
     expect(row.textContent).toContain("Profile “personal”");
     expect(row.textContent).toContain("42 sign-ins · 1.2 GB");
     expect(within(card).getByRole("listitem", { name: "kiki-staging" }).textContent).toContain("0 sign-ins");
-    fireEvent.click(within(row).getByRole("button", { name: "Manage This Mac profile" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Manage This computer profile" }));
     expect(source.onManageProfile).toHaveBeenCalledWith("mac");
   });
 

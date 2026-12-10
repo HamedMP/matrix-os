@@ -268,6 +268,21 @@ describe("WS-9 B5 relay copy and move between computers", () => {
     expect(existsSync(join(source.home, "empty"))).toBe(true);
   });
 
+  // D9: a destination that leaves the target out (an excluded folder on This computer) is a refused entry, reported
+  // with the transfer summary's existing reasons, and a move keeps its source.
+  it("reports a file the destination leaves out as refused, and keeps the source", async () => {
+    const source = makeComputer("computer:a", "Main", { "a.txt": "a" });
+    const dest = makeComputer("computer:b", "Build");
+    const { FilesProviderError } = await import("../../packages/ui/src/files");
+    const excluding = { ...dest.computer, provider: { ...dest.computer.provider!, mutate: { ...dest.computer.provider!.mutate!, write: async () => { throw new FilesProviderError("excluded"); } } } };
+    const result = await relayTransfer({
+      source: source.computer, dest: excluding, entries: [{ path: "a.txt", entry: entry("a.txt", "file") }],
+      destFolder: "", move: true, signal: new AbortController().signal, onProgress: () => {}, onConflict: async () => ({ action: "skip", applyToAll: true }),
+    });
+    expect(result.failed).toEqual([{ path: "a.txt", reason: "no_access" }]);
+    expect(existsSync(join(source.home, "a.txt"))).toBe(true);
+  });
+
   // Detects: a cancelled (or kill-switched) transfer that keeps creating folders on the destination.
   it("stops creating folders once cancelled", async () => {
     const source = makeComputer("computer:a", "Main", { "t/one/a.txt": "a", "t/two/b.txt": "b" });

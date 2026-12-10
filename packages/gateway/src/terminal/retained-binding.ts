@@ -5,17 +5,19 @@ import {
 } from "@matrix-os/contracts/routine-cli";
 import { boundedOperation } from "../bounded-operation.js";
 import type { TerminalLaunchChannel } from "../background-launch-channel.js";
-import { TerminalShimFrameSchema, type TerminalShimFrame, type TerminalBoundFrame } from "../coding-agents/terminal-launch-protocol.mjs";
+import { TerminalShimFrameSchema, type TerminalShimFrame, type TerminalBoundFrame, type TerminalNativeSessionObservation } from "../coding-agents/terminal-launch-protocol.mjs";
 import type { LinuxProcessIdentity } from "./process-identity.js";
 import { terminalUnavailable } from "./host-channel.js";
 export interface TerminalSourcePort {
   invoke(operation: RoutineCliOperation, writer: LinuxProcessIdentity, signal: AbortSignal): Promise<RoutineCliEnvelope>;
+  nativeSessionStarted?(observation: TerminalNativeSessionObservation | null, signal: AbortSignal): Promise<void>;
   end(): void;
   close(): Promise<void>;
 }
 export interface RetainedTerminalStartup {
   readonly identity: Readonly<TerminalBoundFrame>; readonly heldGeneration: string; readonly signal: AbortSignal;
   current(): boolean;
+  nativeSessionPending?(): boolean;
   /** Retire private proof/channel only; never stop native workload or I/O. */
   retire(): void;
   /** Slow manager preflight before source admission/issuance, never inside a DB transaction.
@@ -27,6 +29,7 @@ export interface RetainedTerminalStartup {
 export function createRetainedTerminalBinding(options: {
   channel: TerminalLaunchChannel; verify(bound: TerminalBoundFrame): Promise<boolean>;
   onBound?(startup: RetainedTerminalStartup): Promise<TerminalSourcePort | undefined>;
+  claudeExecutable?: string;
 }) {
   const { channel } = options, admissionId = randomUUID(), heldGeneration = channel.generation, controller = new AbortController();
   let identity: TerminalBoundFrame | undefined, source: TerminalSourcePort | undefined, createdSource: TerminalSourcePort | undefined, endedSource: TerminalSourcePort | undefined, binding = false, checking = false;
@@ -34,7 +37,9 @@ export function createRetainedTerminalBinding(options: {
   const ready = new Promise<boolean>(resolve => { settle = resolve; });
   const pending = new Map<string, { controller: AbortController; done: Promise<void> }>(); // <=8 including cancelled work until actual settlement.
   const seen = new Set<string>(); // <=256 per source, cleared on fence; same lifetime as source invocation tombstones.
-  const drains = new Set<Promise<unknown>>(); // <=10:8 actions+one late factory+one source cleanup; bounded close wait.
+  const drains = new Set<Promise<unknown>>(); // <=11: 8 actions, one late factory, one source cleanup and one observation.
+  type SessionFrame = Extract<TerminalShimFrame, { type: "terminal.native-session-started" }>;
+  let latestSessionSequence = 0, pendingSession: SessionFrame | undefined, deliveringSession = false;
   function observe(work: Promise<unknown>) {
     drains.add(work); void work.catch(error => console.warn("[terminal-host] Source cleanup unavailable", error instanceof Error ? error.name : "UnknownError")).finally(() => drains.delete(work));
   }
@@ -47,6 +52,7 @@ export function createRetainedTerminalBinding(options: {
     if (controller.signal.aborted) return;
     controller.abort(); clearTimeout(deadline); clearInterval(monitor); detach(); settle(false);
     for (const entry of pending.values()) entry.controller.abort();
+    pendingSession = undefined;
     seen.clear(); if (source ?? createdSource) endSource((source ?? createdSource)!);
     channel.close(); // Private FD closure only. No service/native workload stop is present here.
   }
@@ -63,7 +69,10 @@ export function createRetainedTerminalBinding(options: {
       if (!await boundedOperation(() => options.verify(frame), 10000, controller.signal) || controller.signal.aborted) { fence(); return; }
       identity = Object.freeze({ ...frame, host: Object.freeze({ ...frame.host }), root: Object.freeze({ ...frame.root }), supervisor: Object.freeze({ ...frame.supervisor }) });
       // Keep the factory's actual settlement observed after an early EOF, so a late registration is revoked.
-      const creating = Promise.resolve().then(() => options.onBound?.({ identity: identity!, heldGeneration, signal: controller.signal, current, verifyCurrent, retire: fence }));
+      const creating = Promise.resolve().then(() => options.onBound?.({
+        identity: identity!, heldGeneration, signal: controller.signal, current, verifyCurrent, retire: fence,
+        nativeSessionPending: () => deliveringSession || pendingSession !== undefined,
+      }));
       observe(creating.then(port => { createdSource = port; if (controller.signal.aborted && port) endSource(port); }));
       const port = await boundedOperation(() => creating, 10000, controller.signal);
       if (controller.signal.aborted) return;
@@ -85,6 +94,23 @@ export function createRetainedTerminalBinding(options: {
     } catch (error) { console.warn("[terminal-host] Routine action unavailable", error instanceof Error ? error.name : "UnknownError"); }
     if (!signal.aborted && current()) channel.send({ type: "host.terminal.result", admissionId, actionId: frame.actionId, result });
   }
+  function deliverSession() {
+    if (deliveringSession || !pendingSession || controller.signal.aborted) return;
+    deliveringSession = true;
+    const work = (async () => {
+      if (!await ready || !current() || !source?.nativeSessionStarted || !await verifyCurrent()) return;
+      const frame = pendingSession;
+      pendingSession = undefined;
+      if (frame) await source.nativeSessionStarted(frame.observation, controller.signal);
+    })().catch(error => {
+      console.warn("[terminal-host] Native session observation unavailable", error instanceof Error ? error.name : "UnknownError");
+    }).finally(() => {
+      deliveringSession = false;
+      if (!source?.nativeSessionStarted) pendingSession = undefined;
+      deliverSession();
+    });
+    observe(work);
+  }
   function receive(raw: TerminalShimFrame) {
     if (controller.signal.aborted) return;
     const parsed = TerminalShimFrameSchema.safeParse(raw);
@@ -94,6 +120,13 @@ export function createRetainedTerminalBinding(options: {
     if (frame.type === "terminal.end") { fence(); return; }
     if (frame.type === "terminal.bound" && !binding) { binding = true; void bind(frame); return; }
     if (!binding || frame.type === "terminal.bound") { fence(); return; }
+    if (frame.type === "terminal.native-session-started") {
+      if (frame.sequence <= latestSessionSequence) return;
+      latestSessionSequence = frame.sequence;
+      pendingSession = frame;
+      deliverSession();
+      return;
+    }
     if (frame.type === "terminal.cancel") { pending.get(frame.actionId)?.controller.abort(); return; }
     if (seen.has(frame.actionId) || seen.size >= 256 || pending.size >= 8) { fence(); return; }
     seen.add(frame.actionId); const action = new AbortController();
@@ -110,7 +143,9 @@ export function createRetainedTerminalBinding(options: {
       .catch(error => { console.warn("[terminal-host] Current binding unavailable", error instanceof Error ? error.name : "UnknownError"); fence(); }).finally(() => { checking = false; });
   }, 1000); monitor.unref();
   detach = channel.subscribe(receive, fence);
-  if (!channel.send({ type: "host.terminal.admit", admissionId })) fence();
+  if (!channel.send({ type: "host.terminal.admit", admissionId,
+    ...(options.claudeExecutable ? { claudeExecutable: options.claudeExecutable } : {}),
+  })) fence();
   return { ready, signal: controller.signal, current,
     async close() { fence(); try { await boundedOperation(() => Promise.allSettled([...drains]), 5000); }
       catch (error) { console.warn("[terminal-host] Source drain unconfirmed", error instanceof Error ? error.name : "UnknownError"); } },

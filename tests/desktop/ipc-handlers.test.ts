@@ -177,6 +177,13 @@ describe("registerIpcHandlers", () => {
     expect(harness.ctx.auth.expireSession).not.toHaveBeenCalled();
   });
 
+  // t22n P2: the user's 'Sign in again' after main reported a rejected sign-in drops the credential (profile kept).
+  it("auth:reauthenticate drops the session for a fresh sign-in", async () => {
+    const harness = makeHarness();
+    await expect(harness.invoke("auth:reauthenticate")).resolves.toEqual({ ok: true });
+    expect(harness.ctx.auth.expireSession).toHaveBeenCalledTimes(1);
+  });
+
   it("returns a generic error when handler implementations throw raw errors", async () => {
     const harness = makeHarness();
     vi.mocked(harness.ctx.auth.signOut).mockRejectedValue(
@@ -197,6 +204,15 @@ describe("registerIpcHandlers", () => {
     await expect(harness.invoke("shell:open-external", { url: "file:///tmp/secret" })).rejects.toThrow(
       "invalid request",
     );
+  });
+
+  // Hamed 16:2x: This computer is named after its device when that means something. Main reads the host name once, at
+  // registration, and gives the renderer only its allowed characters (the device sign-in's rule).
+  // Faults detected: no device name for the local computer; a raw host name with control characters reaching the page.
+  it("returns this computer's host name, read once at registration and reduced to its allowed characters", async () => {
+    const harness = makeHarness({ deviceName: "Hamed-MacBook-Pro.local\u0007" });
+    await expect(harness.invoke("app:get-device-name")).resolves.toEqual({ deviceName: "Hamed-MacBook-Pro.local" });
+    await expect(makeHarness({ deviceName: "\u0000" }).invoke("app:get-device-name")).resolves.toEqual({ deviceName: "" });
   });
 
   it("returns the trusted native app version", async () => {

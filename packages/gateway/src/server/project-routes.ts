@@ -22,6 +22,7 @@ import { registerFileRoutes } from "./file-routes.js";
 import { notifyFilesMoved } from "../files/files-moved.js";
 import { fileTransferKilled } from "../os-view-state/ws9-feature-gate.js";
 import { registerOfficeDocumentRoutes } from "../office/routes.js";
+import { gatewayFilesRoot } from "../files-root.js";
 
 type ProjectManager = ReturnType<typeof createProjectManager>;
 
@@ -107,8 +108,12 @@ export function createGatewayAppFileProjectPathAdmission(
 export function registerGatewayProjectFileRoutes(app: Hono, options: ProjectFileOptions): void {
   const { homePath, filePreviewService, executionRoots } = options;
   const projectPathAdmission = createGatewayProjectPathAdmission(options);
+  // D9: This computer's Files root (MATRIX_FILES_ROOT from the local-profile launcher) with its exclusions; unset
+  // it is MATRIX_HOME and nothing changes.
+  const files = gatewayFilesRoot(homePath);
   registerFileRoutes(app, {
-    homePath,
+    homePath: files.root,
+    stateHome: files.stateHome,
     filePreviewService,
     projectExecutionRoots: executionRoots,
     ...(options.appRemoval ? { appRemoval: options.appRemoval } : {}),

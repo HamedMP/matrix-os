@@ -41,3 +41,4 @@ export { resolveOpenTarget } from "./open-target.js";
 export { MergeHunksPanel } from "./MergeHunksPanel.js";
 export { AgentsGallery, ReviewBatchGallery, TestsCiGallery, UsageSegmentGallery, WatchdogGallery } from "./AgentsGallery.js";
 export { registerSwarmStudio, SWARM_TAB_PATH } from "./register-swarm.js";
+export { registerSidebarResumeMenu } from "./sidebar-resume-menu.js";

@@ -10,6 +10,12 @@ const openWebTerminalBeside = vi.fn();
 vi.mock("../../shell/src/components/studio/use-web-studio-terminals", () => ({ openWebTerminalRef: (ref: string) => openWebTerminalRef(ref), openWebTerminalBeside: (ref: string) => openWebTerminalBeside(ref) }));
 vi.mock("@/lib/gateway", () => ({ getGatewayUrl: () => "http://gw" }));
 
+const resumeApi = vi.hoisted(() => ({ computer: vi.fn(), resume: vi.fn() }));
+vi.mock("@/lib/matrix-client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/matrix-client")>(),
+  getShellMatrixClient: () => ({ computer: resumeApi.computer }),
+}));
+
 import { registerWebTerminalRowMenu, setWebTerminalRowMenuState } from "../../shell/src/components/studio/web-terminal-row-menu";
 import { webTerminalSessions } from "../../shell/src/components/studio/web-studio-terminals";
 import { useWebEndTerminalRequest } from "../../shell/src/components/studio/web-end-terminal";
@@ -123,4 +129,33 @@ it("unpins the exact Web workspace/tab using its listed revision and refreshes t
     method: "PATCH", body: JSON.stringify({ pinned: false, baseRevision: 4 }),
   }));
   expect(labels({ ...ctx, computerId: "computer:other" })).not.toContain("Unpin");
+});
+
+
+it("asks the Web row's own computer and re-reads verified Claude facts before copying", async () => {
+  const terminal = `tws_${"a".repeat(32)}:tt_${"b".repeat(32)}`;
+  const incarnation = `ti_${"c".repeat(32)}`;
+  const context = { rowKind: "session" as const, id: terminal, incarnation, computerId: "computer:build" };
+  const id = "550e8400-e29b-41d4-a716-446655440000";
+  resumeApi.computer.mockReset().mockReturnValue({ agents: { sessions: { resumeCommand: resumeApi.resume } } });
+  resumeApi.resume.mockReset()
+    .mockResolvedValueOnce({ available: false, reason: "no_native_session" })
+    .mockResolvedValueOnce({ available: true, harness: "claude", sessionId: id, command: `claude --resume ${id}`, cwd: "old" })
+    .mockResolvedValueOnce({ available: true, harness: "claude", sessionId: id, command: `claude --resume ${id}`, cwd: "projects/owner's work" });
+  const clipboard = vi.fn(async () => undefined);
+  Object.defineProperty(navigator, "clipboard", { value: { writeText: clipboard }, configurable: true });
+
+  const action = sidebarRowMenus.get("web.session.resume");
+  expect(action?.resolve).toBeTypeOf("function");
+  const signal = new AbortController().signal;
+  await expect(action!.resolve!(context, signal)).resolves.toBe(false);
+  await expect(action!.resolve!(context, signal)).resolves.toBe(true);
+  expect(clipboard).not.toHaveBeenCalled();
+  action!.run(context);
+  await vi.waitFor(() => expect(clipboard).toHaveBeenCalledWith(
+    String.raw`cd -- "$HOME"/'projects/owner'\''s work' && claude --resume ${id}`,
+  ));
+  expect(resumeApi.resume).toHaveBeenCalledTimes(3);
+  expect(resumeApi.computer.mock.calls).toEqual([["build"], ["build"], ["build"]]);
+  expect(resumeApi.resume).toHaveBeenNthCalledWith(1, { sessionRef: `terminal:${terminal}`, incarnation }, { signal });
 });

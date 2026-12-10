@@ -1,6 +1,6 @@
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { discoverHarnessBinaries, validateHarnessExecutable } from "../../packages/gateway/src/ai-providers/harness-binary-discovery.js";
 
@@ -64,6 +64,24 @@ it("rejects relative, control-bearing, non-executable and writable executable pa
   for (const invalid of ["bin/tool", "~/bad\npath", "~/plain", "~/link", exposed, home]) {
     expect(await validateHarnessExecutable(home, invalid)).toBeNull();
   }
+});
+
+it("reports an installed binary in a writable location without running it, and still finds a trusted alternative", async () => {
+  const shared = join(home, "shared");
+  const trusted = join(home, "trusted");
+  await executable(join(shared, "opencode"), "opencode 1.0.0");
+  const marker = join(home, "ran-unsafe-opencode");
+  await writeFile(join(shared, "opencode"), `#!/bin/sh\n: > '${marker}'\n`, { mode: 0o700 });
+  await chmod(shared, 0o775);
+  const input = { home, path: shared, nodePrefix: join(home, "unused-runtime"), systemDirectories: [] };
+  const blocked = await discoverHarnessBinaries(input);
+  expect(blocked.find(row => row.id === "opencode")?.binary).toEqual({ state: "blocked", reason: "unsafe_location" });
+  expect(blocked.find(row => row.id === "codex")?.binary).toEqual({ state: "not_found_on_path" });
+  expect(JSON.stringify(blocked)).not.toContain(home);
+  await executable(join(trusted, "opencode"), "opencode 2.0.0");
+  const discovered = await discoverHarnessBinaries({ ...input, path: [shared, trusted].join(delimiter) });
+  expect(discovered.find(row => row.id === "opencode")?.binary).toMatchObject({ state: "found", version: "2.0.0" });
+  await expect(readFile(marker, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("keeps a slow installed executable even when its version deadline expires", async () => {

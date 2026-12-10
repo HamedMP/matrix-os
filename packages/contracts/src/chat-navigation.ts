@@ -4,6 +4,7 @@ import { ChatAgentIdSchema } from "#chat-agent-context";
 import { canonicalReferenceId } from "#canonical-chat-primitives";
 import { CanonicalChatActiveRunProjectionSchema, CanonicalChatProviderBindingSchema } from "#canonical-chat-surface";
 import { CanonicalChatLatestSuccessfulCompletionSchema, CanonicalChatReadStateSchema, CanonicalChatImportSourceSchema } from "#canonical-chat-api";
+import { IsoTimestampSchema } from "#contract-primitives";
 
 export const CHAT_NAVIGATION_MAX_ITEMS = 1000;
 export const CHAT_NAVIGATION_MAX_BYTES = 2 * 1024 * 1024;
@@ -17,6 +18,12 @@ export const CanonicalChatNavigationItemSchema = z.object({
   providerBinding: CanonicalChatProviderBindingSchema.pick({ driverKind: true }).optional(),
   activeRun: CanonicalChatActiveRunProjectionSchema.optional(),
   latestSuccessfulCompletion: CanonicalChatLatestSuccessfulCompletionSchema.optional(),
+  /**
+   * When the agent last replied (attention "until the agent replies"): the time of its last turn outcome, a turn end,
+   * a question or approval request, a limit stop or an error. Null before any reply; never a read, a user message or
+   * a heartbeat. Additive and opt-in on the wire (`X-Matrix-Chat-Last-Reply: 1`): released clients parse strictly.
+   */
+  lastReplyAt: IsoTimestampSchema.nullable().optional(),
   readState: CanonicalChatReadStateSchema,
   classification: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("ordinary") }).strict(),

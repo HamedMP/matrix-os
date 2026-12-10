@@ -14,10 +14,12 @@ export interface SourceControlChangesPanelProps {
   port: SourceControlPort;
   /** The changed-file count each time the status loads, for the strip's "Changes 3". */
   onCount?: (count: number) => void;
+  /** Figma 3h.1: a file click opens its "<file> (diff)" tab instead of the inline diff. */
+  onOpenDiff?: (path: string) => void;
 }
 
 /** 83.7 "Right panel · Changes" `3246:204280`: branch, switchable file list, one-line commit, inline diff. */
-export function SourceControlChangesPanel({ port, onCount }: SourceControlChangesPanelProps) {
+export function SourceControlChangesPanel({ port, onCount, onOpenDiff }: SourceControlChangesPanelProps) {
   const view = useSourceControl(port);
   const status = view.status;
   useEffect(() => { if (status) onCount?.(status.files.length); }, [onCount, status]);
@@ -52,7 +54,7 @@ export function SourceControlChangesPanel({ port, onCount }: SourceControlChange
               <li key={file.path} className="st-sc-panel-row">
                 <Switch checked={!excluded.has(file.path)} label={`Include ${file.path}`} onCheckedChange={(checked) => view.setIncluded(file.path, checked)} />
                 <SourceControlStatusLetter status={file.status} />
-                <SourceControlFileButton file={file} label={file.path} current={file.path === view.selectedPath} onSelect={() => view.select(file.path)} />
+                <SourceControlFileButton file={file} label={file.path} current={file.path === view.selectedPath} onSelect={() => (onOpenDiff ? onOpenDiff(file.path) : view.select(file.path))} />
               </li>
             ))}
           </ul>

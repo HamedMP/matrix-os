@@ -117,6 +117,11 @@
 .st-master-scope { padding: 3px; }
 .st-master-scope-item { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; }
 
+/* Master chat "Sees" row (MasterChatSeesRow), Figma 5.1 `3060:17586`: a faint 12 px "Sees", then Studio/Pill
+   chips 6 px apart, first in the thread column above the conversation. */
+.st-master-sees { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.st-master-sees-label { font: var(--studio-text-small); color: var(--studio-text-faint); }
+
 /* Inline file chip in a reply (ChatMessageFileLink): Studio tokens in both themes; !important beats its inline
    classic colours (as desktop-chat.css's hover rule does). */
 [data-studio-active] .chat-message-file-link {

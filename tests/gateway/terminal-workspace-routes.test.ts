@@ -33,6 +33,38 @@ describe("terminal workspace gateway routes", () => {
     terminalOwnerIds: ["user_owner"],
   };
 
+  it("adds the matching live folder to owner opt-in listings while preserving launch data", async () => {
+    const id = "tt_0123456789abcdef0123456789abcdef";
+    const incarnation = `ti_${"1".repeat(32)}`;
+    const tab = { id, status: "running", accessScope: "owner", cwd: "projects/launch", updatedAt: workspace.updatedAt, incarnation };
+    const folder = { cwd: "projects/current", updatedAt: "2026-08-11T12:05:00.000Z", incarnation };
+    const runtime = { listWorkspaces: async () => [{ ...workspace, tabs: [tab] }] } as never;
+    const agentFacts = vi.fn(async () => ({
+      entries: new Map(), fresh: true, folders: new Map([[`${workspace.id}:${id}`, folder]]),
+    }));
+    const resolveFolderProject = vi.fn(async () => { throw new Error("Passive cwd must never register a folder"); });
+    const mount = (preview = false) => new Hono().route("/api/terminal", createTerminalWorkspaceRoutes({
+      runtime, ...ownerOptions, status: { agentFacts }, resolveFolderProject,
+      ...(preview ? {
+        getPrincipal: () => ({ userId: "user_viewer", source: "jwt" as const }),
+        getPreviewTerminalOwner: () => "user_owner",
+      } : {}),
+    }));
+    const read = async (app: Hono, optIn: boolean) => {
+      const result = await app.request(`/api/terminal/workspaces${optIn ? "?cwd=live" : ""}`);
+      expect(result.status).toBe(200);
+      return (await result.json()).workspaces[0].tabs[0];
+    };
+    expect(await read(mount(), false)).toEqual(tab);
+    expect(await read(mount(true), true)).toEqual(tab);
+    expect(agentFacts).not.toHaveBeenCalled();
+    expect(await read(mount(), true)).toEqual({ ...tab, currentFolder: folder });
+
+    tab.incarnation = `ti_${"2".repeat(32)}`;
+    expect(await read(mount(), true)).toEqual({ ...tab, currentFolder: null });
+    expect(resolveFolderProject).not.toHaveBeenCalled();
+  });
+
   it("authorizes only exact terminal refs in the authenticated owner's runtime", async () => {
     const tabId = "tt_0123456789abcdef0123456789abcdef";
     const runtime = {

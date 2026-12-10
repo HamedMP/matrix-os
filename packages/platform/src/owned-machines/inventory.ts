@@ -1,7 +1,8 @@
 import { OWNED_MACHINE_LIMIT_PER_ACCOUNT } from '@matrix-os/contracts';
-import type { Context, Hono } from 'hono';
+import type { Context } from 'hono';
 import { hasVerifiedClerkBrowserSession, type ClerkAuth } from '../clerk-auth.js';
 import type { PlatformDB } from '../db.js';
+import type { PlatformApp } from '../platform-app-types.js';
 import { listOwnedMachineLinks, toOwnedComputerSummary } from './repository.js';
 
 export async function readOwnedComputerInventory(db: PlatformDB, owner: string, at: Date) {
@@ -10,7 +11,7 @@ export async function readOwnedComputerInventory(db: PlatformDB, owner: string, 
 }
 
 /** A local preview can read existing inventory without configuring a Cloudflare enrollment worker. */
-export function registerDevOwnedComputerInventory(app: Hono, deps: {
+export function registerDevOwnedComputerInventory(app: Pick<PlatformApp, 'get'>, deps: {
   db: PlatformDB;
   owner: string;
   clerkAuth: ClerkAuth;

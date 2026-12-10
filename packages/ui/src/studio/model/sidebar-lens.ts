@@ -3,7 +3,7 @@ import { relativeAge } from "./current-computer.js";
 import type { SidebarGroupKind, SidebarRow, SidebarScope, TreeComputer } from "./session-tree.js";
 import { SIDEBAR_STATUS_SHELVES, type SidebarStatusShelf } from "./sidebar-shelves.js";
 import {
-  expandedFor, filterItem, herdrPlace, herdrRank, herdrSessionLabel, herdrSpaceLabel, itemComputers, itemFolder, itemShelf, matches, pushBody, pushHerdrGroups, pushHerdrTabs,
+  expandedFor, filterItem, herdrPlace, herdrRank, herdrSessionLabel, herdrSpaceLabel, itemComputers, itemFolder, itemShelf, itemsRollup, matches, pushBody, pushHerdrGroups, pushHerdrTabs,
   sidebarFolderLabel, type Builder, type Ctx, type Item, type PushOptions,
 } from "./sidebar-items.js";
 import type { SidebarComputerSource, SidebarSources } from "./sidebar-model.js";
@@ -291,7 +291,11 @@ function pushGroupBody(ctx: Ctx, b: Builder, group: GroupSpec, items: readonly I
     const key = `${group.key}|wt:${worktree.computerId}:${worktree.checkout}`;
     const expanded = expandedFor(ctx, key, false);
     const meta = options.chips ? ctx.labels.get(worktree.computerId) : undefined;
-    if (!b.push({ type: "group", key, depth: 1, group: "worktree", label: worktree.checkout, count: worktree.items.length, collapsible: true, expanded, computerId: worktree.computerId, ...(meta ? { meta } : {}) })) return false;
+    const rollup = expanded ? undefined : itemsRollup(ctx, worktree.items);
+    if (!b.push({
+      type: "group", key, depth: 1, group: "worktree", label: worktree.checkout, count: worktree.items.length, collapsible: true, expanded, computerId: worktree.computerId,
+      ...(meta ? { meta } : {}), ...(rollup ? { rollup } : {}),
+    })) return false;
     if (expanded && !pushBody(ctx, b, worktree.items, 2, key, { ...options, then })) return false;
   }
   return true;
@@ -309,13 +313,15 @@ export function pushGroup(ctx: Ctx, b: Builder, group: GroupSpec): boolean {
   const chips = computers.size >= 2;
   const expanded = expandedFor(ctx, group.key, false);
   const only = computers.size === 1 ? [...computers][0] : undefined;
+  // ui-review: a collapsed header names what it hides ("1 needs you, 3 working"); no visible badge (14:3x).
+  const rollup = expanded ? undefined : itemsRollup(ctx, [...items, ...herdrShown]);
   let header: SidebarRow;
   if (group.computer) {
     const computer = group.computer;
     const running = computer.terminals.filter((t) => t.status === "working" || t.status === "needs-you").length;
     header = {
       type: "computer", key: group.key, depth: 0, computer: treeComputer(computer), running, meta: computerHeaderMeta(computer, ctx.now), expanded, scope: group.scope,
-      ...(isOffline(computer) ? { dimmed: true } : {}),
+      ...(isOffline(computer) ? { dimmed: true } : {}), ...(rollup ? { rollup } : {}),
     };
   } else {
     const meta = chips && (group.group === "project" || group.projectId) ? `${computers.size} computers` : group.meta;
@@ -323,6 +329,7 @@ export function pushGroup(ctx: Ctx, b: Builder, group: GroupSpec): boolean {
       type: "group", key: group.key, depth: 0, group: group.group, label: group.label, collapsible: true, expanded, scope: group.scope,
       ...(meta ? { meta } : {}), ...(only ? { computerId: only } : group.scope.computerId ? { computerId: group.scope.computerId } : {}),
       ...(group.projectId ? { projectId: group.projectId } : {}), ...(group.color ? { color: group.color } : {}), ...(group.shelf ? { shelf: group.shelf } : {}),
+      ...(rollup ? { rollup } : {}),
     };
   }
   if (!b.push(header)) return false;

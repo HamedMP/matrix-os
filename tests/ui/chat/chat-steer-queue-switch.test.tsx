@@ -3,7 +3,7 @@ import React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { CanonicalChatQueuedTurn } from "@matrix-os/contracts";
-import { ChatSteerQueueSwitch, QueuedTurnsPanel } from "@matrix-os/ui";
+import { ChatSteerQueueSwitch, QueuedTurnsPanel, isSteerShortcut } from "@matrix-os/ui";
 import { ChatSteerQueueSwitch as Direct } from "../../../packages/ui/src/chat/composer/ChatSteerQueueSwitch";
 
 afterEach(cleanup);
@@ -61,4 +61,17 @@ it("heads the queue with its count and labels each row's Steer now", () => {
   fireEvent.click(steer);
   expect(onSteer).toHaveBeenCalledWith("q1");
   expect(screen.getByRole("button", { name: "Cancel Then run the e2e shell suite" })).toBeTruthy();
+});
+
+// Fault: one host steered on the other platform's modifier, or a chord with Shift/Alt still steered.
+it("reads Steer now as ⌘↵ on macOS and Ctrl+↵ elsewhere, with no other modifier (shared by Web and Electron)", () => {
+  const key = (mods: Partial<Record<"metaKey" | "ctrlKey" | "altKey" | "shiftKey", boolean>>) => ({
+    key: "Enter", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods,
+  });
+  expect(isSteerShortcut(key({ metaKey: true }), true)).toBe(true);
+  expect(isSteerShortcut(key({ ctrlKey: true }), true)).toBe(false);
+  expect(isSteerShortcut(key({ ctrlKey: true }), false)).toBe(true);
+  expect(isSteerShortcut(key({ metaKey: true }), false)).toBe(false);
+  expect(isSteerShortcut(key({ ctrlKey: true, shiftKey: true }), false)).toBe(false);
+  expect(isSteerShortcut(key({}), false)).toBe(false);
 });

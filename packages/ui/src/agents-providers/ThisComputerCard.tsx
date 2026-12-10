@@ -35,8 +35,11 @@ export function createHarnessHomeClient(binding: Pick<ComputerBinding, "request"
   };
 }
 
-/** Use my home folder: disabled 'Not available yet' until the computer reports support (t14m), then a live switch. */
-function HomeFolderRow({ client }: { client: HarnessHomeClient | null }) {
+/**
+ * Use my home folder: disabled until the computer reports support (t14m), then a live switch. A hosted Main computer
+ * doesn't support it by design (WS-15), so it reads 'Not available on this computer'; elsewhere support is pending.
+ */
+function HomeFolderRow({ client, hosted }: { client: HarnessHomeClient | null; hosted: boolean }) {
   const [home, setHome] = useState<HarnessHome | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -84,7 +87,7 @@ function HomeFolderRow({ client }: { client: HarnessHomeClient | null }) {
         <small>Keeps ~/.claude and ~/.codex logins working</small>
         {notice ? <small role="status">{notice}</small> : null}
       </div>
-      {supported ? null : <span className="mx-this-computer__tag">Not available yet</span>}
+      {supported ? null : <span className="mx-this-computer__tag">{hosted ? "Not available on this computer" : "Not available yet"}</span>}
       <Switch label="Use my home folder" checked={home?.useMyHomeFolder === true} disabled={!supported || busy}
         onCheckedChange={(on) => { void change(on); }} />
     </div>
@@ -100,6 +103,11 @@ export function computerCardName({ local, runtimeSlot }: { local: boolean; runti
   return runtimeSlot === "primary" ? "Main computer" : "This computer";
 }
 
+/** The hosted primary computer: the home folder is unsupported there by design (WS-15 93.6). */
+export function isHostedMainComputer({ local, runtimeSlot }: { local: boolean; runtimeSlot: string }): boolean {
+  return !local && runtimeSlot === "primary";
+}
+
 /** Why the private network can't be switched here, or null when it can. */
 function unavailableReason(status: PrivateNetworkStatus): string | null {
   if (!status.supported || status.state === "unsupported") return "Not available on this computer.";
@@ -113,8 +121,10 @@ function unavailableReason(status: PrivateNetworkStatus): string | null {
  * private network (spec 2701): on = connected; turning it on starts the connect flow (which may ask to sign in), off
  * disconnects after a confirm. 'Use my home folder' waits for WS-15's per-computer contract.
  */
-export function ThisComputerCard({ name, privateNetwork, harnessHome = null }: {
+export function ThisComputerCard({ name, privateNetwork, harnessHome = null, hosted = false }: {
   name: string; privateNetwork: PrivateNetworkClient | null; harnessHome?: HarnessHomeClient | null;
+  /** The hosted Main computer (see isHostedMainComputer). */
+  hosted?: boolean;
 }) {
   const titleId = useId();
   const [status, setStatus] = useState<PrivateNetworkStatus | null>(null);
@@ -163,7 +173,7 @@ export function ThisComputerCard({ name, privateNetwork, harnessHome = null }: {
     <section aria-labelledby={titleId} className="mx-this-computer">
       <h3 id={titleId} className="mx-pool__section-title">{name}</h3>
       <div className="mx-settings-card mx-pool__behavior-card">
-        <HomeFolderRow client={harnessHome} />
+        <HomeFolderRow client={harnessHome} hosted={hosted} />
         <div className="mx-pool__toggle">
           <div>
             <span>Reach from my devices</span>

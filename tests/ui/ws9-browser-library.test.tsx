@@ -10,7 +10,7 @@ import { BrowserApp, type BrowserComputer, type BrowserLibrary } from "../../pac
  */
 const computers: BrowserComputer[] = [
   { id: "build", name: "build-server", kind: "ssh", status: "online", streamed: false },
-  { id: "mac", name: "This Mac", kind: "this_mac", status: "online", streamed: false },
+  { id: "mac", name: "This computer", kind: "this_mac", status: "online", streamed: false },
 ];
 
 function fixtureLibrary(overrides: Partial<BrowserLibrary> = {}): BrowserLibrary {
@@ -67,7 +67,7 @@ describe("Browser library (Figma 37.2)", () => {
     expect(within(pane).getByRole("tab", { name: "Downloads" }).getAttribute("aria-selected")).toBe("true");
     const row = await within(pane).findByRole("listitem", { name: "invoices-nov.zip" });
     expect(row.textContent).toContain("12 MB · saved on build-server");
-    expect(within(pane).getByRole("listitem", { name: "orzo-photo.webp" }).textContent).toContain("240 KB · saved on This Mac");
+    expect(within(pane).getByRole("listitem", { name: "orzo-photo.webp" }).textContent).toContain("240 KB · saved on This computer");
     expect(within(pane).getByText("Downloads save to the routing computer. Move them with Files.")).toBeTruthy();
 
     fireEvent.click(within(pane).getByRole("button", { name: "Open in Files" }));
@@ -86,7 +86,7 @@ describe("Browser library (Figma 37.2)", () => {
 
     expect(screen.getByTestId("page").textContent).toBe("http://localhost:4000/docs");
     const browserTabs = screen.getByRole("tablist", { name: "Browser tabs" });
-    expect(within(browserTabs).getByRole("tab", { selected: true }).textContent).toContain("via This Mac");
+    expect(within(browserTabs).getByRole("tab", { selected: true }).textContent).toContain("via This computer");
   });
 
   it("says when a list is empty", async () => {

@@ -26,6 +26,7 @@ const ProjectRecordSchema = z.object({
   worktreePerTask: z.boolean().optional(),
   slug: z.string().regex(PROJECT_SLUG_REGEX),
   kind: z.enum(["scratch", "github", "folder"]).optional(),
+  folderRuntimeSlot: z.string().min(1).max(128).optional(),
   remote: z.string().max(2_048).optional(),
   localPath: z.string().min(1).max(4_096),
   defaultBranch: z.string().max(200).optional(),
@@ -61,6 +62,7 @@ export interface ProjectRecord {
   worktreePerTask?: boolean;
   slug: string;
   kind?: "scratch" | "github" | "folder";
+  folderRuntimeSlot?: string;
   remote?: string;
   localPath: string;
   defaultBranch?: string;
@@ -336,6 +338,11 @@ export function createProjectRegistry(options: { homePath: string }) {
     worktreesDir,
 
     readConfig,
+
+    async peekConfig<T extends ProjectRecord = ProjectRecord>(slug: string): Promise<T | null> {
+      const canonical = await readIfPresent<unknown>(configPath(slug));
+      return canonical ? await parseProjectRecord(canonical, slug, homePath) as T | null : readLegacyConfig<T>(slug);
+    },
 
     async createConfig<T extends ProjectRecord>(slug: string, value: T): Promise<boolean> {
       const parsed = await parseProjectRecord(value, slug, homePath);

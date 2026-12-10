@@ -951,14 +951,26 @@ function CanonicalChatWorkspaceContent({
           for (const id of submittedAttachmentIds) attachments.remove(id);
         },
       });
+      const queueing = !editingQueuedTurn && attempt?.operation !== "send";
+      const queued = queueing ? await controller.queueTurn({ ...input, clientRequestId }, acknowledgeAccepted) : null;
       const response = editingQueuedTurn
         ? await controller.updateQueuedTurn(editingQueuedTurn.id, updatedParts, acknowledgeAccepted)
-        : attempt?.operation === "send"
-          ? await controller.submitTurn({ ...input, clientRequestId }, canonicalChatTitle(submission), draftProjectId ?? projectId, acknowledgeAccepted)
-          : await controller.queueTurn({ ...input, clientRequestId }, acknowledgeAccepted);
+        : queueing
+          ? queued
+          : await controller.submitTurn({ ...input, clientRequestId }, canonicalChatTitle(submission), draftProjectId ?? projectId, acknowledgeAccepted);
       if (!isCurrentOwner()) return;
       if (!response) return;
       setEditingQueuedTurn(null);
+      // Figma 5.12 Steer now, as on Web: the admitted queued turn moves into the active run. A refused steer leaves
+      // it queued after this turn (the controller reports the failure).
+      const steerTarget = submission.steerActiveRun && canSteerActiveRun && queued && !queued.alreadyClaimed ? queued.queuedTurn.id : null;
+      if (steerTarget) {
+        const steering = { queuedTurnId: steerTarget, action: "steer" as const };
+        setQueuePendingAction(steering);
+        // Clear only this steer's marker: a newer queue action may own the slot by now.
+        try { await controller.steerQueuedTurn(steerTarget); }
+        finally { setQueuePendingAction(current => current === steering ? null : current); }
+      }
     } catch (error) {
       console.warn("[chat] Queue submission unavailable", error instanceof Error ? error.name : "UnknownError");
       if (isCurrentOwner()) setSubmissionError(error instanceof ChatAdmissionUnconfirmed ? CHAT_ADMISSION_UNCONFIRMED : chatSendFailureMessage("submission_failed"));
@@ -1129,6 +1141,7 @@ function CanonicalChatWorkspaceContent({
         onAbort={activeRun ? () => void controller.cancelActiveRun() : undefined}
         busy={Boolean(activeRun) || uploadingAttachments} planApprovable={!activeRun && planAwaitingApproval(controller.detail)} planApproveRequest={planReply.approveRequest} chatStarted={Boolean(activeRun || controller.detail?.messages.length)} memorySwitch={memorySwitch} btw={branchingActions.side ? { onBtw: branchingActions.side.onBtw, sheet: branchingActions.side.sheet((text) => setDraft(text)), reply: branchingActions.side.reply } : null}
         submitWhileBusy={Boolean(activeRun)}
+        midRun={activeRun && !editingQueuedTurn && !projectSetup.active ? { steerAvailable: !botIdentityUnknown && canSteerActiveRun } : undefined}
         disabled={controller.status === "loading" || uploadingAttachments || projectSetup.introductionVisible}
         canSubmit={projectSetup.active ? Boolean(draft.trim() && projectSetup.canAnswer) : Boolean(selectionAvailable && !uploadingAttachments && !matrixAttachments.pending && composerHasInput)}
         catalog={providerCatalog}

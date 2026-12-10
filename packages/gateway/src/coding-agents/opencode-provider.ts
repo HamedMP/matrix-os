@@ -42,6 +42,7 @@ import type {
   CodingAgentProviderEventPublisher,
 } from "./provider-adapter.js";
 import { hasNativeHarnessAuth } from "./native-harness-auth.js";
+import { openCodeExecutablePresent, openCodeOwnerDisabled } from "../ai-providers/opencode-discovery-policy.js";
 
 const DEFAULT_KILL_GRACE_MS = 2_000;
 const PROBE_TIMEOUT_MS = 5_000;
@@ -759,12 +760,13 @@ export function createOpenCodeCodingAgentProvider(
     async getSummary({ now }) {
       let installed = false;
       try {
-        await runCommand(command, ["--version"], {
-          cwd: options.homePath,
-          timeout: PROBE_TIMEOUT_MS,
-          env: buildPiChildEnvironment({ ...options.env, HOME: options.homePath }),
-        });
-        installed = true;
+        const env = buildPiChildEnvironment({ ...options.env, HOME: options.homePath });
+        if (await openCodeOwnerDisabled(options.homePath)) {
+          installed = await openCodeExecutablePresent(command, env.PATH ?? process.env.PATH ?? "");
+        } else {
+          await runCommand(command, ["--version"], { cwd: options.homePath, timeout: PROBE_TIMEOUT_MS, env });
+          installed = true;
+        }
       }
       catch (error: unknown) { logCodingAgentWarning("OpenCode binary probe failed", error); }
       const authenticated = installed && await hasNativeHarnessAuth(options.homePath, "opencode");

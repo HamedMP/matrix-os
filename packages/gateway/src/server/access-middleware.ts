@@ -1,4 +1,4 @@
-import type { Hono } from "hono";
+import type { Hono, MiddlewareHandler } from "hono";
 import { cors } from "hono/cors";
 import { authMiddleware } from "../auth.js";
 import { registerRoutineDirectResourceFence } from "../chat/routine-direct-visibility.js";
@@ -15,17 +15,23 @@ interface GatewayAccessOptions {
   devAppAuthBypass: boolean;
   authToken: string | undefined;
   auth: Parameters<typeof authMiddleware>[1];
+  /** Local profile admission is exclusive and is supplied only by the private listener startup. */
+  localOwnerAuth?: MiddlewareHandler;
 }
 
 export function registerGatewayAccessMiddleware(app: Hono, options: GatewayAccessOptions): void {
-  app.use("*", cors({
-    origin: (origin) => {
-      if (options.devAppAuthBypass && origin === "null") return "null";
-      return options.resolveAllowedOrigin(origin);
-    },
-  }));
+  if (process.env.MATRIX_PROFILE === "local" && !options.localOwnerAuth) throw new Error("Local computer authentication is required");
+  if (!options.localOwnerAuth) {
+    app.use("*", cors({
+      origin: (origin) => {
+        if (options.devAppAuthBypass && origin === "null") return "null";
+        return options.resolveAllowedOrigin(origin);
+      },
+    }));
+  }
   app.use("*", securityHeadersMiddleware());
+  if (options.localOwnerAuth) app.use("*", options.localOwnerAuth);
   registerOwnerContentIsolation(app);
-  app.use("*", authMiddleware(options.authToken, options.auth));
+  if (!options.localOwnerAuth) app.use("*", authMiddleware(options.authToken, options.auth));
   registerRoutineDirectResourceFence(app);
 }

@@ -5,6 +5,8 @@
 // client the attachments use.
 import { StringDecoder } from "node:string_decoder";
 import { z } from "zod/v4";
+import { isAbsolute, relative, sep } from "node:path";
+import { TerminalFolderPathSchema } from "@matrix-os/contracts/terminal-agent-status";
 import {
   LOCAL_TERMINAL_ADDRESS_PATTERN, LOCAL_TERMINAL_FACTS_MAX, LocalTerminalStatusSchema, type LocalTerminalFact,
 } from "../../shared/local-terminals";
@@ -85,6 +87,7 @@ interface Tracked {
   parent: string | undefined;
   program: string | undefined;
   folder: string | undefined;
+  currentFolder: LocalTerminalFact["currentFolder"];
 }
 
 /** `vps/t4` with parent `t2` means `vps/t2`: a parent is always on its child's machine. */
@@ -93,7 +96,18 @@ function machinePrefix(address: string): string {
   return slash < 0 ? "" : address.slice(0, slash + 1);
 }
 
-function trackedFrom(raw: unknown): [string, Tracked] | null {
+function localCurrentFolder(
+  home: string | undefined, address: string, path: string | undefined, at: number,
+  previous?: LocalTerminalFact["currentFolder"],
+): LocalTerminalFact["currentFolder"] {
+  // A homedir from this process has no meaning on an SSH machine.
+  if (!home || address.includes("/") || !path || !isAbsolute(path) || path.endsWith(" (deleted)")) return undefined;
+  const cwd = TerminalFolderPathSchema.safeParse(relative(home, path).split(sep).join("/")).data;
+  if (cwd === undefined) return undefined;
+  return previous?.cwd === cwd ? previous : { cwd, updatedAt: new Date(at).toISOString() };
+}
+
+function trackedFrom(raw: unknown, homePath: string | undefined, at: number): [string, Tracked] | null {
   const parsed = TerminalSchema.safeParse(raw);
   if (!parsed.success) return null;
   const terminal = parsed.data;
@@ -113,6 +127,7 @@ function trackedFrom(raw: unknown): [string, Tracked] | null {
     parent: parent && LOCAL_TERMINAL_ADDRESS_PATTERN.test(parent) ? parent : undefined,
     program: finished ? undefined : terminal.foreground?.name?.replace(UNSAFE_CHARS, "").slice(0, 64) || undefined,
     folder: shortFolder(terminal.foreground?.cwd ?? terminal.cwd),
+    currentFolder: finished ? undefined : localCurrentFolder(homePath, terminal.address, terminal.foreground?.cwd, at),
   }];
 }
 
@@ -134,6 +149,7 @@ function factFrom(id: string, tracked: Tracked): LocalTerminalFact {
     ...(agent ? { agent } : {}),
     ...(tracked.program ? { program: tracked.program } : {}),
     ...(tracked.folder ? { folder: tracked.folder } : {}),
+    ...(tracked.currentFolder ? { currentFolder: tracked.currentFolder } : {}),
   };
 }
 
@@ -141,6 +157,7 @@ export interface LocalTerminalEventsOptions {
   /** A new connection to the core's socket. */
   open(): HcSocket;
   expectedVersion: string;
+  homePath?: string;
   onChange(facts: LocalTerminalFact[]): void;
   now?: () => number;
 }
@@ -181,6 +198,10 @@ export function createLocalTerminalEvents(options: LocalTerminalEventsOptions) {
     socket = null;
     clearTimers();
     opened.destroy();
+    for (const [id, tracked] of terminals) {
+      if (tracked.currentFolder) terminals.set(id, { ...tracked, currentFolder: undefined });
+    }
+    announce();
     if (!running || retry) return;
     retry = setTimeout(() => { retry = null; connect(); }, delay);
     if (delay > 0) backoff = Math.min(backoff * 2, RECONNECT_MAX_MS);
@@ -188,8 +209,8 @@ export function createLocalTerminalEvents(options: LocalTerminalEventsOptions) {
 
   const apply = (event: z.infer<typeof EventSchema>) => {
     const { type, terminal: id, data } = event;
-    if (type === "created") {
-      const entry = trackedFrom(data);
+    if (type === "created" || type === "restarted") {
+      const entry = trackedFrom(data, options.homePath, now());
       if (entry && entry[0] === id) terminals.set(id, entry[1]);
       return;
     }
@@ -225,12 +246,16 @@ export function createLocalTerminalEvents(options: LocalTerminalEventsOptions) {
           ...tracked,
           program: foreground.name?.replace(UNSAFE_CHARS, "").slice(0, 64) || tracked.program,
           folder: shortFolder(foreground.cwd) ?? tracked.folder,
+          currentFolder: tracked.finished ? undefined : localCurrentFolder(options.homePath, id, foreground.cwd, now(), tracked.currentFolder),
         });
         return;
       }
+      case "lost":
+        terminals.set(id, { ...tracked, currentFolder: undefined });
+        return;
       case "finished": {
         const at = Count.nullable().catch(null).parse(data.finished_ms);
-        terminals.set(id, { ...tracked, finished: true, status: null, message: undefined, program: undefined, statusAt: at ?? now() });
+        terminals.set(id, { ...tracked, finished: true, status: null, message: undefined, program: undefined, currentFolder: undefined, statusAt: at ?? now() });
         return;
       }
       default:
@@ -281,7 +306,7 @@ export function createLocalTerminalEvents(options: LocalTerminalEventsOptions) {
         backoff = RECONNECT_MIN_MS;
         const next = new Map<string, Tracked>();
         for (const raw of subscribed.data.result.terminals) {
-          const entry = trackedFrom(raw);
+          const entry = trackedFrom(raw, options.homePath, now());
           if (entry) next.set(entry[0], entry[1]);
         }
         terminals = next;

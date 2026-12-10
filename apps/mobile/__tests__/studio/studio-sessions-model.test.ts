@@ -5,7 +5,7 @@ import { SESSION_PAGE_SIZE, filterCounts, filterLabel, groupSessions, sessionKey
 import { SESSION_PREFS_CAP, toggled } from "../../lib/studio/session-prefs";
 
 const main: StudioComputer = { id: "a:primary", handle: "a", slot: "primary", label: "Main computer", kind: "customer", availability: "available", baseUrl: "x" };
-const mac: StudioComputer = { id: "a:mac", handle: "a", slot: "mac", label: "This Mac", kind: "owned", availability: "available", baseUrl: "y" };
+const mac: StudioComputer = { id: "a:mac", handle: "a", slot: "mac", label: "This computer", kind: "owned", availability: "available", baseUrl: "y" };
 
 const row = (id: string, over: Partial<StudioSession> = {}): StudioSession => ({ id, computerId: main.id, kind: "terminal", name: id, status: "idle", ...over });
 const ok = (computerId: string, sessions: StudioSession[]): SummaryState => ({ kind: "ok", summary: { computerId, running: 0, needsYou: 0, sessions, asOf: 0 } });
@@ -21,7 +21,7 @@ describe("Studio session rows (MB-S2)", () => {
       },
       selection: "all", filter: "all", prefs: noPrefs,
     });
-    expect(sections.map((s) => s.title)).toEqual(["Main computer · 4", "This Mac · 1"]);
+    expect(sections.map((s) => s.title)).toEqual(["Main computer · 4", "This computer · 1"]);
     expect(sections[0]!.data.map((r) => r.id)).toEqual(["ux", "fix-ci", "dev", "old"]);
   });
 

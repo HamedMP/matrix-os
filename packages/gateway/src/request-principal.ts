@@ -1,4 +1,5 @@
 import type { SyncJwtClaims } from "./auth-jwt.js";
+import { LocalComputerOwnerIdSchema } from "@matrix-os/contracts";
 
 export const JWT_CLAIMS_CONTEXT_KEY = "jwtClaims";
 export const PLATFORM_USER_ID_CONTEXT_KEY = "platformUserId";
@@ -9,7 +10,7 @@ export const SAFE_PRINCIPAL_USER_ID = /^[A-Za-z0-9_-]{1,256}$/;
 const VERIFIED_HUMAN_DEVICE_CONTEXT_KEY = "verifiedHumanDevice";
 
 /** `api-token` is set only by the public API's token path (spec 2773 K3); no other route accepts it. */
-export type PrincipalSource = "jwt" | "platform-verified" | "configured-container" | "dev-default" | "api-token";
+export type PrincipalSource = "jwt" | "platform-verified" | "configured-container" | "dev-default" | "api-token" | "local-owner";
 
 export interface RequestPrincipal {
   userId: string;
@@ -28,6 +29,8 @@ export interface PrincipalRuntimeConfig {
 
 type PrincipalContextReader = { get: (key: never) => unknown };
 type PrincipalContextWriter = { set: (key: never, value: unknown) => unknown };
+// Entries live only as long as their authenticated Hono request context.
+const verifiedLocalOwners = new WeakMap<PrincipalContextReader, string>();
 
 export class MissingRequestPrincipalError extends Error {
   constructor() {
@@ -86,11 +89,31 @@ export function markDelegatedRunPrincipal(c: PrincipalContextWriter): void {
   if (typeof c.set === "function") c.set(DELEGATED_RUN_PRINCIPAL_CONTEXT_KEY as never, true);
 }
 
-/** An owner session (platform-issued JWT or platform-verified browser proxy),
- * never a configured-owner/dev fallback or an agent run bearer. */
-export function isInteractiveOwnerPrincipal(c: PrincipalContextReader, principal: RequestPrincipal | null): boolean {
-  return Boolean(principal && (principal.source === "jwt" || principal.source === "platform-verified")
-    && !(typeof c.get === "function" && c.get(DELEGATED_RUN_PRINCIPAL_CONTEXT_KEY as never) === true));
+/** Only local-profile authentication calls this, after verifying bearer and private connection. */
+export function markVerifiedLocalOwner(
+  c: PrincipalContextReader & PrincipalContextWriter,
+  ownerId: string,
+): void {
+  if (!LocalComputerOwnerIdSchema.safeParse(ownerId).success || readClaims(c) || readPlatformUserId(c)
+    || c.get(DELEGATED_RUN_PRINCIPAL_CONTEXT_KEY as never) === true) {
+    throw new InvalidRequestPrincipalError("local-owner");
+  }
+  verifiedLocalOwners.set(c, ownerId);
+  markAuthContextReady(c);
+}
+
+/** Platform owner sessions are the default. Local actions must explicitly accept supervisor authority. */
+export function isInteractiveOwnerPrincipal(
+  c: PrincipalContextReader,
+  principal: RequestPrincipal | null,
+  options?: { allowLocalOwner: boolean },
+): boolean {
+  if (!principal || typeof c.get === "function" && c.get(DELEGATED_RUN_PRINCIPAL_CONTEXT_KEY as never) === true) return false;
+  if (principal.source === "local-owner") {
+    return options?.allowLocalOwner === true && verifiedLocalOwners.get(c) === principal.userId
+      && !readClaims(c) && !readPlatformUserId(c);
+  }
+  return principal.source === "jwt" || principal.source === "platform-verified";
 }
 
 export function isAuthContextReady(c: PrincipalContextReader): boolean {
@@ -144,6 +167,14 @@ export function getOptionalRequestPrincipal(
     throw new RequestPrincipalMisconfiguredError();
   }
 
+  const localOwnerId = verifiedLocalOwners.get(c);
+  if (localOwnerId) {
+    if (readClaims(c) || readPlatformUserId(c) || c.get(DELEGATED_RUN_PRINCIPAL_CONTEXT_KEY as never) === true) {
+      throw new InvalidRequestPrincipalError("local-owner");
+    }
+    return { userId: localOwnerId, source: "local-owner" };
+  }
+
   const claims = readClaims(c);
   if (claims) {
     if (typeof claims.sub !== "string" || claims.sub.length === 0) {
@@ -159,7 +190,7 @@ export function getOptionalRequestPrincipal(
     return { userId: platformUserId, source: "platform-verified" };
   }
 
-  if (runtime.configuredUserId && runtime.isTrustedSingleUserGateway) {
+  if (runtime.configuredUserId && runtime.isTrustedSingleUserGateway && !runtime.configuredUserId.startsWith("local-")) {
     assertSafePrincipalUserId(runtime.configuredUserId, "configured-container");
     return { userId: runtime.configuredUserId, source: "configured-container" };
   }

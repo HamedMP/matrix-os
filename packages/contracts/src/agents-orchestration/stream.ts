@@ -48,6 +48,10 @@ export const AgentsEventSchema = z.object({
 });
 export type AgentsEvent = z.infer<typeof AgentsEventSchema>;
 
+/** Negotiation for strict older Agents REST and WebSocket clients. */
+export const AGENT_REPLY_ACCEPT = "application/json; matrix-agent-reply-at=1";
+export const AGENT_REPLY_STREAM_QUERY = "includeLastReplyAt";
+
 export const AgentsStreamCursorSchema = z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 
 export const AgentsServerFrameSchema = z.discriminatedUnion("type", [

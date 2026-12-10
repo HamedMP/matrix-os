@@ -1,12 +1,13 @@
 import { toast } from "sonner";
-import { Columns2, Copy, Pencil, PanelTopOpen, Square, Trash2, Hash, UserRoundCog } from "lucide-react";
+import { registerSidebarResumeMenu } from "@matrix-os/ui/agents";
+import { Columns2, Pencil, PanelTopOpen, Square, Trash2, Hash, UserRoundCog } from "lucide-react";
 import {
   registerTerminalPinMenu, registerSidebarRowMenu, sidebarRowMenus, type RowMenuContext, type SidebarRow, copyTerminalId, requestSidebarRename,
   gatewayTerminalPresence, openAccountPool, presenceLimitAction, type StudioTerminalPresence,
 } from "@matrix-os/ui/studio";
 import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../../shared/local-terminals";
 import {
-  activeStudioTab, activeStudioTabId, findStudioSession, interruptStudioTerminal, patchStudioSessionUiState, studioApi, useStudioPaneTrees, type ShellSessionSummary,
+  activeStudioTab, activeStudioTabId, findStudioSession, readStudioResumeCommand, interruptStudioTerminal, patchStudioSessionUiState, studioApi, useStudioPaneTrees, type ShellSessionSummary,
 } from "../../lib/studio-terminal-host";
 import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
 import { closeStudioTab, openStudioRow } from "./studio-actions";
@@ -67,8 +68,7 @@ export function registerTerminalRowMenu(): void {
       if (!ok) toast.error("Couldn't update the pin. Refresh the session and try again.");
     });
   });
-  registerSidebarRowMenu({ id: "session.resume", rowKinds: ["session"], group: "open", order: 60, label: "Copy resume command", icon: Copy, when: (ctx) => Boolean(sessionOf(ctx)?.attachCommand),
-    run: (ctx) => { const command = sessionOf(ctx)?.attachCommand; if (command) void navigator.clipboard?.writeText(command).catch((error: unknown) => console.warn("[studio] copy failed:", error instanceof Error ? error.name : "UnknownError")); } });
+  registerSidebarResumeMenu("session.resume", readStudioResumeCommand);
   registerSidebarRowMenu({ id: "session.copy-id", rowKinds: ["session"], group: "open", order: 80, label: "Copy ID", icon: Hash, when: (ctx) => Boolean(sessionOf(ctx)),
     run: (ctx) => { void copyTerminalId(ctx.id).then((ok) => { if (ok) toast.success("ID copied"); else toast.error("Couldn't copy the ID."); }); } });
   registerSidebarRowMenu({ id: "session.stop", rowKinds: ["session"], group: "destructive", order: 10, destructive: false, label: "Stop agent", icon: Square,

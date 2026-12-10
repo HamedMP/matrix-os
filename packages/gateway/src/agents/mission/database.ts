@@ -162,7 +162,8 @@ export interface MissionJobComputersTable {
   owner_id: string;
   goal_id: string;
   quote_id: string;
-  allocation: ColumnType<unknown, string | undefined, string>;
+  // Nullable JSONB (v2 migration): archived development allocations are cleared to null.
+  allocation: ColumnType<unknown, string | undefined, string | null>;
   approved_terms: ColumnType<unknown, string | null | undefined, string | null>;
   shutdown_at: ColumnType<Date | null, Date | undefined, Date>;
 

@@ -1,6 +1,8 @@
-import { ChevronDown, CircleDot, Folder, GitBranch, Layers, Monitor, type LucideIcon } from "lucide-react";
+import type { KeyboardEvent } from "react";
+import { CircleDot, Folder, GitBranch, Layers, ListFilter, Monitor, type LucideIcon } from "lucide-react";
 import { Menu, type MenuSection } from "./Menu.js";
 import { SIDEBAR_GROUP_BY, SIDEBAR_THEN_BY, sidebarLens, type SidebarGroupBy, type SidebarThenBy } from "../model/sidebar-config.js";
+import { SIDEBAR_STATUS_SHELVES } from "../model/sidebar-shelves.js";
 
 const OPTIONS: Record<(typeof SIDEBAR_GROUP_BY)[number], { label: string; icon: LucideIcon }> = {
   space: { label: "Space", icon: Layers },
@@ -10,9 +12,10 @@ const OPTIONS: Record<(typeof SIDEBAR_GROUP_BY)[number], { label: string; icon: 
   status: { label: "Status", icon: CircleDot },
 };
 
-const THEN_BY: Record<SidebarThenBy, { label: string; icon?: LucideIcon }> = {
-  status: { label: "Status", icon: CircleDot },
-  folder: { label: "Folder", icon: Folder },
+const THEN_BY: Record<SidebarThenBy, { label: string; subtitle?: string }> = {
+  // Figma 97.2: "Status" is subtitled with the shelves it adds, in their order.
+  status: { label: "Status", subtitle: SIDEBAR_STATUS_SHELVES.map((shelf) => shelf.label).join(" · ") },
+  folder: { label: "Folder" },
   none: { label: "Nothing" },
 };
 
@@ -28,13 +31,18 @@ export interface GroupBySwitcherProps {
   onThenByChange?: (value: SidebarThenBy) => void;
 }
 
+/** Arrow keys move and choose (selection follows focus), wrapping; Home and End jump. */
+const STEP: Record<string, number | "first" | "last"> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1, Home: "first", End: "last" };
+
 /**
- * Figma 95.1b `3566:282657`, 97.2 `3617:2`: "Group by" and a small button with the current lens; its menu checks the
- * current lens (Space, Project, Computer, Status) and the current "Then by" (Status, Folder, Nothing). A persisted
- * `folder` lens reads as Project. The segmented-control look (99) is slice 3.
+ * Slice 3 (Figma 97.2 `3617:2`, 99): the lens switch is a segmented control of four text radios (Space · Project ·
+ * Computer · Status; the current one raised) with a square filter button at its right. The button opens the shared Menu:
+ * "Group by" (the same four) and "Then by" (Status, subtitled with its shelves · Folder · Nothing), off in the Status
+ * lens. A persisted `folder` lens reads as Project.
  */
 export function GroupBySwitcher({ value, onChange, thenBy = "status", onThenByChange }: GroupBySwitcherProps) {
   const lens = sidebarLens(value);
+  const thenByOff = lens === "status" || !onThenByChange;
   const sections: MenuSection[] = [
     {
       id: "group-by", label: "Group by", radio: true,
@@ -43,18 +51,33 @@ export function GroupBySwitcher({ value, onChange, thenBy = "status", onThenByCh
     {
       id: "then-by", label: "Then by", radio: true,
       items: SIDEBAR_THEN_BY.map((id) => ({
-        id: `then-by-${id}`, label: THEN_BY[id].label, icon: THEN_BY[id].icon, checked: id === thenBy, disabled: lens === "status" || !onThenByChange,
-        onSelect: () => onThenByChange?.(id),
+        id: `then-by-${id}`, label: THEN_BY[id].label, ...(THEN_BY[id].subtitle ? { subtitle: THEN_BY[id].subtitle } : {}),
+        checked: id === thenBy, disabled: thenByOff, onSelect: () => onThenByChange?.(id),
       })),
     },
   ];
+  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const step = STEP[event.key];
+    if (step === undefined) return;
+    event.preventDefault();
+    const count = SIDEBAR_GROUP_BY.length;
+    const next = step === "first" ? 0 : step === "last" ? count - 1 : (index + step + count) % count;
+    event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus();
+    onChange?.(SIDEBAR_GROUP_BY[next]!);
+  };
   return (
     <div className="st-group-by">
-      <span className="st-group-by-label" aria-hidden>Group by</span>
-      <Menu sections={sections} label="Group by" trigger={
-        <button type="button" className="st-group-by-trigger" aria-label={`Group by: ${groupByLabel(value)}`}>
-          <span>{groupByLabel(value)}</span>
-          <ChevronDown aria-hidden strokeWidth={1.75} />
+      <div className="st-lens-switch" role="radiogroup" aria-label="Group by">
+        {SIDEBAR_GROUP_BY.map((id, index) => (
+          <button key={id} type="button" role="radio" className="st-lens-option" aria-checked={id === lens} tabIndex={id === lens ? 0 : -1}
+            onClick={() => { if (id !== lens) onChange?.(id); }} onKeyDown={(event) => onKeyDown(event, index)}>
+            {OPTIONS[id].label}
+          </button>
+        ))}
+      </div>
+      <Menu sections={sections} label="Group by and Then by" align="end" trigger={
+        <button type="button" className="st-lens-filter" aria-label="Group by and Then by" data-then-by-off={thenByOff ? "true" : undefined}>
+          <ListFilter aria-hidden strokeWidth={1.75} />
         </button>
       } />
     </div>

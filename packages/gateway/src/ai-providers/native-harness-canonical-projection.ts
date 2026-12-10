@@ -33,24 +33,28 @@ export function createCanonicalNativeHarnessCatalogReader(reader: GenericHarness
   options: { hermesRuntimeSource?: AgentRuntimeSource; openclawRuntimeSource?: AgentRuntimeSource; now?: () => Date } = {},
 ): CanonicalNativeHarnessCatalogReader {
   let pending: { hermes: Promise<Catalog>; openclaw: Promise<Catalog> } | null = null;
-  // Two modes at most. A cold reader shares its observation in either mode, even after
-  // a foreground timeout. Once models exist, a cached read can pass a waiting forced read.
-  const codingReads = new Map<boolean, Promise<Catalog>>();
-  let hasListedModels = false;
-  function readCoding(refresh: boolean): Promise<Catalog> {
-    const active = codingReads.get(refresh) ?? (!hasListedModels ? codingReads.get(!refresh) : undefined);
-    if (active) return active;
-    const result = Promise.resolve().then(() => reader.getCatalog({ refresh })).then(canonicalCatalog)
-      .then(catalog => {
-        hasListedModels = catalog.profiles.length > 0;
-        return catalog;
-      }).catch((error: unknown): Catalog => {
-        console.warn("[ai-providers] Native catalog unavailable", { errorClass: error instanceof Error ? error.name : "Unknown" });
-        return { profiles: [], failures: ["pi", "opencode"] };
-      }).finally(() => codingReads.delete(refresh));
-    codingReads.set(refresh, result);
-    return result;
+  // Keep the explicit OpenCode discovery out of the passive read's in-flight slot.
+  function codingRead(includeDisabledOpenCodeDiscovery: boolean) {
+    const codingReads = new Map<boolean, Promise<Catalog>>();
+    let hasListedModels = false;
+    return (refresh: boolean): Promise<Catalog> => {
+      const active = codingReads.get(refresh) ?? (!hasListedModels ? codingReads.get(!refresh) : undefined);
+      if (active) return active;
+      const options = { refresh, ...(includeDisabledOpenCodeDiscovery ? { includeDisabledOpenCodeDiscovery } : {}) };
+      const result = Promise.resolve().then(() => reader.getCatalog(options)).then(canonicalCatalog)
+        .then(catalog => {
+          hasListedModels = catalog.profiles.length > 0;
+          return catalog;
+        }).catch((error: unknown): Catalog => {
+          console.warn("[ai-providers] Native catalog unavailable", { errorClass: error instanceof Error ? error.name : "Unknown" });
+          return { profiles: [], failures: ["pi", "opencode"] };
+        }).finally(() => codingReads.delete(refresh));
+      codingReads.set(refresh, result);
+      return result;
+    };
   }
+  const passiveCoding = codingRead(false);
+  const explicitCoding = codingRead(true);
   const now = options.now ?? (() => new Date());
   const renewStale = async (catalog: Catalog, scope: NativeObservationReadScope): Promise<Catalog> => {
     scope.signal?.throwIfAborted();
@@ -99,7 +103,7 @@ export function createCanonicalNativeHarnessCatalogReader(reader: GenericHarness
   };
   const read = async (refresh: boolean, scope: NativeObservationReadScope = { deadline: +now() + 13000 }) => {
     scope.signal?.throwIfAborted();
-    const codingRead = readCoding(refresh);
+    const codingRead = scope.includeDisabledOpenCodeDiscovery ? explicitCoding(refresh) : passiveCoding(refresh);
     if (!pending) {
       const hermes = options.hermesRuntimeSource
         ? Promise.resolve().then(() => {

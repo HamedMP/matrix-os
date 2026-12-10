@@ -22,7 +22,7 @@ let mockPhoneOffline = false;
 jest.mock("../../lib/use-phone-offline", () => ({ usePhoneOffline: () => mockPhoneOffline }));
 
 const main: StudioComputer = { id: "alice:primary", handle: "alice", slot: "primary", label: "Main Computer", kind: "customer", availability: "available", baseUrl: "https://app.matrix-os.com/vm/alice" };
-const mac: StudioComputer = { id: "alice:mac", handle: "alice", slot: "mac", label: "This Mac", kind: "owned", availability: "available", baseUrl: "https://app.matrix-os.com/vm/alice?runtime=mac" };
+const mac: StudioComputer = { id: "alice:mac", handle: "alice", slot: "mac", label: "This computer", kind: "owned", availability: "available", baseUrl: "https://app.matrix-os.com/vm/alice?runtime=mac" };
 const build: StudioComputer = { id: "alice:build", handle: "alice", slot: "build", label: "build-server", kind: "owned", availability: "unavailable", baseUrl: "https://app.matrix-os.com/vm/alice?runtime=build" };
 
 function data(over: Partial<StudioComputersState> = {}): StudioComputersState {
@@ -71,7 +71,7 @@ describe("Studio screen (M2.1, M2.3)", () => {
     renderScreen(value);
     await act(async () => undefined);
     expect(screen.getByTestId("studio-section-error-alice:mac")).toBeTruthy();
-    expect(screen.getByText("Couldn't load This Mac")).toBeTruthy();
+    expect(screen.getByText("Couldn't load This computer")).toBeTruthy();
     expect(screen.queryByTestId("studio-section-error-alice:primary")).toBeNull();
     expect(screen.queryByTestId("studio-error")).toBeNull();
     fireEvent.press(screen.getAllByRole("button", { name: "Retry" })[0]!);

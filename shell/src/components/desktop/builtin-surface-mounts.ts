@@ -12,6 +12,8 @@ import "@/components/academy/academy-registrations"; // WS-18 Academy
 import "@/components/compute/compute-builtins"; // spec 2798 compute nodes + setup import
 import "@/components/studio/web-apps-builtin"; // Studio's Apps tab (Figma 3b.8)
 import "@/components/studio/web-inbox-builtin"; // Studio's Inbox tab (Figma 97.9)
+import "@/components/studio/web-scope-page-builtins"; // Studio's space and computer pages (Figma 97.3, 97.5)
+import "@/components/studio/web-folder-builtin"; // Studio's folder page (Figma 99.1)
 
 export {};
 import "../browser-app/register";

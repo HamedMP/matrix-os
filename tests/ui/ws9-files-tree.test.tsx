@@ -35,7 +35,7 @@ describe("Files right panel as a tree (Figma 3b.6)", () => {
     writeFileSync(join(project, "src/app.ts"), "export function render() {}\n");
     writeFileSync(join(project, "README.md"), "# Site\n");
     git(project, "init", "-q");
-    git(project, "add", "README.md");
+    git(project, "add", "--", "README.md", "src");
     git(project, "commit", "-q", "-m", "init");
     writeFileSync(join(project, "README.md"), "# Site\nchanged\n");
     const app = new Hono();
@@ -113,6 +113,41 @@ describe("Files right panel as a tree (Figma 3b.6)", () => {
     readme.focus();
     fireEvent.keyDown(readme, { key: "Enter" });
     expect(opened).toEqual(["projects/site/README.md"]);
+  });
+
+  it("opens the folders that hold changes down to the changed files, and a folder the user closes stays closed", async () => {
+    const project = join(homePath, "projects/site");
+    writeFileSync(join(project, "src/terminal/reconnect.ts"), "export const reconnect = 2;\n");
+    writeFileSync(join(project, "src/terminal/reconnect-timer.ts"), "export const RECONNECT_MS = 2000;\n");
+    renderTab();
+    const tree = await screen.findByRole("tree", { name: "Files in site" });
+    const changed = await within(tree).findByRole("treeitem", { name: "reconnect.ts" });
+    expect(within(tree).getByRole("treeitem", { name: "src" }).getAttribute("aria-expanded")).toBe("true");
+    expect(within(tree).getByRole("treeitem", { name: "terminal" }).getAttribute("aria-expanded")).toBe("true");
+    expect(changed.querySelector("[data-git-marker='M']")).toBeTruthy();
+    expect((await within(tree).findByRole("treeitem", { name: "reconnect-timer.ts" })).querySelector("[data-git-marker='U']")).toBeTruthy();
+    const src = within(tree).getByRole("treeitem", { name: "src" });
+    fireEvent.click(src);
+    await waitFor(() => expect(within(tree).queryByRole("treeitem", { name: "terminal" })).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Refresh files" }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(src.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("the filter button shows only changed files and the folders that lead to them", async () => {
+    writeFileSync(join(homePath, "projects/site/src/terminal/reconnect.ts"), "export const reconnect = 2;\n");
+    renderTab();
+    const tree = await screen.findByRole("tree", { name: "Files in site" });
+    await within(tree).findByRole("treeitem", { name: "reconnect.ts" });
+    expect(within(tree).getByRole("treeitem", { name: "app.ts" })).toBeTruthy();
+    const filter = screen.getByRole("button", { name: "Show changed files only" });
+    expect(filter.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(filter);
+    expect(filter.getAttribute("aria-pressed")).toBe("true");
+    await waitFor(() => expect(within(tree).queryByRole("treeitem", { name: "app.ts" })).toBeNull());
+    for (const name of ["README.md", "src", "terminal", "reconnect.ts"]) expect(within(tree).getByRole("treeitem", { name })).toBeTruthy();
+    fireEvent.click(filter);
+    expect(await within(tree).findByRole("treeitem", { name: "app.ts" })).toBeTruthy();
   });
 
   it("says when a folder can't be read instead of showing an empty tree", async () => {

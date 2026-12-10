@@ -9,7 +9,7 @@ import {
   type FilesTextSearchMatch,
   type FilesTextSearchResult,
 } from "@matrix-os/contracts";
-import { isLexicallyDeniedFileApiPath, resolveWithinHome } from "../path-security.js";
+import { filesRootExclusionPaths, isDeniedFileApiPath, isLexicallyDeniedFileApiPath, resolveWithinHome } from "../path-security.js";
 
 /**
  * F-16 project text search (spec 2787 B6): ripgrep (linear-time regex, `--`
@@ -66,6 +66,11 @@ function clip(text: string): string {
   return text.length > MAX_LINE ? text.slice(0, MAX_LINE) : text;
 }
 
+/** A path as a ripgrep glob that matches only itself (MATRIX_FILES_EXCLUDE may hold any name). */
+export function escapeGlobLiteral(path: string): string {
+  return path.replace(/[\\*?[\]{}!]/g, (char) => `\\${char}`);
+}
+
 export function createTextSearch(homePath: string, deps: { rgPath?: string; now?: () => number } = {}) {
   const rg = deps.rgPath ?? "rg";
   const now = deps.now ?? Date.now;
@@ -89,6 +94,8 @@ export function createTextSearch(homePath: string, deps: { rgPath?: string; now?
   }
 
   function collect(files: Map<string, FilesTextSearchMatch[]>, path: string, match: FilesTextSearchMatch): boolean {
+    // Every engine's hits pass the resolved deny checks too (private paths, D9 exclusions, links into them).
+    if (isDeniedFileApiPath(homePath, path)) return true;
     if (isLexicallyDeniedFileApiPath(homePath, path)) return true;
     const list = files.get(path) ?? [];
     list.push(match);
@@ -107,6 +114,8 @@ export function createTextSearch(homePath: string, deps: { rgPath?: string; now?
         ...(options.wholeWord ? ["--word-regexp"] : []),
         ...(options.regex ? [] : ["--fixed-strings"]),
         ...SKIP.flatMap((glob) => ["--glob", glob]),
+        // D9: an account-home root's excluded folders are never read (case-insensitive, like the path checks).
+        ...filesRootExclusionPaths(homePath).flatMap((path) => ["--iglob", `!${escapeGlobLiteral(path)}`, "--iglob", `!${escapeGlobLiteral(path)}/**`]),
         "--regexp", options.q, "--", searchRoot];
       const child = spawn(rg, args, { cwd: homePath, stdio: ["ignore", "pipe", "ignore"] });
       const files = new Map<string, FilesTextSearchMatch[]>();

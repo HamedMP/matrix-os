@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
 import {
   AgentBrowserPanel, BrowserRunStepsAside, BrowserRunsGroups, BrowserRunsSurface, BrowserRunsView, ControlBar, controlBarCopy, bindBrowserRunsClient, focusBrowserRun, createBrowserRunsFixtureClient, followedRun, formatRunDuration, groupRunsByComputer,
-  LiveTile, normalizeBrowserComputerId, runActionWeight, runCardCopy, useBrowserRunsCount,
+  LiveTile, normalizeBrowserComputerId, runActionWeight, runCardCopy, runWorkDisclosure, useBrowserRunsCount,
 } from "../../../packages/ui/src/browser-runs/index.js";
 
 const now = () => new Date("2026-12-09T10:00:00.000Z");
@@ -43,6 +43,18 @@ describe("run card copy (browser-use §States, Figma 84.0)", () => {
     expect(runActionWeight("done", "open", 0)).toBe("outline");
     expect(formatRunDuration(41_000)).toBe("41s");
     expect(formatRunDuration(130_000)).toBe("2m 10s");
+  });
+
+  // Fault: 84.1/84.6 Chat runs lack Figma's "Working for 41s · 6 steps" / "Worked for 2m 10s · 14 steps" disclosure copy.
+  it("formats work disclosure copy for browsing and done runs only", async () => {
+    const byId = await seeded();
+    const flights = byId["run-flights"]!;
+    expect(runWorkDisclosure(flights, Date.parse(flights.startedAt) + 41_000)).toBe("Working for 41s · 6 steps");
+    expect(runWorkDisclosure(byId["run-done"]!, Date.parse(now().toISOString()))).toBe("Worked for 2m 10s · 14 steps");
+    expect(runWorkDisclosure({ ...flights, stepCount: 1 }, Date.parse(flights.startedAt) + 12_000)).toBe("Working for 12s · 1 step");
+    expect(runWorkDisclosure({ ...flights, stepCount: 0 }, Date.parse(flights.startedAt) + 12_000)).toBe("Working for 12s");
+    expect(runWorkDisclosure(byId["run-first"]!, Date.parse(now().toISOString()))).toBeNull();
+    expect(runWorkDisclosure(byId["run-booking"]!, Date.parse(now().toISOString()))).toBeNull();
   });
 
   it("writes the control bar for each mode (84.1, 84.2, 84.3, 84.4, 84.5)", async () => {
@@ -177,6 +189,9 @@ describe("Dark (84.17)", () => {
     // Fault: narrow aside squeezes ApprovalCard values to 0px and clips RunCard titles.
     expect(css).toContain("container-type: inline-size");
     expect(css).toContain("@container");
+    // Fault: right-panel ControlBar text wraps onto 4 lines beside Observe / Take control / Stop (84.1/84.17).
+    expect(css).toMatch(/\.bu-bar-text\s*\{[^}]*white-space:\s*nowrap/);
+    expect(css).toMatch(/\.bu-inline-link\s*\{[^}]*padding:\s*0/);
   });
 });
 

@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet } from "react-native-unistyles";
 
 import { MBanner } from "@/components/m/Banner";
+import { MSegmentedControl } from "@/components/m/SegmentedControl";
 import { KeyAccessoryBar, applyArmedCtrl } from "@/components/session/KeyAccessoryBar";
 import { TerminalSurface, type TerminalSurfaceHandle } from "@/components/TerminalSurface";
 import { Button, Chip, Icon, PressableScale } from "@/components/ui";
@@ -120,12 +121,21 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
           <Text numberOfLines={1} accessibilityRole="header" style={styles.title}>{title}</Text>
           <Text numberOfLines={1} style={styles.subtitle}>{ended ? computerLabel : `${computerLabel} · ${controlling ? "You're typing" : "Watching"}`}</Text>
         </View>
-        {phase === "observing" ? (
-          <Button testID="session-take-control" label={mode.leaseRevoked ? "Resume here" : "Take control"} onPress={connection.takeControl} />
-        ) : phase === "controlling" ? (
-          <Button testID="session-release-control" label="Watch" variant="secondary" onPress={connection.releaseControl} />
-        ) : null}
       </View>
+      {phase === "observing" || phase === "controlling" ? (
+        // M3.1/M3.2 `3218:190225`: Observe never steals the session; Control asks for the writer lease.
+        <View style={styles.inset}>
+          <MSegmentedControl
+            accessibilityLabel="Observe or control"
+            options={[
+              { id: "observe", label: "Observe", testID: "session-release-control" },
+              { id: "control", label: "Control", testID: "session-take-control" },
+            ]}
+            selected={phase === "controlling" ? "control" : "observe"}
+            onSelect={(id) => (id === "control" ? connection.takeControl() : connection.releaseControl())}
+          />
+        </View>
+      ) : null}
 
       {siblings.length > 1 || workspaceId ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tiles} testID="session-tab-tiles">
@@ -174,7 +184,7 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
       {blocked.length > 0 ? <ChildBlockedCards blocked={blocked} parentName={name} parentComputerId={computerId} now={Date.now()} onOpenChild={openChild} /> : null}
       {agents.notice ? <View style={styles.inset}><MBanner testID="session-agents-notice" tone={agents.notice.tone} message={agents.notice.message} /></View> : null}
       {mode.leaseRevoked && mode.phase === "observing" ? (
-        <View style={styles.inset}><MBanner testID="session-lease-revoked" tone="info" message="Another device took control. You're watching." /></View>
+        <View style={styles.inset}><MBanner testID="session-lease-revoked" tone="info" message="Another device took control. You're watching." actionLabel="Resume here" onAction={connection.takeControl} /></View>
       ) : null}
       {connection.notSentNotice ? (
         <View style={styles.inset}><MBanner testID="session-not-sent" tone="error" message={connection.notSentNotice} /></View>

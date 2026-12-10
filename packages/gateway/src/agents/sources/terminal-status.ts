@@ -115,7 +115,15 @@ export function createTerminalStatusInboxSource(options: {
       if (upsert?.kind === "question" && options.hasOpenApproval && await options.hasOpenApproval(tab.ref)) upsert = null;
       await (upsert ? inbox.upsert(ownerId, upsert) : inbox.resolveBySource(ownerId, SOURCE, refKey(tab.ref)));
     });
-    await options.nodes?.track(ownerId, { ref: tab.ref, state: tab.state, exitCode: tab.exitCode ?? null, ...(tab.agentStatus ? { agentStatus: tab.agentStatus } : {}), ...(tab.statusMessage ? { statusMessage: tab.statusMessage } : {}) });
+    await track(tab);
+  }
+
+  async function track(tab: TerminalTabFacts) {
+    await options.nodes?.track(ownerId, {
+      ref: tab.ref, state: tab.state, exitCode: tab.exitCode ?? null, report: tab.nodeReport,
+      ...(tab.agentStatus ? { agentStatus: tab.agentStatus } : {}),
+      ...(tab.statusMessage ? { statusMessage: tab.statusMessage } : {}),
+    });
   }
 
   /** Serialised so a tab's changes apply in stream order. */
@@ -136,7 +144,7 @@ export function createTerminalStatusInboxSource(options: {
           // unreviewed result, kept until the person handles it. Its node still learns that it
           // ended and with which exit code (it may have ended while the gateway was down).
           if (tab.state === "finished" && !tab.agentStatus) {
-            await options.nodes?.track(ownerId, { ref: tab.ref, state: "finished", exitCode: tab.exitCode ?? null });
+            await track(tab);
             continue;
           }
           await apply(tab);
@@ -157,7 +165,7 @@ export function createTerminalStatusInboxSource(options: {
       enqueue(() => apply(event.tab));
     } else if (event.kind === "status") {
       const tab = tabs.get(key) ?? { ref: event.ref, name: "Terminal", cwd: "", state: "live" as const };
-      const next: TerminalTabFacts = { ...tab, agentStatus: event.status ?? undefined, statusMessage: event.message };
+      const next: TerminalTabFacts = { ...tab, agentStatus: event.status ?? undefined, statusMessage: event.message, nodeReport: event.nodeReport };
       remember(next);
       enqueue(() => apply(next));
     } else if (event.kind === "title") {
@@ -172,14 +180,17 @@ export function createTerminalStatusInboxSource(options: {
       if (tab?.agentStatus) {
         // Only agent tabs become items; a plain shell exiting is not activity. The exit code goes
         // with the facts: the node (and a race reading it) must tell a failed exit from a clean one.
-        const next: TerminalTabFacts = { ...tab, state: "finished", exitCode: event.exitCode, agentStatus: event.exitCode === 0 ? "done" : "error",
+        const next: TerminalTabFacts = { ...tab, state: "finished", exitCode: event.exitCode, nodeReport: event.nodeReport,
+          agentStatus: event.exitCode === 0 ? "done" : "error",
           statusMessage: event.exitCode === 0 ? "exited 0" : `exited ${event.exitCode ?? "?"}` };
         remember(next);
         enqueue(() => apply(next));
       } else {
         // Spawned nodes learn they ended even when their tab never reported a status.
         if (tab) remember({ ...tab, state: "finished", exitCode: event.exitCode });
-        enqueue(async () => { await options.nodes?.track(ownerId, { ref: event.ref, state: "finished", exitCode: event.exitCode ?? null }); });
+        enqueue(async () => { await options.nodes?.track(ownerId, {
+          ref: event.ref, state: "finished", exitCode: event.exitCode ?? null, report: event.nodeReport,
+        }); });
       }
     } else if (event.kind === "removed") {
       tabs.delete(key);
@@ -195,6 +206,7 @@ export function createTerminalStatusInboxSource(options: {
     start() {
       if (subscription || closed) return;
       subscription = options.hub.subscribe({
+        includeNodeReports: Boolean(options.nodes),
         send: onFrame,
         close: () => {
           subscription = null;

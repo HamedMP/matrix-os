@@ -39,10 +39,11 @@ describe("accent contrast on the server", () => {
     await expect(themes.apply({ baseRevision: 0, accent: "#2563eb" })).resolves.toMatchObject({ accent: "#2563eb" });
   });
 
-  it("accepts every accent swatch the gallery offers, on both bases", async () => {
+  it.each(["light", "dark", "system"] as const)("accepts every explicit accent preset in %s mode", async (mode) => {
     const { ACCENT_SWATCHES } = await import("@matrix-os/contracts/theme-file");
     const { assertReadableAccent } = await import("../../packages/gateway/src/themes/apply");
-    for (const accent of ACCENT_SWATCHES) expect(() => assertReadableAccent(accent, null, "system"), accent).not.toThrow();
+    const [, ...overrides] = ACCENT_SWATCHES;
+    for (const accent of overrides) expect(() => assertReadableAccent(accent, null, mode), accent).not.toThrow();
   });
 
   it("checks the accent against every base the owner can see", async () => {

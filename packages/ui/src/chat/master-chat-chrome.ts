@@ -1,6 +1,7 @@
 import { ChatMasterScopeSchema, masterChatHeadline, splitMasterScope, type ChatMasterScope } from "@matrix-os/contracts";
 import { masterChatRow, type MasterChatRow } from "./use-master-chats.js";
 import type { Ws5ChatClient } from "./ws5-chat-client.js";
+import type { MasterChatSees } from "./master-chat-sees.js";
 
 /** What a Studio host knows about master chats (Figma 5.1 `3060:17209`), for the master chat tab's chrome. */
 export interface MasterChatsChromeValue {
@@ -12,6 +13,8 @@ export interface MasterChatsChromeValue {
   projectLabel?: (projectId: string) => string | undefined;
   /** Open (creating when needed) the master chat for this scope. */
   openScope(scope: ChatMasterScope): void;
+  /** What the global master chat sees, counted from the host's own sources (the "Sees" row). */
+  sees?: MasterChatSees;
 }
 
 export interface MasterChatScopeOption {

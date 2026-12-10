@@ -234,7 +234,7 @@ function withQuery(path: string, values: Record<string, string | number | undefi
 export async function readDesktopChatNavigation(api: Pick<ApiClient, "get">, signal?: AbortSignal): Promise<CanonicalChatNavigationResponse> {
   markChatNavigation("request");
   return CanonicalChatNavigationResponseSchema.parse(await api.get("/api/chat-navigation?version=1&limit=100", {
-    maxBytes: 2 * 1024 * 1024, headers: { "X-Matrix-Chat-Import-Source": "1" }, ...(signal ? { signal } : {}),
+    maxBytes: 2 * 1024 * 1024, headers: { "X-Matrix-Chat-Import-Source": "1", "X-Matrix-Chat-Last-Reply": "1" }, ...(signal ? { signal } : {}),
   }));
 }
 

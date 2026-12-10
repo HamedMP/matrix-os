@@ -8,6 +8,14 @@ describe("navigation wire contract", () => {
     expect(CanonicalChatNavigationItemSchema.safeParse({ ...item, chat: { ...item.chat, currentSelection: {} } }).success).toBe(false);
     expect(CanonicalChatNavigationItemSchema.safeParse({ ...item, classification: { kind: "bot" } }).success).toBe(false);
   });
+  // WS-5 until-reply snoozes: the agent's last reply time is additive, so snapshots from older gateways still decode.
+  it("decodes the agent's last reply time when present, null or absent, and rejects one that is not an ISO time", () => {
+    expect(CanonicalChatNavigationItemSchema.parse({ ...item, lastReplyAt: "2026-10-08T00:01:00.000Z" }).lastReplyAt).toBe("2026-10-08T00:01:00.000Z");
+    expect(CanonicalChatNavigationItemSchema.parse({ ...item, lastReplyAt: null }).lastReplyAt).toBeNull();
+    expect(CanonicalChatNavigationItemSchema.parse(item)).not.toHaveProperty("lastReplyAt");
+    expect(CanonicalChatNavigationItemSchema.safeParse({ ...item, lastReplyAt: "yesterday" }).success).toBe(false);
+    expect(CanonicalChatNavigationItemSchema.safeParse({ ...item, lastReplyAt: `2026-10-08T00:01:00.000Z${"0".repeat(64)}` }).success).toBe(false);
+  });
   it("bounds snapshots and query input independently of legacy list", () => {
     expect(CanonicalChatNavigationQuerySchema.parse({})).toEqual({ version: 1, limit: 1000 });
     expect(CanonicalChatNavigationQuerySchema.safeParse({ limit: 1001 }).success).toBe(false);

@@ -1,4 +1,5 @@
 import { studioHost, tabSurfaces, resolveTabSurface } from "@matrix-os/ui/studio";
+import { requestFilesLocation } from "@matrix-os/ui/files-explorer";
 import { FILES_WORKSPACE_TAB_SPEC, useTabs } from "../../stores/tabs";
 import { useFilesNavigation } from "../../stores/files-navigation";
 import { useConnection } from "../../stores/connection";
@@ -25,12 +26,17 @@ export function bindDesktopStudioHost(options: { openRightPanel?: (tabId: string
       if (options?.focus === false && previous) useTabs.getState().focusTab(previous);
     },
     openFile(computerId, path) {
-      // Files opens on the current computer; another computer's files arrive with WS-9's per-computer provider.
-      if (computerId !== `computer:${useConnection.getState().runtimeSlot ?? "primary"}`) {
-        console.warn("[studio] openFile for another computer is not available yet");
+      if (computerId === `computer:${useConnection.getState().runtimeSlot ?? "primary"}`) {
+        useFilesNavigation.getState().navigate(path);
+      } else if (computerId.startsWith("computer:")) {
+        // P1: another Matrix computer's file opens in Files on THAT computer (WS-9's location slot), never at the same
+        // path on this one.
+        requestFilesLocation({ computerId, path });
+      } else {
+        // This computer and SSH machines get Files with the local gateway launcher (requests/ws9-to-matrix-node-…).
+        console.warn("[studio] openFile for this computer or an SSH machine is not available yet");
         return;
       }
-      useFilesNavigation.getState().navigate(path);
       useTabs.getState().openTab(FILES_WORKSPACE_TAB_SPEC);
     },
     openSettings(pageId, options) {

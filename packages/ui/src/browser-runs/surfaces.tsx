@@ -122,7 +122,7 @@ export interface ChatBrowserRunsSlotProps {
   chatId: string;
   variant?: ChatBrowserRunsProps["variant"];
   onWatch?: (run: BrowserRun) => void;
-  onOpenInBrowser?: (url: string) => void;
+  onOpenInBrowser?: (url: string, run: BrowserRun) => void;
   onOpenSettings?: () => void;
 }
 
@@ -137,7 +137,8 @@ export function ChatBrowserRunsSlot({ chatId, variant, onWatch, onOpenInBrowser,
   const navigation = useBrowserRunNavigation();
   if (!client) return null;
   return (
-    <ChatBrowserRuns key={`${version}:${chatId}`} client={client} chatId={chatId} variant={variant} onOpenInBrowser={onOpenInBrowser}
+    <ChatBrowserRuns key={`${version}:${chatId}`} client={client} chatId={chatId} variant={variant}
+      onOpenInBrowser={onOpenInBrowser ?? navigation.openInBrowser}
       onWatch={onWatch ?? navigation.watch} onOpenSettings={onOpenSettings ?? navigation.openSettings} onOpenRunWindow={navigation.openRunWindow} />
   );
 }

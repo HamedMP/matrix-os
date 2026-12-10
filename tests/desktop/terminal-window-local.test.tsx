@@ -462,13 +462,13 @@ describe("Terminal window shortcuts", () => {
     render(<TerminalWindowApp />);
     await findRow(/alpha/);
     const machines = screen.getByRole("list", { name: "Machines" });
-    // This Computer is a space of its own.
+    // The local computer is a space of its own.
     fireEvent.click(document.querySelector<HTMLElement>('li[data-space="local"] button[aria-pressed]')!);
-    expect(screen.getByRole("button", { name: /Show all machines \(now This Computer\)/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Show all machines (now This computer)" })).toBeTruthy();
     expect(within(sidebar()).getByRole("button", { name: /alpha/ })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /Show all machines/ }));
     fireEvent.click(screen.getByRole("button", { name: "Group by machine" }));
-    expect(screen.getByRole("region", { name: "This Computer" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "This computer" })).toBeTruthy();
     const edge = screen.getByRole("separator", { name: "Resize sidebar" });
     for (let step = 0; step < 8; step += 1) fireEvent.keyDown(edge, { key: "ArrowLeft" });
     expect(await screen.findByRole("button", { name: "Show sidebar" })).toBeTruthy();

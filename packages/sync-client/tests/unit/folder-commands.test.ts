@@ -70,6 +70,7 @@ describe("folder commands", () => {
     await writeFile(file, "");
     await run("open", file);
     expect(launch).not.toHaveBeenCalled();
+    expect(console.error).toHaveBeenLastCalledWith("Choose an existing folder on this computer.");
     expect(process.exitCode).toBe(2);
   });
 });

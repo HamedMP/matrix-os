@@ -146,6 +146,11 @@ interface WindowManagerState {
 }
 
 interface WindowOpenOptions {
+  /**
+   * Studio's openTab on a built-in path (one window per path on Web): an open window takes the new title, e.g. the
+   * next file's '<file> (diff)' (3h.1) or folder page. Other callers keep the window's title.
+   */
+  retitle?: boolean;
   terminalPersistence?: TerminalPersistence;
   sharedTerminalScopeId?: string;
   sharedAppTarget?: CollaborativeAppDirectoryItem;
@@ -447,6 +452,7 @@ export const useWindowManager = create<WindowManagerState & WindowManagerActions
                     ...w,
                     minimized: false,
                     zIndex: zState.nextZ,
+                    ...(options.retitle ? { title: name } : {}),
                     ...(options.sharedAppTarget ? { sharedAppTarget: options.sharedAppTarget } : {}),
                   })
                 : w,

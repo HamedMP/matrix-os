@@ -5,9 +5,10 @@
 // not flagged or sorted before needs-you; the newest waiting item first instead of the oldest; an open PR that needs you
 // shown in Review instead of Needs you; snoozed items still in Needs you; done items without a settle time in Settled
 // today; the computer filter leaking other computers' items (or chats with no computer); computer chips on a
-// one-computer list; the cap not holding or hiding the true total; the sidebar badge following the filter.
+// one-computer list; the cap not holding or hiding the true total; the sidebar badge following the filter; an item's
+// subline showing its age (QA d8f13809f0: a failed chat read "16h") instead of its context or failure reason.
 import { describe, expect, it } from "vitest";
-import { buildInboxModel, INBOX_LIMIT, INBOX_TABS } from "../../packages/ui/src/studio/model/inbox-model";
+import { buildInboxModel, inboxItemSubline, INBOX_LIMIT, INBOX_TABS } from "../../packages/ui/src/studio/model/inbox-model";
 import type { SidebarChatSource, SidebarComputerSource, SidebarSources } from "../../packages/ui/src/studio/model/sidebar-model";
 import type { SidebarAgentSource } from "../../packages/ui/src/studio/model/sidebar-forest";
 
@@ -137,5 +138,31 @@ describe("buildInboxModel", () => {
     expect(titles(model.sections.settled.items)).toEqual(["settled now", "settled earlier"]);
     expect(model.counts).toMatchObject({ snoozed: 2, settled: 2 });
     expect(model.badge).toBe(1);
+  });
+
+  // Figma 97.9 vs QA d8f13809f0 (slice 3 Inbox fix): the subline is context or a failure reason, never the age.
+  it("the subline gives context (↳ parent · project · space) or a failed item's reason, never its age", () => {
+    const main: SidebarComputerSource = {
+      ...MAIN, spaces: [{ id: "u1", name: "factory" }],
+      terminals: [
+        { id: "w:s1", title: "spaced", status: "needs-you", projectId: "matrix-os", spaceIds: ["u1"], updatedAt: ago(4) },
+        { id: "w:f1", title: "failed-word", status: "failed", meta: "Failed", projectId: "matrix-os", updatedAt: ago(90) },
+        { id: "w:f2", title: "failed-reason", status: "failed", meta: "exit 1", spaceId: "u1", updatedAt: ago(30) },
+      ],
+    };
+    const chats: SidebarChatSource[] = [{ id: "c9", title: "Without running any shell command", status: "failed", meta: "16h", updatedAt: ago(16 * 60) }];
+    const items = buildInboxModel({ computers: [main], chats, agents: AGENTS, now: NOW }).sections["needs-you"].items;
+    const by = (title: string) => items.find((item) => item.title === title)!;
+    expect(by("spaced").space).toBe("factory");
+    expect(inboxItemSubline(by("spaced"))).toEqual({ text: "matrix-os · space factory", failed: false });
+    // "Failed" and "16h" are a status word and an age, not reasons.
+    expect(by("failed-word").reason).toBeUndefined();
+    expect(inboxItemSubline(by("failed-word"))).toEqual({ text: "matrix-os", failed: true });
+    expect(by("Without running any shell command").reason).toBeUndefined();
+    expect(inboxItemSubline(by("Without running any shell command"))).toEqual({ text: "Failed", failed: true });
+    expect(inboxItemSubline(by("failed-reason"))).toEqual({ text: "exit 1 · space factory", failed: true });
+    const worker = buildInboxModel(SOURCES).sections["needs-you"].items.find((item) => item.title === "worker-1")!;
+    expect(inboxItemSubline(worker)).toEqual({ text: "↳ reconnect-fix · deploy", failed: false });
+    for (const item of items) expect(inboxItemSubline(item).text).not.toMatch(/^\d+[mhd]$/);
   });
 });

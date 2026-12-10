@@ -6,7 +6,9 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import { githubOwnerEnvironment } from "./github-owner-environment.js";
-import { isRequestPrincipalError, mapRequestPrincipalError } from "./request-principal.js";
+import type { ProviderSettingsStoreWriter } from "./ai-providers/provider-settings-store.js";
+import type { createProjectManager } from "./project-manager.js";
+import { getOptionalRequestPrincipal, isRequestPrincipalError, mapRequestPrincipalError } from "./request-principal.js";
 
 const SETUP_PATH = "/api/github/setup";
 const SETUP_DEADLINE_MS = 10 * 60_000;
@@ -45,6 +47,26 @@ function signalGroup(child: SetupChild, signal: NodeJS.Signals): void {
 }
 
 /** Own at most one process for this Computer and bind all observations to its owner. */
+/** Bind GitHub Developer setup to the owning gateway's settings and project services. */
+export function registerGithubDeveloperSettings(options: {
+  app: Hono;
+  homePath: string;
+  ownerId?: string;
+  settings: ProviderSettingsStoreWriter;
+  projectManager: Pick<ReturnType<typeof createProjectManager>, "getGithubStatus">;
+}) {
+  return registerGithubDeveloperSetup({
+    app: options.app,
+    homePath: options.homePath,
+    ownerId: options.ownerId ?? (!process.env.MATRIX_AUTH_TOKEN && process.env.NODE_ENV !== "production" ? "default" : null),
+    getPrincipal: getOptionalRequestPrincipal,
+    canWrite: async signal => (await options.settings.getSnapshot({
+      refresh: true, signal, suppressFundedProbes: true,
+    })).access.mode === "writable",
+    checkReady: async () => (await options.projectManager.getGithubStatus()).ready,
+  });
+}
+
 export function registerGithubDeveloperSetup(options: {
   app: Hono;
   homePath: string;

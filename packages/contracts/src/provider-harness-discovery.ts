@@ -19,6 +19,7 @@ export const ProviderLocalAcpAgentsSchema = z.array(ProviderLocalAcpAgentSchema)
 export const ProviderHarnessBinarySchema = z.discriminatedUnion("state", [
   z.object({ state: z.literal("checking") }).strict(),
   z.object({ state: z.literal("not_found_on_path") }).strict(),
+  z.object({ state: z.literal("blocked"), reason: z.literal("unsafe_location") }).strict(),
   z.object({ state: z.literal("found"), version: z.string().max(64).nullable(),
     pathLabel: z.string().min(1).max(64), source: z.enum(["path", "runtime", "common", "override"]) }).strict(),
 ]);

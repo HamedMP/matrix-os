@@ -362,7 +362,7 @@ interface ComposerPromptEditorProps {
   value: string;
   tokens: ComposerReferenceToken[];
   onChange: (value: string, tokens: ComposerReferenceToken[], cursor: number) => void;
-  onKeyDown: (event: Pick<globalThis.KeyboardEvent, "key" | "shiftKey" | "preventDefault">) => boolean | void;
+  onKeyDown: (event: Pick<globalThis.KeyboardEvent, "key" | "shiftKey" | "metaKey" | "ctrlKey" | "altKey" | "preventDefault">) => boolean | void;
   placeholder: string;
   ariaLabel: string;
   disabled?: boolean;

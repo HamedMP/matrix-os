@@ -1,3 +1,4 @@
+import type { FindIndexedFolderProject, ResolveFolderProject } from "../project-folder-metadata.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -91,6 +92,11 @@ export function createTerminalAgentServices(options: {
   herdr?: HerdrTerminalSource;
   /** How a launch's folder is matched to its project; the project registry by default. */
   projects?: LaunchProjectLookup;
+  runtimeSlot?: string;
+  folderProjects?: {
+    ensureFolderProject: ResolveFolderProject;
+    findIndexedFolderProject: FindIndexedFolderProject;
+  };
 }): TerminalAgentServices {
   const { runtime, homePath } = options;
   // Verbs, waits and events see Herdr terminals; starting and supervising agents stays on Matrix tabs.
@@ -103,7 +109,12 @@ export function createTerminalAgentServices(options: {
   const admitWorkspace = async <T>(workspaceId: string, operation: () => Promise<T>): Promise<T> =>
     options.projectAdmission.withWorkspace(ownerId(), workspaceId, "run", operation);
   const taskWorktree = createTaskWorktreeResolver(homePath);
-  const launchProjects = createLaunchProjects({ homePath, ...(options.projects ? { lookup: options.projects } : {}) });
+  const folders = options.folderProjects;
+  const launchProjects = createLaunchProjects({
+    homePath, lookup: options.projects, runtimeSlot: options.runtimeSlot,
+    ensureFolder: folders && (path => folders.ensureFolderProject({ path, ownerScope: { type: "user", id: ownerId() } })),
+    findIndexedProject: folders && (path => folders.findIndexedFolderProject({ path, ownerScope: { type: "user", id: ownerId() } })),
+  });
   // Projects this call chain is already admitted to. The fence is one queue per project and not
   // re-entrant: a launch made from inside a project's admission (the kernel's spawn) is part of it.
   // `live` ends with the admission, so work it leaves running in the background is admitted again.

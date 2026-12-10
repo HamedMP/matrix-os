@@ -17,6 +17,7 @@ import { createNativeProviderWorkflowAdapters, closeNativeProviderWorkflowConnec
 import { createCodexKeySaver, createProviderKeyVerifier } from "../ai-providers/provider-workflow-key.js";
 import { registerProviderWorkflowRuntime } from "./provider-workflow-runtime.js";
 import { createGenericNativeWriter, guardGenericNativeKeys } from "../ai-providers/generic-native-writer.js";
+import { openCodeOwnerDisabled } from "../ai-providers/opencode-discovery-policy.js";
 
 /** Owner-native workflow composition and resource ownership, shared by production and wiring tests. */
 export async function createNativeProviderWorkflowRuntime(options: {
@@ -68,6 +69,7 @@ export async function createNativeProviderWorkflowRuntime(options: {
       hermesTerminalLogin,
       claudeBrowserLogin: createClaudeSettingsLogin({ command: "claude", cwd: homePath, env: buildSettingsAccountEnvironment(homePath), acquire: () => nativeProviderProfileGuard.acquire("claude", { kind: "write", durable: true }) }),
       opencodeConnection: opencodeSettingsConnection,
+      openCodeDisabled: () => openCodeOwnerDisabled(homePath),
       piConnection: piSettingsConnection,
       openclawConnection: openclawSettingsConnection,
       inventory: async () => (await options.inventory()).drivers,

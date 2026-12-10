@@ -1048,27 +1048,30 @@ describe("OpenCode coding-agent provider", () => {
   });
 
   it("reports binary presence independently from credentials", async () => {
-    const runCommand = vi.fn(async () => ({ stdout: "1.16.0\n", stderr: "" }));
-    const adapter = provider(fakeSpawn([]).spawnFn, { runCommand });
-    await expect(adapter.getSummary!({ principal, now: () => now, signal: AbortSignal.timeout(1_000) }))
-      .resolves.toMatchObject({
-        id: "opencode",
-        kind: "opencode",
-        availability: "auth_required",
-        installStatus: "installed",
-        authStatus: "unknown",
-      });
-    expect(runCommand).toHaveBeenCalledWith(
-      "/opt/matrix/runtime/node/bin/opencode",
-      ["--version"],
-      expect.objectContaining({
-        timeout: 5_000,
-        env: expect.objectContaining({
-          MATRIX_NODE_PREFIX: "/opt/matrix/runtime/node",
-          PATH: expect.stringContaining("/opt/matrix/runtime/node/bin"),
+    const homePath = await mkdtemp(join(tmpdir(), "opencode-install-status-"));
+    try {
+      const runCommand = vi.fn(async () => ({ stdout: "1.16.0\n", stderr: "" }));
+      const adapter = provider(fakeSpawn([]).spawnFn, { homePath, runCommand });
+      await expect(adapter.getSummary!({ principal, now: () => now, signal: AbortSignal.timeout(1_000) }))
+        .resolves.toMatchObject({
+          id: "opencode",
+          kind: "opencode",
+          availability: "auth_required",
+          installStatus: "installed",
+          authStatus: "unknown",
+        });
+      expect(runCommand).toHaveBeenCalledWith(
+        "/opt/matrix/runtime/node/bin/opencode",
+        ["--version"],
+        expect.objectContaining({
+          timeout: 5_000,
+          env: expect.objectContaining({
+            MATRIX_NODE_PREFIX: "/opt/matrix/runtime/node",
+            PATH: expect.stringContaining("/opt/matrix/runtime/node/bin"),
+          }),
         }),
-      }),
-    );
+      );
+    } finally { await rm(homePath, { recursive: true, force: true }); }
   });
 
   it("reports the fixed owner-local OpenCode auth profile as authenticated without reading credentials", async () => {

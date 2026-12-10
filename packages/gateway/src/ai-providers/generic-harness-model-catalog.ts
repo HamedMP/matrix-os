@@ -1,4 +1,5 @@
 import { timeSettingsStage } from "./settings-timing.js";
+import { openCodeOwnerDisabled } from "./opencode-discovery-policy.js";
 import { createGenericNativeProfileObserver } from "./generic-native-profile-observation.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -270,12 +271,31 @@ function projectSource(
   });
 }
 
-export function createGenericHarnessModelCatalogReader(options: {
+interface CatalogOptions {
   homePath: string;
   enabledHarnesses: readonly CodingHarness[];
   run?: RunCommand;
   now?: () => Date;
-}) {
+  openCodeDisabled?: () => Promise<boolean>;
+}
+
+interface CatalogReadOptions { refresh?: boolean; includeDisabledOpenCodeDiscovery?: boolean }
+
+export function createGenericHarnessModelCatalogReader(options: CatalogOptions) {
+  const all = createConfiguredCatalogReader(options);
+  if (!options.enabledHarnesses.includes("opencode")) return all;
+  const openCodeDisabled = options.openCodeDisabled ?? (() => openCodeOwnerDisabled(options.homePath));
+  const passive = createConfiguredCatalogReader({ ...options, enabledHarnesses: options.enabledHarnesses.filter(harness => harness !== "opencode") });
+  return {
+    renewObservations: all.renewObservations,
+    async getCatalog(input: CatalogReadOptions = {}): Promise<GenericHarnessModelCatalog> {
+      const reader = !input.includeDisabledOpenCodeDiscovery && await openCodeDisabled() ? passive : all;
+      return reader.getCatalog(input);
+    },
+  };
+}
+
+function createConfiguredCatalogReader(options: CatalogOptions) {
   if (!options.homePath) throw new Error("Generic harness catalog home path is required");
   const enabled = [...new Set(options.enabledHarnesses)].filter(
     (harness): harness is CodingHarness => harness === "pi" || harness === "opencode",
@@ -367,7 +387,7 @@ export function createGenericHarnessModelCatalogReader(options: {
       const env = buildPiChildEnvironment(buildAgentRuntimeEnvironment(options.homePath));
       return observe(value, env);
     },
-    async getCatalog(input: { refresh?: boolean } = {}): Promise<GenericHarnessModelCatalog> {
+    async getCatalog(input: CatalogReadOptions = {}): Promise<GenericHarnessModelCatalog> {
       const currentTime = now();
       const runtimeEnv = buildAgentRuntimeEnvironment(options.homePath);
       const env = buildPiChildEnvironment(runtimeEnv);

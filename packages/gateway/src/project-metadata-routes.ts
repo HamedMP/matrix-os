@@ -1,6 +1,7 @@
 import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
+import { registerProjectFolderRoutes } from "./project-folder-routes.js";
 import type { OwnerScope } from "./state-ops.js";
 import { createProjectFilesLocationService, createProjectMetadataService, ProjectFilesLocationQuerySchema, ProjectMetadataPatchSchema, ProjectMetadataSlugSchema } from "./project-metadata.js";
 
@@ -56,5 +57,18 @@ export function registerProjectMetadataRoutes(app: Hono, options: {
     const result = admitted.value;
     if (!result.ok) return c.json({ error: result.error }, result.status as ContentfulStatusCode);
     return c.json({ project: result.project });
+  });
+}
+
+/** Bind both folder-first and existing project metadata on the gateway. */
+export function registerWorkspaceProjectMetadataRoutes(
+  app: Hono,
+  options: Parameters<typeof registerProjectFolderRoutes>[1] & { homePath: string; admit: Admission },
+) {
+  registerProjectFolderRoutes(app, options);
+  registerProjectMetadataRoutes(app, {
+    filesLocation: createProjectFilesLocationService({ homePath: options.homePath, projectManager: options.manager }),
+    update: createProjectMetadataService({ homePath: options.homePath, projectManager: options.manager }),
+    getOwnerScope: options.getOwnerScope, principalError: options.principalError, admit: options.admit,
   });
 }

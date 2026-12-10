@@ -50,6 +50,10 @@ export function createStudioSourceControlGateway(request: StudioRequest) {
     pull: (project: StudioSourceControlProject) => post("pull", { ...project }),
     pullRequest: (project: StudioSourceControlProject) => call(`/api/studio/source-control/pull-request?${query(project)}`, {}, READ_TIMEOUT_MS),
     createPullRequest: (project: StudioSourceControlProject) => post("pull-request", { ...project }),
+    /** The Review shelf's `pr` fact: each absolute folder's branch and PR (read-only; a POST for the batch). */
+    prFacts: (folders: readonly string[]) => call("/api/studio/source-control/pr-facts", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ folders: [...folders] }),
+    }, READ_TIMEOUT_MS),
   };
 }
 export type StudioSourceControlGateway = ReturnType<typeof createStudioSourceControlGateway>;

@@ -6,7 +6,7 @@ import { INBOX_FRESH_MS, canDecide, inboxEmptyMessage, mergeInbox, primaryAction
 const item = (id: string, over: Partial<InboxItem> = {}): InboxItem => ({
   id, source: "agents", kind: "approval", state: "needs_you", title: id, actor: { name: "ux-pass", harness: "codex" }, createdAt: 1_000, revision: 1, ...over,
 });
-const computers = [{ id: "a:primary", label: "Main computer" }, { id: "a:mac", label: "This Mac" }];
+const computers = [{ id: "a:primary", label: "Main computer" }, { id: "a:mac", label: "This computer" }];
 const NOW = 100_000;
 
 describe("merged inbox (MB-I1, MB-I2)", () => {
@@ -16,7 +16,7 @@ describe("merged inbox (MB-I1, MB-I2)", () => {
       "a:mac": { kind: "ok", asOf: NOW, items: [item("a", { createdAt: 10 })] },
     };
     const merged = mergeInbox(computers, states, NOW);
-    expect(merged.needsYou.map((i) => [i.id, i.computerLabel])).toEqual([["a", "This Mac"], ["b", "Main computer"]]);
+    expect(merged.needsYou.map((i) => [i.id, i.computerLabel])).toEqual([["a", "This computer"], ["b", "Main computer"]]);
     expect(merged.earlier.map((i) => i.id)).toEqual(["done"]);
   });
 

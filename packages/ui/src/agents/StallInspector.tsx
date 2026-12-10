@@ -58,7 +58,7 @@ export function StallInspector({ client, itemId, title, subtitle, statusTarget }
       <div role="group" aria-label="Last reported status" className="flex flex-col gap-2 rounded-[10px] border p-4 text-xs" style={border}>
         <div className="flex items-center gap-2">
           <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: PILL_STYLE.stalled.color }} />
-          <strong>{title}</strong><span className="min-w-0 flex-1 truncate" style={muted}>{subtitle}</span>
+          <strong className="font-medium">{title}</strong><span className="min-w-0 flex-1 truncate" style={muted}>{subtitle}</span>
           <span className="rounded px-1.5 py-0.5 font-medium" style={PILL_STYLE.stalled}>Stale · {age}</span>
         </div>
         <div className="flex items-center gap-1" style={muted}>
@@ -76,7 +76,7 @@ export function StallInspector({ client, itemId, title, subtitle, statusTarget }
         {detail.snapshot !== null && <><span aria-hidden>·</span><time dateTime={detail.lastProgressAt}>{time}</time></>}
       </p>
       {detail.snapshot ? <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words font-mono text-xs">{detail.snapshot.split("\n").map((line, index) =>
-        <span key={index} style={/^\s*waiting\b/i.test(line) ? { color: PILL_STYLE.stalled.color } : undefined}>{index > 0 && "\n"}{line}</span>)}</pre>
+        <span key={index} style={/^\s*waiting\b/i.test(line) ? { color: "var(--agents-stall-waiting, var(--studio-term-yellow, var(--warning, currentColor)))" } : undefined}>{index > 0 && "\n"}{line}</span>)}</pre>
         : <p className="text-xs" style={muted}>{detail.snapshot === "" ? "The terminal screen was empty." : detail.screenState === "changed" ? "Output changed since the alert." : "No terminal snapshot available."}</p>}
       {detail.screenState === "unchanged" && age && age !== "now" && <p className="mt-2 border-t border-dashed pt-2 font-mono text-xs" style={{ ...muted, ...border }}>
         No screen change for {age} (watchdog: {WATCHDOG_STALL_MINUTES}m)

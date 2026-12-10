@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { FolderOpen, FolderPlus, GitBranch, MessageSquare, Terminal } from "lucide-react";
 import { useRegistry } from "../registry/create-registry.js";
 import { createActions, visibleEntries, type CreateAction } from "../registry/registries.js";
@@ -8,6 +8,9 @@ import { platformShortcut } from "../model/shortcuts.js";
 /** A host-owned New… item. `shortcut` only when the host really binds it (Web can't use ⌘T/⌘N). */
 export interface NewMenuHostAction { run: () => void; shortcut?: string }
 
+/** New terminal: with `chooser`, the item opens Figma 25.1's chooser in place of the menu (t1jb) instead of running. */
+export interface NewTerminalHostAction extends NewMenuHostAction { chooser?: () => ReactNode }
+
 /**
  * The host's own New… items. New agent session is not one: WS-4 registers it (createAction group "start"), so a host
  * slot could only duplicate its row and id. Hamed 14:4x: projects are folders, so "New project" is gone; New folder and
@@ -16,7 +19,7 @@ export interface NewMenuHostAction { run: () => void; shortcut?: string }
 export interface NewMenuHostActions {
   isFlagOn: (flag: string) => boolean;
   newChat?: NewMenuHostAction;
-  newTerminal?: NewMenuHostAction;
+  newTerminal?: NewTerminalHostAction;
   /** "New folder": the inline create row in folder mode. Supersedes Files' registered New folder in this menu. */
   newFolder?: NewMenuHostAction;
   /** "Open folder…": Choose a folder… (only when the host has a picker) and From a Git URL (the inline row's git-url mode). */
@@ -57,7 +60,7 @@ export function useNewMenuSections({ isFlagOn, newChat, newTerminal, newFolder, 
     const sections: MenuSection[] = [
       { id: "start", items: [
         ...hostEntry("new-chat", "New chat", MessageSquare, newChat),
-        ...hostEntry("new-terminal", "New terminal", Terminal, newTerminal),
+        ...hostEntry("new-terminal", "New terminal", Terminal, newTerminal).map((entry) => (newTerminal?.chooser ? { ...entry, panel: newTerminal.chooser } : entry)),
         ...visible.filter((action) => action.group === "start").map(registeredEntry),
       ] },
       { id: "create", items: [

@@ -136,6 +136,8 @@
 .matrix-ap-agent-logo img { display: block; height: 20px; object-fit: contain; width: 20px; }
 .matrix-ap-connection { margin-bottom: 16px; }
 .matrix-ap-connection-options { display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* Own account's explicit model when the saved one isn't offered (WS-15 #24e). */
+.matrix-ap-connection-model { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 8px; font-size: 12px; color: var(--matrix-ap-muted, var(--studio-text-muted)); }
 .matrix-ap-connection-choice { position: relative; background: var(--matrix-ap-surface); border: 1px solid var(--matrix-ap-border); border-radius: 9px; color: var(--matrix-ap-text); cursor: pointer; display: flex; flex-direction: column; gap: 5px; min-width: 0; padding: 12px; text-align: left; }
 .matrix-ap-connection-choice strong { font-size: 13px; }
 .matrix-ap-connection-choice span { color: var(--matrix-ap-muted); font-size: 11px; }

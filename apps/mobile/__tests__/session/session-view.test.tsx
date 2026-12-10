@@ -62,6 +62,9 @@ const reattach = async () => {
   await attach(last().options.ownership === "observe" ? "observer" : "writer");
 };
 const allSent = () => sockets.flatMap((socket) => socket.sent);
+/** M3.1: the Observe | Control switch sits on Observe (watching, with Control one tap away). */
+const watchingSelected = () => screen.getByRole("radio", { name: "Observe" }).props.accessibilityState?.selected === true
+  && screen.getByRole("radio", { name: "Control" }).props.accessibilityState?.selected === false;
 const drop = async () => {
   const socket = last();
   socket.open = false;
@@ -86,7 +89,7 @@ function sessionView(queryClient: QueryClient, onRestart: (() => Promise<string 
       siblings={[]}
       onRestart={onRestart ?? undefined}
       active={active}
-      computers={[{ id: "alice:primary", label: "Main computer", online: true }, { id: "alice:mac", label: "This Mac", online: true }]}
+      computers={[{ id: "alice:primary", label: "Main computer", online: true }, { id: "alice:mac", label: "This computer", online: true }]}
     />
     </QueryClientProvider>
   );
@@ -137,6 +140,21 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
     expect(last().sent).toEqual(["\x03"]);
   });
 
+  it("M3.1: the Observe | Control switch shows the mode, and Observe gives the session back", async () => {
+    renderView();
+    await act(async () => undefined);
+    await attach("observer");
+    expect(watchingSelected()).toBe(true);
+    await takeControl(1);
+    expect(screen.getByRole("radio", { name: "Control" }).props.accessibilityState).toMatchObject({ selected: true });
+    fireEvent.press(screen.getByRole("radio", { name: "Observe" }));
+    await act(async () => undefined);
+    expect(last().options.ownership).toBe("observe");
+    await attach("observer");
+    expect(watchingSelected()).toBe(true);
+    expect(screen.queryByTestId("session-key-bar")).toBeNull();
+  });
+
   it("falls back to watching with Resume here when another device takes control", async () => {
     renderView();
     await act(async () => undefined);
@@ -164,7 +182,7 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
     await reattach();
     expect(mockConnect).toHaveBeenCalledTimes(3);
     expect(screen.getByText("Main computer · Watching")).toBeTruthy();
-    expect(screen.getByText("Take control")).toBeTruthy();
+    expect(watchingSelected()).toBe(true);
     expect(screen.queryByTestId("session-lease-revoked")).toBeNull();
     expect(screen.queryByTestId("session-not-sent")).toBeNull();
   });
@@ -199,7 +217,7 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
       expect(screen.getByText("2 keystrokes were not sent")).toBeTruthy();
       expect(screen.getByText("Main computer · Watching")).toBeTruthy();
       expect(screen.queryByTestId("session-key-bar")).toBeNull();
-      expect(screen.getByText("Take control")).toBeTruthy();
+      expect(watchingSelected()).toBe(true);
     } finally {
       jest.useRealTimers();
     }
@@ -239,7 +257,7 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
       expect(last().options.ownership).toBe("observe");
       await reattach();
       expect(allSent()).toEqual([]);
-      expect(screen.getByText("Take control")).toBeTruthy();
+      expect(watchingSelected()).toBe(true);
       expect(screen.getByText("1 keystroke was not sent")).toBeTruthy();
       expect(screen.queryByTestId("session-lease-revoked")).toBeNull();
     } finally {
@@ -416,7 +434,7 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
   it("shows children, steers without stopping the run, and spawns in the background", async () => {
     mockChildren.mockImplementation(async () => ({ nodeId: "node-1", children: [
       { id: "c1", name: "lint", status: "needs_you", where: { label: "Main computer" }, sessionRef: `tws_${"c".repeat(32)}:tt_${"d".repeat(32)}`, startedAt: 1 },
-      { id: "c2", name: "docs", status: "done", where: { label: "This Mac" }, startedAt: 2 },
+      { id: "c2", name: "docs", status: "done", where: { label: "This computer" }, startedAt: 2 },
     ] }));
     renderView();
     expect(await screen.findByTestId("child-card-c1")).toBeTruthy();
@@ -436,7 +454,7 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
   const liveChildren = [
     { id: "c1", name: "api-tests", harness: "codex", status: "needs_you", inboxItemId: "inb_1", where: { label: "Main computer" }, sessionRef: `tws_${"c".repeat(32)}:tt_${"d".repeat(32)}`, startedAt: 1 },
     { id: "c3", name: "site-redesign", harness: "claude", status: "working", where: { label: "Main computer" }, startedAt: 2 },
-    { id: "c2", name: "docs", status: "done", where: { label: "This Mac" }, startedAt: 3 },
+    { id: "c2", name: "docs", status: "done", where: { label: "This computer" }, startedAt: 3 },
   ];
 
   it("M3.7: sends one note to every child still running, from Steer", async () => {

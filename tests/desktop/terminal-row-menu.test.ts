@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildRowMenu, sidebarRowMenus, studioHost, subscribeSidebarRename } from "@matrix-os/ui/studio";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
 import { useShellSessions } from "@desktop/renderer/src/stores/shell-sessions";
+import { useRuntimeComputers } from "@desktop/renderer/src/stores/runtime-computers";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { registerTerminalRowMenu, setTerminalRowMenuComputer, setTerminalRowMenuPresence } from "@desktop/renderer/src/features/studio/terminal-row-menu";
 import { useEndTerminalRequest } from "@desktop/renderer/src/features/studio/EndTerminalDialog";
@@ -27,7 +28,7 @@ describe("terminal row menu (L10.2)", () => {
     useShellSessions.setState({ sessions: [{ name: "tws_a:tt_1", subtitle: "fix-ci", agent: "claude", agentVisualStatus: "running", attachCommand: "matrix shell connect --tab fix-ci" } as never] });
     // Figma L10.2: two groups, the row's actions then Stop agent / Archive / Delete (one divider, not one per item).
     expect(labels()).toEqual([
-      ["open", ["Open in new tab", "Open to the side", "Rename", "Copy resume command", "Copy ID"]],
+      ["open", ["Open in new tab", "Open to the side", "Rename", "Copy ID"]],
       ["destructive", ["Stop agent", "Delete"]],
     ]);
   });
@@ -105,4 +106,40 @@ it("pins the selected Electron terminal through the optimistic session store", a
   expect(labels().flat(2)).toContain("Unpin");
   useConnection.setState({ api: null });
   expect(labels().flat(2)).not.toContain("Unpin");
+});
+
+
+it("resolves Electron resume facts only on the row's computer and refuses a replaced session on click", async () => {
+  const terminal = `tws_${"a".repeat(32)}:tt_${"b".repeat(32)}`;
+  const incarnation = `ti_${"c".repeat(32)}`;
+  const context = { rowKind: "session" as const, id: terminal, incarnation, computerId: "computer:build" };
+  const id = "550e8400-e29b-41d4-a716-446655440000";
+  const post = vi.fn()
+    .mockResolvedValueOnce({ ok: true, result: { available: true, harness: "claude", sessionId: id, command: `claude --resume ${id}`, cwd: "projects/work" } })
+    .mockResolvedValueOnce({ ok: true, result: { available: false, reason: "incarnation_mismatch" } });
+  const connectedPost = vi.fn();
+  const forRuntime = vi.fn(() => ({ post }));
+  const clipboard = vi.fn(async () => undefined);
+  Object.defineProperty(navigator, "clipboard", { value: { writeText: clipboard }, configurable: true });
+  const original = useConnection.getState();
+  const inventory = useRuntimeComputers.getState().computers;
+  useConnection.setState({ api: { forRuntime, post: connectedPost } as never, runtimeSlot: "primary" });
+  useRuntimeComputers.setState({ computers: [{ runtimeSlot: "build" } as never] });
+  try {
+    const action = sidebarRowMenus.get("session.resume");
+    expect(action?.resolve).toBeTypeOf("function");
+    const signal = new AbortController().signal;
+    await expect(action!.resolve!(context, signal)).resolves.toBe(true);
+    action!.run(context);
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect(clipboard).not.toHaveBeenCalled();
+    expect(connectedPost).not.toHaveBeenCalled();
+    expect(forRuntime.mock.calls).toEqual([["build"], ["build"]]);
+    expect(post).toHaveBeenNthCalledWith(1, "/api/v1/agents.sessions.resumeCommand", {
+      sessionRef: `terminal:${terminal}`, incarnation,
+    }, expect.objectContaining({ signal }));
+  } finally {
+    useConnection.setState(original);
+    useRuntimeComputers.setState({ computers: inventory });
+  }
 });

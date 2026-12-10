@@ -29,7 +29,7 @@ describe("Files › New folder hand-off", () => {
     expect(seen[0]).toMatchObject({ action: "new-folder" });
   });
 
-  // WS-3 / ENG-758 (matrix open [path]): the same hand-off opens a folder, by absolute path on This Mac.
+  // WS-3 / ENG-758 (matrix open [path]): the same hand-off opens a folder, by absolute path on this computer.
   it("hands the next Files an open-folder request", () => {
     act(() => requestFilesLocation({ computerId: "local", path: "/Users/me/site" }));
     const seen: unknown[] = [];

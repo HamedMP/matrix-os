@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import {
-  RoutineOriginApprovals, routineApprovalPlacement, routineOriginChatEligible, useRoutineOrigin, type ChatAgentClient, type CanonicalChatEventConsumer,
+  MasterChatSeesRow, RoutineOriginApprovals, routineApprovalPlacement, routineOriginChatEligible, useRoutineOrigin, type ChatAgentClient, type CanonicalChatEventConsumer,
 } from "@matrix-os/ui";
 import type { CanonicalChatSummary } from "@matrix-os/contracts";
 import { routineOriginBrowserUrl } from "@matrix-os/ui/routine-origin";
@@ -63,7 +63,11 @@ export function SourceChatRoutines({ client, chat, ordinary, events, revision, i
   })));
   const reviewInBrowser = (id: string) => void open(id);
   return <ConversationTranscript turns={turns} callbacks={callbacks} projectSetup={projectSetup}
-    beforeTurns={<RoutineOriginApprovals state={state} items={placement.earlier} notices={false} earlier onReviewInBrowser={reviewInBrowser} />}
+    beforeTurns={<>
+      {/* Figma 5.1: the global master chat's "Sees" row heads its thread (nothing for any other chat). */}
+      <MasterChatSeesRow chatId={chat.id} />
+      <RoutineOriginApprovals state={state} items={placement.earlier} notices={false} earlier onReviewInBrowser={reviewInBrowser} />
+    </>}
     renderAfterTurn={id => {
       const items = placement.after.get(id);
       return items ? <RoutineOriginApprovals state={state} items={items} notices={false} onReviewInBrowser={reviewInBrowser} /> : null;

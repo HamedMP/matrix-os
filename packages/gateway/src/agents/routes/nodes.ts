@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import {
-  LabelSendRequestSchema, NodeIdSchema, NodeSendRequestSchema, NodeStopRequestSchema, NoteAppendRequestSchema,
+  AGENT_REPLY_ACCEPT, LabelSendRequestSchema, NodeIdSchema, NodeSendRequestSchema, NodeStopRequestSchema, NoteAppendRequestSchema,
 } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsError, agentsErrorResponse } from "../errors.js";
 import type { AgentsRouteContext } from "./context.js";
@@ -35,7 +35,8 @@ export function createAgentsNodeRoutes(context: AgentsRouteContext): Hono {
   app.get("/nodes", async (c) => {
     try {
       const services = await context.authorize(c);
-      return c.json({ nodes: await services.nodes.list(services.ownerId) });
+      c.header("Cache-Control", "no-store");
+      return c.json({ nodes: await services.nodes.list(services.ownerId, c.req.header("Accept") === AGENT_REPLY_ACCEPT) });
     } catch (error: unknown) {
       return agentsErrorResponse(c, error, "nodes list");
     }

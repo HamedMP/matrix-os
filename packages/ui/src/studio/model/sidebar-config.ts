@@ -35,27 +35,32 @@ export function sidebarLens(groupBy: SidebarGroupBy): Exclude<SidebarGroupBy, "f
 
 export const DEFAULT_SIDEBAR_CONFIG: SidebarConfig = defaultUiConfig("sidebar");
 
-export const SIDEBAR_ZONES = ["pinned", "live", "idle"] as const;
+/**
+ * Zones (t14m: idleShelfDays = 7 is the one auto-settle setting; no separate Idle zone): Pinned and Live. Idle items stay
+ * on their group's Idle shelf; done items idle past `idleShelfDays` settle and leave Live (sidebar-items `itemAttention`).
+ */
+export const SIDEBAR_ZONES = ["pinned", "live"] as const;
 export type SidebarZone = (typeof SIDEBAR_ZONES)[number];
 
 const LEGACY_SECTIONS: ReadonlySet<string> = new Set(["spaces", "scoped-list", "chats"]);
 
 /**
- * The zones to show, in order, with whether each starts collapsed (Idle does unless the config says otherwise). Slice 1
- * section ids (spaces, scoped-list, chats) were all parts of today's live list: they map to Live. A config with only
- * those ids (or none) predates the zones and shows all three.
+ * The zones to show, in order, with whether each starts collapsed. Slice 1 section ids (spaces, scoped-list, chats)
+ * were all parts of today's live list: they map to Live. A persisted `idle` section (the retired Idle zone; the
+ * contract default still lists it) is skipped. A config with only slice 1 ids (or none) predates the zones and shows both.
  */
 export function sidebarZones(config: Pick<SidebarConfig, "sections">): Array<{ zone: SidebarZone; collapsed: boolean }> {
   const out: Array<{ zone: SidebarZone; collapsed: boolean }> = [];
   let modern = false;
   for (const section of config.sections) {
-    const zone: SidebarZone = LEGACY_SECTIONS.has(section.kind) ? "live" : (section.kind as SidebarZone);
     if (!LEGACY_SECTIONS.has(section.kind)) modern = true;
+    if (section.kind === "idle") continue;
+    const zone: SidebarZone = LEGACY_SECTIONS.has(section.kind) ? "live" : (section.kind as SidebarZone);
     if (out.some((entry) => entry.zone === zone)) continue;
-    out.push({ zone, collapsed: section.collapsed ?? zone === "idle" });
+    out.push({ zone, collapsed: section.collapsed ?? false });
   }
   if (modern) return out;
-  return SIDEBAR_ZONES.map((zone) => ({ zone, collapsed: out.find((entry) => entry.zone === zone)?.collapsed ?? zone === "idle" }));
+  return SIDEBAR_ZONES.map((zone) => ({ zone, collapsed: out.find((entry) => entry.zone === zone)?.collapsed ?? false }));
 }
 
 /** What a pinned scope points at: a space (`sp:` key or space id), a project (id or name), or a computer id. */

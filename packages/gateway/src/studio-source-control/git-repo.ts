@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { lstat, open, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
@@ -12,6 +11,7 @@ import {
   type StudioSourceControlStatus,
 } from "@matrix-os/contracts/studio";
 import { githubOwnerEnvironment } from "../github-owner-environment.js";
+import { runBounded } from "./run-bounded.js";
 
 /** A failure the client may show by code; details stay in the gateway log. */
 export class SourceControlError extends Error {
@@ -136,27 +136,7 @@ export function createStudioSourceControl(options: { homePath: string; gitComman
   }
 
   function exec(command: string, args: readonly string[], cwd: string, limits: { timeoutMs?: number; maxBytes?: number } = {}): Promise<GitResult> {
-    const maxBytes = limits.maxBytes ?? SMALL_BYTES;
-    return new Promise((done, fail) => {
-      const child = spawn(command, args, {
-        cwd, env, stdio: ["ignore", "pipe", "pipe"], signal: AbortSignal.timeout(limits.timeoutMs ?? LOCAL_TIMEOUT_MS),
-      });
-      const out: Buffer[] = [];
-      const err: Buffer[] = [];
-      let outBytes = 0;
-      let errBytes = 0;
-      let truncated = false;
-      child.stdout.on("data", (chunk: Buffer) => {
-        if (outBytes >= maxBytes) { truncated = true; child.kill("SIGTERM"); return; }
-        out.push(chunk.subarray(0, maxBytes - outBytes));
-        outBytes += chunk.length;
-      });
-      child.stderr.on("data", (chunk: Buffer) => {
-        if (errBytes < SMALL_BYTES) { err.push(chunk.subarray(0, SMALL_BYTES - errBytes)); errBytes += chunk.length; }
-      });
-      child.on("error", fail);
-      child.on("close", (code) => done({ code: code ?? -1, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8"), truncated }));
-    });
+    return runBounded(command, args, cwd, env, { timeoutMs: limits.timeoutMs ?? LOCAL_TIMEOUT_MS, maxBytes: limits.maxBytes ?? SMALL_BYTES });
   }
 
   async function must(cwd: string, args: readonly string[], limits?: { timeoutMs?: number; maxBytes?: number }): Promise<GitResult> {

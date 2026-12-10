@@ -21,6 +21,7 @@ import { useCodingAgentWorkspace } from "@desktop/renderer/src/stores/coding-age
 import { useProjectView } from "@desktop/renderer/src/stores/project-view";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
 import { useUi } from "@desktop/renderer/src/stores/ui";
+import { requestChatAction } from "@matrix-os/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const inspectorProps = vi.hoisted(() => ({
@@ -1141,6 +1142,26 @@ describe("WorkTab rail integration", () => {
     view.rerender(<HostedBot />);
     await waitFor(() => expect(document.querySelector("[data-slot='desktop-bot-header']")).toBeNull());
     expect(screen.getByRole("button", { name: "Rename Global chat" })).toBeTruthy();
+  });
+
+  // Studio row menu Rename (Figma L10.1) opens the chat and asks its title for the editor.
+  // Faults detected: Rename from the sidebar opens the chat but no editor, or edits another chat's title.
+  it("starts the title editor when the row menu asked to rename this chat, and only this chat", async () => {
+    function HostedWork({ chatId, title }: { chatId: string; title: string }) {
+      const [chrome, setChrome] = React.useState<SurfaceChromeSpec | null>(null);
+      const host = React.useMemo(() => ({ setChrome }), []);
+      return <SurfaceChromeContext.Provider value={host}><header>{chrome?.title}</header>
+        <WorkTab route="chat" active initialChatId={chatId} initialChatTitle={title} initialChatView="conversation" />
+      </SurfaceChromeContext.Provider>;
+    }
+    requestChatAction("chat_other", "rename");
+    const view = render(<HostedWork chatId="chat_global" title="Global chat" />);
+    expect(await screen.findByRole("button", { name: "Rename Global chat" })).toBeTruthy();
+    view.unmount();
+    requestChatAction("chat_global", "rename");
+    render(<HostedWork chatId="chat_global" title="Global chat" />);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Rename Global chat" })).toBeNull());
+    expect(await screen.findByRole("textbox", { name: "Rename Global chat" })).toHaveProperty("value", "Global chat");
   });
 
   it("leaves the sidebar trigger to OSWindow while registering shared Chat chrome", async () => {

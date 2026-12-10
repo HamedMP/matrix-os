@@ -6,7 +6,7 @@
  * rail writes (D66); one owner never reads another's config.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Kysely } from "kysely";
+import { sql, type Kysely } from "kysely";
 import { createTestPlatformDb, destroyTestPlatformDb } from "./platform-db-test-helper.js";
 import type { PlatformDB } from "../../packages/platform/src/db.js";
 import { migrateStudioRail } from "../../packages/platform/src/studio-rail/migration.js";
@@ -101,5 +101,29 @@ describe("studio.ui operations", () => {
     } finally {
       clearPlatformOperationHandlers();
     }
+  });
+});
+
+// Same gap WS-15 found for attention (review of a19f8df91a): the owner's layout config and its history are account data.
+describe("studio ui account data", () => {
+  it("exports and erases only the owner's config and history, both tables together or neither", async () => {
+    const { exportStudioUiOwner, eraseStudioUiOwner } = await import("../../packages/platform/src/studio-ui/account-data.js");
+    const r = repo();
+    await r.patch(alice, "sidebar", { baseRevision: 0, patch: { groupBy: "project" } });
+    await r.patch(bob, "tabs", { baseRevision: 0, patch: { pinned: ["chat:b"] } });
+    const exported = await exportStudioUiOwner(db.kysely as never, alice);
+    expect(exported.configs).toEqual([expect.objectContaining({ surface: "sidebar", revision: 1 })]);
+    expect(exported.history.map((row) => row.revision)).toEqual([0, 1]);
+    await sql`CREATE FUNCTION refuse_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`.execute(db.kysely);
+    // The config is deleted second: its failure must roll back the history already deleted.
+    await sql`CREATE TRIGGER refuse_config_delete BEFORE DELETE ON studio_ui_config FOR EACH ROW EXECUTE FUNCTION refuse_delete()`.execute(db.kysely);
+    await expect(eraseStudioUiOwner(db.kysely as never, alice)).rejects.toThrow();
+    const kept = await exportStudioUiOwner(db.kysely as never, alice);
+    expect([kept.configs.length, kept.history.length]).toEqual([1, 2]);
+    await sql`DROP TRIGGER refuse_config_delete ON studio_ui_config`.execute(db.kysely);
+    await eraseStudioUiOwner(db.kysely as never, alice);
+    expect(await exportStudioUiOwner(db.kysely as never, alice)).toEqual({ configs: [], history: [] });
+    expect(await r.get(alice, "sidebar")).toMatchObject({ revision: 0 });
+    expect((await exportStudioUiOwner(db.kysely as never, bob)).configs).toHaveLength(1);
   });
 });

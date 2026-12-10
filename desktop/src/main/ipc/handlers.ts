@@ -4,6 +4,7 @@
 import type { DesktopReleaseChannel } from "../../shared/channel-identity";
 import { INVOKE_CHANNELS, type InvokeChannel, type InvokeRequest, type InvokeResponse } from "../../shared/ipc-contract";
 import type { AuthService } from "../auth/auth-service";
+import { desktopClientMetadata } from "../auth/device-auth";
 import type { EmbedService } from "../embeds/embed-service";
 import type { LocalStore, LocalStoreKey } from "../persistence/local-store";
 import type { RecordingTarget, ShortcutService } from "../shortcuts/shortcut-service";
@@ -57,6 +58,8 @@ export interface HandlerContext {
   getPreviewContext?: () => InvokeResponse<"app:get-preview">;
   getDevRunSummary?: () => Promise<InvokeResponse<"app:get-dev-run">>;
   getAppVersion: () => string;
+  /** This computer's host name for its default Studio name (Hamed 16:2x); `os.hostname()` when absent. Read once. */
+  deviceName?: string;
   /** Build channel; only stable builds raise advisory release-alignment notices. */
   desktopChannel?: DesktopReleaseChannel;
   buildSource: BuildSource | null;
@@ -206,6 +209,8 @@ function toWebContentsViewBounds(
 
 export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): void {
   const buildSource = BuildSourceSchema.nullable().parse(ctx.buildSource);
+  // The host name, once, with only the characters the device sign-in allows (it names this computer there too).
+  const deviceName = desktopClientMetadata(ctx.deviceName).hostLabel ?? "";
   const { downloadFile, cancelFileDownload, uploadOrganizationDrive, downloadOrganizationDrive,
     cancelOrganizationDriveTransfer } = ctx;
   if (typeof downloadFile !== "function" || typeof cancelFileDownload !== "function"
@@ -272,11 +277,17 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
     await ctx.auth.confirmSessionExpired();
     return { ok: true };
   });
+  // t22n P2: the user's 'Sign in again' after auth:session-rejected; the profile stays for a one-click sign-in.
+  handle("auth:reauthenticate", async () => {
+    await ctx.auth.expireSession();
+    return { ok: true };
+  });
   handle("support:get-identity", () => ctx.fetchSupportIdentity());
 
   handle("app:get-preview", () => ctx.getPreviewContext?.() ?? null);
   handle("app:get-dev-run", async () => (await ctx.getDevRunSummary?.()) ?? null);
   handle("app:get-version", () => ({ version: ctx.getAppVersion(), source: buildSource, channel: ctx.desktopChannel ?? "stable" }));
+  handle("app:get-device-name", () => ({ deviceName }));
 
   handle("runtime:list-computers", () => ctx.auth.listRuntimeComputers());
   handle("runtime:select", async ({ slot }) => {

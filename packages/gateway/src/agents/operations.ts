@@ -47,7 +47,7 @@ export function registerAgentOperations(deps: {
   registerOperationHandler("agents.inbox.counts", (p, _input, ctx) => run(p, ctx, false, (s) => s.inbox.counts(s.ownerId)));
   registerOperationHandler("agents.inbox.act", (p, input, ctx) => run(p, ctx, false, async (s) => ({ item: await s.inbox.act(s.ownerId, input.itemId, InboxActRequestSchema.parse(input.action)) })));
   registerOperationHandler("agents.spawn", (p, input, ctx) => run(p, ctx, false, (s) => s.spawn.spawn(s.ownerId, SpawnRequestSchema.parse(input), { kind: "user" })));
-  registerOperationHandler("agents.nodes.list", (p, _input, ctx) => run(p, ctx, false, async (s) => ({ nodes: await s.nodes.list(s.ownerId) })));
+  registerOperationHandler("agents.nodes.list", (p, input, ctx) => run(p, ctx, false, async (s) => ({ nodes: await s.nodes.list(s.ownerId, input.includeLastReplyAt === true) })));
   registerOperationHandler("agents.nodes.children", (p, input, ctx) => run(p, ctx, false, async (s) => ({ nodes: await s.spawn.children(s.ownerId, input.nodeId, input.tree ?? false) })));
   registerOperationHandler("agents.nodes.send", (p, input, ctx) => run(p, ctx, false, async (s) => {
     await s.nodes.send(s.ownerId, input.nodeId, input.text, { name: "you", tabId: "owner" });
