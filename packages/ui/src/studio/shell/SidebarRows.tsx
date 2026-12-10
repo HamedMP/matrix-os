@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { ArrowUpRight, ChevronDown, Columns2, Folder, GitBranch, GitPullRequest, Inbox, MessageSquare, Monitor, Plus, Square, type LucideIcon } from "lucide-react";
 import { isAgentLogoKind } from "../../agent-logo-kind.js";
 import { PaneAgentMark } from "./StudioPaneHeader.js";
@@ -71,6 +71,11 @@ export interface ComputerRowProps extends RowBase {
   editing?: boolean;
   onRenameCommit?: (name: string) => void;
   onRenameCancel?: (via: "key" | "blur") => void;
+  /**
+   * Hamed 16:2x: suggested names, one compact chip row under the field while editing (the tree gives the row a second
+   * slot). A chip fills the field; Enter in the field saves.
+   */
+  renameChips?: readonly string[];
   /** With several computers, the computer's mark (Figma section 89) replaces the kind icon. */
   identity?: ComputerIdentity;
   indent?: number;
@@ -107,20 +112,33 @@ function OpenScopeButton({ label, onOpen }: { label: string; onOpen: () => void 
   );
 }
 
+/** Left padding of a computer row, and how far its name sits from it (chevron 12 + icon 14 + two 8 px gaps). */
+const computerRowPadding = (tree: boolean | undefined, indent: number) => (tree ? 6 : 8) + indent;
+const computerNameOffset = (tree: boolean | undefined) => (tree ? 12 + 8 : 0) + 14 + 8;
+
 /** A computer row: dot, name, one meta word ("7 running", "local", "ssh", "retry 3", "3d ago"). */
-export function ComputerRow({ label, kind, connection, meta, stale, tree, onNew, newMenu, identity, indent = 0, onOpenScope, editing, onRenameCommit, onRenameCancel, ...base }: ComputerRowProps) {
+export function ComputerRow({ editing, onRenameCommit, onRenameCancel, renameChips, ...props }: ComputerRowProps) {
+  if (editing && onRenameCommit && onRenameCancel) {
+    return <EditingComputerRow {...props} onRenameCommit={onRenameCommit} onRenameCancel={onRenameCancel} renameChips={renameChips} />;
+  }
+  return <ComputerRowFrame {...props} name={<span className="st-row-label" data-weight={props.tree ? "medium" : undefined}>{props.label}</span>} />;
+}
+
+type ComputerRowFrameProps = Omit<ComputerRowProps, "editing" | "onRenameCommit" | "onRenameCancel" | "renameChips"> & { name: ReactNode; editing?: boolean };
+
+function ComputerRowFrame({ label, kind, connection, meta, stale, tree, onNew, newMenu, identity, indent = 0, onOpenScope, name, editing, ...base }: ComputerRowFrameProps) {
   const Icon = STUDIO_COMPUTER_ICONS[kind];
   const dim = connection === "offline" || connection === "unavailable";
-  // Hamed 15:3x: "This computer" is only the local computer's default name; once renamed it stays as a quiet badge.
-  const localBadge = kind === "local" && label !== LOCAL_COMPUTER_DEFAULT_NAME;
+  // Hamed 16:2x: the device you are on always says so with a quiet badge after its name (only skipped while the name
+  // itself still reads "This computer"), and a screen reader hears it with the name.
+  const localBadge = kind === "local" && label.trim().toLowerCase() !== LOCAL_COMPUTER_DEFAULT_NAME.toLowerCase();
+  const accessibleName = [label, localBadge ? LOCAL_COMPUTER_DEFAULT_NAME : "", meta].filter(Boolean).join(", ");
   return (
-    <div {...rowProps(base, meta ? `${label}, ${meta}` : label)} data-computer={tree ? "tree" : "option"} data-dim={dim ? "true" : undefined} style={{ ...base.style, paddingLeft: (tree ? 6 : 8) + indent }}>
+    <div {...rowProps(base, accessibleName)} data-computer={tree ? "tree" : "option"} data-dim={dim ? "true" : undefined} style={{ ...base.style, paddingLeft: computerRowPadding(tree, indent) }}>
       {tree ? <ChevronDown className="st-row-chevron" data-expanded={base.expanded ? "true" : "false"} aria-hidden /> : null}
       {identity ? <ComputerMark identity={identity} /> : <Icon aria-hidden strokeWidth={1.75} />}
-      {editing && onRenameCommit && onRenameCancel
-        ? <RenameField title={label} onCommit={onRenameCommit} onCancel={onRenameCancel} />
-        : <span className="st-row-label" data-weight={tree ? "medium" : undefined}>{label}</span>}
-      {localBadge && !editing ? <span className="st-row-badge">{LOCAL_COMPUTER_DEFAULT_NAME}</span> : null}
+      {name}
+      {localBadge && !editing ? <span className="st-row-badge" aria-hidden>{LOCAL_COMPUTER_DEFAULT_NAME}</span> : null}
       <span className="st-dot" data-state={connection} data-stale={stale ? "true" : undefined} aria-hidden />
       {tree ? null : <span className="st-row-spacer" aria-hidden />}
       {meta ? <span className="st-row-meta" data-tone={connection === "reconnecting" ? "working" : undefined}>{meta}</span> : null}
@@ -134,6 +152,78 @@ export function ComputerRow({ label, kind, connection, meta, stale, tree, onNew,
         </button>
       ) : null}
       {base.hoverAction}
+    </div>
+  );
+}
+
+type EditingComputerRowProps = Omit<ComputerRowProps, "editing" | "onRenameCommit" | "onRenameCancel"> & {
+  onRenameCommit: (name: string) => void;
+  onRenameCancel: (via: "key" | "blur") => void;
+};
+
+/**
+ * A computer row while its name is a field. With suggestions, the field and the chip row under it are one rename area:
+ * focus moving between them keeps editing; focus leaving the area cancels (the SidebarInlineCreate focus-within rule).
+ */
+function EditingComputerRow({ onRenameCommit, onRenameCancel, renameChips, ...props }: EditingComputerRowProps) {
+  const [draft, setDraft] = useState(props.label);
+  const field = useRef<HTMLInputElement | null>(null);
+  const chips = useRef<HTMLDivElement | null>(null);
+  const hasChips = (renameChips?.length ?? 0) > 0;
+  const nameField = (
+    <RenameField title={props.label} value={draft} onValueChange={setDraft} inputRef={field} onCommit={onRenameCommit} onCancel={onRenameCancel}
+      cancelOnBlur={!hasChips} onTabForward={hasChips ? () => chips.current?.querySelector<HTMLButtonElement>('button[tabindex="0"]')?.focus() : undefined} />
+  );
+  const row = <ComputerRowFrame {...props} editing name={nameField} />;
+  if (!hasChips) return row;
+  return (
+    <div className="st-row-rename-area"
+      onBlur={(event) => {
+        if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+        onRenameCancel("blur");
+      }}>
+      {row}
+      <RenameChips names={renameChips!} containerRef={chips} paddingLeft={computerRowPadding(props.tree, props.indent ?? 0) + computerNameOffset(props.tree)}
+        onPick={(name) => { setDraft(name); field.current?.focus(); }}
+        onBack={() => field.current?.focus()} />
+    </div>
+  );
+}
+
+/**
+ * The rename's suggested names (Hamed 16:2x): one roving toolbar. ←/→ move between chips (wrapping), ⇧Tab returns to
+ * the field, a click, Enter or Space fills the field. A pointer press keeps focus in the field. Keys never reach the tree.
+ */
+function RenameChips({ names, containerRef, paddingLeft, onPick, onBack }: {
+  names: readonly string[];
+  containerRef: RefObject<HTMLDivElement | null>;
+  paddingLeft: number;
+  onPick: (name: string) => void;
+  onBack: () => void;
+}) {
+  const [active, setActive] = useState(0);
+  const current = Math.min(active, names.length - 1);
+  return (
+    <div ref={containerRef} className="st-row-rename-chips" role="toolbar" aria-label="Suggested names" style={{ paddingLeft }}
+      onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}>
+      {names.map((name, index) => (
+        <button key={name} type="button" className="st-row-rename-chip" tabIndex={index === current ? 0 : -1}
+          onMouseDown={(event) => event.preventDefault()}
+          onFocus={() => setActive(index)}
+          onClick={() => onPick(name)}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if (event.key === "Tab" && event.shiftKey) { event.preventDefault(); onBack(); return; }
+            const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+            if (step === 0) return;
+            event.preventDefault();
+            const next = (index + step + names.length) % names.length;
+            setActive(next);
+            event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("button")[next]?.focus();
+          }}>
+          {name}
+        </button>
+      ))}
     </div>
   );
 }
@@ -195,8 +285,22 @@ export interface SessionRowProps extends RowBase {
 
 /** Figma Session row `3031:150`: one status lane, kind icon, title, meta. */
 /** Inline rename (Hamed 2026-12-10): Enter saves a changed, non-empty name; Escape or a click away keeps the old one. */
-function RenameField({ title, onCommit, onCancel }: { title: string; onCommit: (name: string) => void; onCancel: (via: "key" | "blur") => void }) {
-  const [value, setValue] = useState(title);
+function RenameField({ title, onCommit, onCancel, value: controlled, onValueChange, inputRef, cancelOnBlur = true, onTabForward }: {
+  title: string;
+  onCommit: (name: string) => void;
+  onCancel: (via: "key" | "blur") => void;
+  /** Controlled by a computer row whose suggestion chips fill it. */
+  value?: string;
+  onValueChange?: (value: string) => void;
+  inputRef?: RefObject<HTMLInputElement | null>;
+  /** False when an enclosing rename area decides (focus moving to its chips keeps editing). */
+  cancelOnBlur?: boolean;
+  /** Tab (without ⇧) goes here instead of the row's hover buttons: the chip row. */
+  onTabForward?: () => void;
+}) {
+  const [own, setOwn] = useState(title);
+  const value = controlled ?? own;
+  const setValue = onValueChange ?? setOwn;
   const finish = () => {
     const next = value.trim();
     if (next && next !== title) onCommit(next);
@@ -204,6 +308,7 @@ function RenameField({ title, onCommit, onCancel }: { title: string; onCommit: (
   };
   return (
     <input
+      ref={inputRef}
       className="st-row-rename"
       aria-label={`Rename ${title}`}
       value={value}
@@ -216,9 +321,10 @@ function RenameField({ title, onCommit, onCancel }: { title: string; onCommit: (
         event.stopPropagation();
         if (event.key === "Enter") { event.preventDefault(); finish(); }
         else if (event.key === "Escape") { event.preventDefault(); onCancel("key"); }
+        else if (event.key === "Tab" && !event.shiftKey && onTabForward) { event.preventDefault(); onTabForward(); }
       }}
       // A click elsewhere just closes the field; focus stays where the user put it.
-      onBlur={() => onCancel("blur")}
+      onBlur={cancelOnBlur ? () => onCancel("blur") : undefined}
       onClick={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
     />

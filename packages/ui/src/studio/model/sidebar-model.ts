@@ -91,6 +91,12 @@ export interface SidebarComputerSource {
   label: string;
   kind: StudioComputerIconKind;
   connection: MachineConnection;
+  /** The device's own name (hostname, "Main computer", the platform or SSH name); `label` stands in when absent. */
+  deviceName?: string;
+  /** The id a themed default name is picked from; the Studio computer `id` when absent. */
+  machineId?: string;
+  /** Set by `applyComputerNames`: the smart default name, so typing it back in a rename clears the owner's name. */
+  defaultLabel?: string;
   meta?: string;
   stale?: boolean;
   /** When an offline computer was last seen (ISO); its Computer lens group shows it. No host sends it yet. */
