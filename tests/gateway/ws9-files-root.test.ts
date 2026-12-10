@@ -11,6 +11,7 @@ import { createFileTagsRecentsRepository } from "../../packages/gateway/src/file
 import { registerFileTagsRecentsRoutes } from "../../packages/gateway/src/files/tags-recents-routes.js";
 import { registerFileJobRoutes } from "../../packages/gateway/src/file-jobs/routes.js";
 import { renameJournalPath } from "../../packages/gateway/src/file-jobs/batch-rename.js";
+import { registerFileVersionRoutes } from "../../packages/gateway/src/files/versions-routes.js";
 
 /**
  * D9 (spec 2800 §11, Hamed 15:1x): on This computer the Files root is the OS account's home (MATRIX_FILES_ROOT, set
@@ -161,12 +162,11 @@ describe("Files state features on a separate root", () => {
     release = registerFilesRootPolicy(createFilesRootPolicy({ matrixHome, env: { MATRIX_FILES_ROOT: home }, platform: "linux" }));
   });
 
-  it("refuses versions and text search, and writes nothing into the home", async () => {
+  it("refuses versions, and writes nothing into the home", async () => {
     const app = new Hono();
     registerFileRoutes(app, { homePath: home, stateHome: matrixHome });
     const refused = [
       await get(app, "/api/files/versions", { path: "notes.md" }),
-      await get(app, "/api/files/text-search", { q: "Notes" }),
     ];
     for (const response of refused) expect(response.status).toBe(503);
     expect(existsSync(join(home, "notes.md"))).toBe(true);
@@ -271,5 +271,26 @@ describe("Trash on This computer's home (B3)", () => {
     expect((await post(app, "/api/files/trash/empty", {})).status).toBeLessThan(300);
     expect(existsSync(join(matrixHome, "system/files-trash/account-home", again.trashPath))).toBe(false);
     expect(existsSync(join(home, ".trash"))).toBe(false);
+  });
+});
+
+// Part B4: text search on This computer's home never reads past the exclusions (ripgrep would walk ~/Library).
+describe("Text search on This computer's home (B4)", () => {
+  beforeEach(() => {
+    release = registerFilesRootPolicy(createFilesRootPolicy({ matrixHome, env: { MATRIX_FILES_ROOT: home }, platform: "darwin" }));
+  });
+
+  it("finds text in the home but nothing in excluded folders", async () => {
+    mkdirSync(join(home, "Library/Notes"), { recursive: true });
+    writeFileSync(join(home, "Library/Notes/private.txt"), "needle-7f3 in a keychain export\n");
+    writeFileSync(join(home, "projects/site/plan.md"), "the needle-7f3 is here\n");
+    writeFileSync(join(home, ".aws/credentials"), "needle-7f3\n");
+    const app = new Hono();
+    registerFileRoutes(app, { homePath: home, stateHome: matrixHome });
+    registerFileVersionRoutes(app, { homePath: matrixHome, textSearchRoot: home, enabled: () => true });
+    const response = await get(app, "/api/files/text-search", { q: "needle-7f3" });
+    expect(response.status).toBe(200);
+    const paths = ((await response.json()) as { files: Array<{ path: string }> }).files.map((file) => file.path);
+    expect(paths).toEqual(["projects/site/plan.md"]);
   });
 });

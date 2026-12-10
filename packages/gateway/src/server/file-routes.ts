@@ -118,7 +118,7 @@ const PATH_FIELDS = ["path", "from", "to", "dir", "folder", "destination", "targ
  * MATRIX_HOME). Tags and recents live in Postgres, and name search skips excluded paths, so they stay on.
  * Versions are the Matrix home's git history and stay off for an account home.
  */
-const STATE_ROUTES = ["/api/files/versions", "/api/files/text-search"] as const;
+const STATE_ROUTES = ["/api/files/versions"] as const;
 const isStateRoute = (route: string) => STATE_ROUTES.some((prefix) => route === prefix || route.startsWith(`${prefix}/`));
 const MAX_PATH_FIELD_ITEMS = 1_000;
 

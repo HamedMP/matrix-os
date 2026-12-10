@@ -88,7 +88,8 @@ export function registerWs9Routes(app: Hono, deps: Ws9RouteDeps = {}): Ws9Routes
     ownerId,
     optionalPrincipal: deps.optionalPrincipal ?? ((c) => getOptionalRequestPrincipal(c, readPrincipalRuntimeConfig(env))),
   });
-  if (homePath) registerFileVersionRoutes(app, { homePath, enabled: workstreamOn, ...(deps.admitWrite ? { admitWrite: deps.admitWrite } : {}) });
+  // D9: text search reads the Files root (the account home when it is set); versions stay on MATRIX_HOME's history.
+  if (homePath) registerFileVersionRoutes(app, { homePath, textSearchRoot: gatewayFilesRoot(homePath).root, enabled: workstreamOn, ...(deps.admitWrite ? { admitWrite: deps.admitWrite } : {}) });
   if (!homePath || !ownerId || !watcher || !osViewState) {
     return { close: agentTabs.close, placer: null };
   }
