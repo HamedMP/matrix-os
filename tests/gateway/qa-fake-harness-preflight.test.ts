@@ -1,7 +1,8 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { accountSettings, createChatSwitchWorld, switchCatalog } from "../fixtures/chat-account-switch";
 import { FAKE_HARNESS_SOURCE, installQaFakeHarness, runInstaller, writeQaHandle } from "../helpers/qa-fake-harness";
@@ -132,16 +133,43 @@ describe("preflight: the QA Main gateway resolves exactly the reviewed fakes", (
       ? { resolved: join(fakes.prefix, "bin", "codex"), reason: "resolves_to_a_missing_binary" } : { resolved: stub });
   }, 90_000);
 
-  it("fails closed when the Codex runner's control socket path cannot fit the Unix limit for this home", async () => {
+  // Since d30c09fc87 a long home's socket moves to a short owner-private runtime dir, so QA Main's 47-byte home passes.
+  async function longHomeGateway(tmpRoot: string): Promise<number> {
     fakes = await installQaFakeHarness(["codex", "pi"]);
-    // As long as /home/hamed/projects/studio-v2-swarm/devhome-qa (47 bytes): the socket would need 131.
+    // As long as /home/hamed/projects/studio-v2-swarm/devhome-qa (47 bytes): the default socket would need 131.
     const longHome = join(fakes.root, "q".repeat(47 - fakes.root.length - 1));
     await writeQaHandle(longHome);
     expect(runInstaller(["install", "--prefix", fakes.prefix, "--home", `${longHome}=primary`]).status).toBe(0);
-    const result = preflight(await standInGateway(qaGatewayEnv(fakes, { MATRIX_HOME: longHome })));
+    await mkdir(tmpRoot, { recursive: true });
+    return standInGateway(qaGatewayEnv(fakes, { MATRIX_HOME: longHome, TMPDIR: tmpRoot }));
+  }
+  const socketCheck = (result: ReturnType<typeof preflight>) => result.report!.checks.find((check) => check.id === "gateway.codex_control_socket")!;
+
+  it("passes a QA-length home whose runtime dir the first Codex launch will create", async () => {
+    const tmpRoot = join(tmpdir(), `qa-socket-${process.pid}-missing`);
+    const result = preflight(await longHomeGateway(tmpRoot));
+    expect(socketCheck(result).ok).toBe(true);
+    expect(socketCheck(result).note).toBe("runtime_dir_created_0700_at_first_codex_launch");
+    expect(Buffer.byteLength(socketCheck(result).resolved!)).toBeLessThanOrEqual(107);
+    expect(existsSync(join(tmpRoot, `matrix-codex-${process.getuid!()}`))).toBe(false);
+  }, 90_000);
+
+  it("passes a QA-length home with an existing owner-private runtime dir", async () => {
+    const tmpRoot = join(tmpdir(), `qa-socket-${process.pid}-private`);
+    await mkdir(join(tmpRoot, `matrix-codex-${process.getuid!()}`), { recursive: true, mode: 0o700 });
+    await chmod(join(tmpRoot, `matrix-codex-${process.getuid!()}`), 0o700);
+    const result = preflight(await longHomeGateway(tmpRoot));
+    expect(socketCheck(result).ok).toBe(true);
+    expect(socketCheck(result).resolved!.startsWith(join(tmpRoot, `matrix-codex-${process.getuid!()}`))).toBe(true);
+  }, 90_000);
+
+  it("fails closed when the runtime dir exists but is not owner-private 0700", async () => {
+    const tmpRoot = join(tmpdir(), `qa-socket-${process.pid}-loose`);
+    await mkdir(join(tmpRoot, `matrix-codex-${process.getuid!()}`), { recursive: true });
+    await chmod(join(tmpRoot, `matrix-codex-${process.getuid!()}`), 0o755);
+    const result = preflight(await longHomeGateway(tmpRoot));
     expect(result.status).toBe(1);
-    expect(failed(result.report)).toEqual(["gateway.codex_control_socket"]);
-    expect(result.report!.checks.find((check) => check.id === "gateway.codex_control_socket")!.reason).toBe("socket_path_131_bytes_exceeds_107");
+    expect(socketCheck(result)).toMatchObject({ ok: false, reason: "runtime_dir_not_owner_private_0700" });
   }, 90_000);
 
   it("fails closed when the gateway does not compose the source or Pi workspace provider", async () => {

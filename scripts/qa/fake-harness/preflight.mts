@@ -30,7 +30,7 @@
 // OPENAI_*, CODEX_*, CHATGPT_*), and have funded AI and its control plane off.
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -44,7 +44,7 @@ const FUNDED_OFF = ["MATRIX_FUNDED_AI_ENABLED", "MATRIX_FUNDED_AI_CONTROL_PLANE_
 const SOURCE_DIRECTORY = dirname(fileURLToPath(import.meta.url));
 const GATEWAY_SOURCE = join(SOURCE_DIRECTORY, "../../../packages/gateway/src");
 
-interface Check { id: string; ok: boolean; reason?: string; resolved?: string; names?: string[] }
+interface Check { id: string; ok: boolean; reason?: string; resolved?: string; names?: string[]; note?: string }
 interface Identity { prefix: string; homes: Array<{ path: string; slot: string }>; harnesses?: string[]; sha256?: Record<string, string> }
 
 const errorCode = (error: unknown) => error instanceof Error && "code" in error ? String(error.code) : error instanceof Error ? error.name : "unknown";
@@ -201,11 +201,37 @@ export async function runPreflight(pid: number, source: Source = "codex"): Promi
     });
     expectFake("resolve.settings.codex", "codex", () => resolveCodexNativeExecutable(runtimeHome),
       () => resolveCodexNativeExecutable(runtimeHome, codexNativeEnvironment(runtimeHome, buildAgentRuntimeEnvironment(runtimeHome))));
-    // Async since the bounded-socket fix (d30c09fc87); awaiting the older synchronous form is harmless.
-    const socket = await codexProviderControlPath(runtimeHome, `sess_${"0".repeat(8)}-${"0".repeat(4)}-${"0".repeat(4)}-${"0".repeat(4)}-${"0".repeat(12)}`);
-    const bytes = Buffer.byteLength(socket);
-    checks.push({ id: "gateway.codex_control_socket", ok: bytes <= UNIX_SOCKET_PATH_MAX_BYTES, resolved: socket,
-      ...(bytes > UNIX_SOCKET_PATH_MAX_BYTES ? { reason: `socket_path_${bytes}_bytes_exceeds_${UNIX_SOCKET_PATH_MAX_BYTES}` } : {}) });
+    // The gateway resolves the socket with its own uid and env (d30c09fc87); read-only here (create is never set).
+    const probeSession = `sess_${"0".repeat(8)}-${"0".repeat(4)}-${"0".repeat(4)}-${"0".repeat(4)}-${"0".repeat(12)}`;
+    const gatewayUid = statSync(`/proc/${pid}`).uid;
+    const tmpRoot = env.get("TMPDIR") || "/tmp";
+    const pathOptions = { env: { XDG_RUNTIME_DIR: env.get("XDG_RUNTIME_DIR") }, uid: gatewayUid, tmpRoot };
+    const { CodexControlPathUnavailable, codexRuntimeControlSocketName } = await import(join(GATEWAY_SOURCE, "coding-agents/codex-control-path.mjs"));
+    const socketCheck = (socket: string, extra: Partial<Check> = {}): Check => {
+      const bytes = Buffer.byteLength(socket);
+      return { id: "gateway.codex_control_socket", ok: bytes <= UNIX_SOCKET_PATH_MAX_BYTES, resolved: socket, ...extra,
+        ...(bytes > UNIX_SOCKET_PATH_MAX_BYTES ? { ok: false, reason: `socket_path_${bytes}_bytes_exceeds_${UNIX_SOCKET_PATH_MAX_BYTES}` } : {}) };
+    };
+    try {
+      checks.push(socketCheck(await codexProviderControlPath(runtimeHome, probeSession, pathOptions)));
+    } catch (error: unknown) {
+      if (!(error instanceof CodexControlPathUnavailable)) throw error;
+      // No usable runtime directory yet. Missing is fine (the first launch creates it 0700); present but not
+      // owner-private 0700 is a failure, because the gateway would refuse it too.
+      const xdg = env.get("XDG_RUNTIME_DIR");
+      const xdgPrivate = (() => {
+        if (!xdg) return false;
+        try { const info = lstatSync(xdg); return info.isDirectory() && info.uid === gatewayUid && (info.mode & 0o777) === 0o700; } catch (error: unknown) {
+          if (errorCode(error) !== "ENOENT") throw error;
+          return false;
+        }
+      })();
+      const directory = xdgPrivate ? join(xdg!, "matrix-codex") : join(tmpRoot, `matrix-codex-${gatewayUid}`);
+      const socket = join(directory, codexRuntimeControlSocketName(runtimeHome, probeSession));
+      checks.push(existsSync(directory)
+        ? { id: "gateway.codex_control_socket", ok: false, resolved: socket, reason: "runtime_dir_not_owner_private_0700" }
+        : socketCheck(socket, { note: "runtime_dir_created_0700_at_first_codex_launch" }));
+    }
   } else {
     const launch = buildClaudeChatLaunch({
       input: { executionRoot: runtimeHome, selection: { instanceId: "claude_code_default", model: "claude-sonnet-5" }, interactionMode: "default" },
