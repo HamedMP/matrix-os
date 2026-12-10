@@ -224,7 +224,9 @@ describe("Web Mobile Agents and providers (M12.5 3233:10782)", () => {
     expect(row).toHaveTextContent("Codex");
     expect(row).toHaveTextContent("82% left");
     expect(row).toHaveTextContent("Resets Dec 11, 2026");
-    expect(within(row).getByRole("meter")).toHaveAttribute("aria-valuenow", "18");
+    const meter = within(row).getByRole("meter", { name: "ChatGPT Pro used" });
+    expect(meter).toHaveAttribute("aria-valuenow", "18");
+    expect(meter.firstElementChild).toHaveStyle({ width: "18%" });
   });
 });
 

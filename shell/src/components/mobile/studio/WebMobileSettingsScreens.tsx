@@ -220,8 +220,8 @@ function UsageSection({ home }: { home: StudioComputer | null }) {
               <span className="text-sm font-medium">{row.primary}</span>
             </span>
             {row.usedPct !== null ? (
-              <span role="meter" aria-label={` used`} aria-valuenow={row.usedPct} aria-valuemin={0} aria-valuemax={100} className="h-1.5 overflow-hidden rounded-full bg-secondary">
-                <span className={`block h-full rounded-full `} style={{ width: `%` }} />
+              <span role="meter" aria-label={`${row.account} used`} aria-valuenow={row.usedPct} aria-valuemin={0} aria-valuemax={100} className="h-1.5 overflow-hidden rounded-full bg-secondary">
+                <span className={`block h-full rounded-full ${row.usedPct >= 80 ? "bg-warning" : "bg-success"}`} style={{ width: `${row.usedPct}%` }} />
               </span>
             ) : null}
             <span className="text-xs text-muted-foreground">{[row.harness, row.secondary, row.stale ? "May be out of date" : null].filter(Boolean).join(" · ")}</span>
@@ -253,7 +253,9 @@ export function ProvidersScreen({ home, onBack, onOpenSettings }: { home: Studio
         <ul className="flex flex-col">
           {rows.map((row) => (
             <li key={row.id} aria-label={row.name} className="flex min-h-[60px] items-center gap-3 px-4">
-              {row.kind && isTerminalAgentId(row.kind) ? <TerminalAgentLogo agent={row.kind} /> : <span aria-hidden="true" className="size-[22px] rounded-[7px] bg-secondary" />}
+              <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-[10px] border border-border">
+                {row.kind && isTerminalAgentId(row.kind) ? <TerminalAgentLogo agent={row.kind} /> : null}
+              </span>
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="text-base">{row.name}</span>
                 <span className="truncate text-xs text-muted-foreground">{providerRowDetail(row)}</span>
@@ -266,7 +268,7 @@ export function ProvidersScreen({ home, onBack, onOpenSettings }: { home: Studio
         </ul>
       )}
       <UsageSection home={home} />
-      <button type="button" onClick={onOpenSettings} className="mx-4 mt-3 flex min-h-11 items-center text-left text-base">All agent and provider settings</button>
+      <Button type="button" variant="ghost" onClick={onOpenSettings} className="mx-4 mt-3 min-h-11 justify-start text-base">All agent and provider settings</Button>
     </div>
   );
 }
