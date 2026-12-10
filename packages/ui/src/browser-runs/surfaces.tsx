@@ -1,5 +1,4 @@
 import { Globe } from "lucide-react";
-import type { BrowserRunsClient } from "@matrix-os/client";
 import { ACTIVE_BROWSER_RUN_STATES, type BrowserRun } from "@matrix-os/contracts/browser-runs";
 import type { SettingsPageProps } from "../settings/registry.js";
 import { EmptyState } from "../studio/shell/EmptyState.js";
@@ -8,7 +7,7 @@ import { useSectionResource } from "../studio-section/use-section-resource.js";
 import { AgentAccessSettings } from "./AgentAccessSettings.js";
 import { BrowserSettingsTabs } from "./BrowserSettingsTabs.js";
 import { AgentBrowserPanel } from "./AgentBrowserPanel.js";
-import { BrowserRunsView, type BrowserRunsViewProps } from "./BrowserRunsView.js";
+import { BrowserRunsView, loadBrowserRuns, type BrowserRunsViewProps } from "./BrowserRunsView.js";
 import { ChatBrowserRuns, type ChatBrowserRunsProps } from "./ChatBrowserRuns.js";
 import { useBrowserRunsClient } from "./default-client.js";
 import { normalizeBrowserComputerId } from "./format.js";
@@ -74,30 +73,6 @@ export interface BrowserRunsCount {
 }
 
 const EMPTY_BROWSER_RUNS_COUNT: BrowserRunsCount = { total: 0, active: 0, browsing: 0, queued: 0, needsYou: 0, truncated: false, ready: false };
-const MAX_COUNT_PAGES = 10;
-
-async function loadAllRunsForCount(
-  client: BrowserRunsClient,
-  computerId: string | undefined,
-  signal: AbortSignal,
-): Promise<{ runs: BrowserRun[]; truncated: boolean }> {
-  const runs: BrowserRun[] = [];
-  const seenCursors = new Set<string>();
-  let cursor: string | undefined;
-  for (let page = 0; page < MAX_COUNT_PAGES; page += 1) {
-    const response = await client.list(
-      { ...(computerId ? { computerId } : {}), ...(cursor ? { cursor } : {}), limit: 100 },
-      { signal },
-    );
-    runs.push(...response.runs);
-    const next = response.nextCursor;
-    if (!next) return { runs, truncated: false };
-    if (seenCursors.has(next)) return { runs, truncated: true };
-    seenCursors.add(next);
-    cursor = next;
-  }
-  return { runs, truncated: true };
-}
 
 export interface BrowserRunsCountOptions {
   /** Optional computer filter (raw runtime slots like "primary" normalize to "computer:primary"). */
@@ -107,15 +82,15 @@ export interface BrowserRunsCountOptions {
 
 /**
  * Live browser run counts from the bound client for Agents › Running's "Browsers N" chip (Figma 84.15).
- * Follows `nextCursor` up to `MAX_COUNT_PAGES`; if more pages remain, returns `truncated: true, ready: false`
- * so a capped count is never presented as exact. Scoped to the same optional `computerId` as `BrowserRunsSurface`.
+ * Shares `loadBrowserRuns` (up to `MAX_BROWSER_RUN_PAGES`) with `BrowserRunsView` so counts and tiles stay
+ * aligned; if more pages remain, returns `truncated: true, ready: false` so a capped count is never exact.
  */
 export function useBrowserRunsCount(options?: number | BrowserRunsCountOptions): BrowserRunsCount {
   const refreshMs = typeof options === "number" ? options : (options?.refreshMs ?? BROWSER_RUNS_REFRESH_MS);
   const scopedComputerId = typeof options === "number" ? undefined : normalizeBrowserComputerId(options?.computerId);
   const { client, version } = useBrowserRunsClient();
   const resource = useSectionResource(
-    async (signal) => (client ? loadAllRunsForCount(client, scopedComputerId, signal) : null),
+    async (signal) => (client ? loadBrowserRuns(client, scopedComputerId, signal) : null),
     client ? `count:${version}:${scopedComputerId ?? "all"}` : "count:unbound",
   );
   const health = useRefreshHealth(client ? resource.status : "ready", refreshMs);
