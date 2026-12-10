@@ -14,7 +14,7 @@ import {
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
 } from "@matrix-os/ui/studio";
 import { desktopInlineCreateModes } from "./desktop-inline-create-modes";
-import { createWs5ChatClient, MasterChatsChromeProvider, useMasterChatsChrome } from "@matrix-os/ui";
+import { createWs5ChatClient, MasterChatsChromeProvider, useMasterChatCommands, useMasterChatsChrome } from "@matrix-os/ui";
 import { STUDIO_LOCAL_COMPUTER_ID, type ClientViewMode } from "@matrix-os/contracts/studio";
 import { desktopWs5Request } from "../chat/use-desktop-chat-branching";
 import { useDesktopStudioV2Chat } from "../chat/use-desktop-studio-v2-chat";
@@ -280,11 +280,17 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const computers = useMemo(() => [computer, ...localComputers, ...computersToTree(fleet, Date.now(), new Set([computerId])), ...nodeComputers], [computer, localComputers, fleet, computerId, nodeComputers]);
   // 5.1 (Figma 3060:17209, t1jb call): the master chat is reached as the first tab, never as a sidebar row.
   const masterClient = useMemo(() => (api ? createWs5ChatClient(desktopWs5Request(api)) : null), [api]);
-  // WS-5: the same rows give a master chat tab its "Matrix" title and Global | computer | project switch.
+  // Slice 2: WS-4 agents with their subagents (the sidebar's agent rows and the master chat's "Sees" count).
+  const agentsOn = isFlagOn(AGENTS_FLAG);
+  const sidebarAgents = useDesktopSidebarAgents(agentsOn);
+  // WS-5: the same rows give a master chat tab its "Matrix" title and Global | computer | project switch, and the
+  // global master its "Sees" counts from this Studio's computers, projects and (when on) agents. Electron Studio has
+  // no connectors source, so that chip is left out.
   const { rows: masterRows, chrome: masterChrome } = useMasterChatsChrome({ client: masterClient, enabled: useDesktopStudioV2Chat() === true,
     computer: { id: computerId, label: data.label },
     projectLabel: (projectId) => data.projects.find((project) => project.id === projectId || project.slug === projectId)?.name,
-    openChat: openStudioChatTab });
+    openChat: openStudioChatTab,
+    sees: { computers: computers.length, projects: data.projects.length, ...(agentsOn ? { agents: sidebarAgents.length } : {}) } });
   const mastersKey = masterRows.map((row) => `${row.chatId}\u0000${row.title}`).join("\n");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the rows' content: the hook returns a new [] while off
   const masters = useMemo(() => masterRows, [mastersKey]);
@@ -310,8 +316,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // Herdr presence per terminal tab: agent mark + status on the tab, in its pane header, and on its sidebar row (95.14).
   const eventTabs = useTerminalAgentEvents((state) => state.tabs);
   const presenceOf = useCallback((sessionName: string | undefined) => terminalPresence(sessionName, data.namedSessions, localFacts, eventTabs), [data.namedSessions, localFacts, eventTabs]);
-  // Slice 2: WS-4 agents with their subagents, split Studio tabs with their panes, and the read-only Herdr group.
-  const sidebarAgents = useDesktopSidebarAgents(isFlagOn(AGENTS_FLAG));
+  // Slice 2: split Studio tabs with their panes, and the read-only Herdr group.
   const sidebarSplits = useDesktopSidebarSplits();
   const sidebarHerdr = useDesktopSidebarHerdr(data.connected ? computerId : null);
   // Hamed 16:2x: each computer's device name feeds its default name: this device's host name (until main answers, its
@@ -406,6 +411,11 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   );
   // The active context carries the active tab's project too (the right panel's identity), for L7.1 New folder (WS-9).
   const activeProject = panelContext.project ?? null;
+  // 5.1: "Open Matrix chat" and one palette entry per scope (Global, this computer, the active tab's project on this
+  // computer), plus New… › Matrix chat.
+  const masterProjectRef = scope.computerId === computerId && activeProject ? activeProject.id ?? activeProject.slug : null;
+  const masterProjectName = masterProjectRef ? data.projects.find((project) => project.id === masterProjectRef || project.slug === masterProjectRef)?.name ?? masterProjectRef : null;
+  useMasterChatCommands(masterChrome, masterProjectRef && masterProjectName ? { id: masterProjectRef, label: masterProjectName } : null);
   // The status bar's branch (Figma section 89): the active terminal's own branch, else its project's default branch.
   const activeSessionName = activeTabEntry?.sessionName ?? null;
   const activeSession = activeSessionName ? data.namedSessions.find((session) => session.name === activeSessionName) : undefined;

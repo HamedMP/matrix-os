@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import { MasterChatsChromeProvider, OnboardingChatSlot, useMasterChatsChrome } from "@matrix-os/ui";
+import { MasterChatsChromeProvider, OnboardingChatSlot, useMasterChatCommands, useMasterChatsChrome } from "@matrix-os/ui";
 import { webWs5ChatClient } from "@/components/chat/web-ws5-chat-client";
 import { useWebMasterChatFirst } from "./web-master-chat";
 import { webRailSessionFallback } from "./web-rail-fallback";
@@ -145,11 +145,17 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const nodeComputers = useComputeNodeComputers({ enabled: shellFlagLookup(COMPUTE_NODES_FLAG) });
   const computers = useMemo(() => [computer, ...nodeComputers], [computer, nodeComputers]);
   // 5.1 (Figma 3060:17209, t1jb call): the master chat is reached as the first tab, never as a sidebar row.
-  // WS-5: the same rows give a master chat tab its "Matrix" title and Global | computer | project switch.
+  // Slice 2: WS-4 agents with their subagents (the sidebar's agent rows and the master chat's "Sees" count).
+  const agentsOn = shellFlagLookup(AGENTS_FLAG);
+  const sidebarAgents = useWebSidebarAgents(agentsOn, COMPUTER_ID);
+  // WS-5: the same rows give a master chat tab its "Matrix" title and Global | computer | project switch, and the
+  // global master its "Sees" counts from this Studio's computers, projects and (when on) agents. Web Studio has no
+  // connectors source, so that chip is left out.
   const { rows: masterRows, chrome: masterChrome } = useMasterChatsChrome({ client: webWs5ChatClient(), enabled: useWebStudioV2Chat() === true,
     computer: { id: COMPUTER_ID, label: COMPUTER_LABEL },
     projectLabel: (projectId) => terminals.projects.find((project) => project.id === projectId || project.slug === projectId)?.name,
-    openChat: (chatId) => studioHost.host.openTab({ kind: "chat", computerId: COMPUTER_ID, chatId }) });
+    openChat: (chatId) => studioHost.host.openTab({ kind: "chat", computerId: COMPUTER_ID, chatId }),
+    sees: { computers: computers.length, projects: terminals.projects.length, ...(agentsOn ? { agents: sidebarAgents.length } : {}) } });
   const mastersKey = masterRows.map((row) => `${row.chatId}\u0000${row.title}`).join("\n");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the rows' content: the hook returns a new [] while off
   const masters = useMemo(() => masterRows, [mastersKey]);
@@ -163,9 +169,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const patchSidebarConfig = useCallback((patch: Record<string, unknown>) => {
     void patchSidebar(patch).then((result) => { if (!result.ok) console.warn("[studio] sidebar config not saved", result.reason); });
   }, [patchSidebar]);
-  // Slice 2: WS-4 agents with their subagents, split Terminal tabs with their panes, the read-only Herdr group, and
-  // each row's live process (presence).
-  const sidebarAgents = useWebSidebarAgents(shellFlagLookup(AGENTS_FLAG), COMPUTER_ID);
+  // Slice 2: split Terminal tabs with their panes, the read-only Herdr group, and each row's live process (presence).
   const sidebarSplits = useWebSidebarSplits();
   const sidebarHerdr = useWebSidebarHerdr();
   const sidebarComputers = useMemo(() => {
@@ -304,6 +308,11 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // The active context carries the active tab's project too (the right panel's identity), for actions outside the
   // panel such as L7.1 New folder (WS-9).
   const activeProject = panelContext?.project ?? null;
+  // 5.1: "Open Matrix chat" and one palette entry per scope (Global, this computer, the active tab's project), plus
+  // New… › Matrix chat.
+  const masterProjectRef = activeProject ? activeProject.id ?? activeProject.slug : null;
+  const masterProjectName = masterProjectRef ? terminals.projects.find((project) => project.id === masterProjectRef || project.slug === masterProjectRef)?.name ?? masterProjectRef : null;
+  useMasterChatCommands(masterChrome, masterProjectRef && masterProjectName ? { id: masterProjectRef, label: masterProjectName } : null);
   // The status bar's branch (Figma section 89): the active terminal's own branch, else its project's default branch.
   const activeSession = activePath === "__terminal__" && openedTerminal ? terminals.sessions.find((session) => session.name === openedTerminal) : undefined;
   const activeBranch = activeTabBranch({ session: activeSession, project: activeProject, projects: terminals.projects });

@@ -3,7 +3,7 @@ import React from "react";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { BotInteraction, CanonicalChatSummary, RoutineChatOriginView } from "@matrix-os/contracts";
-import type { ChatAgentClient } from "@matrix-os/ui";
+import { MasterChatsChromeProvider, type ChatAgentClient } from "@matrix-os/ui";
 import type { ConversationTurnPresentation } from "../../desktop/src/renderer/src/components/conversation/presentation";
 import { SourceChatRoutines } from "../../desktop/src/renderer/src/features/chat/SourceChatRoutines";
 
@@ -75,4 +75,20 @@ it("shows a current Schedules edit review after the transcript instead of beside
   const edit = await screen.findByRole("region", { name: "Update schedule Morning brief" });
   expect(screen.getByText("Your scheduled brief").compareDocumentPosition(edit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.getByRole("button", { name: "Review in browser" })).toBeTruthy();
+});
+
+// Figma 5.1: the global master chat's thread starts with "Sees" and the host's counts; another chat has none.
+// Fault: the row was missing from the Electron thread, or shown on an ordinary chat.
+it("heads the global master chat's thread with the Sees row, and no other chat's", async () => {
+  const value = { rows: [{ chatId: chat.id, scope: "global" as const, title: "Matrix · global", scopeLabel: "Master chat · sees every computer and project" }],
+    sees: { computers: 2, projects: 3 }, openScope: vi.fn() };
+  const routineOrigin = { get: vi.fn().mockResolvedValue({ sourceChatId: chat.id, pending: [], deliveries: [], hasMore: false, deliveryPending: false }), resolve: vi.fn() };
+  const client = { bots: { routineOrigin } } as unknown as ChatAgentClient;
+  const view = render(<MasterChatsChromeProvider value={value}><SourceChatRoutines client={client} chat={chat} ordinary revision={0} turns={[proposal]} callbacks={{ copyText: vi.fn() }} /></MasterChatsChromeProvider>);
+  const sees = screen.getByRole("group", { name: "Master chat sees" });
+  expect(sees.textContent).toBe("Sees2 computers3 projects");
+  expect(sees.closest("[role='log']")).toBeTruthy();
+  expect(sees.compareDocumentPosition(screen.getByText("Schedule a morning brief")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  view.rerender(<MasterChatsChromeProvider value={value}><SourceChatRoutines client={client} chat={{ ...chat, id: "chat_other" }} ordinary revision={0} turns={[proposal]} callbacks={{ copyText: vi.fn() }} /></MasterChatsChromeProvider>);
+  expect(screen.queryByRole("group", { name: "Master chat sees" })).toBeNull();
 });
