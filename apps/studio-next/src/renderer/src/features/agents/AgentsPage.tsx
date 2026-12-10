@@ -17,6 +17,7 @@ import type { GroupBy } from "./running-model";
 import { useAgentsView, type AgentsTab } from "./store";
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+let mountedPages = 0;
 
 /**
  * Agents (3c.1 `3039:4549`, 85.1 `3315:280850`, section 90): a full page with Back to app, group-by and
@@ -34,6 +35,13 @@ export function AgentsPage() {
   // The Agents page owns the whole main card (Figma 3c.1: no sidebar); leaving through the rail restores it.
   useLayoutEffect(() => {
     useWorkspace.setState({ sidebarOpen: false });
+    mountedPages += 1;
+    return () => {
+      mountedPages -= 1;
+      // Send to several (3c.6) is a mode of this visit: leaving Agents ends it. Checked after the commit so
+      // StrictMode's test remount (and the palette command that opens the page in that mode) keep it.
+      queueMicrotask(() => { if (mountedPages === 0) useAgentsView.getState().setSelecting(false); });
+    };
   }, []);
 
   const needs = chipCounts(activity.entries.map((entry) => entry.item)).all;
