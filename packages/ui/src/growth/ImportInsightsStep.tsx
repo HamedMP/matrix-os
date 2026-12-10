@@ -38,7 +38,11 @@ interface ImportInsightsStepProps {
 type ReviewState = { kind: "loading" } | { kind: "error" } | { kind: "ready"; review: ImportInsightsReview };
 
 export function ImportInsightsStep(props: ImportInsightsStepProps) {
-  return <ImportJobReview key={props.jobId} {...props} />;
+  return (
+    <div className="ph-no-capture">
+      <ImportJobReview key={props.jobId} {...props} />
+    </div>
+  );
 }
 
 function ImportJobReview({ jobId, client, onContinue }: ImportInsightsStepProps) {
@@ -112,7 +116,7 @@ function ReviewChoices({ review, client, jobId, onContinue }: ImportInsightsStep
 
   return (
     <div className="growth-insights-grid">
-      <section className="growth-insights-panel" aria-labelledby={titleId}>
+      <section className="growth-insights-panel growth-insights-learned" aria-labelledby={titleId}>
         <h2 id={titleId}>Here’s what I learned from {review.chatCount.toLocaleString("en-US")} chats</h2>
         <ul className="growth-insights-facts">
           {facts.map(fact => (
