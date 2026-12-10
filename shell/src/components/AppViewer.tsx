@@ -472,6 +472,8 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
         if (!cancelled) {
           setIframeHtml(injectBridgeIntoAppHtml(
             html, appName, readCurrentTheme(), baseHref, readCurrentDesign(), participant ?? ownerParticipant,
+            // A legacy page's scripts and styles come from /files/, which answers no credentialed CORS request.
+            source.kind === "page" ? "plain" : "credentialed",
           ));
         }
       })

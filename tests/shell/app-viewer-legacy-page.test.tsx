@@ -63,6 +63,39 @@ describe("AppViewer legacy file apps", () => {
     expect(srcdoc).toContain(`<base href="${window.location.origin}/files/apps/">`);
   });
 
+  // Outcome: a legacy page still gets the script and the stylesheet it links.
+  // Fault (ENG-764 Codex r9 P2-1): the srcdoc path marked every linked script and stylesheet
+  // crossorigin="use-credentials", as it does for runtime apps. That turns the load into a CORS
+  // request from the frame's null origin, and /files/ gives no credentialed CORS answer in
+  // production (access-middleware.ts: only the local-development bypass allows origin "null"), so
+  // the browser dropped both and the page opened bare.
+  it("keeps the page's linked script and stylesheet as ordinary loads, next to the page", async () => {
+    const linked = '<!doctype html><html><head><title>Todo</title><link rel="stylesheet" href="todo.css"><script src="todo.js"></script><script defer src="lib/store.js"></script></head><body><ul id="list"></ul></body></html>';
+    answer = () => inert(linked, true);
+    const { container } = render(<AppViewer path="projects/todo/index.html" />);
+    await waitFor(() => expect(frame(container).getAttribute("srcdoc")).toBeTruthy());
+    const page = new DOMParser().parseFromString(frame(container).getAttribute("srcdoc")!, "text/html");
+    expect(page.querySelector("base")?.getAttribute("href")).toBe(`${window.location.origin}/files/projects/todo/`);
+    const assets = [...page.querySelectorAll("script[src], link[rel=stylesheet]")].map(node => ({
+      url: node.getAttribute("src") ?? node.getAttribute("href"), crossorigin: node.getAttribute("crossorigin"),
+    }));
+    expect(assets).toEqual([
+      { url: "todo.css", crossorigin: null },
+      { url: "todo.js", crossorigin: null },
+      { url: "lib/store.js", crossorigin: null },
+    ]);
+    // The bridge is still there, ahead of the page's own scripts.
+    expect(frame(container).getAttribute("srcdoc")).toContain("window.MatrixOS");
+  });
+
+  it("a runtime app's assets keep their credentialed loads (its /apps/ route answers them)", async () => {
+    answer = () => new Response('<!doctype html><html><head><script type="module" src="./assets/app.js"></script><link rel="stylesheet" href="./assets/app.css"></head><body></body></html>', { headers: { "content-type": "text/html" } });
+    const { container } = render(<AppViewer path="apps/notes" />);
+    await waitFor(() => expect(frame(container).getAttribute("srcdoc")).toBeTruthy());
+    const page = new DOMParser().parseFromString(frame(container).getAttribute("srcdoc")!, "text/html");
+    expect([...page.querySelectorAll("script[src], link[rel=stylesheet]")].map(node => node.getAttribute("crossorigin"))).toEqual(["use-credentials", "use-credentials"]);
+  });
+
   it("does not run a page the gateway does not mark as the owner's own (Matrix Store code), or one it refuses", async () => {
     for (const refused of [() => inert(PAGE, false), () => new Response("Removed from the Matrix Store for safety.", { status: 403 })]) {
       answer = refused;

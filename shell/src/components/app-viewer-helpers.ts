@@ -112,6 +112,15 @@ export function injectBridgeIntoAppHtml(
   baseHref: string,
   design?: string,
   participant?: CollaborationParticipant | null,
+  /**
+   * How the document's linked scripts and stylesheets load from the sandboxed (null-origin) frame.
+   * - `credentialed` (runtime apps): marked crossorigin="use-credentials", so the app-session
+   *   cookie goes with them; /apps/<slug>/ answers those CORS requests.
+   * - `plain` (a legacy page read from /files/): left as the page wrote them. /files/ gives no
+   *   credentialed CORS answer, so a marked script or stylesheet would be dropped by the browser;
+   *   an ordinary classic script or stylesheet load needs none.
+   */
+  assets: "credentialed" | "plain" = "credentialed",
 ): string {
   const bridgeScript = buildBridgeScript(appName, themeVars, design, participant)
     + `\n;if(window.MatrixOS&&window.MatrixOS.db){useDb=true;}if(typeof loadData==="function"){loadData();}\n`;
@@ -122,7 +131,7 @@ export function injectBridgeIntoAppHtml(
     `<script>${bridgeScript}</script>`,
   ].join("");
 
-  const rewritten = withCredentialedAssets(html);
+  const rewritten = assets === "credentialed" ? withCredentialedAssets(html) : html;
 
   if (/<head[^>]*>/i.test(rewritten)) {
     return rewritten.replace(/<head([^>]*)>/i, `<head$1>${injection}`);
