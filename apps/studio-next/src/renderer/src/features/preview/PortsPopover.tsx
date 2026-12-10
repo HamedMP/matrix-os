@@ -49,7 +49,7 @@ export function PortsPopover({ anchor, open, onClose }: { anchor: { readonly cur
     onClose();
   };
   return (
-    <Popover anchor={anchor} open={open} onClose={onClose} side="top" align="end" width={264} label="Ports">
+    <Popover anchor={anchor} open={open} onClose={onClose} side="top" align="end" width={360} label="Ports">
       <div className="flex items-center justify-between px-2 pt-1.5 pb-1">
         <span className="type-small-medium text-text-primary">Ports</span>
         <span className="type-caption text-text-faint">on {label}</span>
