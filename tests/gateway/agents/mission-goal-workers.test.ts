@@ -60,7 +60,8 @@ it("counts every active program goal on the authorized gateways, even past the v
   expect(list.program?.agentCount).toBe(64);
   expect(read.mock.calls.map(([q]) => q.operation === "agents.goals.list" ? q.goalIds.length : 0).sort((a,b) => a-b)).toEqual([1, 1, 100, 100]);
   const detail = await board.getGoal(OWNER, first.id, full, options);
-  expect(detail.goal.agentCount).toBe(62);
+  expect(detail.goal).toMatchObject({ agentCount: 62, subtitle: "1 agent · primary, preview" });
+  expect(list.goals[0]?.subtitle).toBe("1 agent · primary, preview");
   expect(detail.children).toHaveLength(50);
   expect(new Set(detail.children.map(child => child.runtimeSlot))).toEqual(new Set(["primary", "preview"]));
   read.mockClear();
@@ -81,6 +82,45 @@ it("counts every active program goal on the authorized gateways, even past the v
   await expect(board.getGoal(OWNER, first.id, full, options)).rejects.toMatchObject({ code: "unavailable" });
 });
 
+
+it("refuses a local program total when a permitted sibling is required by a goal beyond the first page", async () => {
+  const db = main.db.withTables<MissionDatabase>();
+  const board = createBoardService({ db, fleet: localFleetSource("same-handle") });
+  const plan: BoardGoalCreateRequest = { clientRequestId: randomUUID(), title: "Older goal", computerIds: ["primary", "preview"],
+    agentMix: [{ harness: "claude", count: 1 }], needsYouRouting: "inbox", stopAt: { budgetMinor: null, maxHours: 1 } };
+  const older = await board.createGoal(OWNER, plan, inventory);
+  await board.createGoal(OWNER, { ...plan, clientRequestId: randomUUID(), title: "Visible goal", computerIds: ["primary"] }, inventory);
+  await db.updateTable("mission_goals").set({ updated_at: new Date(0) }).where("id", "=", older.id).execute();
+  await expect(board.listGoals(OWNER, { limit: 1 }, async () => inventory)).rejects.toMatchObject({ code: "unavailable" });
+});
+
+it("checks planned sibling slots even for a detail with a reported subtitle and no local workers", async () => {
+  const db = main.db.withTables<MissionDatabase>();
+  const board = createBoardService({ db, fleet: localFleetSource("same-handle") });
+  const goal = await board.createGoal(OWNER, { clientRequestId: randomUUID(), title: "Remote", computerIds: ["preview"],
+    agentMix: [{ harness: "codex", count: 1 }], needsYouRouting: "inbox", stopAt: { budgetMinor: null, maxHours: 1 } }, inventory);
+  await db.updateTable("mission_goals").set({ subtitle: "Release team" }).where("id", "=", goal.id).execute();
+  await expect(board.getGoal(OWNER, goal.id, async () => inventory)).rejects.toMatchObject({ code: "unavailable" });
+  expect(await board.getGoal(OWNER, goal.id, async () => [])).toMatchObject({ children: [], goal: { agentCount: 0 } });
+});
+
+it("keeps measured local counts when the other permitted slot is outside the plan and in configured local QA", async () => {
+  const db = main.db.withTables<MissionDatabase>();
+  const board = createBoardService({ db, fleet: localFleetSource("same-handle") });
+  const goal = await board.createGoal(OWNER, { clientRequestId: randomUUID(), title: "Local", computerIds: ["primary"],
+    agentMix: [{ harness: "codex", count: 1 }], needsYouRouting: "inbox", stopAt: { budgetMinor: null, maxHours: 1 } }, inventory);
+  await sql`INSERT INTO agent_nodes (id,owner_id,computer_id,workspace_id,tab_id,incarnation,name,labels,harness,
+    placement,focus,pin_side,lifetime,keep,state,created_by,depth,revision,last_progress_at,created_at)
+    VALUES ('local-worker', ${OWNER}, 'same-handle', 'ws', 't', '1', 'Worker', jsonb_build_object('goal', ${goal.id}::text),
+    'codex','tab',false,false,'outlive',true,'live','user',0,1,now(),now())`.execute(db);
+  for (const placements of [inventory, "local"] as const) {
+    expect(await board.listGoals(OWNER, {}, async () => placements)).toMatchObject({ program: { agentCount: 1 }, goals: [{ agentCount: 1 }] });
+    expect(await board.getGoal(OWNER, goal.id, async () => placements)).toMatchObject({
+      goal: { agentCount: 1 }, children: [{ nodeId: "local-worker" }],
+    });
+  }
+  expect(await board.listGoals(OWNER, {}, async () => [])).toMatchObject({ program: { agentCount: 0 }, goals: [{ agentCount: 0 }] });
+});
 
 it("aborts one overdue read without returning a successful partial count", async () => {
   const board = createBoardService({ db: main.db.withTables<MissionDatabase>(), fleet: localFleetSource("same-handle") });

@@ -1,6 +1,6 @@
 import { createJobComputerService } from "./job-computers.js";
 import { distributedGoalCounts, distributedGoalDetail, withinWorkerDeadline, type ActiveWorkerReads, type BoardWorkerReads } from "./distributed-goal-workers.js";
-import { goalWorkerCount, goalWorkerCounts, localWorkerComputer, readGoalWorkers } from "./goal-workers.js";
+import { createGoalWorkerTarget, goalWorkerCount, goalWorkerCounts, localWorkerComputer, readGoalWorkers } from "./goal-workers.js";
 import { createBoardProgram, listBoardPrograms, programGoalSpec, resolveBoardProgram } from "./board-program.js";
 import { boardComputers, type BoardPlacements } from "./placement-inventory.js";
 import type { WorkComputerProvisioner } from "@matrix-os/contracts/work-computers";
@@ -142,15 +142,18 @@ export interface BoardServiceDeps {
   now?: () => Date;
 }
 
+type GoalWorkerScope = { placements?: BoardPlacements; workers?: ActiveWorkerReads };
+type ResolveGoalWorkerScope = () => Promise<GoalWorkerScope>;
+
 export function createBoardService(deps: BoardServiceDeps) {
   const { db } = deps;
   const now = deps.now ?? (() => new Date());
   const jobs = createJobComputerService(db, now, deps.provisioner, deps.pricer);
   const slots = deps.heavySlots ?? DEFAULT_HEAVY_SLOTS;
 
-  async function goalComputers(ownerId: string, readPlacements?: () => Promise<BoardPlacements>) {
+  async function goalComputers(ownerId: string, placements?: BoardPlacements) {
     try {
-      return await boardComputers(ownerId, deps.fleet, await readPlacements?.());
+      return await boardComputers(ownerId, deps.fleet, placements);
     } catch (error) {
       // Computer labels are optional. The stored plan still supplies the target count.
       console.warn("[agents] Board computer labels unavailable", error instanceof Error ? error.name : "unknown");
@@ -158,10 +161,20 @@ export function createBoardService(deps: BoardServiceDeps) {
     }
   }
 
-  async function workerPlacements(read?: () => Promise<BoardPlacements>) {
-    const result = await read?.();
-    if (!result || result === "local") throw new AgentsError("unavailable");
-    return result;
+  function withGoalWorkerScope<T>(ownerId: string, readPlacements: (() => Promise<BoardPlacements>) | undefined,
+    remote: BoardWorkerReads | undefined, run: (resolve: ResolveGoalWorkerScope) => Promise<T>): Promise<T> {
+    let source = remote;
+    if (!source && readPlacements) {
+      // The local database can answer only for this exact slot, even if a sibling shares its handle.
+      const target = deps.fleet.local && createGoalWorkerTarget(db, { ownerId, ...deps.fleet.local });
+      source = { read: async (query, signal) => target ? target(ownerId, query, signal) : { status: "unavailable" } };
+    }
+    return withinWorkerDeadline(source, workers => run(async () => {
+      const placements = await readPlacements?.();
+      if (placements !== undefined && placements !== "local") return { placements, workers };
+      if (remote) throw new AgentsError("unavailable");
+      return { placements };
+    }));
   }
 
   async function goalRow(ownerId: string, goalId: string) {
@@ -182,10 +195,11 @@ export function createBoardService(deps: BoardServiceDeps) {
     });
   }
 
-  async function listGoals(ownerId: string, input: GoalsListRequest, readPlacements?: () => Promise<BoardPlacements>, workerReads?: ActiveWorkerReads): Promise<GoalsListResponse> {
-    const permitted = workerReads ? await workerPlacements(readPlacements) : undefined;
-    const computers = permitted ? await boardComputers(ownerId, deps.fleet, permitted) : await goalComputers(ownerId, readPlacements);
-    const local = localWorkerComputer(deps.fleet, computers, Boolean(readPlacements));
+  async function listGoals(ownerId: string, input: GoalsListRequest, scope: GoalWorkerScope): Promise<GoalsListResponse> {
+    const { placements, workers: workerReads } = scope;
+    const permitted = placements === "local" ? undefined : placements;
+    const computers = permitted ? await boardComputers(ownerId, deps.fleet, permitted) : await goalComputers(ownerId, placements);
+    const local = localWorkerComputer(deps.fleet, computers, placements !== undefined);
     const programs = await listBoardPrograms(db, ownerId, local, input.programId);
     const programId = input.programId ?? programs[0]?.program_id;
     if (!programId) return { programs: [], program: null, goals: [], nextCursor: null };
@@ -234,17 +248,18 @@ export function createBoardService(deps: BoardServiceDeps) {
     };
   }
 
-  async function getGoal(ownerId: string, goalId: string, readPlacements?: () => Promise<BoardPlacements>, workerReads?: ActiveWorkerReads): Promise<GoalDetail> {
+  async function getGoal(ownerId: string, goalId: string, resolve: ResolveGoalWorkerScope): Promise<GoalDetail> {
     const row = await goalRow(ownerId, goalId);
-    // A reported subtitle needs inventory only if the drawer has a worker to identify.
-    const needsComputer = row.create_plan && (!row.subtitle || await db.selectFrom("agent_nodes").select("id")
+    const { placements, workers: workerReads } = row.create_plan ? await resolve() : {};
+    const permitted = placements === "local" ? undefined : placements;
+    // Without an authoritative inventory, a reported subtitle needs a label only for a local worker.
+    const needsComputer = row.create_plan && !permitted && (!row.subtitle || await db.selectFrom("agent_nodes").select("id")
       .where("owner_id", "=", ownerId).where("archived_at", "is", null).where("deleted_at", "is", null)
       .where("state", "!=", "removed").where(sql<boolean>`labels->>'goal' = ${goalId}`).limit(1).executeTakeFirst());
-    const permitted = row.create_plan && workerReads ? await workerPlacements(readPlacements) : undefined;
     const computers = permitted ? await boardComputers(ownerId, deps.fleet, permitted)
-      : needsComputer ? await goalComputers(ownerId, readPlacements) : [];
+      : needsComputer ? await goalComputers(ownerId, placements) : [];
     const workers = permitted && workerReads ? await distributedGoalDetail(goalId, row.create_plan, permitted, workerReads)
-      : row.create_plan ? await readGoalWorkers(db, ownerId, goalId, localWorkerComputer(deps.fleet, computers, Boolean(readPlacements))) : null;
+      : row.create_plan ? await readGoalWorkers(db, ownerId, goalId, localWorkerComputer(deps.fleet, computers, placements !== undefined)) : null;
     const goal = toSummary({ ...row, agent_count: workers?.count ?? row.agent_count }, now(), computers);
     const stall = row.stall as GoalDetail["stall"];
     return {
@@ -303,11 +318,11 @@ export function createBoardService(deps: BoardServiceDeps) {
     },
 
     async listGoals(ownerId: string, input: GoalsListRequest, readPlacements?: () => Promise<BoardPlacements>, workerReads?: BoardWorkerReads): Promise<GoalsListResponse> {
-      return withinWorkerDeadline(workerReads, active => listGoals(ownerId, input, readPlacements, active));
+      return withGoalWorkerScope(ownerId, readPlacements, workerReads, async resolve => listGoals(ownerId, input, await resolve()));
     },
 
     async getGoal(ownerId: string, goalId: string, readPlacements?: () => Promise<BoardPlacements>, workerReads?: BoardWorkerReads): Promise<GoalDetail> {
-      return withinWorkerDeadline(workerReads, active => getGoal(ownerId, goalId, readPlacements, active));
+      return withGoalWorkerScope(ownerId, readPlacements, workerReads, resolve => getGoal(ownerId, goalId, resolve));
     },
 
     async fleet(ownerId: string, placements?: BoardPlacements): Promise<FleetSnapshot> {
