@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useState, type CSSProperties } from "react";
-import { summarizeRemovals, type RunSharePreview, type RunSharePublished } from "@matrix-os/contracts/growth";
+import { MatrixClientError, type MatrixClient } from "@matrix-os/client";
+import { summarizeRemovals, type RunShareReview, type RunSharePublished } from "@matrix-os/contracts/growth";
 import { Button } from "../Button.js";
 import { Dialog } from "../Dialog.js";
-import { GrowthClientError, type GatewayGrowthClient } from "./growth-client.js";
 
 /**
  * Share review (spec 2793 R-SHR-2; L9.1 dialog pattern until the review frame
@@ -13,17 +13,17 @@ import { GrowthClientError, type GatewayGrowthClient } from "./growth-client.js"
  * not optimistic. After publishing: the link, Copy, and Revoke.
  */
 export interface RunShareDialogProps {
-  client: Pick<GatewayGrowthClient, "previewRunShare" | "publishRunShare" | "revokeRunShare">;
+  client: Pick<MatrixClient["growth"]["runShares"], "preview" | "publish" | "revoke">;
   runRef: string;
   onClose: () => void;
 }
 
 type Phase =
   | { kind: "loading" }
-  | { kind: "review"; preview: RunSharePreview }
-  | { kind: "published"; published: RunSharePublished }
+  | { kind: "review"; preview: RunShareReview }
+  | { kind: "published"; published: RunSharePublished; error?: string }
   | { kind: "revoked" }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: string; reviewAgain: boolean };
 
 const styles = {
   title: { margin: 0, fontSize: "1rem", fontWeight: 600 },
@@ -47,10 +47,26 @@ function keyedSteps(steps: readonly string[]): Array<{ key: string; text: string
   });
 }
 
-function errorMessage(error: unknown): string {
-  if (error instanceof GrowthClientError && error.code === "forbidden") return "This run can't be shared: it includes private Google data or you have 50 active shares.";
-  if (error instanceof GrowthClientError && error.code === "not_found") return "This run isn't available to share anymore.";
-  return "Couldn't prepare the share. Try again.";
+function reviewError(error: unknown, publishing: boolean): Extract<Phase, { kind: "error" }> {
+  const code = error instanceof MatrixClientError ? error.code : "unavailable";
+  if (code === "denied") {
+    return {
+      kind: "error", reviewAgain: false,
+      message: publishing
+        ? "Couldn't publish this page. Check your active links in Shared links."
+        : "This run can’t be shared. Runs with private Google data are blocked.",
+    };
+  }
+  if (publishing && (code === "conflict" || code === "not_found")) {
+    return { kind: "error", message: "This review changed or expired. Review the latest snapshot before publishing.", reviewAgain: true };
+  }
+  if (code === "not_found") {
+    return { kind: "error", message: "This run isn't available to share anymore.", reviewAgain: false };
+  }
+  return {
+    kind: "error", reviewAgain: true,
+    message: publishing ? "Couldn't confirm publication. Check Shared links before trying again." : "Couldn't prepare the share.",
+  };
 }
 
 function PublishedRunShare({ url, revoking, onRevoke }: { url: string; revoking: boolean; onRevoke: () => void }) {
@@ -109,23 +125,33 @@ export function RunShareDialog({ client, runRef, onClose }: RunShareDialogProps)
   const [removed, setRemoved] = useState<ReadonlySet<number>>(() => new Set());
   const [showName, setShowName] = useState(false);
   const [pending, setPending] = useState(false);
+  const [reviewAttempt, setReviewAttempt] = useState(0);
 
   useEffect(() => {
-    let cancelled = false;
-    client.previewRunShare({ runRef })
-      .then((preview) => { if (!cancelled) setPhase({ kind: "review", preview }); })
-      .catch((error: unknown) => { if (!cancelled) setPhase({ kind: "error", message: errorMessage(error) }); });
-    return () => { cancelled = true; };
-  }, [client, runRef]);
+    const controller = new AbortController();
+    void client.preview({ runRef }, { signal: controller.signal }).then(
+      (preview) => { if (!controller.signal.aborted) setPhase({ kind: "review", preview }); },
+      (error: unknown) => { if (!controller.signal.aborted) setPhase(reviewError(error, false)); },
+    );
+    return () => controller.abort();
+  }, [client, runRef, reviewAttempt]);
+
+  function reviewAgain() {
+    setPhase({ kind: "loading" });
+    setRemoved(new Set());
+    setShowName(false);
+    setReviewAttempt((attempt) => attempt + 1);
+  }
 
   async function publish() {
-    if (pending) return;
+    if (pending || phase.kind !== "review" || phase.preview.runRef !== runRef) return;
     setPending(true);
     try {
-      const published = await client.publishRunShare({ runRef, removeSteps: [...removed].sort((a, b) => a - b), showName });
+      const { reviewId } = phase.preview;
+      const published = await client.publish({ runRef, reviewId, removeSteps: [...removed].sort((a, b) => a - b), showName });
       setPhase({ kind: "published", published });
     } catch (error: unknown) {
-      setPhase({ kind: "error", message: errorMessage(error) });
+      setPhase(reviewError(error, true));
     } finally {
       setPending(false);
     }
@@ -134,11 +160,11 @@ export function RunShareDialog({ client, runRef, onClose }: RunShareDialogProps)
   async function revoke(id: string) {
     setPending(true);
     try {
-      await client.revokeRunShare({ id });
+      await client.revoke({ id });
       setPhase({ kind: "revoked" });
     } catch (error: unknown) {
-      void error;
-      setPhase({ kind: "error", message: "Couldn't remove the page. Try again." });
+      console.warn("[growth] revoke failed", error instanceof Error ? error.name : "unknown");
+      setPhase((current) => current.kind === "published" ? { ...current, error: "Couldn't remove the page. Try again." } : current);
     } finally {
       setPending(false);
     }
@@ -149,7 +175,12 @@ export function RunShareDialog({ client, runRef, onClose }: RunShareDialogProps)
       <div data-testid="growth-run-share-dialog">
         <h2 style={styles.title}>Share what it did</h2>
         {phase.kind === "loading" ? <p style={styles.summary}>Removing private details…</p> : null}
-        {phase.kind === "error" ? <p role="alert" style={styles.error}>{phase.message}</p> : null}
+        {phase.kind === "error" ? (
+          <>
+            <p role="alert" style={styles.error}>{phase.message}</p>
+            {phase.reviewAgain ? <Button variant="secondary" onClick={reviewAgain}>Review again</Button> : null}
+          </>
+        ) : null}
         {phase.kind === "review" ? (
           <>
             <p style={styles.summary}>Removed before anyone sees it: {summarizeRemovals(phase.preview.snapshot.removals)}</p>
@@ -192,7 +223,10 @@ export function RunShareDialog({ client, runRef, onClose }: RunShareDialogProps)
           </>
         ) : null}
         {phase.kind === "published" && (
-          <PublishedRunShare url={phase.published.url} revoking={pending} onRevoke={() => { void revoke(phase.published.id); }} />
+          <>
+            <PublishedRunShare url={phase.published.url} revoking={pending} onRevoke={() => { void revoke(phase.published.id); }} />
+            {phase.error ? <p role="alert" style={styles.error}>{phase.error}</p> : null}
+          </>
         )}
         {phase.kind === "revoked" ? <p style={styles.summary}>The page is gone. Its link now shows "not available".</p> : null}
       </div>

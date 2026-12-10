@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { HarnessIdSchema } from "#growth/milestones";
+import { HarnessIdSchema, RunRefSchema } from "#growth/milestones";
 import { ShareLinkSchema } from "#team-org";
 
 /**
@@ -64,8 +64,10 @@ export const RunShareSnapshotSchema = z.strictObject({
 export type RunShareSnapshot = z.infer<typeof RunShareSnapshotSchema>;
 
 /** What the owner reviews: the scrubbed snapshot; nothing is published yet. */
-export const RunSharePreviewSchema = z.strictObject({ runRef: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), snapshot: RunShareSnapshotSchema });
+export const RunSharePreviewSchema = z.strictObject({ runRef: RunRefSchema, snapshot: RunShareSnapshotSchema });
 export type RunSharePreview = z.infer<typeof RunSharePreviewSchema>;
+export const RunShareReviewSchema = RunSharePreviewSchema.extend({ reviewId: z.uuid() });
+export type RunShareReview = z.infer<typeof RunShareReviewSchema>;
 
 /** The owner may only remove steps; editing text is not offered (scrubbed text stays scrubbed). */
 export const RunSharePublishRequestSchema = z.strictObject({
@@ -73,6 +75,7 @@ export const RunSharePublishRequestSchema = z.strictObject({
   showName: z.boolean(),
 });
 export type RunSharePublishRequest = z.infer<typeof RunSharePublishRequestSchema>;
+export const RunShareReviewedPublishSchema = RunSharePublishRequestSchema.extend({ runRef: RunRefSchema, reviewId: z.uuid() });
 
 /** Gateway → platform (runtime bearer, ≤ 80 KiB). */
 export const RunShareStoreRequestSchema = z.strictObject({

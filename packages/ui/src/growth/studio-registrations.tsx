@@ -40,9 +40,9 @@ export function registerGrowthStudioSurfaces(
 
   function useCelebrationContent() {
     const [sharing, setSharing] = useState<string | null>(null);
-    const celebration = useActivationCelebration({ client: gatewayGrowth, onShare: setSharing });
-    if (sharing) {
-      return <RunShareDialog client={gatewayGrowth} runRef={sharing} onClose={() => setSharing(null)} />;
+    const celebration = useActivationCelebration({ client: gatewayGrowth, ...(runLinks ? { onShare: setSharing } : {}) });
+    if (sharing && runLinks) {
+      return <RunShareDialog key={sharing} client={runLinks} runRef={sharing} onClose={() => setSharing(null)} />;
     }
     return celebration;
   }

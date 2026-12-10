@@ -157,7 +157,7 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
     : c.json({ error: GROWTH_ERROR_MESSAGES.unauthorized, code: 'unauthorized' }, 401)));
 
   // C1 "Share what it did" (R-SHR-1..3).
-  registerRunShareRoutes({
+  const reviews = registerRunShareRoutes({
     app: options.app, owner, milestones, platform, terminals: options.terminals, log,
     ...(options.analytics ? { analytics: options.analytics } : {}),
     homePath: options.homePath ?? env.MATRIX_HOME ?? '/home/matrix/home',
@@ -264,7 +264,7 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
   });
 
   const stopGrowthAvailability = registerGrowthAvailability({ env, ownerIds, enabled: growthEnabled });
-  const stopRunShareOperations = registerRunShareOperations({ ownerIds, enabled: growthEnabled, platform, log });
+  const stopRunShareOperations = registerRunShareOperations({ ownerIds, enabled: growthEnabled, platform, reviews, log });
   return {
     milestones,
     creditBalanceUsd,
