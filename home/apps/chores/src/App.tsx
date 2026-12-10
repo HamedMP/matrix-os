@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import icon from "../../../system/icons/chores.png";
 import { appDb, day, errorText, findAll, num, str, type Row } from "./db";
 import { fairness, todayLocal, weekDays, type Chore, type Completion, type Swap } from "./model";
+import type { ChoreAssignment } from "./matrix-os";
 
 const CHORES = "chores";
 const COMPLETIONS = "completions";
@@ -19,20 +20,29 @@ const toSwap = (row: Row): Swap | null => (str(row.id)
   ? { id: str(row.id), choreId: str(row.chore_id), withChoreId: str(row.with_chore_id), status: row.status === "accepted" ? "accepted" : row.status === "declined" ? "declined" : "requested" }
   : null);
 
+function assignment(rows: readonly Row[], id: string): ChoreAssignment | null {
+  const row = rows.find(entry => entry.id === id);
+  return row && (row.assignee === null || typeof row.assignee === "string") ? { id, assignee: row.assignee } : null;
+}
+
 export default function App() {
   const today = useMemo(() => todayLocal(), []);
   const week = useMemo(() => weekDays(today), [today]);
-  const [chores, setChores] = useState<Chore[]>([]);
+  const [choreRows, setChoreRows] = useState<Row[]>([]);
   const [completions, setCompletions] = useState<Array<Completion & { choreId: string }>>([]);
   const [swaps, setSwaps] = useState<Swap[]>([]);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [draft, setDraft] = useState<{ name: string; assignee: string; day: number; weight: number } | null>(null);
+  const [swapAvailable, setSwapAvailable] = useState(false);
+  const [swapDraft, setSwapDraft] = useState<{ a: string; b: string } | null>(null);
+  const [decidingSwap, setDecidingSwap] = useState(false);
+  const [swapError, setSwapError] = useState("");
   const busy = useRef(false);
 
   const reload = useCallback(async () => {
     try {
       const [c, d, s] = await Promise.all([findAll(CHORES, { day: "asc" }), findAll(COMPLETIONS, { done_on: "desc" }), findAll(SWAPS)]);
-      setChores(c.map(toChore).filter((x): x is Chore => x !== null));
+      setChoreRows(c);
       setCompletions(d.map(toCompletion).filter((x): x is Completion & { choreId: string } => x !== null));
       setSwaps(s.map(toSwap).filter((x): x is Swap => x !== null));
       setState("ready");
@@ -48,6 +58,19 @@ export default function App() {
     return () => { for (const stop of stops) stop?.(); };
   }, [reload]);
 
+  useEffect(() => {
+    const db = appDb();
+    if (!db?.acceptChoreSwap || !db.personalWritesAvailable) return;
+    let active = true;
+    void db.personalWritesAvailable().then(available => {
+      if (active) setSwapAvailable(available);
+    }).catch((failure: unknown) => {
+      console.warn("[chores] swap availability check failed:", errorText(failure));
+    });
+    return () => { active = false; };
+  }, []);
+
+  const chores = useMemo(() => choreRows.map(toChore).filter((chore): chore is Chore => chore !== null), [choreRows]);
   const people = useMemo(() => [...new Set([ME, ...chores.map((c) => c.assignee)])], [chores]);
   const shares = useMemo(() => fairness(completions, today.slice(0, 7)), [completions, today]);
   const doneThisWeek = (choreId: string) => completions.some((c) => c.choreId === choreId && c.doneOn >= week[0]! && c.doneOn <= week[6]!);
@@ -79,6 +102,51 @@ export default function App() {
 
   const markDone = (chore: Chore) => void run(async () => appDb()?.insert(COMPLETIONS, { chore_id: chore.id, person: chore.assignee, done_on: today, weight: chore.weight }));
 
+  function requestSwap(event: FormEvent) {
+    event.preventDefault();
+    const db = appDb();
+    if (!swapAvailable || !db || !swapDraft?.a || !swapDraft.b || swapDraft.a === swapDraft.b) return;
+    void run(async () => {
+      await db.insert(SWAPS, { chore_id: swapDraft.a, with_chore_id: swapDraft.b, status: "requested", requested_by: ME });
+      setSwapDraft(null);
+    });
+  }
+
+  async function accept(swap: Swap) {
+    const db = appDb();
+    const submit = db?.acceptChoreSwap?.bind(db);
+    if (!swapAvailable || !submit || busy.current || swap.status !== "requested") return;
+    const chore = assignment(choreRows, swap.choreId);
+    const withChore = assignment(choreRows, swap.withChoreId);
+    if (!chore || !withChore || chore.id === withChore.id) {
+      setSwapError("These chores are unavailable. Reload the rota before trying again.");
+      return;
+    }
+    setDecidingSwap(true);
+    setSwapError("");
+    try {
+      await run(async () => {
+        try {
+          const result = await submit({ swapId: swap.id, chore, withChore });
+          if (!result.ok) {
+            setSwapError("The swap changed. Check the refreshed rota before trying again.");
+          } else if (result.outcome === "accepted") {
+            setChoreRows(current => current.map(row => {
+              const next = result.assignments.find(entry => entry.id === row.id);
+              return next ? { ...row, assignee: next.assignee } : row;
+            }));
+            setSwaps(current => current.map(entry => entry.id === result.swapId ? { ...entry, status: "accepted" } : entry));
+          }
+        } catch (failure: unknown) {
+          console.warn("[chores] swap failed:", errorText(failure));
+          setSwapError("Couldn't confirm the swap. Check the refreshed rota before trying again.");
+        }
+      });
+    } finally {
+      setDecidingSwap(false);
+    }
+  }
+
   const name = (choreId: string) => chores.find((c) => c.id === choreId)?.name ?? "a chore";
 
   return (
@@ -88,6 +156,8 @@ export default function App() {
         <h1>Chores</h1>
         <span className="bp-header__sub">{people.join(" and ")} · week of {new Date(`${week[0]}T00:00:00Z`).toLocaleString(undefined, { day: "numeric", month: "short", timeZone: "UTC" })}</span>
         <span className="bp-header__spacer" />
+        {swapAvailable && <button type="button" className="bp-btn" disabled={chores.length < 2 || decidingSwap}
+          onClick={() => setSwapDraft({ a: chores[0]?.id ?? "", b: chores[1]?.id ?? "" })}>Swap a chore</button>}
         <button type="button" className="bp-btn bp-btn--primary" onClick={() => setDraft({ name: "", assignee: ME, day: 0, weight: 1 })}>Add chore</button>
       </header>
       <div className="bp-body">
@@ -108,6 +178,18 @@ export default function App() {
               </div>
             </form>
           ) : null}
+          {swapDraft && (
+            <form className="bp-card bp-form" aria-label="Request a swap" onSubmit={requestSwap}>
+              <div className="bp-form__row">
+                <label className="bp-field">Swap<select value={swapDraft.a} onChange={(event) => setSwapDraft({ ...swapDraft, a: event.target.value })}>{chores.map(chore => <option key={chore.id} value={chore.id}>{chore.name} ({chore.assignee})</option>)}</select></label>
+                <label className="bp-field">for<select value={swapDraft.b} onChange={(event) => setSwapDraft({ ...swapDraft, b: event.target.value })}>{chores.map(chore => <option key={chore.id} value={chore.id}>{chore.name} ({chore.assignee})</option>)}</select></label>
+              </div>
+              <div className="bp-form__actions">
+                <button type="button" className="bp-btn bp-btn--quiet" onClick={() => setSwapDraft(null)}>Cancel</button>
+                <button type="submit" className="bp-btn bp-btn--primary" disabled={swapDraft.a === swapDraft.b || decidingSwap}>Ask for the swap</button>
+              </div>
+            </form>
+          )}
           {state === "loading" ? <div className="bp-loading">Loading…</div> : chores.length === 0 ? (
             <div className="bp-empty">
               <img src={icon} alt="" />
@@ -152,12 +234,14 @@ export default function App() {
             <label key={chore.id} className="chores-mine"><input type="checkbox" checked={doneThisWeek(chore.id)} disabled={doneThisWeek(chore.id)} onChange={() => markDone(chore)} />
               <span>{chore.name}<small className="bp-muted">{new Date(`${week[chore.day]}T00:00:00Z`).toLocaleString(undefined, { weekday: "long", timeZone: "UTC" })}</small></span></label>
           ))}
-          {(chores.length >= 2 || pending.length > 0) && <p className="bp-muted">Swapping chores is temporarily unavailable.</p>}
+          {swapError && <p className="bp-error" role="alert">{swapError}</p>}
+          {!swapAvailable && (chores.length >= 2 || pending.length > 0) && <p className="bp-muted">Swapping chores is temporarily unavailable.</p>}
           {pending.map((swap) => (
             <div key={swap.id} className="bp-card chores-swap">
               <p>Swap {name(swap.choreId)} for {name(swap.withChoreId)} this week?</p>
               <div className="people-actions">
-                <button type="button" className="bp-btn bp-btn--quiet" onClick={() => void run(async () => appDb()?.update(SWAPS, swap.id, { status: "declined" }))}>Not this week</button>
+                {swapAvailable && <button type="button" className="bp-btn bp-btn--primary" disabled={decidingSwap} onClick={() => { void accept(swap); }}>Swap</button>}
+                <button type="button" className="bp-btn bp-btn--quiet" disabled={decidingSwap} onClick={() => void run(async () => appDb()?.update(SWAPS, swap.id, { status: "declined" }))}>Not this week</button>
               </div>
             </div>
           ))}
