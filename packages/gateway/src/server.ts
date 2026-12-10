@@ -37,7 +37,6 @@ import {
   type Watchdog,
 } from "@matrix-os/kernel";
 import { installPostHogHonoErrorTracking, resolveOwnerTelemetryDistinctId } from "@matrix-os/observability";
-import { terminalTasksUnderPressure } from "@matrix-os/terminal-runtime/user-systemd-capacity";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { existsSync, readFileSync } from "node:fs";
@@ -57,6 +56,8 @@ import { registerBrowserOriginGates } from "./server/websocket-origin-gate.js";
 import { createBackgroundAgentRuntime } from "./background-agent-runtime.js";
 import { withAsyncChatInput } from "./chat/async-input-adapter.js";
 import { createGatewayChatAdapters, startGatewayClaudeNativeRecovery, type GatewayNativeClaudeChatRuntime } from "./server/canonical-chat-adapters.js";
+import { createGatewayChatIdleReaper } from "./server/chat-idle-runtime.js";
+import { createGatewayClaudeProfileServices } from "./server/claude-profile-services.js";
 import { managedPiMcpDependencies } from "./startup/managed-pi-tools.js";
 import type { ChatExecutionRootResolver } from "./chat/execution-root.js";
 import type { createGatewayChatEventStream } from "./chat/gateway-event-stream.js";
@@ -64,7 +65,6 @@ import { createSharedBrowserRuntime } from "./shared-browser/runtime.js";
 import { browserRunLedger } from "./shared-browser/run-ledger.js";
 import { createBrowserViewWiring } from "./browser-runs/view-wiring.js";
 import { studioComputerIdForSlot } from "@matrix-os/contracts/studio";
-import { withCanonicalIdleChat } from "./chat/idle-runtime-admission.js";
 import { createGatewayMatrixMcpCapabilities } from "./startup/matrix-mcp-capabilities.js";
 import { createPreviewDrivePlatformClient } from "./chat/preview-drive-platform-client.js";
 import { createPreviewDriveWiring } from "./chat/preview-drive-wiring.js";
@@ -81,10 +81,7 @@ import { createGatewayChatProviderCatalog } from "./chat/runtime-provider-catalo
 import { createCanonicalChatRuntime } from "./chat/runtime.js";
 import { createChatSeams } from "./chat/chat-seams.js";
 import { createBackgroundChatProjection, restoreBackgroundChatThread } from "./coding-agents/background-chat-recovery.js";
-import {
-  createChatIdleReaper,
-  isWorkspaceSessionRuntimeAlive,
-} from "./coding-agents/chat-idle-reaper.js";
+import { isWorkspaceSessionRuntimeAlive } from "./coding-agents/chat-idle-reaper.js";
 import { createCodexControlClient } from "./coding-agents/codex-control-client.js";
 import { createCodexEventBridge, type CodexEventBridge } from "./coding-agents/codex-event-bridge.js";
 import { createCodingAgentFileStore } from "./coding-agents/file-read.js";
@@ -784,7 +781,7 @@ export async function createGateway(config: GatewayConfig) {
   let canvasService: CanvasService | null = null;
   let canvasSubscriptionHub: CanvasSubscriptionHub | null = null;
   let canvasCleanupTimer: ReturnType<typeof setInterval> | null = null;
-  let chatIdleReaper: ReturnType<typeof createChatIdleReaper> | null = null;
+  let chatIdleReaper: ReturnType<typeof createGatewayChatIdleReaper> | null = null;
   let canonicalChatEventStream: ReturnType<typeof createGatewayChatEventStream> | null = null;
   let canonicalChatOrchestrator: CanonicalChatOrchestrator | null = null;
   let nativeClaudeChatRuntime: GatewayNativeClaudeChatRuntime | null = null;
@@ -1589,13 +1586,17 @@ export async function createGateway(config: GatewayConfig) {
         ? withChatGptPlanProviderInstance(apiCatalog, botServices.chatgptPlanPeers,
           () => Boolean(botServices?.managedAdapter && scopeRuntimeHost?.available)) : apiCatalog;
     });
+    const claudeProfiles = createGatewayClaudeProfileServices({ homePath, ownerId: terminalRuntimeOwnerId,
+      ownerDb: ownerDatabaseServices?.kyselyInstance ?? null, chatDb: chatRepository.kysely,
+      machineId: process.env.MATRIX_MACHINE_ID, runtimeSlot: process.env.MATRIX_RUNTIME_SLOT || "primary",
+      isEnabled: () => publicApiGate.isFreshPlatformFlagEnabled("claude_pool_profiles") });
     const chatAdapters = createGatewayChatAdapters({
       initial: { homePath, dispatcher, toolOutputKey, rpc: openClawRpc,
         ...(botServices?.routineCli ? { routineCli: { runtime: botServices.routineCli, ...routineCliTransport } } : {}),
         ...(jevInboxRuntime ? { jev: jevInboxRuntime.launch } : {}),
         ...(sharedBrowserRuntime ? { sharedBrowser: sharedBrowserRuntime.broker } : {}), gatewayPort: port },
       providers: codingAgentProviders, threads: codingAgentThreadStore,
-      claude: { resolveCredentialLaunch: resolveClaudeCredentialLaunch, matrixMcpCapabilityIssuer: matrixMcpCapabilities, gmailChatRoutes: gmailChat.routes, gmailChatContinuation: gmailChat,
+      claude: { claudeProfiles, resolveCredentialLaunch: resolveClaudeCredentialLaunch, matrixMcpCapabilityIssuer: matrixMcpCapabilities, gmailChatRoutes: gmailChat.routes, gmailChatContinuation: gmailChat,
         ...(previewDriveClient ? { previewDriveClient } : {}) },
       ...(internalPlatformUrl && internalPlatformToken && internalHandle
         ? { customMcpApproval: { platformUrl: internalPlatformUrl, token: internalPlatformToken, handle: internalHandle } } : {}),
@@ -1604,7 +1605,7 @@ export async function createGateway(config: GatewayConfig) {
     nativeClaudeChatRuntime = chatAdapters.nativeClaude;
     if (botServices?.managedAdapter) canonicalExecutableDriverKinds.push("matrix_pi");
     canonicalChatRuntime = await createCanonicalChatRuntime({
-      homePath, browserApprovals: supervisedBrowserRuntime?.control, routineActions: botServices?.routineCli,
+      homePath, claudeProfiles, browserApprovals: supervisedBrowserRuntime?.control, routineActions: botServices?.routineCli,
       beforeRoutineCreationAdmission: botServices?.beforeRoutineCreationAdmission, harnessSettings: providerSettingsStore,
       executionAdmissionFence, ...(chatSeams ? { ephemeralContext: chatSeams.ephemeralContext } : {}),
       ...(chatDriveContext.service ? {drives:chatDriveContext.service} : {}),
@@ -1665,23 +1666,8 @@ export async function createGateway(config: GatewayConfig) {
           ? (owner, chatId) => collaborationGuard.assertPersonalExecutionAllowed(owner, chatId) : undefined,
       };
     }
-    if (codingAgentThreadStore && codingAgentWorkspaceRuntime && codexEventBridge) {
-      const repository = chatRepository;
-      const bridge = codexEventBridge;
-      const uid = process.getuid?.();
-      chatIdleReaper = createChatIdleReaper({
-        sessions: codingAgentWorkspaceRuntime,
-        terminalRuntime: terminalWorkspaceRuntime,
-        backgroundRuntime: backgroundAgentRuntime,
-        threads: codingAgentThreadStore,
-        control: createCodexControlClient({ homePath }),
-        admitCanonical: (identity, reclaim) => withCanonicalIdleChat(repository.kysely, identity, reclaim),
-        unwatch: (sessionId) => bridge.unwatch(sessionId),
-        underPressure: () => terminalTasksUnderPressure(
-          `/sys/fs/cgroup/user.slice/user-${uid}.slice/user@${uid}.service/matrix.slice/matrix-terminal.slice`,
-        ),
-      });
-    }
+    chatIdleReaper = createGatewayChatIdleReaper({ homePath, repository: chatRepository, sessions: codingAgentWorkspaceRuntime,
+      terminalRuntime: terminalWorkspaceRuntime, backgroundRuntime: backgroundAgentRuntime, threads: codingAgentThreadStore, bridge: codexEventBridge });
   }
   const terminalLaunchRuntime = await createTerminalLaunchRuntime({ homePath, runtime: terminalWorkspaceRuntime, credentials: terminalTabCredentials,
     ownerIds: terminalRuntimeOwnerIds, computerId: internalHandle ?? "",

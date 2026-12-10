@@ -15,12 +15,15 @@ export async function createAccountTestDatabase() {
     throw new Error("Disposable loopback PostgreSQL is required");
   }
   const schema = "account_test_" + randomUUID().replaceAll("-", "");
+  address.searchParams.set("options", `-c search_path=${schema}`);
   const db = new Kysely<any>({ dialect: new PostgresDialect({
-    pool: new pg.Pool({ connectionString: nativeUrl, options: `-c search_path=${schema}`,
+    pool: new pg.Pool({ connectionString: address.toString(),
       max: 3, connectionTimeoutMillis: 5_000, statement_timeout: 5_000 }),
   }) });
   try {
     await sql`CREATE SCHEMA ${sql.id(schema)}`.execute(db);
+    const result = await sql<{ schema: string }>`SELECT current_schema() AS schema`.execute(db);
+    if (result.rows[0]?.schema !== schema) throw new Error("Account test database search path did not isolate the run");
   } catch (error) {
     await db.destroy();
     throw error;

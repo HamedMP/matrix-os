@@ -96,6 +96,7 @@ const flags = {
   free_upgrade_enabled: sub("studio_v2_lifecycle", 15, { posthogKey: "free-upgrade-enabled" }),
   plan_change: sub("studio_v2_lifecycle", 15, { posthogKey: "plan-change" }),
   account_pool_autoswitch: sub("studio_v2_lifecycle", 15, { posthogKey: "account-pool-autoswitch" }),
+  claude_pool_profiles: sub("studio_v2_lifecycle", 15, { posthogKey: "claude-pool-profiles" }),
   // WS-16 growth
   studio_v2_growth: ws(16),
   gmail_public_access: sub("studio_v2_growth", 16, { posthogKey: "gmail-public-access" }),

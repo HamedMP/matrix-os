@@ -64,6 +64,23 @@ describe("featureGate", () => {
     expect(await gate.isEnabled("studio_v2")).toBe(true);
   });
 
+  it("requires a fresh platform grant even when the host turns all dev flags on", async () => {
+    let now = 0;
+    const fetch = vi.fn(async () => respond({ studio_v2: true, studio_v2_lifecycle: true, claude_pool_profiles: true }));
+    const env = { MATRIX_FLAGS: "all" };
+    const flag = "claude_pool_profiles";
+    expect(await createFeatureGate({ env }).isFreshPlatformFlagEnabled(flag)).toBe(false);
+    const gate = createFeatureGate({ env, ...platform, fetch, now: () => now });
+    expect(await gate.isFreshPlatformFlagEnabled(flag)).toBe(true);
+    now += FLAG_SNAPSHOT_TTL_MS;
+    fetch.mockResolvedValueOnce(respond({}, 503));
+    expect(await gate.isFreshPlatformFlagEnabled(flag)).toBe(false);
+    expect(await gate.isEnabled(flag)).toBe(true);
+    now += FLAG_SNAPSHOT_RETRY_MS;
+    fetch.mockResolvedValueOnce(respond({ studio_v2: true, claude_pool_profiles: true }));
+    expect(await gate.isFreshPlatformFlagEnabled(flag)).toBe(false);
+  });
+
   it("ignores a malformed or refused snapshot", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     expect(await createFeatureGate({ env: {}, ...platform, fetch: async () => respond({ studio_v2: "yes" }) }).isEnabled("studio_v2")).toBe(false);

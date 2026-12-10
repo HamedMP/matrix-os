@@ -1,8 +1,6 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { KyselyPGlite } from "kysely-pglite";
-import { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AccountPoolRepository } from "../../packages/gateway/src/ai-accounts/repository";
 import { SwitchEventRepository, createAccountSwitcher, type AccountSwitchPort, type AutomaticSwitchExecutor } from "../../packages/gateway/src/ai-accounts/switch-events";
@@ -19,6 +17,7 @@ import type { CanonicalCliSpawn } from "../../packages/gateway/src/chat/cli-proc
 import type { StudioV2ModuleContext } from "../../packages/gateway/src/server/studio-v2-startup";
 import { accountSettings, settingsSource, switchCatalog } from "../fixtures/chat-account-switch";
 import { claudeProfileWorld, fakeClaudeChild } from "../fixtures/claude-profile";
+import { createAccountTestDatabase } from "./ai-accounts/database-fixture";
 
 // ENG-771 WS-15 "Test order" item 2: WS-5's actual Claude adapter composed with WS-15's resolver,
 // account switcher and pool store; only the Claude CLI is fake. User outcome: Hamed's Claude Max
@@ -53,10 +52,10 @@ type Scene = Awaited<ReturnType<typeof claudeProfileWorld>> & { workInstance: st
   rechecks: { counts: Map<string, number>; before?: (n: number, instanceId: string) => void } };
 
 async function scenario(options: Options = {}) {
-  const ownerDb = new Kysely<any>({ dialect: (await KyselyPGlite.create()).dialect });
-  const chatRepository = new ChatRepository((await KyselyPGlite.create()).dialect);
+  const { db: ownerDb, close } = await createAccountTestDatabase();
+  closers.push(close);
+  const chatRepository = new ChatRepository(ownerDb);
   await chatRepository.bootstrap();
-  closers.push(() => ownerDb.destroy(), () => chatRepository.kysely.destroy());
 
   // WS-15: Hamed's Claude pool (Max, then the work seat) and his saved choice.
   const pool = new AccountPoolRepository(ownerDb);

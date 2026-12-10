@@ -1,13 +1,15 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Kysely } from "kysely";
-import { KyselyPGlite } from "kysely-pglite";
+import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AccountPoolRepository } from "../../../packages/gateway/src/ai-accounts/repository.js";
 import { ClaudePoolBindingRepository, claudePoolInstanceId } from "../../../packages/gateway/src/ai-accounts/claude-pool-binding-repository.js";
 import { inspectClaudePoolProfile, resolveHarnessAccountEnv } from "../../../packages/gateway/src/ai-accounts/profile-dirs.js";
 import { createClaudeNativeAccountMetadataReader } from "../../../packages/gateway/src/ai-providers/claude-native-account-metadata.js";
+import { createGatewayClaudeProfileServices } from "../../../packages/gateway/src/server/claude-profile-services.js";
+import type { ChatDatabase } from "../../../packages/gateway/src/chat/database.js";
+import { createAccountTestDatabase } from "./database-fixture.js";
 
 const runtime = { ownerId: "owner_fixture", machineId: "machine_fixture", runtimeSlot: "primary" };
 const accounts = [
@@ -15,12 +17,13 @@ const accounts = [
   { accountRef: "fixture_team_b", label: "Work B", provider: "anthropic", kind: "team_seat", enabled: true },
 ] as const;
 let db: Kysely<unknown>;
+let closeDb: (() => Promise<void>) | undefined;
 let pool: AccountPoolRepository;
 let home: string;
 let memberIds: [string, string];
 
 beforeEach(async () => {
-  db = new Kysely({ dialect: (await KyselyPGlite.create()).dialect });
+  ({ db, close: closeDb } = await createAccountTestDatabase());
   home = await mkdtemp(join(tmpdir(), "ws15-claude-pool-binding-"));
   pool = new AccountPoolRepository(db);
   await pool.bootstrap();
@@ -29,7 +32,8 @@ beforeEach(async () => {
   for (const id of memberIds) await resolveHarnessAccountEnv(home, "claude", id);
 });
 afterEach(async () => {
-  await db.destroy();
+  await closeDb?.();
+  closeDb = undefined;
   await rm(home, { recursive: true, force: true });
 });
 
@@ -47,6 +51,27 @@ async function observe(memberId: string, patch: Record<string, unknown> = {}) {
 }
 
 describe("durable Claude pool binding", () => {
+  it("only exposes the verified binding on its configured computer while the platform grant is fresh", async () => {
+    const repository = new ClaudePoolBindingRepository(db, runtime, home);
+    const [memberId] = memberIds;
+    expect(await repository.bind({ memberId, baseGeneration: 0, metadata: await observe(memberId) }))
+      .toMatchObject({ status: "bound" });
+    const instanceId = claudePoolInstanceId(memberId);
+    let enabled = false;
+    const options = {
+      homePath: home, ownerDb: db, chatDb: db as Kysely<ChatDatabase>,
+      ownerId: runtime.ownerId, machineId: runtime.machineId, runtimeSlot: runtime.runtimeSlot, isEnabled: async () => enabled,
+    };
+    const consumer = createGatewayClaudeProfileServices(options)!;
+    expect(await consumer.binding(instanceId)).toBeNull();
+    enabled = true;
+    expect(await consumer.binding(instanceId)).toMatchObject({ accountRef: accounts[0].accountRef, generation: 1 });
+    expect(await createGatewayClaudeProfileServices({ ...options, machineId: "another_machine" })!.binding(instanceId)).toBeNull();
+    expect(createGatewayClaudeProfileServices({ ...options, machineId: undefined })).toBeNull();
+    enabled = false;
+    expect(await consumer.binding(instanceId)).toBeNull();
+  });
+
   it("scopes a persisted binding to the same runtime and current enabled member", async () => {
     const repository = new ClaudePoolBindingRepository(db, runtime, home);
     const [memberId] = memberIds;

@@ -1,7 +1,7 @@
 import type { MiddlewareHandler } from "hono";
 import { appOsFailure } from "@matrix-os/contracts/app-os";
 import {
-  StudioV2FlagValuesSchema, parseMatrixFlagsEnv, resolveStudioV2Flags,
+  StudioV2FlagValuesSchema, isKilledByEnv, parseMatrixFlagsEnv, resolveStudioV2Flags, studioV2FlagChain,
   type StudioV2Flag, type StudioV2FlagSnapshot, type StudioV2FlagValues,
 } from "@matrix-os/contracts/public-api";
 
@@ -58,7 +58,11 @@ export function createGatewayHostFeatureGate(env: FeatureGateOptions["env"], fet
   });
 }
 
-export function createFeatureGate(options: FeatureGateOptions): FeatureGate & { apiPublicKey(): Promise<string | null | undefined> } {
+export function createFeatureGate(options: FeatureGateOptions): FeatureGate & {
+  apiPublicKey(): Promise<string | null | undefined>;
+  /** Credential selection requires a current platform grant. */
+  isFreshPlatformFlagEnabled(flag: StudioV2Flag): Promise<boolean>;
+} {
   const fetcher = options.fetch ?? fetch;
   const now = options.now ?? Date.now;
   const devOverride = parseMatrixFlagsEnv(options.env.MATRIX_FLAGS);
@@ -130,6 +134,13 @@ export function createFeatureGate(options: FeatureGateOptions): FeatureGate & { 
     },
     async isEnabled(flag) {
       return (await snapshot()).flags[flag];
+    },
+    async isFreshPlatformFlagEnabled(flag: StudioV2Flag) {
+      await refreshIfStale();
+      const current = lastGood;
+      return lastAttemptOk && current !== null && now() - current.at < FLAG_SNAPSHOT_TTL_MS
+        && studioV2FlagChain(flag).every(name => current.values[name] === true
+          && devOverride[name] !== false && !isKilledByEnv(name, options.env));
     },
     require(flag) {
       return async (context, next) => {

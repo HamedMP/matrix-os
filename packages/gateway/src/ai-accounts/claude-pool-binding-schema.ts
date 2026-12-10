@@ -1,7 +1,7 @@
-import { sql, type Kysely } from "kysely";
+import { sql, type QueryExecutorProvider } from "kysely";
 
 /** Lives in the owner database. A removed pool member cannot preserve launch authority. */
-export async function migrateClaudePoolBindings(db: Kysely<unknown>): Promise<void> {
+export async function migrateClaudePoolBindings(db: QueryExecutorProvider): Promise<void> {
   await sql`CREATE TABLE IF NOT EXISTS ai_claude_pool_bindings (
     owner_id TEXT NOT NULL, machine_id TEXT NOT NULL, runtime_slot TEXT NOT NULL,
     member_id UUID NOT NULL REFERENCES ai_account_pool_members(id) ON DELETE CASCADE,
