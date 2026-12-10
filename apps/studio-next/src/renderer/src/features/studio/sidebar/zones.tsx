@@ -4,7 +4,7 @@ import { useWorkspace } from "@/platform/workspace";
 import { cx, Icon } from "@matrix-os/studio-ui";
 import { SCOPE_KIND } from "./actions";
 import { useSidebarConfig, type GroupBy } from "./config";
-import { GROUP_LABEL } from "./menus";
+import { GROUP_ICON, GROUP_LABEL } from "./menus";
 import { ScopeTabLead, scopeOfTab } from "./ScopeSurface";
 
 /**
@@ -14,26 +14,36 @@ import { ScopeTabLead, scopeOfTab } from "./ScopeSurface";
 
 const LENSES: readonly GroupBy[] = ["space", "project", "computer", "status"];
 
+/**
+ * The bar follows the sidebar's width (it is a size container): at Figma's 260 px column the four
+ * labels sit at full padding; a little narrower the padding tightens; below 240 px of bar the other
+ * lenses drop to their icons (label kept as the accessible name and tooltip) so ☰ never gets pushed out.
+ */
 export function LensBar({ onMenu }: { onMenu(event: MouseEvent): void }) {
   const groupBy = useSidebarConfig((state) => state.config.groupBy);
   return (
-    <div className="flex h-8 shrink-0 items-center gap-0.5 pt-0.5">
-      <div role="radiogroup" aria-label="Group by" className="flex min-w-0 flex-1 items-center">
-        {LENSES.map((lens) => (
-          <button
-            key={lens}
-            type="button"
-            role="radio"
-            aria-checked={groupBy === lens}
-            onClick={() => useSidebarConfig.getState().patch({ groupBy: lens })}
-            className={cx(
-              "type-small h-6 rounded-sm border px-[5px] whitespace-nowrap transition-colors duration-100",
-              groupBy === lens ? "border-border-default bg-surface-base text-text-primary" : "border-transparent text-text-muted hover:text-text-primary",
-            )}
-          >
-            {GROUP_LABEL[lens]}
-          </button>
-        ))}
+    <div className="@container flex h-8 shrink-0 items-center gap-0.5 pt-0.5">
+      <div role="radiogroup" aria-label="Group by" className="flex min-w-0 flex-1 items-center overflow-hidden">
+        {LENSES.map((lens) => {
+          const checked = groupBy === lens;
+          return (
+            <button
+              key={lens}
+              type="button"
+              role="radio"
+              aria-checked={checked}
+              title={GROUP_LABEL[lens]}
+              onClick={() => useSidebarConfig.getState().patch({ groupBy: lens })}
+              className={cx(
+                "type-small flex h-6 shrink-0 items-center gap-1 rounded-sm border px-[5px] whitespace-nowrap transition-colors duration-100 @max-[248px]:px-1",
+                checked ? "border-border-default bg-surface-base text-text-primary" : "border-transparent text-text-muted hover:text-text-primary",
+              )}
+            >
+              <Icon icon={GROUP_ICON[lens]} size={13} className="hidden shrink-0 @max-[240px]:block" />
+              <span className={checked ? undefined : "@max-[240px]:sr-only"}>{GROUP_LABEL[lens]}</span>
+            </button>
+          );
+        })}
       </div>
       <button
         type="button"

@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type { Tab } from "./feature";
 import { launchParams } from "./launch";
 import { debouncedWriter, readPersisted } from "./persist";
+import { clampSidebarWidth, restoreSidebarWidth, SIDEBAR_WIDTH } from "./sidebar-width";
 
 /** Shell layout state: which rail destination, which tabs, which panels. Serializable on purpose. */
 interface WorkspaceState {
@@ -11,6 +12,8 @@ interface WorkspaceState {
   /** The tab each rail destination last showed: leaving a page and coming back returns to it (Studio returns to the work). */
   railTabs: Record<string, string | null>;
   sidebarOpen: boolean;
+  /** The sidebar column's width in px (the drag handle on its right edge); kept while the sidebar is hidden. */
+  sidebarWidth: number;
   rightPanel: string | null;
   /** The right-panel tab last shown; opening the panel without naming one returns to it. */
   lastRightPanel: string | null;
@@ -34,6 +37,8 @@ interface WorkspaceState {
   moveActive(delta: 1 | -1): void;
   updateTab(id: string, patch: Partial<Omit<Tab, "id">>): void;
   toggleSidebar(): void;
+  /** Clamped to 220-480 px. */
+  setSidebarWidth(width: number): void;
   toggleRightPanel(panelId?: string): void;
   /** Shows that right-panel tab (a click in the strip), never closing the panel. */
   showRightPanel(panelId: string): void;
@@ -102,6 +107,7 @@ export interface SavedWorkspace {
   tabs: Tab[];
   activeTabId: string | null;
   sidebarOpen: boolean;
+  sidebarWidth?: number;
   rightPanel: string | null;
   lastRightPanel?: string | null;
   closed: Tab[];
@@ -121,6 +127,8 @@ export function restoreWorkspace(value: unknown): Partial<SavedWorkspace> {
     ? saved.activeTabId
     : out.tabs[0]?.id ?? null;
   if (typeof saved.sidebarOpen === "boolean") out.sidebarOpen = saved.sidebarOpen;
+  const sidebarWidth = restoreSidebarWidth(saved.sidebarWidth);
+  if (sidebarWidth !== undefined) out.sidebarWidth = sidebarWidth;
   out.rightPanel = typeof saved.rightPanel === "string" && KIND.test(saved.rightPanel) ? saved.rightPanel : null;
   out.lastRightPanel = typeof saved.lastRightPanel === "string" && KIND.test(saved.lastRightPanel) ? saved.lastRightPanel : null;
   out.closed = restoreTabs(saved.closed, MAX_CLOSED);
@@ -141,6 +149,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   activeTabId: restored.activeTabId ?? null,
   railTabs: {},
   sidebarOpen: restored.sidebarOpen ?? true,
+  sidebarWidth: restored.sidebarWidth ?? SIDEBAR_WIDTH.default,
   rightPanel: launchParams.panel ?? restored.rightPanel ?? null,
   lastRightPanel: launchParams.panel ?? restored.lastRightPanel ?? restored.rightPanel ?? null,
   paletteOpen: false,
@@ -229,6 +238,10 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   toggleSidebar() {
     set({ sidebarOpen: !get().sidebarOpen });
   },
+  setSidebarWidth(width) {
+    const next = clampSidebarWidth(width);
+    if (next !== get().sidebarWidth) set({ sidebarWidth: next });
+  },
   toggleRightPanel(panelId) {
     const current = get().rightPanel;
     // No id (⌘J, the tab bar button): the tab you picked last, else Files (3b.14).
@@ -292,7 +305,7 @@ if (restoring && typeof window !== "undefined") {
   let previous: SavedWorkspace | null = null;
   useWorkspace.subscribe((state) => {
     const next: SavedWorkspace = {
-      rail: state.rail, tabs: state.tabs, activeTabId: state.activeTabId, sidebarOpen: state.sidebarOpen,
+      rail: state.rail, tabs: state.tabs, activeTabId: state.activeTabId, sidebarOpen: state.sidebarOpen, sidebarWidth: state.sidebarWidth,
       rightPanel: state.rightPanel, lastRightPanel: state.lastRightPanel, closed: state.closed, recent: state.recent,
     };
     if (previous && (Object.keys(next) as (keyof SavedWorkspace)[]).every((key) => previous![key] === next[key])) return;

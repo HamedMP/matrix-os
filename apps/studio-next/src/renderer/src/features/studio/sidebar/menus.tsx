@@ -150,7 +150,7 @@ export function ScopeMenu({ target, at, onClose }: { target: ScopeTarget; at: At
   );
 }
 
-const GROUP_ICON = { space: Layers, computer: Monitor, project: GitBranch, folder: FolderOpen, status: CircleDot } as const;
+export const GROUP_ICON = { space: Layers, computer: Monitor, project: GitBranch, folder: FolderOpen, status: CircleDot } as const;
 export const GROUP_LABEL: Record<GroupBy, string> = { space: "Space", computer: "Computer", project: "Project", folder: "Folder", status: "Status" };
 
 /** Figma 97.2 Group by menu: the lens, then "Then by" (status or nothing), then the layout (97.2 live list or 95.16 spaces pane). */

@@ -27,8 +27,31 @@ describe("restoreWorkspace (session restore, 17.8)", () => {
     expect(restored.activeTabId).toBe("ok");
   });
 
+  it("brings back the sidebar width, clamped, and skips a broken one", () => {
+    expect(restoreWorkspace({ sidebarWidth: 340 }).sidebarWidth).toBe(340);
+    expect(restoreWorkspace({ sidebarWidth: 4000 }).sidebarWidth).toBe(480);
+    expect(restoreWorkspace({ sidebarWidth: "wide" })).not.toHaveProperty("sidebarWidth");
+  });
+
   it("never restores design-fixture tabs into a real session", () => {
     expect(restoreTab(tab("fx", { params: { fixture: true } }))).toBeNull();
+  });
+});
+
+describe("sidebar width", () => {
+  beforeEach(() => useWorkspace.setState({ sidebarWidth: 260, sidebarOpen: true }));
+
+  it("starts at the Figma width, clamps every set, and survives hiding the sidebar", () => {
+    const state = () => useWorkspace.getState();
+    expect(state().sidebarWidth).toBe(260);
+    state().setSidebarWidth(352.4);
+    expect(state().sidebarWidth).toBe(352);
+    state().setSidebarWidth(10);
+    expect(state().sidebarWidth).toBe(220);
+    state().setSidebarWidth(310);
+    state().toggleSidebar();
+    state().toggleSidebar();
+    expect(state().sidebarWidth).toBe(310);
   });
 });
 

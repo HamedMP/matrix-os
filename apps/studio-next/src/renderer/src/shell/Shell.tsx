@@ -16,18 +16,21 @@ import { badgeText, panelWidth, resolvePanel, stripPanels, type StripPanel } fro
 import { NotificationStack } from "./NotificationStack";
 import { Rail } from "./Rail";
 import { ShortcutSheet } from "./ShortcutSheet";
+import { SIDEBAR_ID, SidebarResizer } from "./SidebarResizer";
 import { StatusBar } from "./StatusBar";
 import { TabBar } from "./TabBar";
 import { Titlebar } from "./Titlebar";
 
 configureTakeoverRails(registry.features.filter((feature) => feature.takeover).map((feature) => feature.id));
 
-const LEFT_WIDTH = 300;
+/** The rail's column (`w-10` in Rail). */
+const RAIL_WIDTH = 40;
 
 /**
  * The app frame (Figma 3b.13 / 3b.1 / 4.1): chrome with titlebar, rail and sidebar on the
  * left, the rounded main card (tab bar + workspace + optional right panel) on the right,
  * the status bar across the bottom. Hiding the sidebar keeps the titlebar across the top.
+ * The sidebar's width follows its drag handle; only the left column re-renders while dragging.
  */
 export function Shell() {
   const client = useClient();
@@ -41,13 +44,7 @@ export function Shell() {
     <div className="flex h-full flex-col bg-surface-chrome">
       {sidebarOpen ? (
         <div className="flex min-h-0 flex-1">
-          <div className="flex h-full shrink-0 flex-col" style={{ width: LEFT_WIDTH }}>
-            <Titlebar width={LEFT_WIDTH} />
-            <div className="flex min-h-0 flex-1">
-              <Rail />
-              <SidebarHost />
-            </div>
-          </div>
+          <LeftColumn />
           <MainCard />
         </div>
       ) : (
@@ -70,17 +67,37 @@ export function Shell() {
   );
 }
 
-function SidebarHost() {
+/** Titlebar, rail and sidebar at the sidebar's width, with the resize handle on its right edge. */
+function LeftColumn() {
+  const sidebarWidth = useWorkspace((state) => state.sidebarWidth);
+  return (
+    <div className="flex h-full shrink-0 flex-col" style={{ width: RAIL_WIDTH + sidebarWidth }}>
+      <Titlebar width={RAIL_WIDTH + sidebarWidth} />
+      <div className="relative flex min-h-0 flex-1">
+        <MemoRail />
+        <div className="flex h-full min-w-0 shrink-0 flex-col" style={{ width: sidebarWidth }}>
+          <SidebarHost />
+        </div>
+        <SidebarResizer />
+      </div>
+    </div>
+  );
+}
+
+const MemoRail = memo(Rail);
+
+/** Memoized: dragging the handle changes the column's width, not the sidebar's content. */
+const SidebarHost = memo(function SidebarHost() {
   const rail = useWorkspace((state) => state.rail);
   const feature = registry.features.find((candidate) => candidate.id === rail);
   const Sidebar = feature?.sidebar;
   return (
-    <aside aria-label={`${feature?.rail?.label ?? "Studio"} sidebar`} className="flex h-full w-[260px] min-w-0 shrink-0 flex-col">
+    <aside id={SIDEBAR_ID} aria-label={`${feature?.rail?.label ?? "Studio"} sidebar`} className="flex h-full min-w-0 flex-1 flex-col">
       {/* No spinner while a code-split sidebar loads: the column stays calm and empty for a frame. */}
       {Sidebar ? <Suspense fallback={null}><Sidebar /></Suspense> : null}
     </aside>
   );
-}
+});
 
 const useTakeover = () => useWorkspace((state) => registry.features.find((feature) => feature.id === state.rail)?.takeover === true);
 
