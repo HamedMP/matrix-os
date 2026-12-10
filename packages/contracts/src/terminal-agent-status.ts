@@ -9,6 +9,20 @@
 // from "./module.js" siblings.
 import { z } from "zod/v4";
 
+/** An observed folder on the terminal's own computer. Empty means owner home. */
+export const TerminalFolderPathSchema = z.string().max(1024)
+  .refine((path) => path === "" || path.split("/").every((part) => part !== "" && part !== "." && part !== ".."))
+  .refine((path) => !/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069\\]/u.test(path));
+
+export const TerminalFolderSampleSchema = z.strictObject({
+  cwd: TerminalFolderPathSchema,
+  incarnation: z.string().regex(/^ti_[a-f0-9]{32}$/),
+});
+export const TerminalCurrentFolderSchema = TerminalFolderSampleSchema.extend({
+  updatedAt: z.iso.datetime(),
+});
+export type TerminalCurrentFolder = z.infer<typeof TerminalCurrentFolderSchema>;
+
 /** What surfaces draw; a subset of Studio's status kinds. */
 export type TerminalAgentStatusKind = "working" | "needs-you" | "failed" | "done" | "idle";
 export type TerminalAgentSource = "exit" | "osc7501" | "integration" | "screen" | "process" | "none";
