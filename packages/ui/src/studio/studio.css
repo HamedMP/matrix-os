@@ -1,3 +1,4 @@
+@import "./gallery/warm-terminal-gallery.css";
 /* Studio primitives (spec 2781 R4). Figma 03 Components `3030:3`. Only --studio-* tokens; no raw colors. */
 @import "@matrix-os/brand/studio/tokens.css";
 @import "./shell/shell.css";

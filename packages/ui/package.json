@@ -79,6 +79,7 @@
     "./routine-destination": "./src/routine-destination/index.ts",
     "./routine-action": "./src/routine-action/index.ts",
     "./terminal-launch": "./src/terminal/agent-launch.ts",
+    "./terminal-warm-history": "./src/terminal/warm-history.ts",
     "./terminal-webgl": "./src/terminal/webgl-pool.ts",
     "./terminal-credit": "./src/terminal/credit-acker.ts",
     "./routine-origin": "./src/chat/routine-origin.ts",

@@ -70,6 +70,7 @@ export default defineConfig({
       "@matrix-os/ui/team": path.resolve(__dirname, "packages/ui/src/team/index.ts"),
       "@matrix-os/ui/agents": path.resolve(__dirname, "packages/ui/src/agents/index.ts"),
       "@matrix-os/ui/billing": path.resolve(__dirname, "packages/ui/src/billing/index.ts"),
+      "@matrix-os/ui/terminal-warm-history": path.resolve(__dirname, "packages/ui/src/terminal/warm-history.ts"),
       "@matrix-os/ui/terminal-search": path.resolve(__dirname, "packages/ui/src/terminal-search/index.ts"),
       "@matrix-os/ui/settings": path.resolve(__dirname, "packages/ui/src/settings/index.ts"),
       "@matrix-os/ui/ai-accounts": path.resolve(__dirname, "packages/ui/src/ai-accounts/index.ts"),
