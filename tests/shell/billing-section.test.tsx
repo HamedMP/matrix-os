@@ -190,7 +190,7 @@ describe("BillingSection", () => {
     expect(screen.queryByRole("button", { name: "Annual" })).toBeNull();
     const developerTools = screen.getByRole("heading", { name: "Developer tools" });
     expect(developerTools).toBeTruthy();
-    expect(developerTools.closest("section")?.querySelectorAll("img")).toHaveLength(4);
+    expect(developerTools.closest("section")?.querySelectorAll("img")).toHaveLength(5);
     expect(screen.queryByText("Power, agents, checkout. Your closest region is already selected.")).toBeNull();
     expect(screen.queryByText("Falkenstein, Germany")).toBeNull();
     expect(screen.queryByText("Dedicated VPS prepared before checkout")).toBeNull();

@@ -105,7 +105,7 @@ function navigateWithinApp(target: string): void {
 }
 
 function isDeveloperToolId(value: unknown): value is DeveloperToolId {
-  return value === "codex" || value === "claude-code" || value === "opencode" || value === "pi";
+  return value === "codex" || value === "claude-code" || value === "opencode" || value === "pi" || value === "antigravity";
 }
 
 function isKnownPlanSlug(value: unknown): value is MatrixHostedBillingPlanSlug {

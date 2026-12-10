@@ -695,7 +695,7 @@ exit 99
     expect(toolPackInstaller).toContain('install_opencode_package()');
     expect(toolPackInstaller).toContain('install_pi_package()');
     expect(toolPackInstaller).toMatch(/install_coding_agents\(\) \{\n  log "installing coding agent CLIs"\n  install_claude_code_package\n  install_codex_package\n  install_opencode_package\n  install_pi_package\n  reconcile_agent_npm_prefix\n  finish_agent_install\n  log "coding agent CLIs installed"\n\}/);
-    expect(toolPackInstaller).toContain('claude-code|codex|opencode|pi|coding-agents|code-server|hermes|linux-tools|all');
+    expect(toolPackInstaller).toContain('claude-code|codex|opencode|pi|antigravity|coding-agents|code-server|hermes|linux-tools|all');
     expect(toolPackInstaller).toContain('claude-code) with_pack_lock "$pack" install_claude_code ;;');
     expect(toolPackInstaller).toContain('codex) with_pack_lock "$pack" install_codex ;;');
     expect(toolPackInstaller).toContain('opencode) with_pack_lock "$pack" install_opencode ;;');
@@ -735,7 +735,7 @@ exit 99
     expect(cloudInit.indexOf('DEBIAN_FRONTEND=noninteractive apt-get install -y bubblewrap build-essential ca-certificates cmatrix')).toBeLessThan(
       cloudInit.indexOf("cat >/etc/apparmor.d/bwrap <<'EOF'"),
     );
-    expect(cloudInit).toContain('for cli in node npm npx claude codex opencode pi code-server uv uvx; do');
+    expect(cloudInit).toContain('for cli in node npm npx claude codex opencode pi agy code-server uv uvx; do');
     expect(cloudInit).toContain('ln -sf "/opt/matrix/runtime/node/bin/${cli}" "/usr/local/bin/${cli}"');
     expect(readFileSync(join(root, 'distro/customer-vps/systemd/matrix-hermes.service'), 'utf8')).toContain('ExecStart=/opt/matrix/bin/matrix-install-hermes');
     expect(cloudInit).toContain('/opt/matrix/bin/matrix-install-linux-tools');
