@@ -49,8 +49,8 @@ export function ApprovalCard({ approval, computerName, busy, onDecide, onTakeCon
   const handoff = HANDOFF_CLASSES.has(approval.riskClass);
   const offered = browserDecisionsFor(approval.riskClass).filter((decision) => decision !== "cancel");
   const offersChatGrant = offered.includes("allow_in_chat");
-  // The server-set amount always shows, even when the page fields omit it (or label it Total),
-  // and purchase approvals always include Merchant so the rows match Figma 84.3 (Amount / Card / Merchant).
+  // The server-set amount always shows, even when the page fields omit it (or label it Total). Show
+  // Merchant only when supplied by the payload; otherwise label the page origin "Site" (never guess Merchant).
   const price = approvalAmount(approval);
   const pageFields = approval.fields ?? [];
   const hasAmount = pageFields.some((field) => field.label === "Amount");
@@ -60,8 +60,9 @@ export function ApprovalCard({ approval, computerName, busy, onDecide, onTakeCon
   const withAmount = price && !hasAmount
     ? [{ label: "Amount", value: `${price} ${approval.currency}`, mono: true }, ...normalizedPageFields]
     : normalizedPageFields;
-  const fields = approval.riskClass === "purchase" && !withAmount.some((field) => field.label === "Merchant")
-    ? [...withAmount, { label: "Merchant", value: approval.origin, mono: true }]
+  const hasOriginField = withAmount.some((field) => field.label === "Merchant" || field.label === "Site");
+  const fields = approval.riskClass === "purchase" && !hasOriginField
+    ? [...withAmount, { label: "Site", value: approval.origin, mono: true }]
     : withAmount;
   const heading = approvalHeading(approval, price);
 

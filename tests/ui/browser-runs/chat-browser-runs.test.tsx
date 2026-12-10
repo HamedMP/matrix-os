@@ -180,16 +180,16 @@ describe("Approval card kinds (84.0 Browser/Approval)", () => {
     expect(onDecide).toHaveBeenCalledWith("not_now");
   });
 
-  // Fault: a purchase whose page fields omit the price asks the owner to approve blind,
-  // or duplicates Amount + Total while omitting Merchant (Figma 84.3: Amount / Card / Merchant).
-  it("normalizes purchase title to include the amount and renders Amount / Card / Merchant without duplicating Total", () => {
+  // Fault: a purchase whose page fields omit Merchant fabricates "Merchant" from a checkout/payment origin,
+  // misleading the approver; label fallback origin "Site" and show "Merchant" only when supplied.
+  it("normalizes purchase title with amount, drops duplicate Total, and labels fallback origin as Site (not Merchant)", () => {
     render(
       <ApprovalCard
         approval={{
           ...base,
           title: "the rabbit wants to buy 1 ticket",
           riskClass: "purchase",
-          origin: "example.org",
+          origin: "checkout.stripe.com",
           page: "Checkout",
           amountMinor: 41230,
           currency: "USD",
@@ -201,14 +201,38 @@ describe("Approval card kinds (84.0 Browser/Approval)", () => {
     );
     const card = screen.getByTestId("browser-approval");
     expect(within(card).getByText("Pay $412.30 · 1 ticket")).toBeTruthy();
-    expect(within(card).getByText("Checkout · example.org")).toBeTruthy();
+    expect(within(card).getByText("Checkout · checkout.stripe.com")).toBeTruthy();
     expect(within(card).getByText("Amount")).toBeTruthy();
     expect(within(card).getByText("$412.30 USD")).toBeTruthy();
     expect(within(card).queryByText("Total")).toBeNull();
     expect(within(card).getByText("Card")).toBeTruthy();
     expect(within(card).getByText("hidden")).toBeTruthy();
-    expect(within(card).getByText("Merchant")).toBeTruthy();
-    expect(within(card).getByText("example.org")).toBeTruthy();
+    expect(within(card).queryByText("Merchant")).toBeNull();
+    expect(within(card).getByText("Site")).toBeTruthy();
+    expect(within(card).getByText("checkout.stripe.com")).toBeTruthy();
+    cleanup();
+
+    // When payload explicitly supplies Merchant, show Merchant and do not add an extra Site row.
+    render(
+      <ApprovalCard
+        approval={{
+          ...base,
+          title: "Pay $412.30 · 1 ticket",
+          riskClass: "purchase",
+          origin: "checkout.stripe.com",
+          page: "Checkout",
+          amountMinor: 41230,
+          currency: "USD",
+          fields: [{ label: "Card", value: null }, { label: "Merchant", value: "United Airlines", mono: true }],
+        }}
+        computerName="Main computer"
+        onDecide={vi.fn()}
+      />,
+    );
+    const explicit = screen.getByTestId("browser-approval");
+    expect(within(explicit).getByText("Merchant")).toBeTruthy();
+    expect(within(explicit).getByText("United Airlines")).toBeTruthy();
+    expect(within(explicit).queryByText("Site")).toBeNull();
   });
 
   // Fault: Chat RunCard shows a generic task title instead of naming the site ("Browsing example.com" / "Browsed example.org").
