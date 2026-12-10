@@ -45,7 +45,7 @@ export function priceUsageEvent(e: UsageEvent) {
   const rates = e.observedSpeed === "fast" ? fastPrices : prices;
   if (!Object.hasOwn(rates, e.model)) return null;
   const p = rates[e.model];
-  if (e.input + e.cachedInput + e.cacheWrite > 200_000) return null;
+  if (!p || e.input + e.cachedInput + e.cacheWrite > 200_000) return null;
   const short = e.cacheWrite5m ?? 0,
     long = e.cacheWrite1h ?? 0;
   if (short + long !== e.cacheWrite) return null;
