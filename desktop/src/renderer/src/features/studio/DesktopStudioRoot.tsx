@@ -10,6 +10,7 @@ import {
   scopeNewMenu,
   useSidebarThenBy, terminalFolderNow, withEventFolders, withNativeFolders, type InlineCreateModeId, type InlineCreatePlace,
   buildInboxModel, isStudioInboxRef, openStudioInbox, StudioInboxContext, type StudioInboxHost,
+  useStudioAttention, type AttentionNotify, type AttentionSdkClient, type InboxTabId,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
 } from "@matrix-os/ui/studio";
 import { desktopInlineCreateModes } from "./desktop-inline-create-modes";
@@ -78,6 +79,13 @@ const desktopUiConfigClient = (): UiConfigSdkClient | null => {
   const api = useConnection.getState().api;
   return api ? matrixClientFor(api) as unknown as UiConfigSdkClient : null;
 };
+
+/** Attention shelves (snooze, settle, Archive): `client.studio.attention.*` on the same account client. */
+const desktopAttentionClient = (): AttentionSdkClient | null => {
+  const api = useConnection.getState().api;
+  return api ? matrixClientFor(api) as unknown as AttentionSdkClient : null;
+};
+const attentionNotify: AttentionNotify = { message: (text, options) => { toast(text, options); }, error: (text) => { toast.error(text); } };
 
 /** Section 89: the same account client for computer identities (`client.computers.identity`). */
 const desktopIdentityClient = (): ComputerIdentityClient | null => {
@@ -326,9 +334,15 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // The owner's theme for the rename chips (Settings › Computers picks it; plants until then).
   const { theme: computerNameTheme } = useComputerNameTheme();
   const sidebarTreeComputers = useMemo(() => withSidebarComputerNames(computers, sidebarSources.computers), [computers, sidebarSources]);
-  const sidebar = useMemo(() => buildSidebarModel({ ...sidebarConfig, thenBy: sidebarThenBy }, sidebarSources, { collapsed, filter: search }),
-    [sidebarConfig, sidebarThenBy, sidebarSources, collapsed, search]);
-  const inboxCount = useMemo(() => buildInboxModel(sidebarSources).badge, [sidebarSources]);
+  // Attention shelves: the owner's snooze, settle and Archive state placed into the sources (inert signed out).
+  const attention = useStudioAttention(useConnection((s) => s.userId), desktopAttentionClient, sidebarSources, { defaultComputerId: computerId, notify: attentionNotify });
+  const placedSources = attention.sources;
+  const sidebar = useMemo(() => buildSidebarModel({ ...sidebarConfig, thenBy: sidebarThenBy }, placedSources, { collapsed, filter: search }),
+    [sidebarConfig, sidebarThenBy, placedSources, collapsed, search]);
+  const inboxCount = useMemo(() => buildInboxModel(placedSources, { idleSettleDays: sidebarConfig.idleShelfDays }).badge, [placedSources, sidebarConfig.idleShelfDays]);
+  // Automatic settles (idle days, merged PR) reach the Settled history once per item and activity.
+  const settleDerived = attention.settleDerived;
+  useEffect(() => { settleDerived(sidebar.settles); }, [settleDerived, sidebar.settles]);
   const rows = sidebar.rows;
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
   // Computer identity (Figma section 89): the owner's icon and color per computer (else the default), shared by every tab.
@@ -392,16 +406,18 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const health = fleetHealth(computers.map((c) => ({ id: c.id, label: c.label, connection: c.connection, kind: c.kind })), status === "signed-in");
 
   const openRow = (row: SidebarRow) => {
-    if (row.type === "computer") setSelection(row.computer.id);
-    else openStudioRow(row, computerId);
+    if (row.type === "computer") { setSelection(row.computer.id); return; }
+    // Settle-on-visit: opening a done item settles it (a no-op when nothing changed since).
+    attention.visitRow(row);
+    openStudioRow(row, computerId);
   };
   // Herdr Cmd+] / Cmd+[: next / previous terminal in sidebar order, also while a terminal has focus.
   useTerminalNavigationKeys(rows, sidebarKeyForTab(activeTabEntry, computerId), openRow);
   useNextNeedingYouCommand(rows, sidebarKeyForTab(activeTabEntry, computerId), openRow, toast);
   // Slice 1c (Figma 97.9): the Inbox tab reads the sidebar's sources and opens rows like a sidebar click.
-  const inboxHost: StudioInboxHost = { sources: sidebarSources, onOpen: (item) => openRow(item.row) };
+  const inboxHost: StudioInboxHost = { sources: placedSources, onOpen: (item) => openRow(item.row), attention, idleShelfDays: sidebarConfig.idleShelfDays, notify: attentionNotify };
   const inboxSelected = activeTabEntry?.kind === "studio" && isStudioInboxRef(activeTabEntry.studioRef);
-  const openInbox = () => { openStudioInbox(); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
+  const openInbox = (tab?: InboxTabId) => { openStudioInbox(tab); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
   // Herdr F2 rename, Cmd+F find, Cmd+P picker (the sidebar search) and Cmd+Shift+W hide pane, also from a focused terminal.
   const activeTerminalTabId = activeTabEntry?.kind === "terminal" && activeTabEntry.sessionName ? activeTabEntry.id : null;
   const terminalKeys = useStudioTerminalKeys(activeTerminalTabId, {
@@ -575,7 +591,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             // The new folder shows up through the normal refresh.
             onInlineCreateClose={() => setInlineCreate(null)}
             onAddComputer={openComputersPage}
-            inbox={{ count: inboxCount, selected: inboxSelected, onOpen: openInbox }}
+            inbox={{ count: inboxCount, selected: inboxSelected, onOpen: () => openInbox() }}
+            archivedCount={attention.counts?.archivedTotal} onOpenArchive={() => openInbox("archive")}
             selectedKey={sidebarKeyForTab(tabs.find((t) => t.id === activeTabId), computerId)}
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn}>{element}</RegistryRowMenu>}
           />
