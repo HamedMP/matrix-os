@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { FilesTrashView } from "./FilesTrash";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useMinuteClock } from "../chat/use-minute-clock";
 import type { FileEntry } from "@matrix-os/contracts";
 import { fileKindLabel, filePathCrumbs, formatFileSize, formatModified, formatRelativeDay, joinFilePath, parentFilePath } from "./file-presentation";
 import type { FilesComputer, FilesErrorCode } from "./files-provider";
@@ -178,6 +179,7 @@ function FileRow({
   onOpen,
   rename,
   tags,
+  now,
 }: {
   entry: FileEntry;
   selected: boolean;
@@ -187,6 +189,8 @@ function FileRow({
   onOpen: () => void;
   rename?: { commit: (next: string) => void; cancel: () => void } | null;
   tags?: readonly FileTag[];
+  /** The list's shared clock (Folder page relative dates). */
+  now?: number;
 }) {
   const folderPage = useContext(FilesListStyleContext) === "folder-page";
   return (
@@ -215,7 +219,7 @@ function FileRow({
       </span>
       <span role="gridcell" data-file-meta="" className="truncate opacity-65">{fileKindLabel(entry)}</span>
       {folderPage ? <>
-        <span role="gridcell" data-file-meta="" className="truncate opacity-65">{formatRelativeDay(entry.modified)}</span>
+        <span role="gridcell" data-file-meta="" className="truncate opacity-65">{formatRelativeDay(entry.modified, now)}</span>
         <span role="gridcell" data-file-meta="" className="truncate opacity-65">{formatFileSize(entry.size, entry.type)}</span>
       </> : <>
         <span role="gridcell" data-file-meta="" className="truncate opacity-65">{formatFileSize(entry.size, entry.type)}</span>
@@ -243,6 +247,8 @@ function FilesList({
   tagsByName?: Readonly<Record<string, FileTag[]>>;
 }) {
   const folderPage = useContext(FilesListStyleContext) === "folder-page";
+  // One clock per list (ticks each minute only on the Folder page), so rows never read Date.now() while rendering.
+  const now = useMinuteClock(folderPage);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scroll, setScroll] = useState({ top: 0, height: 600 });
   const order = useMemo(() => entries.map((entry) => entry.name), [entries]);
@@ -318,6 +324,7 @@ function FilesList({
               <FileRow
                 key={entry.name}
                 entry={entry}
+                now={now}
                 dimmed={dimmed}
                 selected={selection.selected.includes(entry.name)}
                 focused={selection.focus === entry.name}
@@ -458,7 +465,8 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
   const visibleSelection = useMemo(() => reconcileSelection(selection, order), [order, selection]);
   const selectedEntry = visibleSelection.selected.length === 1 ? entries.find((entry) => entry.name === visibleSelection.selected[0]) ?? null : null;
 
-  const insideRoot = (path: string) => rootPath === undefined || path === rootPath || path.startsWith(`${rootPath}/`);
+  // A home folder page ('' root) is unbounded below; any other root bounds to itself and what it holds.
+  const insideRoot = (path: string) => !rootPath || path === rootPath || path.startsWith(`${rootPath}/`);
   const go = (next: FilesLocation) => {
     if (!insideRoot(next.path)) return;
     setCollection(null);

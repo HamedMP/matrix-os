@@ -64,6 +64,14 @@ describe("Folder page · Files tab (99.1)", () => {
     expect(document.querySelector("[data-file-row='empty']")).toBeNull();
   });
 
+  // Review P2: a home folder page ('' root) still opens its subfolders.
+  it("opens subfolders of a home folder page", async () => {
+    render(<FolderFilesTab computer={computer} path="" />);
+    await waitFor(() => expect(document.querySelector("[data-file-row='work']")).toBeTruthy());
+    fireEvent.doubleClick(document.querySelector("[data-file-row='work']")!);
+    await waitFor(() => expect(document.querySelector("[data-file-row='site']")).toBeTruthy());
+  });
+
   it("counts the items Files shows, for the header and tab badge (0 = the page's empty start)", async () => {
     const counted = renderHook(() => useFolderItemCount(computer, "work/site"));
     expect(counted.result.current).toBeNull();

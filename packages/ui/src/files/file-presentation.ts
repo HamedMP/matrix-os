@@ -42,8 +42,8 @@ export function formatModified(value: string | undefined, now = Date.now()): str
     : date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 }
 
-/** Figma 99.1 Folder page dates: "Today 10:12", "Yesterday", "1 Dec" (the year only when it isn't this year). */
-export function formatRelativeDay(value: string | undefined, now = Date.now()): string {
+/** Figma 99.1 Folder page dates: "Today 10:12", "Yesterday", "1 Dec" (the user's locale; the year only when it isn't this year). */
+export function formatRelativeDay(value: string | undefined, now: number = Date.now()): string {
   if (!value) return "—";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
@@ -54,7 +54,7 @@ export function formatRelativeDay(value: string | undefined, now = Date.now()): 
     return `Today ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
   }
   if (date.toDateString() === yesterday.toDateString()) return "Yesterday";
-  return date.toLocaleDateString("en-GB", date.getFullYear() === today.getFullYear() ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" });
+  return date.toLocaleDateString(undefined, date.getFullYear() === today.getFullYear() ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" });
 }
 
 /** Folders first, then names in natural order. */
