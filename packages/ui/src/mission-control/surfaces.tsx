@@ -23,6 +23,8 @@ function keyOf(client: AgentsMissionClient): number {
 
 /** The program picked on each computer's Agents › Board, shared by the panel and its tab badge; one entry per client, capped. */
 const MAX_PICKED = 16;
+/** Two subscribers per mounted Board (panel + badge); past the cap the oldest is dropped, so a leak cannot grow the set. */
+const MAX_PICK_LISTENERS = 256;
 const pickedPrograms = new Map<number, string>();
 const pickListeners = new Set<() => void>();
 
@@ -38,6 +40,10 @@ function pickProgram(key: number, programId: string) {
 
 function subscribePicked(listener: () => void) {
   pickListeners.add(listener);
+  for (const oldest of pickListeners) {
+    if (pickListeners.size <= MAX_PICK_LISTENERS) break;
+    pickListeners.delete(oldest);
+  }
   return () => { pickListeners.delete(listener); };
 }
 
