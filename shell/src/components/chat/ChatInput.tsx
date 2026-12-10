@@ -27,7 +27,7 @@ import { ATTACHMENT_COUNT_LIMIT, encodeChatAttachments } from "@/components/ai-e
 import { ChatMentionControls, useChatMentionPermission, useBotMentionNavigation, type ChatAgentClient } from "@matrix-os/ui";
 import { ChatMentionTokens, FailedChatMessage } from "./ChatInputExtras";
 import { handleChatInputKey } from "./chat-input-keyboard";
-import { chatInputPlaceholder, canSendChatInput } from "./chat-input-placeholder";
+import { chatInputPlaceholder, canSendChatInput, STUDIO_QUEUE_PLACEHOLDER } from "./chat-input-placeholder";
 import { ChatMentionPicker } from "./ChatMentionPicker";
 import { STUDIO_CHAT_PLACEHOLDER, WebStudioAddContextButton, WebStudioMicButton, type WebStudioComposer } from "./WebStudioComposerParts";
 import { ChatDictationEditorSlot } from "@matrix-os/ui/chat/dictation";
@@ -128,7 +128,10 @@ export function ChatInput({
   const permissionResources = botConsentResources.length ? botConsentResources : resources;
   const permission = useChatMentionPermission(scope, permissionResources, permissionMode, composer.permissionIdentity);
   const referenceCount = resources.length + projectSkillDraft.paths.length;
-  const mayQueue = !setupAnswer && referenceCount > 0;
+  // Studio queues any follow-up behind an active run (Figma 5.12, as on Electron Desktop); the shipped composer
+  // queues only @-referenced drafts.
+  const queueWhileRunning = Boolean(studio) && !setupAnswer && Boolean(activeRunId);
+  const mayQueue = !setupAnswer && (referenceCount > 0 || queueWhileRunning);
   const canAbort = Boolean(activeRunId && onAbortCurrent);
 
 
@@ -175,7 +178,7 @@ export function ChatInput({
   const speechBusy = speech.phase === "requesting_permission" || speech.phase === "recording" || speech.phase === "transcribing" || Boolean(dictation?.active);
   const contextEnabled = driveContextEnabled && !botContext;
   const blockedDriveContext = !setupAnswer && resources.some(resource => resource.kind === "organization_drive") && !contextEnabled;
-  const canSend = (setupAnswer || !failedSend) && (!botRequiresFullAccess || permission.confirmed) && !blockedDriveContext && !speechBusy && !matrixAttachment.pending && canSendChatInput({ connected, sending, busy, references: setupAnswer ? 0 : referenceCount, text: input, attachments: setupAnswer ? 0 : attachments.length });
+  const canSend = (setupAnswer || !failedSend) && (!botRequiresFullAccess || permission.confirmed) && !blockedDriveContext && !speechBusy && !matrixAttachment.pending && canSendChatInput({ connected, sending, busy, references: setupAnswer ? 0 : referenceCount, text: input, attachments: setupAnswer ? 0 : attachments.length, queueWhileBusy: queueWhileRunning });
   const canRetry = !setupAnswer && failedSend && !speechBusy && !matrixAttachment.pending
     && permissionMode === failedSend.permissionMode
     && (attachmentsEnabled || !failedSend.files.length)
@@ -184,7 +187,7 @@ export function ChatInput({
       projectSlash?.projectId === failedSend.options.projectSkillProjectId && projectSlash.read
       && projectSlash.scope === failedSend.projectScope && slashInstance?.id === failedSend.harnessId
     ))
-    && canSendChatInput({ connected, sending, busy, references: failedSend.options.resources.length + Number(Boolean(failedSend.options.projectSkillProjectId)), text: failedSend.prompt, attachments: failedSend.files.length });
+    && canSendChatInput({ connected, sending, busy, references: failedSend.options.resources.length + Number(Boolean(failedSend.options.projectSkillProjectId)), text: failedSend.prompt, attachments: failedSend.files.length, queueWhileBusy: queueWhileRunning });
 
   const retryFailedSend = async () => {
     if (!failedSend || !canRetry || !(isCurrentAuthority?.() ?? true)) return;
@@ -336,7 +339,8 @@ export function ChatInput({
     } finally { setSending(false); }
   };
 
-  const editorPlaceholder = studio && !setupAnswer ? STUDIO_CHAT_PLACEHOLDER
+  const editorPlaceholder = queueWhileRunning && connected ? STUDIO_QUEUE_PLACEHOLDER
+    : studio && !setupAnswer ? STUDIO_CHAT_PLACEHOLDER
     : connected || setupAnswer ? placeholder : chatInputPlaceholder({ transcribing: false, recording: false, connected, unavailable: unavailablePlaceholder });
   const startMention = () => {
     const next = !input || /\s$/.test(input) ? `${input}@` : `${input} @`;

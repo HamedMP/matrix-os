@@ -625,7 +625,8 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
           ...(options.replyToMessageId ? { replyTo: { messageId: options.replyToMessageId } } : {}),
         };
         const requestScope = record.chat.id;
-        let operation = record.activeRun && (options.resources?.length || projectSkillProjectId) ? "queue" as const : "send" as const;
+        // Anything sent while a run is active waits behind it (Figma 5.12), as on Electron Desktop.
+        let operation = record.activeRun ? "queue" as const : "send" as const;
         {
           const { clientRequestId: _generatedId, baseRevision: _revision, ...semanticInput } = input;
           const attempt = mentionRequests.resolve(authority.summaryClient ?? client, requestScope, semanticInput, operation, draftRequestId ?? options.clientRequestId);
