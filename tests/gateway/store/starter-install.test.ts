@@ -18,7 +18,7 @@ import { createStoreInstallJobs, type StoreInstallJobs, type StoreInstallJobTimi
 import { createStoreInstallPlans } from "../../../packages/gateway/src/store/install-plan.js";
 import { firstPartyListingFromGalleryApp } from "../../../packages/contracts/src/store/index.js";
 import { installCommunityApp, ownerDatabaseHasStoreNamespace, reconcileInterruptedInstalls, type StoreNamespaceLookup } from "../../../packages/gateway/src/store/community-installer.js";
-import { createFeatureGate, FLAG_SNAPSHOT_RETRY_MS } from "../../../packages/gateway/src/public-api/feature-gate.js";
+import { createFeatureGate, FLAG_SNAPSHOT_TTL_MS } from "../../../packages/gateway/src/public-api/feature-gate.js";
 import { registerStoreRoutes, type StoreRouteOptions } from "../../../packages/gateway/src/store/routes.js";
 import { createStorePlatformClient, type StorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
 
@@ -553,9 +553,11 @@ describe.skipIf(process.platform !== "linux")("an install job tells the truth ab
     });
 
     it.each([
-      { ownerStoreEnabled: true, finalState: "installed", errorCode: null },
-      { ownerStoreEnabled: false, finalState: "failed", errorCode: "paused" },
-    ] as const)("keeps a saved install queued during a cold owner snapshot outage, then becomes $finalState", async ({ ownerStoreEnabled, finalState, errorCode }) => {
+      { startup: "unreachable", ownerStoreEnabled: true, finalState: "installed", errorCode: null },
+      { startup: "unreachable", ownerStoreEnabled: false, finalState: "failed", errorCode: "paused" },
+      { startup: "unresolved", ownerStoreEnabled: true, finalState: "installed", errorCode: null },
+      { startup: "unresolved", ownerStoreEnabled: false, finalState: "failed", errorCode: "paused" },
+    ] as const)("keeps a saved install queued when the owner snapshot is $startup, then becomes $finalState", async ({ startup, ownerStoreEnabled, finalState, errorCode }) => {
       vi.spyOn(console, "warn").mockImplementation(() => undefined);
       try {
         const platform = switchPlatform({ current: { install: true, publish: true } });
@@ -572,15 +574,17 @@ describe.skipIf(process.platform !== "linux")("an install job tells the truth ab
         const featureGate = createFeatureGate({
           env, handle: "maya", upgradeToken: "test-token", platformInternalUrl: env.PLATFORM_INTERNAL_URL,
           now: () => time,
-          fetch: async () => time === 0 ? new Response(null, { status: 503 })
-            : Response.json({ flags: { studio_v2: true, studio_v2_store: ownerStoreEnabled } }),
+          fetch: async () => {
+            if (time > 0) return Response.json({ flags: { studio_v2: true, studio_v2_store: ownerStoreEnabled } });
+            return startup === "unreachable" ? new Response(null, { status: 503 }) : Response.json({ flags: {} });
+          },
         });
         const restarted = buildRuntime({ env, featureGate, platform, installJobTiming: { retryMs: 20 } });
         await restarted.runtime.ready;
         expect(await savedJob(id)).toMatchObject({ state: "planned", errorCode: null });
         expect((await post(restarted.app, "/api/store/installs/plan", { listingId: "matrix:folio" })).status).toBe(503);
 
-        time = FLAG_SNAPSHOT_RETRY_MS;
+        time = FLAG_SNAPSHOT_TTL_MS;
         await vi.waitFor(async () => expect(await savedJob(id)).toMatchObject({ state: finalState, errorCode }));
       } finally {
         vi.restoreAllMocks();

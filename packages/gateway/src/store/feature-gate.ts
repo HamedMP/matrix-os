@@ -1,6 +1,5 @@
 import { isKilledByEnv, parseMatrixFlagsEnv, resolveStudioV2Flags } from "@matrix-os/contracts/public-api";
 import { StoreError } from "@matrix-os/contracts/store";
-import type { FeatureGate } from "../public-api/feature-gate.js";
 
 export type StoreSwitchName = "install" | "publish";
 /**
@@ -8,20 +7,6 @@ export type StoreSwitchName = "install" | "publish";
  * reads that as off (fail closed); work that is already saved waits for an answer instead.
  */
 export type StoreSwitchState = "on" | "off" | "unknown";
-export function createStoreGateState(env: NodeJS.ProcessEnv, featureGate: Pick<FeatureGate, "snapshot">): () => Promise<StoreSwitchState> {
-  const override = parseMatrixFlagsEnv(env.MATRIX_FLAGS);
-  const explicitlyOff = (["studio_v2", "studio_v2_store"] as const)
-    .some(flag => override[flag] === false || isKilledByEnv(flag, env));
-
-  return async () => {
-    const snapshot = await featureGate.snapshot();
-    if (snapshot.flags.studio_v2_store) return "on";
-    // Catalog reads and new mutations still fail closed. Only saved work waits for a first answer.
-    if (env.PLATFORM_INTERNAL_URL && snapshot.source === "none" && !explicitlyOff) return "unknown";
-    return "off";
-  };
-}
-
 export interface StoreSwitches {
   enabled(name: StoreSwitchName): Promise<boolean>;
   state(name: StoreSwitchName): Promise<StoreSwitchState>;
