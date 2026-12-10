@@ -15,6 +15,7 @@ import {
 } from "../../desktop/src/renderer/src/features/integrations";
 import { AppError } from "../../desktop/src/shared/app-error";
 import { useConnection } from "../../desktop/src/renderer/src/stores/connection";
+import { useUi } from "../../desktop/src/renderer/src/stores/ui";
 import * as providerActions from "../../desktop/src/renderer/src/features/settings/provider-settings-desktop-adapter";
 import { advanceRuntimeGeneration } from "../../desktop/src/renderer/src/stores/runtime-generation";
 import type { ApiClient } from "../../desktop/src/renderer/src/lib/api";
@@ -95,6 +96,12 @@ function makeApi(opts: FakeApiOptions = {}) {
 }
 
 describe("desktop integrations settings section", () => {
+  async function renderStudioConnectApps() {
+    ensureDesktopSettingsPages();
+    const ConnectAppsPage = await settingsPages.get("integrations")!.load();
+    return render(<ConnectAppsPage context={{ active: true }} />);
+  }
+
   beforeEach(() => {
     HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) { this.open = true; });
     HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement) { this.open = false; });
@@ -116,15 +123,14 @@ describe("desktop integrations settings section", () => {
 
   afterEach(() => {
     cleanup();
+    useUi.getState().clearRequestedSettingsConnect();
     vi.restoreAllMocks();
   });
 
   it("shows Studio rows and an expired connection while keeping account management", async () => {
     const api = makeApi({ connections: [{ ...GMAIL_CONNECTION, status: "expired" }, { ...NEW_GMAIL_CONNECTION, service: "github" }] });
     useConnection.setState({ api });
-    ensureDesktopSettingsPages();
-    const ConnectAppsPage = await settingsPages.get("integrations")!.load();
-    render(<ConnectAppsPage context={{ active: true }} />);
+    await renderStudioConnectApps();
 
     expect(await screen.findByRole("searchbox", { name: "Search apps" })).toBeTruthy();
     expect(screen.queryByTestId("settings-section-header-title")).toBeNull();
@@ -138,6 +144,44 @@ describe("desktop integrations settings section", () => {
     expect(api.delete).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /^Disconnect$/ }));
     await waitFor(() => expect(api.delete).toHaveBeenCalledWith(`/api/integrations/${NEW_CONN_ID}`));
+  });
+
+  it("keeps a below-fold D29 target visible and focused after Electron clears the request", async () => {
+    const apps = Array.from({ length: 6 }, (_, index) => ({ id: `google_extra_${index}`, name: `Google tool ${index}`, category: "google" }));
+    useConnection.setState({ api: makeApi({ available: [...apps, { id: "outlook", name: "Outlook", category: "google" }], connections: [] }) });
+    await renderStudioConnectApps();
+
+    await screen.findByRole("button", { name: "Connect Google tool 0" });
+    expect(screen.queryByTestId("integration-card-outlook")).toBeNull();
+    act(() => useUi.getState().requestSettingsConnect("outlook"));
+
+    expect(useUi.getState().requestedSettingsConnect).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Connect Outlook" }));
+  });
+
+  it("chooses a reconnectable banner target when the first expired app left the catalog", async () => {
+    useConnection.setState({ api: makeApi({ available: [AVAILABLE[1]], connections: [
+      { ...GMAIL_CONNECTION, status: "expired" },
+      { ...NEW_GMAIL_CONNECTION, service: "github", status: "expired" },
+    ] }) });
+    await renderStudioConnectApps();
+
+    const banner = (await screen.findByText(/^GitHub expired/)).closest('[role="alert"]') as HTMLElement;
+    expect(within(banner).getByRole("button", { name: "Reconnect" }).matches(":disabled")).toBe(false);
+    const unavailable = within(screen.getByTestId("integration-card-gmail"));
+    expect(unavailable.queryByRole("button", { name: "Reconnect Gmail" })).toBeNull();
+    expect(unavailable.getByRole("button", { name: "Manage Gmail" })).toBeTruthy();
+  });
+
+  it("opens Manage from the banner when no expired app can reconnect", async () => {
+    useConnection.setState({ api: makeApi({ available: [], connections: [{ ...GMAIL_CONNECTION, status: "expired" }] }) });
+    await renderStudioConnectApps();
+
+    const banner = (await screen.findByText(/^Gmail expired/)).closest('[role="alert"]') as HTMLElement;
+    expect(banner.textContent).toContain("Reconnection is unavailable");
+    expect(within(banner).queryByRole("button", { name: "Reconnect" })).toBeNull();
+    fireEvent.keyDown(within(banner).getByRole("button", { name: "Manage Gmail" }), { key: "Enter" });
+    expect(await screen.findByRole("menuitem", { name: "Disconnect Work" })).toBeTruthy();
   });
 
   it("keeps the catalog entry usable when legacy GitHub is unavailable and scopes setup to the selected computer", async () => {
