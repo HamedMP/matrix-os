@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppViewer } from "@/components/AppViewer";
@@ -10,7 +10,9 @@ import { usePreviewWindow } from "@/hooks/usePreviewWindow";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { OWNER_PAGE_HEADER } from "../../packages/gateway/src/store/served-content.js";
 
-vi.mock("@/hooks/useFileWatcher", () => ({ useFileWatcher: () => undefined }));
+/** The file watcher the viewer registers, so a test can say the page changed on disk. */
+let fileChanged: ((path: string, event: string) => void) | null = null;
+vi.mock("@/hooks/useFileWatcher", () => ({ useFileWatcher: (listener: (path: string, event: string) => void) => { fileChanged = listener; } }));
 vi.mock("@/lib/collaboration-organization-state", () => ({ useCollaborationOrganization: () => ({ status: "none" }) }));
 vi.mock("@/hooks/useSocket", () => ({ useSocket: () => ({ send: vi.fn(), subscribe: () => () => undefined }) }));
 vi.mock("@/lib/app-session", () => ({ openAppSession: vi.fn(async () => undefined) }));
@@ -109,6 +111,18 @@ describe("AppViewer legacy file apps", () => {
       expect(iframe?.getAttribute("src") ?? "about:blank").toBe("about:blank");
       unmount();
     }
+  });
+
+  // Codex r10 P2-4. Fault: a refusal stuck to the path, so the page stayed blocked after it changed
+  // on disk into one the gateway marks as the owner's.
+  it("runs the page once a reload after a change on disk says it is the owner's", async () => {
+    answer = () => inert(PAGE, false);
+    const { container } = render(<AppViewer path="apps/todo.html" />);
+    expect(await screen.findByText("This page can't run as an app.")).toBeTruthy();
+    answer = () => inert(PAGE, true);
+    act(() => fileChanged?.("apps/todo.html", "change"));
+    await waitFor(() => expect(container.querySelector("iframe")?.getAttribute("srcdoc")).toContain("window.ran = true"));
+    expect(screen.queryByText("This page can't run as an app.")).toBeNull();
   });
 
   it("tells the owner an unmarked page can't run as an app and opens it as a file in Preview instead", async () => {

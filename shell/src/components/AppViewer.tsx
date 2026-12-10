@@ -470,6 +470,8 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
           console.warn("[app-viewer] owner collaboration context unavailable", error instanceof Error ? error.name : "UnknownError");
         }
         if (!cancelled) {
+          // A runnable answer replaces an earlier refusal for the same page (it changed on disk).
+          setBlockedUrl(null);
           setIframeHtml(injectBridgeIntoAppHtml(
             html, appName, readCurrentTheme(), baseHref, readCurrentDesign(), participant ?? ownerParticipant,
             // A legacy page's scripts and styles come from /files/, which answers no credentialed CORS request.
