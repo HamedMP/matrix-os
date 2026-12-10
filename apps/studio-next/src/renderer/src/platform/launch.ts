@@ -8,16 +8,18 @@
  */
 const params = typeof location === "undefined" ? new URLSearchParams() : new URLSearchParams(location.search);
 const SAFE = /^[a-z0-9-]{1,40}$/;
-const read = (name: string) => {
+/** Panel ids are namespaced like commands ("verify.search", "chat.changes"). */
+const PANEL = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const read = (name: string, pattern = SAFE) => {
   const value = params.get(name);
-  return value && SAFE.test(value) ? value : undefined;
+  return value && pattern.test(value) ? value : undefined;
 };
 
 const theme = read("theme");
 export const launchParams = {
   theme: theme === "light" || theme === "dark" ? theme : undefined,
   rail: read("rail"),
-  panel: read("panel"),
+  panel: read("panel", PANEL),
   fixture: import.meta.env.DEV ? read("fixture") : undefined,
 } as const;
 
