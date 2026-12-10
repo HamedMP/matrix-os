@@ -53,6 +53,9 @@ function rowProps(base: RowBase, label: string) {
 
 const META_TONE: Partial<Record<StudioStatusKind, string>> = { "needs-you": "needs-you", failed: "failed", done: "done" };
 
+/** The local computer's default name (Hamed 15:2x); the owner can rename it (15:3x). */
+const LOCAL_COMPUTER_DEFAULT_NAME = "This computer";
+
 export interface ComputerRowProps extends RowBase {
   label: string;
   kind: StudioComputerIconKind;
@@ -64,6 +67,10 @@ export interface ComputerRowProps extends RowBase {
   onNew?: () => void;
   /** The "+" opens this New… menu (Figma L7.1) for the computer instead of running `onNew`. */
   newMenu?: readonly MenuSection[];
+  /** Inline rename (Hamed 15:3x): the name becomes a field while editing. */
+  editing?: boolean;
+  onRenameCommit?: (name: string) => void;
+  onRenameCancel?: (via: "key" | "blur") => void;
   /** With several computers, the computer's mark (Figma section 89) replaces the kind icon. */
   identity?: ComputerIdentity;
   indent?: number;
@@ -101,14 +108,19 @@ function OpenScopeButton({ label, onOpen }: { label: string; onOpen: () => void 
 }
 
 /** A computer row: dot, name, one meta word ("7 running", "local", "ssh", "retry 3", "3d ago"). */
-export function ComputerRow({ label, kind, connection, meta, stale, tree, onNew, newMenu, identity, indent = 0, onOpenScope, ...base }: ComputerRowProps) {
+export function ComputerRow({ label, kind, connection, meta, stale, tree, onNew, newMenu, identity, indent = 0, onOpenScope, editing, onRenameCommit, onRenameCancel, ...base }: ComputerRowProps) {
   const Icon = STUDIO_COMPUTER_ICONS[kind];
   const dim = connection === "offline" || connection === "unavailable";
+  // Hamed 15:3x: "This computer" is only the local computer's default name; once renamed it stays as a quiet badge.
+  const localBadge = kind === "local" && label !== LOCAL_COMPUTER_DEFAULT_NAME;
   return (
     <div {...rowProps(base, meta ? `${label}, ${meta}` : label)} data-computer={tree ? "tree" : "option"} data-dim={dim ? "true" : undefined} style={{ ...base.style, paddingLeft: (tree ? 6 : 8) + indent }}>
       {tree ? <ChevronDown className="st-row-chevron" data-expanded={base.expanded ? "true" : "false"} aria-hidden /> : null}
       {identity ? <ComputerMark identity={identity} /> : <Icon aria-hidden strokeWidth={1.75} />}
-      <span className="st-row-label" data-weight={tree ? "medium" : undefined}>{label}</span>
+      {editing && onRenameCommit && onRenameCancel
+        ? <RenameField title={label} onCommit={onRenameCommit} onCancel={onRenameCancel} />
+        : <span className="st-row-label" data-weight={tree ? "medium" : undefined}>{label}</span>}
+      {localBadge && !editing ? <span className="st-row-badge">{LOCAL_COMPUTER_DEFAULT_NAME}</span> : null}
       <span className="st-dot" data-state={connection} data-stale={stale ? "true" : undefined} aria-hidden />
       {tree ? null : <span className="st-row-spacer" aria-hidden />}
       {meta ? <span className="st-row-meta" data-tone={connection === "reconnecting" ? "working" : undefined}>{meta}</span> : null}

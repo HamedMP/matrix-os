@@ -4,6 +4,7 @@ import { Globe } from "lucide-react";
 type RowElement = ReactElement<{ onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void }>;
 import type { SidebarChatScope, SidebarRow, SidebarScope, TreeProject } from "../model/session-tree.js";
 import { VirtualList } from "../primitives/VirtualList.js";
+import { subscribeSidebarComputerRename } from "./sidebar-computer-rename.js";
 import { ComputerRow, GroupRow, MoreRow, ProjectRow, ScopeRow, SessionRow, ShowAllRow, ZoneRow } from "./SidebarRows.js";
 import { SectionHeader } from "./SectionHeader.js";
 import type { MenuSection } from "./Menu.js";
@@ -70,6 +71,8 @@ export interface SidebarTreeProps {
   newMenuFor?: (computerId: string, project?: TreeProject) => readonly MenuSection[];
   /** Inline rename of a terminal row (double-click, F2 or the row menu's Rename); the host saves it. */
   onRenameSession?: (row: Extract<SidebarRow, { type: "session" }>, name: string) => void;
+  /** Inline rename of a computer row (Hamed 15:3x: double-click, F2 or the row menu's Rename…); the host saves it. */
+  onRenameComputer?: (computerId: string, name: string) => void;
   /** Wraps a row with its context menu (right-click, ⇧F10). */
   wrapRow?: (row: SidebarRow, element: RowElement) => ReactNode;
   sectionActions?: (section: "pinned" | "chats") => ReactNode;
@@ -171,7 +174,7 @@ function nearestFocusable(rows: readonly TreeRow[], from: number, direction: 1 |
   return -1;
 }
 
-export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers and chats", onOpen, onToggle, onHover, onNewInComputer, newMenuFor, onRenameSession, wrapRow, sectionActions, initialHeight, onOpenScope, onShowAllChats, inlineCreate, onInlineCreateClose }: SidebarTreeProps) {
+export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers and chats", onOpen, onToggle, onHover, onNewInComputer, newMenuFor, onRenameSession, onRenameComputer, wrapRow, sectionActions, initialHeight, onOpenScope, onShowAllChats, inlineCreate, onInlineCreateClose }: SidebarTreeProps) {
   // The row whose "+" was pressed last: the inline create row opens under it and focus returns to its "+".
   const plusKey = useRef<string | null>(null);
   const anchor = inlineCreate ? inlineAnchor(sourceRows, inlineCreate, plusKey.current) : -1;
@@ -207,6 +210,14 @@ export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers 
     };
     return subscribeSidebarRename(onRequest);
   }, [rows, onRenameSession]);
+  // The row menu's Rename… on a computer row asks by computer id (subscribed only when the host can save a name).
+  useEffect(() => {
+    if (!onRenameComputer) return;
+    return subscribeSidebarComputerRename((computerId) => {
+      const target = rows.find((row) => row.type === "computer" && row.computer.id === computerId);
+      if (target) setEditingKey(target.key);
+    });
+  }, [rows, onRenameComputer]);
   const clampedIndex = Math.min(focusIndex, Math.max(0, rows.length - 1));
   // Headings and the cap message are never focus targets (they have no row id or action).
   const focus = isFocusable(rows[clampedIndex]) ? clampedIndex : Math.max(nearestFocusable(rows, clampedIndex, 1), nearestFocusable(rows, clampedIndex, -1));
@@ -249,6 +260,7 @@ export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers 
         const targetId = (event.target as HTMLElement).closest?.('[id^="st-row-"]')?.id;
         const target = rows.find((candidate) => `st-row-${candidate.key}` === targetId) ?? row;
         if (target.type === "session" && !target.inert && onRenameSession) { event.preventDefault(); setEditingKey(target.key); }
+        else if (target.type === "computer" && onRenameComputer) { event.preventDefault(); setEditingKey(target.key); }
         break;
       }
       default:
@@ -285,9 +297,16 @@ export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers 
     const openScope = (scope: SidebarScope | undefined) => (scope && onOpenScope ? () => onOpenScope(scope) : undefined);
     let element: RowElement;
     switch (row.type) {
-      case "computer":
-        element = <ComputerRow {...common} tree level={1} expanded={row.expanded} label={row.computer.label} kind={row.computer.kind} connection={row.computer.connection} meta={row.meta} stale={row.computer.stale} onNew={onNewInComputer ? () => onNewInComputer(row.computer.id) : undefined} newMenu={newMenuFor?.(row.computer.id)} onOpenScope={openScope(row.scope)} />;
+      case "computer": {
+        const computerRow = row;
+        const editing = editingKey === row.key && Boolean(onRenameComputer);
+        element = <ComputerRow {...common} tree level={1} expanded={row.expanded} label={row.computer.label} kind={row.computer.kind} connection={row.computer.connection} meta={row.meta} stale={row.computer.stale} onNew={onNewInComputer ? () => onNewInComputer(row.computer.id) : undefined} newMenu={newMenuFor?.(row.computer.id)} onOpenScope={openScope(row.scope)}
+          editing={editing}
+          onRenameCommit={(name) => { setEditingKey(null); onRenameComputer?.(computerRow.computer.id, name); focusRow(computerRow.key); }}
+          onRenameCancel={(via) => { setEditingKey(null); if (via === "key") focusRow(computerRow.key); }}
+          onDoubleClick={onRenameComputer ? () => setEditingKey(computerRow.key) : undefined} />;
         break;
+      }
       case "zone":
         element = <ZoneRow {...common} level={1} expanded={row.expanded} label={row.label} count={row.count} showCount={row.zone !== "live"} />;
         break;

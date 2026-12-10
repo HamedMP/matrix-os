@@ -656,6 +656,8 @@
   font: var(--studio-text-caption); color: var(--studio-text-muted);
 }
 .st-row-plus { background: none; color: var(--studio-text-faint); }
+/* Hamed 15:3x: a renamed local computer keeps "This computer" as a quiet badge after its name. */
+.st-row-badge { flex: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--studio-text-caption); color: var(--studio-text-faint); }
 .st-row[data-failed="true"] .st-row-meta { color: var(--studio-status-failed); }
 .st-row[data-more] .st-row-label, .st-row[data-show-all][aria-disabled="true"] .st-row-label { color: var(--studio-text-faint); }
 .st-row[data-group="shelf"] .st-row-label { font: var(--studio-text-caption); color: var(--studio-text-muted); }
