@@ -1,6 +1,6 @@
 # 652 · Cross-surface notifications
 
-Status: in review. Rewritten 2026-11-10 around a mobile-first release train; revised 2026-11-14 to ship controls first, make previews and Time Sensitive delivery opt-in, escalate unseen approvals and questions to the phone, and recover them after a crash. Requester: Amin. Linear: [ENG-453](https://linear.app/matrix-os/issue/ENG-453/specify-cross-surface-attention-notification-delivery); the requester's standing waiver covers per-release tickets and the `#tech` post.
+Status: in review. Rewritten 2026-11-10 around a mobile-first release train; revised 2026-11-14 to ship controls first, make previews and Time Sensitive delivery opt-in, escalate unseen approvals and questions to the phone, and recover them after a crash; revised 2026-12-10 so Track C relay sends reach only the phones enabled for each computer, phones not yet registered with the platform keep their pushes, and C5 has a concrete entry check. Requester: Amin. Linear: [ENG-453](https://linear.app/matrix-os/issue/ENG-453/specify-cross-surface-attention-notification-delivery); the requester's standing waiver covers per-release tickets and the `#tech` post.
 Plan and diagrams: [Matrix OS Notifications Plan](https://claude.ai/artifact/NgqV44ZgDfSSLtcPxQ2GBG).
 
 ## Goal
@@ -48,13 +48,13 @@ This spec replaces all of that with one gateway-owned router. It is delivered as
 | C2 | The app registers with the platform too | `apps/mobile` | EAS Update | C1 | none on its own (dual registration) |
 | C3 | Platform push relay and receipts | `packages/platform` | platform deploy | C1 | none on its own |
 | C4 | The gateway sends through the relay | gateway | host bundle | C2, C3 | Same behaviour. Dead tokens are cleaned up centrally. |
-| C5 | Expo access token on, direct path removed | config, gateway, `apps/mobile` | EAS dashboard, host bundle | C4 on every VPS | Nobody can send to a device just by knowing its token |
+| C5 | Expo access token on, direct path removed | config, gateway, `apps/mobile` | EAS dashboard, host bundle | C4 on every VPS for 30 days (entry check in C1–C5 below) | Nobody can send to a device just by knowing its token |
 | C6 | Approve, Deny and quick reply from the notification | `apps/mobile`, gateway | EAS Update, host bundle | A11, C4 | Act without opening the app (unlock required) |
 | C7 | Web Push for closed tabs | `packages/platform`, `shell/` | platform deploy, host bundle | C3, B3 | Browser alerts with no tab open, for owners without the app |
 
 - **Controls come first.** The preferences API (A4) and the phone's Notifications screen (A5) ship before any new kind of push (A6, A8), so owners can turn each kind off and choose what the lock screen shows from the first alert.
 - **Computers before their own settings.** Computers show banners from B2 and B3, before their Settings section arrives in B4. The phone's Notifications screen already controls the same kinds, previews and timing; B4 brings that section to computers and adds per-device switches.
-- **Order.** Track A has no prerequisites. Track B starts after A8, because B2 adds a step to the router that A6 and A8 build. Track C can run alongside Track B, but C5 waits until every VPS runs C4.
+- **Order.** Track A has no prerequisites. Track B starts after A8, because B2 adds a step to the router that A6 and A8 build. Track C can run alongside Track B, but C5 waits for its entry check (see C1–C5).
 
 Estimated effort (engineer-days): Track A 16–21, Track B 11–16, Track C 15–20. Native Mobile releases (A1, A3, A5, A7, A11, B5, C2) can run in parallel with gateway releases.
 
@@ -342,11 +342,13 @@ A11 implementation notes (ENG-453):
 **B5 · The open phone app counts as active** (`apps/mobile`): connect the socket on `AppState` `active`, report `attended:true` and the chat on screen, show an in-app banner for `show`, and close the socket on `background`. Evidence: Native Mobile.
 
 **C1–C5 · Platform relay migration**
-- C1 adds `push_devices` and `/api/push/devices`.
-- C2 makes the app register with the gateway and the platform.
-- C3 adds the relay, receipts and rate windows.
-- C4 switches the gateway with `MATRIX_NOTIFICATIONS_TRANSPORT=relay`, falling back to direct on a relay 5xx until C5.
-- C5 enables Expo enhanced push security, removes the direct transport and the gateway token table, and stops gateway registration in the app.
+- C1 adds `push_devices` and `/api/push/devices`. Each Expo device also stores the SHA-256 of the phone's private push identity, the same identity the app has sent to each computer since A5.
+- C2 makes the app register with the gateway and the platform, sending that identity to both. It ships as an EAS Update, so phones on app builds older than A3 never get it. Registering with the platform never turns on pushes from a computer.
+- C3 adds the relay, receipts and rate windows. Each relay call names the phones whose switch is on for that computer and that it has seen in the last 30 days (`phones`, as identity hashes). The platform sends only to the owner's active devices in that list, and answers with the listed hashes it has no device for (`unmatched`). A phone switched off for a computer, or never switched on there, gets nothing from it.
+- C4 switches the gateway with `MATRIX_NOTIFICATIONS_TRANSPORT=relay`. Until C5, the gateway sends directly to `unmatched` phones, and to every listed phone on a relay 5xx, so a phone that has not registered with the platform yet keeps its pushes.
+- C5 enables Expo enhanced push security and removes the direct transport and the gateway's delivery tokens (`notification_push_tokens`). Each computer keeps its per-phone switches (`notification_push_consents`), and `/api/push/register` then carries only the switch, never a delivery token. C5 starts only when both hold:
+  - Every machine that isn't deleted runs C4 or later, by the installed version it reports, and stopped or suspended machines are listed. A machine still below C4 cannot reach phones once Expo requires the token, so C5 also needs a way to update such a machine when it starts again.
+  - At least 30 days have passed since C4 reached every machine, and the fleet-wide `unmatched` count has been reviewed. Because the gateway lists only phones seen in the last 30 days, every listed phone that ran the C2 update has registered by then. Phones still unmatched run app builds that cannot get C2 over the air, and they lose pushes at C5 until the app is updated from the store.
 - Each step is safe to stop at.
 
 **C6 · Act from the notification**: an `approval` category with Approve (`isAuthenticationRequired: true`) and Deny (`isDestructive`), and a `question` category with a text Reply for single free-text prompts. Actions call the existing approval and input routes with the same Platform proof as the in-app card (628). `risk: "high"` approvals have no Approve action. Evidence: Native Mobile.
@@ -626,6 +628,7 @@ CREATE TABLE push_devices (
   clerk_user_id text NOT NULL,
   kind          text NOT NULL CHECK (kind IN ('expo','webpush')),
   token         text NOT NULL,
+  identity_hash text CHECK (identity_hash ~ '^[0-9a-f]{64}$'), -- expo only: SHA-256 of the phone's push identity
   p256dh        text, auth text,
   platform      text NOT NULL, label text NOT NULL, app_version text,
   created_at    timestamptz NOT NULL DEFAULT now(),
@@ -657,7 +660,7 @@ CREATE TABLE push_rate_windows (
 ```
 
 - **Rate limits:** each limit is one statement: `INSERT … ON CONFLICT (scope, window_start) DO UPDATE SET count = push_rate_windows.count + 1 RETURNING count`. Over the limit returns a generic 429. There are no in-memory counters, so several platform instances cannot each allow the full limit.
-- **Registration:** `INSERT … ON CONFLICT (kind, token) DO UPDATE SET clerk_user_id = EXCLUDED.clerk_user_id, last_seen_at = now(), disabled_at = NULL`. The last signed-in registrant owns a token, and the app re-registers on every foreground.
+- **Registration:** `INSERT … ON CONFLICT (kind, token) DO UPDATE SET clerk_user_id = EXCLUDED.clerk_user_id, identity_hash = EXCLUDED.identity_hash, last_seen_at = now(), disabled_at = NULL`. The last signed-in registrant owns a token, and the app re-registers on every foreground. The app sends its push identity; the platform stores only the SHA-256.
 - Device tokens never appear in any API response.
 - **Deletion:** the platform account-deletion path deletes the user's `push_devices` (`push_sends` cascade). Sign-out deletes that device. Owner tables follow the owner database's export and deletion policy.
 
@@ -669,7 +672,7 @@ There are no inbound webhooks. Expo receipts are polled.
 
 | Endpoint | Release | Caller | Auth | Validation and limits |
 | --- | --- | --- | --- | --- |
-| `POST/DELETE /api/push/register` | existing; persisted in A2; removed in C5 | Native Mobile | Owner principal | Existing Zod schema; `bodyLimit` 4 KiB (add it to DELETE if missing) |
+| `POST/DELETE /api/push/register` | existing; persisted in A2; from C5 it carries only the phone's switch, no delivery token | Native Mobile | Owner principal | Existing Zod schema; `bodyLimit` 4 KiB (add it to DELETE if missing) |
 | `POST /api/push/status` | A5 review correction | Native Mobile settings/foreground | Verified owner principal | Read-only POST; strict retained-identity body (1–512 chars), 4 KiB limit; enabled true/false/null and registered boolean only, generic errors |
 | `POST /api/push/register` with `mode=refresh` | A5 consent correction | Native Mobile foreground | Verified runtime owner; server consent must already be on | Strict bounded identity/token/platform fields, 4 KiB limit; conditional transaction cannot grant consent |
 | `DELETE /api/push/register` with `mode=unregister` | A10 | Native Mobile sign-out | Verified runtime owner | 4 KiB limit; strict private identity and optional delivery token; consent survives |
@@ -682,12 +685,12 @@ There are no inbound webhooks. Expo receipts are polled.
 | `WS /ws/notifications` | B1 | Shell, Electron main, Native Mobile | Owner principal; query token allowed for browsers | Frame schemas, 4 KiB, 10 frames/s, 64 sockets per owner (oldest evicted) |
 | `GET /api/notifications/devices`, `PATCH /api/notifications/devices/:deviceId` | B1 | Settings | Owner principal | `bodyLimit` 1 KiB; device id regex; strict `{ enabled?, label? }` |
 | `POST /api/notifications/test` | B4 | Settings | Owner principal | `bodyLimit` 1 KiB; strict `{ deviceId }`; 3 per minute per owner; returns `{ delivered, channel }` only |
-| `POST/GET/DELETE /api/push/devices` (platform) | C1 | Native Mobile; C7 browsers | Clerk session | `bodyLimit` 4 KiB (1 KiB on DELETE); Expo token regex `^ExponentPushToken\[[A-Za-z0-9_-]{16,64}\]$`; 16 active devices per user; 30 registrations per hour |
-| `POST /internal/containers/:handle/notifications/push` and `/dismiss` (platform) | C3 | VPS gateway | Bearer `HMAC(platformSecret, handle)` through the existing internal guard | `SAFE_SLUG` handle; strict body; 60 pushes per hour and 10 per minute per handle; `eventIds` ≤ 50; returns `202 {accepted}` |
+| `POST/GET/DELETE /api/push/devices` (platform) | C1 | Native Mobile; C7 browsers | Clerk session | `bodyLimit` 4 KiB (1 KiB on DELETE); Expo token regex `^ExponentPushToken\[[A-Za-z0-9_-]{16,64}\]$`; push identity 1–512 chars, stored only as its SHA-256; 16 active devices per user; 30 registrations per hour |
+| `POST /internal/containers/:handle/notifications/push` and `/dismiss` (platform) | C3 | VPS gateway | Bearer `HMAC(platformSecret, handle)` through the existing internal guard | `SAFE_SLUG` handle; strict body; 60 pushes per hour and 10 per minute per handle; `eventIds` ≤ 50; `phones` 1–16 SHA-256 hex hashes; returns `202 {accepted, unmatched}` |
 | Expo Push API (outbound) | A2 direct from the VPS; C4 from the platform | Gateway, then platform | None until C5; `EXPO_ACCESS_TOKEN` from C5 | `AbortSignal.timeout(10_000)`, chunks of 100, receipts ≤ 1,000 per call |
 
-- **Relay body (strict):** `{ eventId: uuid, kind, title ≤ 80, body? ≤ 180, target, collapseKey ≤ 64, urgency, badge 0–9999, expiresAt }`.
-- **Relay auth:** the bearer is checked with the existing `timingSafeEqual` comparison in `platform-token.ts`. The platform maps the handle to its owner through the machine record and ignores any device, token or identity header in the request, including `x-platform-user-id`. A VPS reaches only its own owner's devices.
+- **Relay body (strict):** `{ eventId: uuid, kind, title ≤ 80, body? ≤ 180, target, collapseKey ≤ 64, urgency, badge 0–9999, expiresAt, phones: sha256[1..16] }`.
+- **Relay auth:** the bearer is checked with the existing `timingSafeEqual` comparison in `platform-token.ts`. The platform maps the handle to its owner through the machine record and ignores any device, token or identity header in the request, including `x-platform-user-id`. A VPS reaches only its own owner's devices, and only the active Expo devices whose identity hash is in `phones`. `unmatched` echoes only hashes from the request, so a forged hash reveals nothing about another owner.
 - **Before C5:** sends to Expo carry no access token. Anyone holding a device's Expo token could push to it. Tokens are stored only on the owner's VPS and are never returned by an API. Track C closes this gap.
 
 ### Input validation
@@ -703,7 +706,7 @@ There are no inbound webhooks. Expo receipts are polled.
 
 - **Clients:** get generic errors through the existing route mapper.
 - **Server logs:** Expo, relay, database and filesystem errors are logged on the server with the bounded redacted diagnostics helper and never echoed.
-- **Coarse results:** `test` returns only a coarse boolean and channel, and the relay returns only `{accepted}` or a generic 4xx/5xx.
+- **Coarse results:** `test` returns only a coarse boolean and channel, and the relay returns only `{accepted, unmatched}` or a generic 4xx/5xx.
 
 ### Credentials
 
@@ -752,7 +755,7 @@ Shutdown:
 
 ### Clients
 
-- **Native Mobile:** `lib/notifications/` holds the payload parser and tap routing (A1), read marking (A7), the background dismiss task (A11), the socket client (B5) and platform registration (C2). Listeners start with the active computer's `GatewayClient` in `app/_layout.tsx` and are keyed per computer. Sign-out unregisters the device (gateway, plus the platform from C2) before tokens are cleared, and removes listeners and the background task.
+- **Native Mobile:** `lib/notifications/` holds the payload parser and tap routing (A1), read marking (A7), the background dismiss task (A11), the socket client (B5) and platform registration with the phone's push identity (C2). Listeners start with the active computer's `GatewayClient` in `app/_layout.tsx` and are keyed per computer. Sign-out unregisters the device (gateway, plus the platform from C2) before tokens are cleared, and removes listeners and the background task.
 - **Electron Desktop (B2):** the main process creates the client once auth is ready, keyed by runtime slot and auth generation. A runtime switch, sign-out or quit closes the socket, clears the `powerMonitor` poll and the notification Map, and drops late frames by generation check. The renderer talks to it through validated IPC: `notification:clicked` is widened to `{ target }`, a new `notifications:*` invoke channel is added, and the existing `badge:set` is reused.
 - **Web (B3):** `useNotificationClient` mounts once inside the authenticated shell provider tree, above the Desktop, Canvas and Mobile presentation switch, so changing presentation never reconnects it. It is skipped in the Electron embed. The permission prompt is only requested from a click.
 - **No shared globals:** no `globalThis`; dependency injection only. The kernel and IPC tools are not involved.
@@ -793,6 +796,8 @@ Shutdown:
 | Notifications blocked on a device | Mobile: no token, so no push. Computers (B2+): `hello` reports `denied`, the router skips the device, and Settings explains how to allow it. |
 | Unsigned Electron dev build after an upgrade to Electron 42 | macOS emits `failed`. The client acks `unavailable`, and the alert falls through to the phone. Documented in the desktop dev notes. |
 | Platform down (C4+) | Retries, then a direct send until C5. After C5 the phone step fails after retries. Computers are unaffected. |
+| Phone not registered with the platform yet (C4) | The relay returns it in `unmatched`, and the gateway sends to it directly. After C5 it gets pushes again once the app runs the C2 update and registers. |
+| Machine below C4 after C5 | Expo rejects its sends without the access token. The gateway logs the error, and the owner's phones miss that machine's pushes until it updates. The C5 entry check limits this to machines that were off. |
 | Kill switch flipped mid-wait | Pending rows stay. The scheduler skips them while the router is off and resumes when it comes back on. Expired rows are swept. |
 
 ## Resource management
@@ -835,6 +840,8 @@ No temp files are created. Every timer is cleared on every exit path and on shut
 | AC-16 | An approval banner displays on Electron and the owner neither opens nor answers it → one phone push after the escalation delay. Opening the banner or the chat first → no push. | B2 |
 | AC-17 | A gateway killed between committing an approval and enqueueing it → exactly one push after restart | A6 |
 | AC-18 | With `timeSensitive` off (the default), iOS approvals and questions arrive as `active` | A6 |
+| AC-19 | Through the relay, a phone switched off for one computer, or never switched on there, gets no push from it, and still gets pushes from a computer where it is on | C3, C4 |
+| AC-20 | Under C4, an enabled phone that has not registered with the platform still gets exactly one push | C4 |
 
 ### Tests per release
 
@@ -857,6 +864,8 @@ No temp files are created. Every timer is cleared on every exit path and on shut
   - A repeated `eventId` is a no-op.
   - Two relay instances on one database cannot exceed the per-handle limit together.
   - Forged identity headers reach no other owner.
+  - A registered phone missing from `phones` gets nothing. A hash of another owner's device sends nothing and comes back in `unmatched`.
+  - An `unmatched` phone gets one direct send from the gateway, and a matched phone gets none.
 - **Manual checks:** run on a preview VPS (`docs/dev/preview-environments.md`) and on real devices, not Docker.
 
 ## Reconciliation with existing specs and docs
@@ -894,6 +903,7 @@ No temp files are created. Every timer is cleared on every exit path and on shut
 - **The interim rule pushes owners at their desk.** Track A's "unread after a wait" pushes owners who are at their desk but in another app. B2 removes this for Electron and B3 for web. Until then, the reply wait setting softens it.
 - **Mobile read marking is new.** If A7 marks too eagerly (for example, while the app is backgrounded with the chat on screen), owners lose unread state. A7 must follow spec 123's focused-and-visible rule.
 - **Tokens without an access token (until C5).** Anyone holding a device's Expo token could push to it. Tokens are only on the owner's VPS and never returned by an API.
+- **Old app builds lose pushes at C5.** Phones on builds older than A3 cannot get C2 over the air. They keep their pushes through the direct path until C5, then lose them until the app is updated from the store.
 - **Phone dismissal is best effort.** iOS throttles silent pushes, so foreground reconciliation is the backstop.
 - **Web presence is tab-only.** Chromium's IdleDetector could narrow this later, at the cost of a permission prompt.
 - **Escalation can alert twice.** An owner who saw a banner but did not open it also gets a phone push. Accepted, because the agent is blocked until they act.
