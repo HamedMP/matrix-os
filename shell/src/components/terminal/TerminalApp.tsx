@@ -340,7 +340,7 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
   const [desktopSessionState, handleDesktopSessionStateChange] = useDesktopTerminalSessionState();
   const [unavailableSessionIds, setUnavailableSessionIds] = useState<string[]>([]);
   const [linkedCloseError, setLinkedCloseError] = useState(false);
-  const linkedClosePending = useRef(false);
+  const linkedClosePending = useRef(new Set<string>());
 
   const containerRef = useRef<HTMLDivElement>(null);
   const tabsRef = useRef<Tab[]>(tabs);
@@ -1014,11 +1014,13 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
     });
     const prev = tabsRef.current;
     const next = prev.filter((tab) => tab.id !== tabId);
+    tabsRef.current = next;
     setTabs(next);
     if (activeTabIdRef.current === tabId) {
       const idx = prev.findIndex((tab) => tab.id === tabId);
       const replacement = next[Math.min(idx, next.length - 1)];
-      setActiveTabId(replacement?.id ?? "");
+      activeTabIdRef.current = replacement?.id ?? "";
+      setActiveTabId(activeTabIdRef.current);
       requestPaneFocus(replacement ? getFirstPaneId(replacement.paneTree) : null);
     }
   };
@@ -1031,8 +1033,9 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
       closeLayoutTab(tabId);
       return;
     }
-    if (linkedClosePending.current) return;
-    linkedClosePending.current = true;
+    const pending = linkedClosePending.current;
+    if (pending.has(tabId)) return;
+    pending.add(tabId);
     setLinkedCloseError(false);
     const gatewayUrl = getGatewayUrl();
     void Promise.allSettled(linkedSessions.map(async (sessionId) => {
@@ -1051,8 +1054,8 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
       for (const result of results) {
         if (result.status === "fulfilled") removeDeletedShellSessionFromLayout(result.value);
       }
-      setLinkedCloseError(failed);
-    }).finally(() => { linkedClosePending.current = false; });
+      if (failed) setLinkedCloseError(true);
+    }).finally(() => { pending.delete(tabId); });
   };
 
   const splitPane = (paneId: string, dir: "horizontal" | "vertical") => {
