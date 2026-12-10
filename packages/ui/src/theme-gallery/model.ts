@@ -2,7 +2,7 @@ import { ACCENT_SWATCHES, HEX_COLOR, THEME_DEFAULT_ACCENT_SWATCH, themeContrastR
 
 export interface ThemeGallerySections { primary: ThemeSummary[]; more: ThemeSummary[]; files: ThemeSummary[]; rejected: ThemeSummary[] }
 
-/** 3g.13: Studio built-ins, then file and app themes; older built-ins under "More themes"; rejected files listed apart. */
+/** Group the catalog into Studio built-ins, older built-ins, usable custom themes, and rejected themes. */
 export function themeGallerySections(list: ThemeList | null): ThemeGallerySections {
   const items = list?.items ?? [];
   return {

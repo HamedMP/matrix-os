@@ -20,14 +20,13 @@ const active: ThemeActive = { themeId: "matrix", mode: "light", accent: null, re
 afterEach(cleanup);
 
 describe("ThemeGallery (3g.13)", () => {
-  it("shows Studio themes and files first, older ones behind More themes, and a rejected file with its pair and ratio", () => {
+  it("shows Studio and file themes without a legacy theme expander, and explains rejected files", () => {
     render(<ThemeGallery themes={themes} active={active} onApply={vi.fn()} />);
     expect(screen.getByLabelText("Theme: Matrix, applied")).toBeTruthy();
     expect(screen.getByLabelText("Theme: Sunset")).toBeTruthy();
     expect(screen.getByText("File")).toBeTruthy();
     expect(screen.queryByLabelText("Theme: Nord")).toBeNull();
-    fireEvent.click(screen.getByText("More themes (1)"));
-    expect(screen.getByLabelText("Theme: Nord")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /more themes/i })).toBeNull();
     expect(screen.getByLabelText("Rejected themes").textContent).toContain("chrome.foreground/background is 1.86:1, needs 4.5:1");
   });
 
