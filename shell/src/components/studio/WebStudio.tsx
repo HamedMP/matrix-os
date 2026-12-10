@@ -439,6 +439,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             computers={computers} rows={rows} selection={selection} onSelect={setSelection} signedIn search={search} onSearch={setSearch}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })}
             onOpen={openRow} onToggle={toggleCollapsed} onNew={newTerminal} onNewChat={newChat}
+            // Hamed 2026-12-10: rename a terminal inline in the sidebar; the same server rename as the pane header.
+            onRenameSession={(row, name) => paneChrome.rename?.(row.session.id, name)}
             newMenuFor={(computerId, project) => scopeNewMenu(newMenu, {
               "new-project": () => setNewProjectFor(computerId),
               ...(project ? { "new-terminal": () => newTerminalInProject(project) } : {}),

@@ -1,8 +1,8 @@
 "use client";
 
-import { Columns2, Pencil, PanelTopOpen, Square, Trash2 } from "lucide-react";
+import { Columns2, Pencil, PanelTopOpen, Square, Trash2, Hash } from "lucide-react";
 import { toast } from "sonner";
-import { registerTerminalPinMenu, registerSidebarRowMenu, sidebarRowMenus, sessionStatus, type RowMenuContext, type SessionSummaryLike } from "@matrix-os/ui/studio";
+import { registerTerminalPinMenu, registerSidebarRowMenu, sidebarRowMenus, sessionStatus, type RowMenuContext, type SessionSummaryLike, copyTerminalId, requestSidebarRename } from "@matrix-os/ui/studio";
 import { studioTerminalTabRequest as tabRequest } from "@/lib/studio-terminal-host";
 import { openWebTerminalBeside, openWebTerminalRef } from "./use-web-studio-terminals";
 import { deleteWebTerminal, useWebEndTerminalRequest } from "./web-end-terminal";
@@ -37,7 +37,10 @@ export function registerWebTerminalRowMenu(): void {
   registerSidebarRowMenu({ id: "web.session.open", rowKinds: ["session"], group: "open", order: 10, label: "Open in new tab", icon: PanelTopOpen, when: (ctx) => Boolean(sessionOf(ctx)), run: (ctx) => openWebTerminalRef(ctx.id) });
   registerSidebarRowMenu({ id: "web.session.open-side", rowKinds: ["session"], group: "open", order: 20, label: "Open to the side", icon: Columns2, when: (ctx) => Boolean(sessionOf(ctx)), run: (ctx) => openWebTerminalBeside(ctx.id) });
   registerSidebarRowMenu({ id: "web.session.rename", rowKinds: ["session"], group: "open", order: 30, label: "Rename", icon: Pencil, when: (ctx) => Boolean(sessionOf(ctx)),
-    run: (ctx) => { openWebTerminalRef(ctx.id); window.setTimeout(() => window.dispatchEvent(new CustomEvent(WEB_TERMINAL_RENAME_EVENT, { detail: { terminalRef: ctx.id } })), 250); } });
+    // Hamed 2026-12-10: the sidebar row itself becomes the name field (Enter saves, Escape cancels).
+    run: (ctx) => { requestSidebarRename(ctx.id); } });
+  registerSidebarRowMenu({ id: "web.session.copy-id", rowKinds: ["session"], group: "open", order: 80, label: "Copy ID", icon: Hash, when: (ctx) => Boolean(sessionOf(ctx)),
+    run: (ctx) => { copyTerminalId(ctx.id); } });
   registerTerminalPinMenu("web.session", sessionOf, (ctx, pinned, baseRevision) => {
     void tabRequest(ctx.id, "/ui-state", "PATCH", { pinned, baseRevision }).then(ok => {
       if (!ok) toast.error("Couldn't update the pin. Refresh the session and try again.");

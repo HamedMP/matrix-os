@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import { Globe } from "lucide-react";
 
 type RowElement = ReactElement<{ onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void }>;
@@ -10,6 +10,19 @@ import type { MenuSection } from "./Menu.js";
 
 /** Row pitch: Figma sidebar rows are 28 px tall with a 1 px gap (`3088:43881`: rows at y 29, 58, 87…). */
 export const SIDEBAR_ROW_HEIGHT = 29;
+
+const SIDEBAR_RENAME_EVENT = "matrix:studio-sidebar-rename";
+
+/** The row menu's Copy ID: the terminal's tab ID (`tt_…`, what `matrix shell connect --tab` takes), as the row tooltip shows. */
+export function copyTerminalId(sessionId: string): void {
+  const id = sessionId.split(":").pop() ?? sessionId;
+  void navigator.clipboard?.writeText(id).catch((error: unknown) => console.warn("[studio] copy ID failed:", error instanceof Error ? error.name : "UnknownError"));
+}
+
+/** The row menu's Rename: the sidebar row of terminal `sessionId` turns into its inline name field. */
+export function requestSidebarRename(sessionId: string): void {
+  window.dispatchEvent(new CustomEvent(SIDEBAR_RENAME_EVENT, { detail: { sessionId } }));
+}
 
 export interface SidebarTreeProps {
   rows: readonly SidebarRow[];
@@ -25,6 +38,8 @@ export interface SidebarTreeProps {
    * `project` is set for a project row (not the loose Terminals group).
    */
   newMenuFor?: (computerId: string, project?: TreeProject) => readonly MenuSection[];
+  /** Inline rename of a terminal row (double-click, F2 or the row menu's Rename); the host saves it. */
+  onRenameSession?: (row: Extract<SidebarRow, { type: "session" }>, name: string) => void;
   /** Wraps a row with its context menu (right-click, ⇧F10). */
   wrapRow?: (row: SidebarRow, element: RowElement) => ReactNode;
   sectionActions?: (section: "pinned" | "chats") => ReactNode;
@@ -56,8 +71,20 @@ function nearestFocusable(rows: readonly SidebarRow[], from: number, direction: 
   return -1;
 }
 
-export function SidebarTree({ rows, selectedKey, label = "Computers and chats", onOpen, onToggle, onHover, onNewInComputer, newMenuFor, wrapRow, sectionActions, initialHeight }: SidebarTreeProps) {
+export function SidebarTree({ rows, selectedKey, label = "Computers and chats", onOpen, onToggle, onHover, onNewInComputer, newMenuFor, onRenameSession, wrapRow, sectionActions, initialHeight }: SidebarTreeProps) {
   const [focusIndex, setFocusIndex] = useState(0);
+  const [editingKey, setEditingKey] = useState<string | null>(null);
+  // The row menu's Rename asks by terminal id; only this tree's row for it starts editing.
+  useEffect(() => {
+    if (!onRenameSession) return;
+    const onRequest = (event: Event) => {
+      const sessionId = (event as CustomEvent<{ sessionId?: unknown }>).detail?.sessionId;
+      const target = rows.find((row) => row.type === "session" && row.session.id === sessionId);
+      if (target) setEditingKey(target.key);
+    };
+    window.addEventListener(SIDEBAR_RENAME_EVENT, onRequest);
+    return () => window.removeEventListener(SIDEBAR_RENAME_EVENT, onRequest);
+  }, [rows, onRenameSession]);
   const clampedIndex = Math.min(focusIndex, Math.max(0, rows.length - 1));
   // Headings and the cap message are never focus targets (they have no row id or action).
   const focus = isFocusable(rows[clampedIndex]) ? clampedIndex : Math.max(nearestFocusable(rows, clampedIndex, 1), nearestFocusable(rows, clampedIndex, -1));
@@ -94,6 +121,13 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
         if (row.type === "section" || row.type === "cap") break;
         onOpen(row);
         break;
+      case "F2": {
+        // The row that has the key (the focused row) is the one to rename.
+        const targetId = (event.target as HTMLElement).closest?.('[id^="st-row-"]')?.id;
+        const target = rows.find((candidate) => `st-row-${candidate.key}` === targetId) ?? row;
+        if (target.type === "session" && onRenameSession) { event.preventDefault(); setEditingKey(target.key); }
+        break;
+      }
       default:
     }
   };
@@ -123,9 +157,19 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
       case "workspace":
         element = <ProjectRow {...common} level={3} expanded={row.expanded} name={row.workspace.name} indent={14} />;
         break;
-      case "session":
-        element = <SessionRow {...common} level={row.depth + 1} title={row.session.title} kind={row.session.kind} status={row.session.status} meta={row.session.meta} indent={row.depth === 3 ? 28 : 14} dim={row.session.status === "offline"} />;
+      case "session": {
+        const sessionRow = row;
+        const editing = editingKey === row.key && Boolean(onRenameSession);
+        element = <SessionRow {...common} level={row.depth + 1} title={row.session.title} kind={row.session.kind} status={row.session.status} meta={row.session.meta} indent={row.depth === 3 ? 28 : 14} dim={row.session.status === "offline"}
+          // The terminal's ID, quietly: hover shows it; the row menu copies it.
+          tooltip={`ID ${row.session.id.split(":").pop() ?? row.session.id}`}
+          editing={editing}
+          onRenameCommit={(name) => { setEditingKey(null); onRenameSession?.(sessionRow, name); }}
+          onRenameCancel={() => setEditingKey(null)}
+          onDoubleClick={onRenameSession ? () => setEditingKey(row.key) : undefined}
+        />;
         break;
+      }
       case "chat":
         // Figma 3b.2: a chat row reads like a session row (status, chat glyph, title, meta in the status tint).
         element = <SessionRow {...common} level={2} title={row.chat.title} kind="chat" status={row.chat.status} meta={row.chat.meta} indent={0} icon={row.pinned ? Globe : undefined} />;
