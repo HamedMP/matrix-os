@@ -13,7 +13,7 @@ import { isGalleryInstall } from "./installed.js";
 import { resolveWithinHome } from "../path-security.js";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
 // From the contracts, not the gallery service: that module resolves bundled files when it loads.
-import { createStoreStateFile, isUndecidedCheckpoint, readInstallCheckpoint, readInstallCheckpoints, removeInstallCheckpoint, writeInstallCheckpoint } from "./staging.js";
+import { assertCheckpointFoldersNotLinked, createStoreStateFile, isUndecidedCheckpoint, readInstallCheckpoint, readInstallCheckpoints, removeInstallCheckpoint, writeInstallCheckpoint } from "./staging.js";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
 import { MAX_APP_MANIFEST_BYTES } from "../app-runtime/app-index.js";
 import { GALLERY_APP_TABLES } from "@matrix-os/contracts/app-gallery";
@@ -388,6 +388,8 @@ export function createStoreInstallJobs(options: {
   async function watchUndecidedApp(slug: string): Promise<void> {
     try {
       if (closed || !home || !options.decideCommit || undecidedApps.has(slug) || undecidedApps.size >= MAX_UNDECIDED_APPS) return;
+      // A home whose checkpoint folder is a link is not watched: no decision could act on it.
+      await assertCheckpointFoldersNotLinked(home);
       if (!(await readInstallCheckpoint(home, slug))?.checkpoint?.commit) return;
       undecidedApps.add(slug);
       retryDelay = options.timing?.retryMs ?? RETRY_MS;

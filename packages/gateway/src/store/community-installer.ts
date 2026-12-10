@@ -11,7 +11,7 @@ import { createAppDb } from "../app-db.js";
 import { listApps } from "../apps.js";
 import { normalizeAppStorageSlug } from "../app-db-types.js";
 import type { VerifiedFile } from "./artifact-verify.js";
-import { enterStage, isUndecidedCheckpoint, readInstallCheckpoint, readInstallCheckpoints, removeInstallCheckpoint, sweepInstallCheckpointTemporaries, writeInstallCheckpoint, type InstallCheckpoint } from "./staging.js";
+import { assertCheckpointFoldersNotLinked, enterStage, isUndecidedCheckpoint, readInstallCheckpoint, readInstallCheckpoints, removeInstallCheckpoint, sweepInstallCheckpointTemporaries, writeInstallCheckpoint, type InstallCheckpoint } from "./staging.js";
 import { fileDelete, trashList, trashRestore } from "../trash.js";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
 import { resolveWithinHome } from "../path-security.js";
@@ -868,7 +868,9 @@ export async function reconcileInterruptedInstalls(
   let saved: Awaited<ReturnType<typeof readInstallCheckpoints>>;
   if (options.onlyAwaitingCommit !== undefined) {
     // A running gateway reads that one app's checkpoint and touches no other file: another app's
-    // install may be between writing its checkpoint's temporary file and renaming it.
+    // install may be between writing its checkpoint's temporary file and renaming it. That read
+    // follows the path, so a home whose checkpoint folder is a link is refused before it.
+    await assertCheckpointFoldersNotLinked(homePath);
     const one = await readInstallCheckpoint(homePath, options.onlyAwaitingCommit);
     saved = one?.checkpoint?.commit ? [{ slug: options.onlyAwaitingCommit, checkpoint: one.checkpoint }] : [];
   } else {
@@ -897,6 +899,9 @@ export async function reconcileInterruptedInstalls(
       // A running gateway only acts on the database's answer; without one the checkpoint waits.
       if (options.onlyAwaitingCommit !== undefined && committed === null) { result.pending.push(slug); continue; }
       const outcome = await withOwnerFileMutation(homePath, async (): Promise<"restored" | "cleared" | "pending"> => {
+        // Again with the lock held, before the first change: nothing is moved, restored or
+        // rewritten on a home where the checkpoint could not be removed afterwards.
+        await assertCheckpointFoldersNotLinked(homePath);
         // Not a checkpoint this Store wrote: nothing can be put back from it.
         if (!checkpoint) { await removeInstallCheckpoint(homePath, slug); return "cleared"; }
         let restored = false;

@@ -196,6 +196,17 @@ async function writeJsonAtomic(homePath: string, folder: CheckpointFolder, slug:
   });
 }
 
+/**
+ * Rejects (`unavailable`) when either checkpoint folder, or a folder above it, is a link or not
+ * a folder. For everything that acts on what a checkpoint says (a rollback, a move to Trash, a
+ * background watch): a single checkpoint is read by path, so a linked folder would be followed,
+ * and the removal that ends the recovery would then refuse the link with the app already moved.
+ * Asked first, nothing is touched on such a home. An absent folder is fine.
+ */
+export async function assertCheckpointFoldersNotLinked(homePath: string): Promise<void> {
+  for (const folder of ["checkpoints", "checkpoint-writes"] as const) await inCheckpointFolder(homePath, folder, false, async () => undefined);
+}
+
 /** Removes one entry of a checkpoint folder (the entry itself: a link is not followed). */
 async function removeCheckpointEntry(homePath: string, folder: CheckpointFolder, name: string): Promise<void> {
   await inCheckpointFolder(homePath, folder, false, directory => rm(join(directory.path, name), { force: true }));
