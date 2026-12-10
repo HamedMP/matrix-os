@@ -2,13 +2,13 @@ import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod/v4";
+import { ProjectFolderTargetPathSchema } from "@matrix-os/contracts";
+import { DELEGATED_RUN_PRINCIPAL_CONTEXT_KEY } from "./request-principal.js";
 import type { createProjectFolders } from "./project-folders.js";
 import type { createProjectManager } from "./project-manager.js";
 import type { OwnerScope } from "./state-ops.js";
 
-const FolderPath = z.string().max(4096).refine(path =>
-  !path.startsWith("/") && !path.includes("\\") && !path.includes("\0") && !path.split("/").includes("..")
-);
+const FolderPath = z.union([z.literal(""), ProjectFolderTargetPathSchema]);
 const Target = z.strictObject({ path: FolderPath });
 const Clone = z.strictObject({
   url: z.string().min(1).max(2048), parentFolder: FolderPath, name: z.string().min(1).max(128),
@@ -43,7 +43,8 @@ export function registerProjectFolderRoutes(app: Hono, options: {
     let ownerScope: OwnerScope;
     try { ownerScope = options.getOwnerScope(c); }
     catch (error) { return options.principalError(c, error); }
-    if (options.runtimeOwnerId && (ownerScope.type !== "user" || ownerScope.id !== options.runtimeOwnerId)) {
+    if (c.get(DELEGATED_RUN_PRINCIPAL_CONTEXT_KEY as never) === true ||
+        (options.runtimeOwnerId && (ownerScope.type !== "user" || ownerScope.id !== options.runtimeOwnerId))) {
       return error(c, 403, "forbidden", "This folder belongs to the computer owner");
     }
     try { return await operation(ownerScope); }

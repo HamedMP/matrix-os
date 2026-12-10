@@ -403,6 +403,7 @@ export function createProjectManager(options: {
     env: commandOptions.env ?? env,
   });
   const registry = createProjectRegistry({ homePath });
+  const runtimeSlot = options.runtimeSlot ?? "primary";
 
   async function cloneInto(url: string, destination: string, cwd: string, branch?: string): Promise<void> {
     await runCommand(
@@ -425,14 +426,18 @@ export function createProjectManager(options: {
   }
 
   const folderProjects = createFolderProjectMetadata({
-    homePath, runtimeSlot: options.runtimeSlot ?? "primary", now: options.now,
+    homePath, runtimeSlot, now: options.now,
     lock: createProjectFolderLock(options.ownerDatabase ?? (() => null)),
-    readProject: slug => readProjectConfig(homePath, slug),
+    readProject: async slug => {
+      const record = await registry.peekConfig<ProjectConfig | Omit<ProjectConfig, "kind">>(slug);
+      return record ? normalizeProjectConfig(homePath, record) : null;
+    },
     isManagedContainer: path => isManagedProjectContainer(homePath, path),
   });
 
   return {
-    ...folderProjects,
+    readFolderMetadata: folderProjects.readFolderMetadata,
+    ensureFolderProject: folderProjects.ensureFolderProject,
     async cloneRepositoryToFolder(url: string, destination: string, parent: string): Promise<void> {
       const repository = validateGitHubUrl(url);
       if (!repository.ok) throw new Error("Invalid repository");
@@ -516,7 +521,7 @@ export function createProjectManager(options: {
         }
         const ownerScope = input.ownerScope ?? { type: "user" as const, id: "local" };
         const fingerprint = createRequestFingerprint({ mode, slug, name, description, localPath: realLocalPath, ownerScope, ...policy });
-        return withProjectLock(slug, async () => {
+        const create = () => withProjectLock(slug, async (): Promise<Result<{ project: ProjectConfig }> | Failure> => {
           if (await registry.hasTombstone(slug)) {
             return genericError(409, "slug_conflict", "Project slug already exists");
           }
@@ -530,6 +535,7 @@ export function createProjectManager(options: {
             description,
             slug,
             kind: "folder",
+            folderRuntimeSlot: options.ownerDatabase?.() ? runtimeSlot : undefined,
             // Persist the fully resolved path: session launches use the stored
             // localPath as cwd/sandbox root without rerunning these checks, so
             // a symlink ancestor repointed at a protected subtree later must
@@ -557,6 +563,11 @@ export function createProjectManager(options: {
           }
           return { ok: true, status: 201, project };
         });
+        return options.ownerDatabase?.()
+          ? folderProjects.registerLegacyFolder({
+            path: relative(realHomePath, realLocalPath), ownerScope, slug,
+          }, create)
+          : create();
       }
       if (mode === "scratch") {
         const name = input.name?.trim() || input.slug?.trim() || "";

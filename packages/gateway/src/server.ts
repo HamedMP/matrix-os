@@ -853,6 +853,8 @@ export async function createGateway(config: GatewayConfig) {
     runtime: terminalWorkspaceRuntime,
     homePath,
     terminalOwnerIds: terminalRuntimeOwnerIds,
+    runtimeSlot: process.env.MATRIX_RUNTIME_SLOT?.trim() || "primary",
+    resolveFolderProject: codingAgentProjectManager.ensureFolderProject,
     projectAdmission: createTerminalWorkspaceProjectAdmission({
       runtime: terminalWorkspaceRuntime,
       terminalOwnerIds: terminalRuntimeOwnerIds,
@@ -1699,6 +1701,7 @@ export async function createGateway(config: GatewayConfig) {
     app, homePath, terminalWorkspaceRuntime, terminalRuntimeOwnerIds, managedLaunch: terminalLaunchRuntime.admission, terminalAgentServices: terminalAgents,
     terminalWindowLayoutStore, shellPreferencesStore, chatRepository,
     canonicalChatExecutionRoots, gatewayCollaboration, herdrSessions, ownerKysely: kyselyInstance,
+    resolveFolderProject: codingAgentProjectManager.ensureFolderProject,
     notifyOwner: broadcastToOwner,
   });
 
@@ -1781,6 +1784,7 @@ export async function createGateway(config: GatewayConfig) {
     ownerDb: kyselyInstance, harnessDiscoveryEnabled: () => publicApiGate.isEnabled("studio_v2_lifecycle"),
     app, upgradeWebSocket, canonicalChatEventStream, chatRepository, gatewayCollaboration,
     syncR2, runtimeOwnerId: terminalRuntimeOwnerId, runtimeSlot: process.env.MATRIX_RUNTIME_SLOT,
+    resolveFolderProject: codingAgentProjectManager.ensureFolderProject,
     credentialKey: toolOutputKey, runtimeOwnerIds: terminalRuntimeOwnerIds,
     collaborationFailClosedReason, canonicalChatOrchestrator, canonicalChatExecutionRoots, listProjectSetupMcpServices: customMcp.listProjectSetupMcpServices,
     canonicalChatCollaborationGuard, projectOwnerToolOutput, canonicalChatRuntime,

@@ -62,6 +62,21 @@ export function createFolderProjectMetadata(options: {
     return { ok: true, project: match };
   }
 
+  async function withFolderClaim<T>(
+    folder: NonNullable<Awaited<ReturnType<typeof canonicalProjectFolder>>>,
+    ownerScope: OwnerScope,
+    operation: (existing: ProjectConfig | null, key: string) => Promise<T>,
+  ): Promise<T | FolderProjectFailure> {
+    const key = createHash("sha256")
+      .update(JSON.stringify([ownerScope.type, ownerScope.id, options.runtimeSlot, folder.path])).digest("hex");
+    return await options.lock(key, async () => {
+      const current = await canonicalProjectFolder(options.homePath, folder.path);
+      if (!current || current.directory !== folder.directory) return invalid;
+      const found = await lookup(folder.directory, ownerScope);
+      return found.ok ? operation(found.project, key) : found;
+    }) ?? unavailable;
+  }
+
   return {
     async readFolderMetadata(input: FolderInput) {
       const folder = await canonicalProjectFolder(options.homePath, input.path, true);
@@ -78,18 +93,20 @@ export function createFolderProjectMetadata(options: {
       };
     },
 
+    async registerLegacyFolder<T>(input: FolderInput & { slug: string }, create: () => Promise<T>) {
+      const folder = await canonicalProjectFolder(options.homePath, input.path);
+      if (!folder) return invalid;
+      return withFolderClaim(folder, input.ownerScope, async existing =>
+        existing && existing.slug !== input.slug ? conflict : create()
+      );
+    },
+
     async ensureFolderProject(input: FolderInput) {
       const folder = await canonicalProjectFolder(options.homePath, input.path);
       if (!folder || folder.path === "projects" || folder.path === "worktrees" ||
           folder.path.startsWith("worktrees/") || await options.isManagedContainer(folder.directory)) return invalid;
-      const key = createHash("sha256")
-        .update(JSON.stringify([input.ownerScope.type, input.ownerScope.id, options.runtimeSlot, folder.path])).digest("hex");
-      return await options.lock(key, async () => {
-        const current = await canonicalProjectFolder(options.homePath, folder.path);
-        if (!current || current.directory !== folder.directory) return invalid;
-        const found = await lookup(folder.directory, input.ownerScope);
-        if (!found.ok) return found;
-        if (found.project) return { ok: true as const, path: folder.path, project: found.project };
+      return withFolderClaim(folder, input.ownerScope, async (existing, key) => {
+        if (existing) return { ok: true as const, path: folder.path, project: existing };
         const slug = `folder-${key.slice(0, 40)}`;
         const timestamp = options.now?.() ?? new Date().toISOString();
         const project: ProjectConfig = {
@@ -98,7 +115,9 @@ export function createFolderProjectMetadata(options: {
         };
         if (await registry.hasTombstone(slug) || !await registry.createConfig(slug, project)) return conflict;
         return { ok: true as const, path: folder.path, project };
-      }) ?? unavailable;
+      });
     },
   };
 }
+
+export type ResolveFolderProject = ReturnType<typeof createFolderProjectMetadata>["ensureFolderProject"];

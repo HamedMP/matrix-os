@@ -58,6 +58,7 @@ import { SideChatRepository } from "../chat/side-chat-repository.js";
 import { generateSideChatText } from "../chat/side-chat-generation.js";
 import type { MatrixFundedCredentialProvider } from "../funded-ai-credential-manager.js";
 import { registerOwnerCollaborationRoutes } from "../startup/collaboration.js";
+import type { ResolveFolderProject } from "../project-folder-metadata.js";
 
 export interface CollaborationChatRouteOptions {
   app: Hono;
@@ -82,6 +83,7 @@ export interface CollaborationChatRouteOptions {
   harnessDiscoveryEnabled?: () => Promise<boolean>;
   syncR2?: R2Client | null;
   runtimeOwnerId?: string;
+  resolveFolderProject?: ResolveFolderProject;
   runtimeSlot?: string;
   /** This computer, checked against a Chat write's expected target; `MATRIX_MACHINE_ID`/`MATRIX_RUNTIME_SLOT` by default. */
   runtimeIdentity?: RuntimeIdentitySource;
@@ -161,6 +163,8 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
       : createUnavailableCanonicalChatService();
   app.route("/", createCanonicalChatRoutes({
     service: options.chatUsage ? withChatUsageDeletion(chatService, options.chatUsage.classifier) : chatService,
+    folderProject: options.runtimeOwnerId && options.resolveFolderProject
+      ? { ownerId: options.runtimeOwnerId, resolve: options.resolveFolderProject } : undefined,
     getPrincipal: (c) => requireRequestPrincipal(c),
   }));
   registerRoutineOriginHttp({ app, bots: botServices, repository: chatRepository, orchestrator: canonicalChatOrchestrator });

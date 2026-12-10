@@ -1,4 +1,5 @@
 /** Register shell, system activity and terminal workspace routes after auth. */
+import type { ResolveFolderProject } from "../project-folder-metadata.js";
 import type { HerdrAdapter } from "../herdr/adapter.js";
 import { herdrTerminalLookup } from "../herdr/register.js";
 import type { CanonicalTerminalLaunch } from "../terminal/canonical-launch.js";
@@ -40,6 +41,7 @@ import type { ServerMessage } from "./types.js";
 export interface ShellTerminalRouteOptions {
   app: Hono;
   homePath: string;
+  resolveFolderProject?: ResolveFolderProject;
   managedLaunch?: CanonicalTerminalLaunch;
   terminalWorkspaceRuntime: TerminalRuntimeSocketClient;
   terminalRuntimeOwnerIds: string[];
@@ -225,6 +227,7 @@ export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) 
   app.route("/api/terminal", createTerminalWorkspaceRoutes({
     runtime: terminalWorkspaceRuntime,
     layoutStore: terminalWindowLayoutStore,
+    resolveFolderProject: options.resolveFolderProject,
     managedLaunch: options.managedLaunch,
     homePath,
     getPrincipal: (c) => requireRequestPrincipal(c),

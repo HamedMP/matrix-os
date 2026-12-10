@@ -339,6 +339,11 @@ export function createProjectRegistry(options: { homePath: string }) {
 
     readConfig,
 
+    async peekConfig<T extends ProjectRecord = ProjectRecord>(slug: string): Promise<T | null> {
+      const canonical = await readIfPresent<unknown>(configPath(slug));
+      return canonical ? await parseProjectRecord(canonical, slug, homePath) as T | null : readLegacyConfig<T>(slug);
+    },
+
     async createConfig<T extends ProjectRecord>(slug: string, value: T): Promise<boolean> {
       const parsed = await parseProjectRecord(value, slug, homePath);
       if (!parsed) throw new Error("Invalid project registry record");

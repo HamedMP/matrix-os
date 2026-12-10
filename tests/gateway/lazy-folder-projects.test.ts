@@ -1,8 +1,22 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Kysely } from "kysely";
+import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { createCanonicalChatRoutes } from "../../packages/gateway/src/chat/routes.js";
+import { createCanonicalChatService } from "../../packages/gateway/src/chat/service.js";
+import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
+import { createTerminalWorkspaceRoutes, createTerminalWorkspaceProjectAdmission } from "../../packages/gateway/src/shell/workspace-routes.js";
+import { createTerminalAgentOrchestrationRoutes } from "../../packages/gateway/src/terminal-agent/agent-routes.js";
+import { createLaunchProjects } from "../../packages/gateway/src/terminal-agent/launch-project.js";
+import { bootstrapProjectTaskDatabase, type ProjectTaskDatabase } from "../../packages/gateway/src/project-tasks/database.js";
+import { ProjectTaskCommentRepository } from "../../packages/gateway/src/project-tasks/comments.js";
+import { ProjectTaskRepository } from "../../packages/gateway/src/project-tasks/repository.js";
+import { createProjectTaskRoutes } from "../../packages/gateway/src/project-tasks/routes.js";
+import { ProjectTaskService } from "../../packages/gateway/src/project-tasks/service.js";
+import { markDelegatedRunPrincipal } from "../../packages/gateway/src/request-principal.js";
+import { createProjectRegistry } from "../../packages/gateway/src/project-registry.js";
 import { createProjectManager } from "../../packages/gateway/src/project-manager.js";
 import { createWorkspaceRoutes } from "../../packages/gateway/src/workspace-routes.js";
 import { createTestPGlite } from "../helpers/pglite-test-helper.js";
@@ -62,6 +76,11 @@ describe("folder-first projects", () => {
       folderRuntimeOwnerId: ownerScope.id,
     });
     expect((await otherOwner.request(path)).status).toBe(403);
+    const delegated = new Hono().use("*", (c, next) => {
+      markDelegatedRunPrincipal(c);
+      return next();
+    }).route("/", owned);
+    expect((await delegated.request(path)).status).toBe(403);
   });
 
   it("reads a plain folder without registering it, then resolves its stable project target", async () => {
@@ -98,8 +117,124 @@ describe("folder-first projects", () => {
     expect(await restarted.ensureFolderProject({ path: "work/sample", ownerScope })).toMatchObject({
       ok: true, project: { id: first.projectId },
     });
+    const legacy = await app.request("/api/projects", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ mode: "folder", name: "Another name", path: "work/sample" }),
+    });
+    expect(legacy.status).toBe(409);
+    expect((await projectManager.listManagedProjects({ ownerScope })).projects).toHaveLength(1);
     expect(await (await read()).json()).toEqual({
       ...first, hasMetadata: true, tabs: ["files", "chats", "agents", "terminals", "board"],
     });
   });
+
+  it("binds first Chat, terminal and agent actions to their folder project IDs", async () => {
+    await Promise.all(["chat", "terminal", "agent"].map(name => mkdir(join(homePath, name))));
+    const engine = await createTestPGlite();
+    const repository = new ChatRepository(engine.dialect);
+    onTestFinished(async () => { await repository.release(); await repository.kysely.destroy(); });
+    await repository.bootstrap();
+    const manager = createProjectManager({ homePath, ownerDatabase: () => repository.kysely });
+    const getPrincipal = () => ({ source: "jwt" as const, userId: ownerScope.id });
+    const folderProject = { resolve: manager.ensureFolderProject, ownerId: ownerScope.id };
+    const chat = createCanonicalChatRoutes({ service: createCanonicalChatService(repository), getPrincipal, folderProject });
+    const post = (body: object) => ({
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    const openedChat = await chat.request("/api/chats", post({ clientRequestId: "req_first_chat", folderPath: "chat" }));
+    expect(openedChat.status).toBe(201);
+    const chatProject = await manager.ensureFolderProject({ path: "chat", ownerScope });
+    expect(chatProject.ok).toBe(true);
+    if (!chatProject.ok) throw new Error("Missing Chat folder project");
+    const opened = await openedChat.json();
+    expect(opened).toMatchObject({ projectId: chatProject.project.id });
+    const replay = await chat.request("/api/chats", post({ clientRequestId: "req_first_chat", folderPath: "chat/." }));
+    expect(replay.status).toBe(201);
+    expect(await replay.json()).toEqual(opened);
+    const helper = createWorkspaceRoutes({ homePath, projectManager: manager, getOwnerScope: () => ownerScope });
+    expect(await (await helper.request("/api/projects/folder-metadata?path=chat")).json()).toMatchObject({
+      projectId: chatProject.project.id, tabs: expect.arrayContaining(["chats"]),
+    });
+
+    const ensureWorkspace = vi.fn(async ({ projectId }: { projectId: string }) => ({ projectId }));
+    const runtime = { ensureWorkspace, listWorkspaces: async () => [] };
+    const terminal = createTerminalWorkspaceRoutes({
+      runtime: runtime as never, getPrincipal, terminalOwnerIds: [ownerScope.id], resolveFolderProject: manager.ensureFolderProject,
+    });
+    const ensured = await terminal.request("/workspaces/ensure", post({ folderPath: "terminal" }));
+    expect(ensured.status).toBe(200);
+    const terminalProject = await manager.ensureFolderProject({ path: "terminal", ownerScope });
+    expect(terminalProject.ok).toBe(true);
+    if (!terminalProject.ok) throw new Error("Missing terminal folder project");
+    expect(ensureWorkspace).toHaveBeenCalledWith({ projectId: terminalProject.project.id });
+
+    const run = vi.fn(async () => ({ started: true }));
+    const agents = createTerminalAgentOrchestrationRoutes({
+      agents: { run } as never, templates: {} as never, getPrincipal, terminalOwnerIds: [ownerScope.id],
+      projectAdmission: createTerminalWorkspaceProjectAdmission({ runtime }),
+      launchProjects: createLaunchProjects({
+        homePath, ensureFolder: (path: string) => manager.ensureFolderProject({ path, ownerScope }),
+      }),
+    });
+    const launched = await agents.request("/agents/run", post({ name: "Fixture", cwd: "agent", argv: ["fixture"] }));
+    expect(launched.status).toBe(201);
+    const agentProject = await manager.ensureFolderProject({ path: "agent", ownerScope });
+    expect(agentProject.ok).toBe(true);
+    if (!agentProject.ok) throw new Error("Missing agent folder project");
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ projectId: agentProject.project.id, cwd: "agent" }));
+    expect((await manager.listManagedProjects({ ownerScope })).projects).toHaveLength(3);
+  });
+
+
+  it("reads legacy metadata without adopting the config, and uses that ID on first action", async () => {
+    const folder = join(homePath, "projects", "legacy");
+    await mkdir(folder, { recursive: true });
+    const registry = createProjectRegistry({ homePath });
+    const record = {
+      id: "proj_legacy", name: "Legacy", slug: "legacy", kind: "folder", ownerScope, localPath: folder,
+      addedAt: "2026-12-10T00:00:00Z", updatedAt: "2026-12-10T00:00:00Z",
+    };
+    await writeFile(registry.legacyConfigPath("legacy"), JSON.stringify(record));
+    const db = new Kysely({ dialect: (await createTestPGlite()).dialect });
+    onTestFinished(() => db.destroy());
+    const manager = createProjectManager({ homePath, ownerDatabase: () => db });
+    const app = createWorkspaceRoutes({ homePath, projectManager: manager, getOwnerScope: () => ownerScope });
+    expect(await (await app.request("/api/projects/folder-metadata?path=projects/legacy")).json()).toMatchObject({
+      projectSlug: "legacy", projectId: "proj_legacy",
+    });
+    await expect(access(registry.configPath("legacy"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await manager.ensureFolderProject({ path: "projects/legacy", ownerScope })).toMatchObject({
+      ok: true, project: { id: "proj_legacy", slug: "legacy" },
+    });
+  });
+
+  it("opens a real Board on an unregistered folder and saves tasks under the resolved project ID", async () => {
+    await mkdir(join(homePath, "board"));
+    const db = new Kysely<ProjectTaskDatabase>({ dialect: (await createTestPGlite()).dialect });
+    onTestFinished(() => db.destroy());
+    await bootstrapProjectTaskDatabase(db);
+    const manager = createProjectManager({ homePath, ownerDatabase: () => db });
+    const tasks = new ProjectTaskService({
+      repository: new ProjectTaskRepository(db), comments: new ProjectTaskCommentRepository(db), projects: manager,
+      members: async () => [], publish: async () => {},
+      legacyTasks: { listTasks: async () => ({ ok: true, tasks: [], nextCursor: null }) },
+    });
+    const getOwnerScope = () => ownerScope;
+    const app = new Hono().route("/", createWorkspaceRoutes({ homePath, projectManager: manager, getOwnerScope }))
+      .route("/", createProjectTaskRoutes({ service: tasks, getOwnerScope }));
+    const post = (body: object) => ({
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    const folder = await app.request("/api/projects/folder-target", post({ path: "board" }));
+    expect(folder.status).toBe(200);
+    const { projectSlug, projectId } = await folder.json();
+    const board = `/api/projects/${projectSlug}/tasks`;
+    const created = await app.request(board, post({
+      clientRequestId: "req_first_folder_task", title: "First task", status: "todo",
+    }));
+    expect(created.status).toBe(201);
+    expect(await created.json()).toMatchObject({ task: { projectId, title: "First task" } });
+    expect(await (await app.request(board)).json()).toMatchObject({ tasks: [{ projectId, title: "First task" }] });
+  });
+
 });
