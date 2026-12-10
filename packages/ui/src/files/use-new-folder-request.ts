@@ -17,7 +17,8 @@ export interface FilesExplorerRequest {
 
 type Pending =
   | { phase: "resolving"; request: FilesExplorerRequest }
-  | { phase: "go" | "navigating" | "create"; target: Location };
+  | { phase: "go" | "navigating" | "create"; target: Location }
+  | { phase: "failed"; message: string };
 
 const same = (a: Location, b: Location) => a.computerId === b.computerId && a.path === b.path;
 
@@ -48,8 +49,7 @@ export function useNewFolderRequest(options: {
         if (signal.aborted) return;
         // Home is for no project or one this computer doesn't have (null), never a failed lookup.
         console.warn("[files] New folder: project lookup failed:", error instanceof Error ? error.name : "UnknownError");
-        options.onFail("Couldn't open the project's folder. Try again.");
-        setPending(null);
+        setPending({ phase: "failed", message: "Couldn't open the project's folder. Try again." });
         return;
       }
     }
@@ -65,6 +65,12 @@ export function useNewFolderRequest(options: {
     return () => controller.abort();
   }, [pending]);
 
+  // Say why a request stopped, while rendering (the notice is this component's own state).
+  if (pending?.phase === "failed") {
+    options.onFail(pending.message);
+    setPending(null);
+  }
+
   // Move there while rendering (go is this component's own state); already there, nothing to move.
   if (pending?.phase === "go") {
     if (!same(pending.target, location)) options.go(pending.target);
@@ -75,10 +81,7 @@ export function useNewFolderRequest(options: {
   // folder, failed drops the request.
   if (pending?.phase === "navigating" && listing.key === filesListingKey(pending.target.computerId, pending.target.path)) {
     if (listing.status === "ready") setPending({ phase: "create", target: pending.target });
-    else if (listing.status === "error") {
-      options.onFail("Couldn't add a folder there. Try again.");
-      setPending(null);
-    }
+    else if (listing.status === "error") setPending({ phase: "failed", message: "Couldn't add a folder there. Try again." });
   }
 
   // The mkdir itself is a side effect: once per request. It starts in rename; Esc on a folder that is still
