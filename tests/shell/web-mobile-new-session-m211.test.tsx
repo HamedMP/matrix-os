@@ -71,6 +71,15 @@ describe("Web Mobile New session sheet matches M2.11 (Figma 3216:2170)", () => {
     expect(screen.getByRole("button", { name: /^Start on / })).toBeEnabled();
   });
 
+  it("names the page's own computer 'This computer' when the computer list does not include it (QA phone receipt c12cf3d727)", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(routes({
+      "/api/auth/computers": () => json({ items: [{ handle: "bob", runtimeSlot: "laptop", label: "QA Laptop", availability: "available", kind: "owned", gatewayPath: "/vm/bob?runtime=laptop", capabilities: [] }], hasMore: false, limit: 20, selectedSlot: "laptop" }),
+    }));
+    const sheet = await openSheet();
+    expect(sheet).toHaveTextContent("This computer");
+    expect(sheet).not.toHaveTextContent("this computer");
+  });
+
   it("starts an agent in a new tab with the chosen harness and task, then opens it (MB-S6)", async () => {
     const fetchMock = routes({ "/api/agents/spawn": () => json({ node: { id: "n1", workspaceId: WORKSPACE, tabId: TAB }, replayed: false }) });
     vi.spyOn(globalThis, "fetch").mockImplementation(fetchMock);

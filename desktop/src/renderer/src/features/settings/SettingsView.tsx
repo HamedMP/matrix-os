@@ -106,7 +106,11 @@ const SECTIONS: { id: SettingsSectionId; label: string; icon: React.ReactNode; g
   { id: "system", label: "System", icon: <Cpu size={15} />, group: "Machine" },
 ];
 
-const SECTIONS_BY_GROUP = SECTIONS.reduce<Record<string, typeof SECTIONS>>((grouped, item) => {
+// Paid-beta scope, as Web's HIDDEN_SECTION_IDS (AGENTS.md "Deferred work"; lead: both hosts). The section and its
+// render branch stay, so it comes back by removing its id here.
+const HIDDEN_SECTION_IDS = new Set<SettingsSectionId>(["skills"]);
+
+const SECTIONS_BY_GROUP = SECTIONS.filter((item) => !HIDDEN_SECTION_IDS.has(item.id)).reduce<Record<string, typeof SECTIONS>>((grouped, item) => {
   (grouped[item.group] ??= []).push(item);
   return grouped;
 }, {});
@@ -209,12 +213,14 @@ export function SettingsSidebar({
  * app the host's sidebar is the nav (SettingsSidebar), so a controlled view
  * renders only the page area; standalone, it renders nav and page together.
  */
-function StudioSettingsView({ section, controlled, onNavigate, automaticCreditRefreshEnabled, active }: {
+function StudioSettingsView({ section, controlled, onNavigate, automaticCreditRefreshEnabled, active, onClose }: {
   section: string;
   controlled: boolean;
   onNavigate: (id: string) => void;
   automaticCreditRefreshEnabled: boolean;
   active: boolean;
+  /** The header's close × (Figma 3512:248904): the host leaves the full view, as Back to app does. */
+  onClose?: () => void;
 }) {
   const flagOn = useDesktopSettingsFlagOn();
   const context = { automaticCreditRefreshEnabled, active };
@@ -227,7 +233,7 @@ function StudioSettingsView({ section, controlled, onNavigate, automaticCreditRe
     <AccountPoolNavigationContext.Provider value={poolRequest}>
       <div className="flex min-h-0 flex-1">
         {controlled
-          ? <SettingsPageArea activeId={section} context={context} flagOn={flagOn} onNavigate={onNavigate} />
+          ? <SettingsPageArea activeId={section} context={context} flagOn={flagOn} onNavigate={onNavigate} {...(onClose ? { onClose } : {})} />
           : <StudioSettingsFrame activeId={section} onNavigate={onNavigate} flagOn={flagOn} context={context} />}
       </div>
     </AccountPoolNavigationContext.Provider>
@@ -239,11 +245,14 @@ export default function SettingsView({
   onSectionChange,
   automaticCreditRefreshEnabled = false,
   active = true,
+  onClose,
 }: {
   automaticCreditRefreshEnabled?: boolean;
   active?: boolean;
   section?: SettingsSectionId;
   onSectionChange?: (section: SettingsSectionId) => void;
+  /** Studio's full-view Settings close × (the host's Back to app). */
+  onClose?: () => void;
 } = {}) {
   const studio = useStudioLifecycleEnabled();
   const [localSection, setLocalSection] = useState<SettingsSectionId>("agents-providers");
@@ -271,6 +280,7 @@ export default function SettingsView({
         onNavigate={(id) => selectSection(id as SettingsSectionId)}
         automaticCreditRefreshEnabled={automaticCreditRefreshEnabled}
         active={active}
+        onClose={onClose}
       />
     );
   }

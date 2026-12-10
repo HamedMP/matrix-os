@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import React from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { AgentsProvidersView } from "../../packages/ui/src/agents-providers/AgentsProvidersView";
+import { SettingsSubpageContext } from "../../packages/ui/src/settings/subpage";
 import { StudioAddAccount } from "../../packages/ui/src/agents-providers/StudioAddAccount";
 import { projectProviderSettings } from "../../packages/gateway/src/ai-providers/provider-settings-projector";
 import { initialProviderSettingsConfiguration } from "../../packages/gateway/src/ai-providers/provider-settings-persistence";
@@ -377,6 +378,24 @@ it("opens All harnesses with the same harnesses and statuses, and returns to Age
   fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
   fireEvent.keyDown(await screen.findByRole("button", { name: "Back to agents and providers" }), { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("columnheader", { name: "Found" })).toBeNull());
+});
+
+// Lead qa19 (Figma 93.7 'Settings / Harnesses'): inside the Settings frame, All harnesses names itself in the
+// breadcrumb (the way back) and the body has no back pill. Fault: the pill and 'Settings / Agents & providers'.
+it("names All harnesses in the Settings breadcrumb instead of a back pill", async () => {
+  const setSubpage = vi.fn();
+  render(<SettingsSubpageContext.Provider value={setSubpage}>
+    <AgentsProvidersView studioRoutes snapshot={snapshot()} selectedHarnessId={null} onSelectHarness={vi.fn()}
+      onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />
+  </SettingsSubpageContext.Provider>);
+  fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
+  await screen.findByRole("columnheader", { name: "Found" });
+  expect(screen.queryByRole("button", { name: "Back to agents and providers" })).toBeNull();
+  const sub = setSubpage.mock.calls.at(-1)?.[0] as { label: string; onBack(): void };
+  expect(sub.label).toBe("Harnesses");
+  act(() => sub.onBack());
+  await waitFor(() => expect(screen.queryByRole("columnheader", { name: "Found" })).toBeNull());
+  expect(setSubpage).toHaveBeenLastCalledWith(null);
 });
 
 // WS-15 93.7 discovery (a95ddeddd1, t14m): Found = version · path, every discovered harness has a row, Set path

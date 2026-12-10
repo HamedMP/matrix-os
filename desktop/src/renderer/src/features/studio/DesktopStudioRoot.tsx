@@ -24,6 +24,8 @@ import { createWs5ChatClient, MasterChatsChromeProvider, useMasterChatCommands, 
 import { STUDIO_LOCAL_COMPUTER_ID, type ClientViewMode } from "@matrix-os/contracts/studio";
 import { desktopWs5Request } from "../chat/use-desktop-chat-branching";
 import { useDesktopStudioV2Chat } from "../chat/use-desktop-studio-v2-chat";
+import { useStudioConnectors } from "@matrix-os/ui/mcp-settings";
+import { desktopStudioConnectorsSource } from "./desktop-studio-connectors";
 import { FILES_WORKSPACE_TAB_SPEC, useTabs } from "../../stores/tabs";
 import { useBoard } from "../../stores/board";
 import { useConnection } from "../../stores/connection";
@@ -305,13 +307,16 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // WS-4 inline Approve in the Inbox (every Matrix computer is `computer:<slot>` here).
   const inboxApprovals = useMemo(() => (agentsInbox ? { inbox: agentsInbox, device: "electron" } : null), [agentsInbox]);
   // WS-5: the same rows give a master chat tab its "Matrix" title and Global | computer | project switch, and the
-  // global master its "Sees" counts from this Studio's computers, projects and (when on) agents. Electron Studio has
-  // no connectors source, so that chip is left out.
-  const { rows: masterRows, chrome: masterChrome } = useMasterChatsChrome({ client: masterClient, enabled: useDesktopStudioV2Chat() === true,
+  // global master its "Sees" counts from this Studio's computers, projects and (when on) agents, then the signed-in
+  // owner's connectors by name (WS-2 source; not read before sign-in or while master chats are off).
+  const masterChatOn = useDesktopStudioV2Chat() === true;
+  const connectorsSource = useMemo(() => (api && masterChatOn ? desktopStudioConnectorsSource(api) : null), [api, masterChatOn]);
+  const connectors = useStudioConnectors(connectorsSource, useConnection((s) => s.userId));
+  const { rows: masterRows, chrome: masterChrome } = useMasterChatsChrome({ client: masterClient, enabled: masterChatOn,
     computer: { id: computerId, label: data.label },
     projectLabel: (projectId) => data.projects.find((project) => project.id === projectId || project.slug === projectId)?.name,
     openChat: openStudioChatTab,
-    sees: { computers: computers.length, projects: data.projects.length, ...(agentsOn ? { agents: sidebarAgents.length } : {}) } });
+    sees: { computers: computers.length, projects: data.projects.length, ...(agentsOn ? { agents: sidebarAgents.length } : {}) }, connectors });
   const mastersKey = masterRows.map((row) => `${row.chatId}\u0000${row.title}`).join("\n");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the rows' content: the hook returns a new [] while off
   const masters = useMemo(() => masterRows, [mastersKey]);
@@ -506,13 +511,15 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     sources: placedSources, config: { ...sidebarConfig, thenBy: sidebarThenBy }, onOpen: openRow, attention, notify: attentionNotify,
     wrapRow: (row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn}>{element}</RegistryRowMenu>,
     openFolder: openFolderTab, openScope,
+    // Page rows offer the Inbox's row actions (Approve, Open logs, Restart, Reply, Open PR) from the same adapters.
+    rowActions: inboxHost,
     // New terminal reaches This computer, SSH machines and the current Matrix computer (others say to open them first).
     canStartTerminal: (id) => id === STUDIO_LOCAL_COMPUTER_ID || id.startsWith("ssh:") || id === computerId,
     newTerminal: ({ computerId: id, folder }) => {
       if (folder !== undefined && folderHost.openTerminal) void folderHost.openTerminal(id, folder);
       else void openNewStudioTerminal(id);
     },
-  }), [sessionsLoaded, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, isFlagOn, openScope, computerId, folderHost]);
+  }), [sessionsLoaded, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, isFlagOn, openScope, computerId, folderHost, inboxHost]);
   const openInline = (placeComputerId: string, initialMode: InlineCreateModeId) => setInlineCreate({ place: { computerId: placeComputerId, parentFolder: "" }, initialMode });
   // Figma L7.1 New… menu on the tab-strip +. No "Choose a folder…": Electron has no host folder picker for it yet.
   // 25.1 (fid-harness 859b2bb41e): New terminal opens the agent chooser in place on This computer and the connected
@@ -544,7 +551,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const main = (
     <MasterChatsChromeProvider value={masterChrome}>
       {/* A full page (Figma 4.3) shows no tab strip; Back to app returns to the tabs. */}
-      {pageActive ? null : <TabBar
+      {/* Settings is a full view too (Figma 93.x, as on Web): its breadcrumb header replaces the strip. */}
+      {pageActive || settingsActive ? null : <TabBar
         tabs={tabViews}
         activeId={activeTabId}
         onActivate={activateStudioTab}
@@ -607,7 +615,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                 </StudioTerminalPane>
               ) : (
                 <TabPane tab={tab} active={tab.id === activeTabId && !(overlayOpen && isNativeEmbedTab(tab))} visible={tab.id === activeTabId}
-                  settingsSection={tab.kind === "settings" ? settingsSection : undefined} onSettingsSectionChange={tab.kind === "settings" ? setSettingsSection : undefined} />
+                  settingsSection={tab.kind === "settings" ? settingsSection : undefined} onSettingsSectionChange={tab.kind === "settings" ? setSettingsSection : undefined}
+                  onSettingsClose={tab.kind === "settings" ? backFromSettings : undefined} />
               )}
             </TabErrorBoundary>
           </div>

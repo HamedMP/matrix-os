@@ -535,6 +535,8 @@ describe("Web Studio", () => {
     expect(before.inbox).toBeTruthy();
     expect(hostProbe.inbox.every((host) => host === before.inbox)).toBe(true);
     expect(hostProbe.scope.every((host) => host === before.scope)).toBe(true);
+    // Scope page rows get the Inbox's row actions from the same adapters (ENG-756).
+    expect((before.scope as { rowActions?: unknown } | null)?.rowActions).toBe(before.inbox);
   });
 
   // Slice 5 (Figma 97.3, 97.5). Fault: the sidebar's ↗ hidden or dead on Web, the space/computer tab not getting the

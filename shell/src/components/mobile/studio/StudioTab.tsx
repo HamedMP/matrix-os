@@ -88,7 +88,7 @@ export function StudioTab({ data, now, onOpen, onNewSession, onAddComputer }: {
       ) : null}
       {data.computers.length > 0 ? (
         <>
-          <div className="flex gap-2 overflow-x-auto px-4 py-2" data-testid="web-computer-strip">
+          <div className="flex shrink-0 gap-2 overflow-x-auto px-4 py-2" data-testid="web-computer-strip">
             <WebComputerCard title="All computers" {...aggregate} kind="all" selected={effective === "all"} onSelect={() => select("all")} />
             {data.computers.map((computer) => {
               const state = data.states[computer.id] ?? { kind: "loading" as const };
@@ -97,7 +97,7 @@ export function StudioTab({ data, now, onOpen, onNewSession, onAddComputer }: {
               return <WebComputerCard key={computer.id} title={computer.label} caption={computerCardCaption(status, state)} status={cardStatus} kind={computer.kind} selected={effective === computer.id} onSelect={() => select(computer.id)} />;
             })}
           </div>
-          <div className="flex gap-2 overflow-x-auto px-4 pb-2">
+          <div className="flex shrink-0 gap-2 overflow-x-auto px-4 pb-2" data-testid="web-filter-chips">
             {FILTERS.map((entry) => (
               <button key={entry} type="button" aria-pressed={filter === entry} onClick={() => setFilter(entry)}
                 className={`min-h-9 shrink-0 rounded-full border px-4 text-sm ${filter === entry ? "border-foreground bg-foreground text-background" : "border-border"}`}>

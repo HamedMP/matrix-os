@@ -9,6 +9,7 @@ import {
   HarnessHomeSchema, STUDIO_HARNESS_HOME_PATH, UpdateHarnessHomeSchema, type HarnessHome, type UpdateHarnessHome,
 } from "@matrix-os/contracts/lifecycle";
 import type { ComputerBinding } from "../computers/computer-binding.js";
+import { useComputerIdentityDetails } from "../studio/computers/computer-identity-store.js";
 
 export class HarnessHomeConflictError extends Error {
   constructor() { super("revision_conflict"); this.name = "HarnessHomeConflictError"; }
@@ -95,12 +96,24 @@ function HomeFolderRow({ client, hosted }: { client: HarnessHomeClient | null; h
 }
 
 /**
- * The card's title (t14m: the computer's name): the local computer is 'This computer' on every OS (Hamed 15:2x),
- * the primary hosted one 'Main computer'.
+ * The card's default title (t14m: the computer's name): 'This computer' only for the machine the app runs on, on every
+ * OS (Hamed 15:2x); the hosted primary is 'Main computer'; any other computer its inventory label (lead #14d: a remote
+ * owned computer is never 'This computer'). The card shows the identity-store name over it (computerCardId).
  */
-export function computerCardName({ local, runtimeSlot }: { local: boolean; runtimeSlot: string; platform?: string }): string {
+export function computerCardName({ local, runtimeSlot, label }: { local: boolean; runtimeSlot: string; label?: string | null; platform?: string }): string {
   if (local) return "This computer";
-  return runtimeSlot === "primary" ? "Main computer" : "This computer";
+  if (runtimeSlot === "primary") return "Main computer";
+  return label?.trim() || "Own Computer";
+}
+
+/** The Studio id whose identity-store name titles the card; null for the local machine, always 'This computer'. */
+export function computerCardId({ local, runtimeSlot }: { local: boolean; runtimeSlot: string }): string | null {
+  return local ? null : `computer:${runtimeSlot}`;
+}
+
+/** The identity-store name (t14m (a): the one display name), defaulting to the card's name. */
+function IdentityTitle({ computerId, name }: { computerId: string; name: string }) {
+  return <>{useComputerIdentityDetails(computerId, name).name}</>;
 }
 
 /** The hosted primary computer: the home folder is unsupported there by design (WS-15 93.6). */
@@ -121,8 +134,10 @@ function unavailableReason(status: PrivateNetworkStatus): string | null {
  * private network (spec 2701): on = connected; turning it on starts the connect flow (which may ask to sign in), off
  * disconnects after a confirm. 'Use my home folder' waits for WS-15's per-computer contract.
  */
-export function ThisComputerCard({ name, privateNetwork, harnessHome = null, hosted = false }: {
+export function ThisComputerCard({ name, computerId = null, privateNetwork, harnessHome = null, hosted = false }: {
   name: string; privateNetwork: PrivateNetworkClient | null; harnessHome?: HarnessHomeClient | null;
+  /** computerCardId: titles the card with this computer's identity-store name. */
+  computerId?: string | null;
   /** The hosted Main computer (see isHostedMainComputer). */
   hosted?: boolean;
 }) {
@@ -171,7 +186,7 @@ export function ThisComputerCard({ name, privateNetwork, harnessHome = null, hos
   const loginUrl = status?.state === "needs-login" && isSafeLinkUrl(status.loginUrl) ? status.loginUrl : null;
   return (
     <section aria-labelledby={titleId} className="mx-this-computer">
-      <h3 id={titleId} className="mx-pool__section-title">{name}</h3>
+      <h3 id={titleId} className="mx-pool__section-title">{computerId ? <IdentityTitle computerId={computerId} name={name} /> : name}</h3>
       <div className="mx-settings-card mx-pool__behavior-card">
         <HomeFolderRow client={harnessHome} hosted={hosted} />
         <div className="mx-pool__toggle">

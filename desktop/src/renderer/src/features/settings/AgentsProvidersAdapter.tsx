@@ -1,5 +1,5 @@
 import { invalidateDesktopProviderCatalog, invalidateDesktopChatgptPlanCatalog } from "../chat/provider-catalog-invalidation";
-import { computerCardName, createHarnessHomeClient, isHostedMainComputer, setHarnessPathAndRefresh, ThisComputerCard, type ProviderSettingsMutationIntent } from "@matrix-os/ui";
+import { computerCardId, computerCardName, createHarnessHomeClient, isHostedMainComputer, setHarnessPathAndRefresh, ThisComputerCard, type ProviderSettingsMutationIntent } from "@matrix-os/ui";
 import { desktopPrivateNetworkClient } from "./sections/PrivateNetworkSection";
 import type { ProviderSettingsSnapshot, ProviderWorkflow } from "@matrix-os/contracts";
 import {
@@ -15,6 +15,7 @@ import { ComputerBindingContext, computerBindingKey, useComputerBinding, useComp
 import { createBoundProviderSettingsTransport, withHarnessDiscovery, type ValidatedSettingsTransport } from "@matrix-os/ui/provider-settings-transport";
 import type { ApiClient } from "../../lib/api";
 import { useConnection } from "../../stores/connection";
+import { useRuntimeComputers } from "../../stores/runtime-computers";
 import { useStudioTarget } from "../studio/studio-actions";
 import { localComputerLabel } from "@matrix-os/ui/studio";
 import { Button } from "../../design/primitives";
@@ -112,6 +113,8 @@ function ConnectedAgentsProvidersAdapter({
   const runtimeApi = useMemo(() => api.forRuntime(runtimeSlot), [api, runtimeSlot]);
   const privateNetwork = useMemo(() => desktopPrivateNetworkClient(runtimeApi), [runtimeApi]);
   const harnessHome = useMemo(() => (binding ? createHarnessHomeClient(binding) : null), [binding]);
+  // Lead #14d: the card names the computer shown (inventory label), never 'This computer' for a remote one.
+  const runtimeLabel = useRuntimeComputers((state) => state.computers.find((computer) => computer.runtimeSlot === runtimeSlot)?.label ?? null);
   // Lead #24e: harness discovery (CLI probes) only while All harnesses is open.
   const harnessDiscovery = useRef(false);
   const transport = useMemo(() => boundClient ? withHarnessDiscovery(boundClient, harnessDiscovery)
@@ -222,7 +225,8 @@ function ConnectedAgentsProvidersAdapter({
         api={runtimeApi} authGeneration={authGeneration} runtimeSlot={runtimeSlot} isIdentityCurrent={isIdentityCurrent} /></Suspense>}
       studioComputer={studioRoutes && <ThisComputerCard key={`${runtimeSlot}:${authGeneration}`} privateNetwork={privateNetwork} harnessHome={harnessHome}
         hosted={isHostedMainComputer({ local: binding?.kind === "local-node", runtimeSlot })}
-        name={computerCardName({ local: binding?.kind === "local-node", runtimeSlot, platform: navigator.platform })} />}
+        computerId={computerCardId({ local: binding?.kind === "local-node", runtimeSlot })}
+        name={computerCardName({ local: binding?.kind === "local-node", runtimeSlot, label: runtimeLabel, platform: navigator.platform })} />}
       snapshot={controller.snapshot}
       discoveryPending={controller.discoveryPending}
       capabilityRefreshRevision={controller.capabilityRefreshRevision}

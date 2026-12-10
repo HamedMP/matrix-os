@@ -3,7 +3,7 @@
 import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { ComputerBindingContext, computerBindingKey, useComputerBinding, useComputerClient, type ComputerBinding } from "@matrix-os/ui/computers";
 import { providerTerminalTarget, type OpenSettingsTerminal } from "@/lib/provider-settings-identity";
-import { AgentsProvidersView, computerCardName, createHarnessHomeClient, isHostedMainComputer, sessionProviderSettingsSnapshotCache, setHarnessPathAndRefresh, ThisComputerCard,
+import { AgentsProvidersView, computerCardId, computerCardName, createHarnessHomeClient, isHostedMainComputer, sessionProviderSettingsSnapshotCache, setHarnessPathAndRefresh, ThisComputerCard,
   useProviderSettingsController, type AgentsProvidersViewProps } from "@matrix-os/ui";
 import { createPrivateNetworkClient } from "@matrix-os/ui/private-network";
 import { withHarnessDiscovery } from "@matrix-os/ui/provider-settings-transport";
@@ -150,6 +150,7 @@ function ConnectedAgentSection({ onOpenTerminal, studioRoutes, studioAccounts, a
         studioDefaults={studioRoutes && <Suspense fallback={null}><WebChatDefaults key={controller.capabilityRefreshRevision} /></Suspense>}
         studioComputer={studioRoutes && <ThisComputerCard key={identityKey} privateNetwork={privateNetwork} harnessHome={harnessHome}
           hosted={isHostedMainComputer({ local: binding?.kind === "local-node", runtimeSlot })}
+          computerId={computerCardId({ local: binding?.kind === "local-node", runtimeSlot })}
           name={computerCardName({ local: binding?.kind === "local-node", runtimeSlot, platform: typeof navigator === "undefined" ? "" : navigator.platform })} />}
         key={`${identityKey}:${runtimeSlot}`}
         snapshot={controller.snapshot}

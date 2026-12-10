@@ -26,6 +26,7 @@ export * from "./mobile-session-agents.js";
 export * from "./mobile-races.js";
 export * from "./mobile-own-computer.js";
 export * from "./mobile-offline.js";
+export * from "./mobile-account.js";
 export * from "./mobile-pairing.js";
 export * from "./mobile-rabbits-view.js";
 export * from "./mobile-inbox-segments.js";
@@ -682,8 +683,9 @@ export function primaryAction(item: InboxItem): "Review" | "Allow" | "Answer" | 
   return "Open";
 }
 
+/** Every row the Needs you list shows (waiting, stalled and failed), so the badge, header and section agree. */
 export function needsYouCount(merged: MergedInbox): number {
-  return merged.needsYou.filter((item) => item.state === "needs_you").length;
+  return merged.needsYou.length;
 }
 
 /** Whether Approve/Deny can still apply: before expiry and with a structured approval (APR-4). */

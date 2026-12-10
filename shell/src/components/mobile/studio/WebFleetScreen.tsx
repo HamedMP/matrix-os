@@ -20,6 +20,7 @@ import { isTerminalAgentId } from "@/components/terminal/terminal-agent-options"
 import { BackGlyph } from "../m/icons";
 import { WebFeatureUnsupportedError } from "./web-mobile-data";
 import { readFleet } from "./web-mobile-reach";
+import { useNow } from "./use-now";
 
 export const fleetQueryKey = (computerId: string) => ["web-mobile-fleet", computerId] as const;
 
@@ -69,7 +70,7 @@ export function WebFleetScreen({ home, onBack, onMove }: { home: StudioComputer;
     refetchInterval: 30_000,
     retry: (failures: number, error: unknown) => !(error instanceof WebFeatureUnsupportedError) && failures < 1,
   });
-  const now = Date.now();
+  const now = useNow(30_000);
   const snapshot = fleet.data;
   const moveCount = snapshot ? fleetMoveCount(snapshot) : 0;
   return (
