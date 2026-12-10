@@ -119,6 +119,25 @@ it("preserves a committed idea when a second window retries from the refreshed l
   expect(update).not.toHaveBeenCalled();
 });
 
+it("keeps the typed draft when the stored list contains blank or duplicate legacy entries", async () => {
+  const date = { ...birthday, gift_ideas: ["A chalk bag", "", "A chalk bag"] };
+  const updateBirthdayGiftIdeas = vi.fn().mockRejectedValue(new Error("Invalid gift list"));
+  Object.defineProperty(window, "MatrixOS", {
+    configurable: true,
+    value: { db: { find: async () => [date], personalWritesAvailable: async () => true, updateBirthdayGiftIdeas } },
+  });
+  render(<App />);
+
+  const gift = await screen.findByLabelText("Gift idea");
+  fireEvent.change(gift, { target: { value: "A pottery class" } });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Add idea" })); });
+
+  expect(screen.getByRole("alert")).toHaveTextContent("This date has blank or duplicate gift ideas. Review the saved ideas before adding another.");
+  expect(gift).toHaveValue("A pottery class");
+  expect(date.gift_ideas).toEqual(["A chalk bag", "", "A chalk bag"]);
+  expect(updateBirthdayGiftIdeas).not.toHaveBeenCalled();
+});
+
 it("keeps a removed date's edit open when the real bridge acknowledges a zero-row update", async () => {
   const instance = await KyselyPGlite.create();
   const { db, kysely } = createAppDb({ dialect: instance.dialect });
