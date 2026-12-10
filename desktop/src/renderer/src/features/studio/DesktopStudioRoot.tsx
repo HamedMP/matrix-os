@@ -545,7 +545,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onToggle={toggleCollapsed}
             // Hamed 2026-12-10: rename a terminal inline in the sidebar.
             onRenameSession={(row, name) => { void renameStudioSession(row.session.id, name).then((ok) => { if (!ok) toast.error("Couldn't rename this terminal. Try again."); }); }}
-            onRenameComputer={(computerId, name) => { void renameComputerFromSidebar(computerId, name, { notify: (message) => toast.error(message) }); }}
+            onRenameComputer={(computerId, name) => { void renameComputerFromSidebar(computerId, name, { notify: (message) => toast.error(message), defaultLabel: unnamedSidebarSources.computers.find((computer) => computer.id === computerId)?.label }); }}
             onNew={newTerminal}
             onNewInComputer={(id) => { void openNewStudioTerminal(id); }}
             // Hamed 2026-12-09: the computer "+" opens the New… menu; its New terminal, New folder and From a Git URL target that computer.

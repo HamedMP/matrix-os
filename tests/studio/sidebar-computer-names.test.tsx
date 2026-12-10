@@ -36,6 +36,14 @@ describe("renameComputerFromSidebar", () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
+  // fid-settings' shared rule (one identity name across sidebar, picker and Settings): typing the default label back
+  // clears the owner's name (null) instead of saving the default as a custom name.
+  it("typing the computer's default label back restores the default (saves null)", async () => {
+    const save = vi.fn(async () => ({ ok: true as const }));
+    await renameComputerFromSidebar("computer:primary", "Main computer", { save, notify: vi.fn(), defaultLabel: "Main computer" });
+    expect(save).toHaveBeenCalledWith("computer:primary", null);
+  });
+
   it("says what went wrong in app copy for each refusal", async () => {
     const notify = vi.fn();
     for (const reason of ["invalid", "conflict", "unsupported", "failed"] as const) {
@@ -47,6 +55,13 @@ describe("renameComputerFromSidebar", () => {
       "That computer can't be renamed here yet.",
       "Couldn't rename the computer. Try again.",
     ]);
+  });
+
+  // fid-harness 7e1a5f5486: the account changed while the save was in flight; nothing for this owner to act on.
+  it("a stale save (the account changed mid-save) shows nothing", async () => {
+    const notify = vi.fn();
+    await renameComputerFromSidebar("computer:primary", "x", { save: async () => ({ ok: false, reason: "stale" as const }), notify });
+    expect(notify).not.toHaveBeenCalled();
   });
 
   it("a thrown save reports the generic failure", async () => {

@@ -27,7 +27,8 @@ export function useNamedSidebarSources<S extends Pick<SidebarSources, "computers
 type RenameResult = Awaited<ReturnType<typeof setComputerName>>;
 type RenameReason = Extract<RenameResult, { ok: false }>["reason"];
 
-const RENAME_ERRORS: Record<RenameReason, string> = {
+/** Every refusal the owner can act on; `stale` (the account changed mid-save) says nothing. */
+const RENAME_ERRORS: Record<Exclude<RenameReason, "stale">, string> = {
   invalid: "Computer names are 1–64 characters, with no control characters.",
   conflict: "That name changed somewhere else. Try again.",
   unsupported: "That computer can't be renamed here yet.",
@@ -41,12 +42,18 @@ const RENAME_ERRORS: Record<RenameReason, string> = {
 export async function renameComputerFromSidebar(
   computerId: string,
   name: string,
-  deps: { notify: (message: string) => void; save?: (computerId: string, name: string) => Promise<RenameResult> },
+  deps: {
+    notify: (message: string) => void;
+    /** The computer's default label: typing it back clears the owner's name (null), as Settings › Computers does. */
+    defaultLabel?: string;
+    save?: (computerId: string, name: string | null) => Promise<RenameResult>;
+  },
 ): Promise<void> {
   const save = deps.save ?? setComputerName;
   try {
-    const result = await save(computerId, name);
-    if (!result.ok) deps.notify(RENAME_ERRORS[result.reason] ?? RENAME_ERRORS.failed);
+    const result = await save(computerId, deps.defaultLabel !== undefined && name.trim() === deps.defaultLabel ? null : name);
+    if (result.ok || result.reason === "stale") return;
+    deps.notify(RENAME_ERRORS[result.reason] ?? RENAME_ERRORS.failed);
   } catch (error) {
     console.warn("[studio] computer rename failed", error instanceof Error ? error.name : "unknown");
     deps.notify(RENAME_ERRORS.failed);
