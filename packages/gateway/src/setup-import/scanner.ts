@@ -43,7 +43,7 @@ export const SOURCES: readonly SourceSpec[] = [
   { source: "conductor", label: "Conductor", noun: "workspaces", roots: [{ rel: "conductor/workspaces" }] },
   { source: "opencode", label: "OpenCode", noun: "sessions", roots: [{ rel: ".local/share/opencode" }] },
   { source: "pi", label: "Pi", noun: "sessions", roots: piRoots },
-  { source: "openclaw", label: "OpenClaw", noun: "sessions", roots: [{ rel: ".openclaw/workspace" }] },
+  { source: "openclaw", label: "OpenClaw", noun: "sessions", roots: openClawRoots },
   { source: "antigravity", label: "Antigravity (agy)", noun: "conversations", roots: [{ rel: ".gemini/antigravity-cli/brain", count: "sessions", pattern: /\.(jsonl|json|md)$/ }] },
 ];
 
@@ -106,39 +106,47 @@ function piRoots(home: string, { env = process.env }: ScanOptions): Root[] {
   ];
 }
 
-/** Counts matching files below `dir`, lstat-only, skipping symlinks. Stops quietly when the budget runs out. */
-export async function countFiles(dir: string, pattern: RegExp, budget: Budget, depth = 0, pathPattern?: RegExp): Promise<{ files: number; paths: string[] }> {
+function openClawRoots(home: string, { env = process.env }: ScanOptions): Root[] {
+  const dir = configuredDir(home, env.OPENCLAW_STATE_DIR) ?? ".openclaw";
+  return [
+    { rel: `${dir}/agents`, count: "sessions", pattern: /\.jsonl$/, pathPattern: /^\/[^/]+\/sessions\/[^/]+\.jsonl$/ },
+    { rel: `${dir}/workspace` },
+  ];
+}
+
+/** Counts matching files below `dir`, skipping symlinks. Stops quietly when the budget runs out. */
+export async function countFiles(dir: string, pattern: RegExp, budget: Budget, pathPattern?: RegExp): Promise<{ files: number; paths: string[] }> {
   const found = { files: 0, paths: [] as string[] };
-  if (depth > SCAN_MAX_DEPTH || budget.entries <= 0 || Date.now() > budget.deadline) return found;
-  let handle;
-  try {
-    handle = await opendir(dir);
-  } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT" && (error as NodeJS.ErrnoException).code !== "ENOTDIR") {
-      console.warn("[setup-import] scan skipped a folder:", (error as NodeJS.ErrnoException).code ?? "unknown");
+  async function walk(current: string, depth: number): Promise<void> {
+    if (depth > SCAN_MAX_DEPTH || budget.entries <= 0 || Date.now() > budget.deadline) return;
+    let handle;
+    try {
+      handle = await opendir(current);
+    } catch (error: unknown) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") console.warn("[setup-import] scan skipped a folder:", code ?? "unknown");
+      return;
     }
-    return found;
-  }
-  for await (const entry of handle) {
-    budget.entries -= 1;
-    if (budget.entries <= 0 || Date.now() > budget.deadline) break;
-    if (entry.isSymbolicLink()) continue;
-    const child = `${dir}/${entry.name}`;
-    if (entry.isDirectory()) {
-      const nested = await countFiles(child, pattern, budget, depth + 1, pathPattern);
-      found.files += nested.files;
-      for (const path of nested.paths) if (found.paths.length < 10_000) found.paths.push(path);
-    } else if (entry.isFile() && !isImportCredentialFile(entry.name) && pattern.test(entry.name)
-      && (!pathPattern || pathPattern.test(child.split(sep).join("/")))) {
-      found.files += 1;
-      if (found.paths.length < 10_000) found.paths.push(child);
+    for await (const entry of handle) {
+      budget.entries -= 1;
+      if (budget.entries <= 0 || Date.now() > budget.deadline) break;
+      if (entry.isSymbolicLink()) continue;
+      const child = `${current}/${entry.name}`;
+      if (entry.isDirectory()) {
+        await walk(child, depth + 1);
+      } else if (entry.isFile() && !isImportCredentialFile(entry.name) && pattern.test(entry.name)
+        && (!pathPattern || pathPattern.test(`/${relative(dir, child).split(sep).join("/")}`))) {
+        found.files += 1;
+        if (found.paths.length < 10_000) found.paths.push(child);
+      }
     }
   }
+  await walk(dir, 0);
   return found;
 }
 
 async function countSkills(dir: string, budget: Budget): Promise<number> {
-  const skills = await countFiles(dir, /^SKILL\.md$/, { entries: Math.min(budget.entries, 2_000), deadline: budget.deadline }, 0);
+  const skills = await countFiles(dir, /^SKILL\.md$/, { entries: Math.min(budget.entries, 2_000), deadline: budget.deadline });
   budget.entries -= skills.files;
   return skills.files;
 }
@@ -199,7 +207,7 @@ export async function scanHome(home: string, options: ScanOptions = {}): Promise
       if (!path || !(await exists(home, root.rel, path))) continue;
       found = true;
       if (root.count === "sessions" && root.pattern) {
-        const result = await countFiles(path, root.pattern, budget, 0, root.pathPattern);
+        const result = await countFiles(path, root.pattern, budget, root.pathPattern);
         counts.sessions += result.files;
         transcriptFiles.push(...result.paths);
       } else if (root.count === "skills") counts.skills += await countSkills(path, budget);
