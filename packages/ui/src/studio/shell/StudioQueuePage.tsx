@@ -62,7 +62,7 @@ export function StudioQueuePage({ model, onSelectShelf, onOpen, actionsFor, deta
   const card = { pill: model.label, tone: PILL_TONES[model.shelf] };
   const liveTabs = model.tabs.map((tab) => ({ id: tab.id, label: tab.label, badge: <span className="st-page-tab-count">{tab.count}</span> }));
   const tabs = resolved ? [...liveTabs.slice(0, 2), {
-    id: "settled", label: RESOLVED_LABEL, badge: <span className="st-page-tab-count">{resolved.settled.items.length}</span>,
+    id: "settled", label: RESOLVED_LABEL, badge: resolved.settled.complete ? <span className="st-page-tab-count">{resolved.settled.items.length}</span> : undefined,
   }, ...liveTabs.slice(2)] : liveTabs;
   const selected = resolved?.selected ? "settled" : model.shelf;
   const label = resolved?.selected ? RESOLVED_LABEL : model.label;

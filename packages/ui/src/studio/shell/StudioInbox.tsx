@@ -40,7 +40,7 @@ import { NEXT_NEEDING_YOU_SHORTCUT, NOTHING_NEEDS_YOU_MESSAGE } from "./use-next
 export interface InboxAction { id: string; label: string; icon?: LucideIcon; primary?: boolean; run: () => void }
 
 /** One page of Settled today or Archive history (studio.attention.list). */
-export interface InboxHistoryView { items: readonly InboxItem[]; hasMore: boolean; loading: boolean; failed: boolean }
+export interface InboxHistoryView { items: readonly InboxItem[]; hasMore: boolean; loading: boolean; failed: boolean; complete?: boolean }
 
 /** The live attention parts of the Inbox; absent while the attention source is not live (signed out, unreachable). */
 export interface InboxAttentionView {

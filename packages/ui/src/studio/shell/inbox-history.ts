@@ -17,8 +17,8 @@ export const INBOX_HISTORY_PAGE = 50;
 export const INBOX_HISTORY_CAP = 1_000;
 
 type Shelf = "settled" | "archive";
-interface PageState { states: AttentionState[]; cursor: string | null; loading: boolean; failed: boolean }
-const EMPTY: PageState = { states: [], cursor: null, loading: false, failed: false };
+interface PageState { states: AttentionState[]; cursor: string | null; loading: boolean; failed: boolean; complete: boolean }
+const EMPTY: PageState = { states: [], cursor: null, loading: false, failed: false, complete: false };
 
 /** Local midnight today, as the `since` of Settled today. */
 export function localMidnightIso(nowMs: number): string {
@@ -39,7 +39,7 @@ export function useInboxHistory(attention: StudioAttention | null, sources: Side
     if (!list) return;
     const mine = ++seq.current[shelf];
     const limit = more ? INBOX_HISTORY_PAGE : Math.min(ATTENTION_MAX_PAGE, Math.max(INBOX_HISTORY_PAGE, shown.current[shelf]));
-    setPages((current) => ({ ...current, [shelf]: { ...current[shelf], loading: true } }));
+    setPages((current) => ({ ...current, [shelf]: { ...current[shelf], loading: true, complete: false } }));
     const input = shelf === "settled"
       ? { shelf: "settled" as const, since: localMidnightIso(Date.now()), limit, ...(more && cursor ? { cursor } : {}) }
       : { shelf: "archived" as const, limit, ...(more && cursor ? { cursor } : {}) };
@@ -48,10 +48,12 @@ export function useInboxHistory(attention: StudioAttention | null, sources: Side
       setPages((current) => {
         const before = current[shelf];
         if (!page) return { ...current, [shelf]: { ...before, loading: false, failed: true } };
-        const states = (more ? [...before.states, ...page.states] : page.states).slice(0, INBOX_HISTORY_CAP);
+        const received = more ? [...before.states, ...page.states] : page.states;
+        const states = received.slice(0, INBOX_HISTORY_CAP);
         shown.current[shelf] = states.length;
         const cursorNext = states.length >= INBOX_HISTORY_CAP ? null : page.nextCursor;
-        return { ...current, [shelf]: { states, cursor: cursorNext, loading: false, failed: false } };
+        const complete = page.nextCursor === null && received.length === states.length;
+        return { ...current, [shelf]: { states, cursor: cursorNext, loading: false, failed: false, complete } };
       });
     });
   }, [list]);
@@ -73,7 +75,7 @@ export function useInboxHistory(attention: StudioAttention | null, sources: Side
     const view = (shelf: Shelf): InboxHistoryView => {
       const page = pages[shelf];
       const items = sources ? inboxHistoryItems(sources, page.states, { now: Date.now(), shelf: shelf === "settled" ? "settled" : "archived" }) : [];
-      return { items, hasMore: Boolean(page.cursor), loading: page.loading, failed: page.failed };
+      return { items, hasMore: Boolean(page.cursor), loading: page.loading, failed: page.failed, complete: page.complete };
     };
     return { settled: view("settled"), archive: view("archive"), showMore };
   }, [pages, sources, showMore]);

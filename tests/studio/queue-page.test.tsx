@@ -184,12 +184,14 @@ describe("StudioQueuePageSurface", () => {
         terminals: [...computer.terminals, { id: `${ref.workspaceId}:${ref.tabId}`, title: "Resolved review", status: "done", lifecycle: { settledAt: ago(3) } }],
       })),
     };
-    const list = vi.fn<StudioAttention["list"]>().mockResolvedValue({ states: [completed], nextCursor: null });
+    const list = vi.fn<StudioAttention["list"]>()
+      .mockResolvedValueOnce({ states: [completed], nextCursor: "next_page" })
+      .mockResolvedValueOnce({ states: [], nextCursor: null });
     const set = vi.fn<StudioAttention["set"]>().mockResolvedValue({ ok: true, eventId: "00000000-0000-4000-8000-000000000001" });
     const attention: StudioAttention = { live: true, sources, counts: null, version: 1, list, set, undo: vi.fn(), settleDerived: vi.fn(), visitRow: vi.fn() };
     mount("needs-you", { attention, sources });
 
-    const tab = await screen.findByText("Resolved today");
+    const tab = await screen.findByRole("tab", { name: "Resolved today" });
     fireEvent.click(tab);
     const history = await screen.findByRole("list", { name: "Resolved today" });
     expect(history.closest(".ph-no-capture")).not.toBeNull();
@@ -197,6 +199,10 @@ describe("StudioQueuePageSurface", () => {
     const now = new Date();
     const since = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
     expect(list.mock.calls).toEqual([[{ shelf: "settled", since, limit: 50 }]]);
+    expect(tab).toHaveTextContent(/^Resolved today$/);
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    await screen.findByText("1", { selector: "[role=tab][data-tab-id=settled] .st-page-tab-count" });
+    expect(list).toHaveBeenLastCalledWith({ shelf: "settled", since, limit: 50, cursor: "next_page" });
     fireEvent.click(within(history).getByRole("button", { name: "Unsettle" }));
     expect(set).toHaveBeenCalledWith(ref, { type: "unsettle" });
   });
