@@ -346,6 +346,25 @@ describe("AutonomyControl matches live Figma R.11", () => {
 });
 
 describe("Autonomy page (R.11, live Figma 3157:107429)", () => {
+  it("shows saved path overrides and removes one without changing other rules", async () => {
+    const saved = profile(3, { actionOverrides: { "edit_path:site/**": { rule: "deny" }, merge_pr: { rule: "ask" } } });
+    const updated = profile(4, { actionOverrides: { merge_pr: { rule: "ask" } } });
+    const view = client(async () => ({ ok: true, profile: updated }));
+    view.profile = async () => saved;
+    const setAutonomy = vi.fn(async () => ({ ok: true as const, profile: updated }));
+    (view as unknown as { setAutonomy: typeof setAutonomy }).setAutonomy = setAutonomy;
+    render(<RabbitProfileView client={view} rabbitId={saved.rabbitId} onBack={() => undefined} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Autonomy and overrides" }));
+    expect(screen.getByRole("combobox", { name: "Edit files in site/" }).textContent).toContain("Never");
+    await chooseOption("Edit files in site/", "Same as level");
+
+    expect(setAutonomy).toHaveBeenCalledWith(saved.rabbitId, {
+      baseRevision: 3, autonomy: saved.autonomy, overrides: { merge_pr: { rule: "ask" } },
+    });
+    expect(screen.queryByRole("combobox", { name: "Edit files in site/" })).toBeNull();
+  });
+
   it("opens from the read-only profile, fills the dots up to the level, saves an override, and goes back", async () => {
     const view = client(async () => ({ ok: true, profile: profile(4) }));
     const setAutonomy = vi.fn(async () => ({ ok: true as const, profile: profile(4, { actionOverrides: { merge_pr: { rule: "ask" } } }) }));
