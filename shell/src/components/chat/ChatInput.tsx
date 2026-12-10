@@ -15,7 +15,9 @@ import {
   useChatFollowUpDraft,
   ChatPromptInput,
   ChatSteerQueueSwitch,
-  type ChatFollowUpMode,
+  CHAT_QUEUE_PLACEHOLDER,
+  CHAT_STEER_SEND_LABEL,
+  useChatFollowUpMode,
   ChatSpeechInputButton,
   ChatSpeechQuotaStatus,
   usePlatformSpeechDraft,
@@ -29,7 +31,7 @@ import { ATTACHMENT_COUNT_LIMIT, encodeChatAttachments } from "@/components/ai-e
 import { ChatMentionControls, useChatMentionPermission, useBotMentionNavigation, type ChatAgentClient } from "@matrix-os/ui";
 import { ChatMentionTokens, FailedChatMessage } from "./ChatInputExtras";
 import { handleChatInputKey } from "./chat-input-keyboard";
-import { chatInputPlaceholder, canSendChatInput, STUDIO_QUEUE_PLACEHOLDER } from "./chat-input-placeholder";
+import { chatInputPlaceholder, canSendChatInput } from "./chat-input-placeholder";
 import { ChatMentionPicker } from "./ChatMentionPicker";
 import { STUDIO_CHAT_PLACEHOLDER, WebStudioAddContextButton, WebStudioMicButton, type WebStudioComposer } from "./WebStudioComposerParts";
 import { ChatDictationEditorSlot } from "@matrix-os/ui/chat/dictation";
@@ -136,8 +138,8 @@ export function ChatInput({
   const mayQueue = !setupAnswer && (referenceCount > 0 || queueWhileRunning);
   const steerAvailable = Boolean(studio?.steerAvailable);
   // Which action the Send button takes while a run is active; ↵ always queues and ⌘↵ always steers.
-  const [followUpMode, setFollowUpMode] = useState<ChatFollowUpMode>("queue");
-  const sendSteers = queueWhileRunning && steerAvailable && followUpMode === "steer";
+  const followUpMode = useChatFollowUpMode({ running: queueWhileRunning, steerAvailable });
+  const sendSteers = followUpMode.sendSteers;
   const canAbort = Boolean(activeRunId && onAbortCurrent);
 
 
@@ -346,7 +348,7 @@ export function ChatInput({
     } finally { setSending(false); }
   };
 
-  const editorPlaceholder = queueWhileRunning && connected ? STUDIO_QUEUE_PLACEHOLDER
+  const editorPlaceholder = queueWhileRunning && connected ? CHAT_QUEUE_PLACEHOLDER
     : studio && !setupAnswer ? STUDIO_CHAT_PLACEHOLDER
     : connected || setupAnswer ? placeholder : chatInputPlaceholder({ transcribing: false, recording: false, connected, unavailable: unavailablePlaceholder });
   const startMention = () => {
@@ -479,7 +481,7 @@ export function ChatInput({
           busy={busy}
           submitWhileBusy={mayQueue}
           canSubmit={canSend}
-          sendLabel={sendSteers ? "Steer the run" : busy && mayQueue ? "Queue next" : "Send"}
+          sendLabel={sendSteers ? CHAT_STEER_SEND_LABEL : busy && mayQueue ? "Queue next" : "Send"}
           sendInline={dictation?.active}
           placeholder={editorPlaceholder}
           attachments={attachments.length || resources.length || projectSkillDraft.paths.length ? (
@@ -551,7 +553,7 @@ export function ChatInput({
         />
       </div>
       {studio?.contextRow}
-      {queueWhileRunning ? <ChatSteerQueueSwitch mode={followUpMode} onModeChange={setFollowUpMode} steerAvailable={steerAvailable} /> : null}
+      {queueWhileRunning ? <ChatSteerQueueSwitch mode={followUpMode.mode} onModeChange={followUpMode.setMode} steerAvailable={steerAvailable} /> : null}
     </div>
   );
 }
