@@ -5,5 +5,5 @@ export { createStoreClient, StoreRequestError, storeRequestErrorFromBody, storeD
 export { useStoreEnabled } from "./use-store-enabled.js";
 export { registerStoreStudioSurfaces, openMatrixStore, MATRIX_STORE_BUILTIN_PATH } from "./studio-registrations.js";
 export { STORE_COMMANDS, storeListingFromParams, storeListingFromPath, storeListingPath, storeViewFromParams, storeViewFromPath, type StoreInitialView } from "./store-launch.js";
-export { AppsSidebarPane, type AppsPaneApp, type AppsPaneList, type AppsPaneSource } from "./AppsSidebarPane.js";
+export { AppsSidebarPane, recentAppsPaneList, type AppsPaneApp, type AppsPaneGroup, type AppsPaneGroups, type AppsPaneList, type AppsPaneRole, type AppsPaneSource } from "./AppsSidebarPane.js";
 export { registerStoreAppsPane } from "./apps-pane-registration.js";

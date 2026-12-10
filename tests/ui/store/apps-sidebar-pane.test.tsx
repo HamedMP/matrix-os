@@ -2,7 +2,7 @@
 import React from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AppsSidebarPane, type AppsPaneApp, type AppsPaneSource } from "../../../packages/ui/src/store/AppsSidebarPane.js";
+import { AppsSidebarPane, recentAppsPaneList, type AppsPaneApp, type AppsPaneSource } from "../../../packages/ui/src/store/AppsSidebarPane.js";
 import { registerStoreAppsPane } from "../../../packages/ui/src/store/apps-pane-registration.js";
 import { sidebarPanes } from "../../../packages/ui/src/studio/registry/registries.js";
 import { STORE_STUDIO_FLAG } from "../../../packages/ui/src/store/studio-registrations.js";
@@ -88,6 +88,50 @@ describe("Apps sidebar pane (Figma 79.1 left column)", () => {
     expect(screen.getByRole("alert").textContent).toContain("Your apps couldn't load.");
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(retry).toHaveBeenCalledOnce();
+  });
+
+  // Fidelity (fid-shell on 3835b447f6) vs Figma 3b.8 Apps 3037:3129. Faults: no Recently used, Org
+  // apps or Shared with me sections; the Store row on a grid icon instead of the Store glyph.
+  it("adds Recently used, Org apps by org and Shared with me when the host has them, each row with its meta", () => {
+    const recent = [{ ...apps[0]!, id: "expense", name: "Expense approvals", detail: "2m" }];
+    const groups = [
+      { name: "Finance", items: [{ id: "org-expense", name: "Expense approvals", iconUrl: "", path: "apps/expense", role: "admin" as const }] },
+      { name: "Ops", items: [{ id: "suppliers", name: "Supplier directory", iconUrl: "", path: "apps/suppliers", role: "editor" as const }] },
+    ];
+    const shared = [{ id: "q1", name: "Q1 planning board", iconUrl: "", path: "apps/q1", detail: "Yuhan" }];
+    render(<AppsSidebarPane source={source({ useRecent: () => ({ status: "ready", items: recent }), useOrgApps: () => ({ status: "ready", groups }), useShared: () => ({ status: "ready", items: shared }) })} onOpenStore={() => undefined} />);
+    expect(Array.from(document.querySelectorAll(".st-section-header")).map(h => h.textContent)).toEqual(["Recently used", "Mine", "Org apps", "Shared with me"]);
+    expect(within(screen.getByRole("group", { name: "Recently used" })).getByText("2m")).toBeTruthy();
+    const org = screen.getByRole("group", { name: "Org apps" });
+    expect(within(org).getByRole("group", { name: "Finance" })).toBeTruthy();
+    expect(within(within(org).getByRole("group", { name: "Finance" })).getByText("Admin").classList.contains("mxst-apps-pane__pill")).toBe(true);
+    expect(within(within(org).getByRole("group", { name: "Ops" })).getByText("Editor")).toBeTruthy();
+    expect(within(screen.getByRole("group", { name: "Shared with me" })).getByText("Yuhan")).toBeTruthy();
+    // Search narrows every section; arrows move through all of them.
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search apps" }), { target: { value: "expense" } });
+    expect(screen.getAllByRole("treeitem").map(r => r.getAttribute("aria-label"))).toEqual(["New app", "Matrix Store", "Expense approvals", "Expense approvals"]);
+  });
+
+  it("shows no extra section the host does not supply, and the Store row carries the Store glyph", () => {
+    render(<AppsSidebarPane source={source()} onOpenStore={() => undefined} />);
+    expect(Array.from(document.querySelectorAll(".st-section-header")).map(h => h.textContent)).toEqual(["Mine"]);
+    expect(screen.getByRole("treeitem", { name: "Matrix Store" }).querySelector("svg.mxst-store-glyph")).toBeTruthy();
+  });
+
+  // Fidelity: rows rendered ~18 px because the scrolling body let them shrink; Figma rows are 28 px.
+  it("keeps sidebar rows at their full height inside the scrolling body", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const css = await readFile("packages/ui/src/store/store.css", "utf8");
+    expect(css).toMatch(/\.mxst-apps-pane__body \.st-row[^{]*\{[^}]*flex:\s*none/);
+  });
+
+  // Recently used on both hosts: the apps open now, most recent first, from the host's own windows/tabs.
+  it("Recently used lists the open apps most recent first, at most three, and nothing unknown", () => {
+    const ready = { status: "ready" as const, items: apps };
+    expect(recentAppsPaneList(ready, ["todo", "gone", "launch-checklist", "todo"], "id")).toEqual({ status: "ready", items: [apps[2], apps[0]] });
+    expect(recentAppsPaneList(ready, ["apps/interview-notes"], "path")).toEqual({ status: "ready", items: [apps[1]] });
+    expect(recentAppsPaneList({ status: "loading" }, ["todo"], "id")).toEqual({ status: "loading" });
+    expect(recentAppsPaneList(ready, apps.map(app => app.id).concat("x"), "id").status === "ready" && (recentAppsPaneList(ready, apps.map(app => app.id), "id") as { items: unknown[] }).items.length).toBe(3);
   });
 
   it("registers one Apps pane on the Apps rail behind the Store flag", () => {
