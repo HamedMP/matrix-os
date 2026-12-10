@@ -9,6 +9,8 @@ export const AttentionPushSchema = z.object({
   target: z.discriminatedUnion("type", [
     z.object({ type: z.literal("chat"), chatId: CanonicalChatIdSchema }).strict(),
     z.object({ type: z.literal("thread"), threadId: ThreadIdSchema }).strict(),
+    /** Spec 2782 INB-10: an agent inbox item; `approvalId` lets WS-17 offer Approve/Deny. */
+    z.object({ type: z.literal("agent_item"), itemId: z.uuid(), approvalId: z.uuid().optional() }).strict(),
   ]),
   sound: z.boolean(), timeSensitive: z.boolean(), expiresAt: z.iso.datetime(),
 }).strict();
@@ -45,7 +47,9 @@ export function attentionPush(event: NotificationEvent, request: NotificationWor
   return AttentionPushSchema.parse({ id: event.id, ownerId: event.owner_id, kind: event.kind, title: "Matrix OS",
     // Approval producers may include command/query arguments in their display title.
     body: preview ?? genericCopy[event.kind],
-    target: event.thread_id === null ? { type: "chat", chatId: event.chat_id } : { type: "thread", threadId: event.thread_id },
+    target: event.source === "agents" && event.agent_item_id
+      ? { type: "agent_item", itemId: event.agent_item_id, ...("approvalId" in request && request.approvalId ? { approvalId: request.approvalId } : {}) }
+      : event.thread_id === null ? { type: "chat", chatId: event.chat_id } : { type: "thread", threadId: event.thread_id },
     sound: preferences.content.sound,
     timeSensitive: event.urgency === "high" && preferences.content.timeSensitive, expiresAt: request.expiresAt.toISOString(),
   });
