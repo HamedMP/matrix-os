@@ -49,6 +49,19 @@ describe("93.7 rows from harness discovery", () => {
     expect(row).toMatchObject({ discovery: { state: "found", version: "1.19.6", pathLabel: "Runtime bin" }, models: { state: "live", count: 13 } });
   });
 
+  // WS-15 safety opt-in (3529bd37cc): a blocked executable is its own state ('Found, but not used…' in the table),
+  // never 'Installed · path unverified' and never 'Found'; an extra blocked harness reads 'Not used'.
+  it("maps blocked executables to the blocked state", () => {
+    const facts = new Map([["claude_default", { installState: "installed" as const, version: "2.0", modelCount: 3 }]]);
+    const blocked = discovery({ harnesses: [
+      { id: "claude", displayName: "Claude Code", binary: { state: "blocked", reason: "unsafe_location" }, overrideSet: false },
+      { id: "cursor", displayName: "Cursor", binary: { state: "blocked", reason: "unsafe_location" }, overrideSet: false },
+    ] });
+    const rows = harnessCatalogRows(routeRows.slice(0, 1), facts, blocked);
+    expect(rows[0]).toMatchObject({ id: "claude", discovery: { state: "blocked" }, status: "Needs sign-in" });
+    expect(rows[1]).toMatchObject({ id: "cursor", discovery: { state: "blocked" }, status: "Not used" });
+  });
+
   it("falls back to the snapshot when discovery is unavailable", () => {
     const facts = new Map([["claude_default", { installState: "installed" as const, version: "2.0", modelCount: 3 }]]);
     const rows = harnessCatalogRows(routeRows.slice(0, 1), facts, discovery({ state: "unavailable", harnesses: [] }));

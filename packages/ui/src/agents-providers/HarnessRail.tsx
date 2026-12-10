@@ -122,6 +122,7 @@ export function HarnessRail({
     if (row.status !== "Checking installation") continue;
     const binary = discovered.find((entry) => entry.id === row.harness)?.binary;
     if (binary?.state === "not_found_on_path") row.status = "Not installed";
+    else if (binary?.state === "blocked") row.status = "Not used";
     else if (binary?.state === "found") row.status = "Installed";
   }
   if (studioSnapshot && catalogView) {
