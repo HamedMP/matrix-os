@@ -33,6 +33,8 @@ export const subCommands = {
   mac: () => import("./commands/mac.js").then(module => module.macCommand),
   join: () => import("./commands/join.js").then(module => module.joinCommand),
   node: () => import("./commands/node.js").then(module => module.nodeCommand),
+  open: () => import("./commands/open.js").then(module => module.openCommand),
+  project: () => import("./commands/project.js").then(module => module.projectCommand),
   routines: () => import("./commands/routines.js").then(module => module.routinesCommand),
   login: loginCommand,
   setup: setupCommand,

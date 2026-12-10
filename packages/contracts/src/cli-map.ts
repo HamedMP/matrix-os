@@ -23,6 +23,9 @@ export interface CliMapRow {
 
 export const CLI_MAP: readonly CliMapRow[] = Object.freeze([
   // 39.1 shipped and partial
+  { command: "open [path] · project init [path]", journey: "J2 Delegate", frames: "95.11–95.16", status: "shipped",
+    note: "Open a local folder in Matrix or register it as a project on the local gateway.", owner: 2,
+    paths: [["open"], ["project", "init"]] },
   { command: "join (installed local node)", journey: "J1 Start", frames: "87.1, 87.2", status: "shipped", note: "Pair the installed local node with Studio using a code or QR", owner: 2, paths: [["join"]] },
   { command: "node status | health | capacity | device-policy | tailscale status", journey: "J1 Start", frames: "87.1, 87.2, 87.4", status: "shipped", note: "Inspect the installed compute node on this computer", owner: 2,
     paths: [["node", "status"], ["node", "health"], ["node", "capacity"], ["node", "device-policy"], ["node", "tailscale", "status"]] },
