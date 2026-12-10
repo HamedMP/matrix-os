@@ -8,10 +8,12 @@ import {
   TerminalRefSchema,
   TerminalTabIdSchema,
   TerminalTabSchema,
+  TerminalTabUiStatePatchSchema,
   TerminalWorkspaceIdSchema,
   TerminalWorkspaceSchema,
   type TerminalRef,
   type TerminalTab,
+  type TerminalTabUiStatePatch,
   type TerminalWorkspace,
 } from "@matrix-os/contracts";
 import { z } from "zod/v4";
@@ -27,6 +29,9 @@ import {
   LAUNCH_FACT_KEYS, launchFactsKey, readLaunchFacts, serializeLaunchFacts, type LaunchFacts,
 } from "./launch-facts.js";
 import { terminalTabIncarnation } from "./incarnation.js";
+import {
+  applyPaneThemeOverrides, extractPaneThemeOverrides, parsePaneThemeOverrides, serializePaneThemeOverrides,
+} from "./pane-theme-overrides.js";
 import { TerminalEndedTabArchiveInputSchema, type TerminalEndedTabArchiveInput } from "./terminal-ended-tab-archive.js";
 import {
   MAX_TERMINAL_SNAPSHOT_ANSI_BYTES,
@@ -179,6 +184,8 @@ export class TerminalWorkspaceStore {
   private readonly addressFactsPath: string;
   /** The address facts file as last written. */
   private writtenAddressFacts: string | null = null;
+  private readonly paneThemesPath: string;
+  private writtenPaneThemes = serializePaneThemeOverrides({});
 
   constructor(options: TerminalWorkspaceStoreOptions) {
     this.statePath = options.statePath ?? join(options.homePath, "system", "terminal-workspaces.json");
@@ -187,6 +194,7 @@ export class TerminalWorkspaceStore {
     this.herdrWorkspacesPath = join(dirname(this.statePath), "terminal-workspaces", "herdr-workspaces.json");
     this.herdrImportsPath = join(dirname(this.statePath), "terminal-workspaces", "herdr-imports.json");
     this.addressFactsPath = join(dirname(this.statePath), "terminal-workspaces", "address-facts.json");
+    this.paneThemesPath = join(dirname(this.statePath), "terminal-workspaces", "pane-themes.json");
     this.now = options.now ?? (() => new Date());
     this.newWorkspaceEngine = options.newWorkspaceEngine ?? "zellij";
   }
@@ -822,24 +830,21 @@ export class TerminalWorkspaceStore {
     });
   }
 
-  async updateTabUiState(refInput: TerminalRef, input: {
-    placement?: "active" | "background";
-    lastSeenSeq?: number | null;
-    pinned?: boolean;
-    baseRevision: number;
-  }): Promise<TerminalTab> {
+  async updateTabUiState(refInput: TerminalRef, input: TerminalTabUiStatePatch): Promise<TerminalTab> {
     const ref = TerminalRefSchema.parse(refInput);
-    const baseRevision = z.number().int().min(0).parse(input.baseRevision);
+    const changes = TerminalTabUiStatePatchSchema.parse(input);
     const now = this.now().toISOString();
     return this.mutate((state) => {
       const workspace = state.workspaces[ref.workspaceId];
       const tab = workspace?.tabs[ref.tabId];
       if (!workspace || !tab) throw new TerminalRuntimeError("not_found");
-      if (tab.revision !== baseRevision) throw new TerminalRuntimeError("conflict");
+      if (tab.revision !== changes.baseRevision) throw new TerminalRuntimeError("conflict");
+      const themeOverrideId = changes.themeOverrideId === undefined ? tab.uiState?.themeOverrideId : changes.themeOverrideId;
       tab.uiState = {
-        placement: input.placement ?? tab.uiState?.placement ?? "active",
-        lastSeenSeq: input.lastSeenSeq === undefined ? tab.uiState?.lastSeenSeq ?? null : input.lastSeenSeq,
-        pinned: input.pinned ?? tab.uiState?.pinned ?? false,
+        placement: changes.placement ?? tab.uiState?.placement ?? "active",
+        lastSeenSeq: changes.lastSeenSeq === undefined ? tab.uiState?.lastSeenSeq ?? null : changes.lastSeenSeq,
+        pinned: changes.pinned ?? tab.uiState?.pinned ?? false,
+        ...(themeOverrideId ? { themeOverrideId } : {}),
         ...(tab.uiState?.layoutName ? { layoutName: tab.uiState.layoutName } : {}),
         ...(tab.uiState?.legacyTabs ? { legacyTabs: tab.uiState.legacyTabs } : {}),
       };
@@ -1043,6 +1048,14 @@ export class TerminalWorkspaceStore {
       this.loadedTabCounts.set(state, new Map(Object.values(state.workspaces).map((workspace) => [workspace.id, Object.keys(workspace.tabs).length])));
       await this.applyLaunchFacts(state);
       applyAddressFacts(state, await readAddressFacts(this.addressFactsPath));
+      try {
+        const themes = parsePaneThemeOverrides(await readStateJson(this.paneThemesPath));
+        applyPaneThemeOverrides([...Object.values(state.workspaces), ...Object.values(hidden)], themes);
+        this.writtenPaneThemes = serializePaneThemeOverrides(themes);
+      } catch (error) {
+        console.warn("[terminal-runtime] pane themes unavailable", error instanceof Error ? error.name : "unknown_error");
+        this.writtenPaneThemes = serializePaneThemeOverrides({});
+      }
       return state;
     } catch (error) {
       if (error instanceof TerminalStateCorruptError) throw error;
@@ -1111,6 +1124,7 @@ export class TerminalWorkspaceStore {
     }
     // The original session name keeps each workspace in one file through tab moves.
     const herdr: Record<string, InternalWorkspace> = { ...this.hiddenHerdrWorkspaces.get(state) };
+    const paneThemes = extractPaneThemeOverrides([...Object.values(parsed.workspaces), ...Object.values(herdr)]);
     for (const [id, workspace] of Object.entries(parsed.workspaces)) {
       if (!isHerdrSessionName(workspace.zellijSessionName)) continue;
       herdr[id] = workspace;
@@ -1121,7 +1135,8 @@ export class TerminalWorkspaceStore {
     const herdrChanged = herdrSerialized !== this.herdrWorkspacesOnDisk;
     const herdrBytes = herdrChanged ? Buffer.byteLength(herdrSerialized) : 0;
     if ((herdrBytes > MAX_STATE_BYTES && herdrBytes >= Buffer.byteLength(this.herdrWorkspacesOnDisk))
-      || Buffer.byteLength(stateSerialized) > MAX_STATE_BYTES) {
+      || Buffer.byteLength(stateSerialized) > MAX_STATE_BYTES
+      || Buffer.byteLength(paneThemes) > MAX_STATE_BYTES) {
       throw new TerminalRuntimeError("capacity");
     }
     const serialized = serializeLaunchFacts(facts);
@@ -1150,6 +1165,10 @@ export class TerminalWorkspaceStore {
     };
     if (herdrGains) { await writeHerdr(); await writeState(); }
     else { await writeState(); await writeHerdr(); }
+    if (paneThemes !== this.writtenPaneThemes) {
+      await writeTextAtomic(this.paneThemesPath, paneThemes, guard);
+      this.writtenPaneThemes = paneThemes;
+    }
   }
 
   private async persistSnapshot(snapshot: TerminalSnapshot): Promise<void> {
