@@ -26,6 +26,8 @@ export interface FileActionsHost {
 export interface FileActions {
   menuItems: (selected: FileEntry[]) => DesktopMenuItem[];
   backgroundItems: DesktopMenuItem[];
+  /** The inline New folder in this folder ("untitled folder" in rename); null on a computer without writes. */
+  newFolder: (() => void) | null;
   renaming: { name: string; isNew: boolean } | null;
   startRename: (name: string) => void;
   commitRename: (name: string, next: string) => void;
