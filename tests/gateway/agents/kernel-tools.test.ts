@@ -57,6 +57,17 @@ describe("kernel agent tools over the gateway services", () => {
     ]);
   });
 
+  it("agents_ask asks the person and returns the pick, or the open gate to wait on again", async () => {
+    let clock = 0;
+    const tools = createAgentOrchestrationKernelTools(() => services, { sleep: async (ms) => { clock += ms; }, now: () => clock });
+    const open = await tools.ask({ question: "Ship now or after the freeze?", options: ["Now", "After the freeze"], waitMs: 0 }) as { decisionId: string; state: string; choice: number | null };
+    expect(open).toMatchObject({ state: "open", choice: null });
+    const items = (await services.inbox.list(OWNER, { filter: "all", limit: 10 })).items;
+    expect(items[0]).toMatchObject({ kind: "decision", target: { kind: "decision", decisionId: open.decisionId } });
+    await services.decisions.choose(OWNER, open.decisionId, { optionIndex: 1, revision: 1, clientRequestId: "kernel-choose-1" });
+    expect(await tools.ask({ decisionId: open.decisionId, waitMs: 1_000 })).toMatchObject({ decisionId: open.decisionId, state: "chosen", choice: 1, option: "After the freeze" });
+  });
+
   it("fails with a code when WS-4 is not running", async () => {
     const tools = createAgentOrchestrationKernelTools(() => null);
     await expect(tools.children({ tree: false })).rejects.toMatchObject({ code: "unavailable" });

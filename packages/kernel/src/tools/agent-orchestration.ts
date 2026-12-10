@@ -13,6 +13,8 @@ export interface AgentOrchestrationKernelTools {
   children(input: { nodeId?: string; tree: boolean }): Promise<unknown>;
   wait(input: { nodeIds: string[]; timeoutMs: number }): Promise<unknown>;
   notes(input: { nodeId: string; append?: string }): Promise<unknown>;
+  /** ORC-3: ask the person to pick an option; wait for the pick, or resume waiting on decisionId. */
+  ask(input: AgentAskToolInput): Promise<unknown>;
 }
 
 export const AGENT_ORCHESTRATION_IPC_TOOL_NAMES = [
@@ -20,6 +22,7 @@ export const AGENT_ORCHESTRATION_IPC_TOOL_NAMES = [
   "mcp__matrix-os-ipc__agents_children",
   "mcp__matrix-os-ipc__agents_wait",
   "mcp__matrix-os-ipc__agents_notes",
+  "mcp__matrix-os-ipc__agents_ask",
 ];
 
 const SpawnSchema = z.object({
@@ -38,6 +41,17 @@ export type AgentSpawnToolInput = z.infer<typeof SpawnSchema>;
 const ChildrenSchema = z.object({ nodeId: NodeIdSchema.optional(), tree: z.boolean().default(false) }).strict();
 const WaitSchema = z.object({ nodeIds: z.array(NodeIdSchema).min(1).max(20), timeoutMs: z.number().int().min(0).max(90_000).default(60_000) }).strict();
 const NotesSchema = z.object({ nodeId: NodeIdSchema, append: z.string().min(1).max(2_048).optional() }).strict();
+
+const AskSchema = z.object({
+  question: z.string().trim().min(1).max(300).optional(),
+  options: z.array(z.string().trim().min(1).max(80)).min(2).max(4).optional(),
+  /** How long the gate stays open for the person (default 24 h). */
+  timeoutMinutes: z.number().int().min(1).max(1_440).optional(),
+  /** How long this call waits for the pick (at most 90 s); call again with decisionId to keep waiting. */
+  waitMs: z.number().int().min(0).max(90_000).default(60_000),
+  decisionId: z.string().uuid().optional(),
+}).strict().refine((input) => input.decisionId !== undefined || (input.question !== undefined && input.options !== undefined), "question and options, or decisionId");
+export type AgentAskToolInput = z.infer<typeof AskSchema>;
 
 function text(value: unknown) {
   return { content: [{ type: "text" as const, text: typeof value === "string" ? value : JSON.stringify(value, null, 2) }] };
@@ -84,6 +98,12 @@ export function agentOrchestrationToolDefinitions(tools: AgentOrchestrationKerne
       description: "Read the shared notes of an agent's space, or append one (as Matrix) that every agent in the space can read.",
       schema: NotesSchema,
       handler: (input: unknown) => safely(async () => untrusted(await tools.notes(NotesSchema.parse(input)))),
+    },
+    {
+      name: "agents_ask",
+      description: "Ask the person to pick one of 2-4 options (a decision card in their Activity inbox and a push). Waits up to waitMs (max 90 s) for the pick; if it is still open, call again with the returned decisionId. Never answer it yourself.",
+      schema: AskSchema,
+      handler: (input: unknown) => safely(async () => untrusted(await tools.ask(AskSchema.parse(input)))),
     },
   ];
 }

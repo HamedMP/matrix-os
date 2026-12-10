@@ -115,6 +115,7 @@ export function createTerminalAgentServices(options: {
       children: async (input) => orchestrationOrFail().children(input),
       wait: async (input) => orchestrationOrFail().wait(input),
       notes: async (input) => orchestrationOrFail().notes(input),
+      ask: async (input) => orchestrationOrFail().ask(input),
     },
   };
   return {

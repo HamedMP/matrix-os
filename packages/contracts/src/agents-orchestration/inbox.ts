@@ -56,6 +56,8 @@ export const InboxTargetSchema = z.discriminatedUnion("kind", [
   /** A structured approval: Approve/Deny decide it; Open jumps to its pane. */
   z.object({ kind: z.literal("approval"), approvalId: z.string().uuid(), workspaceId: z.string().min(1).max(128), tabId: z.string().min(1).max(128) }).strict(),
   z.object({ kind: z.literal("race"), raceId: z.string().uuid() }).strict(),
+  /** ORC-3 decision gate: the card loads the question and options and picks one. */
+  z.object({ kind: z.literal("decision"), decisionId: z.string().uuid() }).strict(),
   z.object({ kind: z.literal("rabbit"), rabbitId: z.string().min(1).max(128) }).strict(),
   z.object({ kind: z.literal("computer"), computerId: z.string().min(1).max(128) }).strict(),
   z.object({ kind: z.literal("none") }).strict(),
