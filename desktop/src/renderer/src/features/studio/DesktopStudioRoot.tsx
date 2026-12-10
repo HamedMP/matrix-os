@@ -58,7 +58,7 @@ import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, ensureMas
 import { desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import { useDesktopStudioMaterial } from "../window/use-native-window-appearance";
 import { useScopedComputerProjects } from "../../lib/scoped-computer-projects";
-import { useDesktopTerminalChooser } from "./desktop-terminal-chooser";
+import { useDesktopRowTerminalChooser, useDesktopTerminalChooser } from "./desktop-terminal-chooser";
 import { COMPUTE_NODES_FLAG, useComputeNodeComputers } from "@matrix-os/ui/compute-onboarding";
 import { registerGrowthStudioSurfaces } from "@matrix-os/ui/growth";
 import { desktopGrowthClient } from "./desktop-growth-client";
@@ -518,6 +518,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // 25.1 (fid-harness 859b2bb41e): New terminal opens the agent chooser in place on This computer and the connected
   // Matrix computer; elsewhere it stays a plain shell. ⌘T is Electron's New terminal, shown on the chooser's Shell row.
   const terminalChooser = useDesktopTerminalChooser({ onManage: () => openSettingsSection("agents-providers"), shellShortcut: "Mod+T" });
+  // Item 7: This computer's and the bound Matrix computer's row "+" opens the chooser; the rest of New… sits under it.
+  const rowTerminalChooser = useDesktopRowTerminalChooser({ onManage: () => openSettingsSection("agents-providers") });
   const newMenu = useNewMenuSections({
     isFlagOn, newChat: { run: newChat }, newTerminal: { run: newTerminal, shortcut: "Mod+T", chooser: terminalChooser },
     newFolder: { run: () => openInline(computerId, "folder") }, openFolder: { fromGitUrl: { run: () => openInline(computerId, "git-url") } },
@@ -675,6 +677,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
               "new-folder": () => openInline(id, "folder"),
               "open-folder-git-url": () => openInline(id, "git-url"),
             })}
+            terminalChooserFor={rowTerminalChooser}
             inlineCreate={inlineCreate ? { ...inlineCreate, modes: inlineModes } : null}
             // The new folder shows up through the normal refresh.
             onInlineCreateClose={() => setInlineCreate(null)}

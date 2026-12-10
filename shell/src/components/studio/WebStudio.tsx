@@ -67,7 +67,7 @@ import { useWebStudioChatRowMenu } from "./web-chat-row-menu";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { gatewayTerminalPresence } from "@matrix-os/ui/studio/model";
 import { toast } from "sonner";
-import { useWebTerminalChooser } from "./use-web-terminal-chooser";
+import { useWebRowTerminalChooser, useWebTerminalChooser } from "./use-web-terminal-chooser";
 import { StudioPaneChromeContext, type StudioPaneChrome } from "@/components/terminal/studio-pane-chrome";
 import { ShellMatrixAgentHost } from "@/components/matrix-agent/ShellMatrixAgentHost";
 import { ShellRabbitMark } from "@/components/matrix-agent/ShellRabbitMark";
@@ -526,6 +526,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // Figma L7.1. Web binds ⌥⇧N/⌥⇧T (the browser keeps ⌘N/⌘T). No "Choose a folder…": Web has no folder picker yet.
   // Figma 25.1 (t1jb): New… › New terminal opens the chooser for this document's computer.
   const terminalChooser = useWebTerminalChooser({ onManage: openMatrixModelSettings });
+  // Item 7: the bound computer's row "+" opens the chooser; New chat / New folder / From a Git URL sit under it.
+  const rowTerminalChooser = useWebRowTerminalChooser({ onManage: openMatrixModelSettings, thisComputerId: COMPUTER_ID });
   const newMenu = useNewMenuSections({
     isFlagOn: shellFlagLookup, newChat: { run: newChat, shortcut: "Alt+Shift+N" }, newTerminal: { run: newTerminal, shortcut: "Alt+Shift+T", chooser: terminalChooser },
     newFolder: { run: () => openInline(COMPUTER_ID, "folder") }, openFolder: { fromGitUrl: { run: () => openInline(COMPUTER_ID, "git-url") } },
@@ -622,6 +624,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
               "open-folder-git-url": () => openInline(computerId, "git-url", project),
               ...(project ? { "new-terminal": () => newTerminalInProject(project) } : {}),
             })}
+            terminalChooserFor={rowTerminalChooser}
             inlineCreate={inlineCreate ? { ...inlineCreate, modes: inlineModes } : null}
             // The new folder or terminal shows up through the normal refresh.
             onInlineCreateClose={(result) => { setInlineCreate(null); if (result) refreshTerminals(); }}

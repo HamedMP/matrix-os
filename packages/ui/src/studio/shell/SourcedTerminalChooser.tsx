@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import * as DropdownPrimitive from "@radix-ui/react-dropdown-menu";
+import type { LucideIcon } from "lucide-react";
 import type { ComputerBinding } from "../../computers/computer-binding.js";
 import { bindTerminalChooser, isTerminalAgentId, TERMINAL_AGENT_OPTIONS } from "../../terminal/agent-launch.js";
 import type { AgentMarkKind } from "../primitives/primitive-model.js";
@@ -84,6 +85,17 @@ export function SourcedTerminalChooser({ source, shellShortcut, onManage, onErro
   );
 }
 
+/** What a host hands a sidebar computer row whose "+" opens the chooser (item 7): the source taken at open, and handlers. */
+export interface ComputerTerminalChooser {
+  source: () => TerminalChooserSource | null;
+  onManage(): void;
+  onError(): void;
+  shellShortcut?: string;
+}
+
+/** An entry under the chooser (a computer row's other New… items: New folder, From a Git URL). */
+export interface TerminalChooserFooterEntry { id: string; label: string; icon?: LucideIcon; onSelect: () => void }
+
 export interface SourcedTerminalChooserMenuProps extends Omit<SourcedTerminalChooserProps, "source"> {
   /** The computer row's + ("new terminal on this computer"). */
   trigger: ReactNode;
@@ -91,10 +103,12 @@ export interface SourcedTerminalChooserMenuProps extends Omit<SourcedTerminalCho
   source: () => TerminalChooserSource | null;
   align?: "start" | "end";
   container?: HTMLElement | null;
+  /** The place's other New… entries, after the chooser, so a + that opens the chooser keeps them reachable. */
+  footer?: readonly TerminalChooserFooterEntry[];
 }
 
 /** 25.1 opened straight from a computer row's + (t1jb): the source is taken when it opens. */
-export function SourcedTerminalChooserMenu({ trigger, source, align = "start", container, ...chooser }: SourcedTerminalChooserMenuProps) {
+export function SourcedTerminalChooserMenu({ trigger, source, align = "start", container, footer, ...chooser }: SourcedTerminalChooserMenuProps) {
   const [opened, setOpened] = useState<TerminalChooserSource | null>(null);
   return (
     <DropdownPrimitive.Root modal={false} open={opened !== null} onOpenChange={(open) => {
@@ -107,6 +121,17 @@ export function SourcedTerminalChooserMenu({ trigger, source, align = "start", c
       <DropdownPrimitive.Portal container={container ?? undefined}>
         <DropdownPrimitive.Content className="st-root st-menu" aria-label="New terminal" align={align} sideOffset={4} collisionPadding={8}>
           {opened ? <SourcedTerminalChooser source={opened} {...chooser} /> : null}
+          {opened && footer && footer.length > 0 ? (
+            <>
+              <DropdownPrimitive.Separator className="st-menu-separator" />
+              {footer.map((entry) => (
+                <DropdownPrimitive.Item key={entry.id} className="st-menu-item" onSelect={entry.onSelect}>
+                  {entry.icon ? <entry.icon aria-hidden strokeWidth={1.75} /> : null}
+                  <span>{entry.label}</span>
+                </DropdownPrimitive.Item>
+              ))}
+            </>
+          ) : null}
         </DropdownPrimitive.Content>
       </DropdownPrimitive.Portal>
     </DropdownPrimitive.Root>
