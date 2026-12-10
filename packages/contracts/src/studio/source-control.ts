@@ -93,14 +93,23 @@ export const StudioPrFactSchema = z.strictObject({
   title: z.string().max(300),
   url: z.string().max(500).regex(/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d{1,8}$/),
 });
-/** Absolute folders on the computer (an item's live cwd or project folder); a subfolder of a repo is fine. */
+/**
+ * A folder on the computer: home-relative as items carry it ("projects/matrix-os", "" = home) or an absolute
+ * project folder. The computer resolves it inside its own home; ".." segments are refused.
+ */
+export function isStudioPrFactsFolder(value: string): boolean {
+  return value.length <= 1024 && !value.includes("\0") && !value.includes("\n") && !value.split("/").includes("..");
+}
+const PrFactsFolder = z.string().max(1024).refine(isStudioPrFactsFolder, "Folder inside the home");
+/** Items' folders (a terminal's live folder, a project's root); a subfolder of a repo is fine. */
 export const StudioPrFactsRequestSchema = z.strictObject({
-  folders: z.array(ProjectPath).min(1).max(STUDIO_PR_FACTS_MAX_FOLDERS),
+  folders: z.array(PrFactsFolder).min(1).max(STUDIO_PR_FACTS_MAX_FOLDERS),
 });
 /** One entry per requested folder, in order; null when there is no repo, no branch, no PR or gh is not signed in. */
 export const StudioPrFactsResponseSchema = z.strictObject({
   facts: z.array(z.strictObject({
-    folder: ProjectPath,
+    /** As the request named it. */
+    folder: PrFactsFolder,
     branch: z.string().min(1).max(255).nullable(),
     pr: StudioPrFactSchema.nullable(),
   })).max(STUDIO_PR_FACTS_MAX_FOLDERS),

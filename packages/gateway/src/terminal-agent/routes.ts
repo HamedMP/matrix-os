@@ -32,6 +32,7 @@ import { getVerifiedAgentTerminal } from "./tab-credential.js";
 const ReadQuerySchema = z.object({
   lines: z.string().regex(/^\d{1,5}$/).transform(Number).pipe(z.number().int().max(TERMINAL_READ_LINES_MAX)).optional(),
 }).strict();
+const EndedLogsQuerySchema = ReadQuerySchema.extend({ incarnation: z.string().regex(/^ti_[a-f0-9]{32}$/) });
 const SendSchema = z.object({
   text: z.string().min(1).max(TERMINAL_SEND_TEXT_MAX_CHARS),
   force: z.boolean().optional(),
@@ -135,6 +136,18 @@ export function createTerminalAgentRoutes(options: {
       const ref = refFrom(c);
       const query = ReadQuerySchema.parse(Object.fromEntries(new URL(c.req.url).searchParams.entries()));
       return c.json(await options.verbs.read(ref, { lines: query.lines ?? 0 }));
+    } catch (error) { return failure(c, error); }
+  });
+
+  app.get("/workspaces/:workspaceId/tabs/:tabId/logs", async (c) => {
+    try {
+      if (hasVerifiedLocalTerminal(c) || getVerifiedAgentTerminal(c)
+        || terminalRuntimeOwnerAccess(options.getPrincipal(c), options.terminalOwnerIds) !== "allowed") {
+        return c.json({ error: "Terminal operation failed" }, 404);
+      }
+      const ref = refFrom(c);
+      const { lines = 200, incarnation } = EndedLogsQuerySchema.parse(Object.fromEntries(new URL(c.req.url).searchParams.entries()));
+      return c.json(await options.verbs.read(ref, { lines, endedIncarnation: incarnation }));
     } catch (error) { return failure(c, error); }
   });
 

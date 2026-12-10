@@ -33,7 +33,10 @@ export function SourceControlView({ port, onOpenFile, review, initialPath, onSid
   const [expandedState, setExpanded] = useState<string[] | null>(null);
   const [viewed, setViewed] = useState<string[]>([]);
   const filesRef = useRef<HTMLDivElement>(null);
-  const files = view.status?.files ?? [];
+  const statusFiles = view.status?.files ?? [];
+  // A "<file> (diff)" tab lists its file first (Figma 3h.1); the rest keep the repo's order.
+  const pinned = initialPath ? statusFiles.find((file) => file.path === initialPath) : undefined;
+  const files = pinned ? [pinned, ...statusFiles.filter((file) => file !== pinned)] : statusFiles;
   const expanded = expandedState ?? (files[0] ? [files[0].path] : []);
   const activePath = view.selectedPath ?? files[0]?.path ?? null;
   const activeIndex = files.findIndex((file) => file.path === activePath);
@@ -53,8 +56,10 @@ export function SourceControlView({ port, onOpenFile, review, initialPath, onSid
   useEffect(() => {
     if (!initialPath || !initialReady || revealedInitial.current === initialPath) return;
     revealedInitial.current = initialPath;
-    reveal(initialPath);
-  }, [initialPath, initialReady, reveal]);
+    // Only the opened file is expanded; the others start collapsed.
+    view.select(initialPath);
+    setExpanded([initialPath]);
+  }, [initialPath, initialReady, view]);
   // Handed over after every render so the panel's sidebar and this page never disagree.
   useEffect(() => { onSidebar?.({ view, port, activePath, onSelect: reveal }); });
   useEffect(() => () => onSidebar?.(null), [onSidebar]);

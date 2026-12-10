@@ -41,6 +41,14 @@ describe("useStudioPrFacts", () => {
     expect(stateOf("/h/b")).toBe("none");
   });
 
+  it("passes home-relative folders through as given and keys the answer by them", async () => {
+    const loader = vi.fn(async (_computer: string, folders: readonly string[]) => answer(folders, () => PR));
+    setStudioPrFactsLoader(loader);
+    render(<Facts computerId="computer:primary" folders={["projects/matrix-os", "", "../escape"]} />);
+    await waitFor(() => expect(stateOf("projects/matrix-os")).toBe("open"));
+    expect(loader.mock.calls[0]![1]).toEqual(["", "projects/matrix-os"]);
+  });
+
   it("shares the answer across components for a minute, then asks again (so a merge shows)", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     let state = "open";

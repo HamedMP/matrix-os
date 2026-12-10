@@ -37,6 +37,19 @@ describe("Folder mode", () => {
   });
 });
 
+describe("Folder mode › after create", () => {
+  it("hands the new home-relative folder to onCreated (hosts open its folder page); a refusal opens nothing", async () => {
+    const onCreated = vi.fn();
+    const mkdir = vi.fn().mockResolvedValueOnce({ ok: true, folder: "code/pantry-ai" }).mockResolvedValueOnce({ ok: false, code: "folder_conflict" });
+    const mode = createFolderInlineMode({ mkdir, onCreated });
+    const place = { computerId: "computer:main", parentFolder: "code" };
+    await mode.submit("pantry-ai", place, signal);
+    expect(onCreated).toHaveBeenCalledWith({ computerId: "computer:main", folder: "code/pantry-ai" });
+    await mode.submit("pantry-ai", place, signal);
+    expect(onCreated).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("Terminal mode", () => {
   it("starts a terminal in the place's folder, the typed name optional", async () => {
     const open = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);

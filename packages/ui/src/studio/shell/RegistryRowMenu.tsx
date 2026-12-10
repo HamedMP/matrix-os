@@ -12,7 +12,7 @@ const NONE: ReadonlySet<string> = new Set();
  * context; closing or a row change aborts and discards; the next open asks again. Only true answers are kept.
  */
 function useResolvedRowItems(ctx: RowMenuContext | null, candidates: readonly SidebarRowMenuItem[], open: number | null): ReadonlySet<string> {
-  const rowKey = ctx ? `${ctx.rowKind}|${ctx.id}|${ctx.incarnation ?? ""}` : null;
+  const rowKey = ctx ? JSON.stringify([ctx.rowKind, ctx.computerId, ctx.id, ctx.incarnation]) : null;
   const askKey = open !== null && rowKey ? `${open}|${rowKey}` : null;
   const [answers, setAnswers] = useState<{ key: string; ids: ReadonlySet<string> } | null>(null);
   // The latest row context and items, read when the open starts (the context object is rebuilt every render).

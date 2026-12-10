@@ -65,6 +65,18 @@ describe("studio PR facts", () => {
     expect(gh.calls()).toHaveLength(1);
   });
 
+  // Items carry home-relative folders (herdr-parity, fid-shell): the renderer never knows the computer's home.
+  it("resolves home-relative folders on the computer and answers with the folder as passed", async () => {
+    const s = setup();
+    const gh = fakeGh(s.home, [OPEN]);
+    const result = await createStudioPrFacts({ homePath: s.home, ghCommand: gh.script }).lookup(["projects/site/repo/src", "", "notes-missing"]);
+    expect(result).toEqual([
+      { folder: "projects/site/repo/src", branch: "fix-ci", pr: { state: "open", number: 7, title: OPEN.title, url: OPEN.url } },
+      { folder: "", branch: null, pr: null },
+      { folder: "notes-missing", branch: null, pr: null },
+    ]);
+  });
+
   it("reads a merged PR as merged, and asks again once the short cache expires", async () => {
     const s = setup();
     let now = 1_000_000;
@@ -158,10 +170,12 @@ describe("studio PR facts route", () => {
     expect(body.facts[0]).toMatchObject({ folder: s.repo, branch: "fix-ci", pr: { state: "open", number: 7 } });
   });
 
-  it("refuses a relative folder, more than 64 folders and an oversized body", async () => {
+  it("refuses a folder escaping the home, more than 64 folders and an oversized body", async () => {
     const s = setup();
     const hono = app({ home: s.home, gh: fakeGh(s.home, []).script });
-    expect((await post(hono, { folders: ["projects/site/repo"] })).status).toBe(400);
+    expect((await post(hono, { folders: ["../outside"] })).status).toBe(400);
+    expect((await post(hono, { folders: ["projects/../../outside"] })).status).toBe(400);
+    expect((await post(hono, { folders: ["projects/site/repo"] })).status).toBe(200);
     expect((await post(hono, { folders: Array.from({ length: 65 }, (_, i) => `/x/${i}`) })).status).toBe(400);
     expect((await post(hono, { folders: ["/" + "a".repeat(200 * 1024)] })).status).toBe(413);
   });

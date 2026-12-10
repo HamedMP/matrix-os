@@ -41,13 +41,16 @@ export function withHerdrTerminals(
   }
 
   return {
-    async listWorkspaces() {
-      const [workspaces, extra] = await Promise.all([runtime.listWorkspaces(), herdrWorkspace()]);
+    async listWorkspaces(options) {
+      const [workspaces, extra] = await Promise.all([options ? runtime.listWorkspaces(options) : runtime.listWorkspaces(), herdrWorkspace()]);
       return extra ? [...workspaces, extra] : workspaces;
     },
 
-    async getSnapshot(ref) {
-      if (!isHerdrTerminalRef(ref)) return runtime.getSnapshot(ref);
+    async getSnapshot(ref, expectedIncarnation) {
+      if (!isHerdrTerminalRef(ref)) {
+        return expectedIncarnation ? runtime.getSnapshot(ref, expectedIncarnation) : runtime.getSnapshot(ref);
+      }
+      if (expectedIncarnation !== undefined) throw new TerminalAgentVerbError("not_found");
       const id = herdr.resolve(ref);
       if (id === undefined) return undefined;
       const screen = await herdr.captureScreen(id, 2_000);

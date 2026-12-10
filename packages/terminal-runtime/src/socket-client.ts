@@ -178,8 +178,8 @@ export class TerminalRuntimeSocketClient {
     return TerminalTabSchema.parse(await this.call("CompleteNativeTab", { ...ref, ...input }));
   }
 
-  async getSnapshot(ref: { workspaceId: string; tabId: string }): Promise<unknown> {
-    return this.call("GetSnapshot", ref);
+  async getSnapshot(ref: { workspaceId: string; tabId: string }, expectedIncarnation?: string): Promise<unknown> {
+    return this.call("GetSnapshot", { ...ref, ...(expectedIncarnation ? { expectedIncarnation } : {}) });
   }
 
   /** The tab's screen read from zellij now, or null when the runtime cannot capture it. */

@@ -91,7 +91,7 @@ export const TerminalRuntimeRequestSchema = z.discriminatedUnion("operation", [
   z.object({
     ...RequestBase,
     operation: z.literal("GetSnapshot"),
-    input: TerminalRefSchema,
+    input: TerminalCommandStateRefSchema,
   }).strict(),
   z.object({
     ...RequestBase,

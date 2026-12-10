@@ -448,7 +448,10 @@ export class TerminalRuntimeSocketServer {
       case "ResolvePane": return (await this.options.agentStatus?.resolvePane?.(request.input.sessionName, request.input.paneId)) ?? null;
       case "EnsureWorkspace": return this.options.runtime.ensureWorkspace(request.input);
       case "CreateTab": return this.options.runtime.createTab(request.input.workspaceId, request.input);
-      case "GetSnapshot": return this.options.runtime.getSnapshot(request.input);
+      case "GetSnapshot": {
+        const { expectedIncarnation, ...ref } = request.input;
+        return expectedIncarnation ? this.options.runtime.getSnapshot(ref, expectedIncarnation) : this.options.runtime.getSnapshot(ref);
+      }
       // An older runtime API without capture answers null; readers then use the snapshot.
       case "CaptureScreen": return (await this.options.runtime.captureScreen?.(request.input)) ?? null;
       case "GetCommandState": {

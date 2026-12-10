@@ -81,4 +81,29 @@ describe("row menu resolve", () => {
     await act(async () => { answers[0]!.settle(true); await answers[0]!.promise; });
     expect(resumeItem()).toBeNull();
   });
+
+  it("rechecks a session when only its computer changes", async () => {
+    const first = gate();
+    const seen: AbortSignal[] = [];
+    const resolve = vi.fn((context: RowMenuContext, signal: AbortSignal) => {
+      seen.push(signal);
+      return context.computerId === "computer:main" ? first.promise : Promise.resolve(false);
+    });
+    registerSidebarRowMenu({ id: "session.open", rowKinds: ["session"], group: "open", label: "Open", run: vi.fn() });
+    registerSidebarRowMenu({ id: "session.resume", rowKinds: ["session"], group: "open", label: "Copy resume command", resolve, run: vi.fn() });
+    const mount = (computerId: string) => <RegistryRowMenu
+      row={{ type: "session", key: "shared", depth: 2, computerId, projectId: "project",
+        session: { id: "workspace:tab", title: "Agent", kind: "terminal", status: "working", incarnation: "same" } }}
+      isFlagOn={() => true}><button type="button">row</button></RegistryRowMenu>;
+    const view = render(mount("computer:main"));
+    await open();
+    await waitFor(() => expect(resolve).toHaveBeenCalledTimes(1));
+    view.rerender(mount("computer:build"));
+    await waitFor(() => expect(resolve).toHaveBeenCalledTimes(2));
+    expect(resolve).toHaveBeenLastCalledWith(expect.objectContaining({ computerId: "computer:build" }), expect.any(AbortSignal));
+    expect(seen[0]?.aborted).toBe(true);
+    await act(async () => { first.settle(true); await first.promise; });
+    expect(resumeItem()).toBeNull();
+  });
+
 });
