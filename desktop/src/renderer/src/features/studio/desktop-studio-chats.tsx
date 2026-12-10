@@ -19,12 +19,14 @@ const NO_MASTERS: ReadonlySet<string> = new Set();
 const noExpand: Dispatch<SetStateAction<Record<string, boolean>>> = () => undefined;
 
 /** A chat as a sidebar row: its status and age (Figma 3b.2), and the computer that owns it (L10.1 menu). */
-function sidebarChat(record: ChatNavigationRecord, computerId: string, now: number): SidebarChatSource {
+export function sidebarChat(record: ChatNavigationRecord, computerId: string, now: number): SidebarChatSource {
   const updatedAt = record.chat.updatedAt;
   const meta = relativeAge(updatedAt, now);
   return {
     id: record.chat.id, title: record.chat.title || "New chat", status: chatRowStudioStatus(record, record.readState),
     ...(meta ? { meta } : {}), ...(updatedAt ? { updatedAt } : {}), ref: { kind: "chat", computerId, chatId: record.chat.id },
+    // Until-reply snoozes wake on the agent's reply, never on the owner's activity: the gateway's reply time, as on Web.
+    ...(record.lastReplyAt !== undefined ? { lastReplyAt: record.lastReplyAt } : {}),
   };
 }
 
