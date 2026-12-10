@@ -44,7 +44,7 @@ it.each([
     async startSession({ request }: Parameters<WorkspaceSessionOrchestrator["startSession"]>[0]) {
       starts++;
       const config = Buffer.from(JSON.stringify({ prompt: request.prompt, providerThreadId: request.providerThreadId,
-        approvalPolicy: "never", sandbox: "read-only", writableRoots: [homePath] })).toString("base64");
+        controlPath: codexProviderEventPath(homePath, request.sessionId!).replace(/\.jsonl$/, ".sock"), approvalPolicy: "never", sandbox: "read-only", writableRoots: [homePath] })).toString("base64");
       child = spawn(process.execPath, [join(process.cwd(), "packages/gateway/src/coding-agents/codex-app-server-runner.mjs"),
         codexProviderEventPath(homePath, request.sessionId!), process.version.slice(1), process.execPath,
         join(process.cwd(), "tests/fixtures/codex-transcript-lifecycle-provider.mjs"), config], {
