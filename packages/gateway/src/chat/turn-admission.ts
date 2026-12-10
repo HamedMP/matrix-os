@@ -28,6 +28,7 @@ import { supportsProjectSetupInterviewProvider } from "./project-setup-interview
 import { performance } from "node:perf_hooks";
 import { chatSendTimingsEnabled, createChatSendTimer, type ChatSendTimer } from "./send-timing.js";
 import type { GoogleModelHistoryReader } from "../google-data/runtime/model-history-reader.js";
+import { proveRunAccount, type ChatRunAccountProof } from "./run-account-proof.js";
 
 export interface TurnAdmissionOptions {
   repository: Pick<ChatRepository, "get" | "getDetailPage" | "findTurnAdmission" | "getLatestAdapterStateForChat" | "admitTurn" | "finishRun">
@@ -37,6 +38,10 @@ export interface TurnAdmissionOptions {
   executionRoots?: ChatExecutionRootResolver;
   agentContext?: ChatAgentContext;
   modelHistory?: GoogleModelHistoryReader;
+  /** Proves the owner account a run is billed to; absent records every run as unverified. */
+  runAccounts?: ChatRunAccountProof;
+  /** This gateway's runtime slot, recorded on each admitted run. */
+  runtimeSlot?: string;
   now?: () => Date;
   assertOpen(): void;
   assertPersonalExecutionAllowed(owner: ChatOwner, chatId: string): Promise<void>;
@@ -235,6 +240,7 @@ async function admitTimedTurn(
       }
     }
     await deps.modelHistory?.assertRun({ owner, chatId, adapter });
+    const accountRef = await proveRunAccount(deps.runAccounts, validated.instance);
     const resume = prepared?.context?.agent || setup ? undefined : await loadChatResumeCheckpoint({
       repository: deps.repository, owner, chatId, adapter,
       modelHistory: deps.modelHistory,
@@ -338,6 +344,7 @@ async function admitTimedTurn(
         turn,
         run,
         ...(adapterState ? { adapterState } : {}),
+        runSnapshot: { accountRef, runtimeSlot: deps.runtimeSlot ?? null },
       });
       timer?.mark("repository_admission", repositoryStartedAt);
       timer?.linkRun(admitted.run.id, admitted.run.driverKind);

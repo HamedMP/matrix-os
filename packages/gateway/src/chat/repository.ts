@@ -190,6 +190,8 @@ export interface AdmitTurnInput {
   turn: CanonicalChatTurn;
   run: CanonicalChatRun;
   adapterState?: ResumedAdapterState;
+  /** Server-proven account and this gateway's runtime slot, recorded once on the run. */
+  runSnapshot?: { accountRef: string | null; runtimeSlot: string | null };
 }
 
 /** The resumed native session copied onto the admitted run, and the run whose checkpoint it came from. */

@@ -237,6 +237,8 @@ export class CanonicalChatOrchestrator {
     agentContext?: ChatAgentContext;
     ephemeralContext?: Pick<import("./chat-seams.js").ChatEphemeralContextPort, "forRun">;
     modelHistory?: GoogleModelHistoryReader;
+    runAccounts?: import("./turn-admission.js").TurnAdmissionOptions["runAccounts"];
+    runtimeSlot?: string;
     collaborationGuard?: {
       assertPersonalExecutionAllowed(owner: ChatOwner, chatId: string): Promise<void>;
     };

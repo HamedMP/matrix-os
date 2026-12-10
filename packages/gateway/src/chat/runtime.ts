@@ -8,6 +8,8 @@ import { listServices } from "../integrations/registry.js";
 import type { ChatRepository } from "./repository.js";
 import { hasGoogleContextMarker, lockGoogleContexts } from "../google-data/runtime/contexts-schema.js";
 import { boundedProvenanceTransaction } from "../google-data/provenance/transaction.js";
+import type { HarnessSettingsSnapshotReader } from "./provider-catalog.js";
+import { createChatRunAccountProof } from "./run-account-proof.js";
 
 /** Agent configuration shares the canonical database lock lifecycle; it owns no pool. */
 export async function createCanonicalChatRuntime(options: Omit<ConstructorParameters<typeof CanonicalChatOrchestrator>[0], "agentContext"> & {
@@ -21,6 +23,8 @@ export async function createCanonicalChatRuntime(options: Omit<ConstructorParame
   /** Created by the caller when bots need the store before the runtime exists. */
   agents?: ChatAgentStore;
   botChats?: ConstructorParameters<typeof ChatAgentContext>[0]["botChats"];
+  /** Saved harness routes: the source of each run's proven account (5.5 mid-task switch). */
+  harnessSettings?: HarnessSettingsSnapshotReader;
 }) {
   const recipes = createChatAgentRecipeResolver({
     skillsRoot: await discoverChatAgentRecipeSkillsRoot({ skillsRoot: options.recipeSkillsRoot }),
@@ -48,6 +52,8 @@ export async function createCanonicalChatRuntime(options: Omit<ConstructorParame
   });
   return {
     agents, recipes, context, recordMemoryUsage: memory.recordUsage, closeMemoryUsage: memory.close,
-    orchestrator: new CanonicalChatOrchestrator({ ...options, agentContext: context }),
+    orchestrator: new CanonicalChatOrchestrator({ ...options, agentContext: context,
+      ...(options.harnessSettings ? { runAccounts: createChatRunAccountProof(options.harnessSettings) } : {}),
+      runtimeSlot: options.runtimeSlot ?? (process.env.MATRIX_RUNTIME_SLOT || "primary") }),
   };
 }
