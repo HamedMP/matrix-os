@@ -205,3 +205,9 @@ export function activeStudioTab() {
 export function activeStudioTabId(): string | null {
   return useTabs.getState().activeTabId;
 }
+
+/** Opens (or focuses) a terminal session's Studio tab, titled as the sidebar names it; returns the active tab id. */
+export function openStudioTerminalTab(sessionName: string): string | null {
+  useTabs.getState().openTab({ kind: "terminal", title: findStudioSession(sessionName)?.subtitle ?? sessionName, sessionName });
+  return useTabs.getState().activeTabId;
+}

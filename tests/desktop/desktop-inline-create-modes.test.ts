@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const createInFolder = vi.hoisted(() => vi.fn<(computerId: string, folder: string) => Promise<string | null>>());
 const mkdirFolder = vi.hoisted(() => vi.fn());
 const openFolderPage = vi.hoisted(() => vi.fn());
-vi.mock("@desktop/renderer/src/lib/studio-terminal-host", () => ({ createStudioTerminalInFolder: createInFolder, mkdirStudioFolder: mkdirFolder }));
+vi.mock("@desktop/renderer/src/lib/studio-terminal-host", async (importOriginal) => ({ ...(await importOriginal<object>()), createStudioTerminalInFolder: createInFolder, mkdirStudioFolder: mkdirFolder }));
 vi.mock("@matrix-os/ui/studio", async (importOriginal) => ({ ...(await importOriginal<object>()), openFolderPage }));
 vi.mock("@desktop/renderer/src/features/board/clone-folder", () => ({ createDesktopGitUrlMode: () => ({ id: "git-url", label: "From a Git URL", placeholder: () => "", busyLabel: "Cloning…", submit: vi.fn() }) }));
 vi.mock("@desktop/renderer/src/features/studio/studio-actions", () => ({ activateStudioTab: vi.fn() }));
