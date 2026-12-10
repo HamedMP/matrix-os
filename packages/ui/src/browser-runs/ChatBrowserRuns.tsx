@@ -8,6 +8,8 @@ import { OverlayBrowserRun } from "./HandoffSurfaces.js";
 import { RunCard } from "./RunCard.js";
 import { hasActiveRun, type RunCardAction } from "./run-copy.js";
 import { StepList } from "./StepList.js";
+import { showRunInAgentPanel } from "./run-focus.js";
+import { studioHost } from "../studio/registry/studio-host.js";
 import { Button } from "../Button.js";
 import { BROWSER_RUNS_REFRESH_MS, useLiveRefresh, useRefreshHealth } from "./use-live-refresh.js";
 import { useRunActions, type RunActions } from "./use-run-actions.js";
@@ -71,8 +73,12 @@ function ThreadRun({ client, run, actions, onAction, onOpenSettings, omit, canTa
   const approvalRef = useRef<HTMLElement>(null);
   const busy = actions.isBusy(run.runId);
   const handle = (action: RunCardAction, target: BrowserRun) => {
-    if (action === "review") approvalRef.current?.focus();
-    else onAction(action, target);
+    if (action === "review") {
+      // Figma 84.3: the right panel's Agent browser tab on this run, and the approval right here.
+      showRunInAgentPanel(target.runId);
+      studioHost.host.openRightPanel?.("agent-browser");
+      approvalRef.current?.focus();
+    } else onAction(action, target);
   };
   return (
     <>
