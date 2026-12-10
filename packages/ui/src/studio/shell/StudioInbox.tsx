@@ -1,29 +1,48 @@
-import { createContext, useContext, useMemo, useState } from "react";
-import { Archive, Check, ChevronDown, Clock, GitPullRequest, Inbox, Layers, type LucideIcon } from "lucide-react";
-import type { StudioTabRef } from "@matrix-os/contracts/studio";
+import { createContext, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Archive, ArchiveRestore, Check, ChevronDown, Clock, GitPullRequest, Inbox, Layers, RotateCcw, Sun, type LucideIcon } from "lucide-react";
+import { ATTENTION_IDLE_SETTLE_DEFAULT_DAYS, type AttentionAction, type StudioTabRef } from "@matrix-os/contracts/studio";
 import { Button } from "../../Button.js";
 import { isAgentLogoKind } from "../../agent-logo-kind.js";
 import { STUDIO_KIND_ICONS, STUDIO_STATUS_ICONS } from "../icon-map.js";
 import { Kbd } from "../primitives/Kbd.js";
 import { PageTabs } from "../primitives/PageTab.js";
 import { platformShortcut } from "../model/shortcuts.js";
+import { snoozePresets } from "../model/attention-snooze.js";
 import { buildInboxModel, inboxItemSubline, INBOX_LIMIT, INBOX_TABS, type InboxItem, type InboxModel, type InboxSection, type InboxSectionId, type InboxTabId } from "../model/inbox-model.js";
 import type { SidebarSources } from "../model/sidebar-model.js";
 import { registerTabSurface, studioCommands, tabSurfaces, type TabSurfaceProps } from "../registry/registries.js";
 import { studioHost } from "../registry/studio-host.js";
+import { runAttentionAction, type AttentionNotify } from "./attention-actions.js";
 import { EmptyState } from "./EmptyState.js";
+import { useInboxHistory } from "./inbox-history.js";
 import { Menu, type MenuSection } from "./Menu.js";
 import { PaneAgentMark } from "./StudioPaneHeader.js";
+import type { StudioAttention } from "./studio-attention.js";
 import { NEXT_NEEDING_YOU_SHORTCUT, NOTHING_NEEDS_YOU_MESSAGE } from "./use-next-needing-you-command.js";
 
 /**
  * Sidebar slice 1c (Figma 97.9 `3620:2` Home · Inbox): the cross-computer Inbox page. Self-contained: hosts hand it a
  * model (or, through the registered tab surface, their sidebar sources) and row actions; it renders the header, the
- * page tabs, the sections and the empty states with Studio primitives.
+ * page tabs, the sections and the empty states with Studio primitives. With a live attention source (attention-shelves
+ * spec) it adds Snoozed, Settled today and Archive with paged history, per-row Snooze / Wake / Archive / Unarchive /
+ * Unsettle, and the settle footer.
  */
 
 /** A row action a host supplies ("Approve", "Open logs"). `run` acts on the row it was built for. */
 export interface InboxAction { id: string; label: string; icon?: LucideIcon; primary?: boolean; run: () => void }
+
+/** One page of Settled today or Archive history (studio.attention.list). */
+export interface InboxHistoryView { items: readonly InboxItem[]; hasMore: boolean; loading: boolean; failed: boolean }
+
+/** The live attention parts of the Inbox; absent while the attention source is not live (signed out, unreachable). */
+export interface InboxAttentionView {
+  idleShelfDays: number;
+  settled: InboxHistoryView;
+  archive: InboxHistoryView;
+  archivedTotal: number;
+  onShowMore: (shelf: "settled" | "archive") => void;
+  onAction: (item: InboxItem, action: AttentionAction) => void;
+}
 
 export interface StudioInboxProps {
   model: InboxModel;
@@ -38,19 +57,26 @@ export interface StudioInboxProps {
   onShowMore?: () => void;
   /** Initial tab (the whole inbox by default). */
   initialTab?: InboxTabId;
+  attention?: InboxAttentionView | null;
 }
 
 const SECTION_ICONS: Record<InboxSectionId, LucideIcon> = {
   "needs-you": STUDIO_STATUS_ICONS["needs-you"], review: GitPullRequest, snoozed: Clock, settled: Check,
 };
 
-const EMPTY: Record<InboxTabId, { icon: LucideIcon; title: string; description: string }> = {
-  "needs-you": { icon: Inbox, title: NOTHING_NEEDS_YOU_MESSAGE, description: "Agents, terminals and chats waiting on you show here, from every computer." },
-  review: { icon: GitPullRequest, title: "Nothing to review", description: "Work with an open pull request shows here until it merges." },
-  snoozed: { icon: Clock, title: "Nothing snoozed", description: "Snoozed chats and agents wait here and come back at their wake time." },
-  settled: { icon: Check, title: "Nothing settled today", description: "Done items settle when you open them, when their PR merges, or after 7 idle days." },
-  archive: { icon: Archive, title: "Nothing archived here", description: "Archived chats and agents stay on their own pages. Archive is separate from Done and reversible." },
-};
+const settleWhen = (days: number) => `when you open it, when its PR merges, or after ${days} idle ${days === 1 ? "day" : "days"}`;
+
+function emptyFor(tab: InboxTabId, live: boolean, idleDays: number): { icon: LucideIcon; title: string; description: string } {
+  switch (tab) {
+    case "needs-you": return { icon: Inbox, title: NOTHING_NEEDS_YOU_MESSAGE, description: "Agents, terminals and chats waiting on you show here, from every computer." };
+    case "review": return { icon: GitPullRequest, title: "Nothing to review", description: "Work with an open pull request shows here until it merges." };
+    case "snoozed": return { icon: Clock, title: "Nothing snoozed", description: "Snoozed chats, terminals and agents wait here and come back at their wake time." };
+    case "settled": return { icon: Check, title: "Nothing settled today", description: `A done item settles ${settleWhen(idleDays)}.` };
+    default: return live
+      ? { icon: Archive, title: "Nothing archived", description: "Archive puts a chat, terminal or agent out of the way. Unarchive brings it back." }
+      : { icon: Archive, title: "Nothing archived here", description: "Archived chats and agents stay on their own pages. Archive is separate from Done and reversible." };
+  }
+}
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
@@ -60,6 +86,11 @@ export function inboxSubline(facts: InboxModel["facts"]): string {
   return [`${facts.needsYou} need you`, `${facts.review} to review`, where ? `across ${where}` : ""].filter(Boolean).join(" · ");
 }
 
+/** The settle footer (attention-shelves spec), shown only while settle and Archive are live. */
+export function inboxSettleFooter(idleDays: number): string {
+  return `Done settles on its own: ${settleWhen(idleDays)}. You can undo it. Archive is separate and reversible.`;
+}
+
 function ItemIcon({ item }: { item: InboxItem }) {
   const agent = item.agent === "claude-code" ? "claude" : item.agent;
   if (agent && isAgentLogoKind(agent)) return <span className="st-inbox-item-icon"><PaneAgentMark agent={agent} size={16} /></span>;
@@ -67,9 +98,36 @@ function ItemIcon({ item }: { item: InboxItem }) {
   return <span className="st-inbox-item-icon" aria-hidden><Icon strokeWidth={1.75} /></span>;
 }
 
-function InboxRow({ item, onOpen, actionsFor }: { item: InboxItem; onOpen: (item: InboxItem) => void; actionsFor?: StudioInboxProps["actionsFor"] }) {
+/** Where a row sits, which decides its attention actions. */
+type AttentionPlace = "waiting" | "snoozed" | "settled" | "archive";
+
+function AttentionActions({ item, place, onAction }: { item: InboxItem; place: AttentionPlace; onAction: InboxAttentionView["onAction"] }) {
+  const run = (action: AttentionAction) => () => onAction(item, action);
+  const archive = <Button tone="studio" size="sm" variant="outline" onClick={run({ type: "archive" })}><Archive aria-hidden strokeWidth={1.75} />Archive</Button>;
+  switch (place) {
+    case "waiting": {
+      const sections: MenuSection[] = [{ id: "snooze", items: snoozePresets(Date.now()).map((preset) => ({ id: preset.id, label: preset.label, onSelect: run({ type: "snooze", until: preset.until }) })) }];
+      return (
+        <>
+          <Menu sections={sections} label="Snooze until" align="end" trigger={
+            <Button tone="studio" size="sm" variant="outline"><Clock aria-hidden strokeWidth={1.75} />Snooze</Button>
+          } />
+          {archive}
+        </>
+      );
+    }
+    case "snoozed": return <><Button tone="studio" size="sm" variant="outline" onClick={run({ type: "wake" })}><Sun aria-hidden strokeWidth={1.75} />Wake</Button>{archive}</>;
+    case "settled": return <><Button tone="studio" size="sm" variant="outline" onClick={run({ type: "unsettle" })}><RotateCcw aria-hidden strokeWidth={1.75} />Unsettle</Button>{archive}</>;
+    default: return <Button tone="studio" size="sm" variant="outline" onClick={run({ type: "unarchive" })}><ArchiveRestore aria-hidden strokeWidth={1.75} />Unarchive</Button>;
+  }
+}
+
+interface RowProps { item: InboxItem; onOpen: (item: InboxItem) => void; actionsFor?: StudioInboxProps["actionsFor"]; attention?: { place: AttentionPlace; onAction: InboxAttentionView["onAction"] } }
+
+function InboxRow({ item, onOpen, actionsFor, attention }: RowProps) {
   const hosted = actionsFor?.(item) ?? [];
   const actions: readonly InboxAction[] = hosted.length > 0 ? hosted : item.inert ? [] : [{ id: "open", label: "Open", run: () => onOpen(item) }];
+  const shelf: ReactNode = attention && item.attentionRef ? <AttentionActions item={item} place={attention.place} onAction={attention.onAction} /> : null;
   // Context or a failure reason, never the age (the age stays on the right).
   const sub = inboxItemSubline(item).text;
   const name = [item.title, item.failed ? "failed" : "", item.computerChip ?? "", item.age ?? ""].filter(Boolean).join(", ");
@@ -82,13 +140,14 @@ function InboxRow({ item, onOpen, actionsFor }: { item: InboxItem; onOpen: (item
         {sub ? <span className="st-inbox-item-sub" data-tone={item.failed ? "failed" : undefined}>{sub}</span> : null}
       </div>
       {item.computerChip ? <span className="st-inbox-item-chip">{item.computerChip}</span> : null}
-      {actions.length > 0 ? (
+      {actions.length > 0 || shelf ? (
         <div className="st-inbox-item-actions">
           {actions.map((action) => (
             <Button key={action.id} tone="studio" size="sm" variant={action.primary ? "primary" : "outline"} onClick={action.run}>
               {action.icon ? <action.icon aria-hidden strokeWidth={1.75} /> : null}{action.label}
             </Button>
           ))}
+          {shelf}
         </div>
       ) : null}
       {item.age ? <span className="st-inbox-item-age" aria-hidden>{item.age}</span> : null}
@@ -96,9 +155,14 @@ function InboxRow({ item, onOpen, actionsFor }: { item: InboxItem; onOpen: (item
   );
 }
 
-function SectionBlock({ section, onOpen, actionsFor, onShowMore }: { section: InboxSection; onOpen: StudioInboxProps["onOpen"]; actionsFor: StudioInboxProps["actionsFor"]; onShowMore: StudioInboxProps["onShowMore"] }) {
+const SECTION_PLACE: Record<InboxSectionId, AttentionPlace> = { "needs-you": "waiting", review: "waiting", snoozed: "snoozed", settled: "settled" };
+
+function SectionBlock({ section, onOpen, actionsFor, onShowMore, onAction }: {
+  section: InboxSection; onOpen: StudioInboxProps["onOpen"]; actionsFor: StudioInboxProps["actionsFor"]; onShowMore: StudioInboxProps["onShowMore"]; onAction?: InboxAttentionView["onAction"];
+}) {
   const Icon = SECTION_ICONS[section.id];
   const hidden = section.total - section.items.length;
+  const attention = onAction ? { place: SECTION_PLACE[section.id], onAction } : undefined;
   return (
     <section className="st-inbox-section" data-section={section.id} aria-labelledby={`st-inbox-${section.id}`}>
       <h2 className="st-inbox-section-header" id={`st-inbox-${section.id}`}>
@@ -107,12 +171,37 @@ function SectionBlock({ section, onOpen, actionsFor, onShowMore }: { section: In
         <span className="st-inbox-section-count">{section.total}</span>
       </h2>
       <ul className="st-inbox-list">
-        {section.items.map((item) => <InboxRow key={item.key} item={item} onOpen={onOpen} actionsFor={actionsFor} />)}
+        {section.items.map((item) => <InboxRow key={item.key} item={item} onOpen={onOpen} actionsFor={actionsFor} attention={attention} />)}
       </ul>
       {hidden > 0 && onShowMore ? (
         <Button tone="studio" variant="ghost" size="sm" className="st-inbox-more" onClick={onShowMore}>Show {hidden} more</Button>
       ) : null}
     </section>
+  );
+}
+
+/** Settled today or Archive history: a list with Show more, the house empty state, or a quiet load error. */
+function HistoryPanel({ tab, view, attention, onOpen, actionsFor }: {
+  tab: "settled" | "archive"; view: InboxHistoryView; attention: InboxAttentionView; onOpen: StudioInboxProps["onOpen"]; actionsFor: StudioInboxProps["actionsFor"];
+}) {
+  if (view.items.length === 0) {
+    if (view.loading) return <p className="st-inbox-quiet" role="status">Loading…</p>;
+    if (view.failed) return <EmptyState icon={tab === "settled" ? Check : Archive} title="Couldn't load this list" description="Check your connection, then open the tab again." />;
+    const empty = emptyFor(tab, true, attention.idleShelfDays);
+    return <EmptyState icon={empty.icon} title={empty.title} description={empty.description} />;
+  }
+  const row = { place: tab, onAction: attention.onAction } as const;
+  return (
+    // Titles carry prompt text and project names: keep them out of session replay.
+    <div className="st-inbox-card ph-no-capture">
+      <ul className="st-inbox-list" aria-label={tab === "settled" ? "Settled today" : "Archive"}>
+        {view.items.map((item) => <InboxRow key={item.key} item={item} onOpen={onOpen} actionsFor={actionsFor} attention={row} />)}
+      </ul>
+      {view.failed ? <p className="st-inbox-quiet" role="status">Couldn't load more. Try again.</p> : null}
+      {view.hasMore ? (
+        <Button tone="studio" variant="ghost" size="sm" className="st-inbox-more" disabled={view.loading} onClick={() => attention.onShowMore(tab)}>Show more</Button>
+      ) : null}
+    </div>
   );
 }
 
@@ -135,16 +224,18 @@ function ComputerFilter({ model, onChange }: { model: InboxModel; onChange?: (co
   );
 }
 
-export function StudioInbox({ model, onOpen, actionsFor, onNextNeedingYou, onComputerChange, onShowMore, initialTab = "needs-you" }: StudioInboxProps) {
+export function StudioInbox({ model, onOpen, actionsFor, onNextNeedingYou, onComputerChange, onShowMore, initialTab = "needs-you", attention = null }: StudioInboxProps) {
   const [tab, setTab] = useState<InboxTabId>(initialTab);
-  // ui-review: show only tabs with something real behind them. Needs you and Review always; Snoozed and Settled today
-  // once they hold items; Archive waits for an archive action (owned by the chats/agents pages).
-  const tabs = INBOX_TABS.filter((entry) => entry.id === "needs-you" || entry.id === "review" || (entry.id !== "archive" && model.counts[entry.id] > 0));
+  // ui-review: show only tabs with something real behind them. Needs you and Review always; without live attention,
+  // Snoozed and Settled today once they hold items and no Archive. Live attention shows every tab.
+  const tabs = attention ? INBOX_TABS : INBOX_TABS.filter((entry) => entry.id === "needs-you" || entry.id === "review" || (entry.id !== "archive" && model.counts[entry.id] > 0));
+  const counts: Record<InboxTabId, number> = attention ? { ...model.counts, settled: attention.settled.items.length, archive: attention.archivedTotal } : model.counts;
   const spec = tabs.find((entry) => entry.id === tab) ?? tabs[0]!;
   // A viewed tab that empties falls back to Needs you and stays there, even if the tab comes back later.
   if (spec.id !== tab) setTab(spec.id);
+  const history = attention && (spec.id === "settled" || spec.id === "archive") ? spec.id : null;
   const sections = spec.sections.map((id) => model.sections[id]).filter((section) => section.total > 0);
-  const empty = EMPTY[spec.id];
+  const empty = emptyFor(spec.id, Boolean(attention), attention?.idleShelfDays ?? ATTENTION_IDLE_SETTLE_DEFAULT_DAYS);
   return (
     <div className="st-inbox">
       <nav className="st-inbox-crumbs" aria-label="Breadcrumb"><span>Home</span></nav>
@@ -164,17 +255,20 @@ export function StudioInbox({ model, onOpen, actionsFor, onNextNeedingYou, onCom
         </div>
       </header>
       <PageTabs label="Inbox" value={spec.id} onChange={(id) => setTab(id as InboxTabId)}
-        items={tabs.map((entry) => ({ id: entry.id, label: entry.label, badge: <span className="st-page-tab-count">{model.counts[entry.id]}</span> }))} />
+        items={tabs.map((entry) => ({ id: entry.id, label: entry.label, badge: <span className="st-page-tab-count">{counts[entry.id]}</span> }))} />
       <div className="st-inbox-panel" role="tabpanel" aria-label={spec.label}>
-        {sections.length === 0 ? (
+        {history && attention ? (
+          <HistoryPanel tab={history} view={history === "settled" ? attention.settled : attention.archive} attention={attention} onOpen={onOpen} actionsFor={actionsFor} />
+        ) : sections.length === 0 ? (
           <EmptyState icon={empty.icon} title={empty.title} description={empty.description} />
         ) : (
           // Titles carry prompt text and project names: keep them out of session replay.
           <div className="st-inbox-card ph-no-capture">
             {spec.id === "needs-you" && model.sections["needs-you"].total === 0 ? <p className="st-inbox-quiet">{NOTHING_NEEDS_YOU_MESSAGE}</p> : null}
-            {sections.map((section) => <SectionBlock key={section.id} section={section} onOpen={onOpen} actionsFor={actionsFor} onShowMore={onShowMore} />)}
+            {sections.map((section) => <SectionBlock key={section.id} section={section} onOpen={onOpen} actionsFor={actionsFor} onShowMore={onShowMore} onAction={attention?.onAction} />)}
           </div>
         )}
+        {attention ? <p className="st-inbox-quiet st-inbox-footer">{inboxSettleFooter(attention.idleShelfDays)}</p> : null}
       </div>
     </div>
   );
@@ -192,6 +286,12 @@ export interface StudioInboxHost {
   actionsFor?: (item: InboxItem) => readonly InboxAction[];
   /** Defaults to WS-3's registered "Next item that needs you" command. */
   onNextNeedingYou?: () => void;
+  /** The live attention source (`useStudioAttention`); the shelf tabs and actions show only while it is live. */
+  attention?: StudioAttention | null;
+  /** The owner's idleShelfDays (sidebar config), for the settle copy. */
+  idleShelfDays?: number;
+  /** The host's toaster, for action toasts with Undo. */
+  notify?: AttentionNotify;
 }
 
 /** Hosts provide it around their tab panels; registered surfaces only receive tab props. */
@@ -202,20 +302,39 @@ export function runNextNeedingYouCommand(): void {
   studioCommands.get("studio.next-needing-you")?.run();
 }
 
-/** The Inbox as a tab: the filter and Show more live here, the model comes from the host's sidebar sources. */
+// The tab the next open asks for ("Archive N" opens Archive); the surface remounts its page on each request.
+let tabRequest: { tab: InboxTabId; seq: number } = { tab: "needs-you", seq: 0 };
+const tabRequestListeners = new Set<() => void>();
+const subscribeTabRequest = (listener: () => void) => { tabRequestListeners.add(listener); return () => { tabRequestListeners.delete(listener); }; };
+const readTabRequest = () => tabRequest;
+
+/** The Inbox as a tab: the filter, Show more and shelf history live here; the model comes from the host's sidebar sources. */
 export function StudioInboxSurface(_props: Partial<TabSurfaceProps>) {
   const host = useContext(StudioInboxContext);
   const [computerId, setComputerId] = useState<string | null>(null);
   const [limit, setLimit] = useState(INBOX_LIMIT);
+  const request = useSyncExternalStore(subscribeTabRequest, readTabRequest, readTabRequest);
   // Keyed on the sources, not the host object: hosts may pass a fresh value each render.
   const sources = host?.sources;
-  const model = useMemo(() => (sources ? buildInboxModel(sources, { computerId, limit }) : null), [sources, computerId, limit]);
+  const idleShelfDays = host?.idleShelfDays ?? ATTENTION_IDLE_SETTLE_DEFAULT_DAYS;
+  const model = useMemo(() => (sources ? buildInboxModel(sources, { computerId, limit, idleSettleDays: idleShelfDays }) : null), [sources, computerId, limit, idleShelfDays]);
+  const live = host?.attention?.live ? host.attention : null;
+  const history = useInboxHistory(live, sources ?? null);
+  const notify = host?.notify;
+  const attention = useMemo<InboxAttentionView | null>(() => (live ? {
+    idleShelfDays,
+    settled: history.settled,
+    archive: history.archive,
+    archivedTotal: live.counts?.archivedTotal ?? history.archive.items.length,
+    onShowMore: history.showMore,
+    onAction: (item, action) => { if (item.attentionRef) void runAttentionAction(live, item.attentionRef, action, notify); },
+  } : null), [live, idleShelfDays, history, notify]);
   if (!host || !model) {
     return <EmptyState icon={Inbox} title="Open Studio to see your Inbox" description="The Inbox collects what needs you across every computer in Studio." />;
   }
   return (
-    <StudioInbox model={model} onOpen={host.onOpen} actionsFor={host.actionsFor} onNextNeedingYou={host.onNextNeedingYou ?? runNextNeedingYouCommand}
-      onComputerChange={setComputerId} onShowMore={() => setLimit((current) => current + INBOX_LIMIT)} />
+    <StudioInbox key={request.seq} initialTab={request.tab} model={model} onOpen={host.onOpen} actionsFor={host.actionsFor} onNextNeedingYou={host.onNextNeedingYou ?? runNextNeedingYouCommand}
+      onComputerChange={setComputerId} onShowMore={() => setLimit((current) => current + INBOX_LIMIT)} attention={attention} />
   );
 }
 
@@ -225,8 +344,13 @@ export function registerStudioInboxSurface(): void {
   registerTabSurface({ id: `builtin:${STUDIO_INBOX_PATH}`, kind: "builtin", path: STUDIO_INBOX_PATH, title: STUDIO_INBOX_TITLE, icon: Inbox, component: StudioInboxSurface });
 }
 
-/** Opens (or focuses) the Inbox tab through the bound host. */
-export function openStudioInbox(): void {
+/** Opens (or focuses) the Inbox tab through the bound host, on `tab` when given (the sidebar's "Archive N" asks for Archive). */
+export function openStudioInbox(tab?: InboxTabId): void {
+  // Hosts also pass this as a click handler: only a known tab id is a request.
+  if (typeof tab === "string" && INBOX_TABS.some((entry) => entry.id === tab)) {
+    tabRequest = { tab, seq: tabRequest.seq + 1 };
+    for (const listener of tabRequestListeners) listener();
+  }
   studioHost.host.openTab({ kind: "builtin", computerId: "local", path: STUDIO_INBOX_PATH }, { title: STUDIO_INBOX_TITLE });
 }
 

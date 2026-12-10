@@ -42,6 +42,7 @@ function makeService(opts: {
   fetchFn?: (input: string, init?: RequestInit) => Promise<Response>;
   saveProfile?: (profile: ConnectionProfile) => Promise<void>;
   beforeSaveCredential?: (credential: StoredCredential) => Promise<void>;
+  onSessionRejected?: () => void;
 }) {
   const { store, peek } = makeCredentialStore(opts.credential ?? null, opts.beforeSaveCredential);
   let profile = opts.profile ?? null;
@@ -61,6 +62,7 @@ function makeService(opts: {
       profile = null;
     },
     onAuthChanged: (status) => changes.push(status),
+    ...(opts.onSessionRejected ? { onSessionRejected: opts.onSessionRejected } : {}),
   });
   return { auth, store, changes, getProfile: () => profile, peekCredential: peek };
 }
@@ -1083,6 +1085,55 @@ describe("AuthService confirmSessionExpired", () => {
       expect(fetchFn).toHaveBeenCalledTimes(1);
       now += 2_000;
       await auth.confirmSessionExpired();
+      expect(fetchFn).toHaveBeenCalledTimes(2);
+    } finally { warn.mockRestore(); }
+  });
+
+  // t22n P2: if the computer keeps answering 401 while the platform keeps confirming the token, the user would sit
+  // signed in with failing requests. After 3 confirmed-valid reports in 2 minutes main says so once, so the renderer
+  // can offer 'Sign in again'. Faults: never telling the user, or telling them on every 401.
+  it("tells the renderer once after 3 confirmed-valid 401 reports within 2 minutes", async () => {
+    let now = 10_000;
+    const onSessionRejected = vi.fn();
+    const fetchFn = vi.fn(async () => inventoryOk());
+    const { auth } = makeService({ now: () => now, credential: VALID, profile: PROFILE, fetchFn, onSessionRejected });
+    await auth.init();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      await auth.confirmSessionExpired();
+      now += 40_000; await auth.confirmSessionExpired();
+      expect(onSessionRejected).not.toHaveBeenCalled();
+      now += 40_000; await auth.confirmSessionExpired();
+      expect(onSessionRejected).toHaveBeenCalledTimes(1);
+      now += 10_000; await auth.confirmSessionExpired();
+      expect(onSessionRejected).toHaveBeenCalledTimes(1);
+    } finally { warn.mockRestore(); }
+  });
+
+  it("does not count 401 reports spread wider than 2 minutes", async () => {
+    let now = 10_000;
+    const onSessionRejected = vi.fn();
+    const { auth } = makeService({ now: () => now, credential: VALID, profile: PROFILE, fetchFn: vi.fn(async () => inventoryOk()), onSessionRejected });
+    await auth.init();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      for (let i = 0; i < 4; i++) { await auth.confirmSessionExpired(); now += 70_000; }
+      expect(onSessionRejected).not.toHaveBeenCalled();
+    } finally { warn.mockRestore(); }
+  });
+
+  // t22n nit: a check that couldn't answer is not retried on every report; it waits 10 s.
+  it("backs off for 10 s after a check that couldn't answer", async () => {
+    let now = 10_000;
+    const fetchFn = vi.fn(async () => new Response("upstream down", { status: 503 }));
+    const { auth } = makeService({ now: () => now, credential: VALID, profile: PROFILE, fetchFn });
+    await auth.init();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      await auth.confirmSessionExpired();
+      now += 9_000; await auth.confirmSessionExpired();
+      expect(fetchFn).toHaveBeenCalledTimes(1);
+      now += 2_000; await auth.confirmSessionExpired();
       expect(fetchFn).toHaveBeenCalledTimes(2);
     } finally { warn.mockRestore(); }
   });

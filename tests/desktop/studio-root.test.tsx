@@ -846,6 +846,34 @@ describe("Electron Studio root", () => {
     }
   });
 
+  // Attention shelves (ENG-756). Fault: the host not reading studio.attention.counts for the signed-in account, no
+  // "Archive N" row, or the row not opening the Inbox on its Archive tab.
+  it("signed in, the sidebar ends with Archive N from studio.attention.counts and opens the Inbox on Archive", async () => {
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const { bindDesktopStudioHost } = await import("@desktop/renderer/src/features/studio/desktop-studio-host");
+    (await import("@matrix-os/ui/studio")).registerStudioBuiltins();
+    const unbind = bindDesktopStudioHost();
+    const previous = useConnection.getState();
+    const post = vi.fn(async (path: string) => {
+      if (path === "/api/v1/studio.attention.counts") return { ok: true, result: { archived: {}, archivedTotal: 4, snoozedTotal: 0 } };
+      if (path === "/api/v1/studio.attention.list") return { ok: true, result: { states: [], nextCursor: null } };
+      return { ok: false };
+    });
+    try {
+      useConnection.setState({ userId: "user_attention", api: { post, get: vi.fn(async () => ({})), delete: vi.fn(async () => ({})) } as never });
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      const archive = await screen.findByRole("treeitem", { name: "Archive, 4" });
+      fireEvent.click(archive);
+      const inboxTab = useTabs.getState().tabs.find((tab) => tab.kind === "studio");
+      expect(inboxTab?.studioRef).toEqual({ kind: "builtin", computerId: "local", path: "__inbox__" });
+      expect(await screen.findByRole("tab", { name: /Archive/ })).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByText(/Done settles on its own: when you open it, when its PR merges, or after 7 idle days/)).toBeInTheDocument();
+    } finally {
+      unbind();
+      useConnection.setState({ userId: previous.userId, api: previous.api });
+    }
+  });
+
   it("the sidebar shows live agent status from terminal agent events", async () => {
     const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
     const { useTerminalAgentEvents } = await import("@desktop/renderer/src/stores/terminal-agent-events");

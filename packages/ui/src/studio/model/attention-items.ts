@@ -34,6 +34,9 @@ export interface StudioAttentionEntry {
   status: StudioStatusKind;
   /** Last activity the client saw (ISO), sent with settles. */
   activityAt: string | null;
+  /** Agents: the terminal they run in (`<computerId>|<workspaceId:tabId>`) and its incarnation, so its row resolves to the agent. */
+  agentTerminal?: string;
+  agentIncarnation?: string;
 }
 
 function scopeTags(computerId: string, projectId?: string | null, spaceId?: string | null): string[] {
@@ -75,7 +78,10 @@ export function attentionEntries(sources: SidebarSources, options: { defaultComp
     const ref = parseRef({ kind: "agent", computerId: agent.computerId, nodeId: agent.nodeId });
     if (!ref) continue;
     const projectId = agent.terminalId ? projectOfTerminal.get(sidebarTerminalKey(agent.computerId, agent.terminalId)) ?? null : null;
-    out.push({ sidebarKey: sidebarAgentKey(agent.computerId, agent.nodeId), ref, key: attentionItemKey(ref), scopes: scopeTags(agent.computerId, projectId), status: agent.status, activityAt: agent.updatedAt ?? null });
+    out.push({
+      sidebarKey: sidebarAgentKey(agent.computerId, agent.nodeId), ref, key: attentionItemKey(ref), scopes: scopeTags(agent.computerId, projectId), status: agent.status, activityAt: agent.updatedAt ?? null,
+      ...(agent.terminalId ? { agentTerminal: `${agent.computerId}|${agent.terminalId}` } : {}), ...(agent.incarnation ? { agentIncarnation: agent.incarnation } : {}),
+    });
   }
   for (const chat of sources.chats ?? []) {
     if (full()) return out;
