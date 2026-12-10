@@ -140,7 +140,7 @@ function OutputSearch({ onClose }: { onClose(): void }) {
               const entry = row.hit.entry;
               const offline = computers.find((c) => c.slot === row.slot)?.kind === "this-mac";
               return (
-                <div key={row.key} data-index={at} role="option" aria-selected={at === index} onPointerMove={() => setIndex(at)} onClick={() => choose(row)}
+                <div key={row.key} data-index={at} role="option" tabIndex={-1} aria-selected={at === index} onPointerMove={() => setIndex(at)} onClick={() => choose(row)}
                   className={cx("flex cursor-default flex-col gap-1.5 rounded-md px-2.5 py-2", at === index && "bg-surface-hover")}>
                   <div className="flex min-w-0 items-center gap-2.5">
                     <StatusGlyph status={hitStatus(entry.status)} />

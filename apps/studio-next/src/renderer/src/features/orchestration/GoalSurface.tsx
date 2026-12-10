@@ -194,7 +194,8 @@ function Timeline({ goalId }: { goalId: string }) {
       />
     );
   }
-  const shown = FIXTURE_TIMELINE.filter(FILTERS.find((candidate) => candidate.id === filter)!.match);
+  const match = FILTERS.find((candidate) => candidate.id === filter)?.match;
+  const shown = match ? FIXTURE_TIMELINE.filter(match) : FIXTURE_TIMELINE;
   return (
     <div className="flex items-start gap-5">
       <div className="flex min-w-0 flex-1 flex-col gap-3">
