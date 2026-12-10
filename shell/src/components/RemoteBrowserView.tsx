@@ -4,8 +4,8 @@ import { useCallback, useMemo } from "react";
 import { BrowserSurface, createBrowserSetupTransport, type BrowserSurfaceKind } from "@matrix-os/ui";
 import { getGatewayUrl } from "@/lib/gateway";
 
-export function RemoteBrowserView({ surface, active = true, onOpenCloudDesktop, onOpenBrowser }: {
-  surface: BrowserSurfaceKind; active?: boolean; onOpenCloudDesktop?: () => void; onOpenBrowser?: () => void;
+export function RemoteBrowserView({ surface, active = true, onOpenCloudDesktop, onOpenBrowser, chrome }: {
+  surface: BrowserSurfaceKind; active?: boolean; onOpenCloudDesktop?: () => void; onOpenBrowser?: () => void; chrome?: "full" | "embedded";
 }) {
   const gatewayUrl = getGatewayUrl();
   const ensureSession = useCallback(async (signal: AbortSignal) => {
@@ -18,5 +18,5 @@ export function RemoteBrowserView({ surface, active = true, onOpenCloudDesktop, 
   }, [gatewayUrl]);
   const setup = useMemo(() => createBrowserSetupTransport(gatewayUrl), [gatewayUrl]);
   return <BrowserSurface key={`${gatewayUrl}:${surface}`} gatewayUrl={gatewayUrl} surface={surface} active={active}
-    ensureSession={ensureSession} setup={setup} onOpenCloudDesktop={onOpenCloudDesktop} onOpenBrowser={onOpenBrowser}/>;
+    ensureSession={ensureSession} setup={setup} onOpenCloudDesktop={onOpenCloudDesktop} onOpenBrowser={onOpenBrowser} chrome={chrome}/>;
 }
