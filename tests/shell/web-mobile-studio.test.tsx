@@ -138,7 +138,10 @@ describe("Web Mobile Studio (spec 2794 A6)", () => {
     // ephemeral terminals delete their tabs on close, which would end the session (Codex run 2 P0).
     expect(screen.getByTestId("terminal-app").getAttribute("data-layout-id")).toMatch(/^term-layout_[0-9a-f]{32}$/);
     expect(screen.getByTestId("terminal-app")).toHaveAttribute("data-persistence", "durable");
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    // M3.1: "‹ Studio" back, the session's name and agent, and the computer it runs on.
+    expect(screen.getByRole("heading", { name: "fix-ci · claude" })).toBeInTheDocument();
+    expect(screen.getByTestId("web-session-subtitle").textContent).not.toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Back to Studio" }));
     expect(screen.queryByTestId("terminal-app")).toBeNull();
   });
 
