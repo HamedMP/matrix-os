@@ -11,6 +11,7 @@ import type { BrainAnswerPort } from "../ask/service.js";
 import { awaitBrainOperation } from "../abort.js";
 import { extractNoted, nextQuestion, NOTED_BY_LOCAL_RULES, type BrainNotedBy } from "./noted-extractor.js";
 
+const EDITABLE_STAGES: readonly BrainOnboardingStage[] = ["hello", "life", "sources", "analysing", "learned"];
 const SESSION_TTL_MS = 14 * 24 * 60 * 60_000;
 const TRANSCRIPT_MAX = 40;
 const HELLO = "Hi, I'm Matrix. Tell me a little about your life — the people, places and things that matter — and I'll set up your Brain around it.";
@@ -85,7 +86,7 @@ export class BrainOnboardingService {
   private async write(
     ownerId: string, sessionId: string, baseRevision: number,
     patch: { stage?: BrainOnboardingStage; noted?: BrainNotedChip[]; notedBy?: BrainNotedBy; transcript?: unknown[]; status?: "completed" },
-    db: Kysely<BrainDatabase> = this.db, fromStage?: BrainOnboardingStage,
+    db: Kysely<BrainDatabase> = this.db, fromStages?: readonly BrainOnboardingStage[],
   ): Promise<BrainOnboardingState> {
     let update = db.updateTable("brain_onboarding_sessions")
       .set({
@@ -99,7 +100,7 @@ export class BrainOnboardingService {
       // Expiry is enforced in the write itself, so a tab left open past the limit cannot save or finish.
       .where("owner_id", "=", ownerId).where("id", "=", sessionId).where("status", "=", "active").where("revision", "=", baseRevision)
       .where("expires_at", ">", this.now());
-    if (fromStage) update = update.where("stage", "=", fromStage);
+    if (fromStages) update = update.where("stage", "in", fromStages);
     const row = await update.returningAll().executeTakeFirst();
     if (!row) {
       if (db === this.db) throw new BrainOnboardingConflict(await this.get(ownerId));
@@ -112,7 +113,7 @@ export class BrainOnboardingService {
   }
 
   confirmLearned(ownerId: string, sessionId: string, baseRevision: number, db = this.db): Promise<BrainOnboardingState> {
-    return this.write(ownerId, sessionId, baseRevision, { stage: "suggestions" }, db, "learned");
+    return this.write(ownerId, sessionId, baseRevision, { stage: "suggestions" }, db, ["learned"]);
   }
 
   reportStage(session: BrainOnboardingState): void {
@@ -128,17 +129,21 @@ export class BrainOnboardingService {
   /** One typed or transcribed turn: Noted chips from it, then Matrix's next question. */
   async answerTurn(ownerId: string, sessionId: string, baseRevision: number, text: string): Promise<BrainOnboardingState> {
     const state = await this.active(ownerId);
-    if (state.id !== sessionId || state.revision !== baseRevision) throw new BrainOnboardingConflict(state);
+    if (state.id !== sessionId || state.revision !== baseRevision || !EDITABLE_STAGES.includes(state.stage)) {
+      throw new BrainOnboardingConflict(state);
+    }
     const { chips, by } = await extractNoted(text, this.answer, AbortSignal.timeout(15_000));
     const seen = new Set(state.noted.map((chip) => `${chip.kind}:${chip.label.toLowerCase()}`));
     const noted = [...state.noted, ...chips.filter((chip) => !seen.has(`${chip.kind}:${chip.label.toLowerCase()}`))].slice(0, 50);
     const at = this.now().toISOString();
     const transcript = [...state.transcript, { role: "person", text, at }, { role: "matrix", text: nextQuestion(noted), at }].slice(-TRANSCRIPT_MAX);
-    return this.write(ownerId, sessionId, baseRevision, { noted, notedBy: by, transcript, ...(state.stage === "hello" ? { stage: "life" as const } : {}) });
+    return this.write(ownerId, sessionId, baseRevision,
+      { noted, notedBy: by, transcript, ...(state.stage === "hello" ? { stage: "life" as const } : {}) },
+      this.db, EDITABLE_STAGES);
   }
 
   async updateNoted(ownerId: string, sessionId: string, baseRevision: number, noted: BrainNotedChip[]): Promise<BrainOnboardingState> {
-    return this.write(ownerId, sessionId, baseRevision, { noted });
+    return this.write(ownerId, sessionId, baseRevision, { noted }, this.db, EDITABLE_STAGES);
   }
 
   /** Moves to a stage (done is final and goes through `complete`); `db` lets a caller include the move in its own transaction. */

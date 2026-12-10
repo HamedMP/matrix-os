@@ -16,6 +16,34 @@ describe("Her onboarding sessions", () => {
   let h: BrainHarness;
   afterEach(async () => { await h.close(); });
 
+  it.each([
+    ["answers", { text: "My dog is called Pine." }],
+    ["noted", { noted: [{ id: "fixture-pet", kind: "pet", label: "Pine", detail: "dog" }] }],
+  ] as const)("rejects late %s after confirmation and allows edits when review reopens", async (action, input) => {
+    let completions = 0;
+    h = await createBrainHarness({ onboardingAnswer: {
+      describe: async () => ({ available: true, label: "Fixture", allowsGoogleData: false }),
+      complete: async () => {
+        completions++;
+        return '{"noted":[{"kind":"pet","label":"Pine","detail":"dog"}]}';
+      },
+    } });
+    const ref = ({ id, revision }: { id: string; revision: number }) => ({ sessionId: id, baseRevision: revision });
+    const post = (path: string, value: unknown) => h.request(`/onboarding/${path}`, { method: "POST", body: json(value) });
+    const started = await session(await post("start", {}));
+    const learned = await session(await post("stage", { ...ref(started), stage: "learned" }));
+    const confirmed = await session(await post("learned/confirm", ref(learned)));
+    const rejected = await post(action, { ...ref(confirmed), ...input });
+    expect(rejected.status).toBe(409);
+    expect(completions).toBe(0);
+    expect(await session(await h.request("/onboarding"))).toEqual(confirmed);
+
+    const reopened = await session(await post("stage", { ...ref(confirmed), stage: "learned" }));
+    const corrected = await session(await post(action, { ...ref(reopened), ...input }));
+    expect(corrected.stage).toBe("learned");
+    expect(corrected.noted).toEqual([expect.objectContaining({ kind: "pet", label: "Pine" })]);
+  });
+
   it("starts once, notes chips from a typed turn on this computer, and resumes at its stage", async () => {
     h = await createBrainHarness({ answer: null });
     expect((await (await h.request("/onboarding")).json()).session).toBeNull();
