@@ -140,6 +140,8 @@ export function StudioInbox({ model, onOpen, actionsFor, onNextNeedingYou, onCom
   // once they hold items; Archive waits for an archive action (owned by the chats/agents pages).
   const tabs = INBOX_TABS.filter((entry) => entry.id === "needs-you" || entry.id === "review" || (entry.id !== "archive" && model.counts[entry.id] > 0));
   const spec = tabs.find((entry) => entry.id === tab) ?? tabs[0]!;
+  // A viewed tab that empties falls back to Needs you and stays there, even if the tab comes back later.
+  if (spec.id !== tab) setTab(spec.id);
   const sections = spec.sections.map((id) => model.sections[id]).filter((section) => section.total > 0);
   const empty = EMPTY[spec.id];
   return (

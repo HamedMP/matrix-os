@@ -125,6 +125,22 @@ describe("StudioInbox", () => {
     expect(screen.queryByRole("tab", { name: "Archive" })).toBeNull();
   });
 
+  // ui-review: a viewed tab that empties (the last snoozed item wakes) falls back to Needs you.
+  it("falls back to Needs you when the viewed tab disappears", () => {
+    const later = new Date(NOW + 3_600_000).toISOString();
+    const withSnoozed: SidebarSources = { computers: [{ ...MAIN, terminals: [{ id: "m:s", title: "snoozed one", status: "needs-you" as const, lifecycle: { snoozedUntil: later } }] }], now: NOW };
+    const { rerender } = render(<StudioInbox model={buildInboxModel(withSnoozed)} onOpen={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Snoozed" }));
+    expect(screen.getByRole("tab", { name: "Snoozed" })).toHaveAttribute("aria-selected", "true");
+    rerender(<StudioInbox model={buildInboxModel({ computers: [{ ...MAIN, terminals: [] }], now: NOW })} onOpen={vi.fn()} />);
+    expect(screen.queryByRole("tab", { name: "Snoozed" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Needs you" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tabpanel")).toHaveAccessibleName("Needs you");
+    // A later snoozed item brings the tab back without yanking the view away from Needs you.
+    rerender(<StudioInbox model={buildInboxModel(withSnoozed)} onOpen={vi.fn()} />);
+    expect(screen.getByRole("tab", { name: "Needs you" })).toHaveAttribute("aria-selected", "true");
+  });
+
   it("keeps the list out of session replay and promises no undo or settling it can't do", () => {
     renderInbox();
     expect(screen.getByRole("tabpanel").querySelector(".ph-no-capture")).not.toBeNull();
