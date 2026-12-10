@@ -65,7 +65,11 @@ function sleepCopy(minutes: number | undefined): string {
   return `, until it sleeps after ${amount} idle`;
 }
 
-export function FirstAgentCard({ client, onStarted, onPrefill, creditChip, refreshKey = 0 }: FirstAgentCardProps) {
+export function FirstAgentCard(props: FirstAgentCardProps) {
+  return useFirstAgentCard(props);
+}
+
+export function useFirstAgentCard({ client, onStarted, onPrefill, creditChip, refreshKey = 0 }: FirstAgentCardProps) {
   const [state, setState] = useState<FirstRunState | null>(null);
   const [hidden, setHidden] = useState(false);
   const [starting, setStarting] = useState<FirstRunHarness | null>(null);
