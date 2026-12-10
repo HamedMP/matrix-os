@@ -309,6 +309,32 @@ describe("setup import service", () => {
     expect(active).toEqual(recorded || sanitized ? [{ run_id: recorded ? old.id : run.id, content_sha256: digest }] : []);
   });
 
+  it("imports only legacy OpenClaw session transcripts from the owner profile", async () => {
+    const profile = join(home, "fixture-openclaw");
+    const agent = join(profile, "agents/fixture-agent");
+    const transcript = join(agent, "sessions/session-one.jsonl");
+    const input = '{"type":"message","payload":{"clientSecret":"fixture credential"}}\n';
+    await put(transcript, input);
+    await put(join(agent, "sessions/session-two.jsonl.deleted.fixture"), '{"type":"session","id":"deleted"}\n');
+    await put(join(agent, "sessions/sessions.json"), '{"fixtureIndex":true}');
+    await put(join(agent, "agent/audit.jsonl"), '{"kind":"synthetic audit entry"}\n');
+    service = createSetupImportService({
+      store: new SetupImportStore(db), scanHome: home, matrixHome,
+      scanner: (root) => scanHome(root, { env: { OPENCLAW_STATE_DIR: profile } }),
+    });
+
+    const scan = await service.scan(OWNER, "local");
+    expect(scan.tools.find((tool) => tool.source === "openclaw")).toMatchObject({ found: true, counts: { sessions: 1 } });
+    const run = await service.createRun(OWNER, "local", ["openclaw"]);
+    await service.apply(OWNER, { runId: run.id, baseRevision: run.revision });
+    expect((await settled(run.id)).items[0]!.summary).toBe("1 imported");
+    const history = join(matrixHome, "history/openclaw");
+    const digest = createHash("sha256").update(input).digest("hex");
+    expect(await readdir(history)).toEqual([`${digest}.jsonl`]);
+    expect(JSON.parse(await readFile(join(history, `${digest}.jsonl`), "utf8"))).toEqual({ type: "message", payload: { clientSecret: "[redacted]" } });
+    expect(await readFile(transcript, "utf8")).toBe(input);
+  });
+
   it("undoes an item by removing only the files it wrote, then reports on what is left", async () => {
     const run = await service.createRun(OWNER, "local", ["claude-code", "codex"]);
     await service.apply(OWNER, { runId: run.id, baseRevision: run.revision });
