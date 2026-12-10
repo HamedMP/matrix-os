@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Calendar, Mail } from "lucide-react";
 import { brainErrorCopy, type BrainSource, type BrainSourceKind, type BrainSourceScopes } from "@matrix-os/contracts/brain";
+import { Dialog } from "../../Dialog.js";
 import { SourcesRequestError, type BrainForgetPreview, type BrainSourcesClient } from "./sources-client.js";
 import { GMAIL_SCOPES, SourceConsent, SOURCE_NAMES as NAMES } from "./SourceConsent.js";
 
@@ -58,6 +59,7 @@ export function SourcesPanel({ client, onPause }: { client: BrainSourcesClient; 
   const [pending, setPending] = useState<Pending>(null);
   const [review, setReview] = useState<BrainSourceKind | null>(null);
   const reviewing = sources?.find(source => source.kind === review && source.status === "consent_required");
+  const closeReview = () => { if (!busy) setReview(null); };
 
   const [hidden, setHidden] = useState(false);
   const refresh = useCallback(async () => {
@@ -133,7 +135,7 @@ export function SourcesPanel({ client, onPause }: { client: BrainSourcesClient; 
   if (hidden) return null;
   return (
     <div className="mxb-sources">
-      {error !== null && <p className="mxb-privacy__error" role="alert">{brainErrorCopy(error)}</p>}
+      {error !== null && !reviewing && <p className="mxb-privacy__error" role="alert">{brainErrorCopy(error)}</p>}
       {sources === null && error === null && <div aria-busy="true" />}
       {sources && (
         <ul className="mxb-settings__sources">
@@ -167,7 +169,12 @@ export function SourcesPanel({ client, onPause }: { client: BrainSourcesClient; 
                   )}
                 </span>
                 {!connected && <button type="button" className="mxb-button" disabled={busy} aria-label={`Connect ${name}`} onClick={() => void run(() => client.connect(source.kind))}>Connect</button>}
-                {source.status === "consent_required" && <button type="button" className="mxb-button" disabled={busy} onClick={() => setReview(source.kind)}>Review access</button>}
+                {source.status === "consent_required" && (
+                  <button type="button" className="mxb-button" disabled={busy} onClick={() => {
+                    setError(null);
+                    setReview(source.kind);
+                  }}>Review access</button>
+                )}
                 {connected && !cleanupPending && <button type="button" className="mxb-button mxb-button--ghost" disabled={busy} aria-label={`Forget ${name}`} onClick={() => void openForget(source)}>Forget</button>}
                 {cleanupPending && <button type="button" className="mxb-button mxb-button--ghost" disabled={busy} aria-label={`Check ${name} status`} onClick={checkStatus}>Check status</button>}
               </li>
@@ -175,15 +182,21 @@ export function SourcesPanel({ client, onPause }: { client: BrainSourcesClient; 
           })}
         </ul>
       )}
-      {reviewing && <div role="dialog" aria-label={NAMES[reviewing.kind] + " access"} className="mxb-sources__dialog">
-        <SourceConsent key={reviewing.id + "/" + reviewing.revision} source={reviewing} busy={busy} onCancel={() => setReview(null)}
-          onAllow={scopes => void run(async () => {
-            if (!reviewing.id || reviewing.revision === null) return;
-            const updated = await client.updateConsent(reviewing.id, reviewing.revision, scopes);
-            if (updated.status === "consent_required" || !updated.scopes) throw new SourcesRequestError(503, "unavailable");
-            setReview(null);
-          })} />
-      </div>}
+      <Dialog tone="studio" open={Boolean(reviewing)} onClose={closeReview} className="ph-no-capture"
+        aria-label={reviewing ? NAMES[reviewing.kind] + " access" : undefined}>
+        {reviewing && (
+          <>
+            {error !== null && <p className="mxb-privacy__error" role="alert">{brainErrorCopy(error)}</p>}
+            <SourceConsent key={reviewing.id + "/" + reviewing.revision} source={reviewing} busy={busy} onCancel={closeReview}
+              onAllow={scopes => void run(async () => {
+                if (!reviewing.id || reviewing.revision === null) return;
+                const updated = await client.updateConsent(reviewing.id, reviewing.revision, scopes);
+                if (updated.status === "consent_required" || !updated.scopes) throw new SourcesRequestError(503, "unavailable");
+                setReview(null);
+              })} />
+          </>
+        )}
+      </Dialog>
       {pending && (
         <p className="mxb-sources__undo" role="status">
           Forgetting {NAMES[pending.source.kind]} in a few seconds.{" "}
