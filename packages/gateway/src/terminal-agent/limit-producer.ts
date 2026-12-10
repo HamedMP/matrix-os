@@ -26,7 +26,10 @@ export function createTerminalLimitProducer(options: {
   const delivered = new Map<string, string>();
 
   async function tick(): Promise<void> {
-    const { entries } = await options.facts();
+    const { entries, fresh } = await options.facts();
+    // Stale facts are the last the runtime gave: they may show a limit that already
+    // cleared, or miss one. Neither delivers nor ends an episode (WS-15 review).
+    if (!fresh) return;
     for (const [key, facts] of entries) {
       if (!TERMINAL_KEY.test(key)) continue;
       const limit = facts.limit;

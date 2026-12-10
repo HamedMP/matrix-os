@@ -18,15 +18,17 @@ const limited = (episodeId = EPISODE): TerminalAgentWireFacts => ({
 
 function harness(initial: Map<string, TerminalAgentWireFacts>) {
   let entries = initial;
+  let fresh = true;
   const onLimitSignal = vi.fn(async () => ({}) as never);
   let switcher: { onLimitSignal: typeof onLimitSignal } | null = { onLimitSignal };
   const producer = createTerminalLimitProducer({
-    facts: async () => ({ entries, fresh: true }),
+    facts: async () => ({ entries, fresh }),
     switcher: () => switcher,
   });
   return {
     producer, onLimitSignal,
     set: (next: Map<string, TerminalAgentWireFacts>) => { entries = next; },
+    setFresh: (next: boolean) => { fresh = next; },
     dropSwitcher: () => { switcher = null; },
     restoreSwitcher: () => { switcher = { onLimitSignal }; },
   };
@@ -76,6 +78,22 @@ describe("terminal limit producer", () => {
     expect(h.onLimitSignal).toHaveBeenCalledTimes(2);
     expect(warn.mock.calls.flat().join(" ")).not.toContain("account pool unavailable");
     warn.mockRestore();
+  });
+
+  it("never delivers from a stale facts cache; the same episode goes out once facts are fresh", async () => {
+    const h = harness(new Map([[KEY, limited()]]));
+    h.setFresh(false);
+    await h.producer.tick();
+    expect(h.onLimitSignal).not.toHaveBeenCalled();
+    // A stale read with no limit must not end the episode either.
+    h.set(new Map([[KEY, { observedAtMs: 3 }]]));
+    await h.producer.tick();
+    h.set(new Map([[KEY, limited()]]));
+    h.setFresh(true);
+    await h.producer.tick();
+    await h.producer.tick();
+    expect(h.onLimitSignal).toHaveBeenCalledTimes(1);
+    expect((h.onLimitSignal.mock.calls[0] as unknown as [{ limitEventId: string }])[0].limitEventId).toBe(EPISODE);
   });
 
   it("ignores keys that are not terminal refs", async () => {
