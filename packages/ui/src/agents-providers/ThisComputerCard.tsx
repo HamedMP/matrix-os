@@ -5,6 +5,91 @@ import { Button } from "../Button.js";
 import { Switch } from "../studio/primitives/Switch.js";
 import type { PrivateNetworkClient, PrivateNetworkStatus } from "../private-network/client.js";
 import { isSafeLinkUrl } from "../private-network/presentation.js";
+import {
+  HarnessHomeSchema, STUDIO_HARNESS_HOME_PATH, UpdateHarnessHomeSchema, type HarnessHome, type UpdateHarnessHome,
+} from "@matrix-os/contracts/lifecycle";
+import type { ComputerBinding } from "../computers/computer-binding.js";
+
+export class HarnessHomeConflictError extends Error {
+  constructor() { super("revision_conflict"); this.name = "HarnessHomeConflictError"; }
+}
+
+export interface HarnessHomeClient {
+  get(signal?: AbortSignal): Promise<HarnessHome>;
+  set(input: UpdateHarnessHome): Promise<HarnessHome>;
+}
+
+/**
+ * WS-15 harness-home (requests/ws15-93.6-native-harness-home.md) on the bound computer: the binding adds the D69
+ * expected target on the PUT. A 409 is a stale revision.
+ */
+export function createHarnessHomeClient(binding: Pick<ComputerBinding, "request">): HarnessHomeClient {
+  const read = async (response: Response) => {
+    if (response.status === 409) throw new HarnessHomeConflictError();
+    if (!response.ok) throw new Error(`harness_home_failed_${response.status}`);
+    return HarnessHomeSchema.parse(await response.json());
+  };
+  return {
+    get: async (signal) => read(await binding.request(STUDIO_HARNESS_HOME_PATH, signal ? { signal } : {})),
+    set: async (input) => read(await binding.request(STUDIO_HARNESS_HOME_PATH, { method: "PUT", body: UpdateHarnessHomeSchema.parse(input) })),
+  };
+}
+
+/** Use my home folder: disabled 'Not available yet' until the computer reports support (t14m), then a live switch. */
+function HomeFolderRow({ client }: { client: HarnessHomeClient | null }) {
+  const [home, setHome] = useState<HarnessHome | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const live = useRef(true);
+
+  useEffect(() => {
+    live.current = true;
+    if (!client) return;
+    const controller = new AbortController();
+    client.get(controller.signal).then(
+      (next) => { if (!controller.signal.aborted) setHome(next); },
+      (failure: unknown) => { if (!controller.signal.aborted) console.warn("[this-computer] harness home read failed", failure instanceof Error ? failure.name : typeof failure); },
+    );
+    return () => { live.current = false; controller.abort(); };
+  }, [client]);
+
+  async function change(on: boolean) {
+    if (!client || !home) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const saved = await client.set({ baseRevision: home.revision, useMyHomeFolder: on });
+      if (live.current) setHome(saved);
+    } catch (failure: unknown) {
+      console.warn("[this-computer] harness home save failed", failure instanceof Error ? failure.name : typeof failure);
+      if (failure instanceof HarnessHomeConflictError) {
+        try {
+          const current = await client.get();
+          if (live.current) { setHome(current); setNotice("Changed elsewhere. Showing the current setting."); }
+        } catch (reread: unknown) {
+          console.warn("[this-computer] harness home re-read failed", reread instanceof Error ? reread.name : typeof reread);
+          if (live.current) setNotice("Couldn't save. Try again.");
+        }
+      } else if (live.current) setNotice("Couldn't save. Try again.");
+    } finally {
+      if (live.current) setBusy(false);
+    }
+  }
+
+  const supported = home?.supported === true;
+  return (
+    <div className="mx-pool__toggle">
+      <div>
+        <span>Use my home folder</span>
+        <small>Keeps ~/.claude and ~/.codex logins working</small>
+        {notice ? <small role="status">{notice}</small> : null}
+      </div>
+      {supported ? null : <span className="mx-this-computer__tag">Not available yet</span>}
+      <Switch label="Use my home folder" checked={home?.useMyHomeFolder === true} disabled={!supported || busy}
+        onCheckedChange={(on) => { void change(on); }} />
+    </div>
+  );
+}
 
 /** The card's title (t14m: the computer's name): a local node is 'This Mac', the primary hosted one 'Main computer'. */
 export function computerCardName({ local, runtimeSlot, platform }: { local: boolean; runtimeSlot: string; platform: string }): string {
@@ -25,7 +110,9 @@ function unavailableReason(status: PrivateNetworkStatus): string | null {
  * private network (spec 2701): on = connected; turning it on starts the connect flow (which may ask to sign in), off
  * disconnects after a confirm. 'Use my home folder' waits for WS-15's per-computer contract.
  */
-export function ThisComputerCard({ name, privateNetwork }: { name: string; privateNetwork: PrivateNetworkClient | null }) {
+export function ThisComputerCard({ name, privateNetwork, harnessHome = null }: {
+  name: string; privateNetwork: PrivateNetworkClient | null; harnessHome?: HarnessHomeClient | null;
+}) {
   const titleId = useId();
   const [status, setStatus] = useState<PrivateNetworkStatus | null>(null);
   const [failed, setFailed] = useState(false);
@@ -72,14 +159,7 @@ export function ThisComputerCard({ name, privateNetwork }: { name: string; priva
     <section aria-labelledby={titleId} className="mx-this-computer">
       <h3 id={titleId} className="mx-pool__section-title">{name}</h3>
       <div className="mx-settings-card mx-pool__behavior-card">
-        <div className="mx-pool__toggle">
-          <div>
-            <span>Use my home folder</span>
-            <small>Keeps ~/.claude and ~/.codex logins working</small>
-          </div>
-          <span className="mx-this-computer__tag">Not available yet</span>
-          <Switch label="Use my home folder" checked={false} disabled onCheckedChange={() => undefined} />
-        </div>
+        <HomeFolderRow client={harnessHome} />
         <div className="mx-pool__toggle">
           <div>
             <span>Reach from my devices</span>

@@ -3,7 +3,7 @@
 import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { ComputerBindingContext, computerBindingKey, useComputerBinding, useComputerClient, type ComputerBinding } from "@matrix-os/ui/computers";
 import { providerTerminalTarget, type OpenSettingsTerminal } from "@/lib/provider-settings-identity";
-import { AgentsProvidersView, computerCardName, sessionProviderSettingsSnapshotCache, setHarnessPathAndRefresh, ThisComputerCard,
+import { AgentsProvidersView, computerCardName, createHarnessHomeClient, sessionProviderSettingsSnapshotCache, setHarnessPathAndRefresh, ThisComputerCard,
   useProviderSettingsController, type AgentsProvidersViewProps } from "@matrix-os/ui";
 import { createPrivateNetworkClient } from "@matrix-os/ui/private-network";
 import { createShellTransport } from "./PrivateNetworkSection";
@@ -59,6 +59,7 @@ function ConnectedAgentSection({ onOpenTerminal, studioRoutes, studioAccounts, a
   const fetcher = computer?.fetch;
   const transport = useMemo(() => boundClient ?? createProviderSettingsTransport({ gatewayUrl: identityKey, fetcher }), [identityKey, fetcher, boundClient]);
   const privateNetwork = useMemo(() => createPrivateNetworkClient(createShellTransport(identityKey)), [identityKey]);
+  const harnessHome = useMemo(() => (binding ? createHarnessHomeClient(binding) : null), [binding]);
   const openTerminal = (sessionId: string) => {
     if (!onOpenTerminal || !isCurrent()) return;
     const target = mountedGateway && providerTerminalTarget(mountedGateway);
@@ -143,7 +144,7 @@ function ConnectedAgentSection({ onOpenTerminal, studioRoutes, studioAccounts, a
         studioRoutes={studioRoutes}
         studioAccounts={studioAccounts}
         studioDefaults={studioRoutes && <Suspense fallback={null}><WebChatDefaults key={controller.capabilityRefreshRevision} /></Suspense>}
-        studioComputer={studioRoutes && <ThisComputerCard key={identityKey} privateNetwork={privateNetwork}
+        studioComputer={studioRoutes && <ThisComputerCard key={identityKey} privateNetwork={privateNetwork} harnessHome={harnessHome}
           name={computerCardName({ local: binding?.kind === "local-node", runtimeSlot, platform: typeof navigator === "undefined" ? "" : navigator.platform })} />}
         key={`${identityKey}:${runtimeSlot}`}
         snapshot={controller.snapshot}
