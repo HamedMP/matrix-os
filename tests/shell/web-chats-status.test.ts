@@ -51,4 +51,22 @@ describe("webChats status", () => {
     expect(rows.map((row) => row.lastReplyAt)).toEqual(["2026-12-09T21:58:00.000Z", null, undefined]);
     expect(rows[2]).not.toHaveProperty("lastReplyAt");
   });
+
+  // WS-5 Inbox failure subline (Figma 97.9): the row carries the reviewed failure line, generic for unknown codes or
+  // odd summaries, and nothing when the latest run did not fail or the gateway does not send it.
+  it("carries the latest run's failure reason onto its row, re-validated against reviewed copy", () => {
+    const now = Date.parse("2026-12-09T22:00:00Z");
+    const failed = (lastFailure: unknown) => ({ ...(record("failed") as object), lastFailure }) as never;
+    const rows = webChats([
+      { id: "limited", preview: "A", updatedAt: now - 60_000, canonicalRecord: failed({ code: "run_failed", summary: "Usage limit reached. Wait for reset or switch connection." }) },
+      { id: "odd", preview: "B", updatedAt: now - 120_000, canonicalRecord: failed({ code: "service_unavailable", summary: "OpenAI 500 at /home/matrix" }) },
+      { id: "fine", preview: "C", updatedAt: now - 180_000, canonicalRecord: failed(null) },
+      { id: "older-gateway", preview: "D", updatedAt: now - 240_000, canonicalRecord: record("failed") },
+    ], 50, now);
+    expect(rows.map((row) => row.failureReason)).toEqual([
+      "Usage limit reached. Wait for reset or switch connection.", "The agent could not finish. Try again.", undefined, undefined,
+    ]);
+    expect(rows[2]).not.toHaveProperty("failureReason");
+    expect(rows[3]).not.toHaveProperty("failureReason");
+  });
 });
