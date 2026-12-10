@@ -1,11 +1,12 @@
 "use client";
 
-import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { ComputerBindingContext, computerBindingKey, useComputerBinding, useComputerClient, type ComputerBinding } from "@matrix-os/ui/computers";
-import { providerTerminalTarget, webProviderSettingsIdentityKey, type OpenSettingsTerminal } from "@/lib/provider-settings-identity";
+import { providerTerminalTarget, type OpenSettingsTerminal } from "@/lib/provider-settings-identity";
 import { AgentsProvidersView, sessionProviderSettingsSnapshotCache, useProviderSettingsController, type AgentsProvidersViewProps } from "@matrix-os/ui";
 import { WebChatUsageSettings } from "./ChatUsageSettings";
 import { getGatewayUrl } from "@/lib/gateway";
+import { subscribeToNavigation, useGatewayUrl } from "@/lib/use-gateway-url";
 import { openProviderAuthorizationPath } from "@/lib/provider-browser-action";
 import { createBoundWebProviderSettingsTransport, createProviderSettingsTransport, openWebProviderAgentSetup, type ProviderSettingsTransport } from "@/lib/provider-settings-transport";
 import { currentAiCreditRuntimeSlot, openWebAiCreditCheckout } from "@/lib/ai-credit-checkout";
@@ -44,10 +45,12 @@ function ConnectedAgentSection({ onOpenTerminal, studioRoutes, studioAccounts, a
 }) {
   const chat = useChatContext();
   const computer = useSettingsComputer();
+  const gatewayUrl = useGatewayUrl();
+  const routeRuntimeSlot = useSyncExternalStore(subscribeToNavigation, currentAiCreditRuntimeSlot, currentAiCreditRuntimeSlot);
   const mountedGateway = studioRoutes ? computer?.gatewayUrl ?? chat?.gatewayUrl : undefined;
   const mountedAuthority = mountedGateway ? chat?.isCurrentAuthority : undefined;
-  const identityKey = mountedGateway ?? getGatewayUrl();
-  const runtimeSlot = computer?.runtimeSlot ?? mountedGateway?.match(/\/~runtime\/([^/]+)$/)?.[1] ?? currentAiCreditRuntimeSlot();
+  const identityKey = mountedGateway ?? gatewayUrl;
+  const runtimeSlot = computer?.runtimeSlot ?? mountedGateway?.match(/\/~runtime\/([^/]+)$/)?.[1] ?? routeRuntimeSlot;
   const isCurrent = useCallback(() => !binding?.signal.aborted && (mountedAuthority ? mountedAuthority()
     : getGatewayUrl() === identityKey && currentAiCreditRuntimeSlot() === runtimeSlot), [identityKey, mountedAuthority, runtimeSlot, binding]);
   const fetcher = computer?.fetch;
@@ -94,7 +97,7 @@ function ConnectedAgentSection({ onOpenTerminal, studioRoutes, studioAccounts, a
     });
   }, [computer, isCurrent, runtimeSlot]);
   const controller = useProviderSettingsController({
-    identityKey: binding ? computerBindingKey(binding) : mountedGateway ? JSON.stringify([identityKey, runtimeSlot, chat?.authorityKey]) : webProviderSettingsIdentityKey(),
+    identityKey: binding ? computerBindingKey(binding) : mountedGateway ? JSON.stringify([identityKey, runtimeSlot, chat?.authorityKey]) : `${gatewayUrl}:${routeRuntimeSlot}`,
     automaticCreditRefreshEnabled,
     progressiveDiscovery: studioRoutes === true,
     automaticNativeAuthRefreshEnabled: automaticCreditRefreshEnabled,
