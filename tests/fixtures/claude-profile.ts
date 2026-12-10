@@ -35,12 +35,12 @@ export async function claudeProfileWorld(home: string, members: ProfileFixtureMe
     return binding ? { ...binding } : null;
   });
   // The pinned CLI reports the profile it was started with: its explicit config directory.
-  const runCommand = vi.fn(async (_command: string, _args: string[], options: { env: Record<string, string | undefined> }) => {
-    const status = statusByDirectory.get(options.env.CLAUDE_CONFIG_DIR ?? "");
+  const runCommand = vi.fn<NonNullable<Parameters<typeof createClaudePoolProfileResolver>[0]["runCommand"]>>(async (_command, _args, options) => {
+    const status = statusByDirectory.get(options.env?.CLAUDE_CONFIG_DIR ?? "");
     return { stdout: JSON.stringify(status ?? { loggedIn: false }) };
   });
   const resolver = createClaudePoolProfileResolver({ runtime, readBinding, cwd: home, environment: { HOME: home },
-    executable: "/test/claude", now, runCommand: runCommand as never, assertProfileAvailable: async () => {} });
+    executable: "/test/claude", now, runCommand, assertProfileAvailable: async () => {} });
   return { bindings, directories, readBinding, runCommand, resolver, statusByDirectory };
 }
 

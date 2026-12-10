@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Kysely } from "kysely";
+import { sql, type Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AccountPoolRepository, PoolFull } from "../../../packages/gateway/src/ai-accounts/repository.js";
 import { ClaudePoolBindingRepository, claudePoolInstanceId } from "../../../packages/gateway/src/ai-accounts/claude-pool-binding-repository.js";
@@ -106,6 +106,19 @@ describe("durable Claude pool binding", () => {
       expect(await repository.readBinding(claudePoolInstanceId(memberId))).toBeNull();
     }
     expect(await pool.listMembers()).toHaveLength(16);
+  });
+
+  it("appends after the existing members when historical positions have gaps", async () => {
+    const repository = new ClaudePoolBindingRepository(db, runtime, home);
+    await sql`UPDATE ai_account_pool_members SET position = 7 WHERE id = ${memberIds[1]}`.execute(db);
+    const memberId = randomUUID();
+    await resolveHarnessAccountEnv(home, "claude", memberId);
+    expect(await repository.addVerifiedProfile({
+      memberId, baseRevision: 1, label: "Room in the pool", metadata: await observe(memberId),
+    })).toMatchObject({ status: "bound" });
+    expect((await pool.get("claude")).members.map(member => [member.id, member.position])).toEqual([
+      [memberIds[0], 0], [memberIds[1], 1], [memberId, 2],
+    ]);
   });
 
   it("only exposes the verified binding on its configured computer while the platform grant is fresh", async () => {

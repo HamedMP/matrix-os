@@ -30,6 +30,12 @@ export async function lockAccountPoolMembership(db: QueryExecutorProvider): Prom
   await sql`SELECT pg_advisory_xact_lock(hashtextextended('matrix:ai-account-pool-membership', 0))`.execute(db);
 }
 
+export async function compactAccountPoolPositions(db: QueryExecutorProvider, harness: PoolHarness): Promise<void> {
+  await sql`UPDATE ai_account_pool_members m SET position = r.rn - 1
+    FROM (SELECT id, row_number() OVER (ORDER BY position, id) AS rn FROM ai_account_pool_members WHERE harness = ${harness}) r
+    WHERE m.id = r.id AND m.position <> r.rn - 1`.execute(db);
+}
+
 interface MemberRow {
   id: string; harness: string; account_ref: string; label: string; provider: string;
   observation_id: string | null; observed_at: Date | null; cooldown_until: Date | null;
@@ -151,13 +157,10 @@ export class AccountPoolRepository {
     return this.db.transaction().execute(async (tx) => {
       await lockAccountPoolMembership(tx);
       const removed = await tx.deleteFrom("ai_account_pool_members").where("id", "=", memberId)
-        .returning("harness").executeTakeFirst() as { harness: string } | undefined;
+        .returning("harness").executeTakeFirst() as { harness: PoolHarness } | undefined;
       if (!removed) return false;
       // Renumber the rest and bump the revision so open editors see the change.
-      await sql`
-        UPDATE ai_account_pool_members m SET position = r.rn - 1
-        FROM (SELECT id, row_number() OVER (ORDER BY position) AS rn FROM ai_account_pool_members WHERE harness = ${removed.harness}) r
-        WHERE m.id = r.id`.execute(tx);
+      await compactAccountPoolPositions(tx, removed.harness);
       await tx.updateTable("ai_account_pool_policy").set({ revision: sql`revision + 1` }).where("harness", "=", removed.harness).execute();
       return true;
     });

@@ -4,7 +4,7 @@ import { MAX_POOL_MEMBERS, MAX_POOL_MEMBERS_PER_HARNESS, PoolMemberSchema } from
 import { claudePoolMemberEvidence, type ClaudeNativeAccountMetadata } from "../ai-providers/claude-native-account-metadata.js";
 import { verifyNativeAccountMetadata } from "../ai-providers/native-account-metadata-binding.js";
 import { CLAUDE_POOL_INSTANCE_PREFIX, type ClaudePoolBinding } from "./claude-profile-resolver.js";
-import { lockAccountPoolMembership } from "./repository.js";
+import { compactAccountPoolPositions, lockAccountPoolMembership } from "./repository.js";
 
 type Runtime = Readonly<Pick<ClaudePoolBinding, "ownerId" | "machineId" | "runtimeSlot">>;
 type BindingResult = { status: "bound"; binding: ClaudePoolBinding }
@@ -63,15 +63,17 @@ export class ClaudePoolBindingRepository {
       const { rows: [policy] } = await sql<{ revision: number }>`SELECT revision FROM ai_account_pool_policy
         WHERE harness = 'claude' FOR UPDATE`.execute(tx);
       if ((policy?.revision ?? 0) !== baseRevision) return { status: "conflict" };
-      const { rows: [room] } = await sql<{ total: number; position: number; member_exists: boolean }>`SELECT count(*)::int AS total,
+      const { rows: [room] } = await sql<{ total: number; claude_count: number; position: number; member_exists: boolean }>`SELECT count(*)::int AS total,
+        count(*) FILTER (WHERE harness = 'claude')::int AS claude_count,
         coalesce(max(position) FILTER (WHERE harness = 'claude') + 1, 0)::int AS position,
         coalesce(bool_or(id = ${memberId}), false) AS member_exists FROM ai_account_pool_members`.execute(tx);
-      if (!room || room.total >= MAX_POOL_MEMBERS || room.position >= MAX_POOL_MEMBERS_PER_HARNESS) return { status: "pool_full" };
+      if (!room || room.total >= MAX_POOL_MEMBERS || room.claude_count >= MAX_POOL_MEMBERS_PER_HARNESS) return { status: "pool_full" };
       if (room.member_exists) return { status: "conflict" };
+      if (room.position !== room.claude_count) await compactAccountPoolPositions(tx, "claude");
       await sql`INSERT INTO ai_account_pool_policy (harness, on_limit, revision) VALUES ('claude', 'ask', 1)
         ON CONFLICT (harness) DO UPDATE SET revision = ai_account_pool_policy.revision + 1`.execute(tx);
       await sql`INSERT INTO ai_account_pool_members (id, harness, account_ref, label, provider, kind, position)
-        VALUES (${memberId}, 'claude', ${accountRef}, ${label.data}, 'anthropic', ${kind}, ${room.position})`.execute(tx);
+        VALUES (${memberId}, 'claude', ${accountRef}, ${label.data}, 'anthropic', ${kind}, ${room.claude_count})`.execute(tx);
       const binding = await this.#insertBinding(tx, { memberId, instanceId, accountRef, kind, principalFingerprint });
       if (!binding) throw new Error("Claude profile binding changed during account add");
       return { status: "bound", binding };
