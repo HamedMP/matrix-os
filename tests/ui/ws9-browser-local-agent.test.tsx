@@ -5,10 +5,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BrowserApp, type BrowserAppProps, type BrowserComputer } from "../../packages/ui/src/browser-app/BrowserApp";
 
 /**
- * Figma 83.2 `3245:202637`: a remote agent drives a tab on This Mac. The tab says who is driving, the
+ * Figma 83.2 `3245:202637`: a remote agent drives a tab on This computer. The tab says who is driving, the
  * page is outlined while it does, its current step shows on the page, and you can take over or stop it.
  */
-const mac: BrowserComputer = { id: "mac", name: "This Mac", kind: "this_mac", status: "online", streamed: false };
+const mac: BrowserComputer = { id: "mac", name: "This computer", kind: "this_mac", status: "online", streamed: false };
 
 function renderMacTab(props: Partial<BrowserAppProps> = {}) {
   return render(
@@ -19,7 +19,7 @@ function renderMacTab(props: Partial<BrowserAppProps> = {}) {
 
 afterEach(cleanup);
 
-describe("remote agent on a This Mac tab (Figma 83.2)", () => {
+describe("remote agent on a This computer tab (Figma 83.2)", () => {
   it("names the driving agent, outlines the page and shows its current step", () => {
     renderMacTab({ localAgentFor: () => ({ agentName: "site-redesign", step: "clicking “Menu”" }), onTakeOverLocal: vi.fn(), onStopLocal: vi.fn() });
 

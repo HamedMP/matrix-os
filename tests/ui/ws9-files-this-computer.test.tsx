@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FilesExplorer, type FilesComputer } from "../../packages/ui/src/files";
 
 /**
- * This computer in Files (Phase 1, Hamed 14:5x): Electron reads This computer through its local gateway when it runs.
+ * This computer in Files (Phase 1, Hamed 14:5x): Electron reads this computer through its local gateway when it runs.
  * When it doesn't, Files says so and offers Start This computer only when the host can start it (WS-3
  * startComputer('local')); it never shows another computer instead.
  */

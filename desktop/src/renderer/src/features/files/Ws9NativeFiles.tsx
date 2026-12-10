@@ -31,7 +31,7 @@ import type { ApiClient } from "../../lib/api";
 import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
 import { useFilesNavigation } from "../../stores/files-navigation";
-import { useThisMacFilesComputer } from "./this-mac-files";
+import { useThisComputerFilesComputer } from "./this-computer-files";
 import { isCurrentRuntimeGeneration } from "../../stores/runtime-generation";
 import { openExactFileInDesktopEditor } from "../editor/desktop-editor-store";
 import { openFileWithDefaultApp, openWithFailureMessage } from "./office-open-with";
@@ -189,7 +189,7 @@ function computerId(computer: MatrixComputer): string {
  * through a client bound to its own runtime slot, so browsing another computer
  * never switches the app's active computer.
  */
-// swarm-stub: useStudioComputers() + clientFor(computerId) from WS-3. This computer: this-mac-files (WS-3 binds its transport).
+// swarm-stub: useStudioComputers() + clientFor(computerId) from WS-3. This computer: this-computer-files (WS-3 binds its transport).
 export function Ws9NativeFiles({ transfersDisabled = false }: { transfersDisabled?: boolean } = {}) {
   const api = useConnection((state) => state.api);
   const activeSlot = useConnection((state) => state.runtimeSlot);
@@ -219,9 +219,9 @@ export function Ws9NativeFiles({ transfersDisabled = false }: { transfersDisable
     }));
   }, [activeSlot, api, runtimeComputers]);
   // This computer first (Phase 1, Hamed 14:5x: no sign-up, starts on the computer it runs on), then Matrix computers.
-  const thisMac = useThisMacFilesComputer();
-  const computers = useMemo(() => [thisMac.computer, ...matrixComputers], [thisMac.computer, matrixComputers]);
-  const startThisMac = thisMac.start;
+  const thisComputer = useThisComputerFilesComputer();
+  const computers = useMemo(() => [thisComputer.computer, ...matrixComputers], [thisComputer.computer, matrixComputers]);
+  const startThisComputer = thisComputer.start;
 
   const openFile = useCallback((computer: FilesComputer, path: string) => {
     const connection = useConnection.getState();
@@ -266,7 +266,7 @@ export function Ws9NativeFiles({ transfersDisabled = false }: { transfersDisable
   return (
     <div className="h-full w-full" data-ws9-files>
       <FilesExplorer computers={computers} initialLocation={initial ? { computerId: initial.id, path: "" } : undefined} request={newFolder ?? request} transfersDisabled={transfersDisabled} onOpenFile={openFile} viewPreferences={viewPreferences}
-        onStartComputer={startThisMac ? (computer) => { if (computer.kind === "this_mac") startThisMac(); } : undefined} />
+        onStartComputer={startThisComputer ? (computer) => { if (computer.kind === "this_mac") startThisComputer(); } : undefined} />
     </div>
   );
 }
