@@ -2,10 +2,10 @@ import { Palette } from "lucide-react";
 import { STUDIO_RAIL_ICONS } from "../icon-map.js";
 import { computerIdentityStore } from "../computers/computer-identity-store.js";
 import { railItems, registerRailItem, registerSidebarRowMenu, sidebarRowMenus } from "./registries.js";
-import { registerStudioInboxSurface } from "../shell/StudioInbox.js";
+import { openStudioInbox, registerStudioInboxSurface } from "../shell/StudioInbox.js";
 
 /**
- * WS-3's own rail items (Studio, Apps, Files, More, Settings). Agents, Team, Rabbits, Brain and Schedules are
+ * WS-3's own rail items (Studio, Apps, Files, Inbox, More, Settings). Agents, Team, Rabbits, Brain and Schedules are
  * registered by their owners. Idempotent, so a host can call it from module scope under HMR.
  */
 export function registerStudioBuiltins(): void {
@@ -14,6 +14,8 @@ export function registerStudioBuiltins(): void {
     { id: "apps", label: "Apps", icon: STUDIO_RAIL_ICONS.apps },
     // Offered under "Not pinned" in Customize the rail (Figma section 91) until the owner pins it.
     { id: "files", label: "Files", icon: STUDIO_RAIL_ICONS.files, defaultHidden: true },
+    // Sidebar slice 1c (fid-shell): the cross-computer Inbox tab, the same `__inbox__` the sidebar's Inbox row opens.
+    { id: "inbox", label: "Inbox", icon: STUDIO_RAIL_ICONS.inbox, defaultHidden: true, onSelect: openStudioInbox },
     { id: "more", label: "More", icon: STUDIO_RAIL_ICONS.more },
     { id: "settings", label: "Settings", icon: STUDIO_RAIL_ICONS.settings, shortcut: "Mod+," },
   ];
