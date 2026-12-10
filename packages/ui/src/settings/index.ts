@@ -22,3 +22,5 @@ export * from "./SettingsSegmented.js";
 export * from "./settings-flags.js";
 export * from "./use-revisioned-preference.js";
 export * from "./studio-preferences-client.js";
+export { OrganizationCard, OrganizationSharingCard } from "./organization/OrganizationCards.js";
+export { organizationInitials } from "./organization/initials.js";
