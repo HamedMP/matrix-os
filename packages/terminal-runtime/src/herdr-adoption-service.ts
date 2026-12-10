@@ -142,12 +142,10 @@ export function createHerdrAdoptionService<A extends ZellijRuntimeAdapter = Zell
         await options.store.removeTab({ workspaceId: runtime.id, tabId: tab.id });
         released.push(tab.id);
       }
-      // The space's last tab released: its adopted workspace goes too, so nothing empty lingers.
-      const remaining = await options.store.getRuntimeWorkspace(runtime.id);
-      if (remaining && remaining.scope === "herdr" && Object.keys(remaining.tabs).length === 0) {
-        await options.store.removeWorkspace(runtime.id);
-        byWorkspaceSession.delete(remaining.zellijSessionName);
-      }
+      // The space's last tab released: its adopted workspace goes too, decided inside the store
+      // mutation, so a tab staged into it meanwhile keeps it. Routing goes only if it was removed.
+      const removed = await options.store.removeEmptyHerdrWorkspace(runtime.id);
+      if (removed) byWorkspaceSession.delete(removed);
       return { released, failed };
   }
 }

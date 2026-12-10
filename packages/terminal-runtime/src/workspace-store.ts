@@ -960,6 +960,23 @@ export class TerminalWorkspaceStore {
     return workspace;
   }
 
+  /**
+   * Herdr import: removes an adopted Herdr space's workspace only if, inside this mutation, it is
+   * still scope `herdr` and has no tabs. A tab staged into it meanwhile (an ordinary createTab)
+   * keeps it. Returns the removed workspace's session name, or null when it stayed.
+   */
+  async removeEmptyHerdrWorkspace(workspaceIdInput: string): Promise<string | null> {
+    const workspaceId = TerminalWorkspaceIdSchema.parse(workspaceIdInput);
+    return this.mutate((state) => {
+      const existing = state.workspaces[workspaceId];
+      if (!existing || existing.scope !== "herdr" || Object.keys(existing.tabs).length > 0) return null;
+      delete state.workspaces[workspaceId];
+      retireAddressSpace(state, existing.addressSpace);
+      state.revision += 1;
+      return existing.zellijSessionName;
+    });
+  }
+
   async readSnapshot(refInput: TerminalRef): Promise<TerminalSnapshot | undefined> {
     const ref = TerminalRefSchema.parse(refInput);
     const path = this.snapshotPath(ref.tabId);

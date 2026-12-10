@@ -171,3 +171,24 @@ describe("un-adopting the last tab", () => {
     expect((await h.store.listWorkspaces()).some((entry) => entry.id === workspace.id)).toBe(false);
   });
 });
+
+describe("un-adopt cleanup race", () => {
+  it("keeps the adopted workspace and its routing when a tab is staged into it while the last tab is released", async () => {
+    const h = await harness([terminal("t1")]);
+    const { workspace, tabs } = await h.service.adopt({ session: "default", spaceId: SPACE, exclude: [] });
+    const runtime = await h.store.getRuntimeWorkspace(workspace.id);
+    // An ordinary createTab lands right after the last adopted tab's record goes.
+    const removeTab = h.store.removeTab.bind(h.store);
+    let staging: Promise<{ id: string }> | null = null;
+    h.store.removeTab = async (ref) => {
+      await removeTab(ref);
+      // Started, not awaited: it commits between any emptiness read and the removal.
+      staging = h.store.createTab(workspace.id, { name: "staged", cwd: "" });
+    };
+    await h.service.unadopt({ workspaceId: workspace.id, tabIds: [tabs[0]!.id] });
+    const staged = (await staging!).id;
+    const listed = (await h.store.listWorkspaces()).find((entry) => entry.id === workspace.id);
+    expect(listed?.tabs.map((tab) => tab.id)).toEqual([staged]);
+    expect(h.service.herdrFor(runtime!.zellijSessionName)).toEqual({ session: "default" });
+  });
+});
