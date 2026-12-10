@@ -12,7 +12,9 @@ export interface HarnessCatalogRow {
   name: string;
   /** A known harness uses its artwork; others (Cursor, Kiro, Fx, Muse, ACP) the Figma letter mark `3512:248902`. */
   mark: { harness: ProviderHarnessKind } | { agent: AgentMarkKind } | { letter: string };
-  discovery: { state: "checking" } | { state: "not_found_on_path" } | { state: "found"; version?: string; pathLabel?: string };
+  /** `installed`: the snapshot runs it but active discovery didn't verify its path (WS-15). */
+  discovery: { state: "checking" } | { state: "not_found_on_path" } | { state: "installed"; version?: string }
+    | { state: "found"; version?: string; pathLabel?: string };
   models: { state: "discovering" } | { state: "unknown" } | { state: "live"; count: number };
   status: string;
 }
@@ -24,6 +26,9 @@ function found(row: HarnessCatalogRow): ReactNode {
   const { discovery } = row;
   if (discovery.state === "checking") return <span className="matrix-ap-catalog__muted">Checking…</span>;
   if (discovery.state === "not_found_on_path") return <span className="matrix-ap-catalog__muted">Not found on PATH</span>;
+  if (discovery.state === "installed") {
+    return <span className="matrix-ap-catalog__muted">{discovery.version ? `Installed ${discovery.version}` : "Installed"} · path unverified</span>;
+  }
   return <code>{[discovery.version, discovery.pathLabel].filter(Boolean).join(" · ") || "Found"}</code>;
 }
 

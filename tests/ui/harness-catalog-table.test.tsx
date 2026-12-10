@@ -30,6 +30,15 @@ it("shows found, models and status, never inventing an unknown count", () => {
   expect(within(table.getByRole("row", { name: /Muse/ })).getAllByText("Checking…")).toHaveLength(2);
 });
 
+// WS-15: a harness the snapshot runs but active discovery didn't verify reads 'Installed · path unverified', never
+// 'Found' (which means discovery passed) and never 'Not found on PATH'.
+it("labels an installed harness whose path discovery didn't verify", () => {
+  render(<HarnessCatalogTable rows={[{ id: "opencode", name: "OpenCode", mark: { harness: "opencode" },
+    discovery: { state: "installed", version: "1.19.6" }, models: { state: "live", count: 13 }, status: "Ready" }]} />);
+  const row = screen.getByRole("row", { name: /OpenCode/ });
+  expect(within(row).getByText("Installed 1.19.6 · path unverified")).toBeInTheDocument();
+});
+
 it("sets a path for a harness not on PATH, and refuses an empty one", () => {
   const onSetPath = vi.fn();
   render(<HarnessCatalogTable rows={rows} onSetPath={onSetPath} />);

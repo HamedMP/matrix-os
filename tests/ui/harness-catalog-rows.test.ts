@@ -37,7 +37,8 @@ describe("93.7 rows from harness discovery", () => {
     const facts = new Map([["claude_default", { installState: "installed" as const, version: "2.0", modelCount: 3 }]]);
     const missing = discovery({ harnesses: [{ id: "claude", displayName: "Claude Code", binary: { state: "not_found_on_path" }, overrideSet: false }] });
     const [row] = harnessCatalogRows(routeRows.slice(0, 1), facts, missing);
-    expect(row).toMatchObject({ id: "claude", discovery: { state: "found", version: "2.0" }, models: { state: "live", count: 3 } });
+    // WS-15: 'Found' means active discovery passed; this row is installed per the snapshot, path unverified.
+    expect(row).toMatchObject({ id: "claude", discovery: { state: "installed", version: "2.0" }, models: { state: "live", count: 3 } });
   });
 
   it("falls back to the snapshot when discovery is unavailable", () => {
