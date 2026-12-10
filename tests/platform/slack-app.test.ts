@@ -202,9 +202,15 @@ describe("Slack app ingress", () => {
     const token="a".repeat(43),hash=createHash("sha256").update(token).digest("hex");await repo.createChallenge({hash,appId:"A123",teamId:"T123",slackUserId:"U123"});
     const finish=()=>mutation("/api/slack/link/complete","POST",{token});
     const spy=vi.spyOn(repo,"completeLink").mockRejectedValueOnce(new SlackRepositoryError("conflict"));expect((await finish()).status).toBe(409);spy.mockRestore();
-    await repo.revokeInstallation("A123","T123");
-    await db.insertInto("slack_link_challenges").values({hash,app_id:"A123",team_id:"T123",slack_user_id:"U123",expires_at:new Date(clock.getTime()+1000),consumed_at:null}).execute();
+    const readChallenge = repo.getChallenge.bind(repo);
+    vi.spyOn(repo, "getChallenge").mockImplementationOnce(async (input) => {
+      const challenge = await readChallenge(input);
+      await repo.revokeInstallation("A123", "T123");
+      return challenge;
+    });
     expect((await finish()).status).toBe(403);
+    expect((await finish()).status).toBe(409);
+    expect(await repo.getLink("A123", "T123", "U123")).toBeNull();
   });
   it("rejects malformed signed events and ignores external, bot and unsupported messages",async()=>{
     expect((await app.request("/webhooks/slack/events",signedBody("{"))).status).toBe(422);
