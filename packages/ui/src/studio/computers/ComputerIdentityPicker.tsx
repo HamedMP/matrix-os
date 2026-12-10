@@ -92,7 +92,13 @@ export function ComputerIdentityPicker({ name, identity, busy = false, error, ho
         {(["emoji", "icon"] as const).map((option) => (
           <button key={option} id={tabId(option)} type="button" role="tab" aria-selected={tab === option} aria-controls={panelId}
             tabIndex={tab === option ? 0 : -1} className="st-identity-tab" onClick={() => setTab(option)}
-            onKeyDown={(event) => { if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); setTab(option === "emoji" ? "icon" : "emoji"); } }}>
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+              event.preventDefault();
+              const next = option === "emoji" ? "icon" : "emoji";
+              setTab(next);
+              document.getElementById(tabId(next))?.focus();
+            }}>
             {option === "emoji" ? "Emoji" : "Icon"}
           </button>
         ))}

@@ -119,7 +119,8 @@ describe("Icon and color picker keyboard and conflicts", () => {
     const tab = screen.getByRole("tab", { name: "Emoji" });
     const panel = screen.getByRole("tabpanel", { name: "Emoji" });
     expect(tab.getAttribute("aria-controls")).toBe(panel.id);
-    fireEvent.click(screen.getByRole("tab", { name: "Icon" }));
+    fireEvent.keyDown(tab, { key: "ArrowRight" });
+    expect(screen.getByRole("tab", { name: "Icon" })).toHaveFocus();
     expect(screen.getByRole("tabpanel", { name: "Icon" })).toBeInTheDocument();
   });
 
