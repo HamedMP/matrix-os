@@ -17,6 +17,7 @@ const StateSchema = z.object({
   executionGeneration: z.string().regex(/^(0|[1-9][0-9]{0,19})$/),
 }).strict();
 type State = z.infer<typeof StateSchema>;
+export const parseScopeRuntimeChatState = (value: unknown) => StateSchema.parse(value);
 export interface ScopeRuntimeChatClient {
   capability(): ScopeRuntimeCapability;
   createRuntime(input: {

@@ -17,8 +17,8 @@
 import type { Kysely } from "kysely";
 import type { ChatOwner } from "../chat/records.js";
 import type { OwnerCollaborationDatabase } from "./database.js";
-import { findRunningSharedWork, STOP_OPERATION_KIND } from "./chat-scope-stop.js";
-import { OPERATION_RETENTION_MS } from "./repository-shared.js";
+import { findRunningSharedWork, StoredStopSchema, STOP_OPERATION_KIND } from "./chat-scope-stop.js";
+import { jsonb, OPERATION_RETENTION_MS } from "./repository-shared.js";
 
 const SWEEP_INTERVAL_MS = 30_000;
 const MAX_RECOVERED_PER_SWEEP = 100;
@@ -35,6 +35,8 @@ export interface ChatScopeStopDrainOptions {
   /** In-process cancel of one shared run by its scope and run (the shared run orchestrator). */
   cancelSharedRun?(owner: ChatOwner, scopeId: string, chatId: string, runId: string,
     options: { sharedRequestState: "interrupted" }): Promise<void>;
+  /** Stops the persisted runtime after the in-process dispatch is gone. */
+  confirmOrphanedRunStopped?(owner: ChatOwner, scopeId: string, chatId: string, runId: string): Promise<boolean>;
   /** Settle the owner's runs no process is executing any more; never touches a live in-process run. */
   reconcileOwnerRuns?(owner: ChatOwner): Promise<unknown>;
   now?: () => Date;
@@ -103,7 +105,7 @@ export class ChatScopeStopDrain {
   private async pass(key: ChatScopeStopDrainKey): Promise<ChatScopeStopDrainOutcome> {
     const marker = await this.options.db.selectFrom("collaboration_operations as operation")
       .innerJoin("collaboration_scopes as scope", "scope.id", "operation.scope_id")
-      .select(["operation.status", "scope.owner_type", "scope.owner_id"])
+      .select(["operation.status", "operation.result_ref", "scope.owner_type", "scope.owner_id"])
       .where("operation.scope_id", "=", key.scopeId)
       .where("operation.actor_id", "=", key.actorId)
       .where("operation.client_request_id", "=", key.clientRequestId)
@@ -111,18 +113,23 @@ export class ChatScopeStopDrain {
       .executeTakeFirst();
     if (!marker || marker.status !== "accepted") return "completed";
     const owner: ChatOwner = { type: marker.owner_type, ownerId: marker.owner_id };
-    // External cancellation happens here, with no transaction open.
-    const running = await findRunningSharedWork(this.options.db, key.scopeId);
-    for (const work of running) {
-      if (!work.runId || !this.options.cancelSharedRun) continue;
-      try {
-        await this.options.cancelSharedRun(owner, key.scopeId, work.chatId, work.runId, { sharedRequestState: "interrupted" });
-      } catch (error: unknown) {
-        // Not live in this process (finished meanwhile, or orphaned by a restart): settled below.
-        console.warn("[collaboration-stop] shared run cancel deferred", error instanceof Error ? error.name : "UnknownError");
-      }
+    const stored = StoredStopSchema.parse(typeof marker.result_ref === "string" ? JSON.parse(marker.result_ref) : marker.result_ref);
+    if (!stored.pendingRuns) return "pending";
+    // A terminal database state does not establish that the independently supervised worker stopped.
+    // The operation retains the original run IDs until cancellation is confirmed.
+    const remaining = [];
+    for (const work of stored.pendingRuns) {
+      if (!await this.confirmRunStopped(key.scopeId, owner, work)) remaining.push(work);
     }
-    if (running.length > 0 && this.options.reconcileOwnerRuns) {
+    if (remaining.length !== stored.pendingRuns.length) {
+      await this.options.db.updateTable("collaboration_operations")
+        .set({ result_ref: jsonb({ ...stored, pendingRuns: remaining }) })
+        .where("scope_id", "=", key.scopeId).where("actor_id", "=", key.actorId)
+        .where("client_request_id", "=", key.clientRequestId).where("operation_kind", "=", STOP_OPERATION_KIND)
+        .where("status", "=", "accepted").execute();
+    }
+    if (remaining.length) return "pending";
+    if (this.options.reconcileOwnerRuns && (await findRunningSharedWork(this.options.db, key.scopeId)).length > 0) {
       try {
         await this.options.reconcileOwnerRuns(owner);
       } catch (error: unknown) {
@@ -130,6 +137,23 @@ export class ChatScopeStopDrain {
       }
     }
     return this.finalize(key);
+  }
+
+  private async confirmRunStopped(scopeId: string, owner: ChatOwner, work: { chatId: string; runId: string }): Promise<boolean> {
+    try {
+      if (this.options.cancelSharedRun) {
+        await this.options.cancelSharedRun(owner, scopeId, work.chatId, work.runId, { sharedRequestState: "interrupted" });
+        return true;
+      }
+    } catch (error: unknown) {
+      console.warn("[collaboration-stop] shared run cancel deferred", error instanceof Error ? error.name : "UnknownError");
+    }
+    try {
+      return await this.options.confirmOrphanedRunStopped?.(owner, scopeId, work.chatId, work.runId) ?? false;
+    } catch (error: unknown) {
+      console.warn("[collaboration-stop] shared runtime stop unconfirmed", error instanceof Error ? error.name : "UnknownError");
+      return false;
+    }
   }
 
   /** Short transaction, scope row first; completing the marker is what lifts the private-run fence. */

@@ -8,12 +8,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatOwner } from "../../packages/gateway/src/chat/records.js";
 import { ChatScopeStopDrain } from "../../packages/gateway/src/collaboration/chat-scope-stop-drain.js";
+import { ScopeRuntimeClientError } from "../../packages/gateway/src/collaboration/scope-runtime-client.js";
+import { createSharedChatStopRecovery } from "../../packages/gateway/src/collaboration/shared-chat-stop-recovery.js";
 import {
   actors,
   chatId,
   createStopHarness,
   now,
   organizationId,
+  projectScopeId,
   queuedTurn,
   request,
   runtimeId,
@@ -185,11 +188,49 @@ describe("Stop sharing drains shared work that was already running", () => {
     restarted = new ChatScopeStopDrain({
       db: harness.fixture.db, now: () => now, startTimer: false,
       cancelSharedRun: vi.fn(async () => { throw new Error("Shared Run unavailable"); }), reconcileOwnerRuns,
+      confirmOrphanedRunStopped: vi.fn(async () => true),
     });
     expect(await restarted.recoverPending()).toEqual({ completed: 1, pending: 0 });
     expect(reconcileOwnerRuns).toHaveBeenCalledOnce();
     await expect(harness.chatScope.assertPersonalExecutionAllowed(owner, chatId)).resolves.toBeUndefined();
     expect(await restarted.recoverPending()).toEqual({ completed: 0, pending: 0 });
+  });
+
+  it("keeps the fence after orphan reconciliation until the supervisor confirms runtime shutdown", async () => {
+    await setUp({ cancelSharedRun: vi.fn(async () => { throw new Error("Dispatch no longer registered"); }) });
+    const stopRuntime = vi.fn()
+      .mockRejectedValueOnce(new ScopeRuntimeClientError("runtime_unavailable"))
+      .mockRejectedValueOnce(new ScopeRuntimeClientError("runtime_not_found"));
+    const confirmOrphanedRunStopped = createSharedChatStopRecovery({
+      db: harness.fixture.db, repository: harness.chatRepository, client: { stopRuntime },
+    });
+    restarted = new ChatScopeStopDrain({
+      db: harness.fixture.db, now: () => now, startTimer: false,
+      cancelSharedRun: vi.fn(async () => { throw new Error("Dispatch no longer registered"); }),
+      confirmOrphanedRunStopped,
+    });
+
+    await expect(confirmOrphanedRunStopped(owner, scopeId, chatId, runId)).resolves.toBe(false);
+    expect(stopRuntime).not.toHaveBeenCalled();
+    const runtimeHandle = `runtime_${"a".repeat(32)}`;
+    await harness.chatRepository.updateAdapterState(owner, {
+      chatId, runId, driverKind: "claude_code", instanceId: "claude_shared", schemaVersion: 1,
+      state: { runtimeHandle, executionGeneration: "1" },
+    });
+    expect((await stop()).status).toBe(200);
+    // A restart may settle the orphaned run before the durable Stop sweep sees its marker.
+    await finishRun(harness.fixture, "failed");
+    await expect(confirmOrphanedRunStopped(owner, projectScopeId, chatId, runId)).resolves.toBe(false);
+    await expect(confirmOrphanedRunStopped({ type: "personal", ownerId: actors.editor }, scopeId, chatId, runId))
+      .resolves.toBe(false);
+    expect(stopRuntime).not.toHaveBeenCalled();
+    expect(await restarted.recoverPending()).toEqual({ completed: 0, pending: 1 });
+    expect(stopRuntime).toHaveBeenCalledWith({ runtimeHandle });
+    await expect(harness.chatScope.assertPersonalExecutionAllowed(owner, chatId))
+      .rejects.toMatchObject({ status: 503 });
+    expect(await restarted.recoverPending()).toEqual({ completed: 1, pending: 0 });
+    expect(stopRuntime).toHaveBeenCalledTimes(2);
+    await expect(harness.chatScope.assertPersonalExecutionAllowed(owner, chatId)).resolves.toBeUndefined();
   });
 
   it("does not finalize while a run is still active even if the cancel call returned", async () => {

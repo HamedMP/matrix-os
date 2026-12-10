@@ -87,9 +87,12 @@ export interface ChatScopeStopResult {
 }
 
 /** The stored operation result: the receipt plus the generation whose shared work the drain fences. */
-const StoredStopSchema = z.object({
+export const StoredStopSchema = z.object({
   receipt: CollaborationScopeStopReceiptSchema,
   fencedGeneration: z.number().int().positive(),
+  pendingRuns: z.array(z.object({
+    chatId: z.string().max(200), runId: z.string().max(200),
+  }).strict()).max(100).optional(),
 }).strict();
 
 const ACTIVE_RUN_STATES = ["accepted", "running", "waiting_for_approval", "waiting_for_input"] as const;
@@ -258,7 +261,8 @@ export class ChatScopeStopRepository {
     // Already-running shared work of the old generation is cancelled and drained after commit by the
     // durable drain (never an external call under these locks). While its marker is accepted, the
     // execution guard refuses private owner runs on this Chat and the share path refuses to re-share it.
-    const drainPending = (await findRunningSharedWork(trx, scope.id)).length > 0;
+    const runningWork = await findRunningSharedWork(trx, scope.id);
+    const drainPending = runningWork.length > 0;
 
     // The Chat itself stays: same lifecycle and history. Clearing the binding ends the
     // discussion-only fence, so the owner's runs take the private path again once nothing is draining.
@@ -351,7 +355,9 @@ export class ChatScopeStopRepository {
       operation_kind: OPERATION_KIND,
       payload_hash: input.payloadHash,
       status: drainPending ? "accepted" : "completed",
-      result_ref: jsonb(StoredStopSchema.parse({ receipt, fencedGeneration: Number(scope.authority_generation) })),
+      result_ref: jsonb(StoredStopSchema.parse({ receipt, fencedGeneration: Number(scope.authority_generation),
+        pendingRuns: runningWork.flatMap(work => work.runId ? [{ chatId: work.chatId, runId: work.runId }] : []),
+      })),
       expected_revision: input.expectedRevision,
       accepted_auth_epoch: Number(scope.auth_epoch),
       created_at: now,

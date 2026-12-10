@@ -56,6 +56,7 @@ import type { FundedAdmissionQueue } from "../funded-ai/admission-queue.js";
 import { createSandboxReadinessProbe, type SandboxReadinessProbe } from "./sandbox-readiness.js";
 import type { ReadinessSubject } from "./readiness-evaluator.js";
 import { createScopeRuntimeChatProviderAdapter } from "./scope-runtime-chat-adapter.js";
+import { createSharedChatStopRecovery } from "./shared-chat-stop-recovery.js";
 import { createHash } from "node:crypto";
 import { isAbsolute, join, relative, sep } from "node:path";
 import type { CanonicalChatExecutionRootRef, CollaborationRunInterruptionReason } from "@matrix-os/contracts";
@@ -619,6 +620,7 @@ export async function createSharedAiRuntime(options: {
     executionGeneration,
     eligibility,
     chatExecutionAdapter,
+    confirmOrphanedRunStopped: createSharedChatStopRecovery({ db: options.db, repository: options.repository, client }),
     /** S07: bound by the shared adapters, read by the revocation enforcer on lease loss. */
     sandboxRuntimes,
     /**

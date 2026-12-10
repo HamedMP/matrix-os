@@ -898,6 +898,8 @@ async function createPreparedGatewayCollaboration(options: {
           if (!sharedAiOrchestrator) throw new Error("Shared execution orchestrator unavailable");
           await sharedAiOrchestrator.cancelSharedRun(...args);
         },
+        confirmOrphanedRunStopped: async (...args) => sharedAiRuntime?.available === true
+          && await sharedAiRuntime.confirmOrphanedRunStopped(...args),
         reconcileOwnerRuns: async (owner) => sharedAiOrchestrator?.reconcileActiveRuns(owner),
         startTimer: options.startTimers !== false,
       });
