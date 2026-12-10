@@ -125,14 +125,16 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
       const denied = await authorizeOsBrowser(c);
       if (denied) return denied;
     } else {
+      const appsDir = join(homePath, "apps");
+      const result = await loadManifest(appsDir, slug);
       // A Store install or update that is not settled may still be taken back: it does not open.
-      // Asked before the manifest is looked up: an update has the previous app in Trash before
-      // the new one is published, and the app is being updated then, not missing.
+      // Asked once the manifest lookup has answered and before that answer is used: an update
+      // has the previous app in Trash before the new one is published, so a lookup that found
+      // nothing (or the new release) while a checkpoint is there met an app that is being
+      // updated, not a missing one. Asked earlier, an update that began during the lookup was 404.
       if (await isPublicationPending(homePath, slug)) {
         return c.json({ error: PUBLICATION_PENDING }, 409);
       }
-      const appsDir = join(homePath, "apps");
-      const result = await loadManifest(appsDir, slug);
       if (!result.ok) {
         if (result.error.code === "not_found") return c.json({ error: "not found" }, 404);
         return c.json({ error: "internal" }, 500);
@@ -190,13 +192,13 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
       const denied = await authorizeOsBrowser(c);
       if (denied) return denied;
     } else {
-      // The same settlement gate as a browser session, asked first for the same reason: a native
-      // launch opens nothing either.
+      const appsDir = join(homePath, "apps");
+      const result = await loadManifest(appsDir, slug);
+      // The same settlement gate as a browser session, asked at the same point for the same
+      // reason: a native launch opens nothing either.
       if (await isPublicationPending(homePath, slug)) {
         return c.json({ error: PUBLICATION_PENDING }, 409);
       }
-      const appsDir = join(homePath, "apps");
-      const result = await loadManifest(appsDir, slug);
       if (!result.ok) {
         if (result.error.code === "not_found") return c.json({ error: "not found" }, 404);
         return c.json({ error: "internal" }, 500);

@@ -98,6 +98,32 @@ async function takeUpdateBack(): Promise<void> {
   invalidateManifestCache();
 }
 
+describe.skipIf(process.platform !== "linux")("an app opened at the moment its update begins", () => {
+  // Outcome: the window is told the app is still being updated (and tries again), not that the
+  // app is gone. Fault (ENG-764 Codex r12, round-10 P1-1 partial): the session routes asked for
+  // the checkpoint once, before the manifest lookup. An update that began during the lookup had
+  // the previous app in Trash by the time the lookup looked, and the answer was 404.
+  it.each(["session", "session-token"])("answers publication_pending from %s when the previous app left during the lookup", async route => {
+    const app = runtime();
+    hooks.beforeManifest = async () => {
+      await writeInstallCheckpoint(homePath, CHECKPOINT);
+      await rename(join(homePath, "apps/garden"), join(root, "old"));
+      invalidateManifestCache();
+    };
+
+    const response = await app.request(`/api/apps/garden/${route}`, { method: "POST", body: "{}" });
+
+    expect({ status: response.status, body: await response.json(), cookie: response.headers.get("set-cookie") }).toEqual({ status: 409, body: { error: "publication_pending" }, cookie: null });
+  });
+
+  it("still answers not found for an app that is not on the computer and has no checkpoint", async () => {
+    await rm(join(homePath, "apps/garden"), { recursive: true });
+    invalidateManifestCache();
+
+    expect((await runtime().request("/api/apps/garden/session", { method: "POST", body: "{}" })).status).toBe(404);
+  });
+});
+
 describe.skipIf(process.platform !== "linux")("a document request that an update overtakes", () => {
   // Fault (ENG-764 Codex r12 P1-2): the pending check ran once, before the request's filesystem
   // reads. An update that renamed its release into place during those reads was served, with its
