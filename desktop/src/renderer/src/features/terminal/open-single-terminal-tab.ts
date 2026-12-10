@@ -1,6 +1,7 @@
 import { toast } from "sonner";
 import { invoke } from "../../lib/operator";
 import { localSessionName } from "../terminal-window/use-local-terminals";
+import type { LocalTerminalAgent } from "../../../../shared/local-terminals";
 import { useConnection } from "../../stores/connection";
 import { useShellSessions } from "../../stores/shell-sessions";
 import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../../stores/runtime-generation";
@@ -50,11 +51,16 @@ export async function openSingleTerminalTab(options: OpenTerminalOptions = {}): 
  * back to the Matrix computer; a failed start says so and offers Try again on the same machine.
  * Resolves true when a tab opened.
  */
-export async function openLocalTerminalTab(machine?: string, options: OpenTerminalOptions = {}): Promise<boolean> {
+/** Tab titles for an agent started on This computer (Figma 25.1's names). */
+const LOCAL_AGENT_TITLES: Record<LocalTerminalAgent, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode", pi: "Pi" };
+
+/** `agent` starts that coding agent instead of a shell (25.1 chooser); not with `machine`. */
+export async function openLocalTerminalTab(machine?: string, options: OpenTerminalOptions & { agent?: LocalTerminalAgent } = {}): Promise<boolean> {
+  const agent = machine ? undefined : options.agent;
   try {
-    const result = await invoke("local-terminal:create", { cols: 100, rows: 30, ...(machine ? { machine } : {}) });
+    const result = await invoke("local-terminal:create", { cols: 100, rows: 30, ...(machine ? { machine } : {}), ...(agent ? { agent } : {}) });
     if (result.status === "ready") {
-      openTerminalTab({ kind: "terminal", title: machine ?? "Terminal", sessionName: localSessionName(result.id) }, options);
+      openTerminalTab({ kind: "terminal", title: machine ?? (agent ? LOCAL_AGENT_TITLES[agent] : "Terminal"), sessionName: localSessionName(result.id) }, options);
       return true;
     }
   } catch (error: unknown) {
