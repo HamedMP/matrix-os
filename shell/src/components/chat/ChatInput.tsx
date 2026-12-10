@@ -16,6 +16,7 @@ import {
   ChatPromptInput,
   ChatSteerQueueSwitch,
   CHAT_QUEUE_PLACEHOLDER,
+  QUEUED_EDIT_PLACEHOLDER,
   useChatFollowUpMode,
   useChatComposerFocusRequest,
   ChatSpeechInputButton,
@@ -73,6 +74,7 @@ export function ChatInput({
   toolbarControls,
   queue,
   studio,
+  editingQueuedTurnId,
 }: {
   composer: ChatComposerDraft;
   slashInstance?: CanonicalProviderInstanceDescriptor;
@@ -111,6 +113,8 @@ export function ChatInput({
   toolbarControls?: React.ReactNode;
   /** Queued turns, attached above the prompt card. */
   queue?: React.ReactNode;
+  /** The queued turn this draft edits (the queued row's Edit): a send saves it in place instead of queueing anew. */
+  editingQueuedTurnId?: string;
   /** Studio v2 composer (Figma 3b.2): attach and @ on the left, mic after the model, context row below. */
   studio?: WebStudioComposer;
 }) {
@@ -134,9 +138,12 @@ export function ChatInput({
   const referenceCount = resources.length + projectSkillDraft.paths.length;
   // Studio queues any follow-up behind an active run (Figma 5.12, as on Electron Desktop); the shipped composer
   // queues only @-referenced drafts.
-  const queueWhileRunning = Boolean(studio) && !setupAnswer && Boolean(activeRunId);
+  // Editing a queued turn (as on Electron Desktop) saves it in place: no Steer/Queue choice meanwhile, but the edit
+  // can be saved while the run is still going.
+  const editingQueued = !setupAnswer && Boolean(editingQueuedTurnId);
+  const queueWhileRunning = Boolean(studio) && !setupAnswer && Boolean(activeRunId) && !editingQueued;
   const mayQueue = !setupAnswer && (referenceCount > 0 || queueWhileRunning);
-  const steerAvailable = Boolean(studio?.steerAvailable);
+  const steerAvailable = Boolean(studio?.steerAvailable) && !editingQueued;
   // What ↵ does while a run is active (Queue by default; Steer now when picked); ⌘↵ always steers. The round action
   // stays Stop during the run (Figma 5.12), so there is no Send button to retarget.
   const followUpMode = useChatFollowUpMode({ running: queueWhileRunning, steerAvailable });
@@ -187,7 +194,7 @@ export function ChatInput({
   const speechBusy = speech.phase === "requesting_permission" || speech.phase === "recording" || speech.phase === "transcribing" || Boolean(dictation?.active);
   const contextEnabled = driveContextEnabled && !botContext;
   const blockedDriveContext = !setupAnswer && resources.some(resource => resource.kind === "organization_drive") && !contextEnabled;
-  const canSend = (setupAnswer || !failedSend) && (!botRequiresFullAccess || permission.confirmed) && !blockedDriveContext && !speechBusy && !matrixAttachment.pending && canSendChatInput({ connected, sending, busy, references: setupAnswer ? 0 : referenceCount, text: input, attachments: setupAnswer ? 0 : attachments.length, queueWhileBusy: queueWhileRunning });
+  const canSend = (setupAnswer || !failedSend) && (!botRequiresFullAccess || permission.confirmed) && !blockedDriveContext && !speechBusy && !matrixAttachment.pending && canSendChatInput({ connected, sending, busy, references: setupAnswer ? 0 : referenceCount, text: input, attachments: setupAnswer ? 0 : attachments.length, queueWhileBusy: queueWhileRunning || editingQueued });
   const canRetry = !setupAnswer && failedSend && !speechBusy && !matrixAttachment.pending
     && permissionMode === failedSend.permissionMode
     && (attachmentsEnabled || !failedSend.files.length)
@@ -292,6 +299,7 @@ export function ChatInput({
       resources, clientRequestId: composer.requestId || randomUUID(), permissionMode: permission.permissionMode,
       ...(projectSkillProjectId ? { projectSkillProjectId } : {}),
       ...(steer ? { steerActiveRun: true } : {}),
+      ...(editingQueued && editingQueuedTurnId ? { editQueuedTurnId: editingQueuedTurnId } : {}),
     };
     let retry: FailedChatSend | undefined;
     const settleSubmission = () => {
@@ -357,7 +365,8 @@ export function ChatInput({
     } finally { setSending(false); }
   };
 
-  const editorPlaceholder = queueWhileRunning && connected ? CHAT_QUEUE_PLACEHOLDER
+  const editorPlaceholder = editingQueued ? QUEUED_EDIT_PLACEHOLDER
+    : queueWhileRunning && connected ? CHAT_QUEUE_PLACEHOLDER
     : studio && !setupAnswer ? STUDIO_CHAT_PLACEHOLDER
     : connected || setupAnswer ? placeholder : chatInputPlaceholder({ transcribing: false, recording: false, connected, unavailable: unavailablePlaceholder });
   const startMention = () => {

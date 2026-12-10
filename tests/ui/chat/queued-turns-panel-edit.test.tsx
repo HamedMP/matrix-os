@@ -56,7 +56,15 @@ it("hides Edit at rest and reveals it on row hover or keyboard focus within the 
   expect(edit).toHaveFocus();
 });
 
-it("leaves Edit out for a host without an edit flow (Web), keeping handle-less rows to label, Steer now and ×", () => {
+// Fault: an edited turn (references kept ahead of its text) was labelled by its reference, not its text.
+it("labels a turn by its text even when a reference comes first", () => {
+  const edited = { ...turn("q1", "ignored", 1), parts: [{ type: "resource_reference", resource: { kind: "file", id: "file_notes", label: "notes.md" } }, { type: "text", text: "Rewritten request" }] } as unknown as CanonicalChatQueuedTurn;
+  render(<QueuedTurnsPanel turns={[edited]} canSteer onSteer={vi.fn()} onCancel={vi.fn()} />);
+  expect(screen.getByText("Rewritten request")).toBeInTheDocument();
+  expect(screen.queryByText("notes.md")).toBeNull();
+});
+
+it("leaves Edit out for a host without an edit flow, keeping handle-less rows to label, Steer now and ×", () => {
   render(<QueuedTurnsPanel turns={[turn("q1", "Also update the docs page", 1)]} canSteer canEdit={false} onSteer={vi.fn()} onCancel={vi.fn()} />);
   expect(within(row("Also update the docs page")).getAllByRole("button").map((button) => button.getAttribute("aria-label")))
     .toEqual(["Steer Also update the docs page", "Cancel Also update the docs page"]);

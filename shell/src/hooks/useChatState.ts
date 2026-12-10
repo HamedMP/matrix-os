@@ -65,6 +65,8 @@ export interface ChatState {
   steerQueuedTurn?: (id: string) => Promise<boolean>;
   /** The active run accepts queued turns as same-run steering. */
   canSteerQueuedTurns?: boolean;
+  /** `submitMessage` honours `editQueuedTurnId` (canonical Chat), so queued rows can offer Edit. */
+  canEditQueuedTurns?: boolean;
   /** The open Chat's project, or the project a new Chat will be created in. */
   chatProjectId?: string;
   /** Verified active/latest-run scope; unavailable must never fall back to main. */
@@ -156,6 +158,8 @@ export interface ChatSubmitOptions {
    * same-run steering. If steering is refused the turn stays queued.
    */
   steerActiveRun?: boolean;
+  /** The queued row's Edit: save this send as the queued turn's new text instead of a new turn (parity with Electron). */
+  editQueuedTurnId?: string;
 }
 
 export function useChatState(): ChatState {

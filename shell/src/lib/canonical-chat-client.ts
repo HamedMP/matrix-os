@@ -8,6 +8,8 @@ import { CanonicalUpdateChatReadStateRequestSchema, type CanonicalUpdateChatRead
 import { createChatAgentClient, filePreviewContentUrl, type ChatAgentClient } from "@matrix-os/ui";
 import { botRoutineOriginReadAccept, chatFollowUpSuggestionsUrl, chatEventVersionUrl, chatFundingVersionUrl, chatMessageVersionUrl, chatReadStateVersionUrl } from "@matrix-os/contracts";
 import {
+  CanonicalChatQueueUpdateResponseSchema, CanonicalUpdateQueuedChatTurnRequestSchema,
+  type CanonicalChatQueueUpdateResponse, type CanonicalUpdateQueuedChatTurnRequest,
   CanonicalChatQueueAdmissionResponseSchema, CanonicalChatQueueCancellationResponseSchema,
   CanonicalQueueChatTurnRequestSchema, CanonicalCancelQueuedChatTurnRequestSchema, CanonicalChatQueuedTurnIdSchema,
   type CanonicalChatQueueAdmissionResponse, type CanonicalChatQueueCancellationResponse, type CanonicalCancelQueuedChatTurnRequest,
@@ -89,6 +91,8 @@ export interface CanonicalShellChatClient {
   admitTurn(chatId: string, input: CanonicalCreateChatTurnRequest): Promise<CanonicalChatClientAdmission>;
   queueTurn(chatId: string, input: CanonicalCreateChatTurnRequest): Promise<CanonicalChatQueueAdmissionResponse>;
   cancelQueuedTurn(chatId: string, queuedTurnId: string, input: CanonicalCancelQueuedChatTurnRequest): Promise<CanonicalChatQueueCancellationResponse>;
+  /** Replaces a queued turn's parts in place (the queued row's Edit), on the route Electron Desktop uses. */
+  updateQueuedTurn(chatId: string, queuedTurnId: string, input: CanonicalUpdateQueuedChatTurnRequest): Promise<CanonicalChatQueueUpdateResponse>;
   /** Moves a queued turn into the active run when it reports same-run steering. */
   steerQueuedTurn(chatId: string, runId: string, queuedTurnId: string, input: CanonicalSteerQueuedChatTurnRequest): Promise<CanonicalChatRunSteeringResponse>;
   cancelRun(chatId: string, runId: string, clientRequestId: string): Promise<CanonicalChatRunCancellationResponse>;
@@ -418,6 +422,14 @@ export function createCanonicalShellChatClient(options: {
       const body = CanonicalCancelQueuedChatTurnRequestSchema.parse(input);
       return CanonicalChatQueueCancellationResponseSchema.parse(await request(`/api/chats/${encodeURIComponent(id)}/queued-turns/${encodeURIComponent(queueId)}`, {
         method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      }));
+    },
+    async updateQueuedTurn(chatId, queuedTurnId, input) {
+      const id = CanonicalChatIdSchema.parse(chatId);
+      const queueId = CanonicalChatQueuedTurnIdSchema.parse(queuedTurnId);
+      const body = CanonicalUpdateQueuedChatTurnRequestSchema.parse(input);
+      return CanonicalChatQueueUpdateResponseSchema.parse(await request(`/api/chats/${encodeURIComponent(id)}/queued-turns/${encodeURIComponent(queueId)}`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
       }));
     },
     async steerQueuedTurn(chatId, runId, queuedTurnId, input) {

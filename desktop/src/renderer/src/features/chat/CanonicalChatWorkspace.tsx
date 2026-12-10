@@ -11,6 +11,7 @@ import { useChatSubmissionError } from "./use-chat-submission-error";
 import { BrowserPermissionReviewProvider, BrowserPermissionReminder, canonicalChatRunHarnessLabel } from "@matrix-os/ui";
 import { canonicalChatExecutionControls, canonicalChatFollowUp } from "@matrix-os/contracts";
 import { chatAttachmentComposerPolicy, planAwaitingApproval, subscribeToChatMemoryRemembered, useChatComposerFocusRequest, useChatMemoryRememberedTick, type ChatMemoryRememberedSubscribe } from "@matrix-os/ui";
+import { QUEUED_EDIT_PLACEHOLDER, queuedTurnEditParts, queuedTurnEditText, queuedTurnStillQueued } from "@matrix-os/ui";
 import { openChatProviderSettings } from "./open-chat-provider-settings";
 import { openProviderSettings } from "../settings/open-provider-settings";
 import { useProviderPreferences } from "../settings/provider-preferences";
@@ -572,9 +573,7 @@ function CanonicalChatWorkspaceContent({
 
   useEffect(() => {
     if (!editingQueuedTurn || !controller.detail) return;
-    const editStillExists = controller.detail.record.chat.id === editingQueuedTurn.chatId
-      && queuedTurns.some((turn) => turn.id === editingQueuedTurn.id);
-    if (!editStillExists) setEditingQueuedTurn(null);
+    if (!queuedTurnStillQueued(editingQueuedTurn, controller.detail.record.chat.id, queuedTurns)) setEditingQueuedTurn(null);
   }, [controller.detail, editingQueuedTurn, queuedTurns]);
   const loadChatImage = useCallback((src: string) => {
     if (!api) return Promise.reject(new Error("ChatUnavailable"));
@@ -925,12 +924,7 @@ function CanonicalChatWorkspaceContent({
     try {
       const parts = await resolveSubmissionParts(submission, isCurrentSubmission);
       if (!parts || !isCurrentSubmission()) return;
-      const updatedParts = editingQueuedTurn
-        ? [
-            ...editingQueuedTurn.parts.filter((part) => part.type !== "text"),
-            ...parts,
-          ]
-        : parts;
+      const updatedParts = editingQueuedTurn ? queuedTurnEditParts(editingQueuedTurn, parts) : parts;
       const input = {
         parts: directBotId ? botSubmissionParts(updatedParts, botExecution.consentResources) : updatedParts,
         selection: { instanceId: selection.instanceId, model: selection.model, ...(selection.options.length ? { options: selection.options } : {}) },
@@ -1027,13 +1021,10 @@ function CanonicalChatWorkspaceContent({
     if (botIdentityUnknown || queuePendingAction || composerAction || uploadingAttachments || composerHasInput) return;
     const queuedTurn = queuedTurns.find((turn) => turn.id === queuedTurnId);
     if (!queuedTurn) return;
-    const text = queuedTurn.parts
-      .flatMap((part) => part.type === "text" ? [part.text] : [])
-      .join("\n");
     setEditingQueuedTurn(queuedTurn);
     setReferenceTokens([]);
     attachments.clear();
-    setDraft(text);
+    setDraft(queuedTurnEditText(queuedTurn));
   };
 
   const openNewChatDraft = (draftPatch?: Parameters<typeof prepareNewChatDraft>[0]) => {
@@ -1172,7 +1163,7 @@ function CanonicalChatWorkspaceContent({
         focusRequestId={active ? composerFocusRequestId + localComposerFocusRequestId + replyFocusRequestId : 0}
         autoFocus={projectSetup.introduction}
         placeholder={projectSetup.placeholder ?? (editingQueuedTurn
-          ? "Edit queued message…"
+          ? QUEUED_EDIT_PLACEHOLDER
           : globalView === "conversation" ? "Reply to chat…" : "How can I help you today?")}
         ariaLabel={globalView === "conversation" ? "Reply to chat" : "Start a chat"}
         studioBranch={globalView === "draft" && draftProjectId ? projects.find((project) => project.id === draftProjectId || project.slug === draftProjectId)?.defaultBranch : undefined}

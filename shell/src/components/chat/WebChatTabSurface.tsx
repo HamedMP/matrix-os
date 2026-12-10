@@ -31,7 +31,7 @@ function chatAppProps(chat: ChatState): Omit<ChatAppProps, "active" | "visible" 
     navigationFresh: chat.navigationFresh, navigationClassifications: chat.navigationClassifications,
     botEventRevision: chat.botEventRevision, routineOriginChat: chat.routineOriginChat, routineOriginEvents: chat.routineOriginEvents,
     queuedTurns: chat.queuedTurns, onCancelQueuedTurn: chat.cancelQueuedTurn, onSteerQueuedTurn: chat.steerQueuedTurn,
-    canSteerQueuedTurns: chat.canSteerQueuedTurns, chatProjectId: chat.chatProjectId, chatFileScope: chat.chatFileScope,
+    canSteerQueuedTurns: chat.canSteerQueuedTurns, canEditQueuedTurns: chat.canEditQueuedTurns, chatProjectId: chat.chatProjectId, chatFileScope: chat.chatFileScope,
     projectSkillRootAvailable: chat.projectSkillRootAvailable, onSetChatProject: chat.setChatProject,
     navigationTruncated: chat.navigationTruncated, chatChangeRevision: chat.chatChangeRevision,
     chatReadStateUpdates: chat.chatReadStateUpdates, chatRunStatusChange: chat.chatRunStatusChange,
