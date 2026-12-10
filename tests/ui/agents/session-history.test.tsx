@@ -60,6 +60,33 @@ describe("Session history (17.8)", () => {
     }
   });
 
+  it("announces the restore and leaves the current view alone if the dialog is dismissed", async () => {
+    const store = createAgentsFixtureStore();
+    try {
+      await waitFor(() => expect(store.getSnapshot().every((computer) => computer.nodesStatus === "ready")).toBe(true));
+      const releaseNotes = Object.values(store.getSnapshot()[1]!.nodes).find((node) => node.name === "release-notes")!;
+      const client = store.clientFor("this-mac")!;
+      await client.sessions.archive(releaseNotes.id, false);
+      const pending = Promise.withResolvers<typeof releaseNotes>();
+      vi.spyOn(client.sessions, "restore").mockReturnValue(pending.promise);
+      const onOpen = vi.fn();
+      const onClose = vi.fn();
+      const props = { store, onOpen, onClose };
+      const { rerender } = render(<SessionHistoryDialog {...props} open />);
+      fireEvent.click(await screen.findByRole("button", { name: "Restore release-notes" }));
+      const restoring = screen.queryByText("Restoring…");
+      fireEvent(screen.getByRole("dialog", { name: "Session history" }), new Event("cancel", { cancelable: true }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+      rerender(<SessionHistoryDialog {...props} open={false} />);
+      await act(async () => pending.resolve(releaseNotes));
+      expect(onOpen).not.toHaveBeenCalled();
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(restoring).not.toBeNull();
+    } finally {
+      store.stop();
+    }
+  });
+
   // Figma 17.8 subline. Fault detected: a failed session without an exit code read "exit ?".
   it("says project, computer and how the session ended", () => {
     expect(sessionDetail({ state: "failed", exitCode: null }, "QA Laptop", null)).toBe("QA Laptop · failed");
