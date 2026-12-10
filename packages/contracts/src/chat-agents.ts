@@ -5,6 +5,7 @@ import { canonicalBoundedText, canonicalSafeLabel } from "#canonical-chat-primit
 import { ChatAgentIdSchema } from "#chat-agent-context";
 import { ChatAgentRecipeSchema, StoredChatAgentRecipeSchema } from "#chat-agent-recipe";
 import { BotRecipeRefSchema } from "#bots/bot";
+import { BotSlackReviewPolicySchema } from "#bot-creation-draft";
 
 export const ChatAgentInputFieldsSchema = z.object({
   name: canonicalSafeLabel(80, 320),
@@ -22,11 +23,13 @@ export const UpdateChatAgentRequestSchema = ChatAgentInputFieldsSchema.partial()
   baseRevision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
   archived: z.boolean().optional(),
   recipe: ChatAgentRecipeSchema.nullable().optional(),
+  slackReviewPolicy: BotSlackReviewPolicySchema.optional(),
 }).strict().refine((value) => Object.keys(value).length > 1, { message: "An update is required" });
 export const ChatAgentFieldsSchema = ChatAgentInputFieldsSchema.safeExtend({
   recipe: StoredChatAgentRecipeSchema.optional(),
   /** Set by the server when a recipe bot is instantiated; clients never write it. */
   recipeRef: BotRecipeRefSchema.optional(),
+  slackReviewPolicy: BotSlackReviewPolicySchema.optional(),
 });
 export const ChatAgentSchema = ChatAgentFieldsSchema.extend({
   id: ChatAgentIdSchema,

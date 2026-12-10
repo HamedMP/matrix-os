@@ -29,6 +29,7 @@ import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { getGithubDeveloperStatus } from "../github-developer-status.js";
+import { createGithubDeveloperReviewClient } from "../bots/github-developer-review.js";
 import { createGithubDeveloperService } from "../bots/github-developer-service.js";
 import { createBotGithubDeveloperTools } from "../bots/github-developer-tools.js";
 import { parseIsolatedChatEnvelope } from "@matrix-os/contracts";
@@ -92,6 +93,8 @@ import { createBotConnections, type BotConnections } from "../bots/connections.j
 import type { BotContinuationAdmitter } from "../bots/continuations.js";
 import { createBotStateTransactions } from "../bots/events.js";
 import { createBotGrantService, type BotGrantService } from "../bots/grants-service.js";
+import { createBotResourceGrantService, type BotResourceGrantService } from "../bots/resource-grant-service.js";
+import { createBotResourceCandidates, resolveBotResourceGitHubReviewAccess } from "../bots/resource-grant-candidates.js";
 import { createBotIntegrationClient, type BotIntegrationTransport } from "../bots/integration-client.js";
 import { createBotIntegrationTools } from "../bots/integration-tools.js";
 import { createBotInteractionService, type BotInteractionService } from "../bots/interactions.js";
@@ -174,6 +177,7 @@ export interface BotServices extends RoutineOriginStartup {
   interactions: BotInteractionService;
   memory: BotMemoryService;
   grants: BotGrantService;
+  resourceGrants: BotResourceGrantService;
   botChats: BotChatLookup;
   tasks(ownerId: string, chatId: string): Promise<import("@matrix-os/contracts").BotTaskSummary[]>;
   /** Present only when the scope runtime can run bot workloads. */
@@ -274,8 +278,12 @@ export async function startBots(options: {
   const revalidateNativeSource = createBotSourceRevalidator({ lifetime: lifetime.signal, revalidateDefinition: (binding,executor) => procedures.revalidate(binding,executor),
     ...(chatgptPlanPeers ? { chatgptPlan: chatgptPlanPeers } : {}), ...(options.matrixOpenAi ? { matrixOpenAi: options.matrixOpenAi } : {}), ...(options.matrixAnthropic ? { matrixAnthropic: options.matrixAnthropic } : {}) });
   const revalidateSource:typeof revalidateNativeSource=async(binding,signal,executor)=>{if(!isManagedPiBinding(binding) && binding.requestClass==="background") await routines.assertBinding(binding,executor);await revalidateNativeSource(binding,signal,executor);};
+  const isActiveManagedAgent = async (ownerId: string, botId: string) => {
+    const agent = await options.agents.get({ type: "personal", ownerId }, botId);
+    return Boolean(agent?.recipeRef && !agent.archived);
+  };
   const providerConnections = createBotProviderConnections({ ...(chatgptPlanPeers ? { chatgptPlan: chatgptPlanPeers } : {}), db, ownerId: options.runtimeOwnerId ?? '', computerId: options.computerId ?? '',
-    agentExists: async (ownerId, botId) => { const agent = await options.agents.get({ type: 'personal', ownerId }, botId); return Boolean(agent?.recipeRef && !agent.archived); },
+    agentExists: isActiveManagedAgent,
     observeClaude: options.nativeProfileGuard && options.host?.available ? createClaudeTaskObserver({ homePath: options.homePath, providers: options.providers })
       : async () => ({ available: false, reason: 'unsupported_runtime' }),
   });
@@ -329,6 +337,24 @@ export async function startBots(options: {
   startupCleanup.push(stopConnections);
   const memory = createBotMemoryService({ transact });
   const grants = createBotGrantService({ transact });
+  const githubDeveloperStatus = (signal: AbortSignal) => getGithubDeveloperStatus({ homePath: options.homePath,
+    runCommand: (command, args, commandOptions) => promisify(execFile)(command, args, { ...commandOptions,
+      encoding: "utf8", killSignal: "SIGKILL", signal: AbortSignal.any([signal, lifetime.signal, AbortSignal.timeout(commandOptions.timeout)]) }) });
+  const githubReviewAccess = resolveBotResourceGitHubReviewAccess({
+    env: process.env,
+    identity: { ownerId: options.runtimeOwnerId, computerId: options.computerId, runtime: options.routineActionPlatform },
+    legacyClient: options.integrations ? integrationClient : undefined,
+    createPreviewClient: ({ ownerId, repository }) => createGithubDeveloperReviewClient({
+      homePath: options.homePath, ownerId, repository,
+      async status(signal) {
+        const status = await githubDeveloperStatus(signal);
+        return { user: status.user, ready: status.authenticated && status.gitProtocol === "ssh" && status.sshStatus === "verified" };
+      },
+    }),
+  });
+  const resourceGrants = createBotResourceGrantService({ transact, now, isActiveManagedAgent, providers: createBotResourceCandidates({
+    ...githubReviewAccess, runtimeOwnerId: options.runtimeOwnerId,
+  }) });
   const stopSweep = startBotInteractionSweeper({ intervalMs: INTERACTION_SWEEP_MS, expire: () => interactions.expireAllDue() });
   startupCleanup.push(stopSweep);
   const botChats = createCustomBotChats({ chats: options.repository, agents: options.agents });
@@ -347,7 +373,7 @@ export async function startBots(options: {
   routineOriginRuntime.routineOrigin?.start();
     return {
       ...routineOriginRuntime,
-      recipes, instantiation, recovery, interactions, memory, grants, authority, botChats, tasks, routineDestination, startConnectionReconciler, providerConnections, chatgptPlanPeers, routines,
+      recipes, instantiation, recovery, interactions, memory, grants, resourceGrants, authority, botChats, tasks, routineDestination, startConnectionReconciler, providerConnections, chatgptPlanPeers, routines,
       async close() {
         await routineOriginRuntime.routineOrigin?.close();
         await routines.stop();
@@ -466,9 +492,7 @@ export async function startBots(options: {
     ...(options.sharedBrowser ? { sharedBrowser: options.sharedBrowser } : {}),
     ...(integrationClient ? { integrations: integrationClient } : {}),
     ...(options.managedMcp ? { mcp: options.managedMcp.client, approvals: options.managedMcp.approvals } : {}) });
-  const githubDeveloperService = createGithubDeveloperService({ homePath: options.homePath, status: signal => getGithubDeveloperStatus({ homePath: options.homePath,
-      runCommand: (command, args, commandOptions) => promisify(execFile)(command, args, { ...commandOptions,
-        encoding: "utf8", killSignal: "SIGKILL", signal: AbortSignal.any([signal, lifetime.signal, AbortSignal.timeout(commandOptions.timeout)]) }) }) });
+  const githubDeveloperService = createGithubDeveloperService({ homePath: options.homePath, status: githubDeveloperStatus });
   const githubDeveloper = createBotGithubDeveloperTools({ transact, now: options.now, service: githubDeveloperService,
     authorizeManaged: (binding, request, plan, signal) => ownerTools.authorizeGithub(binding, request, plan, signal),
   });
@@ -617,6 +641,7 @@ export async function startBots(options: {
     interactions,
     memory,
     grants,
+    resourceGrants,
     authority,
     providerConnections,
     chatgptPlanPeers,

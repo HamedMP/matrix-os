@@ -65,10 +65,18 @@ describe.skipIf(!v9PgEnabled)("released v9 and unpublished routine migration ide
     `.execute(db)).rows;
 
     expect(await chatIndexes()).toEqual([]);
-    await expect(bootstrapBotDatabase(db)).resolves.toEqual({ applied: [18] });
+    await expect(bootstrapBotDatabase(db, BOT_MIGRATIONS.slice(0, 18))).resolves.toEqual({ applied: [18] });
     expect(await chatIndexes()).toEqual([{
       access_method: "btree", chat_key: "chat_id", owner_key: "owner_id", bot_key: "bot_id", includes_removed: true,
     }]);
+    expect(await db.selectFrom("bot_schema_migrations").select(["version", "name"]).where("version", "=", 18).execute())
+      .toEqual([{ version: 18, name: "bot_chat_binding_history_index" }]);
+
+    const laterMigrations = BOT_MIGRATIONS.slice(18).map(({ version, name }) => ({ version, name }));
+    await expect(bootstrapBotDatabase(db)).resolves.toEqual({ applied: laterMigrations.map(({ version }) => version) });
+    expect(await db.selectFrom("bot_schema_migrations").select(["version", "name"]).where("version", ">", 18).orderBy("version").execute())
+      .toEqual(laterMigrations);
+
     expect(await fixture.snapshot()).toEqual(before);
     expect(await db.selectFrom("bot_schema_migrations").selectAll().where("version", "<=", 17).orderBy("version").execute())
       .toEqual(history);
