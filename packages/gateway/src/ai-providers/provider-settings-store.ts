@@ -400,7 +400,7 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
       // Start optional Settings collectors while configuration is read. A pending
       // probe contributes no metadata to this response and can serve the next one.
       const nativeReads = options.includeNativeAccountMetadata && attempt === 0
-        ? this.#prepareNativeAccounts({ generation, options, drivers: captured.canonical.drivers,
+        ? this.#prepareNativeAccounts({ generation, now: this.#now, options, drivers: captured.canonical.drivers,
           codex: this.#nativeAccountMetadata, claude: this.#claudeAccountMetadata }) : undefined;
       let claudeReadPending = false;
       let config = await this.#serialize(async () => generation === this.#mutationGeneration
@@ -491,7 +491,10 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
                 const saved = await readSavedProviderSettingsConfiguration(this.configurationPath);
                 return repaired.generation === this.#mutationGeneration && saved?.revision === recovered.revision;
               });
-              if (acceptedRepair) return enriched;
+              if (acceptedRepair) {
+                if (metadata.authMethod === "terminal") nativeReads?.startCodexUsage?.();
+                return enriched;
+              }
               continue;
             }
           } catch (error) {
@@ -499,6 +502,7 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
             throw error;
           }
         }
+        if (metadata?.authMethod === "terminal") nativeReads?.startCodexUsage?.();
         return markCodexCatalogObservation(snapshot, config, nativeObservationState);
       }
     }
