@@ -854,7 +854,7 @@ export async function createGateway(config: GatewayConfig) {
     homePath,
     terminalOwnerIds: terminalRuntimeOwnerIds,
     runtimeSlot: process.env.MATRIX_RUNTIME_SLOT?.trim() || "primary",
-    resolveFolderProject: codingAgentProjectManager.ensureFolderProject,
+    folderProjects: codingAgentProjectManager,
     projectAdmission: createTerminalWorkspaceProjectAdmission({
       runtime: terminalWorkspaceRuntime,
       terminalOwnerIds: terminalRuntimeOwnerIds,

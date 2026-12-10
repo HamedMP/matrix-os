@@ -42,8 +42,9 @@ describe("terminal workspace gateway routes", () => {
     const agentFacts = vi.fn(async () => ({
       entries: new Map(), fresh: true, folders: new Map([[`${workspace.id}:${id}`, folder]]),
     }));
+    const resolveFolderProject = vi.fn(async () => { throw new Error("Passive cwd must never register a folder"); });
     const mount = (preview = false) => new Hono().route("/api/terminal", createTerminalWorkspaceRoutes({
-      runtime, ...ownerOptions, status: { agentFacts },
+      runtime, ...ownerOptions, status: { agentFacts }, resolveFolderProject,
       ...(preview ? {
         getPrincipal: () => ({ userId: "user_viewer", source: "jwt" as const }),
         getPreviewTerminalOwner: () => "user_owner",
@@ -61,6 +62,7 @@ describe("terminal workspace gateway routes", () => {
 
     tab.incarnation = `ti_${"2".repeat(32)}`;
     expect(await read(mount(), true)).toEqual({ ...tab, currentFolder: null });
+    expect(resolveFolderProject).not.toHaveBeenCalled();
   });
 
   it("authorizes only exact terminal refs in the authenticated owner's runtime", async () => {

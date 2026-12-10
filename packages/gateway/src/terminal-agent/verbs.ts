@@ -30,7 +30,9 @@ const PASTE_CLOSE = "\x1b[201~";
 // sequence can be smuggled through a paste.
 const UNSAFE_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
 
-export type TerminalAgentVerbErrorCode = "not_found" | "finished" | "blocked" | "invalid_request" | "cancelled";
+export type TerminalAgentVerbErrorCode = "not_found" | "finished" | "blocked" | "invalid_request" | "cancelled" | "folder_project_limit";
+
+export const FOLDER_PROJECT_LIMIT_MESSAGE = "This computer has reached the folder project limit. Remove a folder project and retry.";
 
 export class TerminalAgentVerbError extends Error {
   constructor(readonly code: TerminalAgentVerbErrorCode) {
