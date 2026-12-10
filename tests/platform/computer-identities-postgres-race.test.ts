@@ -20,9 +20,16 @@ describe.skipIf(!url)("computer identity cap on real PostgreSQL (two connections
   beforeAll(async () => {
     admin = new Kysely<unknown>({ dialect: new PostgresDialect({ pool: new pg.Pool({ connectionString: url, max: 1 }) }) });
     await sql`CREATE SCHEMA ${sql.id(schema)}`.execute(admin);
+    // pg merges fields parsed from the URL over the config object, so the schema goes in the URL itself (replacing
+    // any options the supplied URL carries) and is checked on every connection before anything runs (WS-15).
+    const scoped = new URL(url!);
+    scoped.searchParams.set("options", `-c search_path=${schema}`);
     for (let i = 0; i < 2; i++) {
-      connections.push(new Kysely<ComputerIdentityDatabase>({ dialect: new PostgresDialect({
-        pool: new pg.Pool({ connectionString: url, max: 1, options: `-c search_path=${schema}` }) }) }));
+      connections.push(new Kysely<ComputerIdentityDatabase>({ dialect: new PostgresDialect({ pool: new pg.Pool({ connectionString: scoped.href, max: 1 }) }) }));
+    }
+    for (const db of connections) {
+      const current = (await sql<{ schema: string }>`SELECT current_schema() AS schema`.execute(db)).rows[0]?.schema;
+      if (current !== schema) throw new Error("race fixture is not isolated in its own schema");
     }
     await migrateComputerIdentities(connections[0]! as never);
   });
