@@ -11,6 +11,8 @@ import type { TerminalPaneAction } from "@matrix-os/contracts";
 
 const paneActions = new Map<string, (action: TerminalPaneAction) => void>();
 const flags = vi.hoisted(() => ({ terminalLooks: false }));
+const notify = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), info: vi.fn() }));
+vi.mock("sonner", async (importOriginal) => ({ ...(await importOriginal<object>()), toast: notify }));
 
 vi.mock("@desktop/renderer/src/features/studio/use-desktop-studio-flags", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -49,6 +51,7 @@ import { useTabs, type Tab } from "@desktop/renderer/src/stores/tabs";
 import { StudioTerminalPane } from "@desktop/renderer/src/features/studio/StudioTerminalPane";
 import { runStudioShortcut, useStudioTabsView } from "@desktop/renderer/src/features/studio/studio-actions";
 import { studioHost } from "@matrix-os/ui/studio";
+import { AppError } from "../../desktop/src/shared/app-error";
 
 const hex = (n: number) => n.toString(16).padStart(32, "0");
 const WS = `tws_${hex(1)}`;
@@ -94,7 +97,10 @@ beforeEach(() => {
   useShellSessions.setState({ sessions: [], create: create as never });
   useConnection.setState({ api: api as never });
   api.post.mockReset();
+  api.get.mockReset();
   api.patch.mockReset();
+  notify.mockClear();
+  notify.error.mockClear();
   vi.mocked(invoke).mockReset();
 });
 
@@ -156,8 +162,9 @@ describe("Studio terminal panes", () => {
     const right = { name: side, workspaceId: WS, tabId: `tt_${hex(2)}`, revision: 3, workspaceRevision: 7,
       incarnation: `ti_${hex(2)}`, cwd: "", themeOverrideId: "paper" } as ShellSessionSummary;
     useShellSessions.setState({ sessions: [right] });
-    api.patch.mockResolvedValue({ tab: { id: right.tabId, name: "Paper pane", cwd: "",
-      incarnation: right.incarnation, revision: 4, status: "running" } });
+    const resetTab = { id: right.tabId, name: "Paper pane", cwd: "", incarnation: right.incarnation, revision: 4, status: "running" };
+    api.patch.mockResolvedValue({ tab: resetTab });
+    api.get.mockResolvedValue({ workspaces: [{ id: WS, revision: 7, scope: "main", tabs: [resetTab] }] });
     render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
     act(() => useStudioPaneTrees.getState().requestBeside("tab-1", side));
     await waitFor(() => expect(terminals()).toHaveLength(2));
@@ -172,6 +179,30 @@ describe("Studio terminal panes", () => {
     expect(api.patch).toHaveBeenCalledExactlyOnceWith(`/api/terminal/workspaces/${WS}/tabs/${right.tabId}/ui-state`,
       { themeOverrideId: null, baseRevision: 3, expectedIncarnation: right.incarnation });
     await waitFor(() => expect(useShellSessions.getState().sessions[0]?.revision).toBe(4));
+  });
+
+  it("keeps the mounted Electron pane's chosen Paper look through a revision conflict", async () => {
+    flags.terminalLooks = true;
+    const right = { name: ORIGIN, workspaceId: WS, tabId: `tt_${hex(1)}`, revision: 3, workspaceRevision: 7,
+      incarnation: `ti_${hex(2)}`, cwd: "", themeOverrideId: "matrix-night" } as ShellSessionSummary;
+    useShellSessions.setState({ sessions: [right] });
+    const winningTab = { id: right.tabId, name: "Main", cwd: "", incarnation: right.incarnation, revision: 4, status: "running",
+      uiState: { themeOverrideId: "matrix-night" } };
+    api.patch.mockRejectedValue(new AppError("unknown", { httpStatus: 409 }));
+    api.get.mockResolvedValue({ workspaces: [{ id: WS, revision: 7, scope: "main", tabs: [winningTab] }] });
+    render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
+    const original = terminals()[0]!;
+    fireEvent.contextMenu(original);
+    fireEvent.keyDown(await screen.findByRole("menuitem", { name: "Theme" }), { key: "ArrowRight" });
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: "Paper" }));
+    expect(original).toHaveAttribute("data-pane-background", "#F4EFE4");
+    await waitFor(() => expect(notify).toHaveBeenCalledWith(
+      "Changed on another device", expect.objectContaining({ cancel: expect.objectContaining({ label: "Use theirs" }) }),
+    ));
+    expect(original).toHaveAttribute("data-pane-background", "#F4EFE4");
+    act(() => { notify.mock.calls[0]?.[1].cancel.onClick(); });
+    expect(original).not.toHaveAttribute("data-pane-background", "#F4EFE4");
+    expect(terminals()[0]).toBe(original);
   });
 
   // Figma 3b.1: once split, every pane carries its own header (title, status), and close hides that pane.

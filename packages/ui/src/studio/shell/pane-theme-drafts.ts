@@ -1,9 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
-import { writeStudioPaneTheme } from "@/lib/studio-terminal-host";
-import type { WebTerminalSession } from "./web-studio-terminals";
+import type { TerminalTabUiStatePatch } from "@matrix-os/contracts";
 
 interface ThemeDraft {
   incarnation: string;
@@ -12,13 +10,31 @@ interface ThemeDraft {
 
 const MAX_PENDING_THEMES = 64;
 
+interface PaneThemeSession {
+  name: string;
+  incarnation?: string;
+  revision?: number;
+  themeOverrideId?: string | null;
+}
+
+interface ThemeAction { label: string; onClick(): void }
+
+export interface PaneThemeNotices {
+  message(text: string, choices: { action: ThemeAction; cancel: ThemeAction }): void;
+  error(text: string, choices?: { action: ThemeAction }): void;
+}
+
+export type PaneThemeWriteOutcome = "saved" | "conflict" | "unavailable";
+
 /** Unconfirmed edits overlay snapshots for that pane incarnation until saved or explicitly resolved. */
-export function useWebPaneThemes(
-  sessions: WebTerminalSession[],
-  reload: () => Promise<{ data?: WebTerminalSession[]; isError: boolean }>,
+export function usePaneThemeDrafts<T extends PaneThemeSession>(
+  sessions: T[],
+  reload: () => Promise<{ data?: T[]; isError: boolean }>,
+  write: (ref: string, patch: TerminalTabUiStatePatch) => Promise<PaneThemeWriteOutcome>,
+  notices: PaneThemeNotices,
 ) {
   const active = useRef(new Map<string, ThemeDraft>());
-  const [drafts, setDrafts] = useState<ReadonlyMap<string, ThemeDraft>>(active.current);
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, ThemeDraft>>(() => new Map());
 
   useEffect(() => {
     const pending = active.current;
@@ -28,7 +44,7 @@ export function useWebPaneThemes(
   const savePaneTheme = useCallback(async (ref: string, incarnation: string, baseRevision: number, themeOverrideId: string | null): Promise<void> => {
     const pending = active.current;
     if (!pending.has(ref) && pending.size >= MAX_PENDING_THEMES) {
-      toast.error("Couldn't save the pane theme. Try again.");
+      notices.error("Couldn't save the pane theme. Try again.");
       return;
     }
     const draft: ThemeDraft = { incarnation, themeOverrideId };
@@ -41,7 +57,7 @@ export function useWebPaneThemes(
       setDrafts(new Map(pending));
     };
 
-    const result = await writeStudioPaneTheme(ref, { expectedIncarnation: incarnation, baseRevision, themeOverrideId });
+    const result = await write(ref, { expectedIncarnation: incarnation, baseRevision, themeOverrideId });
     if (!current()) return;
     const refreshed = await reload();
     if (!current()) return;
@@ -56,16 +72,16 @@ export function useWebPaneThemes(
     }
     if (result === "conflict" && !refreshed.isError && latest?.revision !== undefined) {
       const revision = latest.revision;
-      toast("Changed on another device", {
+      notices.message("Changed on another device", {
         action: { label: "Keep mine", onClick: () => { if (current()) void savePaneTheme(ref, incarnation, revision, themeOverrideId); } },
         cancel: { label: "Use theirs", onClick: clear },
       });
       return;
     }
-    toast.error("Couldn't save the pane theme. Try again.", {
+    notices.error("Couldn't save the pane theme. Try again.", {
       action: { label: "Retry", onClick: () => { if (current()) void savePaneTheme(ref, incarnation, latest?.revision ?? baseRevision, themeOverrideId); } },
     });
-  }, [reload]);
+  }, [reload, write, notices]);
 
   const presented = useMemo(() => drafts.size === 0 ? sessions : sessions.map((session) => {
     const draft = drafts.get(session.name);
