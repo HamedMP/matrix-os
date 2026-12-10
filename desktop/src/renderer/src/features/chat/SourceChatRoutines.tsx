@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import {
-  MasterChatSeesRow, RoutineOriginApprovals, routineApprovalPlacement, routineOriginChatEligible, useRoutineOrigin, type ChatAgentClient, type CanonicalChatEventConsumer,
+  ChatPlanModeNotice, MasterChatSeesRow, RoutineOriginApprovals, routineApprovalPlacement, routineOriginChatEligible, useRoutineOrigin, type ChatAgentClient, type CanonicalChatEventConsumer,
 } from "@matrix-os/ui";
 import type { CanonicalChatSummary } from "@matrix-os/contracts";
 import { routineOriginBrowserUrl } from "@matrix-os/ui/routine-origin";
@@ -19,13 +19,14 @@ async function openDesktopRoutineApproval(chatId: string, interactionId: string,
 }
 
 /** Place source approvals beside their turns. Native review still uses the owner browser. */
-export function SourceChatRoutines({ client, chat, ordinary, events, revision, identity, turns, callbacks, projectSetup }: {
+export function SourceChatRoutines({ client, chat, ordinary, events, revision, identity, turns, callbacks, projectSetup, showPlanMode }: {
   client?: ChatAgentClient;
   chat: CanonicalChatSummary;
   ordinary: boolean;
   events?: CanonicalChatEventConsumer;
   revision?: number;
   identity?: unknown;
+  showPlanMode?: boolean;
 } & Pick<ComponentProps<typeof ConversationTranscript>, "turns" | "callbacks" | "projectSetup">) {
   const eligible = routineOriginChatEligible({ chat, ordinary, fresh: true });
   // Eligibility invalidates private data, but is not a new owner/Computer
@@ -64,6 +65,7 @@ export function SourceChatRoutines({ client, chat, ordinary, events, revision, i
   const reviewInBrowser = (id: string) => void open(id);
   return <ConversationTranscript turns={turns} callbacks={callbacks} projectSetup={projectSetup}
     beforeTurns={<>
+      {showPlanMode && !projectSetup ? <ChatPlanModeNotice /> : null}
       {/* Figma 5.1: the global master chat's "Sees" row heads its thread (nothing for any other chat). */}
       <MasterChatSeesRow chatId={chat.id} />
       <RoutineOriginApprovals state={state} items={placement.earlier} notices={false} earlier onReviewInBrowser={reviewInBrowser} />

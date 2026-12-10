@@ -3,7 +3,7 @@ import { useState, type ComponentProps } from "react";
 import type { BrowserPermissionChoice, CanonicalChatApprovalDecision, CanonicalChatInputView, CanonicalSubmitChatInputRequest } from "@matrix-os/contracts";
 import { ChatRunContextSchema, supervisedToolApproval, supervisedToolRetryDraft } from "@matrix-os/contracts";
 import {
-  BrowserPermissionReminder, CanonicalChatInputForm, ChatApprovalDock, ChatApprovalDockProvider, ChatAttachments, ChatContextMenu, ChatContextReceipt, ChatPlanReply, ChatReplyMeta, PROJECT_SETUP_COLUMN_CLASS,
+  BrowserPermissionReminder, CanonicalChatInputForm, ChatApprovalDock, ChatApprovalDockProvider, ChatAttachments, ChatContextMenu, ChatContextReceipt, ChatPlanModeNotice, ChatPlanReply, ChatReplyMeta, PROJECT_SETUP_COLUMN_CLASS,
   PROJECT_SETUP_COMPOSER_CLASS, RoutineMessageMeta, RoutineOriginApprovals, RoutineReceipt, ScheduledMessageMeta, SupervisedToolApprovalBar,
   BotModelFailureNotice, MasterChatSeesRow, type BrowserPermissionClient, type ChatAgentDraftRequest, type routineApprovalPlacement, type useRoutineOrigin,
 } from "@matrix-os/ui";
@@ -92,6 +92,7 @@ export interface WebChatConversationColumnProps {
   replyMeta?: (messageId: string) => Pick<ComponentProps<typeof ChatReplyMeta>, "model" | "durationMs"> | null;
   /** Studio's Plan card (Figma 83.5) in place of the waiting Plan reply. */
   planReply?: WebPlanReply;
+  inPlanMode?: boolean;
 }
 
 type ScheduledOccurrence = Parameters<ComponentProps<typeof BotTranscriptMessages>["children"]>[2];
@@ -292,6 +293,7 @@ export function WebChatConversationColumn(props: WebChatConversationColumnProps)
         <ConversationContent data-chat-thread={setupView ? undefined : ""} className={setupView
           ? `${PROJECT_SETUP_COLUMN_CLASS} justify-start gap-4 py-4`
           : "min-h-full justify-end gap-5 px-4 py-5 md:px-0 mx-auto w-full max-w-[720px]"}>
+          {props.inPlanMode && !props.planReply && !setupView ? <ChatPlanModeNotice /> : null}
           {/* Figma 5.1: the global master chat's "Sees" row heads its thread (nothing for any other chat). */}
           <MasterChatSeesRow chatId={sessionId} />
           <WebForkProvenance chatId={sessionId ?? null} onOpenChat={onOpenChat} /><RoutineOriginApprovals state={routineOrigin} items={routineApprovals.earlier} notices={false} earlier />

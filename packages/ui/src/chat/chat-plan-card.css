@@ -1,4 +1,8 @@
 /* Figma 83.5 Plan card `3246:202735` (ChatPlanCard.tsx). --studio-* tokens with host fallbacks. */
+.st-plan-mode-notice {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-space-2);
+  font: var(--studio-text-small); letter-spacing: var(--studio-text-small-tracking); color: var(--studio-text-muted);
+}
 .st-plan {
   box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; width: 100%; min-width: 0; padding: 16px;
   border: 1px solid var(--studio-border-default, var(--border-default)); border-radius: var(--studio-radius-xl, 14px);
