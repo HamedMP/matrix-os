@@ -66,6 +66,11 @@ const isExcludedRel = (excluded: readonly string[], rel: string) => {
   return excluded.some(path => lower === path || lower.startsWith(`${path}/`));
 };
 
+/** Whether this Files root leaves anything out (D9); cheap, so callers can skip body inspection otherwise. */
+export function hasFilesRootExclusions(homePath: string): boolean {
+  return exclusionsFor(homePath).length > 0;
+}
+
 /** Whether this Files path is one the owner's Files root leaves out (D9), as opposed to missing or private. */
 export function isExcludedFilesPath(homePath: string, requestedPath: string): boolean {
   const excluded = exclusionsFor(homePath);

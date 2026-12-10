@@ -30,8 +30,10 @@ import type { Context, Hono, MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import {
+  hasFilesRootExclusions,
   isDeniedFileApiPath,
   isDeniedFileApiMutationPath,
+  isExcludedFilesPath,
   resolveExistingFileApiPath,
   resolveWithinHome,
   resolveWritableFileApiPath,
@@ -103,6 +105,42 @@ export interface FileRouteDeps {
   transfersEnabled?: () => Promise<boolean>;
 }
 
+const PATH_FIELDS = ["path", "from", "to", "dir", "folder", "destination", "target"] as const;
+const MAX_PATH_FIELD_ITEMS = 1_000;
+
+/** The path-like strings in a small JSON body (top level and `paths`/`items` arrays), for the D9 excluded answer. */
+async function jsonPathFields(request: Request, maxBytes: number): Promise<string[]> {
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (declared > maxBytes) return [];
+  let text: string;
+  try { text = await request.text(); } catch (error: unknown) {
+    console.warn("[file-routes] body unreadable for the excluded check:", error instanceof Error ? error.name : "UnknownError");
+    return [];
+  }
+  if (text.length > maxBytes) return [];
+  let body: unknown;
+  try { body = JSON.parse(text); } catch (error: unknown) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return [];
+  }
+  if (!body || typeof body !== "object") return [];
+  const record = body as Record<string, unknown>;
+  const found: string[] = [];
+  for (const key of PATH_FIELDS) if (typeof record[key] === "string") found.push(record[key] as string);
+  for (const key of ["paths", "items"]) {
+    const list = record[key];
+    if (!Array.isArray(list)) continue;
+    for (const item of list.slice(0, MAX_PATH_FIELD_ITEMS)) {
+      if (typeof item === "string") found.push(item);
+      else if (item && typeof item === "object") for (const field of PATH_FIELDS) {
+        const value = (item as Record<string, unknown>)[field];
+        if (typeof value === "string") found.push(value);
+      }
+    }
+  }
+  return found;
+}
+
 export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
   /** One sorted listing per paging client, by the snapshot id its cursors carry. Capped, and dropped 15 s after its last page. */
   const listingSnapshots = new Map<string, { at: number; path: string; ordered: NonNullable<Awaited<ReturnType<typeof listDirectory>>> }>();
@@ -113,6 +151,34 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
   const fileBodyLimit = bodyLimit({ maxSize: 10 * 1024 * 1024, onError: tooLarge });
   const jsonMutationLimit = bodyLimit({ maxSize: FILES_JSON_MUTATION_BODY_LIMIT, onError: tooLarge });
   const touchBodyLimit = bodyLimit({ maxSize: FILES_TOUCH_BODY_LIMIT + 8 * 1024, onError: tooLarge });
+
+  // D9: a path This computer's Files root leaves out answers as excluded, never as missing (t1jb). Only roots with
+  // exclusions inspect the request; the JSON copy is read up to the mutation body limit (larger bodies are refused
+  // by each route's own limit, and the path checks inside every route still deny excluded paths).
+  app.use("*", async (c, next) => {
+    const route = c.req.path;
+    const raw = route.startsWith("/files/") ? route.slice("/files/".length) : null;
+    if ((!route.startsWith("/api/files/") && raw === null) || !hasFilesRootExclusions(homePath)) return next();
+    const candidates: string[] = [];
+    if (raw !== null) {
+      try { candidates.push(decodeURIComponent(raw)); } catch (error: unknown) {
+        if (!(error instanceof URIError)) throw error;
+        return next();
+      }
+    }
+    for (const key of ["path", "dir", "folder", "from", "to"]) {
+      const value = c.req.query(key);
+      if (value) candidates.push(value);
+    }
+    if (c.req.method !== "GET" && c.req.method !== "HEAD" && (c.req.header("content-type") ?? "").includes("application/json")) {
+      candidates.push(...await jsonPathFields(c.req.raw.clone(), FILES_JSON_MUTATION_BODY_LIMIT));
+    }
+    if (candidates.some((candidate) => isExcludedFilesPath(homePath, candidate))) {
+      c.header("X-Files-Excluded", "1");
+      return c.json({ error: "Files doesn't show this folder", code: "excluded" }, 403);
+    }
+    return next();
+  });
 
   // Hold the owner/home boundary before path resolution, admission, blob preflight or writes.
   // Project admission remains inside this lock. Reads and unrelated routes never acquire it.

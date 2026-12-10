@@ -91,6 +91,20 @@ describe("Files routes on This computer's home", () => {
     expect((await get(app, "/api/files/list", { path: ".ssh" })).status).toBeGreaterThanOrEqual(400);
   });
 
+  // t1jb: an excluded path says it is excluded; it is never masked as missing.
+  it("answers excluded paths as excluded, not missing", async () => {
+    const app = routes();
+    const read = await get(app, "/api/files/stat", { path: ".ssh/id_ed25519" });
+    expect(read.status).toBe(403);
+    expect(read.headers.get("x-files-excluded")).toBe("1");
+    expect(await read.json()).toMatchObject({ code: "excluded" });
+    const move = await post(app, "/api/files/rename", { from: "notes.md", to: "Library/notes.md" });
+    expect(move.status).toBe(403);
+    expect(move.headers.get("x-files-excluded")).toBe("1");
+    const missing = await get(app, "/api/files/stat", { path: "projects/nothing-here.md" });
+    expect(missing.headers.get("x-files-excluded")).toBeNull();
+  });
+
   it("never moves or copies anything into an excluded folder, and never moves or deletes one", async () => {
     const app = routes();
     expect((await post(app, "/api/files/rename", { from: "notes.md", to: ".ssh/notes.md" })).status).toBeGreaterThanOrEqual(400);
