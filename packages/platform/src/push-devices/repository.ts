@@ -140,8 +140,13 @@ export async function deleteExpoPushDevice(db: PushDb, clerkUserId: string, toke
     .execute();
 }
 
-/** Account erasure: every device and the registration counter for one Clerk user. */
+/**
+ * Account erasure: every device, every relay send and the registration counter
+ * for one Clerk user. Sends go by owner too: a send's device may since have
+ * moved to whoever signed in on that phone next.
+ */
 export async function erasePushDeviceOwnerData(db: PushDb, clerkUserId: string): Promise<void> {
+  await db.deleteFrom('push_sends').where('clerk_user_id', '=', clerkUserId).execute();
   await db.deleteFrom('push_devices').where('clerk_user_id', '=', clerkUserId).execute();
   await db.deleteFrom('push_rate_windows').where('scope', '=', pushRegisterRateScope(clerkUserId)).execute();
 }
