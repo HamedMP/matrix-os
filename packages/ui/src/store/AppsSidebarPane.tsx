@@ -14,6 +14,8 @@ export interface AppsPaneApp {
   detail?: string;
   /** Org apps: the member's role on the app; Admin shows as a pill (Figma 3b.8). */
   role?: AppsPaneRole;
+  /** Matrix ships it (manifest author "system"): it can be Recently used, never Mine (Figma 3b.8). */
+  builtIn?: boolean;
 }
 
 export type AppsPaneRole = "admin" | "editor" | "member" | "viewer";
@@ -134,7 +136,8 @@ export function AppsSidebarPane({ source, onOpenStore }: { source: AppsPaneSourc
   const [search, setSearch] = useState("");
   const needle = search.trim().toLowerCase();
   const items = list.status === "ready" ? list.items : null;
-  const mine = useMemo(() => matching(items ?? [], needle), [items, needle]);
+  const owned = useMemo(() => (items ?? []).filter(app => !app.builtIn), [items]);
+  const mine = useMemo(() => matching(owned, needle), [owned, needle]);
   const recent = useMemo(() => matching(readyItems(recentList), needle), [recentList, needle]);
   const shared = useMemo(() => matching(readyItems(sharedList), needle), [sharedList, needle]);
   const orgGroups = useMemo(() => (orgList?.status === "ready" ? orgList.groups : [])
@@ -172,7 +175,7 @@ export function AppsSidebarPane({ source, onOpenStore }: { source: AppsPaneSourc
           ) : list.status === "loading" ? (
             <p className="mxst-apps-pane__note" aria-busy="true">Loading apps…</p>
           ) : mine.length === 0 ? (
-            <p className="mxst-apps-pane__note">{needle ? `No apps match “${search.trim()}”` : "No apps on this computer yet."}</p>
+            <p className="mxst-apps-pane__note">{needle && owned.length > 0 ? `No apps match “${search.trim()}”` : "Apps you make show up here."}</p>
           ) : mine.map((app, i) => <AppRow key={app.id} app={app} index={mineFirst + i} row={row} onOpen={open} />)}
         </div>
         {orgGroups.length > 0 ? (
