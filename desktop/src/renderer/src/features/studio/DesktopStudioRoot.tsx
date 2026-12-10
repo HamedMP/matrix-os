@@ -59,7 +59,7 @@ import { registerGrowthStudioSurfaces } from "@matrix-os/ui/growth";
 import { desktopGrowthClient } from "./desktop-growth-client";
 import DesktopRabbitMark from "../matrix-agent/DesktopRabbitMark";
 import { toast } from "sonner";
-import { renameStudioSession, useStudioDeviceName } from "../../lib/studio-terminal-host";
+import { renameStudioSession, useStudioDeviceName, useStudioSessionsLoaded } from "../../lib/studio-terminal-host";
 import { useDesktopMatrixAgentEnabled } from "../matrix-agent/use-desktop-matrix-agent-enabled";
 
 const REFRESH_MS = 30_000;
@@ -206,6 +206,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const authGeneration = useConnection((s) => s.authGeneration);
   useBrowserRunsBinding(); // WS-9 agent browser use: gateway-backed client
   const data = useCurrentComputerData();
+  const sessionsLoaded = useStudioSessionsLoaded();
   const fleet = useFleetRefresh();
   // This computer and SSH machines sit next to Matrix computers (R15), from the same local engine the first run uses.
   const local = useLocalTerminals();
@@ -466,6 +467,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const scopeOpener = studioScopeOpener(placedSources, { openFolder: openFolderTab });
   const openScope = (scope: SidebarScope) => { scopeOpener.open(scope); showActiveTab(); };
   const scopeHost: StudioScopePageHost = {
+    // ui-review P2: until the first session list answer, a missing space/computer is "loading", not "gone".
+    ready: sessionsLoaded,
     sources: placedSources, config: { ...sidebarConfig, thenBy: sidebarThenBy }, onOpen: openRow, attention, notify: attentionNotify,
     wrapRow: (row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn}>{element}</RegistryRowMenu>,
     openFolder: openFolderTab, openScope,

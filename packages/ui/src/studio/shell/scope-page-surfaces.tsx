@@ -1,4 +1,5 @@
 import { useContext, useMemo, useState } from "react";
+import { SectionLoading } from "../../studio-section/SectionStates.js";
 import { Layers, Monitor } from "lucide-react";
 import { DEFAULT_SIDEBAR_CONFIG, type SidebarModelConfig } from "../model/sidebar-config.js";
 import { buildComputerPageModel, buildSpacePageModel } from "../model/scope-pages.js";
@@ -35,6 +36,7 @@ export function StudioSpacePageSurface({ tabRef }: Partial<TabSurfaceProps>) {
   const config = host?.config ?? DEFAULT_CONFIG;
   const model = useMemo(() => (sources && token ? buildSpacePageModel(config, sources, token, { collapsed }) : null), [config, sources, token, collapsed]);
   if (!host || !token) return <EmptyState icon={Layers} title="Open this space in Studio" description="Space pages show in Studio, beside the sidebar that groups your work by space." />;
+  if (!model && host.ready === false) return <SectionLoading slow label="Loading space" />;
   const { newTerminal, openFolder } = host;
   const folder = model?.linkedProject?.folder;
   const canStart = newTerminal && folder && (host.canStartTerminal?.(folder.computerId) ?? true);
@@ -55,6 +57,7 @@ export function StudioComputerPageSurface({ tabRef }: Partial<TabSurfaceProps>) 
   const config = host?.config ?? DEFAULT_CONFIG;
   const model = useMemo(() => (sources && token ? buildComputerPageModel(config, sources, token, { collapsed }) : null), [config, sources, token, collapsed]);
   if (!host || !token) return <EmptyState icon={Monitor} title="Open this computer in Studio" description="Computer pages show in Studio, beside the sidebar that lists your computers." />;
+  if (!model && host.ready === false) return <SectionLoading slow label="Loading computer" />;
   const { newTerminal, openFolder } = host;
   return (
     <StudioComputerPage model={model} onOpen={host.onOpen} wrapRow={host.wrapRow} onAttention={onAttention} onShowMore={toggle}

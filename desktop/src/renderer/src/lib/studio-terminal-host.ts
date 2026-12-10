@@ -17,6 +17,11 @@ import { useTabs } from "../stores/tabs";
 import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../stores/runtime-generation";
 import { createComputerTab } from "../features/terminal-window/computer-terminals";
 
+/** True once the session list has answered (or failed) at least once: until then a missing scope is "not loaded yet". */
+export function useStudioSessionsLoaded(): boolean {
+  return useShellSessions((state) => state.authoritativeRevision > 0 || state.error !== null);
+}
+
 /** Studio-owned pane layout per terminal tab; components subscribe to it directly. */
 export { useStudioPaneTrees } from "../stores/studio/studio-pane-trees";
 export { captureRuntimeGeneration, isCurrentRuntimeGeneration };

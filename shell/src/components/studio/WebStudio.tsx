@@ -470,6 +470,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // click; a group header's ↗ opens them, and a project/folder header's ↗ opens the folder page (fid-team).
   const scopeOpener = studioScopeOpener(placedSources, { openFolder: openFolderPage });
   const scopeHost: StudioScopePageHost = {
+    // ui-review P2: until the first list answer, a missing space/computer is "loading", not "gone".
+    ready: terminals.loaded,
     sources: placedSources, config: { ...sidebarConfig, thenBy: sidebarThenBy }, onOpen: openRow, attention, notify: attentionNotify,
     wrapRow: (row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup}>{element}</RegistryRowMenu>,
     openFolder: openFolderPage,

@@ -33,7 +33,7 @@ export function StudioSpacePage({ model, onOpenFolder, onNewTerminal, ...actions
     return (
       <div className="st-scope-page">
         <ScopeCrumbs trail={["Home", "Spaces"]} />
-        <EmptyState icon={Layers} title="This space is gone" description="Nothing holds it any more: its project or Herdr space was removed. Close this tab." />
+        <EmptyState icon={Layers} title="This space is gone" description="Nothing holds it anymore: its project or Herdr space was removed. Close this tab." />
       </div>
     );
   }

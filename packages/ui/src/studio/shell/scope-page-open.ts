@@ -25,6 +25,11 @@ export const STUDIO_COMPUTER_PAGE_PATH = "__computer__";
 /** What a host hands the scope pages: the sidebar's own (attention-placed) sources and its row actions. */
 export interface StudioScopePageHost {
   sources: SidebarSources;
+  /**
+   * False until the host's sources have loaded (a reload, a late remote snapshot): a missing scope then shows a loading
+   * state instead of "gone". Absent = ready.
+   */
+  ready?: boolean;
   /** The owner's sidebar config (pins, idleShelfDays); defaults when absent. */
   config?: SidebarModelConfig;
   /** The host's sidebar row opener (settle-on-visit included). */
