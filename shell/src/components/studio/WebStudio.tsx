@@ -147,6 +147,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     return {
       computer: { name: COMPUTER_LABEL, kind: "matrix", connection: chip.connection },
       titleOf: (sessionId) => (sessionId ? byName.get(sessionId)?.title ?? null : null),
+      // A split's new terminal is named after its folder, numbered past the names the sidebar lists.
+      terminalNames: () => terminals.sessions.map((session) => session.title),
       // The header shows where the terminal really started (a project's repo), not the pane tree's default.
       cwdOf: (sessionId) => (sessionId ? byName.get(sessionId)?.cwd ?? null : null),
       presenceOf: (sessionId) => {

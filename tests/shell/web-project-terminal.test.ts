@@ -33,7 +33,14 @@ describe("createProjectTerminal", () => {
       `POST /api/terminal/workspaces/${WS}/tabs`,
     ]);
     expect(calls[2]!.body).toEqual({ projectId: "proj_new" });
-    expect(calls[3]!.body).toMatchObject({ cwd: "projects/site/repo" });
+    // Named after the project folder (the checkout's parent), not "repo" or a random handle.
+    expect(calls[3]!.body).toMatchObject({ name: "site", cwd: "projects/site/repo" });
+  });
+
+  it("numbers the project name past the terminals its workspace already has", async () => {
+    const { calls, fetchImpl } = gateway({ ensure: Response.json({ workspace: { id: WS, tabs: [{ id: TAB, name: "Site" }] } }) });
+    expect(await createProjectTerminal({ slug: "site", id: "proj_new" }, { gatewayUrl: "http://gw", fetchImpl })).toBe(`${WS}:${TAB}`);
+    expect(calls.at(-1)!.body).toMatchObject({ name: "site-2" });
   });
 
   it("uses a known project id without listing projects", async () => {

@@ -42,22 +42,29 @@ export function paneInDirection(tree: PaneNode, paneId: string, direction: Direc
   return best?.id ?? null;
 }
 
-/** Starts a terminal for a new pane: in the split pane's workspace, or the computer's main one for a Herdr pane. */
-async function startPaneTerminal(beside: Leaf): Promise<string | null> {
+/**
+ * Starts a terminal for a new pane: in the split pane's workspace, or the computer's main one for a Herdr pane.
+ * It is named after the split pane's folder, numbered past `takenNames` (the terminals already known here).
+ */
+async function startPaneTerminal(beside: Leaf, takenNames: readonly string[]): Promise<string | null> {
   const ref = beside.sessionId && !isHerdrRefKey(beside.sessionId) ? parseTerminalRefKey(beside.sessionId) : null;
   const post = (path: string, body: unknown) => fetch(`${getGatewayUrl()}${path}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000),
   });
   try {
     let workspaceId = ref?.workspaceId;
+    const taken = [...takenNames];
     if (!workspaceId) {
       const ensured = await post("/api/terminal/workspaces/ensure", {});
-      const payload = ensured.ok ? await ensured.json() as { workspace?: { id?: unknown } } : null;
+      const payload = ensured.ok ? await ensured.json() as { workspace?: { id?: unknown; tabs?: unknown } } : null;
       if (typeof payload?.workspace?.id !== "string") return null;
       workspaceId = payload.workspace.id;
+      if (Array.isArray(payload.workspace.tabs)) {
+        for (const tab of payload.workspace.tabs as Array<{ name?: unknown }>) if (typeof tab?.name === "string") taken.push(tab.name);
+      }
     }
     const cwd = beside.cwd === "~" ? "" : beside.cwd;
-    const res = await post(`/api/terminal/workspaces/${encodeURIComponent(workspaceId)}/tabs`, { name: terminalSessionName(), cwd });
+    const res = await post(`/api/terminal/workspaces/${encodeURIComponent(workspaceId)}/tabs`, { name: terminalSessionName("", cwd, taken), cwd });
     if (!res.ok) return null;
     const data = await res.json() as { tab?: { id?: unknown } };
     return typeof data.tab?.id === "string" ? terminalRefKey({ workspaceId, tabId: data.tab.id }) : null;
@@ -116,7 +123,8 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
   const splitting = useRef(false);
   const mountedWindow = useRef<string | null>(null);
   const latest = useRef(options);
-  useLayoutEffect(() => { latest.current = options; });
+  const latestChrome = useRef(chrome);
+  useLayoutEffect(() => { latest.current = options; latestChrome.current = chrome; });
 
   const run = useCallback((paneId: string, action: TerminalPaneAction) => {
     const { tabsRef, setTabs, requestPaneFocus, markDirty } = latest.current;
@@ -138,7 +146,11 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
           return;
         }
         splitting.current = true;
-        void startPaneTerminal(leaf).then((sessionId) => {
+        const takenNames = [
+          ...(latestChrome.current?.terminalNames?.() ?? []),
+          ...tabsRef.current.map((entry) => entry.label),
+        ];
+        void startPaneTerminal(leaf, takenNames).then((sessionId) => {
           splitting.current = false;
           if (!sessionId) { toast.error("Couldn't start a terminal for the new pane. Try again."); return; }
           announceStudioTerminalCreated();

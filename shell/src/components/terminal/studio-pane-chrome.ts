@@ -14,6 +14,8 @@ export interface StudioPaneChrome {
   computer: { name: string; kind: StudioComputerIconKind; connection: MachineConnection };
   /** The user's name for a pane's terminal (`workspaceId:tabId`), when known. */
   titleOf: (sessionId: string | undefined) => string | null;
+  /** Names of this computer's terminals the host already lists: a split's new terminal is numbered past them. */
+  terminalNames?: () => readonly string[];
   /** The terminal's start folder (relative to home) when the host knows it; the header prefers it to the pane's cwd. */
   cwdOf?: (sessionId: string | undefined) => string | null;
   /** Herdr presence for a pane's terminal: agent, status and what it is doing. */
