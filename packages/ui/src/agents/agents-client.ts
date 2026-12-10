@@ -9,10 +9,10 @@ import { TerminalWorkspaceSchema } from "@matrix-os/contracts";
 import { randomRequestId } from "./request-id.js";
 import {
   AgentNodeSchema, ArchivedSessionsResponseSchema, RaceBenchmarkSchema, WaitGraphSchema,
-  ProjectCiSchema, ProjectTestsStateSchema, RunProjectTestsResponseSchema, DecisionResponseSchema, BroadcastResponseSchema, ReviewBatchResponseSchema, RaceDiffResponseSchema, MergeRaceResponseSchema, SpawnResponseSchema, RaceResponseSchema, RacesListResponseSchema, NodesListResponseSchema, NotesResponseSchema, SpaceNoteSchema, AgentApprovalSchema, AgentsErrorCodeSchema, DecideApprovalResponseSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
+  ProjectCiSchema, RerunFailedCiResponseSchema, ProjectTestsStateSchema, RunProjectTestsResponseSchema, DecisionResponseSchema, BroadcastResponseSchema, ReviewBatchResponseSchema, RaceDiffResponseSchema, MergeRaceResponseSchema, SpawnResponseSchema, RaceResponseSchema, RacesListResponseSchema, NodesListResponseSchema, NotesResponseSchema, SpaceNoteSchema, AgentApprovalSchema, AgentsErrorCodeSchema, DecideApprovalResponseSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
   parseAgentsServerFrame,
   type ActivityInboxItem, type AgentsErrorCode, type AgentsServerFrame, type InboxActRequest, type InboxCounts,
-  type InboxFilter, type InboxListResponse, type AgentApproval, type SpawnRequest, type SpawnResponse, type AgentNode, type SpaceNote, type CreateRaceRequest, type Race, type RaceBenchmark, type WaitGraph, type ProjectCi, type ProjectTestRun, type ProjectTestsState, type ChooseDecisionRequest, type DecisionGate, type Broadcast, type BroadcastRequest, type ReviewBatch, type ReviewCommentInput, type RaceDiff, type MergeRaceRequest, type MergeRaceResult, type DecideApprovalRequest, type DecideApprovalResponse,
+  type InboxFilter, type InboxListResponse, type AgentApproval, type SpawnRequest, type SpawnResponse, type AgentNode, type SpaceNote, type CreateRaceRequest, type Race, type RaceBenchmark, type WaitGraph, type ProjectCi, type RerunFailedCiResponse, type ProjectTestRun, type ProjectTestsState, type ChooseDecisionRequest, type DecisionGate, type Broadcast, type BroadcastRequest, type ReviewBatch, type ReviewCommentInput, type RaceDiff, type MergeRaceRequest, type MergeRaceResult, type DecideApprovalRequest, type DecideApprovalResponse,
 } from "@matrix-os/contracts/agents-orchestration";
 
 const WorkspaceListSchema = z.object({ workspaces: z.array(TerminalWorkspaceSchema).max(1_000) });
@@ -86,6 +86,8 @@ export interface AgentsClient {
     state(projectPath: string): Promise<ProjectTestsState>;
     run(projectPath: string, failedOnly: boolean): Promise<ProjectTestRun>;
     ci(projectPath: string): Promise<ProjectCi>;
+    /** 3h.3 "Rerun failed": reruns the failed GitHub Actions runs of the project's PR. */
+    rerunFailedCi(projectPath: string): Promise<RerunFailedCiResponse>;
   };
   waitGraph: {
     get(cycleId?: string): Promise<WaitGraph>;
@@ -270,6 +272,9 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
       },
       ci(projectPath) {
         return request(`/api/agents/project-tests/ci?projectPath=${encodeURIComponent(projectPath)}`, { method: "GET" }, (value) => ProjectCiSchema.parse(value));
+      },
+      rerunFailedCi(projectPath) {
+        return request("/api/agents/project-tests/ci/rerun-failed", { method: "POST", body: JSON.stringify({ projectPath }) }, (value) => RerunFailedCiResponseSchema.parse(value));
       },
     },
     waitGraph: {

@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { ProjectPathSchema, RunProjectTestsRequestSchema } from "@matrix-os/contracts/agents-orchestration";
+import { ProjectPathSchema, RerunFailedCiRequestSchema, RunProjectTestsRequestSchema } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsError, agentsErrorResponse } from "../errors.js";
 import type { AgentsRouteContext } from "./context.js";
 
@@ -22,16 +22,19 @@ export function createAgentsProjectTestsRoutes(context: AgentsRouteContext): Hon
       return agentsErrorResponse(c, error, "project tests state");
     }
   });
+  async function body(c: Context): Promise<unknown> {
+    try {
+      return await c.req.json();
+    } catch (error: unknown) {
+      if (error instanceof SyntaxError) throw new AgentsError("invalid_request");
+      throw error;
+    }
+  }
+
   app.post("/project-tests/run", limit, async (c) => {
     try {
       const services = await context.authorize(c);
-      let raw: unknown;
-      try {
-        raw = await c.req.json();
-      } catch (error: unknown) {
-        if (error instanceof SyntaxError) throw new AgentsError("invalid_request");
-        throw error;
-      }
+      const raw = await body(c);
       const input = RunProjectTestsRequestSchema.safeParse(raw);
       if (!input.success) throw new AgentsError("invalid_request");
       return c.json({ run: await services.projectTests.run(input.data) });
@@ -45,6 +48,17 @@ export function createAgentsProjectTestsRoutes(context: AgentsRouteContext): Hon
       return c.json(await services.projectTests.ci(projectPath(c)));
     } catch (error: unknown) {
       return agentsErrorResponse(c, error, "project ci");
+    }
+  });
+  // 3h.3 "Rerun failed": reruns the failed GitHub Actions runs of the project's PR (owner's gh login).
+  app.post("/project-tests/ci/rerun-failed", limit, async (c) => {
+    try {
+      const services = await context.authorize(c);
+      const input = RerunFailedCiRequestSchema.safeParse(await body(c));
+      if (!input.success) throw new AgentsError("invalid_request");
+      return c.json(await services.projectTests.rerunFailedCi(input.data.projectPath));
+    } catch (error: unknown) {
+      return agentsErrorResponse(c, error, "project ci rerun");
     }
   });
   return app;
