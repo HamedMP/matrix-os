@@ -130,10 +130,8 @@ import { bindFleetAccounts } from "./ai-accounts/fleet-inventory.js";
 import { bindFleetCredit, createFundedAiServices } from "./server/funded-ai-services.js";
 import { createFundedAiRouteReadinessClient } from "./funded-ai-route-readiness-client.js";
 import { createFundedAiReadinessReader } from "./funded-ai-readiness.js";
-import { initializeJevRuntime } from "./jev/runtime.js";
 import { createJevRoutes } from "./jev/routes.js";
-import { createProductionJevInboxRuntime } from "./jev/inbox-production.js";
-import { createJevService } from "./jev/service.js";
+import { startGatewayJev } from "./server/jev-startup.js";
 import { createHeartbeatRunner, readHeartbeatConfig, type HeartbeatRunner } from "./heartbeat/runner.js";
 import { createInteractionLogger, type InteractionLogger } from "./logger.js";
 import type { ReadinessResponse } from "./onboarding/activation-contracts.js";
@@ -1147,35 +1145,15 @@ export async function createGateway(config: GatewayConfig) {
     broadcast,
   });
 
-  let jevService: ReturnType<typeof createJevService> | null = null;
-  let jevRuntime: Awaited<ReturnType<typeof initializeJevRuntime>> = null;
-  try {
-    jevRuntime = await initializeJevRuntime({
-      db: kyselyInstance,
-      databaseUrl: kyselyInstance ? databaseUrl : undefined,
-      credentialProvider: fundedCredentialProvider,
-      fundedRuntimeEnabled: Boolean(fundedAiRuntimeConfig),
-    });
-    jevService = jevRuntime?.service ?? null;
-  } catch (error) {
-    console.error("[jev] Failed to initialize:", error instanceof Error ? error.name : "UnknownError");
-  }
-  // Keep recipe authority, transport, launch policy and route composition in
-  // inbox-production; this large entry point supplies existing dependencies only.
-  const jevInboxOwnerId = process.env.MATRIX_USER_ID?.trim();
-  const jevInboxRuntime = jevInboxOwnerId ? createProductionJevInboxRuntime({
-    homePath, ownerId: jevInboxOwnerId, fundedOwnerId: fundedAiRuntimeConfig?.identity.ownerId,
-    settings: { getSnapshot: options => {
-      if (!providerSettingsStore) throw new Error("Provider settings are unavailable");
-      return providerSettingsStore.getSnapshot(options);
-    } },
-    runtimeSource: Object.assign((signal: AbortSignal) => agentRuntimeServices.systemRuntimeSources.hermes(signal),
-      { invalidate: () => agentRuntimeServices.systemRuntimeSources.hermes.invalidate?.() }),
-    getAgent: (ownerId, agentId) => canonicalChatRuntime?.agents.get({ type: "personal", ownerId }, agentId) ?? Promise.resolve(null),
-    service: jevService, batchStore: jevRuntime?.batchStore, summary: fundedAiFundingSummaryReader,
-    routes: fundedAiRuntimeConfig ? createFundedAiRouteReadinessClient(fundedAiRuntimeConfig) : undefined,
-    internalBaseUrl: internalIntegrationBaseUrl, machineToken: internalPlatformToken, db: platformDb, pipedream: pipedreamClient,
-  }) : null;
+  // Jev runtime + the owner's production inbox (server/jev-startup). Settings, Hermes and Chat agents are assigned
+  // below, so they are passed as getters read only when the inbox calls them.
+  const { jevService, jevRuntime, jevInboxRuntime } = await startGatewayJev({
+    homePath, db: kyselyInstance, databaseUrl, credentialProvider: fundedCredentialProvider, fundedAiRuntimeConfig,
+    ownerId: process.env.MATRIX_USER_ID, providerSettings: () => providerSettingsStore,
+    hermes: () => agentRuntimeServices.systemRuntimeSources.hermes, agents: () => canonicalChatRuntime?.agents,
+    summary: fundedAiFundingSummaryReader, internalBaseUrl: internalIntegrationBaseUrl, machineToken: internalPlatformToken,
+    platformDb, pipedream: pipedreamClient,
+  });
 
   watcher.on((change) => {
     broadcast(change);
