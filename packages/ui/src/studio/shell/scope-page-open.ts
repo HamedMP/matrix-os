@@ -8,6 +8,10 @@ import { studioHost } from "../registry/studio-host.js";
 import type { AttentionNotify } from "./attention-actions.js";
 import type { ScopeRowElement } from "./ScopePageRows.js";
 import type { StudioAttention } from "./studio-attention.js";
+import type { StudioInboxHost } from "./StudioInbox.js";
+
+/** The Inbox's per-row action adapters; hosts hand their Inbox host, so page rows get the Inbox's exact actions. */
+export type StudioScopeRowActionsSource = Pick<StudioInboxHost, "actionsFor" | "openExternal" | "approvals" | "terminalOps" | "notify">;
 
 /**
  * Sidebar slice 5 (fid-shell): the space page (Figma 97.3) and the computer page (97.5) as scoped builtin tabs, opened
@@ -50,6 +54,11 @@ export interface StudioScopePageHost {
   canStartTerminal?: (computerId: string) => boolean;
   /** Opens a scope page the host's way (Electron also shows the tab); the pages' own space links use it. */
   openScope?: (scope: SidebarScope) => void;
+  /**
+   * The Inbox's row action adapters (Approve, Open logs, Restart, Reply, Open PR): a page row offers what its Inbox row
+   * offers, built by the Inbox's own builders. Without it, rows offer Open (and attention actions) only.
+   */
+  rowActions?: StudioScopeRowActionsSource | null;
 }
 
 export const StudioScopePageContext = createContext<StudioScopePageHost | null>(null);

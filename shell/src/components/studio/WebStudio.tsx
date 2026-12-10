@@ -518,7 +518,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       else newTerminal();
     },
     openScope: scopeOpener.open,
-  }), [terminals.loaded, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, shellFlagLookup, folderHost, newTerminal, scopeOpener]);
+    // Page rows offer the Inbox's row actions (Approve, Open logs, Restart, Reply, Open PR) from the same adapters.
+    rowActions: inboxHost,
+  }), [terminals.loaded, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, shellFlagLookup, folderHost, newTerminal, scopeOpener, inboxHost]);
   const openInline = (computerId: string, initialMode: InlineCreateModeId, project?: { id: string }) => {
     const folder = project ? sidebarComputers.find((entry) => entry.id === computerId)?.projects.find((entry) => entry.id === project.id)?.folder : null;
     setInlineCreate({ place: { computerId, parentFolder: folder ?? "" }, initialMode });

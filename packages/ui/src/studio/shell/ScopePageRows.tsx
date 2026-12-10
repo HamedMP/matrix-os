@@ -7,7 +7,7 @@ import { STUDIO_KIND_ICONS } from "../icon-map.js";
 import { Status } from "../primitives/Status.js";
 import type { SidebarRow } from "../model/session-tree.js";
 import { PaneAgentMark } from "./StudioPaneHeader.js";
-import { StudioAttentionActions } from "./StudioInbox.js";
+import { StudioAttentionActions, StudioInboxActionButtons, type InboxAction } from "./StudioInbox.js";
 
 /**
  * The scope pages' item list (Figma 97.3, 97.5): the rows the sidebar renders for the scope's group (shelf subheaders,
@@ -28,6 +28,10 @@ export interface ScopeRowsActions {
   onAttention?: (ref: AttentionItemRef, action: AttentionAction) => void;
   /** A capped shelf's "Show more" / "Show less" (its row key). */
   onShowMore?: (key: string) => void;
+  /** The Inbox's actions for a row's item (Approve, Open logs, Restart, …, Open); empty keeps plain Open. */
+  actionsFor?: (row: ScopeItemRow) => readonly InboxAction[];
+  /** A row's subline in place of its own (a pending approval's summary); null keeps it. */
+  detailFor?: (row: ScopeItemRow) => string | null;
 }
 
 interface ScopeRowsProps extends ScopeRowsActions {
@@ -71,27 +75,30 @@ const rowName = (row: ScopeItemRow, title: string, offline: boolean) => [title, 
 function ItemRow({ row, indent, attentionRef, actions, extra }: { row: ScopeItemRow; indent: number; attentionRef?: AttentionItemRef; actions: ScopeRowsActions; extra?: ReactNode }) {
   const { title, status, inert, offline, extraSpaces } = rowFacts(row);
   const open = inert ? undefined : () => actions.onOpen(row);
+  const detail = actions.detailFor?.(row) ?? null;
   const element = (
     <li className="st-scope-item" aria-label={rowName(row, title, offline)} data-failed={row.failed ? "true" : undefined} data-dim={offline ? "true" : undefined}
       style={indent > 0 ? { paddingLeft: `calc(12px + ${indent} * 20px)` } : undefined}>
       <ItemIcon row={row} />
-      <ItemBody title={title} sub={subline(row)} extra={extra} failed={Boolean(row.failed)} onOpen={open} />
-      <ItemTail extraSpaces={extraSpaces} chip={row.computerChip} onOpen={open} attentionRef={attentionRef} onAttention={actions.onAttention} />
+      <ItemBody title={title} sub={detail ?? subline(row)} extra={extra} failed={Boolean(row.failed) && !detail} onOpen={open} />
+      <ItemTail extraSpaces={extraSpaces} chip={row.computerChip} onOpen={open} hosted={actions.actionsFor?.(row) ?? []} attentionRef={attentionRef} onAttention={actions.onAttention} />
       {row.review ? <GitPullRequest className="st-scope-item-pr" role="img" aria-label="Open pull request" strokeWidth={1.75} /> : <Status status={status} />}
     </li>
   );
   return <>{actions.wrapRow ? actions.wrapRow(row, element) : element}</>;
 }
 
-function ItemTail({ extraSpaces, chip, onOpen, attentionRef, onAttention }: {
-  extraSpaces?: number; chip?: string; onOpen?: () => void; attentionRef?: AttentionItemRef; onAttention?: ScopeRowsActions["onAttention"];
+function ItemTail({ extraSpaces, chip, onOpen, hosted, attentionRef, onAttention }: {
+  extraSpaces?: number; chip?: string; onOpen?: () => void; hosted: readonly InboxAction[]; attentionRef?: AttentionItemRef; onAttention?: ScopeRowsActions["onAttention"];
 }) {
   return (
     <>
       {extraSpaces ? <span className="st-scope-item-tag">+{extraSpaces} {extraSpaces === 1 ? "space" : "spaces"}</span> : null}
       {chip ? <span className="st-scope-item-chip">{chip}</span> : null}
       <div className="st-scope-item-actions">
-        {onOpen ? <Button tone="studio" size="sm" variant="outline" onClick={onOpen}>Open</Button> : null}
+        {/* The Inbox's actions end with their own Open; otherwise plain Open. */}
+        {hosted.length > 0 ? <StudioInboxActionButtons actions={hosted} />
+          : onOpen ? <Button tone="studio" size="sm" variant="outline" onClick={onOpen}>Open</Button> : null}
         {attentionRef && onAttention ? <StudioAttentionActions place="waiting" onAction={(action) => onAttention(attentionRef, action)} /> : null}
       </div>
     </>

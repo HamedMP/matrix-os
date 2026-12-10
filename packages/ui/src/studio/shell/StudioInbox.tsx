@@ -129,6 +129,19 @@ export function StudioAttentionActions({ place, onAction }: { place: StudioAtten
   }
 }
 
+/** A row's per-row action buttons (Approve, Open logs, Restart, Reply, Open PR, Open): the Inbox and the scope pages. */
+export function StudioInboxActionButtons({ actions }: { actions: readonly InboxAction[] }) {
+  return (
+    <>
+      {actions.map((action) => (
+        <Button key={action.id} tone="studio" size="sm" variant={action.primary ? "primary" : "outline"} onClick={action.run}>
+          {action.icon ? <action.icon aria-hidden strokeWidth={1.75} /> : null}{action.label}
+        </Button>
+      ))}
+    </>
+  );
+}
+
 interface RowProps { item: InboxItem; onOpen: (item: InboxItem) => void; actionsFor?: StudioInboxProps["actionsFor"]; detailFor?: StudioInboxProps["detailFor"]; attention?: { place: AttentionPlace; onAction: InboxAttentionView["onAction"] } }
 
 function InboxRow({ item, onOpen, actionsFor, detailFor, attention }: RowProps) {
@@ -150,11 +163,7 @@ function InboxRow({ item, onOpen, actionsFor, detailFor, attention }: RowProps) 
       {item.computerChip ? <span className="st-inbox-item-chip">{item.computerChip}</span> : null}
       {actions.length > 0 || shelf ? (
         <div className="st-inbox-item-actions">
-          {actions.map((action) => (
-            <Button key={action.id} tone="studio" size="sm" variant={action.primary ? "primary" : "outline"} onClick={action.run}>
-              {action.icon ? <action.icon aria-hidden strokeWidth={1.75} /> : null}{action.label}
-            </Button>
-          ))}
+          <StudioInboxActionButtons actions={actions} />
           {shelf}
         </div>
       ) : null}
