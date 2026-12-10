@@ -3,7 +3,6 @@ import type { ChatOwner } from "../chat/records.js";
 import type { ChatRepository } from "../chat/repository.js";
 import type { OwnerCollaborationDatabase } from "./database.js";
 import { parseScopeRuntimeChatState, type ScopeRuntimeChatClient } from "./scope-runtime-chat-adapter.js";
-import { ScopeRuntimeClientError } from "./scope-runtime-client.js";
 
 /** Recover a stopped run's sandbox through its exact persisted identity, even after the run is terminal. */
 export function createSharedChatStopRecovery(options: {
@@ -29,12 +28,7 @@ export function createSharedChatStopRecovery(options: {
     });
     if (stored?.schemaVersion !== 1) return false;
     const { runtimeHandle } = parseScopeRuntimeChatState(stored.state);
-    try {
-      await options.client.stopRuntime({ runtimeHandle });
-      return true;
-    } catch (error: unknown) {
-      if (error instanceof ScopeRuntimeClientError && error.code === "runtime_not_found") return true;
-      throw error;
-    }
+    await options.client.stopRuntime({ runtimeHandle });
+    return true;
   };
 }

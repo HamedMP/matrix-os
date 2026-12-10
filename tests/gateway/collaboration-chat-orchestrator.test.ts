@@ -149,6 +149,30 @@ describe("canonical shared Chat orchestration", () => {
     await expect(fixture.db.selectFrom("chat_outbox").selectAll()
       .where("chat_id", "=", collaborationIds.chat).execute()).resolves.toEqual([]);
   });
+  it("keeps a shared run active when the provider reply arrives before cleanup is confirmed", async () => {
+    await enqueueSharedRequest("qturn_unconfirmed_cleanup");
+    const client = {
+      capability: () => ({ available: true as const, profileId: "scope-runtime-chat-v1", executionGeneration: "7",
+        supportedAdapters: [{ adapterId: "claude-code", harnessVersion: "2.1.301", workloads: ["chat_ai" as const] }] }),
+      createRuntime: vi.fn(async () => ({ runtimeHandle, executionGeneration: "7", state: "running" as const })),
+      runChat: vi.fn(async () => ({ runtimeHandle, executionGeneration: "7", text: "Shared answer" })),
+      stopRuntime: vi.fn(async () => { throw new Error("Supervisor unavailable"); }),
+    };
+    const orchestrator = new CanonicalChatOrchestrator({
+      repository,
+      catalog: { getCatalog: async () => { throw new Error("personal catalog must not be used"); } },
+      adapters: new CanonicalChatProviderRegistry([]),
+      now: () => new Date(now),
+    });
+    await orchestrator.dispatchNextSharedQueued(owner, collaborationIds.chat, collaborationIds.scope, execution =>
+      createScopeRuntimeChatProviderAdapter({ client, scopeId: execution.scopeId,
+        executionGeneration: String(execution.executionGeneration), adapterId: "claude-code", harnessVersion: "2.1.301",
+        sandbox: sharedSandbox(execution.scopeId, execution.requestingActorId), runtimes: noRuntimes, onLoss: noLoss }));
+    await orchestrator.drain();
+    expect(client.stopRuntime).toHaveBeenCalledWith({ runtimeHandle });
+    expect(await fixture.db.selectFrom("chat_runs").select(["status", "outcome"])
+      .where("chat_id", "=", collaborationIds.chat).executeTakeFirstOrThrow()).toEqual({ status: "running", outcome: null });
+  });
   it("preserves an explicit unavailable request when the rollout fence changes after claim", async () => {
     await enqueueSharedRequest("qturn_policy_changed");
     const orchestrator = new CanonicalChatOrchestrator({

@@ -10,7 +10,7 @@ import {
   type CanonicalChatProviderAdapter,
 } from "../chat/provider-adapter.js";
 import type { CollaborationRunInterruptionReason } from "@matrix-os/contracts";
-import { ScopeRuntimeClientError, type ScopeRuntimeCapability } from "./scope-runtime-client.js";
+import type { ScopeRuntimeCapability } from "./scope-runtime-client.js";
 import { classifySharedRunLoss } from "./shared-run-loss.js";
 const StateSchema = z.object({
   runtimeHandle: z.string().regex(/^runtime_[a-f0-9]{32}$/),
@@ -82,16 +82,8 @@ export function createScopeRuntimeChatProviderAdapter(options: {
       stoppedRuntimeHandle = state.runtimeHandle;
       options.runtimes.release(state.runtimeHandle);
     };
-    const operation = options.client.stopRuntime({ runtimeHandle: state.runtimeHandle }).then(
-      confirmStopped,
-      (error: unknown) => {
-        if (error instanceof ScopeRuntimeClientError && error.code === "runtime_not_found") {
-          confirmStopped();
-          return;
-        }
-        throw error;
-      },
-    );
+    // A missing supervisor record is not proof that the sandbox's worker exited.
+    const operation = options.client.stopRuntime({ runtimeHandle: state.runtimeHandle }).then(confirmStopped);
     stopInFlight = operation;
     try {
       await operation;
@@ -202,13 +194,14 @@ export function createScopeRuntimeChatProviderAdapter(options: {
       } finally {
         input.signal.removeEventListener("abort", abort);
         try {
-          await stop(state);
+          await stop(state ?? await pending.state);
+          if (launchInFlight === pending) launchInFlight = undefined;
+          input.onCleanupConfirmed?.();
         } catch (error: unknown) {
           input.onCleanupUnconfirmed?.();
+          // Retain this run's launch through cancellation retries if no state event reached storage.
           console.warn("[collaboration] isolated Chat cleanup unconfirmed",
             error instanceof Error ? error.name : "UnknownError");
-        } finally {
-          if (launchInFlight === pending) launchInFlight = undefined;
         }
       }
     },

@@ -200,7 +200,8 @@ describe("Stop sharing drains shared work that was already running", () => {
     await setUp({ cancelSharedRun: vi.fn(async () => { throw new Error("Dispatch no longer registered"); }) });
     const stopRuntime = vi.fn()
       .mockRejectedValueOnce(new ScopeRuntimeClientError("runtime_unavailable"))
-      .mockRejectedValueOnce(new ScopeRuntimeClientError("runtime_not_found"));
+      .mockRejectedValueOnce(new ScopeRuntimeClientError("runtime_not_found"))
+      .mockResolvedValueOnce({ runtimeHandle: `runtime_${"a".repeat(32)}`, executionGeneration: "1", state: "stopped" });
     const confirmOrphanedRunStopped = createSharedChatStopRecovery({
       db: harness.fixture.db, repository: harness.chatRepository, client: { stopRuntime },
     });
@@ -228,8 +229,11 @@ describe("Stop sharing drains shared work that was already running", () => {
     expect(stopRuntime).toHaveBeenCalledWith({ runtimeHandle });
     await expect(harness.chatScope.assertPersonalExecutionAllowed(owner, chatId))
       .rejects.toMatchObject({ status: 503 });
+    expect(await restarted.recoverPending()).toEqual({ completed: 0, pending: 1 });
+    await expect(harness.chatScope.assertPersonalExecutionAllowed(owner, chatId))
+      .rejects.toMatchObject({ status: 503 });
     expect(await restarted.recoverPending()).toEqual({ completed: 1, pending: 0 });
-    expect(stopRuntime).toHaveBeenCalledTimes(2);
+    expect(stopRuntime).toHaveBeenCalledTimes(3);
     await expect(harness.chatScope.assertPersonalExecutionAllowed(owner, chatId)).resolves.toBeUndefined();
   });
 
