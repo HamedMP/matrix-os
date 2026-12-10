@@ -36,6 +36,11 @@ export interface StudioFolderPageHost {
   showInFiles?(computerId: string, path: string): void;
   startAgent?(computerId: string, path: string): void;
   newChat?(computerId: string, path: string): void;
+  /**
+   * Share… for this folder (ENG-767): registers the exact folder through WS-4's folder-target, then opens the project
+   * share. Never rendered for home itself. `onRegistered` re-reads the folder, whose project tabs then exist.
+   */
+  ShareButton?: ComponentType<{ computerId: string; path: string; name: string; onRegistered(): void }>;
 }
 
 export const StudioFolderPageContext = createContext<StudioFolderPageHost | null>(null);
@@ -84,7 +89,8 @@ function FolderPageView({ host, computerId, path }: { host: StudioFolderPageHost
   const live = host.useFolderLive(computerId, path);
   const [info, setInfo] = useState<FolderPageInfo | null>(null);
   const [tab, setTab] = useState("files");
-  const { readFolder, FilesTab } = host;
+  const [reads, setReads] = useState(0);
+  const { readFolder, FilesTab, ShareButton } = host;
   useEffect(() => {
     const controller = new AbortController();
     readFolder(computerId, path, controller.signal).then(
@@ -92,7 +98,7 @@ function FolderPageView({ host, computerId, path }: { host: StudioFolderPageHost
       (error: unknown) => { if (!controller.signal.aborted) console.warn("[studio] folder metadata unavailable", error instanceof Error ? error.name : "UnknownError"); },
     );
     return () => controller.abort();
-  }, [readFolder, computerId, path]);
+  }, [readFolder, computerId, path, reads]);
   const at = <T,>(action: ((computerId: string, path: string) => T) | undefined) => (action ? () => { action(computerId, path); } : undefined);
   const onNew = at(host.openNew);
   const onOpenTerminal = at(host.openTerminal);
@@ -120,6 +126,7 @@ function FolderPageView({ host, computerId, path }: { host: StudioFolderPageHost
       {...(onShowInFiles ? { onShowInFiles } : {})}
       {...(onStartAgent ? { onStartAgent } : {})}
       {...(onNewChat ? { onNewChat } : {})}
+      {...(ShareButton && path !== "" ? { share: <ShareButton computerId={computerId} path={path} name={folderName(path)} onRegistered={() => setReads((count) => count + 1)} /> } : {})}
     />
   );
 }

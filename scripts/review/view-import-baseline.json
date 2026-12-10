@@ -98,6 +98,7 @@
     "packages/ui/src/messaging/messaging-client.ts": 6,
     "packages/ui/src/rabbits/rabbits-client.ts": 21,
     "desktop/src/renderer/src/features/studio/DesktopStudioRoot.tsx": 8,
+    "desktop/src/renderer/src/features/studio/desktop-folder-page-host.tsx": 5,
     "desktop/src/renderer/src/features/studio/DesktopViewHost.tsx": 1,
     "desktop/src/renderer/src/features/studio/desktop-studio-host.ts": 2,
     "desktop/src/renderer/src/features/studio/desktop-tab-views.ts": 1,

@@ -19,7 +19,7 @@ vi.mock("@/components/studio/use-web-studio-terminals", () => ({
 }));
 vi.mock("@matrix-os/ui/files-explorer", async (importOriginal) => ({ ...(await importOriginal<object>()), requestFilesLocation: files.requestFilesLocation }));
 
-import { createWebFolderPageHost, readWebFolderInfo } from "../../shell/src/components/studio/web-folder-page-host";
+import { createWebFolderPageHost, readWebFolderInfo, registerWebShareFolder } from "../../shell/src/components/studio/web-folder-page-host";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
@@ -36,6 +36,21 @@ describe("readWebFolderInfo", () => {
     await expect(readWebFolderInfo("node:box", "code", new AbortController().signal, { ...options, fetchImpl: vi.fn() as unknown as typeof fetch })).rejects.toThrow();
     await expect(readWebFolderInfo("computer:primary", "code", new AbortController().signal, { ...options, fetchImpl: (async () => Response.json({ tabs: "x" })) as unknown as typeof fetch })).rejects.toThrow();
     await expect(readWebFolderInfo("computer:primary", "code", new AbortController().signal, { ...options, fetchImpl: (async () => new Response(null, { status: 503 })) as unknown as typeof fetch })).rejects.toThrow();
+  });
+});
+
+// ENG-767 TS-02. Fault: Share registering through anything but this computer's folder-target with the exact path, or
+// a refusal's code lost.
+describe("registerWebShareFolder", () => {
+  it("posts the exact folder to folder-target and returns the canonical path and project, or the refusal code", async () => {
+    const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ path: "code/kiki-tools/web", projectId: "proj_web", projectSlug: "folder-ab" }, { status: 200 }));
+    const options = { gatewayUrl: "http://gw", fetchImpl: fetchImpl as unknown as typeof fetch };
+    expect(await registerWebShareFolder("code/kiki-tools/web", new AbortController().signal, options)).toEqual({ ok: true, path: "code/kiki-tools/web", projectId: "proj_web" });
+    const [url, init] = fetchImpl.mock.calls[0]!;
+    expect(url).toBe("http://gw/api/projects/folder-target");
+    expect(init).toMatchObject({ method: "POST", body: JSON.stringify({ path: "code/kiki-tools/web" }), signal: expect.any(AbortSignal) });
+    fetchImpl.mockResolvedValueOnce(Response.json({ error: { code: "folder_project_limit", message: "x" } }, { status: 409 }));
+    expect(await registerWebShareFolder("code", new AbortController().signal, options)).toEqual({ ok: false, code: "folder_project_limit" });
   });
 });
 

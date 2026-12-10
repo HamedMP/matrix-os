@@ -83,6 +83,28 @@ describe("FolderPageSurface", () => {
     expect(screen.getByText("files of code/kiki-tools")).toBeInTheDocument();
   });
 
+  // ENG-767 TS-02. Faults: the host's Share missing from the header, offered for home itself (which stays private),
+  // given the wrong folder, or the page not re-reading the metadata after Share registered the folder as a project.
+  it("shows the host's Share for the folder, never for home, and re-reads the folder after it registers", async () => {
+    let registered: (() => void) | null = null;
+    const ShareButton = vi.fn(({ path, name, onRegistered }: { computerId: string; path: string; name: string; onRegistered(): void }) => {
+      registered = onRegistered;
+      return <button type="button">{`Share ${name} at ${path}`}</button>;
+    });
+    const h = host({ ShareButton });
+    render(<StudioFolderPageContext.Provider value={h}><FolderPageSurface tabId="t" tabRef={ref} active /></StudioFolderPageContext.Provider>);
+    await act(async () => {});
+    expect(screen.getByRole("button", { name: "Share kiki-tools at code/kiki-tools" })).toBeInTheDocument();
+    expect(h.readFolder).toHaveBeenCalledTimes(1);
+    await act(async () => { registered?.(); });
+    expect(h.readFolder).toHaveBeenCalledTimes(2);
+    cleanup();
+    const home = { kind: "builtin" as const, computerId: "computer:primary", path: "__folder__", params: { path: "" } };
+    render(<StudioFolderPageContext.Provider value={host({ ShareButton })}><FolderPageSurface tabId="t" tabRef={home} active /></StudioFolderPageContext.Provider>);
+    await act(async () => {});
+    expect(screen.queryByRole("button", { name: /^Share/ })).toBeNull();
+  });
+
   it("a host with no folder-terminal path shows no Open terminal here, rather than opening one elsewhere", async () => {
     const h = host();
     delete (h as Partial<StudioFolderPageHost>).openTerminal;
