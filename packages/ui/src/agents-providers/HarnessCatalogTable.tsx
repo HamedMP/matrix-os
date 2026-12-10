@@ -1,20 +1,36 @@
 import { Fragment, useId, useState, type ReactNode } from "react";
 import type { ProviderHarnessKind } from "@matrix-os/contracts";
 import { HarnessIcon } from "./AgentRow.js";
+import { Loader2 } from "lucide-react";
 import { Button } from "../Button.js";
+import { Pill } from "../studio/primitives/Pill.js";
+import { AgentMark } from "../studio/primitives/AgentMark.js";
+import type { AgentMarkKind } from "../studio/primitives/primitive-model.js";
 
 /** One harness on the selected computer (WS-15's per-computer installation projection; unknown stays unknown). */
 export interface HarnessCatalogRow {
   id: string;
   name: string;
   /** A known harness uses its artwork; others (Cursor, Kiro, Fx, Muse, ACP) the Figma letter mark `3512:248902`. */
-  mark: { harness: ProviderHarnessKind } | { letter: string };
+  mark: { harness: ProviderHarnessKind } | { agent: AgentMarkKind } | { letter: string };
   discovery: { state: "checking" } | { state: "not_found_on_path" } | { state: "found"; version?: string; pathLabel?: string };
   models: { state: "discovering" } | { state: "unknown" } | { state: "live"; count: number };
   status: string;
 }
 
 const MAX_PATH = 512;
+
+/** Figma 93.7 status tones: Ready green, Sign in orange, Discovering working with a spinner, the rest neutral. */
+function StatusPill({ status }: { status: string }) {
+  const key = status.toLowerCase();
+  const tone = key === "ready" ? "done" : key === "sign in" ? "needs-you" : key === "discovering" || key === "checking" ? "working" : "neutral";
+  return (
+    <Pill tone={tone}>
+      {tone === "working" ? <Loader2 className="matrix-ap-catalog__spinner" aria-hidden size={11} strokeWidth={2} /> : null}
+      {status}
+    </Pill>
+  );
+}
 
 function found(row: HarnessCatalogRow): ReactNode {
   const { discovery } = row;
@@ -59,7 +75,9 @@ export function HarnessCatalogTable({ rows, onSetPath, onRefresh, refreshing = f
                 <tr className="matrix-ap-route matrix-ap-catalog__row" data-open={open ? "" : undefined}>
                   <th scope="row">
                     <span className="matrix-ap-catalog__name">
-                      {"harness" in row.mark ? <HarnessIcon harness={row.mark.harness} /> : <span className="matrix-ap-catalog__letter" aria-hidden="true">{row.mark.letter}</span>}
+                      {"harness" in row.mark ? <HarnessIcon harness={row.mark.harness} />
+                        : "agent" in row.mark ? <AgentMark agent={row.mark.agent} />
+                        : <span className="matrix-ap-catalog__letter" aria-hidden="true">{row.mark.letter}</span>}
                       {row.name}
                     </span>
                   </th>
@@ -69,7 +87,7 @@ export function HarnessCatalogTable({ rows, onSetPath, onRefresh, refreshing = f
                     {missing && onSetPath ? (
                       <Button tone="studio" size="sm" variant="outline" aria-label={`Set path for ${row.name}`} aria-expanded={open}
                         onClick={() => { setEditing(open ? null : row.id); setDraft(""); }}>Set path</Button>
-                    ) : <span className="matrix-ap-status-chip" data-state={row.status.toLowerCase().replaceAll(" ", "-")}>{row.status}</span>}
+                    ) : <StatusPill status={row.status} />}
                   </td>
                 </tr>
                 {open && onSetPath ? (
