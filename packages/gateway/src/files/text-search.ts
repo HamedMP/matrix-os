@@ -66,6 +66,11 @@ function clip(text: string): string {
   return text.length > MAX_LINE ? text.slice(0, MAX_LINE) : text;
 }
 
+/** A path as a ripgrep glob that matches only itself (MATRIX_FILES_EXCLUDE may hold any name). */
+export function escapeGlobLiteral(path: string): string {
+  return path.replace(/[\\*?[\]{}!]/g, (char) => `\\${char}`);
+}
+
 export function createTextSearch(homePath: string, deps: { rgPath?: string; now?: () => number } = {}) {
   const rg = deps.rgPath ?? "rg";
   const now = deps.now ?? Date.now;
@@ -110,7 +115,7 @@ export function createTextSearch(homePath: string, deps: { rgPath?: string; now?
         ...(options.regex ? [] : ["--fixed-strings"]),
         ...SKIP.flatMap((glob) => ["--glob", glob]),
         // D9: an account-home root's excluded folders are never read (case-insensitive, like the path checks).
-        ...filesRootExclusionPaths(homePath).flatMap((path) => ["--iglob", `!${path}`, "--iglob", `!${path}/**`]),
+        ...filesRootExclusionPaths(homePath).flatMap((path) => ["--iglob", `!${escapeGlobLiteral(path)}`, "--iglob", `!${escapeGlobLiteral(path)}/**`]),
         "--regexp", options.q, "--", searchRoot];
       const child = spawn(rg, args, { cwd: homePath, stdio: ["ignore", "pipe", "ignore"] });
       const files = new Map<string, FilesTextSearchMatch[]>();

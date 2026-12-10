@@ -162,11 +162,13 @@ function sameRevision(left: Stats, right: Stats): boolean {
  * write is seen too. A process that writes the file without that lock in the
  * instant between the re-check and the rename is the remaining window.
  */
+const TRASH_OTHER_DRIVE = { ok: false, error: "This can't go to Trash because it's on another drive.", status: 409, code: "trash_other_drive" } as const;
+
 export async function fileDelete(
   homePath: string,
   requestedPath: string,
   options?: { withUndo: boolean; expect?: ExpectedFileRevision; trashHome?: string },
-): Promise<{ ok: boolean; trashPath?: string; entryId?: string; error?: string; status?: number }> {
+): Promise<{ ok: boolean; trashPath?: string; entryId?: string; error?: string; status?: number; code?: string }> {
   const lexicalPath = resolveWithinHome(homePath, requestedPath);
   if (!lexicalPath) return { ok: false, error: "Invalid path" };
   if (isProtectedHomeSubpath(homePath, lexicalPath)) {
@@ -211,7 +213,14 @@ export async function fileDelete(
           return SOURCE_CHANGED;
         }
         await lock.assertHeld();
-        await rename(resolved, join(trashHome, trashPath));
+        try {
+          await rename(resolved, join(trashHome, trashPath));
+        } catch (error: unknown) {
+          // D9: an account-home Trash lives in MATRIX_HOME; an item on another drive can't be moved there. Nothing
+          // moved, and the unused reservation is dropped by the next mutation.
+          if ((error as NodeJS.ErrnoException).code === "EXDEV") return TRASH_OTHER_DRIVE;
+          throw error;
+        }
         return { ok: true, trashPath, ...(entryId ? { entryId } : {}) };
       };
       return await withOwnerFilePublishLock(homePath, resolved, publish);
