@@ -1,6 +1,8 @@
 import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from "lucide-react";
 import { useNotifications, type NotificationTone } from "@/platform/notifications";
-import { Icon } from "@matrix-os/studio-ui";
+import { registry } from "@/platform/registry";
+import { useWorkspace } from "@/platform/workspace";
+import { cx, Icon } from "@matrix-os/studio-ui";
 
 const TONE = {
   info: { icon: Info, color: "var(--text-muted)" },
@@ -9,13 +11,17 @@ const TONE = {
   error: { icon: CircleAlert, color: "var(--status-failed)" },
 } satisfies Record<NotificationTone, unknown>;
 
-/** The one notification stack: top right, overlays content, never shifts layout. */
+/**
+ * The one notification stack: top right, overlays content, never shifts layout. With the right panel
+ * open it sits under the panel's tab strip, so a toast ("Committed") never covers those tabs.
+ */
 export function NotificationStack() {
   const items = useNotifications((state) => state.items);
   const dismiss = useNotifications((state) => state.dismiss);
+  const panelOpen = useWorkspace((state) => state.rightPanel !== null && registry.features.find((feature) => feature.id === state.rail)?.takeover !== true);
   if (items.length === 0) return null;
   return (
-    <section aria-label="Notifications" aria-live="polite" className="pointer-events-none fixed top-[50px] right-[14px] z-50 flex w-[320px] flex-col gap-2">
+    <section aria-label="Notifications" aria-live="polite" className={cx("pointer-events-none fixed right-[14px] z-50 flex w-[320px] flex-col gap-2", panelOpen ? "top-[90px]" : "top-[50px]")}>
       {items.map((item) => {
         const tone = TONE[item.tone];
         return (
