@@ -7,6 +7,7 @@ import {
   AccountPoolUpdateSchema,
   PoolHarnessSchema,
   RUN_POLICY_MEDIA_TYPE,
+  MID_TASK_SWITCH_PREFERENCE,
   MEMBER_LIMIT_PREFERENCE,
   PoolLimitResetRequestSchema,
   type AccountPool,
@@ -58,9 +59,14 @@ export function createAccountPoolRoutes(options: {
   const repo = (c: Context) => c.get("poolRepository" as never) as AccountPoolRepository;
   const respond = (c: Context, pool: AccountPool) => {
     const policy = c.req.header("accept") === RUN_POLICY_MEDIA_TYPE;
-    if (policy && c.req.header("prefer") === MEMBER_LIMIT_PREFERENCE) return c.json(pool);
-    const members = pool.members.map(({ observedLimit: _limit, ...member }) => member);
-    if (policy) return c.json({ ...pool, members });
+    const preferences = c.req.header("prefer")?.split(",").map(value => value.trim()) ?? [];
+    const { midTaskAutoSwitch, ...original } = pool;
+    const members = policy && preferences.includes(MEMBER_LIMIT_PREFERENCE)
+      ? pool.members
+      : pool.members.map(({ observedLimit: _limit, ...member }) => member);
+    if (policy) return c.json({ ...original, members,
+      ...(preferences.includes(MID_TASK_SWITCH_PREFERENCE) ? { midTaskAutoSwitch } : {}),
+    });
     const { harness, onLimit, autoContinue, revision } = pool;
     return c.json({ harness, members, onLimit, autoContinue, revision });
   };
@@ -86,6 +92,7 @@ export function createAccountPoolRoutes(options: {
     }
     const update = AccountPoolUpdateSchema.safeParse(body);
     if (!update.success) return c.json({ error: "invalid_request" }, 400);
+    if (update.data.midTaskAutoSwitch && !options.isInteractiveOwner?.(c)) return c.json({ error: "forbidden" }, 403);
     try { return respond(c, await repo(c).update(update.data)); } catch (error: unknown) { return fail(c, error); }
   });
 

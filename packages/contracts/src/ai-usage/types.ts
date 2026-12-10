@@ -37,8 +37,18 @@ export interface UsageTotals {
   estimatedUsd: number | null;
   unpriced: number;
 }
+export interface UsageCostByType {
+  inputUsd: number;
+  cacheReadUsd: number;
+  cacheWriteUsd: number;
+  outputUsd: number;
+  /** Savings versus pricing the cached and cache-written tokens at the normal input rate. */
+  cacheSavingsUsd: number;
+  requests: number;
+}
 export interface UsageSummary extends UsageTotals {
   bySpeed?: UsageSpeedTotal[];
+  costByType?: UsageCostByType;
   sessions: number;
   activeDays: number;
   daily: Array<UsageTotals & { day: string }>;

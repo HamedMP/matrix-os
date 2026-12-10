@@ -235,10 +235,11 @@
   background: var(--studio-surface-sunken, var(--muted, #f5f5f5)); color: var(--muted-foreground, #6b6b6b);
 }
 .mx-usage { display: flex; flex-direction: column; gap: 20px; }
+.mx-usage[hidden] { display: none; }
 .mx-usage-filters { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .mx-usage-controls { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }
 .mx-usage-filters select { font: inherit; font-size: 13px; padding: 5px 10px; border-radius: 8px; border: 1px solid var(--border, #e4e4e4); background: var(--background, #fff); color: inherit; }
-.mx-usage-refresh { width: 28px; height: 28px; padding: 0; border-radius: 6px; color: var(--muted-foreground, #6b6b6b); }
+.mx-usage-refresh { width: 28px; height: 28px; padding: 0; border-radius: 6px; color: var(--studio-text-primary, currentColor); }
 .mx-segmented { display: inline-flex; padding: 2px; border-radius: 8px; background: color-mix(in srgb, var(--foreground, #1a1a1a) 6%, transparent); }
 .mx-segmented button { font: inherit; font-size: 13px; padding: 4px 10px; border: 0; border-radius: 6px; background: none; color: inherit; cursor: pointer; }
 .mx-segmented button[aria-selected="true"] { background: var(--background, #fff); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
@@ -248,11 +249,30 @@
 .mx-usage-sub { margin: 0 0 12px; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
 .mx-usage-agents { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .mx-usage-agents li { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
+.mx-usage [data-harness="claude"] { --usage-series: var(--studio-status-needs-you); }
+.mx-usage [data-harness="codex"] { --usage-series: var(--studio-text-primary); }
+.mx-usage-scope, .mx-usage-harness__name { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.mx-usage-scope { font-size: 13px; }
+.mx-usage-date, .mx-usage-harness small { color: var(--studio-text-muted, var(--muted-foreground)); font-size: 12px; }
+.mx-usage-harness { display: grid; gap: 2px; }
+.mx-usage-harness__name::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--usage-series, currentColor); }
+.mx-usage-harness .matrix-ap-agent-logo, .mx-usage-harness img { width: 16px; height: 16px; }
+.mx-usage-costs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 20px; }
+.mx-usage-cost__bar { display: flex; gap: 3px; margin-top: 8px; height: 7px; }
+.mx-usage-cost__bar span { flex-basis: 0; border-radius: 6px; background: var(--studio-text-primary, currentColor); }
+.mx-usage-cost__bar span[data-shade="0"] { opacity: 0.6; }
+.mx-usage-cost__bar span[data-shade="1"] { opacity: 0.35; }
+.mx-usage-cost__bar span[data-shade="2"] { opacity: 0.8; }
+.mx-usage-cost dl { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 8px 0; }
+.mx-usage-cost dl div { display: flex; gap: 6px; font-size: 13px; }
+.mx-usage-cost dd { margin: 0; font-weight: 600; }
+
 .mx-usage-daily { margin: 0; }
 .mx-usage-daily figcaption { font-size: 13px; font-weight: 500; margin-bottom: 8px; }
 .mx-usage-daily__bars { display: flex; align-items: flex-end; gap: 2px; height: 140px; }
 .mx-usage-daily__bars span { flex: 1; min-width: 2px; border-radius: 2px 2px 0 0; background: var(--primary, #187b55); }
 .mx-usage-totals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0; }
+.mx-usage-totals[data-cache="true"] { grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); }
 .mx-usage-totals dt { font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
 .mx-usage-totals dd { margin: 0; font-weight: 600; }
 .mx-usage-models { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -498,8 +518,8 @@
 .mx-usage-chart__y:last-child { transform: translateY(50%); }
 .mx-usage-chart__canvas svg { display: block; width: 100%; height: 160px; overflow: visible; }
 .mx-usage-chart__grid { stroke: var(--border, #e4e4e4); stroke-width: 1; }
-.mx-usage-chart__area { fill: var(--studio-text-primary, currentColor); opacity: 0.08; }
-.mx-usage-chart__line { fill: none; stroke: var(--studio-text-primary, currentColor); stroke-width: 1.5; stroke-linejoin: round; }
+.mx-usage-chart__area { fill: var(--usage-series, var(--studio-text-primary, currentColor)); opacity: 0.08; }
+.mx-usage-chart__line { fill: none; stroke: var(--usage-series, var(--studio-text-primary, currentColor)); stroke-width: 1.5; stroke-linejoin: round; }
 .mx-usage-chart__dates { display: flex; justify-content: space-between; margin-top: 6px; }
 .mx-usage-chart__x { font-size: 11px; letter-spacing: 0.02em; color: var(--muted-foreground, #6b6b6b); }
 /* Figma 3g.2 breakdown: ranked rows, harness mark, share bar under the name, Model / Day switch. */
