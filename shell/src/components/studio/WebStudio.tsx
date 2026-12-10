@@ -15,7 +15,7 @@ import {
   masterChatTabViews, withoutMasterChats,
   useSidebarCollapsed,
   scopeNewMenu,
-  useSidebarThenBy, withEventFolders, type InlineCreateModeId, type InlineCreatePlace,
+  useSidebarThenBy, terminalFolderNow, withEventFolders, type InlineCreateModeId, type InlineCreatePlace,
   buildInboxModel, openStudioInbox, STUDIO_INBOX_PATH, StudioInboxContext, type StudioInboxHost,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
 } from "@matrix-os/ui/studio";
@@ -196,13 +196,15 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const refreshTerminals = terminals.refresh;
   const paneChrome = useMemo<StudioPaneChrome>(() => {
     const byName = new Map(terminals.sessions.map((session) => [session.name, session]));
+    const liveByName = new Map(liveSessions.map((session) => [session.name, session]));
     return {
       computer: { name: COMPUTER_LABEL, kind: "matrix", connection: chip.connection },
       titleOf: (sessionId) => (sessionId ? byName.get(sessionId)?.title ?? null : null),
       // A split's new terminal is named after its folder, numbered past the names the sidebar lists.
       terminalNames: () => terminals.sessions.flatMap((session) => (session.title ? [session.title] : [])),
-      // The header shows where the terminal really started (a project's repo), not the pane tree's default.
-      cwdOf: (sessionId) => (sessionId ? byName.get(sessionId)?.cwd ?? null : null),
+      // The header names where the terminal is NOW: WS-1's live folder for this incarnation (list + events), else where
+      // it started (a project's repo), never the pane tree's default.
+      cwdOf: (sessionId) => (sessionId ? terminalFolderNow(liveByName.get(sessionId) ?? byName.get(sessionId)) : null),
       presenceOf: (sessionId) => {
         if (!sessionId) return null;
         const live = gatewayTerminalPresence(sessionId, eventTabs, Date.now());
@@ -224,7 +226,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         });
       },
     };
-  }, [terminals.sessions, eventTabs, chip.connection, renameRequest, findRequest, refreshTerminals]);
+  }, [terminals.sessions, liveSessions, eventTabs, chip.connection, renameRequest, findRequest, refreshTerminals]);
   const tabs = useMemo(() => webTabViews(windows, chip, COMPUTER_ID), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
   // Figma 3b.1 / Herdr: the Terminal tab names the terminal it shows, with its agent's mark and status badge.
   const studioTabs = useMemo(() => masterChatTabViews(tabs.map((tab) => {
