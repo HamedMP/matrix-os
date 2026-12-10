@@ -131,6 +131,9 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
   // A batch rename a crash interrupted is rolled back before anything can touch those files.
   try {
     if (await recoverBatchRenames(ctx.homePath)) console.warn("[ws9] Rolled back an interrupted batch rename");
+    // D9: an account-home Files root keeps its own journal in MATRIX_HOME.
+    const files = gatewayFilesRoot(ctx.homePath);
+    if (files.separate && await recoverBatchRenames(files.root, undefined, files.stateHome)) console.warn("[ws9] Rolled back an interrupted batch rename in the account home");
   } catch (error: unknown) {
     console.error("[ws9] Batch rename recovery failed:", error instanceof Error ? error.name : "UnknownError");
   }
@@ -167,7 +170,9 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
   });
   if (routes.placer) ctx.ports.provide(DESKTOP_ICONS_PLACE_NEW_PORT, routes.placer);
   registerFileJobRoutes(ctx.app, {
-    homePath: ctx.homePath,
+    // D9: jobs act on the Files root; the rename journal stays in MATRIX_HOME.
+    homePath: gatewayFilesRoot(ctx.homePath).root,
+    stateHome: gatewayFilesRoot(ctx.homePath).stateHome,
     enabled: async () => (await ws9FlagOn(WS9_FLAGS.umbrella, ctx.env)) && ws9FlagOn(WS9_FLAGS.workstream, ctx.env),
     ownerOf: (c) => ctx.requirePrincipal(c).userId,
     onJob: (kind, outcome) => track("ws9_file_job", { kind, outcome }),

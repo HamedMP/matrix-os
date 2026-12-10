@@ -9,6 +9,8 @@ import { Kysely } from "kysely";
 import { KyselyPGlite } from "kysely-pglite";
 import { createFileTagsRecentsRepository } from "../../packages/gateway/src/files/tags-recents-repository.js";
 import { registerFileTagsRecentsRoutes } from "../../packages/gateway/src/files/tags-recents-routes.js";
+import { registerFileJobRoutes } from "../../packages/gateway/src/file-jobs/routes.js";
+import { renameJournalPath } from "../../packages/gateway/src/file-jobs/batch-rename.js";
 
 /**
  * D9 (spec 2800 §11, Hamed 15:1x): on This computer the Files root is the OS account's home (MATRIX_FILES_ROOT, set
@@ -159,14 +161,13 @@ describe("Files state features on a separate root", () => {
     release = registerFilesRootPolicy(createFilesRootPolicy({ matrixHome, env: { MATRIX_FILES_ROOT: home }, platform: "linux" }));
   });
 
-  it("refuses Trash, versions, jobs and text search, and writes nothing into the home", async () => {
+  it("refuses Trash, versions and text search, and writes nothing into the home", async () => {
     const app = new Hono();
     registerFileRoutes(app, { homePath: home, stateHome: matrixHome });
     const refused = [
       await post(app, "/api/files/delete", { path: "notes.md" }),
       await get(app, "/api/files/trash", {}),
       await get(app, "/api/files/versions", { path: "notes.md" }),
-      await post(app, "/api/files/jobs/compress", { paths: ["notes.md"] }),
       await get(app, "/api/files/text-search", { q: "Notes" }),
     ];
     for (const response of refused) expect(response.status).toBe(503);
@@ -217,5 +218,28 @@ describe("Files features with no state in the root (B1)", () => {
     } finally {
       await db.destroy();
     }
+  });
+});
+
+// Part B2: file jobs on This computer's home. Archives are the user's own files; the batch-rename journal is Files'
+// state and lives in MATRIX_HOME.
+describe("File jobs on This computer's home (B2)", () => {
+  beforeEach(() => {
+    release = registerFilesRootPolicy(createFilesRootPolicy({ matrixHome, env: { MATRIX_FILES_ROOT: home }, platform: "darwin" }));
+  });
+
+  it("compresses and batch-renames in the home, keeping the rename journal in MATRIX_HOME", async () => {
+    writeFileSync(join(home, "projects/site/a.txt"), "a");
+    writeFileSync(join(home, "projects/site/b.txt"), "b");
+    const app = new Hono();
+    registerFileRoutes(app, { homePath: home, stateHome: matrixHome });
+    registerFileJobRoutes(app, { homePath: home, stateHome: matrixHome, enabled: () => true, ownerOf: () => "owner-1" });
+    expect((await post(app, "/api/files/jobs/compress", { paths: ["notes.md"] })).status).toBeLessThan(300);
+    const renamed = await post(app, "/api/files/jobs/batch-rename", { folder: "projects/site", renames: [{ from: "a.txt", to: "a2.txt" }, { from: "b.txt", to: "b2.txt" }] });
+    expect(renamed.status).toBeLessThan(300);
+    expect(existsSync(join(home, "projects/site/a2.txt"))).toBe(true);
+    expect(existsSync(join(home, "system"))).toBe(false);
+    expect(renameJournalPath(home, matrixHome).startsWith(`${matrixHome}/`)).toBe(true);
+    expect(renameJournalPath(matrixHome, matrixHome)).toBe(join(matrixHome, "system/file-jobs/rename-journal.json"));
   });
 });

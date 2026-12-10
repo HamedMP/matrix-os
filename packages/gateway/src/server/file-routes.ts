@@ -119,7 +119,7 @@ const PATH_FIELDS = ["path", "from", "to", "dir", "folder", "destination", "targ
  * Versions are the Matrix home's git history and stay off for an account home.
  */
 const STATE_ROUTES = ["/api/files/delete", "/api/files/delete-if-unchanged", "/api/files/trash", "/api/files/versions",
-  "/api/files/jobs", "/api/files/text-search"] as const;
+  "/api/files/text-search"] as const;
 const isStateRoute = (route: string) => STATE_ROUTES.some((prefix) => route === prefix || route.startsWith(`${prefix}/`));
 const MAX_PATH_FIELD_ITEMS = 1_000;
 
