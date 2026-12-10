@@ -3,7 +3,7 @@ import {
   CollaborationIdSchema,
   CollaborationRevisionSchema,
 } from "@matrix-os/contracts";
-import type { MobileDiscoveryItem, MobileInvitationDecision } from "@matrix-os/contracts/mobile";
+import { MOBILE_SHARING_ERRORS, type MobileDiscoveryItem, type MobileInvitationDecision } from "@matrix-os/contracts/mobile";
 import type { CollaborationApi } from "@matrix-os/ui";
 
 /**
@@ -30,7 +30,7 @@ export function createWebMobileTeamSharing(api: Pick<CollaborationApi, "get" | "
     async decide(decision, choice, clientRequestId) {
       if (decision.kind === "grant") {
         // No grant-bound decline route yet (WS-11/WS-15): phones offer Accept only.
-        if (choice === "decline") throw new Error("Declining a team share isn't available yet.");
+        if (choice === "decline") throw new Error(MOBILE_SHARING_ERRORS.grantDecline);
         const scopeId = CollaborationIdSchema.parse(decision.scopeId);
         const grantId = CollaborationIdSchema.parse(decision.grantId);
         await api.post(`/api/collaboration/scopes/${scopeId}/grants/${grantId}/accept`, {});

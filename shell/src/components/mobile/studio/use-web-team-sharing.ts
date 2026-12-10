@@ -3,7 +3,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  MOBILE_SHARING_ERRORS,
   mobileInvitationView,
+  teamSharingErrorText,
   sharedWithMeGroups,
   type MobileDiscoveryItem,
   type MobileInvitationView,
@@ -51,9 +53,12 @@ export function useWebTeamSharing() {
   const inFlight = useRef(false);
   const decision = useMutation({
     mutationFn: async ({ view, choice }: { view: MobileInvitationView; choice: "accept" | "decline" }) => {
-      if (!sharing || !view.decision) throw new Error("Their computer isn't answering. Try again later.");
+      if (!sharing || !view.decision) throw new Error(MOBILE_SHARING_ERRORS.homeOffline);
       await sharing.decide(view.decision, choice, crypto.randomUUID());
       return view.decision.kind === "grant" ? view.decision.scopeId : (inboxItems ?? []).find((item) => item.status === "invited" && item.invitationId === view.key)?.scopeId ?? null;
+    },
+    onError: (error) => {
+      console.warn("[team-sharing] decision failed", error instanceof Error ? error.name : "UnknownError");
     },
     onSettled: () => {
       inFlight.current = false;
@@ -75,6 +80,6 @@ export function useWebTeamSharing() {
     },
     deciding: decision.isPending ? decision.variables?.view.key ?? null : null,
     acceptedScopeId: decision.isSuccess && decision.variables?.choice === "accept" ? decision.data : null,
-    error: decision.error instanceof Error ? decision.error.message : null,
+    error: teamSharingErrorText(decision.error),
   };
 }

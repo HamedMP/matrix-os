@@ -3,7 +3,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { randomUUID } from "expo-crypto";
 import { useRef } from "react";
 import {
+  MOBILE_SHARING_ERRORS,
   mobileInvitationView,
+  teamSharingErrorText,
   sharedWithMeGroups,
   type MobileDiscoveryItem,
   type MobileInvitationDecision,
@@ -39,7 +41,7 @@ function useToken() {
   ref.current = getToken;
   return async () => {
     const token = await ref.current();
-    if (!token) throw new Error("Sign in again to see shared items.");
+    if (!token) throw new Error(MOBILE_SHARING_ERRORS.signIn);
     return token;
   };
 }
@@ -62,18 +64,21 @@ export function useTeamInvitations() {
   const decide = useMutation({
     mutationFn: async ({ view, choice }: { view: MobileInvitationView; choice: "accept" | "decline" }) => {
       const decision: MobileInvitationDecision | null = view.decision;
-      if (!decision) throw new Error("Their computer isn't answering. Try again later.");
+      if (!decision) throw new Error(MOBILE_SHARING_ERRORS.homeOffline);
       const value = await token();
       const item = items.find((entry) => (entry.status === "invited" ? entry.invitationId : entry.status === "organization_pending" ? entry.grantId : null) === view.key);
-      if (!item) throw new Error("This invitation is no longer here.");
+      if (!item) throw new Error(MOBILE_SHARING_ERRORS.gone);
       if (decision.kind === "grant") {
-        if (choice === "decline") throw new Error("Declining a team share isn't available yet.");
+        if (choice === "decline") throw new Error(MOBILE_SHARING_ERRORS.grantDecline);
         await acceptCollaborationGrant(value, decision.scopeId, decision.grantId);
         return item.scopeId;
       }
       const act = choice === "accept" ? acceptCollaborationInvitation : declineCollaborationInvitation;
       await act(value, item.scopeId, decision.invitationId, decision.expectedRevision, randomUUID());
       return item.scopeId;
+    },
+    onError: (error) => {
+      console.warn("[team-sharing] decision failed", error instanceof Error ? error.name : "UnknownError");
     },
     onSettled: () => {
       inFlight.current = false;
@@ -94,7 +99,7 @@ export function useTeamInvitations() {
     },
     deciding: decide.isPending ? decide.variables?.view.key ?? null : null,
     acceptedScopeId: decide.isSuccess && decide.variables?.choice === "accept" ? decide.data : null,
-    error: decide.error instanceof Error ? decide.error.message : null,
+    error: teamSharingErrorText(decide.error),
   };
 }
 
