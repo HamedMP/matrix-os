@@ -13,7 +13,7 @@ export { MasterChatScopeSwitch, MasterChatSeesRow, MasterChatsChromeProvider, us
 export { masterChatCommands, useMasterChatCommands } from "./master-chat-commands.js";
 export { masterChatChrome, openMasterChatScope, type MasterChatChrome, type MasterChatScopeOption, type MasterChatsChromeValue } from "./master-chat-chrome.js";
 export { masterChatRow, useMasterChats, type MasterChatRow } from "./use-master-chats.js";
-export { masterChatSeesItems, type MasterChatSees } from "./master-chat-sees.js";
+export { masterChatConnectorChips, masterChatSeesItems, type MasterChatConnectors, type MasterChatSees, type MasterChatSeesChip } from "./master-chat-sees.js";
 export { MessageActionBar, MessageCopyAction, type MessageActionBarProps } from "./MessageActionBar.js";
 export { CHAT_COMPOSER_FOCUS_TTL_MS, requestChatComposerFocus, takeChatComposerFocus, useChatComposerFocusRequest } from "./chat-composer-focus.js";
 export { ChatTurnMenu, type ChatTurnMenuProps, type TurnActionSource } from "./ChatTurnMenu.js";
