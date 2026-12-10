@@ -7,7 +7,7 @@ export const DEFAULT_CWD = "projects";
 export interface Tab {
   id: string;
   label: string;
-  agent?: "claude" | "codex" | "hermes" | "opencode" | "pi";
+  agent?: "claude" | "codex" | "hermes" | "opencode" | "pi" | "antigravity";
   paneTree: PaneNode;
 }
 

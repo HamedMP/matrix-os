@@ -49,7 +49,7 @@ const STATUS_COLOR: Record<AgentInboxGroup, string> = { needs: "#E0A12E", runnin
 const AVATAR: Record<AgentInboxAvatar, { letter: string; background: string; color?: string }> = {
   claude: { letter: "C", background: "#D97757" }, codex: { letter: "X", background: "#1D1C1B" },
   hermes: { letter: "H", background: "#5C6BC0" }, pi: { letter: "π", background: "#3F7F6E" },
-  opencode: { letter: "O", background: "#4A5568" }, cursor: { letter: "Cu", background: "#2B2B2B" },
+  opencode: { letter: "O", background: "#4A5568" }, antigravity: { letter: "A", background: "#3186FF" }, cursor: { letter: "Cu", background: "#2B2B2B" },
   agent: { letter: ">_", background: "var(--bg-sunken, var(--muted))", color: "var(--text-secondary, var(--foreground))" },
   app: { letter: "", background: "var(--bg-sunken, var(--muted))", color: "var(--text-secondary, var(--foreground))" },
 };

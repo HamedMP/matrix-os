@@ -181,3 +181,11 @@ describe("agent inbox model", () => {
     expect(formatInboxTime("not a date", now)).toBe("");
   });
 });
+
+it("shows the Antigravity avatar for an agy terminal tab", () => {
+  const model = deriveAgentInbox({
+    summary: summary(),
+    terminalTabs: { [`${WS}:${TAB_A}`]: tab(TAB_A, { name: "agy: refactor", agentStatus: "blocked", statusAt: at(0) }) },
+  });
+  expect(model.items[0]).toMatchObject({ avatar: "antigravity" });
+});

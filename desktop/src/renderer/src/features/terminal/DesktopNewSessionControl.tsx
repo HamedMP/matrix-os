@@ -5,6 +5,7 @@ import { DESKTOP_Z_INDEX } from "../../design/layering";
 import {
   TERMINAL_AGENT_OPTIONS,
   terminalAgentAction,
+  terminalAgentCanInstall,
   type TerminalAgentId,
   type TerminalAgentInstallState,
   type TerminalAgentMenuAction,
@@ -72,9 +73,10 @@ export function DesktopNewSessionControl({
             <SessionMenuItem label="Shell" icon={<SquareTerminal size={14} />} onSelect={onCreateShell} />
             {TERMINAL_AGENT_OPTIONS.map((option) => {
               const state = agentStatuses[option.id];
-              const action = terminalAgentAction(state, option.installPackage !== null);
+              const canInstall = terminalAgentCanInstall(option);
+              const action = terminalAgentAction(state, canInstall);
               const status = state === "missing"
-                ? option.installPackage ? "Install" : "Not installed"
+                ? canInstall ? "Install" : "Not installed"
                 : state === "unknown"
                   ? checkingAgentStatuses ? "Checking…" : "Unavailable"
                   : null;

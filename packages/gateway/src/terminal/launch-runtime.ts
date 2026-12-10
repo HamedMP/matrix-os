@@ -38,5 +38,6 @@ export async function createTerminalLaunchRuntime(options: {
       isShared: (ref, incarnation, trx) => hasTerminalCollaborationBinding((trx ?? routines.ownerDb) as unknown as Kysely<OwnerCollaborationDatabase>, ref, incarnation),
     } } : {}),
   });
-  return { admission, hermesStatus: () => launcher.status("hermes"), async close() { await admission.close(); await host?.close(); } };
+  // Terminal-only native agents; the Chat-capable agents report through the agent launcher.
+  return { admission, nativeStatuses: () => Promise.all([launcher.status("hermes"), launcher.status("antigravity")]), async close() { await admission.close(); await host?.close(); } };
 }

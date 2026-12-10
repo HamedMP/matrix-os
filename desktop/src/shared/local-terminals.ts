@@ -134,7 +134,7 @@ export const LocalTerminalFactSchema = z.strictObject({
   finished: z.boolean(),
   finishedSeen: z.boolean().optional(),
   parent: LocalTerminalAddressSchema.optional(),
-  agent: z.enum(["claude", "codex", "opencode", "pi"]).optional(),
+  agent: z.enum(["claude", "codex", "opencode", "pi", "antigravity"]).optional(),
   /** What runs in it now and where (sanitized, short), for the row's second line. */
   program: z.string().max(64).regex(/^[^\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]*$/).optional(),
   folder: z.string().max(96).regex(/^[^\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]*$/).optional(),
@@ -143,7 +143,7 @@ export type LocalTerminalFact = z.infer<typeof LocalTerminalFactSchema>;
 const FactsSchema = z.array(LocalTerminalFactSchema).max(LOCAL_TERMINAL_FACTS_MAX);
 
 /** Coding agents the Terminal window can start; the command line for each is fixed in the main process. */
-export const LocalTerminalAgentSchema = z.enum(["claude", "codex", "opencode", "pi"]);
+export const LocalTerminalAgentSchema = z.enum(["claude", "codex", "opencode", "pi", "antigravity"]);
 export type LocalTerminalAgent = z.infer<typeof LocalTerminalAgentSchema>;
 // A folder under the user's home: relative, no `..`, no empty or dot segments.
 export const LocalTerminalFolderSchema = z.string().min(1).max(1024)

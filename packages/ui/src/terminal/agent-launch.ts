@@ -1,6 +1,6 @@
 import { CODEX_TERMINAL_LAUNCH_COMMAND, CODEX_VERIFIED_NPM_PACKAGE } from "@matrix-os/contracts";
 
-export type TerminalAgentId = "claude" | "codex" | "hermes" | "opencode" | "pi";
+export type TerminalAgentId = "claude" | "codex" | "hermes" | "opencode" | "pi" | "antigravity";
 export type TerminalAgentInstallState = "installed" | "missing" | "unknown";
 export type TerminalAgentMenuAction = "launch" | "install";
 
@@ -14,6 +14,8 @@ export interface TerminalAgentOption {
   launchCommand: string;
   installPackage: string | null;
   installFlags?: string[];
+  /** Upstream's documented installer, for agents without an npm package. */
+  officialInstaller?: { url: string };
   claudeMode?: boolean;
 }
 
@@ -67,10 +69,20 @@ export const TERMINAL_AGENT_OPTIONS: TerminalAgentOption[] = [
     installPackage: "@earendil-works/pi-coding-agent@1.6.0",
     installFlags: ["--ignore-scripts"],
   },
+  {
+    id: "antigravity",
+    label: "Antigravity",
+    shortLabel: "Antigravity",
+    color: "#FFFFFF",
+    logoSrc: "/agent-logos/antigravity.svg",
+    launchCommand: "agy",
+    installPackage: null,
+    officialInstaller: { url: "https://antigravity.google/cli/install.sh" },
+  },
 ];
 
 export function isTerminalAgentId(value: unknown): value is TerminalAgentId {
-  return value === "hermes" || value === "claude" || value === "codex" || value === "opencode" || value === "pi";
+  return TERMINAL_AGENT_OPTIONS.some((option) => option.id === value);
 }
 
 function isTerminalAgentInstallState(value: unknown): value is TerminalAgentInstallState {
@@ -114,15 +126,32 @@ export function resolveTerminalAgentMenuState(
   return { action: "launch", statusLabel: null };
 }
 
+export function terminalAgentCanInstall(option: TerminalAgentOption): boolean {
+  return option.installPackage !== null || option.officialInstaller !== undefined;
+}
+
 export function terminalAgentInstallCommand(option: TerminalAgentOption): string {
-  if (!option.installPackage) throw new Error("Native installation is unavailable from Terminal");
-  const flags = option.installFlags?.join(" ") ?? "";
-  const extraFlags = flags ? `${flags} ` : "";
-  return [
+  const prefix = [
     'export MATRIX_NODE_PREFIX="${MATRIX_NODE_PREFIX:-/opt/matrix/runtime/node}"',
     'export PATH="$MATRIX_NODE_PREFIX/bin:$PATH"',
-    `npm install -g ${extraFlags}--prefix "$MATRIX_NODE_PREFIX" ${option.installPackage}`,
-  ].join("; ");
+  ];
+  if (option.installPackage) {
+    const flags = option.installFlags?.join(" ") ?? "";
+    const extraFlags = flags ? `${flags} ` : "";
+    return [...prefix, `npm install -g ${extraFlags}--prefix "$MATRIX_NODE_PREFIX" ${option.installPackage}`].join("; ");
+  }
+  if (option.officialInstaller) {
+    // Same managed prefix as provisioning, so Terminal and VPS installs find one executable.
+    // Download, then run: `curl | bash` in sh reports success when the download fails.
+    return [...prefix, officialInstallerCommand(option.officialInstaller.url)].join("; ");
+  }
+  throw new Error("Native installation is unavailable from Terminal");
+}
+
+/** POSIX sh: fails when the download or the installer fails, and always removes the script. */
+export function officialInstallerCommand(url: string): string {
+  return `installer="$(mktemp)" && { curl -fsSL --connect-timeout 10 --max-time 120 -o "$installer" ${url} `
+    + `&& bash "$installer" --dir "$MATRIX_NODE_PREFIX/bin"; status=$?; rm -f "$installer"; [ "$status" -eq 0 ]; }`;
 }
 
 export function terminalAgentVisibleInstallCommand(option: TerminalAgentOption): string {

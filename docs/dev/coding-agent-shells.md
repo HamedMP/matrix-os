@@ -279,6 +279,10 @@ subscriptions.
 
 ## Attention Notifications
 
+### Antigravity (`agy`)
+
+Google's Antigravity CLI is a Terminal agent (spec `specs/2735-antigravity-agent/`). There is no npm package. Terminal "+" Install and the opt-in `antigravity` developer tool both run Google's official installer as the owner, with `--dir "$MATRIX_NODE_PREFIX/bin"`. The installer verifies the release sha512, and the CLI self-updates in place. The gateway launches `agy` through the owner's login shell, reports it in `/api/agents` beside Hermes, and maps the `agy` executable to agent `antigravity` so the running tab shows its logo. Antigravity tabs get no routine CLI source. Sign-in is Google OAuth inside `agy`, and its callback page works headless. The token lives in `~/.gemini/antigravity-cli/`, which, like `~/.config/antigravity/`, is a hard home-sync exclusion. Signed-out `agy -p` hangs, so any non-interactive use must probe `agy models` first.
+
 Coding-agent notifications are gateway-owned. Standalone Codex, Pi and OpenCode threads, including threads bound to Terminal tabs, use the shared notification router. Approvals and questions wait 15 seconds and send only while pending. Replies and failures follow the owner's reply delay, and successful runs also follow the minimum reply duration. Phone mode `always` sends terminal alerts as soon as they are eligible. `never` turns off phone delivery. Threads have no shared Chat read cursor. Matching decisions, answers and run endings resolve pending thread requests.
 
 The router journals committed event identities in owner Postgres. Canonical Chat owns every notification for a bound thread. On startup and every 30 seconds, pending standalone requests created since migration v6 can recover from a missed enqueue. Older pending requests may already have reached the phone through the previous bridge. With `MATRIX_NOTIFICATIONS_ROUTER=off`, the legacy bridge still sends, and the request journal prevents a later recovery of a request reserved for that fallback.

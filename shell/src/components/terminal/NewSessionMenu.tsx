@@ -6,6 +6,7 @@ import { TerminalAgentLogo } from "./TerminalAgentLogo";
 import {
   TERMINAL_AGENT_OPTIONS,
   resolveTerminalAgentMenuState,
+  terminalAgentCanInstall,
   type TerminalAgentId,
   type TerminalAgentInstallState,
   type TerminalAgentMenuAction,
@@ -116,7 +117,7 @@ export function NewSessionMenu({
           installState,
           agentStatusesChecking,
           agentStatusesUnavailable,
-          option.installPackage !== null,
+          terminalAgentCanInstall(option),
         );
         return (
           <NewSessionMenuItem

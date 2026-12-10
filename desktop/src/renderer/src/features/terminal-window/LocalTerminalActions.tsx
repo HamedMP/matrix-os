@@ -11,6 +11,7 @@ const AGENTS: Array<{ id: LocalTerminalAgent; label: string }> = [
   { id: "codex", label: "Codex" },
   { id: "opencode", label: "OpenCode" },
   { id: "pi", label: "Pi" },
+  { id: "antigravity", label: "Antigravity" },
 ];
 
 const secondaryText = { color: "var(--text-secondary, var(--color-muted-foreground))" };
