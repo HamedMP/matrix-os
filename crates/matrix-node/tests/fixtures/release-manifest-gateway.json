@@ -1,0 +1,5 @@
+{
+  "manifest": "{\"channel\":\"stable\",\"gateway\":{\"targets\":{\"linux-arm64\":{\"sha256\":\"ae8b3a81e486896ffba357345794d8c5edd09e536067a3a5a00548e582825e46\",\"size\":12345678,\"url\":\"gateway/1.4.0/matrix-gateway-linux-arm64.tar.gz\"},\"linux-x64\":{\"sha256\":\"759770c19ace9e16575bfef6ec1848e7f5467e9b7e1e33a869dc6af55155eeac\",\"size\":209715200,\"url\":\"gateway/1.4.0/matrix-gateway-linux-x64.tar.gz\"}},\"version\":\"1.4.0\"},\"publishedAt\":\"2026-12-08T18:00:00Z\",\"targets\":{\"x86_64-unknown-linux-musl\":{\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":1234,\"url\":\"0.2.0/matrix-node-x86_64-unknown-linux-musl.tar.gz\"}},\"version\":\"0.2.0\"}",
+  "publicKey": "2LkEBGeEN7ivXQOc-JAqJUl91LSjEn1uhHPWM_SL3x0",
+  "signature": "A6yb/JtcQP8wyEs8e4MPD7IVfbhJRfebi9OqErRn0UIqEnlQLNuUdWajlO+hR/Axr7ZcaAvXt9sdMSBBzxH6Cw=="
+}

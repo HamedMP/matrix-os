@@ -336,25 +336,43 @@ export const MatrixNodeTargetSchema = z.enum(MATRIX_NODE_TARGETS);
 /** Prefixed to the manifest bytes before the release key signs them. */
 export const MATRIX_NODE_RELEASE_SIGNING_DOMAIN = "matrix-node-release-v1\n";
 export const MATRIX_NODE_RELEASE_MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
+const MATRIX_GATEWAY_RELEASE_MAX_ARCHIVE_BYTES = 200 * 1024 * 1024;
 
 export const MatrixNodeReleaseChannelSchema = z.enum(["stable", "preview"]);
 export const MatrixNodeVersionSchema = z.string().max(64)
   .regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$/);
 
+const releaseArtifactSchema = (maxArchiveBytes: number) => z.object({
+  url: z.string().max(256),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  size: z.number().int().positive().max(maxArchiveBytes),
+}).strict();
+
+const GatewayReleaseVersionSchema = MatrixNodeVersionSchema.pipe(z.string().refine(
+  (version) => version.split(/[.-]/).every((part) => !/^\d+$/.test(part) || BigInt(part) <= 0xffff_ffff_ffff_ffffn),
+  { message: "Numeric gateway version components must fit in an unsigned 64-bit integer" },
+));
+
+const GatewayReleaseOfferSchema = z.object({
+  version: GatewayReleaseVersionSchema,
+  targets: z.partialRecord(z.enum(["linux-x64", "linux-arm64"]), releaseArtifactSchema(MATRIX_GATEWAY_RELEASE_MAX_ARCHIVE_BYTES)),
+}).strict().refine(
+  (offer) => Object.entries(offer.targets).every(
+    ([target, artifact]) => artifact?.url === `gateway/${offer.version}/matrix-gateway-${target}.tar.gz`,
+  ),
+  { message: "Each gateway artifact url must be gateway/<version>/matrix-gateway-<target>.tar.gz" },
+);
+
 /**
- * `<channel>/manifest.json`. The node only accepts an artifact whose `url`
- * is exactly `<version>/matrix-node-<target>.tar.gz`, and only a version
- * newer than the one it runs.
+ * `<channel>/manifest.json`. The optional gateway offer has its own version
+ * and target map. Both offers are covered by the same release signature.
  */
 export const MatrixNodeReleaseManifestSchema = z.object({
   version: MatrixNodeVersionSchema,
   channel: MatrixNodeReleaseChannelSchema,
   publishedAt: z.iso.datetime(),
-  targets: z.partialRecord(MatrixNodeTargetSchema, z.object({
-    url: z.string().max(256),
-    sha256: z.string().regex(/^[0-9a-f]{64}$/),
-    size: z.number().int().positive().max(MATRIX_NODE_RELEASE_MAX_ARCHIVE_BYTES),
-  }).strict()),
+  targets: z.partialRecord(MatrixNodeTargetSchema, releaseArtifactSchema(MATRIX_NODE_RELEASE_MAX_ARCHIVE_BYTES)),
+  gateway: GatewayReleaseOfferSchema.optional(),
 }).strict().refine(
   (manifest) => Object.entries(manifest.targets).every(
     ([target, artifact]) => artifact?.url === `${manifest.version}/matrix-node-${target}.tar.gz`,
