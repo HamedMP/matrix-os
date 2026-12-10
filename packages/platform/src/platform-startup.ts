@@ -357,6 +357,7 @@ type CreatePlatformApp = (deps: {
   ownerPlanSync?: Pick<import('./owner-plan-identity.js').OwnerPlanSync, 'schedule'>;
   computeNetworkRoutes?: Hono;
   ownedMachineRoutes?: Hono;
+  ownedSlotActions?: OwnedMachinesRuntime['slotActions'];
   growthFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
   featureFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
   growthLegacyPromotion?: import('./ai-funded-policy-routes.js').AiFundedPromotionalGrantConfig;
