@@ -11,6 +11,7 @@ import { projectMissingCredentialAuth } from "./provider-missing-credential-auth
 import { qualifyGeneratedNativeSource } from "./provider-generated-native-route.js";
 import {
   ProviderSettingsSnapshotSchema,
+  isAntigravityNativeRoute,
   isEffectiveBedrockModel,
   isLocallyObservedNativeHarnessRoute,
   type AiProviderReadiness,
@@ -84,6 +85,7 @@ function isAuthoritativeFundedPolicy(
 }
 
 function defaultLoginMethods(kind: ProviderHarnessKind) {
+  if (kind === "antigravity") return ["terminal"] as const;
   return kind === "codex"
     ? ["terminal", "oauth", "api_key"] as const
     : ["terminal", "api_key"] as const;
@@ -257,17 +259,20 @@ function projectHarness(input: {
     && source.eligibleModelIds.includes(input.stored.route.modelId)
     && (source.kind !== "harness_profile" || source.harness === input.stored.harness)
     && (source.kind !== "matrix_gateway" || input.allowedGatewayModels.has(input.stored.route.modelId));
+  const antigravity = input.stored.harness === "antigravity";
   const generatedNative = input.stored.enablementOrigin === "generated_default"
-    && (input.stored.harness === "pi" || input.stored.harness === "opencode"
+    && (input.stored.harness === "pi" || input.stored.harness === "opencode" || antigravity
       || (input.stored.harness === "hermes" && source?.kind === "harness_profile"));
   const managedCatalogRoute = source?.kind === "matrix_gateway"
     && source.providerId === input.stored.route.providerId && !generatedNative;
   const routeCatalogUnavailable = !routeAvailable || unsupportedBedrockRoute
     || (input.catalogUnavailable && !managedCatalogRoute);
-  const nativeCredentialRoute = input.stored.harness === "pi" || input.stored.harness === "opencode"
+  const nativeCredentialRoute = input.stored.harness === "pi" || input.stored.harness === "opencode" || antigravity
     || (input.stored.harness === "hermes" && source?.kind === "harness_profile");
   const routeSourceEligible = sourceEligible === true && !routeCatalogUnavailable
-    && (source.kind === "matrix_gateway"
+    && (antigravity
+      ? isFreshReady(source.readiness, input.now) && isAntigravityNativeRoute(input.stored, source)
+      : source.kind === "matrix_gateway"
       ? isFreshReady(source.readiness, input.now)
       : !nativeCredentialRoute || isAuthenticatedProviderReady(source.readiness, input.now)
         || isLocallyObservedNativeHarnessRoute(input.stored, source, input.now));
@@ -341,6 +346,8 @@ function projectHarness(input: {
     installState: driver?.installState ?? "missing",
     ...projectHermesNativeRouteObservation({ driver, stored: input.stored, source, accounts: input.accounts, now: input.now }),
     authState: nativeCredentialAuthenticated || claudeCredentialAuthenticated || claudeKeyAuthenticated ? "authenticated"
+      // agy answered "Please sign in": a real negative verdict, even with no models to route.
+      : antigravity && source?.kind === "harness_profile" && source.readiness.state === "auth_required" ? "unauthenticated"
       : projectMissingCredentialAuth({ canonical: input.canonical, stored: input.stored, source, driver, now: input.now }) ?? authState(readiness),
     loginMethods: [...visibleMethods],
     recommendedLoginMethod: visibleMethods[0] ?? null,
@@ -493,6 +500,9 @@ export async function projectProviderSettings(input: {
     }
   }
   const failedCatalogs = new Set<ProviderHarnessKind>(input.genericModelCatalog?.failures ?? []);
+  // Without a fresh signed-in agy catalog, keep any saved Antigravity route but fail it closed.
+  const antigravitySource = sources.find((source) => source.kind === "harness_profile" && source.harness === "antigravity");
+  if (!antigravitySource || !isFreshReady(antigravitySource.readiness, input.now)) failedCatalogs.add("antigravity");
   retainFailedCatalogRoutes({
     modelProviders,
     sources,

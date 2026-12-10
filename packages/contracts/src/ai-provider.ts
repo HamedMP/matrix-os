@@ -250,20 +250,29 @@ export const AiProviderInstanceViewSchema = z.object({
 });
 
 /** Native CLI catalogs support arbitrary provider IDs without inventing funded accounts. */
+const AiNativeHarnessKindSchema = z.enum(["pi", "opencode", "hermes", "openclaw", "antigravity"]);
 export const AiNativeHarnessCatalogSchema = z.object({
   profiles: z.array(z.object({
-    harness: z.enum(["pi", "opencode", "hermes", "openclaw"]),
+    harness: AiNativeHarnessKindSchema,
     providerId: canonicalReferenceId(96),
     providerDisplayName: canonicalSafeLabel(120, 480),
     models: z.array(z.object({ id: ProviderModelReferenceSchema, displayName: canonicalSafeLabel(120, 480), enabled: z.boolean() }).strict()).max(256),
     defaultModelId: ProviderModelReferenceSchema.nullable(),
     localObservation: AiProviderLocalObservationSchema,
+    /** Antigravity only: the bounded `agy models` probe verdict, never token bytes. */
+    readiness: AiProviderReadinessSchema.optional(),
   }).strict()).max(48),
-  failures: z.array(z.enum(["pi", "opencode", "hermes", "openclaw"])).max(4),
+  failures: z.array(AiNativeHarnessKindSchema).max(5),
 }).strict().superRefine((catalog, ctx) => {
   if (!unique(catalog.profiles.map((profile) => `${profile.harness}:${profile.providerId}`)) || !unique(catalog.failures))
     ctx.addIssue({ code: "custom", message: "Duplicate native catalog scope" });
-  for (const harness of ["pi", "opencode", "hermes", "openclaw"]) if (catalog.profiles.filter((profile) => profile.harness === harness && profile.defaultModelId !== null).length > 1)
+  catalog.profiles.forEach((profile, index) => {
+    const antigravity = profile.harness === "antigravity";
+    if (antigravity !== (profile.readiness !== undefined) || (antigravity && (profile.providerId !== "antigravity"
+      || (profile.readiness?.state === "ready") !== (profile.models.length > 0 && profile.defaultModelId !== null))))
+      ctx.addIssue({ code: "custom", path: ["profiles", index], message: "Invalid Antigravity probe profile" });
+  });
+  for (const harness of AiNativeHarnessKindSchema.options) if (catalog.profiles.filter((profile) => profile.harness === harness && profile.defaultModelId !== null).length > 1)
     ctx.addIssue({ code: "custom", message: "Ambiguous native default" });
   catalog.profiles.forEach((profile, index) => {
     if (profile.harness === "hermes" && !["openai-codex", "openai-api", "anthropic", "openrouter"].includes(profile.providerId))

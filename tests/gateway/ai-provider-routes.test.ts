@@ -73,6 +73,22 @@ describe("AI provider routes", () => {
     expect(AiProviderSnapshotV3Schema.parse(current).nativeHarnessCatalog).toEqual(native);
     expect((await app.request("/api/ai/providers?includeNativeProfiles=yes")).status).toBe(400);
   });
+  it("returns Antigravity native profiles only to clients that also send includeAntigravity=true", async () => {
+    const pi = { harness: "pi" as const, providerId: "native", providerDisplayName: "Native", models: [], defaultModelId: null,
+      localObservation: { state: "unknown" as const, checkedAt: null, staleAfter: null } };
+    const agy = { harness: "antigravity" as const, providerId: "antigravity", providerDisplayName: "Antigravity", models: [], defaultModelId: null,
+      localObservation: { state: "unknown" as const, checkedAt: null, staleAfter: null },
+      readiness: { state: "auth_required" as const, checkedAt: null, staleAfter: null, action: "connect" as const, safeReason: "auth" as const } };
+    const native = { profiles: [pi, agy], failures: ["opencode" as const, "antigravity" as const] };
+    const app = new Hono();
+    app.route("/api/ai", createAiProviderRoutes({ service: { getSnapshot: async () => ({ ...emptySnapshot, nativeHarnessCatalog: native }) }, getPrincipal: () => ({ userId: "owner_123" }) }));
+    const legacy = await (await app.request("/api/ai/providers?includeNativeProfiles=true")).json();
+    expect(legacy.nativeHarnessCatalog).toEqual({ profiles: [pi], failures: ["opencode"] });
+    expect(JSON.stringify(legacy)).not.toContain("antigravity");
+    const current = await (await app.request("/api/ai/providers?includeNativeProfiles=true&includeAntigravity=true")).json();
+    expect(AiProviderSnapshotV3Schema.parse(current).nativeHarnessCatalog).toEqual(native);
+    expect((await app.request("/api/ai/providers?includeAntigravity=1")).status).toBe(400);
+  });
   it("negotiates platform upstream truth for raw V3 readers", async () => {
     const upstreamPreference = { selectedUpstream: "aws_bedrock" as const,
       effectiveUpstream: "aws_bedrock" as const,

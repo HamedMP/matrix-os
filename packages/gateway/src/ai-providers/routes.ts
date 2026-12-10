@@ -3,9 +3,11 @@ import { Hono, type Context } from "hono";
 import { z } from "zod/v4";
 import type { AiProviderSnapshotReader } from "./service.js";
 import { projectConnectionModelInputs } from "./connection-model-input-projection.js";
+import { withoutAntigravityNativeCatalog } from "./antigravity-presentation.js";
 
 const ProviderQuerySchema = z.object({
   includeNativeProfiles: z.enum(["true", "false"]).optional(),
+  includeAntigravity: z.enum(["true", "false"]).optional(),
   refresh: z.enum(["true", "false"]).optional(),
   includeFundingState: z.enum(["true", "false"]).optional(),
   includeChatFunding: z.enum(["true", "false"]).optional(),
@@ -55,7 +57,10 @@ export function createAiProviderRoutes(options: {
         accounts: internalSnapshot.accounts.map(legacyReadiness),
         instances: internalSnapshot.instances.map(instance => ({ ...instance, readiness: legacyReadiness(instance.readiness) })),
       };
-      if (query.data.includeNativeProfiles === "true") return context.json(snapshot);
+      if (query.data.includeNativeProfiles === "true") {
+        return context.json(query.data.includeAntigravity === "true" || !snapshot.nativeHarnessCatalog ? snapshot
+          : { ...snapshot, nativeHarnessCatalog: withoutAntigravityNativeCatalog(snapshot.nativeHarnessCatalog) });
+      }
       const { nativeHarnessCatalog: _nativeHarnessCatalog, ...legacySnapshot } = snapshot;
       return context.json({ ...legacySnapshot,
         drivers: snapshot.drivers.map(({ nativeRouteObservation: _nativeRouteObservation, ...driver }) => driver),
