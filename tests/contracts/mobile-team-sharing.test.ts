@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   MOBILE_SHARING_COPY,
+  MOBILE_SHARING_ERRORS,
   mobileInvitationView,
+  teamSharingErrorText,
   mobileRoleLine,
   sharedWithMeGroups,
   type MobileDiscoveryItem as CollaborationDiscoveryItem,
@@ -60,6 +62,17 @@ describe("Figma 100.10 frame 1 · invitation preview on phones (§19)", () => {
   it("accepted items are not invitations", () => {
     const accepted = { ...base, status: "accepted", scopeId: "sc_x", kind: "chat" } as unknown as CollaborationDiscoveryItem;
     expect(mobileInvitationView(accepted, labels)).toBeNull();
+  });
+});
+
+describe("team sharing errors on phones (t22n P2)", () => {
+  it("shows only reviewed copy: a phone's own refusals pass, anything else (Zod issues, transport errors) reads generic", () => {
+    expect(teamSharingErrorText(new Error(MOBILE_SHARING_ERRORS.homeOffline))).toBe("Their computer isn't answering. Try again later.");
+    expect(teamSharingErrorText(new Error(MOBILE_SHARING_ERRORS.grantDecline))).toBe("Declining a team share isn't available yet.");
+    expect(teamSharingErrorText(new Error('[{"code":"invalid_type","path":["expectedRevision"]}]'))).toBe(MOBILE_SHARING_ERRORS.generic);
+    expect(teamSharingErrorText(new Error("fetch failed: ECONNREFUSED 10.0.0.4:4000"))).toBe(MOBILE_SHARING_ERRORS.generic);
+    expect(teamSharingErrorText("boom")).toBe(MOBILE_SHARING_ERRORS.generic);
+    expect(teamSharingErrorText(null)).toBeNull();
   });
 });
 

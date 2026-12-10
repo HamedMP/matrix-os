@@ -98,6 +98,14 @@ describe("Native team sharing (ENG-767 §19, Figma 100.10)", () => {
     expect(mockPush).not.toHaveBeenCalled();
   });
 
+  it("a failed decision shows reviewed copy, never the raw transport or Zod message (t22n P2)", async () => {
+    mockRequests.acceptCollaborationInvitation!.mockRejectedValueOnce(new Error('[{"code":"invalid_type","path":["expectedRevision"]}]'));
+    renderSettings(<InboxInvitations />);
+    fireEvent.press(await screen.findByTestId(`invitation-accept-${INVITE}`));
+    expect(await screen.findByText("Couldn't do that. Try again.")).toBeTruthy();
+    expect(screen.queryByText(/invalid_type/)).toBeNull();
+  });
+
   it("a first-open team grant offers Accept only, through the grant route", async () => {
     renderSettings(<InboxInvitations />);
     fireEvent.press(await screen.findByTestId(`invitation-row-${GRANT}`));

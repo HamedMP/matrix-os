@@ -100,6 +100,14 @@ describe("Web Mobile team sharing (ENG-767 §19, Figma 100.10)", () => {
     expect(useMobileShellStore.getState().sharedWithMe).toBeNull();
   });
 
+  it("a failed decision shows reviewed copy, never the raw transport or Zod message (t22n P2)", async () => {
+    api.post.mockRejectedValueOnce(new Error("fetch failed: ECONNREFUSED 10.0.0.4:4000"));
+    renderWithQuery(<WebInboxInvitations />);
+    fireEvent.click(within(await screen.findByTestId(`web-invitation-${INVITE}`)).getByRole("button", { name: "Accept" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't do that. Try again.");
+    expect(screen.queryByText(/ECONNREFUSED/)).toBeNull();
+  });
+
   it("a first-open team grant offers Accept only, through the grant route", async () => {
     renderWithQuery(<WebInboxInvitations />);
     fireEvent.click(await screen.findByRole("button", { name: /Hamed shared a terminal with your team|Someone shared a terminal with your team/ }));
