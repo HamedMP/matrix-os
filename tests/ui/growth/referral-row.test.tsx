@@ -21,7 +21,7 @@ const SUMMARY = {
 describe("ReferralRow (81.13)", () => {
   it("shows the link and the exact counts", async () => {
     render(<ReferralRow client={{ getReferral: vi.fn(async () => SUMMARY) }} />);
-    expect(await screen.findByText("https://matrix-os.com/r/k3x9q2-7Q2")).toBeInTheDocument();
+    expect(await screen.findByDisplayValue("https://matrix-os.com/r/k3x9q2-7Q2")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Give $5, get $5" })).toBeVisible();
     expect(screen.getByText(/up to \$50 a month/i)).toBeVisible();
     const activity = within(screen.getByLabelText("Referral activity"));
