@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppError } from "@desktop/shared/app-error";
 import { createApiClient, type ApiClient } from "@desktop/renderer/src/lib/api";
 import { isExistingShellSessionName, isValidShellSessionName, useShellSessions } from "@desktop/renderer/src/stores/shell-sessions";
+import { openSingleTerminalTab } from "@desktop/renderer/src/features/terminal/open-single-terminal-tab";
+import { useConnection } from "@desktop/renderer/src/stores/connection";
+import { useTabs } from "@desktop/renderer/src/stores/tabs";
 import { advanceRuntimeGeneration } from "@desktop/renderer/src/stores/runtime-generation";
 
 const WORKSPACE_ID = `tws_${"a".repeat(32)}`;
@@ -55,7 +58,11 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  useConnection.setState({ api: useConnection.getInitialState().api });
+  useTabs.setState(useTabs.getInitialState(), true);
+  vi.restoreAllMocks();
+});
 
 describe("useShellSessions workspace/tab contract", () => {
   it("accepts only stable terminal ref keys", () => {
@@ -123,6 +130,57 @@ describe("useShellSessions workspace/tab contract", () => {
       agent: { providerId: "codex" },
     }));
     expect(created).toMatchObject({ name: REF_TWO, tabId: TAB_TWO, workspaceId: WORKSPACE_ID });
+  });
+
+  it("opens the acknowledged Studio terminal before inventory and keeps a later close authoritative", async () => {
+    const inventory = deferred<ReturnType<typeof workspaces>>();
+    const started = deferred<void>();
+    const post = vi.fn(async (path: string) => path.endsWith("/ensure")
+      ? { workspace: { id: WORKSPACE_ID, revision: 7 } } : { tab: tab(TAB_TWO, "swift-falcon") });
+    const api = makeApi({ post, get: vi.fn(() => { started.resolve(); return inventory.promise; }) as ApiClient["get"] });
+    useConnection.setState({ api });
+    useTabs.setState({ tabs: [], activeTabId: null });
+    const opening = openSingleTerminalTab();
+    try {
+      await started.promise;
+      await vi.waitFor(() => {
+        expect(useTabs.getState().tabs).toMatchObject([{ kind: "terminal", title: "swift-falcon", sessionName: REF_TWO }]);
+      });
+      expect(useShellSessions.getState().sessions.map((s) => s.name)).toEqual([REF_TWO]);
+      await expect(useShellSessions.getState().deleteSession(api, REF_TWO)).resolves.toBe(true);
+    } finally {
+      inventory.resolve(workspaces([tab(TAB_TWO, "swift-falcon")]));
+      await opening;
+      await inventory.promise;
+    }
+    expect(useShellSessions.getState().sessions).toEqual([]);
+  });
+
+  it("hydrates the confirmed Studio session from the later inventory", async () => {
+    const inventory = deferred<ReturnType<typeof workspaces>>();
+    const post = vi.fn().mockResolvedValueOnce({ workspace: { id: WORKSPACE_ID, revision: 6 } })
+      .mockResolvedValueOnce({ tab: tab(TAB_TWO, "swift-falcon") });
+    useConnection.setState({ api: makeApi({ post, get: vi.fn().mockReturnValue(inventory.promise) }) });
+    await openSingleTerminalTab();
+    expect(useShellSessions.getState().sessions[0]?.workspaceRevision).toBe(6);
+    inventory.resolve(workspaces([tab(TAB_ONE, "build"), tab(TAB_TWO, "swift-falcon")], 8));
+    await vi.waitFor(() => {
+      expect(useShellSessions.getState().sessions.map(({ name, workspaceRevision }) => [name, workspaceRevision]))
+        .toEqual([[REF_ONE, 8], [REF_TWO, 8]]);
+    });
+  });
+
+  it("drops a Studio create if the owner switches computers during workspace ensure", async () => {
+    const ensured = deferred<unknown>();
+    const post = vi.fn().mockReturnValueOnce(ensured.promise).mockResolvedValue({ tab: tab(TAB_TWO, "wrong computer") });
+    useConnection.setState({ api: makeApi({ post }) });
+    useTabs.setState({ tabs: [], activeTabId: null });
+    const opening = openSingleTerminalTab();
+    advanceRuntimeGeneration();
+    ensured.resolve({ workspace: { id: WORKSPACE_ID } });
+    await opening;
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(useTabs.getState().tabs).toEqual([]);
   });
 
   it.each([

@@ -3,6 +3,7 @@ import { invoke } from "../../lib/operator";
 import { localSessionName } from "../terminal-window/use-local-terminals";
 import { useConnection } from "../../stores/connection";
 import { useShellSessions } from "../../stores/shell-sessions";
+import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../../stores/runtime-generation";
 import { useTabs } from "../../stores/tabs";
 
 /**
@@ -25,19 +26,22 @@ function openTerminalTab(spec: Parameters<ReturnType<typeof useTabs.getState>["o
   else useTabs.getState().openTab(spec);
 }
 
-export async function openSingleTerminalTab(options: OpenTerminalOptions = {}): Promise<void> {
+export async function openSingleTerminalTab(options: OpenTerminalOptions = {}): Promise<boolean> {
+  const generation = captureRuntimeGeneration();
   const api = useConnection.getState().api;
   let created: Awaited<ReturnType<ReturnType<typeof useShellSessions.getState>["create"]>> = null;
   if (api) {
     try {
-      created = await useShellSessions.getState().create(api);
+      created = await useShellSessions.getState().create(api, { inventoryRefresh: "background" });
     } catch (error) {
       console.warn("[terminal] new terminal failed:", error instanceof Error ? error.name : typeof error);
     }
   }
+  if (!isCurrentRuntimeGeneration(generation)) return false;
   // The tab shows the session's display name; `name` is the workspace-scoped id (tws_…:tab).
   if (created) openTerminalTab({ kind: "terminal", title: created.subtitle ?? "Terminal", sessionName: created.name }, options);
   else openTerminalTab({ kind: "terminals", title: "Terminal" }, options);
+  return true;
 }
 
 /**
