@@ -43,31 +43,8 @@ describe("appearance store", () => {
     vi.restoreAllMocks();
   });
 
-  it("keeps Windows native controls aligned with the active toolbar palette", async () => {
-    Object.defineProperty(navigator, "platform", { configurable: true, value: "Win32" });
-
-    await useAppearance.getState().setMode("dark");
-
-    expect(window.operator.invoke).toHaveBeenCalledWith("window:set-titlebar-overlay", {
-      color: document.documentElement.style.getPropertyValue("--bg-sunken"),
-      symbolColor: document.documentElement.style.getPropertyValue("--text-primary"),
-    });
-  });
-
-  it("does not ask the main process to recolour an overlay outside the Windows main window", async () => {
-    Object.defineProperty(navigator, "platform", { configurable: true, value: "MacIntel" });
-    await useAppearance.getState().setMode("dark");
-
-    Object.defineProperty(navigator, "platform", { configurable: true, value: "Win32" });
-    window.history.replaceState(null, "", "/?window=terminal");
-    try {
-      await useAppearance.getState().setMode("light");
-    } finally {
-      window.history.replaceState(null, "", "/");
-    }
-
-    expect(window.operator.invoke).not.toHaveBeenCalledWith("window:set-titlebar-overlay", expect.anything());
-  });
+  // The Windows titlebar overlay moved to useNativeWindowAppearance, which also follows Studio's
+  // chrome; tests/desktop/native-window-appearance.test.tsx keeps both cases.
 
   it('blocks writes while the initial preferences remain unread', async () => {
     useAppearance.setState({ hydrated: false });

@@ -3,8 +3,6 @@ import { applyUnifiedTheme, type ResolvedThemeMode, type ThemeMode } from '../de
 import { FONT_OPTIONS, MONO_FONT_OPTIONS, isThemeId } from '../design/themes';
 import { DEFAULT_APPEARANCE, normalizeAppearance, type AppearancePreferences } from '@matrix-os/brand/themes/preferences';
 import { invoke, onEvent } from '../lib/operator';
-import { desktopPlatform } from '../lib/desktop-platform';
-import { syncsNativeTitlebarOverlay } from '../lib/titlebar-chrome';
 import type { ThemeActive } from '@matrix-os/contracts/theme-file';
 import { accountThemeWriter, watchAccountAppearance } from './appearance-account-sync';
 import { isMatrixClientError } from '@matrix-os/client';
@@ -35,10 +33,7 @@ function apply(value: AppearancePreferences, serverTheme: ThemeActive | null = n
   const painted = serverTheme
     ? paintActiveTheme(serverTheme)
     : applyUnifiedTheme(value.themeId, value.mode, value.customTheme);
-  if (syncsNativeTitlebarOverlay(desktopPlatform(), window.location.search)) {
-    void invoke('window:set-titlebar-overlay', { color: painted.chrome.surface0, symbolColor: painted.chrome.foreground })
-      .catch(error => console.warn('[appearance] titlebar overlay failed:', error));
-  }
+  // The Windows titlebar overlay follows the root in useNativeWindowAppearance (Studio-aware).
   const root = document.documentElement;
   // Shared Settings components use the same semantic colors as the Web shell.
   const { chrome } = painted;
