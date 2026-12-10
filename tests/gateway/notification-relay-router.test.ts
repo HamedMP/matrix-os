@@ -137,7 +137,7 @@ describe("notification router through the platform relay (spec 652 C4)", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     start();
     await requestApproval();
-    relay.otherwise({ status: 403, body: { error: "forbidden" } });
+    relay.otherwise({ status: 400, body: { error: "invalid_request" } });
     await router!.tick();
     expect(await eventRow()).toMatchObject({ state: "failed" });
     const attempts = await db.selectFrom("notification_attempts").select(["outcome", "device_id"]).execute();

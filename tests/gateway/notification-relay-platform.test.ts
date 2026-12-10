@@ -25,9 +25,9 @@ import { interceptExpo } from "./notification-relay-support.js";
 // over HTTP. Outcomes protected: each enabled phone gets exactly one push for an
 // event (relayed or direct, never both), phones the computer did not list and
 // another owner's devices get nothing (AC-19), phones the platform does not know
-// fall back to one direct push (AC-20), a 429 sends nothing directly, an
-// exhausted 5xx sends everything directly, and a phone sees the same message
-// whichever path carried it.
+// fall back to one direct push (AC-20), a 429 sends nothing directly, a 401 or
+// 403 and an exhausted 5xx send everything directly, and a phone sees the same
+// message whichever path carried it.
 
 const T0 = new Date("2026-12-10T10:00:30.000Z");
 const HANDLE = "alice";
@@ -52,20 +52,21 @@ describe("gateway relay through the platform (spec 652 C3 + C4)", () => {
   let fakeExpo: FakeExpo;
   let server: ServerType;
   let platformUrl: URL;
+  let platformCalls: number;
   let db: Kysely<NotificationDatabase>;
   let direct: ReturnType<typeof interceptExpo>;
   let push: PushAdapter;
   let transport: NotificationTransport;
   const allow = async () => true;
 
-  async function event(kind: AttentionPush["kind"] = "approval"): Promise<AttentionPush> {
+  async function event(kind: AttentionPush["kind"] = "approval", chatId = "chat_relay"): Promise<AttentionPush> {
     const repository = createNotificationRepository(db, OWNER);
     const dedupeKey = `run_relay:${kind}:${Math.random()}`;
-    await repository.insert({ ref: `activity_${kind}`, chatId: "chat_relay", runId: "run_relay", kind, source: "canonical_chat",
+    await repository.insert({ ref: `activity_${kind}`, chatId, runId: "run_relay", kind, source: "canonical_chat",
       dedupeKey, createdAt: T0, expiresAt: new Date(T0.getTime() + 600_000) });
     const row = await db.selectFrom("notification_events").select("id").where("dedupe_key", "=", dedupeKey).executeTakeFirstOrThrow();
     return { id: row.id, ownerId: OWNER, kind, title: "Matrix OS", body: "Your agent needs approval",
-      target: { type: "chat", chatId: "chat_relay" }, sound: true, timeSensitive: true,
+      target: { type: "chat", chatId }, sound: true, timeSensitive: true,
       expiresAt: new Date(T0.getTime() + 600_000).toISOString() };
   }
 
@@ -77,12 +78,20 @@ describe("gateway relay through the platform (spec 652 C3 + C4)", () => {
 
   const relayedTo = () => fakeExpo.messages.map(message => message.to);
   const directTo = () => direct.messages().map(message => message.to).toSorted();
+  function relayTransport(options: { token?: string; badge?: number } = {}): NotificationTransport {
+    const relay = createPlatformRelayClient({ platformUrl, handle: HANDLE, token: options.token ?? relayBearer(HANDLE),
+      sleep: async () => undefined, timeoutMs: 5_000 });
+    return createRelayNotificationTransport({ ownerId: OWNER, push, receipts: createPushDeliveryReceipts(db), relay,
+      badge: async () => options.badge ?? 4, runtimeSlot: "primary", now: () => Date.now() });
+  }
+
   const withoutRecipient = ({ to: _to, ...message }: { to: string } & Record<string, unknown>) => message;
 
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(T0);
 
+    platformCalls = 0;
     ({ db: platformDb } = await createTestPlatformDb());
     fakeExpo = createFakeExpo();
     const app = createRelayTestApp(platformDb, fakeExpo);
@@ -93,7 +102,8 @@ describe("gateway relay through the platform (spec 652 C3 + C4)", () => {
     }
     await registerRelayPhone(platformDb, { clerkUserId: "user_bob", seed: OTHER_OWNER.seed, at: T0 });
     server = await new Promise<ServerType>((resolve) => {
-      const started = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 }, () => resolve(started));
+      const started = serve({ fetch: (request) => { platformCalls += 1; return app.fetch(request); },
+        hostname: "127.0.0.1", port: 0 }, () => resolve(started));
     });
     platformUrl = new URL(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
 
@@ -108,10 +118,7 @@ describe("gateway relay through the platform (spec 652 C3 + C4)", () => {
     }
     await push.removeToken(SWITCHED_OFF.token, OWNER);
 
-    const relay = createPlatformRelayClient({ platformUrl, handle: HANDLE, token: relayBearer(HANDLE),
-      sleep: async () => undefined, timeoutMs: 5_000 });
-    transport = createRelayNotificationTransport({ ownerId: OWNER, push, receipts: createPushDeliveryReceipts(db), relay,
-      badge: async () => 4, runtimeSlot: "primary", now: () => Date.now() });
+    transport = relayTransport();
   });
 
   afterEach(async () => {
@@ -202,6 +209,44 @@ describe("gateway relay through the platform (spec 652 C3 + C4)", () => {
     // The platform dropped its unsent rows, so nothing is left for it to send later.
     expect(await platformSends()).toEqual([]);
     expect(directTo()).toEqual([BOTH.token, GATEWAY_ONLY.token, OTHER_OWNER.token].toSorted());
+  });
+
+  it("sends directly to every listed phone at once when the platform rejects the computer's bearer (401)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    transport = relayTransport({ token: relayBearer(HANDLE, "another-platform-secret-0123456789") });
+    await transport.send(await event(), allow);
+
+    expect(platformCalls).toBe(1);
+    expect(fakeExpo.sendRequests).toBe(0);
+    expect(await platformSends()).toEqual([]);
+    expect(directTo()).toEqual([BOTH.token, GATEWAY_ONLY.token, OTHER_OWNER.token].toSorted());
+    expect(direct.batches).toHaveLength(1);
+    expect(JSON.stringify(warn.mock.calls)).toContain("HTTP 401");
+  });
+
+  it("sends directly to every listed phone at once while the platform has no running record for the computer (403)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await sql`UPDATE user_machines SET status = 'updating' WHERE handle = ${HANDLE}`.execute(platformDb.kysely);
+    await transport.send(await event(), allow);
+
+    expect(platformCalls).toBe(1);
+    expect(fakeExpo.sendRequests).toBe(0);
+    expect(await platformSends()).toEqual([]);
+    expect(directTo()).toEqual([BOTH.token, GATEWAY_ONLY.token, OTHER_OWNER.token].toSorted());
+  });
+
+  it("sends the same collapse id and capped badge on both paths for a chat id over 64 characters", async () => {
+    const chatId = `chat_${"a1b2".repeat(16)}`;
+    expect(chatId.length).toBeGreaterThan(64);
+    transport = relayTransport({ badge: 12_345 });
+    const notification = await event("reply_finished", chatId);
+    await transport.send(notification, allow);
+
+    expect(relayedTo()).toEqual([BOTH.token]);
+    const directMessage = direct.messages().find(message => message.to === GATEWAY_ONLY.token)!;
+    expect(withoutRecipient(fakeExpo.messages[0] as ExpoPushMessage & { to: string })).toEqual(withoutRecipient(directMessage));
+    expect(directMessage).toMatchObject({ collapseId: tokenHash(chatId), badge: 9_999, channelId: "replies",
+      data: { target: { type: "chat", chatId } } });
   });
 
   it("relays a dismissal to the platform's phone and dismisses the unmatched phones directly", async () => {
