@@ -251,6 +251,7 @@ export {
   usePublishGettingStartedProgress,
   type GettingStartedProgress,
 } from "./getting-started-visibility.js";
+export { gettingStartedColors, type GettingStartedColors } from "./getting-started-colors.js";
 export { GettingStartedMenuSummary, GettingStartedPill } from "./getting-started-pill.js";
 export { gettingStartedNextStep, gettingStartedSummary, shouldShowGettingStartedPill } from "./getting-started-progress.js";
 export { dispatchTerminalPaneRequest, TerminalPaneActionsUnavailableError } from "./terminal/terminal-pane-request.js";
