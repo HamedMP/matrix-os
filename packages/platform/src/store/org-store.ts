@@ -331,14 +331,22 @@ export async function setOrgApproval(db: PlatformDB, userId: string, orgId: stri
  * An approval counts only when it is on and covers every scope the release declares (R-OR-3): a
  * release that asks for more than the admin reviewed is not approved by the earlier decision. The
  * answer carries the decision, not the release's scope list: the computer does not need it.
+ *
+ * A computer that grants from its own copy of a release (a bundled Made by Matrix starter, whose
+ * access comes from the host bundle's catalog) also names the scope set it is about to grant
+ * (`scopesDigest`). A release stored here with any other set is not the one it holds: `conflict`,
+ * before any decision, so an approval is never read as covering access this gate did not judge.
+ * The answer then repeats the digest it judged, which is how the computer knows it was compared.
  */
-export async function orgInstallGate(db: PlatformDB, userId: string, orgId: string, listingId: string, versionId?: string): Promise<StoreOrgGateAnswer> {
+export async function orgInstallGate(db: PlatformDB, userId: string, orgId: string, listingId: string, versionId?: string, scopesDigest?: string): Promise<StoreOrgGateAnswer> {
   await requireRole(db, userId, orgId, false);
   const release = await entitledLiveRelease(db, listingId, userId);
   if (!release || (versionId !== undefined && versionId !== release.versionId)) throw new StoreError('not_found');
   const capabilities = capabilitiesOf(release.capabilities);
+  const judged = scopesDigest === undefined ? undefined : storeScopeDigest(storeScopeSet(capabilities));
+  if (judged !== scopesDigest) throw new StoreError('conflict');
   const { risk, reasons } = classifyStoreRisk(capabilities);
   const policy = (await db.executor.selectFrom('org_store_policies').select('install_policy').where('org_id', '=', orgId).executeTakeFirst())?.install_policy ?? 'low_risk_instant';
   const approved = await approvalCovers(db, orgId, listingId, capabilities);
-  return { decision: orgInstallDecision(policy, risk, approved), risk, reasons, versionId: release.versionId };
+  return { decision: orgInstallDecision(policy, risk, approved), risk, reasons, versionId: release.versionId, ...(judged === undefined ? {} : { scopesDigest: judged }) };
 }

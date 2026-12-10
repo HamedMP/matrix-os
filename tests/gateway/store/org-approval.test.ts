@@ -1,9 +1,10 @@
-import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { StoreError, StoreInstallJobSchema, StoreInstallPlanSchema, type StoreInstallJob } from "../../../packages/contracts/src/store/index.js";
+import { StoreError, StoreInstallJobSchema, StoreInstallPlanSchema, firstPartyListingFromGalleryApp, type StoreInstallJob } from "../../../packages/contracts/src/store/index.js";
+import { starterRelease } from "../../../packages/gateway/src/store/scope-digest.js";
 import { createAppGalleryService, type AppGalleryService } from "../../../packages/gateway/src/app-gallery/service.js";
 import { withOwnerFileMutation } from "../../../packages/gateway/src/owner-file-mutations.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
@@ -40,15 +41,33 @@ afterEach(async () => { await runtime?.close(); runtime = undefined; await rm(ro
  * are scripted. `beforeInstall` runs when the Store hands the starter to the gallery, before the
  * gallery takes the owner-file lock. `gate` may answer with a promise (a platform that is slow).
  */
-function build(answer: { gate: Decision; onGateCheck?(nth: number): void | Promise<void>; beforeInstall?(): void | Promise<void>; authorizeMs?: number }) {
+function build(answer: {
+  gate: Decision; onGateCheck?(nth: number): void | Promise<void>; beforeInstall?(): void | Promise<void>; authorizeMs?: number;
+  /**
+   * The starter release the platform has stored, against the scope set the computer names:
+   * the same set (the default), another one (it refuses, 409), or a platform from before the
+   * computer could name one (it ignores the digest and does not repeat it).
+   */
+  stored?: "same" | "other" | "before-digests";
+}) {
   let gateChecks = 0;
+  const gateQueries: { versionId: string | null; scopesDigest: string | null }[] = [];
   const platform = createStorePlatformClient({
     url: "http://platform.test", machine: { token: "t", handle: "maya" },
     fetchImpl: async url => {
-      const path = decodeURIComponent(new URL(String(url)).pathname);
+      const target = new URL(String(url));
+      const path = decodeURIComponent(target.pathname);
       if (path.endsWith("/store/switches")) return Response.json({ install: true, publish: true });
       if (path.endsWith("/store/orgs")) return Response.json({ items: [{ id: "org_acme", name: "Acme Studio", role: "member" }] });
-      if (path.endsWith("/store/gate")) { gateChecks += 1; await answer.onGateCheck?.(gateChecks); return Response.json({ ...answer.gate, versionId: LIVE, scopes: [] }); }
+      if (path.endsWith("/store/gate")) {
+        gateChecks += 1;
+        const query = { versionId: target.searchParams.get("versionId"), scopesDigest: target.searchParams.get("scopesDigest") };
+        gateQueries.push(query);
+        await answer.onGateCheck?.(gateChecks);
+        // As the platform's gate answers: about the release that was named, with the digest it compared.
+        if (query.scopesDigest && answer.stored === "other") return Response.json({ error: "conflict" }, { status: 409 });
+        return Response.json({ ...answer.gate, versionId: query.versionId ?? LIVE, scopes: [], ...(query.scopesDigest && answer.stored !== "before-digests" ? { scopesDigest: query.scopesDigest } : {}) });
+      }
       return new Response(null, { status: 404 });
     },
   });
@@ -61,7 +80,7 @@ function build(answer: { gate: Decision; onGateCheck?(nth: number): void | Promi
     installJobTiming: { shutdownMs: 50, ...(answer.authorizeMs ? { authorizeMs: answer.authorizeMs } : {}) },
     appRegistry: { register: async () => undefined }, computer: { name: "Maya's Matrix", version: "2026.12.1" },
   });
-  return { app, gateChecks: () => gateChecks };
+  return { app, gateChecks: () => gateChecks, gateQueries };
 }
 const post = (app: Hono, path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 const installedApps = () => readdir(join(homePath, "apps")).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return [] as string[]; throw error; });
@@ -87,7 +106,7 @@ async function waitForTerminal(app: Hono, id: string): Promise<StoreInstallJob> 
 describe.skipIf(process.platform !== "linux")("org approval for Made by Matrix installs (R-OR-5)", () => {
   it("rechecks the org's approval right before the starter is published, and publishes nothing once it is revoked", async () => {
     const answer: Parameters<typeof build>[0] = { gate: { decision: "instant", risk: "low", reasons: [] } };
-    // Checks 1 and 2 are the plan and the start; the third is the job, right before it publishes.
+    // Checks 1 and 2 are the plan and the start; the third is the job, when it runs.
     answer.onGateCheck = nth => { if (nth === 3) answer.gate = { decision: "approval_required", risk: "low", reasons: [] }; };
     const { app, gateChecks } = build(answer);
     const job = await waitForTerminal(app, await startStarter(app));
@@ -140,6 +159,52 @@ describe.skipIf(process.platform !== "linux")("org approval for Made by Matrix i
     expect(await waitForTerminal(app, await startStarter(app))).toMatchObject({ state: "failed", launchPath: null });
     expect(await installedApps()).toEqual([]);
     expect(await withOwnerFileMutation(homePath, async () => "next")).toBe("next");
+  });
+
+  // Codex r9 P1-1. Outcome: the org's answer for a starter is about the access this computer
+  // grants (its bundled catalog's), or the starter is not installed.
+  // Fault: the gate was asked about the listing id alone, so the platform judged the scope set it
+  // had stored, which a newer host bundle can have added to.
+  describe("the gate is asked about the bundled starter's own release and scope set", () => {
+    const mail = { ...folio, services: [{ id: "gmail", name: "Gmail", actions: ["send_email"] }] };
+    const bundledRelease = starterRelease(firstPartyListingFromGalleryApp(mail as never, "2026-12-01T00:00:00.000Z"));
+    const noGrant = async () => expect(await readFile(join(homePath, "system/app-capabilities.json"), "utf8").catch(() => "none")).toBe("none");
+    beforeEach(() => writeFile(join(root, "catalog.json"), JSON.stringify({ version: 1, apps: [mail] })));
+
+    it("every question of an install names them, and a matching platform release installs the starter", async () => {
+      const { app, gateQueries } = build({ gate: { decision: "instant", risk: "low", reasons: [] } });
+      expect(await waitForTerminal(app, await startStarter(app))).toMatchObject({ state: "installed", launchPath: "apps/folio" });
+      expect(gateQueries.length).toBeGreaterThanOrEqual(5);
+      expect(new Set(gateQueries.map(query => JSON.stringify(query)))).toEqual(new Set([JSON.stringify(bundledRelease)]));
+    });
+
+    it.each([
+      ["a platform release with another scope set", "other"],
+      ["a platform that does not say it compared the scope set", "before-digests"],
+    ] as const)("%s clears nothing: no plan to install from, no job, no grant", async (_case, stored) => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { app } = build({ gate: { decision: "instant", risk: "low", reasons: [] }, stored });
+      const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: LISTING_ID })).json());
+      expect(plan).toMatchObject({ org: null, orgPolicy: "unavailable" });
+      const started = await post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: plan.planRevision, skipped: [] });
+      expect(started.status).toBe(503);
+      expect(await installedApps()).toEqual([]);
+      await noGrant();
+      vi.restoreAllMocks();
+    });
+
+    it("a platform release that changes while the install runs stops it before any grant is written", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const answer: Parameters<typeof build>[0] = { gate: { decision: "instant", risk: "low", reasons: [] } };
+      // Checks 1 and 2 are the plan and the start; from the third on (the job) the stored release differs.
+      answer.onGateCheck = nth => { if (nth === 3) answer.stored = "other"; };
+      const { app, gateChecks } = build(answer);
+      expect(await waitForTerminal(app, await startStarter(app))).toMatchObject({ state: "failed", launchPath: null });
+      expect(gateChecks()).toBe(3);
+      expect(await installedApps()).toEqual([]);
+      await noGrant();
+      vi.restoreAllMocks();
+    });
   });
 });
 

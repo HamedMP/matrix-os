@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { setCookie } from 'hono/cookie';
 import { z } from 'zod/v4';
-import { STORE_ARTIFACT_HTTP_MAX_BYTES, STORE_LINK_COOKIE, STORE_LINK_MAX_AGE_SECONDS, STORE_LINK_PARAM,StorePlatformCatalogQuerySchema, StoreError, StoreOrgActionSchema, StoreOrgIdSchema, StoreVersionIdSchema, StoreInstallRecordSchema, StoreKillActionSchema, StoreReviewDecisionSchema, StoreSubmissionSchema, StoreListingIdSchema, StoreListingLookupRequestSchema, StoreRatingSetSchema, StoreSearchQuerySchema, StoreAnalyticsDaysSchema, storeErrorStatus, type StoreSwitchesAnswer } from '@matrix-os/contracts/store';
+import { STORE_ARTIFACT_HTTP_MAX_BYTES, STORE_LINK_COOKIE, STORE_LINK_MAX_AGE_SECONDS, STORE_LINK_PARAM,StorePlatformCatalogQuerySchema, StoreError, StoreOrgActionSchema, StoreOrgIdSchema, StoreScopeDigestSchema, StoreVersionIdSchema, StoreInstallRecordSchema, StoreKillActionSchema, StoreReviewDecisionSchema, StoreSubmissionSchema, StoreListingIdSchema, StoreListingLookupRequestSchema, StoreRatingSetSchema, StoreSearchQuerySchema, StoreAnalyticsDaysSchema, storeErrorStatus, type StoreSwitchesAnswer } from '@matrix-os/contracts/store';
 import { getListingAnalytics } from './listing-analytics.js';
 import { authenticateStoreMachine, type StoreMachine } from './machine-auth.js';
 import { listStoreReviews, recordStoreInstall, recordStoreUninstall, setStoreRating } from './ratings-repository.js';
@@ -313,8 +313,10 @@ export function createStoreMachineRoutes(options: { db: PlatformDB | null; platf
       const listingId = StoreListingIdSchema.safeParse(c.req.query('listingId'));
       // The computer names the release it is about to publish; without one the live release is judged.
       const versionId = StoreVersionIdSchema.optional().safeParse(c.req.query('versionId'));
-      if (!listingId.success || !versionId.success) throw new StoreError('invalid_request');
-      return c.json(await orgInstallGate(options.db!, machine.ownerId, orgId(c), listingId.data, versionId.data));
+      // A computer that grants from its own copy of the release (a bundled starter) names that copy's scope set.
+      const scopesDigest = StoreScopeDigestSchema.optional().safeParse(c.req.query('scopesDigest'));
+      if (!listingId.success || !versionId.success || !scopesDigest.success) throw new StoreError('invalid_request');
+      return c.json(await orgInstallGate(options.db!, machine.ownerId, orgId(c), listingId.data, versionId.data, scopesDigest.data));
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
   app.post('/orgs/:orgId/store/actions', async c => {

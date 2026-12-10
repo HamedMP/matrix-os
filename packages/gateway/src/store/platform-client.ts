@@ -34,8 +34,12 @@ export interface StorePlatformClient {
   storeSwitches?(): Promise<StoreSwitchesAnswer>;
   orgs?(): Promise<{ id: string; name: string; role: "admin" | "member" }[]>;
   orgStore?(orgId: string): Promise<StoreOrgStore>;
-  /** The org's answer for one release of a listing: the one `versionId` names, or else the live one. */
-  orgGate?(orgId: string, listingId: string, versionId?: string): Promise<StoreOrgGateAnswer>;
+  /**
+   * The org's answer for one release of a listing: the one `versionId` names, or else the live one.
+   * `scopesDigest` names the scope set the computer is about to grant from its own copy of that
+   * release (a bundled starter): the platform refuses (`conflict`) when its release declares another.
+   */
+  orgGate?(orgId: string, listingId: string, versionId?: string, scopesDigest?: string): Promise<StoreOrgGateAnswer>;
   orgAction?(orgId: string, action: StoreOrgAction): Promise<unknown>;
 }
 
@@ -208,10 +212,10 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
       if (!parsed.success) throw new StoreError("unavailable", parsed.error);
       return parsed.data;
     },
-    async orgGate(orgId, listingId, versionId) {
+    async orgGate(orgId, listingId, versionId, scopesDigest) {
       const machine = options.machine;
       if (!machine) throw new StoreError("unavailable");
-      const body = await get(`/internal/containers/${encodeURIComponent(machine.handle)}/store/orgs/${encodeURIComponent(orgId)}/store/gate`, { runtimeSlot: machine.runtimeSlot, listingId, versionId }, false, { method: "GET" });
+      const body = await get(`/internal/containers/${encodeURIComponent(machine.handle)}/store/orgs/${encodeURIComponent(orgId)}/store/gate`, { runtimeSlot: machine.runtimeSlot, listingId, versionId, scopesDigest }, false, { method: "GET" });
       // An answer that does not say which release it judged is no answer (fail closed).
       const parsed = StoreOrgGateAnswerSchema.safeParse(body);
       if (!parsed.success) throw new StoreError("unavailable", parsed.error);
