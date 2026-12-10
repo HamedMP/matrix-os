@@ -88,7 +88,7 @@ it("acts on the selected watchdog cycle when a different cycle is also live", as
   expect(within(card).getAllByText("c").length).toBeGreaterThan(0);
   expect(within(card).queryByText("a")).toBeNull();
   const footer = within(card).getByRole("group", { name: "Cycle actions" });
-  expect(within(footer).getByRole("button", { name: "Dismiss" })).toBeVisible();
+  expect(within(footer).queryByRole("button", { name: "Dismiss" })).toBeNull();
   const stop = vi.spyOn(store.clientFor("main")!.sessions, "stop");
   fireEvent.click(within(card).getByRole("button", { name: /^Stop / }));
   const confirmation = within(await screen.findByRole("dialog", { name: /^Stop / }));
