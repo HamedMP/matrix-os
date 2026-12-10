@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@matrix-os/ui", async () => ({
+  ...await import("../../packages/ui/src/provider-projection-paths.js"),
   ...await import("../../packages/ui/src/agents-providers/provider-workflow-client.js"),
   ...await import("../../packages/ui/src/agents-providers/ThisComputerCard.js"),
   ...await import("../../packages/ui/src/agents-providers/harness-catalog-rows.js"),
@@ -204,6 +205,65 @@ describe("desktop shared agents and providers adapter", () => {
     act(() => useStudioTarget.getState().setSelection("computer:other"));
     expect(screen.queryByTestId("shared-agents-providers-view")).toBeNull();
     expect(mocks.controller).toHaveBeenCalledTimes(calls);
+  });
+
+  // #14d (QA Laptop, fid-harness trace): a workflow reply that lands while the Studio selection still names the
+  // pre-switch computer fails the identity check and is dropped; when the selection catches up nothing rebuilt the
+  // client, so capabilities were never read again and gated actions (Turn on) stayed hidden. The selection is a real
+  // dependency now: a change gives the view a new workflow client, which re-reads capabilities.
+  it("gives the view a new workflow client when the Studio selection changes, so it re-reads capabilities", () => {
+    useStudioTarget.getState().setSelection("all");
+    render(<AgentsProvidersAdapter studioRoutes />);
+    const first = mocks.view.mock.calls.at(-1)?.[0]?.workflowClient;
+    expect(first).toBeTruthy();
+    act(() => useStudioTarget.getState().setSelection("computer:vm-2"));
+    const second = mocks.view.mock.calls.at(-1)?.[0]?.workflowClient;
+    expect(second).toBeTruthy();
+    expect(second).not.toBe(first);
+  });
+
+  it("requests discovery on the selected runtime when All harnesses opens without a computer binding", async () => {
+    const read = vi.fn(async (_url: string) => null);
+    useConnection.setState({ api: { forRuntime: vi.fn(() => ({ get: read, post: vi.fn() })) } as never });
+    render(<AgentsProvidersAdapter studioRoutes />);
+
+    const transport = mocks.controller.mock.calls.at(-1)?.[0].transport as { getSnapshot(signal: AbortSignal): Promise<unknown> };
+    const open = mocks.view.mock.calls.at(-1)?.[0] as unknown as { onHarnessesOpen(open: boolean): void };
+    await expect(transport.getSnapshot(new AbortController().signal)).rejects.toThrow();
+    act(() => open.onHarnessesOpen(true));
+    await expect(transport.getSnapshot(new AbortController().signal)).rejects.toThrow();
+
+    expect(read.mock.calls.map(([url]) => String(url).includes("includeHarnessDiscovery=true"))).toEqual([false, true]);
+  });
+
+  // #14d (QA Laptop): a good capabilities reply was still dropped by the identity check. The check now names the
+  // first false term (names only, no values) so the next Laptop run tells which. Fault: a silent, unexplained drop.
+  it("names the false identity term when a scoped workflow request is refused", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    render(<AgentsProvidersAdapter />);
+    const client = mocks.view.mock.calls.at(-1)?.[0]?.workflowClient as { capabilities(signal: AbortSignal): Promise<unknown> };
+    act(() => useConnection.setState({ authGeneration: 8 }));
+    await expect(client.capabilities(new AbortController().signal)).rejects.toThrow();
+    // A new credential remounts the scope here, so the old client's first false term is its ended lifetime.
+    expect(warn).toHaveBeenCalledWith("[provider-settings] identity check failed:",
+      expect.stringMatching(/^(lifetime|binding-aborted|identity-key|selection)$/), "vm-2");
+  });
+
+  // #14d root cause (Visual QA on 76e1a14dcf: 'identity check failed: lifetime'): React runs the child view's
+  // effects before the adapter's own, so a capabilities read started in the view's mount effect met a lifetime that
+  // didn't exist yet, was refused before it left Electron, and was never retried. The lifetime exists before any
+  // child effect now. Fault: capability-gated actions hidden on every fresh mount (first seen on QA Laptop).
+  it("lets the view's mount-time capability read through on the first commit", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const get = vi.fn(async () => []);
+    useConnection.setState({ api: { forRuntime: vi.fn(() => ({ get, post: vi.fn() })) } as never });
+    mocks.view.mockImplementationOnce((props: { workflowClient?: { capabilities(signal: AbortSignal): Promise<unknown> } }) => {
+      React.useEffect(() => { void props.workflowClient?.capabilities(new AbortController().signal).catch(() => undefined); }, [props.workflowClient]);
+      return <div data-testid="shared-agents-providers-view">ready</div>;
+    });
+    render(<AgentsProvidersAdapter />);
+    await waitFor(() => expect(get).toHaveBeenCalledWith(expect.stringContaining("/workflows/"), expect.anything()));
+    expect(warn).not.toHaveBeenCalledWith("[provider-settings] identity check failed:", "lifetime", expect.anything());
   });
 
   it("renders the shared view with an owner-, runtime-, and credential-scoped controller", () => {

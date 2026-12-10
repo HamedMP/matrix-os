@@ -39,13 +39,14 @@ export function StudioSpacePageSurface({ tabRef }: Partial<TabSurfaceProps>) {
   const { panel, ...rowActions } = useScopePageRowActions(host);
   if (!host || !token) return <EmptyState icon={Layers} title="Open this space in Studio" description="Space pages show in Studio, beside the sidebar that groups your work by space." />;
   if (!model && host.ready === false) return <SectionLoading slow label="Loading space" />;
-  const { newTerminal, openFolder } = host;
+  const { newTerminal, openFolder, shareFolder } = host;
   const folder = model?.linkedProject?.folder;
   const canStart = newTerminal && folder && (host.canStartTerminal?.(folder.computerId) ?? true);
   return (
     <>
       <StudioSpacePage model={model} onOpen={host.onOpen} wrapRow={host.wrapRow} onAttention={onAttention} onShowMore={toggle} {...rowActions}
         {...(openFolder ? { onOpenFolder: openFolder } : {})}
+        {...(shareFolder ? { onShareFolder: shareFolder } : {})}
         {...(canStart ? { onNewTerminal: () => newTerminal({ computerId: folder.computerId, folder: folder.path }) } : {})} />
       {panel}
     </>
@@ -64,12 +65,13 @@ export function StudioComputerPageSurface({ tabRef }: Partial<TabSurfaceProps>) 
   const { panel, ...rowActions } = useScopePageRowActions(host);
   if (!host || !token) return <EmptyState icon={Monitor} title="Open this computer in Studio" description="Computer pages show in Studio, beside the sidebar that lists your computers." />;
   if (!model && host.ready === false) return <SectionLoading slow label="Loading computer" />;
-  const { newTerminal, openFolder } = host;
+  const { newTerminal, openFolder, shareFolder } = host;
   return (
     <>
       <StudioComputerPage model={model} onOpen={host.onOpen} wrapRow={host.wrapRow} onAttention={onAttention} onShowMore={toggle} {...rowActions}
         onOpenSpace={(spaceId) => (host.openScope ? host.openScope({ kind: "space", id: spaceId }) : openStudioScope({ kind: "space", id: spaceId }, sources))}
         {...(openFolder ? { onOpenFolder: openFolder } : {})}
+        {...(shareFolder ? { onShareFolder: shareFolder } : {})}
         {...(newTerminal && model && (host.canStartTerminal?.(model.id) ?? true) ? { onNewTerminal: () => newTerminal({ computerId: model.id }) } : {})} />
       {panel}
     </>

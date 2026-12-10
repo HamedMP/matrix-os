@@ -2,7 +2,8 @@
 
 import { useCallback, useContext, useMemo, useState } from "react";
 import { StudioPaneChromeContext } from "@/components/terminal/studio-pane-chrome";
-import { EmptyState, isMacPlatform, PaneErrorBoundary, resolveTabSurface, StudioPaneHints, tabSurfaces, useRegistry, useStudioPageBack } from "@matrix-os/ui/studio";
+import { Button } from "@matrix-os/ui";
+import { EmptyState, isMacPlatform, PaneErrorBoundary, parseStudioSharedPath, resolveTabSurface, StudioPaneHints, tabSurfaces, useRegistry, useStudioPageBack } from "@matrix-os/ui/studio";
 import { webStudioTerminalHints } from "./web-studio-terminal-keys";
 import { isStudioBuiltinPath } from "@matrix-os/contracts/studio";
 import { LayoutGrid } from "lucide-react";
@@ -21,6 +22,7 @@ import { WebChatSurface } from "./WebChatSurface";
 import { useShellFlagLookup } from "./use-shell-studio-flags";
 import { webWindowRef } from "./web-studio-model";
 import { remoteBrowserSurfaceForPath } from "@matrix-os/contracts";
+import { RegisteredBuiltinSurface } from "@/components/desktop/ws9-builtins";
 
 function RegisteredSurface({ win, active }: { win: AppWindow; active: boolean }) {
   const surfaces = useRegistry(tabSurfaces);
@@ -30,7 +32,8 @@ function RegisteredSurface({ win, active }: { win: AppWindow; active: boolean })
   const ref = webWindowRef(win.path, "local") ?? { kind: "builtin" as const, computerId: "local", path: win.path };
   const surface = resolveTabSurface(ref, surfaces);
   if (!surface || (surface.flag && !isFlagOn(surface.flag))) {
-    return <EmptyState icon={LayoutGrid} title="This page isn't available" description="It may be turned off for your account, or not installed in this version." />;
+    return <EmptyState icon={LayoutGrid} title="This page isn't available" description="It may be turned off for your account, or not installed in this version."
+      actions={surface?.page && back ? <Button tone="studio" variant="secondary" size="sm" onClick={back}>Back to app</Button> : undefined} />;
   }
   const Surface = surface.component;
   return <PaneErrorBoundary name={`tab:${surface.id}`}><Surface tabId={win.id} tabRef={ref} active={active} onBack={surface.page ? back ?? undefined : undefined} /></PaneErrorBoundary>;
@@ -88,8 +91,16 @@ export function WebTabSurface({ win, chat, active, warm = false, computerLabel }
   if (win.path === "__preview-window__") return <PreviewWindow />;
   if (win.path === "__activity-monitor__") return <ActivityMonitorApp />;
   if (win.path === "__chat__") return chat ? <WebChatSurface chat={chat} active={active} visible={active} computerLabel={computerLabel} /> : null;
-  // Remote browser surfaces (Browser, Cloud desktop) render through AppViewer's RemoteBrowserView.
-  if (remoteBrowserSurfaceForPath(win.path)) return <AppViewer path={win.path} active={active} onOpenApp={onOpenApp} visible={active} />;
-  if (isStudioBuiltinPath(win.path)) return <RegisteredSurface win={win} active={active} />;
+  // Remote browser surfaces (Browser, Cloud desktop): a registered built-in first (the WS-9 Browser app, which follows
+  // the run a card's Open window names, 84.4), as Web Desktop and Web Canvas resolve it; else AppViewer's streamed view.
+  if (remoteBrowserSurfaceForPath(win.path)) {
+    return (
+      <RegisteredBuiltinSurface windowId={win.id} path={win.path} title={win.title} active={active} visible={active} mobile={false}
+        presentation="desktop" close={() => useWindowManager.getState().closeWindow(win.id)}
+        fallback={<AppViewer path={win.path} active={active} onOpenApp={onOpenApp} visible={active} />} />
+    );
+  }
+  // A shared item's window (`__shared__:<ref>`, ENG-767) renders through the registered `{ kind: "shared" }` surface.
+  if (isStudioBuiltinPath(win.path) || parseStudioSharedPath(win.path)) return <RegisteredSurface win={win} active={active} />;
   return <AppViewer path={win.path} active={active} sharedAppTarget={win.sharedAppTarget} onOpenApp={onOpenApp} visible={active} />;
 }

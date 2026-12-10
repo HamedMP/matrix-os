@@ -10,7 +10,8 @@ import { useComposerSendHandoff } from "./use-composer-send-handoff";
 import { useChatSubmissionError } from "./use-chat-submission-error";
 import { BrowserPermissionReviewProvider, BrowserPermissionReminder, canonicalChatRunHarnessLabel } from "@matrix-os/ui";
 import { canonicalChatExecutionControls, canonicalChatFollowUp } from "@matrix-os/contracts";
-import { chatAttachmentComposerPolicy, planAwaitingApproval, subscribeToChatMemoryRemembered, useChatComposerFocusRequest, useChatMemoryRememberedTick, type ChatMemoryRememberedSubscribe } from "@matrix-os/ui";
+import { chatAttachmentComposerPolicy, PLAN_INTERACTION_MODE, planAwaitingApproval, subscribeToChatMemoryRemembered, useChatComposerFocusRequest, useChatMemoryRememberedTick, type ChatMemoryRememberedSubscribe } from "@matrix-os/ui";
+import { QUEUED_EDIT_PLACEHOLDER, queuedTurnEditParts, queuedTurnEditText, queuedTurnStillQueued } from "@matrix-os/ui";
 import { openChatProviderSettings } from "./open-chat-provider-settings";
 import { openProviderSettings } from "../settings/open-provider-settings";
 import { useProviderPreferences } from "../settings/provider-preferences";
@@ -526,6 +527,7 @@ function CanonicalChatWorkspaceContent({
     harnessLabel: (run) => canonicalChatRunHarnessLabel(run, providerCatalog),
   }) : [];
   const planReply = useDesktopPlanReply({ detail: controller.detail, turns: transcript, activeRun: Boolean(activeRun), draft, setDraft,
+    inPlanMode: !directBotId && selectionAvailable && selection?.interactionMode === PLAN_INTERACTION_MODE,
     focusComposer: () => setLocalComposerFocusRequestId((requestId) => requestId + 1) });
   const setupMessageId = projectSetup.draft ? projectSetupControlsMessageId(projectSetup.draft, transcript.flatMap(turn =>
     turn.final?.kind === "message" ? [{ id: turn.final.id, role: turn.final.role, runId: turn.runIds?.at(-1) }] : [])) : undefined;
@@ -572,9 +574,7 @@ function CanonicalChatWorkspaceContent({
 
   useEffect(() => {
     if (!editingQueuedTurn || !controller.detail) return;
-    const editStillExists = controller.detail.record.chat.id === editingQueuedTurn.chatId
-      && queuedTurns.some((turn) => turn.id === editingQueuedTurn.id);
-    if (!editStillExists) setEditingQueuedTurn(null);
+    if (!queuedTurnStillQueued(editingQueuedTurn, controller.detail.record.chat.id, queuedTurns)) setEditingQueuedTurn(null);
   }, [controller.detail, editingQueuedTurn, queuedTurns]);
   const loadChatImage = useCallback((src: string) => {
     if (!api) return Promise.reject(new Error("ChatUnavailable"));
@@ -925,12 +925,7 @@ function CanonicalChatWorkspaceContent({
     try {
       const parts = await resolveSubmissionParts(submission, isCurrentSubmission);
       if (!parts || !isCurrentSubmission()) return;
-      const updatedParts = editingQueuedTurn
-        ? [
-            ...editingQueuedTurn.parts.filter((part) => part.type !== "text"),
-            ...parts,
-          ]
-        : parts;
+      const updatedParts = editingQueuedTurn ? queuedTurnEditParts(editingQueuedTurn, parts) : parts;
       const input = {
         parts: directBotId ? botSubmissionParts(updatedParts, botExecution.consentResources) : updatedParts,
         selection: { instanceId: selection.instanceId, model: selection.model, ...(selection.options.length ? { options: selection.options } : {}) },
@@ -1027,13 +1022,10 @@ function CanonicalChatWorkspaceContent({
     if (botIdentityUnknown || queuePendingAction || composerAction || uploadingAttachments || composerHasInput) return;
     const queuedTurn = queuedTurns.find((turn) => turn.id === queuedTurnId);
     if (!queuedTurn) return;
-    const text = queuedTurn.parts
-      .flatMap((part) => part.type === "text" ? [part.text] : [])
-      .join("\n");
     setEditingQueuedTurn(queuedTurn);
     setReferenceTokens([]);
     attachments.clear();
-    setDraft(text);
+    setDraft(queuedTurnEditText(queuedTurn));
   };
 
   const openNewChatDraft = (draftPatch?: Parameters<typeof prepareNewChatDraft>[0]) => {
@@ -1142,7 +1134,7 @@ function CanonicalChatWorkspaceContent({
           return editingQueuedTurn || activeRun ? submitQueueAction(submission) : submit(submission, verification);
         }}
         onAbort={activeRun ? () => void controller.cancelActiveRun() : undefined}
-        busy={Boolean(activeRun) || uploadingAttachments} planApprovable={!activeRun && planAwaitingApproval(controller.detail)} planApproveRequest={planReply.approveRequest} chatStarted={Boolean(activeRun || controller.detail?.messages.length)} memorySwitch={memorySwitch} btw={branchingActions.side ? { onBtw: branchingActions.side.onBtw, sheet: branchingActions.side.sheet((text) => setDraft(text)), reply: branchingActions.side.reply } : null}
+        busy={Boolean(activeRun) || uploadingAttachments} planApprovable={!activeRun && planAwaitingApproval(controller.detail)} planApproveRequest={planReply.approveRequest} chatStarted={Boolean(activeRun || controller.detail?.messages.length)} memorySwitch={memorySwitch} btw={branchingActions.side ? { onBtw: branchingActions.side.onBtw, reply: branchingActions.side.reply } : null}
         submitWhileBusy={Boolean(activeRun)}
         midRun={activeRun && !editingQueuedTurn && !projectSetup.active ? { steerAvailable: !botIdentityUnknown && canSteerActiveRun } : undefined}
         disabled={controller.status === "loading" || uploadingAttachments || projectSetup.introductionVisible}
@@ -1172,7 +1164,7 @@ function CanonicalChatWorkspaceContent({
         focusRequestId={active ? composerFocusRequestId + localComposerFocusRequestId + replyFocusRequestId : 0}
         autoFocus={projectSetup.introduction}
         placeholder={projectSetup.placeholder ?? (editingQueuedTurn
-          ? "Edit queued message…"
+          ? QUEUED_EDIT_PLACEHOLDER
           : globalView === "conversation" ? "Reply to chat…" : "How can I help you today?")}
         ariaLabel={globalView === "conversation" ? "Reply to chat" : "Start a chat"}
         studioBranch={globalView === "draft" && draftProjectId ? projects.find((project) => project.id === draftProjectId || project.slug === draftProjectId)?.defaultBranch : undefined}
@@ -1364,6 +1356,7 @@ function CanonicalChatWorkspaceContent({
             <div className="contents">
             <DesktopForkProvenance api={api} chatId={controller.detail.record.chat.id} onOpenChat={selectChat} />
             <SourceChatRoutines client={client.agents} chat={controller.detail.record.chat}
+              showPlanMode={planReply.showModeNotice}
               projectSetup={projectSetup.draft ? { note: projectSetup.note, controls: projectSetup.renderControls, messageId: setupMessageId, compactReply: projectSetup.active && Boolean(projectSetup.draft.interview) } : undefined}
               ordinary={!directBotId && !botIdentityUnknown && !explicitSharedRoute && controller.detail.record.chat.id === routedComposerChatId}
               identity={admissionIdentity} events={eventSource} turns={transcript} callbacks={{
@@ -1409,7 +1402,8 @@ function CanonicalChatWorkspaceContent({
             }} />
             </div>
             </ChatContextMenu>
-            <div className={projectSetup.draft ? PROJECT_SETUP_COMPOSER_CLASS : "mx-auto w-full max-w-[808px] shrink-0 px-6 pb-5"}>
+            <div data-chat-composer-area={projectSetup.draft ? undefined : ""}
+              className={projectSetup.draft ? PROJECT_SETUP_COMPOSER_CLASS : "mx-auto w-full max-w-[808px] shrink-0 px-6 pb-5"}>
               <ChatWorktreeActions
                 key={JSON.stringify([admissionIdentity, controller.detail.record.chat.id])}
                 active={nativeChatChecksActive}
@@ -1455,6 +1449,8 @@ function CanonicalChatWorkspaceContent({
         )}
         </>}
       </SharedChatSurface>
+      {/* Figma 5.12: /btw and Fork side chat dock as a full-height right panel beside the chat surface. */}
+      {controller.detail && globalView === "conversation" && !inspectorExclusive ? branchingActions.side?.panel((text) => setDraft(text)) : null}
       {renderInspector ? (controller.detail ? renderInspector(controller.detail) : null) : inspector}
       {projectId === null ? (
         <DeleteConversationDialog

@@ -60,6 +60,12 @@ export function BrowserRunsSurface({ embedded, computerId, activeOnly, refreshMs
   );
 }
 
+export interface BrowserRunsSwarmParent {
+  computerId: string;
+  nodeId: string;
+  parentNodeId: string;
+}
+
 export interface BrowserRunsCount {
   total: number;
   active: number;
@@ -70,9 +76,41 @@ export interface BrowserRunsCount {
   truncated: boolean;
   /** True only when the bound client loaded a complete, non-truncated count. */
   ready: boolean;
+  /** One edge for Agents to verify when all active swarm-child runs share a parent on one computer. */
+  swarmParent?: BrowserRunsSwarmParent;
 }
 
 const EMPTY_BROWSER_RUNS_COUNT: BrowserRunsCount = { total: 0, active: 0, browsing: 0, queued: 0, needsYou: 0, truncated: false, ready: false };
+
+function commonSwarmParent(activeRuns: readonly BrowserRun[]): BrowserRunsSwarmParent | undefined {
+  let parent: BrowserRunsSwarmParent | undefined;
+  for (const { actor, computerId: rawComputerId } of activeRuns) {
+    if (actor.kind !== "swarm_child") continue;
+    const computerId = normalizeBrowserComputerId(rawComputerId) ?? rawComputerId;
+    if (!parent) {
+      parent = { computerId, nodeId: actor.nodeId, parentNodeId: actor.parentNodeId };
+    } else if (parent.computerId !== computerId || parent.parentNodeId !== actor.parentNodeId) {
+      return undefined;
+    }
+  }
+  return parent;
+}
+
+function summarizeBrowserRuns(runs: readonly BrowserRun[], truncated: boolean, refreshFailed: boolean): BrowserRunsCount {
+  const activeRuns = runs.filter((run) => ACTIVE_BROWSER_RUN_STATES.includes(run.state));
+  // Keep the caption during a normal refresh. After a failure, wait for a fresh complete inventory.
+  const swarmParent = !refreshFailed && !truncated ? commonSwarmParent(activeRuns) : undefined;
+  return {
+    total: runs.length,
+    active: activeRuns.length,
+    browsing: runs.filter((run) => run.state === "browsing").length,
+    queued: runs.filter((run) => run.state === "queued").length,
+    needsYou: runs.filter((run) => run.state === "waiting_approval" || run.state === "handoff").length,
+    truncated,
+    ready: !truncated,
+    ...(swarmParent ? { swarmParent } : {}),
+  };
+}
 
 export interface BrowserRunsCountOptions {
   /** Optional computer filter (raw runtime slots like "primary" normalize to "computer:primary"). */
@@ -86,28 +124,22 @@ export interface BrowserRunsCountOptions {
  * aligned; if more pages remain, returns `truncated: true, ready: false` so a capped count is never exact.
  */
 export function useBrowserRunsCount(options?: number | BrowserRunsCountOptions): BrowserRunsCount {
-  const refreshMs = typeof options === "number" ? options : (options?.refreshMs ?? BROWSER_RUNS_REFRESH_MS);
-  const scopedComputerId = typeof options === "number" ? undefined : normalizeBrowserComputerId(options?.computerId);
+  const countOptions: BrowserRunsCountOptions = typeof options === "number" ? { refreshMs: options } : options ?? {};
+  const { computerId, refreshMs = BROWSER_RUNS_REFRESH_MS } = countOptions;
+  const scopedComputerId = normalizeBrowserComputerId(computerId);
   const { client, version } = useBrowserRunsClient();
-  const resource = useSectionResource(
-    async (signal) => (client ? loadBrowserRuns(client, scopedComputerId, signal) : null),
-    client ? `count:${version}:${scopedComputerId ?? "all"}` : "count:unbound",
-  );
+  const key = `count:${version}:${scopedComputerId ?? "all"}`;
+  const resource = useSectionResource(async (signal) => {
+    if (!client) return null;
+    const { runs, truncated } = await loadBrowserRuns(client, scopedComputerId, signal);
+    const scopedRuns = scopedComputerId ? runs.filter((run) => run.computerId === scopedComputerId) : runs;
+    return { key, runs: scopedRuns, truncated };
+  }, key);
   const health = useRefreshHealth(client ? resource.status : "ready", refreshMs);
-  const rawList = client ? (resource.data?.runs ?? []) : [];
-  const list = scopedComputerId ? rawList.filter((run) => run.computerId === scopedComputerId) : rawList;
-  useLiveRefresh(Boolean(client) && (hasActiveRun(list) || health.failing), resource.reload, health.intervalMs);
-  if (!client || !resource.data) return EMPTY_BROWSER_RUNS_COUNT;
-  const truncated = resource.data.truncated;
-  return {
-    total: list.length,
-    active: list.filter((run) => ACTIVE_BROWSER_RUN_STATES.includes(run.state)).length,
-    browsing: list.filter((run) => run.state === "browsing").length,
-    queued: list.filter((run) => run.state === "queued").length,
-    needsYou: list.filter((run) => run.state === "waiting_approval" || run.state === "handoff").length,
-    truncated,
-    ready: !truncated,
-  };
+  // The resource keeps its last result while loading. Only reuse it for the same binding and scope.
+  const data = resource.data?.key === key ? resource.data : null;
+  useLiveRefresh(Boolean(client) && (hasActiveRun(data?.runs ?? []) || health.failing), resource.reload, health.intervalMs);
+  return data ? summarizeBrowserRuns(data.runs, data.truncated, health.failing) : EMPTY_BROWSER_RUNS_COUNT;
 }
 
 /** Settings › Browser (Agent access) for every computer. */

@@ -16,6 +16,7 @@ export * from "./sidebar-config.js";
 export * from "./sidebar-model.js";
 export * from "./sidebar-shelves.js";
 export * from "./inbox-model.js";
+export * from "./queue-model.js";
 export * from "./scope-pages.js";
 export * from "./attention-items.js";
 export * from "./attention-snooze.js";

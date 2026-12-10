@@ -135,17 +135,16 @@ export function MovesSection({ client, moves, onMove, onChanged, now: fixedNow }
 }
 
 export interface HeavyQueuePanelProps {
-  client: AgentsMissionClient;
   computer: FleetComputer;
   /** Null while the queue has not loaded or failed to load; the count then comes from the fleet report. */
   items: readonly HeavyQueueItem[] | null;
-  onChanged: () => void;
+  actions?: { queue: AgentsMissionClient["heavyQueue"]; onChanged: () => void };
   onRetry?: () => void;
   now?: Date;
 }
 
 /** Agents › machine load (Figma 85.10): a saturated computer queues heavy jobs; light work keeps running. */
-export function HeavyQueuePanel({ client, computer, items, onChanged, onRetry, now = new Date() }: HeavyQueuePanelProps) {
+export function HeavyQueuePanel({ computer, items, actions, onRetry, now = new Date() }: HeavyQueuePanelProps) {
   const action = useMissionAction();
   return (
     <section className="mc-panel" data-tone="alert" aria-label={`${computer.name} queue`} data-testid="heavy-queue">
@@ -156,7 +155,7 @@ export function HeavyQueuePanel({ client, computer, items, onChanged, onRetry, n
           <span className="sx-meta" style={{ color: "inherit" }}>{computerLoadLine(computer, now)} · heavy jobs queued.</span>
         </div>
         <span className="sx-spacer" />
-        <InfoTip label="Builds, test runs, races and new agents wait here. Reads, edits, chat and approvals keep running. A held job starts by itself after 10 minutes." />
+        {actions ? <InfoTip label="Builds, test runs, races and new agents wait here. Reads, edits, chat and approvals keep running. A held job starts by itself after 10 minutes." /> : null}
       </div>
       {items === null && onRetry ? (
         <div className="mc-panel-row sx-meta">Queue unavailable<span className="sx-spacer" /><Button tone="studio" variant="ghost" size="sm" onClick={onRetry}>Retry</Button></div>
@@ -168,16 +167,16 @@ export function HeavyQueuePanel({ client, computer, items, onChanged, onRetry, n
           <span className="mc-stack"><span className="mc-title">{item.label}</span><span className="sx-meta">{item.detail}</span></span>
           <span className="sx-spacer" />
           <span className="sx-meta">{item.estimate ? `est. start ${item.estimate}` : "—"}</span>
-          {item.runOnComputerName ? (
+          {actions && item.runOnComputerName ? (
             <Button tone="studio" variant="secondary" size="sm" disabled={action.busy !== null}
-              onClick={() => action.run(`run:${item.id}`, () => client.heavyQueue.runElsewhere({ id: item.id }), "Couldn't move the job.", onChanged)}>
+              onClick={() => action.run(`run:${item.id}`, () => actions.queue.runElsewhere({ id: item.id }), "Couldn't move the job.", actions.onChanged)}>
               Run on {item.runOnComputerName}
             </Button>
           ) : null}
-          <Button tone="studio" variant="ghost" size="sm" disabled={action.busy !== null}
-            onClick={() => action.run(`start:${item.id}`, () => client.heavyQueue.startAnyway({ id: item.id }), "Every slot on this computer is busy. It stays queued.", onChanged)}>
+          {actions ? <Button tone="studio" variant="ghost" size="sm" disabled={action.busy !== null}
+            onClick={() => action.run(`start:${item.id}`, () => actions.queue.startAnyway({ id: item.id }), "Every slot on this computer is busy. It stays queued.", actions.onChanged)}>
             Start anyway
-          </Button>
+          </Button> : null}
         </div>
       ))}
       {action.error ? <p role="alert" className="sx-meta mc-panel-body">{action.error}</p> : null}

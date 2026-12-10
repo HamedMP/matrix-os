@@ -27,6 +27,8 @@ export interface AcademyAppProps {
   /** Academy for teams; the Team tab is hidden without it. */
   orgClient?: AcademyOrgClient | null;
   orgId?: string | null;
+  /** Account and organization; a change remounts the team view so a late answer for the old scope never shows. */
+  orgScope?: string | null;
   /** Live workshops (`studio_v2_academy_workshops`); the Workshops tab is hidden without it. */
   workshopClient?: AcademyWorkshopClient | null;
   computerId: string;
@@ -90,14 +92,16 @@ function WorkshopsTab({ client, now }: { client: AcademyWorkshopClient; now: () 
 }
 
 /** Matrix Academy (Figma section 86): Home · Skill profile · Tracks · Certificates · Team · Workshops. */
-export function AcademyApp({ client, orgClient = null, orgId = null, workshopClient = null, computerId, initialTab = "home", onOpenSettings, onAskTutor, now = () => new Date() }: AcademyAppProps) {
-  const [tab, setTab] = useState<AcademyTab>(initialTab);
+export function AcademyApp({ client, orgClient = null, orgId = null, orgScope = null, workshopClient = null, computerId, initialTab = "home", onOpenSettings, onAskTutor, now = () => new Date() }: AcademyAppProps) {
+  const [selectedTab, setTab] = useState<AcademyTab>(initialTab);
   const [trackId, setTrackId] = useState<string | null>(null);
   const [run, setRun] = useState<ExerciseRun | null>(null);
   const [firstRun, setFirstRun] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
   const teams = Boolean(orgClient && orgId);
   const tabs = ACADEMY_TABS.filter((entry) => (entry.id !== "team" || teams) && (entry.id !== "workshops" || workshopClient));
+  // A tab that disappears (organization lost, flag off) falls back to Home.
+  const tab: AcademyTab = tabs.some((entry) => entry.id === selectedTab) ? selectedTab : "home";
 
   const start = (lessonId: string, project: string | null = null) => {
     setStartError(null);
@@ -123,7 +127,7 @@ export function AcademyApp({ client, orgClient = null, orgId = null, workshopCli
   } else if (tab === "certificates") {
     body = <AcademyFrame><CertificatesView client={client} onOpenTrack={openTrack} /></AcademyFrame>;
   } else if (tab === "team" && orgClient && orgId) {
-    body = <TeamTab client={client} orgClient={orgClient} orgId={orgId} Page={AcademyFrame} onOpenWorkshops={workshopClient ? () => go("workshops") : undefined} />;
+    body = <TeamTab key={orgScope ?? orgId} client={client} orgClient={orgClient} orgId={orgId} Page={AcademyFrame} onOpenWorkshops={workshopClient ? () => go("workshops") : undefined} />;
   } else if (tab === "workshops" && workshopClient) {
     body = <WorkshopsTab client={workshopClient} now={now} />;
   } else if (tab === "tracks") {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { loadFolderShareMembers } from "../../packages/ui/src/collaboration/folder-share-members.js";
+import { loadFolderShareMembers, readFolderShareVersion } from "../../packages/ui/src/collaboration/folder-share-preparation.js";
 
 function member(id: string, name = id) {
   return { actorId: `user_${id}`, displayName: name, role: "org:member", joinedAt: "2026-12-01T00:00:00.000Z" };
@@ -35,5 +35,24 @@ describe("loadFolderShareMembers", () => {
     const get = vi.fn();
     await expect(loadFolderShareMembers({ api: { get }, organizationId: "org_team", ownerActorId: null })).rejects.toThrow();
     expect(get).not.toHaveBeenCalled();
+  });
+});
+
+// WS-11: the picker's resource version is the registered project's successful preflight resourceRevision (a read; no
+// scope is prepared before confirmation). Faults: preflight for another project or runtime, a revision used from an
+// ineligible or malformed answer, or a project already shared with another organization not said so.
+describe("readFolderShareVersion", () => {
+  const PATH = "/api/collaboration/runtimes/rt_1/scopes/preflight";
+  it("reads the project's preflight revision", async () => {
+    const post = vi.fn(async () => ({ eligible: true, resourceRevision: "1765400000000", confirmationToken: "t".repeat(64) }));
+    expect(await readFolderShareVersion({ api: { post }, runtimeId: "rt_1", projectId: "proj_web", organizationId: "org_team" })).toEqual({ ok: true, version: "1765400000000" });
+    expect(post).toHaveBeenCalledWith(PATH, { kind: "project", resourceId: "proj_web", organizationId: "org_team" });
+  });
+
+  it("names an organization mismatch and treats anything else as unavailable", async () => {
+    const call = (answer: unknown) => readFolderShareVersion({ api: { post: async () => answer }, runtimeId: "rt_1", projectId: "proj_web", organizationId: "org_team" });
+    expect(await call({ eligible: false, reason: "organization_mismatch", resourceRevision: "1" })).toEqual({ ok: false, reason: "organization_mismatch" });
+    expect(await call({ eligible: false, reason: "unsupported", resourceRevision: "1" })).toEqual({ ok: false, reason: "unavailable" });
+    expect(await call({ nope: true })).toEqual({ ok: false, reason: "unavailable" });
   });
 });

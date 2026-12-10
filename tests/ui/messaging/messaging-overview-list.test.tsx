@@ -6,7 +6,7 @@
  * 5 s early, refuses non-EEA numbers with a Telegram pointer, and unlinks only after a 5 s undo.
  */
 import React from "react";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RabbitConnectionStatus } from "@matrix-os/contracts";
 import { MessagingOverviewList, whatsAppRowDetail, STALE_AFTER_MS } from "../../../packages/ui/src/messaging/MessagingOverviewList";
@@ -35,6 +35,14 @@ function transport(handlers: Partial<Record<"whatsapp" | "workspaces" | "telegra
 const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 
 describe("MessagingOverviewList (3g.3)", () => {
+  it("groups the sender rule and message approval switch in the same card", async () => {
+    render(<MessagingOverviewList client={createMessagingClient(transport({ whatsapp: () => status(), workspaces: () => ({ workspaces: [] }) }))} />);
+
+    const policy = within(screen.getByRole("region", { name: "Who can message Matrix" }));
+    expect(policy.getByRole("combobox", { name: "Allowed senders" }).textContent).toContain("Only me");
+    expect((await policy.findByRole("switch", { name: "Ask before acting on messages" })).getAttribute("aria-checked")).toBe("true");
+  });
+
   it("keeps every row when one channel fails and shows Connected only for a verified link", async () => {
     const t = transport({ whatsapp: () => status({ state: "linked", maskedHandle: "+49 •••• 2210" }), workspaces: () => { throw new MessagingRequestError(500); } });
     render(<MessagingOverviewList client={createMessagingClient(t)} computerName="Main computer" />);

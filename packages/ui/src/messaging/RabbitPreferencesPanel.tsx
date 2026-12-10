@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import type { RabbitPreferences } from "@matrix-os/contracts";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
+import { SettingsCard, SettingsRow } from "../settings/SettingsRow.js";
+import { Switch } from "../studio/primitives/Switch.js";
 import type { MessagingClient } from "./messaging-client.js";
-import { Switch } from "./slack/MessagingSwitch.js";
 import { panelBox, panelDivider, panelMuted, panelRow } from "./RabbitChannelPanel.js";
 import { MessagingSelect } from "./MessagingSelect.js";
 
@@ -19,6 +21,7 @@ function browserTimezone(): string {
 const HOUR_OPTIONS = HOURS.map((hour) => ({ value: hour, label: hour }));
 
 export function RabbitPreferencesPanel({ client }: { client: MessagingClient }) {
+  const senderHeading = useId();
   const [prefs, setPrefs] = useState<RabbitPreferences | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const load = useCallback(async () => {
@@ -48,32 +51,43 @@ export function RabbitPreferencesPanel({ client }: { client: MessagingClient }) 
     }
   };
 
-  if (!prefs) return notice ? <p role="alert" style={panelMuted}>{notice}</p> : null;
   return (
-    <div style={panelBox} aria-label="Messaging preferences">
-      <div style={panelRow}>
-        <div><p style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>Voice notes</p><p style={panelMuted}>Answer a voice note with a voice note.</p></div>
-        <Switch label="Voice notes" checked={prefs.voiceReplies} onCheckedChange={(voiceReplies) => void change({ voiceReplies })} />
-      </div>
-      <div style={panelDivider}>
-        <div><p style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>Matrix can message first</p><p style={panelMuted}>Reminders, done and needs-you messages, at most 3 an hour.</p></div>
-        <Switch label="Matrix can message first" checked={prefs.messageFirst} onCheckedChange={(messageFirst) => void change({ messageFirst })} />
-      </div>
-      {prefs.messageFirst ? (
-        <div style={panelDivider}>
-          <div><p style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>Quiet hours</p><p style={panelMuted}>{`Messages wait until quiet hours end (${prefs.timezone}).`}</p></div>
-          <span style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 13 }}>
-            <MessagingSelect label="Quiet hours start" value={prefs.quietStart} options={HOUR_OPTIONS} onChange={(quietStart) => void change({ quietStart })} />
-            to
-            <MessagingSelect label="Quiet hours end" value={prefs.quietEnd} options={HOUR_OPTIONS} onChange={(quietEnd) => void change({ quietEnd })} />
-          </span>
+    <>
+      <section aria-labelledby={senderHeading}>
+        <h3 id={senderHeading} className="mx-settings-card__title mb-2">Who can message Matrix</h3>
+        <SettingsCard>
+          <SettingsRow label="Allowed senders" control={
+            <Select value="owner">
+              <SelectTrigger tone="studio" aria-label="Allowed senders"><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem value="owner">Only me</SelectItem></SelectContent>
+            </Select>
+          } />
+          {prefs ? <SettingsRow label="Ask before acting on messages" description="Confirm message actions in Studio." control={
+            <Switch label="Ask before acting on messages" checked={prefs.askBeforeActing} onCheckedChange={(askBeforeActing) => void change({ askBeforeActing })} />
+          } /> : null}
+          {notice ? <p role="alert" className="mx-settings-row mx-settings-row__note">{notice}</p> : null}
+        </SettingsCard>
+      </section>
+      {prefs ? <div style={panelBox} aria-label="Messaging preferences">
+        <div style={panelRow}>
+          <div><p style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>Voice notes</p><p style={panelMuted}>Answer a voice note with a voice note.</p></div>
+          <Switch label="Voice notes" checked={prefs.voiceReplies} onCheckedChange={(voiceReplies) => void change({ voiceReplies })} />
         </div>
-      ) : null}
-      <div style={panelDivider}>
-        <div><p style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>Ask before acting on messages</p><p style={panelMuted}>Matrix asks before running anything a message asks for.</p></div>
-        <Switch label="Ask before acting on messages" checked={prefs.askBeforeActing} onCheckedChange={(askBeforeActing) => void change({ askBeforeActing })} />
-      </div>
-      {notice ? <p role="alert" style={{ ...panelMuted, padding: "0 14px 12px" }}>{notice}</p> : null}
-    </div>
+        <div style={panelDivider}>
+          <div><p style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>Matrix can message first</p><p style={panelMuted}>Reminders, done and needs-you messages, at most 3 an hour.</p></div>
+          <Switch label="Matrix can message first" checked={prefs.messageFirst} onCheckedChange={(messageFirst) => void change({ messageFirst })} />
+        </div>
+        {prefs.messageFirst ? (
+          <div style={panelDivider}>
+            <div><p style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>Quiet hours</p><p style={panelMuted}>{`Messages wait until quiet hours end (${prefs.timezone}).`}</p></div>
+            <span style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 13 }}>
+              <MessagingSelect label="Quiet hours start" value={prefs.quietStart} options={HOUR_OPTIONS} onChange={(quietStart) => void change({ quietStart })} />
+              to
+              <MessagingSelect label="Quiet hours end" value={prefs.quietEnd} options={HOUR_OPTIONS} onChange={(quietEnd) => void change({ quietEnd })} />
+            </span>
+          </div>
+        ) : null}
+      </div> : null}
+    </>
   );
 }

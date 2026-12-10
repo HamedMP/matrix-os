@@ -3,7 +3,7 @@
 // Faults detected: `__terminal__`/`__file-browser__`/registered `__name__` paths falling through to AppViewer.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/components/AppViewer", () => ({ AppViewer: ({ path, onOpenApp }: { path: string; onOpenApp?: (name: string, path: string) => void }) => <div>{`appviewer:${path}`}<button type="button" onClick={() => onOpenApp?.("Desktop", "__os-view-desktop__")}>open desktop</button></div> }));
@@ -12,11 +12,15 @@ vi.mock("@/components/file-browser/FileBrowser", () => ({ FileBrowser: () => <di
 vi.mock("@/components/preview-window/PreviewWindow", () => ({ PreviewWindow: () => <div>preview</div> }));
 vi.mock("@/components/system-activity/ActivityMonitorApp", () => ({ ActivityMonitorApp: () => <div>activity</div> }));
 vi.mock("@/components/studio/WebChatSurface", () => ({ WebChatSurface: () => <div>chat</div> }));
+let academyEnabled = true;
+vi.mock("@/components/studio/use-shell-studio-flags", () => ({
+  useShellFlagLookup: () => (flag: string) => flag === "studio_v2_academy" && academyEnabled,
+}));
 
-import { registerTabSurface, tabSurfaces } from "@matrix-os/ui/studio";
+import { registerTabSurface, StudioPageBackContext, tabSurfaces } from "@matrix-os/ui/studio";
 import { WebTabSurface } from "../../shell/src/components/studio/WebTabSurfaces";
 
-afterEach(() => { cleanup(); tabSurfaces.clear(); });
+afterEach(() => { cleanup(); tabSurfaces.clear(); academyEnabled = true; });
 
 const win = (path: string) => ({ id: "w", title: "t", path, x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 });
 
@@ -41,6 +45,19 @@ describe("Web Studio tab surfaces", () => {
     render(<WebTabSurface win={win("__nobody__")} active />);
     expect(screen.getByText("This page isn't available")).toBeInTheDocument();
     expect(screen.queryByText(/^appviewer:/)).toBeNull();
+  });
+
+  it("keeps Back to app when an active full-page surface is turned off", () => {
+    registerTabSurface({ id: "academy", kind: "builtin", path: "__academy__", flag: "studio_v2_academy", page: true, component: () => <div>Academy</div> });
+    const back = vi.fn();
+    const page = () => <StudioPageBackContext.Provider value={back}><WebTabSurface win={win("__academy__")} active /></StudioPageBackContext.Provider>;
+    const view = render(page());
+    expect(screen.getByText("Academy")).toBeInTheDocument();
+    academyEnabled = false;
+    view.rerender(page());
+    expect(screen.getByText("This page isn't available")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
+    expect(back).toHaveBeenCalledOnce();
   });
 
   // Fault: Web rebuilt the ref from the path alone, so a tab opened with params (Factory run's ticketId,

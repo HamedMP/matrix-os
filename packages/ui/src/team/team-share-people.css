@@ -1,0 +1,20 @@
+.team-share-people { display: grid; grid-template-columns: minmax(0, 3fr) minmax(240px, 2fr); align-items: start; gap: 16px; }
+.team-share-people-main { min-width: 0; display: grid; gap: 12px; }
+.team-share-people-card { min-width: 0; padding: 12px; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); background: var(--studio-surface-base); color: var(--studio-text-primary); }
+.team-share-people-card header, .team-share-stop { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.team-share-people-card h2, .team-share-confirm h2 { margin: 0; font: var(--studio-text-body-medium); }
+.team-share-people-card p, .team-share-people-card header span, .team-share-person > span:last-child, .team-share-activity time { margin: 0; color: var(--studio-text-muted); font: var(--studio-text-caption); }
+.team-share-people-card h2 span { padding-inline-start: 4px; }
+.team-share-people-card ul { margin: 8px -12px 0; padding: 0; list-style: none; }
+.team-share-person, .team-share-activity li { display: flex; gap: 8px; align-items: center; padding: 7px 12px; }
+.team-share-person:focus-within { background: var(--studio-surface-hover); }
+.team-share-person > div:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.team-share-person strong { font: var(--studio-text-body-medium); }
+.team-share-person-avatar { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; color: var(--studio-tint-text-info); background: var(--studio-tint-info); }
+.team-share-person-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px; }
+.team-share-activity time { flex: none; min-width: 48px; }
+.team-share-activity li { font: var(--studio-text-small); }
+.team-share-confirm { max-width: 380px; }
+.team-share-confirm p { color: var(--studio-text-muted); font: var(--studio-text-body); }
+.team-share-confirm footer { display: flex; justify-content: flex-end; gap: 6px; }
+@media (max-width: 680px) { .team-share-people { grid-template-columns: minmax(0, 1fr); } }

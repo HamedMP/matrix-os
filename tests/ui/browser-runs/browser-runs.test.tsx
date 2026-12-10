@@ -9,6 +9,7 @@ import {
   AgentBrowserPanel, BrowserRunStepsAside, BrowserRunsGroups, BrowserRunsSurface, BrowserRunsView, ControlBar, controlBarCopy, bindBrowserRunsClient, focusBrowserRun, createBrowserRunsFixtureClient, followedRun, formatRunDuration, groupRunsByComputer,
   LiveTile, normalizeBrowserComputerId, runActionWeight, runCardCopy, runWorkDisclosure, useBrowserRunsCount,
 } from "../../../packages/ui/src/browser-runs/index.js";
+import { ShellLayout } from "../../../packages/ui/src/studio/shell/ShellLayout.js";
 
 const now = () => new Date("2026-12-09T10:00:00.000Z");
 afterEach(cleanup);
@@ -286,6 +287,37 @@ describe("Browser runs tiles (84.15)", () => {
     expect(within(tiles[0]!).getByText("Failed")).toBeTruthy();
     expect(within(tiles[0]!).queryByText("Stopped")).toBeNull();
     expect(within(tiles[1]!).getByText("Stopped")).toBeTruthy();
+  });
+
+  it("orders embedded computer groups by the Studio sidebar even when queued or remote runs arrive first", async () => {
+    const client = createBrowserRunsFixtureClient({ now });
+    const runs = await seeded();
+    const live = runs["run-flights"]!;
+    const build = { ...live, runId: "build-live", computerId: "computer:build-server", computerName: "Build server" };
+    const qa = { ...live, runId: "qa-live", computerId: "computer:qa", computerName: "QA Laptop" };
+    const qaBare = { ...qa, runId: "qa-bare-live", computerId: "qa" };
+    const other = { ...live, runId: "other-live", computerId: "computer:other", computerName: "Other computer" };
+    const outside = { ...live, runId: "outside-live", computerId: "computer:aux", computerName: "Aux computer" };
+    const queued = { ...runs["run-queued"]!, computerId: live.computerId, computerName: live.computerName };
+    const access = await client.agentAccess.list();
+    const qaAccess = { ...access.computers[0]!, computerId: "qa", windowsInUse: 2, windowCap: 3 };
+    const shuffledClient = {
+      ...client,
+      list: async () => ({ runs: [other, build, outside, qaBare, qa, queued, live], nextCursor: null }),
+      agentAccess: { ...client.agentAccess, list: async () => ({ ...access, computers: [...access.computers, qaAccess] }) },
+    };
+    render(<ShellLayout titlebar={null} rail={null} sidebar={null} statusBar={null} sidebarWidth={260} sidebarCollapsed
+      computerOrder={[live.computerId, qa.computerId, build.computerId]}
+      main={<BrowserRunsView client={shuffledClient} activeOnly embedded refreshMs={0} />} />);
+
+    const mainGroup = await screen.findByRole("region", { name: "Main computer" });
+    expect(screen.getAllByRole("region").map(group => group.getAttribute("aria-label")))
+      .toEqual(["Main computer", "QA Laptop", "Build server", "Aux computer", "Other computer"]);
+    expect(within(mainGroup).getAllByTestId("browser-live-tile").map(tile => tile.dataset.state))
+      .toEqual(["browsing", "queued"]);
+    const qaGroup = within(screen.getByRole("region", { name: "QA Laptop" }));
+    expect(qaGroup.getAllByTestId("browser-live-tile")).toHaveLength(2);
+    expect(await qaGroup.findByText(/2 of 3 browser windows/)).toBeTruthy();
   });
 
   // Fault: Agents › Running (WS-4) needs the grouped live tiles + footer note without BrowserRunsView's outer SectionPage header.

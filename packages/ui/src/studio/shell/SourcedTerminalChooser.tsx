@@ -31,7 +31,7 @@ export interface TerminalChooserSource {
 export function hostedTerminalChooserSource(
   computer: TerminalChooserComputer,
   binding: ComputerBinding,
-  open: (ref: { computerId: string; runtimeSlot: string; workspaceId: string; tabId: string }) => void | Promise<void>,
+  open: (ref: { computerId: string; runtimeSlot: string; workspaceId: string; tabId: string; titleHint?: string }) => void | Promise<void>,
 ): TerminalChooserSource | null {
   const client = bindTerminalChooser(computer.id, binding);
   if (!client) return null;
@@ -43,7 +43,9 @@ export function hostedTerminalChooserSource(
     },
     async create(agent) {
       if (agent !== "shell" && !isTerminalAgentId(agent)) throw new Error("Terminal agent unavailable");
-      await open(await client.create(agent));
+      const ref = await client.create(agent);
+      const titleHint = TERMINAL_AGENT_OPTIONS.find(({ id }) => id === agent)?.shortLabel;
+      await open(titleHint ? { ...ref, titleHint } : ref);
     },
   };
 }

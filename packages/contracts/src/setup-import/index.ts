@@ -3,7 +3,8 @@ import { z } from "zod/v4";
 /**
  * Bring your setup (spec 2798 §9, Figma 87.5-87.8): detect agent tools on a connected computer,
  * preview what would come over, import with per-item undo, then the Welcome Report. Originals are
- * never modified; inline secrets are stripped, never copied in clear.
+ * never modified. The importer skips known credential files. Inline transcript redaction is best
+ * effort and covers recognized credential fields and token shapes.
  */
 
 const Id = z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);

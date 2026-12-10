@@ -1,6 +1,18 @@
 import type { ReactNode } from "react";
 import { Check, Pencil } from "lucide-react";
+import { Pill } from "../studio/primitives/Pill.js";
+import { PLAN_MODE_SENTENCE } from "./composer/plan-mode.js";
 import "./chat-plan-card.css";
+
+/** Figma 34.12: the selected Plan mode is visible above the Studio transcript. */
+export function ChatPlanModeNotice() {
+  return (
+    <div className="st-plan-mode-notice" role="status" aria-label="Plan mode">
+      <Pill tone="info">Plan mode</Pill>
+      <span>{PLAN_MODE_SENTENCE}</span>
+    </div>
+  );
+}
 
 export interface ChatPlanCardProps {
   /** Short name of the plan ("Reconnect fix"); omitted, the header shows only the step count. */

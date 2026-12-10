@@ -1,5 +1,5 @@
 import { STUDIO_SLOT_PATTERN } from "@matrix-os/contracts/studio";
-import type { ActiveTabScope } from "@matrix-os/ui/studio";
+import { parseStudioSharedPath, type ActiveTabScope } from "@matrix-os/ui/studio";
 
 export interface WebPanelScopeInput {
   /** This page's computer (`webRuntimeComputerId`). */
@@ -23,6 +23,10 @@ export function webPanelScope({ computerId, activeWindow, openedTerminal, sessio
     const session = openedTerminal ? sessions.find((entry) => entry.name === openedTerminal) : undefined;
     return { computerId, projectId: session?.projectId ?? null, activeTab: null };
   }
+  // ENG-767: a shared item is on another owner's runtime. As on Electron, its panel computer is a synthetic id that
+  // matches none of this owner's computers, so nothing (Files, Tests & CI…) falls back to this one; no project.
+  const shared = parseStudioSharedPath(activeWindow.path);
+  if (shared) return { computerId: `shared:${shared.scopeId}`, projectId: null, activeTab: shared };
   if (activeWindow.path.startsWith("__")) return { computerId, projectId: builtinProject?.(activeWindow.path) ?? null, activeTab: null };
   return { computerId, projectId: null, activeTab: { kind: "app", computerId, path: activeWindow.path } };
 }

@@ -26,7 +26,12 @@ class OrgAcademyError extends Error {
   }
 }
 
-export function createOrgAcademy(db: Kysely<AcademyOrgDatabase>, now: () => Date = () => new Date()) {
+export function createOrgAcademy(
+  db: Kysely<AcademyOrgDatabase>,
+  now: () => Date = () => new Date(),
+  // The rollout flag does not authorize an organization. Stay off until the org entitlement is wired.
+  isEntitled: (orgId: string) => Promise<boolean> = async () => false,
+) {
   async function requireAdmin(orgId: string, actorId: string): Promise<{ name: string }> {
     const row = await db.selectFrom('organization_memberships as m')
       .innerJoin('organizations as o', 'o.organization_id', 'm.organization_id')
@@ -36,7 +41,12 @@ export function createOrgAcademy(db: Kysely<AcademyOrgDatabase>, now: () => Date
     // Not a member reads as not found; a member who is not an admin is denied.
     if (!row) throw new OrgAcademyError('not_found');
     if (row.role !== 'org:admin') throw new OrgAcademyError('denied');
-    return { name: row.name };
+    return { name: row.name.slice(0, 80) };
+  }
+
+  async function requireEntitledAdmin(orgId: string, actorId: string): Promise<void> {
+    await requireAdmin(orgId, actorId);
+    if (!(await isEntitled(orgId))) throw new OrgAcademyError('denied');
   }
 
   async function activeMembers(orgId: string): Promise<Map<string, string | null>> {
@@ -63,23 +73,38 @@ export function createOrgAcademy(db: Kysely<AcademyOrgDatabase>, now: () => Date
   return {
     async overview(owner: string, orgId: string, period: 'week' | 'month' | 'quarter'): Promise<TeamOverview> {
       const org = await requireAdmin(orgId, owner);
-      const [members, byGroup, assignees] = await Promise.all([
+      if (!(await isEntitled(orgId))) return { status: 'not_enabled', orgName: org.name, memberCount: 0 };
+      const monthAgo = new Date(now().getTime() - 30 * 86_400_000);
+      const [members, byGroup, totals] = await Promise.all([
         activeMembers(orgId), groups(orgId),
         db.selectFrom('academy_org_assignees as a').innerJoin('academy_org_assignments as s', 's.id', 'a.assignment_id')
-          .select(['a.status', 'a.certificate', 'a.finished_at']).where('s.organization_id', '=', orgId).limit(50_000).execute(),
+          .innerJoin('organization_memberships as m', (join) => join
+            .onRef('m.organization_id', '=', 's.organization_id').onRef('m.actor_id', '=', 'a.actor_id').on('m.state', '=', 'active'))
+          .where('s.organization_id', '=', orgId)
+          .select([
+            sql<number>`count(distinct a.actor_id)::int`.as('contributors'),
+            sql<number>`(count(distinct a.actor_id) filter (where a.status = 'in_progress'))::int`.as('inProgressContributors'),
+            sql<number>`(count(distinct a.actor_id) filter (where a.certificate))::int`.as('certificateContributors'),
+            sql<number>`(count(distinct a.actor_id) filter (where a.certificate and a.finished_at >= ${monthAgo}))::int`.as('monthlyCertificateContributors'),
+            sql<number>`count(*)::int`.as('assigned'),
+            sql<number>`(count(*) filter (where a.status = 'in_progress'))::int`.as('inProgress'),
+            sql<number>`(count(*) filter (where a.certificate))::int`.as('certificates'),
+            sql<number>`(count(*) filter (where a.certificate and a.finished_at >= ${monthAgo}))::int`.as('certificatesThisMonth'),
+          ]).executeTakeFirstOrThrow(),
       ]);
-      const monthAgo = now().getTime() - 30 * 86_400_000;
-      const enough = assignees.length >= MIN_AGGREGATE_GROUP;
+      const canShowBreakdown = (subset: number, population: number) => (
+        subset >= MIN_AGGREGATE_GROUP && population - subset >= MIN_AGGREGATE_GROUP
+      );
+      const canShowCertificates = canShowBreakdown(totals.certificateContributors, totals.contributors)
+        && canShowBreakdown(totals.monthlyCertificateContributors, totals.certificateContributors);
       return {
         status: 'enabled', orgName: org.name, memberCount: members.size, period,
         tiles: {
           // Adoption and weekly activity need member contributions (spec 2796 §9); until they arrive these stay hidden.
           adoption: null, weeklyActive: null,
-          tracksInProgress: enough ? { total: assignees.filter((row) => row.status === 'in_progress').length, assigned: assignees.length, selfPicked: 0 } : null,
-          certificates: enough ? {
-            total: assignees.filter((row) => row.certificate).length,
-            thisMonth: assignees.filter((row) => row.certificate && row.finished_at && new Date(row.finished_at).getTime() >= monthAgo).length,
-          } : null,
+          tracksInProgress: canShowBreakdown(totals.inProgressContributors, totals.contributors)
+            ? { total: totals.inProgress, assigned: totals.assigned, selfPicked: 0 } : null,
+          certificates: canShowCertificates ? { total: totals.certificates, thisMonth: totals.certificatesThisMonth } : null,
         },
         roles: [],
         rows: [...byGroup.entries()].slice(0, 200).map(([groupId, group]) => ({
@@ -90,7 +115,7 @@ export function createOrgAcademy(db: Kysely<AcademyOrgDatabase>, now: () => Date
 
     /** One transaction: the assignment and every assignee row; people are resolved and deduplicated server-side. */
     async create(owner: string, orgId: string, input: AssignmentCreateRequest): Promise<{ id: string; people: number }> {
-      await requireAdmin(orgId, owner);
+      await requireEntitledAdmin(orgId, owner);
       const track = findTrack(input.trackId);
       if (!track) throw new OrgAcademyError('invalid_request');
       const [members, byGroup] = await Promise.all([activeMembers(orgId), groups(orgId)]);
@@ -124,7 +149,7 @@ export function createOrgAcademy(db: Kysely<AcademyOrgDatabase>, now: () => Date
     },
 
     async list(owner: string, orgId: string): Promise<AssignmentSummary[]> {
-      await requireAdmin(orgId, owner);
+      await requireEntitledAdmin(orgId, owner);
       const [assignments, members] = await Promise.all([
         db.selectFrom('academy_org_assignments').selectAll().where('organization_id', '=', orgId).orderBy('created_at', 'desc').limit(MAX_LISTED_ASSIGNMENTS).execute(),
         activeMembers(orgId),
@@ -153,6 +178,11 @@ export function createOrgAcademy(db: Kysely<AcademyOrgDatabase>, now: () => Date
         };
       });
     },
+
+    async plan(owner: string, orgId: string): Promise<null> {
+      await requireEntitledAdmin(orgId, owner);
+      return null;
+    },
   };
 }
 
@@ -177,5 +207,5 @@ export function registerOrgAcademyOperations(academy: OrgAcademy): void {
     return academy.create(owner.clerkUserId, orgId, request);
   }));
   // Education plans are set up with the Matrix team (Contact us); none exists until then.
-  registerPlatformOperationHandler('academy.org.plans.get', (owner) => run(owner, async () => ({ plan: null })));
+  registerPlatformOperationHandler('academy.org.plans.get', (owner, input) => run(owner, async () => ({ plan: await academy.plan(owner.clerkUserId, input.orgId) })));
 }

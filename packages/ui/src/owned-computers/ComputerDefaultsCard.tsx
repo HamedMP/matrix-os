@@ -1,9 +1,9 @@
 "use client";
-import { DEFAULTS_UNAVAILABLE_LABEL } from "../agents-providers/StudioDefaultsGroup.js";
+import { DEFAULTS_UNAVAILABLE_LABEL, StudioDefaultsGroup } from "../agents-providers/StudioDefaultsGroup.js";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "../Button.js";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
-import { SettingsCard, SettingsRow } from "../settings/SettingsRow.js";
+import { SettingsRow } from "../settings/SettingsRow.js";
 import { Switch } from "../studio/primitives/Switch.js";
 
 /** WS-15 GET/PUT /api/studio/computer-defaults on the owner Main connection. */
@@ -40,9 +40,9 @@ export function ComputerDefaultsCard(props: {
 
 function UnavailableDefaults() {
   return (
-    <SettingsCard title="Defaults">
+    <StudioDefaultsGroup>
       <SettingsRow label={DEFAULTS_UNAVAILABLE_LABEL} description="Your Main computer couldn't be reached. Try again later." />
-    </SettingsCard>
+    </StudioDefaultsGroup>
   );
 }
 
@@ -106,16 +106,16 @@ function ComputerDefaultsContent({ computers, load, save }: {
   if (failed === "refused") return <UnavailableDefaults />;
   if (failed) {
     return (
-      <SettingsCard title="Defaults">
+      <StudioDefaultsGroup>
         <SettingsRow label="Defaults didn't load" control={
           <Button tone="studio" variant="outline" size="sm" onClick={() => void read()}>Retry</Button>} />
-      </SettingsCard>
+      </StudioDefaultsGroup>
     );
   }
   if (!state) return null;
   const known = computers.some((computer) => computer.id === state.defaultComputer);
   return (
-    <SettingsCard title="Defaults">
+    <StudioDefaultsGroup>
       <SettingsRow label="New terminals and chats start on"
         control={
           <Select value={known ? state.defaultComputer : UNAVAILABLE} disabled={saving}
@@ -131,6 +131,6 @@ function ComputerDefaultsContent({ computers, load, save }: {
         control={<Switch label="Keep agents running when Matrix closes" checked={state.keepAgentsRunning} disabled={saving}
           onCheckedChange={(on) => void write({ keepAgentsRunning: on })} />} />
       {notice ? <p className="mx-computers__note" role="status">{notice}</p> : null}
-    </SettingsCard>
+    </StudioDefaultsGroup>
   );
 }

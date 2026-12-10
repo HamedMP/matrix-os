@@ -1,4 +1,5 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { CollaborationCanonicalTerminalIncarnationSchema } from "@matrix-os/contracts";
 import { sql } from "kysely";
 import { z } from "zod/v4";
 import type { CollaborationScopeRecord, CollaborationRepository } from "./repository.js";
@@ -15,6 +16,7 @@ const TerminalSessionSchema = z.object({
   status: z.enum(["active", "exited"]),
   createdAt: z.iso.datetime(),
   incarnationVerified: z.boolean(),
+  canonicalTabIncarnation: CollaborationCanonicalTerminalIncarnationSchema.optional(),
   creatorActorId: z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/).optional(),
   collaborationScopeId: z.uuid().optional(),
   sessionIncarnation: z.string().regex(/^terminal-[a-f0-9]{32}$/).optional(),
@@ -92,6 +94,7 @@ export class CollaborationTerminalAdapter implements CollaborationTerminalRuntim
       paste(input: BoundRuntimeAction & { data: string; revalidate(): Promise<void> }): Promise<void>;
       resize(input: BoundRuntimeAction & { cols: number; rows: number; revalidate(): Promise<void> }): Promise<void>;
       stop(input: BoundRuntimeAction): Promise<void>;
+      drain?(input: { terminalId: string }): Promise<void>;
     };
     runtimeId: string;
     executionEligibility: z.infer<typeof TerminalEligibilitySchema>;
@@ -107,7 +110,7 @@ export class CollaborationTerminalAdapter implements CollaborationTerminalRuntim
     TerminalEligibilitySchema.parse(options.executionEligibility);
   }
 
-  async preflight(input: { ownerId: string; organizationId: string; terminalId: string }): Promise<{
+  async preflight(input: { ownerId: string; organizationId: string; terminalId: string; expectedTerminalIncarnation?: string }): Promise<{
     eligible: boolean;
     reason?: "unsupported" | "unavailable";
     resourceRevision: number;
@@ -115,8 +118,15 @@ export class CollaborationTerminalAdapter implements CollaborationTerminalRuntim
     existingScopeId?: string;
     existingLifecycle?: CollaborationScopeRecord["lifecycle"];
   }> {
-    let session = await this.readSession(input.terminalId);
-    session = await this.repairOrphanedPrivateBinding(input.ownerId, input.terminalId, session);
+    const pinned = await this.readSession(input.terminalId);
+    const verifyVersion = (session: RegistrySession | null) => {
+      if (input.expectedTerminalIncarnation !== undefined && session?.canonicalTabIncarnation !== input.expectedTerminalIncarnation) {
+        throw new CollaborationTerminalAdapterError("conflict");
+      }
+    };
+    verifyVersion(pinned);
+    const session = await this.repairOrphanedPrivateBinding(input.ownerId, input.terminalId, pinned);
+    verifyVersion(session);
     const resourceRevision = session?.executionGeneration ?? 0;
     if (!session) return { eligible: false, reason: "unavailable", resourceRevision };
     const existing = await this.matchingSharedScope(session, input.ownerId, input.terminalId);
@@ -270,6 +280,11 @@ export class CollaborationTerminalAdapter implements CollaborationTerminalRuntim
       terminalId: input.terminalId, scopeId: input.scopeId, incarnation: input.incarnation,
       cols: input.cols, rows: input.rows, revalidate: input.revalidate,
     });
+  }
+
+  /** Spec 2710: waits for collaborator writes already admitted to this terminal. */
+  async drainWrites(input: { terminalId: string }): Promise<void> {
+    await this.options.runtime.drain?.(input);
   }
 
   async stop(input: Parameters<CollaborationTerminalRuntime["stop"]>[0]): Promise<void> {

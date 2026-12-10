@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve, type ServerType } from "@hono/node-server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { COMPUTER_NAME_THEMES } from "@matrix-os/contracts/studio";
 import { computersCommand } from "../../../packages/sync-client/src/cli/commands/computers.js";
 import { loginCommand } from "../../../packages/sync-client/src/cli/commands/login.js";
 import { createClerkAuth } from "../../../packages/platform/src/clerk-auth.js";
@@ -98,11 +97,18 @@ describe("matrix computers ls", () => {
     expect(log).toHaveBeenLastCalledWith(expect.stringMatching(/primary\s+customer\s+\S+\s+Build Room$/));
   });
 
-  it("uses the same fallback in list and show when the machine name is already taken", async () => {
+  it("gives a sibling device name precedence over an earlier computer's themed fallback", async () => {
     await insertUserMachine(db, {
       machineId: "m1", clerkUserId: "user_alice", handle: "alice-primary", runtimeSlot: "primary", status: "running",
       hetznerServerId: 1, publicIPv4: "203.0.113.10", imageVersion: "v2026.12.01", serverType: "cpx22", provisionedAt: "2026-12-01T00:00:00.000Z",
     });
+    await insertUserMachine(db, {
+      machineId: "alice-laptop", clerkUserId: "user_alice", handle: "alice-primary", runtimeSlot: "owned-12345678",
+      status: "running", provisioningClass: "owned", substrate: "owned", provisionedAt: "2026-12-01T00:00:00Z",
+    });
+    await db.executor.insertInto("owned_machine_links").values({
+      machine_id: "alice-laptop", clerk_user_id: "user_alice", display_name: "Eclipse",
+    }).execute();
     await migrateComputerIdentities(db.kysely as never);
     const identities = startComputerIdentities(db);
     expect(await identities.set("user_alice", {
@@ -115,10 +121,14 @@ describe("matrix computers ls", () => {
     await loginCommand.run!({ args: { dev: true, json: true } } as never);
     const args = { dev: true, platform, json: true };
     await ls.run({ args });
-    const label = JSON.parse(String(log.mock.lastCall?.[0])).data.items[0].label;
-    expect(COMPUTER_NAME_THEMES.sky.words).toContain(label);
+    expect(JSON.parse(String(log.mock.lastCall?.[0])).data.items).toMatchObject([
+      { runtimeSlot: "primary", label: "Galaxy" },
+      { runtimeSlot: "owned-12345678", label: "Eclipse" },
+    ]);
     await show.run({ args: { ...args, computer: "primary" } });
-    expect(JSON.parse(String(log.mock.lastCall?.[0])).data.label).toBe(label);
+    expect(JSON.parse(String(log.mock.lastCall?.[0])).data.label).toBe("Galaxy");
+    await show.run({ args: { ...args, computer: "owned-12345678" } });
+    expect(JSON.parse(String(log.mock.lastCall?.[0])).data.label).toBe("Eclipse");
   });
 
   it("points owners with no visible computers to onboarding", async () => {

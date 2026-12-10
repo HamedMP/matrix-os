@@ -44,9 +44,9 @@ describe("Studio Team shared discovery", () => {
     } finally { api.direct.close(); }
   });
 
-  it("uses the verified owner response for the role and title and drops it when the owner binding changes", async () => {
+  it("uses the verified owner response for the role and title and drops it when the runtime or owner binding changes", async () => {
     const world = fakeDirectWorld();
-    world.platform.shared = [share];
+    world.platform.shared = [{ ...share, runtimeId: "vps-other-computer" }];
     let owner = share.ownerId;
     const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const result = await world.fetchImpl(input, init);
@@ -65,6 +65,9 @@ describe("Studio Team shared discovery", () => {
     });
     const api = createCollaborationDirectApi({ platformBaseUrl: PLATFORM, fetchImpl, clientOrigin: CLIENT_ORIGIN, now: world.now });
     try {
+      expect(await api.getOrganizationShared(organizationId)).toEqual({ items: [] });
+      expect(world.home.requests.some(({ url }) => url.endsWith(`/scopes/${scopeId}/chat`))).toBe(false);
+      world.platform.shared = [share];
       expect(await api.getOrganizationShared(organizationId)).toEqual({
         items: [{ ...locator, state: "available", role: "viewer", title: "Design review" }],
       });

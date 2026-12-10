@@ -8,6 +8,7 @@ import type { InboxOpenHandler } from "./inbox-actions.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
 import { runningInventory } from "./inbox-model.js";
 import { useAgentsInbox } from "./use-agents-inbox.js";
+import { RunningSwarmCaption } from "./RunningSwarmCaption.js";
 
 const kinds = ["All", "Terminals", "Chats", "Browsers"] as const;
 type RunKind = typeof kinds[number];
@@ -40,6 +41,9 @@ export function RunningSources({ scope, store, onOpen, children }: {
   const chatCount = chats.data && computers.length > 0 && current.length === computers.length && current.every(row => row.result && !row.result.truncated)
     ? current.reduce((sum, row) => sum + row.result!.chats.length, 0) : null;
   const browserCount = browser.ready ? browser.active : null;
+  const swarmParent = kind === "Browsers" ? browser.swarmParent : undefined;
+  const swarmSlot = swarmParent?.computerId.replace(/^computer:/, "");
+  const readSwarm = swarmSlot && names.has(swarmSlot) ? store.clientFor(swarmSlot)?.nodes.children : undefined;
   const counts = { Terminals: terminals.count, Chats: chatCount, Browsers: browserCount,
     All: terminals.count !== null && chatCount !== null && browserCount !== null ? terminals.count + chatCount + browserCount : null };
   return <>
@@ -50,6 +54,8 @@ export function RunningSources({ scope, store, onOpen, children }: {
           <Pill tone={kind === label ? "brand" : "neutral"}>{label}{counts[label] !== null && ` ${counts[label]}`}</Pill>
         </Button>)}
       </div>
+      {swarmParent && readSwarm && <RunningSwarmCaption key={JSON.stringify([swarmSlot, swarmParent.nodeId, swarmParent.parentNodeId])}
+        read={readSwarm} nodeId={swarmParent.nodeId} parentNodeId={swarmParent.parentNodeId} />}
     </div>
     {(kind === "Terminals" || (kind === "All" && (terminals.count !== 0 || (chatCount === 0 && browserCount === 0)))) && children}
     {(kind === "All" || kind === "Chats") && <div className="agents-running-chat-list">

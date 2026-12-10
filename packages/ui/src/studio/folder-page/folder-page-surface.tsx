@@ -41,7 +41,7 @@ export interface StudioFolderPageHost {
    * Share… for this folder (ENG-767): registers the exact folder through WS-4's folder-target, then opens the project
    * share. Never rendered for home itself. `onRegistered` re-reads the folder, whose project tabs then exist.
    */
-  ShareButton?: ComponentType<{ computerId: string; path: string; name: string; onRegistered(): void; shareRequest: number }>;
+  ShareButton?: ComponentType<{ computerId: string; computerName: string; path: string; name: string; onRegistered(): void; shareRequest: number }>;
   /** The host's Studio flag lookup (a hook). Share shows only while `studio_v2_folder_share` is on. */
   useFlagLookup(): (flag: string) => boolean;
 }
@@ -142,7 +142,7 @@ function FolderPageView({ host, computerId, path }: { host: StudioFolderPageHost
       {...(onShowInFiles ? { onShowInFiles } : {})}
       {...(onStartAgent ? { onStartAgent } : {})}
       {...(onNewChat ? { onNewChat } : {})}
-      {...(ShareButton && shareable ? { share: <ShareButton computerId={computerId} path={path} name={folderName(path)} shareRequest={shareRequest} onRegistered={() => setReads((count) => count + 1)} /> } : {})}
+      {...(ShareButton && shareable ? { share: <ShareButton computerId={computerId} computerName={host.computerName(computerId)} path={path} name={folderName(path)} shareRequest={shareRequest} onRegistered={() => setReads((count) => count + 1)} /> } : {})}
     />
   );
 }

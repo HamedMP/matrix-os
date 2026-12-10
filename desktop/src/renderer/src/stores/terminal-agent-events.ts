@@ -3,19 +3,34 @@
 // trusted core injects the gateway Bearer header on the upgrade, so the URL
 // carries no credential.
 import { create } from "zustand";
+import { sidebarLiveFolder } from "@matrix-os/ui/studio/model";
 import {
   createTerminalEventsClient,
   EMPTY_TERMINAL_EVENTS_STATE,
+  terminalFactsKey,
   type TerminalEventsSocket,
   type TerminalEventsState,
 } from "@matrix-os/ui/terminal-agents";
 
-export const useTerminalAgentEvents = create<TerminalEventsState>()(() => EMPTY_TERMINAL_EVENTS_STATE);
+export const useTerminalAgentEvents = create<TerminalEventsState & { runtimeSlot: string | null }>()(() => ({
+  ...EMPTY_TERMINAL_EVENTS_STATE, runtimeSlot: null,
+}));
+
+/** Folder actions require the current observation for this pane. */
+export function desktopTerminalFolderFor(
+  events: Pick<ReturnType<typeof useTerminalAgentEvents.getState>, "runtimeSlot" | "tabs">,
+  runtimeSlot: string,
+  pane: { workspaceId: string; tabId: string; incarnation?: string },
+): string | null {
+  if (events.runtimeSlot !== runtimeSlot) return null;
+  const tab = events.tabs[terminalFactsKey(pane)];
+  return tab?.state === "live" ? sidebarLiveFolder(pane.incarnation, tab.currentFolder) : null;
+}
 
 /** Same origin and runtime selection as the kernel `/ws` socket. */
 export function buildTerminalEventsWsUrl(baseUrl: string, runtimeSlot: string): string {
-  const url = `${baseUrl.replace(/\/+$/, "").replace(/^http/, "ws")}/ws/terminal/events`;
-  return runtimeSlot === "primary" ? url : `${url}?runtime=${encodeURIComponent(runtimeSlot)}`;
+  const url = `${baseUrl.replace(/\/+$/, "").replace(/^http/, "ws")}/ws/terminal/events?cwd=live`;
+  return runtimeSlot === "primary" ? url : `${url}&runtime=${encodeURIComponent(runtimeSlot)}`;
 }
 
 let stopActive: (() => void) | null = null;
@@ -38,14 +53,14 @@ export function wireTerminalAgentEvents(options: {
   const client = createTerminalEventsClient({
     url: () => url,
     createSocket,
-    onState: (state) => { if (current) useTerminalAgentEvents.setState(state); },
+    onState: (state) => { if (current) useTerminalAgentEvents.setState({ ...state, runtimeSlot: state.connected ? options.runtimeSlot : null }); },
   });
   const stop = () => {
     if (!current) return;
     current = false;
     client.stop();
     if (stopActive === stop) stopActive = null;
-    useTerminalAgentEvents.setState(EMPTY_TERMINAL_EVENTS_STATE);
+    useTerminalAgentEvents.setState({ ...EMPTY_TERMINAL_EVENTS_STATE, runtimeSlot: null });
   };
   stopActive = stop;
   client.start();

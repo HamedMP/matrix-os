@@ -1,11 +1,14 @@
 import { useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { STUDIO_SIDEBAR_WIDTH } from "@matrix-os/contracts/studio";
 import { clampSidebarWidth } from "../model/layout.js";
+import { StudioComputerOrderContext } from "./sidebar-computer-order.js";
 
 export interface ShellLayoutProps {
   titlebar: ReactNode;
   rail: ReactNode;
   sidebar: ReactNode;
+  /** Computer IDs in the order rendered by the sidebar, also available to full-page tabs. */
+  computerOrder?: readonly string[];
   /** Tab strip + tab content, or a full page (R13). */
   main: ReactNode;
   rightPanel?: ReactNode;
@@ -22,7 +25,7 @@ export interface ShellLayoutProps {
  * radius 10 with the tab strip, optional right panel, status bar 24. Transient UI overlays; nothing
  * here shifts the tab content.
  */
-export function ShellLayout({ titlebar, rail, sidebar, main, rightPanel, statusBar, banner, sidebarWidth, sidebarCollapsed, onSidebarWidthChange }: ShellLayoutProps) {
+export function ShellLayout({ titlebar, rail, sidebar, computerOrder, main, rightPanel, statusBar, banner, sidebarWidth, sidebarCollapsed, onSidebarWidthChange }: ShellLayoutProps) {
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const start = useRef<{ x: number; width: number } | null>(null);
   // A non-finite width ("NaNpx") would invalidate the whole grid-template-columns and collapse the sidebar.
@@ -82,7 +85,7 @@ export function ShellLayout({ titlebar, rail, sidebar, main, rightPanel, statusB
       <div className="st-shell-main">
         <div className="st-main-card">
           {banner}
-          {main}
+          <StudioComputerOrderContext.Provider value={computerOrder}>{main}</StudioComputerOrderContext.Provider>
         </div>
         {rightPanel}
       </div>

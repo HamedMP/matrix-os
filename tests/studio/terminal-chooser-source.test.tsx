@@ -53,7 +53,7 @@ describe("hosted 25.1 chooser", () => {
     expect(screen.getByRole("menuitem", { name: /^Pi/ })).toHaveTextContent("Not installed");
     expect(screen.getByRole("menuitem", { name: /^Codex/ })).toHaveTextContent("Couldn't check");
     await act(async () => { fireEvent.click(screen.getByRole("menuitem", { name: /^Claude/ })); });
-    await waitFor(() => expect(openPane).toHaveBeenCalledWith({ computerId: "computer:laptop", runtimeSlot: "laptop", workspaceId, tabId }));
+    await waitFor(() => expect(openPane).toHaveBeenCalledWith({ computerId: "computer:laptop", runtimeSlot: "laptop", workspaceId, tabId, titleHint: "Claude" }));
     expect(computer.transport.mock.calls.map(([path]) => path)).toEqual(["/api/agents", "/api/terminal/workspaces/ensure", `/api/terminal/workspaces/${workspaceId}/tabs`]);
   });
 

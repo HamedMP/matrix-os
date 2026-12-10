@@ -71,6 +71,7 @@ export function EmptyState({
     | "matrixGatewayUrl"
     | "attachmentPolicy"
     | "studio"
+    | "editingQueuedTurnId"
   >;
   composerKey: string;
   onSubmit: React.ComponentProps<typeof ChatInput>["onSubmit"];

@@ -677,7 +677,7 @@ function ComposerPromptEditorInner({
           <div
             data-slot="prompt-input-placeholder"
             className="pointer-events-none absolute inset-x-4 top-1 text-[14px] font-medium leading-[20px]"
-            style={{ color: "var(--text-tertiary)" }}
+            style={{ color: "var(--chat-prompt-placeholder, var(--text-tertiary))" }}
           >
             {placeholder}
           </div>

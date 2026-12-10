@@ -10,7 +10,7 @@ import {
   useProviderSettingsController,
 } from "@matrix-os/ui";
 import "@matrix-os/ui/agents-providers.css";
-import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ComputerBindingContext, computerBindingKey, useComputerBinding, useComputerClient, type ComputerBinding } from "@matrix-os/ui/computers";
 import { createBoundProviderSettingsTransport, withHarnessDiscovery, type ValidatedSettingsTransport } from "@matrix-os/ui/provider-settings-transport";
 import type { ApiClient } from "../../lib/api";
@@ -97,6 +97,7 @@ function ConnectedAgentsProvidersAdapter({
   identityKey,
   platformHost,
   runtimeSlot,
+  selection,
   automaticCreditRefreshEnabled,
 }: {
   binding?: ComputerBinding;
@@ -108,6 +109,8 @@ function ConnectedAgentsProvidersAdapter({
   identityKey: string;
   platformHost: string;
   runtimeSlot: string;
+  /** The Studio selection (#14d): a dependency, so a change rebuilds the scoped clients and re-reads capabilities. */
+  selection: string;
   automaticCreditRefreshEnabled: boolean;
 }) {
   const runtimeApi = useMemo(() => api.forRuntime(runtimeSlot), [api, runtimeSlot]);
@@ -117,8 +120,9 @@ function ConnectedAgentsProvidersAdapter({
   const runtimeLabel = useRuntimeComputers((state) => state.computers.find((computer) => computer.runtimeSlot === runtimeSlot)?.label ?? null);
   // Lead #24e: harness discovery (CLI probes) only while All harnesses is open.
   const harnessDiscovery = useRef(false);
-  const transport = useMemo(() => boundClient ? withHarnessDiscovery(boundClient, harnessDiscovery)
-    : createDesktopProviderSettingsTransport(runtimeApi), [boundClient, runtimeApi]);
+  const transport = useMemo(() => withHarnessDiscovery(
+    boundClient ?? createDesktopProviderSettingsTransport(runtimeApi), () => harnessDiscovery.current,
+  ), [boundClient, runtimeApi]);
   const speechClient = useMemo(() => createBrowserSpeechClient({ baseUrl: platformHost, runtimeSlot }), [platformHost, runtimeSlot]);
   const onCatalogChanged = useCallback((intent?: ProviderSettingsMutationIntent, snapshot?: ProviderSettingsSnapshot, receipt?: ProviderWorkflow) => {
     invalidateDesktopProviderCatalog(identityKey, intent, snapshot, receipt);
@@ -129,7 +133,10 @@ function ConnectedAgentsProvidersAdapter({
   const [actionError, setActionError] = useState<string | null>(null);
   const checkoutLifetime = useRef<AbortController | null>(null);
   const synchronizedInitialSnapshot = useRef(false);
-  useEffect(() => {
+  // A layout effect (#14d): React runs the child view's effects before this component's passive effects, so a lifetime
+  // set in useEffect didn't exist yet when the view's mount-time capability read ran, which refused it for good.
+  // Layout effects all run before any passive effect.
+  useLayoutEffect(() => {
     const lifetime = new AbortController();
     checkoutLifetime.current = lifetime;
     return () => {
@@ -139,11 +146,19 @@ function ConnectedAgentsProvidersAdapter({
   }, [identityKey]);
 
   const isIdentityCurrent = useCallback(
-    () => checkoutLifetime.current !== null
-      && !binding?.signal.aborted
-      && desktopProviderIdentityKey(useConnection.getState()) === identityKey
-      && (!studioRoutes || usesConnectedComputer(useStudioTarget.getState().selection, runtimeSlot)),
-    [binding, identityKey, studioRoutes, runtimeSlot],
+    () => {
+      // #14d: the first false term, by name only (and this instance's runtime slot), so a dropped reply is explained.
+      const failed = checkoutLifetime.current === null ? "lifetime"
+        : binding?.signal.aborted ? "binding-aborted"
+        : desktopProviderIdentityKey(useConnection.getState()) !== identityKey ? "identity-key"
+        : studioRoutes && !usesConnectedComputer(useStudioTarget.getState().selection, runtimeSlot) ? "selection"
+        : null;
+      if (failed) console.warn("[provider-settings] identity check failed:", failed, runtimeSlot);
+      return failed === null;
+    },
+    // `selection` (#14d): a reply dropped while the selection still named the pre-switch computer is re-read once the
+    // selection catches up, because the clients built on this check are rebuilt.
+    [binding, identityKey, studioRoutes, runtimeSlot, selection],
   );
   useEffect(() => {
     // A snapshot shown from an earlier open is not authoritative yet; wait for this open's read.
@@ -331,6 +346,7 @@ export default function AgentsProvidersAdapter({ automaticCreditRefreshEnabled =
       identityKey={identityKey}
       platformHost={platformHost}
       runtimeSlot={runtimeSlot}
+      selection={selection}
       automaticCreditRefreshEnabled={automaticCreditRefreshEnabled}
     />
   );

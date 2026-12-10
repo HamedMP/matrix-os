@@ -134,6 +134,45 @@ describe("CollaborationTerminalEventRegistry", () => {
     fixture.registry.shutdown();
   });
 
+  it("closes a revoked member at once on a committed scope change, even on a quiet terminal (spec 2710)", async () => {
+    const fixture = setup();
+    const revoked = socket();
+    const current = socket();
+    const other = socket();
+    await fixture.registry.open(connection(scopeA, "user_revoked", "revoked", revoked));
+    await fixture.registry.open(connection(scopeA, "user_current", "current", current));
+    await fixture.registry.open(connection(scopeB, "user_revoked", "elsewhere", other));
+    fixture.revoked.add("user_revoked");
+
+    await fixture.registry.reauthorizeScope(scopeA);
+    expect(frames(revoked)).toContainEqual(expect.objectContaining({ type: "terminal.unavailable", code: "revoked" }));
+    expect(revoked.close).toHaveBeenCalledWith(1008, "Revoked");
+    expect(current.close).not.toHaveBeenCalled();
+    // Only the committed scope is re-checked.
+    expect(other.close).not.toHaveBeenCalled();
+    fixture.registry.shutdown();
+  });
+
+  it("re-authorizes presence recipients and drops slow ones (Greptile on #3676)", async () => {
+    const fixture = setup();
+    const revoked = socket();
+    const slow = socket();
+    const current = socket();
+    await fixture.registry.open(connection(scopeA, "user_revoked", "revoked", revoked));
+    await fixture.registry.open(connection(scopeA, "user_slow", "slow", slow));
+    slow.bufferedAmount = 2 * 1024 * 1024;
+    await fixture.registry.open(connection(scopeA, "user_current", "current", current));
+    for (const id of ["revoked", "slow", "current"]) fixture.registry.subscribePresence(id);
+    fixture.revoked.add("user_revoked");
+    await fixture.registry.sendPresence(scopeA, JSON.stringify({ type: "terminal.presence" }));
+    expect(revoked.close).toHaveBeenCalledWith(1008, "Revoked");
+    expect(slow.close).toHaveBeenCalledWith(1011, "Unavailable");
+    expect(current.send).toHaveBeenCalledWith(JSON.stringify({ type: "terminal.presence" }));
+    expect(fixture.registry.hasConnection("current")).toBe(true);
+    expect(fixture.registry.hasConnection("slow")).toBe(false);
+    fixture.registry.shutdown();
+  });
+
   it("reauthorizes after terminal lookup before admitting a connection", async () => {
     let revoked = false;
     let releaseLookup!: () => void;

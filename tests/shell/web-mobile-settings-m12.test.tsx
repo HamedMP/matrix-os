@@ -10,6 +10,7 @@ vi.mock("../../shell/src/components/terminal/TerminalApp.js", () => ({ TerminalA
 vi.mock("../../shell/src/components/mobile/MobileShell.js", () => ({ MobileShell: () => <div data-testid="classic-mobile-shell" /> }));
 vi.mock("../../shell/src/components/mobile/studio/use-web-mobile-studio-flag.js", () => ({ useWebMobileStudioFlag: () => true, useWebMobileStoreFlag: () => true }));
 vi.mock("../../shell/src/lib/shell-profile.js", () => ({ useShellProfile: () => ({ name: "Hamed Example", email: "hamed@example.com", canSignOut: true }) }));
+vi.mock("../../shell/src/hooks/useMatrixBillingAccess.js", () => ({ useMatrixBillingAccess: () => ({ entitlement: { planSlug: "matrix_free" } }) }));
 vi.mock("../../shell/src/lib/shell-account.js", () => ({
   useShellAccount: () => ({ email: "hamed@example.com", signInMethods: "Apple, Google", devices: { count: 2, detail: "This device, Chrome on Mac" } }),
 }));
@@ -111,6 +112,12 @@ describe("Web Mobile More and Settings (M12.1 3233:10181, M12.2 3233:10423)", ()
     expect(rows.map((b) => b.dataset.settingsRow)).toEqual(["computers", "providers", "rabbits", "notifications", "appearance", "identity", "billing", "account"]);
     expect(within(rows[0]!).getByText("1")).toBeInTheDocument();
     expect(within(rows[4]!).getByText("Dark")).toBeInTheDocument();
+    // M12.2 (QA c12cf3d727 scored 'no row icons or chevrons; Billing has no value'): an icon tile and a chevron on
+    // every row, the plan on Billing and on the profile card, as Native.
+    for (const row of rows) expect(row.querySelectorAll("svg")).toHaveLength(2);
+    expect(within(rows[6]!).getByText("Free")).toBeInTheDocument();
+    expect(profile).toHaveTextContent("hamed@example.com · Free plan");
+    expect(profile.querySelector("svg")).not.toBeNull();
   });
 
   it("opens the shared Settings at the matching section, and returns to Settings home on close", async () => {

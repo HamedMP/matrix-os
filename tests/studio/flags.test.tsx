@@ -3,7 +3,7 @@
 // Faults detected: one flag alone enabling Studio; a PostHog timeout leaving Studio "loading" forever;
 // the root attribute surviving after the flag flips off (rollback must be a flag flip).
 import React from "react";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyStudioRootAttributes, useStudioActiveViewMarker, useStudioFlags, useStudioRootAttributes, type StudioFlags } from "@matrix-os/ui/studio";
 import type { FeatureFlagListener, FeatureFlagSource } from "../../packages/ui/src/feature-flags";
@@ -102,6 +102,29 @@ describe("studio root attribute", () => {
     expect(document.documentElement.hasAttribute("data-studio-v2")).toBe(true);
     studio.unmount();
     expect(document.documentElement.hasAttribute("data-studio-v2")).toBe(false);
+  });
+
+  it("keeps pointer focus separate from keyboard navigation across host and theme changes", () => {
+    function Host({ theme }: { theme: "light" | "dark" }) {
+      useStudioRootAttributes(true, theme);
+      return null;
+    }
+    const root = document.documentElement;
+    const host = render(<Host theme="light" />);
+    const gallery = render(<Host theme="light" />);
+    fireEvent.pointerDown(root);
+    expect(root.hasAttribute("data-studio-pointer-focus")).toBe(true);
+    gallery.unmount();
+    host.rerender(<Host theme="dark" />);
+    fireEvent.keyDown(root, { key: "a" });
+    expect(root.hasAttribute("data-studio-pointer-focus")).toBe(true);
+    fireEvent.keyDown(root, { key: "Tab", shiftKey: true });
+    expect(root.hasAttribute("data-studio-pointer-focus")).toBe(false);
+    fireEvent.pointerDown(root);
+    expect(root.hasAttribute("data-studio-pointer-focus")).toBe(true);
+    host.unmount();
+    fireEvent.pointerDown(root);
+    expect(root.hasAttribute("data-studio-pointer-focus")).toBe(false);
   });
 
   it("the hook removes the attribute when the flag flips off", () => {

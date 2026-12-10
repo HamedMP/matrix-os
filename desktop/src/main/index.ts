@@ -533,7 +533,7 @@ if (!gotLock) {
       // attached there by target computer, never the selected-computer token.
       const terminalSession = session.fromPartition(TERMINAL_WINDOW_PARTITION);
       const terminalCredentials = createComputerCredentialBroker({ auth });
-      const terminalAuth = installTerminalWindowAuth(terminalSession, { broker: terminalCredentials, getGatewayOrigin: () => auth.getGatewayOrigin() });
+      const terminalAuth = installTerminalWindowAuth(terminalSession, { broker: terminalCredentials, getGatewayOrigin: () => auth.getGatewayOrigin(), accountToken: () => auth.getToken() });
       // Signing out forgets the minted bearers and the record of which was last sent.
       computerCredentials = { clear: () => { terminalCredentials.clear(); terminalAuth.clear(); } };
       installGatewayCors(terminalSession, () => auth.getGatewayOrigin(), rendererOrigin);
@@ -887,6 +887,7 @@ if (!gotLock) {
       registerOpenFolderDeepLinkIpc(ipcMain, {
         isMainWindowSender: (event) => senderRole(windowSenders, event) === "main",
         take: () => deepLinks.openFolders.take(),
+        home: () => app.getPath("home"),
       });
       registerDesktopNotificationIpc(ipcMain, {
         isMainWindowSender: event => senderRole(windowSenders, event) === "main",

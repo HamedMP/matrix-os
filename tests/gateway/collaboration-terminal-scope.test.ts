@@ -73,6 +73,16 @@ describe("CollaborationTerminalAdapter scope binding", () => {
     expect(registry.delete).not.toHaveBeenCalled();
   });
 
+  it("does not issue a share confirmation for the replacement of the pane selected in Studio", async () => {
+    const expectedTerminalIncarnation = `ti_${"a".repeat(32)}`;
+    session.canonicalTabIncarnation = `ti_${"b".repeat(32)}`;
+    const target = { ownerId: collaborationActors.owner, organizationId: "org_matrix_team", terminalId, expectedTerminalIncarnation };
+    await expect(adapter.preflight(target)).rejects.toMatchObject({ code: "conflict" });
+    expect(registry.bindCollaboration).not.toHaveBeenCalled();
+    await expect(adapter.preflight({ ...target, expectedTerminalIncarnation: String(session.canonicalTabIncarnation) }))
+      .resolves.toMatchObject({ eligible: true, confirmationToken: expect.any(String) });
+  });
+
   it("activates one standalone scope for the exact running incarnation", async () => {
     // No recorded owner decision: the bind withholds Contributor control.
     delete session.contributorControl;

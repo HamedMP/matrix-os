@@ -113,3 +113,37 @@ export function useRequestedBrowserUrl(): BrowserUrlRequest | null {
     () => null,
   );
 }
+
+/** A one-line Browser notice (ui-review: an Open in Browser page that couldn't open, and why), numbered per notice. */
+export interface BrowserNotice { message: string; seq: number }
+
+const MAX_NOTICE_LISTENERS = 32;
+let browserNotice: BrowserNotice | null = null;
+let noticeSeq = 0;
+const noticeListeners = new Set<() => void>();
+
+function notifyNoticeListeners(): void {
+  for (const listener of noticeListeners) listener();
+}
+
+/** The Browser publishes; each host shows it in its own notification stack (Web shell stack, Electron toasts). */
+export function publishBrowserNotice(message: string): void {
+  noticeSeq += 1;
+  browserNotice = { message, seq: noticeSeq };
+  notifyNoticeListeners();
+}
+
+/** Clears the notice once shown, unless a newer one replaced it. */
+export function dismissBrowserNotice(seq: number): void {
+  if (browserNotice?.seq !== seq) return;
+  browserNotice = null;
+  notifyNoticeListeners();
+}
+
+export function useBrowserNotice(): BrowserNotice | null {
+  return useSyncExternalStore((listener) => {
+    if (noticeListeners.size >= MAX_NOTICE_LISTENERS) noticeListeners.delete(noticeListeners.values().next().value!);
+    noticeListeners.add(listener);
+    return () => { noticeListeners.delete(listener); };
+  }, () => browserNotice, () => null);
+}

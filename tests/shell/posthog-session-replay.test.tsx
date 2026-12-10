@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import React from "react";
 import { render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const requireFromShell = createRequire(join(process.cwd(), "shell/package.json"));
 
 const posthogMock = vi.hoisted(() => ({
   init: vi.fn(),
@@ -63,7 +66,52 @@ describe("shell session replay init", () => {
       maskAllInputs: true,
       maskTextSelector: "[data-ph-mask]",
       blockSelector: ".ph-no-capture",
+      recordBody: false,
     });
+  });
+
+  it("keeps Academy response bodies out of replay when remote configuration enables capture", async () => {
+    // Load the installed recorder's config and observer without initializing the real PostHog client.
+    const { buildNetworkRequestOptions } = requireFromShell("posthog-js/lib/src/extensions/replay/external/config.js");
+    const { getRecordNetworkPlugin } = requireFromShell("posthog-js/lib/src/extensions/replay/external/network-plugin.js");
+    const { initializeShellPostHog } = await importShellPostHog();
+    initializeShellPostHog(TEST_CONFIG);
+
+    const url = "https://app.example.test/vm/qa/api/v1/academy.tracks.get";
+    const body = { projectName: "Synthetic private project", computerName: "Synthetic computer", branch: "synthetic-branch" };
+    const [, clientConfig] = posthogMock.init.mock.calls[0]!;
+    const networkOptions = buildNetworkRequestOptions(clientConfig, { recordHeaders: true, recordBody: true });
+    const { observer, options } = getRecordNetworkPlugin(networkOptions);
+    class SyntheticPerformanceObserver {
+      static supportedEntryTypes = ["resource"];
+      observe() {}
+      disconnect() {}
+    }
+    const timing = { entryType: "resource", initiatorType: "fetch", name: url, startTime: 1, responseEnd: 1 };
+    const browser = {
+      PerformanceObserver: SyntheticPerformanceObserver,
+      XMLHttpRequest: class {},
+      performance: {
+        now: () => 1,
+        getEntriesByName: () => [{ ...timing, toJSON: () => timing }],
+      },
+      fetch: vi.fn(async (_url: string) => Response.json(body)),
+    };
+    const capture = vi.fn();
+    vi.stubGlobal("PerformanceObserver", SyntheticPerformanceObserver);
+    const stopRecording = observer(capture, browser, options);
+    try {
+      const response = await browser.fetch(url);
+      expect(await response.json()).toEqual(body);
+      await vi.waitFor(() => expect(capture).toHaveBeenCalledTimes(1));
+      const [{ requests }] = capture.mock.calls[0]!;
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).toMatchObject({ name: url, status: 200 });
+      expect(requests[0].responseBody).toBeUndefined();
+    } finally {
+      stopRecording();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("migrates profiles that declined the removed Matrix consent banner", async () => {

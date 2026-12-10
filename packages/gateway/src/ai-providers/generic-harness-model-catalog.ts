@@ -14,6 +14,7 @@ import {
 import { buildAgentRuntimeEnvironment } from "../agent-launcher.js";
 import {
   buildPiChildEnvironment,
+  resolveOpenCodeCommand,
   resolvePiCommand,
 } from "../coding-agents/pi-process-environment.js";
 
@@ -58,7 +59,7 @@ function createOpenCodeProbe(run: RunCommand, homePath: string, now: () => Date)
   return async (env: Record<string, string>, waitForCompletion: boolean) => {
     if (!pending || (completedAt !== undefined && +now() - completedAt >= CACHE_TTL_MS)) {
       completedAt = undefined;
-      pending = timeSettingsStage("opencode_models", () => run("opencode", ["models"], {
+      pending = timeSettingsStage("opencode_models", () => run(resolveOpenCodeCommand(undefined, env), ["models"], {
         cwd: homePath, timeoutMs: OPENCODE_STARTUP_TIMEOUT_MS, maxOutputBytes: MAX_OUTPUT_BYTES,
         env: { ...env, NO_COLOR: "1", OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_DISABLE_AUTOUPDATE: "1" },
       })).then(result => parseOpenCodeModelCatalog(result.stdout)).finally(() => { completedAt = +now(); });

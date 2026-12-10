@@ -13,6 +13,7 @@ export interface StudioTerminalPaneProps {
   cwd?: string | null;
   computer: { name: string; kind: StudioComputerIconKind; connection: MachineConnection };
   onClose: () => void;
+  onOpenFolder?: () => void;
   children: ReactNode;
   /** Herdr F2: renames the terminal; omitted where renaming is unavailable. */
   onRename?: (name: string) => void;
@@ -32,7 +33,7 @@ export interface StudioTerminalPaneProps {
  * terminal's own pane controls portaled into its slot, close) and the Herdr pane keys below. The Studio sidebar
  * stays the session navigator.
  */
-export function StudioTerminalPane({ title, cwd, computer, onClose, children, onRename, renameRequest, findRequest = 0, tabId, presence, describe }: StudioTerminalPaneProps) {
+export function StudioTerminalPane({ title, cwd, computer, onClose, onOpenFolder, children, onRename, renameRequest, findRequest = 0, tabId, presence, describe }: StudioTerminalPaneProps) {
   const [controlsHost, setControlsHost] = useState<HTMLElement | null>(null);
   const handleClose = useEffectEvent((event: Event) => {
     if (!tabId || (event as CustomEvent<unknown>).detail !== tabId) return;
@@ -50,7 +51,7 @@ export function StudioTerminalPane({ title, cwd, computer, onClose, children, on
   const split = useStudioPaneTrees((state) => (tabId ? state.trees[tabId]?.tab.root.type === "split" : false)) && Boolean(describe);
   return (
     <div className="st-terminal-pane">
-      {split ? null : <StudioPaneHeader title={title} path={presence?.cwd ?? cwd} statusStale={presenceStale(presence)} statusExplain={presence?.explain} computer={computer} controlsRef={setControlsHost} onClose={onClose} onRename={onRename} renameRequest={renameRequest} agent={presence?.agent} status={presence?.agent || presence?.status !== "idle" ? presence?.status : undefined} activity={presenceActivity(presence)} children={presence?.children} action={presencePaneAction(presence)} />}
+      {split ? null : <StudioPaneHeader title={title} path={presence?.cwd ?? cwd} statusStale={presenceStale(presence)} statusExplain={presence?.explain} computer={computer} controlsRef={setControlsHost} onClose={onClose} onOpenFolder={onOpenFolder} onRename={onRename} renameRequest={renameRequest} agent={presence?.agent} status={presence?.agent || presence?.status !== "idle" ? presence?.status : undefined} activity={presenceActivity(presence)} children={presence?.children} action={presencePaneAction(presence)} />}
       <StudioPaneDescribeContext.Provider value={describe ?? null}>
       <StudioPaneControlsHostContext.Provider value={controlsHost}>
         <StudioPaneFindRequestContext.Provider value={findRequest}>

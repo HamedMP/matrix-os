@@ -1,4 +1,4 @@
-import { OrganizationManagementMembersPageSchema } from "@matrix-os/contracts";
+import { CollaborationScopePreflightResponseSchema, OrganizationManagementMembersPageSchema } from "@matrix-os/contracts";
 
 const MAX_MEMBERS = 500;
 const MAX_PAGES = 5;
@@ -33,4 +33,26 @@ export async function loadFolderShareMembers({ api, organizationId, ownerActorId
     if (!cursor) break;
   }
   return [...byActor.values()];
+}
+
+export type FolderShareVersion = { ok: true; version: string } | { ok: false; reason: "organization_mismatch" | "unavailable" };
+
+/**
+ * The picker's resource version (WS-11): the registered folder project's successful preflight `resourceRevision` on
+ * the owner runtime. A read: it signs a short-lived token and prepares no scope. Never throws for an answer; a
+ * transport failure rejects.
+ */
+export async function readFolderShareVersion({ api, runtimeId, projectId, organizationId }: {
+  api: { post(path: string, body: unknown): Promise<unknown> };
+  runtimeId: string;
+  projectId: string;
+  organizationId: string;
+}): Promise<FolderShareVersion> {
+  const answer = CollaborationScopePreflightResponseSchema.safeParse(await api.post(
+    `/api/collaboration/runtimes/${encodeURIComponent(runtimeId)}/scopes/preflight`,
+    { kind: "project", resourceId: projectId, organizationId },
+  ));
+  if (!answer.success) return { ok: false, reason: "unavailable" };
+  if (answer.data.eligible) return { ok: true, version: answer.data.resourceRevision };
+  return { ok: false, reason: answer.data.reason === "organization_mismatch" ? "organization_mismatch" : "unavailable" };
 }

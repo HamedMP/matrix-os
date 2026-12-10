@@ -121,7 +121,7 @@ export function PaneGrid({ paneTree, zoomedPaneId = null, theme, focusedPaneId, 
           key={divider.key}
           data-pane-divider=""
           className="hover:opacity-100 opacity-50 transition-opacity"
-          style={{ position: "absolute", ...dividerStyle(divider), cursor: divider.direction === "horizontal" ? "col-resize" : "row-resize", background: "var(--border)" }}
+          style={{ position: "absolute", ...dividerStyle(divider), cursor: divider.direction === "horizontal" ? "col-resize" : "row-resize", background: studioChrome ? "transparent" : "var(--border)" }}
           onMouseDown={(event) => startDividerDrag(event, divider)}
         />
       ))}
@@ -200,8 +200,9 @@ function StudioPaneFrame({ chrome, paneId, sessionId, cwd, focused, split, paneL
         renameRequest={renameRequest}
         onClose={split ? () => dispatchTerminalPaneAction(paneId, { type: "close" }) : undefined}
         agent={presence?.agent} status={presence && (presence.agent || presence.status !== "idle") ? presence.status : undefined} activity={presenceActivity(presence)}
-        action={presencePaneAction(presence)}
+        statusStale={presence?.stale} statusExplain={presence?.explain} children={presence?.children} action={presencePaneAction(presence)}
       />
+      {controlsHost && sessionId && chrome.shareControl ? createPortal(chrome.shareControl(sessionId), controlsHost) : null}
       {sessionId ? chrome.paneOverlay?.(sessionId, paneId, chrome.windowId) : null}
       <PaneControlsHostContext.Provider value={controlsHost}>
         <ContextMenu sections={menu} label="Pane">

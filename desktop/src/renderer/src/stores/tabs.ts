@@ -170,6 +170,11 @@ interface TabsState {
   requestTerminalOverview(): void;
   consumeTerminalSessionRequest(requestId: number): void;
   renameTab(id: string, title: string): void;
+  /**
+   * Replaces a studio tab's ref in place (ENG-767: a newer shared generation, a bound terminal incarnation). Only a ref
+   * with the same tab key: the tab stays the same surface instance. Anything else is ignored.
+   */
+  replaceStudioRef(id: string, ref: StudioTabRef): void;
 }
 
 function appendNewTab(state: TabsState, tab: Tab): Partial<TabsState> {
@@ -447,4 +452,10 @@ export const useTabs = create<TabsState>()((set, get) => ({
 
   renameTab: (id, title) =>
     set((state) => ({ tabs: state.tabs.map((t) => (t.id === id ? { ...t, title } : t)) })),
+
+  replaceStudioRef: (id, ref) => set((state) => {
+    const tab = state.tabs.find((t) => t.id === id);
+    if (tab?.kind !== "studio" || !tab.studioRef || tab.studioRef === ref || studioTabKey(tab.studioRef) !== studioTabKey(ref)) return state;
+    return { tabs: state.tabs.map((t) => (t.id === id ? { ...t, studioRef: ref } : t)) };
+  }),
 }));

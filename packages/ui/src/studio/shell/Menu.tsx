@@ -3,6 +3,7 @@ import * as ContextMenuPrimitive from "@radix-ui/react-context-menu";
 import * as DropdownPrimitive from "@radix-ui/react-dropdown-menu";
 import { ChevronRight, type LucideIcon, Check } from "lucide-react";
 import { formatShortcut } from "../primitives/primitive-model.js";
+import { matchesShortcut } from "../model/shortcuts.js";
 
 export interface MenuEntry {
   id: string;
@@ -11,6 +12,11 @@ export interface MenuEntry {
   subtitle?: string;
   icon?: LucideIcon;
   shortcut?: string;
+  /**
+   * Context menus: keys that choose this top-level item while the menu is open (row menu Delete: ⌫). They are
+   * menu-local, so they never reach the page behind it. Enter needs none: it chooses the focused item.
+   */
+  keys?: readonly string[];
   destructive?: boolean;
   /**
    * In a radio section or a submenu: one choice of a mutually exclusive group. In a plain section: an on/off checkbox
@@ -102,7 +108,8 @@ function MenuEntryItem({ item, kit, container, onPanel }: { item: MenuEntry; kit
   }
   if (!item.children) {
     return (
-      <Item className="st-menu-item" data-destructive={destructive} disabled={item.disabled} onSelect={(event: Event) => {
+      <Item className="st-menu-item" data-destructive={destructive} disabled={item.disabled}
+        data-menu-entry={item.keys ? item.id : undefined} aria-keyshortcuts={item.keys?.join(" ")} onSelect={(event: Event) => {
         if (item.panel && onPanel) {
           event.preventDefault();
           onPanel(item.panel());
@@ -180,6 +187,21 @@ function isTextEntry(element: Element | null): boolean {
   return Boolean(element && (element.matches("input, textarea") || (element as HTMLElement).isContentEditable));
 }
 
+/**
+ * An open context menu's own keys (`MenuEntry.keys`): the matching enabled top-level item is chosen as by a click, so
+ * Radix runs it and closes the menu. A submenu's keys reach here through React's portal, but they act only at the top.
+ */
+function chooseItemByKey(event: KeyboardEvent<HTMLDivElement>, sections: readonly MenuSection[]) {
+  if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+  if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
+  const item = sections.flatMap((section) => section.items)
+    .find((entry) => !entry.disabled && !entry.children && entry.keys?.some((key) => matchesShortcut(event, key)));
+  if (!item) return;
+  event.preventDefault();
+  event.stopPropagation();
+  [...event.currentTarget.querySelectorAll<HTMLElement>("[data-menu-entry]")].find((element) => element.dataset.menuEntry === item.id)?.click();
+}
+
 export function ContextMenu({ sections, children, label, onOpenChange }: ContextMenuProps) {
   if (sections.length === 0) return children;
   const child = isValidElement(children)
@@ -195,6 +217,7 @@ export function ContextMenu({ sections, children, label, onOpenChange }: Context
       <ContextMenuPrimitive.Trigger asChild>{child}</ContextMenuPrimitive.Trigger>
       <ContextMenuPrimitive.Portal>
         <ContextMenuPrimitive.Content className="st-root st-menu" aria-label={label} collisionPadding={8}
+          onKeyDown={(event) => chooseItemByKey(event, sections)}
           // An item that opened a text field (the sidebar's inline Rename) keeps focus there; closing must not steal it.
           onCloseAutoFocus={(event) => { if (isTextEntry(document.activeElement)) event.preventDefault(); }}>
           <MenuItems sections={sections} kit={CONTEXT_KIT} />

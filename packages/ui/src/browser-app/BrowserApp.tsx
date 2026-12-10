@@ -10,7 +10,8 @@ import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
 import { BrowserRunStepsAside } from "../browser-runs/BrowserTabRun";
 import { ControlBar, type ControlBarProps } from "../browser-runs/ControlBar";
 import { declareBrowserRunWindow } from "../browser-runs/run-navigation";
-import { consumeRequestedBrowserUrl, useRequestedBrowserUrl } from "../browser-runs/run-focus";
+import { consumeRequestedBrowserUrl, publishBrowserNotice, useRequestedBrowserUrl } from "../browser-runs/run-focus";
+import { computerIdentityStore } from "../studio/computers/computer-identity-store";
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { fileBrowserPath, fileBrowserUrl, normalizeBrowserUrl, type BrowserTab, type BrowserTabMode, type BrowserTabsState } from "@matrix-os/contracts";
 import type { FilesProvider } from "../files/files-provider";
@@ -233,6 +234,15 @@ function modeFor(computer: BrowserComputer, platform: BrowserAppProps["platform"
 export type { BrowserDownload, BrowserLibrary, BrowserLibraryItem } from "./BrowserLibrary";
 export type { BrowserExtension, BrowserExtensionsSource } from "./BrowserExtensions";
 
+/** Why an Open in Browser page didn't open (ui-review), naming the computer as Studio does (identity store). */
+function droppedPageNotice(computer: BrowserComputer | undefined): string {
+  if (!computer) return "That computer isn't available, so the page didn't open.";
+  const name = computerIdentityStore.nameOf(computer.id, computer.name);
+  return computer.status === "offline"
+    ? `${name} is offline, so the page didn't open.`
+    : `${name} can't stream pages to the web, so the page didn't open.`;
+}
+
 export function BrowserApp({ computers, platform, renderStreamed, renderPage, agentTabsFor, agentRunFor, browserRunFor, routeStatus, onRetryRoute, onWakeComputer, signInNeeded, onSignIn, onManageProfile, extensions, onAnnotate, annotationNotice, localAgentFor, onTakeOverLocal, onStopLocal, persistence, filesFor, routedTools, onTabClosed, navigationRequest, onNavigationHandled, initialUrl, library, active = true }: BrowserAppProps) {
   const [libraryTab, setLibraryTab] = useState<BrowserLibraryTab | null>(null);
   const [extensionsOpen, setExtensionsOpen] = useState(false);
@@ -279,7 +289,9 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, ag
       (candidate) => candidate.id === requestedUrl.computerId && candidate.status !== "offline" && (platform !== "web" || candidate.streamed),
     );
     if (!targetComputer) {
-      if (computers.length > 0) consumeRequestedBrowserUrl(requestedUrl.seq);
+      if (computers.length === 0) return;
+      consumeRequestedBrowserUrl(requestedUrl.seq);
+      publishBrowserNotice(droppedPageNotice(computers.find((candidate) => candidate.id === requestedUrl.computerId)));
       return;
     }
     const url = normalizeBrowserUrl(requestedUrl.url);

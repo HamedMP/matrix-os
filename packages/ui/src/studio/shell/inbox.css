@@ -71,6 +71,18 @@ button.st-inbox-item-title:hover { text-decoration: underline; }
 .st-inbox-item-actions svg { width: 12px; height: 12px; margin-right: 4px; }
 .st-inbox-item-age { flex: none; width: 28px; text-align: right; font: var(--studio-text-caption); color: var(--studio-text-faint); font-variant-numeric: tabular-nums; }
 
+/* Figma 97.6 queue page: each Inbox row as a card, its actions on their own line under the title. */
+.st-queue-list { display: flex; flex-direction: column; gap: 12px; }
+.st-queue-cards { display: flex; flex-direction: column; gap: 12px; }
+.st-inbox-item[data-variant="card"] {
+  flex-wrap: wrap; align-items: flex-start; row-gap: 12px; padding: 16px; border: 1px solid var(--studio-border-default);
+  border-radius: var(--studio-radius-lg); background: var(--studio-surface-raised);
+}
+.st-inbox-item[data-variant="card"]:hover { background: var(--studio-surface-raised); }
+.st-inbox-item[data-variant="card"][data-failed="true"]::before { display: none; }
+.st-inbox-item[data-variant="card"] .st-inbox-item-actions { order: 1; flex-basis: 100%; flex-wrap: wrap; }
+.st-inbox-item[data-variant="card"] .st-inbox-item-sub { white-space: normal; }
+
 .st-inbox-note {
   display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 12px; border-radius: var(--studio-radius-md);
   background: var(--studio-surface-sunken); font: var(--studio-text-small); color: var(--studio-text-muted);

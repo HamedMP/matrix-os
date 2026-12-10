@@ -1530,7 +1530,7 @@ export async function createGateway(config: GatewayConfig) {
   herdrViewers = registerTerminalSockets({
     app, upgradeWebSocket, homePath, terminalWorkspaceRuntime, terminalLiveOwnership, workspaceSessionRuntimeBridge,
     terminalRuntimeOwnerIds, chatRepository, terminalWorkspaceProjectAdmission, terminalAgents, herdrSessions, appOs, nodeWebSocket,
-    captureTerminalEvent, getPrincipal: requireRequestPrincipal,
+    captureTerminalEvent, teamTerminals: () => gatewayCollaboration?.teamTerminalOwnerFeed(), getPrincipal: requireRequestPrincipal,
     logBestEffortFailure, logUnexpectedJsonParseFailure, logUnexpectedWsSendFailure,
   });
 

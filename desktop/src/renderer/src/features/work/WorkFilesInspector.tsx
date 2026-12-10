@@ -624,7 +624,7 @@ function WorkInspectorContent({
               <SidebarBrowser active={active && selected.kind === "browser"} />
             </div> : null}
             {tabs.some(tab => tab.kind === "side-chat") ? <div role="tabpanel" aria-label="Side chat" hidden={selected.kind !== "side-chat"} id="work-inspector-panel-side-chat" className={selected.kind === "side-chat" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
-              {detail && chatClient && sideDraft ? <SideChatPanel chatTitle={detail?.record.chat.title} chatId={detail.record.chat.id} client={chatClient}
+              {detail && chatClient && sideDraft ? <SideChatPanel chatId={detail.record.chat.id} client={chatClient}
                 onSendToMain={text => sideDraft.request(detail.record.chat.id, text)}/>
                 : <p className="p-4 text-sm" style={{ color: "var(--text-tertiary)" }}>Side chat is unavailable.</p>}
             </div> : null}

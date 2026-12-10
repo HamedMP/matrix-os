@@ -6,6 +6,8 @@
  * cookie or generic gateway login participates.
  */
 import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { Hono, type Context } from "hono";
+import type { UpgradeWebSocket, WSEvents } from "hono/ws";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { COLLABORATION_DIRECT_PROTOCOL_VERSION } from "@matrix-os/contracts";
 import {
@@ -23,6 +25,8 @@ import { CollaborationRepository } from "../../packages/gateway/src/collaboratio
 import { createOrganizationPrecondition } from "../../packages/gateway/src/collaboration/organization-precondition.js";
 import { DirectAuthError, DirectReplayCache, DirectTicketVerifier } from "../../packages/gateway/src/collaboration/direct-auth.js";
 import { DirectSessionService } from "../../packages/gateway/src/collaboration/direct-sessions.js";
+import { registerCollaborationDirectWebSocketRoutes } from "../../packages/gateway/src/collaboration/direct-websocket.js";
+import { TerminalControlCoordinator } from "../../packages/gateway/src/collaboration/terminal-control.js";
 import { requestSigningPayload, sha256Hex } from "../../packages/gateway/src/collaboration/direct-crypto.js";
 import { CollaborationControlClient, loadDefaultConnector } from "../../packages/gateway/src/collaboration/control-client.js";
 import { CollaborationCapabilityRepository } from "../../packages/gateway/src/collaboration/capability-repository.js";
@@ -163,6 +167,53 @@ describe("S05 direct sessions on the home", () => {
     clock = new Date(clock.getTime() + 18_000);
     await expect(service.keepEvidenceFresh(session.id)).rejects.toThrow();
     expect(service.describe(session.id)).toBeNull();
+  });
+
+  it("renews membership on a terminal heartbeat and closes on the next failed renewal", async () => {
+    await fixture.db.updateTable("collaboration_scopes").set({ kind: "terminal" }).where("id", "=", scopeId).execute();
+    const resource = { scopeId, kind: "terminal" };
+    const actorId = collaborationActors.editor;
+    const { body, key } = sessionRequest(actorId, clientKey(), { overrides: { resource } });
+    const session = await service.create(body);
+    const streamTicket = ticketFor({ actorId, key, purpose: "terminal", overrides: { resource } });
+    let socketEvents: WSEvents<unknown> | undefined;
+    const app = new Hono();
+    const upgradeWebSocket = ((factory: (context: Context) => WSEvents<unknown>) => (context: Context) => {
+      socketEvents = factory(context);
+      return context.text("upgrade captured");
+    }) as unknown as UpgradeWebSocket;
+    const touch = vi.fn();
+    const opened = vi.fn(async () => ({ touch, close: vi.fn() }));
+    const control = new TerminalControlCoordinator({ startTimer: false });
+    registerCollaborationDirectWebSocketRoutes({ app, upgradeWebSocket, authority, verifier: service["options"].verifier,
+      sessions: service, events: {} as never, terminal: { registry: { open: opened } as never, dispatcher: {} as never, control } });
+    const ws = { send: vi.fn(), close: vi.fn() };
+    const receive = (frame: object) => socketEvents!.onMessage?.({ data: JSON.stringify(frame) } as never, ws as never);
+    try {
+      const ticket = Buffer.from(JSON.stringify(streamTicket)).toString("base64url");
+      expect((await app.request(`/ws/collaboration/direct/scopes/${scopeId}/terminal?ticket=${ticket}`)).status).toBe(200);
+      socketEvents!.onOpen?.({} as never, ws as never);
+      receive({ protocolVersion: COLLABORATION_DIRECT_PROTOCOL_VERSION, type: "handshake", sessionId: session.id,
+        ticketNonce: streamTicket.ticket.nonce,
+        possession: key.sign(possessionPayload({ ticketNonce: streamTicket.ticket.nonce, purpose: "terminal", sessionId: session.id })) });
+      await vi.waitFor(() => expect(opened).toHaveBeenCalledOnce());
+      clock = new Date(clock.getTime() + 18_000);
+      receive({ version: 1, type: "heartbeat" });
+      await vi.waitFor(() => expect(touch).toHaveBeenCalledOnce());
+      expect(service.describe(session.id)?.evidenceExpiresAt).not.toBe(session.evidenceExpiresAt);
+      expect(ws.close).not.toHaveBeenCalled();
+
+      members.delete(actorId);
+      clock = new Date(clock.getTime() + 18_000);
+      receive({ version: 1, type: "heartbeat" });
+      await vi.waitFor(() => expect(ws.close).toHaveBeenCalledWith(1008, expect.any(String)));
+      expect(ws.close).toHaveBeenCalledOnce();
+      expect(service.describe(session.id)).toBeNull();
+      expect(touch).toHaveBeenCalledOnce();
+    } finally {
+      socketEvents?.onClose?.({} as never, ws as never);
+      control.close();
+    }
   });
 
   it("normalizes stored app scopes to app_instance tickets for sessions and streams", async () => {

@@ -47,10 +47,15 @@ function waitingItems(model: InboxModel | null): readonly InboxItem[] {
 }
 
 export function useInboxRowActions(host: StudioInboxHost | null, model: InboxModel | null): InboxRowActions {
+  const items = useMemo(() => waitingItems(model), [model]);
+  return useInboxItemActions(host, items);
+}
+
+/** The same row actions over a given list (a queue page's shelf); `items` are the rows whose approvals are loaded. */
+export function useInboxItemActions(host: StudioInboxHost | null, items: readonly InboxItem[]): InboxRowActions {
   const hosted = host?.actionsFor;
   const openExternal = host?.openExternal;
   const onOpen = host?.onOpen;
-  const items = useMemo(() => waitingItems(model), [model]);
   const approvals = useInboxApprovals(host?.approvals, items, host?.notify);
   const terminal = useInboxTerminalActions(host?.terminalOps, host?.notify);
   const terminalActionsFor = terminal.actionsFor;

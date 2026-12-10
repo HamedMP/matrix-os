@@ -20,11 +20,11 @@ const STUDIO_STARTER_ICONS = {
 
 function StudioStarterChips({ onSelect }: { onSelect: (prompt: string) => void }) {
   return (
-    <div className="mt-3 flex flex-wrap justify-center gap-2" data-slot="chat-studio-starters">
+    <div className="mt-[14px] flex flex-wrap justify-center gap-2" data-slot="chat-studio-starters">
       {STUDIO_NEW_CHAT_STARTERS.map((label) => {
         const Icon = STUDIO_STARTER_ICONS[label];
         return <Button key={label} tone="studio" variant="outline" size="sm" onClick={() => onSelect(label)}>
-          <Icon size={13} aria-hidden />{label}
+          <Icon size={12} aria-hidden />{label}
         </Button>;
       })}
     </div>
@@ -95,11 +95,11 @@ export function ChatNewChatContent({ logo, layout, composer, inProject = false, 
         <div data-slot="chat-studio-hero" className="mx-auto mb-[34px] grid w-full max-w-[716px] justify-items-center gap-2 px-5 text-center">{wrapHero(
           // Figma 3b.2: 14 px from the heading to "or start a chat without a project", 34 px from there to the composer.
           <div className="grid w-full justify-items-center gap-[14px]">
-            <h1 className="text-[26px] font-medium leading-[31px]" style={{ color: "var(--text-primary)", fontFamily: "var(--font-heading)" }}>
+            <h1 className="[font:var(--studio-text-display)] tracking-[var(--studio-text-display-tracking)] text-[var(--studio-text-primary)]">
               What should we build{studio.projectName ? ` in ${studio.projectName}` : ""}?
             </h1>
             {studio.projectName && studio.onStartWithoutProject ? (
-              <button type="button" onClick={studio.onStartWithoutProject} className="text-[14px] hover:underline" style={{ color: "var(--text-tertiary)" }}>
+              <button type="button" onClick={studio.onStartWithoutProject} className="[font:var(--studio-text-body)] tracking-[var(--studio-text-body-tracking)] text-[var(--studio-text-muted)] hover:underline">
                 or start a chat without a project
               </button>
             ) : null}

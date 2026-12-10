@@ -7,11 +7,20 @@ import { useConnection } from "../../stores/connection";
 
 let manager: AttachManager | null = null;
 
-// The Terminal window registers a factory for terminals that are not gateway
-// sockets (local ones). Sessions are matched by name prefix.
-let alternateSockets: {
+type SocketFactory = (sessionName: string, events: ShellSocketEvents) => SocketControl;
+const MAX_ALTERNATE_SOCKETS = 4;
+const alternateSockets = new Map<string, SocketFactory>();
+
+/** Adds sockets for one more session prefix; the returned function removes them. */
+export function registerAlternateTerminalSockets(prefix: string, create: SocketFactory): () => void {
+  if (!alternateSockets.has(prefix) && alternateSockets.size >= MAX_ALTERNATE_SOCKETS) throw new Error("Terminal socket kinds are full");
+  alternateSockets.set(prefix, create);
+  return () => { if (alternateSockets.get(prefix) === create) alternateSockets.delete(prefix); };
+}
+
+let localSockets: {
   prefix: string;
-  create(sessionName: string, events: ShellSocketEvents): SocketControl;
+  create: SocketFactory;
   /** The source repaints the whole terminal on attach (herdr-core does). */
   repaintsOnAttach?: boolean;
 } | null = null;
@@ -21,23 +30,26 @@ let alternateSockets: {
 let alternateSocketUsers = 0;
 
 /** Registers the local-terminal socket factory (`null` unregisters once). */
-export function setAlternateTerminalSockets(factory: typeof alternateSockets): void {
+export function setAlternateTerminalSockets(factory: typeof localSockets): void {
   if (factory) {
-    alternateSocketUsers = alternateSockets === factory ? alternateSocketUsers + 1 : 1;
-    alternateSockets = factory;
+    alternateSocketUsers = localSockets === factory ? alternateSocketUsers + 1 : 1;
+    localSockets = factory;
     return;
   }
   alternateSocketUsers = Math.max(0, alternateSocketUsers - 1);
-  if (alternateSocketUsers === 0) alternateSockets = null;
+  if (alternateSocketUsers === 0) localSockets = null;
 }
 
 /** herdr-core repaints the whole terminal on attach: no saved screen is drawn under its paint. */
 function repaintsOnAttach(sessionName: string): boolean {
-  return alternateSockets?.repaintsOnAttach === true && sessionName.startsWith(alternateSockets.prefix);
+  return localSockets?.repaintsOnAttach === true && sessionName.startsWith(localSockets.prefix);
 }
 
 function createSocket(sessionName: string, events: ShellSocketEvents, chatId?: string): SocketControl {
-  if (alternateSockets && sessionName.startsWith(alternateSockets.prefix)) return alternateSockets.create(sessionName, events);
+  if (localSockets && sessionName.startsWith(localSockets.prefix)) return localSockets.create(sessionName, events);
+  for (const [prefix, create] of alternateSockets) {
+    if (sessionName.startsWith(prefix)) return create(sessionName, events);
+  }
   const { platformHost, runtimeSlot } = useConnection.getState();
   return new ShellSocket({
     baseUrl: platformHost,

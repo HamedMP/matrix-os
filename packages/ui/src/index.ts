@@ -198,9 +198,14 @@ export {
 } from "./collaboration/chat-projection.js";
 export { SharedChatControls } from "./collaboration/SharedChatControls.js";
 export { SharedTerminalControls } from "./collaboration/SharedTerminalControls.js";
+export { StudioTeamTerminal, type StudioTeamTerminalViewport } from "./collaboration/StudioTeamTerminal.js";
+export { connectStudioTeamTerminal, type StudioTeamTerminalTarget, type StudioTeamTerminalState } from "./collaboration/studio-team-terminal.js";
+export { prepareStudioTeamTerminalShare, prepareTeamTerminal, TeamShareError } from "./collaboration/team-terminal-share.js";
+export { StudioTerminalShareButton } from "./collaboration/StudioTerminalShareButton.js";
 export { LegacyLiveAccessButton } from "./collaboration/LegacyLiveAccessButton.js";
 export { LegacyResourceAccessButton } from "./collaboration/LegacyResourceAccessButton.js";
 export { LegacyTerminalAccessButton } from "./collaboration/LegacyTerminalAccessButton.js";
+export { AudienceGrantPicker } from "./collaboration/AudienceGrantPicker.js";
 export { ProjectSharingDialog } from "./collaboration/ProjectSharingDialog.js";
 export { ProjectSharingButton } from "./collaboration/ProjectSharingButton.js";
 export {
@@ -423,6 +428,7 @@ export { ChatPlanCard, type ChatPlanCardProps } from "./chat/ChatPlanCard.js";
 export { ChatRunOnMenu, type ChatRunOnMenuProps, type ChatRunOnComputer, type ChatRunOnHarness, type ChatRunOnLoginState } from "./chat/composer/ChatRunOnMenu.js";
 export { ChatSteerQueueSwitch, type ChatSteerQueueSwitchProps, type ChatFollowUpMode } from "./chat/composer/ChatSteerQueueSwitch.js";
 export { CHAT_QUEUE_PLACEHOLDER, isSteerShortcut, useChatFollowUpMode } from "./chat/composer/chat-follow-up-mode.js";
+export { QUEUED_EDIT_PLACEHOLDER, QUEUED_EDIT_SAVE_FAILED, queuedTurnEditParts, queuedTurnEditText, queuedTurnStillQueued } from "./chat/composer/queued-turn-edit.js";
 export { ChatProjectContextPicker, type ChatProjectListStatus, type ChatProjectOption } from "./chat/composer/ChatProjectContextPicker.js";
 export { QueuedTurnsPanel, type QueuedTurnAction } from "./chat/composer/QueuedTurnsPanel.js";
 export { ChatSpeechInputButton, ChatSpeechQuotaStatus, chatSpeechControlVisible, DictationUnavailableButton } from "./speech/ChatSpeechInputButton.js";

@@ -1,5 +1,5 @@
 "use client";
-import { chatReplyRuns, planAwaitingApproval, type CanonicalChatClientAdmission } from "@matrix-os/ui";
+import { chatReplyRuns, planAwaitingApproval, QUEUED_EDIT_SAVE_FAILED, queuedTurnEditParts, type CanonicalChatClientAdmission } from "@matrix-os/ui";
 import { randomUUID } from "@matrix-os/ui/random-uuid";
 import { createCanonicalChatRowActions } from "@/lib/canonical-chat-client";
 import { browserPermissionRequest, canonicalChatFileScope, type BrowserPermissionChoice } from "@matrix-os/contracts";
@@ -515,6 +515,38 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     return isCurrent();
   }, [client, isCurrent, loadDetail]);
 
+  /**
+   * Saves the queued row's Edit in place (as on Electron Desktop), keeping the turn's references and attachments. False
+   * when the turn has left the queue or the gateway refused it; the queue is then re-read and the generic error shown.
+   */
+  const saveQueuedTurnEdit = useCallback(async (chatId: string, baseRevision: number, queuedTurnId: string,
+    parts: CanonicalChatMessagePart[], clientRequestId: string) => {
+    const refused = async () => {
+      if (activeChatIdRef.current === chatId) {
+        await loadDetail(chatId);
+        setSafeError(QUEUED_EDIT_SAVE_FAILED);
+      }
+      return false;
+    };
+    const current = detailRef.current;
+    const editing = current?.record.chat.id === chatId ? current.queuedTurns?.find((turn) => turn.id === queuedTurnId) : undefined;
+    if (!editing) return refused();
+    const updated = await client.updateQueuedTurn(chatId, editing.id, { clientRequestId, baseRevision, parts: queuedTurnEditParts(editing, parts) })
+      .catch((error: unknown) => {
+        console.warn("[canonical-chat] Queued edit failed:", error instanceof Error ? error.name : "UnknownError");
+        return null;
+      });
+    if (!isCurrent()) return false;
+    if (!updated) return refused();
+    const latest = detailRef.current;
+    if (latest?.record.chat.id === chatId) {
+      const next = { ...latest, queuedTurns: (latest.queuedTurns ?? []).map((turn) => turn.id === editing.id ? updated.queuedTurn : turn) };
+      detailRef.current = next;
+      setDetail(next);
+    }
+    return true;
+  }, [client, isCurrent, loadDetail]);
+
   const submitMessage = useCallback(async (
     text: string,
     files?: Array<{ name: string; type: string; data: string }>,
@@ -604,7 +636,8 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
           });
           if (!isCurrent() || !matchesProjectSkill(record.projectId)) return false;
           showPending({ requestId: draftRequestId, chatId: record.chat.id, parts: optimisticParts });
-        } else {
+        } else if (!options.editQueuedTurnId) {
+          // A queued-turn edit changes the queued row, never the transcript, so it shows no pending message.
           showPending({ requestId: options.clientRequestId ?? requestId(), chatId: record.chat.id, parts: optimisticParts });
         }
         if ((files?.length ?? 0) > 8) throw new Error("TooManyAttachments");
@@ -638,6 +671,18 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
           ...(projectSkillProjectId ? { executionRoot: { kind: "project" as const, projectId: projectSkillProjectId } } : {}),
           ...(options.replyToMessageId ? { replyTo: { messageId: options.replyToMessageId } } : {}),
         };
+        if (options.editQueuedTurnId) {
+          // The queued row's Edit (parity with Electron Desktop): replace the queued turn in place, keeping its
+          // references and attachments, on the same update route. A refused save keeps the row as it was.
+          const saved = await saveQueuedTurnEdit(record.chat.id, record.chat.revision, options.editQueuedTurnId, parts, input.clientRequestId);
+          if (!saved) {
+            await removeUploads();
+            return false;
+          }
+          turnAdmitted = true;
+          options.onAccepted?.();
+          return isCurrent();
+        }
         const requestScope = record.chat.id;
         // Anything sent while a run is active waits behind it (Figma 5.12), as on Electron Desktop.
         let operation = record.activeRun ? "queue" as const : "send" as const;
@@ -738,7 +783,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
       submittingRef.current = false;
       setSubmitting(false);
     });
-  }, [activeChatId, client, eventSource, loadDetail, loadList, mentionRequests, setActiveChatId, isCurrent, authority.summaryClient, admissions, navigationIdentity, draftProjectId, steerQueuedIntoActiveRun]);
+  }, [activeChatId, client, eventSource, loadDetail, loadList, mentionRequests, setActiveChatId, isCurrent, authority.summaryClient, admissions, navigationIdentity, draftProjectId, steerQueuedIntoActiveRun, saveQueuedTurnEdit]);
 
   const cancelQueuedTurn = useCallback(async (queuedTurnId: string) => {
     if (!isCurrent()) return false;
@@ -1237,6 +1282,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
       : Boolean(draftProjectId),
     setChatProject,
     canSteerQueuedTurns: selectedDetail?.runs.find((run) => run.id === selectedDetail.record.activeRun?.runId)?.capabilitySnapshot.steering === "same_run",
+    canEditQueuedTurns: true,
     providerSelection: selectedDetail?.record.chat.currentSelection,
     executionControls: selectedDetail ? canonicalChatExecutionControls({
       chatId: selectedDetail.record.chat.id, currentSelection: selectedDetail.record.chat.currentSelection, runs: selectedDetail.runs,

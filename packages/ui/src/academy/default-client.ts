@@ -1,7 +1,7 @@
-import { academyClientFrom, MatrixClientError, type AcademyClient, type AcademyGateway, type AcademyOrgClient, type AcademyWorkshopClient } from "@matrix-os/client";
+import { academyClientFrom, MatrixClientError, type AcademyClient, type AcademyGateway, type AcademyWorkshopClient } from "@matrix-os/client";
 import { STUDIO_LOCAL_COMPUTER_ID, type StudioTabRef } from "@matrix-os/contracts/studio";
 import type { StudioHost } from "../studio/registry/studio-host.js";
-import { createAcademyOrgFixtureClient, createAcademyWorkshopFixtureClient } from "./fixture-client.js";
+import { createAcademyWorkshopFixtureClient } from "./fixture-client.js";
 
 /** WS-18 flags (spec 2796). Teams and workshops are child flags of `studio_v2_academy`. */
 export const ACADEMY_FLAG = "studio_v2_academy";
@@ -12,7 +12,6 @@ export const ACADEMY_TITLE = "Academy";
 
 let personal: AcademyClient | null = null;
 let gateway: AcademyGateway | null = null;
-let org: AcademyOrgClient | null = null;
 let workshops: AcademyWorkshopClient | null = null;
 let host: StudioHost | null = null;
 let epoch = 0;
@@ -48,12 +47,6 @@ export function academyClient(): AcademyClient {
   return personal;
 }
 
-// swarm-stub: `academyOrgClientFrom(client)` (platform `academy.org.*`) once WS-11's active organization reaches
-// Academy; the surface has no org id to pass until then.
-export function academyOrgClient(): AcademyOrgClient {
-  org ??= createAcademyOrgFixtureClient({ latencyMs: 120 });
-  return org;
-}
 
 /** Live workshops stay on the fixture until the workshop service exists (spec 2796 §11). */
 export function academyWorkshopClient(): AcademyWorkshopClient {
