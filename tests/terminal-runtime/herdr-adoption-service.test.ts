@@ -148,3 +148,15 @@ describe("adopt and un-adopt are serialized per session", () => {
     expect(h.call.mock.calls.map(([, params]) => (params as { terminal: string }).terminal).sort()).toEqual(["t1", "t2"]);
   });
 });
+
+describe("adoption allow-list", () => {
+  it("refuses to adopt from a session outside MATRIX_HERDR_IMPORT_SESSIONS", async () => {
+    const h = await harness([terminal("t1")]);
+    const limited = createHerdrAdoptionService({
+      store: h.store, list: async () => [terminal("t1")], call: () => h.call,
+      makeAdapter: (session) => ({ session }) as never, allowSession: (session) => session === "qa-import",
+    });
+    await expect(limited.adopt({ session: "default", spaceId: SPACE, exclude: [] })).rejects.toThrow();
+    expect(h.call).not.toHaveBeenCalled();
+  });
+});

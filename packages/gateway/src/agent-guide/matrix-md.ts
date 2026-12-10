@@ -11,7 +11,7 @@ import { UI_CONFIG_SURFACES, UiConfigSchemas } from "@matrix-os/contracts/studio
  */
 const KEY_NOTES: Record<string, string> = {
   groupBy: "how rows group: space | project | computer | status | folder",
-  thenBy: "subgroups inside a group: status (Needs you · Running · Idle · Done) | none",
+  thenBy: "subgroups inside a group: status (Needs you · Running · Idle · Done) | folder | none",
   sections: "zones, in order: pinned | live | idle ({\"kind\": …, \"collapsed\"?: true})",
   decorations: "row details on/off: agentIcon, status, meta, badges, treeLines (booleans; merged)",
   pins: "pinned rows [{\"kind\": terminal|space|project|folder|computer, \"id\": <row key>}], at most 64",

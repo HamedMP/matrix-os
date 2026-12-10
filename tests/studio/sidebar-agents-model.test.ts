@@ -6,7 +6,7 @@
 // rows; split panes listed loose; nesting lost in a grouping; a 404 Herdr import showing an empty group; adopted Herdr
 // terminals listed twice.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_SIDEBAR_CONFIG, applySidebarConfigPatch, type SidebarGroupBy } from "../../packages/ui/src/studio/model/sidebar-config";
+import { DEFAULT_SIDEBAR_CONFIG, type SidebarConfig, type SidebarGroupBy } from "../../packages/ui/src/studio/model/sidebar-config";
 import { buildSidebarModel, type SidebarComputerSource, type SidebarSources } from "../../packages/ui/src/studio/model/sidebar-model";
 import type { SidebarAgentSource } from "../../packages/ui/src/studio/model/sidebar-forest";
 import { parseSidebarHerdr, sidebarAgentsFromNodes, sidebarSplitsFromPaneTabs } from "../../packages/ui/src/studio/model/sidebar-sources";
@@ -46,14 +46,16 @@ const AGENTS: SidebarAgentSource[] = [
   node("n-m2", "tws_f:t2", inc(2), { parentNodeId: "n-factory", harness: "shell" }),
 ];
 const SOURCES: SidebarSources = { computers: [MAIN], agents: AGENTS, now: NOW };
-const config = (groupBy: SidebarGroupBy) => applySidebarConfigPatch(DEFAULT_SIDEBAR_CONFIG, { groupBy });
+// Slice 1b: these tests check nesting, so they turn Then by: Status off (shelves are covered in sidebar-model.test.ts).
+const config = (groupBy: SidebarGroupBy): SidebarConfig => ({ ...DEFAULT_SIDEBAR_CONFIG, groupBy, thenBy: "none" });
+const SPACE = config("space");
 
 const describeRow = (row: SidebarRow): string => {
   const pad = "  ".repeat(row.depth);
   switch (row.type) {
     case "computer": return `${pad}computer ${row.computer.label}`;
-    case "space": return `${pad}space ${row.space.name}${row.selected ? " *" : ""}`;
-    case "group": return `${pad}group ${row.label} ${row.count}`;
+    case "zone": return `${pad}zone ${row.label}`;
+    case "group": return `${pad}group ${row.label}${row.count === undefined ? "" : ` ${row.count}`}`;
     case "session": {
       const kind = row.node ? row.node.role : row.split ? "split" : row.pane ? "pane" : "terminal";
       const extra = [row.node?.project ? `· ${row.node.project}` : "", row.split ? `· ${row.split.panes} panes` : "", row.pane?.agentLink ? `→ ${row.pane.agentLink.name}` : "", row.inert ? "(inert)" : ""].filter(Boolean).join(" ");
@@ -68,9 +70,10 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("row seam: agents, subagents and their terminals", () => {
   it("nests subagents and the terminals agents started, with splits holding their panes (Figma 95.1 A)", () => {
-    const model = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, SOURCES);
+    const model = buildSidebarModel(SPACE, SOURCES);
     expect(model.rows.map(describeRow)).toEqual([
-      "group In factory 2",
+      "zone Live",
+      "group factory",
       "  agent factory · factory",
       "    subagent reviewer",
       "      terminal bun test",
@@ -80,6 +83,8 @@ describe("row seam: agents, subagents and their terminals", () => {
       "    pane gateway",
       "    pane bun dev",
       "    pane logs",
+      "group matrix-os",
+      "  terminal matrix-os",
     ]);
     const factory = model.rows.find((row) => row.key === "a:computer:main:n-factory");
     expect(factory).toMatchObject({ type: "session", terminalKey: "t:computer:main:tws_f:t1", expanded: true, session: { id: "tws_f:t1", agent: "claude" } });
@@ -90,8 +95,8 @@ describe("row seam: agents, subagents and their terminals", () => {
   });
 
   it("lists every terminal exactly once", () => {
-    for (const groupBy of ["space", "computer", "project", "folder"] as const) {
-      const model = buildSidebarModel(config(groupBy), SOURCES, { selectedSpace: "sp:computer:main:proj:factory" });
+    for (const groupBy of ["space", "computer", "project", "status", "folder"] as const) {
+      const model = buildSidebarModel({ ...config(groupBy), thenBy: "status" }, SOURCES);
       const rows = model.rows.filter((row): row is Extract<SidebarRow, { type: "session" }> => row.type === "session" && !row.split);
       const ids = rows.map((row) => row.session.id);
       expect(new Set(ids).size, groupBy).toBe(ids.length);
@@ -101,12 +106,14 @@ describe("row seam: agents, subagents and their terminals", () => {
 
   it("a different incarnation is a different terminal: shown unlinked, the agent without a terminal", () => {
     const agents = AGENTS.map((agent) => (agent.nodeId === "n-ws9" ? { ...agent, incarnation: inc(99) } : agent));
-    const rows = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, { ...SOURCES, agents }).rows.map(describeRow);
+    const rows = buildSidebarModel(SPACE, { ...SOURCES, agents }).rows.map(describeRow);
     expect(rows).toContain("    subagent ws9 (inert)");
     expect(rows).toContain("  terminal ws9");
   });
 
-  it("a subagent never nests under a parent on another computer or runtime slot", () => {
+  // Slice 1b: a worker on another computer now joins its swarm (sidebar-model.test.ts "span rules"); in the Computer
+  // lens it stays under its own computer as a linked subagent. Another runtime slot on one computer still never adopts.
+  it("a subagent on another runtime slot stays at the top; one on another computer sits under its own computer in the Computer lens", () => {
     const build: SidebarComputerSource = {
       id: "computer:build", label: "build-server", kind: "owned", connection: "connected", projects: [],
       terminals: [{ id: "tws_b:t1", title: "deploy-check", status: "working", incarnation: inc(21) }],
@@ -119,7 +126,8 @@ describe("row seam: agents, subagents and their terminals", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const model = buildSidebarModel(config("computer"), { computers: [MAIN, build], agents, now: NOW });
     const rows = model.rows.map(describeRow);
-    expect(rows).toContain("  agent deploy-check");
+    expect(rows).toContain("  subagent deploy-check");
+    expect(model.rows.find((row) => row.key === "a:computer:build:n-deploy")).toMatchObject({ linkTo: { label: "factory", key: "a:computer:main:n-factory" } });
     expect(rows).toContain("  agent matrix-os · matrix-os");
     expect(warn).toHaveBeenCalled();
   });
@@ -154,8 +162,8 @@ describe("row seam: agents, subagents and their terminals", () => {
   });
 
   it("keeps agents with their subagents in every Group by", () => {
-    for (const groupBy of ["computer", "project", "folder"] as const) {
-      const rows = buildSidebarModel(config(groupBy), SOURCES).rows.map(describeRow);
+    for (const groupBy of ["space", "computer", "project", "status", "folder"] as const) {
+      const rows = buildSidebarModel({ ...config(groupBy), thenBy: "status" }, SOURCES).rows.map(describeRow);
       const at = rows.findIndex((row) => row.trim() === "agent factory · factory");
       expect(at, groupBy).toBeGreaterThanOrEqual(0);
       const depth = rows[at]!.length - rows[at]!.trimStart().length;
@@ -165,10 +173,10 @@ describe("row seam: agents, subagents and their terminals", () => {
   });
 
   it("collapsing an agent hides its children; a search keeps the path to a match", () => {
-    const collapsed = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, SOURCES, { collapsed: { "a:computer:main:n-factory": true } }).rows.map(describeRow);
-    expect(collapsed.slice(0, 3)).toEqual(["group In factory 2", "  agent factory · factory", "  split gateway · 3 panes"]);
-    const found = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, SOURCES, { filter: "bun test" }).rows.map(describeRow);
-    expect(found).toEqual(["group In factory 1", "  agent factory · factory", "    subagent reviewer", "      terminal bun test"]);
+    const collapsed = buildSidebarModel(SPACE, SOURCES, { collapsed: { "a:computer:main:n-factory": true } }).rows.map(describeRow);
+    expect(collapsed.slice(0, 4)).toEqual(["zone Live", "group factory", "  agent factory · factory", "  split gateway · 3 panes"]);
+    const found = buildSidebarModel(SPACE, SOURCES, { filter: "bun test" }).rows.map(describeRow);
+    expect(found).toEqual(["zone Live", "group factory", "  agent factory · factory", "    subagent reviewer", "      terminal bun test"]);
   });
 });
 
@@ -219,28 +227,28 @@ describe("read-only Herdr group", () => {
     return { computers: [{ ...MAIN, splits: [], terminals: [...MAIN.terminals.slice(0, 1), ...inventory.terminals], herdr: inventory.herdr }], now: NOW };
   };
 
-  it("Group by Space: one space per Herdr session › space, native tabs as groups inside", () => {
+  it("Group by Space: one space group per Herdr session › space (Herdr's order, before project spaces), native tabs inside", () => {
     const sources = withHerdr(DISCOVERED, ADOPTED);
-    const model = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, sources, { selectedSpace: "sp:computer:main:herdr:default:s1" });
-    expect(model.spaces.map(describeRow)).toEqual([
-      "computer Main computer",
-      "  space Herdr · default › matrix-os *",
-      "  space Herdr · default › infra",
-      "  space factory",
-      "  space matrix-os",
-    ]);
+    // Herdr spaces keep Herdr's own tabs and get no status shelves, even with Then by: Status on.
+    const model = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, sources);
     expect(model.rows.map(describeRow)).toEqual([
-      "group In Herdr · default › matrix-os 2",
+      "zone Live",
+      "group Herdr · default › matrix-os",
       "  group server 1",
       "    terminal api (inert)",
       "  group agents 1",
       "    terminal claude (inert)",
+      // The adopted terminal is listed once (as an openable terminal), not again as discovered.
+      "group Herdr · default › infra",
+      "  terminal adopted one",
+      "  terminal infra shell (inert)",
+      "group factory",
+      "  group Running 1",
+      "    terminal factory",
     ]);
     expect(model.rows.find((row) => row.key === "h:computer:main:default:t2")).toMatchObject({ session: { agent: "claude", process: "claude" } });
-    // The adopted terminal is listed once (as an openable terminal), not again as discovered.
-    const infra = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, sources, { selectedSpace: "sp:computer:main:herdr:default:s2" });
-    expect(infra.rows.map(describeRow)).toEqual(["group In Herdr · default › infra 2", "  terminal adopted one", "  terminal infra shell (inert)"]);
-    expect(infra.rows.find((row) => row.key === "t:computer:main:tws_h2:tt_a")).toMatchObject({ session: { incarnation: inc(31) } });
+    expect(model.rows.find((row) => row.key === "t:computer:main:tws_h2:tt_a")).toMatchObject({ session: { incarnation: inc(31) } });
+    expect(model.rows.find((row) => row.type === "group" && row.label === "Herdr · default › infra")).toMatchObject({ scope: { kind: "space", id: "herdr:computer:main:default:s2", computerId: "computer:main" } });
   });
 
   it("other groupings: one Herdr group per session with a sub-group per space", () => {

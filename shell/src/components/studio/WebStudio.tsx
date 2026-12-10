@@ -8,7 +8,7 @@ import { webRailSessionFallback } from "./web-rail-fallback";
 import { useWebStudioV2Chat } from "@/components/chat/use-web-studio-v2-chat";
 import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingWidgetHost";
 import {
-  BROWSER_RESERVED_SHORTCUTS, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, sidebarTerminalKey, useSidebarConfig, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
+  BROWSER_RESERVED_SHORTCUTS, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, sidebarTerminalKey, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   activeTabBranch, isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, useStudioChordKeys, useTerminalNavigationKeys, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
   ComputerIdentityEditor, useComputerIdentitySync, type ComputerIdentityClient,
@@ -63,6 +63,8 @@ import { useShellMatrixAgentEnabled } from "@/components/matrix-agent/use-shell-
 
 const loadInstalledViews = () => getShellMatrixClient().views.list();
 const webRailClient = () => getShellMatrixClient() as unknown as RailSdkClient;
+/** Sidebar slice 1b: the owner-global sidebar config (`client.studio.ui.*`) on the same account client. */
+const webUiConfigClient = () => getShellMatrixClient() as unknown as UiConfigSdkClient;
 /** Section 89: the account client for computer identities. Web has no This Mac, so no device key. */
 const webIdentityClient = () => getShellMatrixClient() as unknown as ComputerIdentityClient;
 
@@ -143,9 +145,14 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the rows' content: the hook returns a new [] while off
   const masters = useMemo(() => masterRows, [mastersKey]);
   const chats = useMemo(() => withoutMasterChats(webChats(chat?.conversations ?? []), masters), [chat?.conversations, masters]);
-  // Sidebar option A (Figma 95.1 / 95.1b): rows come from the owner's sidebar config; the selected space lives here.
-  const [sidebarConfig, patchSidebarConfig] = useSidebarConfig(startup.cacheScope?.userId ?? null);
-  const [selectedSpace, setSelectedSpace] = useState<string | null>(null);
+  // Sidebar slice 1b (Figma 97.2): rows come from the owner-global sidebar config (one source per signed-in account);
+  // no owner (dev doors) starts on the defaults and keeps changes for this session only. A rejected write keeps the current config.
+  const sidebarUi = useUiConfig(useAccountUiConfigSource(startup.cacheScope?.userId ?? null, webUiConfigClient), "sidebar");
+  const sidebarConfig = sidebarUi.config;
+  const patchSidebar = sidebarUi.patch;
+  const patchSidebarConfig = useCallback((patch: Record<string, unknown>) => {
+    void patchSidebar(patch).then((result) => { if (!result.ok) console.warn("[studio] sidebar config not saved", result.reason); });
+  }, [patchSidebar]);
   // Slice 2: WS-4 agents with their subagents, split Terminal tabs with their panes, the read-only Herdr group, and
   // each row's live process (presence).
   const sidebarAgents = useWebSidebarAgents(shellFlagLookup(AGENTS_FLAG), COMPUTER_ID);
@@ -159,8 +166,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       ...nodeComputers.map(sidebarComputerFromTree),
     ];
   }, [connected, terminals.projects, liveSessions, eventTabs, sidebarSplits, sidebarHerdr, nodeComputers]);
-  const sidebar = useMemo(() => buildSidebarModel(sidebarConfig, { computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now() }, { selectedSpace, collapsed, filter: search }),
-    [sidebarConfig, sidebarComputers, chats, sidebarAgents, selectedSpace, collapsed, search]);
+  const sidebar = useMemo(() => buildSidebarModel(sidebarConfig, { computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now() }, { collapsed, filter: search }),
+    [sidebarConfig, sidebarComputers, chats, sidebarAgents, collapsed, search]);
   const rows = sidebar.rows;
   const chip = { name: "Main", kind: "matrix" as const, connection: connected ? "connected" as const : "offline" as const };
   // Figma 3b.1: Studio terminal panes carry the shared pane header with this computer and the terminal's name.
@@ -485,7 +492,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
           <div className="ph-no-capture" style={{ display: "contents" }}>
           {settingsTakeover ? <div ref={setSettingsSidebarSlot} className="st-settings-slot" /> : railPane.pane ? <RailPaneHost pane={railPane.pane} /> : <StudioSidebar
             computers={computers} rows={rows} selection={selection} onSelect={setSelection} signedIn search={search} onSearch={setSearch}
-            groupBy={sidebarConfig.groupBy} onGroupByChange={(groupBy) => patchSidebarConfig({ groupBy })} spaceRows={sidebar.spaces} onSelectSpace={setSelectedSpace}
+            groupBy={sidebarConfig.groupBy} onGroupByChange={(groupBy) => patchSidebarConfig({ groupBy })}
+            thenBy={sidebarConfig.thenBy} onThenByChange={(thenBy) => patchSidebarConfig({ thenBy })}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })}
             onOpen={openRow} onToggle={toggleCollapsed} onNew={newTerminal} onNewChat={newChat}
             // Hamed 2026-12-10: rename a terminal inline in the sidebar; the same server rename as the pane header.

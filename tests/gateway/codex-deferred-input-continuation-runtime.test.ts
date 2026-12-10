@@ -58,7 +58,7 @@ it("delivers a deferred answer over the production Codex socket into the exact a
     "}",
   ].join("\n"), "utf8");
   await chmod(nativePath, 0o700);
-  const config = Buffer.from(JSON.stringify({ prompt: "Ask Alpha or Beta. Wait for my answer, then echo it.", approvalPolicy: "on-request", sandbox: "workspace-write", writableRoots: [homePath] })).toString("base64");
+  const config = Buffer.from(JSON.stringify({ prompt: "Ask Alpha or Beta. Wait for my answer, then echo it.", controlPath: eventPath.replace(/\.jsonl$/, ".sock"), approvalPolicy: "on-request", sandbox: "workspace-write", writableRoots: [homePath] })).toString("base64");
   const child = spawn(process.execPath, [join(process.cwd(), "packages/gateway/src/coding-agents/codex-app-server-runner.mjs"), eventPath, process.version.slice(1), process.execPath, nativePath, config], { cwd: homePath, stdio: ["ignore", "pipe", "pipe"] });
   try {
     const before = await transcript(eventPath, /matrix\.codex\.user_input\.requested/);
