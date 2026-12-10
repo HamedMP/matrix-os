@@ -87,4 +87,12 @@ describe("live task client", () => {
     const { request } = gateway({ "GET /api/workspace/projects": () => json({ error: "EACCES /home/matrix/projects" }, 500) });
     await expect(createLiveTaskClient({ gateway: createStudioTaskGateway(request) }).list()).rejects.toThrow("Tasks are unavailable right now.");
   });
+
+  it("lists sources even when asked before the task list (the page loads both at once)", async () => {
+    const { request } = gateway();
+    const client = createLiveTaskClient({ gateway: createStudioTaskGateway(request) });
+    const [sources] = await Promise.all([client.sources(), client.list()]);
+    expect(sources.items).toEqual([{ id: "linear-ENG", kind: "linear", label: "Linear · ENG" }]);
+  });
 });
+
