@@ -34,11 +34,14 @@ describe("Codex review: capture Undo keeps the owner's edits (P0-1)", () => {
     expect(await readFile(path, "utf8")).toBe(edited);
   });
 
-  it("still undoes an untouched capture", async () => {
-    const saved = await (await h.request("/captures", { method: "POST", body: json({ clientCaptureId: randomUUID(), text: "call the bank\nand the school", localDate: "2026-12-08", localTime: "09:00" }) })).json();
+  it("undoes an untouched multiline capture that fits the byte limit", async () => {
+    const text = Array.from({ length: 256 }, (_, line) => `task ${line}`).join("\r\n");
+    const response = await h.request("/captures", { method: "POST", body: json({ clientCaptureId: randomUUID(), text, localDate: "2026-12-08", localTime: "09:00" }) });
+    expect(response.ok).toBe(true);
+    const saved = await response.json();
     const undo = await h.request(`/captures/${saved.id}/undo`, { method: "POST" });
     expect(undo.status).toBe(200);
-    expect(await readFile(join(h.home, "brain/Daily/2026-12-08.md"), "utf8")).not.toContain("call the bank");
+    expect(await readFile(join(h.home, "brain/Daily/2026-12-08.md"), "utf8")).not.toContain("task ");
   });
 });
 

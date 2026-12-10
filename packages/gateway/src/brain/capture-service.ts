@@ -69,8 +69,10 @@ export function removeCapture(content: string, id: string, capturedText?: string
   const lines = content.split("\n");
   const at = lines.findIndex((line) => line.includes(marker(id)));
   if (at === -1) return { content, removed: false };
+  // Production Undo knows the saved text. Only marker-only callers need a fixed scan bound.
+  const maxContinuations = capturedText === undefined ? 200 : capturedText.split("\n").length - 1;
   let start = at;
-  while (start > 0 && start > at - 200 && lines[start]!.startsWith("  ")) start--;
+  while (start > 0 && start > at - maxContinuations && lines[start]!.startsWith("  ")) start--;
   const time = /^- (\d\d:\d\d) /.exec(lines[start]!)?.[1];
   if (!time) return { content, removed: false };
   if (capturedText !== undefined) {
