@@ -1,8 +1,8 @@
 import { Bookmark, GitBranch, Layers, Monitor, Plus, SquarePlus, Terminal } from "lucide-react";
 import { Button } from "../../Button.js";
-import type { SpacePageModel, SpaceIntakeRule } from "../model/scope-pages.js";
+import { scopePlural as plural, type SpacePageModel, type SpaceIntakeRule } from "../model/scope-pages.js";
 import { EmptyState } from "./EmptyState.js";
-import { ScopeCard, ScopeCrumbs, ScopeFact, ScopeHeader, plural } from "./ScopePageChrome.js";
+import { ScopeCard, ScopeCrumbs, ScopeFact, ScopeHeader } from "./ScopePageChrome.js";
 import { ScopePageRows, type ScopeRowsActions } from "./ScopePageRows.js";
 
 /**

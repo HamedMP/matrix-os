@@ -3,7 +3,7 @@ import { STUDIO_RAIL_ICONS } from "../icon-map.js";
 import { computerIdentityStore } from "../computers/computer-identity-store.js";
 import { railItems, registerRailItem, registerSidebarRowMenu, sidebarRowMenus } from "./registries.js";
 import { openStudioInbox, registerStudioInboxSurface } from "../shell/StudioInbox.js";
-import { registerStudioScopePageSurfaces } from "../shell/scope-page-surfaces.js";
+import { registerStudioScopePageSurfaces } from "../shell/scope-page-register.js";
 import { registerFolderPageSurface } from "../folder-page/folder-page-surface.js";
 
 /**

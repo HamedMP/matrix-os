@@ -62,6 +62,7 @@ import { setWebTerminalRowMenuState, WEB_TERMINAL_RENAME_EVENT } from "./web-ter
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { gatewayTerminalPresence } from "@matrix-os/ui/studio/model";
 import { toast } from "sonner";
+import { useWebTerminalChooser } from "./use-web-terminal-chooser";
 import { StudioPaneChromeContext, type StudioPaneChrome } from "@/components/terminal/studio-pane-chrome";
 import { ShellMatrixAgentHost } from "@/components/matrix-agent/ShellMatrixAgentHost";
 import { ShellRabbitMark } from "@/components/matrix-agent/ShellRabbitMark";
@@ -459,7 +460,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     openFolder: openFolderPage,
     // Web starts terminals on the computer it serves; in a space's project folder through the folder page's opener.
     canStartTerminal: (computerId) => computerId === COMPUTER_ID,
-    newTerminal: ({ computerId, folder }) => { if (folder !== undefined) folderHost.openTerminal(computerId, folder); else newTerminal(); },
+    newTerminal: ({ computerId, folder }) => {
+      if (folder !== undefined && folderHost.openTerminal) folderHost.openTerminal(computerId, folder);
+      else newTerminal();
+    },
     openScope: scopeOpener.open,
   };
   const openInline = (computerId: string, initialMode: InlineCreateModeId, project?: { id: string }) => {
@@ -467,8 +471,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     setInlineCreate({ place: { computerId, parentFolder: folder ?? "" }, initialMode });
   };
   // Figma L7.1. Web binds ⌥⇧N/⌥⇧T (the browser keeps ⌘N/⌘T). No "Choose a folder…": Web has no folder picker yet.
+  // Figma 25.1 (t1jb): New… › New terminal opens the chooser for this document's computer.
+  const terminalChooser = useWebTerminalChooser({ onManage: openMatrixModelSettings });
   const newMenu = useNewMenuSections({
-    isFlagOn: shellFlagLookup, newChat: { run: newChat, shortcut: "Alt+Shift+N" }, newTerminal: { run: newTerminal, shortcut: "Alt+Shift+T" },
+    isFlagOn: shellFlagLookup, newChat: { run: newChat, shortcut: "Alt+Shift+N" }, newTerminal: { run: newTerminal, shortcut: "Alt+Shift+T", chooser: terminalChooser },
     newFolder: { run: () => openInline(COMPUTER_ID, "folder") }, openFolder: { fromGitUrl: { run: () => openInline(COMPUTER_ID, "git-url") } },
   });
   const agentEnabled = useShellMatrixAgentEnabled();
