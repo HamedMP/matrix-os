@@ -17,7 +17,10 @@ describe("ui-config schemas", () => {
       expect(parseUiConfigFile(surface, defaultUiConfig(surface))).toEqual({ ok: true, config: defaultUiConfig(surface) });
       expect(defaultUiConfig(surface)).toMatchObject({ version: 1, revision: 0 });
     }
-    expect(defaultUiConfig("sidebar")).toMatchObject({ groupBy: "space", idleShelfDays: 3 });
+    expect(defaultUiConfig("sidebar")).toMatchObject({ groupBy: "space", thenBy: "status", idleShelfDays: 3, sections: [{ kind: "pinned" }, { kind: "live" }, { kind: "idle" }] });
+    // Lenses (Figma 97.2): group by status; the earlier section ids still load.
+    expect(applyUiConfigPatch("sidebar", defaultUiConfig("sidebar"), { baseRevision: 0, patch: { groupBy: "status", thenBy: "none", sections: [{ kind: "spaces" }] } }))
+      .toMatchObject({ ok: true, config: { groupBy: "status", thenBy: "none" } });
     expect(applyUiConfigPatch("sidebar", defaultUiConfig("sidebar"), { baseRevision: 0, patch: { idleShelfDays: 7 } })).toMatchObject({ ok: true, config: { idleShelfDays: 7 } });
     expect(applyUiConfigPatch("sidebar", defaultUiConfig("sidebar"), { baseRevision: 0, patch: { idleShelfDays: 31 } })).toMatchObject({ ok: false, reason: "invalid" });
   });

@@ -19,8 +19,11 @@ const MAX_PINS = 64;
 const MAX_SEGMENTS = 32;
 
 const SidebarFields = {
-  groupBy: z.enum(["space", "computer", "project", "folder"]),
-  sections: z.array(z.strictObject({ kind: z.enum(["spaces", "scoped-list", "chats"]), collapsed: z.boolean().optional() })).max(8),
+  groupBy: z.enum(["space", "project", "computer", "status", "folder"]),
+  /** Lenses (Figma 97.2): within a group, subheaders Needs you · Running · Idle · Done, or none. */
+  thenBy: z.enum(["status", "none"]),
+  // Zones pinned | live | idle; the earlier ids stay valid so saved configs keep loading.
+  sections: z.array(z.strictObject({ kind: z.enum(["pinned", "live", "idle", "spaces", "scoped-list", "chats"]), collapsed: z.boolean().optional() })).max(8),
   decorations: z.strictObject({
     agentIcon: z.boolean(), status: z.boolean(), meta: z.boolean(), badges: z.boolean(), treeLines: z.boolean(),
   }),
@@ -47,8 +50,8 @@ export type UiConfig<S extends UiConfigSurface = UiConfigSurface> = z.infer<(typ
 
 const DEFAULTS: { [S in UiConfigSurface]: UiConfig<S> } = {
   sidebar: {
-    version: 1, revision: 0, groupBy: "space",
-    sections: [{ kind: "spaces" }, { kind: "scoped-list" }, { kind: "chats" }],
+    version: 1, revision: 0, groupBy: "space", thenBy: "status",
+    sections: [{ kind: "pinned" }, { kind: "live" }, { kind: "idle" }],
     decorations: { agentIcon: true, status: true, meta: true, badges: true, treeLines: true },
     pins: [], favourites: [], idleShelfDays: 3,
   },
