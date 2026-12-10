@@ -9,6 +9,7 @@ import { hintKeys } from "./hints";
 import { TERMINAL_KEYS } from "./keymap";
 import { useTerminals } from "./store";
 import { paneTerminal } from "./XtermView";
+import { formatKeys, IS_MAC } from "@/platform/keys";
 
 /** Right-click on a pane: copy, paste, split, zoom, rename, find, hide, end. */
 export function PaneMenu({ tabId, leafId, at, onClose }: { tabId: string; leafId: string; at: { x: number; y: number }; onClose(): void }) {
@@ -22,10 +23,10 @@ export function PaneMenu({ tabId, leafId, at, onClose }: { tabId: string; leafId
     <>
       {createPortal(<span ref={anchor} aria-hidden className="pointer-events-none fixed size-0" style={{ left: at.x, top: at.y }} />, document.body)}
       <Menu anchor={anchor} open onClose={onClose} label="Terminal" width={232}>
-        <MenuItem icon={Copy} disabled={!selection} shortcut="⌘C" onSelect={run(() => {
+        <MenuItem icon={Copy} disabled={!selection} shortcut={formatKeys("mod+c", IS_MAC)} onSelect={run(() => {
           void navigator.clipboard.writeText(selection).catch((error: unknown) => console.warn("[studio] copy failed", error instanceof Error ? error.name : "unknown"));
         })}>Copy</MenuItem>
-        <MenuItem icon={ClipboardPaste} shortcut="⌘V" onSelect={run(() => {
+        <MenuItem icon={ClipboardPaste} shortcut={formatKeys("mod+v", IS_MAC)} onSelect={run(() => {
           void navigator.clipboard.readText().then((text) => { if (text) terminal?.term.paste(text); terminal?.focus(); })
             .catch((error: unknown) => console.warn("[studio] paste failed", error instanceof Error ? error.name : "unknown"));
         })}>Paste</MenuItem>

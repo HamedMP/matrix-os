@@ -22,9 +22,10 @@ export function Titlebar({ width }: { width: number | "full" }) {
       className="app-drag flex h-9 shrink-0 items-center gap-1.5 bg-surface-chrome pr-2 pl-3.5"
       style={{ width: width === "full" ? "100%" : width }}
     >
-      {/* macOS draws real traffic lights here; elsewhere we draw them (and they work on frameless windows). */}
-      {native ? <div className="h-3 w-[52px] shrink-0" /> : <TrafficLights />}
-      <div className="h-px w-2 shrink-0" />
+      {/* macOS draws real traffic lights here; the frameless Windows/Linux window needs ours to close it;
+          the web page is a browser tab, so it gets none (fake window dots there would do nothing). */}
+      {native ? <div className="h-3 w-[52px] shrink-0" /> : host ? <TrafficLights /> : null}
+      {host ? <div className="h-px w-2 shrink-0" /> : null}
       <BrandPicker />
       <div className="min-w-0 flex-1" />
       <div className="app-no-drag flex items-center gap-1.5">

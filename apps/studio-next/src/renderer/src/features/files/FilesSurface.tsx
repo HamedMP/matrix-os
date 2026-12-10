@@ -22,6 +22,7 @@ import {
 import { openAppTab, openBrowserTab, openChatAbout, openTerminalIn } from "./open";
 import { PreviewPane } from "./Preview";
 import { useRows, type FileRowData } from "./use-rows";
+import { formatKeys, IS_MAC } from "@/platform/keys";
 
 type View = "icons" | "list" | "columns" | "gallery";
 const VIEWS: ReadonlyArray<{ value: View; label: string; icon: typeof List }> = [
@@ -316,7 +317,7 @@ export function FilesSurface({ tab, active }: SurfaceProps) {
           ref={searchRef}
           className="w-[236px]"
           placeholder="Search this computer"
-          shortcut="⌘F"
+          shortcut={formatKeys("mod+f", IS_MAC)}
           value={query}
           aria-label="Search files"
           onChange={(event) => setQuery(event.target.value)}
@@ -330,7 +331,7 @@ export function FilesSurface({ tab, active }: SurfaceProps) {
         <IconButton icon={PanelRight} label={showPreview ? "Hide preview" : "Show preview"} active={showPreview} onClick={() => setShowPreview((value) => !value)} />
         <IconButton ref={moreAnchor} icon={Ellipsis} label="More" aria-haspopup="menu" aria-expanded={more} onClick={() => setMore((value) => !value)} />
         <Menu anchor={moreAnchor} open={more} onClose={() => setMore(false)} label="Files actions" align="end" width={220}>
-          <MenuItem icon={FolderPlus} shortcut="⇧⌘N" disabled={folder === null} onSelect={() => { setMore(false); void newFolder(); }}>New folder</MenuItem>
+          <MenuItem icon={FolderPlus} shortcut={formatKeys("mod+shift+n", IS_MAC)} disabled={folder === null} onSelect={() => { setMore(false); void newFolder(); }}>New folder</MenuItem>
           <MenuItem icon={SquareTerminal} onSelect={() => { setMore(false); terminalFor(null); }}>Open terminal here</MenuItem>
           <MenuItem icon={RefreshCw} onSelect={() => { setMore(false); refresh(); }}>Refresh</MenuItem>
           {location.kind === "trash" ? (
@@ -419,7 +420,7 @@ export function FilesSurface({ tab, active }: SurfaceProps) {
               ))}
             </div>
             <MenuSeparator />
-            <MenuItem icon={Trash2} destructive shortcut="⌘⌫" onSelect={() => { const row = menu.row!; setMenu(null); void trash(row); }}>Move to Trash</MenuItem>
+            <MenuItem icon={Trash2} destructive shortcut={formatKeys("mod+backspace", IS_MAC)} onSelect={() => { const row = menu.row!; setMenu(null); void trash(row); }}>Move to Trash</MenuItem>
           </>
         ) : (
           <>

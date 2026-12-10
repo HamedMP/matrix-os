@@ -32,6 +32,7 @@ function keyLabel(key: string, isMac: boolean): string {
   if (key === "enter") return isMac ? "↵" : "Enter";
   if (key === "tab") return isMac ? "⇥" : "Tab";
   if (key === "escape") return "esc";
+  if (key === "backspace") return isMac ? "⌫" : "Backspace";
   if (ARROWS[key]) return ARROWS[key]!;
   return key.length > 1 && /^f\d{1,2}$/.test(key) ? key.toUpperCase() : key;
 }

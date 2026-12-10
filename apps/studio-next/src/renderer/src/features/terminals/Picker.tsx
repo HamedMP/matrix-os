@@ -13,6 +13,7 @@ import { focusedLeaf, sameTarget, split, type PaneTarget } from "./layout";
 import { factsKey, statusOf, titleOf } from "./model";
 import { computerSlug, highlight, pickerGroups, snippet, type PickerItem } from "./picker-model";
 import { useTerminals } from "./store";
+import { formatKeys, IS_MAC } from "@/platform/keys";
 
 const SEARCH_DEBOUNCE_MS = 220;
 
@@ -194,7 +195,7 @@ function Picker({ onClose }: { onClose(): void }) {
         </div>
         <div className="flex h-8 shrink-0 items-center gap-3 bg-surface-sunken px-3.5">
           <span className="text-[11px] leading-[14px] text-text-muted">↵ attach</span>
-          <span className="text-[11px] leading-[14px] text-text-muted">⌘↵ open in split</span>
+          <span className="text-[11px] leading-[14px] text-text-muted">{formatKeys("mod+enter", IS_MAC)} open in split</span>
           <span className="flex-1" />
           <span className="truncate text-[11px] leading-[14px] text-text-faint">Searches address, name, space and screen text on every machine</span>
         </div>

@@ -12,6 +12,7 @@ import { useProviderMutation } from "../data/mutate";
 import { useProviderView, type ProviderView } from "../data/use-providers";
 import { Card, Section, SkeletonRows } from "../parts";
 import { useSettings } from "../store";
+import { formatKeys, IS_MAC } from "@/platform/keys";
 
 /** 3g.1 Settings · Agents & providers (`3048:9886`, Dark 4.5 `3064:24150`): harness routes, then Defaults. */
 export function AgentsProvidersPage() {
@@ -162,8 +163,8 @@ function Defaults({ view }: { view: ProviderView }) {
   return (
     <Section title="Defaults" className="mt-7">
       <Card>
-        <SettingsRow title="New chats use" description="Harness and model for ⌘N" control={chatOptions.length ? <Select label="New chats use" value={chatValue} options={chatOptions} onChange={(value) => void setNewChat(value)} /> : <span className="type-small text-text-faint">No harness yet</span>} />
-        <SettingsRow title="New terminals start" description="What runs when you press ⌘T" control={<Select label="New terminals start" value={prefs.newTerminal} options={TERMINAL_OPTIONS} onChange={(value) => prefs.set("newTerminal", value)} />} />
+        <SettingsRow title="New chats use" description={`Harness and model for ${formatKeys("mod+n", IS_MAC)}`} control={chatOptions.length ? <Select label="New chats use" value={chatValue} options={chatOptions} onChange={(value) => void setNewChat(value)} /> : <span className="type-small text-text-faint">No harness yet</span>} />
+        <SettingsRow title="New terminals start" description={`What runs when you press ${formatKeys("mod+t", IS_MAC)}`} control={<Select label="New terminals start" value={prefs.newTerminal} options={TERMINAL_OPTIONS} onChange={(value) => prefs.set("newTerminal", value)} />} />
         <SettingsRow title="Ask before commands" description="Ask before shell commands outside project." control={<Switch label="Ask before commands" checked={prefs.askBeforeCommands} onChange={(value) => prefs.set("askBeforeCommands", value)} />} />
         <SettingsRow title="Remember model per project" control={<Switch label="Remember model per project" checked={prefs.rememberModel} onChange={(value) => prefs.set("rememberModel", value)} />} />
       </Card>

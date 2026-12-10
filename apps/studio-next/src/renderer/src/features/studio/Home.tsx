@@ -4,6 +4,7 @@ import { fixtureActive } from "@/platform/launch";
 import { useComputers } from "@/platform/use-computers";
 import { useComputerFilter } from "@/shell/computer-filter";
 import { useRunCommand } from "@/shell/commands";
+import { formatKeys, IS_MAC } from "@/platform/keys";
 
 /** 3b.13 "nothing open": Studio/Empty state + Add project + key hints. */
 export function StudioHome() {
@@ -27,9 +28,9 @@ export function StudioHome() {
       <Button variant="ghost" size="sm" icon={Folder} onClick={() => run("project.add")}>Add project</Button>
       <div className="h-6 w-px" />
       <div className="type-caption flex gap-[18px] text-text-faint">
-        <span>⌘T terminal</span>
-        <span>⌘N chat</span>
-        <span>⌘K everything else</span>
+        <span>{formatKeys("mod+t", IS_MAC)} terminal</span>
+        <span>{formatKeys("mod+n", IS_MAC)} chat</span>
+        <span>{formatKeys("mod+k", IS_MAC)} everything else</span>
       </div>
     </div>
   );

@@ -20,6 +20,7 @@ import { openChatMenu } from "./menu";
 import { useChatProjects } from "./projects";
 import { applyAdmission, chatApi, loadDetail, noteMaster, putRecord, setDetail, updateDetail, useCatalog, useChatEvents, useChatStore } from "./store";
 import { activeRun, approvalPresentation, chatTabStatus, transcriptItems } from "./transcript";
+import { formatKeys, IS_MAC } from "@/platform/keys";
 
 const EMPTY_DETAIL = { messages: [], turns: [], runs: [], activities: [] };
 
@@ -258,8 +259,8 @@ export function LiveChat({ tab, active }: SurfaceProps) {
         <>
           <MasterScopeSwitch value={master} options={scopeOptions} onChange={switchMaster} onMore={() => setMoreOpen((open) => !open)} moreRef={moreRef} />
           <Menu anchor={moreRef} open={moreOpen} onClose={() => setMoreOpen(false)} label="Master chat" align="end" width={200}>
-            <MenuItem icon={SquarePen} shortcut="⌘N" onSelect={() => { setMoreOpen(false); runNamed("chat.new"); }}>New chat</MenuItem>
-            <MenuItem icon={History} shortcut="⌘⇧H" onSelect={() => { setMoreOpen(false); useWorkspace.getState().toggleRightPanel("chat.history"); }}>Chat history</MenuItem>
+            <MenuItem icon={SquarePen} shortcut={formatKeys("mod+n", IS_MAC)} onSelect={() => { setMoreOpen(false); runNamed("chat.new"); }}>New chat</MenuItem>
+            <MenuItem icon={History} shortcut={formatKeys("mod+shift+h", IS_MAC)} onSelect={() => { setMoreOpen(false); useWorkspace.getState().toggleRightPanel("chat.history"); }}>Chat history</MenuItem>
           </Menu>
         </>
       )}

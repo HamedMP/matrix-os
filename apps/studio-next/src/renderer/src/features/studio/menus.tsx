@@ -9,6 +9,7 @@ import { Menu, MenuItem, MenuSeparator } from "@matrix-os/studio-ui";
 import { openAddProject } from "./AddProject";
 import { launch } from "./LaunchPicker";
 import { archiveProject } from "./projects";
+import { formatKeys, IS_MAC } from "@/platform/keys";
 
 /**
  * Right-click menus in the sidebar: a computer (Figma L10.4 `3186:143863`) and a project
@@ -38,7 +39,7 @@ export function ComputerMenu({ computer, label, at, onClose }: { computer: strin
   const newTab = (id: string) => registry.newTab.find((action) => action.id === id)?.run(ctx(), computer);
   return (
     <Anchored at={at} label="Computer" title={label} onClose={onClose}>
-      <MenuItem icon={SquareTerminal} shortcut="⌘T" onSelect={run(() => launch(client, { kind: "terminal", computer, project: null, split: false }))}>New terminal</MenuItem>
+      <MenuItem icon={SquareTerminal} shortcut={formatKeys("mod+t", IS_MAC)} onSelect={run(() => launch(client, { kind: "terminal", computer, project: null, split: false }))}>New terminal</MenuItem>
       <MenuItem icon={MessageSquare} onSelect={run(() => launch(client, { kind: "chat", computer, project: null, split: false }))}>New chat</MenuItem>
       {hasNewTab("files.new-tab") ? <MenuItem icon={FolderOpen} onSelect={run(() => newTab("files.new-tab"))}>Open Files</MenuItem> : null}
       {hasNewTab("browser.new-tab") ? <MenuItem icon={Globe} onSelect={run(() => newTab("browser.new-tab"))}>Open browser here</MenuItem> : null}
