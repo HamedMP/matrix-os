@@ -56,11 +56,15 @@ const PAGES: SettingsPage[] = [
   {
     id: "mcp", group: "ai", order: 2, label: "MCP & connectors", icon: icon(Server), keywords: ["mcps", "servers"],
     load: async () => {
-      const [{ default: McpServersSection }, { default: ExternalMcpApprovalsSection }, { default: DesktopMcpApprovals }] = await Promise.all([
-        import("../plugins/McpServersSection"), import("../plugins/ExternalMcpApprovalsSection"), import("./DesktopMcpApprovals"),
+      const [{ McpStatusPanel }, { default: McpServersSection }, { default: ExternalMcpApprovalsSection }, { default: DesktopMcpApprovals }, { McpEditRequestProvider }] = await Promise.all([
+        import("../plugins/McpStatusPanel"), import("../plugins/McpServersSection"), import("../plugins/ExternalMcpApprovalsSection"), import("./DesktopMcpApprovals"),
+        import("@matrix-os/ui/mcp-settings"),
       ]);
-      // Figma 3g.19 Approvals (owner policy) sits above the pending external writes, as on Web.
-      return function McpPage() { return <><McpServersSection /><DesktopMcpApprovals /><ExternalMcpApprovalsSection /></>; };
+      // Figma 3g.19, as on Web: the Matrix MCP card (built-ins, status, failure cards) first; Approvals (owner policy)
+      // sits above the pending external writes.
+      return function McpPage() {
+        return <McpEditRequestProvider><McpStatusPanel /><McpServersSection /><DesktopMcpApprovals /><ExternalMcpApprovalsSection /></McpEditRequestProvider>;
+      };
     },
   },
   { id: "skills", group: "ai", order: 3, label: "Skills", icon: icon(Sparkles), load: async () => (await import("../plugins/SkillsSection")).default },

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useId, useRef, useState, type Ref } from "react";
 import {
   POOL_HARNESSES,
   type AccountPool,
@@ -6,6 +6,7 @@ import {
   type PoolHarness,
 } from "@matrix-os/contracts/ai-accounts";
 import { useProviderPoolObservations, useProviderSnapshot } from "./provider-observations.js";
+import { AccountPoolTargetContext } from "./account-pool-navigation.js";
 import { AccountsOverview } from "./AccountsOverview.js";
 import { InfoTip } from "../studio/primitives/InfoTip.js";
 import { Button } from "../Button.js";
@@ -115,13 +116,19 @@ type PoolCardProps = {
 };
 
 export function AccountPoolCard(props: PoolCardProps) {
-  const [harness, setHarness] = useState<PoolHarness>("claude");
-  return <HarnessAccountPool key={harness} {...props} harness={harness} setHarness={setHarness} />;
+  const target = useContext(AccountPoolTargetContext);
+  const [harness, setHarness] = useState<PoolHarness>(target ?? "claude");
+  const picker = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (target) picker.current?.focus();
+  }, [target]);
+  return <HarnessAccountPool key={harness} {...props} harness={harness} setHarness={setHarness} picker={picker} />;
 }
 
-function HarnessAccountPool({ client, observations, midTaskSwitchAvailable = false, harness, setHarness }: PoolCardProps & {
+function HarnessAccountPool({ client, observations, midTaskSwitchAvailable = false, harness, setHarness, picker }: PoolCardProps & {
   harness: PoolHarness;
   setHarness(harness: PoolHarness): void;
+  picker: Ref<HTMLButtonElement>;
 }) {
   const liveObservations = useProviderPoolObservations();
   const provider = useProviderSnapshot();
@@ -276,7 +283,7 @@ function HarnessAccountPool({ client, observations, midTaskSwitchAvailable = fal
           {/* Orchestrator 34.11: Figma's "Account pool · Claude"; the harness name is a compact picker, not a tab row. */}
           <h3>Account pool ·{" "}
             <Menu label="Harness" align="start" trigger={
-              <button type="button" className="mx-pool__harness-picker" aria-label={`Harness: ${HARNESS_LABELS[harness]}`}>
+              <button ref={picker} type="button" className="mx-pool__harness-picker" aria-label={`Harness: ${HARNESS_LABELS[harness]}`}>
                 {HARNESS_LABELS[harness]}<ChevronDown aria-hidden size={14} strokeWidth={1.75} />
               </button>
             } sections={[{ id: "harness", items: POOL_HARNESSES.map((id) => ({

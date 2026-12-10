@@ -24,7 +24,7 @@ afterEach(() => { vi.useRealTimers(); });
 
 describe("terminal limits studio module", () => {
   it("is one composer entry", () => {
-    expect(STUDIO_V2_MODULES.filter((module) => module.id === "herdr-parity-terminal-limits")).toHaveLength(1);
+    expect(STUDIO_V2_MODULES.filter((module) => module.id === "herdr-parity")).toHaveLength(1);
   });
 
   it("does nothing with MATRIX_TERMINAL_SCREEN_DETECTION off", async () => {

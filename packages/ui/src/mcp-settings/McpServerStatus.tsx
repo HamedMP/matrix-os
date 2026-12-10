@@ -20,7 +20,8 @@ export interface McpServerStatusProps {
   onRetry(serverId: string): Promise<McpServerSummary>;
   /** Figma 3g.19 failure-card actions, shown only when the host can do them. */
   onEditConfig?(serverId: string): void;
-  onTurnOff?(serverId: string): void;
+  /** Resolves once the server is off (the host refreshes the list); a rejection shows an error on the card. */
+  onTurnOff?(serverId: string): Promise<void>;
   /** The built-in servers with their switches (WS-2); without it the card shows matrix-core alone. */
   builtins?: McpBuiltinsControl;
 }
@@ -112,9 +113,24 @@ function ServerRow({ server }: { server: McpServerSummary }) {
 /** Figma 3g.19 failed server: its own red-bordered card. */
 function FailureCard({ server, lines, retrying, retryError, onRetry, onEditConfig, onTurnOff }: {
   server: McpServerSummary; lines: string[]; retrying: boolean; retryError: string | null; onRetry(): void;
-  onEditConfig?: () => void; onTurnOff?: () => void;
+  onEditConfig?: () => void; onTurnOff?: () => Promise<void>;
 }) {
   const [copied, setCopied] = useState(false);
+  const [turningOff, setTurningOff] = useState(false);
+  const [turnOffFailed, setTurnOffFailed] = useState(false);
+  const turnOff = async () => {
+    if (!onTurnOff) return;
+    setTurningOff(true);
+    setTurnOffFailed(false);
+    try {
+      await onTurnOff();
+    } catch (failure: unknown) {
+      console.warn("[mcp-status] turn off failed", failure instanceof Error ? failure.name : "UnknownError");
+      setTurnOffFailed(true);
+    } finally {
+      setTurningOff(false);
+    }
+  };
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(lines.join("\n"));
@@ -126,8 +142,8 @@ function FailureCard({ server, lines, retrying, retryError, onRetry, onEditConfi
   // A server that crashed or can't be reached "stopped" (Failed); others keep their own state (e.g. Sign-in expired).
   const label = describeMcpServer(server).label;
   const stopped = label === "Unavailable";
-  // WS-2 diagnostics (includeDiagnostics): attempts is optional until the gateway reports it.
-  const attempts = (server as McpServerSummary & { attempts?: number }).attempts;
+  // WS-2 diagnostics (includeDiagnostics: true): optional, absent from older gateways.
+  const { attempts } = server;
   const tries = typeof attempts === "number" && attempts > 0 ? ` after ${attempts} ${attempts === 1 ? "try" : "tries"}` : "";
   const title = stopped ? `${server.name} stopped${tries}` : `${server.name} · ${label}`;
   return (
@@ -146,6 +162,7 @@ function FailureCard({ server, lines, retrying, retryError, onRetry, onEditConfi
         </pre>
       ) : null}
       {retryError ? <p role="alert" className="mx-mcp-failure__error">{retryError}</p> : null}
+      {turnOffFailed ? <p role="alert" className="mx-mcp-failure__error">Couldn't turn it off. Try again.</p> : null}
       <div className="mx-mcp-failure__actions">
         {canRetry(server) ? (
           <Button tone="studio" variant="primary" size="sm" onClick={onRetry} disabled={retrying} aria-label={MCP_RETRY_LABEL}>
@@ -159,7 +176,8 @@ function FailureCard({ server, lines, retrying, retryError, onRetry, onEditConfi
           </Button>
         ) : null}
         {onTurnOff ? (
-          <Button tone="studio" variant="ghost" size="sm" className="mx-mcp-failure__off" onClick={onTurnOff}><Power aria-hidden />Turn off</Button>
+          <Button tone="studio" variant="ghost" size="sm" className="mx-mcp-failure__off" disabled={turningOff}
+            onClick={() => { void turnOff(); }}><Power aria-hidden />Turn off</Button>
         ) : null}
       </div>
     </section>

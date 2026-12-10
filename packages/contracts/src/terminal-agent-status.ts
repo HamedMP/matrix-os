@@ -524,3 +524,31 @@ export function agentWireFactsFromHc(raw: unknown, options: { observedAtMs: numb
     observedAtMs: options.observedAtMs,
   };
 }
+
+/**
+ * Herdr import, phase 1 (spec 2772 herdr-import.md): the owner's own Herdr sessions, read
+ * only. Herdr's grouping comes from its labels; text is bounded and cleaned on the computer.
+ */
+const HerdrGroupSchema = z.strictObject({ id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), name: Text(120).nullable() });
+export const HerdrImportTerminalSchema = z.strictObject({
+  address: z.string().regex(/^t[0-9a-z]{1,10}$/),
+  name: Text(120).nullable(),
+  title: Text(120).nullable(),
+  space: HerdrGroupSchema.nullable(),
+  tab: HerdrGroupSchema.nullable(),
+  /** Relative to the owner's home directory; null outside it. */
+  cwd: Text(1_024).nullable(),
+  createdAtMs: Millis.nullable(),
+  /** Already adopted by Matrix (`matrix.owner=matrix`). */
+  adopted: z.boolean(),
+  facts: TerminalAgentWireFactsSchema,
+});
+export const HerdrImportSessionSchema = z.strictObject({
+  session: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/),
+  status: z.enum(["ready", "unavailable"]),
+  terminals: z.array(HerdrImportTerminalSchema).max(512),
+  truncated: z.literal(true).optional(),
+});
+export const HerdrImportListSchema = z.array(HerdrImportSessionSchema).max(16);
+export type HerdrImportTerminal = z.infer<typeof HerdrImportTerminalSchema>;
+export type HerdrImportSession = z.infer<typeof HerdrImportSessionSchema>;

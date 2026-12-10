@@ -1,10 +1,10 @@
 import { Hono } from "hono";
-import { Kysely } from "kysely";
-import { KyselyPGlite } from "kysely-pglite";
+import { sql, type Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AccountPoolRepository } from "../../../packages/gateway/src/ai-accounts/repository.js";
-import { SwitchEventRepository, createAccountSwitcher } from "../../../packages/gateway/src/ai-accounts/switch-events.js";
+import { SwitchEventRepository, createAccountSwitcher, createSwitchRoutes } from "../../../packages/gateway/src/ai-accounts/switch-events.js";
 import { ExhaustedPromptRepository, createExhaustedRoutes, sweepDueResets } from "../../../packages/gateway/src/ai-accounts/exhausted.js";
+import { createAccountTestDatabase } from "./database-fixture.js";
 
 // Spec 2792 LC-19 / E5 (Figma 5.6b), real SQL via PGlite. User outcome: when
 // every account is out, the owner is asked once per session how to go on,
@@ -13,12 +13,12 @@ import { ExhaustedPromptRepository, createExhaustedRoutes, sweepDueResets } from
 // AI credit offered without a balance, a resume before the reset or twice,
 // a lost wait when the session port is not there yet.
 let db: Kysely<any>;
+let closeDb: (() => Promise<void>) | undefined;
 let pool: AccountPoolRepository;
 let events: SwitchEventRepository;
 let prompts: ExhaustedPromptRepository;
 beforeEach(async () => {
-  const pglite = await KyselyPGlite.create();
-  db = new Kysely<any>({ dialect: pglite.dialect });
+  ({ db, close: closeDb } = await createAccountTestDatabase());
   pool = new AccountPoolRepository(db);
   events = new SwitchEventRepository(db);
   prompts = new ExhaustedPromptRepository(db);
@@ -30,9 +30,10 @@ beforeEach(async () => {
     members: [{ accountRef: "max", label: "Ava Max", provider: "anthropic", kind: "personal_subscription", enabled: true }],
   });
 });
-afterEach(async () => { await db.destroy(); });
+afterEach(async () => { const close = closeDb; closeDb = undefined; await close?.(); });
 
 const RESET = "2026-12-08T08:00:00.000Z";
+const SCREEN_SESSION = "terminal:tws_11111111111111111111111111111111:tt_22222222222222222222222222222222";
 const signal = async (limitEventId: string, sessionRef = "session/abc") => ({
   sessionRef, harness: "claude" as const, memberId: (await pool.get("claude")).members[0]!.id,
   limitEventId, window: "5h" as const, resetsAt: RESET, model: "claude-opus-5", observedAt: "2026-12-08T03:00:00.000Z",
@@ -52,6 +53,43 @@ function routes(credit: number | null = null) {
 }
 
 describe("no accounts left (5.6b)", () => {
+  it("keeps an unverified terminal limit in the terminal without a global prompt or offer", async () => {
+    const port = switcher();
+    const execute = vi.fn(async () => true);
+    const observed = { ...await signal("a1000000-0000-4000-8000-000000000001", SCREEN_SESSION), memberId: null, model: "unknown" };
+    const result = await port.onLimitSignal(observed, execute);
+    expect(await port.onLimitSignal(observed)).toMatchObject({ id: result.id, outcome: "asked", toMemberId: null });
+    expect(execute).not.toHaveBeenCalled();
+    expect(await port.getResumeOffer(result.id)).toBeNull();
+    expect(await (await routes().request("/api/ai/accounts/exhausted")).json()).toEqual({ prompts: [] });
+    const app = new Hono();
+    app.route("/", createSwitchRoutes({ events: async () => events, runtimeOwnerId: "owner", getOwnerId: () => "owner", env: { MATRIX_FLAGS: "all" } }));
+    expect(await (await app.request("/api/ai/accounts/switches")).json()).toEqual({ events: [] });
+    expect(await events.recent()).toHaveLength(1);
+  });
+
+  it("ignores legacy passive prompts and lets a later verified limit offer a choice", async () => {
+    const old = await events.record({ sessionRef: SCREEN_SESSION, harness: "claude", fromMemberId: null,
+      toMemberId: null, toLabel: null, model: "unknown", outcome: "exhausted", resetsAt: RESET,
+      limitEventId: "a1000000-0000-4000-8000-000000000002", decidedAt: "2026-12-08T03:00:00.000Z" });
+    // Reproduce a row persisted by the pre-fix producer without using the new admission path.
+    await sql`INSERT INTO ai_account_exhausted_prompts(session_ref, event_id, harness, resets_at, created_at)
+      VALUES (${SCREEN_SESSION}, ${old.id}, ${old.harness}, ${RESET}, ${old.decidedAt})`.execute(db);
+    const app = routes();
+    expect(await (await app.request("/api/ai/accounts/exhausted")).json()).toEqual({ prompts: [] });
+    const choose = await app.request(`/api/ai/accounts/exhausted/${old.id}/choice`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ choice: "wait" }),
+    });
+    expect(choose.status).toBe(404);
+    await sql`UPDATE ai_account_exhausted_prompts SET choice = 'wait' WHERE event_id = ${old.id}`.execute(db);
+    const continueSession = vi.fn(async () => true);
+    expect(await sweepDueResets({ prompts, control: () => ({ continueSession }), now: new Date(RESET) })).toBe(0);
+    expect(continueSession).not.toHaveBeenCalled();
+    const verified = await switcher().onLimitSignal(await signal("a1000000-0000-4000-8000-000000000003", SCREEN_SESSION));
+    expect(verified.outcome).toBe("exhausted");
+    expect(await prompts.pending()).toEqual([expect.objectContaining({ eventId: verified.id })]);
+  });
+
   it("asks once per session, even across later limits", async () => {
     const s = switcher();
     expect((await s.onLimitSignal(await signal("11111111-1111-4111-8111-111111111111"))).outcome).toBe("exhausted");

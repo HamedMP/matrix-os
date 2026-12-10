@@ -3,7 +3,7 @@
 import { useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { TERMINAL_INPUT_EVENT, type TerminalInputEventDetail } from "./terminal-input-event";
-import { ContextMenu, isMacPlatform, presenceActivity, StudioPaneHeader, terminalPaneMenuSections, webTerminalPaneMenuKeys } from "@matrix-os/ui/studio";
+import { ContextMenu, isMacPlatform, presenceActivity, presencePaneAction, StudioPaneHeader, terminalPaneMenuSections, webTerminalPaneMenuKeys } from "@matrix-os/ui/studio";
 import { dispatchTerminalPaneAction } from "./terminal-pane-actions";
 import { PaneControlsHostContext, StudioPaneChromeContext, type StudioPaneChrome } from "./studio-pane-chrome";
 import { TerminalPane } from "./TerminalPane";
@@ -191,6 +191,7 @@ function StudioPaneFrame({ chrome, paneId, sessionId, cwd, focused, split, child
         renameRequest={renameRequest}
         onClose={split ? () => dispatchTerminalPaneAction(paneId, { type: "close" }) : undefined}
         agent={presence?.agent} status={presence && (presence.agent || presence.status !== "idle") ? presence.status : undefined} activity={presenceActivity(presence)}
+        action={presencePaneAction(presence)}
       />
       {sessionId ? chrome.paneOverlay?.(sessionId, paneId, chrome.windowId) : null}
       <PaneControlsHostContext.Provider value={controlsHost}>

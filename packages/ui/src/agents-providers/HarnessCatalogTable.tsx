@@ -1,9 +1,8 @@
 import { Fragment, useId, useState, type ReactNode } from "react";
 import type { ProviderHarnessKind } from "@matrix-os/contracts";
 import { HarnessIcon } from "./AgentRow.js";
-import { Loader2 } from "lucide-react";
 import { Button } from "../Button.js";
-import { Pill } from "../studio/primitives/Pill.js";
+import { HarnessStatusPill } from "./HarnessStatusPill.js";
 import { AgentMark } from "../studio/primitives/AgentMark.js";
 import type { AgentMarkKind } from "../studio/primitives/primitive-model.js";
 
@@ -21,17 +20,6 @@ export interface HarnessCatalogRow {
 const MAX_PATH = 512;
 
 /** Figma 93.7 status tones: Ready green, Sign in orange, Discovering working with a spinner, the rest neutral. */
-function StatusPill({ status }: { status: string }) {
-  const key = status.toLowerCase();
-  const tone = key === "ready" ? "done" : key === "sign in" ? "needs-you" : key === "discovering" || key === "checking" ? "working" : "neutral";
-  return (
-    <Pill tone={tone}>
-      {tone === "working" ? <Loader2 className="matrix-ap-catalog__spinner" aria-hidden size={11} strokeWidth={2} /> : null}
-      {status}
-    </Pill>
-  );
-}
-
 function found(row: HarnessCatalogRow): ReactNode {
   const { discovery } = row;
   if (discovery.state === "checking") return <span className="matrix-ap-catalog__muted">Checking…</span>;
@@ -87,7 +75,7 @@ export function HarnessCatalogTable({ rows, onSetPath, onRefresh, refreshing = f
                     {missing && onSetPath ? (
                       <Button tone="studio" size="sm" variant="outline" aria-label={`Set path for ${row.name}`} aria-expanded={open}
                         onClick={() => { setEditing(open ? null : row.id); setDraft(""); }}>Set path</Button>
-                    ) : <StatusPill status={row.status} />}
+                    ) : <HarnessStatusPill status={row.status} />}
                   </td>
                 </tr>
                 {open && onSetPath ? (

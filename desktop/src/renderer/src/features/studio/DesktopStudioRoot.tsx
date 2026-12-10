@@ -2,7 +2,7 @@ import { StudioUpdateButton } from "../updates/StudioUpdateButton";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSessionTree, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
-  ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
+  ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   StudioPageBackContext, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
   masterChatTabViews,
   useSidebarCollapsed,
@@ -19,7 +19,7 @@ import { useRuntimeComputers } from "../../stores/runtime-computers";
 import { openStudioNewProject } from "../board/studio-new-project-target";
 import { useShellSessions } from "../../stores/shell-sessions";
 import { useStudioTerminalKeys } from "./use-studio-terminal-keys";
-import { registerTerminalRowMenu, setTerminalRowMenuComputer } from "./terminal-row-menu";
+import { registerTerminalRowMenu, setTerminalRowMenuComputer, setTerminalRowMenuPresence } from "./terminal-row-menu";
 import { presenceBadge, terminalPresence } from "./terminal-presence";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
@@ -242,6 +242,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // Herdr presence per terminal tab: agent mark + status on the tab, and in its pane header.
   const eventTabs = useTerminalAgentEvents((state) => state.tabs);
   const presenceOf = useCallback((sessionName: string | undefined) => terminalPresence(sessionName, data.namedSessions, localFacts, eventTabs), [data.namedSessions, localFacts, eventTabs]);
+  // The row menu's "Choose another account" reads the same live presence as the tabs and pane headers.
+  useEffect(() => { setTerminalRowMenuPresence(presenceOf); }, [presenceOf]);
   const tabViews = useMemo(
     // A tab showing a master chat reads "Matrix · <scope>" with the globe (5.1).
     () => masterChatTabViews(desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection, identity: identities.get(computerId) }, localComputers, (id) => identities.get(id), (tab) => {
@@ -267,7 +269,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const activeTabEntry = tabs.find((t) => t.id === activeTabId);
   // D68: a tab whose surface declares a home rail (Discover → Team) selects it on activation.
   const activeRail = tabSurfaceMeta(activeTabEntry?.kind === "studio" ? activeTabEntry.studioRef ?? null : null).railId;
-  useFollowTabRail(activeTabId, activeRail, railPane.select, (id) => !railCustomize?.prefs.hidden.includes(id));
+  // A home rail that is not on the rail (Tasks) lights More until the owner picks another rail item (3e.5).
+  const homeRailOffRail = useFollowTabRail(activeTabId, activeRail, railPane.select, useRailItemOnRail(isFlagOn, railCustomize?.prefs), railPane.activeId);
   // The right panel follows the active tab's own computer and project (D22, Tests & CI 3h.3); project folders
   // are known for the connected computer only, so another computer's tab resolves no folder rather than A's.
   const scope = desktopTabScope(activeTabEntry, computerId);
@@ -276,7 +279,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     () => rightPanelContextFor({ computerId: scope.computerId, projectId: scope.projectId, activeTab: scope.activeTab }, projectPathOf, (id, path, at) => studioHost.host.openFile?.(id, path, at)),
     [scope.computerId, scope.projectId, scope.activeTab, projectPathOf],
   );
-  useEffect(() => { setActiveContext({ computerId: scope.computerId, projectId: scope.projectId, tabId: activeTabId }); }, [scope.computerId, scope.projectId, activeTabId]);
+  // The active context carries the active tab's project too (the right panel's identity), for L7.1 New folder (WS-9).
+  const activeProject = panelContext.project ?? null;
+  useEffect(() => { setActiveContext({ computerId: scope.computerId, projectId: scope.projectId, tabId: activeTabId, project: activeProject }); }, [scope.computerId, scope.projectId, activeTabId, activeProject]);
   const health = fleetHealth(computers.map((c) => ({ id: c.id, label: c.label, connection: c.connection })), status === "signed-in");
 
   const openRow = (row: SidebarRow) => {
@@ -357,7 +362,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                     const pane = presenceOf(terminal);
                     const session = data.namedSessions.find((candidate) => candidate.name === terminal);
                     const view = tabViews.find((candidate) => candidate.id === tab.id);
-                    return { title: session?.title || session?.name || "Terminal", cwd: session?.cwd, computer: view?.computer, program: pane?.program, agent: pane?.agent, status: pane?.status, activity: pane?.activity };
+                    return { title: session?.title || session?.name || "Terminal", cwd: session?.cwd, computer: view?.computer, program: pane?.program, agent: pane?.agent, status: pane?.status, activity: pane?.activity, kind: pane?.kind };
                   }}
                   title={data.namedSessions.find((session) => session.name === tab.sessionName)?.title || tab.title}
                   renameRequest={terminalKeys.tabId === tab.id ? terminalKeys.rename : undefined}
@@ -402,7 +407,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })}
           />
         )}
-        rail={<Rail activeId={settingsActive ? "settings" : pageActive && activeRail ? activeRail : railPane.activeId} isFlagOn={isFlagOn} onSelect={(id) => {
+        rail={<Rail activeId={settingsActive ? "settings" : pageActive && activeRail ? activeRail : homeRailOffRail ?? railPane.activeId} isFlagOn={isFlagOn} onSelect={(id) => {
           // Another rail item leaves a full page (4.3) for the tabs, so its sidebar pane is visible.
           const leavePage = pageActive && id !== activeRail && id !== "apps" && id !== "settings" && id !== "files";
           railPane.select(id);

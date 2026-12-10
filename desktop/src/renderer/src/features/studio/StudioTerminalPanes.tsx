@@ -8,7 +8,7 @@ import {
 } from "@matrix-os/ui/terminal-pane-tree";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
-import { ContextMenu, StudioPaneHeader, terminalPaneMenuSections } from "@matrix-os/ui/studio";
+import { ContextMenu, presencePaneAction, StudioPaneHeader, terminalPaneMenuSections } from "@matrix-os/ui/studio";
 import { EndTerminalConfirm } from "./EndTerminalDialog";
 import { StudioPaneDescribeContext } from "./studio-pane-context";
 import TerminalView from "../terminal/TerminalView";
@@ -290,6 +290,7 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
               const pane = describe(leaf.terminal);
               return (
                 <StudioPaneHeader title={pane.title} path={pane.cwd} computer={pane.computer} agent={pane.agent} activity={pane.activity}
+                  action={presencePaneAction(pane.status ? { agent: pane.agent ?? null, status: pane.status, kind: pane.kind } : null)}
                   status={pane.agent || (pane.status && pane.status !== "idle") ? pane.status : undefined} focused={focused}
                   controlsRef={paneHostRef(leaf.terminal)} onClose={() => onPaneAction(leaf.terminal, { type: "close" })} />
               );

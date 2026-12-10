@@ -2,6 +2,7 @@ import { Fragment, useId, type ComponentProps, type ReactNode } from "react";
 import type { ProviderSettingsSnapshot } from "@matrix-os/contracts";
 import { AgentRow, HarnessIcon } from "./AgentRow.js";
 import { ProviderAccordion } from "./ProviderAccordion.js";
+import { HarnessStatusPill } from "./HarnessStatusPill.js";
 
 export type HarnessRow = ComponentProps<typeof AgentRow> & { paidThrough?: string; loginHere?: string; signIn?: boolean; model?: string; modelProvider?: string; unavailable?: boolean; disabledRoute?: boolean };
 
@@ -41,7 +42,7 @@ export function StudioRoutesTable({ rows, actions, checking }: { rows: TableRow[
               <td id={`${details}-model`}><span className="matrix-ap-route-model" title={[row.model, row.modelProvider].filter(Boolean).join(" · ") || undefined}><span>{row.model ?? "—"}</span><small>{row.modelProvider}</small></span>{row.unavailable && <small>Route unavailable</small>}</td>
               <td id={`${details}-status`}>{row.signIn && row.onToggle && !row.expanded
                 ? <button type="button" className="matrix-ap-signin-here" aria-label={`Sign in to ${row.name} here`} onClick={row.onToggle}>Sign in here</button>
-                : <span className="matrix-ap-status-chip" data-state={row.status.toLowerCase().replaceAll(" ", "-")}><i aria-hidden="true" />{row.status}</span>}{row.disabledRoute && <small>Disabled</small>}</td>
+                : <HarnessStatusPill status={row.status} />}{row.disabledRoute && <small>Disabled</small>}</td>
             </tr>
             <tr className="matrix-ap-route-editor" aria-hidden={!row.expanded}><td colSpan={4}><ProviderAccordion id={details} expanded={row.expanded}>{row.children}</ProviderAccordion></td></tr>
           </Fragment>;

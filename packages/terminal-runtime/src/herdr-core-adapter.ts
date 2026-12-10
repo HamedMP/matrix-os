@@ -10,7 +10,7 @@ import { createConnection } from "node:net";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { z } from "zod/v4";
-import { agentWireFactsFromHc, type TerminalAgentWireFacts } from "@matrix-os/contracts/terminal-agent-status";
+import { agentWireFactsFromHc, identifyAgent, type TerminalAgentWireFacts } from "@matrix-os/contracts/terminal-agent-status";
 import { createAgentScreenFallback, type ScreenFallbackCandidate } from "./agent-detection/screen-fallback.js";
 import { createAgentLimitWatch, type AgentLimitCandidate } from "./agent-detection/limit-watch.js";
 
@@ -593,7 +593,12 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
           title: typeof record.title === "string" ? record.title : "",
           reported: record.reported === true,
         });
-        limitCandidates.push({ address: terminal.address, agent: wire.foreground?.agent ?? null, working: wire.report?.state === "working" });
+        // A command launch runs under the exit recorder's `sh`, so the agent's own report may be all that names it.
+        limitCandidates.push({
+          address: terminal.address,
+          agent: wire.foreground?.agent ?? identifyAgent(wire.report?.app),
+          working: wire.report?.state === "working",
+        });
         limitWires.set(terminal.address, wire);
       }
       // S4: Herdr's screen manifests only for agents that never reported 7501, bounded reads.

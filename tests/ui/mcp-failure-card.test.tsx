@@ -81,12 +81,12 @@ describe("MCP status and failure card (A5)", () => {
 // back and says so. The failure title counts attempts when the gateway reports them.
 // Faults: a toggle that keeps its optimistic state after a failed save; an unavailable server offered as switchable.
 describe("Built-in MCP servers and diagnostics (3g.19)", () => {
-  const builtin = (id: string, over: Partial<McpBuiltin> = {}): McpBuiltin => ({
+  const builtin = (id: McpBuiltin["id"], over: Partial<McpBuiltin> = {}): McpBuiltin => ({
     id, name: id, description: `${id} tools`, enabled: true, toolCount: 5, status: "ready", ...over,
   });
 
   it("lists the built-ins with switches and saves an idempotent set", async () => {
-    const onToggle = vi.fn(async (id: string, enabled: boolean) => builtin(id, { enabled, status: enabled ? "ready" : "disabled" }));
+    const onToggle = vi.fn(async (id: McpBuiltin["id"], enabled: boolean) => builtin(id, { enabled, status: enabled ? "ready" : "disabled" }));
     render(<McpServerStatus coreToolCount={19} servers={[]} onRetry={vi.fn()} builtins={{
       items: [builtin("matrix-core", { toolCount: 19 }), builtin("matrix-browser"), builtin("matrix-memory", { status: "unavailable", toolCount: null, enabled: false })],
       onToggle,
@@ -109,6 +109,16 @@ describe("Built-in MCP servers and diagnostics (3g.19)", () => {
     fireEvent.click(screen.getByRole("switch", { name: "matrix-agents" }));
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Couldn't save. Try again.");
     expect(screen.getByRole("switch", { name: "matrix-agents" }).getAttribute("aria-checked")).toBe("true");
+  });
+
+  // Fault: Turn off fails (stale revision, offline) and the card looks as if nothing was asked.
+  it("says so when Turn off doesn't go through, and keeps the button usable", async () => {
+    const onTurnOff = vi.fn(async () => { throw new Error("down"); });
+    render(<McpServerStatus coreToolCount={19} onRetry={vi.fn()} onTurnOff={onTurnOff}
+      servers={[server({ id: "pg", name: "postgres", status: "unavailable", toolCount: null, reason: "unreachable" })]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn't turn it off. Try again.");
+    expect(screen.getByRole("button", { name: "Turn off" }).hasAttribute("disabled")).toBe(false);
   });
 
   it("counts attempts in the failure title when the gateway reports them", () => {

@@ -102,6 +102,9 @@ export interface MissionControlAppProps {
   /** Host actions for the empty Board's New chat / New terminal (85.13); omitted, the buttons stay hidden. */
   onNewChat?: () => void;
   onNewTerminal?: () => void;
+  /** The picked program, when the host keeps it (so its tab badge and subtitle count what the Board shows); omitted, the app keeps its own. */
+  programId?: string;
+  onProgram?: (programId: string) => void;
 }
 
 /**
@@ -114,12 +117,14 @@ function goalCreator(client: AgentsMissionClient): ((input: NewGoalInput) => Pro
   return typeof client.goals.create === "function" ? (input) => client.goals.create(input) : null;
 }
 
-export function MissionControlApp({ client, initialAgent = null, initialTab = "board", onOpenRules, now, chrome = "page", onNewChat, onNewTerminal }: MissionControlAppProps) {
+export function MissionControlApp({ client, initialAgent = null, initialTab = "board", onOpenRules, now, chrome = "page", onNewChat, onNewTerminal, programId: hostProgram, onProgram }: MissionControlAppProps) {
   const boardOnly = chrome === "board";
   const [agent, setAgent] = useState<string | null>(initialAgent);
   const [pageTab, setTab] = useState<MissionTab>(boardOnly ? "board" : initialTab);
   const tab: MissionTab = boardOnly ? "board" : pageTab;
-  const [programId, setProgramId] = useState<string | undefined>(undefined);
+  const [ownProgram, setOwnProgram] = useState<string | undefined>(undefined);
+  const programId = onProgram ? hostProgram : ownProgram;
+  const setProgramId = onProgram ?? setOwnProgram;
   const [drawer, setDrawer] = useState<Drawer>(null);
   const [moving, setMoving] = useState<string[] | null>(null);
   const [jobRequest, setJobRequest] = useState<{ goalId: string; jobLabel: string } | null>(null);

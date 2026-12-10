@@ -9,7 +9,7 @@ import { useWebStudioV2Chat } from "@/components/chat/use-web-studio-v2-chat";
 import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingWidgetHost";
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSessionTree, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
-  StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
+  StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, useStudioChordKeys, useTerminalNavigationKeys, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
   masterChatTabViews, withoutMasterChats,
   useSidebarCollapsed,
@@ -74,7 +74,8 @@ export interface WebStudioProps extends WebStudioStartupProps {
 export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup }: WebStudioProps) {
   const shellFlagLookup = useShellFlagLookup();
   useStudioBrowserRuns(); // WS-9 agent browser use: Studio's Watch / Settings / run-window routes while mounted
-  const { settingsOpen, settingsDefaultSection, settingsSectionExplicit, settingsNavigationRequestId, setSettingsOpen, openSettings } = useSettingsNavigation();
+  const { settingsOpen, settingsDefaultSection, settingsSectionExplicit, settingsNavigationRequestId,
+    settingsOptions, consumeSettingsOptions, setSettingsOpen, openSettings } = useSettingsNavigation();
   const windows = useWindowManager((s) => s.windows);
   const focusedWindowId = useWindowManager((s) => s.focusedWindowId);
   const layout = useWebStudioShell((s) => s.layout);
@@ -116,7 +117,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // Figma L10.2: right-click a terminal row (Open, Rename, Stop agent, Delete), with live status.
   // Handed over before the sidebar renders: the menu's items read it while building, and polling returns equal data
   // (no re-render), so an effect would leave the first open with an empty menu.
-  useMemo(() => setWebTerminalRowMenuState(COMPUTER_ID, liveSessions, terminals.refresh, (name) => gatewayTerminalPresence(name, eventTabs, Date.now())?.agent ?? null), [liveSessions, terminals.refresh, eventTabs]);
+  useMemo(() => setWebTerminalRowMenuState(COMPUTER_ID, liveSessions, terminals.refresh,
+    (name) => gatewayTerminalPresence(name, eventTabs, Date.now())?.agent ?? null,
+    (name) => gatewayTerminalPresence(name, eventTabs, Date.now())), [liveSessions, terminals.refresh, eventTabs]);
   const computer = useMemo(() => webStudioComputer({ id: COMPUTER_ID, label: COMPUTER_LABEL, connected, sessions: liveSessions, projects: terminals.projects, now: Date.now() }), [connected, liveSessions, terminals.projects]);
   // Paired matrix-node machines (spec 2798, Figma 87.x) follow this computer.
   const nodeComputers = useComputeNodeComputers({ enabled: shellFlagLookup(COMPUTE_NODES_FLAG) });
@@ -189,12 +192,12 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     if (focusedWindowId || !activeId || windows.some((w) => !w.minimized)) return;
     useWindowManager.getState().restoreAndFocusWindow(activeId);
   }, [activeId, focusedWindowId, windows]);
-  useEffect(() => { setActiveContext({ computerId: COMPUTER_ID, projectId: null, tabId: activeId }); }, [activeId]);
   const activeWindow = windows.find((w) => w.id === activeId);
   // D68: a tab whose surface declares a home rail (Discover → Team) selects it on activation.
   const activeMeta = tabSurfaceMeta(activeWindow ? webWindowRef(activeWindow.path, COMPUTER_ID) : null);
   const activeRail = activeMeta.railId;
-  useFollowTabRail(activeId, activeRail, railPane.select, (id) => !railCustomize?.prefs.hidden.includes(id));
+  // A home rail that is not on the rail (Tasks) lights More until the owner picks another rail item (3e.5).
+  const homeRailOffRail = useFollowTabRail(activeId, activeRail, railPane.select, useRailItemOnRail(shellFlagLookup, railCustomize?.prefs), railPane.activeId);
   // Leaving a rail-bound tab (Apps) for a tab with no rail hands the sidebar back to Studio, unless the owner
   // has since picked another rail.
   const leftRail = useRef<string | null>(null);
@@ -235,7 +238,15 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     () => (panelScope ? rightPanelContextFor(panelScope, projectPathOf, (id, path, at) => studioHost.host.openFile?.(id, path, at)) : null),
     [panelScope, projectPathOf],
   );
-  const health = fleetHealth([{ id: COMPUTER_ID, label: COMPUTER_LABEL, connection: chip.connection }], true);
+  // The active context carries the active tab's project too (the right panel's identity), for actions outside the
+  // panel such as L7.1 New folder (WS-9).
+  const activeProject = panelContext?.project ?? null;
+  useEffect(() => { setActiveContext({ computerId: COMPUTER_ID, projectId: null, tabId: activeId, project: activeProject }); }, [activeId, activeProject]);
+  // The status bar counts the computers the sidebar lists: this one plus any paired machine (receipt ws3-51).
+  const health = fleetHealth([
+    { id: COMPUTER_ID, label: COMPUTER_LABEL, connection: chip.connection },
+    ...nodeComputers.map((node) => ({ id: node.id, label: node.label, connection: node.connection })),
+  ], true);
 
   // Opening or activating a tab here leaves Settings. A focus change alone does not: window focus syncs
   // from the owner's other devices, and Settings must not close under them.
@@ -290,11 +301,11 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       usePreviewWindow.getState().openFile(path, { authority, mode: "source", focus: true });
       open("Preview", "__preview-window__");
     },
-    openSettings(pageId) {
+    openSettings(pageId, options) {
       // A named page opens that page (Studio ids, as on Electron; e.g. 'runtime' is Web's Computers). Unknown or
       // absent ids open Settings generically.
       const section = pageId ? settingsSectionForPage(pageId) : null;
-      if (section && isSettingsSectionId(section)) openSettings(section);
+      if (section && isSettingsSectionId(section)) openSettings(section, options);
       else openSettings();
     },
     openRightPanel(tab) {
@@ -423,7 +434,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         sidebarCollapsed={layout.sidebarCollapsed || pageActive}
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
         titlebar={<Titlebar signedIn agentSlot={<ShellRabbitMark part="talk" />} brand={viewMenu} sidebarCollapsed={layout.sidebarCollapsed} onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })} />}
-        rail={<Rail activeId={settingsTakeover ? "settings" : pageActive && activeRail ? activeRail : railPane.activeId} isFlagOn={shellFlagLookup} onSelect={(id) => {
+        rail={<Rail activeId={settingsTakeover ? "settings" : pageActive && activeRail ? activeRail : homeRailOffRail ?? railPane.activeId} isFlagOn={shellFlagLookup} onSelect={(id) => {
           // Another rail item leaves a full page (4.3) for the tabs, so its sidebar pane is visible.
           if (pageActive && id !== activeRail && id !== "apps" && id !== "settings" && id !== "files") leavePage();
           railPane.select(id);
@@ -508,6 +519,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         defaultSection={settingsDefaultSection}
         sectionExplicit={settingsSectionExplicit}
         navigationRequestId={settingsNavigationRequestId}
+        navigationOptions={settingsOptions}
+        consumeNavigationOptions={consumeSettingsOptions}
         studioSlots={settingsTakeover ? studioSlots : undefined}
         onOpenAgentTerminal={(action) => { setSettingsOpen(false); integration.openSetupTerminal(action); }}
         onOpenProviderTerminalSession={(sessionId, target?: { gateway: string }) => { setSettingsOpen(false); integration.openExistingProviderTerminal(sessionId, target); }}

@@ -1,6 +1,7 @@
 "use client";
 
 import { registerSettingsPage, settingsPages, type SettingsHostContext, type SettingsPage } from "@matrix-os/ui/settings";
+import { AccountPoolNavigationContext, type AccountPoolNavigationRequest } from "@matrix-os/ui/ai-accounts";
 import {
   Bell,
   CableIcon,
@@ -26,6 +27,7 @@ import type { OpenSettingsTerminal } from "@/lib/provider-settings-identity";
 export interface ShellSettingsContext {
   open: boolean;
   mobile: boolean;
+  poolRequest?: AccountPoolNavigationRequest | null;
   billingActive: boolean | null;
   billingMode: "settings" | "provisioning" | "device-setup" | "add-computer";
   onBillingCheckoutIntent?: (selection: ComputerSetupSelection) => boolean | void;
@@ -54,7 +56,9 @@ const PAGES: SettingsPage[] = [
         const host = ctx(context);
         return (
           <SettingsComputerBoundary>
-            <AgentSection studioRoutes studioAccounts={<AccountPoolSection />} automaticCreditRefreshEnabled={host.open} onOpenTerminal={host.onOpenProviderTerminalSession} />
+            <AccountPoolNavigationContext.Provider value={host.poolRequest ?? null}>
+              <AgentSection studioRoutes studioAccounts={<AccountPoolSection />} automaticCreditRefreshEnabled={host.open} onOpenTerminal={host.onOpenProviderTerminalSession} />
+            </AccountPoolNavigationContext.Provider>
           </SettingsComputerBoundary>
         );
       };
@@ -68,15 +72,15 @@ const PAGES: SettingsPage[] = [
     // Same page and id as Electron, so old `mcps` links land on MCP on both surfaces (D4 makes it the only mount).
     id: "mcp", group: "ai", order: 2, label: "MCP & connectors", icon: ServerIcon, keywords: ["mcps", "servers"],
     load: async () => {
-      const [{ McpStatusPanel }, { CustomMcpServersPanel }, { ShellExternalMcpApprovalsSection }, { McpStudioPage }, { WebMcpApprovals }] = await Promise.all([
+      const [{ McpStatusPanel }, { CustomMcpServersPanel }, { ShellExternalMcpApprovalsSection }, { McpStudioPage }, { WebMcpApprovals }, { McpEditRequestProvider }] = await Promise.all([
         import("./sections/McpStatusPanel"), import("./sections/CustomMcpServersPanel"), import("@/components/ShellExternalMcpApprovalsPill"),
-        import("./sections/McpStudioPage"), import("./sections/WebMcpApprovals"),
+        import("./sections/McpStudioPage"), import("./sections/WebMcpApprovals"), import("@matrix-os/ui/mcp-settings"),
       ]);
       // Core MCP status (Figma 12.1) lives here, not on Connect apps. Figma 3g.19 splits it into Core MCP / Connectors;
       // its Approvals card (owner policy) follows Add MCP by URL, above the pending external writes.
       return function McpPage() {
         return <McpStudioPage
-          core={<><McpStatusPanel /><CustomMcpServersPanel view="core" /><WebMcpApprovals /><ShellExternalMcpApprovalsSection /></>}
+          core={<McpEditRequestProvider><McpStatusPanel /><CustomMcpServersPanel view="core" /><WebMcpApprovals /><ShellExternalMcpApprovalsSection /></McpEditRequestProvider>}
           connectors={<CustomMcpServersPanel view="connectors" />} />;
       };
     },

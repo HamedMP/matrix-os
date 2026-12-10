@@ -26,8 +26,15 @@ it("opens the address in terminal output and keeps Escape on the current termina
   render(<TerminalJumpGallery />);
   const link = screen.getByRole("button", { name: "main:matrix-os-site/3" });
   fireEvent.focus(link);
-  expect(screen.getByRole("tooltip").textContent).toContain("Links attach only");
-  fireEvent.click(link);
+  const card = screen.getByRole("group", { name: "Terminal address" });
+  expect(card.textContent).toContain("~/matrix-os-site");
+  expect(card.textContent).not.toContain("~/~/");
+  expect(card.textContent).toContain("Links attach only");
+  const attach = within(card).getByRole("button", { name: "Attach", exact: true });
+  fireEvent.blur(link, { relatedTarget: attach });
+  fireEvent.focus(attach);
+  expect(within(card).getByRole("button", { name: "Attach", exact: true })).toBe(attach);
+  fireEvent.click(attach);
   expect(screen.queryByRole("region", { name: "release" })).toBeNull();
   expect(screen.getByRole("region", { name: "deploy-check" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Find terminal" }));

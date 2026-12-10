@@ -21,6 +21,14 @@ import { TerminalWorkspaceStore } from "./workspace-store.js";
 import { createTerminalAgentStatusIndex } from "./agent-status.js";
 import { createTerminalDirectory } from "./terminal-directory.js";
 import { createTerminalSearch } from "./terminal-search.js";
+import { herdrImportFromEnv } from "./herdr-import.js";
+import { homedir } from "node:os";
+
+/** Herdr import (phase 1) for the dev runtime, behind MATRIX_HERDR_IMPORT=1. */
+function withHerdrImport(env: NodeJS.ProcessEnv): { herdrImport?: ReturnType<typeof herdrImportFromEnv> & object } {
+  const herdrImport = herdrImportFromEnv(env, homedir());
+  return herdrImport ? { herdrImport } : {};
+}
 
 const run = promisify(execFile);
 const DEV_SESSION = "matrix-dev";
@@ -95,6 +103,7 @@ export async function runHerdrDevRuntime(options: HerdrDevRuntimeOptions): Promi
     directory,
     search,
     engineStatus: createEngineStatusReporter({ engine: "herdr", probe: () => ensureHerdrCore({ socketPath: herdrSocket, mode }) }),
+    ...withHerdrImport(options.env),
   });
   await server.start();
   console.info("[terminal-runtime] dev runtime ready on herdr-core", { socket: options.socketPath });

@@ -55,6 +55,9 @@ vi.mock("@clerk/nextjs", async (importOriginal) => ({ ...(await importOriginal<o
 vi.mock("@/components/studio/WebAppsPage", () => ({ WebAppsPage: ({ onBack }: { onBack: () => void }) => <button type="button" onClick={onBack}>apps page</button> }));
 vi.mock("@/api/apps", () => ({ appsQueryOptions: () => ({ queryKey: ["apps-test"], queryFn: async () => [{ name: "Notes", path: "/files/apps/notes/index.html", slug: "notes" }] }) }));
 vi.mock("@/lib/posthog-client", () => ({ getShellFeatureFlagSource: () => undefined }));
+// The paired matrix-node machines the sidebar lists (empty unless a test adds some).
+const pairedNodes = vi.hoisted(() => ({ list: [] as Array<Record<string, unknown>> }));
+vi.mock("@matrix-os/ui/compute-onboarding", async (load) => ({ ...(await load<object>()), useComputeNodeComputers: () => pairedNodes.list }));
 
 let WebViewHost: typeof import("../../shell/src/components/studio/WebViewHost").WebViewHost;
 let useWebStudioShell: typeof import("../../shell/src/stores/studio/studio-shell").useWebStudioShell;
@@ -584,6 +587,20 @@ describe("Web Studio", () => {
     expect(openWebTerminalRef).toHaveBeenLastCalledWith("tws_a:tt_api");
     fireEvent.keyDown(window, { code: "BracketRight", key: "]", metaKey: mac, ctrlKey: !mac, shiftKey: !mac, altKey: true });
     expect(openWebTerminalRef).toHaveBeenCalledTimes(1);
+  });
+
+  // Fault (WS-3 receipt ws3-51 on stable c9de78e566): the sidebar listed Main and a paired machine, the status bar
+  // said "1 computer". The status bar counts the computers the sidebar lists.
+  it("the status bar counts the paired machines the sidebar lists", () => {
+    pairedNodes.list = [{ id: "node:n1", label: "build-box", kind: "ssh", connection: "connected", meta: "ssh", projects: [] }];
+    try {
+      useWebStudioShell.setState({ active: true });
+      render(<WebViewHost />);
+      expect(screen.getAllByText("build-box").length).toBeGreaterThan(0);
+      expect(screen.getByText(/^2 computers/)).toBeInTheDocument();
+    } finally {
+      pairedNodes.list = [];
+    }
   });
 
   // Fault (WS-9 via t1jb on QA 74ef1ae420): the palette's "Toggle right panel" did nothing; only Ctrl+Alt+B opened it.

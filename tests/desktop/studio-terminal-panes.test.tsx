@@ -42,6 +42,7 @@ import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminal
 import { useTabs, type Tab } from "@desktop/renderer/src/stores/tabs";
 import { StudioTerminalPane } from "@desktop/renderer/src/features/studio/StudioTerminalPane";
 import { runStudioShortcut, useStudioTabsView } from "@desktop/renderer/src/features/studio/studio-actions";
+import { studioHost } from "@matrix-os/ui/studio";
 
 const hex = (n: number) => n.toString(16).padStart(32, "0");
 const WS = `tws_${hex(1)}`;
@@ -151,6 +152,22 @@ describe("Studio terminal panes", () => {
     expect(within(screen.getByRole("group", { name: "fix-ci pane" })).getByRole("img", { name: "Claude" })).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole("group", { name: "tests pane" })).getByRole("button", { name: "Close pane" }));
     await waitFor(() => expect(sessionsShown()).toEqual([ORIGIN]));
+  });
+
+  // Launch item: a split pane whose agent hit a usage limit offers "Choose another account" in its own header.
+  it("offers Choose another account in the split pane at a usage limit only", async () => {
+    const opened: unknown[] = [];
+    const unbind = studioHost.bind({ openTab: () => undefined, openSettings: (pageId, options) => opened.push([pageId, options]) });
+    const describe = (terminal: string) => (terminal === ORIGIN
+      ? { title: "fix-ci", agent: "claude", status: "working" as const }
+      : { title: "tests", agent: "codex", status: "needs-you" as const, kind: "limit" as const });
+    render(<StudioPaneDescribeContext.Provider value={describe}><StudioTab tab={tab()} slot={document.createElement("span")} /></StudioPaneDescribeContext.Provider>);
+    await act$(ORIGIN, { type: "split", direction: "right" });
+    await waitFor(() => expect(screen.getByRole("group", { name: "tests pane" })).toBeInTheDocument());
+    expect(within(screen.getByRole("group", { name: "fix-ci pane" })).queryByRole("button", { name: "Choose another account" })).toBeNull();
+    fireEvent.click(within(screen.getByRole("group", { name: "tests pane" })).getByRole("button", { name: "Choose another account" }));
+    unbind();
+    expect(opened).toEqual([["agents-providers", { pool: "codex" }]]);
   });
 
   it("⌘⇧D splits down: the new pane sits below", async () => {

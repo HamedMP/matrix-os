@@ -1,8 +1,11 @@
 "use client";
 
-import { Columns2, Pencil, PanelTopOpen, Square, Trash2, Hash } from "lucide-react";
+import { Columns2, Pencil, PanelTopOpen, Square, Trash2, Hash, UserRoundCog } from "lucide-react";
 import { toast } from "sonner";
-import { registerTerminalPinMenu, registerSidebarRowMenu, sidebarRowMenus, sessionStatus, type RowMenuContext, type SessionSummaryLike, copyTerminalId, requestSidebarRename } from "@matrix-os/ui/studio";
+import {
+  registerTerminalPinMenu, registerSidebarRowMenu, sidebarRowMenus, sessionStatus, type RowMenuContext, type SessionSummaryLike, copyTerminalId, requestSidebarRename,
+  openAccountPool, presenceLimitAction, type StudioTerminalPresence,
+} from "@matrix-os/ui/studio";
 import { studioTerminalTabRequest as tabRequest } from "@/lib/studio-terminal-host";
 import { openWebTerminalBeside, openWebTerminalRef } from "./use-web-studio-terminals";
 import { deleteWebTerminal, useWebEndTerminalRequest } from "./web-end-terminal";
@@ -15,15 +18,19 @@ let currentComputerId = "computer:primary";
 let onChanged: () => void = () => undefined;
 
 /** Web Studio hands the menu its live terminals (with event status), computer and refresh, before it renders. */
-export function setWebTerminalRowMenuState(computerId: string, live: readonly SessionSummaryLike[], refresh?: () => void, agentOf?: (name: string) => string | null): void {
+export function setWebTerminalRowMenuState(computerId: string, live: readonly SessionSummaryLike[], refresh?: () => void, agentOf?: (name: string) => string | null, presenceOf?: (name: string) => StudioTerminalPresence | null): void {
   currentComputerId = computerId;
   sessions = live;
   if (refresh) onChanged = refresh;
   if (agentOf) liveAgentOf = agentOf;
+  if (presenceOf) livePresenceOf = presenceOf;
 }
 
 /** The running agent by terminal (herdr facts); Web sessions carry no agent name for the End card. */
 let liveAgentOf: (name: string) => string | null = () => null;
+/** The terminal's live presence (herdr facts), for "Choose another account" at a usage limit. */
+let livePresenceOf: (name: string) => StudioTerminalPresence | null = () => null;
+const limitOf = (ctx: RowMenuContext) => (sessionOf(ctx) ? presenceLimitAction(livePresenceOf(ctx.id)) : null);
 
 const sessionOf = (ctx: RowMenuContext) => (ctx.computerId === currentComputerId ? sessions.find((session) => session.name === ctx.id) : undefined);
 export function readWebReportedAgentTitle(context: RowMenuContext): string | undefined {
@@ -44,6 +51,9 @@ export function registerWebTerminalRowMenu(): void {
   registerSidebarRowMenu({ id: "web.session.rename", rowKinds: ["session"], group: "open", order: 30, label: "Rename", icon: Pencil, when: (ctx) => Boolean(sessionOf(ctx)),
     // Hamed 2026-12-10: the sidebar row itself becomes the name field (Enter saves, Escape cancels).
     run: (ctx) => { requestSidebarRename(ctx.id); } });
+  // Launch item: an agent at a usage limit offers its harness's Account pool (Settings › Agents & providers).
+  registerSidebarRowMenu({ id: "web.session.account-pool", rowKinds: ["session"], group: "open", order: 40, label: "Choose another account", icon: UserRoundCog, when: (ctx) => Boolean(limitOf(ctx)),
+    run: (ctx) => { const limit = limitOf(ctx); if (limit) openAccountPool(limit.harness); } });
   registerSidebarRowMenu({ id: "web.session.copy-id", rowKinds: ["session"], group: "open", order: 80, label: "Copy ID", icon: Hash, when: (ctx) => Boolean(sessionOf(ctx)),
     run: (ctx) => { void copyTerminalId(ctx.id).then((ok) => { if (ok) toast.success("ID copied"); else toast.error("Couldn't copy the ID."); }); } });
   registerTerminalPinMenu("web.session", sessionOf, (ctx, pinned, baseRevision) => {

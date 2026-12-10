@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, type ReactNode } from "react";
-import type { MachineConnection, StudioComputerIconKind, StudioStatusKind } from "@matrix-os/ui/studio";
+import type { MachineConnection, StudioComputerIconKind, StudioStatusKind, StudioTerminalPresence } from "@matrix-os/ui/studio";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
 
 /**
@@ -19,7 +19,7 @@ export interface StudioPaneChrome {
   /** The terminal's start folder (relative to home) when the host knows it; the header prefers it to the pane's cwd. */
   cwdOf?: (sessionId: string | undefined) => string | null;
   /** Herdr presence for a pane's terminal: agent, status and what it is doing. */
-  presenceOf?: (sessionId: string | undefined) => { agent: string | null; status: StudioStatusKind; activity: string | null; program?: { name: string } | null } | null;
+  presenceOf?: (sessionId: string | undefined) => { agent: string | null; status: StudioStatusKind; activity: string | null; program?: { name: string } | null; kind?: StudioTerminalPresence["kind"] } | null;
   /** Herdr F2: renames a pane's terminal; omitted where renaming is unavailable. */
   rename?: (sessionId: string, name: string) => void;
   /** Bumped by F2; the focused pane's header starts renaming. */

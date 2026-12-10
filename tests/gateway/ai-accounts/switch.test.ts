@@ -1,13 +1,12 @@
 import { Hono } from "hono";
 import { randomUUID } from "node:crypto";
-import { Kysely, PostgresDialect, sql } from "kysely";
-import pg from "pg";
-import { KyselyPGlite } from "kysely-pglite";
+import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RUN_POLICY_MEDIA_TYPE, MID_TASK_SWITCH_PREFERENCE } from "@matrix-os/contracts/ai-accounts";
 import { registerStudioLifecycleRoutes } from "../../../packages/gateway/src/lifecycle/register.js";
 import { AccountPoolRepository } from "../../../packages/gateway/src/ai-accounts/repository.js";
 import { SwitchEventRepository, createAccountSwitcher, createSwitchRoutes } from "../../../packages/gateway/src/ai-accounts/switch-events.js";
+import { createAccountTestDatabase } from "./database-fixture.js";
 
 // Spec 2792 LC-19 (E4), real SQL via PGlite. User outcome: at a limit the
 // session moves to the next eligible account once, the owner can Undo, and a
@@ -15,27 +14,11 @@ import { SwitchEventRepository, createAccountSwitcher, createSwitchRoutes } from
 // gateway restart, a switch onto a personal subscription, a switch while the
 // auto-switch flag is off, undoing an event that was not a switch.
 let db: Kysely<any>;
-let nativeSchema: string | undefined;
-const nativeUrl = process.env.MATRIX_TEST_POSTGRES_URL;
+let closeDb: (() => Promise<void>) | undefined;
 let pool: AccountPoolRepository;
 let events: SwitchEventRepository;
 beforeEach(async () => {
-  if (nativeUrl) {
-    const address = new URL(nativeUrl);
-    if (!["127.0.0.1", "localhost"].includes(address.hostname) || !address.pathname.includes("test")) {
-      throw new Error("Disposable loopback PostgreSQL is required");
-    }
-    nativeSchema = "account_switch_" + randomUUID().replaceAll("-", "");
-    // Both unqualified SQL and Kysely use the same schema on each native connection.
-    db = new Kysely<any>({ dialect: new PostgresDialect({
-      pool: new pg.Pool({ connectionString: nativeUrl, options: `-c search_path=${nativeSchema}`,
-        max: 3, connectionTimeoutMillis: 5_000, statement_timeout: 5_000 }),
-    }) });
-    await sql`CREATE SCHEMA ${sql.id(nativeSchema)}`.execute(db);
-  } else {
-    const pglite = await KyselyPGlite.create();
-    db = new Kysely<any>({ dialect: pglite.dialect });
-  }
+  ({ db, close: closeDb } = await createAccountTestDatabase());
   pool = new AccountPoolRepository(db);
   events = new SwitchEventRepository(db);
   await pool.bootstrap();
@@ -49,13 +32,7 @@ beforeEach(async () => {
     ],
   });
 });
-afterEach(async () => {
-  try {
-    if (nativeSchema) await sql`DROP SCHEMA ${sql.id(nativeSchema)} CASCADE`.execute(db);
-  } finally {
-    await db?.destroy();
-  }
-});
+afterEach(async () => { const close = closeDb; closeDb = undefined; await close?.(); });
 
 const signal = async (limitEventId: string) => ({
   sessionRef: "session/abc", harness: "claude" as const, memberId: (await pool.get("claude")).members[0]!.id,
@@ -63,6 +40,17 @@ const signal = async (limitEventId: string) => ({
 });
 
 describe("account switching", () => {
+  it("never surfaces or resumes a legacy offer inferred from an unknown terminal account", async () => {
+    const current = await pool.get("claude");
+    await pool.update({ ...current, baseRevision: current.revision, offerResumeOnAnotherAccount: true });
+    const stored = await events.record({ sessionRef: "terminal:tws_11111111111111111111111111111111:tt_22222222222222222222222222222222",
+      harness: "claude", fromMemberId: null, toMemberId: current.members[2]!.id, toLabel: "Team seat", model: "unknown",
+      outcome: "asked", resetsAt: null, window: "5h", limitEventId: randomUUID(), decidedAt: "2026-12-08T03:00:00.000Z" });
+    expect(await events.currentOffer(stored.id)).toBeNull();
+    expect(await events.recent(20, false)).toEqual([]);
+    expect((await events.recent()).map(row => row.id)).toEqual([stored.id]);
+  });
+
   it("skips personal subscriptions, records once, and replays the same decision", async () => {
     const switcher = createAccountSwitcher({ homePath: "/tmp/ws15-unused", pool: async () => pool, events: async () => events, env: { MATRIX_FLAGS: "all" } });
     const input = await signal("11111111-1111-4111-8111-111111111111");
