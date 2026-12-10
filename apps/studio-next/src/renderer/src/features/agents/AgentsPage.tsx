@@ -1,8 +1,12 @@
-import { ArrowLeft, CheckCheck, Plus, Rabbit } from "lucide-react";
+import { ArrowLeft, CheckCheck, LayoutGrid, MessagesSquare, MonitorPlay, Plus, Rabbit } from "lucide-react";
+import { hasCommand, useRunCommand } from "@/shell/commands";
 import { useLayoutEffect, useState } from "react";
 import { useClient } from "@/platform/client";
 import { shellContext } from "@/platform/shell-context";
 import { useWorkspace } from "@/platform/workspace";
+import { localBridge, THIS_MAC } from "@/features/terminals/local";
+import { isBusy } from "@/features/terminals/model";
+import { useTerminals } from "@/features/terminals/store";
 import { Button, cx, EmptyState, PageTabs, RabbitsIcon, SegmentedControl, Select } from "@matrix-os/studio-ui";
 import { cardFor, chipCounts } from "./activity-model";
 import { ActivityTab } from "./ActivityTab";
@@ -23,6 +27,8 @@ export function AgentsPage() {
   const activity = useAgentsActivity();
   const { tab, groupBy, computer, setTab, setGroupBy, setComputer, openNewAgent } = useAgentsView();
   const [marking, setMarking] = useState(false);
+  const runNamed = useRunCommand();
+  const localAgents = useTerminals((state) => Object.values(state.facts).filter((facts) => facts.computer === THIS_MAC && isBusy(facts)).length);
   const ctx = () => shellContext(client);
 
   // The Agents page owns the whole main card (Figma 3c.1: no sidebar); leaving through the rail restores it.
@@ -31,10 +37,14 @@ export function AgentsPage() {
   }, []);
 
   const needs = chipCounts(activity.entries.map((entry) => entry.item)).all;
-  const { running, board, rabbits, computers } = activity.counts;
+  const { running: remoteRunning, board, rabbits, computers: reached } = activity.counts;
+  // The same computers the sidebar lists: This Mac (desktop app) counts, with its busy agent terminals.
+  const thisMac = localBridge() !== null;
+  const computers = reached + (thisMac ? 1 : 0);
+  const running = remoteRunning === null ? null : remoteRunning + localAgents;
   const subtitle = tab === "board"
     ? board !== null ? `${plural(board, "goal")} across ${plural(computers, "computer")}` : ""
-    : running !== null ? `${running} across ${plural(computers, "computer")}` : "";
+    : running !== null ? `${running} running across ${plural(computers, "computer")}` : "";
   const computerOptions = [{ value: "all", label: "All computers" }, ...activity.reach.map((reach) => ({ value: reach.slot, label: reach.label }))];
   const readable = activity.entries.filter((entry) => cardFor(entry.item, null).tone === "info" && (computer === "all" || entry.slot === computer));
 
@@ -74,6 +84,10 @@ export function AgentsPage() {
           ]}
         />
         <span className="min-w-0 flex-1" />
+        {/* One click to the places that have no tab here: the orchestrator lane (94.1), Swarm (5.2), agents' browsers (84.15). */}
+        {tab === "board" && hasCommand("orchestration.open") ? <Button size="sm" variant="ghost" icon={MessagesSquare} onClick={() => runNamed("orchestration.open")}>Orchestrator</Button> : null}
+        {tab === "running" && hasCommand("browser-use.runs") ? <Button size="sm" variant="ghost" icon={MonitorPlay} onClick={() => runNamed("browser-use.runs")}>Browsers</Button> : null}
+        {(tab === "running" || tab === "board") && hasCommand("swarm.open") ? <Button size="sm" variant="ghost" icon={LayoutGrid} onClick={() => runNamed("swarm.open")}>Swarm</Button> : null}
         {tab === "activity" && readable.length ? (
           <Button size="sm" variant="ghost" icon={CheckCheck} disabled={marking} onClick={() => void markAllRead()}>Mark all read</Button>
         ) : null}

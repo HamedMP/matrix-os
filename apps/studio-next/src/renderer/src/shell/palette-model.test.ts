@@ -32,6 +32,14 @@ describe("palette (3b.9 / 3b.10 / 3b.11)", () => {
     expect(sections[1]!.items.map((item) => item.label)).toEqual(["New terminal", "New chat", "Open settings"]);
   });
 
+  it("lists places without a rail item under Go to, so they are one click from ⌘K", () => {
+    const sections = buildPalette(input({
+      commands: [command("terminal.new", "New terminal"), command("agents.board", "Board"), command("orchestration.open", "Matrix orchestrator"), command("swarm.open", "Swarm overview")],
+    }));
+    expect(sections.map((section) => section.title)).toEqual(["Actions", "Go to"]);
+    expect(sections[1]!.items.map((item) => item.label)).toEqual(["Matrix orchestrator", "Board", "Swarm overview"]);
+  });
+
   it("searches terminals and chats first, then actions and destinations, best match first", () => {
     const sections = buildPalette(input({
       query: "reconn",

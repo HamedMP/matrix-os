@@ -1,4 +1,5 @@
-import { Check, CheckCheck, Circle, FileText, GitPullRequestArrow, LoaderCircle, X } from "lucide-react";
+import { Check, CheckCheck, Circle, FileText, GitPullRequestArrow, LoaderCircle, Maximize2, X } from "lucide-react";
+import { openGoalTab } from "@/features/orchestration/open";
 import { useEffect, useState } from "react";
 import { useClient } from "@/platform/client";
 import { shellContext } from "@/platform/shell-context";
@@ -86,6 +87,7 @@ export function GoalDrawer({ goalId, activity, fleet, onClose }: { goalId: strin
           <h2 className="type-title m-0 truncate text-text-primary">{detail?.goal.title ?? (error ? "Goal" : "")}</h2>
           {detail ? <span className="type-small truncate text-text-muted">{detail.context}</span> : null}
         </div>
+        {detail ? <IconButton icon={Maximize2} label="Open goal page" onClick={() => { openGoalTab(detail.goal.id, detail.goal.title); onClose(); }} /> : null}
         <IconButton icon={X} label="Close" onClick={onClose} />
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-4 pb-6">
