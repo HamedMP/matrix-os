@@ -297,7 +297,7 @@ export default function SettingsView({
           {legacySection === "identity-personality" ? <IdentityPersonalitySection /> : null}
           {legacySection === "messaging" ? <MessagingSection /> : null}
           {legacySection === "services" ? <ConnectAppsSection active={active} /> : null}
-          {legacySection === "mcps" ? <><McpServersSection /><ExternalMcpApprovalsSection /></> : null}
+          {legacySection === "mcps" ? <><McpStatusPanel /><McpServersSection /><ExternalMcpApprovalsSection /></> : null}
           {legacySection === "skills" ? <SkillsSection /> : null}
           {legacySection === "ai-usage" ? <AiUsageSection /> : null}
           {legacySection === "chat-import" ? <ChatImportSection /> : null}
