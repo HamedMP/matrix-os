@@ -93,7 +93,7 @@ describe("commit drafts on the owner's Claude Code default", () => {
       yield { type: "result", subtype: "success", result: "feat(api): cap the page size at ten\n\nKeeps list responses small." };
     });
     const run = drafter({ defaults: claudeDefault });
-    await expect(run.describeDefaultRoute({ owner, signal: new AbortController().signal })).resolves.toEqual({ harness: "claude", label: "claude" });
+    await expect(run.describeDefaultRoute({ owner, signal: new AbortController().signal })).resolves.toEqual({ ready: true, harness: "claude", label: "claude" });
     await expect(run.draft({ owner, diff: INJECTION, signal: new AbortController().signal }))
       .resolves.toEqual({ subject: "feat(api): cap the page size at ten", body: "Keeps list responses small." });
     const { prompt, options } = sdk.query.mock.calls[0]![0];
@@ -175,7 +175,7 @@ describe("commit drafts on the owner's Claude Code default", () => {
   it("is not offered when the Claude Chat instance's credentials are unavailable", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const run = drafter({ defaults: claudeDefault, claudeEnv: async () => { throw new Error("Selected AI access is unavailable"); } });
-    await expect(run.describeDefaultRoute({ owner, signal: new AbortController().signal })).resolves.toBeNull();
+    await expect(run.describeDefaultRoute({ owner, signal: new AbortController().signal })).resolves.toEqual({ ready: false, reason: "sign_in", harness: "claude" });
     await expectCode(run.draft({ owner, diff: DIFF, signal: new AbortController().signal }), "not_ready");
     expect(sdk.query).not.toHaveBeenCalled();
   });
@@ -223,7 +223,7 @@ describe("commit drafts on the owner's Codex default", () => {
 
   it("runs codex exec read-only, approval never, no MCP or tools, in an empty private folder", async () => {
     const run = drafter({ defaults: codexDefault });
-    await expect(run.describeDefaultRoute({ owner, signal: new AbortController().signal })).resolves.toEqual({ harness: "codex", label: "codex" });
+    await expect(run.describeDefaultRoute({ owner, signal: new AbortController().signal })).resolves.toEqual({ ready: true, harness: "codex", label: "codex" });
     await expect(run.draft({ owner, diff: INJECTION, signal: new AbortController().signal }))
       .resolves.toEqual({ subject: "fix(api): cap the page size", body: "Keeps responses small." });
     const log = await readLog();
@@ -279,7 +279,7 @@ describe("commit drafts on the owner's Codex default", () => {
     ["no login", null],
   ])("is not offered for %s", async (_case, account) => {
     const run = drafter({ defaults: codexDefault, account });
-    await expect(run.describeDefaultRoute({ owner, signal: new AbortController().signal })).resolves.toBeNull();
+    await expect(run.describeDefaultRoute({ owner, signal: new AbortController().signal })).resolves.toEqual({ ready: false, reason: "sign_in", harness: "codex" });
     await expectCode(run.draft({ owner, diff: DIFF, signal: new AbortController().signal }), "not_ready");
     expect(existsSync(join(scratch, "codex-log.json"))).toBe(false);
   });

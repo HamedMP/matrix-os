@@ -69,34 +69,58 @@ export interface CommitMessageDraft {
   body: string;
 }
 
+/** The harnesses a draft runs on. */
 export type CommitMessageDraftHarness = "matrix" | "claude" | "codex";
+/** Every harness id a readiness answer may name; each matches /^[a-z][a-z0-9-]{0,31}$/. */
+export type CommitMessageDraftHarnessId = CommitMessageDraftHarness | "pi" | "opencode" | "hermes" | "openclaw";
+export type CommitMessageDraftNotReadyReason = "no_default" | "not_funded" | "sign_in" | "unsupported" | "unavailable";
 
-/** Display only: no provider, account or model detail. */
-export interface CommitMessageDraftRoute {
-  harness: CommitMessageDraftHarness;
-  label: string;
-}
+/**
+ * Whether a draft would run now, never null. `ready: true` exactly when `draft` would run on that harness. Display
+ * only: no provider, account or model detail.
+ *
+ * - `no_default`: the owner chose no default for this project or for new Chats.
+ * - `not_funded`: a Matrix AI default without funded access (`harness: "matrix"`).
+ * - `sign_in`: a Claude Code or Codex default whose credentials or login are missing or not ready.
+ * - `unsupported`: a default on a harness drafts cannot run (`pi`, `opencode`, `hermes`, `openclaw`).
+ * - `unavailable`: an organization owner, a failed or timed-out read, or anything else.
+ */
+export type CommitMessageDraftReadiness =
+  | { ready: true; harness: CommitMessageDraftHarness; label: string }
+  | { ready: false; reason: CommitMessageDraftNotReadyReason; harness?: CommitMessageDraftHarnessId };
 
-const DRAFT_HARNESS_LABELS: Record<CommitMessageDraftHarness, CommitMessageDraftRoute> = {
-  matrix: { harness: "matrix", label: "Matrix" },
-  claude: { harness: "claude", label: "claude" },
-  codex: { harness: "codex", label: "codex" },
-};
+type NotReady = Extract<CommitMessageDraftReadiness, { ready: false }>;
+
+const DRAFT_HARNESS_LABELS: Record<CommitMessageDraftHarness, string> = { matrix: "Matrix", claude: "claude", codex: "codex" };
 
 type DraftTarget =
   | { harness: "matrix"; selection: CanonicalChatModelSelection; route: AppAiRouteSelection }
   | { harness: "claude"; selection: CanonicalChatModelSelection; credentialEnv: Record<string, string | undefined> }
   | { harness: "codex"; selection: CanonicalChatModelSelection; executable: string; env: Record<string, string> };
 
+type Resolution = { target: DraftTarget } | { notReady: NotReady };
+
 export interface CommitMessageDrafter {
   /** Rejects with {@link CommitMessageDraftError}, or a DOMException `AbortError` when `input.signal` aborts. */
   draft(input: CommitMessageDraftInput): Promise<CommitMessageDraft>;
-  /**
-   * The route `draft` would run on right now, from the same resolver, or null when a draft would not run (no owner
-   * default, not runnable, not funded, unsupported harness, organization owner, or a failed read). Rejects only with an
-   * `AbortError` when `input.signal` aborts.
-   */
-  describeDefaultRoute(input: Omit<CommitMessageDraftInput, "diff">): Promise<CommitMessageDraftRoute | null>;
+  /** From the same resolver as `draft`. Rejects only with an `AbortError` when `input.signal` aborts. */
+  describeDefaultRoute(input: Omit<CommitMessageDraftInput, "diff">): Promise<CommitMessageDraftReadiness>;
+}
+
+/** The harness a Chat instance runs on, from its catalog driver, else its id; Matrix Pi own-account routes are `pi`. */
+function harnessOf(instanceId: string, driverKind: string | undefined): CommitMessageDraftHarnessId | undefined {
+  if (instanceId === MANAGED_PI_INSTANCE_ID || instanceId.startsWith("kernel_")) return "matrix";
+  const kind = driverKind ?? /^(claude_code|codex|opencode|hermes|openclaw|matrix_pi|pi)(?:_|$)/.exec(instanceId)?.[1];
+  if (kind === "claude_code") return "claude";
+  if (kind === "matrix_pi") return "pi";
+  return kind === "codex" || kind === "opencode" || kind === "hermes" || kind === "openclaw" || kind === "pi" ? kind : undefined;
+}
+
+/** Why a default the catalog cannot run now is not ready, by harness. */
+function notRunnable(harness: CommitMessageDraftHarnessId | undefined): NotReady {
+  if (harness === "matrix") return { ready: false, reason: "not_funded", harness };
+  if (harness === "claude" || harness === "codex") return { ready: false, reason: "sign_in", harness };
+  return harness ? { ready: false, reason: "unsupported", harness } : { ready: false, reason: "unavailable" };
 }
 
 export interface CommitMessageDrafterDependencies {
@@ -267,38 +291,50 @@ export function createCommitMessageDrafter(deps: CommitMessageDrafterDependencie
     }
   }
 
-  /** The route a draft can actually run on for this catalog-validated selection, or null. */
-  async function targetFor(selection: CanonicalChatModelSelection, driverKind: string): Promise<DraftTarget | null> {
+  /** The route a draft runs on for this catalog-validated selection, or why it would not run. */
+  async function targetFor(selection: CanonicalChatModelSelection, driverKind: string): Promise<Resolution> {
+    const harness = harnessOf(selection.instanceId, driverKind);
+    let target: DraftTarget | null = null;
     if (selection.instanceId === MANAGED_PI_INSTANCE_ID) {
-      if (!deps.fundedCredentialProvider?.enabled) return null;
+      if (!deps.fundedCredentialProvider?.enabled) return { notReady: { ready: false, reason: "not_funded", harness: "matrix" } };
       const route = managedTextRoute(await deps.providers.getSnapshot({ admissionScope: "managed_matrix" }), selection);
-      return route ? { harness: "matrix", selection, route } : null;
+      target = route ? { harness: "matrix", selection, route } : null;
+    } else if (harness === "claude") {
+      target = await claudeTarget(selection);
+    } else if (harness === "codex") {
+      target = await codexTarget(selection);
+    } else {
+      return { notReady: notRunnable(harness) };
     }
-    if (driverKind === "claude_code") return claudeTarget(selection);
-    if (driverKind === "codex") return codexTarget(selection);
-    return null;
+    if (target) return { target };
+    return { notReady: harness === "claude" || harness === "codex" ? { ready: false, reason: "sign_in", harness } : { ready: false, reason: "unavailable" } };
   }
 
   /**
    * The one resolver both `draft` and `describeDefaultRoute` use: the first owner choice the catalog can run now and
-   * a draft can run on, or null. Throws `unavailable` for an owner it cannot read for.
+   * a draft can run on. Otherwise the first choice's reason (the project's default before the New chats default).
    */
-  async function resolveTarget(owner: ChatOwner, projectId: string | undefined): Promise<DraftTarget | null> {
+  async function resolveTarget(owner: ChatOwner, projectId: string | undefined): Promise<Resolution> {
     // Catalog reads run as the runtime owner; organization-scoped Chat defaults have no catalog principal here.
-    if (owner.type !== "personal") throw new CommitMessageDraftError("unavailable");
+    if (owner.type !== "personal") return { notReady: { ready: false, reason: "unavailable" } };
     const principal: RequestPrincipal = { userId: owner.ownerId, source: "configured-container" };
+    let first: NotReady | undefined;
     for (const choice of ownerChoices(await deps.chatDefaults.get(owner), projectId)) {
-      const validated = validateChatProviderSelection({ catalog: await deps.catalog.getCatalog(principal, choice), selection: choice });
-      if (!validated.ok) continue;
-      const target = await targetFor(validated.selection, validated.instance.driverKind);
-      if (target) return target;
+      const catalog = await deps.catalog.getCatalog(principal, choice);
+      const validated = validateChatProviderSelection({ catalog, selection: choice });
+      const resolution = validated.ok
+        ? await targetFor(validated.selection, validated.instance.driverKind)
+        : { notReady: notRunnable(harnessOf(choice.instanceId, catalog.instances.find((instance) => instance.id === choice.instanceId)?.driverKind)) };
+      if ("target" in resolution) return resolution;
+      first ??= resolution.notReady;
     }
-    return null;
+    return { notReady: first ?? { ready: false, reason: "no_default" } };
   }
 
   async function run(input: CommitMessageDraftInput, diff: string, signal: AbortSignal): Promise<CommitMessageDraft> {
-    const target = await untilAborted(resolveTarget(input.owner, input.projectId), signal);
-    if (!target) throw new CommitMessageDraftError("not_ready");
+    const resolution = await untilAborted(resolveTarget(input.owner, input.projectId), signal);
+    if ("notReady" in resolution) throw new CommitMessageDraftError(resolution.notReady.reason === "unavailable" ? "unavailable" : "not_ready");
+    const { target } = resolution;
     const prompt = draftPrompt(diff);
     if (target.harness === "claude") {
       return parseCommitMessage(await runClaudeCommitDraft({ credentialEnv: target.credentialEnv, model: target.selection.model, prompt, signal }));
@@ -327,12 +363,14 @@ export function createCommitMessageDrafter(deps: CommitMessageDrafterDependencie
       if (input.signal.aborted) throw abortError();
       const signal = AbortSignal.any([input.signal, AbortSignal.timeout(Math.min(timeoutMs, DESCRIBE_TIMEOUT_MS))]);
       try {
-        const target = await untilAborted(resolveTarget(input.owner, input.projectId), signal);
-        return target ? { ...DRAFT_HARNESS_LABELS[target.harness] } : null;
+        const resolution = await untilAborted(resolveTarget(input.owner, input.projectId), signal);
+        if ("notReady" in resolution) return resolution.notReady;
+        const { harness } = resolution.target;
+        return { ready: true, harness, label: DRAFT_HARNESS_LABELS[harness] };
       } catch (error: unknown) {
         if (input.signal.aborted) throw abortError();
-        if (!(error instanceof CommitMessageDraftError)) console.warn("[commit-message-draft] Default route read failed:", errorName(error));
-        return null;
+        console.warn("[commit-message-draft] Default route read failed:", errorName(error));
+        return { ready: false, reason: "unavailable" };
       }
     },
 
