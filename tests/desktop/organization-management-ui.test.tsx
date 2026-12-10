@@ -156,7 +156,7 @@ describe("OrganizationSectionView", () => {
   it("renders members and pending invitations for an admin", () => {
     render(
       <OrganizationSectionView
-        organization={northwind}
+        organization={{ ...northwind, name: "Matrix (dev)" }}
         currentActorId="user_nima"
         members={members}
         invitations={invitations}
@@ -164,7 +164,12 @@ describe("OrganizationSectionView", () => {
       />,
     );
 
-    expect(screen.getByRole("heading", { name: "Organization" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Organization" })).toBeNull();
+    expect(screen.getByText("MD")).toBeTruthy();
+    expect(screen.getByText("4 members · shared rabbits and apps")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Sharing" })).toBeTruthy();
+    expect(screen.getByText("Members can see shared rabbits")).toBeTruthy();
+    expect(screen.getByText("Members can start agents on shared computers")).toBeTruthy();
     expect(screen.getByText(/Nima Boscarino/)).toBeTruthy();
     expect(screen.getByText("sam@example.com")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Invite members" })).toBeTruthy();
@@ -189,7 +194,7 @@ describe("OrganizationSectionView", () => {
       />,
     );
 
-    expect(screen.getByText("You’re a member of Northwind.")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Northwind" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Invite members" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Change logo" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
@@ -365,7 +370,7 @@ describe("Organization page switcher (Electron Desktop)", () => {
     fireEvent.click(screen.getByRole("menuitemradio", { name: /Acme Studio/ }));
 
     expect(useConnection.getState().organizationId).toBe("org_acme");
-    expect(await screen.findByText("You’re a member of Acme Studio.")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Acme Studio" })).toBeTruthy();
   });
 
   // Fault: a user on Personal is told to use a title-bar switcher that no longer exists.

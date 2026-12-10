@@ -2,7 +2,8 @@
 
 import { useAuth, useOrganization, useOrganizationList } from "@clerk/nextjs";
 import type { OrganizationManagementInvitation, OrganizationManagementMember, OrganizationManagementRole, OrganizationManagementSummary } from "@matrix-os/contracts";
-import { OrganizationMcpSettings, useOrganizationMcpClient } from "@matrix-os/ui";
+import { Button as StudioButton, OrganizationMcpSettings, useOrganizationMcpClient } from "@matrix-os/ui";
+import { OrganizationCard, OrganizationSharingCard } from "@matrix-os/ui/settings";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { MoreHorizontal, Plus } from "@/lib/hugeicons";
 import { Button } from "@/components/ui/button";
@@ -97,22 +98,23 @@ export function OrganizationSectionView({
   const canManage = admin && !readOnly;
   const administrators = members.filter((member) => member.role === "org:admin");
   const lastAdmin = admin && members.length >= organization.memberCount && administrators.length === 1 && administrators[0]?.actorId === currentActorId;
-  const description = admin ? `Details and members of ${organization.name}.` : `You’re a member of ${organization.name}.`;
   return (
-    <div className="mx-auto max-w-2xl p-6">
-      <OrganizationHeader description={description} switcher={switcher} />
-      <section className="flex items-center justify-between gap-4 rounded-xl border border-border/70 bg-card p-4">
-        <div className="flex min-w-0 items-center gap-3"><OrganizationMark name={organization.name} className="size-11" /><div className="min-w-0"><h3 className="truncate text-[15px] font-semibold">{organization.name}</h3><p className="text-xs text-muted-foreground">{organization.memberCount} {organization.memberCount === 1 ? "member" : "members"}</p></div></div>
-        {canManage ? <div className="flex items-center gap-2"><Button size="sm" variant="outline" disabled={!onChangeLogo} onClick={onChangeLogo}>Change logo</Button><Button size="sm" variant="outline" disabled={!onRename} onClick={onRename}>Rename</Button></div> : null}
-      </section>
+    <div className="mx-auto w-full max-w-[720px]">
+      <OrganizationCard
+        name={organization.name}
+        memberCount={organization.memberCount}
+        mark={<OrganizationMark name={organization.name} className="size-10" />}
+        switcher={switcher}
+        management={canManage ? { changeLogo: onChangeLogo, rename: onRename } : undefined}
+      />
 
-      <div className="mt-6 flex items-center justify-between"><h3 className="text-sm font-medium">Members</h3>{canManage ? <Button size="sm" onClick={onOpenInvite}><Plus className="size-3.5" />Invite members</Button> : null}</div>
+      <div className="mt-6 flex items-center justify-between"><h3 className="text-sm font-medium">Members</h3>{canManage ? <StudioButton tone="studio" size="sm" aria-label="Invite members" onClick={onOpenInvite}><Plus className="size-3.5" />Invite</StudioButton> : null}</div>
       <section className="mt-2 overflow-hidden rounded-xl border border-border/70 bg-card">
         {members.map((member) => <div key={member.actorId} className="flex min-h-14 items-center gap-3 border-b border-border/60 px-4 py-2.5 last:border-b-0">
           <PersonMark name={member.displayName} />
           <div className="min-w-0 flex-1"><p className="truncate text-sm">{member.displayName}{member.actorId === currentActorId ? " (you)" : ""}</p><p className="truncate text-xs text-muted-foreground">{member.emailAddress ?? member.actorId}</p></div>
           {canManage ? <>
-            <select aria-label={`Role for ${member.displayName}`} value={member.role} disabled={!onMemberRoleChange} onChange={(event) => onMemberRoleChange?.(member.actorId, event.target.value as OrganizationManagementRole)} className="h-7 rounded-md border border-transparent bg-transparent px-2 text-xs disabled:cursor-not-allowed disabled:opacity-100"><option value="org:admin">Admin</option><option value="org:member">Member</option></select>
+            <select aria-label={`Role for ${member.displayName}`} value={member.role} disabled={!onMemberRoleChange} onChange={(event) => onMemberRoleChange?.(member.actorId, event.target.value as OrganizationManagementRole)} className="h-7 rounded-md border border-border bg-transparent px-2 text-xs disabled:cursor-not-allowed disabled:opacity-100"><option value="org:admin">Admin</option><option value="org:member">Member</option></select>
             <button type="button" aria-label={`Actions for ${member.displayName}`} disabled={!onOpenMemberActions} onClick={() => onOpenMemberActions?.(member.actorId)} className="flex size-7 items-center justify-center rounded-md text-muted-foreground disabled:opacity-100"><MoreHorizontal className="size-3.5" /></button>
           </> : <span className="text-xs text-muted-foreground">{roleLabel(member.role)}</span>}
         </div>)}
@@ -124,6 +126,7 @@ export function OrganizationSectionView({
       </section>
 
       {directoryStatus}
+      <OrganizationSharingCard />
       {connections ? <div className="mt-6">{connections}</div> : null}
 
       {readOnly || !membersReady ? null : admin && lastAdmin ? <section className="mt-6 rounded-xl bg-muted/60 px-4 py-3"><p className="text-xs text-muted-foreground">You’re the only Admin. Make someone else an Admin before you leave.</p><div className="mt-2 flex items-center gap-2"><Button size="sm" variant="outline" disabled={!onMakeSomeoneAdmin} onClick={onMakeSomeoneAdmin}>Make someone Admin</Button><Button size="sm" variant="outline" disabled>Leave organization</Button><Button size="sm" variant="destructive" onClick={() => setDeleteOpen(true)}>Delete organization</Button></div></section>
@@ -186,7 +189,6 @@ export default function OrganizationSection() {
 
   return <div className="ph-no-capture">
     {actions.error ? <div role="alert" className="mx-auto mt-6 max-w-2xl rounded-lg border border-destructive/50 px-3 py-2 text-sm text-destructive">{actions.error}</div> : null}
-    {!doorDirectory && <ShellTeamPanel organizationId={organization.organizationId} organizationName={organization.name} />}
     <OrganizationSectionView
       organization={organization}
       currentActorId={userId ?? null}
@@ -214,6 +216,7 @@ export default function OrganizationSection() {
       connections={!doorDirectory && <OrganizationMcpSettings admin={organization.role === "org:admin"} organizationName={organization.name} withClient={withMcpClient} />}
       switcher={switcher}
     />
+    {!doorDirectory && <ShellTeamPanel organizationId={organization.organizationId} organizationName={organization.name} />}
     <input ref={logoInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" aria-label="Organization logo file" onChange={(event) => {
       const file = event.target.files?.[0];
       if (file) void actions.run((client) => client.updateLogo(file, file.name));

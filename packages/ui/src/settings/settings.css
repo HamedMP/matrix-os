@@ -53,6 +53,20 @@
 .mx-settings-breadcrumb__close svg { width: 16px; height: 16px; }
 .mx-settings-scroll { overflow-y: auto; flex: 1; min-height: 0; padding: 28px 20px 48px; }
 .mx-settings-column { width: 100%; max-width: 720px; margin: 0 auto; }
+
+.mx-org-card {
+  background: var(--studio-surface-raised, var(--card));
+  border: 1px solid var(--studio-border-default, var(--border));
+  border-radius: 14px;
+}
+.mx-org-card { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; padding: 16px; }
+.mx-org-card__identity { flex: 1; min-width: 10ch; overflow-wrap: anywhere; }
+.mx-org-card__identity h2, .mx-org-sharing h3 { margin: 0; font: var(--studio-text-heading, 600 15px/20px sans-serif); }
+.mx-org-card__identity p { margin: 3px 0 0; font-size: 12px; color: var(--studio-text-muted, var(--muted-foreground)); }
+.mx-org-card .mx-org-card__mark { width: 40px; height: 40px; padding: 0; }
+.mx-org-sharing { margin-top: 28px; }
+.mx-org-sharing .mx-settings-card { margin-top: 8px; }
+.mx-org-sharing .mx-settings-row__control { font-size: 12px; color: var(--studio-text-muted, var(--muted-foreground)); }
 .mx-settings-card { border: 1px solid var(--border, #e4e4e4); border-radius: 12px; background: var(--card, #fff); margin-bottom: 24px; }
 .mx-settings-card__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 16px 16px 8px; }
 .mx-settings-card > .mx-settings-card__title { padding: 16px 16px 0; }
