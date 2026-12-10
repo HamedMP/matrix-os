@@ -153,13 +153,28 @@ export const GoalCreateRequestSchema = z.strictObject({
 });
 export type GoalCreateRequest = z.input<typeof GoalCreateRequestSchema>;
 
+const BoardSpecPathSchema = z.string().min(1).max(512).refine(path =>
+    !/[\\:\x00-\x1f]/.test(path) && path.split("/").every(part => !!part && part !== "." && part !== ".."));
+
+export const BoardProgramCreateRequestSchema = z.strictObject({
+  name: z.string().trim().min(1).max(64).regex(/^[^\u0000-\u001f\u007f]+$/),
+  clientRequestId: z.uuid(),
+  specPath: BoardSpecPathSchema.optional(),
+});
+export type BoardProgramCreateRequest = z.infer<typeof BoardProgramCreateRequestSchema>;
+
+export const BoardProgramSchema = z.strictObject({
+  id: MissionId, name: z.string().min(1).max(64),
+  specPath: BoardSpecPathSchema.nullable(), specComputerId: MissionId.nullable(),
+});
+export type BoardProgram = z.infer<typeof BoardProgramSchema>;
+
 /** The Board records these settings before any agents start. Paths are relative to the spec computer. */
 export const BoardGoalCreateRequestSchema = GoalCreateRequestSchema.omit({ computerId: true }).extend({
   /** Omit to file under the owner's default Board program. */
   programId: MissionId.optional(),
   clientRequestId: z.string().uuid(),
-  specPath: z.string().min(1).max(512).refine(path =>
-    !/[\\:\x00-\x1f]/.test(path) && path.split("/").every(part => !!part && part !== "." && part !== "..")).optional(),
+  specPath: BoardSpecPathSchema.optional(),
   specComputerId: MissionId.optional(),
   computerIds: z.array(MissionId).min(1).max(16).refine(ids => new Set(ids).size === ids.length),
   agentMix: z.array(z.strictObject({ harness: SpawnHarnessSchema.exclude(["shell"]), count: z.number().int().min(1).max(8) }))

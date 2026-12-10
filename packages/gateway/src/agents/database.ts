@@ -108,6 +108,9 @@ export interface AgentNodesTable {
 }
 
 export interface AgentSpacesTable {
+  board_request_id: ColumnType<string | null, string | undefined, never>;
+  board_spec_path: ColumnType<string | null, string | null | undefined, never>;
+  board_spec_computer_id: ColumnType<string | null, string | null | undefined, never>;
   id: string;
   board_default: ColumnType<boolean, boolean | undefined, boolean>;
   owner_id: string;
@@ -766,6 +769,13 @@ export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
     await sql`ALTER TABLE agent_spaces ADD COLUMN board_default boolean NOT NULL DEFAULT false`.execute(trx);
     await sql`CREATE UNIQUE INDEX agent_spaces_active_board_default ON agent_spaces (owner_id)
       WHERE board_default AND archived_at IS NULL`.execute(trx);
+  } },
+  { version: 24, name: "named_board_programs", up: async (trx) => {
+    await sql`ALTER TABLE agent_spaces ADD COLUMN board_request_id uuid,
+      ADD COLUMN board_spec_path text CHECK (char_length(board_spec_path) BETWEEN 1 AND 512),
+      ADD COLUMN board_spec_computer_id text,
+      ADD CHECK ((board_spec_path IS NULL) = (board_spec_computer_id IS NULL))`.execute(trx);
+    await sql`CREATE UNIQUE INDEX agent_spaces_board_request ON agent_spaces(owner_id, board_request_id)`.execute(trx);
   } },
 ];
 

@@ -1,5 +1,5 @@
 import type {
-  AgentPage, Backlink, BoardGoalCreateRequest, CapacityOverview, FleetSnapshot, GoalDetail, GoalSummary, GoalsListRequest, GoalsListResponse, HeavyQueueItem, JobComputer, JobComputerQuote,
+  AgentPage, Backlink, BoardGoalCreateRequest, BoardProgramCreateRequest, BoardProgram, CapacityOverview, FleetSnapshot, GoalDetail, GoalSummary, GoalsListRequest, GoalsListResponse, HeavyQueueItem, JobComputer, JobComputerQuote,
   MentionTarget, MissionActivity, Move, MoveOptionsResponse, MoveRequest, PageSendRequest, PermissionRule, PermissionRuleCreateRequest,
   PermissionRulesResponse, ReclaimProposal,
 } from "@matrix-os/contracts/agents-mission";
@@ -20,6 +20,7 @@ export interface AgentsMissionClient {
     approve(input: { goalId: string; revision: number; tokenCap: number; costMinor: number }): Promise<{ approved: true; revision: number }>;
     pauseAll(input: { paused: boolean }): Promise<{ paused: boolean }>;
   };
+  programs: { create(input: BoardProgramCreateRequest, options?: CallOptions): Promise<BoardProgram> };
   goals: {
     create(input: BoardGoalCreateRequest, options?: CallOptions): Promise<GoalSummary>;
     list(input?: GoalsListRequest, options?: CallOptions): Promise<GoalsListResponse>;
@@ -136,6 +137,7 @@ export function createAgentsMissionClient(computer: Pick<GatewayNamespaces, "age
       approve: (input) => human("goals/approve-plan", input, undefined, z.strictObject({ approved: z.literal(true), revision: z.number().int().nonnegative() })),
       pauseAll: (input) => human("conductor/pause-all", input, undefined, z.strictObject({ paused: z.boolean() })),
     } } : {}),
+    programs: { create: (input, o) => a.programs.create(input, o) },
     goals: {
       list: (input, o) => a.goals.list(input ?? {}, o),
       get: (input, o) => a.goals.get(input, o),
