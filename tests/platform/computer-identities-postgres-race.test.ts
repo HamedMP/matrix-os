@@ -1,6 +1,7 @@
 // WS-15 P1 (section 89): at 127 identities, two PostgreSQL sessions writing first choices for different computers
 // must not both commit, or the 128-row list hides a choice the owner was told was saved. Needs real PostgreSQL (two
 // connections); PGlite serializes everything. Run with MATRIX_TEST_POSTGRES_URL (DEVBUILD.md throwaway databases).
+import { randomBytes } from "node:crypto";
 import pg from "pg";
 import { Kysely, PostgresDialect, sql } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -10,17 +11,25 @@ import { createComputerIdentityRepository, type ComputerIdentityDatabase } from 
 
 const url = process.env.MATRIX_TEST_POSTGRES_URL;
 const ROUNDS = 25;
+// Every connection works in a schema of its own run, so the test never touches the database's default schema.
+const schema = `cid_race_${randomBytes(6).toString("hex")}`;
 
 describe.skipIf(!url)("computer identity cap on real PostgreSQL (two connections)", () => {
   const connections: Kysely<ComputerIdentityDatabase>[] = [];
+  let admin: Kysely<unknown>;
   beforeAll(async () => {
-    for (let i = 0; i < 2; i++) connections.push(new Kysely<ComputerIdentityDatabase>({ dialect: new PostgresDialect({ pool: new pg.Pool({ connectionString: url, max: 1 }) }) }));
-    await sql`DROP TABLE IF EXISTS computer_identities`.execute(connections[0]!);
+    admin = new Kysely<unknown>({ dialect: new PostgresDialect({ pool: new pg.Pool({ connectionString: url, max: 1 }) }) });
+    await sql`CREATE SCHEMA ${sql.id(schema)}`.execute(admin);
+    for (let i = 0; i < 2; i++) {
+      connections.push(new Kysely<ComputerIdentityDatabase>({ dialect: new PostgresDialect({
+        pool: new pg.Pool({ connectionString: url, max: 1, options: `-c search_path=${schema}` }) }) }));
+    }
     await migrateComputerIdentities(connections[0]! as never);
   });
   afterAll(async () => {
-    await sql`DROP TABLE IF EXISTS computer_identities`.execute(connections[0]!).catch(() => undefined);
     for (const db of connections) await db.destroy();
+    await sql`DROP SCHEMA IF EXISTS ${sql.id(schema)} CASCADE`.execute(admin);
+    await admin.destroy();
   });
 
   it("commits one of two racing first choices at the cap, refuses the other, and lists every committed one", async () => {
