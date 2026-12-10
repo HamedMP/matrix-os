@@ -240,14 +240,15 @@ export function ChatInput({
 
   // Grow with the draft up to 220px, then scroll, like Electron Desktop's editor. Measured in
   // script because CSS `field-sizing` is not available in every browser Web Chat supports.
+  const minimumEditorHeight = setupAnswer ? 24 : studio ? 22 : 40;
   useLayoutEffect(() => {
     const element = textareaRef.current;
     if (!element) return;
     element.style.height = "0px";
     const contentHeight = element.scrollHeight;
-    element.style.height = `${Math.min(Math.max(contentHeight, setupAnswer ? 24 : 40), 220)}px`;
+    element.style.height = `${Math.min(Math.max(contentHeight, minimumEditorHeight), 220)}px`;
     element.style.overflowY = contentHeight > 220 ? "auto" : "hidden";
-  }, [input, setupAnswer]);
+  }, [input, minimumEditorHeight]);
 
   useEffect(() => {
     // react-doctor-disable-next-line react-doctor/no-event-handler -- focusing a DOM ref when the composer mounts or autoFocus turns on is a legitimate effect, not a user-event side effect that belongs in a parent handler
@@ -532,7 +533,7 @@ export function ChatInput({
                       ...(queueWhileRunning ? { onSteer: () => void handleSubmit(true) } : {}) });
                   }}
                   placeholder={suggestion ? "" : editorPlaceholder}
-                  rows={setupAnswer ? 1 : 2}
+                  rows={setupAnswer || studio ? 1 : 2}
                   className="block max-h-[220px] min-h-10 w-full resize-none border-0 bg-transparent p-0 text-[14px] leading-[20px] text-[var(--text-primary)] shadow-none outline-none placeholder:text-[var(--text-tertiary)] focus-visible:outline-none focus-visible:ring-0"
                 />
               </div>

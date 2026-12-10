@@ -67,20 +67,28 @@
 }
 .matrix-chat-composer[data-studio-chat] {
   --chat-prompt-surface: var(--studio-surface-raised, var(--bg-app));
+  --chat-prompt-placeholder: var(--studio-text-faint, var(--text-tertiary));
 }
 .matrix-chat-composer[data-studio-chat] .prompt-card {
   min-height: 0;
   border-color: var(--studio-border-default, var(--border-subtle));
-  border-radius: var(--studio-radius-xl, 16px);
-  box-shadow: none;
+  border-radius: 16px;
+  box-shadow: var(--studio-shadow-card);
 }
 /* Figma 3b.2 / 4.2: the composer is focused nearly always, so focus is only a hairline shift, never the ring colour. */
 .matrix-chat-composer[data-studio-chat] .prompt-card:focus-within {
   border-color: var(--studio-border-strong, var(--composer-focus, var(--accent)));
 }
-.matrix-chat-composer[data-studio-chat] [data-slot="prompt-input-content"] { min-height: 44px; padding: 12px 14px 6px; }
+.matrix-chat-composer[data-studio-chat] [data-slot="prompt-input-content"] { min-height: 44px; padding: 12px 14px 10px; }
+.matrix-chat-composer[data-studio-chat] :is([data-slot="prompt-input-content"], [data-slot="prompt-input-placeholder"], [data-slot="prompt-input-content"] textarea) {
+  font: var(--studio-text-chat);
+  letter-spacing: var(--studio-text-chat-tracking);
+}
+.matrix-chat-composer[data-studio-chat] [data-slot="prompt-input-content"] textarea { min-height: 0; }
+.matrix-chat-composer[data-studio-chat] [data-slot="prompt-input-content"] textarea::placeholder { color: var(--chat-prompt-placeholder); }
 .matrix-chat-composer[data-studio-chat] [data-slot="prompt-input-placeholder"] { inset: 12px 14px auto; }
-.matrix-chat-composer[data-studio-chat] [data-slot="prompt-input-toolbar"] { min-height: 38px; padding: 0 10px 8px; }
+.matrix-chat-composer[data-studio-chat] [data-slot="prompt-input-toolbar"] { min-height: 38px; padding: 0 10px 10px; }
+.matrix-chat-composer[data-studio-chat] [data-slot="prompt-input-toolbar"] > :last-child { column-gap: var(--studio-space-1, 4px); }
 .matrix-chat-composer[data-studio-chat] [data-slot="prompt-input-send"] { width: 28px; height: 28px; border: 0; border-radius: 50%; }
 /* Figma 5.12: Stop takes Send's 28 px round slot while a run is active. */
 .matrix-chat-composer[data-studio-chat] [data-slot="prompt-input-stop"] { width: 28px; height: 28px; }

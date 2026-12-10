@@ -96,6 +96,23 @@ describe("Web Studio Chat tab surface (Figma 3b.2)", () => {
     expect(screen.getByRole("textbox", { name: "Message chat" })).toHaveValue("@");
   });
 
+  it("keeps the Studio composer to one line until the draft needs more room", () => {
+    render(<WebChatTabSurface chat={chatState()} active visible />);
+    const editor = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message chat" });
+    const height = vi.spyOn(editor, "scrollHeight", "get");
+    try {
+      expect(editor.style.height).toBe("22px");
+      height.mockReturnValue(66);
+      fireEvent.change(editor, { target: { value: "one\ntwo\nthree" } });
+      expect(editor.style.height).toBe("66px");
+      height.mockReturnValue(22);
+      fireEvent.change(editor, { target: { value: "" } });
+      expect(editor.style.height).toBe("22px");
+    } finally {
+      height.mockRestore();
+    }
+  });
+
   it("shows the Studio new-chat content with its three starters", () => {
     render(<WebChatTabSurface chat={chatState()} active visible />);
     expect(screen.getByRole("heading", { name: "What should we build?" })).toBeInTheDocument();
