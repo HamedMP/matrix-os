@@ -1,7 +1,13 @@
+import { Hono } from "hono";
+import { createIntegrationReadCallRoutes } from "../../packages/gateway/src/integrations/read-call.js";
+import type { PlatformDb } from "../../packages/gateway/src/platform-db.js";
+import type { PipedreamConnectClient } from "../../packages/gateway/src/integrations/pipedream.js";
+import { requireRequestPrincipal } from "../../packages/gateway/src/request-principal.js";
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { SLACK_PR_REVIEW_FILES_PER_PAGE } from "@matrix-os/contracts";
-import { createBotIntegrationClient, type BotIntegrationClient, type BotIntegrationTransport } from "../../packages/gateway/src/bots/integration-client.js";
+import { createBotIntegrationClient, createLocalIntegrationTransport, type BotIntegrationClient, type BotIntegrationTransport } from "../../packages/gateway/src/bots/integration-client.js";
+import { reviewedPatchResult } from "../../packages/gateway/src/slack/agent-route-jobs.js";
 import { mentionsPullReview, parsePilotSlackReviewRequest, parseSlackReviewRequest, readRoutedReviewPatch } from "../../packages/gateway/src/slack/review-patch.js";
 
 const head = "a".repeat(40);
@@ -80,6 +86,60 @@ it("collects every verified patch across GitHub pages for a review above the old
   });
   expect(transport.mock.calls.map(([, r]) => [r.body?.action, (r.body?.params as { page?: number } | undefined)?.page]))
     .toEqual([[undefined, undefined], ["get_pr", undefined], ["list_pr_files", 1], ["list_pr_files", 2], ["get_pr", undefined]]);
+});
+
+it("stages each verified file in order before requesting more and retains only source proof", async () => {
+  const { transport, run } = harness([multiplePagePull, firstPage, lastPage, multiplePagePull]);
+  const files = multiplePageFiles.map(({ filename, patch }) => ({ filename, patch }));
+  const staged: typeof files = [];
+  let stagedBeforeSecondPage: typeof files | undefined;
+  const source = transport.getMockImplementation()!;
+  transport.mockImplementation(async (ownerId, request) => {
+    const page = (request.body?.params as { page?: number } | undefined)?.page;
+    if (page === 2) stagedBeforeSecondPage = staged.slice();
+    return source(ownerId, request);
+  });
+  const result = await run(async entry => {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    staged.push(entry);
+  });
+  expect(staged).toEqual(files);
+  expect(stagedBeforeSecondPage).toEqual(files.slice(0, SLACK_PR_REVIEW_FILES_PER_PAGE));
+  expect(result).toEqual({
+    repositoryId: scope.repositoryId, head, base, url, files: [],
+    digest: createHash("sha256").update(JSON.stringify(files)).digest("hex"),
+  });
+});
+
+it("withholds complete source proof if the final GitHub metadata drifts after verified files were staged", async () => {
+  const drifted = { ...multiplePagePull, base: { sha: "c".repeat(40), repo } };
+  const { run } = harness([multiplePagePull, firstPage, lastPage, drifted]);
+  const stage = vi.fn(async () => undefined);
+  await expect(run(stage)).rejects.toThrow("A complete patch");
+  expect(stage).toHaveBeenCalledTimes(multiplePageFiles.length);
+});
+
+it("reads an aggregate and a complete individual file larger than one model reference across GitHub pages", async () => {
+  const largeFile = { ...lastPage[0]!, patch: lastPage[0]!.patch + "変".repeat(51 * 1024) };
+  const { transport, run } = harness([multiplePagePull, firstPage, [largeFile], multiplePagePull]);
+  const files = [...firstPage, largeFile].map(({ filename, patch }) => ({ filename, patch }));
+  await expect(run()).resolves.toMatchObject({
+    files, head, base, digest: createHash("sha256").update(JSON.stringify(files)).digest("hex"),
+  });
+  expect(transport.mock.calls.map(([, r]) => r.body?.action))
+    .toEqual([undefined, "get_pr", "list_pr_files", "list_pr_files", "get_pr"]);
+});
+
+it.each([
+  ["a duplicate across pages", [firstPage[0]]],
+  ["a missing final page", []],
+  ["a truncated hunk on the final page", [{ ...lastPage[0], patch: "@@ -1,2 +1,2 @@\n-before\n+after" }]],
+  ["an unpinned file on the final page", [{ ...lastPage[0]!, contents_url: lastPage[0]!.contents_url.replace(head, base) }]],
+])("refuses a complete review for %s", async (_, finalPage) => {
+  const { transport, run } = harness([multiplePagePull, firstPage, finalPage, multiplePagePull]);
+  await expect(run()).rejects.toThrow("A complete patch");
+  expect(transport.mock.calls.map(([, r]) => r.body?.action))
+    .toEqual([undefined, "get_pr", "list_pr_files", "list_pr_files"]);
 });
 
 it("does not request page two when authority is revoked after the first page", async () => {
@@ -175,6 +235,15 @@ const unchangedRename = {
   additions: 0, deletions: 0, changes: 0, contents_url: renamedFile.contents_url,
 };
 
+it("grounds a rename-only review in both verified paths at the pinned head", async () => {
+  const metadata = { ...pull, additions: 0, deletions: 0 };
+  const { run } = harness([metadata, [unchangedRename], metadata]);
+  const proof = await run();
+  expect(reviewedPatchResult(proof, 'Renamed `docs/sample.md` to `docs/current.md` without text changes.')).toContain(head);
+  expect(reviewedPatchResult(proof, 'Renamed `docs/other.md` to `docs/current.md` without text changes.')).toBeNull();
+  expect(reviewedPatchResult(proof, 'Renamed `docs/current.md` without text changes.')).toBeNull();
+});
+
 it("includes a verified unchanged rename alongside every textual patch in the exact-head proof", async () => {
   const changedFile = { ...file, filename: "src/code.ts", contents_url: file.contents_url.replace(file.filename, "src/code.ts") };
   const metadata = { ...pull, changed_files: 2 };
@@ -248,6 +317,38 @@ it("rechecks local authority before every external access and stops immediately 
 });
 
 
+it("uses the general read-call registry to fetch both pages on the assigned provider account", async () => {
+  const account = { id: scope.connectionId, service: "github", account_label: "dev", status: "active", pipedream_account_id: "provider-account" };
+  const proxyGet = vi.fn<PipedreamConnectClient["proxyGet"]>(async ({ url, params }) => {
+    if (!url.endsWith("/files")) return multiplePagePull;
+    if (params?.page === "1") return firstPage;
+    if (params?.page === "2") return lastPage;
+    throw new Error("Unexpected provider page");
+  });
+  const db = {
+    listConnectedServices: async () => [account], getUserById: async () => ({ pipedream_external_id: "provider-owner" }),
+    touchServiceUsage: async () => undefined
+  };
+  const api = new Hono();
+  api.get("/", c => c.json([account]));
+  api.route("/", createIntegrationReadCallRoutes({
+    db: db as unknown as PlatformDb, pipedream: { proxyGet } as unknown as PipedreamConnectClient,
+    resolveUserId: async c => requireRequestPrincipal(c).userId
+  }));
+  const result = await readRoutedReviewPatch({
+    client: createBotIntegrationClient(createLocalIntegrationTransport(api)), ownerId: "user_owner",
+    scope, request: req, signal: AbortSignal.timeout(5000), current: async () => true
+  });
+  expect(result.files).toEqual(multiplePageFiles.map(({ filename, patch }) => ({ filename, patch })));
+  const pageSize = String(SLACK_PR_REVIEW_FILES_PER_PAGE);
+  expect(proxyGet.mock.calls.map(([request]) => [request.accountId, request.url, request.params])).toEqual([
+    ["provider-account", "https://api.github.com/repos/test/sample/pulls/6", undefined],
+    ["provider-account", "https://api.github.com/repos/test/sample/pulls/6/files", { page: "1", per_page: pageSize }],
+    ["provider-account", "https://api.github.com/repos/test/sample/pulls/6/files", { page: "2", per_page: pageSize }],
+    ["provider-account", "https://api.github.com/repos/test/sample/pulls/6", undefined],
+  ]);
+});
+
 it("accepts an explicitly assigned public repository with the same immutable identity checks", async () => {
   const publicRepo = { ...repo, private: false };
   const publicPull = { ...pull, head: { sha:head, repo:publicRepo }, base:{ sha:base, repo:publicRepo } };
@@ -259,4 +360,25 @@ it("accepts an explicitly assigned public repository with the same immutable ide
 it("preserves a complete unified patch including its optional final newline", async () => {
   const patch = file.patch + "\n";
   await expect(harness([pull, [{...file, patch}], pull]).run()).resolves.toMatchObject({ files:[{filename:file.filename,patch}] });
+});
+
+it.each([
+  ["one-digit values", "1", "2"],
+  ["two-character punctuation", ");", "};"],
+])("requires exact quoted changed text in a verdict about %s", async (_, before, after) => {
+  const patch = `@@ -1,2 +1,2 @@\n idle\n-${before}\n+${after}`;
+  const proof = await harness([pull, [{ ...file, patch }], pull]).run();
+  const verdict = `Changed ${file.filename} from \`${before}\` to \`${after}\`.`;
+  expect(reviewedPatchResult(proof, verdict)).toBe(`${verdict}\n\n[Reviewed pull request](${url}) · \`${head}\``);
+  expect(reviewedPatchResult(proof, `Changed ${file.filename} to ${after}.`)).toBeNull();
+  expect(reviewedPatchResult(proof, `Changed ${file.filename} to \`x${after}\`.`)).toBeNull();
+  expect(reviewedPatchResult(proof, `Quoted unchanged \`idle\` in ${file.filename}.`)).toBeNull();
+  expect(reviewedPatchResult(proof, `Changed docs/other.md to \`${after}\`.`)).toBeNull();
+});
+
+it("accepts a file-specific verdict quoting part of a long changed line, withholding unrelated quotations", async () => {
+  const patch = "@@ -1 +1 @@\n-The old behavior was silent.\n+When workspace access expires, reopen the owner consent flow before retrying the job.";
+  const proof = await harness([pull, [{ ...file, patch }], pull]).run();
+  expect(reviewedPatchResult(proof, 'docs/sample.md now says "reopen the owner consent flow". This addresses the expired-access case.')).toContain(head);
+  expect(reviewedPatchResult(proof, 'docs/sample.md now says "publish all records".')).toBeNull();
 });

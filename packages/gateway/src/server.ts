@@ -174,6 +174,7 @@ import type { ScopeRuntimeHost } from "./scope-runtime-host/index.js";
 import { startScopeRuntimeHost } from "./startup/scope-runtime-host.js";
 import { startBots, type BotServices } from "./startup/bots.js";
 import { createCompanyBotSetup } from "./startup/slack-company.js";
+import { resolveSlackPlatform } from "./startup/slack-platform.js";
 import { startOwnerSlack } from "./startup/slack-owner.js";
 import { startChatUsageAnalytics } from "./startup/chat-usage.js";
 import type { ChatUsageRuntime } from "./chat-usage-routes.js";
@@ -400,6 +401,7 @@ export async function createGateway(config: GatewayConfig) {
   const readinessCache = new ReadinessStatusCache<ReadinessResponse>({ maxEntries: 512, ttlMs: 10_000 });
   const internalPlatformUrl = process.env.PLATFORM_INTERNAL_URL;
   const internalPlatformToken = process.env.UPGRADE_TOKEN;
+  const slackPlatform = resolveSlackPlatform(process.env);
   const internalHandle = process.env.MATRIX_HANDLE;
   // Shared native Gmail gate for chat harnesses; bound when the Google broker runtime starts.
   const gmailChat = createGmailChatRuntime();
@@ -1532,6 +1534,7 @@ export async function createGateway(config: GatewayConfig) {
     botServices = await startBots({
       gmailChat,
       ...(chatUsageRuntime ? { chatAnalytics: chatUsageRuntime.classifier } : {}),
+      slackPlatform: slackPlatform.botConnection,
       routineCliTransport,
       googlePilot, googleCopies: ownerDatabaseServices?.googleCopies, qualifiedFundedConfig: fundedAiRuntimeConfig,
       executionAdmissionFence, pendingExecutionCount: () => canonicalChatOrchestrator?.pendingCount ?? 0,
@@ -1687,8 +1690,7 @@ export async function createGateway(config: GatewayConfig) {
   });
 
   slackRuntime = await startOwnerSlack({
-    app, ownerId: process.env.MATRIX_USER_ID?.trim(), token: internalPlatformToken,
-    platformUrl: internalPlatformUrl, handle: internalHandle, repository: chatRepository,
+    app, ownerId: process.env.MATRIX_USER_ID?.trim(), ...slackPlatform.connection, repository: chatRepository,
     orchestrator: canonicalChatOrchestrator, executionRoots: canonicalChatExecutionRoots,
     collaboration: gatewayCollaboration, bots: botServices,
   });

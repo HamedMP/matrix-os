@@ -60,8 +60,8 @@ import type {
   CanonicalProviderInstanceDescriptor,
   CanonicalProviderSetupAction,
 } from "@matrix-os/contracts";
-import { botTranscriptPlacement, BotTranscriptRunState, BotTranscriptFallback, BotTranscriptMessages, BotTranscriptLayout, BotScheduledInputText } from "./BotTranscriptState";
-import {RoutineMessageMeta,RoutineMessageReadNotice,ScheduledMessageMeta} from "@matrix-os/ui";
+import { botTranscriptPlacement, BotTranscriptRunState, BotTranscriptFallback, BotTranscriptMessages, BotTranscriptLayout } from "./BotTranscriptState";
+import {RoutineOccurrenceMessage, RoutineMessageReadNotice} from "@matrix-os/ui";
 import { type ChatMessage, groupMessages } from "@/lib/chat";
 import {
   Conversation,
@@ -927,17 +927,26 @@ function ChatAppContent({
                     return <div key={`tg-${id}`}><ToolCallGroup tools={group.messages} /><BotTranscriptRunState placement={botTranscript} index={groupIndex}/>{review}</div>;
                   }
                   const msg = group.message;
+                  const anchoredContent = <>
+                    <ChatContextReceipt context={ChatRunContextSchema.safeParse(msg.metadata?.chatRunContext).data} />
+                    <BotTranscriptRunState placement={botTranscript} index={groupIndex}/>
+                    {review}
+                  </>;
+                  if (msg.scheduledMessage) return anchoredContent;
+                  if (scheduled && scheduled.fire.attempts > 0) return <>
+                    {scheduled.fire.status === "completed" ? null : <RoutineOccurrenceMessage occurrence={scheduled}/>}
+                    {anchoredContent}
+                  </>;
                   const setupControls = msg.id === projectSetup.messageId ? projectSetup.controls : null;
                   const setupReply = setupControls && projectSetup.active && projectSetup.draft?.interview && msg.role === "assistant";
                   return (
                     <div key={msg.id}>
                       {msg.id === projectSetup.messageId ? projectSetup.note : null}
-                      {msg.routineReceipt ? <RoutineReceipt sourceChatId={sessionId} receipt={msg.routineReceipt} text={msg.content} onOpenChat={onSwitchConversation}/> : msg.role === "user" || msg.scheduledMessage ? (
+                      {msg.routineReceipt ? <RoutineReceipt sourceChatId={sessionId} receipt={msg.routineReceipt} text={msg.content} onOpenChat={onSwitchConversation}/> : msg.role === "user" ? (
                         <Message from="user">
-                          {scheduled?<RoutineMessageMeta occurrence={scheduled}/>:msg.scheduledMessage?<ScheduledMessageMeta {...msg.scheduledMessage}/>:null}
                           {msg.attachments?.length ? <ChatAttachments attachments={msg.attachments} open={path => openMessageFile(path, true)} loadImage={loadShellChatImage} /> : null}
                           {msg.content.trim() ? <MessageContent className="group-[.is-user]:rounded-2xl leading-relaxed">
-                            <BotScheduledInputText text={msg.content} scheduled={Boolean(scheduled || msg.scheduledMessage)}/>
+                            <span className="whitespace-pre-wrap break-words">{msg.content}</span>
                           </MessageContent> : null}
                         </Message>
                       ) : msg.metadata?.canonicalInput ? (
@@ -979,6 +988,7 @@ function ChatAppContent({
                       ) : setupReply ? null : (
                     <AssistantBubble
                       content={msg.content}
+                      automaticSlackSummary={msg.metadata?.automaticSlackSummary === true}
                       attachments={msg.attachments}
                       openAttachment={path => openMessageFile(path, true)}
                       openFile={openMessageFile}
@@ -987,9 +997,7 @@ function ChatAppContent({
                     />
                       )}
                     {setupControls ? <div className={setupReply ? undefined : "mt-2.5"}>{setupControls(setupReply ? msg.content : undefined)}</div> : null}
-                    <ChatContextReceipt context={ChatRunContextSchema.safeParse(msg.metadata?.chatRunContext).data} />
-                    <BotTranscriptRunState placement={botTranscript} index={groupIndex}/>
-                    {review}
+                    {anchoredContent}
                     </div>
                   );
                 }}</BotTranscriptMessages>

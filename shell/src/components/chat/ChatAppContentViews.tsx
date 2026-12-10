@@ -110,6 +110,7 @@ export function EmptyState({
 
 export function AssistantBubble({
   content,
+  automaticSlackSummary,
   attachments,
   openAttachment,
   openFile,
@@ -117,6 +118,7 @@ export function AssistantBubble({
   onAction,
 }: {
   content: string;
+  automaticSlackSummary?: boolean;
   attachments?: ChatMessage["attachments"];
   openAttachment?: (path: string) => boolean | void;
   openFile?: (path: string) => boolean | void;
@@ -134,7 +136,7 @@ export function AssistantBubble({
 
   return (
     <Message from="assistant">
-      <MessageContent>
+      <MessageContent className={automaticSlackSummary ? "rounded-2xl bg-secondary px-4 py-3" : undefined}>
         {attachments?.length ? (
           <ChatAttachments align="start" attachments={attachments} open={openAttachment} loadImage={loadImage} />
         ) : null}

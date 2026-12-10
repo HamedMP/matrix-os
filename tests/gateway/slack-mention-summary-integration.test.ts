@@ -81,7 +81,12 @@ it.each(["provider-partial", "message-budget", "trigger-truncation", "complete"]
   await vi.waitFor(async () => { const runs = await fixture.db.selectFrom("chat_runs").select(["status", "id"]).execute(); expect(runs).toHaveLength(2); expect(runs.every(run => run.status === "completed")).toBe(true); }, { timeout: 15000 });
   await summaries.drain();
   const messages = await fixture.db.selectFrom("chat_messages").select(["role", "parts"]).where("chat_id", "=", chatId).execute();
-  expect(JSON.stringify(messages)).toContain(SUMMARY_REPLY.split("\n")[0]);
+  expect(messages.filter(message => message.role === "assistant")).toEqual([{
+    role: "assistant", parts: [
+      { type: "text", text: SUMMARY_REPLY },
+      { type: "text", text: `\n\n[View Slack message](https://app.slack.com/client/T123/C123/thread/C123-${root}/${ts.slice(0, -1)}4)` },
+    ],
+  }]);
   expect(JSON.stringify(messages)).not.toContain("review this change");
   expect(JSON.stringify(messages)).not.toContain("Root context");
   expect(runtime.modelRequests).toHaveLength(1);
@@ -92,6 +97,7 @@ it.each(["provider-partial", "message-budget", "trigger-truncation", "complete"]
   expect(actual).toContain("Root context");
   expect(actual).toContain("review this change");
   expect(actual).toContain("partial");
+  expect(actual).toContain("Omit internal IDs, raw timestamps, rule revisions and coverage flags.");
   expect(actual).not.toContain('"proof"');
   const modelMessages = runtime.modelRequests[0]!.messages as Array<{ content: string | Array<{type:string;text?:string}> }>;
   const modelText = modelMessages.flatMap(message => typeof message.content === "string" ? [message.content] : message.content.flatMap(block => block.text ? [block.text] : [])).join("\n");

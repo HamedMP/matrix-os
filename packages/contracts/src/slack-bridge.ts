@@ -2,6 +2,11 @@ import { z } from "zod/v4";
 import { ChatAgentIdSchema } from "#chat-agent-context";
 import { CanonicalChatIdSchema } from "#canonical-chat";
 
+export const SLACK_REVIEW_NOTICE_HEADER = "Slack PR review:\n";
+
+/** Fixed server-authored input saved with an automated Slack review. */
+export const ROUTED_REVIEW_INSTRUCTION = "Review the supplied GitHub patch. Give a file-specific verdict in English in this private Chat.";
+
 export const SLACK_OAUTH_COMPLETION_PATH = '/slack/oauth/complete';
 export const SlackOAuthCallbackQuerySchema = z.object({
   state: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
@@ -110,6 +115,22 @@ export const SlackWorkspaceSourceResponseSchema = z.discriminatedUnion("availabl
   }),
 ]);
 export type SlackWorkspaceSourceResponse = z.infer<typeof SlackWorkspaceSourceResponseSchema>;
+
+/** Discovery reveals only the runtime's existing grant, never a caller-selected source. */
+export const SlackThreadContextEnrollmentRequestSchema = PrivateThread;
+export type SlackThreadContextEnrollmentRequest = z.infer<typeof SlackThreadContextEnrollmentRequestSchema>;
+export const SlackThreadContextEnrollmentSchema = z.object({
+  access: SlackThreadContextAccessSchema,
+  appId: Provenance.shape.appId, teamId: Provenance.shape.teamId, channel: SlackChannelMetadataSchema,
+  channelId: SlackChannelMetadataSchema.shape.id, scope: z.enum(["thread", "channel"]), threadTs: Timestamp.optional(),
+}).strict().refine(value => value.channel.id === value.channelId
+  && (value.scope === "thread" ? value.threadTs !== undefined : value.threadTs === undefined), { message: "Enrollment scope mismatch" });
+export type SlackThreadContextEnrollment = z.infer<typeof SlackThreadContextEnrollmentSchema>;
+export const SlackThreadContextEnrollmentResponseSchema = z.discriminatedUnion("available", [
+  z.object({ available: z.literal(false) }).strict(),
+  SlackThreadContextEnrollmentSchema.safeExtend({ available: z.literal(true) }).strict(),
+]);
+export type SlackThreadContextEnrollmentResponse = z.infer<typeof SlackThreadContextEnrollmentResponseSchema>;
 
 export const SlackThreadContextAccessRequestSchema = SlackThreadContextAccessSchema.extend({
   includeChannelMetadata: z.literal(true).optional(),
