@@ -49,7 +49,7 @@ export async function prepareChatSessionContext(input: {
   // Retry preserves the original admitted history, not replies from its failed attempt.
   if (context?.history && context.history.throughSeq === input.throughSeq) return context;
   const detail = await input.repository.getDetailPage(input.owner, input.chatId, {
-    beforeSeq: input.throughSeq + 1, limit: SESSION_HISTORY_MESSAGE_LIMIT,
+    beforeSeq: input.throughSeq + 1, limit: SESSION_HISTORY_MESSAGE_LIMIT, modelHistory: true,
   });
   if (!detail || detail.record.chat.lifecycle !== "active" || detail.record.chat.collaboration) {
     throw new ChatAgentContextError("context_unavailable");

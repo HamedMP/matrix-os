@@ -62,7 +62,8 @@ describe("server-resolved Chat mention context", () => {
     }
     await repository.kysely.insertInto("chat_messages").values({
       id: "msg_source", chat_id: "chat_source", seq: 1, role: "user", state: "committed",
-      turn_id: null, run_id: null, actor_id: null, purpose: "discussion",
+      // An owner message in a private Chat; team discussion rows never reach model context (spec 121).
+      turn_id: null, run_id: null, actor_id: null, purpose: "ai_request",
       parts: jsonb([{ type: "text", text: "The partner review is on Thursday." },
         mention("chat", "chat_private")]), byte_count: 100,
       search_text: "The partner review is on Thursday.", created_at: new Date(),

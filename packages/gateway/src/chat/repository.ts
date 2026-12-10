@@ -83,7 +83,7 @@ import {
   toOutbox,
   toRun,
   toTurn,
-  nextRunActivityWriteSeq, notRewoundChatMessage, visibleChatMessagePredicate, visibleChatMessageRef, visibleRunActivityPredicate, visibleRunEventColumns, visibleRunPredicate,
+  nextRunActivityWriteSeq, notRewoundChatMessage, notTeamDiscussionPredicate, visibleChatMessagePredicate, visibleChatMessageRef, visibleRunActivityPredicate, visibleRunEventColumns, visibleRunPredicate,
   withChatFollowUpSuggestion,
   type ChatExport,
   type ChatLegacyImportRecord,
@@ -1174,7 +1174,7 @@ export class ChatRepository {
       const throughSeq = record.chat.chat.messageCount;
       const rows = await trx.selectFrom("chat_messages").selectAll()
         .where("chat_id", "=", chatId).where("seq", "<=", throughSeq).where("state", "=", "committed")
-        .where("role", "in", ["user", "assistant"]).where(visibleChatMessagePredicate())
+        .where("role", "in", ["user", "assistant"]).where(visibleChatMessagePredicate()).where(notTeamDiscussionPredicate())
         .orderBy("seq", "desc").limit(SESSION_HISTORY_MESSAGE_LIMIT).execute();
       return { ...record, history: { chatId, throughSeq, messages: rows.reverse().map(toMessage) } };
     });
@@ -1589,6 +1589,7 @@ export class ChatRepository {
   async getDetailPage(ownerInput: ChatOwner, chatId: string, input: {
     beforeSeq?: number;
     limit: number;
+    modelHistory?: boolean;
   }): Promise<ChatDetailPage | null> {
     return this.detail.getDetailPage(ownerInput, chatId, input);
   }

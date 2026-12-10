@@ -111,7 +111,9 @@ export class CollaborationChatScopeService {
     if (await hasGoogleContextMarker(this.db, input.ownerId, input.chatId) || await hasCompanyDriveMaterial(this.db, input.chatId)) {
       return { eligible: false, reason: "unsupported", chatRevision, ...existingScope };
     }
-    if (await hasActiveWork(this.db, input.chatId)) {
+    // A stopped share whose old shared work is still draining is not shared again until it is fenced.
+    if (await hasActiveWork(this.db, input.chatId)
+      || await hasPendingStopDrain(this.db, { type: "personal", ownerId: input.ownerId }, input.chatId)) {
       return { eligible: false, reason: "active_work", chatRevision, ...existingScope };
     }
     const payload = PreflightPayloadSchema.parse({
@@ -144,6 +146,17 @@ export class CollaborationChatScopeService {
     let committedChatEvent: ChatOutboxEvent | undefined;
     const result = await this.withCapabilityTransition(() => boundedProvenanceTransaction(this.db, async (trx) => {
       await lockGoogleContexts(trx);
+      // Home lock order: an existing scope row before the Chat row, as Stop sharing, archive and the
+      // collaboration commands take them, so a re-share cannot deadlock against a concurrent stop.
+      await trx.selectFrom("collaboration_scopes").select("id")
+        .where("owner_type", "=", "personal")
+        .where("owner_id", "=", input.ownerId)
+        .where("kind", "=", "chat")
+        .where("resource_id", "=", input.chatId)
+        .where("deleted_at", "is", null)
+        .where("lifecycle", "!=", "deleted")
+        .forUpdate()
+        .execute();
       const chat = await trx.selectFrom("chats")
         .selectAll()
         .where("id", "=", input.chatId)
@@ -190,7 +203,8 @@ export class CollaborationChatScopeService {
       if (Number(chat.revision) !== input.expectedChatRevision) {
         throw new CollaborationChatScopeError("conflict", "Chat revision changed");
       }
-      if (await hasActiveWork(trx, input.chatId)) {
+      if (await hasActiveWork(trx, input.chatId)
+        || await hasPendingStopDrain(trx, { type: "personal", ownerId: input.ownerId }, input.chatId)) {
         throw new CollaborationChatScopeError("active_work", "Private Chat activity must settle first");
       }
       // No run of the shared Chat may resume a native session that holds the owner's private memory.
@@ -237,9 +251,16 @@ export class CollaborationChatScopeService {
         throw new CollaborationChatScopeError("conflict", "Chat is shared in another organization");
       }
       if (scope.lifecycle === "shared") return scopeRecord(scope);
-      if (scope.lifecycle !== "private" || Number(scope.revision) !== 0) {
+      if (scope.lifecycle !== "private") {
         throw new CollaborationChatScopeError("conflict", "Chat scope state changed");
       }
+      // A first share activates the new scope at generation 1. A stopped share (private, revision > 0)
+      // comes back with a fresh authority generation: sessions, streams and tickets of every earlier
+      // generation stay dead, and its old grants stay revoked; access comes only from new grants.
+      const reactivating = Number(scope.revision) > 0;
+      const nextRevision = Number(scope.revision) + 1;
+      const nextAuthEpoch = Number(scope.auth_epoch) + 1;
+      const nextGeneration = Number(scope.authority_generation) + (reactivating ? 1 : 0);
 
       await trx.insertInto("collaboration_members").values({
         scope_id: scope.id,
@@ -268,7 +289,7 @@ export class CollaborationChatScopeService {
           scopeId: scope.id,
           mode: "discussion_only",
           executionFenced: true,
-          authorityGeneration: 1,
+          authorityGeneration: nextGeneration,
         }),
         revision: input.expectedChatRevision + 1,
         updated_at: now,
@@ -290,8 +311,9 @@ export class CollaborationChatScopeService {
       committedChatEvent = toOutbox(chatOutboxRow);
       const activated = await trx.updateTable("collaboration_scopes").set({
         lifecycle: "shared",
-        revision: 1,
-        auth_epoch: 1,
+        revision: nextRevision,
+        auth_epoch: nextAuthEpoch,
+        authority_generation: nextGeneration,
         execution_generation: this.executionCapability?.executionGeneration ?? null,
         execution_eligibility: this.executionCapability
           ? jsonb(this.executionCapability.eligibility)
@@ -299,19 +321,23 @@ export class CollaborationChatScopeService {
         updated_at: now,
       }).where("id", "=", scope.id)
         .where("lifecycle", "=", "private")
-        .where("revision", "=", 0)
+        .where("revision", "=", Number(scope.revision))
         .returningAll()
         .executeTakeFirst();
       if (!activated) throw new CollaborationChatScopeError("conflict", "Chat scope state changed");
+      const latestEvent = await trx.selectFrom("collaboration_events")
+        .select(({ fn }) => fn.max("scope_seq").as("sequence"))
+        .where("scope_id", "=", scope.id)
+        .executeTakeFirst();
       const eventId = randomUUID();
       await trx.insertInto("collaboration_events").values({
         scope_id: scope.id,
-        scope_seq: 1,
+        scope_seq: Number(latestEvent?.sequence ?? 0) + 1,
         event_id: eventId,
         resource_kind: "chat",
         resource_id: input.chatId,
-        revision: 1,
-        authority_generation: 1,
+        revision: nextRevision,
+        authority_generation: nextGeneration,
         event_type: "scope.shared",
         payload: jsonb({}),
         created_at: now,
@@ -321,8 +347,8 @@ export class CollaborationChatScopeService {
         actor_id: input.ownerId,
         action: "scope.shared",
         outcome: "completed",
-        revision: 1,
-        reason_code: null,
+        revision: nextRevision,
+        reason_code: reactivating ? "reshared" : null,
         created_at: now,
       }).execute();
       await trx.insertInto("collaboration_directory_outbox").values({
@@ -330,7 +356,7 @@ export class CollaborationChatScopeService {
         scope_id: scope.id,
         recipient_actor_ids: jsonb([{ actorId: input.ownerId }]),
         authority_runtime_id: this.options.runtimeId,
-        authority_generation: 1,
+        authority_generation: nextGeneration,
         resource_kind: "chat",
         discovery_state: "accepted",
         retry_after: now,

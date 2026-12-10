@@ -759,7 +759,7 @@ export class CanonicalChatOrchestrator {
         ...(nativeScheduled ? { nativeScheduled } : {}),
         ...(run.driverKind === "claude_code" && owner.type === "personal" && !sharedScopeId ? {
           prepareSteeringContext: async () => {
-            const detail = await this.options.repository.getDetailPage(owner, run.chatId, { limit: SESSION_HISTORY_MESSAGE_LIMIT });
+            const detail = await this.options.repository.getDetailPage(owner, run.chatId, { limit: SESSION_HISTORY_MESSAGE_LIMIT, modelHistory: true });
             if (!detail || detail.record.chat.lifecycle !== "active" || detail.record.chat.collaboration
               || detail.record.activeRun?.runId !== run.id || detail.record.activeRun.turnId !== run.turnId) throw new Error("Steering context unavailable");
             // Include the original admitted input and only committed steering from this Turn.
