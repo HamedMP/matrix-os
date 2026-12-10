@@ -66,6 +66,9 @@ pub struct Policy {
     /// The same when the node itself is stopping. With the stop wait it
     /// must stay under the service manager's kill timeout (launchd: 20 s).
     pub shutdown_drain: Duration,
+    /// The owner's drain is asked for in waits of this length, so a
+    /// shutdown in the middle of it is noticed this soon.
+    pub drain_slice: Duration,
 }
 
 impl Default for Policy {
@@ -78,6 +81,7 @@ impl Default for Policy {
             steady: Duration::from_secs(600),
             drain: Duration::from_secs(60),
             shutdown_drain: Duration::from_secs(10),
+            drain_slice: Duration::from_secs(2),
         }
     }
 }
@@ -169,6 +173,34 @@ fn watch(gateway: &mut Supervised, policy: &Policy, stop: &Stop) -> Watched {
     }
 }
 
+/// Asks the gateway to finish its work before a stop that was asked for.
+///
+/// The owner's drain is asked for in short waits, so the node stopping
+/// meanwhile is noticed between them and cuts the rest down to the short
+/// shutdown drain. Whatever is still running at the end is marked
+/// interrupted, to be recovered.
+fn drain(gateway: &Supervised, policy: &Policy, stop: &Stop, why: StopWhy) -> Option<launch::Quiesce> {
+    use launch::{OnTimeout, Quiesce, QuiesceReason};
+    if why == StopWhy::Owner {
+        let until = Instant::now() + policy.drain;
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return gateway.quiesce(QuiesceReason::Stop, Duration::ZERO, OnTimeout::Interrupt);
+            }
+            if stop.asked() == Some(StopWhy::Shutdown) {
+                break;
+            }
+            match gateway.quiesce(QuiesceReason::Stop, left.min(policy.drain_slice), OnTimeout::Report) {
+                Some(Quiesce::Busy { .. }) => {}
+                // Done, or no usable answer: asking again would not help.
+                settled => return settled,
+            }
+        }
+    }
+    gateway.quiesce(QuiesceReason::Restart, policy.shutdown_drain, OnTimeout::Interrupt)
+}
+
 /// Starts the gateway and keeps it running until `stop` is set or the
 /// rules say to leave it down.
 ///
@@ -200,11 +232,7 @@ pub fn keep_running(
                     Watched::StopAsked(why) => {
                         // A stop is always a drain first. A gateway that
                         // does not answer is stopped all the same.
-                        let (reason, wait) = match why {
-                            StopWhy::Owner => (launch::QuiesceReason::Stop, policy.drain),
-                            StopWhy::Shutdown => (launch::QuiesceReason::Restart, policy.shutdown_drain),
-                        };
-                        let drained = gateway.quiesce(reason, wait, launch::OnTimeout::Interrupt);
+                        let drained = drain(&gateway, policy, stop, why);
                         report(Event::Drained(drained));
                         gateway.stop(policy.waits.stop);
                         return Outcome::Stopped;
@@ -256,7 +284,7 @@ mod tests {
         assert_eq!(policy.steady, Duration::from_secs(600));
         assert_eq!(policy.drain, Duration::from_secs(60));
         // Short enough, with the stop wait, for launchd's 20 s.
-        assert!(policy.shutdown_drain + policy.waits.stop < Duration::from_secs(20));
+        assert!(policy.shutdown_drain + policy.drain_slice + policy.waits.stop < Duration::from_secs(20));
         let pauses: Vec<u64> = policy.pauses.iter().map(Duration::as_secs).collect();
         assert_eq!(pauses, [1, 2, 4, 8, 16]);
     }

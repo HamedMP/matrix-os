@@ -150,6 +150,8 @@ while True:
             elif mode == "quiesce-fails":
                 reply(conn, 503, {"error": {"code": "unavailable"}})
             elif mode == "busy" and asked["onTimeout"] == "report":
+                # Like the gateway: the answer comes when the wait is over.
+                time.sleep(asked["waitMs"] / 1000)
                 reply(conn, 200, {"state": "busy", "active": 2})
             elif mode == "busy-uncounted" and asked["onTimeout"] == "report":
                 reply(conn, 200, {"state": "busy", "active": None})

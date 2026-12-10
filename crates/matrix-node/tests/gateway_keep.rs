@@ -53,6 +53,7 @@ fn quick() -> Policy {
         steady: Duration::from_secs(600),
         drain: Duration::from_millis(1500),
         shutdown_drain: Duration::from_millis(300),
+        drain_slice: Duration::from_millis(500),
     }
 }
 
@@ -220,41 +221,94 @@ fn a_second_loop_on_the_same_folder_does_not_start_a_second_gateway() {
     first.stop(Duration::from_secs(5));
 }
 
+fn quiesce_bodies(home: &Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(home.join("requests.log"))
+        .expect("requests")
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("request"))
+        .filter(|request| request["target"] == "/supervisor/quiesce")
+        .map(|request| {
+            assert!(request["headers"].as_array().expect("headers").contains(&json!("authorization")));
+            serde_json::from_str(request["body"].as_str().expect("body")).expect("json")
+        })
+        .collect()
+}
+
 #[test]
 fn an_asked_for_stop_drains_the_gateway_first_and_stops_it_whatever_it_answers() {
-    let owner = json!({"reason": "stop", "waitMs": 1500, "onTimeout": "interrupt"});
-    // The node itself going down: a short drain, so the stop fits a service manager's limit.
-    let shutdown = json!({"reason": "restart", "waitMs": 300, "onTimeout": "interrupt"});
-    for (mode, why, drained, sent) in [
-        ("ready", StopWhy::Owner, Some(Quiesce::Quiesced { interrupted: 0 }), &owner),
-        // Work that did not finish in time is interrupted, to be recovered.
-        ("busy", StopWhy::Owner, Some(Quiesce::Quiesced { interrupted: 2 }), &owner),
-        ("quiesce-fails", StopWhy::Owner, None, &owner),
-        ("busy", StopWhy::Shutdown, Some(Quiesce::Quiesced { interrupted: 2 }), &shutdown),
-    ] {
-        let (_root, home) = closed_root();
-        let (outcome, events, _) = run(&home, &[mode], &quick(), |event, stop| {
+    let stop_now = |why| {
+        move |event: &Event, stop: &Stop| {
             if matches!(event, Event::Ready { .. }) {
                 stop.ask(why);
             }
-        });
-        assert!(matches!(outcome, Outcome::Stopped), "{mode}: {outcome:?}");
-        assert_eq!(events.last(), Some(&Event::Drained(drained)), "{mode}");
-        assert!(nothing_listens(&home), "{mode}");
+        }
+    };
+    let waiting = json!({"reason": "stop", "waitMs": 500, "onTimeout": "report"});
 
-        let log = std::fs::read_to_string(home.join("requests.log")).expect("requests");
-        let asked: Vec<serde_json::Value> = log
-            .lines()
-            .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("request"))
-            .filter(|request| request["target"] == "/supervisor/quiesce")
-            .collect();
-        assert_eq!(asked.len(), 1, "{mode}");
-        assert_eq!(
-            &serde_json::from_str::<serde_json::Value>(asked[0]["body"].as_str().expect("body"))
-                .expect("json"),
-            sent,
-            "{mode} {why:?}"
-        );
-        assert!(asked[0]["headers"].as_array().expect("headers").contains(&json!("authorization")));
-    }
+    // Nothing running: one short wait settles it.
+    let (_root, home) = closed_root();
+    let (outcome, events, _) = run(&home, &["ready"], &quick(), stop_now(StopWhy::Owner));
+    assert!(matches!(outcome, Outcome::Stopped), "{outcome:?}");
+    assert_eq!(events.last(), Some(&Event::Drained(Some(Quiesce::Quiesced { interrupted: 0 }))));
+    assert_eq!(quiesce_bodies(&home), std::slice::from_ref(&waiting));
+    assert!(nothing_listens(&home));
+
+    // Work that does not finish within the drain is interrupted, to be recovered.
+    let (_root, home) = closed_root();
+    let (_, events, _) = run(&home, &["busy"], &quick(), stop_now(StopWhy::Owner));
+    assert_eq!(events.last(), Some(&Event::Drained(Some(Quiesce::Quiesced { interrupted: 2 }))));
+    let bodies = quiesce_bodies(&home);
+    assert_eq!(bodies.last(), Some(&json!({"reason": "stop", "waitMs": 0, "onTimeout": "interrupt"})));
+    assert_eq!(bodies[0], waiting);
+    assert!(bodies[..bodies.len() - 1].iter().all(|body| body["onTimeout"] == "report"), "{bodies:?}");
+    let waited: u64 = bodies.iter().filter_map(|body| body["waitMs"].as_u64()).sum();
+    assert!(waited <= 1500, "the waits add up to no more than the drain: {bodies:?}");
+    assert!(nothing_listens(&home));
+
+    // No usable answer: it is not asked again, and it is stopped all the same.
+    let (_root, home) = closed_root();
+    let (outcome, events, _) = run(&home, &["quiesce-fails"], &quick(), stop_now(StopWhy::Owner));
+    assert!(matches!(outcome, Outcome::Stopped), "{outcome:?}");
+    assert_eq!(events.last(), Some(&Event::Drained(None)));
+    assert_eq!(quiesce_bodies(&home).len(), 1);
+    assert!(nothing_listens(&home));
+
+    // The node itself going down: one short drain, so the stop fits a service manager's limit.
+    let (_root, home) = closed_root();
+    let (_, events, _) = run(&home, &["busy"], &quick(), stop_now(StopWhy::Shutdown));
+    assert_eq!(events.last(), Some(&Event::Drained(Some(Quiesce::Quiesced { interrupted: 2 }))));
+    assert_eq!(
+        quiesce_bodies(&home),
+        [json!({"reason": "restart", "waitMs": 300, "onTimeout": "interrupt"})]
+    );
+}
+
+#[test]
+fn a_shutdown_cuts_an_owners_long_drain_short() {
+    let (_root, home) = closed_root();
+    let mut policy = quick();
+    policy.drain = Duration::from_secs(60);
+    let stop = Stop::new();
+    let mut events = Vec::new();
+    let started = Instant::now();
+    let outcome = std::thread::scope(|scope| {
+        keep_running(&mut || Ok(plan(&home, "busy")), &policy, &stop, &mut |event| {
+            if matches!(event, Event::Ready { .. }) {
+                stop.ask(StopWhy::Owner);
+                // The node is told to stop while the owner's drain is under way.
+                let stop = &stop;
+                scope.spawn(move || {
+                    std::thread::sleep(Duration::from_millis(700));
+                    stop.ask(StopWhy::Shutdown);
+                });
+            }
+            events.push(event);
+        })
+    });
+    assert!(matches!(outcome, Outcome::Stopped), "{outcome:?}");
+    assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+    let bodies = quiesce_bodies(&home);
+    assert_eq!(bodies.last(), Some(&json!({"reason": "restart", "waitMs": 300, "onTimeout": "interrupt"})));
+    assert!(bodies.len() >= 2, "{bodies:?}");
+    assert!(nothing_listens(&home));
 }
