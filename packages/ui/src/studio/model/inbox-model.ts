@@ -74,7 +74,7 @@ export interface InboxModel {
   badge: number;
   /** The subline: "3 need you · 1 to review · across 4 computers and 3 projects" (waiting items, after the filter). */
   facts: { needsYou: number; review: number; computers: number; projects: number };
-  /** The computer filter's choices (every computer the sidebar lists). */
+  /** The computer filter's choices (every computer the sidebar lists, then the account's other computers). */
   computers: readonly { id: string; label: string }[];
   /** The filter in effect; an unknown id reads as All computers (null). */
   computerId: string | null;
@@ -86,6 +86,23 @@ export interface InboxModelOptions {
   limit?: number;
   /** The owner's idleShelfDays (auto-settle); the contract default when absent. */
   idleSettleDays?: number;
+  /**
+   * Every computer on the account (the host's runtime computers, This computer, SSH), for the filter: merged after the
+   * sources' computers by id, so a computer with nothing listed is still a choice. Capped at MAX_FILTER_COMPUTERS.
+   */
+  accountComputers?: readonly { id: string; label: string }[];
+}
+
+/** Bounds the filter's choices (Studio's per-computer cap: 1 local + 64 SSH + 20 Matrix). */
+const MAX_FILTER_COMPUTERS = 85;
+
+function filterComputers(sources: SidebarSources, account: readonly { id: string; label: string }[] = []): { id: string; label: string }[] {
+  const out = new Map<string, { id: string; label: string }>();
+  for (const computer of [...sources.computers, ...account]) {
+    if (out.size >= MAX_FILTER_COMPUTERS) break;
+    if (!out.has(computer.id)) out.set(computer.id, { id: computer.id, label: computer.label });
+  }
+  return [...out.values()];
 }
 
 interface Candidate extends Omit<InboxItem, "computerChip" | "age"> {
@@ -232,7 +249,7 @@ const MAX_CHATS = 5_000;
 export function buildInboxModel(sources: SidebarSources, options: InboxModelOptions = {}): InboxModel {
   const now = options.now ?? sources.now;
   const limit = Math.max(0, options.limit ?? INBOX_LIMIT);
-  const computers = sources.computers.map((computer) => ({ id: computer.id, label: computer.label }));
+  const computers = filterComputers(sources, options.accountComputers);
   const computerId = options.computerId && computers.some((computer) => computer.id === options.computerId) ? options.computerId : null;
   const labels = new Map(computers.map((computer) => [computer.id, computer.label]));
   const place = placeIn(now, options.idleSettleDays);

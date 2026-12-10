@@ -91,6 +91,18 @@ describe("buildInboxModel", () => {
     expect(buildInboxModel(SOURCES, { computerId: "computer:gone" }).computerId).toBeNull();
   });
 
+  it("the filter lists the account's computers too (QA: Main + QA Laptop), merged with the sources' by id; the subline still counts computers with waiting items", () => {
+    const one: SidebarSources = { computers: [MAIN], now: NOW };
+    expect(buildInboxModel(one).computers).toHaveLength(1);
+    const model = buildInboxModel(one, { accountComputers: [{ id: "computer:main", label: "Main computer" }, { id: "computer:laptop", label: "QA Laptop" }] });
+    expect(model.computers).toEqual([{ id: "computer:main", label: "Main" }, { id: "computer:laptop", label: "QA Laptop" }]);
+    expect(model.facts.computers).toBe(1);
+    // An account computer is a valid filter even with nothing listed on it.
+    const laptop = buildInboxModel(one, { computerId: "computer:laptop", accountComputers: [{ id: "computer:laptop", label: "QA Laptop" }] });
+    expect(laptop.computerId).toBe("computer:laptop");
+    expect(laptop.sections["needs-you"].items).toEqual([]);
+  });
+
   it("shows computer chips only when the items span 2+ computers", () => {
     const all = buildInboxModel(SOURCES).sections["needs-you"].items;
     expect(all.find((item) => item.title === "api-soak")?.computerChip).toBe("build-server");

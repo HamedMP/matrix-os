@@ -294,6 +294,8 @@ export interface StudioInboxHost {
   idleShelfDays?: number;
   /** The host's toaster, for action toasts with Undo. */
   notify?: AttentionNotify;
+  /** Every computer on the account, so the computer filter lists them even with nothing listed on them. */
+  accountComputers?: readonly { id: string; label: string }[];
 }
 
 /** Hosts provide it around their tab panels; registered surfaces only receive tab props. */
@@ -319,7 +321,9 @@ export function StudioInboxSurface(_props: Partial<TabSurfaceProps>) {
   // Keyed on the sources, not the host object: hosts may pass a fresh value each render.
   const sources = host?.sources;
   const idleShelfDays = host?.idleShelfDays ?? ATTENTION_IDLE_SETTLE_DEFAULT_DAYS;
-  const model = useMemo(() => (sources ? buildInboxModel(sources, { computerId, limit, idleSettleDays: idleShelfDays }) : null), [sources, computerId, limit, idleShelfDays]);
+  const accountComputers = host?.accountComputers;
+  const model = useMemo(() => (sources ? buildInboxModel(sources, { computerId, limit, idleSettleDays: idleShelfDays, ...(accountComputers ? { accountComputers } : {}) }) : null),
+    [sources, computerId, limit, idleShelfDays, accountComputers]);
   const live = host?.attention?.live ? host.attention : null;
   const history = useInboxHistory(live, sources ?? null);
   const notify = host?.notify;

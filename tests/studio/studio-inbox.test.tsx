@@ -178,6 +178,12 @@ describe("StudioInboxSurface", () => {
     unregister?.();
   });
 
+  it("offers the computer filter from the host's account computers, even when the sources list one computer", () => {
+    const one = { ...SOURCES, computers: SOURCES.computers.slice(0, 1) };
+    render(<StudioInboxContext.Provider value={{ sources: one, onOpen: vi.fn(), accountComputers: [{ id: "computer:laptop", label: "QA Laptop" }] }}><StudioInboxSurface /></StudioInboxContext.Provider>);
+    expect(screen.getByRole("button", { name: /All computers/ })).toBeInTheDocument();
+  });
+
   it("outside Studio (no host) shows where the Inbox lives instead of an empty list", () => {
     render(<StudioInboxSurface />);
     expect(screen.getByRole("region", { name: "Open Studio to see your Inbox" })).toBeInTheDocument();
