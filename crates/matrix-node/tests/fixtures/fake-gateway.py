@@ -9,7 +9,7 @@ two lines on the bootstrap descriptor, a private socket, one bearer claim,
 never-listen, never-ready, migrating, wrong-bearer, ignore-stop,
 crash-after (ready, then exit 1 after half a second), exit3-after, quit-after
 (exit 0 unasked), sick-after (ready, then `failing`), busy and busy-uncounted
-(work is still running when asked to quiesce), quiesce-fails.
+(work is still running when asked to quiesce), quiesce-fails, quiesce-stalls.
 What it saw is written to `<MATRIX_HOME>/seen.json`.
 """
 import json
@@ -149,6 +149,8 @@ while True:
                 reply(conn, 400, {"error": {"code": "invalid_request"}})
             elif mode == "quiesce-fails":
                 reply(conn, 503, {"error": {"code": "unavailable"}})
+            elif mode == "quiesce-stalls":
+                time.sleep(600)
             elif mode == "busy" and asked["onTimeout"] == "report":
                 # Like the gateway: the answer comes when the wait is over.
                 time.sleep(asked["waitMs"] / 1000)

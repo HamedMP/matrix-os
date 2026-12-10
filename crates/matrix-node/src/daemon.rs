@@ -77,7 +77,18 @@ impl RunState {
 
 /// Held for the life of the loop so only one runs per user.
 pub struct RunLock {
-    _file: std::fs::File,
+    file: std::fs::File,
+}
+
+impl Drop for RunLock {
+    fn drop(&mut self) {
+        use std::os::fd::AsRawFd;
+
+        // A child between fork and exec can briefly share this file
+        // description. Explicitly unlock it before closing our copy.
+        // SAFETY: this RunLock owns the open descriptor and its lease.
+        unsafe { libc::flock(self.file.as_raw_fd(), libc::LOCK_UN) };
+    }
 }
 
 /// Takes the single-instance lock, or returns `None` if a node is already
@@ -86,7 +97,7 @@ pub struct RunLock {
 pub fn try_lock(paths: &NodePaths) -> Result<Option<RunLock>> {
     fsutil::ensure_private_dir(&paths.config_dir)?;
     fsutil::ensure_private_dir(&paths.state_dir)?;
-    Ok(fsutil::flock_to_own(&paths.lock_file())?.map(|file| RunLock { _file: file }))
+    Ok(fsutil::flock_to_own(&paths.lock_file())?.map(|file| RunLock { file }))
 }
 
 /// True when another process holds the run lock. Reading never creates the
@@ -519,12 +530,25 @@ pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
     // Matrix on this machine asks the running node what it is bound to.
     // The node's own work does not depend on being asked, so a socket that
     // cannot be opened is reported and the node carries on.
-    let _computer_socket = match crate::computer::server::start_for_node(&ctx.paths) {
+    let mut pacer = SystemPacer::install();
+    let computer_live = crate::computer::profile::Live::default();
+    let computer_socket = match crate::computer::server::start_for_node(&ctx.paths, computer_live.clone()) {
         Ok(server) => Some(server),
         Err(err) => {
             ctx.logger.warn("computer_socket_unavailable", &[("reason", serde_json::json!(err.to_string()))]);
             None
         }
+    };
+    let _computer = if computer_socket.is_some() {
+        match crate::computer::profile::Worker::start(ctx.paths.clone(), computer_live) {
+            Ok(worker) => worker,
+            Err(err) => {
+                ctx.logger.warn("computer_runtime_unavailable", &[("reason", json!(err.to_string()))]);
+                None
+            }
+        }
+    } else {
+        None
     };
     let arch = crate::hostinfo::arch_name(std::env::consts::ARCH);
     let mut herdr_core = crate::herdr::Upkeep::new(&ctx.paths, env);
@@ -569,7 +593,7 @@ pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
         engine,
         logger: ctx.logger,
     };
-    match daemon.run(&mut SystemPacer::install())? {
+    match daemon.run(&mut pacer)? {
         Exit::Stopped => Ok(()),
         // launchd restarts an agent on any failure exit and has no way to
         // exempt one status, so under launchd a revocation ends with success.
@@ -600,9 +624,13 @@ mod tests {
         let lock = try_lock(&paths).unwrap().expect("first holder");
         assert!(try_lock(&paths).unwrap().is_none());
         assert!(is_running(&paths).unwrap());
+        // Like a child before exec, another descriptor still points at
+        // the same open file description when the node releases its lock.
+        let inherited = lock.file.try_clone().unwrap();
         drop(lock);
         assert!(!is_running(&paths).unwrap());
         assert!(try_lock(&paths).unwrap().is_some());
+        drop(inherited);
     }
 
     #[test]

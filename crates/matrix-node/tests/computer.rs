@@ -113,6 +113,20 @@ fn a_machine_that_is_not_paired_says_so_and_creates_nothing() {
 }
 
 #[test]
+#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+fn enabling_the_runtime_requires_confirmation_before_collecting_the_grant() {
+    let home = closed_home();
+    let platform = granting_platform();
+    pair(home.path(), &platform);
+    assert!(cli(home.path(), &platform.url, &["host", "request", "--yes"]).status.success());
+
+    let declined = cli(home.path(), &platform.url, &["computer", "on"]);
+    assert!(!declined.status.success());
+    assert!(stderr(&declined).contains("computer on --yes"), "{}", stderr(&declined));
+    assert!(!home.path().join(".config/matrix-node/computer-enabled.json").exists());
+}
+
+#[test]
 fn a_paired_machine_without_an_approval_has_no_slot_and_gets_no_session() {
     let home = closed_home();
     let platform = approving_platform();

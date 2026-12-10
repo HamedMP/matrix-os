@@ -70,6 +70,8 @@ Commands:
   computer [--json] Show what this machine is as a full Matrix computer and
                     whether its runtime runs (the running node answers the
                     same on a private socket for Matrix on this machine)
+  computer on [--yes] | off
+                    Enable the Linux computer runtime, or drain and stop it
   herdr-core [--json]
                     Show the terminal engine this node keeps running
   device-policy [--json]
@@ -115,6 +117,10 @@ pub enum Command {
     Computer {
         json: bool,
     },
+    ComputerOn {
+        yes: bool,
+    },
+    ComputerOff,
     /// List or use sessions that are already running here.
     Panes(crate::panes::PanesCommand),
     /// Show the terminal engine's state.
@@ -220,7 +226,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
             Long("yes") if command == Some("disconnect") => yes = true,
             Long("local") if command == Some("disconnect") => local = true,
             Long("yes") if command == Some("uninstall") => yes = true,
-            Long("yes") if matches!(command, Some("tailscale" | "host")) => yes = true,
+            Long("yes") if matches!(command, Some("tailscale" | "host" | "computer")) => yes = true,
             Long("auth-key-stdin") if command == Some("tailscale") => auth_key_stdin = true,
             Long("own-account") if command == Some("tailscale") => own_account = true,
             Long("keep-pairing") if command == Some("uninstall") => keep_pairing = true,
@@ -285,8 +291,14 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
         Some("device-policy") => Command::DevicePolicy { json },
         Some("herdr-core") => Command::HerdrCore { json },
         Some("computer") => match rest.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-            [] | ["status"] => Command::Computer { json },
-            _ => return Err(Error::usage("Use `matrix-node computer [--json]`.")),
+            [] | ["status"] if !yes => Command::Computer { json },
+            ["on"] if !json => Command::ComputerOn { yes },
+            ["off"] if !yes && !json => Command::ComputerOff,
+            _ => {
+                return Err(Error::usage(
+                    "Use `matrix-node computer [--json]`, `computer on [--yes]` or `computer off`.",
+                ))
+            }
         },
         Some("panes") => Command::Panes(panes_command(&rest, json, lines)?),
         Some("host") => {
@@ -426,6 +438,8 @@ fn execute(
         | Command::Uninstall { .. }
         | Command::Update(_)
         | Command::Power { keep_awake_ac: Some(_), .. }
+        | Command::ComputerOn { .. }
+        | Command::ComputerOff
         | Command::Host(crate::host::HostCommand::Request { .. } | crate::host::HostCommand::Withdraw)
         | Command::Tailscale(
             crate::tailscale::TailscaleCommand::On { .. } | crate::tailscale::TailscaleCommand::Off,
@@ -501,6 +515,12 @@ fn execute(
             crate::panes::command(ctx.env, &command, &mut std::io::stdin().lock(), stdout)
         }
         Command::Computer { json } => crate::computer::command(&ctx.paths, ctx.env, json, stdout),
+        Command::ComputerOn { yes } => {
+            let stdin = std::io::stdin();
+            let is_terminal = std::io::IsTerminal::is_terminal(&stdin);
+            crate::computer::enable(&ctx, yes, &mut stdin.lock(), is_terminal, stdout)
+        }
+        Command::ComputerOff => crate::computer::disable(&ctx.paths, stdout),
         Command::HerdrCore { json } => crate::herdr::command(&ctx.paths, ctx.env, json, stdout),
         Command::Power { json, keep_awake_ac } => crate::power::command(&ctx, keep_awake_ac, json, stdout),
         Command::Install => install::install(&ctx, stdout),
@@ -711,7 +731,11 @@ mod tests {
             parse(args(&["computer", "status", "--json"])).unwrap().command,
             Command::Computer { json: true }
         );
-        assert_eq!(parse(args(&["computer", "on"])).unwrap_err().exit_code(), 2);
+        assert_eq!(
+            parse(args(&["computer", "on", "--yes"])).unwrap().command,
+            Command::ComputerOn { yes: true }
+        );
+        assert_eq!(parse(args(&["computer", "off"])).unwrap().command, Command::ComputerOff);
     }
 
     #[test]

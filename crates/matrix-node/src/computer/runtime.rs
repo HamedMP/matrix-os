@@ -8,8 +8,7 @@
 //! ever fetched from an address or with a checksum that is not in this
 //! file.
 //!
-//! No command calls this yet: `matrix-node computer on` will show what it
-//! is about to download and ask first.
+//! `matrix-node computer on` asks before downloading the runtime.
 
 use std::path::{Path, PathBuf};
 

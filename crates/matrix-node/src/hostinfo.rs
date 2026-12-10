@@ -87,7 +87,7 @@ fn raw_hostname() -> String {
     String::from_utf8_lossy(&buffer[..end]).into_owned()
 }
 
-fn total_ram_bytes() -> u64 {
+pub(crate) fn total_ram_bytes() -> u64 {
     // SAFETY: sysconf takes no pointers and only reads system configuration.
     let (pages, page_size) =
         unsafe { (libc::sysconf(libc::_SC_PHYS_PAGES), libc::sysconf(libc::_SC_PAGESIZE)) };

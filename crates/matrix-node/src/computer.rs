@@ -2,17 +2,16 @@
 //! that runs Chats itself, and the answers the node gives about it
 //! (`matrix-node computer`, and the local socket in `server`).
 //!
-//! The node cannot start a gateway yet, so the binding is never `ready`
-//! and no session is ever handed out. What is here is the surface the
-//! clients build against: the states, the identity, its number, and the
-//! request envelope.
 
 pub mod bundle;
 pub mod keep;
 pub mod launch;
+pub(crate) mod profile;
 pub mod runtime;
 pub mod server;
 pub mod uds_http;
+
+pub(crate) use profile::{disable, enable};
 
 use std::path::PathBuf;
 
@@ -35,7 +34,7 @@ const MAX_EPOCH_FILE_BYTES: u64 = 4096;
 const MAX_EPOCH: u64 = (1 << 53) - 1;
 
 /// Where the runtime on this machine stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
     /// Approved as a full computer; no runtime is running.
@@ -53,7 +52,7 @@ pub enum State {
 
 /// What a client binds to. Any change of machine, owner, revision, slot or
 /// connection epoch is a new binding.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Binding {
     pub state: State,
@@ -164,7 +163,7 @@ fn same_binding(found: &Numbered, wanted: &Numbered) -> bool {
 /// seconds, far above anything a count that moves once per change reaches.
 /// (If every file is deleted and the clock is set back, a number could
 /// repeat; nothing kept on this machine can rule that out.)
-fn settle(paths: &NodePaths, wanted: &Numbered) -> Result<u64> {
+fn settle(paths: &NodePaths, wanted: &Numbered, new_launch: bool) -> Result<u64> {
     fsutil::ensure_private_dir(&paths.state_dir)?;
     let lock = epoch_lock_file(paths);
     let _held = fsutil::flock_wait(&lock, std::time::Duration::from_secs(5))?
@@ -185,7 +184,9 @@ fn settle(paths: &NodePaths, wanted: &Numbered) -> Result<u64> {
         Kept::Absent => None,
         Kept::Whole(high) => Some(high),
     };
-    if let Some(found) = record.as_ref().filter(|found| same_binding(found, wanted)) {
+    if let Some(found) = record.as_ref().filter(|found| {
+        !new_launch && same_binding(found, wanted) && high.is_none_or(|high| high <= found.epoch)
+    }) {
         return Ok(found.epoch);
     }
     let epoch = match record.map(|record| record.epoch).max(high) {
@@ -207,10 +208,28 @@ fn settle(paths: &NodePaths, wanted: &Numbered) -> Result<u64> {
 }
 
 fn peek(paths: &NodePaths, wanted: &Numbered) -> Option<u64> {
-    match read_numbered(paths) {
-        Kept::Whole(found) if same_binding(&found, wanted) => Some(found.epoch),
+    match (read_numbered(paths), read_high_water(paths)) {
+        (Kept::Whole(found), Kept::Whole(high)) if same_binding(&found, wanted) && high <= found.epoch => {
+            Some(found.epoch)
+        }
+        (Kept::Whole(found), Kept::Absent) if same_binding(&found, wanted) => Some(found.epoch),
         _ => None,
     }
+}
+
+fn new_launch_epoch(paths: &NodePaths, binding: &Binding) -> Result<u64> {
+    let numbered = || {
+        Some(Numbered {
+            epoch: 0,
+            machine_id: binding.machine_id.clone()?,
+            owner_id: binding.owner_id.clone()?,
+            revision: binding.revision?,
+            runtime_slot: binding.runtime_slot.clone()?,
+            host_epoch: binding.host_epoch?,
+        })
+    };
+    let wanted = numbered().ok_or_else(|| Error::local("The computer binding is incomplete."))?;
+    settle(paths, &wanted, true)
 }
 
 /// What this machine is as a full computer, read from disk now.
@@ -245,7 +264,7 @@ pub fn status(paths: &NodePaths, env: EnvLookup<'_>, epoch: Epoch) -> Binding {
             // locked or written unless the binding changed. Without a
             // number there is no session to ask for; the binding is
             // still reported.
-            Epoch::Settle => peek(paths, &wanted).or_else(|| settle(paths, &wanted).ok()),
+            Epoch::Settle => peek(paths, &wanted).or_else(|| settle(paths, &wanted, false).ok()),
         }
     });
     Binding {
@@ -324,8 +343,8 @@ fn session(expect: Option<&Value>, live: &Binding) -> Answer {
             close: false,
         };
     }
-    // The node starts no runtime yet, so no state is one a session exists
-    // for. When it does, `Ready` is answered here with the token.
+    // The private gateway's supervisor credential is reserved for its own
+    // bootstrap and lifecycle requests.
     Answer {
         body: json!({"v": ENVELOPE, "ok": false, "error": "not_ready", "state": live.state}),
         close: false,
@@ -339,7 +358,7 @@ pub fn command(
     json: bool,
     out: &mut dyn std::io::Write,
 ) -> Result<()> {
-    let binding = status(paths, env, Epoch::Peek);
+    let binding = server::read_status(paths).unwrap_or_else(|| status(paths, env, Epoch::Peek));
     if json {
         let mut text = serde_json::to_string_pretty(&binding)
             .map_err(|err| Error::local(format!("Could not encode the computer status: {err}")))?;
@@ -358,11 +377,11 @@ pub fn command(
                 .map_or_else(String::new, |blocked| format!(" {blocked}"));
             format!("This machine cannot run as a full Matrix computer.{reason}\n")
         }
-        _ => format!(
-            "This machine is a full Matrix computer ({}). Its runtime is off: this version of matrix-node \
-             cannot start it yet.\n",
-            binding.runtime_slot.as_deref().unwrap_or("no slot")
-        ),
+        State::Off => "The computer runtime is off. Run `matrix-node computer on` to enable it.\n".to_string(),
+        State::Starting => "The computer runtime is starting.\n".to_string(),
+        State::Ready => "The computer runtime is ready.\n".to_string(),
+        State::Draining => "The computer runtime is draining and will stop.\n".to_string(),
+        State::Failing => "The computer runtime failed to start. Check the node log, then retry with `matrix-node computer on`.\n".to_string(),
     };
     crate::cli::print(out, &text)
 }
