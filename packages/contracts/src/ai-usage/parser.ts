@@ -167,6 +167,8 @@ export function createUsageRecordParser(
             cacheWrite: count(u.cache_creation_input_tokens),
             output: count(u.output_tokens),
           };
+          if (typeof u.speed === "string")
+            event.observedSpeed = u.speed === "standard" || u.speed === "fast" ? u.speed : "other";
           const cache = obj(u.cache_creation);
           if (u.cache_creation) {
             event.cacheWrite5m = count(cache.ephemeral_5m_input_tokens);

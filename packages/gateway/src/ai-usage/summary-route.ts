@@ -98,7 +98,7 @@ export function createUsageSummaryRoutes(options: UsageSummaryRouteOptions) {
       for (const agent of agents) record(agent, summary.models.filter(row => row.agent === agent));
     }
     const daily = monthDays.map(row => ({ day: row.day, microUsd: Math.round((row.estimatedUsd ?? 0) * 1_000_000) }));
-    return { today, daily, agentSpend };
+    return { today, daily, agentSpend, hasUnpriced: monthDays.some(day => day.unpriced > 0) };
   }
 
   async function compute(timeZone: string): Promise<UsageStatusSummary> {

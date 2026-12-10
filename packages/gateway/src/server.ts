@@ -2,7 +2,6 @@ import { withCapabilityLookupTimeout } from "./server/capability-lookup-timeout.
 import { readConnectedCapabilityIds } from "./server/integration-capability-reader.js";
 import { createTerminalLaunchRuntime } from "./terminal/launch-runtime.js";
 import { fileURLToPath } from "node:url";
-import { startUsageHistory } from "./ai-usage/history-service.js";
 import { createMatrixOpenAiRuntime } from "./server/matrix-openai-runtime.js";
 import { withMatrixOpenAiProviderInstances } from "./bots/matrix-openai-provider-instance.js";
 import { loadGoogleDataPilotConfig } from './google-data/runtime/pilot-config.js';
@@ -241,7 +240,7 @@ import {
 import { createHermesRoutes } from "./routes/hermes.js";
 import { createSettingsRoutes } from "./routes/settings.js";
 import { startGatewayPlugins } from "./server/plugin-startup.js";
-import { registerSettingsRoutes } from "./server/settings-routes.js";
+import { createOwnerUsageSources, registerSettingsRoutes } from "./server/settings-routes.js";
 import { createGatewayHomeMirrorLifecycle } from "./sync/home-mirror-lifecycle.js";
 import { initializeSyncInfrastructure } from "./sync/infrastructure.js";
 
@@ -1785,11 +1784,11 @@ export async function createGateway(config: GatewayConfig) {
     agentRuntimeController: agentRuntimeServices.controller,
     aiProviderService,
   });
-  // Persistent collection is opt-in per computer until product review approves a general rollout (spec 651).
-  const usageHistoryEnabled = process.env.MATRIX_AI_USAGE_HISTORY === "true";
-  const usageHistory = usageHistoryEnabled && kyselyInstance && terminalRuntimeOwnerId ? startUsageHistory({db:kyselyInstance,owner:terminalRuntimeOwnerId,home:homePath}) : undefined;
+  const sources = createOwnerUsageSources({ db: kyselyInstance, owner: terminalRuntimeOwnerId, home: homePath,
+    historyEnabled: process.env.MATRIX_AI_USAGE_HISTORY === "true", funding: fundedAiRuntimeConfig });
+  const { usageHistory } = sources;
   registerSettingsRoutes({
-    app, homePath, settingsRoutes, botServices, runtimeOwnerId: terminalRuntimeOwnerId, usageHistory, usageHistoryEnabled,
+    app, homePath, settingsRoutes, botServices, runtimeOwnerId: terminalRuntimeOwnerId, ...sources,
     getStartedEnabled: process.env.MATRIX_GET_STARTED_ENABLED === "true",
     getOwnerId: (c) => getOptionalRequestPrincipal(c)?.userId ?? null,
     osViewState: osViewStateRepository ? {
