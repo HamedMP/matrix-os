@@ -23,7 +23,7 @@ export interface McpServerStatusProps {
 }
 
 /** A log line that reports the failure (shown in red in the failure card). */
-const ERROR_LINE = /\b(error|errno|econn\w*|refused|denied|failed|fatal|timed? ?out)\b|exited with code [1-9]/i;
+const ERROR_LINE = /\b(error|errno|econn\w*|refused|denied|fatal|timed? ?out)\b/i;
 
 /**
  * Spec 2773 A5 (Figma 12.1, 3g.19): Core MCP and every connected server. Healthy servers are rows of the Matrix MCP

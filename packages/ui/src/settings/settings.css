@@ -120,7 +120,8 @@
 .mx-mcp__dot[data-tone="ok"] { background: var(--studio-status-done); }
 /* Figma 3g.19 failed server: its own red-bordered card under the Matrix MCP card. */
 .mx-mcp-failure {
-  display: flex; flex-direction: column; gap: 10px; margin-top: 12px; padding: 14px 16px; border-radius: var(--studio-radius-lg, 10px);
+  /* The MCP page's panel gap spaces it there (its margins are reset); elsewhere these keep it apart. */
+  display: flex; flex-direction: column; gap: 10px; margin: 12px 0 24px; padding: 14px 16px; border-radius: var(--studio-radius-lg, 10px);
   border: 1px solid var(--studio-status-failed); background: var(--studio-surface-raised);
 }
 .mx-mcp-failure__head { display: flex; align-items: center; gap: 8px; font-size: 13px; }

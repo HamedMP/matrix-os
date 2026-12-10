@@ -19,7 +19,8 @@ describe("MCP status and failure card (A5)", () => {
     const card = screen.getByTestId("mcp-server-srv_2");
     expect(card.textContent).toContain("Failed");
     expect(card.textContent).not.toMatch(/\b0 tools\b/);
-    expect(card.textContent).toContain("couldn't reach it");
+    // Lead 3g.19: Figma's voice ("Exited: … Tools paused."), generic to any server.
+    expect(card.textContent).toContain("Exited: Matrix can't reach the server. Tools paused.");
   });
 
   // Lead 3g.19 (gallery c9de78e566): a failed server is its own card (title, Failed pill, reason, log with the error
@@ -31,11 +32,13 @@ describe("MCP status and failure card (A5)", () => {
     const onTurnOff = vi.fn();
     render(<McpServerStatus coreToolCount={19} onTurnOff={onTurnOff}
       servers={[server(), server({ id: "pg", name: "postgres", host: null, status: "unavailable", toolCount: null, reason: "unreachable" })]}
-      logs={{ pg: ["14:02:11 starting mcp-postgres (stdio)", "14:02:12 connect ECONNREFUSED 127.0.0.1:5432"] }} onRetry={vi.fn()} />);
+      logs={{ pg: ["14:02:11 starting mcp-postgres (stdio)", "14:02:12 connect ECONNREFUSED 127.0.0.1:5432", "14:02:12 exited with code 1 · retry 3/3"] }} onRetry={vi.fn()} />);
     const failure = screen.getByRole("region", { name: "postgres stopped" });
     expect(screen.getByRole("region", { name: "Matrix MCP" }).contains(failure)).toBe(false);
     expect(failure.querySelector(".st-pill")?.textContent).toBe("Failed");
-    expect(failure.querySelector(".mx-mcp-failure__log-error")?.textContent).toContain("ECONNREFUSED");
+    // Lead nit: only the error line is red, not the exit line that follows it.
+    const red = [...failure.querySelectorAll(".mx-mcp-failure__log-error")].map((line) => line.textContent);
+    expect(red).toEqual([expect.stringContaining("ECONNREFUSED")]);
     expect(screen.getByRole("button", { name: "Retry" }).closest(".st-btn")?.getAttribute("data-variant")).toBe("primary");
     fireEvent.click(screen.getByRole("button", { name: "Copy log" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining("ECONNREFUSED")));
