@@ -1,3 +1,4 @@
+import { teamSharingPaths } from "@matrix-os/client";
 import {
   CollaborationAcceptInvitationRequestSchema, CollaborationDiscoveryResponseSchema, CollaborationIdSchema, CollaborationInvitationSchema,
 } from "@matrix-os/contracts";
@@ -42,11 +43,11 @@ export function createTeamPendingSharesSource(api: PendingShareClient, scope: Sc
     try {
       if (decision.kind === "invitation") {
         const body = CollaborationAcceptInvitationRequestSchema.parse({ expectedRevision: decision.revision, clientRequestId });
-        const result = await api.direct.request(scopeId, "POST", `/api/collaboration/invitations/${decision.id}/${action}`,
+        const result = await api.direct.request(scopeId, "POST", teamSharingPaths.invitation(decision.id, action),
           body, undefined, signal, binding(locator.data));
         if (InvitationDecisionReply.parse(result).scopeId !== scopeId) return { ok: false, reason: "unavailable" };
       } else {
-        const result = await api.direct.request(scopeId, "POST", `/api/collaboration/scopes/${scopeId}/grants/${decision.id}/accept`,
+        const result = await api.direct.request(scopeId, "POST", teamSharingPaths.acceptGrant(scopeId, decision.id),
           {}, undefined, signal, binding(locator.data));
         ActiveGrant.parse(result);
       }
@@ -60,7 +61,7 @@ export function createTeamPendingSharesSource(api: PendingShareClient, scope: Sc
   };
 
   const list = async (cursor?: string, signal?: AbortSignal): Promise<{ items: TeamPendingShare[]; nextCursor?: string }> => {
-    const path = `/api/collaboration/inbox?limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+    const path = teamSharingPaths.directory("inbox", cursor);
     const page = CollaborationDiscoveryResponseSchema.parse(await api.getDiscovery(path));
     const candidates = page.items.filter((item) => item.organizationId === scope.organizationId && item.status !== "accepted");
     const items: TeamPendingShare[] = [];
@@ -75,7 +76,7 @@ export function createTeamPendingSharesSource(api: PendingShareClient, scope: Sc
           return { key: item.grantId, locator, preview: {}, decision: { kind: "grant", id: item.grantId } };
         }
         try {
-          const value = await api.direct.request(scopeId, "GET", `/api/collaboration/invitations/${item.invitationId}`,
+          const value = await api.direct.request(scopeId, "GET", teamSharingPaths.invitation(item.invitationId),
             undefined, undefined, signal, binding(locator));
           const preview = CollaborationInvitationSchema.parse(value);
           if (preview.id !== item.invitationId || preview.scopeId !== scopeId || preview.scopeKind !== kind
