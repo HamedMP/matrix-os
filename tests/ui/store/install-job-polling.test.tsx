@@ -220,6 +220,22 @@ describe("install status polling: the page, after Hide", () => {
     expect(onInstalled).not.toHaveBeenCalled();
   });
 
+  // Fault (Codex r11, r9 P1-7 carry-over): one failed read of the installed list dropped the lost
+  // job, so an install the computer then settled was never reported.
+  it("a lost job is still followed when one read of the installed list fails, and reported once it settles", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const pages: (() => Promise<StoreInstalledPage>)[] = [async () => { throw new StoreRequestError("offline"); }];
+    const h = harness(lostAfterOneAnswer(), () => (pages.shift() ?? (async () => installedPage(true)))());
+    const onInstalled = vi.fn();
+    const hook = renderHook(() => useBackgroundInstalls(h.client, onInstalled));
+    act(() => hook.result.current(JOB_ID));
+    await advance(10 * 60_000);
+    expect(h.port.installed).toHaveBeenCalledTimes(2);
+    expect(onInstalled).toHaveBeenCalledTimes(1);
+    expect(onInstalled).toHaveBeenCalledWith(expect.objectContaining({ id: JOB_ID, state: "installed", launchPath: "apps/notes" }));
+  });
+
   it("backs off during an outage and gives up after a bounded number of tries", async () => {
     vi.useFakeTimers();
     vi.spyOn(console, "warn").mockImplementation(() => {});

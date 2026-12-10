@@ -53,7 +53,9 @@ export function useBackgroundInstalls(client: StoreClient, onInstalled: (job: St
         // Lost jobs whose app is on the computer and not settled yet: the answer is still open.
         const undecided = new Set<string>();
         for (const job of lost) {
-          const settled = installed ? settleLostJob(job, installed) : null;
+          // The list could not be read: how the install ended is unknown, so keep following it.
+          if (!installed) { undecided.add(job.id); continue; }
+          const settled = settleLostJob(job, installed);
           if (settled?.state === "installed") onInstalled(settled);
           else if (settled && !isTerminal(settled)) undecided.add(job.id);
         }
