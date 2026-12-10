@@ -397,6 +397,9 @@ async function readState(homePath: string, missingIsEmpty = true): Promise<Store
   }
 }
 
+/** Read-only owner lookups outside the store (WS-5 resume facts); never a path to write through. */
+export { readState as readCodingAgentThreadState };
+
 async function writeState(homePath: string, state: StoredThreadState): Promise<void> {
   await atomicWriteJson(statePath(homePath), StoredThreadStateSchema.parse(state));
 }

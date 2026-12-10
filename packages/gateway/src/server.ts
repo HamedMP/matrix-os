@@ -1778,7 +1778,7 @@ export async function createGateway(config: GatewayConfig) {
     ownerDb: kyselyInstance, harnessDiscoveryEnabled: () => publicApiGate.isEnabled("studio_v2_lifecycle"),
     app, upgradeWebSocket, canonicalChatEventStream, chatRepository, gatewayCollaboration,
     syncR2, runtimeOwnerId: terminalRuntimeOwnerId, runtimeSlot: process.env.MATRIX_RUNTIME_SLOT,
-    credentialKey: toolOutputKey, runtimeOwnerIds: terminalRuntimeOwnerIds,
+    credentialKey: toolOutputKey, runtimeOwnerIds: terminalRuntimeOwnerIds, terminal: terminalWorkspaceRuntime,
     collaborationFailClosedReason, canonicalChatOrchestrator, canonicalChatExecutionRoots, listProjectSetupMcpServices: customMcp.listProjectSetupMcpServices,
     canonicalChatCollaborationGuard, projectOwnerToolOutput, canonicalChatRuntime,
     canonicalChatProviderCatalog, aiProviderService, botServices, chatUsage: chatUsageRuntime,
