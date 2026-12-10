@@ -5,6 +5,8 @@ import { resolveCliProfile } from "../profiles.js";
 
 const COMMANDS = [
   "mac",
+  "join",
+  "node",
   "routines",
   "login",
   "logout",
