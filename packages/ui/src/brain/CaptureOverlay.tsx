@@ -1,9 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import type { BrainCaptureTarget, BrainDetection } from "@matrix-os/contracts/brain";
+import { NotebookPen } from "lucide-react";
+import { BRAIN_CAPTURE_TEXT_MAX_BYTES, type BrainCaptureTarget, type BrainDetection } from "@matrix-os/contracts/brain";
+import { Button } from "../Button.js";
+import { Dialog } from "../Dialog.js";
+import { formatShortcut } from "../studio/primitives/primitive-model.js";
 import type { BrainClient } from "./brain-client.js";
 import { captureTargetLabel, localStamp, type CaptureSubmit } from "./capture-controller.js";
+import { BRAIN_CAPTURE_SHORTCUT } from "./capture-request.js";
 
 export const BRAIN_DETECT_DEBOUNCE_MS = 200;
+const textEncoder = new TextEncoder();
+const DAILY_TARGET = { kind: "daily" } as const;
 
 export interface CaptureOverlayProps {
   client: Pick<BrainClient, "captures">;
@@ -23,14 +30,13 @@ function sameTarget(a: BrainCaptureTarget, b: BrainCaptureTarget): boolean {
 
 /** Live, model-free detection of people, tags and dates while typing. */
 function useDetection(client: Pick<BrainClient, "captures">, text: string, localDate: string, debounceMs: number): BrainDetection | null {
-  const [detection, setDetection] = useState<BrainDetection | null>(null);
+  const [detection, setDetection] = useState<{ client: typeof client; text: string; localDate: string; result: BrainDetection } | null>(null);
   useEffect(() => {
-    const trimmed = text.trim();
-    if (!trimmed) return;
+    if (!text) return;
     let cancelled = false;
     const timer = setTimeout(() => {
-      client.captures.detect({ text: trimmed, localDate }).then((next) => {
-        if (!cancelled) setDetection(next);
+      client.captures.detect({ text, localDate }).then((result) => {
+        if (!cancelled) setDetection({ client, text, localDate, result });
       }, (error: unknown) => {
         // Detection only suggests; the capture still saves to Today.
         if (!cancelled) console.debug("[brain] capture detection unavailable:", error instanceof Error ? error.name : typeof error);
@@ -38,7 +44,7 @@ function useDetection(client: Pick<BrainClient, "captures">, text: string, local
     }, debounceMs);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [client, text, localDate, debounceMs]);
-  return text.trim() ? detection : null;
+  return detection?.client === client && detection.text === text && detection.localDate === localDate ? detection.result : null;
 }
 
 function Chips({ target, detection }: { target: BrainCaptureTarget; detection: BrainDetection | null }) {
@@ -59,32 +65,43 @@ function Chips({ target, detection }: { target: BrainCaptureTarget; detection: B
  */
 export function CaptureOverlay({ client, onSubmit, onClose, onAsk, stamp = localStamp, debounceMs = BRAIN_DETECT_DEBOUNCE_MS }: CaptureOverlayProps) {
   const [text, setText] = useState("");
-  const [targetIndex, setTargetIndex] = useState(0);
+  const [preferredTarget, setTarget] = useState<BrainCaptureTarget>(DAILY_TARGET);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [{ localDate }] = useState(stamp);
-  const detection = useDetection(client, text, localDate, debounceMs);
+  const value = text.trim();
+  const overLimit = textEncoder.encode(value).byteLength > BRAIN_CAPTURE_TEXT_MAX_BYTES;
+  const detection = useDetection(client, overLimit ? "" : value, localDate, debounceMs);
   useEffect(() => { inputRef.current?.focus(); }, []);
 
   const targets = useMemo<BrainCaptureTarget[]>(() => {
-    const list: BrainCaptureTarget[] = [{ kind: "daily" }];
+    const list: BrainCaptureTarget[] = [DAILY_TARGET];
     const suggested = detection?.suggestedTarget;
     if (suggested && !list.some((target) => sameTarget(target, suggested))) list.push(suggested);
     list.push({ kind: "todo" });
     return list;
   }, [detection]);
-  const target = targets[targetIndex % targets.length]!;
+  const target = targets.find((entry) => sameTarget(entry, preferredTarget)) ?? DAILY_TARGET;
+
+  const close = () => {
+    // Close the native dialog before unmounting it so focus returns to its trigger.
+    inputRef.current?.closest("dialog")?.close();
+    onClose();
+  };
+
+  const cycleTarget = () => {
+    setTarget(targets[(targets.indexOf(target) + 1) % targets.length]!);
+  };
 
   const save = (ask: boolean) => {
-    const value = text.trim();
-    if (!value) return;
-    onClose();
+    if (!value || overLimit) return;
+    close();
     onSubmit({ text: value, target, ...stamp() });
     if (ask) onAsk?.(value);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === "Escape") { event.preventDefault(); onClose(); return; }
-    if (event.key === "Tab" && !event.shiftKey && targets.length > 1) { event.preventDefault(); setTargetIndex((index) => index + 1); return; }
+    if (event.key === "Escape") { event.preventDefault(); close(); return; }
+    if (event.key === "Tab" && !event.shiftKey && targets.length > 1) { event.preventDefault(); cycleTarget(); return; }
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       save(event.metaKey || event.ctrlKey);
@@ -92,22 +109,36 @@ export function CaptureOverlay({ client, onSubmit, onClose, onAsk, stamp = local
   };
 
   return (
-    <div className="mxb-capture-scrim" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div className="mxb-capture" role="dialog" aria-modal="true" aria-label="Capture to Brain">
-        <textarea
-          ref={inputRef} className="mxb-capture__input" value={text} rows={3} maxLength={8000}
-          placeholder="Capture a thought, a task, a name…" aria-label="Capture text"
-          onChange={(event) => setText(event.target.value)} onKeyDown={onKeyDown}
-        />
-        <Chips target={target} detection={detection} />
-        <footer className="mxb-capture__keys">
-          <span><kbd>⏎</kbd> Save</span>
-          {onAsk && <span><kbd>⌘⏎</kbd> Save and ask</span>}
-          {targets.length > 1 && <span><kbd>Tab</kbd> Today, a note or Todo</span>}
-          <span className="mxb-capture__spacer" />
-          <span><kbd>Esc</kbd> Close</span>
-        </footer>
-      </div>
-    </div>
+    <Dialog open onClose={close} tone="studio" className="mxb-capture ph-no-capture" aria-label="Capture to Brain"
+      overlayStyle={{ margin: "min(19vh, 170px) auto auto" }}>
+      <header className="mxb-capture__head">
+        <span><NotebookPen size={16} aria-hidden="true" /> Capture to Brain</span>
+        <kbd>{formatShortcut(BRAIN_CAPTURE_SHORTCUT)}</kbd>
+      </header>
+      <textarea
+        ref={inputRef} className="mxb-capture__input" value={text} rows={3} maxLength={BRAIN_CAPTURE_TEXT_MAX_BYTES}
+        placeholder="Capture a thought, a task, a name…" aria-label="Capture text" aria-invalid={overLimit || undefined}
+        onChange={(event) => {
+          const next = event.target.value;
+          if (preferredTarget.kind === "note" && next.trim() !== value) setTarget(DAILY_TARGET);
+          setText(next);
+        }} onKeyDown={onKeyDown}
+      />
+      {overLimit && <p className="mxb-capture__error" role="alert">Shorten this capture to 8 KB or split it into smaller captures.</p>}
+      <Chips target={target} detection={detection} />
+      <footer className="mxb-capture__keys">
+        <Button tone="studio" variant="ghost" size="sm" disabled={!value || overLimit} onClick={() => save(false)}>
+          <kbd aria-hidden="true">{formatShortcut("Enter")}</kbd> Save
+        </Button>
+        {onAsk && (
+          <Button tone="studio" variant="ghost" size="sm" disabled={!value || overLimit} onClick={() => save(true)}>
+            <kbd aria-hidden="true">{formatShortcut("Mod+Enter")}</kbd> Save and ask
+          </Button>
+        )}
+        <Button tone="studio" variant="ghost" size="sm" onClick={cycleTarget}><kbd aria-hidden="true">Tab</kbd> Change target</Button>
+        <span className="mxb-capture__spacer" />
+        <Button tone="studio" variant="ghost" size="sm" onClick={close}><kbd aria-hidden="true">Esc</kbd> Close</Button>
+      </footer>
+    </Dialog>
   );
 }

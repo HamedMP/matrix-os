@@ -10,7 +10,11 @@ import { isCaptureShortcut } from "../../../packages/ui/src/brain/use-brain-capt
 const stamp = () => ({ localDate: "2026-12-08", localTime: "09:15" });
 const detection: BrainDetection = { people: ["Sara Kim"], tags: ["gifts"], dates: [{ text: "tomorrow", date: "2026-12-09" }], suggestedTarget: { kind: "note", path: "People/Sara Kim.md" } };
 
-beforeEach(() => { vi.useFakeTimers(); });
+beforeEach(() => {
+  HTMLDialogElement.prototype.showModal ??= function showModal() { this.setAttribute("open", ""); };
+  HTMLDialogElement.prototype.close ??= function close() { this.removeAttribute("open"); };
+  vi.useFakeTimers();
+});
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 function setup() {
@@ -59,6 +63,42 @@ describe("Brain CaptureOverlay", () => {
     fireEvent.keyDown(h.input, { key: "Enter", metaKey: true });
     expect(h.onSubmit).toHaveBeenCalledWith(expect.objectContaining({ target: { kind: "note", path: "People/Sara Kim.md" } }));
     expect(h.onAsk).toHaveBeenCalledWith("Gift for Sara Kim tomorrow #gifts");
+  });
+
+  it("keeps a native modal and formats Save and ask for Linux", () => {
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    try {
+      setup();
+      expect(screen.getByRole("dialog", { name: "Capture to Brain" }).tagName).toBe("DIALOG");
+      expect(screen.getByText("Ctrl+Enter")).toBeInTheDocument();
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
+  it("saves new text to Today when the previously selected suggestion is stale", async () => {
+    const h = setup();
+    fireEvent.change(h.input, { target: { value: "Gift for Sara Kim tomorrow #gifts" } });
+    await act(async () => { vi.advanceTimersByTime(200); });
+    fireEvent.keyDown(h.input, { key: "Tab" });
+    expect(screen.getByTestId("capture-target")).toHaveTextContent("Sara Kim");
+
+    fireEvent.change(h.input, { target: { value: "Separate thought" } });
+    fireEvent.keyDown(h.input, { key: "Enter" });
+
+    expect(h.onSubmit).toHaveBeenCalledWith(expect.objectContaining({ text: "Separate thought", target: { kind: "daily" } }));
+  });
+
+  it("keeps over-limit UTF-8 capture text available to edit", () => {
+    const h = setup();
+    const text = "é".repeat(4097);
+    fireEvent.change(h.input, { target: { value: text } });
+    fireEvent.keyDown(h.input, { key: "Enter" });
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Shorten this capture");
+    expect(h.input).toHaveValue(text);
+    expect(h.onSubmit).not.toHaveBeenCalled();
+    expect(h.onClose).not.toHaveBeenCalled();
   });
 
   it("uses ⌘⇧C as the capture shortcut, not ⌘⇧Space", () => {
