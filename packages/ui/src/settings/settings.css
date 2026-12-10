@@ -82,6 +82,8 @@
 .mx-settings-card__description { margin: 2px 0 0; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
 .mx-settings-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 16px; border-top: 1px solid var(--border, #e4e4e4); }
 .mx-settings-card__body > .mx-settings-row:first-child { border-top: 0; }
+/* A card's status line (save/refresh messages): padded like a row, quieter text. */
+.mx-settings-row__note { margin: 0; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
 .mx-settings-row__text { display: flex; flex-direction: column; min-width: 0; }
 .mx-settings-row__label { font-weight: 500; }
 .mx-settings-row__description { font-size: 12px; color: var(--muted-foreground, #6b6b6b); }

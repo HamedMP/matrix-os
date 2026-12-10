@@ -3,6 +3,9 @@ import { SettingsCard, SettingsRow } from "../settings/SettingsRow.js";
 import { formatShortcut } from "../studio/primitives/primitive-model.js";
 import { Switch } from "../studio/primitives/Switch.js";
 
+/** One wording for a Defaults card that couldn't load (chat defaults and the Computers Defaults card). */
+export const DEFAULTS_UNAVAILABLE_LABEL = "Defaults are unavailable";
+
 export function StudioDefaultsGroup({ children }: { children: ReactNode }) {
   const heading = useId();
   return <section className="mx-provider-defaults" aria-labelledby={heading}>
