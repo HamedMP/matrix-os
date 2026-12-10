@@ -1,3 +1,4 @@
+import { PLACEMENT_TICKET_HEADER } from '@matrix-os/contracts/mission-placements';
 import { createHmac } from 'node:crypto';
 import { z } from 'zod/v4';
 import { GMAIL_HOSTED_GRANT_PROOF_HEADER, GMAIL_HOSTED_REVOCATION_PROOF_HEADER } from '@matrix-os/contracts';
@@ -15,6 +16,7 @@ export const APP_ASSET_ROUTE_OMITTED_QUERY_PARAMS = [APP_ASSET_ROUTE_TOKEN_PARAM
 const VERIFIED_HUMAN_DEVICE_PROXY_HEADER = 'x-matrix-verified-human-device';
 
 const SENSITIVE_PROXY_HEADERS = new Set([
+  PLACEMENT_TICKET_HEADER,
   'authorization',
   'x-platform-user-id',
   'x-platform-verified',

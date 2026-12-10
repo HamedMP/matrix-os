@@ -71,7 +71,7 @@ async function expandTools(): Promise<void> {
     render(<McpServersSection />);
     fireEvent.change(screen.getByLabelText("MCP server name"), { target: { value: "Research" } });
     fireEvent.change(screen.getByLabelText("MCP server URL"), { target: { value: "https://example.com/mcp" } });
-    expect((await screen.findByRole("alert")).textContent).toContain("MCP servers are currently unavailable.");
+    expect((await screen.findByRole("alert")).textContent).toContain("MCP servers are unavailable right now.");
     expect(screen.getByRole("button", { name: "Add MCP server" }).matches(":disabled")).toBe(true);
     expect(onUnauthorized).not.toHaveBeenCalled();
     expect(useConnection.getState().status).toBe("signed-in");

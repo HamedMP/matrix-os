@@ -44,10 +44,12 @@ import "@/components/compute/bind-compute-clients"; // spec 2798 gateway clients
 import { Server } from "lucide-react";
 import { registerStudioBuiltins, registerTabSurface, studioHost, tabSurfaces } from "@matrix-os/ui/studio";
 import { WebComputersPage } from "./WebComputersPage";
+import { registerWebAppsTab } from "./WebAppsTab";
 
 const host = studioHost.host;
 registerStudioBuiltins();
 if (!tabSurfaces.get("computers")) registerTabSurface({ id: "computers", kind: "builtin", path: "__computers__", title: "Computers", icon: Server, component: WebComputersPage });
+registerWebAppsTab(); // Figma 3b.8: Apps is a Studio tab on the Apps rail
 
 // ── Workstream registrations: add your import at the top and one call here, e.g. ──
 // registerBrainStudio(host);

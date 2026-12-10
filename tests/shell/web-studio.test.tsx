@@ -70,7 +70,11 @@ beforeAll(async () => {
   ({ useDesktopMode } = await import("../../shell/src/stores/desktop-mode"));
   launch = await import("../../shell/src/lib/web-desktop-app-launch");
   (await import("@matrix-os/ui/studio")).registerStudioBuiltins();
+  (await import("../../shell/src/components/studio/WebAppsTab")).registerWebAppsTab();
 });
+
+const tabNames = () => screen.getAllByRole("tab").map((tab) => tab.textContent);
+const appsTab = () => screen.getByRole("tab", { name: /Apps/ });
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -213,23 +217,56 @@ describe("Web Studio", () => {
     expect(useWebStudioShell.getState().active).toBe(true);
   });
 
-  it("the Apps rail item opens the Apps page and Back returns to the tabs", () => {
+  // Figma 3b.8 (integration lead QA): Apps is a Studio tab titled "Apps", as on Electron, not a full-page overlay.
+  // Faults: Apps covering the tabs as a page; a second Apps click opening a duplicate tab instead of focusing it.
+  it("the Apps rail item opens an Apps tab with the Apps icon, and clicking it again focuses that tab", () => {
+    useWindowManager.setState({ windows: [{ id: "w1", title: "Notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "w1" });
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
-    fireEvent.click(screen.getByRole("button", { name: "apps page" }));
-    expect(screen.getByRole("region", { name: /Nothing open in/ })).toBeInTheDocument();
+    expect(tabNames()).toEqual([expect.stringContaining("Notes"), expect.stringContaining("Apps")]);
+    expect(appsTab()).toHaveAttribute("aria-selected", "true");
+    expect(appsTab().querySelector("svg.lucide-layout-grid")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: /Notes/ }));
+    expect(appsTab()).toHaveAttribute("aria-selected", "false");
+    fireEvent.click(screen.getByRole("button", { name: "Apps" }));
+    expect(useWindowManager.getState().windows.map((w) => w.path)).toEqual(["apps/notes/index.html", "__apps__"]);
+    expect(appsTab()).toHaveAttribute("aria-selected", "true");
   });
 
-  it("Settings opens the real Settings overlay, and the Apps page keeps tabs mounted", () => {
+  it("Settings opens the real Settings overlay, and Apps opens as a tab beside the mounted tabs", () => {
     useWindowManager.setState({ windows: [{ id: "w1", title: "Notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "w1" });
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(screen.getByText("settings open")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
-    expect(screen.getByRole("button", { name: "apps page" })).toBeInTheDocument();
-    expect(screen.getByTestId("surface")).toHaveTextContent("apps/notes/index.html:active");
+    expect(screen.getAllByTestId("surface").map((s) => s.textContent)).toEqual(["apps/notes/index.html:bg", "__apps__:active"]);
+  });
+
+  // D68: the Apps tab's home rail is Apps. Faults: the sidebar not showing the Apps pane while the Apps tab is
+  // active, or keeping it after the owner moves to a tab with no rail.
+  it("the sidebar shows the Apps pane while the Apps tab is active and Studio's sidebar on other tabs", async () => {
+    const { registerSidebarPane } = await import("@matrix-os/ui/studio");
+    const undoPane = registerSidebarPane({ id: "apps-test", railId: "apps", title: "Apps", component: () => <div>Apps pane</div> });
+    try {
+      useWindowManager.setState({ windows: [{ id: "w1", title: "Notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "w1" });
+      useWebStudioShell.setState({ active: true });
+      render(<WebViewHost />);
+      const railButton = (name: string) => within(screen.getByRole("navigation", { name: "Studio" })).getByRole("button", { name });
+      fireEvent.click(railButton("Apps"));
+      expect(screen.getByText("Apps pane")).toBeInTheDocument();
+      expect(railButton("Apps")).toHaveAttribute("aria-current", "page");
+      fireEvent.click(screen.getByRole("tab", { name: /Notes/ }));
+      expect(screen.getByRole("listbox", { name: "Computers" })).toBeInTheDocument();
+      expect(railButton("Studio")).toHaveAttribute("aria-current", "page");
+      fireEvent.click(appsTab());
+      expect(screen.getByText("Apps pane")).toBeInTheDocument();
+    } finally {
+      cleanup();
+      undoPane();
+    }
   });
 
   // Figma 3g.1: with the lifecycle Settings frame, Settings replaces the session sidebar and covers the tabs;
@@ -367,14 +404,17 @@ describe("Web Studio", () => {
     await waitFor(() => expect(useCommandStore.getState().commands.has("app:apps/notes/index.html")).toBe(true));
   });
 
-  it("selecting a tab while Apps is open closes Apps; covered content is inert", () => {
+  // Fault: Apps covering (and inerting) the tabs, so a numbered tab shortcut switched to a tab hidden under it.
+  it("selecting a tab while the Apps tab is active shows that tab and keeps the Apps tab; nothing is inert", () => {
     useWindowManager.setState({ windows: [{ id: "w1", title: "Notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "w1" });
     useWebStudioShell.setState({ active: true });
     const { container } = render(<WebViewHost />);
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
-    expect(container.querySelector(".st-page-covered")).toHaveAttribute("inert");
-    fireEvent.keyDown(window, { key: "1", metaKey: true });
-    expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
+    expect(container.querySelector(".st-page-covered")).not.toHaveAttribute("inert");
+    const mac = /mac/i.test(navigator.platform);
+    fireEvent.keyDown(window, { key: "1", code: "Digit1", metaKey: mac, ctrlKey: !mac });
+    expect(screen.getByRole("tab", { name: /Notes/ })).toHaveAttribute("aria-selected", "true");
+    expect(appsTab()).toHaveAttribute("aria-selected", "false");
   });
 
   // Fault: an unregistered or third-party view id reaching the Desktop/Canvas mode store (WS-2 launch gate).
@@ -474,8 +514,9 @@ describe("Web Studio", () => {
     expect(useWindowManager.getState().windows.map((w) => w.path)).toContain("__preview-window__");
   });
 
-  // Fault (Greptile #4106): selecting a sidebar session or opening a terminal from the sidebar left Apps covering it.
-  it("a sidebar session click and the sidebar's New terminal both close the Apps page", () => {
+  // Fault (Greptile #4106): selecting a sidebar session or opening a terminal from the sidebar while Apps shows
+  // must reach the terminal; Apps is an ordinary tab now, so it stays open beside it.
+  it("a sidebar session click and the sidebar's New terminal switch to the Terminal tab and keep the Apps tab", () => {
     useWindowManager.setState({ windows: [
       { id: "t1", title: "api", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 },
       { id: "w1", title: "Notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 2 },
@@ -483,8 +524,8 @@ describe("Web Studio", () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
+    expect(appsTab()).toHaveAttribute("aria-selected", "true");
     fireEvent.click(screen.getAllByRole("treeitem").find((row) => row.textContent?.includes("api"))!);
-    expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
     // The row attaches its real terminal (workspaceId:tabId) in a Terminal tab.
     expect(openWebTerminalRef).toHaveBeenCalledWith("tws_a:tt_api");
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
@@ -492,9 +533,26 @@ describe("Web Studio", () => {
     // Hamed 2026-12-09: the computer "+" opens the New… menu; New terminal is in it.
     fireEvent.pointerDown(screen.getAllByRole("button", { name: /^New in / })[0]!, { button: 0, ctrlKey: false, pointerType: "mouse" });
     fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New terminal/ }));
-    expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
+    expect(screen.getByRole("tab", { name: /api/ })).toHaveAttribute("aria-selected", "true");
+    expect(appsTab()).toHaveAttribute("aria-selected", "false");
     // New terminal starts a new terminal in the Terminal tab instead of reattaching the last one.
     expect(openNewWebTerminal).toHaveBeenCalledOnce();
+  });
+
+  it("Alt+Shift+W sends a pane close to the active terminal without removing its window", () => {
+    useWindowManager.setState({ windows: [{ id: "split-window", title: "Terminal", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "split-window" });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    const requested: string[] = [];
+    const onRequest = (event: Event) => requested.push((event as CustomEvent<string>).detail);
+    window.addEventListener("matrix:studio-close-focused-pane", onRequest);
+    try {
+      fireEvent.keyDown(window, { code: "KeyW", key: "W", altKey: true, shiftKey: true });
+      expect(useWindowManager.getState().windows.map((w) => w.id)).toContain("split-window");
+      expect(requested).toEqual(["split-window"]);
+    } finally {
+      window.removeEventListener("matrix:studio-close-focused-pane", onRequest);
+    }
   });
 
   // Fault: the row menu read the terminals after the first render, so right-clicking a terminal row showed nothing.
@@ -528,8 +586,54 @@ describe("Web Studio", () => {
     expect(openWebTerminalRef).toHaveBeenCalledTimes(1);
   });
 
-  // Fault: the palette focusing an already-open app left the Apps page covering it.
-  it("any focus change (e.g. the palette focusing an open app) closes the Apps page", () => {
+  // Fault (WS-9 via t1jb on QA 74ef1ae420): the palette's "Toggle right panel" did nothing; only Ctrl+Alt+B opened it.
+  it("the palette's Toggle right panel runs the same toggle as Ctrl+Alt+B", () => {
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    const mac = /mac/i.test(navigator.platform);
+    const open = useWebStudioShell.getState().layout.rightPanel.open;
+    act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", bubbles: true, cancelable: true, ...(mac ? { metaKey: true } : { ctrlKey: true, shiftKey: true }) })); });
+    fireEvent.click(screen.getByRole("option", { name: /Toggle right panel/ }));
+    expect(useWebStudioShell.getState().layout.rightPanel.open).toBe(!open);
+  });
+
+  // t14m: every Studio chord is the app's before a focused terminal; off macOS bare Ctrl keys stay the shell's.
+  // Fault: Ctrl/Cmd+Alt+B, the sidebar or the palette swallowed by xterm, or Studio stealing Ctrl+B / Ctrl+K from the shell.
+  it("Studio chords win over a focused terminal, and bare Ctrl keys reach the shell off macOS", () => {
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    const mac = /mac/i.test(navigator.platform);
+    // A stand-in for xterm: it takes every key that reaches it, as the real terminal does.
+    const terminal = document.createElement("div");
+    terminal.className = "xterm";
+    const reached: string[] = [];
+    terminal.addEventListener("keydown", (event) => { reached.push(event.code); event.stopPropagation(); event.preventDefault(); });
+    document.body.appendChild(terminal);
+    const press = (code: string, mods: KeyboardEventInit) => {
+      const event = new KeyboardEvent("keydown", { code, key: code.slice(3).toLowerCase(), bubbles: true, cancelable: true, ...mods });
+      act(() => { terminal.dispatchEvent(event); });
+      return event;
+    };
+    const panelOpen = useWebStudioShell.getState().layout.rightPanel.open;
+    press("KeyB", { metaKey: mac, ctrlKey: !mac, altKey: true });
+    expect(useWebStudioShell.getState().layout.rightPanel.open).toBe(!panelOpen);
+    const collapsed = useWebStudioShell.getState().layout.sidebarCollapsed;
+    press("KeyB", mac ? { metaKey: true } : { ctrlKey: true, shiftKey: true });
+    expect(useWebStudioShell.getState().layout.sidebarCollapsed).toBe(!collapsed);
+    press("KeyK", mac ? { metaKey: true } : { ctrlKey: true, shiftKey: true });
+    expect(screen.getByRole("combobox", { name: "Search terminals, chats, files and actions" })).toBeInTheDocument();
+    expect(reached).toEqual([]);
+    if (!mac) {
+      press("KeyB", { ctrlKey: true });
+      press("KeyK", { ctrlKey: true });
+      expect(reached).toEqual(["KeyB", "KeyK"]);
+      expect(useWebStudioShell.getState().layout.sidebarCollapsed).toBe(!collapsed);
+    }
+    terminal.remove();
+  });
+
+  // Fault: the palette focusing an already-open app left Apps covering it.
+  it("any focus change (e.g. the palette focusing an open app) shows that tab and keeps the Apps tab", () => {
     useWindowManager.setState({ windows: [
       { id: "w1", title: "Notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 },
       { id: "w2", title: "Files", path: "__file-browser__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 2 },
@@ -537,9 +641,9 @@ describe("Web Studio", () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
-    expect(screen.getByRole("button", { name: "apps page" })).toBeInTheDocument();
+    expect(appsTab()).toHaveAttribute("aria-selected", "true");
     act(() => { useWindowManager.getState().restoreAndFocusWindow("w2"); });
-    expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
+    expect(screen.getAllByTestId("surface").map((s) => s.textContent)).toEqual(["apps/notes/index.html:bg", "__file-browser__:active", "__apps__:bg"]);
   });
 
   // Parity gap (Electron has it): Web Studio's empty state had no setup checklist. Facts come only from

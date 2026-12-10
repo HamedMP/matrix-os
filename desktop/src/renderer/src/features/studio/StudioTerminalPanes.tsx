@@ -9,6 +9,7 @@ import {
 import type { TerminalPaneAction } from "@matrix-os/contracts";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
 import { ContextMenu, StudioPaneHeader, terminalPaneMenuSections } from "@matrix-os/ui/studio";
+import { EndTerminalConfirm } from "./EndTerminalDialog";
 import { StudioPaneDescribeContext } from "./studio-pane-context";
 import TerminalView from "../terminal/TerminalView";
 import { createPaneAttachManager } from "../terminal/terminal-runtime";
@@ -186,6 +187,20 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
     save(next);
   }, [latest, save]);
 
+  // L10.2 "Open to the side": the requested terminal joins this tab beside the focused pane, or is focused if it is here.
+  const besideRequest = useStudioPaneTrees((state) => state.besideRequest);
+  useEffect(() => {
+    if (!besideRequest || besideRequest.tabId !== tabId) return;
+    useStudioPaneTrees.getState().clearBeside();
+    const current = latest();
+    const already = leaves(current.root).find((leaf) => leaf.terminal === besideRequest.terminal);
+    if (already) { save({ ...current, focus: already.id, zoom: null }); return; }
+    const next = splitPane(current, current.focus, "right", besideRequest.terminal, newId);
+    if (!next) { setNotice("split-limit"); return; }
+    setNotice(null);
+    save(next);
+  }, [besideRequest, tabId, latest, save]);
+
   /** A pane's buttons and keys (split, focus, resize, zoom, close), on this tab's panes instead of the computer's. */
   const onPaneAction = useCallback((terminal: string, action: TerminalPaneAction) => {
     const current = latest();
@@ -279,6 +294,7 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
                   controlsRef={paneHostRef(leaf.terminal)} onClose={() => onPaneAction(leaf.terminal, { type: "close" })} />
               );
             })() : null}
+            {splitTab && describe ? <EndTerminalConfirm tabId={tabId} paneSession={leaf.terminal} /> : null}
             {/* Figma 19.5 pane menu on right-click (and Shift+F10), acting on this pane. */}
             <ContextMenu label="Pane" sections={terminalPaneMenuSections({
               splitRight: () => onPaneAction(leaf.terminal, { type: "split", direction: "right" }),

@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { OwnedMachineRuntimeSlotSchema, OwnedMachineDisplayNameSchema, OwnedMachineNameSchema } from "#owned-machine";
 import { AppGenerateContextSchema } from "#app-ai";
 import { APP_OS_ERROR_MESSAGES, AppOsErrorCodeSchema } from "#app-os/protocol";
 import { APP_OS_RISKY_SCOPE_NAMES, type AppOsScope } from "#app-os/scopes";
@@ -174,13 +175,16 @@ export const ComputersListInputSchema = z.strictObject({
   limit: z.number().int().min(1).max(MAX_COMPUTERS_PAGE).optional(),
 });
 export const ComputersListOutputSchema = z.object({
-  items: z.array(MatrixComputerSchema.safeExtend({
-    hostedRegion: z.enum(["eu-central", "us-east", "us-west"]).optional(),
-  })).max(MAX_COMPUTERS_PAGE),
+  items: z.array(MatrixComputerSchema).max(MAX_COMPUTERS_PAGE),
   nextCursor: z.string().min(1).max(64).nullable(),
 });
 export const ComputersGetInputSchema = z.strictObject({
   computer: z.string().min(1).max(32).regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/),
+  includeShareBaseUrl: z.literal(true).optional(),
+});
+const ShareableComputerSchema = MatrixComputerSchema.safeExtend({
+  /** Public Chat snapshot directory. Resolve the token relative to this URL. */
+  shareBaseUrl: z.url({ protocol: /^https$/ }).optional(),
 });
 
 const PermissionRequestSchema = z.strictObject({ scope: z.enum(APP_OS_RISKY_SCOPE_NAMES) });
@@ -223,11 +227,31 @@ const coreOperations = {
     input: ComputersListInputSchema,
     output: ComputersListOutputSchema,
   },
-  /** One computer by runtime slot. */
+  "computers.health": {
+    since: 1, kind: "call", target: "platform", surfaces: "all", scope: "computers.read",
+    input: z.strictObject({ runtimeSlot: ComputersGetInputSchema.shape.computer }),
+    output: z.strictObject({
+      runtimeSlot: ComputersGetInputSchema.shape.computer, heartbeatAgeMs: z.number().int().nonnegative().nullable(),
+      updateChannel: z.enum(["dev", "canary", "beta", "stable"]).nullable(),
+      runningVersion: z.string().max(128).nullable(), installedVersion: z.string().max(128).nullable(),
+      /** Is the running release different from the one installed on disk? */
+      versionDrift: z.boolean().nullable(),
+    }),
+  },
+  "computers.update": {
+    since: 1, kind: "call", target: "platform", surfaces: "all", scope: "computers.manage",
+    input: z.strictObject({ runtimeSlot: OwnedMachineRuntimeSlotSchema, label: OwnedMachineNameSchema }),
+    output: z.strictObject({ runtimeSlot: OwnedMachineRuntimeSlotSchema, label: OwnedMachineDisplayNameSchema }),
+  },
+  "computers.remove": {
+    since: 1, kind: "call", target: "platform", surfaces: "all", scope: "computers.manage",
+    input: z.strictObject({ runtimeSlot: OwnedMachineRuntimeSlotSchema, confirmName: OwnedMachineDisplayNameSchema }),
+    output: z.strictObject({ runtimeSlot: OwnedMachineRuntimeSlotSchema, removed: z.literal(true) }),
+  },
   "computers.get": {
     since: 1, kind: "call", target: "platform", surfaces: "all", scope: "computers.read",
     input: ComputersGetInputSchema,
-    output: MatrixComputerSchema,
+    output: ShareableComputerSchema,
   },
   /** The view registry (spec 2773 V1-V4). */
   "views.list": {

@@ -26,6 +26,8 @@ export function BrowserSettingsTabs({ client, agentAccess }: { client: BrowserRu
   const label = TABS.find((item) => item.id === tab)?.label ?? "";
   return (
     <div className="mx-browser-settings-tabs flex flex-col gap-4">
+      {/* Figma 84.16: one page title, above the tabs (Agent access drops its own header here). */}
+      <h2 className="sx-title">Browser</h2>
       <PageTabs label="Browser settings" items={TABS} value={tab} onChange={(id) => setTab(id as BrowserSettingsTab)} />
       <div role="tabpanel" aria-label={label}>
         {tab === "agent-access" ? agentAccess : <PreferencesTab settings={client.settings} section={tab} />}

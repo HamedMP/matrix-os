@@ -20,7 +20,7 @@ import { StoreAppTile, StoreShowMore } from "./StoreParts.js";
 import { useMorePages } from "./use-more-pages.js";
 import { StoreListingDetail } from "./StoreListingDetail.js";
 import { StoreToolbarFilters } from "./StoreToolbarFilters.js";
-import { storeConnectedServices } from "./toolbar-services.js";
+import { storeConnectedServices, storeServiceNames } from "./toolbar-services.js";
 import { useBackgroundInstalls } from "./use-background-installs.js";
 import { createStoreClient, type StoreClient, type StorePort } from "./store-port.js";
 import { useDelayedTrue, useStoreLoad, type Loadable, type StoreInventory } from "./use-store-data.js";
@@ -135,17 +135,19 @@ function ListingPage({ client, id, inventory, iconUrl, actions }: {
   ));
 }
 
-function SearchRoute({ client, q, initialWorksWith, refresh, inventory, iconUrl, onBuild, actions }: {
+function SearchRoute({ client, q, initialWorksWith, refresh, inventory, iconUrl, onBuild, actions, home }: {
   client: StoreClient; q: string; initialWorksWith?: readonly string[]; refresh: number; inventory: StoreInventory | undefined; iconUrl(l: StoreListingView): string; onBuild(prompt: string): void;
+  home: StoreHome | null;
   actions: { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
 }) {
   const [filters, setFilters] = useState<StoreSearchFilters>(() => ({ category: null, worksWith: [...(initialWorksWith ?? [])], readyFirst: false }));
   const [state, retry] = useStoreSearch(client, q, filters, refresh);
+  const serviceNames = useMemo(() => storeServiceNames(home), [home]);
   const match = state.status === "ready" ? state.page.match : "all";
   const fetchMore = useCallback((cursor: string, signal: AbortSignal) => client.search({
     q, match, cursor, ...(filters.category ? { category: filters.category } : {}), ...(filters.worksWith.length ? { worksWith: filters.worksWith } : {}),
   }, signal), [client, q, match, filters.category, filters.worksWith]);
-  return <StoreSearchPageView q={q} state={state} retry={retry} filters={filters} setFilters={setFilters} inventory={inventory} iconUrl={iconUrl} onBuild={onBuild} actions={actions} fetchMore={fetchMore} />;
+  return <StoreSearchPageView q={q} state={state} retry={retry} filters={filters} setFilters={setFilters} inventory={inventory} serviceNames={serviceNames} iconUrl={iconUrl} onBuild={onBuild} actions={actions} fetchMore={fetchMore} />;
 }
 
 type Actions = { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
@@ -170,7 +172,8 @@ function RouteBody({ route, setRoute, client, port, home, retryHome, inventory, 
       // An install that finishes while My apps is open shows up (reloaded in place, Undo kept).
       return <MyApps refresh={listingRevision} client={client} port={port} inventory={inventory} onBrowse={() => setRoute({ kind: "discover" })} onChanged={retryHome} />;
     case "search":
-      return <SearchRoute key={route.worksWith?.join(",") ?? ""} client={client} q={route.q} initialWorksWith={route.worksWith} refresh={listingRevision} inventory={inventory} iconUrl={iconUrl} onBuild={prompt => port.buildWithMatrix(prompt)} actions={actions} />;
+      return <SearchRoute key={route.worksWith?.join(",") ?? ""} client={client} q={route.q} initialWorksWith={route.worksWith} refresh={listingRevision} inventory={inventory} iconUrl={iconUrl} onBuild={prompt => port.buildWithMatrix(prompt)} actions={actions}
+        home={home.status === "ready" ? home.value : null} />;
     case "category":
       return <CategoryPage client={client} category={route.category} refresh={listingRevision} iconUrl={iconUrl} systemIconUrl={slug => port.iconUrl({ type: "system", slug })} actions={actions} />;
     case "listing":
@@ -246,7 +249,8 @@ export function StoreView({ port, initialView = "discover" }: StoreViewProps) {
   };
 
   return (
-    <div className="matrix-store" ref={rootRef}>
+    // ph-no-capture: the Store shows member names, request reasons and who apps are shared with.
+    <div className="matrix-store ph-no-capture" ref={rootRef}>
       <header className="mxst-header">
         <h1 className="mxst-header__title">Matrix Store</h1>
         <nav className="mxst-tabs" aria-label="Matrix Store">

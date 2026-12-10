@@ -137,3 +137,32 @@
 .st-sc-comment .st-sc-alert { padding: 0; }
 .st-sc-comment-actions { display: flex; justify-content: flex-end; gap: 6px; }
 .st-sc-review-float { position: absolute; right: 16px; bottom: 16px; z-index: 5; width: min(418px, calc(100% - 32px)); }
+
+/* No project yet (P1 real port): one quiet line, or a short list of the computer's projects. */
+[data-studio-v2] .st-sc-notice {
+  margin: 0;
+  padding: 16px;
+  font-size: var(--studio-text-small);
+  color: var(--studio-text-muted);
+}
+[data-studio-v2] .st-sc-choose-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 8px 12px;
+}
+[data-studio-v2] .st-sc-choose-item {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--studio-text-primary);
+  font: inherit;
+  font-size: var(--studio-text-body);
+  text-align: left;
+  cursor: pointer;
+}
+[data-studio-v2] .st-sc-choose-item:hover {
+  background: var(--studio-surface-hover, rgba(0, 0, 0, 0.05));
+}

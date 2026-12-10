@@ -16,8 +16,8 @@ it("shows each settled step's duration on Electron's work rows", () => {
   const activities = [
     { ...base, id: "e1", sequence: 1, occurredAt: "2026-12-09T18:00:00.000Z", type: "tool.progress" as const, toolCallId: "t1", label: "Read", status: "running" as const },
     { ...base, id: "e2", sequence: 2, occurredAt: "2026-12-09T18:00:00.100Z", type: "tool.progress" as const, toolCallId: "t1", label: "Read", status: "completed" as const },
-    { ...base, id: "e3", sequence: 3, occurredAt: "2026-12-09T18:00:01.000Z", type: "agent.activity" as const, activityId: "a1", kind: "command" as const, label: "Run command", status: "running" as const, preview: "bun test", previewKind: "command" as const },
-    { ...base, id: "e4", sequence: 4, occurredAt: "2026-12-09T18:00:13.000Z", type: "agent.activity" as const, activityId: "a1", kind: "command" as const, label: "Run command", status: "completed" as const, preview: "bun test", previewKind: "command" as const },
+    // A typed step is one stored row updated in place: occurredAt is its start, settledAt when it settled.
+    { ...base, id: "e3", sequence: 3, occurredAt: "2026-12-09T18:00:01.000Z", settledAt: "2026-12-09T18:00:13.000Z", type: "agent.activity" as const, activityId: "a1", kind: "command" as const, label: "Run command", status: "completed" as const, preview: "bun test", previewKind: "command" as const },
   ];
   const rows = canonicalChatPresentation({ ...snapshot, activities })
     .flatMap((turn) => turn.work.flatMap((entry) => entry.kind === "activity-group" ? entry.activities : []));

@@ -10,6 +10,7 @@ import { ControlBar } from "./ControlBar.js";
 import { cursorLabel, displayUrl, normalizeBrowserComputerId } from "./format.js";
 import { LivePage } from "./LivePreview.js";
 import { followedRun, hasActiveRun } from "./run-copy.js";
+import { useAgentPanelRun } from "./run-focus.js";
 import { StepList } from "./StepList.js";
 import { useLiveRefresh, useRefreshHealth, BROWSER_RUNS_REFRESH_MS } from "./use-live-refresh.js";
 import { useRunActions, type RunActions } from "./use-run-actions.js";
@@ -66,6 +67,13 @@ function FollowedRun({ client, run, actions, refreshMs, canTakeControl, accessSt
 export function AgentBrowserPanel({ client, computerId, onOpenInBrowser, onOpenRunWindow, refreshMs = BROWSER_RUNS_REFRESH_MS }: AgentBrowserPanelProps) {
   const scopedComputerId = normalizeBrowserComputerId(computerId) ?? computerId;
   const [pinned, setPinned] = useState<string | null>(null);
+  // Chat's Review names a run (84.3); every Review, even of the same run, replaces a pin chosen here.
+  const requested = useAgentPanelRun();
+  const [seenRequest, setSeenRequest] = useState(requested);
+  if (requested !== seenRequest) {
+    setSeenRequest(requested);
+    setPinned(null);
+  }
   const runs = useSectionResource((signal) => client.list({ computerId: scopedComputerId, limit: 50 }, { signal }), `runs:${scopedComputerId}`);
   const access = useSectionResource((signal) => client.agentAccess.get({ computerId: scopedComputerId }, { signal }), `access:${scopedComputerId}`);
   const health = useRefreshHealth(runs.status, refreshMs);
@@ -77,7 +85,7 @@ export function AgentBrowserPanel({ client, computerId, onOpenInBrowser, onOpenR
   const list = runs.data?.runs ?? [];
   const accessState = access.data?.state ?? null;
   useLiveRefresh(hasActiveRun(list) || health.failing || access.status === "error", reloadAll, health.intervalMs);
-  const run = followedRun(list, pinned, { accessState });
+  const run = followedRun(list, pinned ?? requested?.runId ?? null, { accessState });
 
   if (!runs.data) {
     // The error stays up through each automatic retry (no flash back to a loading screen).

@@ -43,10 +43,14 @@ describe("Files right panel as a tree (Figma 3b.6)", () => {
     registerWs9Routes(app, { homePath, env: { MATRIX_FLAGS: "all" } });
     computer = {
       id: "computer:main", name: "Main computer", kind: "cloud", status: "online",
-      provider: createGatewayFilesProvider("http://gateway.test", (async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = new URL(String(input));
-        return app.request(`${url.pathname}${url.search}`, { method: init?.method });
-      }) as typeof fetch),
+      provider: {
+        ...createGatewayFilesProvider("http://gateway.test", (async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = new URL(String(input));
+          return app.request(`${url.pathname}${url.search}`, { method: init?.method });
+        }) as typeof fetch),
+        // The gateway's answer for this project (the files-location route is covered in ws9-right-panel).
+        projectRoot: async () => "projects/site",
+      },
     };
   });
 
@@ -57,7 +61,7 @@ describe("Files right panel as a tree (Figma 3b.6)", () => {
 
   function renderTab() {
     const Tab = createWs9RightPanelTabs({ computerFor: (id) => (id === computer.id ? computer : null) }).find((entry) => entry.id === "files")!.component;
-    return render(<Tab context={{ computerId: "computer:main", projectPath: "projects/site", openFile: (path: string) => opened.push(path) }} />);
+    return render(<Tab context={{ computerId: "computer:main", projectPath: join(homePath, "projects/site"), project: { id: null, slug: "site" }, openFile: (path: string) => opened.push(path) }} />);
   }
 
   it("shows the project root as a tree with git markers, opens folders in place and files on click", async () => {

@@ -1,7 +1,8 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { dispatchStudioOpenBeside, STUDIO_TERMINAL_CREATED_EVENT } from "@/components/terminal/studio-client-panes";
+import { useCallback, useEffect } from "react";
 import { getGatewayUrl } from "@/lib/gateway";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { enqueueExistingTerminalRef } from "@/lib/provider-terminal-session";
@@ -28,6 +29,13 @@ export function useWebStudioTerminals() {
     refetchIntervalInBackground: false,
     retry: 1,
   });
+  // A split's new terminal: refresh now so its pane header and sidebar row get the name (not the 5 s poll).
+  const refetchSessions = sessions.refetch;
+  useEffect(() => {
+    const onCreated = () => { void refetchSessions(); };
+    window.addEventListener(STUDIO_TERMINAL_CREATED_EVENT, onCreated);
+    return () => window.removeEventListener(STUDIO_TERMINAL_CREATED_EVENT, onCreated);
+  }, [refetchSessions]);
   const projects = useQuery({
     queryKey: ["web-studio-projects", getGatewayUrl()],
     queryFn: async () => webProjects(await readGatewayJson("/api/workspace/projects")),
@@ -79,6 +87,17 @@ export async function openWebTerminalInProject(project: { slug: string; id?: str
   const ref = await createProjectTerminal(project);
   if (ref) openWebTerminalRef(ref);
   return ref;
+}
+
+/**
+ * L10.2 "Open to the side": shows a terminal beside the focused pane of the Studio Terminal tab (a client split).
+ * With no Terminal tab open yet, it simply opens the terminal there.
+ */
+export function openWebTerminalBeside(terminalRef: string): void {
+  const existing = hostTerminalWindow();
+  if (!existing) { openWebTerminalRef(terminalRef); return; }
+  useWindowManager.getState().restoreAndFocusWindow(existing.id);
+  requestAnimationFrame(() => dispatchStudioOpenBeside(terminalRef, existing.id));
 }
 
 /** Opens a sidebar terminal (`workspaceId:tabId`): focuses the Terminal tab and attaches it there. */

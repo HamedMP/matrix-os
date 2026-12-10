@@ -65,9 +65,9 @@ describe("Studio pane header and hints", () => {
     ]);
     expect(studioPaneHints(false)).toEqual([
       { keys: "Ctrl+Shift+D", label: "split right" },
-      { keys: "Ctrl+Shift+E", label: "split down" },
+      { keys: "Ctrl+Alt+Shift+D", label: "split down" },
       { keys: "Ctrl+Shift+←→", label: "move focus" },
-      { keys: "Ctrl+Shift+Enter", label: "zoom pane" },
+      { keys: "Ctrl+Alt+Shift+Enter", label: "zoom pane" },
     ]);
   });
 

@@ -35,7 +35,8 @@ export const FleetAccountSchema = z.strictObject({
   resetsAt: MissionTimestamp.nullable(),
   /** Null when the provider has no weekly window ("no weekly"). */
   weeklyResetsAt: MissionTimestamp.nullable(),
-  agentCount: z.number().int().nonnegative(),
+  /** Null when the owner’s live sessions cannot all be attributed. */
+  agentCount: z.number().int().nonnegative().nullable(),
   /** "runs out in about 40 min". */
   runOutEstimate: z.string().max(60).nullable(),
   observedAt: MissionTimestamp,

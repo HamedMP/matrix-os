@@ -1,4 +1,5 @@
-import type { AppsPaneList, AppsPaneSource } from "@matrix-os/ui/store";
+import { useMemo } from "react";
+import { MATRIX_STORE_BUILTIN_PATH, recentAppsPaneList, type AppsPaneList, type AppsPaneSource } from "@matrix-os/ui/store";
 import { appIconUrl, useAppsQuery } from "../apps/apps.api";
 import { openChatIndex } from "../mission-control/navigation-roots";
 import { useConnection } from "../../stores/connection";
@@ -24,8 +25,31 @@ function useElectronApps(): AppsPaneList {
   };
 }
 
+/** Recently used on Electron: the open app tabs, the active one first, then the newest. */
+function useElectronRecent(): AppsPaneList {
+  const apps = useElectronApps();
+  const tabs = useTabs(state => state.tabs);
+  const activeTabId = useTabs(state => state.activeTabId);
+  const openSlugs = useMemo(() => {
+    const appTabs = tabs.filter(tab => tab.kind === "app");
+    const active = appTabs.find(tab => tab.id === activeTabId);
+    return [...(active ? [active] : []), ...appTabs.filter(tab => tab !== active).reverse()].map(tab => tab.slug ?? "");
+  }, [tabs, activeTabId]);
+  return useMemo(() => recentAppsPaneList(apps, openSlugs, "id"), [apps, openSlugs]);
+}
+
+/** The Store row is selected while the active Studio tab is the Matrix Store. */
+function useElectronStoreOpen(): boolean {
+  return useTabs(state => {
+    const active = state.tabs.find(tab => tab.id === state.activeTabId);
+    return active?.studioRef?.kind === "builtin" && active.studioRef.path === MATRIX_STORE_BUILTIN_PATH;
+  });
+}
+
 export const electronAppsPaneSource: AppsPaneSource = {
   useApps: useElectronApps,
+  useStoreOpen: useElectronStoreOpen,
+  useRecent: useElectronRecent,
   openApp: app => useTabs.getState().openTab({ kind: "app", slug: app.id, title: app.name }),
   newApp: () => openChatIndex(),
 };

@@ -53,6 +53,24 @@ describe("ComputerDefaultsCard", () => {
     await waitFor(() => expect(screen.getByRole("switch", { name: "Keep agents running when Matrix closes" }).getAttribute("aria-checked")).toBe("false"));
   });
 
+  // WS-15: when the owner's Main computer can't be resolved, the card says so instead of reading another runtime.
+  it("shows an unavailable state without reading when Main can't be resolved", () => {
+    const load = vi.fn();
+    render(<ComputerDefaultsCard computers={computers} load={load} save={vi.fn()} unavailable />);
+    expect(screen.getByText("Defaults are unavailable")).toBeTruthy();
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  // Dev :3790 (gateway 6169997fda): the route answered 403 to a session it doesn't accept. Not a transient failure, so
+  // no Retry loop: the card says Defaults are unavailable.
+  it("treats a refused read as unavailable, not as a retryable failure", async () => {
+    const load = vi.fn(async () => { throw Object.assign(new Error("forbidden"), { status: 403 }); });
+    render(<ComputerDefaultsCard computers={computers} load={load} save={vi.fn()} />);
+    expect(await screen.findByText("Defaults are unavailable")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
   it("says the defaults didn't load and retries", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const load = vi.fn().mockRejectedValueOnce(new Error("down")).mockResolvedValue(saved());

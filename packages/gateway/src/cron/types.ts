@@ -11,12 +11,23 @@ export interface CronTarget {
   chatId?: string;
 }
 
+/** What Studio shows a schedule runs as (spec 2796). Display only: every agent run uses the Matrix agent today. */
+export interface CronRunAs {
+  kind: "agent" | "rabbit" | "shell";
+  label: string;
+  project: string | null;
+}
+
 export interface CronJob {
   id: string;
   name: string;
   message: string;
   schedule: CronSchedule;
+  /** The channel a reminder goes to. A job without one runs its message through the Matrix agent. */
   target?: CronTarget;
+  /** Notify the owner when an agent run fails. Absent (jobs saved before it existed) reads as on. */
+  notify?: boolean;
+  runAs?: CronRunAs;
   createdAt: string;
   /** ISO time the most recent run started; absent until the job first runs. */
   lastRunAt?: string;

@@ -188,7 +188,8 @@ describe("OwnedComputersPanel", () => {
     expect(connected.querySelector(".mx-computer-pill__icon")).not.toBeNull();
     expect(within(rows[1]!).getByText("Offline", { selector: ".st-pill" })).toBeTruthy();
     expect(screen.queryByText(/of 3 used/)).toBeNull();
-    expect(screen.getAllByText("To update this computer, run the install command on it again.")).toHaveLength(1);
+    // Lead 3g.8 nit: Figma's list has no update note; it lives in each computer's view.
+    expect(screen.queryByText("To update this computer, run the install command on it again.")).toBeNull();
   });
 
   // Figma 3g.8: the hosted Main computer leads the same list as the owned ones (WS-15: it comes from runtime
@@ -231,6 +232,8 @@ describe("OwnedComputersPanel", () => {
   it("offers no updates or backups switch until those jobs exist, and says how to update (ENG-633, ENG-634)", async () => {
     render(<OwnedComputersPanel scope="a" transport={transport([computer()])} />);
     await screen.findByText("Lab server");
+    expect(screen.queryAllByRole("switch")).toEqual([]);
+    await openComputer("Lab server");
     expect(screen.queryAllByRole("switch")).toEqual([]);
     expect(screen.getByText("To update this computer, run the install command on it again.")).toBeTruthy();
   });
@@ -500,6 +503,14 @@ describe("OwnedComputersPanel trailing rows", () => {
     render(<OwnedComputersPanel scope="t4" transport={failing} leadingRow={<li>Main computer row</li>} trailingRows={[nodeRow]} />);
     expect(await screen.findByRole("alert")).toBeTruthy();
     const list = screen.getByRole("list", { name: "Connected computers" });
-    expect(within(list).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["Main computer row", "old-thinkpad node row"]);
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows.slice(0, 2).map((row) => row.textContent)).toEqual(["Main computer row", "old-thinkpad node row"]);
+    // Lead 3g.8 (QA 78d7d1c4ae): the header and its actions stay, the list stays full width, and the failure is a
+    // row inside the card. Fault: header gone and the Main row shrunk to a narrow card above a bare error.
+    expect(screen.getByRole("heading", { name: "Your computers" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add computer" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "More computer actions" })).toBeTruthy();
+    expect(within(rows[2]!).getByRole("alert").textContent).toContain("could not be loaded");
+    expect(within(rows[2]!).getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 });

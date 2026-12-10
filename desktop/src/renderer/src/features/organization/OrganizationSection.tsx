@@ -4,7 +4,8 @@ import type {
   OrganizationManagementRole,
   OrganizationManagementSummary,
 } from "@matrix-os/contracts";
-import { OrganizationMcpSettings, useOrganizationMcpClient } from "@matrix-os/ui";
+import { Button as StudioButton, OrganizationMcpSettings, useOrganizationMcpClient } from "@matrix-os/ui";
+import { OrganizationCard, OrganizationSharingCard } from "@matrix-os/ui/settings";
 import { MoreHorizontal, Plus } from "@renderer/lib/hugeicons";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { Button } from "../../design/primitives";
@@ -107,28 +108,19 @@ export function OrganizationSectionView({
   const completeMemberList = members.length >= organization.memberCount;
   const administrators = members.filter((member) => member.role === "org:admin");
   const lastAdmin = admin && completeMemberList && administrators.length === 1 && administrators[0]?.actorId === currentActorId;
-  const description = admin ? `Details and members of ${organization.name}.` : `You’re a member of ${organization.name}.`;
-
   return (
     <>
-      <OrganizationHeader description={description} switcher={switcher} />
-      <section className="flex min-h-[90px] items-center justify-between gap-4 rounded-xl border p-5" style={{ borderColor: "var(--border-subtle)", background: "var(--bg-surface)" }}>
-        <div className="flex min-w-0 items-center gap-3">
-          <OrganizationMark name={organization.name} size={48} />
-          <div className="min-w-0">
-            <h4 className="truncate text-[15px] font-semibold" style={{ color: "var(--text-primary)" }}>{organization.name}</h4>
-            <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>{organization.memberCount} {organization.memberCount === 1 ? "member" : "members"}</p>
-          </div>
-        </div>
-        {admin ? <div className="flex items-center gap-2">
-          <Button variant="ghost" className="border" style={{ borderColor: "var(--border-default)", color: "var(--text-primary)" }} disabled={!onChangeLogo} onClick={onChangeLogo}>Change logo</Button>
-          <Button variant="ghost" className="border" style={{ borderColor: "var(--border-default)", color: "var(--text-primary)" }} disabled={!onRename} onClick={onRename}>Rename</Button>
-        </div> : null}
-      </section>
+      <OrganizationCard
+        name={organization.name}
+        memberCount={organization.memberCount}
+        mark={<OrganizationMark name={organization.name} size={40} />}
+        switcher={switcher}
+        management={admin ? { changeLogo: onChangeLogo, rename: onRename } : undefined}
+      />
 
       <div className="mt-6 flex items-center justify-between">
         <h4 className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>Members</h4>
-        {admin ? <Button variant="primary" style={{ background: "#171717", color: "#fff" }} onClick={onOpenInvite}><Plus aria-hidden="true" size={14} />Invite members</Button> : null}
+        {admin ? <StudioButton tone="studio" size="sm" aria-label="Invite members" onClick={onOpenInvite}><Plus aria-hidden="true" size={14} />Invite</StudioButton> : null}
       </div>
       <section className="mt-3 overflow-hidden rounded-xl border" style={{ borderColor: "var(--border-subtle)", background: "var(--bg-surface)" }}>
         {members.map((member) => (
@@ -145,7 +137,7 @@ export function OrganizationSectionView({
                 disabled={!onMemberRoleChange}
                 onChange={(event) => onMemberRoleChange?.(member.actorId, event.target.value as OrganizationManagementRole)}
                 className="h-7 rounded-md border bg-transparent px-2 text-xs disabled:cursor-not-allowed disabled:opacity-100"
-                style={{ borderColor: "transparent", color: "var(--text-primary)" }}
+                style={{ borderColor: "var(--border-default)", color: "var(--text-primary)" }}
               >
                 <option value="org:admin">Admin</option>
                 <option value="org:member">Member</option>
@@ -167,6 +159,7 @@ export function OrganizationSectionView({
         )) : null}
       </section>
 
+      <OrganizationSharingCard />
       {connections ? <div className="mt-6">{connections}</div> : null}
 
       {admin && lastAdmin ? <section className="mt-8 rounded-xl px-4 py-3" style={{ background: "var(--bg-hover)" }}>
@@ -225,7 +218,6 @@ export default function OrganizationSection() {
   return <>
     <div className="w-full">
       {actions.error ? <div role="alert" className="mb-4 rounded-lg border px-3 py-2 text-sm" style={{ borderColor: "var(--danger)", color: "var(--danger-text)" }}>{actions.error}</div> : null}
-      <DesktopTeamPanel organizationId={organization.organizationId} organizationName={organization.name} />
       <OrganizationSectionView
         organization={organization}
         currentActorId={currentActorId}
@@ -245,6 +237,7 @@ export default function OrganizationSection() {
         connections={<OrganizationMcpSettings admin={organization.role === "org:admin"} organizationName={organization.name} withClient={withMcpClient} />}
         switcher={switcher}
       />
+      <DesktopTeamPanel organizationId={organization.organizationId} organizationName={organization.name} />
       <input
         ref={logoInput}
         type="file"

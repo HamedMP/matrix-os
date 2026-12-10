@@ -292,3 +292,11 @@ p.mc-note svg { color: var(--studio-text-muted); }
 /* Referee 85.2: in Agents › Board the drawer is a full-height panel flush right. The Board stops being the sheet's
    positioning box, so the sheet anchors to the Agents page (position: relative) instead of the inset board panel. */
 .mc-root[data-chrome="board"] { position: static; }
+
+/* Live QA: 'spec · change' ran into the PR column; Spec and PR cells keep to their columns and truncate (full text in the drawer). */
+.mc-spec-cell { min-width: 0; max-width: 100%; white-space: nowrap; }
+.mc-spec-cell > svg { flex: none; }
+
+/* Inline text link to another page (e.g. Settings › Agents & providers). */
+.mc-link { padding: 0; border: 0; background: none; color: var(--studio-text-primary); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.mc-link:focus-visible { outline: var(--studio-focus-outline); outline-offset: var(--studio-focus-offset); border-radius: 2px; }

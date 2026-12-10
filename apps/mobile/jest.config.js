@@ -14,9 +14,10 @@ module.exports = {
   // micromark and its helpers (character-entities,
   // decode-named-character-reference, devlop) are ESM-only and reach every suite
   // through the @matrix-os/contracts index, so they must be transformed too, as
-  // must react-native-keyboard-controller's ESM jest mock.
+  // must react-native-keyboard-controller's ESM jest mock, and the ESM
+  // react-native-url-polyfill that @clerk/clerk-expo loads.
   transformIgnorePatterns: [
-    "node_modules/.pnpm/(?!(react-native|react-native-gesture-handler|react-native-keyboard-controller|standard-navigation|jest-react-native|@react-native\\+.*|expo(nent)?|expo-[^@]+|expo-modules-core|@expo(nent)?\\+.*|@expo-google-fonts\\+.*|react-navigation|@react-navigation\\+.*|@sentry\\+react-native|native-base|react-native-svg|react-native-unistyles|react-native-nitro-modules|react-native-edge-to-edge|nativewind|@react-native-async-storage\\+.*|micromark[^@]*|character-entities|decode-named-character-reference|devlop)@)",
+    "node_modules/.pnpm/(?!(react-native|react-native-gesture-handler|react-native-keyboard-controller|react-native-url-polyfill|standard-navigation|jest-react-native|@react-native\\+.*|expo(nent)?|expo-[^@]+|expo-modules-core|@expo(nent)?\\+.*|@expo-google-fonts\\+.*|react-navigation|@react-navigation\\+.*|@sentry\\+react-native|native-base|react-native-svg|react-native-unistyles|react-native-nitro-modules|react-native-edge-to-edge|nativewind|@react-native-async-storage\\+.*|micromark[^@]*|character-entities|decode-named-character-reference|devlop)@)",
     "node_modules/(?!\\.pnpm|((jest-)?react-native|@react-native(-community)?)|standard-navigation|expo(nent)?|expo-[^/]+|expo-modules-core|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|@sentry/react-native|native-base|react-native-svg|react-native-unistyles|react-native-nitro-modules|react-native-edge-to-edge|nativewind|@react-native-async-storage|micromark|character-entities|decode-named-character-reference|devlop)",
   ],
   setupFiles: ["./jest.setup.js"],

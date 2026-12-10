@@ -46,7 +46,7 @@ export function WebTabSurface({ win, chat, active, warm = false }: { win: AppWin
   // Figma 3b.1 hint row summary ("2 panes · fix-ci"): the panes fill it once they know their count.
   const [summarySlot, setSummarySlot] = useState<HTMLElement | null>(null);
   const outerChrome = useContext(StudioPaneChromeContext);
-  const terminalChrome = useMemo(() => (outerChrome ? { ...outerChrome, summarySlot } : null), [outerChrome, summarySlot]);
+  const terminalChrome = useMemo(() => (outerChrome ? { ...outerChrome, summarySlot, windowId: win.id } : null), [outerChrome, summarySlot, win.id]);
   const onOpenApp = useCallback((name: string, path: string) => {
     // View destinations leave Studio through its own store; the shared bridge only knows Desktop/Canvas modes.
     const target = normalizeAppBridgeLaunchPath(path);

@@ -324,10 +324,12 @@ function HeldDeleteNotice({ rows, onUndo }: { rows: readonly Row[] | null; onUnd
 }
 
 /** One archive view for both desktop renderers. The caller keys it by verified runtime authority. */
-export function ArchivedChatsPage({ client, projects, onChanged, refreshVersion = 0, studio }: {
+export function ArchivedChatsPage({ client, projects, onChanged, refreshVersion = 0, studio, kindFilter }: {
   client: ChatArchiveClient; projects: readonly Project[]; onChanged?(): void; refreshVersion?: number;
   /** Studio v2 behaviour (studio_v2 && studio_v2_chat); absent keeps the shipped page. */
   studio?: ArchivedStudioOptions;
+  /** Studio: the kind tab a host's `__archived__` tab asks for; the owner can still switch. */
+  kindFilter?: "all" | "chats";
 }) {
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
@@ -341,7 +343,12 @@ export function ArchivedChatsPage({ client, projects, onChanged, refreshVersion 
   const visibleRows = page.rows.filter(row => !heldIds[row.chat.id]);
   // Studio (Figma L11.1) is one list, newest first; the shipped page groups by week.
   const groups = studio ? [{ label: "", rows: visibleRows }] : [{ label: "This week", rows: visibleRows.filter(recent) }, { label: "Earlier", rows: visibleRows.filter(row => !recent(row)) }];
-  const [kind, setKind] = useState("all");
+  const [kind, setKind] = useState<string>(kindFilter ?? "all");
+  const [requestedKind, setRequestedKind] = useState(kindFilter);
+  if (kindFilter !== requestedKind) {
+    setRequestedKind(kindFilter);
+    if (kindFilter) setKind(kindFilter);
+  }
   const error = actions.error ?? page.error;
   return <section aria-label="Archived chats" className="desktop-chat-design chat-archive-page" data-studio={studio ? "" : undefined} onKeyDown={event => {
     if (event.key === "Escape" && !actions.deleting && !actions.busy) { event.stopPropagation(); actions.setSelected([]); }

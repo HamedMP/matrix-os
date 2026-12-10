@@ -3,67 +3,71 @@
 import {
   OrganizationManagementInvitationsSchema,
   OrganizationManagementMembersPageSchema,
-  type OrganizationManagementInvitation,
   type OrganizationManagementMember,
 } from "@matrix-os/contracts";
-import { useEffect, useState } from "react";
+import { useEffect, useReducer, useState } from "react";
 import { useBrowserOrigin } from "@/hooks/useBrowserOrigin";
 import { createShellCollaborationApi, releaseShellCollaborationApi } from "@/lib/collaboration";
 
-export type ShellOrganizationDirectory =
-  | { state: "loading"; members: []; invitations: [] }
-  | { state: "loaded"; members: OrganizationManagementMember[]; invitations: OrganizationManagementInvitation[] }
-  | { state: "failed"; members: []; invitations: [] };
+type DirectoryApi = ReturnType<typeof createShellCollaborationApi>;
+const READ_TIMEOUT_MS = 10_000;
 
-export function useShellOrganizationDirectory(organizationId: string | null, admin: boolean, refreshKey = 0): ShellOrganizationDirectory {
+async function listMembers(api: DirectoryApi, organizationId: string, signal: AbortSignal) {
+  const members: OrganizationManagementMember[] = [];
+  const cursors = new Set<string>();
+  let cursor: string | undefined;
+  for (let pageIndex = 0; pageIndex < 20; pageIndex += 1) {
+    signal.throwIfAborted();
+    const path = `/api/organizations/${organizationId}/members${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`;
+    const page = OrganizationManagementMembersPageSchema.parse(await api.get(path));
+    members.push(...page.members);
+    if (!page.nextCursor || cursors.has(page.nextCursor)) break;
+    cursors.add(page.nextCursor);
+    cursor = page.nextCursor;
+  }
+  return members.slice(0, 2_000);
+}
+
+async function listInvitations(api: DirectoryApi, organizationId: string) {
+  const value = await api.get(`/api/organizations/${organizationId}/invitations`);
+  return OrganizationManagementInvitationsSchema.parse(value).invitations;
+}
+
+type ReadResult<T> = { key: string; attempt: number; state: "loaded" | "failed"; rows: T[] };
+
+function useDirectoryRows<T>(
+  organizationId: string | null, scope: string, revision: number,
+  read: (api: DirectoryApi, id: string, signal: AbortSignal) => Promise<T[]>,
+) {
   const origin = useBrowserOrigin();
-  const requestKey = origin && organizationId ? `${origin}:${organizationId}:${admin ? "admin" : "member"}` : null;
-  const [result, setResult] = useState<{ requestKey: string | null; directory: ShellOrganizationDirectory }>({
-    requestKey: null,
-    directory: { state: "loading", members: [], invitations: [] },
-  });
-
-  // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- changing the active Clerk organization is the client-side read boundary; stale responses are discarded.
+  const key = JSON.stringify([origin, scope, organizationId]);
+  const [attempt, retry] = useReducer((current: number) => current + 1, 0);
+  const [result, setResult] = useState<ReadResult<T> | null>(null);
   useEffect(() => {
     if (!origin || !organizationId) return;
+    const controller = new AbortController();
     const api = createShellCollaborationApi(origin);
-    let active = true;
-    let released = false;
-    const release = () => {
-      if (released) return;
-      released = true;
+    const fail = () => setResult({ key, attempt, state: "failed", rows: [] });
+    const timer = setTimeout(() => { controller.abort(); fail(); }, READ_TIMEOUT_MS);
+    void read(api, organizationId, controller.signal).then((rows) => {
+      if (!controller.signal.aborted) setResult({ key, attempt, state: "loaded", rows });
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted) return;
+      console.warn("[organization-management] directory unavailable", error instanceof Error ? error.name : "UnknownError");
+      fail();
+    }).finally(() => clearTimeout(timer));
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
       releaseShellCollaborationApi(api);
     };
-    const listMembers = async () => {
-      const members: OrganizationManagementMember[] = [];
-      const cursors = new Set<string>();
-      let cursor: string | undefined;
-      for (let pageIndex = 0; pageIndex < 20; pageIndex += 1) {
-        const path = `/api/organizations/${organizationId}/members${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`;
-        const page = OrganizationManagementMembersPageSchema.parse(await api.get(path));
-        members.push(...page.members);
-        if (!page.nextCursor || cursors.has(page.nextCursor)) break;
-        cursors.add(page.nextCursor);
-        cursor = page.nextCursor;
-      }
-      return members.slice(0, 2_000);
-    };
-    void Promise.all([
-      listMembers(),
-      admin
-        ? api.get(`/api/organizations/${organizationId}/invitations`).then((value) => OrganizationManagementInvitationsSchema.parse(value).invitations)
-        : Promise.resolve([]),
-    ]).then(([members, invitations]) => {
-      if (active) setResult({ requestKey, directory: { state: "loaded", members, invitations } });
-    }).catch((error: unknown) => {
-      console.warn("[organization-management] directory unavailable", error instanceof Error ? error.name : "UnknownError");
-      if (active) setResult({ requestKey, directory: { state: "failed", members: [], invitations: [] } });
-    }).finally(release);
-    return () => {
-      active = false;
-      release();
-    };
-  }, [admin, organizationId, origin, refreshKey, requestKey]);
+  }, [attempt, key, organizationId, origin, read, revision]);
+  if (result?.key === key && (result.state === "loaded" || result.attempt === attempt)) return { ...result, retry };
+  return { state: "loading" as const, rows: [], retry };
+}
 
-  return result.requestKey === requestKey ? result.directory : { state: "loading", members: [], invitations: [] };
+export function useShellOrganizationDirectory(organizationId: string | null, admin: boolean, scope: string, revision: number) {
+  const members = useDirectoryRows(organizationId, scope, revision, listMembers);
+  const invitations = useDirectoryRows(admin ? organizationId : null, scope, revision, listInvitations);
+  return { members, invitations };
 }

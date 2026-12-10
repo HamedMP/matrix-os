@@ -1,7 +1,6 @@
-import { useState } from "react";
 import { toast } from "sonner";
 import { studioComputerIdForSlot } from "@matrix-os/contracts/studio";
-import { displayComputerName, NewProjectDialog, type NewProjectComputer, type NewProjectResult, type StudioComputerIconKind } from "@matrix-os/ui/studio";
+import { displayComputerName, NewProjectDialog, useNewProjectRequestIds, type NewProjectComputer, type NewProjectResult, type StudioComputerIconKind } from "@matrix-os/ui/studio";
 import type { ApiClient } from "../../lib/api";
 import { toUserMessage } from "../../lib/errors";
 import { parseProject, useBoard, type Project } from "../../stores/board";
@@ -38,8 +37,7 @@ export function StudioNewProject({ onClose, onProjectReady, target }: {
   const authGeneration = useConnection((s) => s.authGeneration);
   const handle = useConnection((s) => s.handle);
   const runtimeComputers = useRuntimeComputers((s) => s.computers);
-  const [cloneRequestId] = useState(() => `req_${crypto.randomUUID()}`);
-  const [folderRequestId] = useState(() => `req_desktop_folder_${crypto.randomUUID()}`);
+  const requestId = useNewProjectRequestIds();
   const currentSlot = runtimeSlot ?? "primary";
   const currentId = studioComputerIdForSlot(currentSlot);
 
@@ -112,24 +110,34 @@ export function StudioNewProject({ onClose, onProjectReady, target }: {
       computers={computers}
       computerId={target?.id ?? currentId}
       onClose={onClose}
-      onClone={({ url, computerId }) => {
+      onClone={({ url, computerId, worktreePerTask }) => {
         const parsed = parseGitHubHttpsUrl(url);
         const name = parsed ? slugifyProjectName(parsed.repo) : "";
         if (!parsed || !name) return Promise.resolve({ ok: false, message: "Use a GitHub link like github.com/owner/repo." });
         if (computerId !== currentId) {
           return runElsewhere(computerId, async (other) => {
-            const cloned = await cloneProject({ api: other, url: parsed.url, name, displayName: parsed.repo, clientRequestId: cloneRequestId });
+            const cloned = await cloneProject({ api: other, url: parsed.url, name, displayName: parsed.repo, worktreePerTask, clientRequestId: requestId("req_", `clone\n${computerId}\n${parsed.url}\n${worktreePerTask}`) });
             return cloned.ok ? { ok: true, slug: cloned.project.slug } : cloned;
           });
         }
-        return run((ctx) => submitClone(ctx, { url: parsed.url, name, displayName: parsed.repo, clientRequestId: cloneRequestId }));
+        return run((ctx) => submitClone(ctx, { url: parsed.url, name, displayName: parsed.repo, worktreePerTask, clientRequestId: requestId("req_", `clone\n${computerId}\n${parsed.url}\n${worktreePerTask}`) }));
       }}
-      onCreate={({ name, computerId }) => {
-        if (!slugifyProjectName(name)) return Promise.resolve({ ok: false, message: "Use at least one letter or number in the name." });
+      onCreate={({ name, computerId, folder, worktreePerTask }) => {
+        const slug = slugifyProjectName(name);
+        if (!slug) return Promise.resolve({ ok: false, message: "Use at least one letter or number in the name." });
+        const key = `create\n${computerId}\n${folder}\n${name}\n${worktreePerTask}`;
         if (computerId !== currentId) {
           return runElsewhere(computerId, async (other) => {
             try {
-              const body = await other.post<{ project?: unknown }>("/api/projects", { name, mode: "scratch", clientRequestId: folderRequestId }, { timeoutMs: OTHER_CREATE_TIMEOUT_MS });
+              let body: { project?: unknown };
+              if (folder) {
+                // Same as this computer's custom-folder path: make the folder exclusively, then bind it.
+                const made = await other.post<{ path?: unknown }>("/api/projects/mkdir", { name: slug, parent: folder, clientRequestId: requestId("req_desktop_folder_", key) }, { timeoutMs: OTHER_CREATE_TIMEOUT_MS });
+                if (typeof made.path !== "string" || made.path.length === 0) return { ok: false, message: "Couldn't create the folder. Try again." };
+                body = await other.post<{ project?: unknown }>("/api/projects", { name, mode: "folder", path: made.path, worktreePerTask, clientRequestId: requestId("req_desktop_project_", key) }, { timeoutMs: OTHER_CREATE_TIMEOUT_MS });
+              } else {
+                body = await other.post<{ project?: unknown }>("/api/projects", { name, mode: "scratch", worktreePerTask, clientRequestId: requestId("req_desktop_project_", key) }, { timeoutMs: OTHER_CREATE_TIMEOUT_MS });
+              }
               const project = parseProject(body.project);
               return project ? { ok: true, slug: project.slug } : { ok: false, message: "Couldn't create the project. Try again." };
             } catch (error: unknown) {
@@ -138,7 +146,7 @@ export function StudioNewProject({ onClose, onProjectReady, target }: {
             }
           });
         }
-        return run((ctx) => submitNewFolder(ctx, { name, parentPath: "", clientRequestId: folderRequestId }));
+        return run((ctx) => submitNewFolder(ctx, { name, parentPath: folder, worktreePerTask, clientRequestId: requestId("req_desktop_folder_", key) }));
       }}
     />
   );

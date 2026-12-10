@@ -8,3 +8,4 @@ export * from "./billing-details.js";
 export * from "./provisioning.js";
 export * from "./capacity.js";
 export * from "./computer-defaults.js";
+export * from "./studio-preferences.js";

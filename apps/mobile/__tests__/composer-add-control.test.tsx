@@ -5,6 +5,7 @@ import { Alert } from "react-native";
 import { ComposerAddControl, type ComposerAddControlProps } from "../components/chat/ComposerAddControl";
 import { Icon } from "../components/ui/Icon";
 import { AddIcon } from "../components/ui/icons";
+import { CameraPermissionError } from "../lib/camera-permission-error";
 import type { ComposerAttachment } from "../lib/chat-attachments";
 import type { ChatSlashEntry } from "../lib/chat-slash-entries";
 
@@ -18,6 +19,7 @@ jest.mock("react-native-safe-area-context", () => ({
 
 const mockPickPhotos = jest.fn();
 const mockPickFiles = jest.fn();
+const mockTakePhoto = jest.fn();
 jest.mock("@/components/chat/MatrixAttachmentPicker", () => ({
   MatrixAttachmentPicker: () => {
     const { Text } = jest.requireActual("react-native") as typeof import("react-native");
@@ -27,6 +29,7 @@ jest.mock("@/components/chat/MatrixAttachmentPicker", () => ({
 jest.mock("@/lib/chat-attachment-picker", () => ({
   pickPhotos: (...args: unknown[]) => mockPickPhotos(...args),
   pickFiles: (...args: unknown[]) => mockPickFiles(...args),
+  takePhoto: (...args: unknown[]) => mockTakePhoto(...args),
 }));
 
 let mockSheet: { isPresented: boolean; onDismiss: () => void } = { isPresented: false, onDismiss: () => {} };
@@ -255,6 +258,39 @@ describe("the composer's add control", () => {
       fireEvent.press(row("Files"));
 
       await waitFor(() => expect(alert).toHaveBeenCalledWith("Could not open your files", "Try again."));
+    });
+  });
+
+  describe("camera (M5.5)", () => {
+    it("offers Camera beside Photos and adds the photo taken", async () => {
+      mockTakePhoto.mockResolvedValue({ attachments: [photo], rejections: [] });
+      const { props } = renderControl({ room: 5 });
+      open();
+
+      expect(row("Camera").props.accessibilityLabel).toBe("Camera, Take a photo");
+      fireEvent.press(row("Camera"));
+
+      await waitFor(() => expect(props.onAdd).toHaveBeenCalledWith([photo]));
+      expect(mockSheet.isPresented).toBe(false);
+    });
+
+    it("says how to allow the camera when it was refused", async () => {
+      mockTakePhoto.mockRejectedValue(new CameraPermissionError());
+      renderControl();
+      open();
+
+      fireEvent.press(row("Camera"));
+
+      await waitFor(() => expect(alert).toHaveBeenCalledWith("Camera is off for Matrix OS", "Allow the camera in Settings to take a photo."));
+    });
+
+    it("is off for a model that reads no photos", () => {
+      renderControl({ kinds: ["file"] });
+      open();
+
+      expect(row("Camera").props.accessibilityState).toMatchObject({ disabled: true });
+      fireEvent.press(row("Camera"));
+      expect(mockTakePhoto).not.toHaveBeenCalled();
     });
   });
 

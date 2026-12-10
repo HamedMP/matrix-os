@@ -27,11 +27,11 @@ describe("terminal pane menu", () => {
   });
 
   // Fault (QA :3890, Web off macOS): the menu said Ctrl+D / Ctrl+Shift+D / Ctrl+K / Ctrl+W, but on Web Ctrl+D is the
-  // shell's EOF, split down is Ctrl+Shift+E, and nothing on Web clears or closes a pane by key.
+  // shell's EOF, split down is Ctrl+Alt+Shift+D, and nothing on Web clears or closes a pane by key.
   it("names the keys that work on Web: the Herdr bindings, no key where Web has none", () => {
     const actions = { splitRight: vi.fn(), splitDown: vi.fn(), clearScrollback: vi.fn(), close: vi.fn() };
     const shortcuts = (mac: boolean) => terminalPaneMenuSections(actions, webTerminalPaneMenuKeys(mac))[0]!.items.map((item) => item.shortcut ?? null);
-    expect(shortcuts(false)).toEqual(["Ctrl+Shift+D", "Ctrl+Shift+E", null, null]);
+    expect(shortcuts(false)).toEqual(["Ctrl+Shift+D", "Ctrl+Alt+Shift+D", null, null]);
     expect(shortcuts(true)).toEqual(["Meta+D", "Shift+Meta+D", null, null]);
   });
 });

@@ -65,6 +65,8 @@ export function useComputeNodeRows({ onOpen, withDetail = false, ...options }: P
   withDetail?: boolean;
 }): {
   rows: ReactNode[];
+  /** The listed nodes (e.g. for the 3g.8 Defaults computer choices); empty while loading or after a failed read. */
+  nodes: readonly ComputeNode[];
   /** The node whose detail is open (3g.8 chevron), from the latest list; null when none is or it went away. */
   selected: ComputeNode | null;
   closeDetail: () => void;
@@ -82,7 +84,7 @@ export function useComputeNodeRows({ onOpen, withDetail = false, ...options }: P
     return nodes.map((node) => <ComputeNodeRow key={node.id} node={node} now={at} onOpen={openRow} />);
   }, [nodes, at, failed, retry, onOpen, withDetail, open]);
   const selected = selectedId === null ? null : nodes.find((node) => node.id === selectedId) ?? null;
-  return { rows, selected, closeDetail, refresh: retry, at };
+  return { rows, nodes: failed ? [] : nodes, selected, closeDetail, refresh: retry, at };
 }
 
 /** A first read that failed: said once, quietly, with Retry (no skeletons, no stale placeholders). */

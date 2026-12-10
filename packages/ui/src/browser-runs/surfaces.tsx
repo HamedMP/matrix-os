@@ -115,7 +115,7 @@ export function BrowserSettingsPage(_props: SettingsPageProps) {
   const { client, version } = useBrowserRunsClient();
   if (!client) return <BrowserRunsUnavailable />;
   // Figma 84.16: the tab strip over WS-9's Profiles / Routing / Downloads and this Agent access content.
-  return <BrowserSettingsTabs key={version} client={client} agentAccess={<AgentAccessSettings client={client} />} />;
+  return <BrowserSettingsTabs key={version} client={client} agentAccess={<AgentAccessSettings client={client} heading={false} />} />;
 }
 
 export interface ChatBrowserRunsSlotProps {

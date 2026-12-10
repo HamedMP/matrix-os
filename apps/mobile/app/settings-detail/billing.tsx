@@ -5,24 +5,18 @@ import ArrowUpRight01Icon from "@hugeicons/core-free-icons/ArrowUpRight01Icon";
 
 import { SettingsCardStack, SettingsPage, SettingsRow } from "@/components/settings/SettingsSurface";
 import { Icon } from "@/components/ui";
+import { billingPlanName } from "@/lib/billing-plan";
 import { useSettingsBilling } from "@/lib/queries/use-settings-billing";
 import { allowsExternalPurchaseLinks } from "@/lib/store-policy";
 
 const PRICING_URL = "https://matrix-os.com/pricing";
-const PLAN_NAMES: Record<string, string> = {
-  matrix_free: FREE_PLAN_COPY.planName,
-  matrix_starter: "Starter",
-  matrix_builder: "Builder",
-  matrix_max: "Max",
-  internal: "Internal",
-};
 
 export default function BillingSettingsScreen() {
   const { theme } = useUnistyles();
   const { billing, isPending, isError, openPortal, isOpeningPortal } = useSettingsBilling();
   const entitlement = billing?.entitlement;
   const plan = entitlement
-    ? PLAN_NAMES[entitlement.planSlug] ?? entitlement.planSlug
+    ? billingPlanName(entitlement.planSlug)
     : isPending ? "Loading…" : isError ? "Unavailable" : "No active plan";
   const freePlan = entitlement?.source === "free";
   const planDetail = entitlement?.billingInterval

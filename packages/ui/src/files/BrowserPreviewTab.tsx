@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, ChevronDown, ExternalLink, Lock, Monitor, RotateCw, Smartphone, Terminal } from "lucide-react";
 import { DesktopDropdownMenu } from "../desktop/DesktopContextMenu";
+import { formatShortcut } from "../studio/primitives/primitive-model";
 
 /** A dev server on the active computer (ports from WS-3's 17.3 status segment). */
 export interface PreviewPort {
@@ -116,7 +117,8 @@ export function BrowserPreviewTab<Context>({ context, source }: { context: Conte
         <Terminal size={12} aria-hidden="true" />
         <span className="font-medium" style={{ color: "var(--text-primary, var(--foreground))" }}>Console</span>
         {counts ? <span>{plural(counts.errors, "error")} · {plural(counts.warnings, "warning")}</span> : null}
-        <span className="ml-auto">Opens in a tab with ⌘↵</span>
+        {/* The platform's key for the handler above (Mod+Enter), shown only while there is a page to open. */}
+        {port && !showSimulator ? <span className="ml-auto">Opens in a tab with {formatShortcut("Mod+Enter")}</span> : null}
       </div>
     </section>
   );

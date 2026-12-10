@@ -4,7 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createAgentsFixtureStore } from "../../../packages/ui/src/agents/agents-fixture";
-import { SessionHistoryDialog } from "../../../packages/ui/src/agents/SessionHistoryDialog";
+import { SessionHistoryDialog, sessionDetail } from "../../../packages/ui/src/agents/SessionHistoryDialog";
 
 HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
 HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
@@ -33,5 +33,13 @@ describe("Session history (17.8)", () => {
     } finally {
       store.stop();
     }
+  });
+
+  // Figma 17.8 subline. Fault detected: a failed session without an exit code read "exit ?".
+  it("says project, computer and how the session ended", () => {
+    expect(sessionDetail({ state: "failed", exitCode: null }, "QA Laptop", null)).toBe("QA Laptop · failed");
+    expect(sessionDetail({ state: "finished", exitCode: 1 }, "Main computer", "matrix-os")).toBe("matrix-os · Main computer · exit 1");
+    expect(sessionDetail({ state: "finished", exitCode: 0 }, "Main computer", null)).toBe("Main computer · finished");
+    expect(sessionDetail({ state: "live", exitCode: null }, "This Mac", "kiki")).toBe("kiki · This Mac · running");
   });
 });

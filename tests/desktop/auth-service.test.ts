@@ -898,6 +898,7 @@ describe("AuthService expireSession", () => {
         label: "Main Computer",
         availability: "available",
         kind: "customer",
+        hostedRegion: "eu-central",
         gatewayPath: "/vm/neo",
         capabilities: [],
       }],
@@ -926,7 +927,7 @@ describe("AuthService expireSession", () => {
 
     await expect(auth.listRuntimeComputers()).resolves.toEqual(inventory);
     expect(fetchFn).toHaveBeenCalledWith(
-      "https://app.matrix-os.com/api/auth/computers?include=owned",
+      "https://app.matrix-os.com/api/auth/computers?include=owned&includeHostedRegion=1",
       expect.objectContaining({
         method: "GET",
         headers: { authorization: "Bearer opaque-runtime-token" },
