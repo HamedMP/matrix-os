@@ -201,7 +201,7 @@ function SshDialog() {
         </div>
         <div className="flex flex-col gap-1.5">
           <span className="type-small-medium text-text-primary">Sign in with</span>
-          <SegmentedControl label="Sign in with" value={form.signIn} options={SIGN_IN} onChange={(value) => set("signIn", value)} />
+          <SegmentedControl label="Sign in with" size="lg" fill value={form.signIn} options={SIGN_IN} onChange={(value) => set("signIn", value)} />
           {form.signIn === "agent" ? <span className="type-caption text-text-faint">Uses the keys in your ssh-agent.</span> : null}
           {form.signIn === "key" ? <Input aria-label="Key file" value={form.keyPath} onChange={(event) => set("keyPath", event.target.value)} invalid={problem?.field === "keyPath"} inputClassName="font-mono" spellCheck={false} /> : null}
           {form.signIn === "password" ? <Input aria-label="Password" type="password" value={form.password} onChange={(event) => set("password", event.target.value)} invalid={problem?.field === "password"} autoComplete="off" /> : null}
