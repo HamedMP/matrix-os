@@ -478,8 +478,8 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
 
     let cancelled = false;
     const baseHref = documentBaseHref;
+    // react-doctor-disable-next-line react-doctor/no-fetch-response-used-without-status-check -- the response handler checks status and requires a successful runnable document before reading the body.
     fetch(documentUrl, { signal: AbortSignal.timeout(BRIDGE_FETCH_TIMEOUT_MS) })
-      // react-doctor-disable-next-line react-doctor/no-fetch-response-used-without-status-check -- the status is read right below: 409 pending, ok/404/410 settled, and a non-ok answer throws before response.text().
       .then((response) => {
         // A page, or the app gone (taken back), settles it; a passing failure such as a 503 is no
         // answer and keeps the window finishing and checking (Codex r12 P2-1).

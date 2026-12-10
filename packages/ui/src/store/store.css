@@ -364,8 +364,11 @@ html:not([data-studio-v2]) .matrix-store {
 /* Search (79.2, 79.3, 79.26) */
 .mxst-toolbar { gap: 12px; }
 .mxst-searchbox { flex: 1; max-width: 360px; display: flex; align-items: center; gap: 6px; border: 1px solid var(--mxs-border); border-radius: 8px; padding: 4px 8px; background: var(--mxs-surface); }
-/* 79.1: a quiet field; focus is a border change and a soft halo, not a second outline. */
-.mxst-searchbox:focus-within { border-color: var(--studio-focus-color, var(--mxs-focus)); }
+/* 79.1: focus changes the border and adds a soft halo around the field. */
+.mxst-searchbox:focus-within {
+  border-color: var(--studio-focus-color, var(--mxs-focus));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--studio-focus-color, var(--mxs-focus)) 22%, transparent);
+}
 .mxst-searchbox input { flex: 1; border: 0; background: transparent; color: inherit; font: inherit; outline: none; min-width: 0; }
 .mxst-searchbox kbd { font-size: 11px; color: var(--mxs-faint); border: 1px solid var(--mxs-border); border-radius: 4px; padding: 0 4px; }
 .mxst-toolbar__note { margin-left: auto; }

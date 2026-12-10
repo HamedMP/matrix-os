@@ -243,7 +243,7 @@ function useInstallAnnouncement(port: StorePort, onFinished: () => void) {
       announce(null);
     });
   }, [onFinished, port]);
-  const dismiss = useCallback(() => setAnnounced(null), []);
+  const dismiss = useCallback((id: string) => setAnnounced(current => current?.id === id ? null : current), []);
   const rememberIcon = (listingId: string, url: string) => {
     icons.current.set(listingId, url);
     if (icons.current.size > 32) icons.current.delete(icons.current.keys().next().value!);

@@ -115,10 +115,11 @@ interface DesktopProps {
   chat?: import("@/hooks/useChatState").ChatState;
   cacheScope?: ShellSnapshotScope | null;
   sessionId?: string | null;
+  deferStoreLink?: boolean;
 }
 
 // react-doctor-disable-next-line react-doctor/no-giant-component, react-doctor/prefer-useReducer, react-doctor/no-high-complexity-react-function -- no-high-complexity-react-function: same cause as no-giant-component (the root shell composes every OS-view concern), extraction tracked separately. no-giant-component: cohesive root shell component; extraction tracked separately. prefer-useReducer: the state values here (interacting, settingsOpen, minimizingIds, firstRunStatus, plus mode flags) are independent shell concerns, not one related state machine; collapsing them into a reducer would couple unrelated transitions and obscure behavior in the core shell component
-export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPalette, chat, cacheScope, sessionId }: DesktopProps) {
+export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPalette, chat, cacheScope, sessionId, deferStoreLink }: DesktopProps) {
   const {
     fullscreenWindowId, desktopMaximizedWindowIds, isDesktopWindowHidden,
   } = useWebWindowPresentation();
@@ -833,7 +834,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
   const storeEnabled = useWebStoreEnabled();
   useWebStoreCommands(storeEnabled, openAppOrFocus);
   const studioLauncherAvailable = useWebStudioShell((s) => s.available);
-  useWebStoreLink(storeEnabled, openAppOrFocus);
+  useWebStoreLink(storeEnabled && !deferStoreLink, openAppOrFocus);
   const launcherApps = useMemo(
     () => withMatrixStoreEntry(buildWebDesktopLauncherApps(installedApps, desktopMode, studioLauncherAvailable), storeEnabled),
     [installedApps, desktopMode, studioLauncherAvailable, storeEnabled],

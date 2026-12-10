@@ -24,32 +24,39 @@ const PLACED: Record<StoreAppPlacement, string> = { desktop: "is on your Desktop
 export function StoreInstalledToast({ announcement, onUndo, onDismiss }: {
   announcement: StoreInstalledAnnouncement;
   onUndo?(launchPath: string, placement: StoreAppPlacement): Promise<void>;
-  onDismiss(): void;
+  onDismiss(announcementId: string): void;
 }) {
-  const [undoing, setUndoing] = useState(false);
+  const [undoState, setUndoState] = useState<"ready" | "removing" | "failed">("ready");
+  const { id, launchPath, placement } = announcement;
   useEffect(() => {
-    if (undoing) return;
-    const timer = setTimeout(onDismiss, STORE_UNDO_MS);
+    if (undoState !== "ready") return;
+    const timer = setTimeout(() => onDismiss(id), STORE_UNDO_MS);
     return () => clearTimeout(timer);
-  }, [announcement.id, undoing, onDismiss]);
-  const title = `${announcement.name} ${announcement.placement ? PLACED[announcement.placement] : "is installed"}`;
-  const placement = announcement.placement;
+  }, [id, undoState, onDismiss]);
+  const title = `${announcement.name} ${placement ? PLACED[placement] : "is installed"}`;
+  const removing = undoState === "removing";
+  const failed = undoState === "failed";
   return (
     <div className="mxst-installed-toast" role="status" aria-label={title}>
       <StoreAppIcon src={announcement.iconUrl} name={announcement.name} size={20} />
       <span className="mxst-installed-toast__text">
         <strong>{title}</strong>
         <span className="mxst-muted">Installed from the Matrix Store</span>
+        {failed ? <span role="alert">Couldn't remove the app icon. Try again.</span> : null}
       </span>
       {placement && onUndo ? (
-        <Button variant="ghost" size="sm" disabled={undoing} aria-busy={undoing || undefined} onClick={() => {
-          setUndoing(true);
-          onUndo(announcement.launchPath, placement).then(onDismiss, (error: unknown) => {
+        <Button variant="ghost" size="sm" disabled={removing} aria-busy={removing || undefined} onClick={async () => {
+          setUndoState("removing");
+          try {
+            await onUndo(launchPath, placement);
+            onDismiss(id);
+          } catch (error: unknown) {
             console.warn("[store] removing the placement failed", error instanceof Error ? error.name : "UnknownError");
-            setUndoing(false);
-          });
+            setUndoState("failed");
+          }
         }}>Undo</Button>
       ) : null}
+      {failed ? <Button variant="ghost" size="sm" onClick={() => onDismiss(id)}>Dismiss</Button> : null}
     </div>
   );
 }

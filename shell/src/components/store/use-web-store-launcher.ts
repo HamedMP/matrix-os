@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useEffect } from "react";
 import { useCommandStore } from "@/stores/commands";
-import { STORE_COMMANDS, storeListingPath, useStoreEnabled } from "@matrix-os/ui/store";
+import { STORE_COMMANDS, STORE_STUDIO_FLAG, storeListingPath } from "@matrix-os/ui/store";
 import { STORE_LINK_COOKIE, STORE_LINK_PARAM, storeLinkListingId } from "@matrix-os/contracts/store";
 import type { AppEntry } from "@/hooks/useWindowManager";
 import { gatewayAssetUrl } from "@/lib/gateway";
-import { createWebStorePort } from "./web-store-port";
+import { useShellFlagLookup } from "@/components/studio/use-shell-studio-flags";
 
 export const MATRIX_STORE_PATH = "__matrix-store__";
 
@@ -24,8 +24,7 @@ export function withMatrixStoreEntry(apps: AppEntry[], enabled: boolean): AppEnt
 }
 
 export function useWebStoreEnabled(): boolean {
-  const port = useMemo(() => createWebStorePort(() => undefined), []);
-  return useStoreEnabled(port);
+  return useShellFlagLookup()(STORE_STUDIO_FLAG);
 }
 
 const STORE_COMMAND_IDS = STORE_COMMANDS.map(c => `action:${c.id === "store-open" ? "open-matrix-store" : c.id}`);
@@ -65,10 +64,10 @@ function takeStoreLink(): string | null {
  * Store opens on that listing's detail. While the flag is off the link is left in place.
  */
 export function useWebStoreLink(enabled: boolean, open: (path: string, name?: string) => void): void {
-  // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent -- not derived state: the share link lives in the address bar and a cookie (an external system), is consumed once, and opens a window through the shell's launcher.
   useEffect(() => {
     if (!enabled) return;
     const id = takeStoreLink();
+    // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent -- the address bar and cookie supply a one-time share link that opens a Store window through the shell's launcher.
     if (id) open(storeListingPath(id), "Matrix Store");
   }, [enabled, open]);
 }

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Hono } from "hono";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -223,6 +223,45 @@ describe("Store install dialog (79.5-79.8)", () => {
     const toast = await screen.findByRole("status", { name: "Folio is on your Canvas" }, { timeout: 4000 });
     fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(removed).toEqual(["canvas:apps/folio"]));
+  });
+
+  it("keeps a failed placement Undo actionable and lets the user retry (79.9)", async () => {
+    const { port } = setup();
+    const removeInstalledPlacement = vi.fn<NonNullable<StorePort["removeInstalledPlacement"]>>()
+      .mockRejectedValueOnce(new Error("internal host failure"))
+      .mockResolvedValueOnce(undefined);
+    render(<StoreView port={{ ...port, placeInstalledApp: async () => "desktop", removeInstalledPlacement }} />);
+    const dialog = await openGet("Folio");
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Install without Gmail and Slack" }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Allow and install" }));
+    const toast = await screen.findByRole("status", { name: "Folio is on your Desktop" }, { timeout: 4000 });
+    fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
+    expect((await within(toast).findByRole("alert")).textContent).toBe("Couldn't remove the app icon. Try again.");
+    expect(within(toast).getByRole("button", { name: "Dismiss" })).toBeTruthy();
+    fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(screen.queryByRole("status", { name: "Folio is on your Desktop" })).toBeNull());
+    expect(removeInstalledPlacement).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a newer announcement when an earlier placement Undo completes (79.9)", async () => {
+    const { port } = setup();
+    const firstUndo = Promise.withResolvers<void>();
+    const removeInstalledPlacement = vi.fn(() => firstUndo.promise);
+    render(<StoreView port={{ ...port, placeInstalledApp: async () => "desktop", removeInstalledPlacement }} />);
+    const firstDialog = await openGet("Folio");
+    fireEvent.click(await within(firstDialog).findByRole("button", { name: "Install without Gmail and Slack" }));
+    fireEvent.click(await within(firstDialog).findByRole("button", { name: "Allow and install" }));
+    const firstToast = await screen.findByRole("status", { name: "Folio is on your Desktop" }, { timeout: 4000 });
+    fireEvent.click(await within(firstDialog).findByRole("button", { name: "Done" }));
+    fireEvent.click(within(firstToast).getByRole("button", { name: "Undo" }));
+    expect(removeInstalledPlacement).toHaveBeenCalledWith("apps/folio", "desktop");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Money" }));
+    const nextDialog = await openGet("Notes");
+    fireEvent.click(await within(nextDialog).findByRole("button", { name: "Allow and install" }));
+    await screen.findByRole("status", { name: "Notes is on your Desktop" }, { timeout: 4000 });
+    await act(async () => { firstUndo.resolve(); await firstUndo.promise; });
+    expect(screen.getByRole("status", { name: "Notes is on your Desktop" })).toBeTruthy();
   });
 
   it("a placement the host could not make is not claimed (79.9)", async () => {

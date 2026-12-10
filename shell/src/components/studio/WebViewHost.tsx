@@ -1,13 +1,14 @@
 "use client";
 
 import type { ComponentProps } from "react";
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
+import { STORE_STUDIO_FLAG } from "@matrix-os/ui/store";
 import { StudioViewMenuContext, usePublishStudioViewMenu, useStudioRootAttributes } from "@matrix-os/ui/studio";
 import { Desktop } from "@/components/Desktop";
 import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { setWebStudioAvailable } from "@/lib/web-desktop-app-launch";
 import { WebStudio } from "./WebStudio";
-import { useShellFlagLookup, useShellStudioFlags } from "./use-shell-studio-flags";
+import { useShellFlagLookup, useShellStudioFlags, useWebStoreGatewayFlag, WebStoreFlagContext } from "./use-shell-studio-flags";
 import { useWebStudioCommands } from "@/hooks/useWebStudioCommands";
 import { AgentChatProvider } from "../agents/web-agent-chat";
 import { consumeAgentTerminalHandoff } from "@/lib/agent-terminal-open";
@@ -19,7 +20,12 @@ const openStudio = () => useWebStudioShell.getState().setView("studio");
  * renders `WebStudio` instead. Flags off (or flipped off mid-session) → Desktop, prefs kept.
  */
 export function WebViewHost(props: ComponentProps<typeof Desktop>) {
-  return <AgentChatProvider chat={props.chat}><WebViewHostBody {...props} /></AgentChatProvider>;
+  const storeEnabled = useWebStoreGatewayFlag(props.cacheScope?.storageKey, props.sessionId);
+  return (
+    <WebStoreFlagContext.Provider value={storeEnabled}>
+      <AgentChatProvider chat={props.chat}><WebViewHostBody {...props} /></AgentChatProvider>
+    </WebStoreFlagContext.Provider>
+  );
 }
 
 function WebViewHostBody(props: ComponentProps<typeof Desktop>) {
@@ -29,7 +35,8 @@ function WebViewHostBody(props: ComponentProps<typeof Desktop>) {
   useStudioRootAttributes(flags.shell === true);
   usePublishStudioViewMenu(flags.shell === true ? openStudio : null);
   const isFlagOn = useShellFlagLookup();
-  useWebStudioCommands({ available: flags.shell === true, studioActive: active, isFlagOn, openStudio });
+  const studioPaletteFlagOn = useCallback((flag: string) => (flag !== STORE_STUDIO_FLAG || active) && isFlagOn(flag), [active, isFlagOn]);
+  useWebStudioCommands({ available: flags.shell === true, studioActive: active, isFlagOn: studioPaletteFlagOn, openStudio });
 
   useEffect(() => {
     setWebStudioAvailable(flags.shell === true);
@@ -66,7 +73,7 @@ function WebViewHostBody(props: ComponentProps<typeof Desktop>) {
   }
   return (
     <StudioViewMenuContext.Provider value={flags.shell === true ? openStudio : null}>
-      <Desktop {...props} />
+      <Desktop {...props} deferStoreLink={active && flags.shell === null} />
     </StudioViewMenuContext.Provider>
   );
 }
