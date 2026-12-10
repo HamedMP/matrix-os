@@ -56,7 +56,7 @@ Every Matrix surface, the `matrix` CLI, outside agents (Claude Code, Codex, Curs
 | 22.1 Connect your agent (3117:66816) | K1, M1 |
 | 22.2 New scoped token (3117:67210) | K2, K3 |
 | 22.3 External agent activity (3117:67662) | K5 |
-| 22.4 Claude Code on This Mac drives Matrix (3117:68039, in section J3) | M1-M3, K8 ("Opened by … · token …" provenance line) (journey E1) |
+| 22.4 Claude Code on this computer drives Matrix (3117:68039, in section J3) | M1-M3, K8 ("Opened by … · token …" provenance line) (journey E1) |
 | 39.1 CLI · shipped (3152:111280) | C1 |
 | 39.2 CLI · parity gaps (3152:111414) | C2, C3 |
 | 39.3 `matrix agents race` (3152:111418) | C4 (ops from WS-4) |
@@ -112,7 +112,7 @@ Section headers (3128:74569, 3152:113320) and the "Note /" frames (3131:81238, 3
   - Computers: ≥ 1, or "all".
   - Expiry: 1-365 days, default 30. No token is permanent.
   - The secret `mtx_live_<32 random bytes base32><crc32>` is shown once.
-  - Computers include owned and local ones (22.2 lists This Mac). An owned computer (spec 2707) verifies `matrix-os-api` JWTs with the same platform key as a cloud one; one on an older host bundle answers `unavailable: update this computer`.
+  - Computers include owned and local ones (22.2 labels the local computer "This computer" on macOS, Windows, and Linux). An owned computer (spec 2707) verifies `matrix-os-api` JWTs with the same platform key as a cloud one; one on an older host bundle answers `unavailable: update this computer`.
 - K3. Only an interactive owner session (Clerk browser or device JWT) creates tokens. A token can never create or widen a token.
   - The gateway adds `PrincipalSource = "api-token"` to `request-principal.ts`, carrying `{ userId, tokenId, tokenName, scopes, computers }`. Only the `/api/v1/*` and `/ws/app-os` token middleware sets it. `requireRequestPrincipal` on any other route rejects it (401), so no existing route can be reached with a token.
 - K4. Revocation applies to new exchanges at once and to live JWTs within 5 s through a platform push, with a 5-minute bound if the push fails. It closes that token's streams.
@@ -174,7 +174,7 @@ Section headers (3128:74569, 3152:113320) and the "Note /" frames (3131:81238, 3
   - Every required text pair must be ≥ 4.5:1: foreground/background, card, popover, primary, sidebar, muted text, and terminal fg/bg.
   - A failing theme is listed as **rejected**, with the failing pair and its ratio.
   - A theme with zero checked pairs is rejected.
-- T4. `~/system/themes/*.json` and themes from apps (`contributes.themes`) appear in Appearance within 2 s (`themes.events`), with a "File" badge (3g.13 "Sunset · File"). The "Custom themes · Theme files" row has "Open folder": Finder on Electron Desktop for This Mac, otherwise the Files app at `~/system/themes`. `themes.apply` writes `system/theme.json` `appearance.themeId` (the existing field, `preferences.ts:3`), revision-checked. File and app themes use ids `file:<slug>` and `app:<appSlug>.<id>`.
+- T4. `~/system/themes/*.json` and themes from apps (`contributes.themes`) appear in Appearance within 2 s (`themes.events`), with a "File" badge (3g.13 "Sunset · File"). The "Custom themes · Theme files" row has "Open folder": the system file manager for the local Electron computer, otherwise the Files app at `~/system/themes`. `themes.apply` writes `system/theme.json` `appearance.themeId` (the existing field, `preferences.ts:3`), revision-checked. File and app themes use ids `file:<slug>` and `app:<appSlug>.<id>`.
 - T5. Appearance (3g.13, 3050:12976) blocks and owners:
 
   | Block | Content | Owner |

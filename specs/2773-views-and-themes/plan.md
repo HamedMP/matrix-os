@@ -86,7 +86,7 @@
   - `tests/client/subscribe-resume.test.ts`: real `/ws/app-os` from #3952 in process; drop the socket mid-stream, resume from the cursor with no gap and no duplicate; a cursor older than the window gets `resync_required` and one snapshot refetch.
   - `tests/platform/public-api-computers.test.ts`: real Postgres. An owner sees only their computers; at most 50; cursor paging.
   - `tests/cli/api-commands/computers.test.ts`: `--json` equals the operation output; exit code 3 without a profile.
-- **Acceptance:** `bun run check:patterns` runs §10. `matrix computers ls` lists cloud, owned and This Mac rows with `kind` and status. `client.computer(slot)` routes to that computer's gateway.
+- **Acceptance:** `bun run check:patterns` runs §10. `matrix computers ls` lists cloud, owned and This computer rows with `kind` and status. `client.computer(slot)` routes to that computer's gateway.
 - **Figma:** 39.2 row "matrix computers" (3152:111414). **Produces for WS-3:** `client.computers.list`, `client.computer(slot)`, `client.capabilities`, the S5 subscribe convention. **Depends on:** A1; #3952/#3953 for the resume test (until they land, the test runs against the #3950 call path and the resume case is marked pending in the PR, never skipped silently).
 
 ### A3 · feat(tokens): scoped, expiring tokens with deny-by-default gateway auth (wave 1)
