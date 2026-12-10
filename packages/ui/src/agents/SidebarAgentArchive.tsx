@@ -56,14 +56,15 @@ export function SidebarAgentArchive({ store, rowComputerId, runtimeSlot }: {
   async function archive() {
     if (!selected || submitting.current) return;
     const current = readNodes()[selected.node.id];
-    if (!current || current.archived || current.state === "removed" || selected.client !== store.clientFor(runtimeSlot)) {
+    if (!current || current.archived || current.state === "removed" || isRunning(current) !== isRunning(selected.node)
+      || selected.client !== store.clientFor(runtimeSlot)) {
       setError("This session changed. Close this dialog and select the session again.");
       return;
     }
     submitting.current = true;
     setBusy(true);
     try {
-      await selected.client.sessions.archive(current.id, isRunning(selected.node));
+      await selected.client.sessions.archive(current.id, isRunning(current));
       setSelected(null);
     } catch (failure: unknown) {
       console.warn("[agents] sidebar archive failed:", failure instanceof Error ? failure.name : "unknown");

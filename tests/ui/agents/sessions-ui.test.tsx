@@ -53,6 +53,13 @@ describe("agent-session menu (L10.2) and space tree (80.7)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     snapshot.nodes[worker.id] = worker;
     act(() => action.run?.(ctx));
+    snapshot.nodes[worker.id] = { ...worker, state: "finished" };
+    fireEvent.click(screen.getByRole("button", { name: "Stop and archive" }));
+    expect(request).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("This session changed");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    snapshot.nodes[worker.id] = worker;
+    act(() => action.run?.(ctx));
     fireEvent.click(screen.getByRole("button", { name: "Stop and archive" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(request).toHaveBeenCalledExactlyOnceWith(`/api/agents/sessions/${encodeURIComponent(worker.id)}/archive`,
