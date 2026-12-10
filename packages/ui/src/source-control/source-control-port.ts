@@ -29,7 +29,7 @@ export interface SourceControlStatus {
   /** The agent working on this branch, named in "Ask claude to write the message". */
   sessionAgent?: string | null;
   /** Whether Push (a remote) and Pull (an upstream) can work; unset means the port's actions decide alone. */
-  sync?: { push: boolean; pull: boolean };
+  sync?: { push: boolean; pull: boolean; pullRequest?: boolean };
 }
 
 export type SourceControlDiffLineKind = "context" | "add" | "del";

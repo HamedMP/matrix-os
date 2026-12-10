@@ -20,10 +20,11 @@ describe("gateway Source control port", () => {
     const { request, port: p } = port((path) => (path.startsWith("/api/studio/source-control/status")
       ? json(STATUS)
       : json({ path: "src/a.ts", truncated: false, hunks: [{ header: "@@ -1 +1 @@", lines: [{ kind: "add", oldLine: null, newLine: 1, text: "x" }] }] })));
-    expect(await p.getStatus()).toEqual({ branch: "main", base: "origin/main", ahead: 1, behind: 0, files: STATUS.files, pullRequest: null, sync: { push: true, pull: true } });
-    expect(request.mock.calls[0]![0]).toBe(`/api/studio/source-control/status?project=${encodeURIComponent(PROJECT)}`);
+    expect(await p.getStatus()).toMatchObject({ branch: "main", base: "origin/main", ahead: 1, behind: 0, files: STATUS.files, sync: { push: true, pull: true } });
+    const urls = () => request.mock.calls.map(([url]) => url);
+    expect(urls()).toContain(`/api/studio/source-control/status?project=${encodeURIComponent(PROJECT)}`);
     expect((await p.getDiff("src/a.ts")).hunks[0]!.lines[0]!.text).toBe("x");
-    expect(request.mock.calls[1]![0]).toBe(`/api/studio/source-control/diff?project=${encodeURIComponent(PROJECT)}&path=src%2Fa.ts`);
+    expect(urls()).toContain(`/api/studio/source-control/diff?project=${encodeURIComponent(PROJECT)}&path=src%2Fa.ts`);
   });
 
   // Fault: committing "these files" commits everything, or push/pull hit the wrong project.
@@ -37,7 +38,6 @@ describe("gateway Source control port", () => {
       ["/api/studio/source-control/push", "POST", { project: PROJECT }],
       ["/api/studio/source-control/pull", "POST", { project: PROJECT }],
     ]);
-    expect(p.createDraftPullRequest).toBeUndefined();
     expect(p.suggestCommitMessage).toBeUndefined();
   });
 
@@ -63,9 +63,29 @@ it("shows a port error's fixed copy for a failed action", async () => {
 });
 
 it("says whether the repo can push (a remote) and pull (an upstream)", async () => {
-  const answers = [json(STATUS), json({ ...STATUS, base: null }), json({ ...STATUS, base: null, hasRemote: false })];
-  const { port: p } = port(() => answers.shift()!);
-  expect((await p.getStatus()).sync).toEqual({ push: true, pull: true });
-  expect((await p.getStatus()).sync).toEqual({ push: true, pull: false });
-  expect((await p.getStatus()).sync).toEqual({ push: false, pull: false });
+  const statuses = [STATUS, { ...STATUS, base: null }, { ...STATUS, base: null, hasRemote: false }];
+  const { port: p } = port((path) => (path.includes("/pull-request") ? json({ pullRequest: null, canOpen: false }) : json(statuses.shift()!)));
+  expect((await p.getStatus()).sync).toMatchObject({ push: true, pull: true });
+  expect((await p.getStatus()).sync).toMatchObject({ push: true, pull: false });
+  expect((await p.getStatus()).sync).toMatchObject({ push: false, pull: false });
+});
+
+describe("gateway port: pull requests", () => {
+  // Fault: the PR row stays empty for a branch with an open PR, or a GitHub hiccup breaks the whole Changes view.
+  it("reads the branch's PR with the status, and survives a failed PR read", async () => {
+    const pr = { pullRequest: { number: 9, title: "Fix CI", url: "https://github.com/o/r/pull/9" }, canOpen: true };
+    const { port: p } = port((path) => (path.includes("/pull-request") ? json(pr) : json(STATUS)));
+    expect(await p.getStatus()).toMatchObject({ pullRequest: pr.pullRequest, sync: { push: true, pull: true, pullRequest: true } });
+    const { port: q } = port((path) => (path.includes("/pull-request") ? json({ error: "unavailable" }, 503) : json(STATUS)));
+    expect(await q.getStatus()).toMatchObject({ files: STATUS.files, pullRequest: null, sync: { pullRequest: false } });
+  });
+
+  it("opens a draft PR and names a known failure", async () => {
+    const answers = [json({ pullRequest: { number: 7, title: "Fix", url: "https://github.com/o/r/pull/7", draft: true } }), json({ error: "github_unavailable" }, 409)];
+    const { request, port: p } = port(() => answers.shift()!);
+    expect(await p.createDraftPullRequest!()).toEqual({ number: 7, title: "Fix", url: "https://github.com/o/r/pull/7", draft: true });
+    expect(request.mock.calls[0]![0]).toBe("/api/studio/source-control/pull-request");
+    expect(JSON.parse(String(request.mock.calls[0]![1]?.body))).toEqual({ project: PROJECT });
+    await expect(p.createDraftPullRequest!()).rejects.toMatchObject({ copy: "Sign in to GitHub on this computer first." });
+  });
 });

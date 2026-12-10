@@ -4,7 +4,7 @@ import { Button } from "../Button.js";
 import { Input } from "../Input.js";
 import { Switch } from "../studio/primitives/Switch.js";
 import { EmptyState } from "../studio/shell/EmptyState.js";
-import { branchLine, canPull, canPush, commitLabel, SOURCE_CONTROL_COPY } from "./source-control-model.js";
+import { branchLine, canOpenPullRequest, canPull, canPush, commitLabel, SOURCE_CONTROL_COPY } from "./source-control-model.js";
 import type { SourceControlPort } from "./source-control-port.js";
 import { SourceControlFileDiff } from "./SourceControlDiff.js";
 import { SourceControlAlert, SourceControlFileButton, SourceControlLoadError, SourceControlStatusLetter } from "./SourceControlParts.js";
@@ -64,7 +64,7 @@ export function SourceControlChangesPanel({ port, onCount }: SourceControlChange
                 <GitCommitHorizontal aria-hidden strokeWidth={1.75} />
                 {commitLabel(view.includedPaths.length)}
               </Button>
-              {port.createDraftPullRequest ? (
+              {canOpenPullRequest(port, status) ? (
                 <Button tone="studio" variant="outline" size="sm" disabled={!view.canCommit} onClick={() => void view.commit({ openPullRequest: true })}>
                   <GitPullRequest aria-hidden strokeWidth={1.75} />
                   Commit and open PR

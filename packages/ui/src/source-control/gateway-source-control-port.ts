@@ -1,6 +1,8 @@
 import { StudioSourceControlGatewayError, type StudioSourceControlGateway } from "@matrix-os/client";
 import {
   StudioSourceControlCommitResponseSchema,
+  StudioSourceControlCreatePullRequestResponseSchema,
+  StudioSourceControlPullRequestResponseSchema,
   StudioSourceControlDiffSchema,
   StudioSourceControlErrorCodeSchema,
   StudioSourceControlStatusSchema,
@@ -17,6 +19,8 @@ const COPY: Partial<Record<StudioSourceControlErrorCode, string>> = {
   pull_conflict: "Can't pull without a merge. Resolve it in a terminal.",
   not_a_repository: "This project isn't a Git repository.",
   busy: "Another change is still running. Try again in a moment.",
+  github_unavailable: "Sign in to GitHub on this computer first.",
+  pull_request_exists: "A pull request for this branch is already open.",
 };
 
 /** A failed Source control request. `copy` is fixed text for a known failure, or null for "try again". */
@@ -46,19 +50,31 @@ async function guarded<T>(run: () => Promise<T>): Promise<T> {
 /**
  * The real Source control port (Figma 3h.1 / 83.7): one project's git work tree through the computer's gateway.
  * `gateway` is `createStudioSourceControlGateway(hostRequest)` from `@matrix-os/client`; `project` is the
- * project's folder as the right panel names it. Pull requests and suggested messages aren't offered yet.
+ * project's folder as the right panel names it. Suggested commit messages aren't offered yet.
  */
 export function createGatewaySourceControlPort(options: { gateway: StudioSourceControlGateway; project: string }): SourceControlPort {
   const project = { project: options.project };
   const { gateway } = options;
+  /** The branch's PR; GitHub being unreadable shows no PR (and no way to open one) rather than failing the view. */
+  async function readPullRequest() {
+    try {
+      return StudioSourceControlPullRequestResponseSchema.parse(await gateway.pullRequest(project));
+    } catch (error: unknown) {
+      console.warn("[source-control] pull request unavailable", error instanceof Error ? error.name : typeof error);
+      return { pullRequest: null, canOpen: false };
+    }
+  }
   return {
     getStatus: () => guarded(async () => {
-      const status = StudioSourceControlStatusSchema.parse(await gateway.status(project));
+      const [rawStatus, pr] = await Promise.all([gateway.status(project), readPullRequest()]);
+      const status = StudioSourceControlStatusSchema.parse(rawStatus);
       return {
-        branch: status.branch, base: status.base, ahead: status.ahead, behind: status.behind, files: status.files, pullRequest: null,
-        sync: { push: status.hasRemote, pull: status.hasRemote && status.base !== null },
+        branch: status.branch, base: status.base, ahead: status.ahead, behind: status.behind, files: status.files,
+        pullRequest: pr.pullRequest,
+        sync: { push: status.hasRemote, pull: status.hasRemote && status.base !== null, pullRequest: pr.canOpen },
       };
     }),
+    createDraftPullRequest: () => guarded(async () => StudioSourceControlCreatePullRequestResponseSchema.parse(await gateway.createPullRequest(project)).pullRequest),
     getDiff: (path) => guarded(async () => {
       const diff = StudioSourceControlDiffSchema.parse(await gateway.diff(project, path));
       return { path: diff.path, hunks: diff.hunks };

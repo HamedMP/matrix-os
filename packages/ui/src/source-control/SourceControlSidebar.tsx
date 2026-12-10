@@ -3,7 +3,7 @@ import { ExternalLink, GitBranch, GitPullRequest, RefreshCw, Sparkles } from "lu
 import { Button } from "../Button.js";
 import { IconButton } from "../studio/primitives/IconButton.js";
 import { SectionHeader } from "../studio/shell/SectionHeader.js";
-import { canPush, commitLabel, fileName, pullRequestHref, SOURCE_CONTROL_COPY } from "./source-control-model.js";
+import { canOpenPullRequest, canPush, commitLabel, fileName, pullRequestHref, SOURCE_CONTROL_COPY } from "./source-control-model.js";
 import type { SourceControlPullRequest } from "./source-control-port.js";
 import type { SourceControlPort } from "./source-control-port.js";
 import { SourceControlAlert, SourceControlFileButton } from "./SourceControlParts.js";
@@ -93,7 +93,7 @@ export function SourceControlSidebar({ view, port, activePath, onSelect }: Sourc
       {status.pullRequest
         ? <PullRequestRow pullRequest={status.pullRequest} />
         : <p className="st-sc-note">{`No PR yet for ${status.branch}`}</p>}
-      {!status.pullRequest && port.createDraftPullRequest ? (
+      {!status.pullRequest && canOpenPullRequest(port, status) ? (
         <div className="st-sc-pr">
           <Button tone="studio" variant="outline" size="sm" disabled={view.busy !== null} onClick={() => void view.createDraftPullRequest()}>
             <GitPullRequest aria-hidden strokeWidth={1.75} />

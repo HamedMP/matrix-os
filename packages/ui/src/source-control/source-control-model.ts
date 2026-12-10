@@ -115,3 +115,8 @@ export function canPush(port: Pick<SourceControlPort, "push">, status: SourceCon
 export function canPull(port: Pick<SourceControlPort, "pull">, status: SourceControlStatus): boolean {
   return Boolean(port.pull) && status.sync?.pull !== false;
 }
+
+/** "Create draft PR" / "Commit and open PR" only when the port can and the project can open one (GitHub, a remote). */
+export function canOpenPullRequest(port: Pick<SourceControlPort, "createDraftPullRequest">, status: SourceControlStatus): boolean {
+  return Boolean(port.createDraftPullRequest) && status.sync?.pullRequest !== false;
+}

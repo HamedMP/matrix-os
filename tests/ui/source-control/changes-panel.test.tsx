@@ -136,3 +136,11 @@ it("offers Push and Pull only when the repo can sync", async () => {
   render(<SourceControlChangesPanel port={{ ...base, getStatus: async () => ({ ...status, sync: { push: true, pull: true } }) }} />);
   expect(await screen.findByRole("button", { name: "Pull" })).toBeTruthy();
 });
+
+it("offers Commit and open PR only when a PR can be opened", async () => {
+  const base = createFixtureSourceControlPort({ status: SOURCE_CONTROL_PANEL_FIXTURE_STATUS });
+  const status = await base.getStatus();
+  render(<SourceControlChangesPanel port={{ ...base, getStatus: async () => ({ ...status, pullRequest: null, sync: { push: true, pull: true, pullRequest: false } }) }} />);
+  await screen.findByText(/ahead of main/);
+  expect(screen.queryByRole("button", { name: /Commit and open PR/ })).toBeNull();
+});
