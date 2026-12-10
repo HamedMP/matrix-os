@@ -1,7 +1,7 @@
 import {
-  AppWindow, Archive, Bell, Bot, Brush, Building2, CircleUser, Clock, Command, CreditCard, Download, ExternalLink, FolderGit2, Gauge, Globe,
+  AppWindow, Archive, Bell, Brush, Building2, CircleUser, Clock, Command, CreditCard, Download, ExternalLink, FolderGit2, Gauge, Globe,
   History, KeyRound, Keyboard, Link2, ListChecks, Lock, MessageSquare, Mic, Monitor, PanelsTopLeft, Plug, PlugZap, Puzzle, Server, ShieldCheck,
-  Smartphone, Sparkles, SquareTerminal, Terminal, Trash2, UserRound, Wallet, Workflow,
+  Cpu, Smartphone, Sparkles, SquareTerminal, Terminal, Trash2, UserRound, Wallet, Workflow,
 } from "lucide-react";
 import { RabbitsIcon, SwarmIcon, type Glyph } from "@matrix-os/studio-ui";
 
@@ -36,7 +36,7 @@ export const NAV: readonly NavGroup[] = [
     { id: "voice", label: "Voice", icon: Mic, figma: "3127:74000", built: true },
   ] },
   { id: "connect", label: "Connect", pages: [
-    { id: "messaging", label: "Messaging", icon: MessageSquare, figma: "3048:11353" },
+    { id: "messaging", label: "Messaging", icon: MessageSquare, figma: "3048:11353", built: true },
     { id: "connect-apps", label: "Connect apps", icon: PlugZap, figma: "3048:12110", built: true },
     { id: "task-sources", label: "Task sources", icon: ListChecks, figma: "3080:30313", built: true },
     { id: "import-chats", label: "Import chats", icon: Download, figma: "3049:11861", built: true },
@@ -70,9 +70,9 @@ export const NAV: readonly NavGroup[] = [
     { id: "credentials", label: "Credentials vault", icon: Lock, figma: "3135:77928", built: true },
   ] },
   { id: "advanced", label: "Advanced", pages: [
-    { id: "system", label: "System", icon: Bot, figma: "3050:16681", built: true },
     { id: "plugins-hooks", label: "Plugins & hooks", icon: Puzzle, figma: "3086:34247", built: true },
     { id: "autonomy", label: "Autonomy & policy", icon: ShieldCheck, figma: "3135:76947", built: true },
+    { id: "system", label: "System", icon: Cpu, figma: "3050:16681", built: true },
   ] },
 ];
 
