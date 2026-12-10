@@ -42,19 +42,14 @@ function ChipList({ items, onRemove, onAdd, max, placeholder, validate, icon }: 
 /** R.3 Purpose: free text, aspirations, career, template quick picks (B5). */
 const CAREER_OPTIONS = RABBIT_CAREERS.map((entry) => ({ value: entry.career, label: entry.career }));
 
-export function PurposeStep({ payload, update }: StepProps) {
+export function PurposeStep({ payload, update, children }: StepProps & { children?: ReactNode }) {
   const aspirations = payload.aspirations ?? [];
   return (
-    <div className="matrix-hatch-step">
+    <div className="matrix-hatch-step matrix-hatch-purpose">
       <label className="matrix-hatch-field">
         <span>What is your rabbit for?</span>
-        <textarea rows={3} maxLength={1000} value={payload.purpose ?? ""} placeholder="Keep the landing page polished"
+        <textarea rows={2} maxLength={1000} value={payload.purpose ?? ""} placeholder="Describe what your rabbit should do"
           onChange={(event) => update({ purpose: event.target.value })} />
-      </label>
-      <label className="matrix-hatch-field">
-        <span>Name</span>
-        <input maxLength={80} value={payload.name ?? ""} placeholder="Pixel"
-          onChange={(event) => update({ name: event.target.value.trim() ? event.target.value : null })} />
       </label>
       <div className="matrix-hatch-field">
         <span>Aspirations</span>
@@ -64,11 +59,19 @@ export function PurposeStep({ payload, update }: StepProps) {
       </div>
       <div className="matrix-hatch-field">
         <span>Career</span>
-        <RabbitSelect label="Career" placeholder="Choose a career" value={payload.career ?? ""} options={CAREER_OPTIONS} onChange={(career) => {
-          const match = RABBIT_CAREERS.find((entry) => entry.career === career);
-          update({ career, ...(match && !payload.look ? { look: match.look } : {}) });
-        }} />
+        <div className="matrix-hatch-career">
+          <RabbitSelect label="Career" placeholder="Choose a career" value={payload.career ?? ""} options={CAREER_OPTIONS} onChange={(career) => {
+            const match = RABBIT_CAREERS.find((entry) => entry.career === career);
+            update({ career, ...(match && !payload.look ? { look: match.look } : {}) });
+          }} />
+          {children}
+        </div>
       </div>
+      <label className="matrix-hatch-field matrix-hatch-name">
+        <span>Name</span>
+        <input maxLength={80} value={payload.name ?? ""} placeholder="Name your rabbit"
+          onChange={(event) => update({ name: event.target.value.trim() ? event.target.value : null })} />
+      </label>
     </div>
   );
 }

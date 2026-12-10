@@ -15,6 +15,7 @@ export * from "#rabbits/autonomy";
 export * from "#rabbits/activity";
 export * from "#rabbits/skills";
 export * from "#rabbits/templates";
+export * from "#rabbits/template-transfer";
 export * from "#rabbits/warrens";
 export * from "#rabbits/relationships";
 export * from "#rabbits/routine";

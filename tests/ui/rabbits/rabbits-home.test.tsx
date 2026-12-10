@@ -3,9 +3,10 @@ import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HatchDraftSchema, MATRIX_RABBIT_ID, MATRIX_RABBIT_LOOK, RabbitProfileSchema, RabbitSummarySchema, type RabbitSummary } from "../../../packages/contracts/src/rabbits/index.js";
+import { templatePayload, templateSummaries } from "../../../packages/gateway/src/rabbits/template-catalog.js";
 import { RabbitsHome } from "../../../packages/ui/src/rabbits/RabbitsHome.js";
 import { rabbitMenuItems } from "../../../packages/ui/src/rabbits/rabbit-menu-model.js";
-import type { RabbitsClient } from "../../../packages/ui/src/rabbits/rabbits-client.js";
+import { RabbitsClientError, type RabbitsClient } from "../../../packages/ui/src/rabbits/rabbits-client.js";
 import { createStudioRabbitNavigation } from "../../../packages/ui/src/rabbits/studio-rabbit-navigation.js";
 import { RETIRE_UNDO_MS } from "../../../packages/ui/src/rabbits/use-retire-undo.js";
 
@@ -122,6 +123,52 @@ describe("Rabbits computer ownership", () => {
 });
 
 describe("Studio Rabbit navigation", () => {
+  it("keeps the scratch draft visible after a failed save and starts the template after retry", async () => {
+    const scratch = hatchClient();
+    const [existing] = await scratch.drafts.list();
+    scratch.drafts.list.mockClear();
+    const templateId = "support-replies";
+    const draft = HatchDraftSchema.parse({
+      ...existing, draftId: "hdr_supportdraft0001", source: "template", templateId, payload: templatePayload(templateId),
+    });
+    const create = vi.fn(async () => draft);
+    const saved = HatchDraftSchema.parse({ ...existing, revision: 2, payload: { purpose: "My own purpose" } });
+    const retry = Promise.withResolvers<typeof saved>();
+    const update = vi.fn(async () => saved).mockRejectedValueOnce(new RabbitsClientError("network"))
+      .mockImplementationOnce(() => retry.promise);
+    const discard = vi.fn();
+    const client = Object.assign(scratch, {
+      templates: vi.fn(async () => templateSummaries()),
+      drafts: { list: vi.fn(async (_signal?: AbortSignal, query?: { templateId?: string }) => query ? [] : [existing]), create, update, discard },
+    });
+    render(<RabbitsHome computers={[{ id: "main", label: "Main", client }]} initialView="hatch" studio />);
+
+    const purpose = await screen.findByRole("textbox", { name: "What is your rabbit for?" });
+    const button = await screen.findByRole("button", { name: "Support replies" });
+    expect(await screen.findByRole("button", { name: "CI medic" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Recruiter" })).toBeNull();
+    fireEvent.change(purpose, { target: { value: "My own purpose" } });
+    fireEvent.click(button);
+
+    expect(await screen.findByText("Your input is kept here, but it didn't save yet.")).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "What is your rabbit for?" })).toHaveProperty("value", "My own purpose");
+    expect(create).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Support replies" }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+    expect(create).not.toHaveBeenCalled();
+    await act(async () => { retry.resolve(saved); });
+
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "What is your rabbit for?" })).toHaveProperty("value", draft.payload.purpose));
+    expect(update).toHaveBeenCalledWith(existing.draftId, { baseRevision: 1, payload: { purpose: "My own purpose" } });
+    expect(create).toHaveBeenCalledWith({ clientRequestId: expect.any(String), source: "template", templateId });
+    expect(discard).not.toHaveBeenCalled();
+    const preview = within(screen.getByRole("complementary", { name: "Preview" }));
+    expect(preview.getByText("Draft from Support replies")).toBeTruthy();
+    expect(preview.getByText("New message")).toBeTruthy();
+    expect(preview.getByText("Off")).toBeTruthy();
+    expect(screen.getByText("First-task preview is unavailable on this computer.")).toBeTruthy();
+  });
+
   it("finds rabbits in the sidebar and opens the template catalog from the gallery", async () => {
     const client = hatchClient();
     await renderHome(client);

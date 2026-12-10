@@ -46,6 +46,7 @@ export async function createRabbitHarness(options: {
   const hatcher = createRabbitHatcher(instantiation);
   const rabbits = await startRabbits({
     ownerDb: database.db as never,
+    homePath: home,
     agents,
     ...(options.mailClient ? { bots: { mailboxes: new EmployeeMailboxes(database.db as never, options.mailClient, async () => true) } } : {}),
     hatcher: options.wrapHatcher ? options.wrapHatcher(hatcher) : hatcher,

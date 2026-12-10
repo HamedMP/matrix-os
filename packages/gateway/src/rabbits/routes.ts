@@ -17,6 +17,7 @@ import type { RabbitWarrenService } from "./warrens.js";
 import type { HatchDraftRepository } from "./drafts.js";
 import type { RabbitHatchService } from "./hatch-service.js";
 import type { RabbitProfileService } from "./profile-service.js";
+import { registerRabbitTemplateFileRoutes } from "./template-file-routes.js";
 
 export const RABBIT_BODY_LIMIT = 64 * 1024;
 
@@ -43,6 +44,7 @@ export function createRabbitRoutes(options: {
   relationships?: import("./relationships.js").RabbitRelationshipService;
   /** Owner database for activity and skills reads. */
   db?: import("kysely").Kysely<unknown>;
+  homePath?: string;
   /** The rules the bot runtime enforces; Needs you reads them to say what a grant may allow. Defaults to the owner database's. */
   policy?: Pick<RabbitActionPolicy, "grantable">;
   gate: RabbitFeatureGate;
@@ -98,6 +100,10 @@ export function createRabbitRoutes(options: {
   }
   if (options.warrens) registerRabbitWarrenRoutes(routes, { warrens: options.warrens, ...(options.relationships ? { relationships: options.relationships } : {}), rabbits: options.service, getPrincipal, limit });
   if (options.hatching) registerRabbitHatchRoutes(routes, { ...options.hatching, getPrincipal, limit });
+  if (options.db && options.profiles && options.hatching && options.homePath) registerRabbitTemplateFileRoutes(routes, {
+    db: options.db, profiles: options.profiles, drafts: options.hatching.drafts, homePath: options.homePath,
+    getPrincipal: options.getPrincipal, limit,
+  });
   routes.get("/api/rabbits/resolve-handle", async (context) => {
     const principal = getPrincipal(context);
     requireScope(principal, "rabbits.read");

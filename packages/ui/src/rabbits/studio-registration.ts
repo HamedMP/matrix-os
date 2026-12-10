@@ -6,6 +6,7 @@ import type { StudioHost } from "../studio/registry/studio-host.js";
 
 export const RABBITS_FLAG = "studio_v2_rabbits";
 export const RABBITS_BUILTIN_PATH = "__rabbits__";
+const RABBITS_HATCH_PATH = "__rabbit-hatch__";
 
 export type RabbitsStudioHost = StudioHost;
 
@@ -19,16 +20,24 @@ export function registerRabbitsStudio(host: RabbitsStudioHost, options: {
   pane?: ComponentType;
   /** The gallery tab surface for this host. */
   gallery?: ComponentType<TabSurfaceProps>;
+  /** Hatch surface for hosts that key built-in windows by path. */
+  hatch?: ComponentType<TabSurfaceProps>;
 } = {}): () => void {
   // The gallery spans every computer, so its tab lives on the local computer's strip.
   const openGallery = () => host.openTab({ kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: RABBITS_BUILTIN_PATH }, { title: "Rabbits", focus: true });
-  // Hatch opens as its own tab instance, so the gallery tab stays where it was.
-  const newRabbit = () => host.openTab({ kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: RABBITS_BUILTIN_PATH, instance: "hatch", params: { view: "hatch" } },
-    { title: "New rabbit", focus: true });
+  // Path-keyed hosts need a separate path from the existing gallery. A new launch also reopens Hatch after its profile view.
+  let hatchLaunch = 0;
+  const newRabbit = () => host.openTab(options.hatch
+    ? { kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: RABBITS_HATCH_PATH, params: { view: "hatch", hatchLaunch: String(++hatchLaunch) } }
+    : { kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: RABBITS_BUILTIN_PATH, instance: "hatch", params: { view: "hatch" } },
+  { title: "New rabbit", focus: true });
   const surfaceId = "builtin:__rabbits__";
+  const hatchSurfaceId = `builtin:${RABBITS_HATCH_PATH}`;
   const off = [
     ...(options.gallery && !tabSurfaces.get(surfaceId)
       ? [registerTabSurface({ id: surfaceId, kind: "builtin", path: RABBITS_BUILTIN_PATH, title: "Rabbits", icon: STUDIO_RAIL_ICONS.rabbits, flag: RABBITS_FLAG, component: options.gallery })] : []),
+    ...(options.hatch && !tabSurfaces.get(hatchSurfaceId)
+      ? [registerTabSurface({ id: hatchSurfaceId, kind: "builtin", path: RABBITS_HATCH_PATH, title: "New rabbit", icon: STUDIO_RAIL_ICONS.rabbits, flag: RABBITS_FLAG, component: options.hatch })] : []),
     registerRailItem({ id: "rabbits", label: "Rabbits", icon: STUDIO_RAIL_ICONS.rabbits, onSelect: openGallery, flag: RABBITS_FLAG }),
     ...(options.pane ? [registerSidebarPane({ id: "rabbits", railId: "rabbits", title: "Rabbits", component: options.pane, flag: RABBITS_FLAG })] : []),
     registerStudioCommand({ id: "rabbits.open", title: "Open Rabbits", group: "Rabbits", icon: STUDIO_RAIL_ICONS.rabbits,
@@ -41,6 +50,6 @@ export function registerRabbitsStudio(host: RabbitsStudioHost, options: {
 }
 
 /** The view a Rabbits tab opens with, from its builtin params. */
-export function rabbitsInitialView(ref: { kind: string; params?: Record<string, string> }): "gallery" | "hatch" {
-  return ref.kind === "builtin" && ref.params?.view === "hatch" ? "hatch" : "gallery";
+export function rabbitsInitialView(ref: { kind: string; path?: string; params?: Record<string, string> }): "gallery" | "hatch" {
+  return ref.kind === "builtin" && (ref.path === RABBITS_HATCH_PATH || ref.params?.view === "hatch") ? "hatch" : "gallery";
 }

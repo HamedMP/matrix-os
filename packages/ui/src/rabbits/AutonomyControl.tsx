@@ -12,13 +12,20 @@ const LEVELS: ReadonlyArray<{ value: RabbitProfile["autonomy"]; label: string; d
 /** The level names in words, for summaries (R.12 Advanced "Policy"). */
 export const AUTONOMY_LEVEL_LABEL: Readonly<Record<RabbitProfile["autonomy"], string>> = Object.fromEntries(LEVELS.map((level) => [level.value, level.label])) as Record<RabbitProfile["autonomy"], string>;
 
-/** The overrides R.11 draws; any action class can be overridden through the API. */
+/** Fixed overrides in R.11. Saved path patterns appear after them. */
 const OVERRIDES: ReadonlyArray<{ action: string; label: string; threshold?: number }> = [
   { action: "merge_pr", label: "Merge a PR" },
   { action: "push_main", label: "Push to main" },
   { action: "spend_over_daily", label: "Spend over $5 in a day", threshold: 5_000_000 },
   { action: "message_external", label: "Message people outside the team" },
 ];
+
+const EDIT_PATH_PREFIX = "edit_path:";
+
+function pathOverrideLabel(action: string): string {
+  const pattern = action.slice(EDIT_PATH_PREFIX.length);
+  return pattern.endsWith("/**") ? `Edit files in ${pattern.slice(0, -2)}` : `Edit files matching ${pattern}`;
+}
 
 /**
  * R.11 per-action rules. "Never" is a Deny the gateway enforces before any approval (it refuses the call outright);
@@ -27,6 +34,8 @@ const OVERRIDES: ReadonlyArray<{ action: string; label: string; threshold?: numb
 const OVERRIDE_RULES = [
   { value: "default", label: "Same as level" }, { value: "ask", label: "Ask before" }, { value: "allow", label: "Act and report" }, { value: "deny", label: "Never" },
 ] as const;
+const PATH_RULES = OVERRIDE_RULES.filter(({ value }) => value !== "ask");
+const SAVED_PATH_ASK_RULES = [...PATH_RULES, { value: "ask", label: "Blocked until file approvals are supported" }] as const;
 
 type OverrideRule = "ask" | "allow" | "deny";
 
@@ -41,6 +50,8 @@ export type RabbitAutonomyChange =
  */
 export function AutonomyControl({ profile, onChange, heading = true }: { profile: RabbitProfile; onChange: (change: RabbitAutonomyChange) => void; heading?: boolean }) {
   const overrides = profile.actionOverrides;
+  const pathOverrides = Object.keys(overrides).filter((action) => action.startsWith(EDIT_PATH_PREFIX)).sort();
+  const rows: typeof OVERRIDES = [...OVERRIDES, ...pathOverrides.map((action) => ({ action, label: pathOverrideLabel(action) }))];
   const chosen = LEVELS.findIndex((level) => level.value === profile.autonomy);
   const setOverride = (action: string, rule: OverrideRule | null, threshold?: number) =>
     onChange({ kind: "override", action, rule, ...(threshold !== undefined ? { thresholdMicroUsd: threshold } : {}) });
@@ -59,12 +70,14 @@ export function AutonomyControl({ profile, onChange, heading = true }: { profile
       <p className="matrix-rabbit-caption">{LEVELS[chosen]?.detail}</p>
       <h3 className="matrix-rabbit-autonomy-overrides-title">Per-action overrides</h3>
       <ul className="matrix-rabbit-overrides">
-        {OVERRIDES.map((entry) => {
+        {rows.map((entry) => {
           const current = overrides[entry.action]?.rule;
+          const pathRules = current === "ask" ? SAVED_PATH_ASK_RULES : PATH_RULES;
+          const options = entry.action.startsWith(EDIT_PATH_PREFIX) ? pathRules : OVERRIDE_RULES;
           return (
             <li key={entry.action}>
               <span>{entry.label}</span>
-              <RabbitSelect label={entry.label} value={current ?? "default"} options={OVERRIDE_RULES}
+              <RabbitSelect label={entry.label} value={current ?? "default"} options={options}
                 onChange={(rule) => setOverride(entry.action, rule === "default" ? null : rule, entry.threshold)} />
             </li>
           );

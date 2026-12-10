@@ -55,6 +55,15 @@ async function open(server = draftServer(), onHatched = vi.fn()) {
 }
 
 describe("HatchFlow (R.3–R.5c)", () => {
+  it("shows the R.5d explainer on blank Purpose until the owner describes the rabbit", async () => {
+    await open();
+    const explainer = screen.getByRole("region", { name: "How you make an agent" });
+    expect(within(within(explainer).getByRole("list", { name: "Matrix" })).getAllByRole("listitem").map((step) => step.textContent))
+      .toEqual(["Purpose", "Personality", "Skills", "Environment", "Rabbit"]);
+    fireEvent.change(screen.getByLabelText("What is your rabbit for?"), { target: { value: "Keep CI green" } });
+    expect(screen.queryByRole("region", { name: "How you make an agent" })).toBeNull();
+  });
+
   it("updates the preview in the same render and keeps input across Back and Next", async () => {
     await open();
     fireEvent.change(screen.getByLabelText("What is your rabbit for?"), { target: { value: "Keep CI green" } });

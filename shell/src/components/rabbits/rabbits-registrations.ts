@@ -13,7 +13,8 @@ export function registerRabbitsWebStudio(host: StudioHost): () => void {
   const onOpenChat = (chatId: string) => host.openTab({ kind: "chat", computerId: STUDIO_LOCAL_COMPUTER_ID, chatId }, { focus: true });
   function RabbitSurface({ tabRef, active }: TabSurfaceProps) {
     const navigationTarget = navigation.useTarget(active);
-    return createElement(ShellRabbitsTab, { initialView: hatchView(tabRef), onOpenChat, navigationTarget, studio: true });
+    const launchKey = tabRef.kind === "builtin" ? tabRef.params?.hatchLaunch : undefined;
+    return createElement(ShellRabbitsTab, { key: launchKey, initialView: hatchView(tabRef), onOpenChat, navigationTarget, studio: true });
   }
-  return registerRabbitsStudio(host, { gallery: RabbitSurface, pane: navigation.Pane });
+  return registerRabbitsStudio(host, { gallery: RabbitSurface, hatch: RabbitSurface, pane: navigation.Pane });
 }

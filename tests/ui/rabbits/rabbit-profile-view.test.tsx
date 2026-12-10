@@ -360,6 +360,90 @@ describe("AutonomyControl matches live Figma R.11", () => {
 });
 
 describe("Autonomy page (R.11, live Figma 3157:107429)", () => {
+  it("shows an existing path Ask rule as blocked and offers the supported choices", async () => {
+    const saved = profile(3, { actionOverrides: { "edit_path:site/**": { rule: "ask" } } });
+    const view = client(async () => ({ ok: true, profile: saved }));
+    vi.mocked(view.profile).mockResolvedValueOnce(saved);
+    render(<RabbitProfileView client={view} rabbitId={saved.rabbitId} onBack={() => undefined} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Autonomy and overrides" }));
+    expect(screen.getByRole("combobox", { name: "Edit files in site/" }).textContent).toContain("Blocked until file approvals are supported");
+  });
+
+  it("shows a newer path rule after a conflict without replacing it", async () => {
+    const saved = profile(3, { actionOverrides: { "edit_path:site/**": { rule: "allow" } } });
+    const changed = profile(4, { actionOverrides: { "edit_path:site/**": { rule: "deny" } } });
+    const view = client(async () => ({ ok: true, profile: saved }));
+    vi.mocked(view.profile).mockResolvedValueOnce(saved);
+    const setAutonomy = vi.fn(async () => ({ ok: false as const, conflict: changed }));
+    (view as unknown as { setAutonomy: typeof setAutonomy }).setAutonomy = setAutonomy;
+    render(<RabbitProfileView client={view} rabbitId={saved.rabbitId} onBack={() => undefined} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Autonomy and overrides" }));
+    await chooseOption("Edit files in site/", "Same as level");
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "That changed somewhere else first. Check it and try again.");
+    expect(setAutonomy).toHaveBeenCalledOnce();
+    expect(screen.getByRole("combobox", { name: "Edit files in site/" }).textContent).toContain("Never");
+  });
+
+  it("keeps a path rule when the inherited autonomy changed before clearing it", async () => {
+    const actionOverrides = { "edit_path:site/**": { rule: "deny" as const } };
+    const saved = profile(3, { autonomy: "ask_all", actionOverrides });
+    const changed = profile(4, { autonomy: "full", actionOverrides });
+    const view = client(async () => ({ ok: true, profile: saved }));
+    vi.mocked(view.profile).mockResolvedValueOnce(saved);
+    const setAutonomy = vi.fn(async () => ({ ok: false as const, conflict: changed }));
+    Object.assign(view, { setAutonomy });
+    render(<RabbitProfileView client={view} rabbitId={saved.rabbitId} onBack={() => undefined} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Autonomy and overrides" }));
+    await chooseOption("Edit files in site/", "Same as level");
+
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "That changed somewhere else first. Check it and try again.");
+    expect(setAutonomy).toHaveBeenCalledOnce();
+    expect(screen.getByRole("combobox", { name: "Edit files in site/" }).textContent).toContain("Never");
+  });
+
+  it("keeps a queued edit from overwriting the path rule loaded by an earlier conflict", async () => {
+    const saved = profile(3, { actionOverrides: { "edit_path:site/**": { rule: "ask" } } });
+    const changed = profile(4, { actionOverrides: { "edit_path:site/**": { rule: "deny" } } });
+    const first = Promise.withResolvers<RabbitMutation>();
+    const view = client(async () => ({ ok: true, profile: saved }));
+    vi.mocked(view.profile).mockResolvedValueOnce(saved);
+    const setAutonomy = vi.fn(async () => ({ ok: true as const, profile: changed }) as RabbitMutation)
+      .mockImplementationOnce(() => first.promise);
+    Object.assign(view, { setAutonomy });
+    render(<RabbitProfileView client={view} rabbitId={saved.rabbitId} onBack={() => undefined} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Autonomy and overrides" }));
+    await chooseOption("Edit files in site/", "Same as level");
+    await chooseOption("Edit files in site/", "Act and report");
+    expect(setAutonomy).toHaveBeenCalledOnce();
+    await act(async () => { first.resolve({ ok: false, conflict: changed }); });
+
+    expect(setAutonomy).toHaveBeenCalledOnce();
+    expect(screen.getByRole("combobox", { name: "Edit files in site/" }).textContent).toContain("Never");
+  });
+
+  it("shows saved path overrides and removes one without changing other rules", async () => {
+    const saved = profile(3, { actionOverrides: { "edit_path:site/**": { rule: "deny" }, merge_pr: { rule: "ask" } } });
+    const updated = profile(4, { actionOverrides: { merge_pr: { rule: "ask" } } });
+    const view = client(async () => ({ ok: true, profile: updated }));
+    view.profile = async () => saved;
+    const setAutonomy = vi.fn(async () => ({ ok: true as const, profile: updated }));
+    (view as unknown as { setAutonomy: typeof setAutonomy }).setAutonomy = setAutonomy;
+    render(<RabbitProfileView client={view} rabbitId={saved.rabbitId} onBack={() => undefined} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Autonomy and overrides" }));
+    expect(screen.getByRole("combobox", { name: "Edit files in site/" }).textContent).toContain("Never");
+    await chooseOption("Edit files in site/", "Same as level");
+
+    expect(setAutonomy).toHaveBeenCalledWith(saved.rabbitId, {
+      baseRevision: 3, autonomy: saved.autonomy, overrides: { merge_pr: { rule: "ask" } },
+    });
+    expect(screen.queryByRole("combobox", { name: "Edit files in site/" })).toBeNull();
+  });
+
   it("opens from the read-only profile, fills the dots up to the level, saves an override, and goes back", async () => {
     const view = client(async () => ({ ok: true, profile: profile(4) }));
     const setAutonomy = vi.fn(async () => ({ ok: true as const, profile: profile(4, { actionOverrides: { merge_pr: { rule: "ask" } } }) }));
@@ -492,6 +576,19 @@ describe("Simple mode and Activity (R.12, 3d.3)", () => {
     // 3d.3: the newest run's steps sit beside the table without taking focus from the tabs.
     const detail = await screen.findByRole("region", { name: "Run details" });
     expect(detail.contains(document.activeElement)).toBe(false);
+  });
+
+  it("names the real run computer and shows that local runs pause when it sleeps", async () => {
+    const view = client(async () => ({ ok: true, profile: profile(4) }));
+    vi.mocked(view.profile).mockResolvedValueOnce(profile(3, {
+      home: { computerId: "laptop", label: "Studio Laptop", kind: "local", dedicated: false },
+    }));
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+
+    fireEvent.click(await screen.findByRole("tab", { name: "Activity" }));
+    expect(screen.getByText("Runs on Studio Laptop")).toBeTruthy();
+    expect(screen.getByText("Pauses when this computer sleeps")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Take over" })).toBeNull();
   });
 
   it("opens a run from the keyboard to show its tool steps and approve the whole action it shows (FR-19, Codex r5 P1-6, r6 P0/P1-5/P2-2)", async () => {
