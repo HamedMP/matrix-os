@@ -13,6 +13,7 @@ import { createStudioTerminalInFolder } from "../../lib/studio-terminal-host";
 import { nativeFilesProvider } from "../files/Ws9NativeFiles";
 import { useDesktopProjectSharingContext } from "../project/DesktopProjectSharing";
 import { activateStudioTab } from "./studio-actions";
+import { useDesktopFlagLookup } from "./use-desktop-studio-flags";
 
 const READ_TIMEOUT_MS = 10_000;
 const REGISTER_TIMEOUT_MS = 10_000;
@@ -134,5 +135,6 @@ export function createDesktopFolderPageHost(options: {
       options.openFiles();
     },
     ShareButton: DesktopFolderShare,
+    useFlagLookup: useDesktopFlagLookup,
   };
 }

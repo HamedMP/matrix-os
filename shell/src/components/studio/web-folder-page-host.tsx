@@ -11,6 +11,7 @@ import { getGatewayUrl } from "@/lib/gateway";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import { openWebTerminalInFolder, openWebTerminalRef, useWebStudioTerminals } from "@/components/studio/use-web-studio-terminals";
 import { webPanelComputer } from "@/components/studio/web-right-panel";
+import { useShellFlagLookup } from "@/components/studio/use-shell-studio-flags";
 
 const READ_TIMEOUT_MS = 10_000;
 const REGISTER_TIMEOUT_MS = 10_000;
@@ -126,5 +127,6 @@ export function createWebFolderPageHost(options: {
       options.open("Files", "__file-browser__");
     },
     ShareButton: (props) => <WebFolderShare thisComputerId={thisComputerId} {...props} />,
+    useFlagLookup: useShellFlagLookup,
   };
 }

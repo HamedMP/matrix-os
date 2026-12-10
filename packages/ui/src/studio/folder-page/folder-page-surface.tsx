@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ComponentType } from "react";
 import { Folder } from "lucide-react";
-import { isHomeRelativeFolderPath, type StudioTabRef } from "@matrix-os/contracts/studio";
+import { isHomeRelativeFolderPath, STUDIO_V2_FOLDER_SHARE_FLAG, type StudioTabRef } from "@matrix-os/contracts/studio";
 import { registerTabSurface, tabSurfaces, type TabSurfaceProps } from "../registry/registries.js";
 import { studioHost } from "../registry/studio-host.js";
 import { EmptyState } from "../shell/EmptyState.js";
@@ -42,6 +42,8 @@ export interface StudioFolderPageHost {
    * share. Never rendered for home itself. `onRegistered` re-reads the folder, whose project tabs then exist.
    */
   ShareButton?: ComponentType<{ computerId: string; path: string; name: string; onRegistered(): void; shareRequest: number }>;
+  /** The host's Studio flag lookup (a hook). Share shows only while `studio_v2_folder_share` is on. */
+  useFlagLookup(): (flag: string) => boolean;
 }
 
 export const StudioFolderPageContext = createContext<StudioFolderPageHost | null>(null);
@@ -97,8 +99,10 @@ function FolderPageView({ host, computerId, path }: { host: StudioFolderPageHost
   const [reads, setReads] = useState(0);
   const [shareRequest, setShareRequest] = useState(0);
   const shareRequests = useFolderShareRequestVersion();
+  const isFlagOn = host.useFlagLookup();
   const { readFolder, FilesTab, ShareButton } = host;
-  const shareable = ShareButton !== undefined && path !== "";
+  // ENG-767: hidden until the common picker replaces the legacy org-wide confirmation (studio_v2_folder_share).
+  const shareable = ShareButton !== undefined && path !== "" && isFlagOn(STUDIO_V2_FOLDER_SHARE_FLAG);
   // A sidebar Share… for this folder (openFolderPage share: true), on mount or while this page is already open.
   useEffect(() => {
     if (shareable && takeFolderShareRequest(computerId, path)) setShareRequest((count) => count + 1);
