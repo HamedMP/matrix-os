@@ -1,13 +1,13 @@
 import { z } from "zod/v4";
-import { RabbitLookSchema } from "../rabbits/look.js";
-import { AcademyIdSchema, AcademySlugSchema, SkillIdSchema, SKILL_IDS } from "./base.js";
+import { RabbitLookSchema } from "#rabbits/look";
+import { AcademyIdSchema, AcademySlugSchema, SkillIdSchema, SKILL_IDS } from "#academy/base";
 
 /**
  * Matrix Academy (spec 2796, Figma section 86). Personal Academy is computed from the owner's own AI
  * usage on their computer; the team view only ever sees coarse, aggregated contributions (5+ people).
  */
 
-export * from "./base.js";
+export * from "#academy/base";
 const Slug = AcademySlugSchema;
 const Id = AcademyIdSchema;
 const Timestamp = z.string().datetime();
@@ -273,6 +273,6 @@ export type HistoryUploadRequest = z.infer<typeof HistoryUploadRequestSchema>;
 export const AcademyErrorCodeSchema = z.enum(["not_found", "forbidden", "unavailable", "invalid_request", "conflict", "worktree_failed", "publish_failed"]);
 export type AcademyErrorCode = z.infer<typeof AcademyErrorCodeSchema>;
 
-export * from "./org.js";
-export * from "./workshops.js";
-export * from "./catalog.js";
+export * from "#academy/org";
+export * from "#academy/workshops";
+export * from "#academy/catalog";
