@@ -92,7 +92,7 @@ function Totals({ usage }: { usage: FleetUsage }) {
   ];
   if (summary.costByType) {
     const savings = summary.costByType.cacheSavingsUsd;
-    items.push({ label: savings < 0 ? "Cache overhead" : "Cache savings", value: money(Math.abs(savings)) });
+    items.push({ label: savings < 0 ? "Est. cache overhead" : "Est. cache savings", value: money(Math.abs(savings)) });
   }
   return (
     <dl className="mx-usage-totals" data-cache={Boolean(summary.costByType)}>

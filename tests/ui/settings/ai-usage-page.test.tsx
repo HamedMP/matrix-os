@@ -242,7 +242,7 @@ describe("AI usage chart and breakdown (3g.2)", () => {
     const breakdown = await screen.findByRole("region", { name: "Cost by type" });
     expect(breakdown.textContent).toContain("Cache read$0.10");
     expect(breakdown.textContent).toContain("Includes 1 of 2 requests");
-    expect(screen.getByText("Cache savings").parentElement?.textContent).toContain("$0.90");
+    expect(screen.getByText("Est. cache savings").parentElement?.textContent).toContain("$0.90");
   });
 
   it("opens the mounted budget details from Limits without reloading usage", async () => {
