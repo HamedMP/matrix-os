@@ -9,6 +9,7 @@ import {
 import type { TerminalPaneAction } from "@matrix-os/contracts";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
 import { ContextMenu, StudioPaneHeader, terminalPaneMenuSections } from "@matrix-os/ui/studio";
+import { EndTerminalConfirm } from "./EndTerminalDialog";
 import { StudioPaneDescribeContext } from "./studio-pane-context";
 import TerminalView from "../terminal/TerminalView";
 import { createPaneAttachManager } from "../terminal/terminal-runtime";
@@ -293,6 +294,7 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
                   controlsRef={paneHostRef(leaf.terminal)} onClose={() => onPaneAction(leaf.terminal, { type: "close" })} />
               );
             })() : null}
+            {splitTab && describe ? <EndTerminalConfirm tabId={tabId} paneSession={leaf.terminal} /> : null}
             {/* Figma 19.5 pane menu on right-click (and Shift+F10), acting on this pane. */}
             <ContextMenu label="Pane" sections={terminalPaneMenuSections({
               splitRight: () => onPaneAction(leaf.terminal, { type: "split", direction: "right" }),
