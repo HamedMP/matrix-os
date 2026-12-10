@@ -4,7 +4,7 @@
  * events use /ws/agents/stream with a cursor on the same computer.
  */
 import { z } from "zod/v4";
-import { StallDetailSchema, type StallDetail } from "@matrix-os/contracts/agents-orchestration";
+import { INBOX_REPING_ACCEPT, INBOX_REPING_STREAM_QUERY, StallDetailSchema, type StallDetail } from "@matrix-os/contracts/agents-orchestration";
 import { type CanonicalChatNavigationResponse, TerminalWorkspaceSchema } from "@matrix-os/contracts";
 import { randomRequestId } from "./request-id.js";
 import {
@@ -65,7 +65,7 @@ export interface AgentsClient {
   chatRuns?(signal: AbortSignal): Promise<RunningChats>;
   inbox: {
     stall(itemId: string, signal?: AbortSignal): Promise<StallDetail>;
-    list(input?: { filter?: InboxFilter; cursor?: string; limit?: number; signal?: AbortSignal }): Promise<InboxListResponse>;
+    list(input?: { filter?: InboxFilter; cursor?: string; limit?: number; signal?: AbortSignal; includeNextRepingAt?: boolean }): Promise<InboxListResponse>;
     counts(input?: { signal?: AbortSignal }): Promise<InboxCounts>;
     act(itemId: string, request: InboxActRequest): Promise<ActivityInboxItem>;
     markRead(input: { itemIds?: string[]; upToSeq?: number; device: string }): Promise<{ itemIds: string[] }>;
@@ -137,7 +137,7 @@ export interface AgentsClient {
   };
   stream: {
     /** Opens `/ws/agents/stream`; returns a socket the caller owns. Frames are parsed and bounded. */
-    open(input: { cursor: number | null; onFrame(frame: AgentsServerFrame): void; onOpen?(): void; onClose(): void }): { send(frame: { type: "ping" } | { type: "resume"; cursor: number }): void; close(): void };
+    open(input: { cursor: number | null; includeNextRepingAt?: boolean; onFrame(frame: AgentsServerFrame): void; onOpen?(): void; onClose(): void }): { send(frame: { type: "ping" } | { type: "resume"; cursor: number }): void; close(): void };
   };
 }
 
@@ -157,11 +157,14 @@ async function errorFrom(response: Response): Promise<AgentsClientError> {
 export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunningOperations): AgentsClient {
   async function request<T>(path: string, init: RequestInit, parse: (value: unknown) => T, signal?: AbortSignal): Promise<T> {
     const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+    const headers = new Headers(init.headers);
+    if (!headers.has("Accept")) headers.set("Accept", "application/json");
+    if (init.body) headers.set("Content-Type", "application/json");
     let response: Response;
     try {
       response = await transport.request(path, {
         ...init,
-        headers: { Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}) },
+        headers,
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
     } catch (error: unknown) {
@@ -201,7 +204,11 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
         if (input.cursor) query.set("cursor", input.cursor);
         if (input.limit) query.set("limit", String(input.limit));
         const suffix = query.size ? `?${query.toString()}` : "";
-        return request(`/api/agents/inbox${suffix}`, { method: "GET" }, (value) => InboxListResponseSchema.parse(value), input.signal);
+        return request(`/api/agents/inbox${suffix}`, {
+          method: "GET",
+          // Keep the opt-in within a CORS-safelisted header for the cross-origin Electron renderer.
+          headers: input.includeNextRepingAt ? { Accept: INBOX_REPING_ACCEPT } : undefined,
+        }, (value) => InboxListResponseSchema.parse(value), input.signal);
       },
       counts(input = {}) {
         return request("/api/agents/inbox/counts", { method: "GET" }, (value) => InboxCountsSchema.parse(value), input.signal);
@@ -370,8 +377,11 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
       },
     },
     stream: {
-      open({ cursor, onFrame, onOpen, onClose }) {
-        const path = `/ws/agents/stream${cursor === null ? "" : `?after=${cursor}`}`;
+      open({ cursor, includeNextRepingAt, onFrame, onOpen, onClose }) {
+        const query = new URLSearchParams();
+        if (cursor !== null) query.set("after", String(cursor));
+        if (includeNextRepingAt) query.set(INBOX_REPING_STREAM_QUERY, "1");
+        const path = `/ws/agents/stream${query.size ? `?${query}` : ""}`;
         let socket: AgentsSocket | null = null;
         let closed = false;
         const finish = () => {
