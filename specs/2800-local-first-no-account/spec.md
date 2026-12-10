@@ -1,6 +1,6 @@
 # 2800: Matrix with no account (local-first first run)
 
-Status: Draft r2 for Hamed's approval (revised after WS-15 and matrix-node reviews: `studio-v2-swarm/reviews/ws15-2800-local-first.md`, `reviews/matrix-node-review-of-2800-local-first.md`) · Owner: fid-team (first-run/auth) · Program: Studio v2 (`specs/2780-studio-v2-program`) · Linear: ENG-756 (a child ticket on approval)
+Status: Approved (Hamed 2026-12-10 15:1x; section 11) · r2 revised after WS-15 and matrix-node reviews: `studio-v2-swarm/reviews/ws15-2800-local-first.md`, `reviews/matrix-node-review-of-2800-local-first.md`) · Owner: fid-team (first-run/auth) · Program: Studio v2 (`specs/2780-studio-v2-program`) · Linear: ENG-756 (a child ticket on approval)
 Coordinating: matrix-node (t1jc: launch contract, Rust supervisor), WS-15 (t1j6: platform auth, local-owner principal, linking), WS-3 (t1gx: shell entry), WS-5 (Chat on the selected computer). Gateway local-profile code: owner to be named by t14m (section 12).
 
 Decision (Hamed, 2026-12-10 14:5x, via t14m): the app works without sign-up and with no user. It starts on the computer it runs on (Electron: This Mac as a full local computer with terminals, chats, agents and projects). Everything else is progressive: adding computers, cloud computers, teams, sync and sharing ask for sign-in only at that moment.
@@ -146,20 +146,21 @@ Resources: one gateway and one herdr-core; PGlite memory capped if the spike sho
 - Security: HTTP and WebSocket with no token, a wrong token, a foreign transport/Host/Origin, or a conflicting forwarded identity are refused; the local profile with a dev bypass flag exits 3 before listening; the health probe shows no owner state.
 - Windows/Linux: the same journey with "This computer".
 
-## 11. Decisions needed (Hamed)
+## 11. Decisions (Hamed, 2026-12-10 15:1x, via t14m; all recommendations approved)
 
-- **D1 Database:** PGlite in the local profile (recommended after the spike; it is Postgres, same schema and migrations, no installer; needs a constitution note), or bundled native Postgres via matrix-node.
-- **D2 Supervisor:** Electron main until matrix-node is installed and enrolled (recommended), or matrix-node from the first run.
-- **D3 Browser to This Mac:** one-time-token loopback "Open in browser" in phase 2 (recommended), or never without sign-in.
-- **D4 Analytics/flags signed out:** local defaults, no events until sign-in (recommended; closes 2781 Q8).
-- **D5 Transport:** private Unix socket / named pipe (recommended, matrix-node), or loopback TCP with the 4.2 rules.
-- **D6 RunAsNode fuse:** keep it on for v1 (needed by D2's Electron supervisor; recommended with a revisit when matrix-node bundles Node), or require matrix-node from the first run.
-- **D7 Harness home without a grant:** agreed with WS-15 (section 4.3): native home by default on the verified private local profile, Matrix-managed alternative, normal grant after linking. Hamed to confirm.
-- **D8 Enrollment approval at linking:** decided by WS-15: explicit "Link This Mac" confirmation bound to the machine key and enrollment generation; no ambient auto-approval.
+- **D1 Database:** PGlite in the local profile, after the phase 0 spike. Constitution note: PGlite is Postgres (same Kysely dialect, schema and migrations), embedded for the account-free local computer only; hosted and enrolled computers keep server Postgres.
+- **D2 Supervisor:** Electron main supervises until matrix-node is installed and enrolled.
+- **D3 Browser to This Mac:** one-time-token loopback "Open in browser", phase 2.
+- **D4 Analytics/flags signed out:** local defaults, no events until sign-in (closes 2781 Q8).
+- **D5 Transport:** private Unix socket in a 0700 directory / owner-only named pipe on Windows.
+- **D6 RunAsNode fuse:** on for v1, revisited when matrix-node bundles its own Node runtime and gateway.
+- **D7 Harness home without a grant:** as agreed with WS-15 (section 4.3).
+- **D8 Enrollment approval at linking:** explicit "Link This Mac" confirmation (WS-15).
+- **D9 Files root for This Mac:** the user's real home (`~`), excluding `~/.ssh`, keychains (`~/Library/Keychains` on macOS, the Secret Service/kwallet stores on Linux), `MATRIX_HOME` (`<home>` from section 4.1) and matrix-node's config/state. Enforced server-side in the gateway's path resolution for every file route (read, write, list, search, upload, share), not only hidden in the UI; a request into an excluded path is refused like any path outside the root.
 
 ## 12. Ownership and phases
 
 - **Phase 0:** PGlite spike (D1 inputs).
-- **Phase 1:** gateway local profile: boot gate, private transport, health states, `local-owner` principal, `local` slot type, PGlite boot (gateway owner to be named by t14m; WS-15 for the principal and slot); launch contract (matrix-node defines, both supervisors implement); Electron supervisor, lock, proxy allow-list and signed-out shell (fid-team); local client in the computers store and Chat/Agents/Projects on This Mac (WS-3, WS-5); sign-in entry points and server-side gating (fid-team, WS-15).
+- **Phase 1:** gateway local profile: boot gate, private transport, health states, `local-owner` principal, `local` slot type, PGlite boot, D9 Files root (gateway local-profile owner: fid-team; WS-15 for the principal and slot; matrix-node for the launch contract); launch contract (matrix-node defines, both supervisors implement); Electron supervisor, lock, proxy allow-list and signed-out shell (fid-team); local client in the computers store and Chat/Agents/Projects on This Mac (WS-3, WS-5); sign-in entry points and server-side gating (fid-team, WS-15).
 - **Phase 2:** strict linking with the owner-key inventory and slot/machine move (WS-15, with gateway owner); handover to matrix-node and core adoption (matrix-node, fid-team); Apps/Desktop on the local gateway; browser loopback.
 - Surfaces: Electron Desktop (primary), Web Desktop/Canvas (self-hosted only, copy alignment), Mobile N/A (pairing needs an account by design).
