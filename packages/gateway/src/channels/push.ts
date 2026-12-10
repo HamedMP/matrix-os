@@ -2,14 +2,14 @@ import type { ChannelAdapter, ChannelConfig, ChannelMessage, ChannelReply } from
 import { z } from "zod/v4";
 import {
   MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema, MAX_NOTIFICATION_DISMISS_IDS,
-  NotificationBadgeSchema, NotificationDismissDataSchema,
+  NotificationDismissDataSchema,
 } from "@matrix-os/contracts";
 import type { PushRegistrationStatus, PushTokenStore } from "../notifications/push-tokens.js";
 import { SAFE_PRINCIPAL_USER_ID } from "../request-principal.js";
 import { AttentionPushSchema, AttentionPhoneDataSchema, type AttentionPush } from "../notifications/copy.js";
 import type { PushDeliveryReceipts } from "../notifications/delivery-receipts.js";
 import type { NotificationDismissal } from "../notifications/dismissal-worker.js";
-import { attentionCollapseKey, NotificationDeferredError } from "../notifications/copy.js";
+import { attentionCollapseKey, NotificationDeferredError, phoneBadge } from "../notifications/copy.js";
 import { createHash } from "node:crypto";
 
 const EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send";
@@ -215,7 +215,7 @@ export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
         interruptionLevel: attention.timeSensitive ? "time-sensitive" : "active",
         collapseId: attentionCollapseKey(attention),
         priority: "high", ttl: Math.max(0, Math.floor((Date.parse(attention.expiresAt) - now()) / 1000)) } : {}),
-      ...(badge === undefined ? {} : { badge: NotificationBadgeSchema.parse(badge) }),
+      ...(badge === undefined ? {} : { badge: phoneBadge(badge) }),
     }));
 
     const res = await postExpo(messages);
@@ -282,7 +282,8 @@ export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
         if (!notificationIds.length) return [];
         // Expo prefers contentAvailable and still accepts the compatibility alias.
         return [{ hash, message: { to, contentAvailable: true, _contentAvailable: true, priority: "normal", ttl: 120,
-          data: NotificationDismissDataSchema.parse({ v: 1, type: "dismiss", handle, runtimeSlot, notificationIds, badge }) } }];
+          data: NotificationDismissDataSchema.parse({ v: 1, type: "dismiss", handle, runtimeSlot, notificationIds,
+            badge: phoneBadge(badge) }) } }];
       });
       if (!jobs.length) return [];
       dismissTimestamps.push(now());

@@ -89,6 +89,11 @@ export type RelayOutcome =
   | { type: "accepted"; accepted: number; unmatched: string[] }
   | { type: "rate_limited"; retryAt: number }
   | { type: "rejected"; status: number }
+  /**
+   * 401 or 403: the platform does not accept this computer right now (a bearer it rejects, or no running
+   * machine record while the computer starts or updates). Until C5 every listed phone is sent directly at once.
+   */
+  | { type: "computer_refused"; status: 401 | 403 }
   /** A 2xx whose result cannot be read: the platform may have sent, so no direct send. */
   | { type: "unreadable" }
   /** 5xx, timeout or network failure after every retry. */
@@ -174,6 +179,10 @@ export function createPlatformRelayClient(options: {
     }
     await discard(response);
     if (response.status === 429) return { type: "rate_limited", retryAt: now() + retryAfterMs(response.headers.get("retry-after")) };
+    if (response.status === 401 || response.status === 403) {
+      warn(`Platform relay refused this computer: HTTP ${response.status}; sending directly`);
+      return { type: "computer_refused", status: response.status === 401 ? 401 : 403 };
+    }
     if (response.status >= 400 && response.status < 500) {
       warn(`Platform relay refused the request: HTTP ${response.status}`);
       return { type: "rejected", status: response.status };

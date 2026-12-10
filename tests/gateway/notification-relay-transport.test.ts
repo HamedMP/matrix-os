@@ -152,7 +152,37 @@ describe("platform relay transport (spec 652 C4)", () => {
     expect(expo.batches).toHaveLength(0);
   });
 
-  it.each([400, 401, 403, 404, 409, 413, 422])("treats a relay HTTP %i as permanent with no direct send", async status => {
+  it.each([401, 403])("sends directly to every listed phone at once when the platform refuses this computer (HTTP %i)", async status => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    relay.reply({ status, body: { error: "machine_not_running_detail" } });
+    await transport.send(await event(), allow);
+    // No retry: the platform holds no running record for this computer (or rejects its bearer) until it is back.
+    expect(relay.requests).toHaveLength(1);
+    expect(expo.batches).toHaveLength(1);
+    expect(expo.messages().map(message => message.to).toSorted()).toEqual([PHONE_A.token, PHONE_B.token].toSorted());
+    const logged = JSON.stringify(warn.mock.calls);
+    expect(logged).toContain(`HTTP ${status}`);
+    for (const secret of ["machine_not_running_detail", RELAY_BEARER, PHONE_A.token]) expect(logged).not.toContain(secret);
+  });
+
+  it("caps the badge at 9999 on the relay and direct paths", async () => {
+    transport = createRelayNotificationTransport({ ownerId: OWNER, push, receipts: createPushDeliveryReceipts(db),
+      relay: createPlatformRelayClient({ platformUrl: new URL(relay.url), handle: RELAY_HANDLE, token: RELAY_BEARER,
+        now: () => now, sleep: async () => undefined }),
+      badge: async () => 12_345, now: () => now });
+    relay.reply({ status: 202, body: { accepted: 1, unmatched: [phoneHash(PHONE_B.identity)] } });
+    const notification = await event();
+    await transport.send(notification, allow);
+    expect(relay.requests[0]!.body.badge).toBe(9_999);
+    expect(expo.messages()).toEqual([expect.objectContaining({ to: PHONE_B.token, badge: 9_999 })]);
+
+    await push.sendAttention(await event("question"), 10_000, allow);
+    expect(expo.messages().at(-1)).toMatchObject({ badge: 9_999 });
+    await push.sendDismiss(OWNER, [{ tokenHash: tokenHash(PHONE_A.token), notificationId: notification.id }], 10_000);
+    expect(expo.messages().at(-1)).toMatchObject({ to: PHONE_A.token, data: { type: "dismiss", badge: 9_999 } });
+  });
+
+  it.each([400, 404, 409, 413, 422])("treats a relay HTTP %i as permanent with no direct send", async status => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     relay.reply({ status, body: { error: "invalid_request" } });
     await expect(transport.send(await event(), allow)).rejects.toBeInstanceOf(NotificationPermanentError);
@@ -233,6 +263,15 @@ describe("platform relay transport (spec 652 C4)", () => {
       relay.otherwise({ status: 502 });
       await expect(transport.dismiss!(deliveries)).resolves.toEqual([]);
       expect(relay.requests).toHaveLength(3);
+      expect(expo.messages().map(message => message.to).toSorted()).toEqual([PHONE_A.token, PHONE_B.token].toSorted());
+    });
+
+    it.each([401, 403])("dismisses every listed phone directly at once when the platform refuses this computer (HTTP %i)", async status => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { deliveries } = await delivered();
+      relay.reply({ status });
+      await expect(transport.dismiss!(deliveries)).resolves.toEqual([]);
+      expect(relay.requests).toHaveLength(1);
       expect(expo.messages().map(message => message.to).toSorted()).toEqual([PHONE_A.token, PHONE_B.token].toSorted());
     });
 
