@@ -83,7 +83,7 @@ pub fn start_for_node(paths: &NodePaths) -> Result<Server> {
 }
 
 /// Removes a socket nobody answers on. Anything else in the way is left alone.
-fn clear_stale(path: &Path) -> Result<()> {
+pub(super) fn clear_stale(path: &Path) -> Result<()> {
     let meta = match std::fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),

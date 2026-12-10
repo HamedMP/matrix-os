@@ -7,7 +7,10 @@
 //! clients build against: the states, the identity, its number, and the
 //! request envelope.
 
+pub mod keep;
+pub mod launch;
 pub mod server;
+pub mod uds_http;
 
 use std::path::PathBuf;
 
