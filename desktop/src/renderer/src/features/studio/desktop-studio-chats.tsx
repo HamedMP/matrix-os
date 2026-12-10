@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type Dispatch, type SetStateAction } from "react";
 import { toast } from "sonner";
 import {
-  chatReadAction, chatRowStudioStatus, isChatUnread, mergeChatNavigationRecord, mergeChatReadState, registerStudioChatRowMenu, requestChatAction,
+  chatReadAction, chatRowFailureReason, chatRowStudioStatus, isChatUnread, mergeChatNavigationRecord, mergeChatReadState, registerStudioChatRowMenu, requestChatAction,
   setStudioChatRowHost, useChatDeleteConfirmation, type ChatMenuHandlers, type ChatNavigationRecord,
 } from "@matrix-os/ui";
 import { relativeAge, type SidebarChatSource } from "@matrix-os/ui/studio";
@@ -22,11 +22,14 @@ const noExpand: Dispatch<SetStateAction<Record<string, boolean>>> = () => undefi
 export function sidebarChat(record: ChatNavigationRecord, computerId: string, now: number): SidebarChatSource {
   const updatedAt = record.chat.updatedAt;
   const meta = relativeAge(updatedAt, now);
+  const failureReason = chatRowFailureReason(record);
   return {
     id: record.chat.id, title: record.chat.title || "New chat", status: chatRowStudioStatus(record, record.readState),
     ...(meta ? { meta } : {}), ...(updatedAt ? { updatedAt } : {}), ref: { kind: "chat", computerId, chatId: record.chat.id },
     // Until-reply snoozes wake on the agent's reply, never on the owner's activity: the gateway's reply time, as on Web.
     ...(record.lastReplyAt !== undefined ? { lastReplyAt: record.lastReplyAt } : {}),
+    // Figma 97.9: the Inbox's red subline for a failed chat, reviewed copy from the latest run's failure, as on Web.
+    ...(failureReason ? { failureReason } : {}),
   };
 }
 

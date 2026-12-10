@@ -347,10 +347,10 @@ describe("canonical shell Chat client", () => {
   });
 });
 
-it("opts navigation into immutable import source projection and the agent's last reply time", async () => {
+it("opts navigation into immutable import source projection, the agent's last reply time and the latest run's failure", async () => {
   const fetchFn = vi.fn(async () => Response.json({ version: 1, items: [], truncated: false }));
   await createCanonicalShellChatClient({ gatewayUrl: "https://matrix.test", fetchFn }).navigation!();
-  expect(fetchFn).toHaveBeenCalledWith("https://matrix.test/api/chat-navigation?version=1&limit=100", expect.objectContaining({ headers: { "X-Matrix-Chat-Import-Source": "1", "X-Matrix-Chat-Last-Reply": "1" } }));
+  expect(fetchFn).toHaveBeenCalledWith("https://matrix.test/api/chat-navigation?version=1&limit=100", expect.objectContaining({ headers: { "X-Matrix-Chat-Import-Source": "1", "X-Matrix-Chat-Last-Reply": "1", "X-Matrix-Chat-Failure": "1" } }));
 });
 
 it("preserves the separate owner browser intent in canonical approval submissions", async () => {

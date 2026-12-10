@@ -1,7 +1,7 @@
 import type { CanonicalChatNavigationItem, CanonicalChatRecord } from "@matrix-os/contracts";
 import { mergeChatReadState } from "../chat/read-state.js";
 /** Both detail records and list summaries satisfy this display-only projection. */
-export type ChatNavigationRecord = Pick<CanonicalChatNavigationItem, "chat" | "importSource" | "projectId" | "providerBinding" | "activeRun" | "latestSuccessfulCompletion" | "lastReplyAt"> & {
+export type ChatNavigationRecord = Pick<CanonicalChatNavigationItem, "chat" | "importSource" | "projectId" | "providerBinding" | "activeRun" | "latestSuccessfulCompletion" | "lastReplyAt" | "lastFailure"> & {
   readState?: CanonicalChatNavigationItem["readState"];
 };
 export function mergeChatNavigationRecord<T extends ChatNavigationRecord>(current: T, incoming: ChatNavigationRecord): T {
@@ -11,6 +11,8 @@ export function mergeChatNavigationRecord<T extends ChatNavigationRecord>(curren
     activeRun: incoming.activeRun, latestSuccessfulCompletion: incoming.latestSuccessfulCompletion,
     // Only navigation reads carry the agent's last reply time; a detail record or stream patch leaves the list's.
     ...(incoming.lastReplyAt !== undefined ? { lastReplyAt: incoming.lastReplyAt } : {}),
+    // Likewise the latest run's failure; a newer run in progress means the latest run has not failed.
+    ...(incoming.lastFailure !== undefined ? { lastFailure: incoming.lastFailure } : incoming.activeRun ? { lastFailure: null } : {}),
     chat: { ...current.chat, id, title, titleVersion, activityAt, lifecycle, attention, revision, messageCount, userState, createdAt, updatedAt } } : current;
   // Read choices and incoming reply sequences have clocks independent of Chat revision.
   const readSource = incoming.readState && (!current.readState || incoming.readState.version >= current.readState.version)
