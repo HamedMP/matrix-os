@@ -9,3 +9,4 @@ export { RabbitChannelPanel, remainingLabel } from './RabbitChannelPanel.js';
 export { SlackChannelsTable, RUNS_ON } from './slack/SlackChannelsTable.js';
 export { SlackSpendTable, usageTone } from './slack/SlackSpendTable.js';
 export { RabbitPreferencesPanel } from './RabbitPreferencesPanel.js';
+export { ChannelChatHeader } from './ChannelChatHeader.js';

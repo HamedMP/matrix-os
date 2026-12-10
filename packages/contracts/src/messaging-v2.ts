@@ -94,6 +94,19 @@ export const SLACK_CONNECT_DM_TEXT = "To use Matrix here, connect your Matrix ac
 export const RABBIT_CHANNELS = ["whatsapp", "telegram"] as const;
 export const RabbitChannelSchema = z.enum(RABBIT_CHANNELS);
 export type RabbitChannel = z.infer<typeof RabbitChannelSchema>;
+
+/** Display-only origin for channel-ingress messages. Provider identifiers stay on the platform. */
+export const MessageOriginSchema = z.discriminatedUnion("channel", [
+  z.strictObject({
+    channel: z.literal("whatsapp"),
+    maskedSender: z.string().regex(/^\+[1-9][0-9]{0,2} •••• [0-9]{4}$/).nullable(),
+  }),
+  z.strictObject({
+    channel: z.literal("telegram"),
+    maskedSender: z.string().regex(/^@[A-Za-z][A-Za-z0-9_]{0,31}$/).nullable(),
+  }),
+]);
+export type MessageOrigin = z.infer<typeof MessageOriginSchema>;
 /** "Connected" requires a verified link; "linking" means a live code is waiting for the user's first message. */
 export const RabbitConnectionStatusSchema = z.object({
   channel: RabbitChannelSchema,
