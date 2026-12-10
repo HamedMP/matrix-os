@@ -519,7 +519,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const inboxHost = useMemo<StudioInboxHost>(() => ({
     sources: placedSources, onOpen: (item) => openRow(item.row), attention, idleShelfDays: sidebarConfig.idleShelfDays, notify: attentionNotify, accountComputers,
     openExternal: openWebExternal, approvals: inboxApprovals, terminalOps: inboxTerminalOps,
-  }), [placedSources, openRow, attention, sidebarConfig.idleShelfDays, accountComputers, inboxApprovals, inboxTerminalOps]);
+    // ui-review (97.6 P2): no false all-clear before the first list answer.
+    ready: terminals.loaded,
+  }), [placedSources, openRow, attention, sidebarConfig.idleShelfDays, accountComputers, inboxApprovals, inboxTerminalOps, terminals.loaded]);
   const newChat = () => { void chat?.newChat(); open("Chat", "__chat__"); };
   // New terminal starts a new one in the Terminal tab, not the one that tab last showed.
   const newTerminal = useCallback(() => { open("Terminal", "__terminal__"); openNewWebTerminal(); }, [open]);

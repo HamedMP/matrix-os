@@ -474,7 +474,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const inboxHost = useMemo<StudioInboxHost>(() => ({
     sources: placedSources, onOpen: (item) => openRow(item.row), attention, idleShelfDays: sidebarConfig.idleShelfDays, notify: attentionNotify, accountComputers,
     openExternal: openDesktopExternal, approvals: inboxApprovals, terminalOps: desktopInboxTerminalOps,
-  }), [placedSources, openRow, attention, sidebarConfig.idleShelfDays, accountComputers, inboxApprovals]);
+    // ui-review (97.6 P2): no false all-clear before the first session list answer.
+    ready: sessionsLoaded,
+  }), [placedSources, openRow, attention, sidebarConfig.idleShelfDays, accountComputers, inboxApprovals, sessionsLoaded]);
   const inboxSelected = activeTabEntry?.kind === "studio" && isStudioInboxRef(activeTabEntry.studioRef);
   const openInbox = (tab?: InboxTabId) => { openStudioInbox(tab); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
   // Herdr F2 rename, Cmd+F find, Cmd+P picker (the sidebar search) and Cmd+Shift+W hide pane, also from a focused terminal.

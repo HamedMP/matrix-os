@@ -1,4 +1,5 @@
 import { useContext, useMemo, useState } from "react";
+import { SectionLoading } from "../../studio-section/SectionStates.js";
 import { GitPullRequest, Inbox, ListTodo, type LucideIcon } from "lucide-react";
 import { ATTENTION_IDLE_SETTLE_DEFAULT_DAYS } from "@matrix-os/contracts/studio";
 import { Button } from "../../Button.js";
@@ -90,15 +91,16 @@ const NO_ITEMS: readonly InboxItem[] = [];
 export function StudioQueuePageSurface({ tabRef }: Partial<TabSurfaceProps>) {
   const host = useContext(StudioInboxContext);
   const param = scopePageToken(tabRef, STUDIO_QUEUE_PAGE_PATH, "shelf");
-  const opened = isSidebarStatusShelf(param) ? param : null;
+  // An unknown or missing shelf opens Needs you (ui-review), never a "go to Studio" note inside Studio.
+  const opened: SidebarStatusShelf = isSidebarStatusShelf(param) ? param : "needs-you";
   // A tab click picks another shelf; a new ref (Web reuses its one window per path) starts from the ref's shelf again.
-  const [picked, setPicked] = useState<{ from: SidebarStatusShelf | null; shelf: SidebarStatusShelf } | null>(null);
+  const [picked, setPicked] = useState<{ from: SidebarStatusShelf; shelf: SidebarStatusShelf } | null>(null);
   const shelf = picked && picked.from === opened ? picked.shelf : opened;
   const [limit, setLimit] = useState(INBOX_LIMIT);
   const sources = host?.sources;
   const idleShelfDays = host?.idleShelfDays ?? ATTENTION_IDLE_SETTLE_DEFAULT_DAYS;
   const accountComputers = host?.accountComputers;
-  const model = useMemo(() => (sources && shelf ? buildQueueModel(sources, { shelf, limit, idleSettleDays: idleShelfDays, ...(accountComputers ? { accountComputers } : {}) }) : null),
+  const model = useMemo(() => (sources ? buildQueueModel(sources, { shelf, limit, idleSettleDays: idleShelfDays, ...(accountComputers ? { accountComputers } : {}) }) : null),
     [sources, shelf, limit, idleShelfDays, accountComputers]);
   const rowActions = useInboxItemActions(host, model?.items ?? NO_ITEMS);
   const live = host?.attention?.live ? host.attention : null;
@@ -110,6 +112,7 @@ export function StudioQueuePageSurface({ tabRef }: Partial<TabSurfaceProps>) {
   if (!host || !model) {
     return <EmptyState icon={ListTodo} title="Open this queue in Studio" description="Status queues show in Studio, beside the sidebar's Status lens." />;
   }
+  if (host.ready === false) return <SectionLoading slow label="Loading queue" />;
   return (
     <>
       <StudioQueuePage model={model} onSelectShelf={(next) => setPicked({ from: opened, shelf: next })} onOpen={host.onOpen} actionsFor={rowActions.actionsFor}

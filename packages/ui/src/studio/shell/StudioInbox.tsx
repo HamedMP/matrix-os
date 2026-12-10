@@ -1,4 +1,5 @@
 import { createContext, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { SectionLoading } from "../../studio-section/SectionStates.js";
 import { Archive, ArchiveRestore, Check, ChevronDown, Clock, GitPullRequest, Inbox, Layers, RotateCcw, Sun, type LucideIcon } from "lucide-react";
 import { ATTENTION_IDLE_SETTLE_DEFAULT_DAYS, type AttentionAction, type StudioTabRef } from "@matrix-os/contracts/studio";
 import { Button } from "../../Button.js";
@@ -326,6 +327,8 @@ export const STUDIO_INBOX_TITLE = "Inbox";
 /** What a host hands the Inbox tab: the sidebar's own sources and how to open or act on a row. */
 export interface StudioInboxHost {
   sources: SidebarSources;
+  /** False until the host's sources have loaded (a reload): the Inbox and queues show loading, never a false all-clear. */
+  ready?: boolean;
   onOpen: (item: InboxItem) => void;
   actionsFor?: (item: InboxItem) => readonly InboxAction[];
   /** Defaults to WS-3's registered "Next item that needs you" command. */
@@ -387,6 +390,7 @@ export function StudioInboxSurface(_props: Partial<TabSurfaceProps>) {
   if (!host || !model) {
     return <EmptyState icon={Inbox} title="Open Studio to see your Inbox" description="The Inbox collects what needs you across every computer in Studio." />;
   }
+  if (host.ready === false) return <SectionLoading slow label="Loading Inbox" />;
   return (
     <>
       <StudioInbox key={request.seq} initialTab={request.tab} model={model} onOpen={host.onOpen} actionsFor={rowActions.actionsFor} detailFor={rowActions.detailFor} onNextNeedingYou={host.onNextNeedingYou ?? runNextNeedingYouCommand}

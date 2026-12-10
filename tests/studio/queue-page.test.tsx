@@ -121,6 +121,20 @@ describe("StudioQueuePageSurface", () => {
     return { host, view };
   }
 
+  // ui-review P2: on reload the page must not claim an all-clear ("Nothing needs you") before the host's sources have
+  // loaded; it shows loading until the host is ready. Nit: an unknown shelf opens Needs you, not a "go to Studio" note.
+  it("shows loading, not an all-clear, until the host's sources are ready", () => {
+    mount("needs-you", { ready: false, sources: { computers: [], now: 0 } as never });
+    expect(screen.getByRole("status", { name: "Loading queue" })).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing needs you/)).toBeNull();
+  });
+
+  it("an unknown shelf opens the Needs you queue", () => {
+    mount("sideways");
+    expect(screen.getByRole("heading", { level: 1, name: "Needs you" })).toBeInTheDocument();
+    expect(screen.queryByText("Open this queue in Studio")).toBeNull();
+  });
+
   it("shows the 97.6 crumbs, title and tabs, and the shelf's cards out of session replay", () => {
     mount("needs-you");
     const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
@@ -158,11 +172,9 @@ describe("StudioQueuePageSurface", () => {
     expect(screen.getByRole("region", { name: "Nothing done yet" })).toBeInTheDocument();
   });
 
-  it("says where it lives without a Studio host, and for an unknown shelf", () => {
+  // Outside Studio (no host) it says where queues live; an unknown shelf inside Studio opens Needs you (test above).
+  it("says where it lives without a Studio host", () => {
     render(<StudioQueuePageSurface tabRef={queueRef("needs-you")} />);
-    expect(screen.getByRole("region", { name: "Open this queue in Studio" })).toBeInTheDocument();
-    cleanup();
-    mount("bogus");
     expect(screen.getByRole("region", { name: "Open this queue in Studio" })).toBeInTheDocument();
   });
 });
