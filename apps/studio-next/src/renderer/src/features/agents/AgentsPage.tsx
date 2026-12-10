@@ -80,7 +80,7 @@ export function AgentsPage() {
             { value: "running", label: "Running", ...(running !== null ? { count: running } : {}) },
             { value: "board", label: "Board", ...(board !== null ? { count: board } : {}) },
             { value: "rabbits", label: "Rabbits", ...(rabbits !== null ? { count: rabbits } : {}) },
-            { value: "activity", label: "Activity", count: needs },
+            { value: "activity", label: "Activity", count: needs, attention: true },
           ]}
         />
         <span className="min-w-0 flex-1" />

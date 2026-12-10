@@ -1,6 +1,7 @@
 import type { FleetAccount, GoalSummary } from "@matrix-os/contracts/agents-mission";
 import { ChevronRight, FileText, GitPullRequestArrow, Plus, Server } from "lucide-react";
 import { useState } from "react";
+import { hasCommand, useRunCommand } from "@/shell/commands";
 import { AgentMark, Button, cx, Dot, EmptyState, Icon, InfoTip, Pill, Select, StatusGlyph, SwarmIcon } from "@matrix-os/studio-ui";
 import { ago } from "./running-model";
 import { boardFooter, GOAL_STATUS, layerBar, programLine, programPills } from "./board-model";
@@ -35,7 +36,7 @@ export function BoardTab({ activity, computer }: { activity: AgentsActivity; com
             {program ? <span className="type-body truncate text-text-faint">{programLine(program)}</span> : null}
             <span className="min-w-0 flex-1" />
             {programPills(program).map((pill) => <Pill key={pill.label} tone={pill.tone}>{pill.label}</Pill>)}
-            {board.programs.length > 1 ? (
+            {board.programs.length > 0 && program ? (
               <Select label="Program" value={program?.id ?? ""} onChange={(id) => setProgramId(id)} options={board.programs.map((p) => ({ value: p.id, label: p.name }))} />
             ) : null}
             <Button variant="outline" icon={Plus} onClick={() => setNewGoal(true)}>New goal</Button>
@@ -59,6 +60,7 @@ export function BoardTab({ activity, computer }: { activity: AgentsActivity; com
 }
 
 function FleetStrip({ fleet, accounts }: { fleet: readonly FleetTile[]; accounts: readonly FleetAccount[] }) {
+  const runNamed = useRunCommand();
   if (!fleet.length && !accounts.length) return null;
   return (
     <div role="group" aria-label="Fleet" className="flex shrink-0 items-center gap-1.5 overflow-x-auto rounded-xl bg-surface-sunken px-3 py-2">
@@ -87,6 +89,13 @@ function FleetStrip({ fleet, accounts }: { fleet: readonly FleetTile[]; accounts
           <span className="type-caption w-8 text-right text-text-muted">{account.fiveHourPct === null ? "—" : `${Math.round(account.fiveHourPct)}%`}</span>
         </div>
       ))}
+      {/* 85.1 "Open fleet": each computer's load and queue live on the Computers page. */}
+      {hasCommand("computers.manage") ? (
+        <>
+          <span className="min-w-4 flex-1" />
+          <Button size="sm" variant="ghost" onClick={() => runNamed("computers.manage")}>Open fleet</Button>
+        </>
+      ) : null}
     </div>
   );
 }

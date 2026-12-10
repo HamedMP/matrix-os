@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ActivityInboxItem, AgentNode } from "@matrix-os/contracts/agents-orchestration";
 import { chipCountsOf, matchesQuery, swarmRows } from "./swarm-model";
 import { goalFormError } from "./NewGoalDialog";
+import { FIXTURE_NODES, FIXTURE_SWARM_QUESTIONS } from "./running-fixtures";
 
 function node(id: string, patch: Partial<AgentNode> = {}): AgentNode {
   return {
@@ -17,6 +18,13 @@ const question = (tabId: string): ActivityInboxItem => ({
 });
 
 describe("Swarm overview (5.2)", () => {
+  it("the Figma fixture's blocked agents carry their questions inline", () => {
+    const rows = swarmRows(FIXTURE_NODES, FIXTURE_SWARM_QUESTIONS);
+    const blocked = rows.filter((row) => row.question);
+    expect(blocked.map((row) => row.entry.node.id)).toEqual(["ux-pass", "flaky"]);
+    expect(blocked.every((row) => row.status === "needs-you" && row.question!.suggestedReplies.length === 2)).toBe(true);
+  });
+
   it("marks an agent Needs you when its own computer's inbox has a question for its terminal", () => {
     const rows = swarmRows([{ node: node("a"), slot: "primary" }, { node: node("b"), slot: "laptop" }], [
       { item: question("tt_a"), slot: "primary" },

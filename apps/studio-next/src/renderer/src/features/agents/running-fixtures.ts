@@ -2,7 +2,7 @@
  * DESIGN FIXTURE (dev builds only, `?fixture=figma`): the agents drawn in Figma 3c.1 `3039:4549`.
  * Never shown with live data.
  */
-import type { AgentNode } from "@matrix-os/contracts/agents-orchestration";
+import type { ActivityInboxItem, AgentNode } from "@matrix-os/contracts/agents-orchestration";
 import type { NodeEntry } from "./running-model";
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -29,3 +29,20 @@ export const FIXTURE_NODES: NodeEntry[] = [
 ];
 
 export const FIXTURE_LABELS: Record<string, string> = { primary: "Main computer", "this-mac": "This Mac", "build-server": "build-server" };
+
+/** 5.2 Swarm: the two blocked agents' open questions, answered inline (Swarm only; Activity keeps its section 90 items). */
+export const FIXTURE_SWARM_QUESTIONS: ReadonlyArray<{ slot: string; item: ActivityInboxItem }> = [
+  question("ux-pass", "approval", "Allow codex to edit 3 files in packages/ui? Row.tsx, Section.tsx and model.ts change density tokens.", ["Approve", "Deny"]),
+  question("flaky", "question", "Run bun run test -- terminal/reconnect? It restarts the terminal test gateway on Main.", ["Run it", "Not now"]),
+];
+
+function question(id: string, kind: "approval" | "question", preview: string, suggestedReplies: string[]): { slot: string; item: ActivityInboxItem } {
+  return {
+    slot: "primary",
+    item: {
+      id: `00000000-0000-4000-8000-0000000009${id === "ux-pass" ? "21" : "22"}`, source: "agent", sourceRef: `swarm:${id}`, kind, title: preview, preview,
+      harness: null, computerId: null, target: { kind: "terminal", workspaceId: "tws_fixture", tabId: `tt_${id}` }, actions: [],
+      state: "open", revision: 1, suggestedReplies, readAt: null, readDevice: null, snoozedUntil: null, seq: 1, createdAt: minutesAgo(2), updatedAt: minutesAgo(2),
+    },
+  };
+}

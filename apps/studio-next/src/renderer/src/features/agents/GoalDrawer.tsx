@@ -81,21 +81,22 @@ export function GoalDrawer({ goalId, activity, fleet, onClose }: { goalId: strin
 
   return (
     <aside aria-label="Goal" className="absolute inset-y-0 right-0 z-10 flex w-[480px] flex-col border-l border-border-default bg-surface-base shadow-[var(--shadow-float)] animate-rise-in">
-      <header className="flex shrink-0 items-start gap-2 px-5 pt-5">
-        {detail ? <StatusGlyph status={GOAL_STATUS[detail.goal.state]} className="mt-[5px]" /> : null}
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <h2 className="type-title m-0 truncate text-text-primary">{detail?.goal.title ?? (error ? "Goal" : "")}</h2>
-          {detail ? <span className="type-small truncate text-text-muted">{detail.context}</span> : null}
+      {/* 85.2: the context line starts under the status dot, not under the title. */}
+      <header className="flex shrink-0 flex-col gap-1.5 px-5 pt-5">
+        <div className="flex items-center gap-2">
+          {detail ? <StatusGlyph status={GOAL_STATUS[detail.goal.state]} /> : null}
+          <h2 className="type-title m-0 min-w-0 flex-1 truncate text-text-primary">{detail?.goal.title ?? (error ? "Goal" : "")}</h2>
+          {detail ? <IconButton icon={Maximize2} label="Open goal page" onClick={() => { openGoalTab(detail.goal.id, detail.goal.title); onClose(); }} /> : null}
+          <IconButton icon={X} label="Close" onClick={onClose} />
         </div>
-        {detail ? <IconButton icon={Maximize2} label="Open goal page" onClick={() => { openGoalTab(detail.goal.id, detail.goal.title); onClose(); }} /> : null}
-        <IconButton icon={X} label="Close" onClick={onClose} />
+        {detail ? <span className="type-small truncate text-text-muted">{detail.context}</span> : null}
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-4 pb-6">
         {error ? <p role="alert" className="type-body m-0 text-tint-text-failed">{error}</p> : null}
         {detail ? (
-          <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-0.5">
             {detail.stall ? (
-              <div className="flex flex-col gap-1 rounded-lg bg-tint-needs-you px-3 py-3">
+              <div className="mb-2 flex flex-col gap-1 rounded-lg bg-tint-needs-you px-3 py-3">
                 <span className="type-body-medium text-tint-text-needs-you">Stalled {ago(detail.stall.since, new Date())} · {detail.stall.reason}</span>
                 <span className="type-small text-tint-text-needs-you">{detail.stall.detail}</span>
                 {stalled ? (
@@ -170,7 +171,7 @@ function PlanCard({ plan, fleet, busy, onStart }: { plan: GoalPlanView; fleet: r
   const names = plan.computerIds.map((id) => fleet.find((tile) => tile.computerId === id || tile.slot === id)?.name ?? id);
   const stop = [plan.stopAt.budgetMinor ? `$${(plan.stopAt.budgetMinor / 100).toFixed(0)}` : null, plan.stopAt.maxHours ? `${plan.stopAt.maxHours} h` : null].filter(Boolean).join(" or ");
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-status-info px-4 py-3">
+    <div className="mb-2 flex flex-col gap-2 rounded-lg border border-status-info px-4 py-3">
       <span className="type-body-medium text-text-primary">Plan · {total} {total === 1 ? "agent" : "agents"} on {names.length} {names.length === 1 ? "computer" : "computers"}</span>
       <span className="flex flex-wrap gap-1.5">
         {plan.agentMix.map((entry) => (
