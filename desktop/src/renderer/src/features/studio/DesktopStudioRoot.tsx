@@ -38,7 +38,7 @@ import { StudioSurfaceChrome } from "./StudioSurfaceChrome";
 import { StudioTerminalPane } from "./StudioTerminalPane";
 import { StudioSettingsSidebar } from "./StudioSettingsSidebar";
 import { useHostedSettingsSection } from "../settings/use-hosted-settings-section";
-import { matrixClientFor } from "../../lib/matrix-client";
+import { createSessionMatrixClient, matrixClientFor } from "../../lib/matrix-client";
 import { useBrowserRunsBinding } from "../chat/use-browser-runs-binding";
 import { InStudioPaneContext } from "./studio-pane-context";
 import { desktopTabScope, desktopTabViews } from "./desktop-tab-views";
@@ -216,8 +216,16 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const growthUser = useConnection((s) => s.userId);
   const growthHost = useConnection((s) => s.platformHost);
   const growthSlot = useConnection((s) => s.runtimeSlot);
+  const growthAuthGeneration = useConnection((s) => s.authGeneration);
   const growthScope = `${growthUser ?? ""}\u0000${growthHost}\u0000${growthSlot}`;
-  useEffect(() => (growthHost ? registerGrowthStudioSurfaces(desktopGrowthClient(growthHost, growthSlot)) : undefined), [growthScope]); // eslint-disable-line react-hooks/exhaustive-deps -- the scope key names every input
+  const runLinksEnabled = isFlagOn("studio_v2_growth") && status === "signed-in" && Boolean(growthUser);
+  useEffect(() => {
+    if (!growthHost) return;
+    const sdk = api && runLinksEnabled
+      ? createSessionMatrixClient(api, { runtimeSlot: growthSlot, authGeneration: growthAuthGeneration })
+      : null;
+    return registerGrowthStudioSurfaces(desktopGrowthClient(growthHost, growthSlot), sdk?.growth.runShares);
+  }, [api, runLinksEnabled, growthHost, growthSlot, growthAuthGeneration, growthScope]);
   // Settings (Figma 3g.1): while its tab is active, its nav takes the sidebar and the tab shows only the page.
   const settingsActive = tabs.some((t) => t.id === activeTabId && t.kind === "settings");
   // A full-page surface (Figma 4.3 Agents): no computer sidebar and no tab strip while its tab is active.

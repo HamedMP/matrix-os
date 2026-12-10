@@ -7,7 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RunSharePreviewSchema, type RunShareSnapshot } from '../../../packages/contracts/src/growth/index.js';
 import { registerGrowth, type GatewayGrowth } from '../../../packages/gateway/src/growth/register.js';
 import type { GrowthPlatformClient } from '../../../packages/gateway/src/growth/platform-client.js';
-import { AUTH_CONTEXT_READY_CONTEXT_KEY, PLATFORM_USER_ID_CONTEXT_KEY } from '../../../packages/gateway/src/request-principal.js';
+import { createAppOsDispatch } from '../../../packages/gateway/src/app-os/dispatch.js';
+import { createAppOsOwnerResolver } from '../../../packages/gateway/src/app-os/owner.js';
+import { createGatewayHostFeatureGate } from '../../../packages/gateway/src/public-api/feature-gate.js';
+import { createOperationHandlerLookup } from '../../../packages/gateway/src/public-api/operation-handlers.js';
+import { createPublicApiRoutes } from '../../../packages/gateway/src/public-api/routes.js';
+import { AUTH_CONTEXT_READY_CONTEXT_KEY, markDelegatedRunPrincipal, PLATFORM_USER_ID_CONTEXT_KEY } from '../../../packages/gateway/src/request-principal.js';
 import { createTestPGlite } from '../../helpers/pglite-test-helper.js';
 
 /**
@@ -31,15 +36,22 @@ describe('run share gateway routes', () => {
   let home: string;
   let history = HISTORY;
   const stored: Array<{ snapshot: RunShareSnapshot; showName: boolean }> = [];
+  const ownerLink = {
+    kind: 'run_page', id: 'opencode-finished-a-task-Ab3dE6gH9k', title: 'Reviewed run',
+    access: 'Anyone with the link', expiresAt: null, views: 7,
+  } as const;
+  const listRunShares = vi.fn(async () => ({ links: [ownerLink] }));
   const platform: GrowthPlatformClient = {
     reportMilestone: vi.fn(async (report) => ({ milestone: report.milestone, firstTime: true, activated: false, count: 1 })),
     storeRunShare: vi.fn(async (share) => { stored.push(share); return { id: 'opencode-finished-a-task-Ab3dE6gH9k', url: 'https://matrix.page/s/opencode-finished-a-task-Ab3dE6gH9k' }; }),
     revokeRunShare: vi.fn(async () => true),
+    listRunShares,
   };
 
   beforeEach(async () => {
     history = HISTORY;
     stored.length = 0;
+    listRunShares.mockClear();
     home = await mkdtemp(join(tmpdir(), 'ws16-share-'));
     await mkdir(join(home, 'projects', 'billing-api'), { recursive: true });
     await writeFile(join(home, '.gitconfig'), '[user]\n  name = Ava Lee\n  email = ava@example.com\n');
@@ -52,7 +64,8 @@ describe('run share gateway routes', () => {
     const hono = new Hono();
     hono.use('*', async (c, next) => {
       c.set(AUTH_CONTEXT_READY_CONTEXT_KEY as never, true as never);
-      c.set(PLATFORM_USER_ID_CONTEXT_KEY as never, 'user_ava' as never);
+      c.set(PLATFORM_USER_ID_CONTEXT_KEY as never, (c.req.header('x-fixture-owner') ?? 'user_ava') as never);
+      if (c.req.header('x-fixture-delegated')) markDelegatedRunPrincipal(c);
       await next();
     });
     const verbs = { read: vi.fn(async () => ({ screen: '', history, lines: 5 })) };
@@ -100,5 +113,41 @@ describe('run share gateway routes', () => {
     expect((await hono.request('/api/agent-runs/..%2Fx/share', { method: 'POST' })).status).toBe(400);
     expect((await hono.request('/api/run-shares/not-an-id', { method: 'DELETE' })).status).toBe(404);
     expect((await hono.request('/api/run-shares/opencode-finished-a-task-Ab3dE6gH9k', { method: 'DELETE' })).status).toBe(204);
+  });
+
+  it('lists and revokes through the mounted SDK route for an owner session only', async () => {
+    const hono = await app();
+    const env = { NODE_ENV: 'test', MATRIX_FLAGS: 'all', MATRIX_USER_ID: 'user_ava' };
+    const gate = createGatewayHostFeatureGate(env);
+    const handlers = createOperationHandlerLookup({ isEnabled: flag => gate.isEnabled(flag) });
+    const api = createPublicApiRoutes({
+      dispatch: createAppOsDispatch({ terminal: null, terminalOwnerIds: [], operationHandler: handlers }),
+      gate, ownerIds: ['user_ava'], resolveOwner: createAppOsOwnerResolver(env),
+    });
+    hono.route('/api/v1', api.routes);
+    try {
+      const call = (action: string, input: unknown, headers: Record<string, string> = {}) => hono.request('/api/v1/growth.runShares.' + action, {
+        method: 'POST', body: JSON.stringify(input), headers: { 'content-type': 'application/json', ...headers },
+      });
+      expect((await call('list', {}, { 'x-fixture-delegated': '1' })).status).toBe(403);
+      expect((await call('list', {}, { 'x-fixture-owner': 'user_other' })).status).toBe(403);
+      expect(listRunShares).not.toHaveBeenCalled();
+      const listed = await call('list', {});
+      expect(listed.status).toBe(200);
+      expect(await listed.json()).toEqual({ ok: true, result: { links: [ownerLink] } });
+      expect(listRunShares).toHaveBeenCalledWith(expect.any(AbortSignal));
+      expect((await call('revoke', { id: 'invalid' })).status).toBe(400);
+      expect(await (await call('revoke', { id: ownerLink.id })).json()).toEqual({ ok: true, result: { revoked: true } });
+      for (const source of ['api-token', 'configured-container', 'dev-default'] as const) {
+        expect(await handlers('growth.runShares.list')!({ userId: 'user_ava', source }, {}, undefined))
+          .toMatchObject({ ok: false, error: { code: 'denied' } });
+      }
+      expect(await handlers('growth.runShares.list')!({ userId: 'user_ava', source: 'platform-verified' }, {}, {
+        binding: 'view', identity: 'fixture',
+      })).toMatchObject({ ok: false, error: { code: 'denied' } });
+      expect(listRunShares).toHaveBeenCalledTimes(1);
+    } finally {
+      api.closeStreams();
+    }
   });
 });

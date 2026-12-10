@@ -1,5 +1,7 @@
 import {
   RunSharePublishedSchema,
+  RunShareLinksSchema,
+  type RunShareLinks,
   type RunSharePublished,
   type RunShareSnapshot,
   CreditStateSchema,
@@ -27,6 +29,7 @@ export interface GrowthPlatformClient {
   creditState?(): Promise<CreditState>;
   /** C1: store a reviewed snapshot on the platform; optional for older fakes. */
   storeRunShare?(input: { snapshot: RunShareSnapshot; showName: boolean }): Promise<RunSharePublished>;
+  listRunShares?(signal?: AbortSignal): Promise<RunShareLinks>;
   revokeRunShare?(id: string): Promise<boolean>;
 }
 
@@ -39,11 +42,12 @@ export class GrowthPlatformError extends Error {
 
 export const GROWTH_PLATFORM_TIMEOUT_MS = 5_000;
 const MAX_RESPONSE_BYTES = 16 * 1024;
+const MAX_RUN_SHARE_LIST_BYTES = 64 * 1024;
 const HANDLE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const TOKEN = /^[A-Za-z0-9._~+/=-]{32,512}$/;
 
-/** Reads at most MAX_RESPONSE_BYTES, cancelling the body as soon as it would pass the limit. */
-async function readBoundedText(response: Response): Promise<string> {
+/** Cancels the response as soon as it would pass the operation's byte limit. */
+async function readBoundedText(response: Response, maxBytes = MAX_RESPONSE_BYTES): Promise<string> {
   if (!response.body) return '';
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -53,7 +57,7 @@ async function readBoundedText(response: Response): Promise<string> {
       const part = await reader.read();
       if (part.done) break;
       size += part.value.byteLength;
-      if (size > MAX_RESPONSE_BYTES) {
+      if (size > maxBytes) {
         await reader.cancel();
         throw new GrowthPlatformError('invalid_response');
       }
@@ -99,19 +103,20 @@ export function createGrowthPlatformClient(input: { base: string; token: string;
     if (input.runtimeSlot) target.searchParams.set('runtimeSlot', input.runtimeSlot);
     return target;
   };
-  async function readJson(response: Response): Promise<unknown> {
-    const text = await readBoundedText(response);
+  async function readJson(response: Response, maxBytes?: number): Promise<unknown> {
+    const text = await readBoundedText(response, maxBytes);
     try { return JSON.parse(text); } catch (error: unknown) {
       void error;
       throw new GrowthPlatformError('invalid_response');
     }
   }
-  async function getJson(path: string): Promise<unknown> {
+  async function getJson(path: string, signal?: AbortSignal, maxBytes?: number): Promise<unknown> {
     let response: Response;
+    const timeout = AbortSignal.timeout(GROWTH_PLATFORM_TIMEOUT_MS);
     try {
       response = await doFetch(url(path), {
         headers: { authorization: `Bearer ${input.token}`, accept: 'application/json' },
-        signal: AbortSignal.timeout(GROWTH_PLATFORM_TIMEOUT_MS),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
     } catch (error: unknown) {
       void error;
@@ -121,7 +126,7 @@ export function createGrowthPlatformClient(input: { base: string; token: string;
       await response.body?.cancel();
       throw new GrowthPlatformError(response.status >= 500 || response.status === 429 ? 'unavailable' : 'refused', response.status);
     }
-    return readJson(response);
+    return readJson(response, maxBytes);
   }
   async function send(method: 'POST' | 'DELETE', path: string, body?: unknown): Promise<Response> {
     try {
@@ -144,6 +149,11 @@ export function createGrowthPlatformClient(input: { base: string; token: string;
         throw new GrowthPlatformError(response.status >= 500 || response.status === 429 ? 'unavailable' : 'refused', response.status);
       }
       const parsed = RunSharePublishedSchema.safeParse(await readJson(response));
+      if (!parsed.success) throw new GrowthPlatformError('invalid_response');
+      return parsed.data;
+    },
+    async listRunShares(signal) {
+      const parsed = RunShareLinksSchema.safeParse(await getJson('run-shares', signal, MAX_RUN_SHARE_LIST_BYTES));
       if (!parsed.success) throw new GrowthPlatformError('invalid_response');
       return parsed.data;
     },

@@ -39,4 +39,21 @@ describe('growth platform client', () => {
       .rejects.toThrow();
     expect(pulled).toBeLessThan(10);
   });
+
+  it('can read the external-link inventory at capacity and forwards cancellation to the selected runtime call', async () => {
+    const links = Array.from({ length: 50 }, (_, index) => ({
+      kind: 'run_page', id: 'task-' + String(index).padStart(10, '0'), title: '論'.repeat(120),
+      access: 'Anyone with the link', expiresAt: null, views: 7,
+    }));
+    const body = JSON.stringify({ links });
+    expect(Buffer.byteLength(body)).toBeGreaterThan(16 * 1024);
+    const fetchImpl = vi.fn(async (_url: URL | string, _init?: RequestInit) => new Response(body)) as unknown as typeof fetch;
+    const client = loadGrowthPlatformClient({ ...env, MATRIX_RUNTIME_SLOT: 'second' }, fetchImpl)!;
+    const abort = new AbortController();
+    expect(await client.listRunShares!(abort.signal)).toEqual({ links });
+    const [url, init] = vi.mocked(fetchImpl).mock.calls[0]!;
+    expect(String(url)).toBe('https://platform.internal.test/internal/growth/runtimes/ava/run-shares?runtimeSlot=second');
+    abort.abort();
+    expect(init?.signal?.aborted).toBe(true);
+  });
 });

@@ -90,6 +90,28 @@ describe('run share pages', () => {
     expect((await a.request(`/public/run-shares/${id}`)).status).toBe(404);
   });
 
+  it('lists only active public links owned by the authenticated runtime, without the snapshot body', async () => {
+    const a = app();
+    const published = await publish(a, { snapshot: SNAPSHOT, showName: true });
+    expect(published.status).toBe(201);
+    const { id } = await published.json();
+    expect((await storeRunShare(db, { clerkUserId: 'user_other', snapshot: SNAPSHOT, showName: false, bylineName: null, at: T0 })).kind).toBe('stored');
+    await db.executor.updateTable('growth_run_shares').set({ view_count: 7 }).where('id', '=', id).execute();
+
+    const path = '/internal/growth/runtimes/ava/run-shares';
+    const headers = { authorization: bearer };
+    const listed = await a.request(path, { headers });
+    expect(listed.status).toBe(200);
+    expect(listed.headers.get('Cache-Control')).toBe('no-store');
+    expect(await listed.json()).toEqual({ links: [{
+      kind: 'run_page', id, title: SNAPSHOT.title, access: 'Anyone with the link', expiresAt: null, views: 7,
+    }] });
+    expect((await a.request(path)).status).toBe(401);
+
+    expect((await a.request(`${path}/${id}`, { method: 'DELETE', headers })).status).toBe(204);
+    expect(await (await a.request(path, { headers })).json()).toEqual({ links: [] });
+  });
+
   it('refuses a store without the runtime bearer, and an invalid snapshot', async () => {
     const a = app();
     expect((await publish(a, { snapshot: SNAPSHOT, showName: false }, 'Bearer nope')).status).toBe(401);

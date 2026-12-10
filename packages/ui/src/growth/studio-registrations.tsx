@@ -1,7 +1,9 @@
 "use client";
 
 import { useState, useSyncExternalStore } from "react";
+import type { MatrixClient } from "@matrix-os/client";
 import { registerShellBanner, registerStudioCommand } from "../studio/registry/index.js";
+import { registerShareLinkSource } from "../share/share-link-sources.js";
 import { useActivationCelebration } from "./ActivationCelebration.js";
 import { useFirstAgentCard } from "./FirstAgentCard.js";
 import { useCreditNotices } from "./CreditNotices.js";
@@ -19,7 +21,10 @@ const MAX_LISTENERS = 16;
  * - 81.4 first-agent card: overlays its corner while eligible.
  * - ⌘K "Start an agent": reopens a dismissed first-agent card (R-FR-4).
  */
-export function registerGrowthStudioSurfaces(gatewayGrowth = createGatewayGrowthClient()): () => void {
+export function registerGrowthStudioSurfaces(
+  gatewayGrowth = createGatewayGrowthClient(),
+  runLinks?: MatrixClient["growth"]["runShares"],
+): () => void {
   // The ⌘K reopen bumps this; the card re-reads its state. One number, bounded listeners.
   let firstRunRefresh = 0;
   const refreshListeners = new Set<() => void>();
@@ -78,5 +83,15 @@ export function registerGrowthStudioSurfaces(gatewayGrowth = createGatewayGrowth
       },
     }),
   ];
+  if (runLinks) {
+    unregister.push(registerShareLinkSource({
+      id: "growth-run-pages",
+      kind: "run_page",
+      label: "Run pages",
+      flag: "studio_v2_growth",
+      list: ({ signal }) => runLinks.list({}, { signal }),
+      async revoke(id) { await runLinks.revoke({ id }); },
+    }));
+  }
   return () => { for (const off of unregister) off(); };
 }
