@@ -174,7 +174,8 @@ export const SlackBridgeApprovalRequestSchema = z.object({
   decision: z.enum(["approve", "decline"]),
   clientRequestId: z.string().regex(/^req_[A-Za-z0-9_-]{1,128}$/),
 }).strict();
-export const SlackBridgeApprovalResultSchema = z.object({ decided: z.enum(["applied", "already_decided"]) }).strict();
+export type SlackBridgeApprovalRequest = z.infer<typeof SlackBridgeApprovalRequestSchema>;
+export const SlackBridgeApprovalResultSchema = z.object({ decided: z.enum(["applied", "already_decided", "open_chat"]) }).strict();
 
 /** R-S10 (Figma 42.3): one row per channel the bot is in. Only ids are stored; names are cached in memory. */
 export const SlackChannelIdParamSchema = z.object({ teamId: z.string().regex(/^T[A-Z0-9]{2,63}$/), channelId: z.string().regex(/^[CG][A-Z0-9]{2,63}$/) }).strict();

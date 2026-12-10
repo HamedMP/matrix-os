@@ -346,6 +346,27 @@ describe("Requester-only approvals (R-S5, R-X3)", () => {
   });
 
   // Codex P1-4. Fault: a decision acknowledged with 200 and then lost when the process restarts.
+  it.each(["applied", "open_chat"] as const)("recovers a predecessor approval using its canonical status (%s)", async outcome => {
+    await postPrompt();
+    await sql`UPDATE slack_interaction_prompts SET state='deciding', decision='approve',
+      lease_until=${clock}, allowed_decisions=NULL`.execute(db);
+    relay.mockResolvedValue(outcome);
+    if (outcome === "open_chat") api.postEphemeral.mockRejectedValueOnce(new Error("Slack unavailable"));
+    const restarted = worker();
+    try {
+      await restarted.recoverInteractions();
+      expect(relay).toHaveBeenLastCalledWith(expect.objectContaining({ decision: "approve", lookupOnly: true }));
+      if (outcome === "open_chat") {
+        expect((await prompts())[0]?.state).toBe("deciding");
+        expect(api.updateMessage).not.toHaveBeenCalledWith(expect.objectContaining({ text: "Review this approval in Matrix." }));
+        clock = new Date(clock.getTime() + 31_000);
+        await restarted.recoverInteractions();
+        expect(api.postEphemeral).toHaveBeenCalledWith(expect.objectContaining({ userId: "U123", text: expect.stringContaining("/open?chat=") }));
+      }
+      expect((await prompts())[0]?.state).toBe("decided");
+    } finally { await restarted.shutdown(); }
+  });
+
   it("relays a claimed decision after a restart, exactly once", async () => {
     const actionId = await postPrompt();
     let finish!: (value: "applied") => void;

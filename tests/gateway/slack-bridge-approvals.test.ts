@@ -13,10 +13,10 @@ const decision = { ownerId: "user_owner", chatId: "chat_1", runId: "run_1", appr
 function app(decideApproval = vi.fn(async () => "applied" as const)) {
   return { decideApproval, routes: createSlackBridgeRoutes({ ownerId: "user_owner", token, authority: { authorize: vi.fn() } as never, receive: vi.fn(), decideApproval }) };
 }
-async function post(routes: ReturnType<typeof app>["routes"], body: unknown, sign = true) {
+async function post(routes: ReturnType<typeof app>["routes"], body: unknown, sign = true, path = "/api/internal/slack/approvals") {
   const raw = JSON.stringify(body);
-  const headers = sign ? await signSlackBridgeRequest({ token, path: "/api/internal/slack/approvals", body: raw }) : {};
-  return routes.request("/api/internal/slack/approvals", { method: "POST", body: raw, headers: { "content-type": "application/json", ...headers } });
+  const headers = sign ? await signSlackBridgeRequest({ token, path, body: raw }) : {};
+  return routes.request(path, { method: "POST", body: raw, headers: { "content-type": "application/json", ...headers } });
 }
 
 describe("Slack bridge approvals", () => {
@@ -41,6 +41,24 @@ describe("Slack bridge approvals", () => {
       if (result) expect(await response.json()).toEqual({ decided: result });
     } finally { await runtime.close(); }
   });
+
+  it.each([["approve", "applied"], ["decline", "already_decided"], [null, "open_chat"]])(
+    "reads a predecessor approval outcome without applying the recovered choice (%s)", async (canonical, result) => {
+      const routes = new Hono();
+      const getApprovalOutcome = vi.fn().mockResolvedValue(canonical ? { decision: canonical } : null);
+      const submitApproval = vi.fn(), getPendingApproval = vi.fn();
+      const runtime = await startOwnerSlack({ app: routes, ownerId: decision.ownerId, token, collaboration: null,
+        bots: undefined, repository: { getApprovalOutcome, getPendingApproval } as never, orchestrator: { submitApproval } as never,
+        executionRoots: null });
+      try {
+        const response = await post(routes, decision, true, "/api/internal/slack/approval-status");
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ decided: result });
+        expect(submitApproval).not.toHaveBeenCalled();
+        expect(getPendingApproval).not.toHaveBeenCalled();
+      } finally { await runtime.close(); }
+    },
+  );
 
   it("applies a signed decision for this owner", async () => {
     const { routes, decideApproval } = app();

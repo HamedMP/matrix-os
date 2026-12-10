@@ -17,6 +17,7 @@ export function registerOwnerSlack(options:{
   personal?:SlackInboxTransport;company?:SlackInboxTransport;brainRoutes?:Hono;
   closeCompany?:()=>Promise<void>;
   now?:()=>Date;startDrain?:boolean;
+  readApprovalOutcome?:Parameters<typeof createSlackBridgeRoutes>[0]["readApprovalOutcome"];
   decideApproval?:Parameters<typeof createSlackBridgeRoutes>[0]["decideApproval"];
 }) {
   let stopping=false;
@@ -26,6 +27,7 @@ export function registerOwnerSlack(options:{
   const unavailable=new Hono();unavailable.all("*",c=>c.json({error:"Slack unavailable"},503));
   if(options.token && /^[a-f0-9]{64}$/.test(options.token)) {
     options.app.route("/",createSlackBridgeRoutes({ownerId:options.ownerId,token:options.token,scopedEventToken:options.scopedEventToken,authority:options.authority,now:options.now,
+      ...(options.readApprovalOutcome?{readApprovalOutcome:async input=>{if(stopping)throw new Error("SlackServiceUnavailable");return options.readApprovalOutcome!(input);}}:{}),
       ...(options.decideApproval?{decideApproval:async input=>{if(stopping)throw new Error("SlackServiceUnavailable");return options.decideApproval!(input);}}:{}),
       authorizePublication:async input=>{
         if(stopping || !authorizePublication)return false;
@@ -55,6 +57,7 @@ export function registerOwnerSlack(options:{
   }};
 }
 
+import type { SlackBridgeApprovalRequest } from "@matrix-os/contracts";
 import type {Kysely} from "kysely";
 import type {ChatRepository} from "../chat/repository.js";
 import type {CanonicalChatOrchestrator} from "../chat/orchestrator.js";
@@ -109,17 +112,17 @@ export async function startOwnerSlack(options:{app:Hono;ownerId?:string;token?:s
     }
   }
   const { orchestrator, repository } = options;
-  const decideApproval = orchestrator && repository ? async (input: {
-    ownerId: string; chatId: string; runId: string; approvalId: string; decision: "approve" | "decline"; clientRequestId: string;
-  }): Promise<"applied" | "already_decided" | "open_chat"> => {
+  const canonicalOutcome = async (input: SlackBridgeApprovalRequest) => {
+    if (!repository) throw new Error("SlackApprovalUnavailable");
+    const outcome = await repository.getApprovalOutcome({ type: "personal", ownerId: input.ownerId }, input.chatId, input.runId, input.approvalId);
+    if (!outcome) return null;
+    return outcome.reason !== "expired" && outcome.decision === input.decision ? "applied" as const : "already_decided" as const;
+  };
+  const readApprovalOutcome = repository ? async (input: SlackBridgeApprovalRequest) => await canonicalOutcome(input) ?? "open_chat" as const : undefined;
+  const decideApproval = orchestrator && repository ? async (input: SlackBridgeApprovalRequest): Promise<"applied" | "already_decided" | "open_chat"> => {
     const owner = { type: "personal" as const, ownerId: input.ownerId };
     const { chatId, runId, approvalId, clientRequestId, decision } = input;
-    const resolved = async () => {
-      const outcome = await repository.getApprovalOutcome(owner, chatId, runId, approvalId);
-      if (!outcome) return null;
-      return outcome.reason !== "expired" && outcome.decision === decision ? "applied" as const : "already_decided" as const;
-    };
-    const previous = await resolved();
+    const previous = await canonicalOutcome(input);
     if (previous) return previous;
     const pending = await repository.getPendingApproval(owner, { chatId, runId, approvalId });
     if (!pending || !slackPersonalApprovalChoices(pending).includes(decision)) return "open_chat";
@@ -128,12 +131,12 @@ export async function startOwnerSlack(options:{app:Hono;ownerId?:string;token?:s
       return "applied";
     } catch (error: unknown) {
       // The writer can commit before the relay receives its response.
-      const committed = await resolved();
+      const committed = await canonicalOutcome(input);
       if (committed) return committed;
       if (error instanceof CanonicalChatOrchestrationError && error.status === 409) return "open_chat";
       throw error;
     }
   } : undefined;
   return registerOwnerSlack({app:options.app,ownerId,token:options.token,scopedEventToken,authority,personal,company:company?.service,
-    closeCompany:company?.close,brainRoutes:company?.routes,decideApproval});
+    closeCompany:company?.close,brainRoutes:company?.routes,decideApproval,readApprovalOutcome});
 }

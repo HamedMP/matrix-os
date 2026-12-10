@@ -4,7 +4,7 @@ import { SlackHomeAuthorityRevoked, SlackHomeRequestUnsent } from "./slack/types
 export interface SlackHome { ownerId:string;origin:string;token:string }
 export function createSlackHomeTransport(options:{fetchImpl?:typeof fetch}={}) {
   const fetchImpl=options.fetchImpl??fetch;
-  return async(home:SlackHome,operation:"events"|"scoped-events"|"scoped-ready"|"authorize"|"approvals",payload:unknown,signal?:AbortSignal,verifyAuthority?:()=>Promise<boolean>):Promise<{accepted?:boolean;allowed?:boolean;decided?:"applied"|"already_decided"|"open_chat"}>=>{
+  return async(home:SlackHome,operation:"events"|"scoped-events"|"scoped-ready"|"authorize"|"approvals"|"approval-status",payload:unknown,signal?:AbortSignal,verifyAuthority?:()=>Promise<boolean>):Promise<{accepted?:boolean;allowed?:boolean;decided?:"applied"|"already_decided"|"open_chat"}>=>{
     // The origin is resolved exclusively from the platform's reviewed machine registry.
     const origin=new URL(home.origin);
     if(origin.protocol!=="https:" || origin.pathname!=="/" || origin.username || origin.password || origin.search || origin.hash) throw new Error("Slack home unavailable");
@@ -29,7 +29,7 @@ export function createSlackHomeTransport(options:{fetchImpl?:typeof fetch}={}) {
     catch(error:unknown) {if(!(error instanceof SyntaxError))console.warn("[slack-home] invalid reply",error instanceof Error?error.name:"UnknownError");throw new Error("Slack home unavailable");}
     if(!value || typeof value!=="object" || ((operation==="events" || operation==="scoped-events") && (!("accepted" in value) || value.accepted!==true))
       || ((operation==="authorize" || operation==="scoped-ready") && (!("allowed" in value) || typeof value.allowed!=="boolean"))
-      || (operation==="approvals" && (!("decided" in value) || (value.decided!=="applied" && value.decided!=="already_decided" && value.decided!=="open_chat")))) throw new Error("Slack home unavailable");
+      || ((operation==="approvals" || operation==="approval-status") && (!("decided" in value) || (value.decided!=="applied" && value.decided!=="already_decided" && value.decided!=="open_chat")))) throw new Error("Slack home unavailable");
     return value;
   };
 }

@@ -6,10 +6,12 @@ import { SlackBridgeEnvelopeSchema, SlackBridgeAuthorizationSchema, verifySlackB
 import { CollaborationAuthorizationError, type CollaborationAuthority } from "../collaboration/authority.js";
 import { SlackBridgeApprovalRequestSchema } from "@matrix-os/contracts";
 
+type ApprovalOperation = (input: z.infer<typeof SlackBridgeApprovalRequestSchema>) => Promise<"applied"|"already_decided"|"open_chat">;
+
 export function createSlackBridgeRoutes(options:{ownerId:string;token:string;scopedEventToken?:string;authority:Pick<CollaborationAuthority,"authorize">;
   receive(envelope:SlackBridgeEnvelope):Promise<unknown>;authorizePublication?(input:SlackPublicationIdentity):Promise<boolean>;now?:()=>Date;
   /** Spec 2795 R-S5/R-X3: a requester's Slack button decision, applied through the canonical Chat approval writer. */
-  decideApproval?(input:z.infer<typeof SlackBridgeApprovalRequestSchema>):Promise<"applied"|"already_decided"|"open_chat">}) {
+  readApprovalOutcome?: ApprovalOperation; decideApproval?: ApprovalOperation}) {
   const app=new Hono();
   app.onError((error,c)=>{
     if(error instanceof z.ZodError || error instanceof SyntaxError) return c.json({error:"Invalid request"},400);
@@ -38,6 +40,11 @@ export function createSlackBridgeRoutes(options:{ownerId:string;token:string;sco
     // The service verifies fresh collaboration authority and durably commits before acknowledging.
     await options.receive(envelope);
     return c.json({accepted:true},202);
+  });
+  app.post("/api/internal/slack/approval-status", async c => {
+    const request = SlackBridgeApprovalRequestSchema.parse(await c.req.json());
+    if (request.ownerId !== options.ownerId || !options.readApprovalOutcome) return c.json({error:"Forbidden"},403);
+    return c.json({decided: await options.readApprovalOutcome(request)});
   });
   app.post("/api/internal/slack/approvals",async c=>{
     const request=SlackBridgeApprovalRequestSchema.parse(await c.req.json());

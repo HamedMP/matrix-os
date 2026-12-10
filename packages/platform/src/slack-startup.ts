@@ -77,14 +77,14 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
         ...(binding?.approvedOutput?{channelScopeId:binding.scopeId,companyPublicationApproved:true}:{}),event},signal,verifyAuthority);
       return {ownerId:home.ownerId};
     },
-    relayDecision:async({appId,teamId,eventId,ownerId,chatId,runId,approvalId,decision,destination,signal,verifyAuthority})=>{
+    relayDecision:async({lookupOnly,appId,teamId,eventId,ownerId,chatId,runId,approvalId,decision,destination,signal,verifyAuthority})=>{
       // Opt-in decisions belong to route 3 (B4); only canonical Chat approvals relay today.
       if(decision!=="approve" && decision!=="decline") throw new Error("Slack decision unavailable");
       const home=await homeFor(destination.actorId,destination.scopeId??undefined,destination.organizationId);
       // The decision goes only to the computer the request was pinned to, for the owner the prompt was made for.
       if(destination.ownerId!==ownerId || home.ownerId!==ownerId || home.runtimeId!==destination.runtimeId) throw new Error("Slack destination changed");
       const clientRequestId=`req_slack_${createHash("sha256").update(`${appId}:${teamId}:${eventId}:${approvalId}`).digest("hex").slice(0,48)}`;
-      const result=await rpc(home,"approvals",{ownerId,chatId,runId,approvalId,decision,clientRequestId},signal,verifyAuthority);
+      const result=await rpc(home,lookupOnly ? "approval-status" : "approvals",{ownerId,chatId,runId,approvalId,decision,clientRequestId},signal,verifyAuthority);
       if (!result.decided) throw new Error("Slack decision unavailable");
       return result.decided;
     },
