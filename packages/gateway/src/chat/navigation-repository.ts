@@ -3,8 +3,8 @@ import { incomingChatMessagePredicate } from "./records.js";
 import { chatImportHarnessSql, chatImportSource } from "./import-source.js";
 import { CanonicalChatNavigationItemSchema, CanonicalChatNavigationQuerySchema,
   CanonicalChatNavigationPageQuerySchema, CanonicalChatNavigationPageResponseSchema,
-  CanonicalChatNavigationResponseSchema, CanonicalOwnerScopeSchema,
-  type CanonicalChatNavigationQuery, type CanonicalChatNavigationResponse,
+  CanonicalChatNavigationResponseSchema, CanonicalOwnerScopeSchema, CanonicalChatSafeErrorSchema, chatNavigationFailureSummary,
+  type CanonicalChatNavigationFailure, type CanonicalChatNavigationQuery, type CanonicalChatNavigationResponse,
   type CanonicalChatNavigationPageQuery, type CanonicalChatNavigationPageResponse } from "@matrix-os/contracts";
 import { sql, type Kysely, type Selectable } from "kysely";
 import { z } from "zod/v4";
@@ -20,8 +20,15 @@ type NavigationRow = Pick<Selectable<ChatsTable>, "id" | "title" | "title_versio
   marked_unread: boolean | null; read_state_version: number | null; attention_acknowledged_at: Date | string | null;
   incoming_seq: number | null; run_id: string | null; turn_id: string | null; run_status: string | null;
   completion_run_id: string | null; completed_at: Date | string | null; last_reply_at: Date | string | null;
+  failed: boolean; failure_code: string | null; failure_detail: string | null;
   bot_id: string | null; truncated: boolean;
 };
+
+/** A stored run error as fixed app copy: unknown codes are generic, and the stored message is only ever matched. */
+function navigationFailure(storedCode: string | null, storedDetail: string | null): CanonicalChatNavigationFailure {
+  const code = CanonicalChatSafeErrorSchema.shape.code.safeParse(storedCode).data ?? "run_failed";
+  return { code, summary: chatNavigationFailureSummary(code, storedCode === code ? storedDetail : undefined) };
+}
 
 export interface ChatNavigationReader {
   list(owner: ChatOwner, input: CanonicalChatNavigationQuery, ids?: readonly string[]): Promise<CanonicalChatNavigationResponse>;
@@ -83,6 +90,20 @@ export function createChatNavigationRepository(db: Kysely<ChatDatabase>): ChatNa
           SELECT e.chat_id,e.occurred_at AS at FROM chat_run_events e JOIN active a ON a.id=e.run_id AND a.chat_id=e.chat_id
           WHERE e.event->>'type' IN ('approval.requested','input.requested')
         ) o GROUP BY o.chat_id
+      ), latest AS (
+        SELECT DISTINCT ON (r.chat_id) r.chat_id,r.id,r.status
+        FROM chat_runs r JOIN page p ON p.id=r.chat_id
+        ORDER BY r.chat_id,r.created_at DESC,r.id DESC
+      ), failure AS (
+        -- The newest run's failure (Inbox failure subline): only when that run failed, so a later completed, stopped or
+        -- working run clears it. Its last run.error gives the bounded code and the detail the reviewed-copy mapper
+        -- matches; neither is sent as is. One run per chat on the (run_id, run_seq) index.
+        SELECT l.chat_id,err.code,err.detail FROM latest l LEFT JOIN LATERAL (
+          SELECT e.event->'error'->>'code' AS code,e.event->'error'->>'safeMessage' AS detail FROM chat_run_events e
+          WHERE e.run_id=l.id AND e.chat_id=l.chat_id AND e.event->>'type'='run.error'
+          ORDER BY e.run_seq DESC NULLS LAST,e.occurred_at DESC,e.id DESC LIMIT 1
+        ) err ON true
+        WHERE l.status='failed'
       ), incoming AS (
         SELECT m.chat_id,MAX(m.seq) AS seq FROM chat_messages m JOIN page p ON p.id=m.chat_id
         WHERE ${incomingChatMessagePredicate("m")} GROUP BY m.chat_id
@@ -93,11 +114,12 @@ export function createChatNavigationRepository(db: Kysely<ChatDatabase>): ChatNa
       )
       SELECT p.*,${chatImportHarnessSql(owner, sql.ref<string>("p.id"))} AS import_harness,s.read_through_seq,s.pinned,s.muted,s.marked_unread,s.read_state_version,s.attention_acknowledged_at,
         incoming.seq AS incoming_seq,active.id AS run_id,active.turn_id,active.status AS run_status,
-        completed.id AS completion_run_id,completed.completed_at,replied.at AS last_reply_at,bindings.bot_id,
+        completed.id AS completion_run_id,completed.completed_at,replied.at AS last_reply_at,
+        failure.chat_id IS NOT NULL AS failed,failure.code AS failure_code,failure.detail AS failure_detail,bindings.bot_id,
         (SELECT COUNT(*) FROM selected) > ${input.limit} AS truncated
       FROM page p LEFT JOIN chat_user_state s ON s.chat_id=p.id AND s.principal_id=${owner.ownerId}
       LEFT JOIN active ON active.chat_id=p.id LEFT JOIN completed ON completed.chat_id=p.id
-      LEFT JOIN replied ON replied.chat_id=p.id LEFT JOIN incoming ON incoming.chat_id=p.id LEFT JOIN bindings ON bindings.chat_id=p.id
+      LEFT JOIN replied ON replied.chat_id=p.id LEFT JOIN failure ON failure.chat_id=p.id LEFT JOIN incoming ON incoming.chat_id=p.id LEFT JOIN bindings ON bindings.chat_id=p.id
       ORDER BY p.activity_at DESC,p.id ASC
     `.execute(db);
     const items = result.rows.map(row => {
@@ -125,6 +147,7 @@ export function createChatNavigationRepository(db: Kysely<ChatDatabase>): ChatNa
         ...(row.run_id ? { activeRun: { runId: row.run_id, turnId: row.turn_id, status: row.run_status } } : {}),
         ...(completion ? { latestSuccessfulCompletion: completion } : {}),
         lastReplyAt: asIso(row.last_reply_at) ?? null,
+        lastFailure: row.failed ? navigationFailure(row.failure_code, row.failure_detail) : null,
         readState, classification: row.bot_id ? { kind: "bot", agentId: row.bot_id } : { kind: "ordinary" },
         persistence: row.collaboration === null ? "personal" : "membership",
       });

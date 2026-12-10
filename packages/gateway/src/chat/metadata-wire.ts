@@ -22,16 +22,42 @@ export function projectChatMetadata<T>(value: T, version: "0" | "1"): T {
   return project(value, 0) as T;
 }
 
+function omitNavigationItemField<T extends { items: readonly object[] }>(value: T, field: string): T {
+  return { ...value, items: value.items.map(item => {
+    if (!(field in item)) return item;
+    const { [field]: _omitted, ...rest } = item as Record<string, unknown>;
+    return rest;
+  }) };
+}
+
 export const ChatLastReplyVersionSchema = z.enum(["0", "1"]).default("0");
 
 /** The agent's last reply time on navigation items is opt-in (`X-Matrix-Chat-Last-Reply: 1`): released clients parse strictly. */
 export function projectChatLastReply<T extends { items: readonly object[] }>(value: T, version: "0" | "1"): T {
-  if (version === "1") return value;
-  return { ...value, items: value.items.map(item => {
-    if (!("lastReplyAt" in item)) return item;
-    const { lastReplyAt: _lastReplyAt, ...rest } = item as Record<string, unknown>;
-    return rest;
-  }) };
+  return version === "1" ? value : omitNavigationItemField(value, "lastReplyAt");
+}
+
+export const ChatLastFailureVersionSchema = z.enum(["0", "1"]).default("0");
+
+/**
+ * The latest run's failure on navigation items is opt-in (`X-Matrix-Chat-Failure: 1`), separately from the reply time:
+ * clients built for the reply time parse strictly too.
+ */
+export function projectChatLastFailure<T extends { items: readonly object[] }>(value: T, version: "0" | "1"): T {
+  return version === "1" ? value : omitNavigationItemField(value, "lastFailure");
+}
+
+export type ChatNavigationWireVersions = { lastReply: "0" | "1"; lastFailure: "0" | "1" };
+
+/** The navigation routes' item opt-ins; undefined when a header has a value other than "0" or "1". */
+export function chatNavigationWireVersions(header: (name: string) => string | undefined): ChatNavigationWireVersions | undefined {
+  const lastReply = ChatLastReplyVersionSchema.safeParse(header("x-matrix-chat-last-reply"));
+  const lastFailure = ChatLastFailureVersionSchema.safeParse(header("x-matrix-chat-failure"));
+  return lastReply.success && lastFailure.success ? { lastReply: lastReply.data, lastFailure: lastFailure.data } : undefined;
+}
+
+export function projectChatNavigationWire<T extends { items: readonly object[] }>(value: T, versions: ChatNavigationWireVersions): T {
+  return projectChatLastFailure(projectChatLastReply(value, versions.lastReply), versions.lastFailure);
 }
 
 export const ChatImportSourceVersionSchema = z.enum(["0", "1"]).default("0");
