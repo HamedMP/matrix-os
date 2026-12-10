@@ -18,6 +18,7 @@ export default function ShellBrain({ active }: { active?: boolean }) {
   const isFlagOn = useShellFlagLookup();
   return (
     <BrainSurface client={client} computerName="this computer" onOpenApp={openApp} openCaptureKey={captureKey}
+      companySampleAvailable={active !== undefined && isFlagOn("brain_company")}
       studioActive={active} memoryAvailable={active !== undefined && isFlagOn("studio_v2_chat")} />
   );
 }
