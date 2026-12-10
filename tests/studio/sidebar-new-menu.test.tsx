@@ -93,4 +93,16 @@ describe("sidebar computer New… menu", () => {
     expect(scopedGit).toHaveBeenCalledOnce();
     expect(unscopedGit).not.toHaveBeenCalled();
   });
+
+  it("keeps the original terminal chooser when a handler is inherited from the prototype", () => {
+    const globalChooser = vi.fn(() => <div>New terminal on the selected computer</div>);
+    const unscoped = vi.fn();
+    const inherited = vi.fn();
+    const menu = base(unscoped, vi.fn());
+    menu[0]!.items[1]!.panel = globalChooser;
+    const overrides: Record<string, () => void> = Object.create({ "new-terminal": inherited });
+    const item = scopeNewMenu(menu, overrides)[0]!.items[1]!;
+    expect(item.panel).toBe(globalChooser);
+    expect(item.onSelect).toBe(unscoped);
+  });
 });
