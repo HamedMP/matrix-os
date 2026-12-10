@@ -45,6 +45,8 @@ export function ComputeOnboardingFlow({ client, initial = "add", showCrumbs = tr
   const latestOnComputers = useRef(onComputers);
   useEffect(() => { latestOnComputers.current = onComputers; });
   useEffect(() => { if (redirect) latestOnComputers.current?.(); }, [redirect]);
+  // Render nothing while the host moves to the list, so the Add step never flashes.
+  if (redirect) return null;
 
   if (view.step === "pair") {
     return <PairingPanel key={view.pending.userCode + view.pending.fingerprint} client={client} pending={view.pending} crumbs={crumbs} embedded={embedded} loadImportHint={loadImportHint}

@@ -67,7 +67,10 @@ describe("Settings › Add a computer hands the computer list to Settings › Co
   it("sends an old 'computers' deep link to Settings › Computers", async () => {
     const onNavigate = vi.fn();
     render(<AddComputerSettingsPage context={{}} tab="computers" onNavigate={onNavigate} />);
+    // Nothing of the Add step flashes while it hands over (t1rq).
+    expect(screen.queryByRole("heading", { name: "Add a computer" })).toBeNull();
     await waitFor(() => expect(onNavigate).toHaveBeenCalledExactlyOnceWith("runtime"));
+    expect(screen.queryByRole("heading", { name: "Add a computer" })).toBeNull();
   });
 
   it("names its later steps under Add a computer, as the Settings header does", async () => {
