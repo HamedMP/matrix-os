@@ -35,7 +35,7 @@ export interface BrainPendingDelete {
   undoUntil: string;
 }
 
-export type BrainView = "note" | "search" | "daily" | "ask" | "graph" | "privacy";
+export type BrainView = "note" | "search" | "daily" | "ask" | "graph" | "privacy" | import("./company/sample-workspace.js").CompanyPage;
 
 export interface BrainState {
   status: BrainStatus | null;
@@ -195,7 +195,7 @@ export class BrainStore {
     this.scheduleIndexRefresh();
   }
 
-  showView(view: "note" | "search" | "graph" | "privacy"): void {
+  showView(view: Exclude<BrainView, "daily" | "ask">): void {
     if (this.state.view !== view) this.set({ view });
   }
 

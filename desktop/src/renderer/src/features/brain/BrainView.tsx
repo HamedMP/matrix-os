@@ -25,6 +25,7 @@ export default function BrainView(props: Partial<TabSurfaceProps>) {
   if (!client) return null;
   return (
     <BrainSurface client={client} computerName={slot === "primary" ? "Main computer" : slot}
+      companySampleAvailable={props.active !== undefined && isFlagOn("brain_company")}
       openCaptureKey={shortcutCapture ?? captureKeyFor(props)} onOpenApp={openApp}
       studioActive={props.active} memoryAvailable={isFlagOn("studio_v2_chat")} />
   );
