@@ -27,10 +27,13 @@ const GROUPS = [
 
 function Group({ title, items, reply }: { title: string; items: readonly InboxItem[]; reply: boolean }) {
   const id = useId();
+  const count = items.length;
   return (
     <section className="growth-inbox-group" aria-labelledby={id}>
-      <h4 id={id}>{title}<span data-reply={reply} aria-hidden="true">{items.length}</span></h4>
-      {items.length === 0 ? <p>Nothing here</p> : (
+      <h4 id={id} aria-label={title + ", " + count + (count === 1 ? " email" : " emails")}>
+        {title}<span data-reply={reply} aria-hidden="true">{count}</span>
+      </h4>
+      {count === 0 ? <p>Nothing here</p> : (
         <ul>
           {items.map((item) => (
             <li key={item.threadRef}>

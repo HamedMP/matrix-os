@@ -38,12 +38,12 @@ describe("InboxSummaryCard (81.15)", () => {
     const capture = vi.fn();
     (globalThis as { posthog?: unknown }).posthog = { capture };
     render(<InboxSummaryCard summary={summary()} onDraftReplies={onDraftReplies} onMorningRoutine={onMorningRoutine}/>);
-    const needs = screen.getByRole("region", { name: "Needs a reply" });
+    const needs = screen.getByRole("region", { name: "Needs a reply, 2 emails" });
     expect(needs.closest(".ph-no-capture")).toContainElement(needs);
     expect(within(needs).getByText("2")).toBeVisible();
     expect(within(needs).getAllByRole("listitem")).toHaveLength(2);
-    expect(within(screen.getByRole("region", { name: "Waiting on others" })).getAllByRole("listitem")).toHaveLength(1);
-    expect(within(screen.getByRole("region", { name: "FYI" })).getByText("Nothing here")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Waiting on others, 1 email" })).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(screen.getByRole("region", { name: "FYI, 0 emails" })).getByText("Nothing here")).toBeInTheDocument();
     expect(screen.getByText("14 newsletters")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Draft replies" }));
     fireEvent.click(screen.getByRole("button", { name: "Make this a morning routine" }));
