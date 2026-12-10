@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import {
   ComputerIdentityKeySchema, ComputerIdentityListOutputSchema, ComputerIdentityNamedListOutputSchema, ComputerIdentityNamedRecordSchema,
   ComputerIdentityNamedSetOutputSchema, ComputerIdentityNameSchema, ComputerIdentitySetOutputSchema, ComputerNameThemeStateSchema,
-  computerDisplayName, DEFAULT_COMPUTER_NAME_THEME, MAX_COMPUTER_IDENTITIES, STUDIO_LOCAL_COMPUTER_ID,
+  computerDisplayName, DEFAULT_COMPUTER_NAME_THEME, MAX_COMPUTER_IDENTITIES, resolveComputerDisplayNames, STUDIO_LOCAL_COMPUTER_ID,
   type ComputerIdentityChoice, type ComputerIdentityNamedRecord, type ComputerIdentityNamedSetInput, type ComputerIdentitySetInput,
   type ComputerNameTheme, type ComputerNameThemeSetInput, type ComputerNameThemeState,
 } from "@matrix-os/contracts/studio";
@@ -120,8 +120,8 @@ const EMPTY: State = { entries: new Map(), editing: null, known: new Map(), name
 
 /**
  * Every known computer's display name for one snapshot (Hamed 16:2x): the owner's name, else the label when it means
- * something and is free, else a free word of the owner's theme stable per computer. Computers resolve in id order so
- * the same set always gets the same names; cached per snapshot.
+ * something and is free, else a free word of the owner's theme stable per computer (resolveComputerDisplayNames, the
+ * rule the CLI shares); cached per snapshot.
  */
 const resolvedNameCache = new WeakMap<State, Map<string, string>>();
 
@@ -159,18 +159,10 @@ function createComputerIdentityStore() {
   function resolvedNames(snapshot: State): Map<string, string> {
     const cached = resolvedNameCache.get(snapshot);
     if (cached) return cached;
-    const theme = themeOf(snapshot);
-    const ids = [...snapshot.known.keys()].sort();
-    const result = new Map<string, string>();
-    for (const id of ids) {
+    const result = resolveComputerDisplayNames([...snapshot.known].map(([id, deviceName]) => {
       const key = keyFor(id);
-      const own = key ? snapshot.entries.get(key)?.name : null;
-      if (own) result.set(id, own);
-    }
-    for (const id of ids) {
-      if (result.has(id)) continue;
-      result.set(id, computerDisplayName({ name: null, deviceName: snapshot.known.get(id)!, machineId: keyFor(id) ?? id, theme, taken: [...result.values()] }));
-    }
+      return { id, deviceName, machineId: key ?? id, name: key ? snapshot.entries.get(key)?.name : null };
+    }), themeOf(snapshot));
     resolvedNameCache.set(snapshot, result);
     return result;
   }

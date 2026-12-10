@@ -120,3 +120,30 @@ export function computerDisplayName(input: {
   const owned = input.name?.trim();
   return owned ? owned : defaultComputerName(input);
 }
+
+/**
+ * Every computer of one owner, named at once (the one rule for Studio, Settings and the CLI): owner names first, then
+ * meaningful device names, then theme words (each pass in id order, all names distinct, compared without case). A
+ * computer joining renames no other computer unless it wants the very name that computer shows.
+ */
+export function resolveComputerDisplayNames(
+  computers: readonly { id: string; name?: string | null; deviceName: string; machineId: string }[],
+  theme: ComputerNameTheme,
+): Map<string, string> {
+  const ordered = [...computers].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const result = new Map<string, string>();
+  const taken = new Set<string>();
+  const claim = (id: string, name: string) => { result.set(id, name); taken.add(name.trim().toLowerCase()); };
+  for (const c of ordered) {
+    const own = c.name?.trim();
+    if (own) claim(c.id, own);
+  }
+  for (const c of ordered) {
+    const device = cleaned(c.deviceName);
+    if (!result.has(c.id) && isMeaningfulDeviceName(device) && !taken.has(device.toLowerCase())) claim(c.id, device);
+  }
+  for (const c of ordered) {
+    if (!result.has(c.id)) claim(c.id, defaultComputerName({ deviceName: c.deviceName, machineId: c.machineId, theme, taken: [...taken] }));
+  }
+  return result;
+}

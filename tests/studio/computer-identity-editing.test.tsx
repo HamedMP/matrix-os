@@ -11,7 +11,7 @@ import {
   assignComputerIdentities, COMPUTER_ICONS, ComputerIdentityEditor, ComputerIdentityMarkButton, ComputerIdentityPicker, computerIdentityStore,
   ComputerTab, FIXTURE_COMPUTERS, registerStudioBuiltins, setComputerName, setComputerNameTheme, sidebarRowMenus, StudioSidebar, validateComputerName,
 } from "@matrix-os/ui/studio";
-import { COMPUTER_NAME_THEMES } from "@matrix-os/contracts/studio";
+import { COMPUTER_NAME_THEMES, defaultComputerName } from "@matrix-os/contracts/studio";
 import { ComputeNodeRow } from "../../packages/ui/src/compute-onboarding/ComputeNodeRows.js";
 
 // jsdom has no modal dialog API; the shared Dialog opens a native <dialog>.
@@ -388,6 +388,19 @@ describe("smart default names", () => {
     expect(bDefault).not.toBe("Bench");
     expect(bDefault).not.toBe(computerIdentityStore.nameOf("ssh:a", "kiki"));
     expect(bDefault).not.toBe(computerIdentityStore.nameOf("ssh:c", "localhost"));
+  });
+
+  it("keep a device someone named over a generic computer that sorts first, and rename nobody when one joins (t22n)", async () => {
+    const { client } = fakeClient();
+    computerIdentityStore.bind(() => client, {});
+    await act(async () => { await computerIdentityStore.refresh(); });
+    const wantsFern = Array.from({ length: 400 }, (_, i) => `node:${i}`)
+      .find((id) => defaultComputerName({ deviceName: "localhost", machineId: id, theme: "plants", taken: [] }) === "Fern")!;
+    computerIdentityStore.setKnown([{ id: wantsFern, name: "localhost" }, { id: "ssh:zz", name: "Fern" }, { id: "ssh:kiki", name: "kiki" }]);
+    expect(computerIdentityStore.nameOf("ssh:zz", "Fern")).toBe("Fern");
+    const before = [wantsFern, "ssh:zz", "ssh:kiki"].map((id) => computerIdentityStore.nameOf(id, "x"));
+    computerIdentityStore.setKnown([{ id: "computer:aaa", name: "studio-mac" }, { id: wantsFern, name: "localhost" }, { id: "ssh:zz", name: "Fern" }, { id: "ssh:kiki", name: "kiki" }]);
+    expect([wantsFern, "ssh:zz", "ssh:kiki"].map((id) => computerIdentityStore.nameOf(id, "x"))).toEqual(before);
   });
 
   it("follow the owner's theme, which saves against the revision read", async () => {
