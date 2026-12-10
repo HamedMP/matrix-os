@@ -102,3 +102,55 @@ describe.skipIf(process.platform !== "linux")("the switch and org answer right b
     expect(asked).toBe(2);
   });
 });
+
+/**
+ * Outcome: an app that was refused before it installed holds nothing on the computer: another
+ * app with the same name installs afterwards.
+ * Fault (ENG-764 Codex r12 P2-4): a first install with tables reserved its name on disk before
+ * the first switch-and-org answer. A refusal left the reservation, so a different listing with
+ * that name was a `conflict` for good, though the first app never installed and left no data.
+ */
+describe.skipIf(process.platform !== "linux")("a first install that is refused after it reserved its name", () => {
+  const OTHER = { listingId: "zzz999:garden", versionId: "33333333-2222-4333-8444-555555555555", version: "2.0.0", slug: "garden", name: "Garden", capabilities: [] };
+  const free = async () => false;
+  const otherListing = (namespaceExists: () => Promise<boolean> = free) => release(V1, { signed: OTHER as never, namespaceExists });
+
+  it.each([
+    ["before anything was written", {}],
+    ["at the last check, after its grant and record were written", { onProgress: (step: string) => { if (step === "grants") paused = true; } }],
+  ])("leaves the name free when installs were paused %s", async (_when, extra) => {
+    paused = Object.keys(extra).length === 0;
+    await expect(release(V1, { namespaceExists: free, ...extra })).rejects.toMatchObject({ code: "paused" });
+    expect(await names("data/store-reservations")).toEqual([]);
+
+    paused = false;
+    await otherListing();
+
+    expect(JSON.parse(await text("data/store-installs/garden.json"))).toMatchObject({ listingId: OTHER.listingId });
+  });
+
+  it("leaves the name free when the org refused the release", async () => {
+    await expect(release(V1, { namespaceExists: free, authorize: async () => { throw new StoreError("org_approval_required"); } })).rejects.toMatchObject({ code: "org_approval_required" });
+
+    expect(await names("data/store-reservations")).toEqual([]);
+  });
+
+  // The reservation is what lets this listing's own retry reuse data a failed attempt left. It
+  // goes only when the owner database says nothing is kept under the name.
+  it("keeps the name when the owner database holds data under it after the refusal", async () => {
+    let created = false;
+    paused = true;
+    await expect(release(V1, { namespaceExists: async () => created, authorize: async () => { created = true; throw new StoreError("paused"); } })).rejects.toMatchObject({ code: "paused" });
+
+    expect(await names("data/store-reservations")).toEqual(["garden.json"]);
+    await expect(otherListing(async () => true)).rejects.toMatchObject({ code: "conflict" });
+  });
+
+  it("keeps the name when the owner database cannot say", async () => {
+    let asks = 0;
+    paused = true;
+    await expect(release(V1, { namespaceExists: async () => { if ((asks += 1) > 1) throw new StoreError("unavailable"); return false; } })).rejects.toMatchObject({ code: "paused" });
+
+    expect(await names("data/store-reservations")).toEqual(["garden.json"]);
+  });
+});
