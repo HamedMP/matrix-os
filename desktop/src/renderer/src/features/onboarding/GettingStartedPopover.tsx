@@ -390,7 +390,7 @@ function GettingStartedPopoverContent() {
               </div>
             </div>
           </>}
-          {studioEnabled && <h3 className="px-3 pt-2 text-xs font-medium" style={{ color: colors.subtleText }}>More setup options</h3>}
+          {studioEnabled && <h3 className="px-3 pt-2 text-xs font-medium" style={{ color: colors.subtleText, fontFamily: "inherit" }}>More setup options</h3>}
           <div className="pb-1">
             {/* A link, not a step: building an app has no completion check. */}
             <button
