@@ -17,7 +17,8 @@ import { useCollaborationOrganization } from "@/lib/collaboration-organization-s
 import { useOwnerCollaborationParticipant } from "@/lib/owner-collaboration-participant";
 
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { AppPublicationPending, isPublicationPendingAnswer, useRetryWhilePublicationPending } from "./AppPublicationPending";
+import { AppPublicationPending } from "./AppPublicationPending";
+import { isPublicationPendingAnswer, useRetryWhilePublicationPending } from "./app-publication-pending";
 import { AppPageBlocked } from "./AppPageBlocked";
 import { useFileWatcher } from "@/hooks/useFileWatcher";
 import { useSocket } from "@/hooks/useSocket";
