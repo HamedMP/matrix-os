@@ -66,8 +66,8 @@ export function ReminderPanel({ item, next, timeZone, disabled, onReminder, gift
       {item.giftIdeas.length === 0 ? <p className="bp-muted">No ideas yet.</p> : (
         <ul className="bday-gifts">{item.giftIdeas.map((idea) => (
           <li key={idea}>
-            {idea}
-            {giftsAvailable && <button type="button" className="bp-btn bp-btn--quiet" aria-label={`Remove ${idea}`} disabled={disabled} onClick={() => onGiftChange({ kind: "remove", idea })}>×</button>}
+            <span>{idea.trim() ? idea : "Blank idea"}</span>
+            {giftsAvailable && <button type="button" className="bp-btn bp-btn--quiet" aria-label={`Remove ${idea.trim() ? idea : "blank idea"}`} disabled={disabled} onClick={() => onGiftChange({ kind: "remove", idea })}>×</button>}
           </li>
         ))}</ul>
       )}

@@ -166,6 +166,10 @@ export default function App() {
       return;
     }
     const next = change.kind === "add" ? [...current, change.idea] : current.filter(idea => idea !== change.idea);
+    if (new Set(next).size !== next.length || next.some(idea => !idea.trim())) {
+      setGiftError("This date has blank or duplicate gift ideas. Review the saved ideas before adding another.");
+      return;
+    }
     if (next.length > 20 || next.some(idea => idea.length > 200)) {
       setGiftError("A date can keep up to 20 gift ideas of 200 characters each.");
       return;
