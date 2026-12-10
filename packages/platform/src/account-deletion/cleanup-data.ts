@@ -8,6 +8,8 @@ import { ownerHandlesQuery } from './owner-handles.js';
 import type { PlatformDB } from '../db.js';
 import { eraseRetiredPreviewPairBindings } from './cleanup-preview-pairs.js';
 import { readUsageWaiverAudit } from '../ai-funded-usage-waiver-audit.js';
+import { erasePushDeviceOwnerData } from '../push-devices/repository.js';
+import { pushDevicesView } from '../push-devices/schema.js';
 
 export async function hasTable(db: PlatformDB, name: string): Promise<boolean> {
   const result = await sql<{ present: boolean }>`SELECT to_regclass(${name}) IS NOT NULL AS present`.execute(db.executor);
@@ -166,6 +168,8 @@ export async function eraseOwnerPlatformData(db: PlatformDB, owner: string,
     if (await hasTable(trx, 'slack_employee_links')) {
       await sql`DELETE FROM slack_employee_links WHERE actor_id = ${owner}`.execute(trx.executor);
     }
+    // Spec 652 C1: phone push registrations and their registration counter.
+    await erasePushDeviceOwnerData(pushDevicesView({ kysely: trx.executor }), owner);
     await trx.executor.deleteFrom('ai_funded_upstream_preference_audit')
       .where('owner_id', '=', owner).execute();
     await trx.executor.deleteFrom('ai_funded_upstream_preferences')

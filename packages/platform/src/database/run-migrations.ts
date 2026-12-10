@@ -17,6 +17,7 @@ import { migrateAiFundedPricing } from './funded-pricing-review-migration.js';
 import { FUNDED_PRICING_REVIEW_REVISION } from './funded-pricing-review-revision.js';
 import { migrateWhatsApp } from './migrations/whatsapp.js';
 import { WHATSAPP_SCHEMA_REVISION } from './whatsapp-migration-revision.js';
+import { migratePushDevices, PUSH_DEVICES_SCHEMA_REVISION } from '../push-devices/schema.js';
 
 export async function runPlatformStartupMigrations(db: Kysely<PlatformDatabase>): Promise<void> {
   await runPlatformMigration(db, migratePlatformSchema, {
@@ -53,5 +54,9 @@ export async function runPlatformStartupMigrations(db: Kysely<PlatformDatabase>)
   // Keep its core marker intact while independently ensuring our channel schema.
   await runPlatformMigration(db, migrateWhatsApp, {
     scope: 'whatsapp', revision: WHATSAPP_SCHEMA_REVISION, deadlockAttempts: 12,
+  });
+  // Spec 652 C1: phone push registry. Its own scope keeps the core generation unchanged.
+  await runPlatformMigration(db, migratePushDevices, {
+    scope: 'push-devices', revision: PUSH_DEVICES_SCHEMA_REVISION, deadlockAttempts: 12,
   });
 }
