@@ -60,16 +60,18 @@ function SimpleModeFooter() {
  * Schedules lights More, not Schedules).
  */
 export function useFollowTabRail(activeTabId: string | null, railId: string | null, select: (railId: string) => void, isRailShown?: (railId: string) => boolean, selectedId?: string): string | null {
-  const [skipped, setSkipped] = useState<{ railId: string; selectedId: string | undefined } | null>(null);
+  // The rail item selected when this tab activated; a later pick by the owner ends the skipped rail's claim.
+  const [activation, setActivation] = useState({ activeTabId, railId, selectedId });
+  if (activation.activeTabId !== activeTabId || activation.railId !== railId) setActivation({ activeTabId, railId, selectedId });
+  const offRail = Boolean(activeTabId && railId && isRailShown && !isRailShown(railId));
   useEffect(() => {
-    if (!activeTabId || !railId) { setSkipped(null); return; }
-    if (isRailShown && !isRailShown(railId)) { setSkipped({ railId, selectedId }); return; }
-    setSkipped(null);
+    if (!activeTabId || !railId || offRail) return;
     select(railId);
     // Only activation (tab id or its rail) re-selects; a new `select`/`isRailShown`/`selectedId` must not.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTabId, railId]);
-  return skipped && skipped.selectedId === selectedId ? skipped.railId : null;
+  const sameActivation = activation.activeTabId === activeTabId && activation.railId === railId;
+  return offRail && sameActivation && activation.selectedId === selectedId ? railId : null;
 }
 
 /** Renders a registered rail pane in the sidebar slot, isolated so a failing pane never blanks the shell. */
