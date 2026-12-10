@@ -39,18 +39,14 @@ export function PersonForm({ draft, onChange, onSubmit, onCancel }: FormProps) {
 
 interface DetailProps {
   person: Person;
-  people: readonly Person[];
+  hasOtherPeople: boolean;
   today: string;
-  mergeWith: string;
-  onMergeWith(id: string): void;
-  onMerge(): void;
   onEdit(): void;
   onDelete(): void;
 }
 
-/** The detail pane (Figma D2). Merging duplicates happens only through the explicit Merge action. */
-export function PersonDetail({ person, people, today, mergeWith, onMergeWith, onMerge, onEdit, onDelete }: DetailProps) {
-  const others = people.filter((p) => p.id !== person.id);
+/** The detail pane (Figma D2). Merge will need both rows checked and changed in one transaction. */
+export function PersonDetail({ person, hasOtherPeople, today, onEdit, onDelete }: DetailProps) {
   return (
     <div className="people-detail">
       <div className="people-detail__head">
@@ -68,15 +64,7 @@ export function PersonDetail({ person, people, today, mergeWith, onMergeWith, on
         <button type="button" className="bp-btn" onClick={onEdit}>Edit</button>
         <button type="button" className="bp-btn bp-btn--quiet" onClick={onDelete}>Delete</button>
       </div>
-      {others.length > 0 ? (
-        <div className="people-merge">
-          <label className="bp-field">Same person as…<select value={mergeWith} onChange={(e) => onMergeWith(e.target.value)}>
-            <option value="">Choose a duplicate</option>
-            {others.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select></label>
-          <button type="button" className="bp-btn" disabled={!mergeWith} onClick={onMerge}>Merge into {person.name.split(" ")[0]}</button>
-        </div>
-      ) : null}
+      {hasOtherPeople && <p className="bp-muted">Merging is temporarily unavailable.</p>}
     </div>
   );
 }
