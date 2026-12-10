@@ -41,7 +41,14 @@ function RegisteredSurface({ win, active }: { win: AppWindow; active: boolean })
  * any other `__name__` through the registry), never `AppViewer` (R25).
  */
 /** `warm`: a recent Terminal tab that stays attached while inactive, so switching back is instant (6.5). */
-export function WebTabSurface({ win, chat, active, warm = false }: { win: AppWindow; chat?: ChatState; active: boolean; warm?: boolean }) {
+export function WebTabSurface({ win, chat, active, warm = false, computerLabel }: {
+  win: AppWindow;
+  chat?: ChatState;
+  active: boolean;
+  warm?: boolean;
+  /** The computer this Studio runs on, for the Chat's context row and approval caption. */
+  computerLabel?: string;
+}) {
   const openWindow = useWindowManager((s) => s.openWindow);
   // Figma 3b.1 hint row summary ("2 panes · fix-ci"): the panes fill it once they know their count.
   const [summarySlot, setSummarySlot] = useState<HTMLElement | null>(null);
@@ -80,7 +87,7 @@ export function WebTabSurface({ win, chat, active, warm = false }: { win: AppWin
   if (win.path === "__file-browser__") return <FileBrowser windowId={win.id} />;
   if (win.path === "__preview-window__") return <PreviewWindow />;
   if (win.path === "__activity-monitor__") return <ActivityMonitorApp />;
-  if (win.path === "__chat__") return chat ? <WebChatSurface chat={chat} active={active} visible={active} /> : null;
+  if (win.path === "__chat__") return chat ? <WebChatSurface chat={chat} active={active} visible={active} computerLabel={computerLabel} /> : null;
   // Remote browser surfaces (Browser, Cloud desktop) render through AppViewer's RemoteBrowserView.
   if (remoteBrowserSurfaceForPath(win.path)) return <AppViewer path={win.path} active={active} onOpenApp={onOpenApp} visible={active} />;
   if (isStudioBuiltinPath(win.path)) return <RegisteredSurface win={win} active={active} />;
