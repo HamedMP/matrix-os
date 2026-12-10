@@ -1,3 +1,4 @@
+import { useEffect, useEffectEvent } from "react";
 import { useWindowManager } from "@/hooks/useWindowManager";
 
 /**
@@ -18,4 +19,29 @@ export function openWebMasterChatFirst(masterChatId: string, switchConversation:
   if (previous) useWindowManager.getState().restoreAndFocusWindow(previous);
   switchConversation(masterChatId);
   return true;
+}
+
+let ensured = false;
+
+/**
+ * 5.1 on Web, once per start: after the saved layout has loaded (`startupSettled`) AND the Chat list has loaded
+ * under the settled owner scope (`navigationFresh`), a start with no Chat window opens the master chat first. An
+ * earlier switch was undone when the scope settled: the Chat state reset its selection to the latest Chat, so the tab
+ * read "Chat" with an ordinary conversation (receipt ws3-which-receipt-78d7d1c4ae-click).
+ */
+export function useWebMasterChatFirst({ startupSettled, masterChatId, chat }: {
+  startupSettled: boolean;
+  masterChatId: string | null;
+  chat: { switchConversation: (id: string) => void; navigationFresh?: boolean } | undefined;
+}): void {
+  const ready = startupSettled && masterChatId !== null && chat?.navigationFresh === true;
+  const open = useEffectEvent(() => {
+    if (!masterChatId || !chat) return;
+    openWebMasterChatFirst(masterChatId, chat.switchConversation);
+  });
+  useEffect(() => {
+    if (!ready || ensured) return;
+    ensured = true;
+    open();
+  }, [ready]);
 }

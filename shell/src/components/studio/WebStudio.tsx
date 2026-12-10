@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { OnboardingChatSlot, useMasterChats } from "@matrix-os/ui";
 import { webWs5ChatClient } from "@/components/chat/web-ws5-chat-client";
-import { openWebMasterChatFirst } from "./web-master-chat";
+import { useWebMasterChatFirst } from "./web-master-chat";
 import { webRailSessionFallback } from "./web-rail-fallback";
 import { useWebStudioV2Chat } from "@/components/chat/use-web-studio-v2-chat";
 import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingWidgetHost";
@@ -64,8 +64,6 @@ const webRailClient = () => getShellMatrixClient() as unknown as RailSdkClient;
 
 const COMPUTER_ID = "computer:primary";
 const COMPUTER_LABEL = "Main computer";
-/** 5.1: the master chat opens as the first tab once per page load, never again after the owner closes it. */
-let webMasterTabEnsured = false;
 
 export interface WebStudioProps extends WebStudioStartupProps {
   chat?: ChatState;
@@ -252,14 +250,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const integration = useWebStudioIntegration({ openSettings, openApp: open });
   // Startup restores (Chat, launch links) open behind Settings, so an early Settings open is not closed under the owner.
   const startupSettled = useWebStudioStartup({ ...startup, openSettings, open: openBehind });
-  // 5.1: once the saved layout has loaded, a start with no Chat window shows the master chat as the first tab.
+  // 5.1: once the saved layout and the Chat list have loaded, a start with no Chat window shows the master chat first.
   const globalMasterId = masters.find((row) => row.scope === "global")?.chatId ?? null;
-  const switchConversation = chat?.switchConversation;
-  useEffect(() => {
-    if (!startupSettled || !globalMasterId || !switchConversation || webMasterTabEnsured) return;
-    webMasterTabEnsured = true;
-    openWebMasterChatFirst(globalMasterId, switchConversation);
-  }, [startupSettled, globalMasterId, switchConversation]);
+  useWebMasterChatFirst({ startupSettled, masterChatId: globalMasterId, chat });
   const close = (id: string) => useWindowManager.getState().closeWindow(id);
   // Project Chat's file, preview and MCP-settings handoffs (Web Desktop supplies the same from Desktop.tsx).
   const projectNavigation = useMemo(() => ({
