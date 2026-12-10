@@ -1,12 +1,13 @@
 "use client";
 
 import { FolderTree, Globe2, Search, type LucideIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useState, type ComponentType } from "react";
+import { useEffect, useEffectEvent, useState, type ComponentType, type ReactNode } from "react";
 import { BrowserPreviewTab, type Ws9BrowserPreviewSource as BrowserPreviewSource } from "./BrowserPreviewTab";
 import type { FilesExplorerProps } from "./FilesExplorer";
 import { FilesTree } from "./FilesTree";
 import type { FilesComputer, FilesProjectRef } from "./files-provider";
 import { ProjectSearchPanel } from "./ProjectSearchPanel";
+import { Button } from "../Button";
 
 /** F-15 Files tab: the same explorer, rows, previews and menus as the window, in the panel variant. */
 export function FilesPanelTab({ computer, projectPath, onOpenFile }: {
@@ -51,47 +52,62 @@ function NothingFocused({ what }: { what: string }) {
   return <p role="status" className="p-4 text-[12px] opacity-60">Open a project to see its {what}.</p>;
 }
 
-type RootState = { key: string; root: string | null };
+type RootState = { key: string; attempt: number; root: string | null; failed: boolean };
+type ProjectFilesRoot =
+  | { kind: "locating" }
+  | { kind: "unplaced" }
+  | { kind: "failed"; retry: () => void }
+  | { kind: "root"; root: string };
 
 /**
  * The project's folder as the computer's Files API addresses it. A gateway takes home-relative paths
  * and only it knows its home, so it is asked (`projectRoot`); a provider without that (This Mac)
- * takes the absolute folder. `undefined` while asking, `null` when the computer can't place it.
+ * takes the absolute folder. The gateway's "no such project here" (null) is `unplaced`; a failed
+ * lookup (offline, 5xx, timeout) is `failed` and can be retried.
  */
-function useProjectFilesRoot(computer: FilesComputer | null, context: StudioRightPanelContext): string | null | undefined {
+function useProjectFilesRoot(computer: FilesComputer | null, context: StudioRightPanelContext): ProjectFilesRoot {
   const provider = computer?.provider ?? null;
   const project = context.project ?? null;
   const asks = Boolean(provider?.projectRoot);
   const key = computer && project ? [computer.id, project.id ?? "", project.slug].join("\u0000") : "";
+  const [attempt, setAttempt] = useState(0);
   const [resolved, setResolved] = useState<RootState | null>(null);
-  // Asked once per computer + project (`key`); a provider object recreated per render doesn't re-ask.
+  // Asked once per computer + project (`key`) and per Retry; a provider object recreated per render doesn't re-ask.
   const lookup = useEffectEvent((signal: AbortSignal) =>
     provider?.projectRoot && project ? provider.projectRoot(project, signal) : Promise.resolve(null));
   useEffect(() => {
     if (!asks || !key) return;
     const controller = new AbortController();
     lookup(controller.signal).then(
-      (root) => { if (!controller.signal.aborted) setResolved({ key, root }); },
+      (root) => { if (!controller.signal.aborted) setResolved({ key, attempt, root, failed: false }); },
       (error: unknown) => {
         if (controller.signal.aborted) return;
         console.warn("[files] Project folder lookup failed:", error instanceof Error ? error.name : "UnknownError");
-        setResolved({ key, root: null });
+        setResolved({ key, attempt, root: null, failed: true });
       },
     );
     return () => controller.abort();
-  }, [asks, key]);
-  if (!computer) return null;
-  if (!asks) return context.projectPath;
-  if (!project) return null;
-  return resolved?.key === key ? resolved.root : undefined;
+  }, [asks, key, attempt]);
+  if (!computer) return { kind: "unplaced" };
+  if (!asks) return context.projectPath === null ? { kind: "unplaced" } : { kind: "root", root: context.projectPath };
+  if (!project) return { kind: "unplaced" };
+  if (resolved?.key !== key || resolved.attempt !== attempt) return { kind: "locating" };
+  if (resolved.failed) return { kind: "failed", retry: () => setAttempt((count) => count + 1) };
+  return resolved.root === null ? { kind: "unplaced" } : { kind: "root", root: resolved.root };
 }
 
-function Unplaced() {
-  return <p role="status" className="p-4 text-[12px] opacity-60">This project's files aren't available on this computer.</p>;
-}
+const STATUS = "p-4 text-[12px] opacity-60";
 
-function Locating() {
-  return <p role="status" className="p-4 text-[12px] opacity-60">Finding the project's files…</p>;
+function ProjectRootGate({ state, children }: { state: ProjectFilesRoot; children: (root: string) => ReactNode }) {
+  if (state.kind === "root") return <>{children(state.root)}</>;
+  if (state.kind === "locating") return <p role="status" className={STATUS}>Finding the project's files…</p>;
+  if (state.kind === "unplaced") return <p role="status" className={STATUS}>This project's files aren't available on this computer.</p>;
+  return (
+    <div role="status" className="flex items-center gap-2 p-4 text-[12px]">
+      <span className="opacity-60">Couldn't find the project's files.</span>
+      <Button variant="ghost" size="sm" onClick={state.retry}>Retry</Button>
+    </div>
+  );
 }
 
 /**
@@ -105,17 +121,13 @@ export function createWs9RightPanelTabs(deps: Ws9RightPanelDeps): readonly Ws9Ri
     const computer = context.computerId ? deps.computerFor(context.computerId) : null;
     const root = useProjectFilesRoot(computer, context);
     if (!computer || !focused(context)) return <NothingFocused what="files" />;
-    if (root === undefined) return <Locating />;
-    if (root === null) return <Unplaced />;
-    return <FilesPanelTab computer={computer} projectPath={root} onOpenFile={(_target, path) => context.openFile(path)} />;
+    return <ProjectRootGate state={root}>{(path) => <FilesPanelTab computer={computer} projectPath={path} onOpenFile={(_target, file) => context.openFile(file)} />}</ProjectRootGate>;
   }
   function SearchTab({ context }: { context: StudioRightPanelContext }) {
     const computer = context.computerId ? deps.computerFor(context.computerId) : null;
     const root = useProjectFilesRoot(computer, context);
     if (!computer || !focused(context)) return <NothingFocused what="search" />;
-    if (root === undefined) return <Locating />;
-    if (root === null) return <Unplaced />;
-    return <ProjectSearchPanel computer={computer} root={root} onOpenAt={(path, line) => context.openFile(path, { line })} />;
+    return <ProjectRootGate state={root}>{(path) => <ProjectSearchPanel computer={computer} root={path} onOpenAt={(file, line) => context.openFile(file, { line })} />}</ProjectRootGate>;
   }
   const preview = deps.browserPreview;
   function PreviewTab({ context }: { context: StudioRightPanelContext }) {
