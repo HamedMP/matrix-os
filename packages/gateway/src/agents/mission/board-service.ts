@@ -1,13 +1,13 @@
 import { createJobComputerService } from "./job-computers.js";
 import { goalWorkerCount, goalWorkerCounts, localWorkerComputer, readGoalWorkers } from "./goal-workers.js";
-import { listBoardPrograms, resolveBoardProgram } from "./board-program.js";
+import { createBoardProgram, listBoardPrograms, programGoalSpec, resolveBoardProgram } from "./board-program.js";
 import { boardComputers, type BoardPlacements } from "./placement-inventory.js";
 import type { WorkComputerProvisioner } from "@matrix-os/contracts/work-computers";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { sql, type Kysely, type Selectable } from "kysely";
 import {
-  BoardGoalCreateRequestSchema, BoardGoalPlanSchema, plannedGoalSubtitle, GOAL_ROW_STATES, GoalLayerSchema, type BoardGoalCreateRequest, type CapacityOverview, type FleetAccount, type FleetComputer, type FleetSnapshot, type GoalDetail, type GoalRowState,
+  BoardGoalCreateRequestSchema, BoardGoalPlanSchema, plannedGoalSubtitle, GOAL_ROW_STATES, GoalLayerSchema, type BoardGoalCreateRequest, type BoardProgramCreateRequest, type CapacityOverview, type FleetAccount, type FleetComputer, type FleetSnapshot, type GoalDetail, type GoalRowState,
   type GoalSummary, type GoalsListRequest, type GoalsListResponse, type HeavyQueueItem, type JobComputer, type JobComputerQuote, type Move,
   type MoveOptionsResponse, type MoveRequest, type ReclaimProposal,
 } from "@matrix-os/contracts/agents-mission";
@@ -176,10 +176,13 @@ export function createBoardService(deps: BoardServiceDeps) {
   }
 
   return {
+    createProgram(ownerId: string, input: BoardProgramCreateRequest) {
+      return createBoardProgram(db, ownerId, input, deps.fleet.local?.runtimeSlot, now());
+    },
     async createGoal(ownerId: string, input: BoardGoalCreateRequest, placements?: BoardPlacements): Promise<GoalSummary> {
       const parsed = BoardGoalCreateRequestSchema.safeParse(input);
       if (!parsed.success) throw new AgentsError("invalid_request");
-      const plan = parsed.data;
+      const plan = parsed.data.specPath ? parsed.data : { ...parsed.data, ...await programGoalSpec(db, ownerId, parsed.data.programId) };
       const prior = (reader: Kysely<MissionDatabase>) => reader.selectFrom("mission_goals").selectAll().where("owner_id", "=", ownerId)
         .where("id", "=", plan.clientRequestId).executeTakeFirst();
       const replay = async (reader: Kysely<MissionDatabase>, row: Selectable<MissionGoalsTable>, targets?: FleetComputer[]) => {
@@ -219,7 +222,7 @@ export function createBoardService(deps: BoardServiceDeps) {
     async listGoals(ownerId: string, input: GoalsListRequest, readPlacements?: () => Promise<BoardPlacements>): Promise<GoalsListResponse> {
       const computers = await goalComputers(ownerId, readPlacements);
       const local = localWorkerComputer(deps.fleet, computers, Boolean(readPlacements));
-      const programs = await listBoardPrograms(db, ownerId, local);
+      const programs = await listBoardPrograms(db, ownerId, local, input.programId);
       const programId = input.programId ?? programs[0]?.program_id;
       if (!programId) return { programs: [], program: null, goals: [], nextCursor: null };
       const limit = Math.min(input.limit ?? 50, 100);
@@ -242,7 +245,7 @@ export function createBoardService(deps: BoardServiceDeps) {
         for (const row of mine) counts[deriveGoalState(row)] += 1;
         return {
           id: entry.program_id, name: entry.program_name, goalCount: entry.goals, agentCount: entry.agents ?? 0, computerCount: entry.computers, counts,
-          githubConnected: mine.length === 0 || mine.some((row) => row.github_observed_at !== null),
+          githubConnected: mine.some((row) => row.github_observed_at !== null),
         };
       };
       return {

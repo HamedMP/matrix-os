@@ -125,6 +125,7 @@ export function registerMissionOperations(deps: { services: () => Promise<Missio
 
   registerOperationHandler("agents.goals.list", (p, input, ctx) => run(p, ctx, false, (s) => s.board.listGoals(s.ownerId, input, () => readBoardPlacements(p, ctx, env.NODE_ENV !== "production"))));
   registerOperationHandler("agents.goals.get", (p, input, ctx) => run(p, ctx, false, (s) => s.board.getGoal(s.ownerId, input.goalId, () => readBoardPlacements(p, ctx, env.NODE_ENV !== "production"))));
+  registerOperationHandler("agents.programs.create", (p, input, ctx) => run(p, ctx, false, s => s.board.createProgram(s.ownerId, input)));
   registerOperationHandler("agents.goals.create", (p, input, ctx) => run(p, ctx, false, async (s) =>
     s.board.createGoal(s.ownerId, input, await readBoardPlacements(p, ctx, env.NODE_ENV !== "production"))));
   registerOperationHandler("agents.fleet.get", (p, input, ctx) => run(p, ctx, false, async (s) => {

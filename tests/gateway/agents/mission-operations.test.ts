@@ -234,6 +234,32 @@ describe("agents mission App OS operations", () => {
     expect(accounts.mock.calls).toEqual([[OWNER], [OWNER]]);
   });
 
+  it("creates a named Board program before its first goal and retains the selected-computer spec on retry", async () => {
+    const clientRequestId = "c02863d2-8b12-4001-9955-cdc50367fc20";
+    const request = { name: "Release checks", clientRequestId, specPath: "specs/release/plan.md" };
+    const create = (input: typeof request) => call("agents.programs.create", input);
+    const [left, right] = await Promise.all([create(request), create(request)]);
+    expect(left).toEqual(right);
+    expect(left).toMatchObject({ ok: true, result: { name: request.name, specPath: request.specPath, specComputerId: "primary" } });
+    if (!left.ok) throw new Error("Program creation failed");
+    const { id } = left.result as { id: string };
+    expect(await call("agents.goals.list", { programId: id })).toMatchObject({ result: {
+      program: { id, name: "Release checks", goalCount: 0, agentCount: 0 }, goals: [],
+    } });
+    expect(await create({ ...request, specPath: "specs/changed.md" })).toMatchObject({ ok: false, error: { code: "conflict" } });
+    expect(await call("agents.programs.create", request, { userId: "unrelated", source: "jwt" })).toMatchObject({ ok: false });
+    expect(await call("agents.goals.create", { programId: id, title: "Verify", clientRequestId: "2b74fe17-f4cf-4952-83d6-e1b906873886",
+      computerIds: ["primary"], agentMix: [{ harness: "claude", count: 1 }], needsYouRouting: "inbox",
+      stopAt: { budgetMinor: null, maxHours: 1 } })).toMatchObject({ ok: true, result: { title: "Verify", specPath: request.specPath } });
+    expect(await call("agents.goals.list", { programId: id })).toMatchObject({ result: {
+      program: { id, name: "Release checks", goalCount: 1 }, goals: [{ title: "Verify" }],
+    } });
+    expect(await call("agents.goals.get", { goalId: "2b74fe17-f4cf-4952-83d6-e1b906873886" })).toMatchObject({
+      result: { plan: { programId: id, specPath: request.specPath, specComputerId: "primary" } },
+    });
+    expect(await create(request)).toEqual(left);
+  });
+
   it("creates a durable Board goal, preserves its complete plan, and binds retries to that intent", async () => {
     const programId = "30fa9f49-fce7-498c-843e-c1cbabadc808";
     await fixture.db.insertInto("agent_spaces").values({ id: programId, owner_id: OWNER, name: "Release",
