@@ -18,6 +18,8 @@ export default defineFeature({
   // The Studio tree stays beside the Computers page, as Figma 3f.2 draws it.
   sidebar: StudioSidebar,
   home: ComputersHome,
+  // Figma 3f.2 `3046:9018`: the page fills the main card, no tab bar above "Computers".
+  takeover: true,
   surfaces: {
     [SURFACE.computer]: { icon: Server, component: ComputerTabSurface },
     [SURFACE.add]: { icon: Plus, component: AddComputerSurface },
