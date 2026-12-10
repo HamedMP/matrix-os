@@ -75,6 +75,17 @@ const studio = () => screen.findByTestId("signed-out-studio");
 const dialog = () => screen.findByRole("dialog", { name: "Add machine" });
 const status = (count: number) => screen.findByLabelText(new RegExp(`^Computers: ${count} computers? · Not signed in$`));
 
+it("keeps the local terminal service idle until a Welcome choice needs it", async () => {
+  savedFirstRun = DEFAULT_FIRST_RUN_STATE;
+  render(<FirstRunGate />);
+  expect(await screen.findByRole("heading", { name: "Welcome to Matrix" })).toBeVisible();
+  expect(ipc.invoke).not.toHaveBeenCalledWith("local-terminal:machines", {});
+  expect(ipc.invoke).not.toHaveBeenCalledWith("local-terminal:watch", {});
+  fireEvent.click(screen.getByRole("button", { name: /^Add an SSH server/ }));
+  expect(await dialog()).toBeVisible();
+  await waitFor(() => expect(ipc.invoke).toHaveBeenCalledWith("local-terminal:machines", {}));
+});
+
 it("keeps local checklist progress after sign-out and shows the account as optional", async () => {
   savedFirstRun.facts = ["computer-connected", "terminal-opened", "agent-started", "project-opened", "signed-in"];
   render(<FirstRunGate />);

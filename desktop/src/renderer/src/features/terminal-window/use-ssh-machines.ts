@@ -16,7 +16,7 @@ export type TailscalePeersState =
   | { status: "ready"; peers: TailscalePeer[] }
   | { status: "missing" | "stopped" | "logged-out" | "unavailable" };
 
-export function useSshMachines() {
+export function useSshMachines(enabled = true) {
   const [state, setState] = useState<SshMachinesState>({ status: "loading" });
   const generation = useRef(0);
 
@@ -36,21 +36,22 @@ export function useSshMachines() {
   }, []);
 
   useEffect(() => {
+    if (!enabled) return;
     void refresh();
     const stop = onEvent("window:focus-changed", ({ focused }) => { if (focused) void refresh(); });
     return () => { generation.current += 1; stop(); };
-  }, [refresh]);
+  }, [enabled, refresh]);
 
   // A machine still dialling settles soon; others change rarely. Only while the window is visible.
   const settling = state.status === "ready" && state.machines.some((machine) => machine.state === "connecting");
   const any = state.status === "ready" && state.machines.length > 0;
   useEffect(() => {
-    if (!any) return;
+    if (!enabled || !any) return;
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") void refresh();
     }, settling ? SETTLING_REFRESH_MS : STEADY_REFRESH_MS);
     return () => clearInterval(timer);
-  }, [any, refresh, settling]);
+  }, [any, enabled, refresh, settling]);
 
   const add = useCallback(async (target: string, name?: string, ssh?: SshOptions): Promise<AddMachineOutcome> => {
     let outcome: AddMachineOutcome = { ok: false, reason: "unavailable" };
