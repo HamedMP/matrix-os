@@ -3,7 +3,7 @@
  * both Native and Web Mobile show, in order. Each surface maps a row id to its
  * own screen or route; labels and order live here so they cannot drift.
  */
-export type MoreLinkId = "agents" | "schedules" | "browser" | "store" | "academy" | "chats" | "apps" | "files" | "terminal" | "settings";
+export type MoreLinkId = "agents" | "schedules" | "shared" | "browser" | "store" | "academy" | "chats" | "apps" | "files" | "terminal" | "settings";
 
 export interface MoreLinkCopy {
   id: MoreLinkId;
@@ -22,6 +22,8 @@ export const MORE_GROUP_COPY: readonly MoreGroupCopy[] = [
     links: [
       { id: "agents", label: "Agents", detail: "Every agent and what it waits on" },
       { id: "schedules", label: "Schedules", detail: "Routines that run on their own" },
+      // ENG-767 §19: Figma's M12.1 has Team here; on phones that is what people share with you.
+      { id: "shared", label: "Shared with me", detail: "Folders, chats and terminals people share with you" },
       { id: "browser", label: "Browser runs", detail: "What your agents do on the web" },
     ],
   },

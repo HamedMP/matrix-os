@@ -10,6 +10,15 @@ describe("M12.1 More groups", () => {
       ["You", ["Settings"]],
     ]);
   });
+
+  it("puts Shared with me under Agents, where Figma's M12.1 has Team (ENG-767 §19)", () => {
+    const groups = moreGroupsFor(new Set(["agents", "schedules", "shared"]));
+    expect(groups).toEqual([{ title: "Agents", links: [
+      { id: "agents", label: "Agents", detail: "Every agent and what it waits on" },
+      { id: "schedules", label: "Schedules", detail: "Routines that run on their own" },
+      { id: "shared", label: "Shared with me", detail: "Folders, chats and terminals people share with you" },
+    ] }]);
+  });
 });
 
 describe("M12.2 Settings home", () => {
