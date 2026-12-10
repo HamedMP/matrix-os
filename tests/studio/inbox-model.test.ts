@@ -5,10 +5,12 @@
 // not flagged or sorted before needs-you; the newest waiting item first instead of the oldest; an open PR that needs you
 // shown in Review instead of Needs you; snoozed items still in Needs you; done items without a settle time in Settled
 // today; the computer filter leaking other computers' items (or chats with no computer); computer chips on a
-// one-computer list; the cap not holding or hiding the true total; the sidebar badge following the filter.
+// one-computer list; the cap not holding or hiding the true total; the sidebar badge following the filter; an item's
+// subline showing its age (QA d8f13809f0: a failed chat read "16h") instead of its context or failure reason.
 import { describe, expect, it } from "vitest";
-import { buildInboxModel, INBOX_LIMIT, INBOX_TABS } from "../../packages/ui/src/studio/model/inbox-model";
-import type { SidebarChatSource, SidebarComputerSource, SidebarSources } from "../../packages/ui/src/studio/model/sidebar-model";
+import { buildInboxModel, inboxItemSubline, INBOX_LIMIT, INBOX_TABS } from "../../packages/ui/src/studio/model/inbox-model";
+import { buildSidebarModel, sidebarComputerSource, type SidebarChatSource, type SidebarComputerSource, type SidebarSources } from "../../packages/ui/src/studio/model/sidebar-model";
+import { DEFAULT_SIDEBAR_CONFIG } from "../../packages/ui/src/studio/model/sidebar-config";
 import type { SidebarAgentSource } from "../../packages/ui/src/studio/model/sidebar-forest";
 
 const NOW = Date.parse("2026-12-10T12:00:00Z");
@@ -89,6 +91,18 @@ describe("buildInboxModel", () => {
     expect(buildInboxModel(SOURCES, { computerId: "computer:gone" }).computerId).toBeNull();
   });
 
+  it("the filter lists the account's computers too (QA: Main + QA Laptop), merged with the sources' by id; the subline still counts computers with waiting items", () => {
+    const one: SidebarSources = { computers: [MAIN], now: NOW };
+    expect(buildInboxModel(one).computers).toHaveLength(1);
+    const model = buildInboxModel(one, { accountComputers: [{ id: "computer:main", label: "Main computer" }, { id: "computer:laptop", label: "QA Laptop" }] });
+    expect(model.computers).toEqual([{ id: "computer:main", label: "Main" }, { id: "computer:laptop", label: "QA Laptop" }]);
+    expect(model.facts.computers).toBe(1);
+    // An account computer is a valid filter even with nothing listed on it.
+    const laptop = buildInboxModel(one, { computerId: "computer:laptop", accountComputers: [{ id: "computer:laptop", label: "QA Laptop" }] });
+    expect(laptop.computerId).toBe("computer:laptop");
+    expect(laptop.sections["needs-you"].items).toEqual([]);
+  });
+
   it("shows computer chips only when the items span 2+ computers", () => {
     const all = buildInboxModel(SOURCES).sections["needs-you"].items;
     expect(all.find((item) => item.title === "api-soak")?.computerChip).toBe("build-server");
@@ -137,5 +151,49 @@ describe("buildInboxModel", () => {
     expect(titles(model.sections.settled.items)).toEqual(["settled now", "settled earlier"]);
     expect(model.counts).toMatchObject({ snoozed: 2, settled: 2 });
     expect(model.badge).toBe(1);
+  });
+
+  // Figma 97.9 vs QA d8f13809f0 (slice 3 Inbox fix): the subline is context or a failure reason, never the age.
+  it("the subline gives context (↳ parent · project · space) or a failed item's reason, never its age", () => {
+    const main: SidebarComputerSource = {
+      ...MAIN, spaces: [{ id: "u1", name: "factory" }],
+      terminals: [
+        { id: "w:s1", title: "spaced", status: "needs-you", projectId: "matrix-os", spaceIds: ["u1"], updatedAt: ago(4) },
+        { id: "w:f1", title: "failed-word", status: "failed", meta: "Failed", projectId: "matrix-os", updatedAt: ago(90) },
+        { id: "w:f2", title: "failed-reason", status: "failed", meta: "exit 1", spaceId: "u1", updatedAt: ago(30) },
+      ],
+    };
+    const chats: SidebarChatSource[] = [{ id: "c9", title: "Without running any shell command", status: "failed", meta: "16h", updatedAt: ago(16 * 60) }];
+    const items = buildInboxModel({ computers: [main], chats, agents: AGENTS, now: NOW }).sections["needs-you"].items;
+    const by = (title: string) => items.find((item) => item.title === title)!;
+    expect(by("spaced").space).toBe("factory");
+    expect(inboxItemSubline(by("spaced"))).toEqual({ text: "matrix-os · space factory", failed: false });
+    // "Failed" and "16h" are a status word and an age, not reasons.
+    expect(by("failed-word").reason).toBeUndefined();
+    expect(inboxItemSubline(by("failed-word"))).toEqual({ text: "matrix-os", failed: true });
+    expect(by("Without running any shell command").reason).toBeUndefined();
+    expect(inboxItemSubline(by("Without running any shell command"))).toEqual({ text: "Failed", failed: true });
+    expect(inboxItemSubline(by("failed-reason"))).toEqual({ text: "exit 1 · space factory", failed: true });
+    const worker = buildInboxModel(SOURCES).sections["needs-you"].items.find((item) => item.title === "worker-1")!;
+    expect(inboxItemSubline(worker)).toEqual({ text: "↳ reconnect-fix · deploy", failed: false });
+    for (const item of items) expect(inboxItemSubline(item).text).not.toMatch(/^\d+[mhd]$/);
+  });
+
+  it("a failed or exited terminal with an exit code says 'Exited with code N' in its subline and the sidebar's accessible name; a source's own reason wins", () => {
+    const main = sidebarComputerSource({ id: "computer:main", label: "Main", kind: "matrix", connection: "connected", projects: [], now: NOW, sessions: [
+      { name: "w:x1", title: "crashed", status: "degraded", exitCode: 137, updatedAt: ago(5) },
+      { name: "w:x2", title: "finished", status: "exited", exitCode: 1, updatedAt: ago(5) },
+      { name: "w:x3", title: "plain-fail", status: "degraded", exitCode: null, updatedAt: ago(5) },
+    ] });
+    expect(main.terminals.map((terminal) => [terminal.exitCode, terminal.meta])).toEqual([[137, "Exited with code 137"], [1, "Exited with code 1"], [null, "Failed"]]);
+    const reasoned: SidebarComputerSource = { ...MAIN, terminals: [{ id: "w:x4", title: "reasoned", status: "failed", meta: "3 of 1200 requests timed out", exitCode: 1, updatedAt: ago(5) }, { id: "w:x5", title: "bare", status: "failed", exitCode: 2, updatedAt: ago(5) }] };
+    const items = buildInboxModel({ computers: [main, reasoned], now: NOW }).sections["needs-you"].items;
+    const by = (title: string) => items.find((item) => item.title === title)!;
+    expect(inboxItemSubline(by("crashed"))).toEqual({ text: "Exited with code 137", failed: true });
+    expect(inboxItemSubline(by("reasoned")).text).toBe("3 of 1200 requests timed out");
+    expect(inboxItemSubline(by("bare")).text).toBe("Exited with code 2");
+    const rows = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, { computers: [main], now: NOW }).rows;
+    const crashed = rows.find((row) => row.type === "session" && row.session.title === "crashed");
+    expect(crashed?.type === "session" ? crashed.session.meta : null).toBe("Exited with code 137");
   });
 });

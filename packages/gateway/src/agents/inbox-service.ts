@@ -29,7 +29,12 @@ function json<T>(value: unknown): T {
   return (typeof value === "string" ? JSON.parse(value) : value) as T;
 }
 
-export function inboxItemFromRow(row: Row): ActivityInboxItem {
+function repingDeadline(row: Row): Date | null {
+  return row.state === "open" && row.read_at === null ? row.next_reping_at : null;
+}
+
+export function inboxItemFromRow(row: Row, includeNextRepingAt = false): ActivityInboxItem {
+  const deadline = includeNextRepingAt ? repingDeadline(row) : null;
   return ActivityInboxItemSchema.parse({
     id: row.id,
     source: row.source,
@@ -47,6 +52,7 @@ export function inboxItemFromRow(row: Row): ActivityInboxItem {
     readAt: iso(row.read_at as Date | null),
     readDevice: row.read_device,
     snoozedUntil: iso(row.snoozed_until as Date | null),
+    ...(deadline ? { nextRepingAt: iso(deadline) } : {}),
     createdAt: iso(row.created_at as Date)!,
     updatedAt: iso(row.updated_at as Date)!,
     seq: Number(row.last_seq),
@@ -71,7 +77,7 @@ export interface InboxChange {
 
 /** One inbox write of a transaction: a source reports a condition, or reports it cleared. */
 export type InboxWrite =
-  | { type: "upsert"; input: InboxSourceUpsert }
+  | { type: "upsert"; input: InboxSourceUpsert; nextRepingAt?: Date }
   | { type: "resolve"; source: string; sourceRef: string };
 
 /** Inbox rows already written in a transaction, their events not yet appended. */
@@ -97,14 +103,14 @@ export interface InboxService {
    * One upsert inside a caller's transaction, row and event together; the caller notifies after
    * commit. Only for a transaction's single inbox write, after its other row writes (else `stageIn`).
    */
-  upsertIn(trx: Transaction<AgentsDatabase>, ownerId: string, input: InboxSourceUpsert): Promise<ActivityInboxItem | null>;
+  upsertIn(trx: Transaction<AgentsDatabase>, ownerId: string, input: InboxSourceUpsert, nextRepingAt?: Date): Promise<ActivityInboxItem | null>;
   /** One resolve inside a caller's transaction; the same rule as `upsertIn`. */
   resolveIn(trx: Transaction<AgentsDatabase>, ownerId: string, source: string, sourceRef: string): Promise<ActivityInboxItem | null>;
   /** A source reports the condition cleared. Returns null when there was no open item. */
   resolveBySource(ownerId: string, source: string, sourceRef: string): Promise<ActivityInboxItem | null>;
   /** Source refs of a source's open items (at most 1,000), for reconciling after a restart. */
   openSourceRefs(ownerId: string, source: string): Promise<string[]>;
-  list(ownerId: string, query: InboxListQuery): Promise<InboxListResponse>;
+  list(ownerId: string, query: InboxListQuery, includeNextRepingAt?: boolean): Promise<InboxListResponse>;
   counts(ownerId: string): Promise<InboxCounts>;
   get(ownerId: string, itemId: string): Promise<ActivityInboxItem>;
   act(ownerId: string, itemId: string, request: InboxActRequest): Promise<ActivityInboxItem>;
@@ -147,6 +153,7 @@ export function createInboxService(options: {
     const seq = await appendAgentEvent(trx, {
       ownerId, type, subjectKind: "inbox_item", subjectId: row.id, revision: row.revision, at: now(),
       payload: { item: inboxItemFromRow({ ...row, last_seq: "0" }) },
+      inboxNextRepingAt: repingDeadline(row),
     });
     // The published item carries its own position (the contract's `seq`), so a client that
     // got it from the stream can send it back as `upToSeq`. Same transaction, same lock.
@@ -178,7 +185,7 @@ export function createInboxService(options: {
   }
 
   /** The row write of an upsert. `reopening`: the write added an open item, so the caps apply. */
-  async function upsertRow(trx: Transaction<AgentsDatabase>, ownerId: string, input: InboxSourceUpsert): Promise<{ row: Row | undefined; reopening: boolean }> {
+  async function upsertRow(trx: Transaction<AgentsDatabase>, ownerId: string, input: InboxSourceUpsert, nextRepingAt?: Date): Promise<{ row: Row | undefined; reopening: boolean }> {
       const at = now();
       validateMaybeInput(input);
       const existing = await trx.selectFrom("agent_inbox_items").select(["id", "state", "snoozed_until"])
@@ -212,6 +219,7 @@ export function createInboxService(options: {
         id: randomUUID(), owner_id: ownerId, source: input.source, source_ref: input.sourceRef,
         kind: input.kind, state: "open", revision: 1, title: input.title, preview: input.preview ?? null,
         harness: input.harness ?? null, computer_id: input.computerId ?? null, target, actions, suggested_replies: replies,
+        next_reping_at: input.source === "watchdog" && input.kind === "stalled" ? nextRepingAt ?? null : null,
         read_at: null, read_device: null, snoozed_until: null, last_seq: 0, created_at: at, updated_at: at, resolved_at: null,
       }).onConflict((conflict) => conflict.columns(["owner_id", "source", "source_ref"]).doUpdateSet({
         kind: sql`EXCLUDED.kind`, title: sql`EXCLUDED.title`, preview: sql`EXCLUDED.preview`,
@@ -221,6 +229,9 @@ export function createInboxService(options: {
         state: sql`CASE WHEN agent_inbox_items.state IN ('dismissed','snoozed')
           AND ${sameAttention}
           THEN agent_inbox_items.state ELSE 'open' END`,
+        next_reping_at: sql`CASE WHEN NOT (${sameAttention}) THEN EXCLUDED.next_reping_at
+          WHEN agent_inbox_items.read_at IS NOT NULL THEN NULL
+          ELSE COALESCE(agent_inbox_items.next_reping_at, EXCLUDED.next_reping_at) END`,
         read_at: sql`CASE WHEN ${sameAttention}
           THEN agent_inbox_items.read_at ELSE NULL END`,
         resolved_at: sql`CASE WHEN agent_inbox_items.state IN ('dismissed','snoozed')
@@ -233,6 +244,8 @@ export function createInboxService(options: {
           agent_inbox_items.computer_id, agent_inbox_items.target, agent_inbox_items.actions, agent_inbox_items.suggested_replies)
         IS DISTINCT FROM (EXCLUDED.kind, EXCLUDED.title, EXCLUDED.preview, EXCLUDED.harness, EXCLUDED.computer_id,
           EXCLUDED.target, EXCLUDED.actions, EXCLUDED.suggested_replies)
+        OR (agent_inbox_items.state = 'open' AND agent_inbox_items.read_at IS NULL
+          AND agent_inbox_items.next_reping_at IS NULL AND EXCLUDED.next_reping_at IS NOT NULL)
         OR agent_inbox_items.state IN ('resolved','expired') OR (${timedDismissal}))`))
         .returningAll().executeTakeFirst();
       return { row, reopening };
@@ -262,7 +275,7 @@ export function createInboxService(options: {
     for (const index of order) {
       const write = writes[index]!;
       if (write.type === "upsert") {
-        const { row, reopening } = await upsertRow(trx, ownerId, write.input);
+        const { row, reopening } = await upsertRow(trx, ownerId, write.input, write.nextRepingAt);
         if (!row) continue;
         pending.push({ row, type: "inbox.item.upserted", write: index });
         grew ||= reopening;
@@ -289,8 +302,8 @@ export function createInboxService(options: {
     };
   }
 
-  async function upsertIn(trx: Transaction<AgentsDatabase>, ownerId: string, input: InboxSourceUpsert): Promise<ActivityInboxItem | null> {
-    const [item] = await (await stageIn(trx, ownerId, [{ type: "upsert", input }])).publish();
+  async function upsertIn(trx: Transaction<AgentsDatabase>, ownerId: string, input: InboxSourceUpsert, nextRepingAt?: Date): Promise<ActivityInboxItem | null> {
+    const [item] = await (await stageIn(trx, ownerId, [{ type: "upsert", input, nextRepingAt }])).publish();
     return item ?? null;
   }
 
@@ -321,7 +334,7 @@ export function createInboxService(options: {
       return rows.map((row) => row.source_ref);
     },
 
-    async list(ownerId, query) {
+    async list(ownerId, query, includeNextRepingAt) {
       const at = now();
       // The head is read before the rows, so a client resuming the stream from it
       // can only see an event twice (deduped by revision), never miss one.
@@ -344,7 +357,7 @@ export function createInboxService(options: {
         ]));
       }
       const rows = await builder.orderBy("updated_at", "desc").orderBy("id", "desc").limit(query.limit + 1).execute();
-      const items = rows.slice(0, query.limit).map(inboxItemFromRow);
+      const items = rows.slice(0, query.limit).map((row) => inboxItemFromRow(row, includeNextRepingAt));
       const last = items.at(-1);
       return {
         items,
@@ -446,7 +459,7 @@ export function createInboxService(options: {
         const locked = (await due.orderBy("source").orderBy("source_ref").forUpdate().execute()).map((row) => row.id);
         if (locked.length === 0) return { itemIds: locked, seq: null };
         // `read_at IS NULL` again: a row read by someone else while this waited for its lock stays theirs.
-        const rows = await trx.updateTable("agent_inbox_items").set({ read_at: at, read_device: request.device })
+        const rows = await trx.updateTable("agent_inbox_items").set({ read_at: at, read_device: request.device, next_reping_at: null })
           .where("id", "in", locked).where("read_at", "is", null).returning("id").execute();
         const itemIds = rows.map((row) => row.id);
         if (itemIds.length === 0) return { itemIds, seq: null };

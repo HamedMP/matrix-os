@@ -155,12 +155,75 @@ describe("computer names", () => {
   });
 
   it("trims names and refuses blank, overlong or control-character ones, and a write that changes nothing", () => {
-    const input = APP_OS_OPERATIONS["computers.identity.set"].input;
+    const input = APP_OS_OPERATIONS["computers.identity.named.set"].input;
     expect(input.parse({ computerId: main, name: "  Lab  ", baseRevision: 0 })).toMatchObject({ name: "Lab" });
     for (const name of ["", "   ", "x".repeat(65), "Evil\u001b[2J", "a\nb"]) {
       expect(input.safeParse({ computerId: main, name, baseRevision: 0 }).success).toBe(false);
     }
     expect(input.safeParse({ computerId: main, baseRevision: 0 }).success).toBe(false);
+  });
+});
+
+// WS-15 P1 on 9124350042: released clients parse computers.identity.list/.set strictly, so the new platform answers
+// them in their released shapes (no name) and names travel only on computers.identity.named.*.
+// Hamed 16:2x: the owner picks the theme for default computer names in Settings › Computers; stored once per owner.
+describe("computer name theme", () => {
+  it("defaults to plants at revision 0, saves against the revision read, and keeps owners apart", async () => {
+    const r = repo();
+    expect(await r.getTheme(alice)).toEqual({ theme: "plants", revision: 0 });
+    expect(await r.setTheme(alice, { theme: "sky", baseRevision: 0 })).toEqual({ status: "committed", state: { theme: "sky", revision: 1 } });
+    expect(await r.setTheme(alice, { theme: "places", baseRevision: 0 })).toEqual({ status: "conflict" });
+    expect(await r.setTheme(alice, { theme: "places", baseRevision: 1 })).toEqual({ status: "committed", state: { theme: "places", revision: 2 } });
+    expect(await r.getTheme(bob)).toEqual({ theme: "plants", revision: 0 });
+    expect(APP_OS_OPERATIONS["computers.identity.theme.set"].input.safeParse({ theme: "cars", baseRevision: 0 }).success).toBe(false);
+    expect(PUBLIC_API_BINDINGS["computers.identity.theme.set"].grantableTo).toEqual([]);
+    await eraseComputerIdentitiesOwner(db.kysely as never, alice);
+    expect(await r.getTheme(alice)).toEqual({ theme: "plants", revision: 0 });
+  });
+
+  it("is served to the session owner through the operations", async () => {
+    registerComputerIdentityOperations(repo());
+    const owner = { clerkUserId: alice, flags: {} as never };
+    expect(await platformOperationHandlerFor("computers.identity.theme.set")!(owner, { theme: "sky", baseRevision: 0 })).toEqual({ ok: true, result: { theme: "sky", revision: 1 } });
+    expect(await platformOperationHandlerFor("computers.identity.theme.get")!(owner, {})).toEqual({ ok: true, result: { theme: "sky", revision: 1 } });
+    expect(await platformOperationHandlerFor("computers.identity.theme.set")!(owner, { theme: "places", baseRevision: 0 })).toMatchObject({ ok: false, error: { code: "conflict" } });
+  });
+});
+
+// WS-15 P1 on f4cd79e84c: account erase deletes from two owner tables; a failure on the second must not leave the
+// first committed, whatever executor the deletion adapter passes.
+describe("account erase", () => {
+  it("removes both owner tables together, or neither", async () => {
+    const r = repo();
+    await r.set(alice, { computerId: main, identity: { color: "cyan", emoji: "🦊" }, baseRevision: 0 });
+    await r.setTheme(alice, { theme: "sky", baseRevision: 0 });
+    await sql`CREATE FUNCTION refuse_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`.execute(db.kysely);
+    await sql`CREATE TRIGGER refuse_settings_delete BEFORE DELETE ON computer_identity_settings FOR EACH ROW EXECUTE FUNCTION refuse_delete()`.execute(db.kysely);
+    await expect(eraseComputerIdentitiesOwner(db.kysely as never, alice)).rejects.toThrow();
+    expect(await r.list(alice)).toHaveLength(1);
+    await sql`DROP TRIGGER refuse_settings_delete ON computer_identity_settings`.execute(db.kysely);
+    await eraseComputerIdentitiesOwner(db.kysely as never, alice);
+    expect(await r.list(alice)).toEqual([]);
+    expect(await r.getTheme(alice)).toEqual({ theme: "plants", revision: 0 });
+  });
+});
+
+describe("mixed releases", () => {
+  it("answers released clients in the released shapes and leaves a stored name as it is", async () => {
+    const r = repo();
+    await r.set(alice, { computerId: main, identity: { color: "cyan", emoji: "🦊" }, name: "Build box", baseRevision: 0 });
+    registerComputerIdentityOperations(r);
+    const owner = { clerkUserId: alice, flags: {} as never };
+    const listed = await platformOperationHandlerFor("computers.identity.list")!(owner, {});
+    expect(listed).toEqual({ ok: true, result: { items: [{ computerId: main, identity: { color: "cyan", emoji: "🦊" }, revision: 1 }] } });
+    expect(APP_OS_OPERATIONS["computers.identity.list"].output.safeParse((listed as { result: unknown }).result).success).toBe(true);
+    const ack = await platformOperationHandlerFor("computers.identity.set")!(owner, { computerId: main, identity: { color: "pink", emoji: "🐙" }, baseRevision: 1 });
+    expect(ack).toEqual({ ok: true, result: { computerId: main, identity: { color: "pink", emoji: "🐙" }, revision: 2 } });
+    expect(APP_OS_OPERATIONS["computers.identity.set"].output.safeParse((ack as { result: unknown }).result).success).toBe(true);
+    expect(await platformOperationHandlerFor("computers.identity.named.list")!(owner, {}))
+      .toEqual({ ok: true, result: { items: [{ computerId: main, identity: { color: "pink", emoji: "🐙" }, name: "Build box", revision: 2 }] } });
+    // The released write shape still refuses a name.
+    expect(APP_OS_OPERATIONS["computers.identity.set"].input.safeParse({ computerId: main, identity: null, name: "x", baseRevision: 2 }).success).toBe(false);
   });
 });
 

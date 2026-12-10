@@ -27,7 +27,7 @@ import { projectAgentContextFileLocationRequest, projectAgentContextFilesPath } 
 // Until those land, each computer row carries its own provider; the gateway one
 // below talks to that computer's `/api/files/*`.
 
-export type FilesErrorCode = "offline" | "no_access" | "not_found" | "unavailable";
+export type FilesErrorCode = "offline" | "no_access" | "not_found" | "unavailable" | "excluded";
 
 export class FilesProviderError extends Error {
   constructor(readonly code: FilesErrorCode) {
@@ -169,7 +169,7 @@ export async function gatewayTrashIfUnchanged(
     throw new FilesProviderError("offline");
   }
   if (response.status === 409) return "changed";
-  if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+  if (!response.ok) throw new FilesProviderError(filesErrorForResponse(response));
   const body = await response.json() as { trashPath?: unknown; entryId?: unknown };
   if (typeof body.trashPath !== "string") throw new FilesProviderError("unavailable");
   return { trashPath: body.trashPath, ...(typeof body.entryId === "string" ? { entryId: body.entryId } : {}) };
@@ -251,6 +251,15 @@ export function filesErrorForStatus(status: number): FilesErrorCode {
   return "unavailable";
 }
 
+/**
+ * The error a Files response stands for. A folder the computer's Files root leaves out (D9: keys, passwords,
+ * Matrix's own data) is "excluded", never mistaken for missing or forbidden.
+ */
+export function filesErrorForResponse(response: Response): FilesErrorCode {
+  if (response.status === 403 && response.headers.get("x-files-excluded") === "1") return "excluded";
+  return filesErrorForResponse(response);
+}
+
 /** A computer's gateway Files API (`/api/files/list` with paging). */
 export function createGatewayFilesProvider(
   gatewayUrl: string,
@@ -272,7 +281,7 @@ export function createGatewayFilesProvider(
         throw new FilesProviderError("offline");
       }
       if (response.status === 409 && options.cursor) throw new FilesListingChangedError();
-      if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+      if (!response.ok) throw new FilesProviderError(filesErrorForResponse(response));
       return FilesListPageSchema.parse(await response.json());
     },
     async projectRoot(project, signal) {
@@ -287,7 +296,7 @@ export function createGatewayFilesProvider(
         throw new FilesProviderError("offline");
       }
       if (response.status === 404 || response.status === 400) return null;
-      if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+      if (!response.ok) throw new FilesProviderError(filesErrorForResponse(response));
       return projectAgentContextFilesPath(await response.json());
     },
     async stat(path, signal) {
@@ -303,7 +312,7 @@ export function createGatewayFilesProvider(
         throw new FilesProviderError("offline");
       }
       if (response.status === 404) return null;
-      if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+      if (!response.ok) throw new FilesProviderError(filesErrorForResponse(response));
       return FileStatSchema.parse(await response.json());
     },
     rawUrl: (path) => `${gatewayUrl}/files/${path.split("/").map(encodeURIComponent).join("/")}`,
@@ -316,7 +325,7 @@ export function createGatewayFilesProvider(
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
       if (response.status === 416) return new Blob([]);
-      if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+      if (!response.ok) throw new FilesProviderError(filesErrorForResponse(response));
       return readBounded(response, maxBytes);
     },
     tags: {
@@ -343,7 +352,7 @@ export function createGatewayFilesProvider(
         if (signal.aborted) throw error;
         throw new FilesProviderError("offline");
       }
-      if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+      if (!response.ok) throw new FilesProviderError(filesErrorForResponse(response));
       return FilesTextSearchResultSchema.parse(await response.json());
     },
     async search(query, options) {
@@ -355,7 +364,7 @@ export function createGatewayFilesProvider(
         if (options.signal.aborted) throw error;
         throw new FilesProviderError("offline");
       }
-      if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+      if (!response.ok) throw new FilesProviderError(filesErrorForResponse(response));
       return FilesSearchResultSchema.parse(await response.json());
     },
     jobs: {
@@ -380,7 +389,7 @@ export function createGatewayFilesProvider(
           throw new FilesProviderError("offline");
         }
         if (response.status === 409) return "exists";
-        if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+        if (!response.ok) throw new FilesProviderError(filesErrorForResponse(response));
         return "written";
       },
       rename: (from, to) => postJson(fetchFn, `${gatewayUrl}/api/files/rename`, { from, to }).then(() => undefined),
@@ -417,7 +426,7 @@ export function createGatewayFilesProvider(
           }) as { error?: unknown } | null;
           return body?.error === "Trash entry changed" ? "changed" : "conflict";
         }
-        if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+        if (!response.ok) throw new FilesProviderError(filesErrorForResponse(response));
         return "restored";
       },
       empty: () => postJson(fetchFn, `${gatewayUrl}/api/files/trash/empty`, {}).then((body) => ({
@@ -430,7 +439,7 @@ export function createGatewayFilesProvider(
           cache: "no-store",
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
-        if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+        if (!response.ok) throw new FilesProviderError(filesErrorForResponse(response));
         return FileVersionsResponseSchema.parse(await response.json());
       },
       async restore(path, commit) {
@@ -440,7 +449,7 @@ export function createGatewayFilesProvider(
           body: JSON.stringify({ path, commit }),
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
-        if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+        if (!response.ok) throw new FilesProviderError(filesErrorForResponse(response));
         return FilesVersionRestoreResponseSchema.parse(await response.json());
       },
     },
@@ -455,7 +464,7 @@ async function getJson(fetchFn: typeof fetch, url: string): Promise<unknown> {
     console.warn("[files] Request failed:", error instanceof Error ? error.name : "UnknownError");
     throw new FilesProviderError("offline");
   }
-  if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+  if (!response.ok) throw new FilesProviderError(filesErrorForResponse(response));
   return response.json();
 }
 
@@ -485,7 +494,7 @@ async function postJson(fetchFn: typeof fetch, url: string, body: unknown): Prom
     console.warn("[files] Request failed:", error instanceof Error ? error.name : "UnknownError");
     throw new FilesProviderError("offline");
   }
-  if (!response.ok) throw new FilesProviderError(response.status === 409 ? "unavailable" : filesErrorForStatus(response.status));
+  if (!response.ok) throw new FilesProviderError(response.status === 409 ? "unavailable" : filesErrorForResponse(response));
   return response.json();
 }
 

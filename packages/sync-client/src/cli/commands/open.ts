@@ -15,11 +15,11 @@ async function resolveLocalFolder(input: string | undefined): Promise<string> {
   } catch (error: unknown) {
     const code = error instanceof Error && "code" in error ? error.code : undefined;
     if (code === "EACCES" || code === "EPERM") {
-      throw new FolderPathError("The folder is not accessible.");
+      throw new FolderPathError("The folder is not accessible on this computer.");
     }
     if (code !== "ENOENT" && code !== "ENOTDIR" && code !== "EINVAL" && code !== "ERR_INVALID_ARG_VALUE") throw error;
   }
-  throw new FolderPathError("Choose an existing folder.");
+  throw new FolderPathError("Choose an existing folder on this computer.");
 }
 
 export const openCommand = defineCommand({

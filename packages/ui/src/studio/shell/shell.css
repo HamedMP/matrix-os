@@ -420,6 +420,15 @@
   background: var(--studio-surface-base); box-shadow: inset 0 0 0 1px var(--studio-border-default);
   color: var(--studio-text-primary); font: inherit; letter-spacing: inherit; outline: none;
 }
+/* Computer rename suggestions (Hamed 16:2x): one compact chip row under the field, in the row's second slot. */
+.st-row-rename-area { display: flex; flex-direction: column; gap: 1px; height: 100%; }
+.st-row-rename-chips { display: flex; align-items: center; gap: 4px; height: var(--studio-size-row); padding-right: 8px; overflow: hidden; }
+.st-row-rename-chip {
+  flex: none; height: 20px; padding: 0 6px; border: 0; border-radius: 4px; background: transparent;
+  box-shadow: inset 0 0 0 1px var(--studio-border-default); color: var(--studio-text-muted); font: var(--studio-text-caption); white-space: nowrap; cursor: pointer;
+}
+.st-row-rename-chip:hover { background: var(--studio-sidebar-hover); color: var(--studio-text-primary); }
+.st-row-rename-chip:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: -1px; color: var(--studio-text-primary); }
 /* Sidebar inline create (Figma 99.2): segmented text picker, a field with its prefix, then the hint or the error. */
 .st-inline-create { box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: 3px; padding-right: 8px; }
 .st-inline-create-modes { display: flex; gap: 2px; }
@@ -635,15 +644,47 @@
 .st-sidebar-dock { flex: 0 1 auto; max-height: 40%; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--studio-border-default); }
 .st-sidebar-dock > .st-vlist { flex: 0 1 auto; }
 /* Sidebar option A (Figma 95.1 / 95.1b): Group by under search, the Spaces pane, space squares and group heads. */
-.st-group-by { display: flex; align-items: center; gap: 6px; height: var(--studio-size-row); padding: 0 8px; flex: none; }
-.st-group-by-label { font: var(--studio-text-caption); color: var(--studio-text-faint); }
-.st-group-by-trigger {
-  display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px 0 8px; border: 1px solid var(--studio-border-default);
-  border-radius: 6px; background: var(--studio-surface-base); color: var(--studio-text-primary); font: var(--studio-text-small-medium); cursor: pointer;
+/* Slice 3 (Figma 97.2 `3617:2`): a segmented lens switch (the current lens raised) and a square filter button. */
+.st-group-by { display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 4px; flex: none; }
+/* QA c12cf3d727: at the default 260px the four lenses must fit beside the filter button (Figma 97.2); below that they
+   shrink and ellipsize instead of sliding under it. */
+.st-lens-switch { display: flex; align-items: center; gap: 0; flex: 1; min-width: 0; overflow: hidden; }
+.st-lens-option {
+  flex: 0 1 auto; min-width: 0; height: 24px; padding: 0 5px; border: 1px solid transparent; border-radius: 6px; background: transparent;
+  color: var(--studio-text-muted); font: var(--studio-text-small); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.st-group-by-trigger:hover, .st-group-by-trigger[data-state="open"] { background: var(--studio-surface-hover); }
-.st-group-by-trigger:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--studio-focus-color); }
-.st-group-by-trigger svg { width: 12px; height: 12px; color: var(--studio-text-muted); }
+.st-lens-option:hover { color: var(--studio-text-primary); }
+.st-lens-option[aria-checked="true"] {
+  background: var(--studio-surface-base); border-color: var(--studio-border-default); color: var(--studio-text-primary);
+  font: var(--studio-text-small-medium); box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
+}
+.st-lens-option:focus-visible, .st-lens-filter:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--studio-focus-color); }
+.st-lens-filter {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0;
+  border: 1px solid var(--studio-border-strong, var(--studio-border-default)); border-radius: 6px; background: var(--studio-surface-base);
+  color: var(--studio-text-primary); cursor: pointer;
+}
+/* The Status lens turns Then by off (Figma 97.2): the button goes quiet. */
+.st-lens-filter[data-then-by-off="true"] { border-color: transparent; background: transparent; color: var(--studio-text-muted); }
+.st-lens-filter:hover, .st-lens-filter[data-state="open"] { background: var(--studio-surface-hover); }
+.st-lens-filter svg { width: 14px; height: 14px; }
+/* A menu item with a quiet subtitle under its label ("Then by: Status"). */
+.st-menu-item[data-subtitle] { height: auto; min-height: var(--studio-size-row); padding-top: 4px; padding-bottom: 4px; }
+.st-menu-item-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.st-menu-item-subtitle { font: var(--studio-text-caption); color: var(--studio-text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Shelf subheaders (97.2): mark, caption, count; quiet, indented, no chevron, not focusable. */
+.st-shelf-header { display: flex; align-items: center; gap: 6px; height: var(--studio-size-row); padding-right: 8px; }
+.st-shelf-label { font: var(--studio-text-caption); color: var(--studio-text-muted); white-space: nowrap; }
+.st-shelf-header .st-status svg { width: 10px; height: 10px; }
+.st-shelf-header .st-status svg.st-status-dot { width: 12px; height: 12px; }
+.st-shelf-header .st-shelf-review { width: 12px; height: 12px; margin: 0 1px; }
+/* Item rows (97.2): the status mark ends the row; review is the PR glyph in blue. */
+.st-row-status { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; }
+.st-row .st-row-status .st-shelf-review, .st-shelf-review { color: var(--studio-status-info); }
+/* "Archive 41" ends Live: muted text. */
+.st-row[data-archive] { gap: 6px; }
+.st-archive-label { font: var(--studio-text-caption); color: var(--studio-text-faint); }
+.st-row[data-archive][aria-disabled="true"] { cursor: default; }
 .st-menu-item-check { margin-left: auto; display: inline-flex; }
 /* Sidebar slice 1b (Figma 97.2): zones, ↗ page buttons, computer chips, "+N" spaces, failed rows, Show more/all. */
 .st-row[data-zone] { gap: 4px; }
@@ -684,3 +725,22 @@
 .st-pane-look-slot { position: absolute; box-sizing: border-box; padding: 4px; }
 .st-pane-look-preview { height: 100%; overflow: hidden; border: 1px solid var(--studio-border-default); border-radius: 10px; }
 .st-pane-look-preview pre { margin: 0; padding: 10px 14px; font: 13px/22px var(--studio-font-mono, monospace); }
+
+/* Figma 25.1 Terminal + menu (3127:74396): New… › New terminal swaps to it; a computer row's + may open it directly. */
+.st-menu:has(> .st-terminal-chooser) { width: 380px; max-width: calc(100vw - 16px); padding: 6px; border-radius: var(--studio-radius-lg); }
+.st-terminal-chooser-note { margin: 0; padding: 2px 10px 4px; font: var(--studio-text-small); color: var(--studio-text-muted); }
+.st-terminal-chooser { display: flex; flex-direction: column; gap: 2px; }
+.st-terminal-chooser-head { display: flex; align-items: center; gap: 8px; padding: 4px 10px; font: var(--studio-text-small); color: var(--studio-text-muted); }
+.st-terminal-chooser-row { height: auto; min-height: 32px; gap: 10px; padding: 7px 10px; border-radius: var(--studio-radius-md); }
+.st-terminal-chooser-row[data-highlighted] { background: var(--studio-sidebar-selected); }
+.st-terminal-chooser-row > svg:first-child { width: 16px; height: 16px; }
+.st-terminal-chooser-mark { display: inline-flex; flex: none; }
+.st-terminal-chooser-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.st-terminal-chooser-name { font: var(--studio-text-body-medium); color: var(--studio-text-primary); }
+.st-terminal-chooser-sub { font: var(--studio-text-small); color: var(--studio-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-terminal-chooser-row[data-disabled] .st-terminal-chooser-name { color: var(--studio-text-faint); }
+.st-terminal-chooser-install {
+  display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; flex: none; border-radius: var(--studio-radius-md);
+  background: var(--studio-action-primary); color: var(--studio-action-primary-fg); font: var(--studio-text-small-medium);
+}
+.st-menu-item .st-terminal-chooser-install svg { width: 12px; height: 12px; color: inherit; }

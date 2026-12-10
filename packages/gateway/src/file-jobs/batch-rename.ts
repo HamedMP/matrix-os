@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { link, lstat, mkdir, readFile, rename as fsRename, rm, unlink, writeFile } from "node:fs/promises";
-import { extname, join } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
 import { z } from "zod/v4";
 import { FILE_BATCH_RENAME_MAX, FileNameSchema } from "@matrix-os/contracts";
 import { checkedJobPath, FileJobError, freeName } from "./archive.js";
@@ -181,8 +181,17 @@ async function rollBack(homePath: string, journalPath: string, journal: Journal,
 }
 
 /** On gateway start: rolls back a batch rename a crash interrupted. True when one was found. */
-export async function recoverBatchRenames(homePath: string, fs: BatchRenameFs = defaultFs): Promise<boolean> {
-  const journalPath = join(homePath, ...JOURNAL);
+/**
+ * Where a batch rename's journal lives: Files' state, so always under `stateHome` (MATRIX_HOME). For the Matrix home
+ * itself the path is unchanged; an account home (D9) has its own journal, so recovery rolls back the right folder.
+ */
+export function renameJournalPath(homePath: string, stateHome: string = homePath): string {
+  if (resolve(stateHome) === resolve(homePath)) return join(homePath, ...JOURNAL);
+  return join(stateHome, JOURNAL[0], JOURNAL[1], "rename-journal-account-home.json");
+}
+
+export async function recoverBatchRenames(homePath: string, fs: BatchRenameFs = defaultFs, stateHome: string = homePath): Promise<boolean> {
+  const journalPath = renameJournalPath(homePath, stateHome);
   let raw: string;
   try {
     raw = await readFile(journalPath, "utf8");
@@ -211,6 +220,7 @@ export async function batchRename(
   folderPath: string,
   renames: ReadonlyArray<{ from: string; to: string }>,
   fs: BatchRenameFs = defaultFs,
+  stateHome: string = homePath,
 ): Promise<number> {
   const folder = batchFolder(homePath, folderPath);
   const rel = folder.rel;
@@ -228,9 +238,9 @@ export async function batchRename(
     items.push({ from: item.from, to: item.to, node });
   }
 
-  const journalPath = join(homePath, ...JOURNAL);
+  const journalPath = renameJournalPath(homePath, stateHome);
   const journal: Journal = { folder: rel, id: randomBytes(6).toString("hex"), items, phase: 1, done: 0 };
-  await mkdir(join(homePath, JOURNAL[0], JOURNAL[1]), { recursive: true });
+  await mkdir(dirname(journalPath), { recursive: true });
   try {
     await writeFile(journalPath, JSON.stringify(journal), { flag: "wx" });
   } catch (error: unknown) {

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ActivityInboxItemSchema, AgentNodeSchema } from "@matrix-os/contracts/agents-orchestration";
 import { createAgentsClient } from "../../../packages/ui/src/agents/agents-client";
@@ -274,7 +274,9 @@ it("filters watchdog Activity without treating a filtered list as a caught-up co
     start: vi.fn(), stop: vi.fn(), retry: vi.fn(), act: vi.fn(), opened: vi.fn(),
     clientFor: () => null, workspaceProjects: vi.fn(), markAllRead: vi.fn() };
   const open = vi.fn();
-  render(<AgentsPage store={store} onOpen={open} device="test" />);
+  render(<AgentsPage store={store} onOpen={open} device="test" onBack={vi.fn()} />);
+  fireEvent.click(screen.getByRole("tab", { name: /^Activity/ }));
+  expect(screen.queryByRole("button", { name: "Mark all read" })).toBeNull();
   const filters = within(screen.getByRole("group", { name: "Activity filters" }));
   fireEvent.click(filters.getByRole("button", { name: /^Stalled( \d+)?$/ }));
   expect(filters.getByRole("button", { name: "Stalled · 1" })).toHaveAttribute("aria-pressed", "true");
@@ -316,4 +318,41 @@ it("names the waiting agent's terminal in the pane header and puts the question 
   expect(pane.getByText("codex")).toHaveClass("agents-pane-where");
   expect(pane.getByText("Allow codex to edit 3 files?").closest(".agents-pane-prompt")).not.toBeNull();
   expect(pane.getByText("Wants to edit 3 files in shell/src/components")).toHaveClass("agents-pane-detail");
+});
+
+
+it("updates the stalled card every minute and clears the countdown on acknowledgement", () => {
+  vi.useFakeTimers();
+  try {
+    const at = "2026-12-09T08:00:00Z";
+    vi.setSystemTime(Date.parse(at) + 14 * 60_000);
+    const stalled = { ...ActivityInboxItemSchema.parse({
+      id: "00000000-0000-4000-8000-000000000057", source: "watchdog", sourceRef: "stall:countdown",
+      kind: "stalled", state: "open", revision: 1, title: "Release soak", preview: "No progress for 14 min",
+      harness: "claude", computerId: "main", target: { kind: "terminal", workspaceId: "w", tabId: "soak" },
+      actions: [], suggestedReplies: [], readAt: null, readDevice: null, snoozedUntil: null, seq: 1, createdAt: at, updatedAt: at,
+    }), nextRepingAt: "2026-12-09T08:30:00Z" };
+    const computer = { ...emptyComputerInbox("main", "Main computer"), status: "ready" as const, connection: "live" as const };
+    let snapshot = [{ ...computer, items: { [stalled.id]: { ...stalled } } }];
+    const listeners = new Set<() => void>();
+    const store: AgentsInboxStore = {
+      getSnapshot: () => snapshot,
+      subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+      start: vi.fn(), stop: vi.fn(), retry: vi.fn(), act: vi.fn(), opened: vi.fn(),
+      clientFor: () => null, workspaceProjects: vi.fn(), markAllRead: vi.fn(),
+    };
+    render(<AgentsPage store={store} device="test" onOpen={vi.fn()} onBack={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: /^Activity/ }));
+    expect(screen.getByText(/re-ping in 16m/)).toBeVisible();
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(screen.getByText(/re-ping in 15m/)).toBeVisible();
+    act(() => {
+      snapshot = [{ ...computer, items: { [stalled.id]: { ...stalled, readAt: new Date().toISOString() } } }];
+      listeners.forEach(listener => listener());
+    });
+    expect(screen.queryByText(/re-ping in/)).toBeNull();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
 });

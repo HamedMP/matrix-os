@@ -12,16 +12,23 @@ import {
   StudioSourceControlStatusSchema,
   StudioSourceControlPullRequestResponseSchema,
   StudioSourceControlCreatePullRequestResponseSchema,
+  StudioPrFactsRequestSchema,
+  StudioSourceControlCommitMessageRequestSchema,
+  StudioSourceControlCommitMessageResponseSchema,
+  StudioPrFactsResponseSchema,
   type StudioSourceControlErrorCode,
   type StudioSourceControlProjectRef,
 } from "@matrix-os/contracts/studio";
 import { createProjectManager, type PullRequestSummary } from "../project-manager.js";
 import { ownerScopeFromPrincipal, type RequestPrincipal } from "../request-principal.js";
 import { SourceControlError, type StudioSourceControl } from "./git-repo.js";
+import type { StudioPrFacts } from "./pr-facts.js";
 
 const BODY_LIMIT_BYTES = 16 * 1024;
+/** 64 absolute folders of up to 1 KiB each, plus JSON. */
+const PR_FACTS_BODY_LIMIT_BYTES = 80 * 1024;
 
-const STATUS_BY_CODE: Record<StudioSourceControlErrorCode, 400 | 404 | 409 | 429 | 503> = {
+const STATUS_BY_CODE: Record<StudioSourceControlErrorCode, 400 | 404 | 409 | 413 | 429 | 503> = {
   invalid_request: 400,
   not_a_project: 404,
   not_a_repository: 409,
@@ -34,12 +41,31 @@ const STATUS_BY_CODE: Record<StudioSourceControlErrorCode, 400 | 404 | 409 | 429
   unavailable: 503,
   github_unavailable: 409,
   pull_request_exists: 409,
+  too_large: 413,
+  not_ready: 409,
 };
+
+/**
+ * WS-5's one-shot commit message drafter (packages/gateway/src/chat/commit-message-draft.ts): the owner's default
+ * route, no tools, funded readiness, one in flight per owner. It throws an error whose `code` is one of these.
+ */
+export interface CommitMessageDrafter {
+  draft(input: { owner: { type: "personal"; ownerId: string }; diff: string; projectId?: string; signal: AbortSignal }): Promise<{ subject: string; body: string }>;
+}
+const DRAFT_CODES = new Set<StudioSourceControlErrorCode>(["unavailable", "not_ready", "too_large", "invalid_request"]);
+
+/** The drafter's code when it is one it may send; anything else is logged by name and reads as unavailable. */
+function draftFailureCode(error: unknown): StudioSourceControlErrorCode {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code === "string" && DRAFT_CODES.has(code as StudioSourceControlErrorCode)) return code as StudioSourceControlErrorCode;
+  console.warn("[studio-source-control] commit message draft failed", error instanceof Error ? error.name : typeof error);
+  return "unavailable";
+}
 
 /** What the routes need of a registered project: its repo folder, slug and GitHub repo. */
 export interface ResolvedProject {
   dir: string;
-  project: { slug: string; github?: { owner: string; repo: string; htmlUrl?: string } };
+  project: { slug: string; id?: string; github?: { owner: string; repo: string; htmlUrl?: string } };
 }
 export type PullRequestLister = (slug: string, principal: RequestPrincipal) => Promise<PullRequestSummary[]>;
 
@@ -86,7 +112,7 @@ export function createProjectResolver(options: { homePath: string }): ProjectRes
     if (!project) throw new SourceControlError("not_a_project");
     const dir = await projects.resolveProjectWorkingDirectory(project);
     if (!dir) throw new SourceControlError("not_a_project");
-    return { dir, project: { slug: project.slug, ...(project.github ? { github: { owner: project.github.owner, repo: project.github.repo, htmlUrl: project.github.htmlUrl } } : {}) } };
+    return { dir, project: { slug: project.slug, ...(project.id ? { id: project.id } : {}), ...(project.github ? { github: { owner: project.github.owner, repo: project.github.repo, htmlUrl: project.github.htmlUrl } } : {}) } };
   };
 }
 
@@ -98,6 +124,10 @@ export function createStudioSourceControlRoutes(options: {
   resolveProject: ProjectResolver;
   sourceControl: StudioSourceControl;
   listPullRequests: PullRequestLister;
+  /** The Review shelf's `pr` fact; without it the route answers 503. */
+  prFacts?: StudioPrFacts;
+  /** 3h.1 "Ask claude to write the message"; without it the route answers 503. */
+  commitMessageDrafter?: CommitMessageDrafter;
 }) {
   const routes = new Hono();
   const limit = bodyLimit({ maxSize: BODY_LIMIT_BYTES, onError: (c) => c.json({ error: "invalid_request" }, 413) });
@@ -216,6 +246,43 @@ export function createStudioSourceControlRoutes(options: {
         console.warn("[studio-source-control] pull requests unavailable", error instanceof Error ? error.name : typeof error);
       }
       return c.json(StudioSourceControlPullRequestResponseSchema.parse({ pullRequest, canOpen: hasRemote && branch !== "detached" }));
+    } catch (error: unknown) {
+      return failure(c, error);
+    }
+  });
+
+  routes.post("/api/studio/source-control/commit-message", limit, async (c) => {
+    const principal = await guard(c);
+    if (principal instanceof Response) return principal;
+    const drafter = options.commitMessageDrafter;
+    if (!drafter) return c.json({ error: "unavailable" }, 503);
+    const request = await body(c, StudioSourceControlCommitMessageRequestSchema);
+    if (!request) return c.json({ error: "invalid_request" }, 400);
+    try {
+      const { dir, project } = await options.resolveProject(request, principal);
+      const diff = await options.sourceControl.commitDiff(dir, request.paths);
+      let drafted: { subject: string; body: string };
+      try {
+        drafted = await drafter.draft({ owner: { type: "personal", ownerId: principal.userId }, diff, ...(project.id ? { projectId: project.id } : {}), signal: c.req.raw.signal });
+      } catch (error: unknown) {
+        const code = draftFailureCode(error);
+        return c.json({ error: code }, STATUS_BY_CODE[code]);
+      }
+      return c.json(StudioSourceControlCommitMessageResponseSchema.parse(drafted));
+    } catch (error: unknown) {
+      return failure(c, error);
+    }
+  });
+
+  // Read-only, but a batch of up to 64 folders, so a POST body rather than a long query string.
+  routes.post("/api/studio/source-control/pr-facts", bodyLimit({ maxSize: PR_FACTS_BODY_LIMIT_BYTES, onError: (c) => c.json({ error: "invalid_request" }, 413) }), async (c) => {
+    const principal = await guard(c);
+    if (principal instanceof Response) return principal;
+    if (!options.prFacts) return c.json({ error: "unavailable" }, 503);
+    const request = await body(c, StudioPrFactsRequestSchema);
+    if (!request) return c.json({ error: "invalid_request" }, 400);
+    try {
+      return c.json(StudioPrFactsResponseSchema.parse({ facts: await options.prFacts.lookup(request.folders) }));
     } catch (error: unknown) {
       return failure(c, error);
     }

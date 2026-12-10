@@ -18,6 +18,7 @@ import { MATRIX_COMPANY_DRIVE_TOOLS, MATRIX_CORE_MCP_CALL_TOOLS, MATRIX_CORE_MCP
 import { MATRIX_INTEGRATION_DISCOVERY_TOOLS, MATRIX_INTEGRATION_ACTION_TOOLS } from "./chat/integration-tool-authority.js";
 import { INTEGRATION_READ_GUIDANCE } from "./chat/integration-read-guidance.js";
 import { buildClaudeChatOrientation, buildMatrixAgentOrientation } from "../../contracts/matrix-agent-orientation.mjs";
+import { openCodeExecutablePresent, openCodeOwnerDisabled } from "./ai-providers/opencode-discovery-policy.js";
 
 export const SupportedAgentSchema = z.enum(["claude", "codex", "opencode", "pi"]);
 export type SupportedAgent = z.infer<typeof SupportedAgentSchema>;
@@ -571,10 +572,13 @@ export function createAgentLauncher(options: {
   runtimeHome?: string;
   codexExecutable?: string;
   now?: () => number;
+  openCodeDisabled?: () => Promise<boolean>;
 } = {}) {
   const runCommand = options.runCommand ?? defaultRunCommand;
   const cwd = options.cwd ?? process.cwd();
   const detectEnv = buildAgentRuntimeEnvironment(options.runtimeHome);
+  const runtimeHome = options.runtimeHome;
+  const openCodeDisabled = options.openCodeDisabled ?? (runtimeHome ? () => openCodeOwnerDisabled(runtimeHome) : undefined);
   const codexHome = process.env.CODEX_HOME;
   const now = options.now ?? Date.now;
   type DetectionResult = { agents: AgentStatus[] };
@@ -597,7 +601,12 @@ export function createAgentLauncher(options: {
   async function probeInstallation(id: SupportedAgent): Promise<AgentStatus> {
     const config = AGENTS[id];
     try {
-      const version = await readVersion(commandFor(id), cwd, detectEnv);
+      const command = commandFor(id);
+      const skipVersion = id === "opencode" && openCodeDisabled !== undefined && await openCodeDisabled();
+      if (skipVersion && !await openCodeExecutablePresent(command, detectEnv.PATH ?? process.env.PATH ?? "")) {
+        return unavailableAgentStatus(id, "missing");
+      }
+      const version = skipVersion ? undefined : await readVersion(command, cwd, detectEnv);
       const compatibility = workspaceCompatibility(id, version);
       return {
         id,

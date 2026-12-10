@@ -42,6 +42,8 @@ export function useWebStudioTerminals() {
     sessions: sessions.data ?? [],
     projects: projects.data ?? [],
     failed: sessions.isError,
+    /** The first list answer (or failure) has arrived: until then a missing terminal or scope is "not loaded yet". */
+    loaded: sessions.isFetched,
     refresh,
   };
 }

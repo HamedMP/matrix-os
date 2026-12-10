@@ -94,11 +94,11 @@ export function createMcpServerHandlers(deps: McpServerHandlerDeps) {
     if (!userId) return appOsFailure('not_found');
     const original = deps.recordDiagnostics ? (await deps.list(userId)).find(server => server.id === serverId) : undefined;
     if (deps.recordDiagnostics && !original) return appOsFailure('not_found');
-    async function finish(server: McpBrokerServer, attempts: number, lastError: McpServerSummary['reason']): Promise<AppOsCallReply> {
+    const finish = async (server: McpBrokerServer, attempts: number, lastError: McpServerSummary['reason']): Promise<AppOsCallReply> => {
       if (server.revision !== undefined) await deps.recordDiagnostics?.(userId, serverId, { revision: server.revision, attempts, lastError });
       const summary = summarizeMcpServer(server, lastError);
       return { ok: true, result: { attempts, server: includeDiagnostics ? { ...summary, attempts, lastError } : summary } };
-    }
+    };
     let lastReason: McpServerSummary['reason'] = 'unreachable';
     let attempts = 0;
     for (let attempt = 1; attempt <= MCP_RETRY_ATTEMPTS; attempt++) {

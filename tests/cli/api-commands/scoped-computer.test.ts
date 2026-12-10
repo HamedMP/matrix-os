@@ -2,6 +2,7 @@ import { runCommand, type CommandDef } from "citty";
 import { STUDIO_V2_FLAGS } from "@matrix-os/contracts/public-api";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { apiCommand } from "../../../packages/sync-client/src/cli/commands/api.js";
+import { computersCommand } from "../../../packages/sync-client/src/cli/commands/computers.js";
 import { themeCommand } from "../../../packages/sync-client/src/cli/commands/theme.js";
 import { viewsCommand } from "../../../packages/sync-client/src/cli/commands/views.js";
 
@@ -78,4 +79,18 @@ it("asks for --computer when several computers are authorized and accepts an exp
   await runCommand(apiCommand, { rawArgs: ["describe", "--json", "--computer", "build"] });
   expect(process.exitCode).toBeUndefined();
   expect(fetcher.mock.calls.at(-1)?.[0].toString()).toBe("https://app.example/vm/alice/api/v1/system.describe?runtime=build");
+});
+
+it.each([
+  [["ls", "--json"], "computers.list"],
+  [["show", "build", "--json"], "computers.get"],
+] as const)("keeps scoped computer calls within their granted inventory operation (%s)", async (rawArgs, endpoint) => {
+  const fetcher = platform();
+  await runCommand(computersCommand, { rawArgs: [...rawArgs] });
+  expect(process.exitCode).toBeUndefined();
+  expect(console.log).toHaveBeenLastCalledWith(expect.stringContaining("Additional Computer"));
+  expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual([
+    "https://app.example/api/tokens/exchange",
+    `https://app.example/api/v1/${endpoint}`,
+  ]);
 });

@@ -1,7 +1,8 @@
 "use client";
 import type { OwnedComputerSummary } from "@matrix-os/contracts";
 import { ComputerIdentityMarkButton } from "../studio/computers/ComputerIdentityMarkButton.js";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { setComputerName, useComputerIdentityDetails, validateComputerName } from "../studio/computers/computer-identity-store.js";
 import { Button } from "../Button";
 import { ChevronRight, Ellipsis, Plus } from "lucide-react";
 import { IconButton } from "../studio/primitives/IconButton";
@@ -16,10 +17,8 @@ import {
   ownedComputerLastSeenLabel,
   ownedComputerPlatformLabel,
   ownedComputersAtLimit,
-  replaceOwnedComputer,
   withoutOwnedComputer,
   type OwnedComputerList,
-  type OwnedComputerUpdate,
   type OwnedComputersFailure,
   type OwnedComputersTransport,
 } from "./owned-computers-model";
@@ -47,20 +46,24 @@ export interface OwnedComputersPanelProps {
   onPairNode?: () => void;
   /** Each loaded owned list, e.g. for the 3g.8 Defaults computer choices. */
   onLoaded?: (computers: readonly OwnedComputerSummary[]) => void;
+  /** A host action on an owned computer's row, before its status (Electron's Use / Current switch). */
+  rowAction?: (computer: OwnedComputerSummary) => ReactNode;
+  /** Also called by the header's Refresh, so the host re-reads its own rows (e.g. the runtime list). */
+  onRefresh?: () => void;
 }
 
 export function OwnedComputersPanel(props: OwnedComputersPanelProps) {
   return <OwnedComputersContent key={props.scope} transport={props.transport} onChanged={props.onChanged} leadingRow={props.leadingRow}
-    trailingRows={props.trailingRows} onPairNode={props.onPairNode} onLoaded={props.onLoaded} />;
+    trailingRows={props.trailingRows} onPairNode={props.onPairNode} onLoaded={props.onLoaded} rowAction={props.rowAction} onRefresh={props.onRefresh} />;
 }
 
 function logFailure(operation: OwnedComputersFailure, error: unknown) {
   console.warn(`[owned-computers] ${operation} failed`, error instanceof Error ? error.name : "UnknownError");
 }
 
-function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows = [], onPairNode, onLoaded }: {
+function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows = [], onPairNode, onLoaded, rowAction, onRefresh }: {
   transport: OwnedComputersTransport; onChanged?: () => void; leadingRow?: ReactNode; trailingRows?: readonly ReactNode[]; onPairNode?: () => void;
-  onLoaded?: (computers: readonly OwnedComputerSummary[]) => void;
+  onLoaded?: (computers: readonly OwnedComputerSummary[]) => void; rowAction?: (computer: OwnedComputerSummary) => ReactNode; onRefresh?: () => void;
 }) {
   // The host's own rows (Main computer, paired nodes) stay listed whatever the owned-computers read does.
   const hostRows = leadingRow || trailingRows.length > 0
@@ -158,26 +161,6 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
     });
   }
 
-  async function update(computer: OwnedComputerSummary, patch: OwnedComputerUpdate, kind: OwnedComputersFailure): Promise<boolean> {
-    const ticket = begin(computer.machineId);
-    setFailure(null);
-    let changed = false;
-    try {
-      const next = await client.update(computer.machineId, patch);
-      changed = true;
-      if (rowSequence.current[computer.machineId] === ticket.sequence) {
-        setState((value) => (value.status === "ready" ? { status: "ready", list: replaceOwnedComputer(value.list, next) } : value));
-      }
-      return true;
-    } catch (error: unknown) {
-      logFailure(kind, error);
-      if (rowSequence.current[computer.machineId] === ticket.sequence) setFailure({ machineId: computer.machineId, kind });
-      return false;
-    } finally {
-      finish(computer.machineId, ticket.sequence, changed);
-    }
-  }
-
   // A removal that settles after the owner moved on must not close another computer's confirmation.
   function closeRemoveConfirmation(machineId: string) {
     setRemoveTarget((current) => (current?.machineId === machineId ? null : current));
@@ -215,7 +198,7 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
         <Menu label="More computer actions" align="end" trigger={<IconButton icon={Ellipsis} label="More computer actions" />}
           sections={[{ id: "more", items: [
             ...(owned ? [{ id: "host", label: "Choose host computer", onSelect: () => setShowHost(true) }] : []),
-            { id: "refresh", label: "Refresh", onSelect: () => (owned ? load("background") : retryLoad()) },
+            { id: "refresh", label: "Refresh", onSelect: () => { onRefresh?.(); if (owned) load("background"); else retryLoad(); } },
           ] }]} />
         {onPairNode ? (
           // Pairing a node is not counted against the owned-computer limit, so Add stays open at the limit.
@@ -282,20 +265,20 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
     const platform = ownedComputerPlatformLabel(opened);
     return (
       <>
-        <ComputerDetailView
-          name={opened.name}
+        <IdentityComputerDetail
+          computerId={`computer:${opened.runtimeSlot}`}
+          defaultLabel={opened.name}
           status={pillStatus(opened.status)}
           onBack={() => setOpenId(null)}
           facts={[
             { label: "Last seen", value: ownedComputerLastSeenLabel(opened.lastSeenAt, now) },
             ...(platform ? [{ label: "System", value: platform }] : []),
           ]}
-          rename={{ onSave: (name) => update(opened, { name }, "rename"), busy: pending[opened.machineId] === true }}
           remove={{ onRequest: () => setRemoveTarget(opened), busy: pending[opened.machineId] === true }}
           failure={failure?.machineId === opened.machineId ? OWNED_COMPUTERS_FAILURE_COPY[failure.kind] : null}
         >
           <p className="mx-computers__note">To update this computer, run the install command on it again.</p>
-        </ComputerDetailView>
+        </IdentityComputerDetail>
         {removeDialog}
       </>
     );
@@ -329,6 +312,7 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
               now={now}
               failure={failure?.machineId === computer.machineId ? OWNED_COMPUTERS_FAILURE_COPY[failure.kind] : null}
               onOpen={() => setOpenId(computer.machineId)}
+              action={rowAction?.(computer)}
             />
           ))}
           {trailingRows}
@@ -366,32 +350,63 @@ function EmptyState() {
   );
 }
 
+/**
+ * A computer's view titled and renamed through the identity store (t14m (a): one display name everywhere; Rename
+ * never PATCHes the machine record). Saving the default label clears the owner's name.
+ */
+function IdentityComputerDetail({ computerId, defaultLabel, ...view }: { computerId: string; defaultLabel: string }
+  & Omit<ComponentProps<typeof ComputerDetailView>, "name" | "rename" | "renameUnavailable">) {
+  const details = useComputerIdentityDetails(computerId, defaultLabel);
+  const [saving, setSaving] = useState(false);
+  const [renameFailed, setRenameFailed] = useState(false);
+  async function rename(next: string): Promise<boolean> {
+    const checked = validateComputerName(next);
+    if (!checked.ok) return false;
+    setSaving(true);
+    setRenameFailed(false);
+    const result = await setComputerName(computerId, checked.value === defaultLabel ? null : checked.value);
+    setSaving(false);
+    if (!result.ok) setRenameFailed(true);
+    return result.ok;
+  }
+  return (
+    <ComputerDetailView {...view} name={details.name}
+      failure={renameFailed ? "Couldn't rename this computer. Try again." : view.failure}
+      {...(details.renamable ? { rename: { onSave: rename, busy: saving } } : { renameUnavailable: "Names can't be changed on this computer yet." })} />
+  );
+}
+
 function OwnedComputerRow({
   computer,
   now,
   failure,
   onOpen,
+  action,
 }: {
   computer: OwnedComputerSummary;
   now: Date;
   failure: string | null;
   onOpen: () => void;
+  action?: ReactNode;
 }) {
   const platform = ownedComputerPlatformLabel(computer);
+  // t14m (a): the identity-store name is the one display name; the machine record's name is only its default.
+  const { name } = useComputerIdentityDetails(`computer:${computer.runtimeSlot}`, computer.name);
   return (
     <li className="mx-computers__row">
       <div className="mx-computers__main">
         {/* Figma section 89: the computer's mark, as the sidebar shows it, and the way to change it. */}
-        <ComputerIdentityMarkButton computerId={`computer:${computer.runtimeSlot}`} name={computer.name} />
+        <ComputerIdentityMarkButton computerId={`computer:${computer.runtimeSlot}`} name={name} />
         <div className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-medium">{computer.name}</span>
+          <span className="block truncate text-sm font-medium">{name}</span>
           <p className="mt-1 truncate text-xs opacity-70">
             {ownedComputerLastSeenLabel(computer.lastSeenAt, now)}{platform ? ` · ${platform}` : ""}
           </p>
         </div>
         <div className="mx-computers__row-actions">
+          {action}
           <ComputerStatusPill status={pillStatus(computer.status)} />
-          <IconButton icon={ChevronRight} label={`Open ${computer.name}`} onClick={onOpen} />
+          <IconButton icon={ChevronRight} label={`Open ${name}`} onClick={onOpen} />
         </div>
       </div>
       {failure ? <p role="alert" className="mx-computers__failure">{failure}</p> : null}

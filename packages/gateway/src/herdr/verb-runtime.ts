@@ -20,7 +20,7 @@ export interface HerdrTerminalSource {
 export type TerminalAgentPipelineRuntime = TerminalAgentVerbRuntime & {
   listAgentStatuses?(): Promise<TerminalAgentStatusEntry[]>;
   /** Herdr-style agent facts of Matrix tabs (spec 2772 agent-status S1). */
-  listAgentFacts?(): Promise<TerminalAgentFactsEntry[]>;
+  listAgentFacts?(options?: { includeCwd?: boolean }): Promise<TerminalAgentFactsEntry[]>;
 };
 
 function warn(message: string, error: unknown): void {
@@ -41,13 +41,16 @@ export function withHerdrTerminals(
   }
 
   return {
-    async listWorkspaces() {
-      const [workspaces, extra] = await Promise.all([runtime.listWorkspaces(), herdrWorkspace()]);
+    async listWorkspaces(options) {
+      const [workspaces, extra] = await Promise.all([options ? runtime.listWorkspaces(options) : runtime.listWorkspaces(), herdrWorkspace()]);
       return extra ? [...workspaces, extra] : workspaces;
     },
 
-    async getSnapshot(ref) {
-      if (!isHerdrTerminalRef(ref)) return runtime.getSnapshot(ref);
+    async getSnapshot(ref, expectedIncarnation) {
+      if (!isHerdrTerminalRef(ref)) {
+        return expectedIncarnation ? runtime.getSnapshot(ref, expectedIncarnation) : runtime.getSnapshot(ref);
+      }
+      if (expectedIncarnation !== undefined) throw new TerminalAgentVerbError("not_found");
       const id = herdr.resolve(ref);
       if (id === undefined) return undefined;
       const screen = await herdr.captureScreen(id, 2_000);
@@ -76,7 +79,7 @@ export function withHerdrTerminals(
       return [...own, ...extra];
     },
 
-    ...(runtime.listAgentFacts ? { listAgentFacts: () => runtime.listAgentFacts!() } : {}),
+    ...(runtime.listAgentFacts ? { listAgentFacts: (options) => runtime.listAgentFacts!(options) } : {}),
   };
 }
 

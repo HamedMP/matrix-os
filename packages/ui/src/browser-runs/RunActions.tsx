@@ -4,7 +4,7 @@ import { Button } from "../Button.js";
 import { RUN_ACTION_LABELS, runActionWeight, type RunCardAction } from "./run-copy.js";
 
 const ACTION_ICONS: Partial<Record<RunCardAction, LucideIcon>> = {
-  watch: Eye, take_control: Keyboard, stop: Square, hand_back: Play, retry: RotateCw, open: ExternalLink, steps: List,
+  watch: Eye, take_control: Keyboard, open_window: ExternalLink, stop: Square, hand_back: Play, retry: RotateCw, open: ExternalLink, steps: List,
 };
 
 export interface RunActionButtonsProps {

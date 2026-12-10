@@ -39,9 +39,9 @@ export interface StudioSidebarProps extends Omit<SidebarTreeProps, "rows"> {
   /** Rendered between the bottom pane header and the tree (setup checklist, banners). */
   notice?: ReactNode;
   /**
-   * Sidebar slice 1b (Figma 97.2): with a lens, the sidebar shows the Group by switcher under search and renders `rows`
-   * from buildSidebarModel as ONE list (Pinned, Live by lens, Idle Nd+). Without it, the older Computers pane + session
-   * tree layout is kept.
+   * Sidebar slice 1b (Figma 97.2): with a lens, the sidebar shows the lens switch under search and renders `rows` from
+   * buildSidebarModel as ONE list (Pinned, Live by lens), ending in "Archive N" when `archivedCount` > 0 (slice 3).
+   * Without it, the older Computers pane + session tree layout is kept.
    */
   groupBy?: SidebarGroupBy;
   onGroupByChange?: (groupBy: SidebarGroupBy) => void;
@@ -75,7 +75,7 @@ function inlineSpec(computers: readonly TreeComputer[], spec: StudioSidebarProps
 
 type OptionAProps = Omit<StudioSidebarProps, "groupBy"> & { groupBy: SidebarGroupBy };
 
-/** Sidebar slice 1b: search, Group by, then one list of zones. */
+/** Sidebar slice 1b/3: search, Inbox, the lens switch, then one list of zones (and the Archive row via `tree`). */
 function GroupedSidebar(props: OptionAProps) {
   const { rows, signedIn, search, onSearch, onSignIn, onNew, notice, groupBy, onGroupByChange, thenBy, onThenByChange, inlineCreate, inbox,
     split: _split, onSplitChange: _onSplitChange, onAddComputer: _onAddComputer, onSelect: _onSelect,
@@ -210,13 +210,16 @@ function PaneDivider({ container, split, onPreview, onCommit }: { container: Ref
  * no computers (card), signed out (This computer and SSH only + "Add a Matrix computer").
  */
 export function StudioSidebar(props: StudioSidebarProps) {
-  const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, onNewChat, notice, inlineCreate, inbox, ...tree } = props;
+  // The Archive row belongs to the lens list (GroupedSidebar); the older two-pane layout has no Live to end.
+  const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, onNewChat, notice, inlineCreate, inbox,
+    archivedCount: _archivedCount, onOpenArchive: _onOpenArchive, ...tree } = props;
   const container = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   // Computer identity (Figma section 89): the marks the tabs use (the owner's choice, else the default), shown only
   // with several computers. The sidebar publishes its computers so Settings, the computer page and the picker resolve
   // the same identities.
-  const known = computers.map((computer) => `${computer.id}\t${computer.label}`).join("\n");
+  // Each computer's DEVICE name (else its label): the store resolves the display names from them (Hamed 16:2x).
+  const known = computers.map((computer) => `${computer.id}\t${computer.deviceName ?? computer.label}`).join("\n");
   useEffect(() => {
     computerIdentityStore.setKnown(known ? known.split("\n").map((line) => { const [id, name] = line.split("\t"); return { id: id!, name: name ?? id! }; }) : []);
   }, [known]);
@@ -227,10 +230,15 @@ export function StudioSidebar(props: StudioSidebarProps) {
     return assignComputerIdentities(ids, computerIdentityStore.stored(ids, entries));
   }, [computerIds, entries]);
   const identities = computers.length > 1 ? assigned : null;
+  // Hamed: computers rename; the sidebar shows the owner's name for each, else its default label.
+  const named = useMemo(() => computers.map((computer) => {
+    const name = computerIdentityStore.nameOf(computer.id, computer.label, { ...computerIdentityStore.getSnapshot(), entries });
+    return name === computer.label ? computer : { ...computer, label: name };
+  }), [computers, entries]);
   const [preview, setPreview] = useState<number | null>(null);
   if (computers.length === 0) return <NoComputers search={search} onSearch={onSearch} onAddComputer={onAddComputer} onUseThisMac={onUseThisMac} />;
   if (props.groupBy) return <GroupedSidebar {...props} groupBy={props.groupBy} />;
-  const selected = computers.find((c) => c.id === selection);
+  const selected = named.find((c) => c.id === selection);
   // Filter (Figma 3b.2, both headers) filters the sidebar through its search field.
   const focusSearch = () => searchRef.current?.focus();
   const firstSection = rows.findIndex((row) => row.type === "section");
@@ -245,7 +253,7 @@ export function StudioSidebar(props: StudioSidebarProps) {
           <IconButton icon={ListFilter} label="Filter computers" onClick={focusSearch} />
           {onAddComputer ? <IconButton icon={Plus} label="Add a computer" onClick={onAddComputer} /> : null}
         </>} />
-        <ComputersList computers={computers} selection={selection} onSelect={onSelect} identities={identities} />
+        <ComputersList computers={named} selection={selection} onSelect={onSelect} identities={identities} />
         {signedIn ? null : (
           <EmptyState align="start" icon={Server} title="Add a Matrix computer" description="Sign in to run agents on a cloud computer that stays on when your Mac sleeps." actions={<Button tone="studio" variant="outline" size="sm" onClick={onSignIn}>Sign in</Button>} />
         )}

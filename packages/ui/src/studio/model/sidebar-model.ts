@@ -1,4 +1,4 @@
-import type { StudioTabRef } from "@matrix-os/contracts/studio";
+import type { AttentionItemRef, AttentionSettleReason, StudioTabRef } from "@matrix-os/contracts/studio";
 import type { StudioComputerIconKind, StudioStatusKind } from "../icon-map.js";
 import type { MachineConnection } from "../primitives/primitive-model.js";
 import type { ComputerColor } from "../computers/computer-identity.js";
@@ -7,7 +7,7 @@ import { SIDEBAR_ROW_CAP, type SidebarRow, type TreeChat, type TreeComputer, typ
 import { sessionMeta, sessionStatus, sessionTitle, type CurrentComputerInput } from "./current-computer.js";
 import { computerForest, type ForestItem, type SidebarAgentSource, type SidebarHerdrSource, type SidebarSplitSource } from "./sidebar-forest.js";
 import {
-  builder, filterItem, isIdle, isStaleChat, itemComputers, matches, pushHerdrGroups, pushItem, pushList, type Builder, type Ctx, type Item,
+  builder, filterItem, isShelved, isStaleChat, itemAttention, itemComputers, itemLifecycle, matches, pushHerdrGroups, pushItem, type Builder, type Ctx, type Item,
 } from "./sidebar-items.js";
 import { lensGroups, pushGroup, sidebarFolderLabel } from "./sidebar-lens.js";
 import { projectHomeFolders, sidebarLiveFolder } from "./sidebar-live-folder.js";
@@ -16,12 +16,13 @@ import type { SidebarLifecycleFacts, SidebarPrFact } from "./sidebar-shelves.js"
 /**
  * Sidebar slice 1b (requests/sidebar-option-a.md "MODEL v2: Hamed 14:3x"; Figma 97.2 `3608:2`, many chats 97.7):
  * `buildSidebarModel(config, sources, state)` turns the owner's sidebar config and the hosts' data into ONE list of
- * three zones, the rows both hosts render. Pure: the same input always yields the same rows.
+ * two zones, the rows both hosts render. Pure: the same input always yields the same rows.
  *
  * - Pinned: pinned scopes (space, project, computer, folder) and pinned items, in pin order.
  * - Live: every terminal, agent and chat, grouped by the lens (sidebar-lens.ts), with Then by: Status shelves.
- * - Idle Nd+: items untouched for `idleShelfDays` with nothing running or needing you; collapsed by default.
- * Each item appears once. Idle/Done chats older than 7 days leave the sidebar (they stay on the Chats page).
+ * Each item appears once. The Idle Nd+ zone is retired (t14m): idle items stay on their group's Idle shelf; done items
+ * idle past `idleShelfDays` (or with a merged PR) settle via `effectiveAttention` and leave Live. Idle/Done chats older
+ * than 7 days leave the sidebar (they stay on the Chats page).
  *
  * Span rules: a computer chip on rows only when their group spans 2+ computers (chats have no computer and no chip);
  * a swarm whose workers run on other computers stays nested under its coordinator, except in the Computer lens where
@@ -60,6 +61,13 @@ export interface SidebarTerminalSource {
   /** Snooze and settle facts (Inbox); no source sends them yet. */
   lifecycle?: SidebarLifecycleFacts | null;
   updatedAt?: string | null;
+  /**
+   * When its agent last replied (ISO), from presence (`terminalAgentReplyAt`); null: presence says no reply yet. Absent:
+   * no presence, so attention falls back to its activity while its status reads as a reply.
+   */
+  lastReplyAt?: string | null;
+  /** WS-1: the program's exit code once it ended (null: ended without one); a failed one reads "Exited with code N". */
+  exitCode?: number | null;
   pinned?: boolean;
   /** The agent running in it (presence first): its logo shows on the row (Figma 95.14). */
   agent?: string | null;
@@ -91,6 +99,12 @@ export interface SidebarComputerSource {
   label: string;
   kind: StudioComputerIconKind;
   connection: MachineConnection;
+  /** The device's own name (hostname, "Main computer", the platform or SSH name); `label` stands in when absent. */
+  deviceName?: string;
+  /** The id a themed default name is picked from; the Studio computer `id` when absent. */
+  machineId?: string;
+  /** Set by `applyComputerNames`: the smart default name, so typing it back in a rename clears the owner's name. */
+  defaultLabel?: string;
   meta?: string;
   stale?: boolean;
   /** When an offline computer was last seen (ISO); its Computer lens group shows it. No host sends it yet. */
@@ -113,6 +127,11 @@ export interface SidebarChatSource extends TreeChat {
   /** A delegated or sub chat's parent (agent node or chat). No chat source sends it yet, so nothing nests. */
   parentId?: string | null;
   pr?: SidebarPrFact | null;
+  /**
+   * When the agent last replied (ISO), from the chat's navigation record (`lastReplyAt`), for attention's until-reply
+   * snooze. Null: the gateway says it has not replied yet. Absent: an older gateway that does not send it.
+   */
+  lastReplyAt?: string | null;
   /** Snooze and settle facts (Inbox); WS-5 does not send them yet. */
   lifecycle?: SidebarLifecycleFacts | null;
 }
@@ -133,9 +152,14 @@ export interface SidebarModelState {
   cap?: number;
 }
 
+/** A settle effectiveAttention derived (idle past idleShelfDays, merged PR) that the host should store. */
+export interface SidebarSettleRequest { item: AttentionItemRef; reason: AttentionSettleReason; activityAt?: string }
+
 export interface SidebarModel {
-  /** One list: Pinned, Live (grouped by the lens), Idle Nd+. */
+  /** One list: Pinned, then Live (grouped by the lens). */
   rows: SidebarRow[];
+  /** Derived settles not stored yet (empty without attention refs). */
+  settles: SidebarSettleRequest[];
 }
 
 function nodeItems(computer: SidebarComputerSource, agents: readonly SidebarAgentSource[]): Item[] {
@@ -218,17 +242,25 @@ function scopeRow(sources: SidebarSources, pin: SidebarPinnedScope): SidebarRow 
     case "folder":
       return { type: "scope", key, depth: 1, scope: { kind: "folder", id: pin.id }, label: sidebarFolderLabel(pin.id), kindLabel: "folder" };
     default: {
-      // A space id (`user:…`, `proj:…`, `herdr:…`) or a slice 1 space key (`sp:<computer>:<space id>`).
-      const id = SPACE_ID.exec(pin.id)?.[0] ?? pin.id;
-      const [kind, ...rest] = id.split(":");
-      const value = rest.join(":");
-      let label = id;
-      if (kind === "user") label = sources.computers.flatMap((computer) => computer.spaces ?? []).find((space) => space.id === value)?.name ?? value;
-      else if (kind === "proj") label = sources.computers.flatMap((computer) => computer.projects).find((project) => project.id === value || project.name.toLowerCase() === value.toLowerCase())?.name ?? value;
-      else if (kind === "herdr") label = rest.at(-1) ?? id;
-      return { type: "scope", key, depth: 1, scope: { kind: "space", id }, label, kindLabel: "space" };
+      const id = sidebarSpaceId(pin.id);
+      return { type: "scope", key, depth: 1, scope: { kind: "space", id }, label: sidebarSpaceLabel(sources, id), kindLabel: "space" };
     }
   }
+}
+
+/** A space id (`user:…`, `proj:…`, `herdr:…`) from itself or a slice 1 space key (`sp:<computer>:<space id>`). */
+export function sidebarSpaceId(value: string): string {
+  return SPACE_ID.exec(value)?.[0] ?? value;
+}
+
+/** A space's name: the user space's or project's name, a Herdr space's own id part, else the id. */
+export function sidebarSpaceLabel(sources: SidebarSources, id: string): string {
+  const [kind, ...rest] = id.split(":");
+  const value = rest.join(":");
+  if (kind === "user") return sources.computers.flatMap((computer) => computer.spaces ?? []).find((space) => space.id === value)?.name ?? value;
+  if (kind === "proj") return sources.computers.flatMap((computer) => computer.projects).find((project) => project.id === value || project.name.toLowerCase() === value.toLowerCase())?.name ?? value;
+  if (kind === "herdr") return rest.at(-1) ?? id;
+  return id;
 }
 
 /** Renders a zone's body into its own builder, so an empty zone gets no header. */
@@ -244,28 +276,37 @@ const spans = (items: readonly Item[]) => {
   return computers.size >= 2;
 };
 
-export function buildSidebarModel(config: SidebarModelConfig, sources: SidebarSources, state: SidebarModelState = {}): SidebarModel {
+/**
+ * The build context and every item (agents, terminals, chats) the sidebar places, before zones and lenses. The scope
+ * pages (space 97.3, computer 97.5) read the same items through it, so a page and its sidebar group never disagree.
+ */
+export function sidebarItems(config: SidebarModelConfig, sources: SidebarSources, state: SidebarModelState = {}): { ctx: Ctx; nodes: Item[]; chats: Item[] } {
   const ctx: Ctx = {
     config, now: sources.now, filter: state.filter?.trim().toLowerCase() ?? "", collapsed: state.collapsed ?? {}, projectNames: new Map(),
     labels: new Map(sources.computers.map((computer) => [computer.id, computer.label])),
     offline: new Set(sources.computers.filter(isOffline).map((computer) => computer.id)),
     shelves: new Map(),
+    attention: new Map(),
   };
-  const cap = state.cap ?? SIDEBAR_ROW_CAP;
   const nodes = adoptAcrossComputers(sources.computers.flatMap((computer) => nodeItems(computer, sources.agents ?? [])), config.groupBy === "computer");
   const chats = (sources.chats ?? []).slice(0, MAX_CHATS).map(chatItem);
+  return { ctx, nodes, chats };
+}
+
+export function buildSidebarModel(config: SidebarModelConfig, sources: SidebarSources, state: SidebarModelState = {}): SidebarModel {
+  const { ctx, nodes, chats } = sidebarItems(config, sources, state);
+  const cap = state.cap ?? SIDEBAR_ROW_CAP;
   const everything = [...nodes, ...chats];
   const byKey = new Map(everything.map((item) => [item.key, item]));
   const pinKeys = [...new Set(sidebarPinnedItemKeys(config))].filter((key) => byKey.has(key));
   const pinned = new Set(pinKeys);
-  const recent = everything.filter((item) => !pinned.has(item.key) && !isStaleChat(ctx, item));
-  const idle = recent.filter((item) => isIdle(ctx, item));
-  const idleSet = new Set(idle);
-  const live = recent.filter((item) => !idleSet.has(item));
+  // Archived, snoozed and settled items (visit, idleShelfDays, merged PR) leave Live; idle items stay on their Idle shelf.
+  const live = everything.filter((item) => !pinned.has(item.key) && !isStaleChat(ctx, item) && !isShelved(ctx, item));
+  const settles = derivedSettles(ctx, everything);
 
   const b = builder(cap);
   let capped = false;
-  const emit = (zone: "pinned" | "live" | "idle", label: string, count: number, collapsedByDefault: boolean, inner: Builder) => {
+  const emit = (zone: "pinned" | "live", label: string, count: number, collapsedByDefault: boolean, inner: Builder) => {
     if (inner.rows.length === 0 || capped) return;
     const key = `z:${zone}`;
     const expanded = ctx.filter ? true : collapsedByDefault ? Boolean(ctx.collapsed[key]) : !ctx.collapsed[key];
@@ -286,7 +327,7 @@ export function buildSidebarModel(config: SidebarModelConfig, sources: SidebarSo
         for (const item of items) if (!pushItem(ctx, z, item, 1, { chips })) return;
       });
       emit("pinned", "Pinned", scopes.length + items.length, collapsed, inner);
-    } else if (zone === "live") {
+    } else {
       const lens = lensGroups(ctx, sources, live, chats);
       const inner = zoneBody(cap - b.rows.length - 1, (z) => {
         for (const group of lens.groups) if (!pushGroup(ctx, z, group)) return;
@@ -297,18 +338,34 @@ export function buildSidebarModel(config: SidebarModelConfig, sources: SidebarSo
         if (lens.unsorted) pushGroup(ctx, z, lens.unsorted);
       });
       emit("live", "Live", live.length, collapsed, inner);
-    } else {
-      const items = idle.flatMap((item) => filterItem(ctx, item) ?? []);
-      const inner = zoneBody(cap - b.rows.length - 1, (z) => { pushList(ctx, z, items, 1, "z:idle", { chips: spans(items) }); });
-      emit("idle", `Idle ${config.idleShelfDays}d+`, items.length, collapsed, inner);
     }
   }
   if (capped || b.capped()) b.rows.push({ type: "cap", key: "cap", depth: 0, shown: b.rows.length });
-  return { rows: b.rows };
+  return { rows: b.rows, settles };
+}
+
+/** Bounds the derived settles reported per build (the host persists them a batch at a time). */
+const MAX_SETTLES = 200;
+
+/**
+ * Automatic settles (`pr-merged`, `idle`) that effectiveAttention derived but the store does not hold yet: the host
+ * persists each with `settle` so it reaches the Settled history. Only items with an attention ref (`lifecycle.item`).
+ */
+function derivedSettles(ctx: Ctx, items: readonly Item[]): SidebarSettleRequest[] {
+  const out: SidebarSettleRequest[] = [];
+  for (const item of items) {
+    if (out.length >= MAX_SETTLES) break;
+    const ref = itemLifecycle(item)?.item;
+    if (!ref) continue;
+    const attention = itemAttention(ctx, item);
+    if (!attention.settleUnstored || !attention.settledBy) continue;
+    out.push({ item: ref, reason: attention.settledBy, ...(item.updatedAt ? { activityAt: item.updatedAt } : {}) });
+  }
+  return out;
 }
 
 /** Live process for a terminal (both hosts' presence): the agent running in it and the foreground program. */
-export type SidebarLiveProcess = (sessionName: string) => { agent?: string | null; program?: { name: string } | null } | null | undefined;
+export type SidebarLiveProcess = (sessionName: string) => { agent?: string | null; program?: { name: string } | null; lastReplyAt?: string | null } | null | undefined;
 
 /** The connected computer from the host's terminal-session and project stores (the same inputs as buildCurrentComputer). */
 export function sidebarComputerSource(input: Omit<CurrentComputerInput, "looseLabel">, live?: SidebarLiveProcess): SidebarComputerSource {
@@ -333,6 +390,8 @@ export function sidebarComputerSource(input: Omit<CurrentComputerInput, "looseLa
     return {
       id: session.name, title: sessionTitle(session), status, projectId,
       cwd: session.cwd ?? null, updatedAt: session.updatedAt ?? null, agent,
+      ...(presence && presence.lastReplyAt !== undefined ? { lastReplyAt: presence.lastReplyAt } : {}),
+      ...(session.exitCode !== undefined ? { exitCode: session.exitCode } : {}),
       ...(program ? { process: program } : {}), ...(currentFolder !== null ? { currentFolder } : {}),
       ...(meta ? { meta } : {}), ...(session.incarnation ? { incarnation: session.incarnation } : {}), ...(session.pinned !== undefined ? { pinned: session.pinned } : {}),
     };

@@ -120,3 +120,15 @@ it("keeps the switch off and explains where the private network isn't available"
   await vi.waitFor(() => expect(screen.getByRole("region", { name: "This Mac" }).textContent).toContain("Not available on this computer"));
   expect(reach.hasAttribute("disabled")).toBe(true);
 });
+
+// Lead qa18 nit (WS-15 requests/ws15-93.6-native-harness-home.md): a hosted Main computer doesn't support the home
+// folder by design, so 'Not available yet' wrongly suggests it's coming. Fault: promising a feature that won't come.
+it("says 'Not available on this computer' on a hosted Main computer, 'Not available yet' elsewhere", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const hosted = homeBinding([Response.json({ revision: 1, supported: false, useMyHomeFolder: false })]);
+  render(<ThisComputerCard name="Main computer" hosted privateNetwork={null} harnessHome={createHarnessHomeClient(hosted)} />);
+  await vi.waitFor(() => expect(hosted.request).toHaveBeenCalled());
+  expect(screen.getByText("Not available on this computer")).toBeTruthy();
+  expect(screen.queryByText("Not available yet")).toBeNull();
+  expect(screen.getByRole("switch", { name: "Use my home folder" }).hasAttribute("disabled")).toBe(true);
+});

@@ -2,6 +2,7 @@
 // The renderer names terminals and sends keystrokes; it never sees the
 // herdr-core socket, its path, or raw JSON-RPC.
 import { z } from "zod/v4";
+import { TerminalCurrentFolderSchema } from "@matrix-os/contracts/terminal-agent-status";
 import {
   HC_TERMINAL_ADDRESS_PATTERN, HC_TERMINAL_ID_PATTERN, HC_TERMINAL_LIST_MAX, HcTerminalIdSchema, HcTerminalSchema,
   HcTerminalStatusSchema, type HcTerminal, type HcTerminalStatus,
@@ -138,6 +139,8 @@ export const LocalTerminalFactSchema = z.strictObject({
   /** What runs in it now and where (sanitized, short), for the row's second line. */
   program: z.string().max(64).regex(/^[^\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]*$/).optional(),
   folder: z.string().max(96).regex(/^[^\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]*$/).optional(),
+  /** Current directory on This Computer, relative to its own home. */
+  currentFolder: TerminalCurrentFolderSchema.omit({ incarnation: true }).optional(),
 });
 export type LocalTerminalFact = z.infer<typeof LocalTerminalFactSchema>;
 const FactsSchema = z.array(LocalTerminalFactSchema).max(LOCAL_TERMINAL_FACTS_MAX);

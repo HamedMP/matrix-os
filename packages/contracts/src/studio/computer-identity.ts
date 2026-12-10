@@ -1,5 +1,6 @@
 import { z } from "zod/v4";
 import { STUDIO_LOCAL_COMPUTER_ID, StudioComputerIdSchema } from "#studio/computer-id";
+import type { ComputerNameTheme } from "#studio/computer-names";
 
 /**
  * Computer identity (Figma section 89 `3431:237035`): each computer's mark is an emoji or icon on a tile in one of 8
@@ -50,12 +51,13 @@ const RevisionSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 export const COMPUTER_NAME_MAX = 64;
 export const ComputerIdentityNameSchema = z.string().trim().min(1).max(COMPUTER_NAME_MAX).regex(/^[^\p{Cc}]+$/u, "No control characters");
 
+// ── computers.identity.list / .set: icon and color only. These shapes are frozen: released clients parse them
+// strictly, so names travel on the separate named operations below (WS-15 mixed-release review).
+
 export const ComputerIdentityRecordSchema = z.strictObject({
   computerId: ComputerIdentityKeySchema,
   /** The chosen identity, or null when the owner restored the default (Auto) and the revision is kept. */
   identity: ComputerIdentityChoiceSchema.nullable(),
-  /** The owner's name for the computer, or null to show its default label. */
-  name: ComputerIdentityNameSchema.nullable(),
   /** Per-computer revision; a write names the one it read. It only grows, so a reset never reuses one. */
   revision: RevisionSchema.min(1),
 });
@@ -67,23 +69,67 @@ export const ComputerIdentityListOutputSchema = z.strictObject({
 });
 
 /**
- * Change one computer's icon and color (`identity`; null = the picker's Auto), its name (`name`; null = the default
- * label), or both. An omitted field is left as it is; a write must change at least one. `baseRevision` is the revision
- * read (0 when the computer has nothing stored); a stale one is the `conflict` error.
+ * Change one computer's identity, or restore its default (`identity: null`, the picker's Auto). `baseRevision` is
+ * the revision read (0 when the computer has no stored identity); a stale one is the `conflict` error. A stored name
+ * is left as it is.
  */
 export const ComputerIdentitySetInputSchema = z.strictObject({
+  computerId: ComputerIdentityKeySchema,
+  identity: ComputerIdentityChoiceSchema.nullable(),
+  baseRevision: RevisionSchema,
+});
+export type ComputerIdentitySetInput = z.infer<typeof ComputerIdentitySetInputSchema>;
+
+/** The committed state: the identity (null = the default) and its revision (0 only when nothing was ever stored). */
+export const ComputerIdentitySetOutputSchema = z.strictObject({
+  computerId: ComputerIdentityKeySchema,
+  identity: ComputerIdentityChoiceSchema.nullable(),
+  revision: RevisionSchema,
+});
+export type ComputerIdentitySetOutput = z.infer<typeof ComputerIdentitySetOutputSchema>;
+
+// ── computers.identity.named.list / .set: the same rows with the owner's name for each computer.
+
+export const ComputerIdentityNamedRecordSchema = ComputerIdentityRecordSchema.extend({
+  /** The owner's name for the computer, or null to show its default label. */
+  name: ComputerIdentityNameSchema.nullable(),
+});
+export type ComputerIdentityNamedRecord = z.infer<typeof ComputerIdentityNamedRecordSchema>;
+
+export const ComputerIdentityNamedListOutputSchema = z.strictObject({
+  items: z.array(ComputerIdentityNamedRecordSchema).max(MAX_COMPUTER_IDENTITIES),
+});
+
+/**
+ * Change a computer's icon and color (`identity`; null = Auto), its name (`name`; null = the default label), or both.
+ * An omitted field is left as it is; a write must change at least one. Same revision rule as `computers.identity.set`.
+ */
+export const ComputerIdentityNamedSetInputSchema = z.strictObject({
   computerId: ComputerIdentityKeySchema,
   identity: ComputerIdentityChoiceSchema.nullable().optional(),
   name: ComputerIdentityNameSchema.nullable().optional(),
   baseRevision: RevisionSchema,
 }).refine((input) => input.identity !== undefined || input.name !== undefined, "Change the identity, the name or both");
-export type ComputerIdentitySetInput = z.infer<typeof ComputerIdentitySetInputSchema>;
+export type ComputerIdentityNamedSetInput = z.infer<typeof ComputerIdentityNamedSetInputSchema>;
 
-/** The committed state: identity and name (null = the defaults) and the revision (0 only when nothing was ever stored). */
-export const ComputerIdentitySetOutputSchema = z.strictObject({
-  computerId: ComputerIdentityKeySchema,
-  identity: ComputerIdentityChoiceSchema.nullable(),
+export const ComputerIdentityNamedSetOutputSchema = ComputerIdentitySetOutputSchema.extend({
   name: ComputerIdentityNameSchema.nullable(),
+});
+export type ComputerIdentityNamedSetOutput = z.infer<typeof ComputerIdentityNamedSetOutputSchema>;
+
+// ── computers.identity.theme.get / .set: the owner's theme for default computer names (Hamed 2026-12-10 16:2x),
+// one row per owner; picked in Settings › Computers. Without a row it is "plants" at revision 0.
+
+export const COMPUTER_NAME_THEME_IDS = ["plants", "places", "sky"] as const satisfies readonly ComputerNameTheme[];
+export const ComputerNameThemeSchema = z.enum(COMPUTER_NAME_THEME_IDS);
+export const DEFAULT_COMPUTER_NAME_THEME: ComputerNameTheme = "plants";
+
+export const ComputerNameThemeStateSchema = z.strictObject({
+  theme: ComputerNameThemeSchema,
+  /** 0 until the owner first picks a theme; a write names the revision it read. */
   revision: RevisionSchema,
 });
-export type ComputerIdentitySetOutput = z.infer<typeof ComputerIdentitySetOutputSchema>;
+export type ComputerNameThemeState = z.infer<typeof ComputerNameThemeStateSchema>;
+export const ComputerNameThemeGetInputSchema = z.strictObject({});
+export const ComputerNameThemeSetInputSchema = z.strictObject({ theme: ComputerNameThemeSchema, baseRevision: RevisionSchema });
+export type ComputerNameThemeSetInput = z.infer<typeof ComputerNameThemeSetInputSchema>;

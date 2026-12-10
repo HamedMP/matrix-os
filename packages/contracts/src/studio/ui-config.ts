@@ -12,6 +12,8 @@ export type UiConfigSurface = (typeof UI_CONFIG_SURFACES)[number];
 export const UiConfigSurfaceSchema = z.enum(UI_CONFIG_SURFACES);
 
 const Revision = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+/** One setting (t14m, Hamed 14:3x): idle days before a done item auto-settles; the attention contract derives from it. */
+export const SIDEBAR_IDLE_SHELF_DEFAULT_DAYS = 7;
 /** Opaque row keys (`t:<computer>:<ws>:<tab>`, `sp:<computer>:<space>`), never interpreted here. */
 const RowKey = z.string().min(1).max(160).regex(/^[A-Za-z0-9:_./-]+$/);
 const SegmentId = z.string().min(1).max(64).regex(/^[a-z0-9][a-z0-9._-]*$/);
@@ -29,7 +31,7 @@ const SidebarFields = {
   }),
   pins: z.array(z.strictObject({ kind: z.enum(["terminal", "space", "project", "folder", "computer"]), id: RowKey })).max(MAX_PINS),
   favourites: z.array(z.strictObject({ kind: z.enum(["terminal", "space", "project", "folder", "computer"]), id: RowKey })).max(MAX_PINS),
-  /** Days without activity before a row moves to the 'Idle Nd+' shelf (Figma 95). */
+  /** Days without activity before a done item settles out of Done (Figma 97.7; the 'Idle Nd+' zone of 95.9 is superseded). */
   idleShelfDays: z.number().int().min(1).max(30),
 };
 const RailIds = z.array(StudioRailItemIdSchema.refine((id) => !(STUDIO_LOCKED_RAIL_ITEMS as readonly string[]).includes(id))).max(STUDIO_MAX_RAIL_ITEMS);
@@ -53,7 +55,7 @@ const DEFAULTS: { [S in UiConfigSurface]: UiConfig<S> } = {
     version: 1, revision: 0, groupBy: "space", thenBy: "status",
     sections: [{ kind: "pinned" }, { kind: "live" }, { kind: "idle" }],
     decorations: { agentIcon: true, status: true, meta: true, badges: true, treeLines: true },
-    pins: [], favourites: [], idleShelfDays: 3,
+    pins: [], favourites: [], idleShelfDays: SIDEBAR_IDLE_SHELF_DEFAULT_DAYS,
   },
   rail: { version: 1, revision: 0, order: [], hidden: [] },
   tabs: { version: 1, revision: 0, pinned: [] },

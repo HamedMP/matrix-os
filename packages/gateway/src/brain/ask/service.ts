@@ -8,6 +8,7 @@ import type { BrainDatabase } from "../database.js";
 import { BrainError } from "../errors.js";
 import { noteNameFromPath } from "../indexer/markdown.js";
 import type { VaultIndex } from "../indexer/vault-index.js";
+import type { VaultService } from "../vault-service.js";
 import { BrainRateLimiter } from "../rate-limit.js";
 import { resolveCitations } from "./citations.js";
 import { buildAskPrompt } from "./prompt.js";
@@ -42,6 +43,7 @@ export interface BrainAskOptions {
   analytics?: BrainAnalytics;
   db: Kysely<BrainDatabase>;
   index: VaultIndex;
+  vault: VaultService;
   answer: BrainAnswerPort | null;
   /** First-party app rows (Subscriptions, People, Events, …) as extra sources for "all" scope. */
   apps?: BrainAppSources | null;
@@ -49,7 +51,9 @@ export interface BrainAskOptions {
   timeoutMs?: number;
 }
 
-interface Row { id: string; title: string; path: string | null; body: string; occurred_at: Date; google_origin: boolean }
+interface Row { id: string; title: string; path: string | null; body: string; occurred_at: Date; google_origin: boolean; content_hash: string }
+
+const NOTE_COLUMNS = ["id", "title", "path", "body", "occurred_at", "google_origin", "content_hash"] as const;
 
 /** A window of the body around the first query word, at most 1,200 characters. */
 export function excerptFor(body: string, question: string): string {
@@ -72,11 +76,11 @@ export class BrainAskService {
   }
 
   /** Retrieval only: the sources Ask would use, so the UI can show them before the answer. */
-  async retrieve(raw: BrainAskRequest): Promise<{ sources: BrainAskSource[]; searched: number; googleOrigin: boolean[] }> {
+  async retrieve(raw: BrainAskRequest): Promise<{ sources: BrainAskSource[]; searched: number; googleOrigin: boolean[]; notes: Row[] }> {
     const request = BrainAskRequestSchema.parse(raw);
     const sourceId = await this.options.index.sourceId();
     let query = this.options.db.selectFrom("brain_items")
-      .select(["id", "title", "path", "body", "occurred_at", "google_origin"])
+      .select(NOTE_COLUMNS)
       .where("source_id", "=", sourceId).where("deleted_at", "is", null);
     let paths: string[] | null = null;
     if (request.scope.kind === "note") paths = await this.neighbourhood(sourceId, request.scope.path);
@@ -92,9 +96,11 @@ export class BrainAskService {
     let rows = ranked as Row[];
     if (rows.length === 0 && request.scope.kind === "note") {
       // Asking about a note always includes the note itself.
-      rows = (await this.options.db.selectFrom("brain_items").select(["id", "title", "path", "body", "occurred_at", "google_origin"])
+      rows = (await this.options.db.selectFrom("brain_items").select(NOTE_COLUMNS)
         .where("source_id", "=", sourceId).where("deleted_at", "is", null).where("path", "=", request.scope.path).execute()) as Row[];
     }
+    const live = await Promise.all(rows.map((row) => this.matchesVault(row)));
+    rows = rows.filter((_, i) => live[i]);
     const searched = paths ? paths.length : await this.options.index.liveCount();
     const apps = request.scope.kind === "all" && this.options.apps ? await this.options.apps.retrieve(request.question, MAX_APP_SOURCES) : [];
     rows = rows.slice(0, BRAIN_ASK_MAX_SNIPPETS - apps.length);
@@ -110,7 +116,17 @@ export class BrainAskService {
     ].map((source, i) => ({ n: i + 1, ...source }));
     // Aligned with `sources` for the S-6 check; app rows are owner-entered, never Google-origin.
     const googleOrigin = [...rows.map((row) => row.google_origin), ...apps.map(() => false)];
-    return { sources, searched, googleOrigin };
+    return { sources, searched, googleOrigin, notes: rows };
+  }
+
+  private async matchesVault(row: Row): Promise<boolean> {
+    if (!row.path) return false;
+    try {
+      return (await this.options.vault.read(row.path)).etag === row.content_hash;
+    } catch (error: unknown) {
+      if (error instanceof BrainError && ["not_found", "invalid", "too_large"].includes(error.code)) return false;
+      throw error;
+    }
   }
 
   private async neighbourhood(sourceId: string, path: string): Promise<string[]> {
@@ -144,19 +160,29 @@ export class BrainAskService {
     const signal = AbortSignal.timeout(this.options.timeoutMs ?? BRAIN_ASK_TIMEOUT_MS);
     const route = this.options.answer ? await this.options.answer.describe(signal) : null;
     if (!route?.available || !this.options.answer) return finish({ ...base, status: "no_route", sources: retrieved.sources, route: null });
+    // Route admission may wait. Refresh the vault comparison before assembling the prompt.
+    const live = await Promise.all(retrieved.notes.map((row) => this.matchesVault(row)));
+    const current = retrieved.sources.filter((_, i) => i >= live.length || live[i]);
     // S-6: Google-origin snippets reach a model only when the route is authorized for them.
-    const allowed = retrieved.sources.filter((_, i) => route.allowsGoogleData || !retrieved.googleOrigin[i]);
+    const allowed = retrieved.sources.filter((_, i) =>
+      (i >= live.length || live[i]) && (route.allowsGoogleData || !retrieved.googleOrigin[i]));
     const sources = allowed.map((source, i) => ({ ...source, n: i + 1 }));
-    const droppedGoogle = retrieved.sources.length - sources.length;
+    const droppedGoogle = current.length - sources.length;
     const scope = { searched: { note: retrieved.searched }, droppedGoogle };
     if (sources.length === 0) return finish({ ...base, scope, status: "no_sources", sources: [], route: null });
+    const notes = retrieved.notes.filter((row) => sources.some((source) => source.type === "note" && source.itemId === row.id));
+    let sourcesCurrent = true;
+    const revalidate = async () => {
+      sourcesCurrent = (await Promise.all(notes.map((row) => this.matchesVault(row)))).every(Boolean);
+      return sourcesCurrent;
+    };
     let text: string;
     try {
-      text = await this.options.answer.complete(buildAskPrompt(request.question, sources), signal, route);
+      text = await this.options.answer.complete(buildAskPrompt(request.question, sources), signal, route, revalidate);
     } catch (error: unknown) {
       const timedOut = signal.aborted;
       console.warn("[brain] ask completion failed:", timedOut ? "timeout" : error instanceof Error ? error.name : typeof error);
-      return finish({ ...base, scope, status: timedOut ? "timed_out" : "failed", sources, route: { label: route.label } });
+      return finish({ ...base, scope, status: timedOut ? "timed_out" : "failed", sources: sourcesCurrent ? sources : [], route: { label: route.label } });
     }
     const resolved = resolveCitations(text, sources.length);
     if (resolved.removed > 0) console.info(`[brain] removed ${resolved.removed} unresolvable citation markers`);

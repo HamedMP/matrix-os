@@ -4,9 +4,9 @@ import type { PlatformMigrationExecutor } from '../database/migration-types.js';
 /**
  * Bump generation (and the fingerprint label) whenever this DDL changes. Gen 2 keeps a reset computer's row (its
  * glyph null) so its revision keeps growing and a stale write can never land after a reset (WS-15 review). Gen 3 adds
- * the owner's name for the computer (Hamed 2026-12-10).
+ * the owner's name for the computer (Hamed 2026-12-10). Gen 4 adds the owner's theme for default names.
  */
-export const COMPUTER_IDENTITIES_SCHEMA_REVISION = { generation: 3, fingerprint: 'computer-identities-v3-name' } as const;
+export const COMPUTER_IDENTITIES_SCHEMA_REVISION = { generation: 4, fingerprint: 'computer-identities-v4-name-theme' } as const;
 
 const GLYPH_CHECK = sql`CHECK ((color IS NULL AND emoji IS NULL AND icon IS NULL)
   OR (color IS NOT NULL AND (emoji IS NULL) <> (icon IS NULL)))`;
@@ -40,4 +40,11 @@ export async function migrateComputerIdentities(db: PlatformMigrationExecutor): 
   await sql`ALTER TABLE computer_identities ADD COLUMN IF NOT EXISTS name TEXT`.execute(db);
   await sql`ALTER TABLE computer_identities DROP CONSTRAINT IF EXISTS computer_identities_name`.execute(db);
   await sql`ALTER TABLE computer_identities ADD CONSTRAINT computer_identities_name CHECK (char_length(name) BETWEEN 1 AND 64)`.execute(db);
+  // Gen 4: one row per owner for the default-name theme (missing = plants at revision 0).
+  await sql`CREATE TABLE IF NOT EXISTS computer_identity_settings (
+    owner TEXT PRIMARY KEY,
+    name_theme TEXT NOT NULL CHECK (name_theme IN ('plants', 'places', 'sky')),
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    updated_at TIMESTAMPTZ NOT NULL
+  )`.execute(db);
 }

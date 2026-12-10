@@ -64,6 +64,17 @@ export const StudioSourceControlCommitRequestSchema = z.strictObject({
 }).refine(oneProject, ONE_PROJECT);
 export const StudioSourceControlCommitResponseSchema = z.strictObject({ commitId: z.string().regex(/^[0-9a-f]{7,64}$/) });
 
+/** 3h.1 "Ask claude to write the message": a draft for exactly the files a commit would take (all when unnamed). */
+export const StudioSourceControlCommitMessageRequestSchema = z.strictObject({
+  ...ProjectRef,
+  paths: z.array(RepoPath).min(1).max(STUDIO_SOURCE_CONTROL_MAX_FILES).optional(),
+}).refine(oneProject, ONE_PROJECT);
+export const StudioSourceControlCommitMessageResponseSchema = z.strictObject({
+  /** Conventional Commits, at most 72 characters. */
+  subject: z.string().min(1).max(72),
+  body: z.string().max(STUDIO_SOURCE_CONTROL_MESSAGE_MAX),
+});
+
 export const StudioSourceControlRemoteRequestSchema = z.strictObject(ProjectRef).refine(oneProject, ONE_PROJECT);
 export type StudioSourceControlProjectRef = { project?: string; slug?: string };
 
@@ -82,11 +93,46 @@ export const StudioSourceControlPullRequestResponseSchema = z.strictObject({
 });
 export const StudioSourceControlCreatePullRequestResponseSchema = z.strictObject({ pullRequest: StudioSourceControlPullRequestSchema });
 
+/**
+ * The sidebar / Inbox Review shelf's `pr` fact (t14m): for an item's folder on its computer, the folder's current
+ * branch and that branch's pull request, read with the computer's own git and gh. A merged PR auto-settles Done.
+ */
+export const STUDIO_PR_FACTS_MAX_FOLDERS = 64;
+export const StudioPrFactSchema = z.strictObject({
+  state: z.enum(["open", "merged", "closed"]),
+  number: z.number().int().min(1).max(10_000_000),
+  title: z.string().max(300),
+  url: z.string().max(500).regex(/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d{1,8}$/),
+});
+/**
+ * A folder on the computer: home-relative as items carry it ("projects/matrix-os", "" = home) or an absolute
+ * project folder. The computer resolves it inside its own home; ".." segments are refused.
+ */
+export function isStudioPrFactsFolder(value: string): boolean {
+  return value.length <= 1024 && !value.includes("\0") && !value.includes("\n") && !value.split("/").includes("..");
+}
+const PrFactsFolder = z.string().max(1024).refine(isStudioPrFactsFolder, "Folder inside the home");
+/** Items' folders (a terminal's live folder, a project's root); a subfolder of a repo is fine. */
+export const StudioPrFactsRequestSchema = z.strictObject({
+  folders: z.array(PrFactsFolder).min(1).max(STUDIO_PR_FACTS_MAX_FOLDERS),
+});
+/** One entry per requested folder, in order; null when there is no repo, no branch, no PR or gh is not signed in. */
+export const StudioPrFactsResponseSchema = z.strictObject({
+  facts: z.array(z.strictObject({
+    /** As the request named it. */
+    folder: PrFactsFolder,
+    branch: z.string().min(1).max(255).nullable(),
+    pr: StudioPrFactSchema.nullable(),
+  })).max(STUDIO_PR_FACTS_MAX_FOLDERS),
+});
+export type StudioPrFact = z.infer<typeof StudioPrFactSchema>;
+export type StudioPrFactsResponse = z.infer<typeof StudioPrFactsResponseSchema>;
+
 /** Error codes the client may show; anything else reads as "Source control is unavailable". */
 export const StudioSourceControlErrorCodeSchema = z.enum([
   "not_a_project", "not_a_repository", "nothing_to_commit", "identity_missing", "no_remote",
   "push_rejected", "pull_conflict", "busy", "unavailable", "invalid_request",
-  "github_unavailable", "pull_request_exists",
+  "github_unavailable", "pull_request_exists", "too_large", "not_ready",
 ]);
 
 export type StudioSourceControlStatus = z.infer<typeof StudioSourceControlStatusSchema>;

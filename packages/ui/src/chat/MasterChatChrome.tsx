@@ -3,8 +3,10 @@ import { ComputerIcon, Folder01Icon, Globe02Icon } from "@hugeicons/core-free-ic
 import { HugeiconsIcon } from "@hugeicons/react";
 import type { ChatMasterScope } from "@matrix-os/contracts";
 import { masterChatChrome, openMasterChatScope, type MasterChatChrome, type MasterChatScopeOption, type MasterChatsChromeValue } from "./master-chat-chrome.js";
+import { masterChatSeesItems, type MasterChatSees } from "./master-chat-sees.js";
 import { useMasterChats, type MasterChatRow } from "./use-master-chats.js";
 import type { Ws5ChatClient } from "./ws5-chat-client.js";
+import { Pill } from "../studio/primitives/Pill.js";
 
 const MasterChatsChromeContext = createContext<MasterChatsChromeValue | null>(null);
 
@@ -18,6 +20,24 @@ export function useMasterChatChrome(chatId: string | null | undefined): (MasterC
   const value = useContext(MasterChatsChromeContext);
   const chrome = masterChatChrome(chatId, value);
   return chrome && value ? { ...chrome, openScope: value.openScope } : null;
+}
+
+/**
+ * Figma 5.1 Context row `3060:17586`: "Sees" and the global master chat's counts (computers · projects · agents ·
+ * connectors) from the host's own sources, first in the thread above the conversation. Nothing for another chat,
+ * a scoped master (its subheader already names what it sees) or a host with no counts.
+ */
+export function MasterChatSeesRow({ chatId }: { chatId: string | null | undefined }) {
+  const value = useContext(MasterChatsChromeContext);
+  const row = chatId && value ? value.rows.find((candidate) => candidate.chatId === chatId) : undefined;
+  const items = row?.scope === "global" && value?.sees ? masterChatSeesItems(value.sees) : [];
+  if (items.length === 0) return null;
+  return (
+    <div className="st-master-sees" role="group" aria-label="Master chat sees">
+      <span className="st-master-sees-label">Sees</span>
+      {items.map((item) => <Pill key={item}>{item}</Pill>)}
+    </div>
+  );
 }
 
 const ICONS = { global: Globe02Icon, computer: ComputerIcon, project: Folder01Icon } as const;
@@ -42,13 +62,15 @@ export function MasterChatScopeSwitch({ options, current, onSelect }: { options:
  * reads for its "Matrix" title and scope switch. A scope without a master yet is ensured on the gateway, then the list
  * is read again so its row and chrome appear. `chrome` is null while off.
  */
-export function useMasterChatsChrome({ client, enabled, computer, projectLabel, openChat }: {
+export function useMasterChatsChrome({ client, enabled, computer, projectLabel, openChat, sees }: {
   client: Pick<Ws5ChatClient, "ensureMaster" | "listMasters"> | null;
   enabled: boolean;
   /** The Studio computer id ("computer:<slot>", the master scope's own form) and its name. */
   computer: { id: string; label: string };
   projectLabel?: (projectId: string) => string | undefined;
   openChat(chatId: string, title: string): void;
+  /** The global master's "Sees" counts from the host's own sources; a source it lacks stays undefined. */
+  sees?: MasterChatSees;
 }): { rows: MasterChatRow[]; chrome: MasterChatsChromeValue | null } {
   const [revision, setRevision] = useState(0);
   const rows = useMasterChats(client, enabled, revision);
@@ -59,6 +81,7 @@ export function useMasterChatsChrome({ client, enabled, computer, projectLabel, 
       rows,
       computer,
       ...(projectLabel ? { projectLabel } : {}),
+      ...(sees ? { sees } : {}),
       openScope: (scope) => {
         void openMasterChatScope({ client, rows, scope, open: openChat, onEnsured: () => setRevision((value) => value + 1) });
       },

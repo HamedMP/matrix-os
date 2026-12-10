@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
 import {
-  AgentBrowserTab, ApprovalCard, BrowserHandoffCard, BrowserRunsSurface, BrowserSettingsPage, ChatBrowserRuns, ChatBrowserRunsSlot, OverlayBrowserRun, RunCard, bindBrowserRunsClient, createBrowserRunsFixtureClient,
+  AgentBrowserTab, ApprovalCard, BrowserHandoffCard, BrowserRunsSurface, BrowserSettingsPage, ChatBrowserRuns, ChatBrowserRunsSlot, OverlayBrowserRun, RunCard, bindBrowserRunNavigation, bindBrowserRunsClient, createBrowserRunsFixtureClient, studioBrowserRunNavigation,
 } from "../../../packages/ui/src/browser-runs/index.js";
 import { AgentBrowserPanel } from "../../../packages/ui/src/browser-runs/AgentBrowserPanel.js";
 import { studioHost } from "../../../packages/ui/src/studio/registry/studio-host.js";
@@ -27,11 +27,20 @@ describe("Chat run card (84.1)", () => {
     const card = await screen.findByTestId("browser-run-card");
     expect(within(card).getByText("Browsing united.com")).toBeTruthy();
     expect(within(card).getByText("codex · Main computer · Agents profile")).toBeTruthy();
-    expect(within(card).getByText("united.com/en/us/fsr/choose-flights")).toBeTruthy();
-    expect(within(card).getByText("Step 6 · click “Select” on United 1528")).toBeTruthy();
-    fireEvent.click(within(card).getByRole("button", { name: "Watch" }));
+    // Fault: 84.1 browsing run card in Chat lacks Figma's "Working for … · 6 steps" collapsible disclosure.
+    const disclosure = screen.getByRole("button", { name: /^Working for .* · 6 steps$/ });
+    expect(disclosure.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(disclosure);
+    expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByTestId("browser-run-card")).toBeNull();
+    fireEvent.click(disclosure);
+    expect(screen.getByTestId("browser-run-card")).toBeTruthy();
+    const reopened = screen.getByTestId("browser-run-card");
+    expect(within(reopened).getByText("united.com/en/us/fsr/choose-flights")).toBeTruthy();
+    expect(within(reopened).getByText("Step 6 · click “Select” on United 1528")).toBeTruthy();
+    fireEvent.click(within(reopened).getByRole("button", { name: "Watch" }));
     expect(onWatch).toHaveBeenCalledWith(expect.objectContaining({ runId: "run-flights" }));
-    expect(within(card).getByRole("button", { name: "Take control" })).toBeTruthy();
+    expect(within(reopened).getByRole("button", { name: "Take control" })).toBeTruthy();
   });
 
   // Fault: a host binds the gateway after first render and the Chat keeps showing the fixture.
@@ -110,6 +119,35 @@ describe("Chat · risky step asks first (84.2)", () => {
   });
 });
 
+// Figma 84.1: an agent browses in a Chat; the right panel follows that Chat's run (no Review needed while it browses).
+describe("Agent browser panel follows the open Chat's run (84.1)", () => {
+  it("points the panel at the Chat's active run when the Chat shows it", async () => {
+    const client = createBrowserRunsFixtureClient({ now });
+    const panel = within(render(<AgentBrowserPanel client={client} computerId="computer:primary" refreshMs={0} />).container);
+    await panel.findByTestId("browser-control-bar");
+    render(<ChatBrowserRuns client={client} chatId="chat-booking" refreshMs={0} onWatch={vi.fn()} />);
+    expect(await panel.findByText("united.com/en/us/book/traveler-info")).toBeTruthy();
+    cleanup();
+    const panel2 = within(render(<AgentBrowserPanel client={client} computerId="computer:primary" refreshMs={0} />).container);
+    render(<ChatBrowserRuns client={client} chatId="chat-flights" refreshMs={0} onWatch={vi.fn()} />);
+    expect(await panel2.findByText("united.com/en/us/fsr/choose-flights")).toBeTruthy();
+  });
+});
+
+// t1jb (#28b): the panel never shows another Chat's run. A Chat whose run is finished, stopped or not on this
+// computer leaves the panel empty, as Figma 84.6-84.8 show.
+describe("Agent browser panel shows only the open Chat's run", () => {
+  it("is empty for a Chat with no active run, instead of following the computer's newest run", async () => {
+    const client = createBrowserRunsFixtureClient({ now });
+    const panel = within(render(<AgentBrowserPanel client={client} computerId="computer:primary" refreshMs={0} />).container);
+    await panel.findByTestId("browser-control-bar");
+    render(<ChatBrowserRuns client={client} chatId="chat-done" refreshMs={0} onWatch={vi.fn()} />);
+    expect(await panel.findByText("No agent is browsing for this chat")).toBeTruthy();
+    expect(panel.queryByTestId("browser-control-bar")).toBeNull();
+    expect(panel.queryByText("united.com/en/us/fsr/choose-flights")).toBeNull();
+  });
+});
+
 // UI review nit: Review on the same run again is a new request, so it replaces a pin chosen in the panel since.
 describe("Agent browser review requests", () => {
   it("publishes a new request each time, even for the same run", () => {
@@ -157,8 +195,24 @@ describe("Chat · finished (84.6)", () => {
     expect(await within(result).findAllByTestId("browser-step")).toHaveLength(4);
     expect(within(result).getByText(/^Step 14 · “Hold fare”/)).toBeTruthy();
     expect(screen.getByText("Done · 14 steps · 2m 10s")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Worked for 2m 10s · 14 steps" })).toBeTruthy();
     expect(screen.getByText("united.com · submitted 1 form")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Open in Browser" })).toBeTruthy();
+  });
+
+  // Fault: ChatBrowserRunsSlot omits onOpenInBrowser from bound Studio navigation, so 84.6 shows Steps without Open in Browser.
+  it("wires Open in Browser beside Steps through ChatBrowserRunsSlot when Studio navigation is bound", async () => {
+    const unbindClient = bindBrowserRunsClient(createBrowserRunsFixtureClient({ now }));
+    const unbindNav = bindBrowserRunNavigation(studioBrowserRunNavigation);
+    try {
+      render(<ChatBrowserRunsSlot chatId="chat-done" />);
+      const card = await screen.findByTestId("browser-run-card");
+      expect(within(card).getByRole("button", { name: "Open in Browser" })).toBeTruthy();
+      expect(within(card).getByRole("button", { name: "Steps" })).toBeTruthy();
+    } finally {
+      unbindNav();
+      unbindClient();
+    }
   });
 });
 
@@ -194,7 +248,12 @@ describe("Chat · first browser task on a computer (84.8)", () => {
     expect(within(card).getByText("Allow browser access?")).toBeTruthy();
     expect(within(card).getByText("pi · Main computer · first use")).toBeTruthy();
     expect(within(card).getByText("Uses your Agents profile. Risky steps ask first.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Settings › Browser" }));
+    // Fault: 84.8 renders Settings › Browser as a padded ghost Button, creating gaps and a stray space before the period.
+    const link = screen.getByRole("button", { name: "Settings › Browser" });
+    expect(link.classList.contains("bu-inline-link")).toBe(true);
+    expect(link.classList.contains("st-btn")).toBe(false);
+    expect(link.parentElement?.textContent).toBe("Change anytime in Settings › Browser.");
+    fireEvent.click(link);
     expect(onOpenSettings).toHaveBeenCalled();
     fireEvent.click(within(card).getByRole("button", { name: "Allow" }));
     await waitFor(() => expect(screen.getByTestId("browser-run-card").getAttribute("data-state")).toBe("browsing"));

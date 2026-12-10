@@ -17,6 +17,7 @@ export async function readProviderSettingsEnrichment(input: {
   genericModelCatalog?: GenericHarnessModelCatalogReader;
   catalogFailureHarnesses: Array<Extract<ProviderGenericHarnessKind, "pi" | "opencode">>;
   refresh: boolean;
+  includeDisabledOpenCodeDiscovery?: boolean;
   includeDailyCreditSpend?: boolean;
 }) {
   const [canonical, funded, genericModelCatalog] = await Promise.all([
@@ -44,7 +45,8 @@ export async function readProviderSettingsEnrichment(input: {
       if (canonical.nativeHarnessCatalog) return projectCanonicalNativeHarnessCatalog(canonical.nativeHarnessCatalog);
       if (!input.genericModelCatalog) return undefined;
       try {
-        return await input.genericModelCatalog.getCatalog({ refresh: input.refresh });
+        return await input.genericModelCatalog.getCatalog({ refresh: input.refresh,
+          ...(input.includeDisabledOpenCodeDiscovery ? { includeDisabledOpenCodeDiscovery: true } : {}) });
       } catch (error) {
         console.warn("[provider-settings] Generic harness model catalog unavailable:",
           error instanceof Error ? error.name : "UnknownError");

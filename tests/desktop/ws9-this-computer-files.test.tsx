@@ -12,20 +12,20 @@ import { registerFileRoutes } from "../../packages/gateway/src/server/file-route
  * 'local-files:request', bearer held in main), so it never fetches loopback from the renderer. No transport
  * (launcher not running) = no provider, offline; Start comes from the host's startComputer('local').
  */
-const { bindThisMacFiles, useThisMacFilesComputer } = await import("../../desktop/src/renderer/src/features/files/this-mac-files");
+const { bindThisComputerFiles, useThisComputerFilesComputer } = await import("../../desktop/src/renderer/src/features/files/this-computer-files");
 
 let home = "";
 afterEach(() => { cleanup(); if (home) rmSync(home, { recursive: true, force: true }); home = ""; });
 
 describe("This computer Files computer", () => {
   it("is listed as not running, with no provider, until a transport is bound", () => {
-    const view = renderHook(() => useThisMacFilesComputer());
+    const view = renderHook(() => useThisComputerFilesComputer());
     expect(view.result.current.computer).toMatchObject({ id: "local", name: "This computer", kind: "this_mac", status: "offline", provider: null });
     expect(view.result.current.start).toBeNull();
   });
 
   it("lists This computer's files through the bound transport, and exposes the host's start", async () => {
-    home = mkdtempSync(join(tmpdir(), "ws9-this-mac-"));
+    home = mkdtempSync(join(tmpdir(), "ws9-this-computer-"));
     mkdirSync(join(home, "projects"), { recursive: true });
     writeFileSync(join(home, "notes.md"), "# Notes\n");
     const gateway = new Hono();
@@ -37,9 +37,9 @@ describe("This computer Files computer", () => {
       return gateway.request(`${url.pathname}${url.search}`, { method: init?.method, headers: init?.headers, body: init?.body });
     }) as typeof fetch;
     const start = vi.fn();
-    const view = renderHook(() => useThisMacFilesComputer());
+    const view = renderHook(() => useThisComputerFilesComputer());
     let release = () => undefined as void;
-    act(() => { release = bindThisMacFiles({ fetch: transport, start }); });
+    act(() => { release = bindThisComputerFiles({ fetch: transport, start }); });
     const computer = view.result.current.computer;
     expect(computer.status).toBe("online");
     const page = await computer.provider!.list("");

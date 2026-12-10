@@ -333,6 +333,8 @@ describe("installGatewayCors", () => {
     // Revision-checked saves (Settings · Voice) send If-Match across origins.
     expect(res.responseHeaders?.["Access-Control-Allow-Headers"]?.[0]).toContain("If-Match");
     expect(res.responseHeaders?.["Access-Control-Allow-Headers"]?.[0]).toContain("X-Conversations-Token");
+    // Chat navigation opts into the agent's last reply time (until-reply snoozes) across origins.
+    expect(res.responseHeaders?.["Access-Control-Allow-Headers"]?.[0]).toContain("X-Matrix-Chat-Last-Reply");
     expect(res.responseHeaders?.["Access-Control-Allow-Credentials"]).toEqual(["true"]);
     expect(res.responseHeaders?.["content-type"]).toEqual(["application/json"]);
   });

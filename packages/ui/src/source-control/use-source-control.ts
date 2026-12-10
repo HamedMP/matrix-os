@@ -47,6 +47,7 @@ export function useSourceControl(port: SourceControlPort): SourceControlView {
   const [busy, setBusy] = useState<SourceControlBusy>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const alive = useRef(true);
+  const suggestAbort = useRef<AbortController | null>(null);
   const loadSeq = useRef(0);
   const diffsRef = useRef(diffs);
   useEffect(() => { diffsRef.current = diffs; }, [diffs]);
@@ -77,6 +78,8 @@ export function useSourceControl(port: SourceControlPort): SourceControlView {
     void refresh();
     return () => { alive.current = false; };
   }, [refresh]);
+  // Leaving the view stops a running draft (it holds the owner's one draft slot).
+  useEffect(() => () => suggestAbort.current?.abort(), []);
 
   const loadDiff = useCallback((path: string) => {
     const existing = diffsRef.current[path];
@@ -132,13 +135,28 @@ export function useSourceControl(port: SourceControlPort): SourceControlView {
     await run(kind, async () => { await action(); }, SOURCE_CONTROL_COPY.actionError);
   };
 
+  /** Drafts a message for the files the commit would take; a second call while it runs stops it, with no error. */
   const suggestMessage = async () => {
-    if (!port.suggestCommitMessage || busy) return;
-    const suggest = port.suggestCommitMessage.bind(port);
-    await run("suggest", async () => {
-      const suggestion = await suggest();
-      if (alive.current) setMessageState(suggestion.slice(0, SOURCE_CONTROL_MESSAGE_MAX));
-    }, SOURCE_CONTROL_COPY.actionError);
+    if (!port.suggestCommitMessage) return;
+    if (busy === "suggest") { suggestAbort.current?.abort(); return; }
+    if (busy) return;
+    const controller = new AbortController();
+    suggestAbort.current = controller;
+    const all = includedPaths.length === files.length;
+    setBusy("suggest");
+    setActionError(null);
+    try {
+      const suggestion = await port.suggestCommitMessage({ ...(all ? {} : { paths: includedPaths }), signal: controller.signal });
+      if (alive.current && !controller.signal.aborted) setMessageState(suggestion.slice(0, SOURCE_CONTROL_MESSAGE_MAX));
+    } catch (error: unknown) {
+      if (!controller.signal.aborted) {
+        console.warn("[source-control] suggest failed", error);
+        if (alive.current) setActionError(actionFailureCopy(error, SOURCE_CONTROL_COPY.actionError));
+      }
+    } finally {
+      if (suggestAbort.current === controller) suggestAbort.current = null;
+      if (alive.current) setBusy(null);
+    }
   };
 
   return {

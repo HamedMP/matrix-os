@@ -3,20 +3,51 @@
 //
 // Electron Studio views reach the renderer's connection, session and tab stores through this module only, so the
 // D14 view-import ratchet (scripts/review/check-view-imports.mjs) can hold features/studio at zero direct uses.
+import { useEffect, useState } from "react";
+import { TerminalWorkspaceIdSchema } from "@matrix-os/contracts";
+import type { AppOsInput } from "@matrix-os/contracts/app-os";
 import { studioComputerIdForSlot } from "@matrix-os/contracts/studio";
 import { safeHomeRelativeFolder } from "@matrix-os/ui/studio";
 import type { ApiClient } from "./api";
+import { matrixClientFor } from "./matrix-client";
 import { AppError } from "./errors";
+import { invoke } from "./operator";
 import { useConnection } from "../stores/connection";
 import { useRuntimeComputers } from "../stores/runtime-computers";
 import { useShellSessions, type ShellSessionSummary, type ShellUiStatePatch } from "../stores/shell-sessions";
 import { useTabs } from "../stores/tabs";
 import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../stores/runtime-generation";
+import { createComputerTab } from "../features/terminal-window/computer-terminals";
+
+/** True once the session list has answered (or failed) at least once: until then a missing scope is "not loaded yet". */
+export function useStudioSessionsLoaded(): boolean {
+  return useShellSessions((state) => state.authoritativeRevision > 0 || state.error !== null);
+}
 
 /** Studio-owned pane layout per terminal tab; components subscribe to it directly. */
 export { useStudioPaneTrees } from "../stores/studio/studio-pane-trees";
 export { captureRuntimeGeneration, isCurrentRuntimeGeneration };
 export type { ShellSessionSummary };
+
+/**
+ * This device's host name (main reads it once; Hamed 16:2x: the local computer's default name), null until main
+ * answers, "" when it has none.
+ */
+export function useStudioDeviceName(): string | null {
+  const [name, setName] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    invoke("app:get-device-name", {}).then(
+      (result) => { if (live) setName(typeof result?.deviceName === "string" ? result.deviceName : ""); },
+      (err: unknown) => {
+        console.warn("[studio] device name unavailable", err instanceof Error ? err.name : "unknown");
+        if (live) setName("");
+      },
+    );
+    return () => { live = false; };
+  }, []);
+  return name;
+}
 
 /** The signed-in computer's API client, or null while signed out or switching computers. */
 export function studioApi(): ApiClient | null {
@@ -100,6 +131,18 @@ function computerClient(computerId: string): ApiClient | null {
   return slot ? api.forRuntime(slot) : null;
 }
 
+export async function readStudioResumeCommand(
+  computerId: string,
+  request: AppOsInput<"agents.sessions.resumeCommand">,
+  signal: AbortSignal,
+) {
+  const generation = captureRuntimeGeneration();
+  const api = computerClient(computerId);
+  if (!api) return null;
+  const result = await matrixClientFor(api).agents.sessions.resumeCommand(request, { signal });
+  return isCurrentRuntimeGeneration(generation) ? result : null;
+}
+
 /**
  * The sidebar's inline New folder (slice 1d) on a Matrix computer: the exclusive `POST /api/projects/mkdir` New project
  * uses, under `parent` ("" = the route's default ~/projects). Resolves to the canonical home-relative folder, or the
@@ -128,6 +171,30 @@ export async function mkdirStudioFolder(
   }
 }
 
+/**
+ * A terminal that starts in `folder` (home-relative, "" = home) on the window's Matrix computer: fid-team's folder page
+ * "Open terminal here" and the inline row's Terminal mode. Same create as a split (`createComputerTab`), in the `main`
+ * workspace, named after the folder; the new terminal joins the sidebar list. Null for another computer (This computer
+ * and SSH run in the local engine; another Matrix computer's list isn't this window's), an unsafe folder, or a failure.
+ */
+export async function createStudioTerminalInFolder(computerId: string, folder: string): Promise<string | null> {
+  const { api, runtimeSlot } = useConnection.getState();
+  if (!api || computerId !== studioComputerIdForSlot(runtimeSlot ?? "primary")) return null;
+  const cwd = safeHomeRelativeFolder(folder);
+  if (cwd === null) return null;
+  const generation = captureRuntimeGeneration();
+  try {
+    const workspaceId = TerminalWorkspaceIdSchema.parse((await api.post<{ workspace?: { id?: unknown } }>("/api/terminal/workspaces/ensure", {})).workspace?.id);
+    const name = await createComputerTab(api, { workspaceId, cwd }, studioTerminalNames());
+    if (!isCurrentRuntimeGeneration(generation)) return null;
+    adoptStudioSession(name);
+    return name;
+  } catch (error: unknown) {
+    console.warn("[studio] terminal in folder failed:", error instanceof AppError ? error.category : error instanceof Error ? error.name : "UnknownError");
+    return null;
+  }
+}
+
 /** The active Studio tab (a terminal tab carries its `sessionName`), if any. */
 export function activeStudioTab() {
   const { tabs, activeTabId } = useTabs.getState();
@@ -136,5 +203,11 @@ export function activeStudioTab() {
 
 /** The active Studio tab's id, or null. */
 export function activeStudioTabId(): string | null {
+  return useTabs.getState().activeTabId;
+}
+
+/** Opens (or focuses) a terminal session's Studio tab, titled as the sidebar names it; returns the active tab id. */
+export function openStudioTerminalTab(sessionName: string): string | null {
+  useTabs.getState().openTab({ kind: "terminal", title: findStudioSession(sessionName)?.subtitle ?? sessionName, sessionName });
   return useTabs.getState().activeTabId;
 }

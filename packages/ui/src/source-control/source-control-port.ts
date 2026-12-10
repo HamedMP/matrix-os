@@ -67,7 +67,8 @@ export interface SourceControlPort {
   push?(): Promise<void>;
   pull?(): Promise<void>;
   createDraftPullRequest?(): Promise<SourceControlPullRequest>;
-  suggestCommitMessage?(): Promise<string>;
+  /** 3h.1 "Ask claude to write the message" for these paths (all when unnamed); `signal` stops it. */
+  suggestCommitMessage?(options?: { paths?: readonly string[]; signal?: AbortSignal }): Promise<string>;
 }
 
 export const SOURCE_CONTROL_MESSAGE_MAX = 5000;

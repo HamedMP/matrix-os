@@ -82,6 +82,15 @@ describe("StudioInbox", () => {
     expect(onOpen).toHaveBeenCalledTimes(2);
   });
 
+  // QA d8f13809f0 vs Figma 97.9: a failed chat's subline read "16h"; the age belongs only at the right edge.
+  it("a row's subline never shows the age; the age stays on the right", () => {
+    renderInbox({}, { ...SOURCES, chats: [{ id: "c9", title: "Without running", status: "failed", meta: "16h", updatedAt: ago(16 * 60) }] });
+    const row = screen.getByRole("listitem", { name: /Without running/ });
+    expect(row.querySelector(".st-inbox-item-sub")).toHaveTextContent(/^Failed$/);
+    expect(row.querySelector(".st-inbox-item-age")).toHaveTextContent("16h");
+    expect(within(row).getAllByText("16h")).toHaveLength(1);
+  });
+
   it("uses the host's actions instead of the default Open", () => {
     const run = vi.fn();
     const actionsFor = vi.fn((item: InboxItem) => (item.title === "fix-flaky" ? [{ id: "approve", label: "Approve", icon: Check, primary: true, run }] : []));
@@ -167,6 +176,12 @@ describe("StudioInboxSurface", () => {
     fireEvent.click(screen.getByRole("button", { name: /Next needing you/ }));
     if (unregister) expect(run).toHaveBeenCalledTimes(1);
     unregister?.();
+  });
+
+  it("offers the computer filter from the host's account computers, even when the sources list one computer", () => {
+    const one = { ...SOURCES, computers: SOURCES.computers.slice(0, 1) };
+    render(<StudioInboxContext.Provider value={{ sources: one, onOpen: vi.fn(), accountComputers: [{ id: "computer:laptop", label: "QA Laptop" }] }}><StudioInboxSurface /></StudioInboxContext.Provider>);
+    expect(screen.getByRole("button", { name: /All computers/ })).toBeInTheDocument();
   });
 
   it("outside Studio (no host) shows where the Inbox lives instead of an empty list", () => {

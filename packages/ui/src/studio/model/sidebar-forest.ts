@@ -1,6 +1,6 @@
 import type { StudioStatusKind } from "../icon-map.js";
 import type { SidebarRow, TreeSession } from "./session-tree.js";
-import type { SidebarLifecycleFacts, SidebarPrFact } from "./sidebar-shelves.js";
+import { sidebarRollup, type SidebarLifecycleFacts, type SidebarPrFact } from "./sidebar-shelves.js";
 
 /**
  * Sidebar option A slice 2 (requests/sidebar-option-a.md "Row seam"; Figma 95.1 `3566:282258`, 95.14 `3592:731`):
@@ -100,6 +100,8 @@ export interface ForestTerminal {
   pr?: SidebarPrFact | null;
   lifecycle?: SidebarLifecycleFacts | null;
   updatedAt?: string | null;
+  /** WS-1: the program's exit code once it ended (null: ended without one). */
+  exitCode?: number | null;
   agent?: string | null;
   process?: string | null;
   herdrSession?: string | null;
@@ -138,6 +140,8 @@ export interface ForestItem {
   panes?: number;
   paneId?: string;
   herdr?: SidebarHerdrDiscovered & { session: string };
+  /** An agent whose terminal id the computer lists for another program or agent: opening it would show something else. */
+  staleTerminal?: boolean;
   children: ForestItem[];
 }
 
@@ -243,6 +247,7 @@ export function computerForest(computer: ForestComputer, agents: readonly Sideba
       kind: "agent", key: sidebarAgentKey(computer.id, node.nodeId), computerId: computer.id,
       title: terminal?.title ?? node.title, status: terminal?.status ?? node.status, updatedAt: terminal?.updatedAt ?? node.updatedAt,
       ...(terminal ? { terminal } : {}), anchor: terminal ?? null, node, role: parentOf.get(node) ? "subagent" : "agent", children,
+      ...(!terminal && node.terminalId && byId.has(node.terminalId) ? { staleTerminal: true } : {}),
     };
   };
   const splitItem = (split: Split): ForestItem => {
@@ -348,8 +353,22 @@ export function forestRow(item: ForestItem, depth: number, extra: { expanded?: b
     case "agent": {
       const node = item.node!;
       const project = item.role === "agent" ? nodeProject(item, ctx.projects) : undefined;
-      const decoration = { nodeId: node.nodeId, role: item.role ?? "agent", name: item.title, ...(project ? { project } : {}), harness: node.harness ?? null };
+      const decoration = {
+        nodeId: node.nodeId, role: item.role ?? "agent", name: item.title, ...(project ? { project } : {}), harness: node.harness ?? null,
+        ...(node.runtimeSlot ? { runtimeSlot: node.runtimeSlot } : {}),
+      };
       if (t) return { ...base, session: { ...session(t, "agent"), agent: t.agent ?? node.harness ?? null }, terminalKey: sidebarTerminalKey(item.computerId, t.id), node: decoration };
+      // WS-4: a terminal the (possibly partial) list does not hold still opens by its ref on the agent's computer; the
+      // host's lookup reports a stale or missing pane. A tab listed for another program stays inert (it is not this one).
+      if (node.terminalId && !item.staleTerminal) {
+        return {
+          ...base, terminalKey: sidebarTerminalKey(item.computerId, node.terminalId), node: decoration,
+          session: {
+            id: node.terminalId, title: node.title, kind: "agent", status: node.status, agent: node.harness ?? null,
+            ...(node.incarnation ? { incarnation: node.incarnation } : {}), ...(node.meta ? { meta: node.meta } : {}),
+          },
+        };
+      }
       return {
         ...base, inert: true, node: decoration,
         session: { id: node.nodeId, title: node.title, kind: "agent", status: node.status, ...(node.meta ? { meta: node.meta } : {}), agent: node.harness ?? null },
@@ -387,6 +406,13 @@ export function filterForest(item: ForestItem, filter: string): ForestItem | nul
  * Pushes an item and, when expanded, its children (depth + 1, with tree guides). Returns false once the row cap is hit.
  * `collapsed` holds collapsed keys; a search expands everything.
  */
+function* descendants(item: ForestItem): Generator<{ status: StudioStatusKind; pr?: SidebarPrFact | null }> {
+  for (const child of item.children) {
+    yield { status: child.status, pr: child.node?.pr ?? child.terminal?.pr ?? null };
+    yield* descendants(child);
+  }
+}
+
 export function pushForest(
   push: (row: SidebarRow) => boolean,
   item: ForestItem,
@@ -396,7 +422,10 @@ export function pushForest(
 ): boolean {
   const expanded = item.children.length > 0 ? !options.collapsed[item.key] || options.filtering : undefined;
   const lines = ancestors.length > 0 ? [...ancestors.slice(0, -1), true] : undefined;
-  if (!push(forestRow(item, depth, { ...(expanded !== undefined ? { expanded } : {}), ...(lines ? { lines } : {}) }, options.row))) return false;
+  const row = forestRow(item, depth, { ...(expanded !== undefined ? { expanded } : {}), ...(lines ? { lines } : {}) }, options.row);
+  // ui-review: a collapsed agent/split names what it hides in its accessible name (no visible badge).
+  const rollup = expanded === false ? sidebarRollup(descendants(item)) : undefined;
+  if (!push(rollup ? { ...row, rollup } : row)) return false;
   if (!expanded) return true;
   const last = item.children.length - 1;
   for (const [index, child] of item.children.entries()) {

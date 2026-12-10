@@ -51,9 +51,10 @@ function useSidebar(accountId: string | null, getClient: () => UiConfigSdkClient
 }
 
 describe("sidebar config through the ui-config source", () => {
-  it("defaults are the contract's: Space, Then by Status, zones Pinned/Live/Idle, Idle after 3 days", () => {
-    expect(DEFAULT_SIDEBAR_CONFIG).toMatchObject({ groupBy: "space", thenBy: "status", idleShelfDays: 3, pins: [] });
-    expect(sidebarZones(DEFAULT_SIDEBAR_CONFIG)).toEqual([{ zone: "pinned", collapsed: false }, { zone: "live", collapsed: false }, { zone: "idle", collapsed: true }]);
+  // fid-shell retired the Idle zone (t14m): the contract default still lists an `idle` section, which shows nothing.
+  it("defaults are the contract's: Space, Then by Status, zones Pinned/Live (no Idle zone), settle after 7 idle days", () => {
+    expect(DEFAULT_SIDEBAR_CONFIG).toMatchObject({ groupBy: "space", thenBy: "status", idleShelfDays: 7, pins: [] });
+    expect(sidebarZones(DEFAULT_SIDEBAR_CONFIG)).toEqual([{ zone: "pinned", collapsed: false }, { zone: "live", collapsed: false }]);
   });
 
   it("no account (signed-out Electron, dev doors) renders the defaults; a change lasts for the session and never reaches the account", async () => {
@@ -109,6 +110,7 @@ describe("sidebar config through the ui-config source", () => {
     expect(sidebarPinnedItemKeys(config)).toEqual(["t:c:w:t1", "chat:c1"]);
     expect(sidebarPinnedScopes(config)).toEqual([{ kind: "project", id: "factory" }]);
     expect(sidebarZones({ sections: [{ kind: "pinned" }, { kind: "chats" }, { kind: "scoped-list" }] })).toEqual([{ zone: "pinned", collapsed: false }, { zone: "live", collapsed: false }]);
-    expect(sidebarZones({ sections: [] })).toHaveLength(3);
+    // Two zones since the Idle zone was retired (t14m).
+    expect(sidebarZones({ sections: [] })).toHaveLength(2);
   });
 });
