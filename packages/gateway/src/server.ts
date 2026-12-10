@@ -1689,7 +1689,7 @@ export async function createGateway(config: GatewayConfig) {
     ...(botServices?.routineCli && chatRepository ? { routines: { runtime: botServices.routineCli, ownerDb: chatRepository.kysely,
       binPath: fileURLToPath(new URL("../bin/matrix.mjs", import.meta.resolve("@finnaai/matrix"))),
       endpoint: `http://127.0.0.1:${port}/api/routine-cli/execute` } } : {}),
-  });
+  }, publicApiGate);
   retireTerminalRoutineSource = terminalLaunchRuntime.admission.fence;
   preparedTerminalLaunch = input => terminalLaunchRuntime.admission.launchPrepared(input);
   const { shellRouteDeps, terminalWorkspaceProjectAdmission,

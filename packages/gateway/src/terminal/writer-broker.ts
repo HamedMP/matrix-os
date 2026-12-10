@@ -8,6 +8,7 @@ import {
 } from "@matrix-os/contracts/routine-cli";
 import { createWriterFrame, type KernelWriter } from "./writer-frame.js";
 import { verifyTerminalDescendant, readLinuxProcess, type LinuxProcessIdentity } from "./process-identity.js";
+import { ClaudeSessionStartRequestSchema, type TerminalNativeSessionObservation } from "../coding-agents/terminal-launch-protocol.mjs";
 export interface TerminalWriterNative {
   listen(path: string): object;
   accept(listener: object): { handle: object; creator: KernelWriter } | null;
@@ -25,6 +26,7 @@ export function loadTerminalWriterNative(): TerminalWriterNative {
 export async function createTerminalWriterBroker(options: {
   directory: string; root: LinuxProcessIdentity; signal: AbortSignal;
   execute(operation: RoutineCliOperation, writer: LinuxProcessIdentity, signal: AbortSignal): Promise<RoutineCliEnvelope>;
+  observeNativeSession?(observation: TerminalNativeSessionObservation, writer: LinuxProcessIdentity, signal: AbortSignal): Promise<boolean>;
   native?: TerminalWriterNative; readProcess?: typeof readLinuxProcess;
 }) {
   if (typeof options.execute !== "function" || options.signal.aborted) throw new Error("Terminal proof unavailable");
@@ -46,9 +48,19 @@ export async function createTerminalWriterBroker(options: {
     const started = Date.now();
     client.deadline = started + 10_000;
     try {
-      const operation = RoutineCliOperationSchema.parse(JSON.parse(bytes));
+      const raw: unknown = JSON.parse(bytes);
+      const hook = options.observeNativeSession && ClaudeSessionStartRequestSchema.safeParse(raw);
+      const operation = hook?.success ? null : RoutineCliOperationSchema.parse(raw);
       const actual = await verifyTerminalDescendant(root, writer, options.readProcess);
       if (!actual || Date.now() >= client.deadline || client.controller.signal.aborted || options.signal.aborted) { retire(client); return; }
+      if (!operation && hook?.success) {
+        const recorded = await options.observeNativeSession!(hook.data.observation, actual, client.controller.signal);
+        if (client.retired || client.controller.signal.aborted || options.signal.aborted) return;
+        if (!recorded) { retire(client); return; }
+        client.output = Buffer.from("ok\n"); client.deadline = Date.now() + 1000;
+        return;
+      }
+      if (!operation) { retire(client); return; }
       client.deadline = started + (isRoutineCliMutation(operation) ? ROUTINE_CLI_NATIVE_TIMEOUT_MS : ROUTINE_CLI_READ_TRANSPORT_TIMEOUT_MS);
       const result = RoutineCliEnvelopeSchema.parse(await options.execute(operation, actual, client.controller.signal));
       if (client.retired || client.controller.signal.aborted || options.signal.aborted) return;
