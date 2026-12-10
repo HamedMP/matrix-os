@@ -300,6 +300,16 @@ describe("web organization settings", () => {
     } finally { delete document.documentElement.dataset.matrixDevOwnerInventory; }
   });
 
+  it("excludes member and invitation addresses from analytics capture on the page and in the invite dialog", async () => {
+    apiState.get.mockImplementation(async (path: string) => path === "/api/organizations"
+      ? { complete: true, organizations: [northwind] } : path.endsWith("/members") ? { members } : { invitations });
+    render(<OrganizationSection />);
+    expect((await screen.findByText("nima@example.com")).closest(".ph-no-capture")).toBeTruthy();
+    expect((await screen.findByText("sam@example.com")).closest(".ph-no-capture")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Invite members" }));
+    expect((await screen.findByRole("dialog")).closest(".ph-no-capture")).toBeTruthy();
+  });
+
   it("wires rename and member removal to the organization mutation API", async () => {
     apiState.get.mockImplementation(async (path: string) => {
       if (path === "/api/organizations") return { complete: true, organizations: [northwind] };

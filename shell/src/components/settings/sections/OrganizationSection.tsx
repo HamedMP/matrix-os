@@ -184,7 +184,7 @@ export default function OrganizationSection() {
     if (await actions.run((client) => client.deleteOrganization())) await setActive?.({ organization: null });
   };
 
-  return <>
+  return <div className="ph-no-capture">
     {actions.error ? <div role="alert" className="mx-auto mt-6 max-w-2xl rounded-lg border border-destructive/50 px-3 py-2 text-sm text-destructive">{actions.error}</div> : null}
     {!doorDirectory && <ShellTeamPanel organizationId={organization.organizationId} organizationName={organization.name} />}
     <OrganizationSectionView
@@ -229,5 +229,5 @@ export default function OrganizationSection() {
     {makeAdminOpen && directory.members.state === "loaded" && <MakeAdminDialog members={directory.members.rows} open={makeAdminOpen} busy={actions.busy} onOpenChange={setMakeAdminOpen} onConfirm={async (actorId) => {
       if (await actions.run((client) => client.updateRole(actorId, "org:admin"))) setMakeAdminOpen(false);
     }} />}
-  </>;
+  </div>;
 }
