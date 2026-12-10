@@ -19,3 +19,4 @@ export { GmailConnectCard, type GmailConnectCardProps } from "./GmailConnectCard
 export { InboxSummaryCard, type InboxSummaryCardProps } from "./InboxSummaryCard.js";
 export { ImportInsightsGallery } from "./ImportInsightsGallery.js";
 export { ReferralGallery } from "./ReferralGallery.js";
+export { GmailChatGallery } from "./GmailChatGallery.js";

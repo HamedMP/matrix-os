@@ -1,0 +1,71 @@
+.growth-gmail-card,
+.growth-inbox-summary {
+  display: grid;
+  gap: var(--studio-space-2);
+  color: var(--studio-text-primary);
+  font: var(--studio-text-body);
+}
+.growth-gmail-card,
+.growth-inbox-group {
+  border: 1px solid var(--studio-border-default);
+  border-radius: var(--studio-radius-lg);
+  background: var(--studio-surface-base);
+  padding: var(--studio-space-3);
+}
+.growth-gmail-card h3,
+.growth-inbox-group h4 {
+  display: flex;
+  align-items: center;
+  gap: var(--studio-space-2);
+  margin: 0;
+  font: var(--studio-text-body-medium);
+}
+.growth-gmail-card p,
+.growth-inbox-summary p {
+  margin: 0;
+  color: var(--studio-text-muted);
+  font: var(--studio-text-small);
+}
+.growth-gmail-actions { display: flex; flex-wrap: wrap; gap: var(--studio-space-2); }
+.growth-inbox-summary { gap: 10px; }
+.growth-inbox-group h4 { margin: 0 0 var(--studio-space-1-5); }
+.growth-inbox-group h4 span {
+  padding: 1px 5px;
+  border-radius: var(--studio-radius-sm);
+  color: var(--studio-text-muted);
+  background: var(--studio-surface-hover);
+  font: var(--studio-text-caption);
+}
+.growth-inbox-group h4 span[data-reply="true"] { color: var(--studio-tint-text-needs-you); background: var(--studio-tint-needs-you); }
+.growth-inbox-group ul { display: grid; gap: 6px; padding: 0; margin: 0; list-style: none; }
+.growth-inbox-group li {
+  display: grid;
+  grid-template-columns: minmax(0, 144px) minmax(0, 1fr);
+  gap: var(--studio-space-3);
+  font: var(--studio-text-small);
+  overflow-wrap: anywhere;
+}
+.growth-inbox-group li span + span { color: var(--studio-text-muted); }
+.growth-inbox-newsletters { display: flex; align-items: center; gap: var(--studio-space-2); }
+.growth-gmail-example {
+  display: grid;
+  gap: var(--studio-space-4);
+  width: min(890px, 100%);
+  margin-inline: auto;
+}
+.growth-gmail-request {
+  justify-self: end;
+  width: min(460px, 100%);
+  border-radius: var(--studio-radius-xl);
+  padding: var(--studio-space-3);
+  background: var(--studio-surface-hover);
+  color: var(--studio-text-primary);
+  font: var(--studio-text-body);
+}
+.growth-gmail-answer { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: start; gap: var(--studio-space-3); }
+.growth-gmail-answer > img { width: 24px; height: 24px; object-fit: contain; }
+.growth-gmail-answer > div { display: grid; gap: 10px; }
+.growth-gmail-answer > div > p { color: var(--studio-text-primary); font: var(--studio-text-body); }
+@media (max-width: 470px) {
+  .growth-inbox-group li { grid-template-columns: minmax(0, 1fr); gap: 1px; }
+}

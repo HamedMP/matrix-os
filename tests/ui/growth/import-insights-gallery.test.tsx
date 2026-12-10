@@ -36,6 +36,8 @@ describe.each([["Web", WebStudioGallery], ["Electron", DesktopStudioGalleryGate]
       expect(screen.getByRole("button", { name: "Add 4 and continue" })).toBeTruthy();
       const billing = within(screen.getByRole("region", { name: "81.13 Billing referral" }));
       expect(billing.getByRole("heading", { name: "Give $5, get $5" })).toBeTruthy();
+      expect(screen.getByRole("region", { name: "81.14 Gmail in Chat" })).toBeTruthy();
+      expect(screen.getByRole("region", { name: "81.15 Gmail inbox summary" })).toBeTruthy();
     });
 
     it("opens the onboarding import dialog from the gallery with three selectable providers", async () => {

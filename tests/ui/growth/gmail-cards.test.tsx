@@ -46,7 +46,7 @@ describe("InboxSummaryCard (81.15)", () => {
     expect(within(screen.getByRole("region", { name: "FYI" })).getByText("Nothing here")).toBeInTheDocument();
     expect(screen.getByText("14 newsletters")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Draft replies" }));
-    fireEvent.click(screen.getByRole("button", { name: "Set up a morning routine" }));
+    fireEvent.click(screen.getByRole("button", { name: "Make this a morning routine" }));
     expect(onDraftReplies).toHaveBeenCalledTimes(1);
     expect(onMorningRoutine).toHaveBeenCalledTimes(1);
     expect(capture).not.toHaveBeenCalled();
@@ -57,6 +57,12 @@ describe("InboxSummaryCard (81.15)", () => {
     render(<InboxSummaryCard summary={summary({ groups: { needsReply: [], waitingOnOthers: [], fyi: [] }, newsletterCount: 0 })}/>);
     expect(screen.getByText("Nothing new since yesterday")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Draft replies" })).not.toBeInTheDocument();
+  });
+
+  it("reports new newsletters when the other groups are empty", () => {
+    render(<InboxSummaryCard summary={summary({ groups: { needsReply: [], waitingOnOthers: [], fyi: [] } })} />);
+    expect(screen.getByText("14 newsletters")).toBeVisible();
+    expect(screen.queryByText("Nothing new since yesterday")).toBeNull();
   });
 });
 
