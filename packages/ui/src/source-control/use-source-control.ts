@@ -9,6 +9,8 @@ export type SourceControlBusy = "commit" | "push" | "pull" | "pull-request" | "s
 export interface SourceControlView {
   status: SourceControlStatus | null;
   loadState: "loading" | "ready" | "error";
+  /** Why the last load failed, when the port said: the project folder has no git repository of its own. */
+  loadErrorKind: "not_a_repository" | null;
   selectedPath: string | null;
   diffs: Readonly<Record<string, SourceControlDiffEntry>>;
   message: string;
@@ -37,6 +39,7 @@ export interface SourceControlView {
 export function useSourceControl(port: SourceControlPort): SourceControlView {
   const [status, setStatus] = useState<SourceControlStatus | null>(null);
   const [loadState, setLoadState] = useState<SourceControlView["loadState"]>("loading");
+  const [loadErrorKind, setLoadErrorKind] = useState<"not_a_repository" | null>(null);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [diffs, setDiffs] = useState<Record<string, SourceControlDiffEntry>>({});
   const [message, setMessageState] = useState("");
@@ -56,12 +59,16 @@ export function useSourceControl(port: SourceControlPort): SourceControlView {
       const paths = new Set(next.files.map((file) => file.path));
       setStatus(next);
       setLoadState("ready");
+      setLoadErrorKind(null);
       setDiffs((current) => Object.fromEntries(Object.entries(current).filter(([path]) => paths.has(path))));
       setExcluded((current) => current.filter((path) => paths.has(path)));
       setSelectedPath((current) => (current && paths.has(current) ? current : null));
     } catch (error) {
       console.warn("[source-control] status failed", error);
-      if (alive.current && seq === loadSeq.current) setLoadState("error");
+      if (alive.current && seq === loadSeq.current) {
+        setLoadState("error");
+        setLoadErrorKind(error instanceof SourceControlPortError && error.code === "not_a_repository" ? "not_a_repository" : null);
+      }
     }
   }, [port]);
 
@@ -135,7 +142,7 @@ export function useSourceControl(port: SourceControlPort): SourceControlView {
   };
 
   return {
-    status, loadState, selectedPath, diffs, message, excluded, includedPaths, busy, actionError, canCommit,
+    status, loadState, loadErrorKind, selectedPath, diffs, message, excluded, includedPaths, busy, actionError, canCommit,
     refresh, select, loadDiff,
     setMessage: (next) => setMessageState(next.slice(0, SOURCE_CONTROL_MESSAGE_MAX)),
     setIncluded: (path, included) => setExcluded((current) => (included ? current.filter((entry) => entry !== path) : current.includes(path) ? current : [...current, path])),

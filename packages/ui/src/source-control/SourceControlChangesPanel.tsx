@@ -41,7 +41,7 @@ export function SourceControlChangesPanel({ port, onCount }: SourceControlChange
           {port.pull ? <Button tone="studio" variant="ghost" size="sm" disabled={view.busy !== null} onClick={() => void view.pull()}>Pull</Button> : null}
         </div>
       ) : null}
-      {view.loadState === "error" ? <SourceControlLoadError stale={status !== null} onRetry={() => void view.refresh()} /> : null}
+      {view.loadState === "error" ? <SourceControlLoadError stale={status !== null} notRepository={view.loadErrorKind === "not_a_repository"} onRetry={() => void view.refresh()} /> : null}
       {status && files.length === 0 ? (
         <EmptyState icon={GitBranch} title={SOURCE_CONTROL_COPY.emptyTitle} description={SOURCE_CONTROL_COPY.emptyDescription} />
       ) : null}
