@@ -26,6 +26,9 @@ function localTerminalComputerId(tab: Tab): string | null {
 export function desktopTabScope(tab: Tab | undefined, connectedComputerId: string): ActiveTabScope {
   if (!tab) return { computerId: connectedComputerId, projectId: null, activeTab: null };
   const ref = tab.studioRef ?? null;
+  // ENG-767: a shared tab is on another owner's runtime. Its panel computer is a synthetic id that matches none of
+  // this owner's computers, so nothing (Files, Tests & CI…) falls back to the connected one; no project.
+  if (ref?.kind === "shared") return { computerId: `shared:${ref.scopeId}`, projectId: null, activeTab: ref };
   // A tab without its own project takes the one its surface declares (a file's diff tab, fid-files-office 3h.1).
   if (ref) return { computerId: ref.computerId, projectId: ref.kind === "project" ? ref.projectId : tab.projectSlug ?? surfaceProjectFor(ref), activeTab: ref };
   return { computerId: localTerminalComputerId(tab) ?? connectedComputerId, projectId: tab.projectSlug ?? null, activeTab: null };
