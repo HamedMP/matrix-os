@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Hono } from 'hono';
 import { Kysely } from 'kysely';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RunSharePreviewSchema, type RunSharePublished, type RunShareSnapshot } from '../../../packages/contracts/src/growth/index.js';
+import { RunSharePreviewSchema, type RunShareSnapshot } from '../../../packages/contracts/src/growth/index.js';
 import { registerGrowth, type GatewayGrowth, type RegisterGrowthOptions } from '../../../packages/gateway/src/growth/register.js';
 import type { GrowthPlatformClient } from '../../../packages/gateway/src/growth/platform-client.js';
 import { createAppOsDispatch } from '../../../packages/gateway/src/app-os/dispatch.js';
@@ -135,26 +135,17 @@ describe('run share gateway routes', () => {
     const hono = await app();
     const reviewPath = '/api/agent-runs/main_tab-1-t1/share';
     expect((await hono.request(reviewPath, { method: 'POST' })).status).toBe(200);
-    let start!: () => void;
-    let finish!: (share: RunSharePublished) => void;
-    const started = new Promise<void>(resolve => { start = resolve; });
-    const pending = new Promise<RunSharePublished>(resolve => { finish = resolve; });
-    storeRunShare.mockImplementationOnce(async () => {
-      start();
-      return pending;
-    });
     const publish = () => hono.request(reviewPath + '/publish', {
       method: 'POST', body: JSON.stringify({ removeSteps: [], showName: false }), headers: { 'content-type': 'application/json' },
     });
-    const first = publish();
-    try {
-      await started;
-      expect((await publish()).status).toBe(409);
-      expect(storeRunShare).toHaveBeenCalledTimes(1);
-    } finally {
-      finish({ id: ownerLink.id, url: 'https://matrix.page/s/' + ownerLink.id });
-      expect((await first).status).toBe(201);
-    }
+    let duplicateStatus: number | undefined;
+    storeRunShare.mockImplementationOnce(async () => {
+      duplicateStatus = (await publish()).status;
+      return { id: ownerLink.id, url: 'https://matrix.page/s/' + ownerLink.id };
+    });
+    expect((await publish()).status).toBe(201);
+    expect(duplicateStatus).toBe(409);
+    expect(storeRunShare).toHaveBeenCalledTimes(1);
   });
 
   it('binds SDK publish to the exact reviewed snapshot on this computer', async () => {
