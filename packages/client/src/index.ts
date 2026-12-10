@@ -28,6 +28,7 @@ export { academyClientFrom, academyOrgClientFrom, type AcademyGateway, type Acad
 export { browserRunsClientFor, type BrowserRunsCaller } from "./browser/runs-transport.js";
 export type { ComputeNodesClient } from "./compute/compute-nodes-client.js"; // spec 2798 compute nodes
 export type { SetupImportClient } from "./imports/setup-import-client.js"; // spec 2798 setup import
+export { createRabbitTemplateTransferClient, type RabbitTemplateTransferClient } from "./rabbits/template-transfer.js";
 export { listChatDefaultProjects, type ChatDefaultProject } from "./account/chat-default-projects.js";
 export { listActiveGatewayIntegrations, type GatewayIntegrationInventoryTransport } from "./account/gateway-integrations.js";
 export {

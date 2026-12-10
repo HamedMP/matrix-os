@@ -81,7 +81,7 @@ export interface ApiClient {
   getBlob(path: string, options?: BoundedReadOptions): Promise<Blob>;
   openStream(path: string, options: StreamRequestOptions): Promise<Response>;
   post<T>(path: string, body: unknown, options?: JsonRequestOptions): Promise<T>;
-  postBytes<T>(path: string, body: Blob, headers: Record<string, string>, options?: RequestTimeoutOptions): Promise<T>;
+  postBytes<T>(path: string, body: Blob, headers: Record<string, string>, options?: RequestTimeoutOptions & Pick<JsonRequestOptions, "maxBytes">): Promise<T>;
   patch<T>(path: string, body: unknown, options?: JsonRequestOptions): Promise<T>;
   put<T>(path: string, body: unknown, options?: JsonRequestOptions): Promise<T>;
   putBytes<T>(path: string, body: Blob, headers: Record<string, string>, options?: RequestTimeoutOptions): Promise<T>;
