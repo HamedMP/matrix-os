@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { zstdCompressSync } from "node:zlib";
 import { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ImportRunSchema, ScanResultSchema, WelcomeReportSchema } from "@matrix-os/contracts/setup-import";
@@ -37,7 +38,7 @@ describe("setup import credential coverage", () => {
   });
 });
 
-async function put(path: string, body: string) {
+async function put(path: string, body: string | Buffer) {
   await mkdir(join(path, ".."), { recursive: true });
   await writeFile(path, body);
 }
@@ -187,6 +188,40 @@ describe("setup import service", () => {
     await service.apply(OWNER, { runId: retry.id, baseRevision: retry.revision });
     expect((await settled(retry.id)).items[0]!.summary).toBe("0 imported · 1 already here");
     expect(await readdir(dir)).toEqual(names);
+  });
+
+  it("imports archived and legacy Codex sessions, deduping compressed rollouts by source bytes", async () => {
+    const archived = join(home, ".codex/archived_sessions");
+    const legacy = join(home, ".codex/sessions/2026");
+    const compressed = zstdCompressSync(Buffer.from('{"id":"compressed","token":"fixture archive token"}\n'));
+    const json = '{"id":"legacy","config":{"password":"fixture legacy password"}}\n';
+    const jsonl = '{"id":"archived","message":"A former session"}\n';
+    const malformed = Buffer.from("synthetic invalid compressed bytes");
+    await put(join(archived, "rollout-compressed.jsonl.zst"), compressed);
+    await put(join(archived, "rollout-archived.jsonl"), jsonl);
+    await put(join(archived, "rollout-corrupt.jsonl.zst"), malformed);
+    await put(join(legacy, "rollout-legacy.json"), json);
+    await put(join(legacy, "workspace.json"), '{"name":"synthetic workspace metadata"}');
+
+    const scan = await service.scan(OWNER, "local");
+    expect(scan.tools.find((tool) => tool.source === "codex")?.counts.sessions).toBe(5);
+    const run = await service.createRun(OWNER, "local", ["codex"]);
+    await service.apply(OWNER, { runId: run.id, baseRevision: run.revision });
+    expect((await settled(run.id)).items[0]!.summary).toBe("4 imported · 1 skipped");
+
+    const history = join(matrixHome, "history/codex");
+    const digest = (content: Buffer | string) => createHash("sha256").update(content).digest("hex");
+    const stored = (content: Buffer | string) => readFile(join(history, digest(content) + ".jsonl"), "utf8");
+    expect(JSON.parse(await stored(compressed))).toEqual({ id: "compressed", token: "[redacted]" });
+    expect(JSON.parse(await stored(json))).toEqual({ id: "legacy", config: { password: "[redacted]" } });
+    expect(await stored(jsonl)).toBe(jsonl);
+    await expect(stored(malformed)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readFile(join(archived, "rollout-compressed.jsonl.zst"))).toEqual(compressed);
+
+    const retry = await service.createRun(OWNER, "local", ["codex"]);
+    await service.apply(OWNER, { runId: retry.id, baseRevision: retry.revision });
+    expect((await settled(retry.id)).items[0]!.summary).toBe("0 imported · 4 already here · 1 skipped");
+    expect(await readdir(history)).toHaveLength(4);
   });
 
   it.each([
