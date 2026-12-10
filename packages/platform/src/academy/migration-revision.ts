@@ -3,6 +3,6 @@
  * packages/platform/src/academy/migration.ts changes.
  */
 export const ACADEMY_SCHEMA_REVISION = {
-  generation: 1,
-  fingerprint: 'cb3f5b344be9037acc1f57fd6253e345ba0befbfc73987d99d8f5ff49574d6eb',
+  generation: 2,
+  fingerprint: '759129c65ab7151b1e248503454e7d3dc3e6e2b502020a6d86e56eecd67f83cb',
 } as const;

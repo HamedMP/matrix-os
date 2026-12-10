@@ -8,6 +8,7 @@ import { PLATFORM_MIGRATION_STEPS } from '../../../packages/platform/src/databas
 import { PLATFORM_SCHEMA_REVISION } from '../../../packages/platform/src/database/migration-revision.js';
 import { runPlatformStartupMigrations } from '../../../packages/platform/src/database/run-migrations.js';
 import { runPlatformMigration } from '../../../packages/platform/src/migration-runner.js';
+import { createAcademyTeamsEntitlementReader } from '../../../packages/platform/src/academy/team-entitlement.js';
 
 /**
  * Spec 2796 (WS-18 Academy, ENG-756): rollout safety for Academy's platform schema.
@@ -21,6 +22,7 @@ import { runPlatformMigration } from '../../../packages/platform/src/migration-r
 const ACADEMY_TABLES = [
   'academy_org_assignees',
   'academy_org_assignments',
+  'academy_org_settings',
   'academy_public_certificates',
 ] as const;
 
@@ -33,6 +35,10 @@ const ACADEMY_INDEXES = [
 const PRE_ACADEMY_CORE_82 = {
   generation: 82,
   fingerprint: '5897d35bd5eb62e26a3fa0c53bded5894038f55c75106c19a6087e58992d1b03',
+} as const;
+const ACADEMY_GENERATION_1 = {
+  generation: 1,
+  fingerprint: 'cb3f5b344be9037acc1f57fd6253e345ba0befbfc73987d99d8f5ff49574d6eb',
 } as const;
 
 interface UpgradeDbHandle {
@@ -96,7 +102,7 @@ async function listPresentAcademyTables(db: Kysely<PlatformDatabase>): Promise<s
     SELECT table_name
     FROM information_schema.tables
     WHERE table_schema = current_schema()
-      AND table_name IN ('academy_org_assignees', 'academy_org_assignments', 'academy_public_certificates')
+      AND table_name IN ('academy_org_assignees', 'academy_org_assignments', 'academy_org_settings', 'academy_public_certificates')
     ORDER BY table_name
   `.execute(db);
   return result.rows.map((row) => row.table_name);
@@ -105,7 +111,43 @@ async function listPresentAcademyTables(db: Kysely<PlatformDatabase>): Promise<s
 describe.each([false, ...(process.env.MATRIX_TEST_POSTGRES_URL ? [true] : [])])(
   'academy independent migration upgrade (PostgreSQL=%s)',
   (usePostgres) => {
-    it('installs all three Academy tables over a pre-Academy core-82 database while keeping core-82 byte-identical', async () => {
+    it('upgrades Academy generation 1 and reads only explicit current entitlements for the exact organization', async () => {
+      const handle = await openUpgradeDb(usePostgres);
+      try {
+        const { db } = handle;
+        await runPlatformStartupMigrations(db);
+        // Model the previous Academy schema while preserving every other startup marker.
+        await sql`DROP TABLE academy_org_settings`.execute(db);
+        await sql`UPDATE platform_schema_revisions SET generation = ${ACADEMY_GENERATION_1.generation},
+          fingerprint = ${ACADEMY_GENERATION_1.fingerprint} WHERE scope = 'academy'`.execute(db);
+        await runPlatformStartupMigrations(db);
+
+        const now = new Date('2026-12-10T12:00:00.000Z');
+        const read = createAcademyTeamsEntitlementReader(db, () => now);
+        const org = 'org_academy_enabled';
+        await expect(read(org)).resolves.toBe(false);
+        await db.insertInto('academy_org_settings').values([
+          { org_id: org, entitlement: 'academy_teams', enabled: true },
+          { org_id: 'org_disabled', entitlement: 'academy_teams' },
+          { org_id: 'org_expired', entitlement: 'academy_teams', enabled: true, expires_at: now },
+          { org_id: 'org_revoked', entitlement: 'academy_teams', enabled: true, revoked_at: now },
+        ]).execute();
+        await expect(read(org)).resolves.toBe(true);
+        await expect(db.transaction().execute((trx) => createAcademyTeamsEntitlementReader(trx, () => now)(org)))
+          .resolves.toBe(true);
+        for (const other of ['org_other', 'org_disabled', 'org_expired', 'org_revoked']) {
+          await expect(read(other)).resolves.toBe(false);
+        }
+        await db.updateTable('academy_org_settings').set({ revoked_at: now }).where('org_id', '=', org).execute();
+        await expect(read(org)).resolves.toBe(false);
+        await runPlatformStartupMigrations(db);
+        await expect(read(org)).resolves.toBe(false);
+      } finally {
+        await handle.destroy();
+      }
+    });
+
+    it('installs Academy tables over a pre-Academy core-82 database while keeping core-82 byte-identical', async () => {
       const handle = await openUpgradeDb(usePostgres);
       try {
         const { db } = handle;
@@ -133,7 +175,7 @@ describe.each([false, ...(process.env.MATRIX_TEST_POSTGRES_URL ? [true] : [])])(
         // 2. Run production startup migrations over the pre-Academy core-82 database.
         await runPlatformStartupMigrations(db);
 
-        // 3. All three Academy tables and their indexes must now exist.
+        // 3. Academy tables and their indexes must now exist.
         expect(await listPresentAcademyTables(db)).toEqual([...ACADEMY_TABLES]);
         const indexes = (await sql<{ indexname: string }>`
           SELECT indexname FROM pg_indexes

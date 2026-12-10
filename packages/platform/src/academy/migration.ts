@@ -48,6 +48,25 @@ export async function migrateAcademy(db: PlatformMigrationExecutor): Promise<voi
     )
   `.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS academy_org_assignees_actor ON academy_org_assignees (actor_id)`.execute(db);
+
+  // ED-35: only an explicit operator approval entitles an organization.
+  await sql`
+    CREATE TABLE IF NOT EXISTS academy_org_settings (
+      org_id TEXT PRIMARY KEY CHECK (char_length(org_id) BETWEEN 1 AND 128),
+      entitlement TEXT NOT NULL CHECK (entitlement = 'academy_teams'),
+      enabled BOOLEAN NOT NULL DEFAULT false,
+      expires_at TIMESTAMPTZ,
+      revoked_at TIMESTAMPTZ
+    )
+  `.execute(db);
+}
+
+export interface AcademyOrgSettingsTable {
+  org_id: string;
+  entitlement: 'academy_teams';
+  enabled: ColumnType<boolean, boolean | undefined, boolean>;
+  expires_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  revoked_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
 
 export interface AcademyOrgAssignmentsTable {

@@ -968,6 +968,7 @@ export interface PlatformDatabase extends StoreTables {
   academy_public_certificates: import('./academy/migration.js').AcademyPublicCertificatesTable;
   academy_org_assignments: import('./academy/migration.js').AcademyOrgAssignmentsTable;
   academy_org_assignees: import('./academy/migration.js').AcademyOrgAssigneesTable;
+  academy_org_settings: import('./academy/migration.js').AcademyOrgSettingsTable;
   growth_referral_codes: import('./database/migrations/growth.js').GrowthReferralCodesTable;
   growth_referrals: import('./database/migrations/growth.js').GrowthReferralsTable;
   host_bundle_releases: HostBundleReleasesTable;
