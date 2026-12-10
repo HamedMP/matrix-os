@@ -26,7 +26,6 @@ const ERROR_COPY: Record<string, string> = {
   invalid_request: "Check the task and project",
 };
 
-const PROJECT_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const RADIO_STEP: Readonly<Record<string, number | undefined>> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
 
 export interface NewTaskComputer { computerId: string; name: string; client: AgentsClient | null; running: number | null; /** "Connected · 18 ms" (Figma 5.3). */ connection?: string }
@@ -90,7 +89,7 @@ export function NewTaskDialog({ open, onClose, computers, initialComputerId, loa
     loadProjects(loadFrom, controller.signal).then((ids) => {
       if (controller.signal.aborted) return;
       setProjectsLoading(false);
-      const valid = ids.filter((id) => PROJECT_ID.test(id));
+      const valid = ids.filter((id) => SpawnRequestSchema.shape.projectId.safeParse(id).success);
       setProjectList(current => ({ computerId: loadFrom, ids: valid, failed: false,
         selected: current?.computerId === loadFrom && current.selected && valid.includes(current.selected) ? current.selected : null }));
     }, (failure: unknown) => {
