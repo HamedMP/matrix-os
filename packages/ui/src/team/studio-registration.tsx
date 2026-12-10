@@ -9,7 +9,7 @@
  */
 import type { ComponentType } from "react";
 import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
-import { Link2, Server, UserPlus, Users } from "lucide-react";
+import { LayoutGrid, Link2, Server, UserPlus, Users } from "lucide-react";
 import { Button } from "../Button.js";
 import { FleetProvisionSurface, FleetViewSurface, PayerSettingsSurface } from "../fleet/FleetProvisionSurface.js";
 import { registerShareLinkSource } from "../share/share-link-sources.js";
@@ -20,6 +20,7 @@ import type { StudioHost } from "../studio/registry/studio-host.js";
 import { OrganizationEmptyState } from "../settings/organization/OrganizationEmptyState.js";
 import type { TeamClient } from "./team-client.js";
 import { registerFactoryPreviews } from "./factory/register-previews.js";
+import { TeamBoardGallery } from "./assignment/TeamBoardGallery.js";
 import { TeamEmployeePanel, type TeamEmployeeRecordComputer } from "./TeamEmployeePanel.js";
 import { TeamSettingsPanel } from "./TeamSettingsPanel.js";
 import { TeamSidebar } from "./TeamSidebar.js";
@@ -31,6 +32,7 @@ export const SHARED_LINKS_TAB_PATH = "__shared-links__";
 export const FLEET_PROVISION_TAB_PATH = "__fleet-provision__";
 export const FLEET_TAB_PATH = "__fleet__";
 export const FLEET_PAYER_TAB_PATH = "__fleet-payer__";
+const TEAM_BOARD_PREVIEW_PATH = "__team-board-preview__";
 
 /**
  * Settings › Shared links (18.14) as a WS-15 settings page.
@@ -161,6 +163,13 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
   };
   const disposers = [
     ...(environment.developmentPreviews ? registerFactoryPreviews(host, TEAM_STUDIO_FLAG) : []),
+    ...(environment.developmentPreviews ? [
+      registerTabSurface({ id: `builtin:${TEAM_BOARD_PREVIEW_PATH}`, kind: "builtin", path: TEAM_BOARD_PREVIEW_PATH,
+        title: "Board · matrix-os", icon: LayoutGrid, railId: "team", component: TeamBoardGallery, flag: TEAM_STUDIO_FLAG }),
+      registerStudioCommand({ id: "team.board.preview", group: "Team", title: "Preview Team board", keywords: ["tickets", "assignment"],
+        icon: LayoutGrid, flag: TEAM_STUDIO_FLAG,
+        run: () => host.openTab({ kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: TEAM_BOARD_PREVIEW_PATH }, { title: "Board · matrix-os" }) }),
+    ] : []),
     registerTabSurface({ id: "builtin:__fleet-payer__", kind: "builtin", path: FLEET_PAYER_TAB_PATH, title: "Who pays", icon: Server, component: PayerTab, flag: "fde_fleets" }),
     registerStudioCommand({ id: "fleet.payer", title: "Who pays for this customer", group: "Team", icon: Server, keywords: ["billing", "payer", "fde", "invoice"], flag: "fde_fleets",
       run: () => openForActiveOrg(FLEET_PAYER_TAB_PATH) }),
