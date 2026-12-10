@@ -103,7 +103,7 @@ function computerClient(computerId: string): ApiClient | null {
 /**
  * The sidebar's inline New folder (slice 1d) on a Matrix computer: the exclusive `POST /api/projects/mkdir` New project
  * uses, under `parent` ("" = the route's default ~/projects). Resolves to the canonical home-relative folder, or the
- * route's error code ("offline", "other_computer" for This Mac and SSH machines, null when unknown).
+ * route's error code ("offline", "other_computer" for This computer and SSH machines, null when unknown).
  */
 export async function mkdirStudioFolder(
   input: { computerId: string; name: string; parent: string; requestId: string },

@@ -22,7 +22,7 @@ export function setTerminalRowMenuPresence(presenceOf: (sessionName: string) => 
 
 const sessionOf = (ctx: RowMenuContext): ShellSessionSummary | undefined =>
   ctx.computerId === currentComputerId ? findStudioSession(ctx.id) : undefined;
-/** This computer's terminals and This Mac / SSH ones (session names are unique there) at a usage limit. */
+/** This computer's terminals and This computer / SSH ones (session names are unique there) at a usage limit. */
 const limitOf = (ctx: RowMenuContext) =>
   (ctx.computerId === currentComputerId || ctx.id.startsWith(LOCAL_TERMINAL_SESSION_PREFIX) ? presenceLimitAction(livePresenceOf(ctx.id)) : null);
 

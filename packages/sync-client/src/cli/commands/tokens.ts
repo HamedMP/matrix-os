@@ -37,7 +37,7 @@ export const tokensCommand = defineCommand({
       meta: { name: "create", description: "Create a token; the secret is printed once" },
       args: {
         ...profileArgs,
-        name: { type: "positional", required: true, description: "A name you will recognise, for example 'Claude Code on this Mac'" },
+        name: { type: "positional", required: true, description: "A name you will recognise, for example 'Claude Code on this computer'" },
         bundle: { type: "string", required: false, default: "read_only", description: Object.keys(TOKEN_SCOPE_BUNDLES).join(" | ") },
         computer: { type: "string", required: false, description: "Runtime slots, comma separated, or 'all' (default: primary)" },
         days: { type: "string", required: false, default: "30", description: "Days until it expires (1-365)" },

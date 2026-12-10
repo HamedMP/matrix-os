@@ -141,7 +141,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
   const serviceDown = local.state.status !== "ready" && local.state.status !== "loading";
   const failure = startFailed
     ? { text: startFailed, retry: () => void newTerminal(lastMachine.current) }
-    : serviceDown ? { text: "Couldn't reach this Mac's terminal service. Try again.", retry: local.retry } : null;
+    : serviceDown ? { text: "Couldn't reach This computer's terminal service. Try again.", retry: local.retry } : null;
   const closeTab = (id: string) => {
     const next = openIds.filter((x) => x !== id);
     setOpenIds(next);

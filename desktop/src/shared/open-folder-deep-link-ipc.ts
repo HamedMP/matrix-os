@@ -7,7 +7,7 @@ const AbsoluteFolderPath = z.string().min(1).max(OPEN_FOLDER_MAX_PATH).refine(is
 
 /**
  * `matrixos://open?computer=local&path=<absolute folder>` (ENG-758 `matrix open`): a folder to show in Files, or an
- * invalid link the renderer reports. Only This Mac (`local`) for now; nothing opens on another computer.
+ * invalid link the renderer reports. Only This computer (`local`) for now; nothing opens on another computer.
  */
 export const OpenFolderDeepLinkSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("open"), computerId: z.literal("local"), path: AbsoluteFolderPath }),

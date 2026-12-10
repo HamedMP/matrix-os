@@ -3,7 +3,7 @@ import { createPrivateNetworkClient, PrivateNetworkPanel, type PrivateNetworkCli
 import type { ApiClient } from "../../../lib/api";
 import { useConnection } from "../../../stores/connection";
 
-/** The private network client on one runtime; also used by Agents & providers' This Mac card (Figma 93.6). */
+/** The private network client on one runtime; also used by Agents & providers' This computer card (Figma 93.6). */
 export function desktopPrivateNetworkClient(runtime: ApiClient): PrivateNetworkClient {
   return createPrivateNetworkClient({
     get: (path, signal) => runtime.get(path, { signal, cache: "no-store" }),

@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 // Sidebar slice 1c (Figma 97.9 `3620:2` Home · Inbox): the shared StudioInbox page both hosts render.
-// Faults detected: the header/subline not matching the model; tab counts missing or Archive showing a count; a section
+// ui-review P2: tabs and copy promise only what exists. Snoozed and Settled today show only when they hold items, Archive
+// stays hidden (no archive action here yet), and no note promises undo or settling.
+// Faults detected: the header/subline not matching the model; tab counts missing; an empty lifecycle tab shown; a section
 // rendered on the wrong tab; a row with no accessible name or no way to open it; host actions not replacing the default
 // Open (or an inert row offering Open); Next needing you not reaching the host or showing the wrong key; empty tabs
 // rendering a blank card instead of the house empty state; the list leaking into session replay; the computer filter
@@ -53,10 +55,10 @@ describe("StudioInbox", () => {
     expect(screen.getByText("3 need you · 1 to review · across 2 computers and 2 projects")).toBeInTheDocument();
   });
 
-  it("shows the five tabs with counts (Archive has none) and the sections of the selected tab", () => {
+  it("shows Needs you and Review with counts (no empty lifecycle tabs, no Archive) and the sections of the selected tab", () => {
     renderInbox();
     const tabs = screen.getAllByRole("tab");
-    expect(tabs.map((tab) => tab.textContent)).toEqual(["Needs you3", "Review1", "Snoozed0", "Settled today0", "Archive"]);
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["Needs you3", "Review1"]);
     const panel = screen.getByRole("tabpanel");
     expect(within(panel).getByRole("heading", { name: /Needs you/ })).toBeInTheDocument();
     expect(within(panel).getByRole("heading", { name: /Review/ })).toBeInTheDocument();
@@ -106,21 +108,43 @@ describe("StudioInbox", () => {
     expect(screen.queryByRole("button", { name: /All computers/ })).toBeNull();
   });
 
-  it("each empty tab shows the house empty state; an empty inbox says nothing needs you", () => {
+  it("an empty inbox shows the house empty state; empty Review shows its own", () => {
     renderInbox({}, { computers: [{ ...MAIN, terminals: [] }], now: NOW });
     expect(screen.getByRole("region", { name: "Nothing needs you right now." })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "Snoozed" }));
-    expect(screen.getByRole("region", { name: "Nothing snoozed" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "Settled today" }));
-    expect(screen.getByRole("region", { name: "Nothing settled today" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "Archive" }));
-    expect(screen.getByRole("region", { name: "Nothing archived here" })).toBeInTheDocument();
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Needs you0", "Review0"]);
   });
 
-  it("keeps the list out of session replay and explains how Done settles", () => {
+  it("Snoozed and Settled today appear only when they hold items", () => {
+    const later = new Date(NOW + 3_600_000).toISOString();
+    const today = new Date(NOW - 60_000).toISOString();
+    renderInbox({}, { computers: [{ ...MAIN, terminals: [
+      { id: "m:s", title: "snoozed one", status: "needs-you" as const, lifecycle: { snoozedUntil: later } },
+      { id: "m:d", title: "settled one", status: "done" as const, lifecycle: { settledAt: today } },
+    ] }], now: NOW });
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Needs you0", "Review0", "Snoozed1", "Settled today1"]);
+    expect(screen.queryByRole("tab", { name: "Archive" })).toBeNull();
+  });
+
+  // ui-review: a viewed tab that empties (the last snoozed item wakes) falls back to Needs you.
+  it("falls back to Needs you when the viewed tab disappears", () => {
+    const later = new Date(NOW + 3_600_000).toISOString();
+    const withSnoozed: SidebarSources = { computers: [{ ...MAIN, terminals: [{ id: "m:s", title: "snoozed one", status: "needs-you" as const, lifecycle: { snoozedUntil: later } }] }], now: NOW };
+    const { rerender } = render(<StudioInbox model={buildInboxModel(withSnoozed)} onOpen={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Snoozed" }));
+    expect(screen.getByRole("tab", { name: "Snoozed" })).toHaveAttribute("aria-selected", "true");
+    rerender(<StudioInbox model={buildInboxModel({ computers: [{ ...MAIN, terminals: [] }], now: NOW })} onOpen={vi.fn()} />);
+    expect(screen.queryByRole("tab", { name: "Snoozed" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Needs you" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tabpanel")).toHaveAccessibleName("Needs you");
+    // A later snoozed item brings the tab back without yanking the view away from Needs you.
+    rerender(<StudioInbox model={buildInboxModel(withSnoozed)} onOpen={vi.fn()} />);
+    expect(screen.getByRole("tab", { name: "Needs you" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("keeps the list out of session replay and promises no undo or settling it can't do", () => {
     renderInbox();
     expect(screen.getByRole("tabpanel").querySelector(".ph-no-capture")).not.toBeNull();
-    expect(screen.getByText(/Done settles on its own/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/undo|reversible|settles on its own/i);
   });
 
   it("a capped section offers Show more", () => {

@@ -88,7 +88,7 @@ export function ChatWorkGallery() {
           />
         </ChatApprovalDockProvider>
         <div style={{ width: 360, alignSelf: "flex-end", border: "1px solid var(--studio-border-default)", borderRadius: 12, background: "var(--studio-surface-raised)", boxShadow: "var(--studio-shadow-dialog)" }}>
-          <ChatRunOnMenu selectedId="mac" onSelect={() => undefined} localLabel="this Mac" computers={[
+          <ChatRunOnMenu selectedId="mac" onSelect={() => undefined} localLabel="This computer" computers={[
             { id: "mac", name: "This computer", harnesses: ["Claude", "Codex", "Pi"], mark: <ComputerMark identity={{ emoji: "💻", color: "cyan" }} /> },
             { id: "main", name: "Main computer", harnesses: ["Matrix AI", "Claude"], mark: <ComputerMark identity={{ emoji: "🐇", color: "violet" }} /> },
             { id: "build", name: "build-server", harnesses: ["Codex", "OpenCode"], mark: <ComputerMark identity={{ emoji: "🛠", color: "lime" }} /> },

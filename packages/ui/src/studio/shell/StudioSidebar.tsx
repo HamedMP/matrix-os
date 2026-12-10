@@ -207,7 +207,7 @@ function PaneDivider({ container, split, onPreview, onCommit }: { container: Ref
 /**
  * Figma Sidebar board `3097:50985`: two panes. Top: "Computers N", All computers, one row per computer.
  * Bottom: the tree for the selection. Variants: all, one computer (no All row), many (top scrolls),
- * no computers (card), signed out (This Mac and SSH only + "Add a Matrix computer").
+ * no computers (card), signed out (This computer and SSH only + "Add a Matrix computer").
  */
 export function StudioSidebar(props: StudioSidebarProps) {
   const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, onNewChat, notice, inlineCreate, inbox, ...tree } = props;

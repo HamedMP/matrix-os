@@ -475,7 +475,7 @@
 .mx-pool__add-row { padding: 6px 10px; }
 .mx-pool__empty-row { margin: 0; padding: 14px 16px; font-size: 13px; color: var(--muted-foreground, #6b6b6b); }
 .mx-pool__behavior-card { padding: 0 16px; }
-/* Figma 93.6 'This Mac': the computer's own switches, above Defaults. */
+/* Figma 93.6 'This computer': the computer's own switches, above Defaults. */
 .mx-this-computer { margin-top: 24px; }
 .mx-this-computer .mx-pool__toggle > div { flex: 1; min-width: 0; }
 .mx-pool__toggle .mx-this-computer__tag { flex: none; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 400; color: var(--studio-text-muted); background: var(--studio-surface-sunken, var(--muted, #f1f1f1)); }

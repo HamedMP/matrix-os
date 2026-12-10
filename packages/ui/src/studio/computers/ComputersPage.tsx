@@ -27,7 +27,7 @@ export type AddComputerChoice = "ssh" | "wsl" | "matrix" | "remote";
 
 const CHOICES: Array<{ id: AddComputerChoice; icon: LucideIcon; title: string; body: string }> = [
   { id: "ssh", icon: Server, title: "SSH server", body: "Any Linux or macOS machine you can SSH into." },
-  { id: "wsl", icon: Terminal, title: "WSL distro on this PC", body: "Runs terminals and agents inside WSL." },
+  { id: "wsl", icon: Terminal, title: "WSL distro", body: "Runs terminals and agents inside WSL on This computer." },
   { id: "matrix", icon: Cloud, title: "Matrix computer", body: "Free cloud computer that sleeps when idle, or always on from Starter. Needs an account." },
   { id: "remote", icon: MonitorSmartphone, title: "Remote Matrix runtime", body: "Self-hosted Matrix on your own server, by URL." },
 ];

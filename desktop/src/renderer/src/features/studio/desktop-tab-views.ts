@@ -11,7 +11,7 @@ const STUDIO_KIND: Record<TabKind, StudioTabKind> = {
 
 export type StudioComputerChip = TabView["computer"];
 
-/** A This Mac or SSH terminal's computer (`local`, `ssh:<name>`), from its herdr session name; else null. */
+/** A This computer or SSH terminal's computer (`local`, `ssh:<name>`), from its herdr session name; else null. */
 function localTerminalComputerId(tab: Tab): string | null {
   if (tab.kind !== "terminal" || !tab.sessionName?.startsWith(LOCAL_TERMINAL_SESSION_PREFIX)) return null;
   const localId = tab.sessionName.slice(LOCAL_TERMINAL_SESSION_PREFIX.length);

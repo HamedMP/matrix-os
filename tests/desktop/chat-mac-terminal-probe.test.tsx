@@ -127,14 +127,14 @@ describe("Mac terminal check", () => {
     const original = { ...detail(), messages: snapshot.messages };
     const view = render(<ChatMacTerminalProbe {...props} detail={original} onDraft={onDraft} />);
     fireEvent.click(await screen.findByRole("button", { name: "Read an existing Mac terminal" }));
-    expect(screen.getByText("Choose a terminal and review its output on this Mac…")).toBeTruthy();
+    expect(screen.getByText("Choose a terminal and review its output on this computer…")).toBeTruthy();
     view.rerender(<ChatMacTerminalProbe {...props} detail={{ ...original, runs: [{ ...original.runs[0]!,
       executionRoot: { ...worktree, worktreeId: "wt_00000000000b" },
     }] }} onDraft={onDraft} />);
     const request = invoke.mock.calls.find(([channel]) => channel === snapshotChannel)?.[1];
     expect(invoke).toHaveBeenCalledWith(cancelSnapshot, request);
     expect(invoke).not.toHaveBeenCalledWith("chat:mac-terminal-cancel", expect.anything());
-    expect(screen.queryByText("Choose a terminal and review its output on this Mac…")).toBeNull();
+    expect(screen.queryByText("Choose a terminal and review its output on this computer…")).toBeNull();
     await act(async () => { approve({ status: "ready", terminalId: "t7", title: "Terminal", output: "TEST_SNAPSHOT" }); });
     expect(onDraft).not.toHaveBeenCalled();
   });
@@ -159,7 +159,7 @@ describe("Mac terminal check", () => {
       first.resolve({ status: "ready", terminalId: "t7", title: "Old", output: "OLD_SCREEN" });
     });
     expect(onDraft).not.toHaveBeenCalled();
-    expect(screen.getByText("Choose a terminal and review its output on this Mac…")).toBeTruthy();
+    expect(screen.getByText("Choose a terminal and review its output on this computer…")).toBeTruthy();
 
     view.unmount();
     expect(invoke).toHaveBeenCalledWith(cancelSnapshot, newRequest);

@@ -136,7 +136,12 @@ function ComputerFilter({ model, onChange }: { model: InboxModel; onChange?: (co
 
 export function StudioInbox({ model, onOpen, actionsFor, onNextNeedingYou, onComputerChange, onShowMore, initialTab = "needs-you" }: StudioInboxProps) {
   const [tab, setTab] = useState<InboxTabId>(initialTab);
-  const spec = INBOX_TABS.find((entry) => entry.id === tab) ?? INBOX_TABS[0]!;
+  // ui-review: show only tabs with something real behind them. Needs you and Review always; Snoozed and Settled today
+  // once they hold items; Archive waits for an archive action (owned by the chats/agents pages).
+  const tabs = INBOX_TABS.filter((entry) => entry.id === "needs-you" || entry.id === "review" || (entry.id !== "archive" && model.counts[entry.id] > 0));
+  const spec = tabs.find((entry) => entry.id === tab) ?? tabs[0]!;
+  // A viewed tab that empties falls back to Needs you and stays there, even if the tab comes back later.
+  if (spec.id !== tab) setTab(spec.id);
   const sections = spec.sections.map((id) => model.sections[id]).filter((section) => section.total > 0);
   const empty = EMPTY[spec.id];
   return (
@@ -158,7 +163,7 @@ export function StudioInbox({ model, onOpen, actionsFor, onNextNeedingYou, onCom
         </div>
       </header>
       <PageTabs label="Inbox" value={spec.id} onChange={(id) => setTab(id as InboxTabId)}
-        items={INBOX_TABS.map((entry) => ({ id: entry.id, label: entry.label, ...(entry.id === "archive" ? {} : { badge: <span className="st-page-tab-count">{model.counts[entry.id]}</span> }) }))} />
+        items={tabs.map((entry) => ({ id: entry.id, label: entry.label, badge: <span className="st-page-tab-count">{model.counts[entry.id]}</span> }))} />
       <div className="st-inbox-panel" role="tabpanel" aria-label={spec.label}>
         {sections.length === 0 ? (
           <EmptyState icon={empty.icon} title={empty.title} description={empty.description} />
@@ -169,7 +174,6 @@ export function StudioInbox({ model, onOpen, actionsFor, onNextNeedingYou, onCom
             {sections.map((section) => <SectionBlock key={section.id} section={section} onOpen={onOpen} actionsFor={actionsFor} onShowMore={onShowMore} />)}
           </div>
         )}
-        <p className="st-inbox-note"><Check aria-hidden strokeWidth={1.75} />Done settles on its own: when you open it, when its PR merges, or after 7 idle days. You can undo it. Archive is separate and also reversible.</p>
       </div>
     </div>
   );

@@ -72,7 +72,7 @@ export function BrowserPreviewTab<Context>({ context, source }: { context: Conte
     </button>
   );
 
-  // 17.5: the simulator's own header (device, OS, "Simulator · This Mac", capture refresh) is the only
+  // 17.5: the simulator's own header (device, OS, "Simulator · This computer", capture refresh) is the only
   // header. B-14 keeps just the target toggle, pinned in that header's top-right corner (36 px row);
   // WS-15's header reserves the space.
   if (showSimulator && source.renderLocalSimulator) {
