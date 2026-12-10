@@ -1,0 +1,154 @@
+// @vitest-environment jsdom
+
+import React from "react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createCollaborationDirectApi } from "../../packages/ui/src/collaboration/direct-api";
+import { CLIENT_ORIGIN, PLATFORM, actorId, fakeDirectWorld, organizationId, runtimeId, scopeId } from "../helpers/collaboration-direct-world";
+import { ShellSharedTerminal } from "../../shell/src/components/terminal/ShellSharedTerminal";
+import { DesktopSharedTerminal } from "../../desktop/src/renderer/src/features/terminal/DesktopSharedTerminal";
+
+const setup = vi.hoisted(() => ({
+  api: null as ReturnType<typeof createCollaborationDirectApi> | null,
+  receiveInput: null as ((data: string) => void) | null,
+  resize: vi.fn(),
+}));
+
+vi.mock("../../shell/src/hooks/useBrowserOrigin", () => ({ useBrowserOrigin: () => "https://app.matrix-os.com" }));
+vi.mock("../../shell/src/lib/shell-auth-identity", () => ({ useShellAuthIdentity: () => ({ isLoaded: true, userId: "user_member" }) }));
+vi.mock("../../shell/src/lib/collaboration-organization-state", () => ({ useCollaborationOrganization: () => ({ status: "selected" }) }));
+vi.mock("../../shell/src/lib/collaboration", () => ({ createShellCollaborationApi: () => setup.api, releaseShellCollaborationApi: vi.fn() }));
+vi.mock("../../desktop/src/renderer/src/lib/collaboration", () => ({ createDesktopCollaborationApi: () => setup.api, releaseDesktopCollaborationApi: vi.fn() }));
+vi.mock("../../desktop/src/renderer/src/stores/connection", () => ({
+  useConnection: (select: (state: { userId: string; platformHost: string }) => unknown) =>
+    select({ userId: "user_member", platformHost: "https://app.matrix-os.com" }),
+}));
+vi.mock("@xterm/xterm", () => ({
+  Terminal: class {
+    options = { disableStdin: true };
+    element: HTMLElement | null = null;
+    open(element: HTMLElement) { this.element = element; }
+    write(data: string) { if (this.element) this.element.textContent += data; }
+    reset() { if (this.element) this.element.textContent = ""; }
+    resize = setup.resize;
+    onData(handler: (data: string) => void) {
+      setup.receiveInput = handler;
+      return { dispose() { setup.receiveInput = null; } };
+    }
+    dispose() { this.reset(); }
+  },
+}));
+
+afterEach(() => {
+  cleanup();
+  setup.api?.direct.close();
+  setup.api = null;
+  setup.resize.mockClear();
+});
+
+const incarnation = `terminal-${"a".repeat(32)}`;
+const terminal = { id: "terminal-1", scopeId, incarnation, executionGeneration: "1", status: "active",
+  createdBy: { actorId: "user_owner", displayName: "Owner" }, createdAt: "2026-09-21T10:00:00.000Z" };
+const frame = { version: 1, scopeId, resourceId: "terminal-1", incarnation, authorityGeneration: "3" };
+
+function fixture(role: "viewer" | "owner" | "editor") {
+  const world = fakeDirectWorld();
+  const ownerId = role === "owner" ? actorId : "user_owner";
+  world.home.teamTerminal = { scopeId, incarnation, terminalName: "Release terminal", owner: { actorId: ownerId, displayName: "Owner" },
+    role, status: "active", inputMode: "shared", size: { cols: 101, rows: 27 } };
+  setup.api = createCollaborationDirectApi({ platformBaseUrl: PLATFORM, clientOrigin: CLIENT_ORIGIN,
+    fetchImpl: world.fetchImpl as typeof fetch, webSocketFactory: world.webSocketFactory, now: world.now });
+  return { world, target: { scopeId, ownerId, runtimeId, organizationId, incarnation } };
+}
+
+async function attach(world: ReturnType<typeof fakeDirectWorld>) {
+  await waitFor(() => expect(world.sockets).toHaveLength(1));
+  const socket = world.sockets[0]!;
+  Object.assign(socket, { readyState: 1 });
+  socket.onopen?.();
+  await waitFor(() => expect(socket.sent.map(String).some((value) => JSON.parse(value).type === "handshake")).toBe(true));
+  act(() => socket.onmessage?.({ data: JSON.stringify({ ...frame, type: "terminal.ready", sequence: "0", connectionId: "connection_1", terminal }) }));
+  return {
+    socket,
+    actions: () => socket.sent.map((value) => JSON.parse(value)),
+    output: (data: string) => act(() => socket.onmessage?.({ data: JSON.stringify({ ...frame, type: "terminal.output", sequence: "1", data }) })),
+    presence: (role: "viewer" | "owner" | "editor", inputMode: "owner" | "shared") => act(() => socket.onmessage?.({ data: JSON.stringify({
+      version: 1, type: "terminal.presence", scopeId, incarnation, inputMode,
+      participants: [{ actorId, displayName: "Member", role, connections: 1 }],
+      marks: [{ actorId, at: "2026-09-21T10:00:00.000Z", outputSeq: "1", bytes: 1, enter: true }],
+    }) })),
+  };
+}
+
+describe.each([["Web", ShellSharedTerminal], ["Electron", DesktopSharedTerminal]] as const)("mounted %s Team terminal", (_host, Host) => {
+  it("keeps a Viewer on the owner's grid and clears the output on a close-only denial", async () => {
+    const { world, target } = fixture("viewer");
+    const onIncarnation = vi.fn();
+    render(<Host scopeId={scopeId} team={{ ...target, incarnation: undefined }} onIncarnation={onIncarnation} />);
+    expect(await screen.findByText("Release terminal")).toBeTruthy();
+    const { socket, actions, output } = await attach(world);
+    expect(onIncarnation).toHaveBeenCalledExactlyOnceWith(incarnation);
+    expect(setup.resize).toHaveBeenCalledWith(101, 27);
+    expect(actions()).toContainEqual(expect.objectContaining({ type: "presence_subscribe", incarnation }));
+    output("retained pane output");
+    expect(screen.getByText("retained pane output")).toBeTruthy();
+    act(() => setup.receiveInput?.("disallowed"));
+    expect(screen.queryByRole("button", { name: /control|paste|stop/i })).toBe(null);
+    expect(actions().map((action) => action.type)).toEqual(["handshake", "presence_subscribe"]);
+    act(() => (socket.onclose as ((event: CloseEvent) => void) | null)?.({ code: 1008 } as CloseEvent));
+    expect((await screen.findByRole("alert")).textContent).toContain("Shared terminal unavailable");
+    expect(screen.queryByText("retained pane output")).toBe(null);
+  });
+
+  it("takes control and hands it back for the exact owner's live incarnation", async () => {
+    const { world, target } = fixture("owner");
+    render(<Host scopeId={scopeId} team={target} />);
+    const { actions, presence } = await attach(world);
+    presence("owner", "shared");
+    expect(await screen.findByText("Member pressed Enter")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Take control" }));
+    expect(await screen.findByRole("button", { name: "Hand back" })).toBeTruthy();
+    expect(screen.getByText("Member pressed Enter")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Hand back" }));
+    await screen.findByRole("button", { name: "Take control" });
+    const writes = world.home.requests.filter((entry) => entry.method === "POST" && entry.url.endsWith("/terminal/actions"));
+    expect(writes.map((entry) => JSON.parse(entry.body))).toEqual([
+      expect.objectContaining({ type: "input_mode", mode: "owner", incarnation }),
+      expect.objectContaining({ type: "input_mode", mode: "shared", incarnation }),
+    ]);
+    act(() => setup.receiveInput?.("owner input"));
+    expect(actions()).toContainEqual(expect.objectContaining({ type: "input_shared", incarnation, data: "owner input" }));
+  });
+
+  it("refuses a restored tab when its saved incarnation differs from the current projection", async () => {
+    const { world, target } = fixture("viewer");
+    render(<Host scopeId={scopeId} team={{ ...target, incarnation: `terminal-${"b".repeat(32)}` }} />);
+    expect(await screen.findByText("Shared terminal unavailable.")).toBeTruthy();
+    expect(world.sockets).toHaveLength(0);
+    expect(screen.queryByText("Release terminal")).toBe(null);
+  });
+});
+
+it("types and pastes as an Editor only while live presence admits shared input", async () => {
+  const { world, target } = fixture("editor");
+  render(<ShellSharedTerminal scopeId={scopeId} team={target} />);
+  const { actions, presence, output, socket } = await attach(world);
+  act(() => setup.receiveInput?.("without presence"));
+  presence("editor", "shared");
+  act(() => setup.receiveInput?.("editor input"));
+  fireEvent.paste(screen.getByLabelText("Shared terminal output"), { clipboardData: { getData: () => "editor paste" } });
+  presence("editor", "owner");
+  act(() => setup.receiveInput?.("paused input"));
+  presence("viewer", "shared");
+  act(() => setup.receiveInput?.("downgraded input"));
+  output("shared screen");
+  expect(actions().map((action) => action.type)).toEqual(["handshake", "presence_subscribe", "input_shared", "paste_shared"]);
+  expect(actions().slice(2)).toEqual([
+    expect.objectContaining({ type: "input_shared", data: "editor input", incarnation, connectionId: "connection_1" }),
+    expect.objectContaining({ type: "paste_shared", data: "editor paste", incarnation, connectionId: "connection_1" }),
+  ]);
+  expect(screen.getByText("shared screen")).toBeTruthy();
+  act(() => socket.onmessage?.({ data: JSON.stringify({ ...frame, type: "terminal.unavailable", code: "revoked" }) }));
+  expect(await screen.findByText("Access to this terminal was removed.")).toBeTruthy();
+  expect(screen.queryByText("shared screen")).toBe(null);
+});

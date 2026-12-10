@@ -32,6 +32,7 @@ export interface HomeState {
   renewFails: boolean;
   /** A shared project's overview; an older home without the route answers 404. */
   projectOverview?: Json;
+  teamTerminal?: Json;
 }
 
 /** Paths the platform itself serves; with the relay on the platform origin every other path reaches the home. */
@@ -141,6 +142,13 @@ export function fakeDirectWorld(options: { endpointOrigin?: string } = {}) {
     if (url.pathname === `/api/collaboration/scopes/${record.scopeId}/project`) return json({ id: "proj-1", scopeId: record.scopeId, status: "active", resources: [] });
     if (url.pathname === `/api/collaboration/scopes/${record.scopeId}/project/overview` && home.projectOverview) return json(home.projectOverview);
     if (url.pathname === `/api/collaboration/scopes/${record.scopeId}`) return json({ id: record.scopeId, kind: "chat", role: "editor" });
+    if (url.pathname === `/api/collaboration/scopes/${record.scopeId}/terminal/team` && method === "GET" && home.teamTerminal) return json(home.teamTerminal);
+    if (url.pathname === `/api/collaboration/scopes/${record.scopeId}/terminal/actions` && method === "POST" && home.teamTerminal?.role === "owner") {
+      const action = JSON.parse(body) as Json;
+      if (action.type === "input_mode" && action.incarnation === home.teamTerminal.incarnation) {
+        return json({ scopeId: record.scopeId, incarnation: action.incarnation, inputMode: action.mode });
+      }
+    }
     if (url.pathname.endsWith("/execution-policy") && method === "PUT") return json(JSON.parse(body));
     if (url.pathname.endsWith("/chat/messages") && method === "POST") return json({ accepted: true, echo: JSON.parse(body) });
     if (url.pathname.startsWith("/api/collaboration/invitations/")) return json({ id: url.pathname.split("/")[4], revision: "4", role: "editor", owner: { displayName: "Owner" } });
