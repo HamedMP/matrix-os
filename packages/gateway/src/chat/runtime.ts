@@ -31,7 +31,7 @@ export async function createCanonicalChatRuntime(options: Omit<ConstructorParame
   /** Saved harness routes: the source of each run's proven account (5.5 mid-task switch). */
   harnessSettings?: HarnessSettingsSnapshotReader;
   /** Source control's commit message drafts; without it no drafter is offered. */
-  commitMessageDraft?: Pick<CommitMessageDrafterDependencies, "providers" | "fundedCredentialProvider" | "fundedAdmission">;
+  commitMessageDraft?: Pick<CommitMessageDrafterDependencies, "providers" | "fundedCredentialProvider" | "fundedAdmission" | "claude" | "codex">;
 }) {
   const recipes = createChatAgentRecipeResolver({
     skillsRoot: await discoverChatAgentRecipeSkillsRoot({ skillsRoot: options.recipeSkillsRoot }),

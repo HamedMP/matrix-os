@@ -10,6 +10,10 @@ import { BotRouteError, MANAGED_PI_INSTANCE_ID, resolveBotRouteForAccessSource, 
 import type { MatrixFundedCredentialProvider } from "../funded-ai-credential-manager.js";
 import type { FundedAdmissionQueue } from "../funded-ai/admission-queue.js";
 import type { RequestPrincipal } from "../request-principal.js";
+import type { CodexNativeAccountMetadata } from "../ai-providers/codex-native-account-metadata.js";
+import type { ResolveClaudeCredentialLaunch } from "./claude-chat-launch.js";
+import type { CanonicalCliSpawn } from "./cli-process.js";
+import { runClaudeCommitDraft, runCodexCommitDraft } from "./commit-message-harness-draft.js";
 import { validateChatProviderSelection, type ChatProviderCatalogService } from "./provider-catalog.js";
 import type { ChatOwner } from "./records.js";
 
@@ -18,9 +22,9 @@ import type { ChatOwner } from "./records.js";
  * staged diff into a Conventional Commits message, on the route the owner chose for Chat.
  *
  * Route: the project's remembered default, then the owner's New chats default (the order a new Chat uses), the first
- * one the Provider V3 catalog can run now. Never a host fallback model. Only routes with an audited text-only HTTP
- * completion can draft: today the managed Matrix AI relay (Workers AI and funded Anthropic models). Any other route
- * is `not_ready`, so the owner is told to pick a route rather than shown a model they did not choose.
+ * one the Provider V3 catalog can run now. Never a host fallback model. Three runners, all tool-free: the managed
+ * Matrix AI relay (text-only HTTP), and a hidden one-shot on the owner's own Claude Code or Codex login
+ * (`commit-message-harness-draft.ts`). Any other route is `not_ready`.
  */
 
 export const COMMIT_MESSAGE_DIFF_MAX_BYTES = 64 * 1024;
@@ -39,7 +43,7 @@ export type CommitMessageDraftErrorCode = "unavailable" | "not_ready" | "too_lar
 
 const SAFE_MESSAGES: Record<CommitMessageDraftErrorCode, string> = {
   unavailable: "Commit message drafting is unavailable right now.",
-  not_ready: "Choose a Matrix AI default model in Chat to draft commit messages.",
+  not_ready: "Choose a Matrix AI, Claude or Codex default model in Chat to draft commit messages.",
   too_large: "The staged changes are too large to draft a message.",
   invalid_request: "There are no staged changes to describe.",
 };
@@ -79,7 +83,10 @@ const DRAFT_HARNESS_LABELS: Record<CommitMessageDraftHarness, CommitMessageDraft
   codex: { harness: "codex", label: "codex" },
 };
 
-type DraftTarget = { harness: "matrix"; selection: CanonicalChatModelSelection; route: AppAiRouteSelection };
+type DraftTarget =
+  | { harness: "matrix"; selection: CanonicalChatModelSelection; route: AppAiRouteSelection }
+  | { harness: "claude"; selection: CanonicalChatModelSelection; credentialEnv: Record<string, string | undefined> }
+  | { harness: "codex"; selection: CanonicalChatModelSelection; executable: string; env: Record<string, string> };
 
 export interface CommitMessageDrafter {
   /** Rejects with {@link CommitMessageDraftError}, or a DOMException `AbortError` when `input.signal` aborts. */
@@ -99,6 +106,16 @@ export interface CommitMessageDrafterDependencies {
   providers: AiProviderSnapshotReader;
   fundedCredentialProvider?: MatrixFundedCredentialProvider;
   fundedAdmission?: FundedAdmissionQueue;
+  /** The Claude Code Chat instance's own credential resolver (owner key or Claude login, never Matrix funding). */
+  claude?: { resolveCredentialLaunch: ResolveClaudeCredentialLaunch };
+  /** The Codex Chat instance's executable, native environment and native identity read. */
+  codex?: {
+    executable: string;
+    environment(): Record<string, string>;
+    readAccount(): Promise<CodexNativeAccountMetadata | null>;
+    /** Tests only: the provider process seam. */
+    spawnFn?: CanonicalCliSpawn;
+  };
   timeoutMs?: number;
   /** Tests only: the relay request seam. */
   fetchImpl?: typeof fetch;
@@ -225,13 +242,40 @@ export function createCommitMessageDrafter(deps: CommitMessageDrafterDependencie
   const inFlight = new Set<string>();
   const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
-  /** The route a draft can actually run on for this selection, or null. */
-  async function targetFor(selection: CanonicalChatModelSelection): Promise<DraftTarget | null> {
+  /** The owner's own Claude Code credentials, resolved exactly as the Chat instance resolves them. */
+  async function claudeTarget(selection: CanonicalChatModelSelection): Promise<DraftTarget | null> {
+    if (!deps.claude) return null;
+    try {
+      const launch = await deps.claude.resolveCredentialLaunch({ runId: `commit_draft_${randomBytes(8).toString("hex")}`, instanceId: selection.instanceId });
+      return launch.env ? { harness: "claude", selection, credentialEnv: launch.env } : null;
+    } catch (error: unknown) {
+      console.warn("[commit-message-draft] Claude access unavailable:", errorName(error));
+      return null;
+    }
+  }
+
+  /** The owner's native ChatGPT login for Codex, in the Codex Chat instance's environment. */
+  async function codexTarget(selection: CanonicalChatModelSelection): Promise<DraftTarget | null> {
+    if (!deps.codex) return null;
+    try {
+      const account = await deps.codex.readAccount();
+      if (account?.authMethod !== "terminal" || !(Date.parse(account.staleAfter) > Date.now())) return null;
+      return { harness: "codex", selection, executable: deps.codex.executable, env: deps.codex.environment() };
+    } catch (error: unknown) {
+      console.warn("[commit-message-draft] Codex access unavailable:", errorName(error));
+      return null;
+    }
+  }
+
+  /** The route a draft can actually run on for this catalog-validated selection, or null. */
+  async function targetFor(selection: CanonicalChatModelSelection, driverKind: string): Promise<DraftTarget | null> {
     if (selection.instanceId === MANAGED_PI_INSTANCE_ID) {
       if (!deps.fundedCredentialProvider?.enabled) return null;
       const route = managedTextRoute(await deps.providers.getSnapshot({ admissionScope: "managed_matrix" }), selection);
       return route ? { harness: "matrix", selection, route } : null;
     }
+    if (driverKind === "claude_code") return claudeTarget(selection);
+    if (driverKind === "codex") return codexTarget(selection);
     return null;
   }
 
@@ -246,7 +290,7 @@ export function createCommitMessageDrafter(deps: CommitMessageDrafterDependencie
     for (const choice of ownerChoices(await deps.chatDefaults.get(owner), projectId)) {
       const validated = validateChatProviderSelection({ catalog: await deps.catalog.getCatalog(principal, choice), selection: choice });
       if (!validated.ok) continue;
-      const target = await targetFor(validated.selection);
+      const target = await targetFor(validated.selection, validated.instance.driverKind);
       if (target) return target;
     }
     return null;
@@ -255,6 +299,14 @@ export function createCommitMessageDrafter(deps: CommitMessageDrafterDependencie
   async function run(input: CommitMessageDraftInput, diff: string, signal: AbortSignal): Promise<CommitMessageDraft> {
     const target = await untilAborted(resolveTarget(input.owner, input.projectId), signal);
     if (!target) throw new CommitMessageDraftError("not_ready");
+    const prompt = draftPrompt(diff);
+    if (target.harness === "claude") {
+      return parseCommitMessage(await runClaudeCommitDraft({ credentialEnv: target.credentialEnv, model: target.selection.model, prompt, signal }));
+    }
+    if (target.harness === "codex") {
+      return parseCommitMessage(await runCodexCommitDraft({ executable: target.executable, env: target.env, model: target.selection.model,
+        prompt, signal, ...(deps.codex?.spawnFn ? { spawnFn: deps.codex.spawnFn } : {}) }));
+    }
     const { selection, route } = target;
     // Checked again before the prompt is sent and after the reply: the owner's route must still be this one.
     const revalidate = async () => {
@@ -262,7 +314,7 @@ export function createCommitMessageDrafter(deps: CommitMessageDrafterDependencie
       return current !== null && sameAppAiRoute(current, route);
     };
     const result = await generateApiAppText({
-      homePath: deps.homePath, route, prompt: draftPrompt(diff), signal, revalidate,
+      homePath: deps.homePath, route, prompt, signal, revalidate,
       fundedCredentialProvider: deps.fundedCredentialProvider,
       ...(deps.fundedAdmission ? { fundedAdmission: deps.fundedAdmission } : {}),
       ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
