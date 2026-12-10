@@ -9,7 +9,7 @@ import { useWebStudioV2Chat } from "@/components/chat/use-web-studio-v2-chat";
 import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingWidgetHost";
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, sidebarTerminalKey, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
-  StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
+  StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   activeTabBranch, isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, useStudioChordKeys, useTerminalNavigationKeys, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
   ComputerIdentityEditor, useComputerIdentitySync, type ComputerIdentityClient,
   masterChatTabViews, withoutMasterChats,
@@ -397,6 +397,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const selectedTerminalKey = openedTerminal && activeWindow?.path === "__terminal__" ? sidebarTerminalKey(COMPUTER_ID, openedTerminal) : null;
   // Herdr Cmd+] / Cmd+[: next / previous terminal in sidebar order, also while a terminal has focus.
   useTerminalNavigationKeys(rows, selectedTerminalKey, openRow);
+  useNextNeedingYouCommand(rows, selectedTerminalKey, openRow);
   const newChat = () => { void chat?.newChat(); open("Chat", "__chat__"); };
   // New terminal starts a new one in the Terminal tab, not the one that tab last showed.
   const newTerminal = () => { open("Terminal", "__terminal__"); openNewWebTerminal(); };

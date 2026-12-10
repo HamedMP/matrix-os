@@ -6,7 +6,8 @@ import { AgentsGallery, ReviewBatchGallery, TestsCiGallery, UsageSegmentGallery,
 import { ImportInsightsGallery, ReferralGallery } from "@matrix-os/ui/growth";
 import { StudioGallery, useStudioRootAttributes } from "@matrix-os/ui/studio";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
-import { useDesktopFlagLookup, desktopStudioMaterial, useDesktopStudioGate } from "./use-desktop-studio-flags";
+import { useDesktopFlagLookup, useDesktopStudioGate } from "./use-desktop-studio-flags";
+import { useDesktopStudioMaterial } from "../window/use-native-window-appearance";
 
 const GALLERY_HASH = "#studio-gallery";
 
@@ -19,7 +20,7 @@ function DesktopStudioGalleryOverlay() {
   const flags = { shell: useDesktopStudioGate((s) => s.shell) };
   const isFlagOn = useDesktopFlagLookup();
   const enabled = flags.shell === true;
-  useStudioRootAttributes(enabled, undefined, desktopStudioMaterial());
+  useStudioRootAttributes(enabled, undefined, useDesktopStudioMaterial());
   if (!enabled) return null;
   return (
     <div style={{ position: "fixed", inset: 0, overflow: "auto", zIndex: DESKTOP_Z_INDEX.dialog }}>
