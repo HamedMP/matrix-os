@@ -128,6 +128,12 @@ export class AccountPoolRepository {
             label = EXCLUDED.label, provider = EXCLUDED.provider, kind = EXCLUDED.kind,
             position = EXCLUDED.position, enabled = EXCLUDED.enabled`.execute(tx);
       }
+      if (input.harness === "claude") {
+        await sql`UPDATE ai_claude_pool_bindings b SET revoked = true, generation = generation + 1
+          FROM ai_account_pool_members m
+          WHERE m.id = b.member_id AND m.harness = 'claude' AND NOT b.revoked
+            AND (NOT m.enabled OR m.provider <> 'anthropic' OR m.account_ref <> b.account_ref OR m.kind <> b.kind)`.execute(tx);
+      }
       const total = await tx.selectFrom("ai_account_pool_members").select(sql<number>`count(*)::int`.as("n")).executeTakeFirstOrThrow();
       if (total.n > MAX_POOL_MEMBERS) throw new PoolFull();
     });

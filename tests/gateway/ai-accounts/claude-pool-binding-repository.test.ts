@@ -125,4 +125,19 @@ describe("durable Claude pool binding", () => {
     await pool.remove(memberId);
     expect(await repo.readBinding(instanceId)).toBeNull();
   });
+
+  it("does not revive an admitted profile when the owner disables then re-enables its pool member", async () => {
+    const repository = new ClaudePoolBindingRepository(db, runtime, home);
+    const [memberId] = memberIds;
+    const instanceId = claudePoolInstanceId(memberId);
+    expect(await repository.bind({ memberId, baseGeneration: 0, metadata: await observe(memberId) }))
+      .toMatchObject({ status: "bound", binding: { generation: 1 } });
+    const policy = { harness: "claude" as const, onLimit: "ask" as const, autoContinue: false };
+    await pool.update({ ...policy, baseRevision: 1, members: [{ ...accounts[0], enabled: false }, accounts[1]] });
+    expect(await repository.readBinding(instanceId)).toBeNull();
+    await pool.update({ ...policy, baseRevision: 2, members: [...accounts] });
+    expect(await repository.readBinding(instanceId)).toMatchObject({ generation: 2, revoked: true });
+    expect(await repository.bind({ memberId, baseGeneration: 2, metadata: await observe(memberId) }))
+      .toMatchObject({ status: "bound", binding: { generation: 3, revoked: false } });
+  });
 });
