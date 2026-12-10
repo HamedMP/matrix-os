@@ -22,6 +22,10 @@ it("shows saved routes as checking during discovery, then honors confirmed read-
   const table = within(screen.getByRole("table", { name: "Harnesses on this computer" }));
   expect(table.getAllByText(saved.harnesses[0]!.route.modelId).length).toBeGreaterThan(0);
   expect(table.getAllByText("Checking").length).toBeGreaterThan(0);
+  // Lead 93.6 (Figma 3511:248548): checking states carry 93.7's working tone with a spinner.
+  const checking = table.getAllByText("Checking")[0]!.closest(".st-pill");
+  expect(checking?.getAttribute("data-tone")).toBe("working");
+  expect(checking?.querySelector("svg")).not.toBeNull();
   for (const button of table.getAllByRole("button")) expect((button as HTMLButtonElement).disabled).toBe(true);
   view.rerender(<AgentsProvidersView {...props} />);
   expect(screen.getByText("Read only")).toBeTruthy();
@@ -413,6 +417,7 @@ it("shows a keyless OpenCode route as Free and Ready", () => {
     onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
   const row = within(screen.getByRole("table", { name: "Harnesses on this computer" })).getByRole("row", { name: /^OpenCode/ });
   expect(within(row).getByText("Free · no sign-in needed")).toBeTruthy();
-  expect(within(row).getByText("Ready")).toBeTruthy();
+  // Lead 93.6 (Figma 3511:248548): Ready is green, as on 93.7. Fault: a ready route drawn as a grey chip.
+  expect(within(row).getByText("Ready").closest(".st-pill")?.getAttribute("data-tone")).toBe("done");
   expect(within(row).queryByRole("button", { name: /Sign in to OpenCode here/ })).toBeNull();
 });
