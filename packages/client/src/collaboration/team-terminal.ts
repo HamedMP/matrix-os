@@ -1,9 +1,11 @@
 import {
   CollaborationTeamTerminalInputModeResultSchema,
+  CollaborationTeamTerminalRequestControlResultSchema,
   OrganizationManagementListSchema,
   OrganizationManagementMembersPageSchema,
   TeamTerminalProjectionSchema,
   type CollaborationTeamTerminalInputMode,
+  type CollaborationTeamTerminalDecideControlAction,
 } from "@matrix-os/contracts";
 
 type TeamTerminalRequest = (method: "GET" | "POST", path: string, body?: unknown) => Promise<unknown>;
@@ -12,12 +14,23 @@ type TeamTerminalRequest = (method: "GET" | "POST", path: string, body?: unknown
 export function createTeamTerminalRequests(scopeId: string, request: TeamTerminalRequest) {
   const path = `/api/collaboration/scopes/${encodeURIComponent(scopeId)}/terminal`;
   return {
-    async read() {
-      return TeamTerminalProjectionSchema.parse(await request("GET", `${path}/team`));
+    async read(options?: { includeControlRequests?: boolean }) {
+      const query = options?.includeControlRequests ? "?control=requests" : "";
+      return TeamTerminalProjectionSchema.parse(await request("GET", `${path}/team${query}`));
     },
     async setInputMode(input: { mode: CollaborationTeamTerminalInputMode; incarnation: string; clientRequestId: string }) {
       return CollaborationTeamTerminalInputModeResultSchema.parse(await request("POST", `${path}/actions`, {
         type: "input_mode", ...input,
+      }));
+    },
+    async requestControl(input: { incarnation: string; clientRequestId: string }) {
+      return CollaborationTeamTerminalRequestControlResultSchema.parse(await request("POST", `${path}/actions`, {
+        type: "request_control", ...input,
+      }));
+    },
+    async decideControlRequest(input: Omit<CollaborationTeamTerminalDecideControlAction, "type">) {
+      return CollaborationTeamTerminalInputModeResultSchema.parse(await request("POST", `${path}/actions`, {
+        type: "decide_control_request", ...input,
       }));
     },
   };

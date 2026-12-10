@@ -87,12 +87,13 @@ export function StudioTeamTerminalPresence({ projection, presence, actorId, isOw
 }
 
 /** Each connected actor sees the state that applies to their role. */
-export function StudioTeamTerminalInputControl({ watching, isOwner, canControl, paused, pending, onHandBack }: {
+export function StudioTeamTerminalInputControl({ watching, isOwner, canControl, paused, pending, request, onHandBack }: {
   watching: boolean;
   isOwner: boolean;
   canControl: boolean;
   paused: boolean;
   pending: boolean;
+  request?: { owner: string; notice?: StudioTeamTerminalState["requestNotice"]; send(): void };
   onHandBack(): void;
 }) {
   if (!watching && !paused) return null;
@@ -104,11 +105,17 @@ export function StudioTeamTerminalInputControl({ watching, isOwner, canControl, 
         ? "You have control. Editors are paused." : "Owner has control. Your typing is paused."}</p>
       {!watching && isOwner && canControl ? <Button tone="studio" size="sm" disabled={pending}
         onClick={onHandBack}>Hand back</Button> : null}
+      {!watching && !isOwner && request ? <Button tone="studio" variant="outline" size="sm" disabled={pending}
+        onClick={request.send}>Ask for control</Button> : null}
     </div>
     {watching ? <>
       <Input tone="studio" aria-label="Input is off for viewers" placeholder="Input is off for viewers" disabled />
       <p className="st-team-terminal-note">Typing, paste, resize and stop are blocked for viewers.</p>
     </> : isOwner ? <p className="st-team-terminal-note">Hand back resumes shared input for every editor.</p>
-      : <Input tone="studio" aria-label="Input is paused" placeholder="Input is paused" disabled />}
+      : <>
+        <Input tone="studio" aria-label="Input is paused" placeholder="Input is paused" disabled />
+        {request ? <p className="st-team-terminal-note">Asking grants nothing by itself. {request.owner} decides.</p> : null}
+        {request?.notice ? <p role="status">{request.notice === "sent" ? "Request sent." : "Couldn’t ask for control."}</p> : null}
+      </>}
   </section>;
 }

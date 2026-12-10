@@ -18,6 +18,7 @@ it("updates the sidebar from the selected gateway's live folder stream between l
   const sockets: TerminalSocket[] = [];
   class TerminalSocket {
     onmessage: ((event: { data: string }) => void) | null = null;
+    onclose: ((event: unknown) => void) | null = null;
 
     constructor(readonly url: string) {
       sockets.push(this);
@@ -47,12 +48,21 @@ it("updates the sidebar from the selected gateway's live folder stream between l
   try {
     await vi.waitFor(() => expect(sockets).toHaveLength(1));
     const socket = sockets[0]!;
-    expect(socket.url).toBe("wss://gateway.test/vm/main/ws/terminal/events?cwd=live&token=fixture-token");
+    expect(socket.url).toBe("wss://gateway.test/vm/main/ws/terminal/events?cwd=live&control=requests&token=fixture-token");
     socket.onmessage?.({ data: JSON.stringify({ type: "snapshot", seq: 1, tabs: [{ ref, name: "shell", cwd, state: "live" }] }) });
     socket.onmessage?.({ data: JSON.stringify({ type: "event", seq: 2, event: { kind: "cwd", ref, currentFolder } }) });
     expect(withEventFolders(sessions, useTerminalAgentEvents.getState().tabs)).toEqual([
       { name, cwd, incarnation, currentFolder },
     ]);
+    const request = { id: "20000000-0000-4000-8000-000000000001", incarnation: `terminal-${"1".repeat(32)}`, actorId: "user_editor" };
+    socket.onmessage?.({ data: JSON.stringify({ type: "team", seq: 3, tabs: { [name]: {
+      ref, inputMode: "owner", scopeId: "10000000-0000-4000-8000-000000000001",
+      participants: [{ actorId: "user_editor", displayName: "Editor", role: "editor", connections: 1 }],
+      marks: [], controlRequest: request,
+    } } }) });
+    expect(useTerminalAgentEvents.getState().team?.[name]?.controlRequest).toEqual(request);
+    socket.onclose?.({});
+    expect(useTerminalAgentEvents.getState().team?.[name]).toBeUndefined();
   } finally {
     release();
   }

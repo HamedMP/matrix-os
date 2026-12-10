@@ -26,6 +26,7 @@ import { createCollaborationRoutes } from "../../packages/gateway/src/collaborat
 import { CollaborationTerminalAdapter } from "../../packages/gateway/src/collaboration/terminal-adapter.js";
 import { TerminalControlCoordinator } from "../../packages/gateway/src/collaboration/terminal-control.js";
 import { CollaborationTerminalDispatcher } from "../../packages/gateway/src/collaboration/terminal-dispatcher.js";
+import { TeamTerminalInputModes } from "../../packages/gateway/src/collaboration/team-terminal-input-mode.js";
 import { CollaborationProofSigner } from "../../packages/platform/src/collaboration/proof.js";
 import {
   collaborationActors,
@@ -186,6 +187,7 @@ describe("collaboration gateway routes", () => {
           return terminalSession;
         },
         unbindCollaboration: async () => undefined,
+        setContributorControl: async (_name, input) => { terminalSession.contributorControl = input.contributorControl; },
       },
       runtime: terminalRuntime,
       runtimeId: collaborationIds.runtime,
@@ -205,6 +207,9 @@ describe("collaboration gateway routes", () => {
       terminal: terminalAdapter,
       control: new TerminalControlCoordinator({ startTimer: false }),
       resolveParticipant,
+      inputModes: new TeamTerminalInputModes(),
+      team: () => ({ hasEditor: (_scopeId, actorId) => actorId === collaborationActors.editor,
+        subscribe: () => false, noteSharedInput: vi.fn(), inputModeChanged: vi.fn() }),
     });
     const projectLifecycle = createCollaborationProjectLifecycle({
       db: fixture.db,
@@ -752,6 +757,43 @@ describe("collaboration gateway routes", () => {
       deleteConditions: { clientRequestId: request(96), expectedRevision: "1", expectedMemberRevision: "1" } });
     expect(stopped.status).toBe(200);
     expect(teamComputers.stop).toHaveBeenCalled();
+  });
+
+  it("binds a signed control request to the paused terminal and keeps legacy Team projections compatible", async () => {
+    await shareTerminal();
+    const scopeId = collaborationIds.scope;
+    const owner = collaborationActors.owner;
+    const editor = collaborationActors.editor;
+    await fixture.db.insertInto("collaboration_members").values({
+      scope_id: scopeId, actor_id: editor, role: "editor", status: "accepted", organization_id: "org_matrix_team",
+      invitation_id: null, invited_by: owner, accepted_at: now, expires_at: null, revision: 1,
+      joined_at: now, updated_at: now, dispositioned_at: null,
+    }).execute();
+    await terminalAdapter.setContributorControl({ scopeId, terminalId, incarnation: terminalIncarnation, ownerId: owner, contributorControl: true });
+
+    const path = `/api/collaboration/scopes/${scopeId}/terminal`;
+    const read = (query?: string) => signedJson({ actorId: editor, scopeId, method: "GET", path: `${path}/team`, query });
+    const action = (actorId: string, fields: object, index: number) => signedJson({
+      actorId, scopeId, method: "POST", path: `${path}/actions`,
+      body: { ...fields, incarnation: terminalIncarnation, clientRequestId: request(index) },
+    });
+    const legacy = await read();
+    expect(legacy.status).toBe(200);
+    expect(await legacy.json()).not.toHaveProperty("controlRequests");
+    const supported = await read("control=requests");
+    expect(supported.status).toBe(200);
+    expect(await supported.json()).toMatchObject({ scopeId, incarnation: terminalIncarnation, role: "editor", controlRequests: true });
+
+    expect((await action(owner, { type: "input_mode", mode: "owner" }, 80)).status).toBe(200);
+    const asked = await action(editor, { type: "request_control" }, 81);
+    expect(asked.status).toBe(200);
+    const requestId = (await asked.json()).requestId;
+    expect(requestId).toBeTypeOf("string");
+    const paused = await action(editor, { type: "input_shared", connectionId: "connection_editor", data: "fixture" }, 82);
+    expect(await paused.json()).toMatchObject({ code: "input_paused" });
+    const decided = await action(owner, { type: "decide_control_request", requestId, decision: "hand_back" }, 83);
+    expect(decided.status).toBe(200);
+    expect(await decided.json()).toEqual({ scopeId, incarnation: terminalIncarnation, inputMode: "shared" });
   });
 
   it("refuses a team terminal share from a non-owner", async () => {

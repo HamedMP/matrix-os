@@ -97,7 +97,7 @@ export function createTerminalEventsClient(options: {
       ping = null;
       socket = null;
       if (stopped) return;
-      publish(clearTerminalCurrentFolders({ ...state, connected: false }));
+      publish(clearTerminalCurrentFolders({ ...state, connected: false, team: undefined }));
       scheduleReconnect();
     };
     opened.onopen = () => {

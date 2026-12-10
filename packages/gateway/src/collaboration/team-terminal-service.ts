@@ -55,12 +55,26 @@ export class TeamTerminalService implements CollaborationTerminalConnectionObser
 
   left(scopeId: string, connectionId: string): void {
     this.presence.leave(scopeId, connectionId);
+    const live = this.options.registry.liveTerminal(scopeId);
+    const request = live && this.options.inputModes.controlRequest(scopeId, live.incarnation);
+    if (request && !this.hasEditor(scopeId, request.actorId)) {
+      this.options.inputModes.clearControlRequest(scopeId, request.id);
+    }
     // The last watcher left: the owner's view drops this tab too.
     if (!this.presence.has(scopeId)) this.notifyOwner();
   }
 
   roleChanged(scopeId: string, actorId: string, role: Parameters<CollaborationTerminalConnectionObserver["roleChanged"]>[2]): void {
+    const live = this.options.registry.liveTerminal(scopeId);
+    const request = live && this.options.inputModes.controlRequest(scopeId, live.incarnation);
+    if (role !== "editor" && request?.actorId === actorId) {
+      this.options.inputModes.clearControlRequest(scopeId, request.id);
+    }
     this.presence.updateRole(scopeId, actorId, role);
+  }
+
+  hasEditor(scopeId: string, actorId: string): boolean {
+    return this.presence.hasEditor(scopeId, actorId);
   }
 
   /** A collaborator opted into presence: they get the current state now. */
@@ -128,9 +142,11 @@ export class TeamTerminalService implements CollaborationTerminalConnectionObser
     const live = this.options.registry.liveTerminal(scopeId);
     const match = live ? CANONICAL_TERMINAL_ID.exec(live.terminalId) : null;
     if (!live || !match) return null;
+    const request = this.options.inputModes.controlRequest(scopeId, live.incarnation);
     const parsed = TeamTerminalOwnerEntrySchema.safeParse({
       ref: { workspaceId: match[1], tabId: match[2] },
       scopeId,
+      ...(request && this.hasEditor(scopeId, request.actorId) ? { controlRequest: request } : {}),
       ...this.presence.state(scopeId, this.options.inputModes.get(scopeId, live.incarnation), this.cachedName(live.ownerId)),
     });
     return parsed.success ? parsed.data : null;

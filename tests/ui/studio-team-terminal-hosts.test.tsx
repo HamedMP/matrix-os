@@ -214,6 +214,24 @@ describe.each([["Web", ShellSharedTerminal], ["Electron", DesktopSharedTerminal]
     expect(world.sockets).toHaveLength(0);
     expect(screen.queryByText("Release terminal")).toBe(null);
   });
+
+  it("sends a paused Editor's signed request without turning input back on", async () => {
+    const { world, target } = fixture("editor");
+    Object.assign(world.home.teamTerminal!, { controlRequests: true, inputMode: "owner" });
+    render(<Host scopeId={scopeId} team={target} />);
+    const { presence, actions } = await attach(world);
+    presence("editor", "owner");
+    fireEvent.click(await screen.findByRole("button", { name: "Ask for control" }));
+    expect(await screen.findByText("Request sent.")).toBeTruthy();
+    expect(screen.getByText("Asking grants nothing by itself. Owner decides.")).toBeTruthy();
+    const write = world.home.requests.find((item) => item.method === "POST" && item.url.endsWith("/terminal/actions"));
+    expect(JSON.parse(write!.body)).toEqual({ type: "request_control", incarnation, clientRequestId: expect.any(String) });
+    expect(world.home.requests.some((item) => new URL(item.url).searchParams.get("control") === "requests")).toBe(true);
+    act(() => setup.receiveInput?.("still paused"));
+    expect(actions().map((action) => action.type)).toEqual(["handshake", "presence_subscribe"]);
+    presence("viewer", "owner");
+    expect(screen.queryByRole("button", { name: "Ask for control" })).toBe(null);
+  });
 });
 
 it("types and pastes as an Editor only while live presence admits shared input", async () => {

@@ -1,6 +1,8 @@
 import {
   CollaborationTeamTerminalActionSchema,
+  CollaborationTeamTerminalRequestControlResultSchema,
   CollaborationTerminalActionResultSchema,
+  type CollaborationTeamTerminalDecideControlAction,
   type CollaborationTeamTerminalInputAction,
   type CollaborationTeamTerminalInputMode,
   type CollaborationParticipant,
@@ -49,6 +51,7 @@ export type CollaborationTerminalDispatchResult =
   | CollaborationTerminalActionResult
   | CollaborationTeamTerminalInputAccepted
   | CollaborationTeamTerminalInputModeChanged
+  | (CollaborationTeamTerminalInputModeChanged & { requestId: string })
   | { scopeId: string; subscribed: true };
 
 /** Spec 2710 presence hooks; absent means presence is unavailable. */
@@ -56,6 +59,7 @@ export interface CollaborationTeamTerminalHooks {
   subscribe(scopeId: string, connectionId: string): boolean;
   noteSharedInput(scopeId: string, actorId: string, data: string): void;
   inputModeChanged(scopeId: string): void;
+  hasEditor(scopeId: string, actorId: string): boolean;
 }
 
 export class CollaborationTerminalDispatcherError extends Error {
@@ -129,6 +133,10 @@ export class CollaborationTerminalDispatcher {
     return this.options.inputModes?.get(scopeId, incarnation) ?? "shared";
   }
 
+  supportsControlRequests(): boolean {
+    return Boolean(this.options.inputModes && this.options.team?.());
+  }
+
   async read(context: AuthorizedCollaborationContext): Promise<CollaborationTerminal> {
     if (context.resourceKind !== "terminal" || context.capability !== "read") {
       throw new CollaborationTerminalDispatcherError("forbidden");
@@ -167,6 +175,10 @@ export class CollaborationTerminalDispatcher {
       if (!setting.contributorControl) {
         const holder = this.options.control.current(terminal.scopeId, terminal.terminalId, terminal.incarnation);
         if (holder && holder.actorId !== context.ownerId) this.options.control.invalidateActor(terminal.scopeId, holder.actorId);
+        const request = this.options.inputModes?.controlRequest(terminal.scopeId, terminal.incarnation);
+        if (request && this.options.inputModes?.clearControlRequest(terminal.scopeId, request.id)) {
+          this.options.team?.()?.inputModeChanged(terminal.scopeId);
+        }
       }
       const updated = await this.options.terminal.get(context.scopeId, context.resourceId);
       return {
@@ -225,6 +237,8 @@ export class CollaborationTerminalDispatcher {
         connectionId: input.connectionId,
       };
       if (action.type === "input_mode") return await this.setInputMode(identity, action.mode);
+      if (action.type === "request_control") return this.requestControl(identity);
+      if (action.type === "decide_control_request") return await this.decideControlRequest(identity, action);
       // Owner control pauses every collaborator write path, the legacy lease actions included.
       if (action.type !== "stop" && action.type !== "release") this.assertNotPaused(identity);
       if (action.type === "input_shared" || action.type === "paste_shared") return await this.applySharedInput(action, identity, terminal);
@@ -249,6 +263,53 @@ export class CollaborationTerminalDispatcher {
     if (identity.role !== "owner" && this.options.inputModes?.get(identity.scopeId, identity.incarnation) === "owner") {
       throw new CollaborationTerminalDispatcherError("input_paused");
     }
+  }
+
+  private requestControl(identity: TerminalControlIdentity) {
+    const { scopeId, incarnation, actorId, role } = identity;
+    const modes = this.options.inputModes;
+    const team = this.options.team?.();
+    if (!modes || !team) throw new CollaborationTerminalDispatcherError("unavailable");
+    if (role !== "editor" || modes.get(scopeId, incarnation) !== "owner" || !team.hasEditor(scopeId, actorId)) {
+      throw new CollaborationTerminalDispatcherError("forbidden");
+    }
+    const result = modes.requestControl(scopeId, incarnation, actorId);
+    if (!result) throw new CollaborationTerminalDispatcherError("held");
+    if (result.created) team.inputModeChanged(scopeId);
+    return CollaborationTeamTerminalRequestControlResultSchema.parse({
+      scopeId, incarnation, inputMode: "owner", requestId: result.request.id,
+    });
+  }
+
+  private async decideControlRequest(identity: TerminalControlIdentity, action: CollaborationTeamTerminalDecideControlAction): Promise<CollaborationTeamTerminalInputModeChanged> {
+    if (identity.role !== "owner") throw new CollaborationTerminalDispatcherError("forbidden");
+    const { scopeId, incarnation } = identity;
+    const modes = this.options.inputModes;
+    const request = modes?.controlRequest(scopeId, incarnation);
+    if (!modes || request?.id !== action.requestId) throw new CollaborationTerminalDispatcherError("not_found");
+    if (action.decision === "hand_back") {
+      const terminal = await this.options.terminal.get(scopeId, identity.terminalId);
+      if (!terminal || terminal.incarnation !== incarnation || terminal.status !== "active"
+        || terminal.scopeId !== scopeId || terminal.terminalId !== identity.terminalId) {
+        throw new CollaborationTerminalDispatcherError("not_found");
+      }
+      const current = await this.options.authority.authorize({ scopeId, actorId: request.actorId, action: "control_execution" });
+      if (current.actorId !== request.actorId || current.scopeId !== scopeId || current.resourceId !== identity.terminalId
+        || current.resourceKind !== "terminal" || current.role !== "editor"
+        || this.options.revocations?.isRevoked(scopeId, identity.actorId)
+        || this.options.revocations?.isRevoked(scopeId, request.actorId)
+        || !this.options.team?.()?.hasEditor(scopeId, request.actorId)) {
+        throw new CollaborationTerminalDispatcherError("forbidden");
+      }
+      if (!terminalControlAllowed({ role: current.role, policy: {
+        taskProfile: terminal.taskProfile ?? "host_shell", contributorControl: terminal.contributorControl === true,
+      } })) throw new CollaborationTerminalDispatcherError("forbidden");
+      if (!modes.clearControlRequest(scopeId, action.requestId)) throw new CollaborationTerminalDispatcherError("not_found");
+      return this.setInputMode(identity, "shared");
+    }
+    modes.clearControlRequest(scopeId, action.requestId);
+    this.options.team?.()?.inputModeChanged(scopeId);
+    return { scopeId, incarnation, inputMode: "owner" };
   }
 
   private async setInputMode(identity: TerminalControlIdentity, mode: CollaborationTeamTerminalInputMode): Promise<CollaborationTeamTerminalInputModeChanged> {

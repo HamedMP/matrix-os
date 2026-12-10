@@ -129,7 +129,9 @@ export function reduceTerminalEvents(state: TerminalEventsState, input: unknown)
     void _previous; void _team;
     return { ...rest, connected: true, seq: frame.seq, tabs };
   }
-  if (frame.type === "missed" || frame.type === "shutdown") return clearTerminalCurrentFolders(state);
+  if (frame.type === "missed" || frame.type === "shutdown") {
+    return clearTerminalCurrentFolders(state.team ? { ...state, team: undefined } : state);
+  }
   if (frame.type === "attention") return { ...state, seq: frame.seq, attention: frame.tabs };
   if (frame.type === "team") return { ...state, seq: frame.seq, team: frame.tabs };
   if (frame.type !== "event") return state;

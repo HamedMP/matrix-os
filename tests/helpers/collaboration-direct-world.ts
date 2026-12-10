@@ -144,10 +144,14 @@ export function fakeDirectWorld(options: { endpointOrigin?: string } = {}) {
     if (url.pathname === `/api/collaboration/scopes/${record.scopeId}/project/overview` && home.projectOverview) return json(home.projectOverview);
     if (url.pathname === `/api/collaboration/scopes/${record.scopeId}`) return json({ id: record.scopeId, kind: "chat", role: "editor" });
     if (url.pathname === `/api/collaboration/scopes/${record.scopeId}/terminal/team` && method === "GET" && home.teamTerminal) return json(home.teamTerminal);
-    if (url.pathname === `/api/collaboration/scopes/${record.scopeId}/terminal/actions` && method === "POST" && home.teamTerminal?.role === "owner") {
+    if (url.pathname === `/api/collaboration/scopes/${record.scopeId}/terminal/actions` && method === "POST" && home.teamTerminal) {
       const action = JSON.parse(body) as Json;
-      if (action.type === "input_mode" && action.incarnation === home.teamTerminal.incarnation) {
+      if (action.type === "input_mode" && home.teamTerminal.role === "owner" && action.incarnation === home.teamTerminal.incarnation) {
         return json({ scopeId: record.scopeId, incarnation: action.incarnation, inputMode: action.mode });
+      }
+      if (action.type === "request_control" && home.teamTerminal.role === "editor" && home.teamTerminal.inputMode === "owner"
+        && home.teamTerminal.controlRequests === true && action.incarnation === home.teamTerminal.incarnation) {
+        return json({ scopeId: record.scopeId, incarnation: action.incarnation, inputMode: "owner", requestId: "70000000-0000-4000-8000-000000000001" });
       }
     }
     if (url.pathname.endsWith("/execution-policy") && method === "PUT") return json(JSON.parse(body));

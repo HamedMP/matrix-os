@@ -25,11 +25,11 @@ export const useTerminalAgentEvents = create<TerminalAgentEventsStore>((set) => 
     holders += 1;
     if (!client && typeof window !== "undefined" && typeof WebSocket !== "undefined") {
       client = createTerminalEventsClient({
-        url: () => buildAuthenticatedWebSocketUrl("/ws/terminal/events", { cwd: "live" }),
+        url: () => buildAuthenticatedWebSocketUrl("/ws/terminal/events", { cwd: "live", control: "requests" }),
         // A browser WebSocket has every member the client uses; DOM handler
         // signatures are only narrower in their `this` and event types.
         createSocket: (url) => new WebSocket(url) as unknown as TerminalEventsSocket,
-        onState: (state) => set(state),
+        onState: (state) => set({ ...state, team: state.team }),
       });
     }
     client?.start();
@@ -41,7 +41,7 @@ export const useTerminalAgentEvents = create<TerminalAgentEventsStore>((set) => 
       if (holders === 0) {
         client?.stop();
         client = null;
-        set(EMPTY_TERMINAL_EVENTS_STATE);
+        set({ ...EMPTY_TERMINAL_EVENTS_STATE, team: undefined });
       }
     };
   },
