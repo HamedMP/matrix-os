@@ -12,28 +12,27 @@ export type IntegrationReader = Pick<BotIntegrationClient, "inventory" | "call">
 export interface ExternalRow { task: Task; source: TaskSource }
 
 const Name = z.string().min(1).max(500);
-const LinearPageSchema = z.object({
+// Unknown provider fields are stripped; only these reach a row.
+const LinearViewerSchema = z.object({ viewer: z.object({ assignedIssues: z.object({
   nodes: z.array(z.object({
     identifier: z.string().regex(/^[A-Za-z0-9]{1,20}-\d{1,9}$/),
     title: Name,
     url: z.string().max(500),
-    state: z.object({ name: Name }).loose(),
-    team: z.object({ key: z.string().regex(/^[A-Za-z0-9]{1,20}$/), name: Name }).loose(),
-    project: z.object({ name: Name }).loose().nullable().optional(),
-  }).loose()).max(EXTERNAL_PAGE_SIZE),
-}).loose();
-const LinearReplySchema = z.union([
-  z.object({ data: z.object({ viewer: z.object({ assignedIssues: LinearPageSchema }).loose() }).loose() }).loose(),
-  z.object({ viewer: z.object({ assignedIssues: LinearPageSchema }).loose() }).loose(),
-]);
+    state: z.object({ name: Name }),
+    team: z.object({ key: z.string().regex(/^[A-Za-z0-9]{1,20}$/), name: Name }),
+    project: z.object({ name: Name }).nullable().optional(),
+  })).max(EXTERNAL_PAGE_SIZE),
+}) }) });
+/** The GraphQL body `{ data: { viewer } }`; a proxy that already unwrapped it passes `{ viewer }`. */
+const LinearWrappedSchema = z.object({ data: LinearViewerSchema });
 const GITHUB_NAME = /^[A-Za-z0-9._-]{1,100}$/;
 const GithubReplySchema = z.array(z.object({
   number: z.number().int().positive(),
   title: Name,
   html_url: z.string().max(500),
   pull_request: z.unknown().optional(),
-  repository: z.object({ name: z.string().regex(GITHUB_NAME), full_name: z.string().max(201) }).loose(),
-}).loose()).max(EXTERNAL_PAGE_SIZE);
+  repository: z.object({ name: z.string().regex(GITHUB_NAME), full_name: z.string().max(201) }),
+})).max(EXTERNAL_PAGE_SIZE);
 
 const clip = (value: string, max: number) => value.trim().slice(0, max);
 
@@ -44,9 +43,11 @@ function row(task: unknown, source: TaskSource): ExternalRow | null {
 }
 
 export function linearRows(data: unknown): ExternalRow[] {
-  const reply = LinearReplySchema.safeParse(data);
-  if (!reply.success) throw new Error("Unexpected Linear reply");
-  const page = "data" in reply.data ? reply.data.data.viewer.assignedIssues : reply.data.viewer.assignedIssues;
+  const wrapped = LinearWrappedSchema.safeParse(data);
+  const bare = wrapped.success ? null : LinearViewerSchema.safeParse(data);
+  const reply = wrapped.success ? wrapped.data.data : bare?.success ? bare.data : null;
+  if (!reply) throw new Error("Unexpected Linear reply");
+  const page = reply.viewer.assignedIssues;
   return page.nodes.flatMap((issue) => {
     const source: TaskSource = { id: `linear-${issue.team.key}`, kind: "linear", label: `Linear · ${issue.team.key}` };
     const mapped = row({
