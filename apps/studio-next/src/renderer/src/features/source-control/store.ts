@@ -211,7 +211,10 @@ async function act(client: MatrixClient, repo: RepoRef, busy: NonNullable<RepoEn
   }
 }
 
-/** Commits every switched-on file with the saved message; clears the message only after success. */
+/**
+ * Commits every switched-on file with the saved message; clears the message only after success.
+ * Left-out files stay left out (they weren't committed), so a second Commit never sweeps them in.
+ */
 export function commitRepo(client: MatrixClient, repo: RepoRef): Promise<ActionResult> {
   const key = repoKey(repo);
   return act(client, repo, "commit", async () => {
@@ -222,7 +225,7 @@ export function commitRepo(client: MatrixClient, repo: RepoRef): Promise<ActionR
     if (!message || paths.length === 0) throw new GatewayError("invalid", 400, "invalid_request");
     const everything = paths.length === files.length;
     const result = await portFor(client, repo).commit(message, everything ? undefined : paths);
-    useSourceControl.setState({ messages: { ...useSourceControl.getState().messages, [key]: "" }, excluded: { ...useSourceControl.getState().excluded, [key]: [] } });
+    useSourceControl.setState({ messages: { ...useSourceControl.getState().messages, [key]: "" } });
     return result.commitId.slice(0, 7) || undefined;
   });
 }

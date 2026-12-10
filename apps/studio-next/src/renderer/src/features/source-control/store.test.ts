@@ -85,6 +85,13 @@ describe("commit", () => {
     expect(useSourceControl.getState().messages[repoKey(repo)]).toBe("");
   });
 
+  it("keeps a left-out file left out after the commit, so the next Commit can't sweep it in", async () => {
+    replies["POST /api/studio/source-control/commit"] = { status: 200, body: { commitId: "46f1f612ad2a204880aba9124e187bf9a05174a2" } };
+    useSourceControl.getState().toggleIncluded(repoKey(repo), "src/a.ts");
+    await commitRepo(client, repo);
+    expect(useSourceControl.getState().excluded[repoKey(repo)]).toEqual(["src/a.ts"]);
+  });
+
   it("omits paths when every file is on", async () => {
     replies["POST /api/studio/source-control/commit"] = { status: 200, body: { commitId: "abcdef1" } };
     await commitRepo(client, repo);
