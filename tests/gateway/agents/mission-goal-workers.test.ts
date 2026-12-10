@@ -10,6 +10,8 @@ import { localFleetSource } from "../../../packages/gateway/src/agents/mission/o
 import { createGoalWorkerTarget } from "../../../packages/gateway/src/agents/mission/goal-workers.js";
 import { createAgentsTestDb, OWNER } from "./support.js";
 
+type MissionTables = { [K in keyof MissionDatabase]: MissionDatabase[K] };
+
 const inventory = ["primary", "preview"].map(runtimeSlot => ({ runtimeSlot, label: runtimeSlot, availability: "available" as const }));
 let main: Awaited<ReturnType<typeof createAgentsTestDb>>;
 let other: typeof main;
@@ -18,12 +20,12 @@ beforeEach(async () => {
   other = await createAgentsTestDb();
   await bootstrapAgentsDatabase(main.db);
   await bootstrapAgentsDatabase(other.db);
-  await bootstrapMissionDatabase(main.db.withTables<MissionDatabase>());
+  await bootstrapMissionDatabase(main.db.withTables<MissionTables>());
 });
 afterEach(async () => { await main.close(); await other.close(); });
 
 it("lists a new named program with zero workers before its first goal", async () => {
-  const board = createBoardService({ db: main.db.withTables<MissionDatabase>(), fleet: localFleetSource("same-handle") });
+  const board = createBoardService({ db: main.db.withTables<MissionTables>(), fleet: localFleetSource("same-handle") });
   const program = await board.createProgram(OWNER, { clientRequestId: randomUUID(), name: "Release" });
   const read = vi.fn<ReadMissionGoalWorkers>();
   const result = await board.listGoals(OWNER, { programId: program.id }, async () => inventory,
@@ -33,7 +35,7 @@ it("lists a new named program with zero workers before its first goal", async ()
 });
 
 it("counts every active program goal on the authorized gateways, even past the visible page, and limits the merged drawer", async () => {
-  const db = main.db.withTables<MissionDatabase>();
+  const db = main.db.withTables<MissionTables>();
   const board = createBoardService({ db, fleet: localFleetSource("same-handle") });
   const plan: BoardGoalCreateRequest = { clientRequestId: randomUUID(), title: "First goal", computerIds: ["primary", "preview"],
     agentMix: [{ harness: "claude", count: 1 }], needsYouRouting: "inbox", stopAt: { budgetMinor: null, maxHours: 1 } };
@@ -84,7 +86,7 @@ it("counts every active program goal on the authorized gateways, even past the v
 
 
 it("refuses a local program total when a permitted sibling is required by a goal beyond the first page", async () => {
-  const db = main.db.withTables<MissionDatabase>();
+  const db = main.db.withTables<MissionTables>();
   const board = createBoardService({ db, fleet: localFleetSource("same-handle") });
   const plan: BoardGoalCreateRequest = { clientRequestId: randomUUID(), title: "Older goal", computerIds: ["primary", "preview"],
     agentMix: [{ harness: "claude", count: 1 }], needsYouRouting: "inbox", stopAt: { budgetMinor: null, maxHours: 1 } };
@@ -95,7 +97,7 @@ it("refuses a local program total when a permitted sibling is required by a goal
 });
 
 it("checks planned sibling slots even for a detail with a reported subtitle and no local workers", async () => {
-  const db = main.db.withTables<MissionDatabase>();
+  const db = main.db.withTables<MissionTables>();
   const board = createBoardService({ db, fleet: localFleetSource("same-handle") });
   const goal = await board.createGoal(OWNER, { clientRequestId: randomUUID(), title: "Remote", computerIds: ["preview"],
     agentMix: [{ harness: "codex", count: 1 }], needsYouRouting: "inbox", stopAt: { budgetMinor: null, maxHours: 1 } }, inventory);
@@ -105,7 +107,7 @@ it("checks planned sibling slots even for a detail with a reported subtitle and 
 });
 
 it("keeps measured local counts when the other permitted slot is outside the plan and in configured local QA", async () => {
-  const db = main.db.withTables<MissionDatabase>();
+  const db = main.db.withTables<MissionTables>();
   const board = createBoardService({ db, fleet: localFleetSource("same-handle") });
   const goal = await board.createGoal(OWNER, { clientRequestId: randomUUID(), title: "Local", computerIds: ["primary"],
     agentMix: [{ harness: "codex", count: 1 }], needsYouRouting: "inbox", stopAt: { budgetMinor: null, maxHours: 1 } }, inventory);
@@ -123,7 +125,7 @@ it("keeps measured local counts when the other permitted slot is outside the pla
 });
 
 it("aborts one overdue read without returning a successful partial count", async () => {
-  const board = createBoardService({ db: main.db.withTables<MissionDatabase>(), fleet: localFleetSource("same-handle") });
+  const board = createBoardService({ db: main.db.withTables<MissionTables>(), fleet: localFleetSource("same-handle") });
   const goal = await board.createGoal(OWNER, { clientRequestId: randomUUID(), title: "Stop waiting", computerIds: ["primary", "preview"],
     agentMix: [{ harness: "claude", count: 1 }], needsYouRouting: "inbox", stopAt: { budgetMinor: null, maxHours: 1 } }, inventory);
   const cancel = new AbortController();
