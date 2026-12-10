@@ -118,7 +118,7 @@ export function NewScheduleDialog() {
           <Field label="Runs on">{() => <Select label="Runs on" value={slot} onChange={setSlot} options={computerOptions} className="w-full" />}</Field>
         </div>
         <Field label="Repeat">{() => (
-          <SegmentedControl<Repeat> label="Repeat" value={form.repeat} onChange={(repeat) => set({ repeat })} size="lg" className="w-full"
+          <SegmentedControl<Repeat> label="Repeat" value={form.repeat} onChange={(repeat) => set({ repeat })} size="lg" fill
             options={[{ value: "once", label: "Once" }, { value: "hourly", label: "Hourly" }, { value: "daily", label: "Daily" }, { value: "weekly", label: "Weekly" }, { value: "cron", label: "Cron" }]} />
         )}</Field>
         <div className="grid grid-cols-3 gap-3">

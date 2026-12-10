@@ -222,10 +222,10 @@ function RunsTable({ runs, loading }: { runs: ReturnType<typeof useSchedules>["r
     );
   }
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-10">
+    <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-2 pb-10">
       <div role="table" aria-label="Runs">
         {runs.map((run) => (
-          <div key={run.key} role="row" className={cx("grid h-11 grid-cols-[16px_200px_110px_90px_160px_minmax(0,1fr)_auto] items-center gap-3 border-b border-border-default pr-6 pl-4",
+          <div key={run.key} role="row" className={cx("grid h-11 grid-cols-[16px_200px_110px_90px_160px_minmax(0,1fr)_auto] items-center gap-3 border-b border-border-default pr-4 pl-4",
             run.status === "failed" ? "bg-surface-hover" : "")}>
             <span role="cell">{run.status === "working" ? <StatusGlyph status="working" size={12} /> : <Dot tone={DOT[run.status]} />}</span>
             <span role="cell" className="type-body-medium truncate text-text-primary">{run.name}</span>
