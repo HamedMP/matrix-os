@@ -50,6 +50,8 @@ function discoveredColumns(entry: ProviderHarnessDiscoveryEntry): Pick<HarnessCa
 function discoveredStatus(entry: ProviderHarnessDiscoveryEntry): string {
   if (entry.binary.state === "checking") return "Checking";
   if (entry.binary.state === "not_found_on_path") return "Not found";
+  // WS-15 safety opt-in: installed, but its folder failed the trust check.
+  if (entry.binary.state === "blocked") return "Not used";
   return entry.models?.live ? "Ready" : "Found";
 }
 

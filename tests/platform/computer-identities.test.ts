@@ -155,12 +155,33 @@ describe("computer names", () => {
   });
 
   it("trims names and refuses blank, overlong or control-character ones, and a write that changes nothing", () => {
-    const input = APP_OS_OPERATIONS["computers.identity.set"].input;
+    const input = APP_OS_OPERATIONS["computers.identity.named.set"].input;
     expect(input.parse({ computerId: main, name: "  Lab  ", baseRevision: 0 })).toMatchObject({ name: "Lab" });
     for (const name of ["", "   ", "x".repeat(65), "Evil\u001b[2J", "a\nb"]) {
       expect(input.safeParse({ computerId: main, name, baseRevision: 0 }).success).toBe(false);
     }
     expect(input.safeParse({ computerId: main, baseRevision: 0 }).success).toBe(false);
+  });
+});
+
+// WS-15 P1 on 9124350042: released clients parse computers.identity.list/.set strictly, so the new platform answers
+// them in their released shapes (no name) and names travel only on computers.identity.named.*.
+describe("mixed releases", () => {
+  it("answers released clients in the released shapes and leaves a stored name as it is", async () => {
+    const r = repo();
+    await r.set(alice, { computerId: main, identity: { color: "cyan", emoji: "🦊" }, name: "Build box", baseRevision: 0 });
+    registerComputerIdentityOperations(r);
+    const owner = { clerkUserId: alice, flags: {} as never };
+    const listed = await platformOperationHandlerFor("computers.identity.list")!(owner, {});
+    expect(listed).toEqual({ ok: true, result: { items: [{ computerId: main, identity: { color: "cyan", emoji: "🦊" }, revision: 1 }] } });
+    expect(APP_OS_OPERATIONS["computers.identity.list"].output.safeParse((listed as { result: unknown }).result).success).toBe(true);
+    const ack = await platformOperationHandlerFor("computers.identity.set")!(owner, { computerId: main, identity: { color: "pink", emoji: "🐙" }, baseRevision: 1 });
+    expect(ack).toEqual({ ok: true, result: { computerId: main, identity: { color: "pink", emoji: "🐙" }, revision: 2 } });
+    expect(APP_OS_OPERATIONS["computers.identity.set"].output.safeParse((ack as { result: unknown }).result).success).toBe(true);
+    expect(await platformOperationHandlerFor("computers.identity.named.list")!(owner, {}))
+      .toEqual({ ok: true, result: { items: [{ computerId: main, identity: { color: "pink", emoji: "🐙" }, name: "Build box", revision: 2 }] } });
+    // The released write shape still refuses a name.
+    expect(APP_OS_OPERATIONS["computers.identity.set"].input.safeParse({ computerId: main, identity: null, name: "x", baseRevision: 2 }).success).toBe(false);
   });
 });
 

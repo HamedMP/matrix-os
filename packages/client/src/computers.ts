@@ -17,6 +17,11 @@ export interface ComputersNamespace {
   identity: {
     list(input?: AppOsInput<"computers.identity.list">, options?: CallOptions): Promise<AppOsOutput<"computers.identity.list">>;
     set(input: AppOsInput<"computers.identity.set">, options?: CallOptions): Promise<AppOsOutput<"computers.identity.set">>;
+    /** The same rows with the owner's name for each computer. */
+    named: {
+      list(input?: AppOsInput<"computers.identity.named.list">, options?: CallOptions): Promise<AppOsOutput<"computers.identity.named.list">>;
+      set(input: AppOsInput<"computers.identity.named.set">, options?: CallOptions): Promise<AppOsOutput<"computers.identity.named.set">>;
+    };
   };
 }
 
@@ -29,6 +34,10 @@ export function createComputersNamespace(platform: ClientTransport): ComputersNa
     identity: {
       list: (input = {}, options) => callOperation(platform, "computers.identity.list", input, options),
       set: (input, options) => callOperation(platform, "computers.identity.set", input, options),
+      named: {
+        list: (input = {}, options) => callOperation(platform, "computers.identity.named.list", input, options),
+        set: (input, options) => callOperation(platform, "computers.identity.named.set", input, options),
+      },
     },
     async get(computer, options) {
       const input = options?.includeShareBaseUrl ? { computer, includeShareBaseUrl: true as const } : { computer };
