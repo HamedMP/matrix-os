@@ -2,6 +2,7 @@ import { COLLABORATION_HTTP_BODY_LIMIT } from "@matrix-os/contracts";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { registerChatRoutes } from "./chat-routes.js";
+import { registerChatScopeStopRoutes } from "./chat-scope-stop-routes.js";
 import { registerCapabilityRoutes } from "./capability-routes.js";
 import { registerOwnerCatalogRoutes } from "./owner-catalog-routes.js";
 import { registerExecutionPolicyRoutes } from "./execution-policy-routes.js";
@@ -62,6 +63,7 @@ export function createCollaborationRoutes(options: CollaborationRouteOptions): H
   registerTerminalRoutes(routes, options);
   registerProjectRoutes(routes, options);
   registerLifecycleRoutes(routes, options);
+  registerChatScopeStopRoutes(routes, options);
   // S08: owner-selected execution policy (GET/PUT) registers after the baseline routes.
   registerExecutionPolicyRoutes(routes, options);
   // S12: files, folders and app instances (project-bound and standalone) after the baseline routes.

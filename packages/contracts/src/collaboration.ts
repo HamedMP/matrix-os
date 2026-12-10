@@ -339,6 +339,30 @@ export const CollaborationProjectUnshareResponseSchema = z.object({
   revision: CollaborationRevisionSchema,
 }).strict();
 
+/** Spec 2789 §19: the owner stops sharing a standalone (direct) Chat; `expectedRevision` is the scope revision. */
+export const CollaborationScopeStopRequestSchema = z.object({
+  clientRequestId: CollaborationIdSchema,
+  expectedRevision: CollaborationRevisionSchema,
+}).strict();
+
+/** The 409 `code` values a refused stop names, besides the generic `conflict`. */
+export const CollaborationScopeStopConflictSchema = z.enum(["not_shared", "stale_revision", "project_access"]);
+
+const StopCountSchema = z.number().int().min(0).max(1_000_000);
+
+export const CollaborationScopeStopReceiptSchema = z.object({
+  scope: z.object({
+    id: CollaborationIdSchema,
+    lifecycle: z.literal("private"),
+    revision: CollaborationRevisionSchema,
+    authorityGeneration: CollaborationRevisionSchema,
+  }).strict(),
+  stoppedAt: z.iso.datetime(),
+  revokedGrants: StopCountSchema,
+  revokedInvitations: StopCountSchema,
+  cancelledQueuedTurns: StopCountSchema,
+}).strict();
+
 export const CollaborationProjectTransitionSchema = z.object({
   id: CollaborationIdSchema,
   scopeId: CollaborationIdSchema,
@@ -980,6 +1004,8 @@ export type CollaborationProjectMembershipEffect = z.infer<typeof CollaborationP
 export type CollaborationProjectTransition = z.infer<typeof CollaborationProjectTransitionSchema>;
 export type CollaborationRole = z.infer<typeof CollaborationRoleSchema>;
 export type CollaborationScope = z.infer<typeof CollaborationScopeSchema>;
+export type CollaborationScopeStopRequest = z.infer<typeof CollaborationScopeStopRequestSchema>;
+export type CollaborationScopeStopReceipt = z.infer<typeof CollaborationScopeStopReceiptSchema>;
 export type CollaborationScopeExport = z.infer<typeof CollaborationScopeExportSchema>;
 export type CollaborationTerminal = z.infer<typeof CollaborationTerminalSchema>;
 export type CollaborationTerminalAction = z.infer<typeof CollaborationTerminalActionSchema>;

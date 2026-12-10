@@ -10,6 +10,11 @@ import {
   MAX_COLLABORATION_EXPORT_BYTES,
   type ChatLifecycleInput,
 } from "./chat-lifecycle-repository.js";
+import {
+  ChatScopeStopRepository,
+  type ChatScopeStopInput,
+  type ChatScopeStopResult,
+} from "./chat-scope-stop.js";
 import type { CollaborationDatabase, OwnerCollaborationDatabase } from "./database.js";
 import { CollaborationGrantRepository } from "./grant-repository.js";
 import { CollaborationLifecycleRepository } from "./lifecycle-repository.js";
@@ -65,6 +70,7 @@ export class CollaborationRepository {
   private readonly maxExportBytes: number;
   private readonly grants: CollaborationGrantRepository;
   private readonly lifecycle: CollaborationLifecycleRepository;
+  private readonly chatScopeStop: ChatScopeStopRepository;
 
   constructor(
     public readonly db: Kysely<OwnerCollaborationDatabase>,
@@ -85,6 +91,10 @@ export class CollaborationRepository {
     this.lifecycle = new CollaborationLifecycleRepository(db, this.chatLifecycle, {
       now: this.now,
       maxExportBytes: this.maxExportBytes,
+    });
+    this.chatScopeStop = new ChatScopeStopRepository(db, {
+      now: this.now,
+      ...(options.chatRepository ? { chatRepository: options.chatRepository } : {}),
     });
   }
 
@@ -279,6 +289,11 @@ export class CollaborationRepository {
 
   async applyChatLifecycle(input: ChatLifecycleInput): Promise<CollaborationOperation> {
     return this.chatLifecycle.apply(input);
+  }
+
+  /** Spec 2789 §19: owner Stop sharing for a standalone Chat; see chat-scope-stop.ts. */
+  async stopChatSharing(input: ChatScopeStopInput): Promise<ChatScopeStopResult> {
+    return this.chatScopeStop.stop(input);
   }
 
 

@@ -64,6 +64,7 @@ import {
   CollaborationChatScopeError,
   type CollaborationChatScopeService,
 } from "./chat-scope.js";
+import { ChatScopeStopError } from "./chat-scope-stop.js";
 import type {
   createCollaborationProjectLifecycle,
 } from "./project-lifecycle.js";
@@ -671,6 +672,10 @@ export async function handle(c: Context, operation: () => Promise<Response>): Pr
         : error.code === "active_work" || error.code === "conflict" || error.code === "invalid_confirmation" ? 409
           : 503;
       return c.json({ error: "Collaboration state changed", code: error.code }, status);
+    }
+    if (error instanceof ChatScopeStopError) {
+      if (error.code === "not_found") return c.json({ error: "Collaboration unavailable", code: "not_found" }, 404);
+      return c.json({ error: "Collaboration state changed", code: error.code }, 409);
     }
     if (error instanceof CollaborationProjectScopeError) {
       const status = error.code === "not_found" ? 404
