@@ -241,6 +241,25 @@ describe("an install the Matrix Store paused", () => {
   });
 });
 
+// Codex r10 (r9 P2-2 follow-up). Fault: a plan refused because the app changed since the Store read it
+// said only "Changed elsewhere", with no word on what changed or what to do.
+describe("an app that changed while the dialog planned it", () => {
+  it("says the app changed and plans again on Check again", async () => {
+    vi.useFakeTimers();
+    const h = harness(async () => finished);
+    let refuse = true;
+    h.port.installPlan = async () => { if (refuse) throw new StoreRequestError("conflict"); return plan; };
+    render(<InstallDialog listing={listing} client={createStoreClient(h.port as unknown as StorePort)} port={h.port} inventory={[]} refreshInventory={vi.fn()} onInstalled={vi.fn()} onOpen={vi.fn()} onClose={vi.fn()} />);
+    await advance(0);
+    const dialog = screen.getByRole("dialog", { name: "Install Notes" });
+    expect(within(dialog).getByRole("alert").textContent).toContain("Notes changed since the Store showed it. Check again to see what it asks for now.");
+    refuse = false;
+    fireEvent.click(within(dialog).getByRole("button", { name: "Check again" }));
+    await advance(0);
+    expect(within(dialog).getByRole("button", { name: "Allow and install" })).toBeTruthy();
+  });
+});
+
 // Codex r8 P1-6: the dialog starts the install with where Get was pressed.
 describe("the install start says where it came from", () => {
   it("sends the dialog's source with the start", async () => {

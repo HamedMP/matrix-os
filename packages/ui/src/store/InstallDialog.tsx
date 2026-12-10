@@ -229,9 +229,18 @@ function ProgressStep({ plan, job, stalled, onHide, onRetry, onCheckAgain, onOpe
  * What the dialog shows instead of the install steps: a plan that failed, an org policy that couldn't
  * be read, an org approval to ask for, or a release this computer is too old for. `null` otherwise.
  */
-function planBlocker({ client, planError, plan, onRetryPlan, onUpdateSystem }: {
-  client: StoreClient; planError: string | null; plan: StoreInstallPlan | null; onRetryPlan(): void; onUpdateSystem?(): void;
+function planBlocker({ client, appName, planError, plan, onRetryPlan, onUpdateSystem }: {
+  client: StoreClient; appName: string; planError: string | null; plan: StoreInstallPlan | null; onRetryPlan(): void; onUpdateSystem?(): void;
 }): ReactNode {
+  if (planError === "conflict") {
+    // The release or its access changed after the Store read it (Codex r9/r10 P2-2): a new plan shows what it asks for now.
+    return (
+      <div className="mxst-error" role="alert">
+        <p>{appName} changed since the Store showed it. Check again to see what it asks for now.</p>
+        <Button variant="secondary" size="sm" onClick={onRetryPlan}>Check again</Button>
+      </div>
+    );
+  }
   if (planError) {
     return (
       <div className="mxst-error" role="alert">
@@ -263,8 +272,8 @@ function planBlocker({ client, planError, plan, onRetryPlan, onUpdateSystem }: {
   return null;
 }
 
-function InstallBody({ client, planError, plan, step, steps, job, stalled, inventory, skipped, gate, connect, starting, onRetryPlan, onConnect, onRetryInventory, onSkip, onStep, onInstall, onClose, onRetryInstall, onCheckAgain, onOpen, onUpdateSystem }: {
-  client: StoreClient;
+function InstallBody({ client, appName, planError, plan, step, steps, job, stalled, inventory, skipped, gate, connect, starting, onRetryPlan, onConnect, onRetryInventory, onSkip, onStep, onInstall, onClose, onRetryInstall, onCheckAgain, onOpen, onUpdateSystem }: {
+  client: StoreClient; appName: string;
   /** The host's system update (StorePort.updateSystem), for a release this computer is too old for. */
   onUpdateSystem?(): void;
   planError: string | null; plan: StoreInstallPlan | null; step: InstallStep | null; steps: InstallStep[]; job: StoreInstallJob | null; stalled: boolean;
@@ -272,7 +281,7 @@ function InstallBody({ client, planError, plan, step, steps, job, stalled, inven
   onRetryPlan(): void; onConnect(service: string): void; onRetryInventory(): void; onSkip(): void; onStep(step: InstallStep): void; onInstall(): void; onClose(): void;
   onRetryInstall(): void; onCheckAgain(): void; onOpen(path: string, name: string): void;
 }) {
-  const blocked = planBlocker({ client, planError, plan, onRetryPlan, onUpdateSystem });
+  const blocked = planBlocker({ client, appName, planError, plan, onRetryPlan, onUpdateSystem });
   if (blocked || !plan || !step) return blocked ?? <p className="mxst-muted" aria-busy="true">Preparing the install…</p>;
   return (
     <>
@@ -422,7 +431,7 @@ export function InstallDialog({ listing, source, client, port, inventory, refres
         <div><h2 className="mxst-dialog__title">Get {listing.name}</h2>{plan ? <p className="mxst-muted">Installs on {plan.computer.name}</p> : null}</div>
         <Button variant="ghost" size="sm" className="mxst-dialog__close" aria-label="Close" onClick={close}>✕</Button>
       </header>
-      <InstallBody client={client} onUpdateSystem={port.updateSystem ? () => port.updateSystem?.() : undefined} planError={planError} plan={plan} step={step} steps={steps} job={job} stalled={poll.stalled} onCheckAgain={() => setPoll(POLL_HEALTHY)} inventory={effectiveInventory} skipped={skipped} gate={gate} connect={connect} starting={starting}
+      <InstallBody client={client} appName={listing.name} onUpdateSystem={port.updateSystem ? () => port.updateSystem?.() : undefined} planError={planError} plan={plan} step={step} steps={steps} job={job} stalled={poll.stalled} onCheckAgain={() => setPoll(POLL_HEALTHY)} inventory={effectiveInventory} skipped={skipped} gate={gate} connect={connect} starting={starting}
         onRetryPlan={() => setAttempt(n => n + 1)} onConnect={startConnect} onRetryInventory={refreshInventory} onSkip={skip} onStep={goToStep} onInstall={install} onClose={close}
         onRetryInstall={() => { setJob(null); setAttempt(n => n + 1); }} onOpen={onOpen} />
     </Dialog>
