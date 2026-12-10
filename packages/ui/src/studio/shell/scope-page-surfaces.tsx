@@ -40,10 +40,15 @@ export interface StudioScopePageHost {
   notify?: AttentionNotify;
   /** Opens a folder's page (fid-team's folder page); without it, no project Open buttons. */
   openFolder?: (target: { computerId: string; path: string }) => void;
-  /** Starts a terminal on a computer, in a project when given; without it, no New terminal button. */
-  newTerminal?: (target: { computerId: string; projectId?: string }) => void;
+  /**
+   * Starts a terminal on a computer, in `folder` (home-relative) when given: the space page passes its linked project's
+   * root, so the terminal joins the space by its repo rule. Without it, no New terminal button.
+   */
+  newTerminal?: (target: { computerId: string; folder?: string }) => void;
   /** Which computers `newTerminal` can start on; all when absent. */
   canStartTerminal?: (computerId: string) => boolean;
+  /** Opens a scope page the host's way (Electron also shows the tab); the pages' own space links use it. */
+  openScope?: (scope: SidebarScope) => void;
 }
 
 export const StudioScopePageContext = createContext<StudioScopePageHost | null>(null);
@@ -153,12 +158,11 @@ export function StudioSpacePageSurface({ tabRef }: Partial<TabSurfaceProps>) {
   if (!host || !token) return <EmptyState icon={Layers} title="Open this space in Studio" description="Space pages show in Studio, beside the sidebar that groups your work by space." />;
   const { newTerminal, openFolder } = host;
   const folder = model?.linkedProject?.folder;
-  const projectId = model?.linkedProject?.projectId;
-  const canStart = newTerminal && folder && projectId && (host.canStartTerminal?.(folder.computerId) ?? true);
+  const canStart = newTerminal && folder && (host.canStartTerminal?.(folder.computerId) ?? true);
   return (
     <StudioSpacePage model={model} onOpen={host.onOpen} wrapRow={host.wrapRow} onAttention={onAttention} onShowMore={toggle}
       {...(openFolder ? { onOpenFolder: openFolder } : {})}
-      {...(canStart ? { onNewTerminal: () => newTerminal({ computerId: folder.computerId, projectId }) } : {})} />
+      {...(canStart ? { onNewTerminal: () => newTerminal({ computerId: folder.computerId, folder: folder.path }) } : {})} />
   );
 }
 
@@ -175,7 +179,7 @@ export function StudioComputerPageSurface({ tabRef }: Partial<TabSurfaceProps>) 
   const { newTerminal, openFolder } = host;
   return (
     <StudioComputerPage model={model} onOpen={host.onOpen} wrapRow={host.wrapRow} onAttention={onAttention} onShowMore={toggle}
-      onOpenSpace={(spaceId) => openStudioSpacePage({ spaceId, ...(sources ? { title: sidebarSpaceLabel(sources, spaceId) } : {}) })}
+      onOpenSpace={(spaceId) => (host.openScope ? host.openScope({ kind: "space", id: spaceId }) : openStudioScope({ kind: "space", id: spaceId }, sources))}
       {...(openFolder ? { onOpenFolder: openFolder } : {})}
       {...(newTerminal && model && (host.canStartTerminal?.(model.id) ?? true) ? { onNewTerminal: () => newTerminal({ computerId: model.id }) } : {})} />
   );

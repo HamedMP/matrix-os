@@ -224,7 +224,7 @@ describe("scope page surfaces and openers", () => {
     const newTerminal = vi.fn();
     const { rerender } = render(<StudioScopePageContext.Provider value={host({ newTerminal, canStartTerminal: (id) => id === "computer:main" })}><StudioSpacePageSurface tabRef={spaceRef} /></StudioScopePageContext.Provider>);
     fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
-    expect(newTerminal).toHaveBeenCalledWith({ computerId: "computer:main", projectId: "matrix-os" });
+    expect(newTerminal).toHaveBeenCalledWith({ computerId: "computer:main", folder: "code/matrix-os" });
     const buildRef: StudioTabRef = { kind: "builtin", computerId: "local", path: STUDIO_COMPUTER_PAGE_PATH, params: { computer: studioScopeToken("computer:build") } };
     rerender(<StudioScopePageContext.Provider value={host({ newTerminal, canStartTerminal: (id) => id === "computer:main" })}><StudioComputerPageSurface tabRef={buildRef} /></StudioScopePageContext.Provider>);
     expect(screen.getByRole("heading", { level: 1, name: "build-server" })).toBeInTheDocument();

@@ -457,13 +457,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     sources: placedSources, config: { ...sidebarConfig, thenBy: sidebarThenBy }, onOpen: openRow, attention, notify: attentionNotify,
     wrapRow: (row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup}>{element}</RegistryRowMenu>,
     openFolder: openFolderPage,
-    // Web starts terminals on the computer it serves.
+    // Web starts terminals on the computer it serves; in a space's project folder through the folder page's opener.
     canStartTerminal: (computerId) => computerId === COMPUTER_ID,
-    newTerminal: ({ projectId }) => {
-      const project = projectId ? terminals.projects.find((p) => p.id === projectId || p.slug === projectId) : undefined;
-      if (project) newTerminalInProject({ id: projectId!, name: project.name });
-      else newTerminal();
-    },
+    newTerminal: ({ computerId, folder }) => { if (folder !== undefined) folderHost.openTerminal(computerId, folder); else newTerminal(); },
+    openScope: scopeOpener.open,
   };
   const openInline = (computerId: string, initialMode: InlineCreateModeId, project?: { id: string }) => {
     const folder = project ? sidebarComputers.find((entry) => entry.id === computerId)?.projects.find((entry) => entry.id === project.id)?.folder : null;
