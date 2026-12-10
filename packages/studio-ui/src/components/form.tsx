@@ -234,7 +234,7 @@ export function SegmentedControl<T extends string>({ value, options, onChange, l
     if (next) onChange(next.value);
   };
   return (
-    <div role="radiogroup" aria-label={label} onKeyDown={onKeyDown} className={cx("inline-flex gap-0.5 rounded-md bg-action-secondary p-0.5", className)}>
+    <div role="radiogroup" aria-label={label} onKeyDown={onKeyDown} className={cx("inline-flex shrink-0 gap-0.5 rounded-md bg-action-secondary p-0.5", className)}>
       {options.map((option) => {
         const selected = option.value === value;
         return (
@@ -246,7 +246,8 @@ export function SegmentedControl<T extends string>({ value, options, onChange, l
             tabIndex={selected ? 0 : -1}
             onClick={() => onChange(option.value)}
             className={cx(
-              "type-small-medium flex items-center gap-1.5 px-2.5",
+              // Labels never wrap: in a narrow window the text beside the control truncates instead.
+              "type-small-medium flex shrink-0 items-center gap-1.5 whitespace-nowrap px-2.5",
               size === "sm" ? "h-[22px] rounded-sm" : size === "md" ? "h-6 rounded-sm" : "h-7 rounded-md",
               selected ? "bg-surface-raised text-text-primary shadow-[var(--shadow-card)]" : "text-text-muted hover:text-text-primary",
             )}
