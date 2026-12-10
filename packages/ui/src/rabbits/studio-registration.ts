@@ -6,7 +6,7 @@ import type { StudioHost } from "../studio/registry/studio-host.js";
 
 export const RABBITS_FLAG = "studio_v2_rabbits";
 export const RABBITS_BUILTIN_PATH = "__rabbits__";
-const RABBITS_HATCH_PATH = "__rabbit-hatch__";
+export const RABBITS_HATCH_PATH = "__rabbit-hatch__";
 
 export type RabbitsStudioHost = StudioHost;
 
