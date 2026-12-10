@@ -418,6 +418,7 @@ export { StudioModelPickerContent, type StudioModelPickerContentProps, type Stud
 export { ChatDiffCard, chatDiffDisplayPath, type ChatDiffCardProps } from "./chat/ChatDiffCard.js";
 export { ChatPlanCard, type ChatPlanCardProps } from "./chat/ChatPlanCard.js";
 export { ChatRunOnMenu, type ChatRunOnMenuProps, type ChatRunOnComputer, type ChatRunOnHarness, type ChatRunOnLoginState } from "./chat/composer/ChatRunOnMenu.js";
+export { ChatSteerQueueSwitch, type ChatSteerQueueSwitchProps, type ChatFollowUpMode } from "./chat/composer/ChatSteerQueueSwitch.js";
 export { ChatProjectContextPicker, type ChatProjectListStatus, type ChatProjectOption } from "./chat/composer/ChatProjectContextPicker.js";
 export { QueuedTurnsPanel, type QueuedTurnAction } from "./chat/composer/QueuedTurnsPanel.js";
 export { ChatSpeechInputButton, ChatSpeechQuotaStatus, chatSpeechControlVisible, DictationUnavailableButton } from "./speech/ChatSpeechInputButton.js";
