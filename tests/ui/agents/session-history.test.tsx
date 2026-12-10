@@ -35,6 +35,31 @@ describe("Session history (17.8)", () => {
     }
   });
 
+  it("restores only once when Enter is pressed again while the session is restoring", async () => {
+    const store = createAgentsFixtureStore();
+    try {
+      await waitFor(() => expect(store.getSnapshot().every((computer) => computer.nodesStatus === "ready")).toBe(true));
+      const releaseNotes = Object.values(store.getSnapshot()[1]!.nodes).find((node) => node.name === "release-notes")!;
+      const client = store.clientFor("this-mac")!;
+      await client.sessions.archive(releaseNotes.id, false);
+      const pending = Promise.withResolvers<typeof releaseNotes>();
+      const restore = vi.spyOn(client.sessions, "restore").mockReturnValue(pending.promise);
+      const open = vi.fn();
+      render(<SessionHistoryDialog open onClose={vi.fn()} store={store} onOpen={open} />);
+      await screen.findByRole("button", { name: "Restore release-notes" });
+      const search = screen.getByRole("searchbox", { name: "Search sessions" });
+      fireEvent.change(search, { target: { value: "release" } });
+      fireEvent.keyDown(search, { key: "Enter" });
+      fireEvent.keyDown(search, { key: "Enter" });
+      expect(restore).toHaveBeenCalledTimes(1);
+      expect(open).not.toHaveBeenCalled();
+      await act(async () => pending.resolve(releaseNotes));
+      expect(open).toHaveBeenCalledTimes(1);
+    } finally {
+      store.stop();
+    }
+  });
+
   // Figma 17.8 subline. Fault detected: a failed session without an exit code read "exit ?".
   it("says project, computer and how the session ended", () => {
     expect(sessionDetail({ state: "failed", exitCode: null }, "QA Laptop", null)).toBe("QA Laptop · failed");

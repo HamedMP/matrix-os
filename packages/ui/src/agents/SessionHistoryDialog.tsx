@@ -45,7 +45,7 @@ export function SessionHistoryDialog({ open, onClose, store, onOpen }: {
   const computers = useAgentsInbox(store);
   const [query, setQuery] = useState("");
   const [archived, setArchived] = useState<readonly SessionRow[]>([]);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const computerKey = computers.map((computer) => computer.computerId).join("|");
   // The archived list is read when the dialog opens or the computers change, not on every stream frame.
@@ -85,12 +85,13 @@ export function SessionHistoryDialog({ open, onClose, store, onOpen }: {
   }, [computers, archived, query]);
 
   async function openRow(row: SessionRow) {
+    if (restoring) return;
     const key = `${row.computerId}:${row.node.id}`;
     setError(null);
     if (row.node.archived) {
       const client = store.clientFor(row.computerId);
       if (!client) return;
-      setBusy(key);
+      setRestoring(true);
       try {
         await client.sessions.restore(row.node.id);
         setArchived((current) => current.filter((entry) => `${entry.computerId}:${entry.node.id}` !== key));
@@ -99,7 +100,7 @@ export function SessionHistoryDialog({ open, onClose, store, onOpen }: {
         setError(`Couldn't restore ${row.node.name}. Try again.`);
         return;
       } finally {
-        setBusy(null);
+        setRestoring(false);
       }
     }
     onOpen({ kind: "terminal", workspaceId: row.node.workspaceId, tabId: row.node.tabId }, { computerId: row.computerId });
@@ -128,7 +129,7 @@ export function SessionHistoryDialog({ open, onClose, store, onOpen }: {
           </span>
           {row.node.archived ? <Pill tone="neutral">Archived</Pill> : null}
           <span className="agents-history-day">{sessionDay(row.node.lastProgressAt)}</span>
-          <Button tone="studio" size="sm" variant={index === 0 ? "primary" : "outline"} disabled={busy === key}
+          <Button tone="studio" size="sm" variant={index === 0 ? "primary" : "outline"} disabled={restoring}
             aria-label={`${row.node.archived ? "Restore" : "Open"} ${row.node.name}`} onClick={() => void openRow(row)}>
             {row.node.archived ? "Restore" : "Open"}
           </Button>
