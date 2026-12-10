@@ -92,6 +92,26 @@ describe("an app whose publication is not settled", () => {
     expect(refused.headers.get("cache-control")).toBe("no-store");
   });
 
+  // Outcome: a window opened in the middle of an update is told the app is still being updated
+  // (and tries again), not that the app is gone. Fault (Codex r11, round-10 P1-1 partial): both
+  // session routes looked the manifest up first, and an update has the previous app in Trash
+  // before the new one is published, so they answered 404 while the checkpoint was there.
+  it("says so while an update has the app's folder out of place, instead of not found", async () => {
+    const app = runtime();
+    await pending();
+    await rm(join(homePath, "apps/garden"), { recursive: true });
+    invalidateAppIndexCache();
+
+    for (const route of ["session", "session-token"]) {
+      const response = await app.request(`/api/apps/garden/${route}`, { method: "POST", body: "{}" });
+      expect({ route, status: response.status, body: await response.json() }).toEqual({ route, status: 409, body: { error: "publication_pending" } });
+    }
+
+    // Taken back with nothing to put back: only then is the app not found.
+    await settled();
+    expect((await app.request("/api/apps/garden/session", { method: "POST", body: "{}" })).status).toBe(404);
+  });
+
   it("reaches no connected service: every capability request is refused before the provider is asked", async () => {
     await pending();
     for (const input of [{ kind: "capabilities" }, { kind: "integrations.list" }, { kind: "integrations.describe", service: "google_calendar" }, CALL]) {
