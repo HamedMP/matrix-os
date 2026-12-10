@@ -57,6 +57,7 @@ function ThemeTile({ theme, selected, disabled, onPick }: { theme: ThemeSummary;
 /** Appearance blocks WS-2 owns (3g.13, spec 2773 T5): Mode, Themes, Custom themes, Accent. */
 export function ThemeGallery({ themes, active, offline, onApply, onOpenFolder }: ThemeGalleryProps) {
   const sections = themeGallerySections(themes);
+  const activeOlderTheme = sections.more.find((theme) => theme.id === active?.themeId);
   const [custom, setCustom] = useState("");
   const [customOpen, setCustomOpen] = useState(false);
   const [customError, setCustomError] = useState<string | null>(null);
@@ -98,6 +99,7 @@ export function ThemeGallery({ themes, active, offline, onApply, onOpenFolder }:
         <Heading title="Themes" detail="Palette generated from base, canvas, accent." />
         <div className={TILE_GRID}>
           {sections.primary.map(tile)}
+          {activeOlderTheme ? tile(activeOlderTheme) : null}
           {sections.files.map(tile)}
         </div>
         {sections.rejected.length > 0 ? (
