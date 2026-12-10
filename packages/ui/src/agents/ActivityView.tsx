@@ -216,8 +216,9 @@ function ItemPreview({ row, onAction, approval, client, stallStatusTarget, pane,
         <Button tone="studio" variant="outline" size="sm" disabled aria-describedby={moveDescription}
           title="Switching this agent’s harness or account is unavailable on this computer.">Move…</Button>
         <span id={moveDescription} className="sr-only">Switching this agent’s harness or account is unavailable on this computer.</span>
-        <p className="ml-auto flex items-center gap-1 text-xs" style={muted}>Re-pings once at 30m.
-          <AgentsInfoTip text="An unread, delivered stall gets one reminder after 30 minutes." /></p>
+        <div className="ml-auto flex items-center gap-1 text-xs" style={muted}>Re-pings once at 30m.
+          <AgentsInfoTip text="An unread, delivered stall gets one reminder after 30 minutes." />
+        </div>
       </>}
     </div>
   </article>;
