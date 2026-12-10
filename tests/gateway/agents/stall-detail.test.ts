@@ -11,7 +11,7 @@ let app: Hono;
 let human: boolean;
 let detailPath: string;
 let output: string;
-const probe = vi.fn(async () => ({screen: output}));
+const probe = vi.fn(async () => ({ screen: output, cwd: "projects/ws11" }));
 
 beforeEach(async () => {
   db = await createAgentsTestDb();
@@ -55,4 +55,20 @@ it("returns only a bounded matching snapshot to a human owner and never caches i
 it("withholds newer output when the pane changes after the watchdog sample", async () => {
   output = "new work on the pane";
   expect(await (await app.request(detailPath)).json()).toMatchObject({screenState: "changed", snapshot: null});
+});
+
+
+it("returns the verified relative directory only to an owner who requests it", async () => {
+  const withDirectory = `${detailPath}?includeCwd=1`;
+  human = false;
+  expect((await app.request(withDirectory)).status).toBe(403);
+  human = true;
+  const legacy = await app.request(detailPath);
+  expect(await legacy.json()).not.toHaveProperty("cwd");
+  const current = await app.request(withDirectory);
+  expect(current.status).toBe(200);
+  expect(current.headers.get("cache-control")).toBe("no-store");
+  expect(await current.json()).toMatchObject({ cwd: "projects/ws11" });
+  expect(probe).toHaveBeenLastCalledWith({workspaceId: "workspace", tabId: "pane"}, "original");
+  expect((await app.request(`${detailPath}?includeCwd=2`)).status).toBe(400);
 });

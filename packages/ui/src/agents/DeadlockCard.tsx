@@ -118,15 +118,20 @@ export function DeadlockCard({ client, cycleId, computer, onSpaceTree, onDone, a
         {party(edge, index)}{direction(edge)}
       </div>)}
     </div>
-    <h4 className="text-[13px] font-semibold">Active wait edges · {cycle.length}</h4>
-    <ul className="rounded-lg border" style={border}>
-      {cycle.map(edge => <li key={edge.id} className="flex flex-wrap items-center gap-2 border-b px-3 py-2 last:border-b-0" style={border}>
-        <p className="min-w-0 flex-1 font-mono">{edge.waiter.name} → {edge.target.name} <span style={muted}>{edge.reason.replaceAll("_", " ")}</span></p>
-        <span className="font-mono" style={muted}>lease {remainingLease(edge, now)}</span>
-        <Button tone="studio" variant="outline" size="sm" disabled={busy} aria-label={`Cancel wait for ${edge.waiter.name} on ${edge.target.name}`}
-          onClick={() => void act(() => client.waitGraph.release(edge.id))}>Cancel wait</Button>
-      </li>)}
-    </ul>
+    <section aria-label="Active wait edges" className="rounded-lg border" style={border}>
+      <h4 className="px-3 pt-3 text-xs font-medium" style={muted}>Active wait edges · {cycle.length}</h4>
+      <ul className="m-0 list-none p-0">
+        {cycle.map(edge => <li key={edge.id} className="flex flex-wrap items-center gap-2 px-3 py-1.5">
+          <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+            <span className="break-all font-mono">{edge.waiter.name} → {edge.target.name}</span>
+            <span style={muted}>{edge.reason.replaceAll("_", "-")}</span>
+          </div>
+          <span className="font-mono" style={muted}>lease {remainingLease(edge, now)}</span>
+          <Button tone="studio" variant="outline" size="sm" disabled={busy} aria-label={`Cancel wait for ${edge.waiter.name} on ${edge.target.name}`}
+            onClick={() => void act(() => client.waitGraph.release(edge.id))}>Cancel wait</Button>
+        </li>)}
+      </ul>
+    </section>
     <div role="group" aria-label="Cycle actions" className="flex flex-wrap items-center gap-2">
       {actionsTarget && createPortal(<>{cancel}{stopButton}</>, actionsTarget)}
       {cancel}

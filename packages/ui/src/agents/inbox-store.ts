@@ -50,8 +50,8 @@ export interface AgentsInboxStore {
   opened(): void;
   clientFor(computerId: string): AgentsClient | null;
   workspaceProjects(computerId: string, signal: AbortSignal): Promise<ReadonlyMap<string, string | null>>;
-  /** "Mark all read" on every computer up to what this client has seen (INB-6). */
-  markAllRead(device: string): Promise<void>;
+  /** "Mark all read" up to what this client has seen on the selected computer, or all computers (INB-6). */
+  markAllRead(device: string, computerId?: string): Promise<void>;
 }
 
 type Timer = ReturnType<typeof setTimeout>;
@@ -384,8 +384,9 @@ export function createAgentsInboxStore(options: {
       const scoped = AbortSignal.any([signal, lifecycle.signal]);
       return read(() => computer.client.nodes.workspaceProjects(scoped), scoped);
     },
-    async markAllRead(device) {
-      await Promise.allSettled(options.computers.map(async (computer) => {
+    async markAllRead(device, computerId) {
+      const computers = computerId ? options.computers.filter(computer => computer.computerId === computerId) : options.computers;
+      await Promise.allSettled(computers.map(async (computer) => {
         const state = states.find((candidate) => candidate.computerId === computer.computerId);
         if (!state || state.status !== "ready") return;
         const at = new Date(now()).toISOString();

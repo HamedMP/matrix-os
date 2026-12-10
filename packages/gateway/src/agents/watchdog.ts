@@ -23,10 +23,10 @@ const MAX_SAMPLES = PAGE * MAX_PAGES;
  * What the terminal runtime knows about a tab right now (LIV-1): its visible screen and
  * the time of its latest status report (hooks included). Null when it cannot say.
  */
-export type ProgressProbe = (ref: TabRef, expectedIncarnation?: string) => Promise<{ screen?: string; reportedAt?: string } | null>;
+export type ProgressProbe = (ref: TabRef, expectedIncarnation?: string) => Promise<{ screen?: string; reportedAt?: string; cwd?: string } | null>;
 
 export interface Watchdog {
-  detail(item: ActivityInboxItem): Promise<StallDetail>;
+  detail(item: ActivityInboxItem, query?: { includeCwd: boolean }): Promise<StallDetail>;
   /** One pass: stalls, cleared stalls, expired waits and deadlocks. */
   tick(): Promise<{ stalled: number; recovered: number; deadlocks: number }>;
   close(): Promise<void>;
@@ -227,7 +227,7 @@ export function startWatchdog(options: {
 
   return {
     tick,
-    detail: item => readStallDetail({ db, ownerId, now, samples, probe: options.progressProbe }, item),
+    detail: (item, query) => readStallDetail({ db, ownerId, now, samples, probe: options.progressProbe, includeCwd: query?.includeCwd }, item),
     async close() {
       stopped = true;
       if (timer) clearInterval(timer);
