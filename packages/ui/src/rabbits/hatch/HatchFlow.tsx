@@ -107,6 +107,7 @@ export function HatchFlow({ client, onHatched, onCancel, templateId, templates =
   const hatch = useHatchDraft(client, templateId ? { templateId } : {});
   const studio = useContext(RabbitStudioPresentation);
   const [confirmDiscard, setConfirmDiscard] = useState<string | null>(null);
+  const [switchingTemplate, setSwitchingTemplate] = useState(false);
   const rabbits = useReportsToRabbits(client);
   const [egg, setEgg] = useState<HatchCommitResponse | null>(null);
   const index = HATCH_STEPS.indexOf(hatch.step);
@@ -116,12 +117,20 @@ export function HatchFlow({ client, onHatched, onCancel, templateId, templates =
     { id: "recruiter", label: "Recruiter" },
     { id: "ci-failure-triage", label: "CI medic" },
   ].filter(({ id }) => templates.some((template) => template.templateId === id));
+  const chooseTemplate = async (id: string) => {
+    setSwitchingTemplate(true);
+    try {
+      if (await hatch.saveBeforeLeaving()) onPickTemplate?.(id);
+    } finally {
+      setSwitchingTemplate(false);
+    }
+  };
   const templateShortcuts = !hatch.templateId && onPickTemplate && shortcuts.length > 0 ? (
     <div className="matrix-hatch-template-shortcuts">
       <span>or start from a template</span>
       {shortcuts.map(({ id, label }) => (
         <Button key={id} type="button" size="sm" variant="secondary" tone={studio ? "studio" : undefined}
-          onClick={() => onPickTemplate(id)}>{label}</Button>
+          disabled={hatch.work.invalid} onClick={() => void chooseTemplate(id)}>{label}</Button>
       ))}
     </div>
   ) : null;
@@ -135,7 +144,7 @@ export function HatchFlow({ client, onHatched, onCancel, templateId, templates =
   const finish = useCallback(() => { if (egg) onHatched(egg); }, [egg, onHatched]);
   // FR-38: ⌘↵ forward (or hatch on the last step), ⌘[ back.
   const onKeyDown = (event: KeyboardEvent) => {
-    if (!(event.metaKey || event.ctrlKey)) return;
+    if (switchingTemplate || !(event.metaKey || event.ctrlKey)) return;
     if (event.key === "Enter") { event.preventDefault(); if (hatch.step === "hatch") void commit(); else next(); }
     if (event.key === "[") { event.preventDefault(); back(); }
   };
@@ -147,7 +156,7 @@ export function HatchFlow({ client, onHatched, onCancel, templateId, templates =
           {HATCH_STEPS.map((step, position) => (
             <li key={step}>
               <button type="button" aria-current={step === hatch.step ? "step" : undefined} onClick={() => hatch.go(step)}
-                disabled={!hatch.ready || hatch.hatching || hatch.claimed || hatch.hasConflict || (step === "hatch" && hatch.work.invalid)}>
+                disabled={!hatch.ready || hatch.hatching || hatch.claimed || hatch.hasConflict || switchingTemplate || (step === "hatch" && hatch.work.invalid)}>
                 <span className="matrix-hatch-step-number">{position + 1}</span>{STEP_LABEL[step]}
               </button>
             </li>
@@ -157,14 +166,14 @@ export function HatchFlow({ client, onHatched, onCancel, templateId, templates =
       </nav>
       <div className="matrix-hatch-body">
         <div className="matrix-hatch-main">
-          <DraftNotice claimed={hatch.claimed} resumed={hatch.resumed} hatching={hatch.hatching}
+          <DraftNotice claimed={hatch.claimed} resumed={hatch.resumed} hatching={hatch.hatching || switchingTemplate}
             onFinish={() => void commit()} onStartOver={() => void hatch.startOver()} />
           {hatch.step === "purpose" && hatch.templateId ? (
             <section className="matrix-hatch-step" aria-label="First-task preview">
               <p className="matrix-rabbit-caption">First-task preview is unavailable on this computer.</p>
             </section>
           ) : null}
-          <fieldset className="matrix-hatch-fields" disabled={!hatch.ready || hatch.hatching || hatch.claimed || hatch.hasConflict}>
+          <fieldset className="matrix-hatch-fields" disabled={!hatch.ready || hatch.hatching || hatch.claimed || hatch.hasConflict || switchingTemplate}>
             <StepBody hatch={hatch} rabbits={rabbits} templateShortcuts={templateShortcuts} />
           </fieldset>
           {hatch.ready && hatch.step === "purpose" && !hatch.payload.purpose?.trim() ? <HowToHatch /> : null}
@@ -193,10 +202,10 @@ export function HatchFlow({ client, onHatched, onCancel, templateId, templates =
           ) : null}
           <AdvancedPanel payload={hatch.payload} />
           <footer className="matrix-hatch-footer">
-            <button type="button" onClick={back} disabled={index === 0 || hatch.hatching || hatch.claimed || hatch.hasConflict}>Back</button>
+            <button type="button" onClick={back} disabled={index === 0 || hatch.hatching || hatch.claimed || hatch.hasConflict || switchingTemplate}>Back</button>
             {hatch.step === "hatch"
               ? <button type="button" className="matrix-rabbits-primary" onClick={() => void commit()} disabled={!hatch.ready || hatch.hatching || hatch.hasConflict}>{hatch.hatching ? "Hatching…" : "Hatch"}</button>
-              : <button type="button" className="matrix-rabbits-primary" onClick={next} disabled={!hatch.ready || hatch.claimed || hatch.hasConflict || workBlocksNext}>Next</button>}
+              : <button type="button" className="matrix-rabbits-primary" onClick={next} disabled={!hatch.ready || hatch.claimed || hatch.hasConflict || workBlocksNext || switchingTemplate}>Next</button>}
           </footer>
         </div>
         <LivePreviewCard payload={hatch.payload} stepLabel={STEP_LABEL[hatch.step]} template={activeTemplate} />

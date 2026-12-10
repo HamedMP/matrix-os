@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
 import type { RabbitSummary, RabbitTemplateSummary } from "@matrix-os/contracts/rabbits";
 import { RabbitGallery } from "./RabbitGallery.js";
@@ -76,7 +76,7 @@ function HomeMain({ view, setView, recordComputer, templates, visible, slices, r
   /** Inside a host that owns navigation (the Agents Rabbits tab, 3d.1). */
   embedded: boolean;
   view: HomeView;
-  setView: (view: HomeView) => void;
+  setView: Dispatch<SetStateAction<HomeView>>;
   recordComputer: RabbitComputerSource | undefined;
   templates: readonly RabbitTemplateSummary[];
   visible: ReturnType<typeof useRabbits>["rabbits"];
@@ -110,7 +110,8 @@ function HomeMain({ view, setView, recordComputer, templates, visible, slices, r
       }
       return <HatchFlow key={view.templateId ?? "scratch"} client={recordComputer.client}
         {...(view.templateId ? { templateId: view.templateId } : {})} onCancel={back}
-        templates={templates} onPickTemplate={(templateId) => setView({ kind: "hatch", computerId: view.computerId, templateId })}
+        templates={templates} onPickTemplate={(templateId) => setView((current) => current === view
+          ? { kind: "hatch", computerId: view.computerId, templateId } : current)}
         onHatched={({ rabbitId }) => { setView({ kind: "profile", computerId: view.computerId, rabbitId }); refresh(); }} />;
     case "relationships":
       if (!client) break;

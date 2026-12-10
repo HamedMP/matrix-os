@@ -250,6 +250,8 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
     return run;
   }, [saveNow]);
 
+  const saveBeforeLeaving = async () => (await save()) !== null && !closed.current;
+
   // Closing inside the autosave debounce still saves what was typed (queued after any save in flight).
   useEffect(() => {
     closed.current = false;
@@ -353,6 +355,6 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
 
   // An interrupted hatch holds this draft: fields lock and the only action is to finish (or Start over later).
   const claimed = Boolean(draft?.hatchRequestId);
-  return { ready: draft !== null, templateId: draft?.templateId, payload, work, step, error, hatching, resumed, claimed, hasConflict, update, go, hatch, startOver,
+  return { ready: draft !== null, templateId: draft?.templateId, payload, work, step, error, hatching, resumed, claimed, hasConflict, update, go, hatch, startOver, saveBeforeLeaving,
     retryStart, resolveConflict, resumeChoices, resumeDraft: (choice: HatchDraft) => adopt(choice, true), discardChoice };
 }
