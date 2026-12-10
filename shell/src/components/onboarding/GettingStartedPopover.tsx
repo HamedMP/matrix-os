@@ -2,9 +2,12 @@
 
 import {
   useGettingStartedVisibility, useGettingStartedPopoverFocus, useGetStartedAnswers, useGetStartedEnded,
-  GmailConnectionChoice, GettingStartedPill, gettingStartedNextStep, shouldShowGettingStartedPill, usePublishGettingStartedProgress,
+  GmailConnectionChoice, GettingStartedPill, gettingStartedSummary, shouldShowGettingStartedPill, usePublishGettingStartedProgress,
   openGettingStartedBotChat, retryGettingStartedBots, useGettingStartedBots, gettingStartedRowAction, gettingStartedRowView, type GettingStartedRequest, type GettingStartedRowAction, type GettingStartedRowView,
 } from "@matrix-os/ui";
+import { SetupChecklist } from "@matrix-os/ui/studio";
+import { useWebFirstRun } from "../../stores/studio/web-first-run";
+import { useWebStudioShell } from "../../stores/studio/studio-shell";
 import { onboardingChecklist } from "@matrix-os/brand";
 import {
   deriveGettingStartedSnapshot,
@@ -295,10 +298,18 @@ function GettingStartedPopoverContent({
   // Spec 635: lead with the steps that fit the owner's Get started answers.
   const getStartedAnswers = useGetStartedAnswers();
   const bots = useGettingStartedBots(webGettingStartedRequest, getStartedAnswers?.bots, refreshRequest);
-  const { rows, completedCount, total } = useMemo(
+  const guided = useMemo(
     () => gettingStartedRows(snapshot, getStartedAnswers, bots.statuses),
     [getStartedAnswers, snapshot, bots.statuses],
   );
+  const studioEnabled = useWebStudioShell((s) => s.available);
+  const facts = useWebFirstRun((s) => s.facts);
+  const { rows } = guided;
+  const { completedCount, total, next } = useMemo(
+    () => gettingStartedSummary(guided, studioEnabled ? facts : null),
+    [guided, studioEnabled, facts],
+  );
+  const loaded = studioEnabled || snapshot.loaded;
   // After Get started, the checklist reopens on every load until done, but only once per load.
   const getStartedEnded = useGetStartedEnded();
   const autoOpenedThisLoad = useRef(false);
@@ -353,7 +364,7 @@ function GettingStartedPopoverContent({
 
   useEffect(() => {
     if (
-      !snapshot.loaded
+      !loaded
       || blocked
       || isBlocked()
       || autoOpenSuppressed
@@ -364,7 +375,7 @@ function GettingStartedPopoverContent({
     ) return;
     autoOpenedThisLoad.current = true;
     setOpen(true);
-  }, [autoOpenKey, getStartedEnded, completedCount, total, snapshot.loaded, blocked, isBlocked, autoOpenSuppressed, isAutoOpenSuppressed, setOpen]);
+  }, [autoOpenKey, getStartedEnded, completedCount, total, loaded, blocked, isBlocked, autoOpenSuppressed, isAutoOpenSuppressed, setOpen]);
 
   useEffect(() => {
     if (!open) return;
@@ -438,7 +449,6 @@ function GettingStartedPopoverContent({
   }, [open, isBlocked, autoOpenKey]);
 
   const progress = `${(completedCount / total) * 100}%`;
-  const next = useMemo(() => gettingStartedNextStep(rows), [rows]);
   // The account menu's Getting started row opens this checklist as an explicit, focus-moving open.
   const openFromMenu = useCallback(() => {
     if (isBlocked()) return;
@@ -447,14 +457,14 @@ function GettingStartedPopoverContent({
     requestRefresh();
   }, [isBlocked, markManualOpen, requestRefresh, setOpen]);
   usePublishGettingStartedProgress(useMemo(() => (
-    snapshot.loaded ? { completed: completedCount, total, next, open: openFromMenu } : null
-  ), [completedCount, next, openFromMenu, snapshot.loaded, total]));
-  const showPill = shouldShowGettingStartedPill({ loaded: snapshot.loaded, completed: completedCount, total, open: requestedOpen });
+    loaded ? { completed: completedCount, total, next, open: openFromMenu } : null
+  ), [completedCount, next, openFromMenu, loaded, total]));
+  const showPill = shouldShowGettingStartedPill({ loaded, completed: completedCount, total, open: requestedOpen });
 
   return (
     <PopoverPrimitive.Root open={open} onOpenChange={handleRadixOpenChange}>
       {showPill ? <PopoverPrimitive.Trigger asChild>
-        <GettingStartedPill completed={completedCount} total={total} disabled={blocked}
+        <GettingStartedPill studio={studioEnabled} completed={completedCount} total={total} disabled={blocked}
           onClick={() => { if (requestedOpen) setOpen(false); }} />
       </PopoverPrimitive.Trigger> : null}
       <PopoverPrimitive.Portal>
@@ -469,7 +479,7 @@ function GettingStartedPopoverContent({
           onCloseAutoFocus={onCloseAutoFocus}
           onEscapeKeyDown={(event) => event.preventDefault()}
           onInteractOutside={(event) => event.preventDefault()}
-          className="w-[252px] overflow-hidden rounded-[12px] border outline-none"
+          className="w-[252px] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto rounded-[12px] border outline-none"
           style={{
             zIndex: SHELL_Z_INDEX.popover,
             background: BRAND_COLORS.surface,
@@ -478,25 +488,28 @@ function GettingStartedPopoverContent({
             fontFamily: onboardingChecklist.fontFamily,
           }}
         >
-          <div className="flex items-center justify-between whitespace-nowrap px-3 pb-3 pt-4">
-            <h2 style={{ color: BRAND_COLORS.text, fontSize: 16, fontWeight: 400, lineHeight: "normal" }}>
-              Getting started
-            </h2>
-            <span
-              data-testid="getting-started-counter"
-              style={{ color: BRAND_COLORS.subtleText, fontSize: 11, fontWeight: 500, lineHeight: "normal" }}
-            >
-              {completedCount} of {total}
-            </span>
-          </div>
-          <div className="px-3 pb-4">
-            <div className="h-1 w-full overflow-hidden rounded-[2px]" style={{ background: BRAND_COLORS.progressTrack }}>
-              <div
-                className="h-full transition-[width] duration-200"
-                style={{ width: progress, background: BRAND_COLORS.progressFill }}
-              />
+          {studioEnabled && completedCount < total ? <SetupChecklist facts={facts} shortcuts={{ "terminal-opened": "Alt+Shift+T" }} /> : <>
+            <div className="flex items-center justify-between whitespace-nowrap px-3 pb-3 pt-4">
+              <h2 style={{ color: BRAND_COLORS.text, fontSize: 16, fontWeight: 400, lineHeight: "normal" }}>
+                Getting started
+              </h2>
+              <span
+                data-testid="getting-started-counter"
+                style={{ color: BRAND_COLORS.subtleText, fontSize: 11, fontWeight: 500, lineHeight: "normal" }}
+              >
+                {completedCount} of {total}
+              </span>
             </div>
-          </div>
+            <div className="px-3 pb-4">
+              <div className="h-1 w-full overflow-hidden rounded-[2px]" style={{ background: BRAND_COLORS.progressTrack }}>
+                <div
+                  className="h-full transition-[width] duration-200"
+                  style={{ width: progress, background: BRAND_COLORS.progressFill }}
+                />
+              </div>
+            </div>
+          </>}
+          {studioEnabled && <h3 className="px-3 pt-2 text-xs font-medium">More setup options</h3>}
           <div className="pb-1">
             <a
               href={downloadSuggestion.href}

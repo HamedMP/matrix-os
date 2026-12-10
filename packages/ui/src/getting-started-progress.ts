@@ -1,3 +1,5 @@
+import { checklistProgress } from "./studio/model/checklist-facts.js";
+
 /** Share of the checklist done, clamped to 0..1. */
 export function gettingStartedFraction(completed: number, total: number): number {
   return total > 0 ? Math.min(1, Math.max(0, completed / total)) : 0;
@@ -15,4 +17,16 @@ export function gettingStartedNextStep(rows: readonly { label: string; status: s
   return rows.find((row) => row.status === "incomplete")?.label
     ?? rows.find((row) => row.status !== "complete")?.label
     ?? null;
+}
+
+/** In Studio the count and next step both come from its observed first-run facts. */
+export function gettingStartedSummary(
+  guided: { completedCount: number; total: number; rows: readonly { label: string; status: string }[] },
+  studioFacts: readonly string[] | null,
+) {
+  if (studioFacts === null) {
+    return { completedCount: guided.completedCount, total: guided.total, next: gettingStartedNextStep(guided.rows) };
+  }
+  const { done, total, items } = checklistProgress(studioFacts);
+  return { completedCount: done, total, next: items.find((item) => !item.checked)?.title ?? null };
 }

@@ -1,11 +1,14 @@
 import { getStartedAppGalleryLabel, gettingStartedRows, withKeyboardShortcutsStep, type GettingStartedRow, type GettingStartedStepStatus, type OnboardingWidgetEvent } from "@matrix-os/contracts";
 import {
   useGettingStartedVisibility, useGettingStartedPopoverFocus, useGetStartedAnswers, useGetStartedEnded,
-  GettingStartedPill, gettingStartedNextStep, shouldShowGettingStartedPill, usePublishGettingStartedProgress,
+  GettingStartedPill, gettingStartedSummary, shouldShowGettingStartedPill, usePublishGettingStartedProgress,
   openGettingStartedBotChat, retryGettingStartedBots, useGettingStartedBots, useGetStartedConnectFailures, gettingStartedRowAction, gettingStartedRowView,
   type GettingStartedRequest, type GettingStartedRowView,
 } from "@matrix-os/ui";
 import * as Popover from "@radix-ui/react-popover";
+import { SetupChecklist } from "@matrix-os/ui/studio";
+import { useFirstRun } from "../first-run/first-run-store";
+import { useDesktopStudioGate } from "../studio/use-desktop-studio-flags";
 import { onboardingChecklist } from "@matrix-os/brand";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import gettingStartedCheckUrl from "../../assets/getting-started-check.svg";
@@ -159,10 +162,19 @@ function GettingStartedPopoverContent() {
   const bots = useGettingStartedBots(botRequest, getStartedAnswers?.bots, refreshRequest);
   // Electron Desktop only (specs/653): a last step for the keyboard shortcuts.
   const shortcutsSeen = useShortcutsStep((state) => state.seen);
-  const { rows, completedCount, total } = useMemo(
+  const guided = useMemo(
     () => withKeyboardShortcutsStep(gettingStartedRows(snapshot, getStartedAnswers, bots.statuses), { seen: shortcutsSeen }),
     [getStartedAnswers, snapshot, bots.statuses, shortcutsSeen],
   );
+  const studioEnabled = useDesktopStudioGate((s) => s.shell === true);
+  const facts = useFirstRun((s) => s.state.facts);
+  const hydrated = useFirstRun((s) => s.hydrated);
+  const { rows } = guided;
+  const { completedCount, total, next } = useMemo(
+    () => gettingStartedSummary(guided, studioEnabled ? facts : null),
+    [guided, studioEnabled, facts],
+  );
+  const loaded = studioEnabled ? hydrated : snapshot.loaded;
   // After Get started, the checklist reopens on every load until done, but only once per load.
   const getStartedEnded = useGetStartedEnded();
   const autoOpenedThisLoad = useRef(false);
@@ -214,7 +226,7 @@ function GettingStartedPopoverContent() {
     if (
       connectionStatus !== "signed-in"
       || !autoOpenKey
-      || !snapshot.loaded
+      || !loaded
       || blocked
       || isBlocked()
       || autoOpenSuppressed
@@ -225,7 +237,7 @@ function GettingStartedPopoverContent() {
     ) return;
     autoOpenedThisLoad.current = true;
     setOpen(true);
-  }, [autoOpenKey, connectionStatus, getStartedEnded, completedCount, total, snapshot.loaded, blocked, isBlocked, autoOpenSuppressed, isAutoOpenSuppressed, setOpen]);
+  }, [autoOpenKey, connectionStatus, getStartedEnded, completedCount, total, loaded, blocked, isBlocked, autoOpenSuppressed, isAutoOpenSuppressed, setOpen]);
 
   const openSettings = useCallback((section: "services" | "providers" | "billing" | "shortcuts") => {
     requestSettingsSection(section);
@@ -308,7 +320,6 @@ function GettingStartedPopoverContent() {
 
 
   const progress = `${(completedCount / total) * 100}%`;
-  const next = useMemo(() => gettingStartedNextStep(rows), [rows]);
   // The account menu's Getting started row opens this checklist as an explicit, focus-moving open.
   const openFromMenu = useCallback(() => {
     if (isBlocked()) return;
@@ -317,14 +328,14 @@ function GettingStartedPopoverContent() {
     requestRefresh();
   }, [isBlocked, markManualOpen, requestRefresh, setOpen]);
   usePublishGettingStartedProgress(useMemo(() => (
-    snapshot.loaded ? { completed: completedCount, total, next, open: openFromMenu } : null
-  ), [completedCount, next, openFromMenu, snapshot.loaded, total]));
-  const showPill = shouldShowGettingStartedPill({ loaded: snapshot.loaded, completed: completedCount, total, open: requestedOpen });
+    loaded ? { completed: completedCount, total, next, open: openFromMenu } : null
+  ), [completedCount, next, openFromMenu, loaded, total]));
+  const showPill = shouldShowGettingStartedPill({ loaded, completed: completedCount, total, open: requestedOpen });
 
   return (
     <Popover.Root open={open} onOpenChange={handleRadixOpenChange}>
       {showPill ? <Popover.Trigger asChild>
-        <GettingStartedPill completed={completedCount} total={total} disabled={blocked}
+        <GettingStartedPill studio={studioEnabled} completed={completedCount} total={total} disabled={blocked}
           onClick={() => { if (requestedOpen) setOpen(false); }} />
       </Popover.Trigger> : null}
       <Popover.Portal>
@@ -339,7 +350,7 @@ function GettingStartedPopoverContent() {
           onCloseAutoFocus={onCloseAutoFocus}
           onEscapeKeyDown={(event) => event.preventDefault()}
           onInteractOutside={(event) => event.preventDefault()}
-          className="w-[252px] overflow-hidden rounded-[12px] border outline-none"
+          className="w-[252px] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto rounded-[12px] border outline-none"
           style={{
             zIndex: DESKTOP_Z_INDEX.popover,
             background: BRAND_COLORS.surface,
@@ -348,30 +359,33 @@ function GettingStartedPopoverContent() {
             fontFamily: onboardingChecklist.fontFamily,
           }}
         >
-          <div className="flex items-center justify-between whitespace-nowrap px-3 pb-3 pt-4">
-            <h2 style={{ color: BRAND_COLORS.text, fontSize: 16, fontWeight: 400, lineHeight: "normal" }}>
-              Getting started
-            </h2>
-            <span
-              data-testid="getting-started-counter"
-              style={{ color: BRAND_COLORS.subtleText, fontSize: 11, fontWeight: 500, lineHeight: "normal" }}
-            >
-              {completedCount} of {total}
-            </span>
-          </div>
-          <div data-testid="getting-started-progress" className="px-3 pb-4">
-            <div
-              data-testid="getting-started-progress-track"
-              className="h-1 w-full overflow-hidden rounded-[2px]"
-              style={{ background: BRAND_COLORS.progressTrack }}
-            >
-              <div
-                data-testid="getting-started-progress-fill"
-                className="h-full transition-[width] duration-200"
-                style={{ width: progress, background: BRAND_COLORS.progressFill }}
-              />
+          {studioEnabled && completedCount < total ? <SetupChecklist facts={facts} /> : <>
+            <div className="flex items-center justify-between whitespace-nowrap px-3 pb-3 pt-4">
+              <h2 style={{ color: BRAND_COLORS.text, fontSize: 16, fontWeight: 400, lineHeight: "normal" }}>
+                Getting started
+              </h2>
+              <span
+                data-testid="getting-started-counter"
+                style={{ color: BRAND_COLORS.subtleText, fontSize: 11, fontWeight: 500, lineHeight: "normal" }}
+              >
+                {completedCount} of {total}
+              </span>
             </div>
-          </div>
+            <div data-testid="getting-started-progress" className="px-3 pb-4">
+              <div
+                data-testid="getting-started-progress-track"
+                className="h-1 w-full overflow-hidden rounded-[2px]"
+                style={{ background: BRAND_COLORS.progressTrack }}
+              >
+                <div
+                  data-testid="getting-started-progress-fill"
+                  className="h-full transition-[width] duration-200"
+                  style={{ width: progress, background: BRAND_COLORS.progressFill }}
+                />
+              </div>
+            </div>
+          </>}
+          {studioEnabled && <h3 className="px-3 pt-2 text-xs font-medium">More setup options</h3>}
           <div className="pb-1">
             {/* A link, not a step: building an app has no completion check. */}
             <button
