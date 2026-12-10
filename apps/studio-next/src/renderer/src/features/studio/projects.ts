@@ -33,6 +33,8 @@ export interface StudioProject {
   slug: string;
   /** Folder under the computer's home, for new terminals ("projects/kiki/repo"). */
   cwd: string;
+  /** Current git branch, when the project is a repository ("main"). */
+  branch?: string;
 }
 
 /** "projects/kiki/repo" from the gateway's absolute path; falls back to projects/<slug>. */
@@ -101,6 +103,32 @@ export async function archiveProject(client: MatrixClient, computer: string, pro
   }
 }
 
+const BRANCH_LOOKUPS = 12;
+const BRANCH_TIMEOUT_MS = 5_000;
+const BranchSchema = z.object({ branch: z.string().max(255).nullable() });
+
+/**
+ * Each project's current branch (the "main" beside a project row, Figma 3b.1), from the computer's
+ * source-control status. Bounded: the first 12 projects, 5 s each; a project that isn't a git
+ * repository, or doesn't answer, simply shows no branch.
+ */
+async function withBranches(base: string, projects: StudioProject[]): Promise<StudioProject[]> {
+  const token = await currentBearer();
+  const branches = await Promise.all(projects.slice(0, BRANCH_LOOKUPS).map(async (project) => {
+    if (!SLUG.test(project.slug)) return null;
+    const path = `/api/studio/source-control/status?slug=${encodeURIComponent(project.slug)}`;
+    try {
+      const response = await fetch(base ? joinGatewayPath(base, path) : path, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(BRANCH_TIMEOUT_MS) });
+      if (!response.ok) return null;
+      return BranchSchema.parse(await response.json()).branch;
+    } catch (error: unknown) {
+      console.warn("[studio] project branch unavailable", project.slug, error instanceof Error ? error.name : "unknown");
+      return null;
+    }
+  }));
+  return projects.map((project, index) => (branches[index] ? { ...project, branch: branches[index]! } : project));
+}
+
 interface ProjectsState {
   byComputer: Record<string, StudioProject[]>;
   refresh(client: MatrixClient, computer: string): Promise<void>;
@@ -115,7 +143,8 @@ export const useProjectsStore = create<ProjectsState>((set, get) => ({
     if (pending) return pending;
     pending = (async () => {
       try {
-        const projects = await listProjects(await computerBase(client, computer));
+        const base = await computerBase(client, computer);
+        const projects = await withBranches(base, await listProjects(base));
         const before = get().byComputer[computer];
         if (JSON.stringify(before) !== JSON.stringify(projects)) set({ byComputer: { ...get().byComputer, [computer]: projects } });
       } catch (error: unknown) {

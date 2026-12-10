@@ -265,12 +265,13 @@ function ComputerSection({ group, rows }: { group: ComputerGroup; rows: readonly
       </div>
       {open ? (
         <>
-          {group.loose.map((kinds) => <KindSection key={kinds.kind} parent={`computer:${computer.slot}`} group={kinds} computer={computer.slot} level={0} />)}
+          {/* Figma 3b.1: computer › its projects first (with their branch), then what runs outside a project. */}
           {group.projects.map((project) => <ProjectSection key={project.id} computer={computer.slot} project={project} />)}
+          {!offline && computer.kind !== "this-mac" ? <AddProjectRow computer={computer.slot} /> : null}
+          {group.loose.map((kinds) => <KindSection key={kinds.kind} parent={`computer:${computer.slot}`} group={kinds} computer={computer.slot} level={0} />)}
           {computer.kind === "this-mac" && group.projects.length === 0 && group.loose.length === 0 ? (
             <div className="type-caption flex h-7 items-center pl-[22px] text-text-faint">{localBridge() ? "No terminals yet" : "This Mac's terminals open in the desktop app."}</div>
           ) : null}
-          {!offline && computer.kind !== "this-mac" ? <AddProjectRow computer={computer.slot} /> : null}
         </>
       ) : null}
     </>

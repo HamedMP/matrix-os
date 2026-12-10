@@ -21,7 +21,7 @@ export interface ComputerGroup { computer: StudioComputer; projects: ProjectGrou
 export interface SessionTree { computers: ComputerGroup[]; chats: SessionRow[] }
 
 export interface TreeRow { row: SessionRow; kind: SessionKind }
-export interface TreeProject { id: string; name: string; slug: string; cwd: string }
+export interface TreeProject { id: string; name: string; slug: string; cwd: string; branch?: string }
 
 function addToKinds(kinds: KindGroup[], kind: SessionKind, row: SessionRow): void {
   let group = kinds.find((candidate) => candidate.kind === kind);
@@ -49,7 +49,7 @@ export function buildSessionTree(
   for (const computer of computers) {
     if (only && computer.slot !== only) continue;
     const known = (projects[computer.slot] ?? []).map((project): ProjectGroup => ({
-      id: `${computer.slot}:${project.id}`, name: project.name, letter: project.name.charAt(0).toLowerCase(), meta: "",
+      id: `${computer.slot}:${project.id}`, name: project.name, letter: project.name.charAt(0).toLowerCase(), meta: project.branch ?? "",
       project: { id: project.id, slug: project.slug, cwd: project.cwd }, kinds: [],
     }));
     groups.set(computer.slot, { computer, projects: known, loose: [] });
