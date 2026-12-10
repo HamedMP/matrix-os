@@ -1,4 +1,5 @@
 import { StoreError, StoreListingAnalyticsSchema, type StoreListingAnalytics } from "@matrix-os/contracts/store";
+import { STORE_SHAPE, STORE_SHAPE_HEADER } from "./platform-client.js";
 
 const TIMEOUT_MS = 5_000;
 const MAX_RESPONSE_BYTES = 64 * 1024;
@@ -50,7 +51,8 @@ export function createListingAnalyticsReader(options: ListingAnalyticsReaderOpti
     const timeout = AbortSignal.timeout(options.timeoutMs ?? TIMEOUT_MS);
     try {
       const response = await doFetch(target, {
-        method: "GET", headers: { accept: "application/json", authorization: `Bearer ${machine.token}` },
+        // The shape header: this reader accepts `timeZone`, which the platform adds only when asked.
+        method: "GET", headers: { accept: "application/json", authorization: `Bearer ${machine.token}`, [STORE_SHAPE_HEADER]: STORE_SHAPE },
         signal: callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout, redirect: "error",
       });
       if (!response.ok) {

@@ -4,6 +4,15 @@ import { z } from "zod/v4";
 import { STORE_ARTIFACT_HTTP_MAX_BYTES, StoreCatalogPageSchema, StoreError, StoreListingDetailSchema, StoreListingIdSchema, StoreSearchPageSchema, StoreReviewPageSchema, StorePublisherListingSchema, StoreSignedArtifactSchema, StoreOrgStoreSchema, StoreOrgMembershipSchema, StoreOrgGateAnswerSchema, type StoreOrgGateAnswer, StoreSwitchesSchema, type StoreSwitchesAnswer, type StoreOrgStore, type StoreOrgAction, StoreKeyringSchema, type StoreSignedArtifact, type StorePublisherListing, type StoreSubmission, StoreRatingSummarySchema, type StoreReviewPage, type StoreRatingSet, type StoreCatalogPage, type StoreCatalogQuery, type StoreSearchPage, type StoreSearchQuery, StoreKillListSchema, type StoreKillList, type StoreListingDetail, StoreListingLookupSchema, type StoreListingRelease, StoreInstallSourceSchema, type StoreInstallSource } from "@matrix-os/contracts/store";
 
 export const STORE_PLATFORM_TIMEOUT_MS = 5_000;
+/**
+ * Sent with every Store request to the platform: the response shape this gateway reads. The
+ * platform adds a field to an answer only for a gateway that says it reads it, because gateways
+ * already deployed validate answers strictly and would reject the addition (a platform-first
+ * rollout must not break them). Shape 2 adds `releasedAt` on listings and `timeZone` on listing
+ * analytics; both stay optional for this gateway, so an older platform's answer is read too.
+ */
+export const STORE_SHAPE_HEADER = "x-matrix-store-shape";
+export const STORE_SHAPE = "2";
 const MAX_RESPONSE_BYTES = 512 * 1024;
 const MAX_ARTIFACT_RESPONSE_BYTES = STORE_ARTIFACT_HTTP_MAX_BYTES;
 
@@ -99,7 +108,7 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
     const target = new URL(path, base);
     for (const [key, value] of Object.entries(params)) if (value !== undefined) target.searchParams.set(key, value);
     try {
-      const headers: Record<string, string> = { accept: "application/json" };
+      const headers: Record<string, string> = { accept: "application/json", [STORE_SHAPE_HEADER]: STORE_SHAPE };
       if (init) {
         if (!options.machine) throw new StoreError("unavailable");
         headers.authorization = `Bearer ${options.machine.token}`;
