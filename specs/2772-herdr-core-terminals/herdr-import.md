@@ -42,3 +42,25 @@ A terminal can't move between herdr-core sessions, so import adopts it in place.
 - Unit: an unreadable session lists as unavailable while the others still list.
 - Gateway: owner-only, flag-gated, generic errors.
 - QA: the dev session list shows Hamed's `default` session spaces with agent status.
+
+## Phase 2: observe-only attach (945b9dd690)
+
+`/ws/terminal/herdr-import?session=&id=` reuses the Herdr attach socket with one `herdr-core connect` per owner session (`HC_SESSION` only, at most 16, idle ones closed).
+- It opens only sessions whose socket exists and that aren't Matrix's own.
+- Viewers never take a lease: no input, no resize.
+
+## Phase 3: owner-click adopt (backend first; UI waits for Figma 95)
+
+- **3a. Plan and label** (runtime, pure plus one core call per terminal):
+  - Adopt a whole Herdr space minus a checklist of addresses.
+  - Skip terminals already adopted and terminals of other spaces.
+  - Give each a new internal name (`matrix-tab-<32 hex>`) and label it in its own session: `matrix.owner=matrix`, `matrix.workspace=<the import workspace's session name>`, `matrix.tab=<internal name>`, `matrix.imported-from=<session>`.
+  - If any label call fails, the labels already set in that batch are removed again.
+  - Un-adopt removes exactly those four keys and never kills.
+- **3b. Workspace on that core:**
+  - One Matrix workspace per (session, Herdr space), named after the space. Its herdr session name keeps the `matrix-h-<hex>` form.
+  - The store records `herdrCore: <session>`. The engine router sends that workspace's calls to an adapter on that core (unmanaged: never started or restarted by Matrix).
+  - Tab records are created as running, with the internal name and the herdr address as the pane.
+- **3c. Operations:**
+  - `AdoptHerdrTerminals {session, spaceId, exclude[]}` and `UnadoptHerdrTerminals {workspaceId, tabIds[]?}` socket ops.
+  - Gateway `POST /api/terminal/herdr-import/adopt` and `/unadopt`: owner only, `bodyLimit`, Zod per action, flag-gated, idempotent through the labels.
