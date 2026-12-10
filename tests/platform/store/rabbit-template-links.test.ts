@@ -35,6 +35,14 @@ const ownedOnly = {
 const verifiedCreator = {
   handle: 'actual-clerk-profile', displayName: 'Verified Creator', email: 'creator@example.test',
 };
+const legacyCreator = {
+  handle: 'template-prior-owner', machineId: '4a7b0af0-42e5-4eab-9f81-8b2b22e8d558',
+  runtimeSlot: 'prior', clerkUserId: 'user_legacy_without_account',
+};
+const interruptedCreator = {
+  handle: 'template-interrupted-owner', machineId: '6d98bd16-9923-4f90-bd7f-440902c5992b',
+  runtimeSlot: 'interrupted', clerkUserId: 'user_interrupted_creator',
+};
 const template = RabbitTemplateV1Schema.parse({
   schemaVersion: 1,
   character: {
@@ -61,6 +69,7 @@ describe.each(['PGlite', ...(process.env.MATRIX_TEST_POSTGRES_URL ? ['PostgreSQL
   let orgRepository: PlatformOrganizationRepository;
   let membershipBarrier: ((actorId: string) => Promise<void>) | undefined;
   let defaultsBarrier: (() => Promise<void>) | undefined;
+  let creatorLookup: ((signal: AbortSignal) => Promise<typeof verifiedCreator>) | undefined;
 
   function reconcileTeam(organizationId: string, members: readonly string[], sourceRevision: number) {
     return orgRepository.reconcileOrganization({
@@ -101,7 +110,7 @@ describe.each(['PGlite', ...(process.env.MATRIX_TEST_POSTGRES_URL ? ['PostgreSQL
       await ensurePlatformUser(db, { clerkId: machine.clerkUserId, handle: machine.handle, displayName: machine.handle,
         email: `${machine.handle}@example.test`, containerId: `clerk:${machine.clerkUserId}` });
     }
-    for (const machine of [source, recipient, wrongSlot, thirdParty, ownedOnly]) {
+    for (const machine of [source, recipient, wrongSlot, thirdParty, ownedOnly, legacyCreator, interruptedCreator]) {
       await insertUserMachine(db, { ...machine, status: 'running', provisionedAt: clock.toISOString() });
     }
     stop = mountMatrixStore(app, {
@@ -127,7 +136,11 @@ describe.each(['PGlite', ...(process.env.MATRIX_TEST_POSTGRES_URL ? ['PostgreSQL
           if (owner === source.clerkUserId) await defaultsBarrier?.();
           return readShareLinkDefaults(trx.kysely as unknown as Kysely<TeamOrgDatabase>, owner);
         },
-        readCreatorIdentity: async (_db, actorId) => actorId === ownedOnly.clerkUserId ? verifiedCreator : null,
+        readCreatorIdentity: async (_db, actorId, signal) => {
+          if (actorId === legacyCreator.clerkUserId) return { ...verifiedCreator, handle: 'verified-legacy-creator' };
+          if (actorId === interruptedCreator.clerkUserId) return await creatorLookup?.(signal) ?? null;
+          return actorId === ownedOnly.clerkUserId ? verifiedCreator : null;
+        },
         now: () => clock,
       },
     });
@@ -141,10 +154,11 @@ describe.each(['PGlite', ...(process.env.MATRIX_TEST_POSTGRES_URL ? ['PostgreSQL
 
   function machineRequest(machine: typeof source, action: 'publish' | 'resolve', body: object, {
     slot = machine.runtimeSlot, token = buildPlatformSyncVerificationToken(machine, secret, 1),
+    signal = undefined as AbortSignal | undefined,
   } = {}) {
     const prefix = `/internal/containers/${machine.handle}/store/rabbit-templates/${action}`;
     return app.request(slot ? `${prefix}?runtimeSlot=${slot}` : prefix, {
-      method: 'POST', body: JSON.stringify({ runtimeSlot: machine.runtimeSlot, ...body }),
+      method: 'POST', signal, body: JSON.stringify({ runtimeSlot: machine.runtimeSlot, ...body }),
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
     });
   }
@@ -178,7 +192,7 @@ describe.each(['PGlite', ...(process.env.MATRIX_TEST_POSTGRES_URL ? ['PostgreSQL
     const legacy = '53753c33-26ec-4d00-8d38-fcba908377c2';
     await sql`INSERT INTO store_rabbit_template_links (slug, creator_id, source_machine_id, source_slot,
       client_request_id, request_fingerprint, version_sha256, template_json, title, require_sign_in, created_at)
-      SELECT ${legacy}, 'user_legacy_without_account', source_machine_id, source_slot, client_request_id,
+      SELECT ${legacy}, ${legacyCreator.clerkUserId}, ${legacyCreator.machineId}, ${legacyCreator.runtimeSlot}, client_request_id,
         request_fingerprint, version_sha256, template_json, title, require_sign_in, created_at
       FROM store_rabbit_template_links WHERE slug = ${link.slug}`.execute(db.executor);
     await sql`UPDATE platform_schema_revisions SET generation = 1, fingerprint = 'legacy-generation-one-fingerprint'
@@ -190,6 +204,40 @@ describe.each(['PGlite', ...(process.env.MATRIX_TEST_POSTGRES_URL ? ['PostgreSQL
     expect(await db.kysely.selectFrom('store_rabbit_template_links').select('template_json').where('slug', '=', legacy)
       .executeTakeFirst()).toEqual({ template_json: canonicalRabbitTemplateJson(version.template) });
     await runPlatformStartupMigrations(db.kysely);
+    const retry = await machineRequest(legacyCreator, 'publish', {
+      version, clientRequestId: 'req_legacy_version_migration', audience: publicAudience,
+    });
+    expect(retry.status).toBe(200);
+    expect((await readLink(retry)).slug).toBe(legacy);
+    expect((await machineRequest(recipient, 'resolve', { slug: legacy })).status).toBe(200);
+  });
+
+  it('does not publish if the first creator profile lookup is cancelled', async () => {
+    const controller = new AbortController();
+    const entered = Promise.withResolvers<AbortSignal>();
+    const released = Promise.withResolvers<void>();
+    creatorLookup = async signal => {
+      entered.resolve(signal);
+      await released.promise;
+      return verifiedCreator;
+    };
+    const publishing = machineRequest(interruptedCreator, 'publish', {
+      version, clientRequestId: 'req_aborted_creator_lookup', audience: publicAudience,
+    }, { signal: controller.signal });
+    try {
+      const lookupSignal = await Promise.race([entered.promise,
+        publishing.then(() => { throw new Error('Expected to reach creator lookup'); })]);
+      controller.abort();
+      expect(lookupSignal.aborted).toBe(true);
+    } finally {
+      released.resolve();
+      creatorLookup = undefined;
+    }
+    expect((await publishing).status).toBe(503);
+    expect(await getPlatformUserByClerkId(db, interruptedCreator.clerkUserId)).toBeUndefined();
+    const row = await db.kysely.selectFrom('store_rabbit_template_links').select('slug')
+      .where('client_request_id', '=', 'req_aborted_creator_lookup').executeTakeFirst();
+    expect(row).toBeUndefined();
   });
 
   it('pins the exact contract version and default audience settings, with concurrent idempotent retry', async () => {

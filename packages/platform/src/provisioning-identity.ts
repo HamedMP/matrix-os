@@ -62,6 +62,7 @@ function fallbackProvisionHandleForClerkUser(userId: string, secretKey: string):
 async function fetchClerkProvisionProfile(
   userId: string,
   env: NodeJS.ProcessEnv,
+  requestSignal?: AbortSignal,
 ): Promise<{ secretKey: string; profile: ClerkProvisionProfile }> {
   const secretKey = env.CLERK_SECRET_KEY;
   if (!secretKey) {
@@ -75,7 +76,9 @@ async function fetchClerkProvisionProfile(
         authorization: `Bearer ${secretKey}`,
         accept: 'application/json',
       },
-      signal: AbortSignal.timeout(CLERK_USER_LOOKUP_TIMEOUT_MS),
+      signal: requestSignal
+        ? AbortSignal.any([requestSignal, AbortSignal.timeout(CLERK_USER_LOOKUP_TIMEOUT_MS)])
+        : AbortSignal.timeout(CLERK_USER_LOOKUP_TIMEOUT_MS),
       redirect: 'error',
     });
   } catch (err: unknown) {
@@ -173,6 +176,7 @@ export async function selectProvisionIdentityForClerkUser(
   db: PlatformDB,
   userId: string,
   env: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
 ): Promise<ProvisionIdentity | null> {
   const existing = await getPlatformUserByClerkId(db, userId);
   if (existing && await isPlatformHandleAvailableForClerkUser(db, existing.handle, userId)) {
@@ -182,7 +186,7 @@ export async function selectProvisionIdentityForClerkUser(
       email: existing.email,
     };
   }
-  const { secretKey, profile } = await fetchClerkProvisionProfile(userId, env);
+  const { secretKey, profile } = await fetchClerkProvisionProfile(userId, env, signal);
   const candidates = existing
     ? [existing.handle, ...resolveProvisionHandleCandidatesFromClerkProfile(userId, profile, secretKey)]
     : resolveProvisionHandleCandidatesFromClerkProfile(userId, profile, secretKey);

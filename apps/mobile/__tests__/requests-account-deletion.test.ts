@@ -233,6 +233,23 @@ describe("account deletion requests", () => {
       );
     });
 
+    it("includes the remaining Rabbit template pages in the saved account JSON", async () => {
+      const cursor = "rabbit-template:9eaa8523-4ad0-415f-8838-1c9df81cf6c2";
+      const firstLink = { slug: "first-template", revokedAt: null };
+      const lastLink = { slug: "last-template", revokedAt: "2026-12-11T00:00:00.000Z" };
+      const fetchMock = jest.spyOn(global, "fetch")
+        .mockResolvedValueOnce(respond({ version: 3, profile: [{ handle: "neo" }],
+          rabbitTemplates: [firstLink], rabbitTemplatesNextCursor: cursor }))
+        .mockResolvedValueOnce(respond({ rabbitTemplates: [lastLink], rabbitTemplatesNextCursor: null }));
+
+      const records = JSON.parse(await fetchAccountRecords("clerk-token"));
+      expect(records).toEqual({ version: 3, profile: [{ handle: "neo" }], rabbitTemplates: [firstLink, lastLink] });
+      expect(fetchMock).toHaveBeenNthCalledWith(2,
+        `https://app.matrix-os.com/api/account/delete/export/platform?cursor=${encodeURIComponent(cursor)}`,
+        expect.objectContaining({ headers: { Authorization: "Bearer clerk-token" } }),
+      );
+    });
+
     it("reports records that are not a JSON object as unavailable", async () => {
       jest.spyOn(global, "fetch").mockResolvedValue(respond("not records"));
 

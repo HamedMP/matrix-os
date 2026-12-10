@@ -77,7 +77,7 @@ export function storeRabbitTemplatePolicy(
   const organizations = collaboration && 'organizations' in collaboration ? collaboration.organizations : undefined;
   return {
     clerkAuth,
-    readCreatorIdentity: (db, actorId) => selectProvisionIdentityForClerkUser(db, actorId, env),
+    readCreatorIdentity: (db, actorId, signal) => selectProvisionIdentityForClerkUser(db, actorId, env, signal),
     isCurrentMember: organizations ? (input) => organizations.projection.isCurrentMember(input) : undefined,
     readDefaults: shareDefaultsAvailable
       ? (trx, actorId) => readShareLinkDefaults(trx.kysely as unknown as Kysely<TeamOrgDatabase>, actorId)

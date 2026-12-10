@@ -26,7 +26,12 @@ const AccountExportPageSchema = z.looseObject({
   nextCursor: z.string().max(4096).nullable().optional(),
 });
 
-const AccountRecordsSchema = z.record(z.string(), z.unknown());
+const RabbitTemplateExportCursor = z.string().regex(/^rabbit-template:[a-z0-9][a-z0-9-]{1,63}$/);
+const RabbitTemplateRecordsPage = z.object({
+  rabbitTemplates: z.array(z.unknown()).max(100),
+  rabbitTemplatesNextCursor: RabbitTemplateExportCursor.nullable(),
+});
+const AccountRecordsSchema = z.looseObject(RabbitTemplateRecordsPage.partial().shape);
 const FailureBodySchema = z.looseObject({ code: z.string().max(128).optional() });
 
 export type AccountDeletionStatus = z.infer<typeof AccountDeletionStatusSchema>;
@@ -87,7 +92,19 @@ export async function fetchAccountExportFiles(
 
 /** Personal platform records as indented JSON text, ready to be saved to a file. */
 export async function fetchAccountRecords(clerkToken: string): Promise<string> {
-  const records = await requestAccount("/api/account/delete/export/platform", clerkToken, AccountRecordsSchema);
+  const path = "/api/account/delete/export/platform";
+  const records = await requestAccount(path, clerkToken, AccountRecordsSchema);
+  let cursor = records.rabbitTemplatesNextCursor;
+  if (cursor && !records.rabbitTemplates) throw new AccountDeletionRequestError("unavailable");
+  while (cursor && records.rabbitTemplates) {
+    const page = await requestAccount(`${path}?cursor=${encodeURIComponent(cursor)}`, clerkToken, RabbitTemplateRecordsPage);
+    if (page.rabbitTemplatesNextCursor && page.rabbitTemplatesNextCursor <= cursor) {
+      throw new AccountDeletionRequestError("unavailable");
+    }
+    records.rabbitTemplates.push(...page.rabbitTemplates);
+    cursor = page.rabbitTemplatesNextCursor;
+  }
+  delete records.rabbitTemplatesNextCursor;
   return JSON.stringify(records, null, 2);
 }
 

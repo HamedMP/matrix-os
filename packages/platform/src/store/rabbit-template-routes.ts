@@ -112,7 +112,7 @@ export function createRabbitTemplateRoutes(options: RouteOptions) {
       const machine = c.get('storeMachine');
       const request = await parseBody(c, RabbitTemplateMachinePublishSchema);
       if (request.runtimeSlot !== machine.runtimeSlot) throw new StoreError('not_found');
-      const { link, created } = await repository.publish(machine, request);
+      const { link, created } = await repository.publish(machine, request, c.req.raw.signal);
       return c.json({ link }, created ? 201 : 200);
     } catch (error) { return routeError(c, error); }
   });

@@ -21,11 +21,12 @@ type PublishInput = z.infer<typeof RabbitTemplateMachinePublishSchema>;
 export interface RabbitTemplatePolicy {
   isCurrentMember?(input: { organizationId: string; actorId: string }): Promise<boolean>;
   readDefaults?(db: PlatformDB, actorId: string): Promise<ShareLinkDefaults>;
-  readCreatorIdentity?(db: PlatformDB, actorId: string): Promise<ProvisionIdentity | null>;
+  readCreatorIdentity?(db: PlatformDB, actorId: string, signal: AbortSignal): Promise<ProvisionIdentity | null>;
   now?: () => Date;
 }
 
 const HOUR_MS = 60 * 60 * 1000;
+const CREATOR_IDENTITY_LOOKUP_TIMEOUT_MS = 3_000;
 const EXPIRY_MS = { '1h': HOUR_MS, '24h': 24 * HOUR_MS, '7d': 7 * 24 * HOUR_MS, '30d': 30 * 24 * HOUR_MS };
 
 function hash(text: string): string {
@@ -104,7 +105,7 @@ export function createRabbitTemplateRepository(db: PlatformDB, policy: RabbitTem
   }
 
   return {
-    async publish(machine: StoreMachine, input: PublishInput): Promise<{ link: RabbitTemplateLink; created: boolean }> {
+    async publish(machine: StoreMachine, input: PublishInput, requestSignal: AbortSignal): Promise<{ link: RabbitTemplateLink; created: boolean }> {
       const title = input.version.template.character.name;
       if (title.includes('\0')) throw new StoreError('invalid_request');
       const canonical = canonicalRabbitTemplateJson(input.version.template);
@@ -123,7 +124,10 @@ export function createRabbitTemplateRepository(db: PlatformDB, policy: RabbitTem
         source_slot: machine.runtimeSlot, client_request_id: input.clientRequestId,
       };
       const creator = await getPlatformUserByClerkId(db, machine.ownerId);
-      const identity = creator ? null : await policy.readCreatorIdentity?.(db, machine.ownerId);
+      const lookupSignal = creator ? requestSignal
+        : AbortSignal.any([requestSignal, AbortSignal.timeout(CREATOR_IDENTITY_LOOKUP_TIMEOUT_MS)]);
+      const identity = creator ? null : await policy.readCreatorIdentity?.(db, machine.ownerId, lookupSignal);
+      if (lookupSignal.aborted) throw new StoreError('unavailable');
       return withAccountDeletionAdmission(db, machine.ownerId, async trx => {
         await lockCurrentStoreMachine(trx, machine);
         const evidence = teamId === null ? null : await lockCurrentTeamMembership(trx, teamId, machine.ownerId);
@@ -135,6 +139,16 @@ export function createRabbitTemplateRepository(db: PlatformDB, policy: RabbitTem
           if (existing.request_fingerprint !== requestFingerprint) throw new StoreError('conflict');
           return { link: linkFromRow(existing), created: false };
         };
+        if (requestSignal.aborted) throw new StoreError('unavailable');
+        // Owned-only runtimes can publish before their first cloud provision. Use
+        // the existing Clerk-backed identity resolver and preserve concurrent inserts.
+        if (!await getPlatformUserByClerkId(trx, machine.ownerId)) {
+          if (!identity) throw new StoreError('unavailable');
+          await sql`INSERT INTO users (clerk_id, handle, display_name, email, container_id)
+            VALUES (${machine.ownerId}, ${identity.handle}, ${identity.displayName ?? identity.handle},
+              ${identity.email ?? `${identity.handle}@matrix-os.local`}, ${`clerk:${machine.ownerId}`})
+            ON CONFLICT (clerk_id) DO NOTHING`.execute(trx.executor);
+        }
         const existing = await findExisting();
         if (existing) {
           requireFreshTeamEvidence(evidence, now());
@@ -147,15 +161,6 @@ export function createRabbitTemplateRepository(db: PlatformDB, policy: RabbitTem
           : requestedExpiry;
         if (expiresAt !== null && new Date(expiresAt).getTime() <= createdAt.getTime()) throw new StoreError('not_found');
 
-        // Owned-only runtimes can publish before their first cloud provision. Use
-        // the existing Clerk-backed identity resolver and preserve concurrent inserts.
-        if (!await getPlatformUserByClerkId(trx, machine.ownerId)) {
-          if (!identity) throw new StoreError('unavailable');
-          await sql`INSERT INTO users (clerk_id, handle, display_name, email, container_id)
-            VALUES (${machine.ownerId}, ${identity.handle}, ${identity.displayName ?? identity.handle},
-              ${identity.email ?? `${identity.handle}@matrix-os.local`}, ${`clerk:${machine.ownerId}`})
-            ON CONFLICT (clerk_id) DO NOTHING`.execute(trx.executor);
-        }
         const inserted = await trx.kysely.insertInto('store_rabbit_template_links').values({
           ...requestKey, slug: randomUUID(), request_fingerprint: requestFingerprint, version_sha256: input.version.sha256,
           template_json: canonical, title, team_id: teamId,
@@ -163,6 +168,7 @@ export function createRabbitTemplateRepository(db: PlatformDB, policy: RabbitTem
           created_at: createdAt.toISOString(), expires_at: expiresAt, revoked_at: null,
         }).onConflict(conflict => conflict.columns(['creator_id', 'source_machine_id', 'source_slot', 'client_request_id']).doNothing())
           .returningAll().executeTakeFirst();
+        if (requestSignal.aborted) throw new StoreError('unavailable');
         requireFreshTeamEvidence(evidence, now());
         if (inserted) return { link: linkFromRow(inserted), created: true };
         const winner = await findExisting();
