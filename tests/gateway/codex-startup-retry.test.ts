@@ -27,7 +27,7 @@ it("retries a timed-out preprompt Codex initialization after confirmed stop and 
   const dir = await mkdtemp("/tmp/matrix-startup-");
   const eventPath = join(dir, "events.jsonl");
   const requestsPath = join(dir, "requests.jsonl");
-  const config = Buffer.from(JSON.stringify({ prompt: "Reply once", approvalPolicy: "never",
+  const config = Buffer.from(JSON.stringify({ prompt: "Reply once", controlPath: join(dir, "events.sock"), approvalPolicy: "never",
     sandbox: "workspace-write", writableRoots: [dir] })).toString("base64");
   const runnerPath = join(process.cwd(), "packages/gateway/src/coding-agents/codex-app-server-runner.mjs");
   const fixturePath = join(process.cwd(), "tests/fixtures/codex-startup-process.mjs");

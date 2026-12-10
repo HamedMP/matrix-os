@@ -29,7 +29,7 @@ it.each(["Gateway close", "wrapper protocol close", "wrapper output overflow"] a
     await writeFile(executable, `#!${process.execPath}\nif (process.argv.includes('--version')) console.log('codex 0.171.0'); else { process.env.TEST_ROUTINE_NATIVE_FILE = ${JSON.stringify(config)}; await import(${JSON.stringify(pathToFileURL(resolve("tests/fixtures/codex-routine-process.mjs")).href)}); }\n`);
     await chmod(executable, 0o700);
     const launch = await createAgentLauncher({ codexExecutable: executable }).buildLaunch({ agent: "codex", cwd: home, prompt: "Named transport fixture", runtimeHome: home,
-      providerEventPath: join(home, "events.jsonl"), codexRoutinePrivate: true, sandbox: { enabled: true, writableRoots: [home] } });
+      providerEventPath: join(home, "events.jsonl"), providerControlPath: join(home, "events.sock"), codexRoutinePrivate: true, sandbox: { enabled: true, writableRoots: [home] } });
     let revoke!: () => void; const revoked = new Promise<void>(done => { revoke = done; });
     let receive!: (value: Extract<ManagedShimFrame, { type: "shim.call" }>) => void;
     const call = new Promise<Extract<ManagedShimFrame, { type: "shim.call" }>>(resolve => { receive = resolve; });
