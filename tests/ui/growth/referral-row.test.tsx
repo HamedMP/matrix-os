@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { ReferralRow } from "../../../packages/ui/src/growth/ReferralRow.js";
 import { attachReferralFromFirstTouch } from "../../../packages/ui/src/growth/referral-attach.js";
@@ -33,6 +33,24 @@ describe("ReferralRow (81.13)", () => {
   it("shows a generic error when the summary is unavailable", async () => {
     render(<ReferralRow client={{ getReferral: vi.fn(async () => { throw new Error("x"); }) }} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Referrals are unavailable right now.");
+  });
+
+  it("hands the draft to the host without navigating and selects the link if Copy is unavailable", async () => {
+    const compose = vi.fn();
+    render(<ReferralRow onComposeEmail={compose} client={{ getReferral: vi.fn(async () => SUMMARY) }} />);
+    const link = await screen.findByDisplayValue<HTMLInputElement>(SUMMARY.link);
+    const location = window.location.href;
+    fireEvent.click(screen.getByRole("button", { name: "Email" }));
+    expect(compose).toHaveBeenCalledExactlyOnceWith({
+      subject: "$5 of AI credit on Matrix",
+      body: `Get your own agent computer: ${SUMMARY.link}`,
+    });
+    expect(window.location.href).toBe(location);
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Copy the link from the field.");
+    expect(link).toHaveFocus();
+    expect(link.selectionStart).toBe(0);
+    expect(link.selectionEnd).toBe(SUMMARY.link.length);
   });
 });
 

@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReferralSummary } from "@matrix-os/contracts/growth";
+import { useState } from "react";
 import { Button } from "../Button.js";
 import { ReferralRow } from "./ReferralRow.js";
 
@@ -18,6 +19,7 @@ const fixtureClient = { getReferral: async () => summary };
 
 /** Figma 81.13 (3210:187000). The plan and referral summary are sample values. */
 export function ReferralGallery() {
+  const [draft, setDraft] = useState<{ subject: string; body: string } | null>(null);
   return (
     <section className="st-gallery-board" aria-label="81.13 Billing referral">
       <div className="growth-referral-example">
@@ -34,7 +36,11 @@ export function ReferralGallery() {
             </div>
           </div>
         </section>
-        <ReferralRow client={fixtureClient} />
+        <ReferralRow client={fixtureClient} onComposeEmail={setDraft} />
+        {draft && <section className="growth-referral-card" aria-label="Sample email draft">
+          <strong>{draft.subject}</strong>
+          <p>{draft.body}</p>
+        </section>}
       </div>
     </section>
   );

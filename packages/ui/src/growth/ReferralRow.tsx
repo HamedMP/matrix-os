@@ -1,7 +1,7 @@
 "use client";
 
 import { Copy, Mail } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   REFERRAL_FRIEND_MICROUSD, REFERRAL_MONTHLY_CAP_MICROUSD, REFERRAL_REFERRER_MICROUSD, type ReferralSummary,
 } from "@matrix-os/contracts/growth";
@@ -18,16 +18,18 @@ import "./referral-row.css";
  */
 export interface ReferralRowProps {
   client: { getReferral(): Promise<ReferralSummary> };
+  onComposeEmail?: (draft: { subject: string; body: string }) => void;
 }
 
 const shortCredit = (amount: number) => formatUsd(amount).replace(/\.00$/, "");
 
-export function ReferralRow({ client }: ReferralRowProps) {
+export function ReferralRow({ client, onComposeEmail }: ReferralRowProps) {
   const [summary, setSummary] = useState<ReferralSummary | null>(null);
   const [failed, setFailed] = useState(false);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "unavailable">("idle");
   const [slow, setSlow] = useState(false);
   const titleId = useId();
+  const linkField = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -35,21 +37,30 @@ export function ReferralRow({ client }: ReferralRowProps) {
     client.getReferral()
       .then((next) => { if (!cancelled) setSummary(next); })
       .catch((error: unknown) => {
-        void error;
+        console.warn("[growth] referral summary unavailable", error instanceof Error ? error.name : "unknown");
         if (!cancelled) setFailed(true);
       })
       .finally(() => clearTimeout(timer));
     return () => { cancelled = true; clearTimeout(timer); };
   }, [client]);
 
+  useEffect(() => {
+    if (copyState !== "copied") return;
+    const timer = setTimeout(() => setCopyState("idle"), 2000);
+    return () => clearTimeout(timer);
+  }, [copyState]);
+
   if (failed) return <p role="alert" className="growth-referral-error">Referrals are unavailable right now.</p>;
   const friend = shortCredit(summary?.friendMicrousd ?? REFERRAL_FRIEND_MICROUSD);
   const referrer = shortCredit(summary?.referrerMicrousd ?? REFERRAL_REFERRER_MICROUSD);
   const cap = shortCredit(summary?.monthlyCapMicrousd ?? REFERRAL_MONTHLY_CAP_MICROUSD);
-  const mailto = summary
-    ? `mailto:?subject=${encodeURIComponent(`${friend} of AI credit on Matrix`)}&body=${encodeURIComponent(`Get your own agent computer: ${summary.link}`)}`
-    : undefined;
   const pendingValue = slow ? <span className="growth-referral-placeholder" aria-hidden="true" /> : null;
+
+  function offerManualCopy() {
+    linkField.current?.focus();
+    linkField.current?.select();
+    setCopyState("unavailable");
+  }
 
   return (
     <section className="growth-referral ph-no-capture" aria-labelledby={titleId} data-testid="growth-referral-row">
@@ -60,18 +71,23 @@ export function ReferralRow({ client }: ReferralRowProps) {
       <div className="growth-referral-card">
         <p>They get {friend} when their computer is ready. You get {referrer} after their first task.</p>
         <div className="growth-referral-link">
-          <Input tone="studio" aria-label="Referral link" readOnly value={summary?.link ?? ""} />
+          <Input ref={linkField} tone="studio" aria-label="Referral link" readOnly value={summary?.link ?? ""} />
           <Button tone="studio" size="sm" variant="outline" disabled={!summary} onClick={() => {
             if (!summary || !navigator.clipboard) {
-              setCopyState("unavailable");
+              offerManualCopy();
               return;
             }
             void navigator.clipboard.writeText(summary.link).then(
               () => setCopyState("copied"),
-              () => setCopyState("unavailable"),
+              offerManualCopy,
             );
           }}><Copy size={14} aria-hidden="true" />{copyState === "copied" ? "Copied" : "Copy"}</Button>
-          <Button tone="studio" size="sm" variant="ghost" disabled={!mailto} onClick={() => { if (mailto) window.location.href = mailto; }}>
+          <Button tone="studio" size="sm" variant="ghost" disabled={!summary || !onComposeEmail} onClick={() => {
+            if (summary) onComposeEmail?.({
+              subject: `${friend} of AI credit on Matrix`,
+              body: `Get your own agent computer: ${summary.link}`,
+            });
+          }}>
             <Mail size={14} aria-hidden="true" />Email
           </Button>
         </div>
