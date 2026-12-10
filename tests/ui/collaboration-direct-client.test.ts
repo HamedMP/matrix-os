@@ -547,6 +547,26 @@ describe("collaboration direct client", () => {
     } finally { stop(); }
   });
 
+  it("keeps a bound Team terminal within the membership watchdog cadence", async () => {
+    vi.useFakeTimers();
+    const direct = client();
+    const handlers = { onReady: vi.fn(), onOutput: vi.fn(), onState: vi.fn(), onRefreshRequired: vi.fn(),
+      onUnavailable: vi.fn(), onDisconnected: vi.fn() };
+    const stop = direct.subscribeTerminal(scopeId, { ...handlers, expectedIncarnation: `terminal-${"a".repeat(32)}` });
+    try {
+      await vi.waitFor(() => expect(world.sockets).toHaveLength(1));
+      const socket = world.sockets[0]!;
+      socket.onopen?.();
+      await vi.waitFor(() => expect(socket.sent).toContainEqual(expect.stringContaining("handshake")));
+      await vi.advanceTimersByTimeAsync(2_500);
+      expect(socket.sent).toContainEqual(JSON.stringify({ version: 1, type: "heartbeat" }));
+      stop();
+      const sent = socket.sent.length;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(socket.sent).toHaveLength(sent);
+    } finally { stop(); }
+  });
+
   it("judges a terminal stream by its own socket: a healthy event stream does not vouch for it", async () => {
     vi.useFakeTimers();
     const direct = client();

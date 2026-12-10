@@ -7,6 +7,7 @@
  * a fresh ticket: no reconnect ever extends a lease.
  */
 import {
+  COLLABORATION_DIRECT_LIMITS,
   COLLABORATION_DIRECT_PROTOCOL_VERSION,
   CollaborationEventFrameSchema,
   CollaborationIdSchema,
@@ -24,6 +25,8 @@ import { assertDirectSessionBinding, CollaborationDirectError, type DirectConnec
 const MAX_SOCKET_FRAME_CHARS = 512 * 1024;
 const MAX_RECONNECT_DELAY_MS = 10_000;
 const TERMINAL_HEARTBEAT_INTERVAL_MS = 10_000;
+// Poll inside the existing watchdog window so cached evidence can be renewed after it expires.
+const TEAM_TERMINAL_HEARTBEAT_INTERVAL_MS = COLLABORATION_DIRECT_LIMITS.streamWatchdogSeconds * 500;
 /**
  * The home heartbeats every event stream every 10s and gives every silent terminal
  * connection a state frame every 20s, so a socket that has been silent this long lost
@@ -347,7 +350,8 @@ export function createDirectStreams(deps: {
       };
       socket.onopen = () => {
         clearHeartbeat();
-        heartbeatTimer = setInterval(() => { if (!stopped) socket.send(JSON.stringify({ version: 1, type: "heartbeat" })); }, TERMINAL_HEARTBEAT_INTERVAL_MS);
+        heartbeatTimer = setInterval(() => { if (!stopped) socket.send(JSON.stringify({ version: 1, type: "heartbeat" })); },
+          expectedIncarnation ? TEAM_TERMINAL_HEARTBEAT_INTERVAL_MS : TERMINAL_HEARTBEAT_INTERVAL_MS);
       };
       socket.onmessage = (event) => {
         if (stopped || !active) return;

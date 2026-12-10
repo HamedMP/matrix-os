@@ -83,6 +83,7 @@ export function registerCollaborationDirectWebSocketRoutes(options: {
         release = null;
         if (connectionId && purpose === "terminal") options.terminal?.control.markDisconnected(scopeId, connectionId);
         if (!socketClosed) {
+          socketClosed = true;
           sendError(ws);
           ws.close(code, reason);
         }
@@ -129,6 +130,7 @@ export function registerCollaborationDirectWebSocketRoutes(options: {
 
       const processFrame = (raw: string, ws: SocketLike) => {
         processing = processing.then(async () => {
+          if (socketClosed) return;
           if (!stream) {
             await admit(raw, ws);
             return;
@@ -136,7 +138,9 @@ export function registerCollaborationDirectWebSocketRoutes(options: {
           const parsed = JSON.parse(raw) as unknown;
           const lifecycle = CollaborationClientFrameSchema.safeParse(parsed);
           if (lifecycle.success && lifecycle.data.type === "heartbeat") {
-            stream.touch();
+            // The possession-bound terminal session stays evidenced during continuous output too.
+            if (purpose === "terminal" && sessionId) await options.sessions.keepEvidenceFresh(sessionId);
+            stream?.touch();
             return;
           }
           if (purpose === "events") {
