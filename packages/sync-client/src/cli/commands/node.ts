@@ -4,6 +4,24 @@ import { formatCliError } from "../output.js";
 
 type Inspection = "status" | "health" | "capacity" | "device-policy";
 
+function nodeUnavailable(error: NodeJS.ErrnoException | undefined) {
+  return error?.code === "ENOENT"
+    ? "Install matrix-node on this computer and make it available on PATH."
+    : "The local matrix-node command could not finish.";
+}
+
+function runLifecycle(args: string[]): void {
+  // The native updater owns its health deadline and rollback. Let it finish
+  // without a second timer that could kill it during recovery.
+  const result = spawnSync("matrix-node", args, { stdio: "inherit", windowsHide: true });
+  if (result.error || result.status === null) {
+    console.error(nodeUnavailable(result.error));
+    process.exitCode = 6;
+    return;
+  }
+  process.exitCode = result.status;
+}
+
 function inspection(name: Inspection, description: string, prefix: readonly string[] = []) {
   return defineCommand({
     meta: { name, description },
@@ -20,10 +38,7 @@ function inspection(name: Inspection, description: string, prefix: readonly stri
         windowsHide: true,
       });
       if (result.error || result.status === null) {
-        const missing = (result.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
-        const message = missing
-          ? "Install matrix-node on this computer and make it available on PATH."
-          : "The local matrix-node command could not finish.";
+        const message = nodeUnavailable(result.error);
         console.error(args.json ? formatCliError("node_unavailable", message) : message);
         process.exitCode = 6;
         return;
@@ -37,11 +52,41 @@ function inspection(name: Inspection, description: string, prefix: readonly stri
 }
 
 export const nodeCommand = defineCommand({
-  meta: { name: "node", description: "Inspect the Matrix compute node on this computer" },
+  meta: { name: "node", description: "Manage the Matrix compute node on this computer" },
   subCommands: {
     status: inspection("status", "Show whether this computer is paired"),
     health: inspection("health", "Check readiness and show how to fix failed checks"),
     capacity: inspection("capacity", "Show this computer's CPU, memory, disk and power headroom"),
+    update: defineCommand({
+      meta: { name: "update", description: "Install the newest signed node release with automatic rollback" },
+      args: {
+        channel: { type: "string", description: "Release channel (stable or preview)" },
+        wait: { type: "string", description: "Seconds to wait for the updated node to become healthy" },
+      },
+      run({ args }) {
+        const native = ["update"];
+        if (args.channel !== undefined) native.push("--channel", args.channel);
+        if (args.wait !== undefined) native.push("--wait", args.wait);
+        runLifecycle(native);
+      },
+    }),
+    rollback: defineCommand({
+      meta: { name: "rollback", description: "Restore the node version that ran before the last update" },
+      run: () => runLifecycle(["rollback"]),
+    }),
+    disconnect: defineCommand({
+      meta: { name: "disconnect", description: "Disconnect this node and revoke its pairing" },
+      args: {
+        yes: { type: "boolean", description: "Confirm disconnection" },
+        local: { type: "boolean", description: "Clear local pairing while offline" },
+      },
+      run({ args }) {
+        const native = ["disconnect"];
+        if (args.yes) native.push("--yes");
+        if (args.local) native.push("--local");
+        runLifecycle(native);
+      },
+    }),
     tailscale: defineCommand({
       meta: { name: "tailscale", description: "Inspect this node's Tailscale connection" },
       subCommands: {

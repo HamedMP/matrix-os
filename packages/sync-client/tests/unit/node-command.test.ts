@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defineCommand, runCommand } from "citty";
@@ -65,4 +65,21 @@ echo '${JSON.stringify(report)}'
   await runCommand(cli, { rawArgs: ["node", "tailscale", "status", "--json"] });
   expect(output).toHaveBeenCalledWith(JSON.stringify(report) + "\n");
   expect(process.exitCode ?? 0).toBe(0);
+});
+
+it.each([
+  { args: ["update", "--channel", "preview", "--wait", "600"], expected: ["update", "--channel", "preview", "--wait", "600"], exit: 0 },
+  { args: ["rollback"], expected: ["rollback"], exit: 7 },
+  { args: ["disconnect", "--local"], expected: ["disconnect", "--local"], exit: 2 },
+  { args: ["disconnect", "--yes", "--local"], expected: ["disconnect", "--yes", "--local"], exit: 0 },
+])("forwards the installed node's lifecycle options and exit status", async ({ args, expected, exit }) => {
+  const receipt = join(directory, "arguments");
+  vi.stubEnv("MATRIX_NODE_TEST_RECEIPT", receipt);
+  await writeFile(join(directory, "matrix-node"), `#!/bin/sh
+printf '%s\n' "$@" > "$MATRIX_NODE_TEST_RECEIPT"
+exit ${exit}
+`, { mode: 0o755 });
+  await runCommand(cli, { rawArgs: ["node", ...args] });
+  expect((await readFile(receipt, "utf8")).trimEnd().split("\n")).toEqual(expected);
+  expect(process.exitCode ?? 0).toBe(exit);
 });
