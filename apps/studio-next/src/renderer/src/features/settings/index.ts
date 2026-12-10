@@ -29,5 +29,12 @@ export default defineFeature({
     { id: "settings.cli", title: "Settings · CLI", group: "Settings", run: () => openSettings("cli") },
     { id: "settings.mcp", title: "Settings · MCP & connectors", group: "Settings", run: () => openSettings("mcp") },
     { id: "settings.task-sources", title: "Settings · Task sources", group: "Settings", run: () => openSettings("task-sources") },
+    { id: "settings.notifications", title: "Settings · Notifications", group: "Settings", run: () => openSettings("notifications") },
+    { id: "settings.voice", title: "Settings · Voice", group: "Settings", run: () => openSettings("voice") },
+    { id: "settings.browser", title: "Settings · Browser", group: "Settings", run: () => openSettings("browser") },
+    { id: "settings.git", title: "Settings · Git & source control", group: "Settings", run: () => openSettings("git") },
+    { id: "settings.orchestration", title: "Settings · Orchestration", group: "Settings", run: () => openSettings("orchestration") },
+    { id: "settings.watches", title: "Settings · Watches and hooks", group: "Settings", run: () => openSettings("orchestration", "watches") },
+    { id: "settings.import-chats", title: "Settings · Import chats", group: "Settings", run: () => openSettings("import-chats") },
   ],
 });

@@ -9,14 +9,23 @@ import { ShortcutsPage } from "./pages/Shortcuts";
 import { CliPage } from "./pages/Cli";
 import { McpPage } from "./pages/Mcp";
 import { TerminalPage } from "./pages/Terminal";
+import { BrowserPage } from "./pages/Browser";
+import { GitPage } from "./pages/Git";
+import { ImportChatsPage } from "./pages/ImportChats";
+import { NotificationsPage } from "./pages/Notifications";
+import { OrchestrationPage, WatchesHooksPage } from "./pages/Orchestration";
+import { TaskSourcesPage } from "./pages/TaskSources";
+import { VoicePage } from "./pages/Voice";
 import { AccountPage } from "./pages/Account";
 import { BillingPage } from "./pages/Billing";
+import { IdentityPage } from "./pages/Identity";
 import { OrganizationPage } from "./pages/Organization";
 import { SystemPage } from "./pages/System";
-import { IdentityPage } from "./pages/Identity";
 
 /** Pages Figma draws on a 1000px column (3g.2 AI usage); the rest use 720px. */
 const WIDE: ReadonlySet<PageId> = new Set(["ai-usage"]);
+/** Sub-pages with their own breadcrumb segment ("Orchestration / Watches and hooks", 94.4). */
+const SUB_LABELS: Readonly<Record<string, string>> = { "orchestration/watches": "Watches and hooks" };
 import { AccountPoolPage } from "./pages/AccountPool";
 import { AccountsPage } from "./pages/Accounts";
 import { AgentsProvidersPage } from "./pages/AgentsProviders";
@@ -58,7 +67,10 @@ export function SettingsHome() {
           <span className="text-text-muted">Settings</span>
           <span aria-hidden className="text-text-faint">/</span>
           {harness ? (
-            <button type="button" onClick={() => open(pageId)} className="rounded-sm font-medium text-text-primary hover:underline">{page.label}</button>
+            <>
+              <button type="button" onClick={() => open(pageId)} className="rounded-sm font-medium text-text-primary hover:underline">{page.label}</button>
+              {SUB_LABELS[`${pageId}/${harness}`] ? <><span aria-hidden className="text-text-faint">/</span><span aria-current="page" className="truncate font-medium text-text-primary">{SUB_LABELS[`${pageId}/${harness}`]}</span></> : null}
+            </>
           ) : (
             <span aria-current="page" className="truncate font-medium text-text-primary">{page.label}</span>
           )}
@@ -92,6 +104,20 @@ function PageBody({ page, harness }: { page: NavPage; harness: string | null }) 
       return <McpPage />;
     case "terminal":
       return <TerminalPage />;
+    case "notifications":
+      return <NotificationsPage />;
+    case "voice":
+      return <VoicePage />;
+    case "browser":
+      return <BrowserPage />;
+    case "git":
+      return <GitPage />;
+    case "task-sources":
+      return <TaskSourcesPage />;
+    case "import-chats":
+      return <ImportChatsPage />;
+    case "orchestration":
+      return harness === "watches" ? <WatchesHooksPage /> : <OrchestrationPage />;
     case "account":
       return <AccountPage />;
     case "billing":

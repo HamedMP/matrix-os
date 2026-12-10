@@ -35,11 +35,11 @@ export class SettingsRequestError extends Error {
 
 const ErrorBody = z.object({ error: z.union([z.string().max(80), z.object({ code: z.string().max(80) }).passthrough()]) }).passthrough();
 
-async function request<T>(path: string, schema: z.ZodType<T>, init: { method?: string; body?: unknown; timeoutMs?: number } = {}): Promise<T> {
+export async function request<T>(path: string, schema: z.ZodType<T>, init: { method?: string; body?: unknown; timeoutMs?: number; headers?: Record<string, string> } = {}): Promise<T> {
   const token = await currentBearer();
   const response = await fetch(path, {
     method: init.method ?? "GET",
-    headers: { authorization: `Bearer ${token}`, ...(init.body !== undefined ? { "content-type": "application/json" } : {}) },
+    headers: { ...init.headers, authorization: `Bearer ${token}`, ...(init.body !== undefined ? { "content-type": "application/json" } : {}) },
     ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
     signal: AbortSignal.timeout(init.timeoutMs ?? 15_000),
   });
