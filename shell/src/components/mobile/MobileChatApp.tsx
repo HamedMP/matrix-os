@@ -78,6 +78,7 @@ export function MobileChatApp({ visible, onOpenSharedApp }: {
       navigationUpdatedAt={chat.navigationUpdatedAt}
       onSubmitApproval={chat.submitApproval}
       onRetryTurn={chat.retryTurn}
+      browserRetry={chat.browserRetry}
       browserPermissions={chat.browserPermissions}
       onSubmitInput={chat.submitInput}
       providerSelection={chat.providerSelection}
