@@ -353,6 +353,6 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
 
   // An interrupted hatch holds this draft: fields lock and the only action is to finish (or Start over later).
   const claimed = Boolean(draft?.hatchRequestId);
-  return { ready: draft !== null, payload, work, step, error, hatching, resumed, claimed, hasConflict, update, go, hatch, startOver,
+  return { ready: draft !== null, templateId: draft?.templateId, payload, work, step, error, hatching, resumed, claimed, hasConflict, update, go, hatch, startOver,
     retryStart, resolveConflict, resumeChoices, resumeDraft: (choice: HatchDraft) => adopt(choice, true), discardChoice };
 }

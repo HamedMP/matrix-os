@@ -110,12 +110,13 @@ export function HatchFlow({ client, onHatched, onCancel, templateId, templates =
   const rabbits = useReportsToRabbits(client);
   const [egg, setEgg] = useState<HatchCommitResponse | null>(null);
   const index = HATCH_STEPS.indexOf(hatch.step);
+  const activeTemplate = templates.find((template) => template.templateId === hatch.templateId);
   const shortcuts = [
     { id: "support-replies", label: "Support replies" },
     { id: "recruiter", label: "Recruiter" },
     { id: "ci-failure-triage", label: "CI medic" },
   ].filter(({ id }) => templates.some((template) => template.templateId === id));
-  const templateShortcuts = !templateId && onPickTemplate && shortcuts.length > 0 ? (
+  const templateShortcuts = !hatch.templateId && onPickTemplate && shortcuts.length > 0 ? (
     <div className="matrix-hatch-template-shortcuts">
       <span>or start from a template</span>
       {shortcuts.map(({ id, label }) => (
@@ -158,6 +159,11 @@ export function HatchFlow({ client, onHatched, onCancel, templateId, templates =
         <div className="matrix-hatch-main">
           <DraftNotice claimed={hatch.claimed} resumed={hatch.resumed} hatching={hatch.hatching}
             onFinish={() => void commit()} onStartOver={() => void hatch.startOver()} />
+          {hatch.step === "purpose" && hatch.templateId ? (
+            <section className="matrix-hatch-step" aria-label="First-task preview">
+              <p className="matrix-rabbit-caption">First-task preview is unavailable on this computer.</p>
+            </section>
+          ) : null}
           <fieldset className="matrix-hatch-fields" disabled={!hatch.ready || hatch.hatching || hatch.claimed || hatch.hasConflict}>
             <StepBody hatch={hatch} rabbits={rabbits} templateShortcuts={templateShortcuts} />
           </fieldset>
@@ -193,7 +199,7 @@ export function HatchFlow({ client, onHatched, onCancel, templateId, templates =
               : <button type="button" className="matrix-rabbits-primary" onClick={next} disabled={!hatch.ready || hatch.claimed || hatch.hasConflict || workBlocksNext}>Next</button>}
           </footer>
         </div>
-        <LivePreviewCard payload={hatch.payload} stepLabel={STEP_LABEL[hatch.step]} />
+        <LivePreviewCard payload={hatch.payload} stepLabel={STEP_LABEL[hatch.step]} template={activeTemplate} />
       </div>
       {egg || hatch.hatching ? <EggAnimation onDone={finish} reducedMotion={prefersReducedMotion()} pending={!egg} /> : null}
     </div>

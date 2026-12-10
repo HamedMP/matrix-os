@@ -151,6 +151,11 @@ describe("Studio Rabbit navigation", () => {
     expect(update).toHaveBeenCalledWith(existing.draftId, { baseRevision: 1, payload: { purpose: "My own purpose" } });
     expect(create).toHaveBeenCalledWith({ clientRequestId: expect.any(String), source: "template", templateId });
     expect(discard).not.toHaveBeenCalled();
+    const preview = within(screen.getByRole("complementary", { name: "Preview" }));
+    expect(preview.getByText("Draft from Support replies")).toBeTruthy();
+    expect(preview.getByText("New message")).toBeTruthy();
+    expect(preview.getByText("Off")).toBeTruthy();
+    expect(screen.getByText("First-task preview is unavailable on this computer.")).toBeTruthy();
   });
 
   it("finds rabbits in the sidebar and opens the template catalog from the gallery", async () => {
