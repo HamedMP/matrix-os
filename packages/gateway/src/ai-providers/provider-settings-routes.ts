@@ -289,11 +289,13 @@ export function createProviderSettingsRoutes(options: ProviderSettingsRouteOptio
     try {
       const ownerMetadata = options.canReadNativeAccountMetadata?.(context) === true;
       const includeDailyCreditSpend = daily.data === "true" && ownerMetadata;
-      const read = (signal?: AbortSignal) => options.store.getSnapshot({ ...(signal ? {signal} : {}), ...(includeDailyCreditSpend ? { includeDailyCreditSpend } : {}), refresh: refresh.data === "true", ...(ownerMetadata ? { includeNativeAccountMetadata: true, recoverNativeConnection: true,
-        ...(allowanceWindows.data === "true" ? { backgroundNativeAccountUsage: true } : {}) } : {}) });
       const ownerPreference = options.canAccessUpstreamPreference?.(context) === true;
       const includeHarnessDiscovery = harnessDiscovery.data === "true" && await options.harnessDiscoveryEnabled?.() === true;
       const canSetPath = includeHarnessDiscovery && options.canEditHarnessPaths?.(context) === true;
+      const read = (signal?: AbortSignal) => options.store.getSnapshot({ ...(signal ? {signal} : {}), ...(includeDailyCreditSpend ? { includeDailyCreditSpend } : {}),
+        ...(includeHarnessDiscovery && ownerMetadata ? { includeDisabledOpenCodeDiscovery: true } : {}), refresh: refresh.data === "true",
+        ...(ownerMetadata ? { includeNativeAccountMetadata: true, recoverNativeConnection: true,
+          ...(allowanceWindows.data === "true" ? { backgroundNativeAccountUsage: true } : {}) } : {}) });
       const project = (snapshot: ProviderSettingsSnapshot) => {
         if (options.canReadNativeAccountMetadata && !ownerMetadata) {
           snapshot.accessSources = snapshot.accessSources.map(source => source.id === "owner_openai_profile" || source.id === "owner_claude_profile"

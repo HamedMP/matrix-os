@@ -9,6 +9,29 @@ import {
 describe("generic harness model catalog", () => {
   afterEach(() => vi.unstubAllEnvs());
 
+  it("keeps passive OpenCode discovery off even after an explicit listing populated the cache", async () => {
+    let disabled = true;
+    const run = vi.fn(async (command: string) => ({
+      stdout: command === "opencode" ? "opencode/big-pickle\n" : "provider model\nlocal example\n", stderr: "",
+    }));
+    const reader = createGenericHarnessModelCatalogReader({ homePath: "/missing-test-home",
+      enabledHarnesses: ["pi", "opencode"], run, openCodeDisabled: async () => disabled });
+    const readOpenCode = () => run.mock.calls.filter(([command]) => command === "opencode");
+
+    const passive = await reader.getCatalog({ refresh: true });
+    expect(passive.accessSources.map(source => source.harness)).toEqual(["pi"]);
+    expect(readOpenCode()).toHaveLength(0);
+
+    const explicit = await reader.getCatalog({ includeDisabledOpenCodeDiscovery: true });
+    expect(explicit.accessSources.some(source => source.harness === "opencode")).toBe(true);
+    expect(readOpenCode()).toHaveLength(1);
+
+    expect((await reader.getCatalog()).accessSources.map(source => source.harness)).toEqual(["pi"]);
+    expect(readOpenCode()).toHaveLength(1);
+    disabled = false;
+    expect((await reader.getCatalog()).accessSources.some(source => source.harness === "opencode")).toBe(true);
+  });
+
   it("serves the last listing after idle while ordinary and forced reads share one refresh", async () => {
     let time = Date.UTC(2026, 11, 9);
     const listed = Promise.withResolvers<void>();
@@ -66,7 +89,7 @@ describe("generic harness model catalog", () => {
         : { stdout: "provider model\nlocal example\n", stderr: "" });
       const reader = createGenericHarnessModelCatalogReader({ homePath: "/missing-test-home", enabledHarnesses: ["pi", "opencode"], run });
       const first = reader.getCatalog();
-      expect(run).toHaveBeenCalledWith("opencode", ["models"], expect.objectContaining({ timeoutMs: 90_000 }));
+      await vi.waitFor(() => expect(run).toHaveBeenCalledWith("opencode", ["models"], expect.objectContaining({ timeoutMs: 90_000 })));
       await vi.advanceTimersByTimeAsync(5_000);
       expect(await first).toMatchObject({ failures: ["opencode"], providers: [{ id: "local" }] });
 
