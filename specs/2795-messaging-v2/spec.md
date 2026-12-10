@@ -356,7 +356,8 @@ Every frame in section 61 (`3142:108007`) and section 62 (`3142:108011`) is list
 | Methods | Path |
 |---|---|
 | `GET` | `/api/messaging/overview` |
-| `GET`, `DELETE` | `/api/slack/workspaces/:teamId` |
+| `GET` | `/api/slack/workspaces/:teamId` |
+| `DELETE` | `/api/slack/workspaces/:teamId/disconnect` (requires the generation from the workspace GET) |
 | `GET`, `PUT` | `/api/slack/workspaces/:teamId/routes` |
 | `GET` | `/api/slack/workspaces/:teamId/summary` |
 | `GET` | `/api/slack/workspaces/:teamId/channels` |

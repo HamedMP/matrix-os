@@ -3,8 +3,8 @@ import { runPlatformMigration } from "../migration-runner.js";
 
 // Keep generations monotonic and refresh this fingerprint when the DDL below changes.
 const SLACK_SCHEMA_REVISION = {
-  generation: 3,
-  fingerprint: "6aa05c3d118463085612c28dbc5ba472fba1ae34c0cbf1706d1ba06bf85f167d",
+  generation: 4,
+  fingerprint: "57ddedc0031d04290bcb786ce1a628f8d43d62d7f93c5beece6303fa79fae5f8",
 } as const;
 
 export interface SlackDatabase {
@@ -41,6 +41,15 @@ export async function bootstrapSlackDatabase(db: Kysely<SlackDatabase>): Promise
       FOREIGN KEY (app_id,team_id) REFERENCES slack_installations(app_id,team_id)
     )`.execute(trx);
     await sql`ALTER TABLE slack_link_challenges ADD COLUMN IF NOT EXISTS installation_generation INTEGER`.execute(trx);
+    // Older issuers omit this column while holding the installation row lock.
+    await sql`CREATE OR REPLACE FUNCTION slack_bind_new_link_challenge() RETURNS trigger LANGUAGE plpgsql AS $body$
+      BEGIN
+        SELECT generation INTO STRICT NEW.installation_generation FROM slack_installations
+          WHERE app_id = NEW.app_id AND team_id = NEW.team_id AND state = 'active' FOR UPDATE;
+        RETURN NEW;
+      END; $body$`.execute(trx);
+    await sql`CREATE OR REPLACE TRIGGER slack_bind_new_link_challenge BEFORE INSERT ON slack_link_challenges
+      FOR EACH ROW WHEN (NEW.installation_generation IS NULL) EXECUTE FUNCTION slack_bind_new_link_challenge()`.execute(trx);
     // Older completion handlers check consumed_at under the same installation lock.
     await sql`UPDATE slack_link_challenges SET consumed_at = now()
       WHERE installation_generation IS NULL AND consumed_at IS NULL`.execute(trx);

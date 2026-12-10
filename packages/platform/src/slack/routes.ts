@@ -157,6 +157,12 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
   app.delete("/api/slack/workspaces/:teamId", limit, async (c) => {
     const installed = await adminInstallation(c);
     if (installed instanceof Response) return installed;
+    return fail(c, "Use the current workspace installation", 422);
+  });
+  // Older servers have no handler for this operation. They cannot interpret a guarded request as an unconditional removal.
+  app.delete("/api/slack/workspaces/:teamId/disconnect", limit, async (c) => {
+    const installed = await adminInstallation(c);
+    if (installed instanceof Response) return installed;
     const snapshot = await parse(c, z.object({ generation: z.number().int().positive() }).strict());
     if (!snapshot) return fail(c, "Invalid request", 422);
     try {

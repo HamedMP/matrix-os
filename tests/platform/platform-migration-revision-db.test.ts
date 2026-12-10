@@ -275,14 +275,14 @@ describe("Slack migration revision ownership", () => {
       expect(end).toBeGreaterThan(0);
       const fingerprint = createHash("sha256").update(parts[1]!.slice(0, end)).digest("hex");
       expect((await sql`SELECT scope, generation, fingerprint FROM platform_schema_revisions ORDER BY scope`.execute(db)).rows)
-        .toEqual([{ scope: "core", ...core }, { scope: "slack", generation: 3, fingerprint }]);
+        .toEqual([{ scope: "core", ...core }, { scope: "slack", generation: 4, fingerprint }]);
       const initialDdl = slackDdl;
       expect(initialDdl).toBeGreaterThan(0);
-      await sql`UPDATE platform_schema_revisions SET generation = 4, fingerprint = 'retained-newer-slack' WHERE scope = 'slack'`.execute(db);
+      await sql`UPDATE platform_schema_revisions SET generation = 5, fingerprint = 'retained-newer-slack' WHERE scope = 'slack'`.execute(db);
       await bootstrapSlackDatabase(db);
       expect(slackDdl).toBe(initialDdl);
       expect((await sql`SELECT scope, generation, fingerprint FROM platform_schema_revisions ORDER BY scope`.execute(db)).rows)
-        .toEqual([{ scope: "core", ...core }, { scope: "slack", generation: 4, fingerprint: "retained-newer-slack" }]);
+        .toEqual([{ scope: "core", ...core }, { scope: "slack", generation: 5, fingerprint: "retained-newer-slack" }]);
     } finally { await db.destroy(); }
   });
 
