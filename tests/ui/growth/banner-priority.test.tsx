@@ -2,6 +2,7 @@
 import React from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createMatrixClient } from "@matrix-os/client";
 import type { CreditState, MilestoneEvent } from "@matrix-os/contracts/growth";
 import { ShellBannerOutlet, studioCommands } from "@matrix-os/ui/studio";
 import { registerGrowthStudioSurfaces } from "../../../packages/ui/src/growth/studio-registrations.js";
@@ -21,14 +22,19 @@ let unregister: () => void;
 
 function mountOwner(state: CreditState, firstRun: boolean, activation: MilestoneEvent | null = null) {
   let visible = firstRun;
-  fetchFixture.mockImplementation(async (input) => {
+  fetchFixture.mockImplementation(async (input, init) => {
     switch (String(input)) {
       case "/api/growth/celebration": return Response.json({ celebration: activation });
       case "/api/growth/celebration/ack": return new Response(null, {status:204});
-      case "/api/agent-runs/run-demo/share": return Response.json({
-        runRef: "run-demo", snapshot: {title:"Finished task", harness:"opencode", outcome:"completed", durationSeconds:60,
-          steps:["Finished the example"], removals:{path:0,repository:0,name:0,email:0,token:0,host:0,ip:0}},
-      });
+      case "/api/v1/growth.runShares.preview":
+        if (init?.method !== "POST" || init.body !== JSON.stringify({ runRef: "run-demo" })) {
+          return Response.json({ ok: false, error: { code: "invalid_request" } }, { status: 400 });
+        }
+        return Response.json({ ok: true, result: {
+          runRef: "run-demo", reviewId: "00000000-0000-4000-8000-000000000001",
+          snapshot: {title:"Finished task", harness:"opencode", outcome:"completed", durationSeconds:60,
+            steps:["Finished the example"], removals:{path:0,repository:0,name:0,email:0,token:0,host:0,ip:0}},
+        } });
       case "/api/growth/credit-state": return Response.json(state);
       case "/api/growth/first-run":
         return Response.json(visible ? { visible: true } : { visible: false, reason: "dismissed" });
@@ -37,7 +43,8 @@ function mountOwner(state: CreditState, firstRun: boolean, activation: Milestone
       default: return new Response(null, {status:404});
     }
   });
-  unregister = registerGrowthStudioSurfaces();
+  const sdk = createMatrixClient({ gatewayUrl: "", platformUrl: "", auth: { kind: "session" }, fetch: fetchFixture });
+  unregister = registerGrowthStudioSurfaces(undefined, sdk.growth.runShares);
   return render(<ShellBannerOutlet isFlagOn={flag => flag === "studio_v2_growth"} />);
 }
 
