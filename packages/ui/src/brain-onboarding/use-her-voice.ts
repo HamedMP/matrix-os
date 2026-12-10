@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useActiveTalkController } from "../voice/use-talk-host.js";
 import { talkStore, useTalk } from "../voice/talk-store.js";
 import { talkPhaseLabel } from "../voice/talk-model.js";
@@ -16,6 +16,7 @@ export function useHerVoice(client: Pick<OnboardingClient, "voice">, refresh: ()
   const controller = useActiveTalkController();
   const [briefId, setBriefId] = useState<string | null>(null);
   const [interviewOwner] = useState(() => Symbol("Her interview"));
+  const lifetime = useRef<AbortController | null>(null);
   const open = useTalk((state) => state.open);
   const owned = useTalk((state) => state.interviewOwner === interviewOwner);
   const phase = useTalk((state) => state.interviewOwner === interviewOwner ? state.phase : "idle");
@@ -41,14 +42,26 @@ export function useHerVoice(client: Pick<OnboardingClient, "voice">, refresh: ()
     return () => clearInterval(timer);
   }, [talking, refresh]);
 
-  const start = useCallback(async () => {
-    if (!controller || !briefId || talkStore.getState().open) return;
-    await controller.start(undefined, undefined, { interview: { briefId, rendererOwner: interviewOwner } });
-  }, [controller, briefId, interviewOwner]);
   const stop = useCallback(async () => {
     if (talkStore.getState().interviewOwner === interviewOwner) await controller?.stop();
   }, [controller, interviewOwner]);
-  useEffect(() => () => { void stop(); }, [stop]);
+  useEffect(() => {
+    const active = new AbortController();
+    lifetime.current = active;
+    return () => { active.abort(); void stop(); };
+  }, [client, stop]);
+
+  const start = useCallback(async () => {
+    const active = lifetime.current?.signal;
+    if (!controller || !briefId || !active || active.aborted) return;
+    const current = talkStore.getState();
+    if (current.open) {
+      if (current.interviewOwner !== interviewOwner || (current.phase !== "ended" && current.phase !== "error")) return;
+      await stop();
+    }
+    if (active.aborted || talkStore.getState().open) return;
+    await controller.start(undefined, undefined, { interview: { briefId, rendererOwner: interviewOwner } });
+  }, [controller, briefId, interviewOwner, stop]);
 
   return {
     available: Boolean(controller && briefId && (!open || owned)),

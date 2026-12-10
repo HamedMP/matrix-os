@@ -76,7 +76,7 @@ it("protects a buffered spoken answer when a previous answer already produced No
   expect(onDone).not.toHaveBeenCalled();
 });
 
-it("keeps ordinary Talk out of Her and leaves it open when Her stops", async () => {
+function setupVoiceHost() {
   const client = { voice: vi.fn(async () => ({ available: true, briefId: "her-onboarding" })) };
   const socket: VoiceSocketLike = { readyState: 1, send: vi.fn(), close: vi.fn(), onopen: null, onmessage: null, onclose: null, onerror: null };
   const transport: VoiceTransport = {
@@ -87,7 +87,12 @@ it("keeps ordinary Talk out of Her and leaves it open when Her stops", async () 
     endSession: vi.fn(async () => undefined),
   };
   const refresh = vi.fn(async () => undefined);
-  const { result } = renderHook(() => ({ controller: useTalkHost({ transport, surface: "electron_studio" }), voice: useHerVoice(client, refresh) }));
+  const hook = renderHook(() => ({ controller: useTalkHost({ transport, surface: "electron_studio" }), voice: useHerVoice(client, refresh) }));
+  return { ...hook, socket, transport };
+}
+
+it("keeps ordinary Talk out of Her and leaves it open when Her stops", async () => {
+  const { result, socket, transport } = setupVoiceHost();
   await waitFor(() => expect(result.current.voice.available).toBe(true));
   await act(async () => {
     await result.current.controller.start();
@@ -107,4 +112,23 @@ it("keeps ordinary Talk out of Her and leaves it open when Her stops", async () 
   await act(() => result.current.voice.start());
   expect(result.current.voice.talking).toBe(true);
   expect(transport.createSession).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "interview", briefId: "her-onboarding" }), expect.any(AbortSignal));
+});
+
+
+it.each(["error", "ended"] as const)("restarts the same Her interview after its own %s state", async (terminal) => {
+  const { result, socket, transport } = setupVoiceHost();
+  if (terminal === "error") vi.mocked(transport.createSession).mockRejectedValueOnce(new Error("synthetic admission failure"));
+  await waitFor(() => expect(result.current.voice.available).toBe(true));
+  await act(() => result.current.voice.start());
+  if (terminal === "ended") {
+    act(() => socket.onmessage?.({ data: JSON.stringify({ type: "ended", epoch: 1, seq: 1, reason: "idle" }) }));
+  }
+  expect(result.current.voice).toMatchObject({ available: true, phase: terminal, talking: false });
+  expect(result.current.controller.isActive()).toBe(true);
+
+  await act(() => result.current.voice.start());
+
+  expect(transport.createSession).toHaveBeenCalledTimes(2);
+  expect(transport.createSession).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "interview", briefId: "her-onboarding" }), expect.any(AbortSignal));
+  expect(result.current.voice).toMatchObject({ available: true, phase: "connecting", talking: true });
 });
