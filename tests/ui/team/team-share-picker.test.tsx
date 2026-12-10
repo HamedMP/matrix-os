@@ -79,4 +79,13 @@ describe("Studio Team Share picker", () => {
     expect(await screen.findByText("Shared")).toBeTruthy();
     expect(onConfirm).toHaveBeenCalledTimes(2);
   });
+
+  it.each([["code/kiki", "~/code/kiki"], ["/home/user/kiki", "/home/user/kiki"], ["", "~"]])(
+    "shows the full display path for %s",
+    (path, display) => {
+      render(<TeamSharePicker organization={organization} resource={{ ...folder, path }} members={members}
+        ready onConfirm={vi.fn(async () => {})} />);
+      expect(screen.getByTitle(display).textContent).toBe(display);
+    },
+  );
 });

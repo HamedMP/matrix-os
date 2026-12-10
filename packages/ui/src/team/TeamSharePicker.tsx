@@ -145,7 +145,8 @@ function ShareChoice({ organization, resource, members, ready, onConfirm, onDism
 }
 
 function ShareFolderPath({ path }: { path: string }) {
-  const display = path.startsWith("~/") ? path : `~/${path}`;
+  const rooted = /^(?:~(?:[/\\]|$)|[/\\]|[a-z]:[/\\])/i.test(path);
+  const display = path === "" ? "~" : rooted ? path : `~/${path}`;
   return <p className="team-share-picker-path" title={display}>{display}</p>;
 }
 
