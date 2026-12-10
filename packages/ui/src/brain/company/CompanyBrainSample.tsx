@@ -1,24 +1,28 @@
 import { useState } from "react";
 import { Button } from "../../Button.js";
+import { StudioDialog } from "../../studio/shell/StudioDialog.js";
 import { CompanySampleAsk } from "./CompanySampleAsk.js";
 import { CompanySampleEndpoint } from "./CompanySampleEndpoint.js";
 import { pageNames, sampleConnectors, type CompanyPage, type SampleConnector } from "./sample-workspace.js";
 import "./company.css";
+
+type ConnectorDialog = { kind: "add" } | { kind: "details"; id: string };
 
 const available = ["Jira", "Figma", "Sentry", "Stripe", "Microsoft Teams", "Confluence"];
 const count = new Intl.NumberFormat("en");
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 2 });
 export function CompanyBrainSample({ page, onOpen }: { page: CompanyPage; onOpen(page: CompanyPage): void }) {
   const [tools, setTools] = useState(sampleConnectors);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
+  const [dialog, setDialog] = useState<ConnectorDialog | null>(null);
   const [notice, setNotice] = useState("");
   const [question, setQuestion] = useState("");
   const [faqNudged, setFaqNudged] = useState(false);
   const health = page === "company-health";
   const home = page === "company-home";
-  const unowned = tools.filter(tool => !tool.owner);
-  const paused = tools.find(tool => tool.status === "Paused");
+  const connected = tools.filter(tool => tool.status !== "Not reading");
+  const hasPending = connected.length < tools.length;
+  const unowned = connected.filter(tool => !tool.owner);
+  const paused = connected.find(tool => tool.status === "Paused");
   function reconnect(id: string) {
     setTools(rows => rows.map(tool => tool.id === id ? { ...tool, status: "Healthy", permissions: "Synced", errors: 0, freshness: "Just now" } : tool));
     setNotice("Sample connection restored.");
@@ -28,12 +32,20 @@ export function CompanyBrainSample({ page, onOpen }: { page: CompanyPage; onOpen
     setNotice("Jordan Lee now owns this sample connection.");
   }
   const openAsk = (value: string) => { setQuestion(value); onOpen("company-ask"); };
-  const current = tools.find(tool => tool.id === selected);
+  const current = dialog?.kind === "details" ? tools.find(tool => tool.id === dialog.id) : undefined;
+  const adding = dialog?.kind === "add";
+  const closeDialog = () => setDialog(null);
+  function addConnector(name: string) {
+    const tool: SampleConnector = { id: name.toLowerCase(), name, reads: "Awaiting consent", count: 0, freshness: "Never", status: "Not reading", permissions: "Awaiting consent", errors: 0, owner: null };
+    setTools(rows => [...rows, tool]);
+    closeDialog();
+    setNotice(`${name} added to the sample workspace. Awaiting consent.`);
+  }
   return <section className="mxc ph-no-capture" aria-label="Company Brain sample">
     <header className="mxc-top"><h1>{pageNames[page]}</h1><span>Northwind Labs · Sample workspace</span>
       <div>{(home || health || page === "company-sources") && <>
         {health && <Button tone="studio" size="sm" onClick={() => setNotice(paused ? paused.name + " needs to reconnect." : "All sample permission checks passed.")}>Run health check</Button>}
-        <Button tone="studio" size="sm" variant="secondary" onClick={() => setAdding(true)}>{health ? "Add connector" : "Connect a tool"}</Button>
+        <Button tone="studio" size="sm" variant="secondary" onClick={() => setDialog({ kind: "add" })}>{health ? "Add connector" : "Connect a tool"}</Button>
         {home && <Button tone="studio" size="sm" variant="primary" onClick={() => openAsk("")}>Ask</Button>}
       </>}{page === "company-ask" && <span className="mxc-pill">Only sources Jordan can open</span>}{page === "company-endpoint" && <span className="mxc-pill mxc-info">Read-only</span>}</div>
     </header>
@@ -42,24 +54,24 @@ export function CompanyBrainSample({ page, onOpen }: { page: CompanyPage; onOpen
       page === "company-endpoint" ? <CompanySampleEndpoint /> :
       <div className={home ? "mxc-body mxc-body--home" : "mxc-body"}><div className="mxc-content">
         {home && <div className="mxc-metrics">{[
-          ["Tools connected", tools.length, unowned.length === 1 ? "1 needs an owner" : unowned.length + " need an owner"],
-          ["Items indexed", compact.format(tools.reduce((n, tool) => n + tool.count, 0)), "+12k today"],
-          ["Fresh (under 1 h)", Math.round(100 * tools.filter(t => t.freshness === "Live" || t.freshness === "Just now" || t.freshness.endsWith("min ago")).length / tools.length) + "%", tools.filter(t => t.status === "Stale").length + " stale"],
+          ["Tools connected", connected.length, unowned.length === 1 ? "1 needs an owner" : unowned.length + " need an owner"],
+          ["Items indexed", compact.format(connected.reduce((n, tool) => n + tool.count, 0)), "+12k today"],
+          ["Fresh (under 1 h)", Math.round(100 * connected.filter(t => t.freshness === "Live" || t.freshness === "Just now" || t.freshness.endsWith("min ago")).length / connected.length) + "%", connected.filter(t => t.status === "Stale").length + " stale"],
           ["Questions this week", "842", "71% answered with sources"],
         ].map(([label, value, detail]) => <section key={label} className="mxc-card"><span>{label}</span><strong>{value}</strong>
             <small className={(label === "Tools connected" && unowned.length > 0) || label === "Fresh (under 1 h)" ? "mxc-pill mxc-warn" : undefined}>{detail}</small></section>)}</div>}
         {health && paused && <div className="mxc-alert"><div><strong>{paused.name} permission sync failed 2 h ago</strong><small>Reading is paused until permissions sync.</small></div>
           <Button tone="studio" size="sm" onClick={() => reconnect(paused.id)}>Reconnect</Button></div>}
-        {!health && <h2>Connected tools</h2>}
+        {!health && <h2>{hasPending ? "Tools and pending connections" : "Connected tools"}</h2>}
         <div className="mxc-table-wrap"><table><thead><tr>{(health
           ? ["Connector","Status","Last sync","Permissions","Items","Errors","Owner",""]
           : ["Tool","What Matrix reads","Items","Freshness","Owner"]).map((label, index) => <th key={index}>{label}</th>)}</tr></thead>
           <tbody>{tools.map(tool => <tr key={tool.id}>
-            <th scope="row"><button onClick={() => setSelected(tool.id)}><i className={"mxc-logo is-" + tool.id} />{tool.name}</button></th>
+            <th scope="row"><button type="button" onClick={() => setDialog({ kind: "details", id: tool.id })}><i className={"mxc-logo is-" + tool.id} />{tool.name}</button></th>
             {health ? <><td>{tool.status}</td><td>{tool.freshness}</td><td><span className={tool.permissions === "Synced" ? "mxc-pill" : "mxc-pill mxc-warn"}>{tool.permissions}</span></td>
               <td>{count.format(tool.count)}</td><td>{tool.errors}</td><td>{tool.owner ?? "No owner"}</td><td>
                 {tool.status === "Paused" && <Button tone="studio" size="sm" onClick={() => reconnect(tool.id)}>Reconnect</Button>}
-                {!tool.owner && <Button tone="studio" size="sm" onClick={() => assign(tool.id)}>Assign</Button>}</td></> :
+                {!tool.owner && tool.status !== "Not reading" && <Button tone="studio" size="sm" onClick={() => assign(tool.id)}>Assign</Button>}</td></> :
               <><td>{tool.reads}</td><td>{tool.count >= 100_000 ? compact.format(tool.count) : count.format(tool.count)}</td>
                 <td><span className={"mxc-pill " + (tool.status === "Stale" ? "mxc-warn" : tool.freshness === "Live" ? "" : "mxc-neutral")}>{tool.freshness}</span></td>
                 <td><span className="mxc-owner-initials" aria-hidden="true">{tool.owner?.split(" ").map(part => part[0]).join("") ?? "?"}</span>{tool.owner ?? "No owner"}</td></>}
@@ -73,11 +85,15 @@ export function CompanyBrainSample({ page, onOpen }: { page: CompanyPage; onOpen
         <section className="mxc-card" aria-label="Pricing FAQ"><p>“Pricing FAQ” is 41 days old</p><small>Owner · Theo Ruiz · asked about 18 times this week</small>
           <Button tone="studio" size="sm" variant="secondary" disabled={faqNudged} onClick={() => { setFaqNudged(true); setNotice("Sample nudge recorded for Theo Ruiz."); }}>{faqNudged ? "Nudged" : "Nudge owner"}</Button></section>
       </aside>}</div>}
-    {current && <section role="dialog" aria-label={current.name + " source details"} className="mxc-dialog mxc-card"><h2>{current.name}</h2><p>{current.reads}</p><p>Owner · {current.owner ?? "Unassigned"}</p><Button tone="studio" onClick={() => setSelected(null)}>Close</Button></section>}
-    {adding && <section role="dialog" aria-label="Add a sample connector" className="mxc-dialog mxc-card"><h2>Add a sample connector</h2>
-      {available.filter(name => !tools.some(t => t.name === name)).map(name => <Button tone="studio" key={name} onClick={() => {
-        const tool: SampleConnector = { id: name.toLowerCase(), name, reads: "Awaiting consent", count: 0, freshness: "Never", status: "Not reading", permissions: "Awaiting consent", errors: 0, owner: null };
-        setTools(rows => [...rows, tool]); setAdding(false); setNotice(name + " added to the sample workspace.");
-      }}>{name}</Button>)}<Button tone="studio" onClick={() => setAdding(false)}>Close</Button></section>}
+    <StudioDialog open={adding || Boolean(current)} onClose={closeDialog}
+      title={current ? `${current.name} source details` : "Add a sample connector"}
+      footer={<Button tone="studio" onClick={closeDialog}>Close</Button>}>
+      {current && <><p>{current.reads}</p><p>Owner · {current.owner ?? "Unassigned"}</p></>}
+      {adding && <div className="mxc-connector-options">
+        {available.filter(name => !tools.some(tool => tool.name === name)).map(name => (
+          <Button tone="studio" key={name} onClick={() => addConnector(name)}>{name}</Button>
+        ))}
+      </div>}
+    </StudioDialog>
   </section>;
 }

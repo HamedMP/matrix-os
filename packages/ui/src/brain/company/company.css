@@ -86,8 +86,7 @@
 .mxc-compose label { grid-column: 1 / -1; }
 .mxc-compose textarea { resize: vertical; font: inherit; width: 100%; background: transparent; color: inherit; border: 0; }
 .mxc-compose > button { grid-column: 2; border-radius: 50%; width: 28px; height: 28px; padding: 0; }
-.mxc-dialog { position: absolute; z-index: 1; inset: 56px 16px auto auto; max-width: 320px; }
-.mxc-dialog button { margin: 4px; }
+.mxc-connector-options { display: flex; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 800px) {
   .mxc-body--home, .mxc-body--ask { grid-template-columns: 1fr; overflow: auto; }
   .mxc-body--home .mxc-content, .mxc-body--ask .mxc-thread { overflow: visible; }
