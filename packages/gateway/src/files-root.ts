@@ -58,6 +58,12 @@ function extraExclusions(value: string | undefined): string[] {
 export function createFilesRootPolicy(options: { matrixHome: string; env: Readonly<Record<string, string | undefined>>; platform: NodeJS.Platform }): FilesRootPolicy {
   const { matrixHome, env, platform } = options;
   const configured = env.MATRIX_FILES_ROOT?.trim();
+  // Windows aliases (trailing dots/spaces, 8.3 short names, ':' streams) defeat the exclusion compare and Node's
+  // realpath doesn't canonicalise them; until it is done properly, Windows keeps Files in MATRIX_HOME (review P1).
+  if (configured && platform === "win32") {
+    console.error("[files-root] MATRIX_FILES_ROOT isn't supported on Windows yet; Files stays in the Matrix home");
+    return { root: matrixHome, stateHome: matrixHome, excluded: [], separate: false };
+  }
   const root = configured ? usableDirectory(configured) : null;
   if (configured && !root) console.error("[files-root] MATRIX_FILES_ROOT is not an absolute, existing folder; Files stays in the Matrix home");
   if (!root || resolve(root) === resolve(matrixHome)) return { root: matrixHome, stateHome: matrixHome, excluded: [], separate: false };

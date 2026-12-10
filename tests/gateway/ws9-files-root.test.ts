@@ -37,7 +37,11 @@ function routes(): Hono {
   return app;
 }
 const get = (app: Hono, route: string, params: Record<string, string>) => app.request(`${route}?${new URLSearchParams(params)}`);
-const post = (app: Hono, route: string, body: unknown) => app.request(route, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+// Real clients send Content-Length for a JSON body; the excluded answer only reads bodies that declare their size.
+const post = (app: Hono, route: string, body: unknown) => {
+  const json = JSON.stringify(body);
+  return app.request(route, { method: "POST", headers: { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(json)) }, body: json });
+};
 const names = async (response: Response) => ((await response.json()) as { entries: Array<{ name: string }> }).entries.map((entry) => entry.name).sort();
 
 beforeEach(seed);
@@ -61,6 +65,14 @@ describe("Files root policy", () => {
       expect(policy.excluded).toContain(join(home, path));
     }
     expect(policy.excluded).toContain(matrixHome);
+  });
+
+  // Review P1: Windows aliases (trailing dots/spaces, 8.3 short names, ':' streams) defeat a string compare, and
+  // Node's realpath doesn't canonicalise them. Until it is done properly, Windows keeps Files in MATRIX_HOME.
+  it("keeps MATRIX_HOME on Windows until its path aliases are canonicalised", () => {
+    const policy = createFilesRootPolicy({ matrixHome, env: { MATRIX_FILES_ROOT: home }, platform: "win32" });
+    expect(policy).toMatchObject({ root: matrixHome, separate: false });
+    expect(policy.excluded).toEqual([]);
   });
 
   it("refuses a relative or missing MATRIX_FILES_ROOT and keeps MATRIX_HOME", () => {
@@ -103,6 +115,23 @@ describe("Files routes on This computer's home", () => {
     expect(move.headers.get("x-files-excluded")).toBe("1");
     const missing = await get(app, "/api/files/stat", { path: "projects/nothing-here.md" });
     expect(missing.headers.get("x-files-excluded")).toBeNull();
+  });
+
+  // Review P2: a body with no Content-Length (chunked) is never buffered past the mutation limit for the check.
+  it("reads at most the mutation limit of a chunked body before the route's own limit answers", async () => {
+    const app = routes();
+    const chunk = new TextEncoder().encode(" ".repeat(64 * 1024));
+    let pulled = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulled >= 4 * 1024 * 1024) { controller.close(); return; }
+        pulled += chunk.length;
+        controller.enqueue(chunk);
+      },
+    });
+    const response = await app.request("/api/files/rename", { method: "POST", headers: { "Content-Type": "application/json" }, body, duplex: "half" } as RequestInit);
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(pulled).toBeLessThan(1024 * 1024);
   });
 
   it("never moves or copies anything into an excluded folder, and never moves or deletes one", async () => {

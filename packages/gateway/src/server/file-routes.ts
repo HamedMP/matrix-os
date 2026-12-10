@@ -121,8 +121,10 @@ const MAX_PATH_FIELD_ITEMS = 1_000;
 
 /** The path-like strings in a small JSON body (top level and `paths`/`items` arrays), for the D9 excluded answer. */
 async function jsonPathFields(request: Request, maxBytes: number): Promise<string[]> {
-  const declared = Number(request.headers.get("content-length") ?? "0");
-  if (declared > maxBytes) return [];
+  // Only a body that declares its size within the limit is read here (review P2): a chunked body is never buffered
+  // for this check. The route's own bodyLimit answers it, and its path checks still deny excluded paths.
+  const declared = Number(request.headers.get("content-length"));
+  if (!Number.isFinite(declared) || declared <= 0 || declared > maxBytes) return [];
   let text: string;
   try { text = await request.text(); } catch (error: unknown) {
     console.warn("[file-routes] body unreadable for the excluded check:", error instanceof Error ? error.name : "UnknownError");
