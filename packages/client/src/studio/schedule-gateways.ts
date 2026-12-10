@@ -50,7 +50,8 @@ export function createStudioTaskGateway(request: StudioRequest) {
     boardMembers: (slug: string, signal?: AbortSignal) => call(`/api/projects/${seg(slug)}/board/members`, {}, signal),
     listTasks: (slug: string, assignee: string, signal?: AbortSignal) =>
       call(`/api/projects/${seg(slug)}/tasks?${new URLSearchParams({ assignee })}`, {}, signal),
-    startTask: (slug: string, taskId: string, body: { kind: "chat"; worktree: "new"; clientRequestId: string }) =>
+    /** No `worktree`: the project's own worktree setting applies (WS-4 b1ba27cb0c). */
+    startTask: (slug: string, taskId: string, body: { kind: "chat"; worktree?: "new" | "existing" | "none"; clientRequestId: string }) =>
       call(`/api/projects/${seg(slug)}/tasks/${seg(taskId)}/start`, post(body), undefined, START_TIMEOUT_MS),
   };
 }
