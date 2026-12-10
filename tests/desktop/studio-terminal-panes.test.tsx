@@ -75,7 +75,7 @@ const api = { post: vi.fn(), get: vi.fn() };
 
 beforeEach(() => {
   paneActions.clear();
-  useStudioPaneTrees.setState({ trees: {}, order: [] });
+  useStudioPaneTrees.setState({ trees: {}, order: [], besideRequest: null });
   created = 1;
   create = vi.fn(async () => {
     created += 1;
@@ -110,6 +110,23 @@ describe("Studio terminal panes", () => {
     expect(terminals()[1]).toHaveAttribute("data-controls", "header");
     expect(terminals()[0]).toHaveAttribute("data-manager", "shared");
     expect(terminals()[1]).toHaveAttribute("data-manager", "own");
+  });
+
+  // Lead (L10.2): a terminal row's Open to the side shows that terminal beside the focused pane, starting nothing new;
+  // asked again it only focuses it; another tab's request leaves this tab alone.
+  it("Open to the side shows an existing terminal beside the focused pane", async () => {
+    render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
+    act(() => useStudioPaneTrees.getState().requestBeside("tab-1", session(7)));
+    await waitFor(() => expect(sessionsShown()).toEqual([ORIGIN, session(7)]));
+    expect(create).not.toHaveBeenCalled();
+    expect(focusedSession()).toBe(session(7));
+    expect(useStudioPaneTrees.getState().besideRequest).toBeNull();
+    await act$(session(7), { type: "focus", direction: "left" });
+    act(() => useStudioPaneTrees.getState().requestBeside("tab-1", session(7)));
+    await waitFor(() => expect(focusedSession()).toBe(session(7)));
+    expect(sessionsShown()).toEqual([ORIGIN, session(7)]);
+    act(() => useStudioPaneTrees.getState().requestBeside("tab-2", session(9)));
+    expect(sessionsShown()).toEqual([ORIGIN, session(7)]);
   });
 
   // Figma 19.5: right-click a pane opens its menu; Split right splits that pane like ⌘D.

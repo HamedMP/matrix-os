@@ -186,6 +186,20 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
     save(next);
   }, [latest, save]);
 
+  // L10.2 "Open to the side": the requested terminal joins this tab beside the focused pane, or is focused if it is here.
+  const besideRequest = useStudioPaneTrees((state) => state.besideRequest);
+  useEffect(() => {
+    if (!besideRequest || besideRequest.tabId !== tabId) return;
+    useStudioPaneTrees.getState().clearBeside();
+    const current = latest();
+    const already = leaves(current.root).find((leaf) => leaf.terminal === besideRequest.terminal);
+    if (already) { save({ ...current, focus: already.id, zoom: null }); return; }
+    const next = splitPane(current, current.focus, "right", besideRequest.terminal, newId);
+    if (!next) { setNotice("split-limit"); return; }
+    setNotice(null);
+    save(next);
+  }, [besideRequest, tabId, latest, save]);
+
   /** A pane's buttons and keys (split, focus, resize, zoom, close), on this tab's panes instead of the computer's. */
   const onPaneAction = useCallback((terminal: string, action: TerminalPaneAction) => {
     const current = latest();
