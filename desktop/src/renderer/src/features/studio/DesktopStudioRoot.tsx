@@ -54,7 +54,7 @@ import { useBrowserRunsBinding } from "../chat/use-browser-runs-binding";
 import { InStudioPaneContext } from "./studio-pane-context";
 import { desktopTabScope, desktopTabViews } from "./desktop-tab-views";
 import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
-import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, ensureMasterChatTabFirst, isNativeEmbedTab, isStudioPageTab, openNewStudioTerminal, openStudioChatTab, openStudioRow, runStudioShortcut, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
+import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, ensureMasterChatTabFirst, isNativeEmbedTab, isStudioPageTab, openNewStudioTerminal, openStudioChatTab, openStudioRow, resolveNewTerminalTarget, runStudioShortcut, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
 import { desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import { useDesktopStudioMaterial } from "../window/use-native-window-appearance";
 import { useScopedComputerProjects } from "../../lib/scoped-computer-projects";
@@ -517,7 +517,12 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // Figma L7.1 New… menu on the tab-strip +. No "Choose a folder…": Electron has no host folder picker for it yet.
   // 25.1 (fid-harness 859b2bb41e): New terminal opens the agent chooser in place on This computer and the connected
   // Matrix computer; elsewhere it stays a plain shell. ⌘T is Electron's New terminal, shown on the chooser's Shell row.
-  const terminalChooser = useDesktopTerminalChooser({ onManage: () => openSettingsSection("agents-providers"), shellShortcut: "Mod+T" });
+  const terminalChooser = useDesktopTerminalChooser({
+    target: resolveNewTerminalTarget(selection, activeTabEntry, computerId),
+    computerId,
+    onManage: () => openSettingsSection("agents-providers"),
+    shellShortcut: "Mod+T",
+  });
   // Item 7: This computer's and the bound Matrix computer's row "+" opens the chooser; the rest of New… sits under it.
   const rowTerminalChooser = useDesktopRowTerminalChooser({ onManage: () => openSettingsSection("agents-providers") });
   const newMenu = useNewMenuSections({

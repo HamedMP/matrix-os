@@ -8,10 +8,9 @@ import {
 } from "@matrix-os/ui/studio";
 import type { LocalTerminalAgent } from "../../../../shared/local-terminals";
 import { invoke } from "../../lib/operator";
-import { useTabs } from "../../stores/tabs";
 import { openAgentTerminal } from "../agents/open-agent-terminal";
 import { openLocalTerminalTab } from "../terminal/open-single-terminal-tab";
-import { resolveNewTerminalTarget, useStudioTarget } from "./studio-actions";
+import type { NewTerminalTarget } from "./studio-actions";
 
 /** The agents This computer's terminal can start (local-terminal:create's agent list). */
 const LOCAL_AGENTS: readonly LocalTerminalAgent[] = ["claude", "codex", "opencode", "pi"];
@@ -82,11 +81,12 @@ export function useDesktopRowTerminalChooser({ onManage }: { onManage(): void })
  * This computer uses local IPC and the connected Matrix computer uses its canonical binding. SSH keeps its existing
  * shell action while inventory is unavailable.
  */
-export function useDesktopTerminalChooser({ onManage, shellShortcut }: { onManage(): void; shellShortcut?: string }): (() => ReactNode) | undefined {
-  const selection = useStudioTarget((state) => state.selection);
-  const currentComputerId = useStudioTarget((state) => state.currentComputerId);
-  const activeTab = useTabs((state) => state.tabs.find((tab) => tab.id === state.activeTabId));
-  const target = resolveNewTerminalTarget(selection, activeTab, currentComputerId);
+export function useDesktopTerminalChooser({ target, computerId, onManage, shellShortcut }: {
+  target: NewTerminalTarget;
+  computerId: string;
+  onManage(): void;
+  shellShortcut?: string;
+}): (() => ReactNode) | undefined {
   const state = useComputerBinding();
   const onError = () => toast.error("Couldn't start that terminal.");
   if (target.kind === "local" && !target.machine) {
@@ -95,7 +95,7 @@ export function useDesktopTerminalChooser({ onManage, shellShortcut }: { onManag
   }
   if (target.kind !== "matrix" || state.status !== "bound") return undefined;
   const binding = state.binding;
-  if (selection !== "all" && binding.computerId !== selection) return undefined;
+  if (binding.computerId !== computerId) return undefined;
   return () => {
     const slot = binding.target.runtimeSlot;
     const source = hostedTerminalChooserSource({
