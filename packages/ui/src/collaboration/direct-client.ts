@@ -306,12 +306,15 @@ export function createCollaborationDirectClient(options: CollaborationDirectClie
 
   const renew = async (scopeId: string, current: Connected): Promise<Connected> => {
     const { signedTicket } = await issueTicket(scopeId, "direct_session", current.key);
+    const runtimeId = signedTicket.ticket.runtime.runtimeId;
+    if (runtimeId !== current.session.runtimeId) throw new CollaborationDirectError("invalid_response");
     const session = CollaborationDirectSessionSchema.safeParse(await homeJson(
       current.origin, `/api/collaboration/direct-sessions/${current.session.id}/renew`, `scope=${scopeId}`,
       { clientRequestId: randomId(), signedTicket },
-      current.session.runtimeId,
+      runtimeId,
     ));
-    if (!session.success || session.data.id !== current.session.id) throw new CollaborationDirectError("invalid_response");
+    if (!session.success || session.data.id !== current.session.id || session.data.scopeId !== scopeId
+      || session.data.runtimeId !== runtimeId) throw new CollaborationDirectError("invalid_response");
     return { ...current, session: session.data };
   };
 

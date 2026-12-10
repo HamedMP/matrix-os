@@ -11,16 +11,19 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useContext } from "react";
 
 const request = vi.fn();
+let liveClient: ReturnType<typeof createCollaborationDirectClient> | null = null;
 vi.mock("../../shell/src/lib/collaboration-organization", () => ({
-  useShellCollaborationApi: () => ({ direct: { request, requestScope: async (...args: unknown[]) => ({ body: await request(...args), runtimeId: "vps:0f9e8d7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f" }) } }),
+  useShellCollaborationApi: () => ({ direct: liveClient ?? { request, requestScope: async (...args: unknown[]) => ({ body: await request(...args), runtimeId: "vps:0f9e8d7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f" }) } }),
 }));
 
+import { createCollaborationDirectClient } from "../../packages/ui/src/collaboration/direct-client";
+import { fakeDirectWorld, organizationId, PLATFORM, runtimeId } from "../helpers/collaboration-direct-world";
 import { createStudioSharedReauthorize, parseStudioSharedPath, StudioSharedContext, studioSharedPath, studioSharedRef, StudioSharedSurface, type StudioSharedHost } from "@matrix-os/ui/studio";
 import { OrganizationStateProvider } from "../../shell/src/lib/collaboration-organization-state";
 import { useWindowManager } from "../../shell/src/hooks/useWindowManager";
 import { readShellSharedScope, WebStudioSharedProvider } from "../../shell/src/lib/studio-shared-host";
 
-afterEach(() => { cleanup(); request.mockReset(); });
+afterEach(() => { cleanup(); liveClient = null; request.mockReset(); });
 
 const SCOPE_ID = "6f1c2a4e-0b7d-4c1e-9a52-3e8f7d6c5b4a";
 const LOCATOR = { scopeId: SCOPE_ID, runtimeId: "vps:0f9e8d7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f", ownerId: "user_owner", kind: "chat" as const, authorityGeneration: 2 };
@@ -31,6 +34,62 @@ const SCOPE = {
 };
 
 describe("Web Studio shared-item host", () => {
+  it.each([
+    [LOCATOR.runtimeId, "This shared item isn't available"],
+    [runtimeId.replace("vps-", "vps:"), "Opening shared chats in Studio is coming"],
+  ])("restores a saved runtime %s only when it matches the signed session", async (savedRuntime, view) => {
+    const world = fakeDirectWorld();
+    world.home.generation = LOCATOR.authorityGeneration;
+    world.home.scope = { ...SCOPE, organizationId };
+    liveClient = createCollaborationDirectClient({ platformBaseUrl: PLATFORM, fetchImpl: world.fetchImpl,
+      clientOrigin: PLATFORM, now: world.now });
+    const tabRef = parseStudioSharedPath(studioSharedPath(studioSharedRef({ ...LOCATOR, runtimeId: savedRuntime })!)!)!;
+    render(
+      <OrganizationStateProvider value={{ status: "member", organizationId }}>
+        <WebStudioSharedProvider close={vi.fn()}><StudioSharedSurface tabId="w1" tabRef={tabRef} active /></WebStudioSharedProvider>
+      </OrganizationStateProvider>,
+    );
+    await screen.findByRole("region", { name: view });
+    expect(world.platform.tickets).toEqual([expect.objectContaining({ runtime: expect.objectContaining({ runtimeId }) })]);
+    expect(world.home.requests.some(({ url }) => url.endsWith(`/api/collaboration/scopes/${SCOPE_ID}`))).toBe(true);
+  });
+
+  it("keeps an in-flight scope response paired with its own runtime across a concurrent reconnect", async () => {
+    const world = fakeDirectWorld();
+    world.home.generation = LOCATOR.authorityGeneration;
+    world.home.scope = { ...SCOPE, organizationId };
+    const receiving = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    let firstRead = true;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const response = await world.fetchImpl(input, init);
+      if (firstRead && response.ok && String(input).endsWith(`/api/collaboration/scopes/${SCOPE_ID}`)) {
+        firstRead = false;
+        const text = response.text.bind(response);
+        vi.spyOn(response, "text").mockImplementation(async () => {
+          receiving.resolve();
+          await finish.promise;
+          return text();
+        });
+      }
+      return response;
+    };
+    const direct = createCollaborationDirectClient({ platformBaseUrl: PLATFORM, fetchImpl, clientOrigin: PLATFORM, now: world.now });
+    const read = readShellSharedScope({ direct });
+    const signal = new AbortController().signal;
+    const pending = read(SCOPE_ID, signal);
+    try {
+      await receiving.promise;
+      world.home.runtimeId = "owned-11111111";
+      world.home.generation++;
+      world.home.scope = { ...SCOPE, organizationId, authorityGeneration: String(world.home.generation) };
+      await expect(read(SCOPE_ID, signal)).resolves.toMatchObject({ runtimeId: world.home.runtimeId });
+    } finally {
+      finish.resolve();
+    }
+    await expect(pending).resolves.toMatchObject({ runtimeId });
+  });
+
   it("reads the exact scope route on the owner runtime, with the caller's signal", async () => {
     request.mockResolvedValue(SCOPE);
     const signal = new AbortController().signal;

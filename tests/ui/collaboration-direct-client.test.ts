@@ -188,6 +188,21 @@ describe("collaboration direct client", () => {
     expect(world.platform.tickets).toHaveLength(4);
   });
 
+  it("keeps the signed runtime on scope reads when a renewal replies with a different runtime", async () => {
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const response = await world.fetchImpl(input, init);
+      if (!String(input).includes("/renew?") || !response.ok) return response;
+      return Response.json({ ...await response.json(), runtimeId: "owned-11111111" });
+    };
+    const direct = client({ fetchImpl });
+    await expect(direct.requestScope(scopeId, "GET", `/api/collaboration/scopes/${scopeId}`)).resolves.toMatchObject({ runtimeId });
+    const first = world.home.requests.at(-1)!.headers.get("x-matrix-collaboration-session");
+    world.advance(245_000);
+    await expect(direct.requestScope(scopeId, "GET", `/api/collaboration/scopes/${scopeId}`)).resolves.toMatchObject({ runtimeId });
+    expect(world.home.requests.at(-1)!.headers.get("x-matrix-collaboration-session")).not.toBe(first);
+    expect(world.platform.tickets).toHaveLength(3);
+  });
+
   it("tells old clients to upgrade instead of retrying", async () => {
     world.home.protocolVersion = 3;
     const direct = client();
