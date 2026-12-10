@@ -47,6 +47,7 @@ it("places the directional edges inside their titled section and uses a separate
   expect(row.getByText("Ops → Engineer", { exact: true })).toHaveClass("font-mono");
   expect(row.getByText("wait-children", { exact: true }).closest(".font-mono")).toBeNull();
   expect(row.getByRole("button", { name: "Cancel wait for Ops on Engineer" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "The other waits remain active." }).closest("p")).toBeNull();
 });
 
 it("puts the unreachable computer last and shows its last confirmed contact age", () => {
