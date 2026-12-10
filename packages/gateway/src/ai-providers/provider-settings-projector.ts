@@ -9,6 +9,7 @@ import type { CodexNativeAccountMetadata } from "./codex-native-account-metadata
 import { projectHermesNativeRouteObservation } from "./hermes-native-route-observation.js";
 import { projectMissingCredentialAuth } from "./provider-missing-credential-auth.js";
 import { qualifyGeneratedNativeSource } from "./provider-generated-native-route.js";
+import { providerVendorName } from "./provider-vendor-name.js";
 import {
   ProviderSettingsSnapshotSchema,
   isEffectiveBedrockModel,
@@ -218,7 +219,7 @@ async function projectAccounts(input: {
     return {
       id: account.id,
       providerId: account.vendor,
-      displayName: account.accountLabel ?? stored?.displayName ?? `${account.vendor} account`,
+      displayName: account.accountLabel ?? stored?.displayName ?? `${providerVendorName(account.vendor)} account`,
       authMethod: account.authMethod === "provider_profile" ? "terminal"
         : account.authMethod === "oauth_pkce" ? "oauth"
           : account.authMethod === "api_key" ? "api_key" : stored!.authMethod,
@@ -365,17 +366,6 @@ function projectHarness(input: {
   };
 }
 
-/** Brand spelling for a model vendor id; unknown ids fall back to a capitalised id. */
-const MODEL_VENDOR_NAMES: Readonly<Record<string, string>> = {
-  alibaba: "Alibaba", amazon: "Amazon", anthropic: "Anthropic", cloudflare: "Cloudflare Workers AI", deepseek: "DeepSeek",
-  google: "Google", meta: "Meta", mistral: "Mistral", moonshotai: "Moonshot AI", openai: "OpenAI", opencode: "OpenCode",
-  openrouter: "OpenRouter", xai: "xAI", zai: "Z.ai",
-};
-
-function modelVendorName(id: string): string {
-  return MODEL_VENDOR_NAMES[id] ?? id.slice(0, 1).toUpperCase() + id.slice(1);
-}
-
 export async function projectProviderSettings(input: {
   claudeNativeAccountMetadata?: ClaudeNativeAccountMetadata | null;
   codexNativeAccountMetadata?: CodexNativeAccountMetadata | null;
@@ -488,7 +478,7 @@ export async function projectProviderSettings(input: {
   }
   let modelProviders: ProviderSettingsSnapshot["modelProviders"] = [...modelsByVendor].map(([id, models]) => ({
     id,
-    displayName: modelVendorName(id),
+    displayName: providerVendorName(id),
     models: models.map((model) => ({
       id: model.id,
       displayName: model.displayName,

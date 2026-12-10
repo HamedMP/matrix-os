@@ -16,6 +16,7 @@ import { z } from "zod/v4";
 import type { GenericHarnessModelCatalog } from "./generic-harness-model-catalog.js";
 import { generatedNativeHarnessConfiguration } from "./provider-generated-native-route.js";
 import { resolveProviderSettingsDriverId } from "./provider-settings-driver-id.js";
+import { providerVendorName } from "./provider-vendor-name.js";
 
 const MAX_FILE_BYTES = 1024 * 1024;
 export const MAX_PROVIDER_SETTINGS_RECEIPTS = 256;
@@ -172,7 +173,7 @@ function defaultAccountConfigurations(canonical: AiProviderSnapshotV3): AccountC
     return [{
       id: account.id,
       providerId: account.vendor,
-      displayName: account.accountLabel ?? `${account.vendor} account`,
+      displayName: account.accountLabel ?? `${providerVendorName(account.vendor)} account`,
       authMethod: account.authMethod === "provider_profile" ? "terminal" as const
         : account.authMethod === "oauth_pkce" ? "oauth" as const : "api_key" as const,
       accessSourceId: instance.accessSourceId,
