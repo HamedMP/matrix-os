@@ -6,15 +6,20 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { StudioTabRef } from "@matrix-os/contracts/studio";
-import { railItems, resolveTabSurface, studioCommands, tabSurfaceMeta, tabSurfaces, type StudioHost } from "@matrix-os/ui/studio";
+import { createActions, railItems, resolveTabSurface, studioCommands, tabSurfaceMeta, tabSurfaces, type StudioHost } from "@matrix-os/ui/studio";
 import { createFixtureScheduleClient } from "../../../packages/ui/src/schedules/fixture-client.js";
 import { registerSchedulesStudio, SCHEDULES_PATH, TASKS_PATH } from "../../../packages/ui/src/schedules/studio-registration.js";
 import { createFixtureTaskClient } from "../../../packages/ui/src/tasks/fixture-client.js";
 
+// jsdom has no modal <dialog>; the shared Dialog drives showModal/close.
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
+  HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
+});
 let undo: (() => void) | null = null;
-afterEach(() => { cleanup(); undo?.(); undo = null; railItems.clear(); tabSurfaces.clear(); studioCommands.clear(); });
+afterEach(() => { cleanup(); undo?.(); undo = null; railItems.clear(); tabSurfaces.clear(); studioCommands.clear(); createActions.clear(); });
 
 function register(schedules = createFixtureScheduleClient("studio")) {
   const opened: { ref: StudioTabRef; title?: string }[] = [];
@@ -49,6 +54,25 @@ describe("Schedules and Tasks in Studio", () => {
     expect(open("Open Tasks").flag).toBe("studio_v2_tasks");
     open("Open Tasks").run();
     expect(opened.at(-1)!.ref).toMatchObject({ kind: "builtin", path: TASKS_PATH });
+  });
+
+  it("New… › New schedule (Figma L7.1, last group) opens Schedules with the New schedule dialog, once per pick", async () => {
+    const { opened } = register();
+    const action = createActions.get("schedules.new")!;
+    expect(action).toMatchObject({ label: "New schedule", group: "file", flag: "studio_v2_schedules" });
+    act(() => action.run());
+    expect(opened.at(-1)!.ref).toMatchObject({ kind: "builtin", path: SCHEDULES_PATH });
+    page(SCHEDULES_PATH);
+    expect(await screen.findByRole("dialog", { name: "New schedule" })).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("dialog", { name: "New schedule" })).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog", { name: "New schedule" })).not.toBeInTheDocument();
+    // Reopening the page later does not reopen the dialog; picking New schedule again does, on the open page.
+    cleanup();
+    page(SCHEDULES_PATH);
+    await screen.findByRole("button", { name: "New schedule" });
+    expect(screen.queryByRole("dialog", { name: "New schedule" })).not.toBeInTheDocument();
+    act(() => action.run());
+    expect(await screen.findByRole("dialog", { name: "New schedule" })).toBeInTheDocument();
   });
 
   it("opens Schedules and Tasks as full pages (Figma 3e: no sidebar or tab strip), like Agents", () => {
