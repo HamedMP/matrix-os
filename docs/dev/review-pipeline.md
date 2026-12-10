@@ -240,8 +240,10 @@ PRs touching these areas must include adversarial tests, not just happy-path:
 
 ## Greptile Review Carry-Over
 
-The merge gate is a Greptile `5/5` on the current head, or on an earlier head
-whose review still covers the current one. Updating a PR with its base under the
+Greptile's score is not a merge gate (see **Merge Approval** below). This
+optional tool tells whether a `5/5` review on an earlier head still covers the
+current one, which saves a paid re-review when you only want to know that
+Greptile's earlier read still applies. Updating a PR with its base under the
 strict up-to-date ruleset, restacking a stack after a parent changes, or
 retargeting a child to `main` after its parent lands all produce a new head
 without changing what the PR itself adds or removes. Re-reviewing those heads
@@ -304,33 +306,35 @@ Limits:
   cannot post as `github-actions[bot]`. Repository writers can, but they can
   already merge without Greptile, so the tool does not defend against them.
 
-## Risk-Tiered Merge Approval
+## Merge Approval
+
+Greptile is an advisory reviewer. Its confidence score never blocks merge or
+ready-for-review. Its findings are review comments: fix each one in the diff
+or defer it in the PR body with a linked follow-up issue. Unresolved findings
+are review blockers like any other.
 
 `main` requires one approving review. Greptile's auto-approve supplies that
 approval for routine work; people approve the rest.
 
-| Greptile risk | Score | Approval needed to merge |
-| --- | --- | --- |
-| Low or Medium | `5/5` | Greptile's own approval is enough |
-| High or Critical | `5/5` | A human approval from a repository writer |
-| Any | below `5/5` | Not mergeable; fix or defer findings first |
+| Greptile risk | Approval needed to merge |
+| --- | --- |
+| Low or Medium | Greptile's own approval is enough |
+| High or Critical | A human approval from a repository writer |
 
-The signal agents check is the approval itself, not a parsed risk label: a
-trusted `5/5` (current head, or carried over by `review-carryover.mjs check`)
-plus an `APPROVED` review from the Greptile app on that same reviewed commit
+The signal agents check is the approval itself, not a parsed risk label or
+score: an `APPROVED` review from the Greptile app on the current head
 (`gh pr view <n> --json reviews`) means Greptile judged the risk at or below
-the cap. An approval on any other commit does not count. A `5/5` without that approval means the PR is above
-the cap and needs a person; report "needs human approval" and stop. Agents
-never approve their own PRs, never use admin bypass to skip this rule, and
-never treat a merge request as a human approval of a High/Critical PR.
+the cap. An approval on any other commit does not count. Without it, the PR
+needs a person; report "needs human approval" and stop. Agents never approve
+their own PRs, never use admin bypass to skip this rule, and never treat a
+merge request as a human approval of a High/Critical PR.
 
 Stacks merge atomically, so one High/Critical layer holds the whole stack
 until a person approves that layer.
 
-Approvals are not dismissed on push. Restacks, retargets, and base merges keep
-both the score and the approval through the carry-over check, so they need no
-fresh review. New PR work fails the check and needs a fresh review, which
-also re-decides the approval.
+Approvals are not dismissed on push, but agents only trust a Greptile approval
+on the current head. After a restack, retarget, base merge, or new work,
+request a fresh Greptile review, which also re-decides the approval.
 
 ### Risk definitions
 
@@ -351,7 +355,7 @@ spans tiers, the highest tier wins.
   table above.
 - GitHub ruleset `require approval`: 1 approving review; stale approvals are
   kept. The risk definitions in Greptile cover follow-up pushes, and agents
-  only trust an approval tied to a carried-over or current-head review.
+  only trust a Greptile approval on the current head.
   Known gap: GitHub itself still counts an older Greptile approval after a
   later push, so a manual UI merge is not blocked yet. A required check that
   enforces the same rule is tracked in

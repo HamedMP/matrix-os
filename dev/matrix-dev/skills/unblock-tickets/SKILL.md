@@ -38,9 +38,10 @@ waiting on them that a one-line answer could have unblocked.
 - An answer authorizes exactly the action named in the chosen option, for that
   ticket, once. It does not carry over to other tickets or later steps.
 - Every repo gate in `AGENTS.md` still applies to what you do after an answer:
-  verified Linear ticket, current-head Greptile `5/5` (or an accepted
-  carry-over), native stack merges, live visual evidence.
-- Never offer an option that skips the Greptile `5/5` gate, the verified Linear
+  verified Linear ticket, an approving review (Greptile's or a human's),
+  resolved or deferred review findings, native stack merges, live visual
+  evidence. Greptile's score is advisory and is not a gate.
+- Never offer an option that skips the required approval, the verified Linear
   ticket, or the native stack merge rules; an answer cannot waive those. When
   one of them is unmet, the options are to get it met or to hold.
 - A merge with `--admin` over a red check may be offered only when the failing
@@ -99,15 +100,13 @@ waiting on them that a one-line answer could have unblocked.
    - Retry a GitHub 5xx once before reporting the source as unavailable.
    - Mergeability: `gh pr view <n> --json mergeable,mergeStateStatus`.
      `CONFLICTING` is a blocker even when checks look fine.
-   - Greptile: read the score and `Last reviewed commit` from the comment that
-     contains `greptile_summary`, not from the newest Greptile comment (it also
-     posts status notes). The score reads `N/5` and the reviewed commit is the
-     SHA in that line's commit link. Compare that SHA to `headRefOid`. When they differ,
-     run `node scripts/review/review-carryover.mjs check <n>` and follow the
-     stale-review table in `AGENTS.md`; a score for an older head is not a
-     score for this one unless the check accepts it. The script needs `node`
-     (run it under `flox activate` if needed); any exit code other than 0, 1,
-     or 3 means the check did not run, not that the review is stale.
+   - Greptile: read the findings and `Last reviewed commit` from the comment
+     that contains `greptile_summary`, not from the newest Greptile comment (it
+     also posts status notes). The reviewed commit is the SHA in that line's
+     commit link. Compare that SHA to `headRefOid`. When they differ, follow
+     the stale-review table in `AGENTS.md`; a review of an older head is not a
+     review of this one. Report the score as information only, and whether
+     Greptile approved (`gh pr view <n> --json reviews`).
    - Unresolved review threads: GraphQL `reviewThreads { isResolved }`.
    - Stack membership: note the base when it is not `main`.
 

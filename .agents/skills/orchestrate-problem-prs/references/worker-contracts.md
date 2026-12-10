@@ -139,7 +139,7 @@ approved plan and Red -> Green -> Refactor. Do not expand scope without
 returning to the coordinator. Commit working increments. After local validation,
 mark the draft PR ready for review and verify it is no longer a draft. You are
 personally responsible for invoking and completing $worktree-pr-monitor for
-this single assigned PR, including its Greptile and CI gates. Do not merge.
+this single assigned PR, including its review and CI gates. Do not merge.
 ```
 
 ## Completion Report
@@ -154,7 +154,7 @@ this single assigned PR, including its Greptile and CI gates. Do not merge.
 - Root cause: <one-sentence cause>
 - Focused checks: <commands and results>
 - Broad checks: <commands and results>
-- Greptile: `5/5` for <current SHA or review timestamp evidence>
+- Greptile: <open/deferred findings and approval state> for <current SHA>
 - Ready for review: <marked/verified>
 - Current-head CI: <passing checks>
 - Dependencies: <order or `None`>

@@ -1,6 +1,6 @@
 ---
 name: monitor-stack-reviews
-description: Monitor an existing GitHub native PR stack - read Greptile feedback on every layer, fix actionable findings, mark each PR ready only after Greptile is 5/5 on its current head, and watch CI until every layer is ready for final human review. Use when asked to monitor a stack, fix stack review comments, or run monitor-stack-reviews.
+description: Monitor an existing GitHub native PR stack - read Greptile feedback on every layer, fix actionable findings, mark each PR ready once its current head has a Greptile review and no unresolved review blockers, and watch CI until every layer is ready for final human review. Use when asked to monitor a stack, fix stack review comments, or run monitor-stack-reviews.
 ---
 
 
@@ -14,7 +14,8 @@ stack by a PR number, a range, or a branch.
 
 Monitor every PR in an existing GitHub native stack, inspect Greptile feedback, fix
 actionable review findings, mark each PR ready for review (which starts full CI)
-only after Greptile is `5/5`, and keep monitoring CI until every non-deferred stack PR is ready for
+once Greptile has reviewed its current head and no review blocker is open, and
+keep monitoring CI until every non-deferred stack PR is ready for
 final human review.
 
 ## Rules
@@ -26,23 +27,22 @@ final human review.
   or unauthenticated, stop and report the blocker instead of treating GitHub
   command failures as PR state.
 - Never merge PRs unless the requester explicitly asks.
-- Approval is risk-tiered (`docs/dev/review-pipeline.md#risk-tiered-merge-approval`).
-  Record per PR whether Greptile approved it (`gh pr view <n> --json reviews,reviewDecision`).
-  A `5/5` without Greptile's approval is High/Critical risk: report it as
-  "needs human approval" and never self-approve or use admin bypass, even
+- Approval is risk-tiered (`docs/dev/review-pipeline.md#merge-approval`).
+  `main` needs one approving review: Greptile's own `APPROVED` review on the
+  current head (its auto-approve covers Low/Medium risk) or a repository
+  writer's approval. Record per PR which one it has
+  (`gh pr view <n> --json reviews,reviewDecision`). Without either, report it
+  as "needs human approval" and never self-approve or use admin bypass, even
   when asked to merge.
 - Do not create worktrees, create implementation branches, or open new feature
   PRs. This skill is for monitoring and fixing an existing PR/stack. Use `/worktree-pr-monitor` for the implementation stage.
 - Full PR CI runs on every non-draft head. Do not mark a PR ready for review
-  (`gh pr ready <number>`) before the latest trusted Greptile review for that
-  PR is `5/5`. There is no command-level override for this gate.
-- In this skill, a *current-head* `5/5` also includes a `5/5` on an earlier
-  head that `node scripts/review/review-carryover.mjs check <pr>` accepts (exit 0;
-  exit 1 needs a fresh review, exit 3 means the check could not decide: fix
-  `gh`/git access and rerun). Restacks, retargets, and
-  base merges keep the PR's own diff, so they keep the review; do not request a
-  re-review for them. New PR work or conflict resolutions fail the check and
-  need a fresh review.
+  (`gh pr ready <number>`) while Greptile has not yet reviewed its current
+  head or any review blocker is unresolved. Greptile's confidence score is
+  advisory: never block, loop, or wait on a particular score.
+- Trust only a Greptile review and `APPROVED` review on the current head; an
+  earlier head's review or approval does not carry over. After a restack,
+  retarget, or new work, request a fresh Greptile review for the new head.
 - Never force-push over remote work outside the requested native stack branches
   unless the requester explicitly approves that exact risk. Cascading rebases
   necessarily rewrite stack branch SHAs; they are permitted only after verifying
@@ -55,9 +55,8 @@ final human review.
   findings as blockers until fixed, acknowledged, or explicitly deferred.
 - Automatic creation reviews may be disabled; pushes do not guarantee a review.
   After publication, request once per new head with `@greptileai please review`.
-  Match the reviewed commit to the current head, or confirm carry-over with
-  `node scripts/review/review-carryover.mjs check <pr>`, and follow `AGENTS.md`'s bounded
-  retry rules; do not repeatedly ping while the same-head review is in flight.
+  Match the reviewed commit to the current head and follow `AGENTS.md`'s
+  bounded retry rules; do not repeatedly ping while the same-head review is in flight.
 - Do not stage unrelated files. Run `git status --short --branch` before every
   staging operation.
 - Before a cascading rebase, verify every affected worktree is clean and idle;
@@ -87,17 +86,17 @@ final human review.
 3. Monitor Greptile and reviews first.
    - Inspect PR review threads with a thread-aware GitHub workflow, not only
      flat issue comments.
-   - Inspect Greptile comments/status. Record the latest trusted Greptile
-     rating per PR, especially whether it is `5/5`.
+   - Inspect Greptile comments/status. Record per PR the commit the latest
+     Greptile review names, its open findings, and whether Greptile approved.
    - Audit ready-for-review state before any fixes. For each monitored PR,
      compare it with the latest Greptile review and current `headRefOid`; also
      inspect unresolved human review threads, unresolved Codex review comments,
      and unresolved actionable issue comments. Convert a ready PR back to draft
-     immediately if it is not backed by a current-head `5/5` review, or if any
+     immediately if Greptile has not reviewed its current head, or if any
      unresolved review blocker is present:
      `gh pr ready <number> --undo`.
-   - Do not treat CI as the primary gate until Greptile has reached `5/5` for
-     the PR. If CI is already running, record status but keep Greptile first.
+   - Do not treat CI as the primary gate until the PR's review blockers are
+     resolved. If CI is already running, record status but keep reviews first.
    - Before each edit/submit iteration, snapshot the current remote head for
      every PR that could be rewritten by the next native stack rebase/submit:
      `gh pr view <number> --json headRefOid,headRefName`. Keep this baseline
@@ -119,8 +118,8 @@ final human review.
      review, convert that PR and every descendant PR whose head will be
      rewritten by the next stack rebase/submit back to draft:
      `gh pr ready <number> --undo`. Mark them ready again only after each
-     rewritten PR has a current-head `5/5` again, either carried
-     over by the check or from a fresh Greptile review.
+     rewritten PR's new head has a Greptile review and no unresolved review
+     blockers.
    - Run the narrow relevant tests after the fix. Before staging or committing,
      also run `git diff --check`, `bun run typecheck`,
      `bun run check:patterns`, and `bun run test`. If an external outage or
@@ -166,7 +165,8 @@ final human review.
      next iteration's conflict baseline.
    - After every successful rebase or submit, re-run the Step 3 readiness
      audit for the edited PR and all descendants, converting back to draft any
-     PR that is no longer backed by a current-head `5/5` Greptile review.
+     PR whose current head lacks a Greptile review or has an unresolved
+     review blocker.
    - If a finding is ambiguous or conflicts with the product intent, draft a
      concise response and ask before changing behavior.
 
@@ -190,10 +190,10 @@ final human review.
      that PR's review-wait start time, stop and report
      `Greptile review not received for <pr> @ <sha>` as a blocker instead of
      polling indefinitely.
-   - Trust a Greptile score only when its reviewed commit matches the PR's
-     current `headRefOid`, or when `node scripts/review/review-carryover.mjs check <pr>`
-     exits 0 for it; otherwise treat it as stale and request a fresh review.
-   - When the latest trusted Greptile result is `5/5` and there are no
+   - Treat a Greptile review as current only when its reviewed commit matches
+     the PR's current `headRefOid`; otherwise treat it as stale and request a
+     fresh review.
+   - When Greptile has reviewed the current head and there are no
      unresolved human review threads, unresolved Codex review comments, or
      unresolved actionable issue comments, mark the PR ready for review if it
      is still a draft: `gh pr ready <number>`. If any review thread or
@@ -208,20 +208,19 @@ final human review.
    - If any fix requires a new push after the PR was marked ready, convert it
      back to draft before editing: `gh pr ready <number> --undo`. Mark it ready
      again only after
-     the new commit has a current-head `5/5`, either carried over by the check
-     or from a fresh Greptile review.
+     the new commit has a Greptile review and no unresolved review blockers.
    - Completion requires every monitored PR to be either:
-     - latest trusted Greptile `5/5`, approval state reported (Greptile-approved
-       or needs human approval), with no unresolved human review threads,
+     - current-head Greptile review, approval state reported (Greptile-approved,
+       human-approved, or needs human approval), with no unresolved human review threads,
        unresolved Codex review comments, or unresolved actionable issue
        comments, or
      - explicitly deferred with the reason and follow-up.
-   - For non-deferred PRs with Greptile `5/5`, completion also requires the
+   - For non-deferred PRs, completion also requires the
      PR to be ready for review and CI to be passing or explicitly
      blocked by an external condition.
 
 6. Report status.
    - Include the PR list, branch list, latest commit, checks run, current
-     Greptile rating for each PR, draft/ready state, CI state, fixes
+     Greptile findings and approval state for each PR, draft/ready state, CI state, fixes
      made, and residual risks.
    - If blocked, state the exact blocker and next required action.
