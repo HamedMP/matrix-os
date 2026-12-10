@@ -1,5 +1,7 @@
 import { z } from "zod/v4";
 import {
+  STORE_CLIENT_SHAPE_CURRENT,
+  STORE_CLIENT_SHAPE_HEADER,
   StoreInstallJobSchema,
   StoreSearchPageSchema,
   StorePublishDraftSchema,
@@ -57,6 +59,13 @@ export interface StoreDraftCreateOptions { newVersion?: boolean }
 export function storeDraftCreateBody(appSlug: string, options?: StoreDraftCreateOptions): { type: "create"; appSlug: string; newVersion?: true } {
   return { type: "create", appSlug, ...(options?.newVersion ? { newVersion: true as const } : {}) };
 }
+
+/**
+ * Sent by every host with each Store request to the gateway (`/api/store/*`): the answer shape
+ * this client reads (contracts `shape.ts`). The gateway adds newer fields only for a client that
+ * sends it; everything it adds stays optional here, so an older gateway's answer is read too.
+ */
+export const STORE_CLIENT_HEADERS: Readonly<Record<string, string>> = { [STORE_CLIENT_SHAPE_HEADER]: STORE_CLIENT_SHAPE_CURRENT };
 
 /** Where a host put a newly installed app's icon. */
 export type StoreAppPlacement = "desktop" | "canvas";
@@ -221,7 +230,17 @@ export function createStoreClient(port: StorePort): StoreClient {
     listingAnalytics: async (listingId, signal) => port.listingAnalytics ? parse(StoreListingAnalyticsSchema, await port.listingAnalytics(listingId, signal)) : null,
     orgs: async signal => parse(z.object({ items: z.array(StoreOrgMembershipSchema).max(20) }), await port.orgs(signal)).items,
     orgStore: async (orgId, signal) => parse(StoreOrgStoreSchema, await port.orgStore(orgId, signal)),
-    orgAction: (orgId, action) => port.orgAction(orgId, action),
+    // A gateway from before `baseRevision` refuses it (strict schema). Taking an approval away is
+    // sent once more without it: that can only remove access. Switching one on is not: without the
+    // revision a list that is behind could undo another admin's revocation.
+    orgAction: async (orgId, action) => {
+      try { return await port.orgAction(orgId, action); }
+      catch (error) {
+        if (!(error instanceof StoreRequestError) || error.code !== "invalid_request" || action.type !== "set_approval" || action.enabled || action.baseRevision === undefined) throw error;
+        const { baseRevision: _baseRevision, ...withoutRevision } = action;
+        return port.orgAction(orgId, withoutRevision);
+      }
+    },
     updates: async signal => parse(StoreUpdatesPageSchema, await port.updates(signal)),
     updateApp: async (slug, allow, version, newAccess) => parse(z.object({ version: z.string().max(16) }), await port.updateApp(slug, allow, version, newAccess)),
     draftDiscard: async id => { await port.draftAction(id, "discard"); },

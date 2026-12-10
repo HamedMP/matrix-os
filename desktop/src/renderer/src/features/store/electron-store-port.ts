@@ -7,12 +7,14 @@ import { activeConnectionIds, hasNewActiveConnection, startConnectPoll } from "@
 import { invoke } from "../../lib/operator";
 import { useIntegrations } from "../integrations/integrations-store";
 import { isStoreErrorCode, storeOrgApprovalBlock } from "@matrix-os/contracts/store";
-import { StoreRequestError, storeDraftCreateBody, type StorePort } from "@matrix-os/ui/store";
+import { STORE_CLIENT_HEADERS, StoreRequestError, storeDraftCreateBody, type StorePort } from "@matrix-os/ui/store";
 import { AppError } from "../../../../shared/app-error";
 import type { ApiClient } from "../../lib/api";
 import { appIconUrl } from "../apps/app-icons";
 
 const REQUEST_TIMEOUT_MS = 10_000;
+/** Every write here is a Store request (`/api/store/*`): bounded, and it names the answer shape this client reads. */
+const STORE_WRITE = { timeoutMs: REQUEST_TIMEOUT_MS, headers: { ...STORE_CLIENT_HEADERS } };
 
 function toStoreError(error: unknown): never {
   if (error instanceof AppError) {
@@ -38,11 +40,12 @@ export function createElectronStorePort(api: ApiClient, runtimeSlot: string, pla
   // Bound on first request, so merely rendering the launcher never touches the runtime client.
   const get = async (path: string, signal: AbortSignal) => {
     runtime ??= api.forRuntime(runtimeSlot);
-    return runtime.get<unknown>(path, { cache: "no-store", signal, timeoutMs: REQUEST_TIMEOUT_MS }).catch(toStoreError);
+    // Store requests say which answer shape this client reads; the integration API has no such header.
+    return runtime.get<unknown>(path, { cache: "no-store", signal, timeoutMs: REQUEST_TIMEOUT_MS, ...(path.startsWith("/api/store/") ? { headers: { ...STORE_CLIENT_HEADERS } } : {}) }).catch(toStoreError);
   };
   const post = async (path: string, body: unknown) => {
     runtime ??= api.forRuntime(runtimeSlot);
-    return runtime.post<unknown>(path, body, { timeoutMs: REQUEST_TIMEOUT_MS }).catch(toStoreError);
+    return runtime.post<unknown>(path, body, STORE_WRITE).catch(toStoreError);
   };
   return {
     installPlan: (listingId, signal) => {
@@ -56,12 +59,12 @@ export function createElectronStorePort(api: ApiClient, runtimeSlot: string, pla
     draftGet: (id, signal) => get(`/api/store/drafts/${encodeURIComponent(id)}`, signal),
     draftPatch: async (id, patch: StoreDraftPatch) => {
       runtime ??= api.forRuntime(runtimeSlot);
-      return runtime.patch<unknown>(`/api/store/drafts/${encodeURIComponent(id)}`, patch, { timeoutMs: REQUEST_TIMEOUT_MS }).catch(toStoreError);
+      return runtime.patch<unknown>(`/api/store/drafts/${encodeURIComponent(id)}`, patch, STORE_WRITE).catch(toStoreError);
     },
     draftAction: async (id, action) => {
       if (action === "discard") {
         runtime ??= api.forRuntime(runtimeSlot);
-        return runtime.delete<unknown>(`/api/store/drafts/${encodeURIComponent(id)}`, { type: "discard" }, { timeoutMs: REQUEST_TIMEOUT_MS }).catch(toStoreError);
+        return runtime.delete<unknown>(`/api/store/drafts/${encodeURIComponent(id)}`, { type: "discard" }, STORE_WRITE).catch(toStoreError);
       }
       return post(`/api/store/drafts/${encodeURIComponent(id)}/${action}`, { type: action === "scrub" ? "start" : action.replace("-", "_") });
     },
@@ -74,13 +77,13 @@ export function createElectronStorePort(api: ApiClient, runtimeSlot: string, pla
     updateApp: (slug, allowNewAccess, version, newAccess) => post(`/api/store/installed/${encodeURIComponent(slug)}/update`, { type: "update", allowNewAccess, ...(version ? { version } : {}), ...(newAccess ? { newAccess } : {}) }),
     uninstall: async slug => {
       runtime ??= api.forRuntime(runtimeSlot);
-      return runtime.delete<unknown>(`/api/store/installed/${encodeURIComponent(slug)}`, { type: "uninstall", data: "keep" }, { timeoutMs: REQUEST_TIMEOUT_MS }).catch(toStoreError);
+      return runtime.delete<unknown>(`/api/store/installed/${encodeURIComponent(slug)}`, { type: "uninstall", data: "keep" }, STORE_WRITE).catch(toStoreError);
     },
     restore: (slug, undo) => post(`/api/store/installed/${encodeURIComponent(slug)}/restore`, { type: "restore", ...undo }),
     reviews: (id, cursor, signal) => get(`/api/store/listings/${encodeURIComponent(id)}/reviews${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`, signal),
     setRating: async (id, body: StoreRatingSet) => {
       runtime ??= api.forRuntime(runtimeSlot);
-      return runtime.put<unknown>(`/api/store/listings/${encodeURIComponent(id)}/rating`, body, { timeoutMs: REQUEST_TIMEOUT_MS }).catch(toStoreError);
+      return runtime.put<unknown>(`/api/store/listings/${encodeURIComponent(id)}/rating`, body, STORE_WRITE).catch(toStoreError);
     },
     installJob: (jobId, signal) => get(`/api/store/installs/${encodeURIComponent(jobId)}`, signal),
     connect: (service, signal) => connectElectron(api, service, signal),

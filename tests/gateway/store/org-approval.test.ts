@@ -83,7 +83,8 @@ function build(answer: {
   });
   return { app, gateChecks: () => gateChecks, gateQueries };
 }
-const post = (app: Hono, path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+// As a current Store client asks: it reads the newer answer fields (client-shape.test.ts covers one that does not).
+const post = (app: Hono, path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json", "x-matrix-store-client-shape": "2" }, body: JSON.stringify(body) });
 const installedApps = () => readdir(join(homePath, "apps")).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return [] as string[]; throw error; });
 async function startStarter(app: Hono): Promise<string> {
   const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: LISTING_ID })).json());

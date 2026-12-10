@@ -22,6 +22,7 @@ import { createStoreCommitLookup, createStoreNamespaceLookup, reconcileInterrupt
 import { createStoreStagingSweeper } from "./staging.js";
 import { starterRelease } from "./scope-digest.js";
 import { storeComputerName } from "./computer-name.js";
+import { installPlanForClient, installedPageForClient, storeClientShape } from "./client-shape.js";
 
 export interface StoreRouteOptions {
   homePath: string;
@@ -308,7 +309,8 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       if (!body.success) throw new StoreError("invalid_request");
       const listing = await catalog.listing(body.data.listingId);
       const release = listing.firstParty ? starterRelease(listing) : undefined;
-      return c.json(plans.create(listing, listing.minMatrixVersion ?? null, await approval.decide(listing.id, release?.versionId, release?.scopesDigest)));
+      const plan = plans.create(listing, listing.minMatrixVersion ?? null, await approval.decide(listing.id, release?.versionId, release?.scopesDigest));
+      return c.json(installPlanForClient(plan, storeClientShape(c)));
     } catch (error) { return mapStoreError(c, error); }
   });
 
@@ -328,7 +330,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   const installed = createStoreInstalled({ homePath: options.homePath, gallery, onUninstalled: app => report(app.listingId, false), onRestored: app => report(app.listingId, true) });
 
   app.get("/api/store/installed", async c => {
-    try { return c.json({ items: (await installed.list()).slice(0, 100), nextCursor: null, computer: { name: computer.name } }); }
+    try { return c.json(installedPageForClient({ items: (await installed.list()).slice(0, 100), nextCursor: null, computer: { name: computer.name } }, storeClientShape(c))); }
     catch (error) { return mapStoreError(c, error); }
   });
 

@@ -1,6 +1,6 @@
 import type { StoreCatalogQuery, StoreConnectFailure, StoreDraftPatch, StoreIcon, StoreInstallStart, StoreRatingSet, StoreSearchQuery } from "@matrix-os/contracts/store";
 import { activeConnectionIds, hasNewActiveConnection, startConnectPoll, type ConnectPollConnection } from "@matrix-os/ui";
-import { storeDraftCreateBody, storeRequestErrorFromBody, StoreRequestError, type StorePort } from "@matrix-os/ui/store";
+import { STORE_CLIENT_HEADERS, storeDraftCreateBody, storeRequestErrorFromBody, StoreRequestError, type StorePort } from "@matrix-os/ui/store";
 import { gatewayAssetUrl, getGatewayUrl } from "@/lib/gateway";
 import { requestSettings } from "@/lib/settings-requests";
 
@@ -14,7 +14,8 @@ async function requestJson(base: string, path: string, signal: AbortSignal, init
     response = await fetch(`${base}${path}`, {
       cache: "no-store",
       ...init,
-      headers: { Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}) },
+      // Store requests say which answer shape this client reads; the integration API has no such header.
+      headers: { Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}), ...(path.startsWith("/api/store/") ? STORE_CLIENT_HEADERS : {}) },
       signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
     });
   } catch (error) {
