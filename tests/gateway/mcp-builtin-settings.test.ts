@@ -6,9 +6,10 @@ import { Kysely } from "kysely";
 import { createTestPGlite } from "../helpers/pglite-test-helper.js";
 import { createMcpBuiltinSettingsRoutes, createMcpBuiltinPreferences } from "../../packages/gateway/src/mcp-builtin-settings.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../packages/gateway/src/request-principal.js";
-afterEach(() => vi.unstubAllEnvs());
-
 import type { McpBuiltinId } from "@matrix-os/contracts/public-api/mcp";
+import { createPlatformDb } from "../../packages/gateway/src/platform-db.js";
+
+afterEach(() => vi.unstubAllEnvs());
 
 it("sets a built-in for the owner without allowing a different principal or invalid payload", async () => {
   const app = new Hono();
@@ -67,6 +68,7 @@ it("persists independent group settings across readers while isolating the owner
 
 it("passes the verified owner's revisioned turn-off to the existing custom MCP router", async () => {
   vi.stubEnv("MATRIX_USER_ID", "owner");
+  vi.stubEnv("MATRIX_CLERK_USER_ID", "");
   const app = new Hono();
   app.use("*", async (c, next) => {
     markAuthContextReady(c);
@@ -91,4 +93,30 @@ it("passes the verified owner's revisioned turn-off to the existing custom MCP r
   const turnedOff = await set("owner", { revision: 3, enabled: false });
   expect(await turnedOff.json()).toEqual({ id, revision: 4, enabled: false });
   expect(patch).toHaveBeenCalledExactlyOnceWith("broker-owner", id, { revision: 3, enabled: false });
+});
+
+it("keeps the most recent retry diagnosis for the owning connection revision", async () => {
+  const instance = await createTestPGlite();
+  const db = createPlatformDb({ dialect: instance.dialect });
+  try {
+    await db.migrate();
+    const owner = await db.createUser({ clerkId: "user_mcp", handle: "fixture", displayName: "Owner",
+      email: "owner@example.test", containerId: "fixture" });
+    const other = await db.createUser({ clerkId: "user_other", handle: "other", displayName: "Other",
+      email: "other@example.test", containerId: "other" });
+    const server = await db.createCustomMcpServer({ userId: owner.id, name: "Test", url: "https://example.test/mcp",
+      authMode: "none", pendingExpiresAt: new Date() });
+    const failure = { revision: server.revision, attempts: 3, lastError: "unreachable" } as const;
+    await db.recordCustomMcpDiagnostics(other.id, server.id, failure);
+    expect(await db.listCustomMcpDiagnostics(owner.id)).toEqual(new Map());
+    await db.recordCustomMcpDiagnostics(owner.id, server.id, failure);
+    expect((await db.listCustomMcpDiagnostics(owner.id)).get(server.id)).toEqual(failure);
+    expect(await db.listCustomMcpDiagnostics(other.id)).toEqual(new Map());
+    const turnedOff = await db.updateCustomMcpServer(server.id, owner.id, server.revision, { status: "disabled", enabled: false });
+    expect(turnedOff?.status).toBe("disabled");
+    await db.recordCustomMcpDiagnostics(owner.id, server.id, failure);
+    expect(await db.listCustomMcpDiagnostics(owner.id)).toEqual(new Map());
+  } finally {
+    await db.destroy();
+  }
 });
