@@ -1,18 +1,24 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { mergeFleetUsage, type FleetUsage } from "@matrix-os/contracts/ai-usage";
+import { mergeFleetUsage, type FleetUsage, type UsageAgent, type UsageSummary } from "@matrix-os/contracts/ai-usage";
 import { agentName, money, number } from "../../ai-usage/format.js";
-import { USAGE_RANGES, usageNotes, type FleetComputer, type UsageRange, type UsageSnapshot } from "../../ai-usage/fleet-usage.js";
+import { USAGE_HARNESSES, USAGE_RANGES, usageNotes, type FleetComputer, type UsageRange, type UsageSnapshot } from "../../ai-usage/fleet-usage.js";
 import { SettingsEmptyCard } from "../SettingsEmptyCard.js";
 import { useFleetUsage } from "./use-fleet-usage.js";
-import { DailyUsageChart, UsageBreakdown } from "./UsageCharts.js";
+import { DailyUsageChart, dayText, UsageBreakdown } from "./UsageCharts.js";
 import { UsageSelect } from "../../ai-usage/UsageSelect.js";
 import { Button } from "../../Button.js";
+import { HarnessIcon } from "../../agents-providers/AgentRow.js";
 import { SettingsSegmented } from "../SettingsSegmented.js";
 import { BarChart3, Play, RefreshCw } from "lucide-react";
 
 type View = "cost" | "tokens";
+type Tab = View | "limits";
 const ALL = "all";
+type HarnessReports = readonly { agent: UsageAgent; summary: UsageSummary; sessionsUnknown: boolean }[];
+const HARNESS_OPTIONS = [{ value: ALL, label: "All harnesses" }, ...USAGE_HARNESSES.map(agent => ({ value: agent, label: agentName(agent) }))];
+
 const MEASURES: ReadonlyArray<{ id: View; label: string }> = [{ id: "cost", label: "Cost" }, { id: "tokens", label: "Tokens" }];
+const TABS: ReadonlyArray<{ id: Tab; label: string }> = [...MEASURES, { id: "limits", label: "Limits" }];
 const lastSeen = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 
 function UsageIcon({ className }: { className?: string }) {
@@ -32,7 +38,13 @@ function share(view: View, row: { share: number; tokenShare: number }): number {
 }
 
 /** The total, its honesty notes (unknown sessions, unpriced requests, day zone) and the per-harness split. */
-function UsageHead({ usage, view, sessionsUnknown, dayZoneNote }: { usage: FleetUsage; view: View; sessionsUnknown: boolean; dayZoneNote: string | null }) {
+function UsageHead({ usage, view, sessionsUnknown, dayZoneNote, harnessReports }: {
+  usage: FleetUsage;
+  view: View;
+  sessionsUnknown: boolean;
+  dayZoneNote: string | null;
+  harnessReports: HarnessReports;
+}) {
   const unpriced = usage.summary.unpriced;
   return (
     <section className="mx-usage-head">
@@ -46,12 +58,26 @@ function UsageHead({ usage, view, sessionsUnknown, dayZoneNote }: { usage: Fleet
         ) : null}
         {dayZoneNote ? <p className="mx-usage-sub">{dayZoneNote}</p> : null}
         <ul className="mx-usage-agents">
-          {usage.agents.map((row) => (
-            <li key={row.agent}><span>{agentName(row.agent)}</span><span>{share(view, row)}% · {amount(view, row)}</span></li>
-          ))}
+          {usage.agents.map((row) => {
+            const report = harnessReports.find(report => report.agent === row.agent);
+            return (
+              <li key={row.agent} data-harness={row.agent}>
+                <span className="mx-usage-harness">
+                  <span className="mx-usage-harness__name">
+                    <HarnessIcon harness={row.agent} />{agentName(row.agent)}
+                    {report && !report.sessionsUnknown && report.summary.requests === row.requests ? (
+                      <small>{number(report.summary.sessions)} {report.summary.sessions === 1 ? "session" : "sessions"}</small>
+                    ) : null}
+                  </span>
+                  <small>{share(view, row)}% · {number(row.tokens)} tokens</small>
+                </span>
+                <strong>{amount(view, row)}</strong>
+              </li>
+            );
+          })}
         </ul>
       </div>
-      <Daily usage={usage} view={view} />
+      <DailyUsageChart usage={usage} view={view} harnessReports={harnessReports} />
     </section>
   );
 }
@@ -69,8 +95,25 @@ function Totals({ usage }: { usage: FleetUsage }) {
   );
 }
 
-function Daily({ usage, view }: { usage: FleetUsage; view: View }) {
-  return <DailyUsageChart usage={usage} view={view} />;
+function SpeedCosts({ summary }: { summary: UsageSummary }) {
+  const rows = summary.bySpeed;
+  if (!rows?.length) return null;
+  return (
+    <section className="mx-usage-speed" aria-label="Cost by speed">
+      <h3 className="mx-settings-card__title">Cost by speed</h3>
+      <dl>
+        {rows.map(row => (
+          <div key={row.speed} data-speed={row.speed}>
+            <dt>{row.speed === "fast" ? "Fast" : "Standard"}</dt>
+            <dd>{row.estimatedUsd === null ? "Estimate unavailable" : money(row.estimatedUsd)}</dd>
+          </div>
+        ))}
+      </dl>
+      {rows.reduce((requests, row) => requests + row.requests, 0) < summary.requests ? (
+        <p className="mx-usage-sub">Includes requests with recorded speed.</p>
+      ) : null}
+    </section>
+  );
 }
 
 /**
@@ -78,31 +121,54 @@ function Daily({ usage, view }: { usage: FleetUsage; view: View }) {
  * 3185:130225). Opens on Cost and 30 days. Before any run it shows the empty
  * card, never "$0.00".
  */
-export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone, onStartTask, children }: {
+export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone, onStartTask, limits, children }: {
   computers: readonly FleetComputer[];
   load(computer: FleetComputer, signal: AbortSignal): Promise<UsageSnapshot>;
   timeZone?: string;
   /** L6.6 empty state's one action. */
   onStartTask?: () => void;
-  /** Shown once there is usage (budgets, chat usage); the first-run page is only its empty card (L6.6). */
+  limits?: ReactNode;
+  /** Shown once there is usage, below the breakdown and limits. */
   children?: ReactNode;
 }) {
   const [range, setRange] = useState<UsageRange>("30");
-  const [view, setView] = useState<View>("cost");
+  const [tab, setTab] = useState<Tab>("cost");
+  const showLimits = tab === "limits" && limits != null;
+  const view = tab === "tokens" ? "tokens" : "cost";
   const [computer, setComputer] = useState<string>(ALL);
   const { parts, loading, refresh } = useFleetUsage({ computers, load, range, timeZone });
-  const usage = useMemo(
-    () => (parts ? mergeFleetUsage(computer === ALL ? parts : parts.filter((part) => part.computerId === computer)) : null),
-    [parts, computer],
-  );
+  const [harness, setHarness] = useState<UsageAgent | typeof ALL>(ALL);
+  const selectedComputer = computers.some(row => row.id === computer) ? computer : ALL;
+  const scope = useMemo(() => parts?.filter(part => selectedComputer === ALL || part.computerId === selectedComputer), [parts, selectedComputer]);
+  const harnessParts = useMemo(() => USAGE_HARNESSES.map(agent => ({
+    agent,
+    parts: (scope ?? []).map(part => {
+      const report = part.harnesses?.[agent];
+      return {
+        ...part,
+        ...report,
+        summary: report?.summary ?? null,
+        rangeUnavailable: Boolean(part.summary && (!report || report.rangeUnavailable)),
+      };
+    }),
+  })), [scope]);
+  const harnessReports = useMemo(() => harnessParts.map(({ agent, parts }) => ({
+    agent,
+    summary: mergeFleetUsage(parts).summary,
+    sessionsUnknown: parts.some(part => part.rangeUnavailable || part.sessionsUnknown || !part.summary),
+  })), [harnessParts]);
+  const shown = harness === ALL ? scope : harnessParts.find(row => row.agent === harness)?.parts;
+  const usage = useMemo(() => scope && shown ? mergeFleetUsage(shown) : null, [scope, shown]);
 
   if (!usage) return loading ? <div className="mx-settings-skeleton" aria-busy="true" aria-label="Loading AI usage" /> : null;
-  const { sessionsUnknown, dayZoneNote, rangeNote } = usageNotes(parts ?? [], computer === ALL ? null : computer, timeZone);
+  const { sessionsUnknown, dayZoneNote, rangeNote } = usageNotes(shown ?? [], null, timeZone);
+  const from = usage.summary.daily[0]?.day;
+  const through = usage.summary.daily.at(-1)?.day;
   const stale = usage.computers.filter((row) => row.stale);
   const noneAnswered = usage.computers.length > 0 && usage.computers.every((row) => !row.answered);
   // Figma L6.6: on the default view with nothing recorded, the page is its heading and one empty card. Another range
   // or measure keeps its filters, so the owner can always switch back.
-  const firstRun = usage.empty && !usage.incomplete && !rangeNote && !noneAnswered && range === "30" && view === "cost" && computer === ALL;
+  const firstRun = usage.empty && !usage.incomplete && !rangeNote && !noneAnswered && range === "30" && tab === "cost" && selectedComputer === ALL && harness === ALL;
   if (firstRun) {
     return (
       <div className="mx-usage">
@@ -122,64 +188,75 @@ export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().
   return (
     <div className="mx-usage">
       <div className="mx-usage-filters">
-        {computers.length > 1 ? (
-          <UsageSelect
-            label="Computer"
-            value={computer}
-            onChange={setComputer}
-            options={[{ value: ALL, label: "All computers" }, ...computers.map((row) => ({ value: row.id, label: row.label }))]}
-          />
-        ) : computers[0] ? (
-          // One computer is all the host can read today: name it, never claim "All computers".
-          <span className="mx-usage-sub">Usage on {computers[0].label}</span>
-        ) : null}
+        <div className="mx-usage-scope">
+          {computers.length > 1 ? (
+            <UsageSelect
+              label="Computer"
+              value={selectedComputer}
+              onChange={setComputer}
+              options={[{ value: ALL, label: "All computers" }, ...computers.map((row) => ({ value: row.id, label: row.label }))]}
+            />
+          ) : computers[0] ? (
+            <span>Usage on {computers[0].label}</span>
+          ) : null}
+          <UsageSelect label="Harness" value={harness} options={HARNESS_OPTIONS}
+            onChange={value => { if (value === ALL || value === "claude" || value === "codex") setHarness(value); }} />
+          {from && through ? (
+            <span className="mx-usage-date" aria-label="Reporting period">{from === through ? dayText(from) : `${dayText(from)} to ${dayText(through)}`}</span>
+          ) : null}
+        </div>
         <div className="mx-usage-controls">
-          <SettingsSegmented<View> label="Measure" value={view} options={MEASURES} onChange={setView} />
+          <SettingsSegmented<Tab> label="Measure" value={showLimits ? "limits" : view} options={limits != null ? TABS : MEASURES} onChange={setTab} />
           <SettingsSegmented<UsageRange> label="Range" value={range} options={USAGE_RANGES} onChange={setRange} />
-          <Button variant="ghost" size="icon" className="mx-usage-refresh" onClick={refresh} disabled={loading} aria-label="Refresh usage">
+          <Button tone="studio" variant="ghost" size="icon" className="mx-usage-refresh" onClick={refresh} disabled={loading} aria-label="Refresh usage">
             <RefreshCw aria-hidden size={14} strokeWidth={1.75} />
           </Button>
         </div>
       </div>
-      {noneAnswered ? null : stale.map((row) => (
-        <p key={row.computerId} className="mx-usage-stale" role="status">
-          {row.label} is offline{row.observedAt ? ` · showing its usage from ${lastSeen.format(new Date(row.observedAt))}` : " · no usage read yet"}.
-        </p>
-      ))}
-      {noneAnswered ? (
-        <p className="mx-settings-error" role="alert">Usage is unavailable right now. Your computers didn’t answer; try Refresh.</p>
-      ) : usage.empty && usage.incomplete ? (
-        <p className="mx-usage-stale" role="status">Usage history is still being read on this computer. Refresh in a minute.</p>
-      ) : usage.empty && rangeNote ? (
-        <p className="mx-usage-stale" role="status">{rangeNote}</p>
-      ) : usage.empty ? (
-        <SettingsEmptyCard
-          title="AI usage"
-          icon={UsageIcon}
-          headline="No usage yet"
-          description="Run an agent on any of your computers. Its cost and tokens show up here, per harness and per computer."
-        />
-      ) : (
-        <>
-          <UsageHead usage={usage} view={view} sessionsUnknown={sessionsUnknown} dayZoneNote={dayZoneNote} />
-          {usage.incomplete ? <p className="mx-usage-stale" role="status">Some history is still being read, so totals may be incomplete.</p> : null}
-          {rangeNote ? <p className="mx-usage-stale" role="status">{rangeNote}</p> : null}
-          <h3 className="mx-settings-card__title">Totals</h3>
-          <Totals usage={usage} />
-          {computers.length > 1 ? (
-            <>
-              <h3 className="mx-settings-card__title">By computer</h3>
-              <ul className="mx-usage-agents">
-                {usage.computers.map((row) => (
-                  <li key={row.computerId}><span>{row.label}{row.stale ? " · stale" : ""}</span><span>{share(view, row)}% · {amount(view, row)}</span></li>
-                ))}
-              </ul>
-            </>
-          ) : null}
-          <UsageBreakdown usage={usage} view={view} />
-        </>
-      )}
-      {children}
+      <div className="mx-usage" hidden={showLimits}>
+        {noneAnswered ? null : stale.map((row) => (
+          <p key={row.computerId} className="mx-usage-stale" role="status">
+            {row.label} is offline{row.observedAt ? ` · showing its usage from ${lastSeen.format(new Date(row.observedAt))}` : " · no usage read yet"}.
+          </p>
+        ))}
+        {noneAnswered ? (
+          <p className="mx-settings-error" role="alert">Usage is unavailable right now. Your computers didn’t answer; try Refresh.</p>
+        ) : usage.empty && usage.incomplete ? (
+          <p className="mx-usage-stale" role="status">Usage history is still being read on this computer. Refresh in a minute.</p>
+        ) : usage.empty && rangeNote ? (
+          <p className="mx-usage-stale" role="status">{rangeNote}</p>
+        ) : usage.empty ? (
+          <SettingsEmptyCard
+            title="AI usage"
+            icon={UsageIcon}
+            headline="No usage yet"
+            description="Run an agent on any of your computers. Its cost and tokens show up here, per harness and per computer."
+          />
+        ) : (
+          <>
+            <UsageHead usage={usage} view={view} sessionsUnknown={sessionsUnknown} dayZoneNote={dayZoneNote}
+              harnessReports={harness === ALL ? harnessReports : harnessReports.filter(row => row.agent === harness)} />
+            {usage.incomplete ? <p className="mx-usage-stale" role="status">Some history is still being read, so totals may be incomplete.</p> : null}
+            {rangeNote ? <p className="mx-usage-stale" role="status">{rangeNote}</p> : null}
+            <h3 className="mx-settings-card__title">Totals</h3>
+            <Totals usage={usage} />
+            {view === "cost" ? <SpeedCosts summary={usage.summary} /> : null}
+            {computers.length > 1 ? (
+              <>
+                <h3 className="mx-settings-card__title">By computer</h3>
+                <ul className="mx-usage-agents">
+                  {usage.computers.map((row) => (
+                    <li key={row.computerId}><span>{row.label}{row.stale ? " · stale" : ""}</span><span>{share(view, row)}% · {amount(view, row)}</span></li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
+            <UsageBreakdown usage={usage} view={view} />
+          </>
+        )}
+      </div>
+      {limits}
+      {showLimits ? null : children}
     </div>
   );
 }
