@@ -83,7 +83,7 @@ export function attentionEntries(sources: SidebarSources, options: { defaultComp
       out.push({
         sidebarKey, ref, key: attentionItemKey(ref), scopes: scopeTags(computer.id, terminal.projectId, space), status: terminal.status, activityAt: terminal.updatedAt ?? null,
         // Presence's real reply time replaces the activity heuristic for terminals that have presence.
-        ...(terminal.lastReplyAt !== undefined ? { lastReplyAt: terminal.lastReplyAt } : {}),
+        lastReplyAt: terminal.lastReplyAt === undefined ? terminal.lifecycle?.lastReplyAt : terminal.lastReplyAt,
       });
     }
   }
@@ -93,7 +93,7 @@ export function attentionEntries(sources: SidebarSources, options: { defaultComp
     if (!ref) continue;
     const projectId = agent.terminalId ? projectOfTerminal.get(sidebarTerminalKey(agent.computerId, agent.terminalId)) ?? null : null;
     out.push({
-      sidebarKey: sidebarAgentKey(agent.computerId, agent.nodeId), ref, key: attentionItemKey(ref), scopes: scopeTags(agent.computerId, projectId), status: agent.status, activityAt: agent.updatedAt ?? null,
+      sidebarKey: sidebarAgentKey(agent.computerId, agent.nodeId), ref, key: attentionItemKey(ref), scopes: scopeTags(agent.computerId, projectId), status: agent.status, activityAt: agent.updatedAt ?? null, lastReplyAt: agent.lifecycle?.lastReplyAt ?? null,
       ...(agent.terminalId ? { agentTerminal: `${agent.computerId}|${agent.terminalId}` } : {}), ...(agent.incarnation ? { agentIncarnation: agent.incarnation } : {}),
     });
   }
@@ -125,11 +125,11 @@ export function attentionEntryReplyAt(entry: StudioAttentionEntry): string | nul
 }
 
 function lifecycleFor(entry: StudioAttentionEntry, own: SidebarLifecycleFacts | null | undefined, state: AttentionState | undefined): SidebarLifecycleFacts {
-  const lastReplyAt = own?.lastReplyAt ?? attentionEntryReplyAt(entry);
+  const lastReplyAt = own?.lastReplyAt === undefined ? attentionEntryReplyAt(entry) : own.lastReplyAt;
   return {
     ...own,
     item: entry.ref,
-    ...(lastReplyAt ? { lastReplyAt } : {}),
+    lastReplyAt,
     ...(state ? {
       snoozedAt: state.snoozedAt, snoozedUntil: state.snoozedUntil, snooze: state.snooze,
       settledAt: state.settledAt, settleReason: state.settleReason, archivedAt: state.archivedAt,

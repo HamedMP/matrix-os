@@ -12,6 +12,7 @@ type OptionalTimestamp = ColumnType<Date | null, Date | string | null | undefine
 
 export interface AgentEventsTable {
   inbox_next_reping_at: OptionalTimestamp;
+  node_last_reply_at: OptionalTimestamp;
   owner_id: string;
   seq: ColumnType<string, never, never>;
   type: string;
@@ -106,6 +107,7 @@ export interface AgentNodesTable {
   deleted_at: Timestamp | null;
   revision: number;
   last_progress_at: Timestamp;
+  last_reply_at: OptionalTimestamp;
   created_at: Timestamp;
   finished_at: Timestamp | null;
 }
@@ -789,6 +791,10 @@ export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 25, name: "stall_reping_deadlines", up: async (trx) => {
     await sql`ALTER TABLE agent_inbox_items ADD COLUMN next_reping_at timestamptz`.execute(trx);
     await sql`ALTER TABLE agent_events ADD COLUMN inbox_next_reping_at timestamptz`.execute(trx);
+  } },
+  { version: 26, name: "agent_node_reply_time", up: async (trx) => {
+    await sql`ALTER TABLE agent_nodes ADD COLUMN last_reply_at timestamptz`.execute(trx);
+    await sql`ALTER TABLE agent_events ADD COLUMN node_last_reply_at timestamptz`.execute(trx);
   } },
 ];
 

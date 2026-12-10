@@ -187,7 +187,7 @@ export function createAgentsInboxStore(options: {
         ...state, status: state.status === "ready" ? "ready" : "loading", nodesStatus: "loading",
       }));
       const [activity, nodes] = await Promise.allSettled([
-        read(() => listPages(signal), signal), read(() => computer.client.nodes.list(signal), signal),
+        read(() => listPages(signal), signal), read(() => computer.client.nodes.list(signal, true), signal),
       ]);
       if (stopped || mine !== generation) return;
       if (activity.status === "fulfilled") snapshot = activity.value.counts;
@@ -242,6 +242,7 @@ export function createAgentsInboxStore(options: {
       socket = computer.client.stream.open({
         cursor,
         includeNextRepingAt: true,
+        includeLastReplyAt: true,
         onOpen() {
           attempt = 0;
         },
