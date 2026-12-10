@@ -105,7 +105,7 @@ export function programStatusForHook(agent: AgentKind, eventName: string, payloa
   const events = normalizeAgentBridgeEvents({ agent, eventName, sessionName: "herdr", occurredAt: new Date().toISOString(), payload });
   const state = events.map((event) => agentStatusForHookEvent(event.type)).filter((word) => word !== undefined).at(-1);
   if (!state) return null;
-  const kind = state === "blocked" ? (/permission/i.test(eventName) ? "permission" : (agent === "antigravity" || eventName === "Elicitation") ? "question" : undefined) : undefined;
+  const kind = state === "blocked" ? (/permission/i.test(eventName) ? "permission" : eventName === "Elicitation" ? "question" : undefined) : undefined;
   return encodeProgramStatus({ state, ...(kind ? { kind } : {}), app: agent });
 }
 

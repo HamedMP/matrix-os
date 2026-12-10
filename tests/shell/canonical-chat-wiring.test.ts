@@ -20,8 +20,11 @@ describe("Canvas and web desktop canonical Chat wiring", () => {
     expect(shellHome).toMatch(/useCanonicalChatState\(\{\s*initialDraft: recipePrompt,\s*initialCollaborationView: chatCollaborationView,\s*navigationScope:/);
     expect(shellHome).toContain("navigationGeneration: sessionId");
     expect(shellHome).not.toContain("useChatState()");
-    expect(mobile).toContain("collaborationView={chat.collaborationView}");
-    expect(mobile).toContain("onOpenSharedChat={chat.openSharedChat}");
+    // Web Mobile draws Chat through one wiring, shared by the classic launcher and the Studio v2 shell.
+    const mobileChat = readFileSync(join(process.cwd(), "shell/src/components/mobile/MobileChatApp.tsx"), "utf8");
+    expect(mobile).toContain("<MobileChatApp visible={visible} onOpenSharedApp={onOpenSharedApp} />");
+    expect(mobileChat).toContain("collaborationView={chat.collaborationView}");
+    expect(mobileChat).toContain("onOpenSharedChat={chat.openSharedChat}");
     expect(userButton).toContain("showSharedWithMe={!isMobile}");
     expect(canonicalState).toContain("admitShellChatTurn({");
     expect(turnAdmission).toContain("options.client.admitTurn(");

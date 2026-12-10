@@ -86,8 +86,11 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
   const openTeam = () => {
     host.openTab(teamTabRef(environment.getActiveOrganization()?.organizationId), { title: "Team" });
   };
+  // A named factory-scope handler: React Compiler 1.0 hoists an inline `() => host.openSettings(...)` inside the nested
+  // TeamTab to module scope, where `host` is undefined, so Choose organization threw in the Next build.
+  const openOrganizationSettings = () => host.openSettings("organization");
   const openInvites = () => {
-    if (environment.getActiveOrganization()) host.openSettings("organization");
+    if (environment.getActiveOrganization()) openOrganizationSettings();
     else openTeam();
   };
 
@@ -116,7 +119,7 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
     const source = useEmployeeRecordComputer(enabled ? organizationId : null);
     if (!organizationId) return <EmptyState icon={Users} title="No organization"
       description="Open an invite link to join."
-      actions={<Button tone="studio" size="sm" onClick={() => host.openSettings("organization")}>Choose organization</Button>} />;
+      actions={<Button tone="studio" size="sm" onClick={openOrganizationSettings}>Choose organization</Button>} />;
     return (
       <TeamSettingsPanel studio key={organizationId}
         employeePanel={enabled && source?.organizationId === organizationId ? <TeamEmployeePanel key={JSON.stringify([organizationId, source.slot, source.sessionKey])} source={source} {...(environment.events ? { events: environment.events(organizationId) } : {})} /> : null}

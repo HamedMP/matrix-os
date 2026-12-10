@@ -2,9 +2,10 @@
 
 import { toast } from "sonner";
 import { legacyThemeMode } from "@matrix-os/brand/themes/customization";
-import { RETIRED_THEME_IDS } from "@matrix-os/brand/themes";
+import { isDataThemeId, RETIRED_THEME_IDS } from "@matrix-os/brand/themes";
 import { ThemeFileSchema, type ThemeFile } from "@matrix-os/contracts/theme-file";
-import { buildWebTheme } from "@matrix-os/brand/themes/web-theme";
+import { buildWebTheme, deriveEffectiveThemeVariant } from "@matrix-os/brand/themes/web-theme";
+import { paintStudioPalette, studioPaletteVars } from "@matrix-os/brand/themes/studio-palette";
 import { normalizeAppearance, type AppearancePreferences } from "@matrix-os/brand/themes/preferences";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useFileWatcher } from "./useFileWatcher";
@@ -133,6 +134,13 @@ function applyTheme(saved: Theme) {
 
   // Set theme style attribute for CSS design-system overrides
   root.setAttribute("data-theme-style", theme.style ?? "flat");
+
+  // The chosen palette reaches Studio too, marked like Electron (a file theme paints over Matrix).
+  const appearance = saved.appearance;
+  if (appearance) root.setAttribute("data-theme-id", isDataThemeId(appearance.themeId) ? "matrix" : appearance.themeId);
+  else root.removeAttribute("data-theme-id");
+  const chrome = appearance ? deriveEffectiveThemeVariant(appearance, mode, saved.dataTheme).chrome : null;
+  paintStudioPalette(root.style, chrome ? studioPaletteVars(chrome, mode) : {});
 }
 
 /** Infer light/dark mode from the background color luminance */

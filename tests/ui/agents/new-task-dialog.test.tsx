@@ -2,7 +2,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { NewTaskDialog, taskName } from "../../../packages/ui/src/agents/NewTaskDialog";
 import type { AgentsClient } from "../../../packages/ui/src/agents/agents-client";
 
@@ -82,6 +82,8 @@ describe("New task dialog (5.3)", () => {
     await screen.findByText("1 on this computer");
     fireEvent.keyDown(screen.getByRole("button", { name: /No project/ }), { key: "ArrowDown" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "shared" }));
+    // Radix only opens the next menu once the previous one has closed.
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
     fireEvent.keyDown(screen.getByRole("button", { name: /^Main/ }), { key: "ArrowDown" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Build" }));
     expect(screen.queryByText("@shared")).toBeNull();

@@ -24,6 +24,9 @@ export interface StudioPaneDescription {
   agent?: string | null;
   status?: import("@matrix-os/ui/studio").StudioStatusKind;
   activity?: string | null;
+  /** Why it needs you (Herdr): "limit" offers "Choose another account" in the pane header. */
+  kind?: import("@matrix-os/ui/studio").StudioTerminalPresence["kind"];
+  program?: { name: string } | null;
 }
 
 /** Describes any terminal of the Studio tab, so each split pane gets its own Figma header (3b.1). */

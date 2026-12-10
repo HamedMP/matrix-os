@@ -7,9 +7,9 @@ import type {
   CanonicalProviderInstanceDescriptor,
   CanonicalProviderSetupAction,
 } from "@matrix-os/contracts";
-import { ChatFollowUpEditor, useChatFollowUpDraft, ChatComposerAttachButton, ChatComposerOptionControls, ChatSpeechInputButton, ChatSpeechQuotaStatus, chatSpeechControlVisible, DictationUnavailableButton, chatPermissionModeLabel, platformSpeechControlState, type ChatComposerOptionControl } from "@matrix-os/ui";
+import { ChatFollowUpEditor, useChatFollowUpDraft, ChatComposerAttachButton, ChatComposerOptionControls, ChatSpeechInputButton, ChatSpeechQuotaStatus, chatSpeechControlVisible, DictationUnavailableButton, chatPermissionModeLabel, studioPermissionModeLabel, platformSpeechControlState, type ChatComposerOptionControl } from "@matrix-os/ui";
 import { useDesktopPlanMode } from "./use-desktop-plan-mode";
-import { ChatEffortControl, findEffortOption, parseBtwCommand, ReplyChip } from "@matrix-os/ui";
+import { findEffortOption, parseBtwCommand, ReplyChip } from "@matrix-os/ui";
 import { Button, ChatComposerSelect, ComposerContextRow } from "@matrix-os/ui";
 import { useDesktopStudioV2Chat } from "./use-desktop-studio-v2-chat";
 import { useDesktopChatDictation } from "./use-desktop-chat-dictation";
@@ -28,6 +28,7 @@ import {
   type CanonicalComposerSelection,
 } from "./canonical-composer-state";
 import { ProviderModelPicker } from "./ProviderModelPicker";
+import { DesktopRunOnControl } from "./DesktopRunOnControl";
 import { ComposerReferenceTokenRow } from "./ComposerReferenceTokenRow";
 import {
   buildSharedChatComposerSubmission,
@@ -36,8 +37,7 @@ import {
 } from "./composer-reference-tokens";
 import { useConnectedDesktopSpeechInput } from "./DesktopSpeechInputControl";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
-import { useConnection } from "../../stores/connection";
-import { useRuntimeComputers } from "../../stores/runtime-computers";
+import { useConnectedComputerLabel } from "../files/use-active-computer-label";
 
 export type { ComposerReferenceToken, SharedChatComposerSubmission } from "./composer-reference-tokens";
 
@@ -154,6 +154,8 @@ export function SharedChatComposer({
   layout = "default",
   speech,
   planApprovable = false,
+  planApproveRequest,
+  chatStarted = false,
   chatId = null,
   memorySwitch,
   btw,
@@ -211,6 +213,10 @@ export function SharedChatComposer({
   speech?: { scopeKey: string; onDraft: (text: string) => void };
   /** WS-5 Plan mode: a plan reply is waiting for approval (last message is the agent's, no run active). */
   planApprovable?: boolean;
+  /** Set by a host that mounts Studio's Plan card (Figma 83.5): bumping it approves, and the composer drops its own Approve button. */
+  planApproveRequest?: number;
+  /** The chat has messages: Run on (Figma 93.5) keeps it on its computer. */
+  chatStarted?: boolean;
   /** The open chat, so a Plan approval that settles after a chat switch never changes the next chat. */
   chatId?: string | null;
   /** WS-5 "Remember this chat" switch, built by the host that knows the chat. */
@@ -226,10 +232,7 @@ export function SharedChatComposer({
   const studioChat = useDesktopStudioV2Chat() === true;
   const dictation = useDesktopChatDictation({ studioChat: studioChat && !setupAnswer, disabled, editorRef });
   const speechActive = (speechDraft ? platformSpeechControlState(speechDraft).active : false) || Boolean(dictation?.active);
-  const runtimeSlot = useConnection((state) => state.runtimeSlot);
-  const computerLabel = useRuntimeComputers((state) => studioChat
-    ? state.computers.find((computer) => computer.runtimeSlot === runtimeSlot)?.label
-    : undefined);
+  const computerLabel = useConnectedComputerLabel(studioChat);
   const composerPlaceholder = studioChat && placeholder === DEFAULT_PLACEHOLDER
     ? "Ask anything. @ files, / commands"
     : placeholder;
@@ -252,7 +255,8 @@ export function SharedChatComposer({
     }
     onSubmit(submission);
   };
-  const planControl = useDesktopPlanMode({ catalog, selection, chatId, onSelectionChange, onSubmit, canApprove: planApprovable && !busy, draftEmpty: !value.trim() });
+  const planControl = useDesktopPlanMode({ catalog, selection, chatId, onSelectionChange, onSubmit, canApprove: planApprovable && !busy, draftEmpty: !value.trim(),
+    ...(planApproveRequest === undefined ? {} : { approveRequest: planApproveRequest, approveButton: false }) });
   const lastEditorValueRef = useRef(value);
   const lastObservedValueRef = useRef(value);
   useEffect(() => {
@@ -483,8 +487,9 @@ export function SharedChatComposer({
   const effortChoices = (effortOption?.values ?? []).map((candidate) => ({ value: candidate.value, label: candidate.label }));
   const pickerStudio = studioChat ? {
     ...(effortValue ? { effortLabel: effortChoices.find((choice) => choice.value === effortValue)?.label ?? effortValue } : {}),
-    ...(effortOption && selection ? { menuFooter: <ChatEffortControl value={effortValue} options={effortChoices}
-      onChange={(next) => onSelectionChange(updateCanonicalComposerOption(catalog, selection, effortOption.id, next))} /> } : {}),
+    ...(effortOption && selection ? { effort: { value: effortValue, options: effortChoices,
+      onChange: (next: string) => onSelectionChange(updateCanonicalComposerOption(catalog, selection, effortOption.id, next)) } } : {}),
+    ...(computerLabel ? { computerLabel } : {}),
   } : undefined;
   const permissionControl: ChatComposerOptionControl | undefined = selection ? {
     id: "permission-mode",
@@ -598,6 +603,7 @@ export function SharedChatComposer({
         autoFocus={autoFocus}
         focusRequestId={focusRequestId}
         layout={layout}
+        sendInline={dictation?.active}
         maxLength={maxLength}
         placeholder={composerPlaceholder}
         ariaLabel={ariaLabel}
@@ -673,7 +679,8 @@ export function SharedChatComposer({
         )}
       />
       {studioChat ? <ComposerContextRow branch={studioBranch} computerLabel={computerLabel} projectControl={leadingControls}
-        permissionLabel={permissionControl && chatPermissionModeLabel(permissionControl.value)}
+        computerControl={<DesktopRunOnControl chatStarted={chatStarted} catalog={catalog} menuSide={menuSide} {...(computerLabel ? { currentLabel: computerLabel } : {})} />}
+        permissionLabel={permissionControl && studioPermissionModeLabel(permissionControl.value)}
         permissionControl={permissionControl && permissionControl.options.length > 1 ? <ChatComposerSelect
           openRequest={permissionControl.openRequest} label={permissionControl.label} value={permissionControl.value}
           options={permissionControl.options} menuSide={menuSide} onChange={permissionControl.onChange} /> : undefined} /> : null}

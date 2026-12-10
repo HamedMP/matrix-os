@@ -9,7 +9,7 @@ import { minutesAgo } from "../studio-section/fixture.js";
  * same screens: 85.1 Board, 85.2 goal drawer, 85.5 Fleet, 85.6/85.7 Move, 85.8 Activity, 85.9 rules,
  * 85.10 heavy queue, 85.19-85.22 capacity.
  */
-export type MissionStory = "board" | "saturated" | "placement" | "pressure" | "archive" | "stale";
+export type MissionStory = "board" | "first-goal" | "saturated" | "placement" | "pressure" | "archive" | "stale";
 type Clock = () => Date;
 
 type GoalSeed = [id: string, title: string, subtitle: string, state: GoalSummary["state"], layers: [number, number], prLine: string | null, ci: GoalSummary["ci"], findings: string | null, qa: GoalSummary["qa"], last: string, needsYou: number, ageMin: number];
@@ -120,6 +120,7 @@ export function fixtureFleet(now: Clock, story: MissionStory): FleetSnapshot {
         : { computerId: "computer:build-server", name: "build-server", state: "busy", cpuPct: 71, ramPct: 66, lastSeenAt: minutesAgo(now, 0), queuedCount: 0, saturatedSince: null },
       { computerId: "computer:kiki-staging", name: "kiki-staging", state: "offline", cpuPct: null, ramPct: null, lastSeenAt: minutesAgo(now, 12), queuedCount: 0, saturatedSince: null },
     ],
+    accountsSource: "ok",
     accounts: [
       { accountId: "acct-claude-max", harness: "claude", label: "Claude · Max · personal", level: hot ? "critical" : "ok", fiveHourPct: hot ? 92 : 35, weeklyPct: 71, resetsAt: minutesAgo(now, -48), weeklyResetsAt: "2026-12-10T09:00:00.000Z", agentCount: 3, runOutEstimate: "runs out in about 40 min", observedAt: minutesAgo(now, 1), stale: false },
       { accountId: "acct-claude-team", harness: "claude", label: "Claude · Team seat", level: "ok", fiveHourPct: 22, weeklyPct: 30, resetsAt: minutesAgo(now, -180), weeklyResetsAt: "2026-12-14T09:00:00.000Z", agentCount: 1, runOutEstimate: null, observedAt: minutesAgo(now, 1), stale: false },

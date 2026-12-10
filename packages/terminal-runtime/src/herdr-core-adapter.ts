@@ -10,7 +10,17 @@ import { createConnection } from "node:net";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { z } from "zod/v4";
-import { agentWireFactsFromHc, type TerminalAgentWireFacts } from "@matrix-os/contracts/terminal-agent-status";
+import { agentWireFactsFromHc, identifyAgent, type TerminalAgentWireFacts } from "@matrix-os/contracts/terminal-agent-status";
+import { createAgentScreenFallback, type ScreenFallbackCandidate } from "./agent-detection/screen-fallback.js";
+import { createAgentLimitWatch, type AgentLimitCandidate } from "./agent-detection/limit-watch.js";
+
+/** The S4 screen-manifest fallback stays off until it has run on real agents: MATRIX_TERMINAL_SCREEN_DETECTION=1. */
+const SCREEN_CACHE_MS = 1_000;
+const SCREEN_CACHE_MAX = 256;
+
+function screenDetectionEnabled(): boolean {
+  return process.env.MATRIX_TERMINAL_SCREEN_DETECTION === "1";
+}
 import { HcCallError, type HcConnection, type HcSocket, type HcStream } from "@matrix-os/herdr-core-client/client";
 import { TerminalRuntimeError } from "./errors.js";
 import {
@@ -60,6 +70,7 @@ const TerminalSchema = z.object({
     msg: z.string().max(4_096).nullable().optional().catch(undefined),
   }).nullable().optional().catch(null),
   status_ms: z.number().int().min(0).nullable().optional().catch(null),
+  turn: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().catch(undefined),
 });
 type HerdrTerminal = z.infer<typeof TerminalSchema>;
 // No count bound: tabs are uncapped (spec 2772 E4), and a workspace that cannot be
@@ -531,7 +542,14 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
         facts.set(paneId, {
           status: terminal.status.state,
           ...(terminal.status.msg ? { message: terminal.status.msg } : {}),
-          reportedAt: terminal.status_ms != null ? new Date(terminal.status_ms).toISOString() : null,
+          // Only its consumer (D58, behind the same switch) reads `turn`. Gateways that load a
+          // built runtime package parse entries strictly and would drop every status on it.
+          ...(terminal.turn !== undefined && process.env.MATRIX_TERMINAL_UNTIMED_STATUS === "1" ? { turn: terminal.turn } : {}),
+          // D58: an untimed fact keeps an unknown time. Until its consumers are qualified this
+          // is behind MATRIX_TERMINAL_UNTIMED_STATUS=1; off keeps the previous read-time fallback.
+          reportedAt: terminal.status_ms != null
+            ? new Date(terminal.status_ms).toISOString()
+            : process.env.MATRIX_TERMINAL_UNTIMED_STATUS === "1" ? null : new Date().toISOString(),
         });
       }
     }
@@ -549,22 +567,94 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
     const facts = new Map<string, { facts: TerminalAgentWireFacts; parentPaneId?: string }>();
     const names = [...new Set(sessionNames)].filter(isHerdrSessionName);
     const observedAtMs = Date.now();
+    // The limit watch forgets terminals it is not shown, so it sees every workspace at once.
+    const limitCandidates: AgentLimitCandidate[] = [];
+    const limitWires = new Map<string, TerminalAgentWireFacts>();
     for (let start = 0; start < names.length; start += STATUS_READ_CONCURRENCY) {
       const groups = await Promise.all(names.slice(start, start + STATUS_READ_CONCURRENCY)
         .map(async (sessionName) => rawMatrixTerminals(await this.call("terminal.list", {
           all: false,
           labels: { [HERDR_LABEL.owner]: MATRIX_OWNER_VALUE, [HERDR_LABEL.workspace]: sessionName },
         }))));
+      const candidates: ScreenFallbackCandidate[] = [];
+      const byAddress = new Map<string, TerminalAgentWireFacts>();
       for (const { terminal, raw } of groups.flat()) {
         const paneId = herdrPaneId(terminal.address);
         if (!paneId || isFinished(terminal)) continue;
-        const parent = typeof (raw as { parent?: unknown }).parent === "string" ? (raw as { parent: string }).parent : undefined;
+        const record = raw as { parent?: unknown; reported?: unknown; title?: unknown };
+        const parent = typeof record.parent === "string" ? record.parent : undefined;
         const parentPaneId = parent && !parent.includes("/") ? herdrPaneId(parent) : undefined;
-        facts.set(paneId, { facts: agentWireFactsFromHc(raw, { observedAtMs }), ...(parentPaneId ? { parentPaneId } : {}) });
+        const wire = agentWireFactsFromHc(raw, { observedAtMs });
+        facts.set(paneId, { facts: wire, ...(parentPaneId ? { parentPaneId } : {}) });
+        byAddress.set(terminal.address, wire);
+        candidates.push({
+          address: terminal.address,
+          agent: wire.foreground?.agent ?? null,
+          title: typeof record.title === "string" ? record.title : "",
+          reported: record.reported === true,
+        });
+        // A command launch runs under the exit recorder's `sh`, so the agent's own report may be all that names it.
+        limitCandidates.push({
+          address: terminal.address,
+          agent: wire.foreground?.agent ?? identifyAgent(wire.report?.app),
+          working: wire.report?.state === "working",
+        });
+        limitWires.set(terminal.address, wire);
+      }
+      // S4: Herdr's screen manifests only for agents that never reported 7501, bounded reads.
+      if (screenDetectionEnabled() && candidates.length > 0) {
+        const verdicts = await this.screenFallback.detect(candidates);
+        for (const [address, verdict] of verdicts) {
+          const wire = byAddress.get(address);
+          if (wire) wire.screen = { agent: verdict.agent, state: verdict.state, ruleId: verdict.ruleId, priority: verdict.priority, visibleBlocker: verdict.visibleBlocker };
+        }
+      }
+    }
+    // Limit producer: an account-limit message as a stopped agent's last words (same switch).
+    if (screenDetectionEnabled()) {
+      for (const [address, episode] of await this.limitWatch.observe(limitCandidates)) {
+        const wire = limitWires.get(address);
+        if (wire) {
+          wire.limit = {
+            agent: episode.agent, window: episode.window, resetsAt: episode.resetsAt,
+            line: episode.line, episodeId: episode.episodeId, observedAtMs: episode.observedAtMs,
+          };
+        }
       }
     }
     return facts;
   }
+
+  /**
+   * The visible screen only, never history. The S4 fallback and the limit watch read the
+   * same terminal in one pass; a one-second cache (at most 256 screens) makes that one read.
+   */
+  private readonly recentScreens = new Map<string, { at: number; text: Promise<string> }>();
+  private readScreen(address: string): Promise<string> {
+    const now = Date.now();
+    const cached = this.recentScreens.get(address);
+    if (cached && now - cached.at < SCREEN_CACHE_MS) return cached.text;
+    for (const [key, entry] of this.recentScreens) if (now - entry.at >= SCREEN_CACHE_MS) this.recentScreens.delete(key);
+    if (this.recentScreens.size >= SCREEN_CACHE_MAX) this.recentScreens.delete(this.recentScreens.keys().next().value!);
+    const entry = { at: now, text: Promise.resolve("") };
+    entry.text = (async () => {
+      try {
+        return ReadSchema.parse(await this.call("terminal.read", { terminal: address, lines: 0 })).text;
+      } catch (error: unknown) {
+        // A failed read is not cached: the next caller asks again. Each caller handles the error.
+        if (this.recentScreens.get(address) === entry) this.recentScreens.delete(address);
+        throw error;
+      }
+    })();
+    this.recentScreens.set(address, entry);
+    return entry.text;
+  }
+
+  /** Screen reads for the S4 fallback. */
+  private readonly screenFallback = createAgentScreenFallback({ read: (address) => this.readScreen(address) });
+
+  /** Limit-screen reads, bounded per terminal and per pass. */
+  private readonly limitWatch = createAgentLimitWatch({ read: (address) => this.readScreen(address) });
 
   /** Each viewer sets its own size on attach; there is no session-wide grid. */
   async resizeSession(): Promise<void> {}

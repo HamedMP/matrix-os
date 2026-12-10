@@ -1,7 +1,12 @@
 import { useEffect, useState } from "react";
-import type { InboxTarget, ProjectCi, ProjectTestRun, ProjectTestsState } from "@matrix-os/contracts/agents-orchestration";
+import type { InboxTarget, ProjectCi, ProjectTestRun, ProjectTestsState, ReviewBatch } from "@matrix-os/contracts/agents-orchestration";
+import { ReviewBatchPanel } from "./ReviewBatchPanel.js";
 import type { AgentsClient } from "./agents-client.js";
 import { TestsCiTab } from "./TestsCiTab.js";
+import { StatusUsageSegment } from "../ai-usage/StatusUsageSegment.js";
+import { createMissionFixtureClient } from "../mission-control/fixture-client.js";
+import { MissionControlApp } from "../mission-control/MissionControlApp.js";
+import "../mission-control/mission-control.css";
 import { AgentsPage } from "./AgentsPage.js";
 import { createAgentsFixtureStore } from "./agents-fixture.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
@@ -22,6 +27,7 @@ function describe(target: InboxTarget): string {
 export function AgentsGallery() {
   const [store, setStore] = useState<AgentsInboxStore | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
+  const [missionClient] = useState(() => createMissionFixtureClient());
   useEffect(() => {
     const next = createAgentsFixtureStore();
     setStore(next);
@@ -32,7 +38,7 @@ export function AgentsGallery() {
     <p>3039:4549 · 3039:5283 · fixture computers Main computer, This Mac, build-server.{opened ? ` Last opened: ${opened}.` : ""}</p>
     {store ? <ToastsPreview store={store} onOpen={setOpened} /> : null}
     <div data-agents-gallery-frame style={{ height: 838, border: "1px solid var(--studio-border-default)", borderRadius: 10, overflow: "hidden" }}>
-      {store ? <AgentsPage store={store} device="gallery" computerCount={3}
+      {store ? <AgentsPage store={store} device="gallery" computerCount={3} board={{ count: null, content: <MissionControlApp client={missionClient} chrome="board" /> }}
         onOpen={(target, context) => setOpened(`${describe(target)} on ${context.computerId}`)} /> : null}
     </div>
   </section>;
@@ -64,7 +70,7 @@ function fixtureTestsClient(): AgentsClient {
     passedFiles: [{ file: "tests/gateway/terminal/attach.test.ts", tests: 18, durationMs: 800 }],
   };
   let state: ProjectTestsState = { command: ["pnpm", "test"], latest: failingRun };
-  const ci: ProjectCi = { state: "ok", pr: { number: 3772, url: "https://github.com/HamedMP/matrix-os/pull/3772" }, checks: [
+  let ci: ProjectCi = { state: "ok", pr: { number: 3772, url: "https://github.com/HamedMP/matrix-os/pull/3772" }, checks: [
     { name: "typecheck", state: "passed", startedAt: iso(300_000), completedAt: iso(258_000), url: null },
     { name: "pattern scan", state: "passed", startedAt: iso(300_000), completedAt: iso(282_000), url: null },
     { name: "unit · gateway", state: "failed", startedAt: iso(300_000), completedAt: iso(139_000), url: null },
@@ -74,6 +80,11 @@ function fixtureTestsClient(): AgentsClient {
   return { projectTests: {
     state: () => Promise.resolve(state),
     ci: () => Promise.resolve(ci),
+    // 3h.3 Rerun failed checks: the failed check goes back to running, as GitHub shows a rerun.
+    rerunFailedCi: () => new Promise((resolve) => setTimeout(() => {
+      if (ci.state === "ok") ci = { ...ci, checks: ci.checks.map((check) => check.state === "failed" ? { ...check, state: "running", startedAt: iso(0), completedAt: null } : check) };
+      resolve({ state: "ok", runs: 1 });
+    }, 1200)),
     run: (_path: string, failedOnly: boolean) => {
       const started: ProjectTestRun = { ...failingRun, id: "00000000-0000-4000-8000-0000000000a2", state: "running", failedOnly, startedAt: iso(0), finishedAt: null, exitCode: null, passed: null, failed: null, failures: [], moreFailures: 0, passedFiles: [] };
       state = { ...state, latest: started };
@@ -93,6 +104,78 @@ export function TestsCiGallery() {
     <div data-tests-ci-frame style={{ width: 400, minHeight: 420, border: "1px solid var(--studio-border-default)", borderRadius: 10, overflow: "hidden", background: "var(--studio-surface-base)" }}>
       <TestsCiTab client={() => client} context={{ computerId: "primary", projectPath: PROJECT,
         openFile: (path, at) => setOpened(`${path.slice(PROJECT.length + 1)}${at ? `:${at.line}` : ""}`) }} />
+    </div>
+  </section>;
+}
+
+/** Spend fixture for 11.2 (one computer, today and 30 days). */
+const usageFixture = async () => ({ empty: false, todayMicroUsd: 41_200_000, last30MicroUsd: 812_000_000,
+  sparkline: [12, 18, 9, 22, 30, 26, 14, 41, 38, 29, 33, 41].map((usd) => usd * 1_000_000),
+  byHarness: [{ harness: "claude" as const, todayMicroUsd: 28_100_000, todayTokens: 2_100_000 }, { harness: "codex" as const, todayMicroUsd: 12_900_000, todayTokens: 900_000 }],
+  observedAt: new Date().toISOString() });
+
+/** Figma 11.2: the status-bar spend segment with its popover, on a fixture summary. Click the segment to open it. */
+export function UsageSegmentGallery() {
+  return <section id="usage-gallery" className="st-gallery-board" aria-label="Usage segment preview">
+    <h3>Status bar · AI usage</h3>
+    <p>3077:27160 · click the segment.</p>
+    <div data-usage-frame style={{ display: "flex", justifyContent: "flex-end", alignItems: "flex-end", height: 420, padding: 8, border: "1px solid var(--studio-border-default)", borderRadius: 10 }}>
+      <StatusUsageSegment load={usageFixture} onOpenUsage={() => undefined} />
+    </div>
+  </section>;
+}
+
+/** Figma 3h.4's batch: three comments, one already addressed by fix-ci. Send batch delivers to the chosen agents. */
+function fixtureReviewClient(): AgentsClient {
+  const comment = (n: number, path: string, line: number, body: string, addressed: boolean) => ({
+    id: `00000000-0000-4000-8000-0000000000c${n}`, kind: path.endsWith(".md") ? "markdown" as const : "diff" as const, path, line, endLine: null, body,
+    addressedBy: addressed ? { nodeId: "fixture.fix-ci", name: "fix-ci · claude" } : null, addressedCommit: addressed ? "3e1f2a" : null, addressedAt: addressed ? new Date().toISOString() : null,
+  });
+  let batch: ReviewBatch = { id: "00000000-0000-4000-8000-0000000000b1", title: "PR #3761 review", state: "draft", revision: 1, recipients: [],
+    comments: [
+      comment(1, "packages/gateway/src/terminal/reconnect.ts", 41, "Use the AbortSignal for the listener too", true),
+      comment(2, "packages/gateway/src/terminal/reconnect.ts", 43, "Name the 2000ms constant", false),
+      comment(3, "docs/dev/releases.md", 12, "Mention the soak test in the checklist", false),
+    ], counts: { total: 3, addressed: 1 } };
+  return { reviewBatches: {
+    get: () => Promise.resolve(batch),
+    send: (_id: string, nodeIds: string[]) => {
+      batch = { ...batch, state: "sent", revision: batch.revision + 1, recipients: nodeIds.map((nodeId) => ({ nodeId, name: nodeId === "fixture.fix-ci" ? "fix-ci" : "ux-pass", state: "delivered" as const })) };
+      return Promise.resolve(batch);
+    },
+  } } as unknown as AgentsClient;
+}
+
+export function ReviewBatchGallery() {
+  const [client] = useState(fixtureReviewClient);
+  const [closed, setClosed] = useState(false);
+  return <section id="review-batch-gallery" className="st-gallery-board" aria-label="Review batch preview">
+    <h3>Review batch</h3>
+    <p>3095:50701 · pick agents and Send batch.{closed ? " Closed." : ""}</p>
+    <div data-review-frame style={{ width: 440, padding: 8 }}>
+      <ReviewBatchPanel client={client} batchId="00000000-0000-4000-8000-0000000000b1" onClose={() => setClosed(true)}
+        agents={[{ nodeId: "fixture.fix-ci", name: "fix-ci", harness: "claude" }, { nodeId: "fixture.ux-pass", name: "ux-pass", harness: "codex" }]} />
+    </div>
+  </section>;
+}
+
+/** Figma 90.1–90.6: Activity with the watchdog's deadlock, refused wait and stalled agent. Cancel a wait to break the cycle. */
+export function WatchdogGallery() {
+  const [store, setStore] = useState<AgentsInboxStore | null>(null);
+  const [last, setLast] = useState<string | null>(null);
+  // 85.11 actions without a live handler yet: the gallery names what each would do.
+  const say = (action: string) => (row: { item: { title: string } }) => setLast(`${action} · ${row.item.title}`);
+  useEffect(() => {
+    const next = createAgentsFixtureStore(Date.now, "watchdog");
+    setStore(next);
+    return () => next.stop();
+  }, []);
+  return <section id="watchdog-gallery" className="st-gallery-board" aria-label="Agents watchdog preview">
+    <h3>Agents · Activity · deadlock, stalled, sign-in, usage, maybe</h3>
+    <p>3442:238135 · 3442:238533 · 3324:218308.{last ? ` Last action: ${last}.` : ""}</p>
+    <div data-watchdog-frame style={{ height: 838, border: "1px solid var(--studio-border-default)", borderRadius: 10, overflow: "hidden" }}>
+      {store ? <AgentsPage store={store} device="gallery" computerCount={3} onOpen={() => setLast("Open")}
+        blockedActions={{ sign_in: say("Sign in"), switch_account: say("Switch account"), move: say("Move"), wait_for_reset: say("Wait for reset"), not_blocked: say("Not blocked") }} /> : null}
     </div>
   </section>;
 }

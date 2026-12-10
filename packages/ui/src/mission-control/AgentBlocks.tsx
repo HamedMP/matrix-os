@@ -1,11 +1,12 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
-import { Check, ChevronDown, Diamond, ExternalLink, FileText, GitPullRequest, ListChecks, Pencil, Sparkles, Terminal, X } from "lucide-react";
+import { Archive, Check, ChevronDown, Diamond, ExternalLink, FileText, GitPullRequest, Link2, ListChecks, Pencil, Sparkles, Terminal, X } from "lucide-react";
 import type { AgentBlock } from "@matrix-os/contracts/agents-mission";
 import { AgentMark } from "../studio/primitives/AgentMark.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import { Status } from "../studio/primitives/Status.js";
 import { Button } from "../Button.js";
 import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
+import { ago } from "./board-model.js";
 
 type OpenAgent = (lineageId: string) => void;
 type BlockOf<K extends AgentBlock["kind"]> = Extract<AgentBlock, { kind: K }>;
@@ -13,7 +14,8 @@ type BlockOf<K extends AgentBlock["kind"]> = Extract<AgentBlock, { kind: K }>;
 export const CHILD_STATUS = { working: "working", blocked: "needs-you", finished_unread: "done", failed: "failed", done: "done" } as const;
 const CHILD_STATE_TEXT = { working: "working", blocked: "Needs you", finished_unread: "finished · not picked up", failed: "failed", done: "done" } as const;
 const RESULT_KIND = { summary: "Summary", pr: "Pull request", test_run: "Test run", file: "File", decision: "Decision", diff: "Diff" } as const;
-const RESULT_ICON = { summary: Sparkles, pr: GitPullRequest, test_run: ListChecks, file: FileText, decision: Check, diff: Pencil } as const;
+/** One icon per result kind, shared by result blocks and the @-mention picker (85.16). */
+export const RESULT_ICON = { summary: Sparkles, pr: GitPullRequest, test_run: ListChecks, file: FileText, decision: Check, diff: Pencil } as const;
 
 export type ApprovalDecision = "allow_once" | "allow_session" | "deny";
 /** Decides an approval from an agent page (80.4/85.14: approve a child's request in the parent). Null: read-only. */
@@ -27,6 +29,7 @@ function ApprovalBlock({ block }: { block: BlockOf<"approval"> }) {
   const [done, setDone] = useState<ApprovalDecision | null>(null);
   const [failed, setFailed] = useState(false);
   const pending = block.state === "pending" && done === null;
+  const where = block.where ? `in ${block.where.project} · ${block.where.computerName}` : null;
   const act = (decision: ApprovalDecision) => {
     if (!decide || busy) return;
     setBusy(true); setFailed(false);
@@ -42,13 +45,18 @@ function ApprovalBlock({ block }: { block: BlockOf<"approval"> }) {
         <span className="mc-title">{block.title}</span><span className="sx-spacer" />
         {done ? <Pill tone={done === "deny" ? "failed" : "done"}>{DECIDED_TEXT[done]}</Pill> : <Pill tone={pending ? "needs-you" : undefined}>{BLOCK_STATE_TEXT[block.state]}</Pill>}
       </div>
+      {/* The exact command, shown whole (wrapped, never truncated) and kept out of session replay. */}
+      {block.command ? <pre className="mc-approval-command ph-no-capture">{block.command}</pre> : null}
       {pending && decide ? (
-        <div className="sx-row-actions">
-          <Button tone="studio" size="sm" disabled={busy} onClick={() => act("allow_once")}>Approve</Button>
-          <Button tone="studio" variant="secondary" size="sm" disabled={busy} onClick={() => act("allow_session")}>Approve for this chat</Button>
-          <Button tone="studio" variant="ghost" size="sm" disabled={busy} onClick={() => act("deny")}>Deny</Button>
+        <div className="mc-approval-foot">
+          <div className="sx-row-actions">
+            <Button tone="studio" size="sm" disabled={busy} onClick={() => act("allow_once")}>Approve</Button>
+            <Button tone="studio" variant="secondary" size="sm" disabled={busy} onClick={() => act("allow_session")}>Approve for this chat</Button>
+            <Button tone="studio" variant="ghost" size="sm" disabled={busy} onClick={() => act("deny")}>Deny</Button>
+          </div>
+          {where ? <span className="mc-approval-where">{where}</span> : null}
         </div>
-      ) : pending ? <span className="sx-meta">Answer it in Activity or the agent's pane.</span> : null}
+      ) : pending ? <span className="sx-meta">Answer it in Activity or the agent's pane.{where ? ` ${where}.` : ""}</span> : null}
       {failed ? <p role="alert" className="sx-meta">Couldn't send the answer. Try again.</p> : null}
     </div>
   );
@@ -123,19 +131,29 @@ export function ResultBlock({ block }: { block: BlockOf<"result"> }) {
 }
 
 /** Figma `Agents/Live embed` `3335:220931`: a synced copy of another agent's result; stale or a copy once its source is gone. */
+/** 85.17 live embed: "Live embed · from <agent> · updated …" with Open source; a copy keeps the dashed frame of an archived source. */
 export function EmbedBlock({ block, onOpenAgent }: { block: BlockOf<"embed">; onOpenAgent: OpenAgent }) {
-  const status = block.status === "live" ? "Live" : block.status === "stale" ? "Stale · source offline" : "Copy · source archived";
+  const label = block.status === "live" ? "Live embed" : block.status === "stale" ? "Stale · source offline" : "Copy";
+  const Icon = block.status === "copy" ? Archive : Link2;
+  const when = block.status === "copy"
+    ? `Archived${block.lastSeenAt ? ` · copy from ${new Date(block.lastSeenAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}` : ""}`
+    : `from ${block.target.label} · updated ${block.lastSeenAt ? ago(block.lastSeenAt) : "—"}`;
   return (
     <article className="mc-embed" data-status={block.status} aria-label={`Embed from ${block.target.label}`}>
-      <div className="mc-row sx-meta">
-        <Pill tone={block.status === "live" ? "info" : "neutral"}>{status}</Pill>
-        <button type="button" className="sx-choice sx-meta" style={{ background: "none", border: 0, padding: 0 }} onClick={() => onOpenAgent(block.target.lineageId)}>
-          {block.target.label}{block.blockId ? ` · ${shortId(block.blockId)}` : ""}
-        </button>
+      <div className="mc-embed-head">
+        <Icon aria-hidden size={14} />
+        <span className="mc-embed-label">{label}</span>
+        <span className="mc-embed-when">{when}</span>
         <span className="sx-spacer" />
-        <ExternalLink aria-hidden size={14} />
+        {/* A copy's source is archived: say so rather than promise a live source. */}
+        <button type="button" className="mc-embed-open" onClick={() => onOpenAgent(block.target.lineageId)}>
+          {block.status === "copy" ? "Open archived source" : "Open source"}<ExternalLink aria-hidden size={11} />
+        </button>
       </div>
-      <span>{block.snapshot}</span>
+      <div className="mc-embed-body">
+        <span className="mc-embed-source">{block.target.label}{block.blockId ? ` · ${shortId(block.blockId)}` : ""}</span>
+        <span>{block.snapshot}</span>
+      </div>
     </article>
   );
 }
@@ -165,7 +183,7 @@ const BLOCK_RENDERERS: { [K in AgentBlock["kind"]]: (block: BlockOf<K>, onOpenAg
   child_agent: (block, onOpenAgent) => <ChildAgentCard block={block} onOpenAgent={onOpenAgent} />,
   result: (block) => <ResultBlock block={block} />,
   approval: (block) => <ApprovalBlock block={block} />,
-  note: (block) => <p className="mc-row sx-meta"><Pencil aria-hidden />Note · {block.text}</p>,
+  note: (block) => <p className="mc-row mc-note"><Pencil aria-hidden />Note · {block.text}</p>,
   embed: (block, onOpenAgent) => <EmbedBlock block={block} onOpenAgent={onOpenAgent} />,
   marker: (block) => <p className="mc-row sx-meta" role="separator"><Check aria-hidden />{block.text}</p>,
 };

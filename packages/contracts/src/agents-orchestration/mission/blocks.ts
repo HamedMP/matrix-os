@@ -65,7 +65,14 @@ export const AgentBlockSchema = z.discriminatedUnion("kind", [
     ...base, kind: z.literal("result"), resultKind: ResultKindSchema, title: z.string().max(160), body: z.string().max(4_000),
     testRun: TestRunFactsSchema.nullable(), pr: PrFactsSchema.nullable(),
   }),
-  z.strictObject({ ...base, kind: z.literal("approval"), approvalId: MissionId, title: z.string().max(160), state: z.enum(["pending", "approved", "denied", "expired"]) }),
+  z.strictObject({
+    ...base, kind: z.literal("approval"), approvalId: MissionId, title: z.string().max(160),
+    state: z.enum(["pending", "approved", "denied", "expired"]),
+    /** The requested command when known in full; older approvals can have only a summary. */
+    command: z.string().min(1).max(2_000).optional(),
+    /** Where the requesting agent ran, including when its approval is displayed on a parent's page. */
+    where: z.strictObject({ project: z.string().min(1).max(80), computerName: z.string().min(1).max(64) }).optional(),
+  }),
   z.strictObject({ ...base, kind: z.literal("note"), text: z.string().max(4_000) }),
   z.strictObject({ ...base, kind: z.literal("embed"), target: AgentRefSchema, blockId: BlockId.nullable(), status: z.enum(["live", "stale", "copy"]), snapshot: z.string().max(8_192), lastSeenAt: MissionTimestamp.nullable() }),
   z.strictObject({ ...base, kind: z.literal("marker"), text: z.string().max(200) }),
@@ -90,8 +97,7 @@ export const AgentPageSchema = z.strictObject({
 });
 export type AgentPage = z.infer<typeof AgentPageSchema>;
 
-export const MentionTargetSchema = z.strictObject({
-  kind: z.enum(["agent", "result", "brain_note", "file"]),
+const mentionFields = {
   lineageId: MissionId,
   blockId: BlockId.nullable(),
   /** The inserted token, e.g. "ws9-d1-broker/result". */
@@ -99,7 +105,11 @@ export const MentionTargetSchema = z.strictObject({
   /** Right-hand fact ("pull request · 10:01", "claude · needs you · Main computer"). */
   detail: z.string().max(120),
   archived: z.boolean(),
-});
+};
+export const MentionTargetSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ ...mentionFields, kind: z.literal("result"), resultKind: ResultKindSchema.optional() }),
+  z.strictObject({ ...mentionFields, kind: z.enum(["agent", "brain_note", "file"]) }),
+]);
 export type MentionTarget = z.infer<typeof MentionTargetSchema>;
 
 /** Content injected for a mention is capped at 8 KiB (BM-4). */

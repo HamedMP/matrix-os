@@ -8,7 +8,8 @@ import {
 } from "@matrix-os/ui/terminal-pane-tree";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
-import { ContextMenu, StudioPaneHeader, terminalPaneMenuSections } from "@matrix-os/ui/studio";
+import { ContextMenu, presencePaneAction, StudioPaneHeader, terminalPaneMenuSections } from "@matrix-os/ui/studio";
+import { EndTerminalConfirm } from "./EndTerminalDialog";
 import { StudioPaneDescribeContext } from "./studio-pane-context";
 import TerminalView from "../terminal/TerminalView";
 import { createPaneAttachManager } from "../terminal/terminal-runtime";
@@ -17,10 +18,10 @@ import { createComputerTab } from "../terminal-window/computer-terminals";
 import { localSessionName } from "../terminal-window/use-local-terminals";
 import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../../shared/local-terminals";
 import { invoke } from "../../lib/operator";
-import { useConnection } from "../../stores/connection";
-import { useShellSessions } from "../../stores/shell-sessions";
-import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../../stores/runtime-generation";
-import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
+import {
+  adoptStudioSession, captureRuntimeGeneration, createStudioSession, findStudioSession, isCurrentRuntimeGeneration, studioApi,
+  studioTerminalNames, useStudioPaneTrees,
+} from "../../lib/studio-terminal-host";
 
 const GAP_PX = 8;
 const EDGE_PX = GAP_PX / 2;
@@ -54,20 +55,20 @@ export async function startTerminalBeside(sessionName: string): Promise<string |
       return null;
     }
   }
-  const api = useConnection.getState().api;
+  const api = studioApi();
   if (!api) return null;
   const generation = captureRuntimeGeneration();
-  const source = useShellSessions.getState().sessions.find((candidate) => candidate.name === sessionName);
+  const source = findStudioSession(sessionName);
   try {
     // Herdr's workspace is herdr-core's, and a folder the list had to shorten is not guessed at.
     if (source?.cwd && source.workspaceId !== HERDR_TERMINAL_WORKSPACE_ID && source.cwd.length < MAX_FOLDER_LENGTH) {
-      const name = await createComputerTab(api, "Terminal", { workspaceId: source.workspaceId, cwd: source.cwd });
+      const name = await createComputerTab(api, { workspaceId: source.workspaceId, cwd: source.cwd }, studioTerminalNames());
       // A computer switch meanwhile: the terminal belongs to the previous computer's list.
       if (!isCurrentRuntimeGeneration(generation)) return null;
-      useShellSessions.getState().adoptCreatedSession(name);
+      adoptStudioSession(name);
       return name;
     }
-    return (await useShellSessions.getState().create(api))?.name ?? null;
+    return (await createStudioSession(api))?.name ?? null;
   } catch (error: unknown) {
     console.warn("[studio] pane terminal failed:", error instanceof Error ? error.name : "UnknownError");
     return null;
@@ -186,6 +187,20 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
     save(next);
   }, [latest, save]);
 
+  // L10.2 "Open to the side": the requested terminal joins this tab beside the focused pane, or is focused if it is here.
+  const besideRequest = useStudioPaneTrees((state) => state.besideRequest);
+  useEffect(() => {
+    if (!besideRequest || besideRequest.tabId !== tabId) return;
+    useStudioPaneTrees.getState().clearBeside();
+    const current = latest();
+    const already = leaves(current.root).find((leaf) => leaf.terminal === besideRequest.terminal);
+    if (already) { save({ ...current, focus: already.id, zoom: null }); return; }
+    const next = splitPane(current, current.focus, "right", besideRequest.terminal, newId);
+    if (!next) { setNotice("split-limit"); return; }
+    setNotice(null);
+    save(next);
+  }, [besideRequest, tabId, latest, save]);
+
   /** A pane's buttons and keys (split, focus, resize, zoom, close), on this tab's panes instead of the computer's. */
   const onPaneAction = useCallback((terminal: string, action: TerminalPaneAction) => {
     const current = latest();
@@ -275,10 +290,12 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
               const pane = describe(leaf.terminal);
               return (
                 <StudioPaneHeader title={pane.title} path={pane.cwd} computer={pane.computer} agent={pane.agent} activity={pane.activity}
+                  action={presencePaneAction(pane.status ? { agent: pane.agent ?? null, status: pane.status, kind: pane.kind } : null)}
                   status={pane.agent || (pane.status && pane.status !== "idle") ? pane.status : undefined} focused={focused}
                   controlsRef={paneHostRef(leaf.terminal)} onClose={() => onPaneAction(leaf.terminal, { type: "close" })} />
               );
             })() : null}
+            {splitTab && describe ? <EndTerminalConfirm tabId={tabId} paneSession={leaf.terminal} /> : null}
             {/* Figma 19.5 pane menu on right-click (and Shift+F10), acting on this pane. */}
             <ContextMenu label="Pane" sections={terminalPaneMenuSections({
               splitRight: () => onPaneAction(leaf.terminal, { type: "split", direction: "right" }),

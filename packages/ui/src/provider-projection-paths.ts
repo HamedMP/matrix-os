@@ -4,10 +4,15 @@ export function canonicalChatProviderCatalogPath(refresh = false, settingsSetup 
 }
 
 export function providerSettingsSnapshotPath(refresh = false): string {
-  return `/api/ai/provider-settings?includeCapabilities=true&includeFundingState=true&includeChatFunding=true&includeModelCapabilities=true&includeMatrixModelInventory=true&includeAccountDetails=true&includeMatrixAnthropicConnection=true&includeMatrixOpenAiConnection=true&includeClaudeAccountDetails=true&includeUpstreamPreference=true&includeAllowanceWindows=true${refresh ? "&refresh=true" : ""}`;
+  return `/api/ai/provider-settings?includeCapabilities=true&includeFundingState=true&includeChatFunding=true&includeModelCapabilities=true&includeMatrixModelInventory=true&includeAccountDetails=true&includeMatrixAnthropicConnection=true&includeMatrixOpenAiConnection=true&includeClaudeAccountDetails=true&includeUpstreamPreference=true&includeAllowanceWindows=true&includeDailyCreditSpend=true&includeHarnessDiscovery=true${refresh ? "&refresh=true" : ""}`;
 }
 
 export const providerSettingsActionsPath = "/api/ai/provider-settings/actions?includeCapabilities=true&includeFundingState=true&includeChatFunding=true&includeModelCapabilities=true&includeMatrixModelInventory=true&includeMatrixAnthropicConnection=true&includeMatrixOpenAiConnection=true&includeUpstreamPreference=true";
 
 /** Fixed owner-only funding observation; no provider discovery options. */
 export const providerSettingsManagedCreditPath = "/api/ai/provider-settings/managed-credit";
+
+/** Older gateways reject unknown query fields on the quiet refresh endpoint. */
+export function managedCreditReadPath(includeDailyCreditSpend: boolean): string {
+  return includeDailyCreditSpend ? providerSettingsManagedCreditPath + "?includeDailyCreditSpend=true" : providerSettingsManagedCreditPath;
+}

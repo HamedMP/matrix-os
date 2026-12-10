@@ -45,6 +45,39 @@ function harness() {
   };
 }
 
+describe("terminal event hub children from the agent registry", () => {
+  it("fills parentKey from the registry when herdr-core has no parent (agents/run children)", async () => {
+    const childTab = "tt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const hub = createTerminalEventHub({
+      runtime: {
+        listWorkspaces: async () => [{
+          id: workspaceId, scope: "home", canonicalSize: { cols: 80, rows: 24 }, status: "running", revision: 1,
+          createdAt: "2026-11-11T10:00:00.000Z", updatedAt: "2026-11-11T10:00:00.000Z",
+          tabs: [tab, { ...tab, id: childTab, name: "child" }],
+        }] as never,
+      },
+      status: createTerminalAgentStatusSource({
+        runtime: {
+          listAgentStatuses: async () => [],
+          listAgentFacts: async () => [
+            { ref: { workspaceId, tabId }, facts: working },
+            { ref: { workspaceId, tabId: childTab }, facts: { ...working, parentKey: undefined } },
+          ] as never,
+        },
+        ttlMs: 0,
+      }),
+      parents: async () => new Map([[`${workspaceId}:${childTab}`, key]]),
+      autoStart: false,
+    });
+    const frames: TerminalEventFrame[] = [];
+    hub.subscribe({ send: (frame) => { frames.push(frame); }, close: () => undefined });
+    await hub.tick();
+    const snapshot = frames[0] as Extract<TerminalEventFrame, { type: "snapshot" }>;
+    expect(snapshot.tabs.find((entry) => entry.ref.tabId === childTab)?.agentFacts?.parentKey).toBe(key);
+    expect(snapshot.tabs.find((entry) => entry.ref.tabId === tabId)?.agentFacts?.parentKey).toBeUndefined();
+  });
+});
+
 describe("terminal event hub agent facts", () => {
   it("snapshots carry facts, fresh facts carry no observed time, changes send one agent event", async () => {
     const h = harness();

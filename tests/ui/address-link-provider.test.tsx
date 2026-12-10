@@ -114,6 +114,11 @@ describe("hover card", () => {
     expect(container.textContent).toContain(ATTACH_ONLY_NOTE);
   });
 
+  it("renders a home-relative folder with one home prefix", () => {
+    const { container } = render(<AddressHoverCard target={{ ...target, cwd: "~/projects/site" }} now={now} />);
+    expect(container.textContent).toContain("~/projects/site · Main computer");
+  });
+
   it("marks a status older than 10s as stale", () => {
     const { container } = render(<AddressHoverCard target={{ ...target, statusAt: "2026-12-08T01:00:00.000Z" }} now={now} />);
     expect(container.querySelector("[data-stale='true']")).not.toBeNull();

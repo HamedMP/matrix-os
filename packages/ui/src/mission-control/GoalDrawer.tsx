@@ -1,4 +1,5 @@
 import { BookOpen, Camera, Check, CheckCheck, Circle, FileText, GitBranch, GitPullRequest, History, ListChecks, Loader, MessageSquare, X } from "lucide-react";
+import { studioHost } from "../studio/registry/studio-host.js";
 import type { AgentsMissionClient } from "@matrix-os/client";
 import type { GoalArchive, GoalDetail, GoalLayer } from "@matrix-os/contracts/agents-mission";
 import { Button } from "../Button.js";
@@ -9,9 +10,10 @@ import { Status } from "../studio/primitives/Status.js";
 import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
 import { InfoTip, SectionError, SectionLoading } from "../studio-section/SectionStates.js";
 import { useSectionResource } from "../studio-section/use-section-resource.js";
-import { age, GOAL_STATE_STATUS, layerStateLine, money } from "./board-model.js";
+import { age, ago, GOAL_STATE_STATUS, layerStateLine, money } from "./board-model.js";
 import { GoalPlan, type PlanComputer } from "./GoalPlan.js";
 import { useMissionAction } from "./use-mission-action.js";
+import { useLiveRefresh } from "./use-live-refresh.js";
 
 const QA_LABEL = { web_desktop: "Web Desktop", electron: "Electron", web_canvas: "Web Canvas", mobile: "Mobile" } as const;
 const CHILD_STATUS = { working: "working", blocked: "needs-you", finished_unread: "done", failed: "failed", done: "done" } as const;
@@ -124,7 +126,7 @@ const QA_MARK = { pass: "✓", fail: "✗", not_reported: "—" } as const;
 
 function ChildRow({ child, onOpenAgent }: { child: GoalDetail["children"][number]; onOpenAgent: OpenAgent }) {
   return (
-    <li>
+    <li className="ph-no-capture">
       <button type="button" className="mc-child" style={{ width: "100%" }} data-state={child.state} onClick={() => onOpenAgent(child.nodeId)}>
         <span className="mc-row"><Status status={CHILD_STATUS[child.state]} /><span className="mc-title">{child.label}</span><span className="mc-row-end">{CHILD_STATE_TEXT[child.state]}</span></span>
         <span className="mc-row sx-meta">
@@ -138,22 +140,29 @@ function ChildRow({ child, onOpenAgent }: { child: GoalDetail["children"][number
 }
 
 function sinceText(prefix: string, at: string | null, now: Date): string {
-  return at ? `${prefix} · ${age(at, now)} ago` : "—";
+  return at ? `${prefix} · ${ago(at, now)}` : "—";
 }
 
 function DrawerBody({ computers, client, detail, onOpenAgent, onMove, now, reload }: { client: AgentsMissionClient; detail: GoalDetail; computers?: readonly PlanComputer[]; onOpenAgent: OpenAgent; onMove: (ids: string[]) => void; now: Date; reload: () => void }) {
   const { goal, stall, layers, findings, qa, children, sources, archive } = detail;
-  const stalledChild = stall ? children.find((child) => child.label === stall.reason) ?? children[0] : undefined;
+  // Nudge and Move only target the agent the stall names; no match hides them.
+  const stalledChild = stall ? children.find((child) => child.label === stall.reason) : undefined;
   const findingsByPr = (pr: number | null) => (pr === null ? 0 : findings.filter((finding) => finding.prNumber === pr).length);
   return (
     <>
+      {/* GoalPlan shows its details only while they need the owner, and keeps Pause all goals reachable (85.2). */}
       {detail.plan && !archive && <GoalPlan computers={computers} key={goal.id + ":" + goal.revision} detail={detail} client={client} reload={reload} />}
       {archive ? <ArchiveBlock client={client} archive={archive} onDone={reload} /> : null}
       {stall && stalledChild ? <StallCallout client={client} stall={stall} child={stalledChild} now={now} onOpenAgent={onOpenAgent} onMove={onMove} /> : null}
-      <div className="mc-block-head"><span>Spec</span><span>{goal.specChangedAt ? `changed ${age(goal.specChangedAt, now)} ago` : "—"}</span></div>
-      <div className="mc-row"><FileText aria-hidden /><span className="mc-truncate sx-mono">{goal.specPath ?? "No spec linked"}</span></div>
+      <div className="mc-block-head"><span>Spec</span><span>{goal.specChangedAt ? `changed ${ago(goal.specChangedAt, now)}` : "—"}</span></div>
+      <div className="mc-row"><FileText aria-hidden />{goal.specPath ? <span className="mc-truncate sx-mono" title={goal.specPath}>{goal.specPath}</span> : <span className="mc-truncate">No spec linked</span>}
+        {/* Open only when the persisted plan proves which computer holds this exact spec (imported goals have no plan). */}
+        {goal.specPath && detail.plan?.specComputerId && detail.plan.specPath === goal.specPath && studioHost.host.openFile ? (
+          <><span className="sx-spacer" /><Button tone="studio" variant="ghost" size="sm" aria-label="Open spec"
+            onClick={() => studioHost.host.openFile?.(detail.plan!.specComputerId!, goal.specPath!)}>Open</Button></>
+        ) : null}</div>
       <div className="mc-block-head">
-        <span>Layers · {goal.layersDone} of {goal.layersPlanned} merged</span>
+        <span>{goal.layersPlanned > 0 ? `Layers · ${goal.layersDone} of ${goal.layersPlanned} merged` : "Layers"}</span>
         <span>{sinceText(sources.layers.source === "github" ? "from GitHub" : "reported by agents", sources.layers.observedAt, now)}</span>
       </div>
       {layers.length === 0 ? <span className="sx-meta">No layers yet</span> : <ul className="sx-list">{layers.map((layer) => <LayerRow key={layer.ordinal} layer={layer} findings={findingsByPr(layer.prNumber)} />)}</ul>}
@@ -175,7 +184,6 @@ const jobStatus = {
 export interface GoalDrawerProps {
   computers?: readonly PlanComputer[];
   jobs?: readonly import("@matrix-os/contracts/agents-mission").JobComputer[];
-  onReviewJob?(input: { goalId: string; jobLabel: string }): void;
   client: AgentsMissionClient;
   goalId: string;
   onClose: () => void;
@@ -185,8 +193,9 @@ export interface GoalDrawerProps {
 }
 
 /** Board › goal opened (Figma 85.2) and its job-computer archive (85.22): every block names its source and time. */
-export function GoalDrawer({ computers, jobs, client, goalId, onClose, onOpenAgent, onMove, onReviewJob, now = new Date() }: GoalDrawerProps) {
+export function GoalDrawer({ computers, jobs, client, goalId, onClose, onOpenAgent, onMove, now = new Date() }: GoalDrawerProps) {
   const detail = useSectionResource((signal) => client.goals.get({ goalId }, { signal }), `goal:${goalId}`);
+  useLiveRefresh(detail.reload, { intervalMs: 10_000, failing: detail.status === "error", busy: detail.status === "loading" });
   const goal = detail.data?.goal;
   return (
     <div className="mc-drawer" data-testid="goal-drawer">
@@ -202,7 +211,6 @@ export function GoalDrawer({ computers, jobs, client, goalId, onClose, onOpenAge
       {detail.data && detail.status === "error" ? <span className="sx-meta" role="status"><Check aria-hidden size={12} /> Showing the last good copy</span> : null}
       {/* Job computers (85.21) sit after the goal's own blocks so the 85.2 header stays: title, context, stall. */}
       {jobs && jobs.length > 0 && <div role="status">{jobs.map(job => <p key={job.id} className="mc-row"><strong>{job.label}</strong> · {jobStatus[job.state]}</p>)}</div>}
-      {goal && onReviewJob && <div><Button tone="studio" size="sm" variant="outline" onClick={() => onReviewJob({ goalId, jobLabel: goal.title.slice(0, 80) })}>Review job computer…</Button></div>}
     </div>
   );
 }

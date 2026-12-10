@@ -46,8 +46,9 @@ it('labels Search chats with the palette binding and hides it when unbound', () 
  render(<WorkRailSearchControls onSearch={vi.fn()} />);
  const search = () => screen.getByRole('button', { name: 'Search chats' });
  expect(search().querySelector('kbd')?.textContent).toBe('⌘⇧F');
+ // Off macOS the palette is Ctrl+Shift+K: Ctrl+K is the shell's kill-line (t14m, Herdr).
  act(() => loadBindings('other'));
- expect(search().querySelector('kbd')?.textContent).toBe('Ctrl+K');
+ expect(search().querySelector('kbd')?.textContent).toBe('Ctrl+Shift+K');
  act(() => loadBindings('mac', { 'nav.palette': [] }));
  expect(search().querySelector('kbd')).toBeNull();
 });
@@ -56,7 +57,7 @@ it('derives aria-keyshortcuts for Search chats from the first palette binding', 
  const search = () => screen.getByRole('button', { name: 'Search chats' });
  expect(search()).toHaveAttribute('aria-keyshortcuts', 'Meta+K');
  act(() => loadBindings('other'));
- expect(search()).toHaveAttribute('aria-keyshortcuts', 'Control+K');
+ expect(search()).toHaveAttribute('aria-keyshortcuts', 'Control+Shift+K');
  act(() => loadBindings('mac', { 'nav.palette': ['Cmd+Alt+Shift+F', 'Cmd+K'] }));
  expect(search()).toHaveAttribute('aria-keyshortcuts', 'Meta+Alt+Shift+F');
  act(() => loadBindings('mac', { 'nav.palette': [] }));

@@ -1,4 +1,3 @@
-import { createAgentObservations, type ReadAgentTerminal } from "./observations.js";
 import type { Kysely } from "kysely";
 import type { TerminalEventHub } from "../terminal-agent/events.js";
 import { bootstrapAgentsDatabase, type AgentsDatabase } from "./database.js";
@@ -9,7 +8,7 @@ import { createSpawnService, type SpawnRunner, type SpawnService, type TabRef } 
 import { createNodesService, type NodesService } from "./nodes-service.js";
 import { createWaitGraphService, type WaitGraphService } from "./wait-graph.js";
 import { startWatchdog, type ProgressProbe, type Watchdog } from "./watchdog.js";
-import { createSessionsService, type SessionsService } from "./sessions-service.js";
+import { createSessionsService, type ArchiveTerminalObservation, type SessionsService } from "./sessions-service.js";
 import type { AgentsAnalytics } from "./analytics.js";
 import { createDecisionsService, type DecisionsService } from "./decisions-service.js";
 import { createBroadcastService, type BroadcastService } from "./broadcast-service.js";
@@ -35,7 +34,6 @@ export interface AgentOrchestrationServices {
   approvalDecisions: ApprovalDecisionPort;
   spawn: SpawnService;
   nodes: NodesService;
-  observations: ReturnType<typeof createAgentObservations>;
   waitGraph: WaitGraphService;
   watchdog: Watchdog;
   races: RaceService;
@@ -62,11 +60,10 @@ export async function createAgentOrchestrationServices(options: {
   terminalEvents?: TerminalEventHub;
   /** Starts agents in terminal tabs (terminal-agent `agents.run`); spawning is unavailable without it. */
   runner?: SpawnRunner;
-  readTerminal?: ReadAgentTerminal;
   homePath?: string;
   /** Terminal verbs for send/stop (terminal-agent verbs and the runtime). */
   sendText?: (ref: TabRef, text: string) => Promise<void>;
-  terminate?: (ref: TabRef) => Promise<void>;
+  terminate?: (ref: TabRef, expectedIncarnation?: string) => Promise<void>;
   interrupt?: (ref: TabRef) => Promise<void>;
   /** Race worktrees (worktree-manager) and git; racing is unavailable without worktrees. */
   worktrees?: RaceWorktrees;
@@ -84,6 +81,7 @@ export async function createAgentOrchestrationServices(options: {
   analytics?: AgentsAnalytics;
   /** LIV-1: a tab's screen and latest hook report, so the watchdog sees a busy agent move. */
   progressProbe?: ProgressProbe;
+  archiveTerminalObservation?: (ref: TabRef) => Promise<ArchiveTerminalObservation | null>;
   /** Tests drive the watchdog by hand. */
   watchdogAutostart?: boolean;
   /** Extra sources injected at startup (never imported). */
@@ -152,7 +150,7 @@ export async function createAgentOrchestrationServices(options: {
     homePath: options.homePath ?? "/nonexistent", ...(options.now ? { now: options.now } : {}),
     ...(options.projectAdmission ? { admit: (dir, operation) => options.projectAdmission!.forPath(dir, "run", operation) } : {}),
   });
-  const sessions = createSessionsService({ db, nodes, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
+  const sessions = createSessionsService({ db, nodes, computerId: options.computerId, archiveTerminalObservation: options.archiveTerminalObservation, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
   const sources: GatewayInboxSource[] = [];
   if (options.terminalEvents) {
     sources.push(createTerminalStatusInboxSource({ hub: options.terminalEvents, inbox, ownerId, computerId: options.computerId, nodes, serializeTab, hasOpenApproval: (ref) => approvals.hasOpenItemForTab(ownerId, ref) }));
@@ -184,7 +182,6 @@ export async function createAgentOrchestrationServices(options: {
     computerId: options.computerId,
     inbox,
     approvals,
-    observations: createAgentObservations(db, stream, options.readTerminal),
     approvalDecisions: createApprovalDecisionPort(approvals, ownerId),
     spawn,
     nodes,

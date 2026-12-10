@@ -1,11 +1,13 @@
 import type {
-  AgentPage, Backlink, BoardGoalCreateRequest, GoalSummary, CapacityOverview, FleetSnapshot, GoalDetail, GoalsListRequest, GoalsListResponse, HeavyQueueItem, JobComputer, JobComputerQuote,
+  AgentPage, Backlink, BoardGoalCreateRequest, BoardProgramCreateRequest, BoardProgram, CapacityOverview, FleetSnapshot, GoalDetail, GoalSummary, GoalsListRequest, GoalsListResponse, HeavyQueueItem, JobComputer, JobComputerQuote,
   MentionTarget, MissionActivity, Move, MoveOptionsResponse, MoveRequest, PageSendRequest, PermissionRule, PermissionRuleCreateRequest,
   PermissionRulesResponse, ReclaimProposal,
 } from "@matrix-os/contracts/agents-mission";
 import { HeavyQueueItemSchema, JobComputerSchema, MoveSchema, PermissionRuleSchema, ReclaimProposalSchema } from "@matrix-os/contracts/agents-mission";
 import { z } from "zod/v4";
 import type { GatewayNamespaces } from "../namespaces.js";
+import { displayComputerName } from "@matrix-os/contracts/studio";
+import { isMatrixClientError } from "../errors.js";
 import type { CallOptions } from "../transport.js";
 
 /**
@@ -18,6 +20,7 @@ export interface AgentsMissionClient {
     approve(input: { goalId: string; revision: number; tokenCap: number; costMinor: number }): Promise<{ approved: true; revision: number }>;
     pauseAll(input: { paused: boolean }): Promise<{ paused: boolean }>;
   };
+  programs: { create(input: BoardProgramCreateRequest, options?: CallOptions): Promise<BoardProgram> };
   goals: {
     create(input: BoardGoalCreateRequest, options?: CallOptions): Promise<GoalSummary>;
     list(input?: GoalsListRequest, options?: CallOptions): Promise<GoalsListResponse>;
@@ -70,7 +73,10 @@ export interface AgentsMissionClient {
   };
 }
 
-const adapters = new WeakMap<object, AgentsMissionClient>();
+type LocalInventoryRow = { handle: string; label: string };
+type LocalComputerLookup = () => LocalInventoryRow | null;
+const noInventory: LocalComputerLookup = () => null;
+const adapters = new WeakMap<object, WeakMap<LocalComputerLookup, AgentsMissionClient>>();
 
 /** Posts one human-only act to `/api/agents/mission/<act>` with the host's session, returning the parsed `result`. */
 export type MissionHumanTransport = (act: string, body: unknown, options?: CallOptions) => Promise<unknown>;
@@ -115,8 +121,10 @@ export function createMissionHumanTransport(options: { baseUrl?: string; fetch?:
  * (`client.computer(slot)` or the root client for this computer) plus the human-act transport.
  * One adapter per client; without a human transport the human-only acts fail closed.
  */
-export function createAgentsMissionClient(computer: Pick<GatewayNamespaces, "agents">, humanTransport?: MissionHumanTransport): AgentsMissionClient {
-  const cached = adapters.get(computer);
+export function createAgentsMissionClient(computer: Pick<GatewayNamespaces, "agents">, humanTransport?: MissionHumanTransport,
+  localComputer: LocalComputerLookup = noInventory): AgentsMissionClient {
+  const clients = adapters.get(computer) ?? new WeakMap<LocalComputerLookup, AgentsMissionClient>();
+  const cached = clients.get(localComputer);
   if (cached) return cached;
   const a = computer.agents;
   const human = async <T>(act: string, input: unknown, o: CallOptions | undefined, schema: z.ZodType<T>): Promise<T> => {
@@ -129,8 +137,43 @@ export function createAgentsMissionClient(computer: Pick<GatewayNamespaces, "age
       approve: (input) => human("goals/approve-plan", input, undefined, z.strictObject({ approved: z.literal(true), revision: z.number().int().nonnegative() })),
       pauseAll: (input) => human("conductor/pause-all", input, undefined, z.strictObject({ paused: z.boolean() })),
     } } : {}),
-    goals: { create: (input, o) => a.goals.create(input, o), list: (input, o) => a.goals.list(input ?? {}, o), get: (input, o) => a.goals.get(input, o) },
-    fleet: { get: (o) => a.fleet.get({}, o) },
+    programs: { create: (input, o) => a.programs.create(input, o) },
+    goals: {
+      list: (input, o) => a.goals.list(input ?? {}, o),
+      async get(input, o) {
+        try {
+          return await a.goals.get({ ...input, includeWorkerSlots: true }, o);
+        } catch (error) {
+          if (!isMatrixClientError(error) || error.code !== "invalid_request" || o?.signal?.aborted) throw error;
+          return a.goals.get(input, o);
+        }
+      },
+      create: (input, o) => a.goals.create(input, o),
+    },
+    fleet: {
+      async get(o) {
+        const bound = localComputer();
+        const read = async (input: { includeAccountsSource?: true; includeNullableAgentCounts?: true }) => {
+          try {
+            return await a.fleet.get(input, o);
+          } catch (error) {
+            if (!isMatrixClientError(error) || error.code !== "invalid_request" || o?.signal?.aborted) throw error;
+            return undefined;
+          }
+        };
+        const snapshot = await read({ includeAccountsSource: true, includeNullableAgentCounts: true })
+          ?? await read({ includeAccountsSource: true }) ?? await a.fleet.get({}, o);
+        const fleet: FleetSnapshot = { ...snapshot,
+          accountsSource: snapshot.accountsSource ?? (snapshot.accounts.length > 0 ? "ok" : "unavailable"),
+        };
+        const [row] = fleet.computers;
+        // The current gateway sampler emits one row keyed by MATRIX_HANDLE. Preserve fleet
+        // providers' named rows and the standalone sampler when no matching inventory row exists.
+        if (!bound || localComputer() !== bound || fleet.computers.length !== 1 || row?.computerId !== bound.handle) return fleet;
+        if (row.name !== "This computer" && row.name !== "Main computer") return fleet;
+        return { ...fleet, computers: [{ ...row, name: displayComputerName(bound.label) }] };
+      },
+    },
     moves: {
       list: async (o) => (await a.moves.list({}, o)).moves,
       options: (input, o) => a.moves.options(input, o),
@@ -158,6 +201,7 @@ export function createAgentsMissionClient(computer: Pick<GatewayNamespaces, "age
       keepArchive: (input, o) => a.capacity.keepArchive(input, o),
     },
   };
-  adapters.set(computer, client);
+  clients.set(localComputer, client);
+  adapters.set(computer, clients);
   return client;
 }

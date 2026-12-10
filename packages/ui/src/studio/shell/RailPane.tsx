@@ -52,16 +52,26 @@ function SimpleModeFooter() {
  * navigation shows in Studio's sidebar however the tab was opened (palette, link, tab switch, restore).
  * It runs on activation only: a later manual rail choice stands until another tab is activated.
  * `select` already ignores a rail whose pane is unavailable under the current flags; `isRailShown`
- * lets the host skip a rail the owner unpinned (D66). The sidebar's collapsed state is never touched.
+ * lets the host skip a rail that is not on the rail (unpinned, or hidden by default; D66). The sidebar's
+ * collapsed state is never touched.
+ *
+ * Returns that skipped home rail while it applies: from activation until the owner picks another rail item
+ * (`selectedId` changes). The host passes it to the Rail, which lights More for it (Figma 3e.5: Tasks from
+ * Schedules lights More, not Schedules).
  */
-export function useFollowTabRail(activeTabId: string | null, railId: string | null, select: (railId: string) => void, isRailShown?: (railId: string) => boolean): void {
+export function useFollowTabRail(activeTabId: string | null, railId: string | null, select: (railId: string) => void, isRailShown?: (railId: string) => boolean, selectedId?: string): string | null {
+  // The rail item selected when this tab activated; a later pick by the owner ends the skipped rail's claim.
+  const [activation, setActivation] = useState({ activeTabId, railId, selectedId });
+  if (activation.activeTabId !== activeTabId || activation.railId !== railId) setActivation({ activeTabId, railId, selectedId });
+  const offRail = Boolean(activeTabId && railId && isRailShown && !isRailShown(railId));
   useEffect(() => {
-    if (!activeTabId || !railId) return;
-    if (isRailShown && !isRailShown(railId)) return;
+    if (!activeTabId || !railId || offRail) return;
     select(railId);
-    // Only activation (tab id or its rail) re-selects; a new `select`/`isRailShown` identity must not.
+    // Only activation (tab id or its rail) re-selects; a new `select`/`isRailShown`/`selectedId` must not.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTabId, railId]);
+  const sameActivation = activation.activeTabId === activeTabId && activation.railId === railId;
+  return offRail && sameActivation && activation.selectedId === selectedId ? railId : null;
 }
 
 /** Renders a registered rail pane in the sidebar slot, isolated so a failing pane never blanks the shell. */

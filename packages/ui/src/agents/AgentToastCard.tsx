@@ -30,10 +30,13 @@ export function AgentToastCard({ row, store, approval, needsYou, onOpen, onOpenI
 }) {
   const pill = inboxPill(row.item.kind);
   const cycle = row.item.source === "watchdog" && row.item.kind === "deadlock";
-  function review() {
-    if (!cycle) { onOpen(); return; }
+  function openActivity() {
     store?.activityReview?.select({ computerId: row.computerId, itemId: row.item.id });
     onOpenInbox();
+  }
+  function review() {
+    if (!cycle) { onOpen(); return; }
+    openActivity();
     onDismiss();
   }
   const status: StudioStatusKind = pill === "needs_you" || pill === "stalled" ? "needs-you" : pill === "failed" ? "failed" : pill === "done" ? "done" : "idle";
@@ -47,7 +50,7 @@ export function AgentToastCard({ row, store, approval, needsYou, onOpen, onOpenI
       <div className="agents-toast-actions">
         <Button tone="studio" size="sm" variant="secondary" onClick={review}>{waiting ? "Review" : "Open"}</Button>
         <Button tone="studio" size="sm" variant="ghost" onClick={onDismiss}>Dismiss</Button>
-        {waiting && needsYou > 1 ? <button type="button" className="agents-toast-more" onClick={onOpenInbox}>{needsYou} need you</button> : null}
+        {waiting && needsYou > 1 ? <button type="button" className="agents-toast-more" onClick={openActivity}>{needsYou} need you</button> : null}
       </div>
     </div>
     <IconButton icon={X} label="Close" className="agents-toast-close" onClick={onDismiss} />

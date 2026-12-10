@@ -34,7 +34,7 @@ export function isStatusStale(statusAt: string, now: number): boolean {
 
 /** The last two folder parts, for display. */
 export function shortFolder(cwd: string): string {
-  if (!cwd) return "~";
-  const parts = cwd.split("/").filter(Boolean);
+  const parts = cwd.replace(/^~(?:\/|$)/, "").split("/").filter(Boolean);
+  if (parts.length === 0) return "~";
   return parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : `~/${parts.join("/")}`;
 }

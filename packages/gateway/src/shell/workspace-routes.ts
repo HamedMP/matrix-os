@@ -1,5 +1,6 @@
 import type { NativeTabAdmission, NativeTabCompletion, NativeTabReservation } from "@matrix-os/terminal-runtime/native-host-lifecycle";
 import { terminalNativeOrdinaryCommand, TerminalManagedLaunchSchema } from "../terminal/native-launch.js";
+import type { TerminalWindowLayoutStore } from "./terminal-window-layout-store.js";
 import type { CanonicalTerminalLaunch } from "../terminal/canonical-launch.js";
 import { bodyLimit } from "hono/body-limit";
 import { Hono } from "hono";
@@ -79,7 +80,7 @@ const PasteAssetsSchema = z.object({
 export interface TerminalWorkspaceRouteRuntime {
   prepareNativeTab?(workspaceId: string, input: NativeTabAdmission): Promise<NativeTabReservation>;
   completeNativeTab?(ref: TerminalRef, input: NativeTabCompletion): Promise<TerminalTab>;
-  listWorkspaces(): Promise<TerminalWorkspace[]>;
+  listWorkspaces(options?: { includeHerdr?: boolean }): Promise<TerminalWorkspace[]>;
   ensureWorkspace(input?: { projectId?: string }): Promise<TerminalWorkspace>;
   createTab(workspaceId: string, input: {
     tabId?: string;
@@ -185,8 +186,10 @@ export async function terminalRuntimeRefAccess(
   const ownerAccess = terminalRuntimeOwnerAccess(principal, terminalOwnerIds, previewOwnerId);
   if (ownerAccess !== "allowed") return ownerAccess;
   const ref = TerminalRefSchema.parse(refInput);
-  const workspace = (await runtime.listWorkspaces())
+  const workspace = (await runtime.listWorkspaces({ includeHerdr: true }))
     .find((candidate) => candidate.id === ref.workspaceId);
+  // An adopted Herdr space is the owner's own (spec 2772 herdr-import): never through preview delegation.
+  if (workspace?.scope === "herdr" && terminalRuntimeOwnerAccess(principal, terminalOwnerIds) !== "allowed") return "not_found";
   const tab = workspace?.tabs.find((candidate) => candidate.id === ref.tabId);
   if (!tab) return "not_found";
   if (tab.accessScope === "owner") return "allowed";
@@ -197,6 +200,7 @@ export async function terminalRuntimeRefAccess(
 export function createTerminalWorkspaceRoutes(options: {
   runtime: TerminalWorkspaceRouteRuntime;
   homePath?: string;
+  layoutStore?: Pick<TerminalWindowLayoutStore, "deleteCanonicalTab">;
   managedLaunch?: Pick<CanonicalTerminalLaunch, "launch" | "fence" | "fenceWorkspace" | "available">;
   getPrincipal: (context: Context) => RequestPrincipal;
   getPreviewTerminalOwner?: (context: Context) => string | undefined;
@@ -251,7 +255,10 @@ export function createTerminalWorkspaceRoutes(options: {
   });
 
   app.get("/workspaces", async (c) => {
-    try { return c.json({ workspaces: await options.runtime.listWorkspaces() }); }
+    // Adopted Herdr spaces only for the owner itself and only when asked (`scopes=herdr`).
+    const includeHerdr = (c.req.query("scopes") ?? "").split(",").includes("herdr")
+      && terminalRuntimeOwnerAccess(options.getPrincipal(c), options.terminalOwnerIds) === "allowed";
+    try { return c.json({ workspaces: await options.runtime.listWorkspaces({ includeHerdr }) }); }
     catch (error) { return runtimeFailure(c, error); }
   });
 
@@ -350,7 +357,8 @@ export function createTerminalWorkspaceRoutes(options: {
       const principal = options.getPrincipal(c);
       return await projectAdmission.withWorkspace(getResourceOwnerId(c, principal), ref.workspaceId, "run", async () => {
         options.managedLaunch?.fence(ref);
-        await deleteTab(ref);
+        if (options.layoutStore) await options.layoutStore.deleteCanonicalTab(ref, () => deleteTab(ref));
+        else await deleteTab(ref);
         return c.body(null, 204);
       });
     } catch (error) { return requestFailure(c, error); }

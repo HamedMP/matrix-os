@@ -162,6 +162,21 @@ describe("InstallPrompt", () => {
     expect(screen.getByText("Add to your home screen for a faster, full-screen shell.")).toBeTruthy();
   });
 
+  it("sits above any bottom chrome the page declares, such as the Web Mobile tab bar", async () => {
+    renderPrompt({
+      userAgent:
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36",
+      userAgentData: { mobile: true },
+      platform: "Linux armv8l",
+      maxTouchPoints: 5,
+    });
+
+    act(() => dispatchBeforeInstallPrompt());
+
+    const dialog = await screen.findByRole("dialog", { name: "Install Matrix OS" });
+    expect(dialog.style.bottom).toBe("calc(var(--mx-bottom-chrome, 0px) + max(env(safe-area-inset-bottom, 0px), 16px))");
+  });
+
   it("renders the iOS home-screen hint after the timer", () => {
     vi.useFakeTimers();
     renderPrompt({

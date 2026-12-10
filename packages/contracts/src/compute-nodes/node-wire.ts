@@ -216,15 +216,28 @@ export const ComputeNodeHostGrantSchema = z.strictObject({
   hostEpoch,
 });
 
-export const ComputeNodeHostHeartbeatSchema = z.strictObject({
+const hostGrantIdentity = {
   runtimeSlot: OwnedMachineRuntimeSlotSchema,
   hostEpoch,
-  connectionEpoch: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-  state: z.enum(["off", "starting", "ready", "draining", "failing", "blocked_by_policy", "not_paired", "no_slot"]),
-});
+};
+export const ComputeNodeHostHeartbeatSchema = z.discriminatedUnion("state", [
+  z.strictObject({ ...hostGrantIdentity, state: z.literal("granted") }),
+  z.strictObject({
+    ...hostGrantIdentity,
+    connectionEpoch: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    state: z.enum(["off", "starting", "ready", "draining", "failing", "blocked_by_policy", "not_paired", "no_slot"]),
+  }),
+]);
 export type ComputeNodeHostHeartbeat = z.infer<typeof ComputeNodeHostHeartbeatSchema>;
 
+/** Printable ASCII: the node strips everything else before sending (matrix-node machine.rs). */
+export const ComputeNodeOsLabelSchema = z.string().regex(/^[\x21-\x7e](?:[\x20-\x7e]{0,46}[\x21-\x7e])?$/);
+export const ComputeNodeMachineTypeSchema = z.enum(["laptop", "desktop", "server", "virtual"]);
+export type ComputeNodeMachineType = z.infer<typeof ComputeNodeMachineTypeSchema>;
+
 export const ComputeNodeHeartbeatRequestSchema = z.object({
+  /** Running herdr-core observed by node upkeep. Older nodes and unavailable engines omit it. */
+  engineVersion: ComputeNodeAgentVersionSchema.optional(),
   agentVersion: ComputeNodeAgentVersionSchema,
   uptimeSec: z.number().int().min(0).max(10 * 365 * 86_400),
   capacity: ComputeNodeCapacityReportSchema,
@@ -232,6 +245,10 @@ export const ComputeNodeHeartbeatRequestSchema = z.object({
   host: ComputeNodeHostHeartbeatSchema.optional(),
   /** Present when the smallest agent footprints were dropped to fit the body limit. */
   agentFootprintsTruncated: z.literal(true).optional(),
+  /** What the owner would call the system: "Ubuntu 24.04", "macOS 15.2". Older nodes omit it. */
+  osLabel: ComputeNodeOsLabelSchema.optional(),
+  /** Left out when the machine does not say (a single-board computer, WSL). */
+  machineType: ComputeNodeMachineTypeSchema.optional(),
 });
 export type ComputeNodeHeartbeatRequest = z.infer<typeof ComputeNodeHeartbeatRequestSchema>;
 

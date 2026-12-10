@@ -1,5 +1,5 @@
 import type { StudioTabRef } from "@matrix-os/contracts/studio";
-import { EmptyState, PaneErrorBoundary, resolveTabSurface, tabSurfaces, useRegistry } from "@matrix-os/ui/studio";
+import { EmptyState, PaneErrorBoundary, resolveTabSurface, tabSurfaces, useRegistry, useStudioPageBack } from "@matrix-os/ui/studio";
 import { LayoutGrid } from "lucide-react";
 import { useDesktopFlagLookup, useDesktopStudioGate } from "./use-desktop-studio-flags";
 
@@ -8,6 +8,8 @@ export function StudioSurfacePane({ tabId, studioRef, active }: { tabId: string;
   const surfaces = useRegistry(tabSurfaces);
   const isFlagOn = useDesktopFlagLookup();
   const shell = useDesktopStudioGate((s) => s.shell);
+  // A full-page surface (Figma 4.3) gets the host's "Back to app".
+  const back = useStudioPageBack();
   const surface = resolveTabSurface(studioRef, surfaces);
   if (shell !== true || !surface || (surface.flag && !isFlagOn(surface.flag))) {
     return (
@@ -19,7 +21,7 @@ export function StudioSurfacePane({ tabId, studioRef, active }: { tabId: string;
   const Surface = surface.component;
   return (
     <PaneErrorBoundary name={`tab:${surface.id}`}>
-      <Surface tabId={tabId} tabRef={studioRef} active={active} />
+      <Surface tabId={tabId} tabRef={studioRef} active={active} onBack={surface.page ? back ?? undefined : undefined} />
     </PaneErrorBoundary>
   );
 }

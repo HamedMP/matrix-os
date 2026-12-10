@@ -14,7 +14,8 @@ vi.mock("@/lib/gateway", () => ({ getGatewayUrl: () => state.gateway }));
 vi.mock("@/lib/ai-credit-checkout", () => ({
   currentAiCreditRuntimeSlot: () => state.runtime, openWebAiCreditCheckout: vi.fn(),
 }));
-vi.mock("@/lib/provider-settings-transport", () => ({
+vi.mock("@/lib/provider-settings-transport", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/provider-settings-transport")>(),
   createProviderSettingsTransport: () => ({ getSnapshot: state.getSnapshot, mutate: state.mutate }),
   openWebProviderAgentSetup: vi.fn(),
 }));

@@ -3,6 +3,7 @@ import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { MissionBoard, MissionControlApp, createMissionFixtureClient, type MissionFixtureOptions } from "../../../packages/ui/src/mission-control/index.js";
+import { studioHost } from "../../../packages/ui/src/studio/registry/studio-host.js";
 
 const NOW = new Date("2026-12-09T10:00:00.000Z");
 const now = () => NOW;
@@ -59,8 +60,14 @@ describe("85.1 Board · program rows, stalls stand out", () => {
     const ws4 = rows.find((row) => within(row).queryByText("WS-4 Agents orchestration"))!;
     expect(within(ws4).getByText("1 needs you").closest("td")?.className).toContain("mc-last");
     expect(screen.queryByRole("columnheader", { name: "Needs you" })).toBeNull();
-    fireEvent.click(within(ws4).getByText("2 P2"));
+    const cell = within(ws4).getByText("2 P2");
+    fireEvent.pointerDown(cell);
+    fireEvent.click(cell);
     expect(await screen.findByTestId("goal-drawer")).toBeTruthy();
+    // A second press on the same row's background closes it (toggle), instead of light dismiss + reopen.
+    fireEvent.pointerDown(cell);
+    fireEvent.click(cell);
+    await waitFor(() => expect(screen.queryByTestId("goal-drawer")).toBeNull());
   });
 });
 
@@ -68,7 +75,12 @@ describe("85.13 Board · stale GitHub data, an unreachable computer and an empty
   it("dims stale GitHub cells with their age and never shows a stale CI as passing", async () => {
     render(<MissionControlApp client={client({ story: "stale" })} now={NOW} />);
     const rows = await screen.findAllByTestId("board-row");
-    expect(within(rows[0]!).getByText("GitHub · 34m ago")).toBeTruthy();
+    // Figma 85.13: one muted line "… · as of 14:02" and a stale banner with Retry above the table.
+    expect(within(rows[0]!).getByText(/· as of \d{1,2}:\d{2}/)).toBeTruthy();
+    expect(within(rows[0]!).queryByText(/^GitHub · /)).toBeNull();
+    const banner = screen.getByRole("status", { name: "GitHub data is stale" });
+    expect(within(banner).getByText(/GitHub stale \(\d{1,2}:\d{2}\)/)).toBeTruthy();
+    fireEvent.click(within(banner).getByRole("button", { name: "Retry" }));
     expect(rows.some((row) => row.textContent?.includes("CI ✓"))).toBe(false);
     expect(screen.getByText("Connect GitHub")).toBeTruthy();
     const drawer = await openGoal(/WS-9/);
@@ -80,13 +92,35 @@ describe("85.13 Board · stale GitHub data, an unreachable computer and an empty
   it("keeps the program picker above an empty program", () => {
     const program = { id: "p2", name: "Empty", goalCount: 0, agentCount: 0, computerCount: 0, counts: { on_track: 0, stalled: 0, needs_you: 0, failed: 0, done: 0 }, githubConnected: true };
     render(<MissionBoard data={{ programs: [program], program, goals: [], nextCursor: null }} onOpenGoal={vi.fn()} onProgram={vi.fn()} now={NOW} />);
-    expect(screen.getByText("No goals in this program")).toBeTruthy();
+    expect(screen.getByText('"Empty" has no goals yet')).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "Program" })).toBeTruthy();
+  });
+
+  // Figma 85.13: the empty card names the space and offers Add a goal, plus New chat / New terminal when the host
+  // provides them. It never advertises a CLI command that doesn't exist.
+  it("offers Add a goal, and New chat / New terminal only when the host wires them", () => {
+    const program = { id: "p2", name: "kiki launch", goalCount: 0, agentCount: 0, computerCount: 0, counts: { on_track: 0, stalled: 0, needs_you: 0, failed: 0, done: 0 }, githubConnected: true };
+    const data = { programs: [program], program, goals: [], nextCursor: null };
+    const onNewGoal = vi.fn(); const onNewChat = vi.fn(); const onNewTerminal = vi.fn();
+    render(<MissionBoard data={data} onOpenGoal={vi.fn()} onProgram={vi.fn()} onNewGoal={onNewGoal} onNewChat={onNewChat} onNewTerminal={onNewTerminal} now={NOW} />);
+    const card = screen.getByRole("region", { name: '"kiki launch" has no goals yet' });
+    fireEvent.click(within(card).getByRole("button", { name: "Add a goal" }));
+    fireEvent.click(within(card).getByRole("button", { name: "New chat" }));
+    fireEvent.click(within(card).getByRole("button", { name: "New terminal" }));
+    expect([onNewGoal, onNewChat, onNewTerminal].map((fn) => fn.mock.calls.length)).toEqual([1, 1, 1]);
+    expect(document.body.textContent).not.toContain("matrix agents goal add");
+    cleanup();
+    render(<MissionBoard data={{ ...data, program: null, programs: [] }} onOpenGoal={vi.fn()} onProgram={vi.fn()} now={NOW} />);
+    expect(screen.getByText("Your Board has no goals yet")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "New chat" })).toBeNull();
+    expect(document.body.textContent).not.toContain("matrix agents goal add");
   });
 
   it("explains an empty program and keeps cached rows out of an error", async () => {
     render(<MissionControlApp client={client({ scenario: "empty" })} now={NOW} />);
-    expect(await screen.findByText("Group agents into a program to track goals")).toBeTruthy();
+    // With goals.create available, an empty Board starts the first goal instead of pointing at the CLI (93.8).
+    expect(await screen.findByText("Your Board has no goals yet")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add a goal" })).toBeTruthy();
     expect(screen.queryByTestId("fleet-strip")).toBeNull();
     cleanup();
     render(<MissionControlApp client={client({ scenario: "error" })} now={NOW} />);
@@ -130,6 +164,28 @@ describe("85.22 Goal › archive from a destroyed job computer", () => {
 });
 
 describe("85.5 Fleet · usage left per provider, account and agent", () => {
+  // Fault (WS-4, 85.13): an account source that never answered must not read as "No accounts yet".
+  it("says Usage unavailable when the account source is missing, and No accounts yet only for an empty inventory", async () => {
+    for (const [source, text, absent] of [["unavailable", "Usage unavailable", "No accounts yet"], ["ok", "No accounts yet", "Usage unavailable"]] as const) {
+      const fixture = client({ story: "saturated" });
+      const get = fixture.fleet.get.bind(fixture.fleet);
+      vi.spyOn(fixture.fleet, "get").mockImplementation(async (request) => ({ ...(await get(request)), accounts: [], agents: [], limits: [], accountsSource: source }));
+      render(<MissionControlApp client={fixture} now={NOW} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Open fleet" }));
+      const drawer = await screen.findByTestId("fleet-drawer");
+      expect(await within(drawer).findByText(new RegExp(`^${text}`))).toBeTruthy();
+      expect(within(drawer).queryByText(new RegExp(`^${absent}`))).toBeNull();
+      // An empty inventory links to where accounts are connected (review nit).
+      if (source === "ok") {
+        const openSettings = vi.spyOn(studioHost.host, "openSettings").mockImplementation(() => undefined);
+        fireEvent.click(within(drawer).getByRole("button", { name: "Agents & providers" }));
+        expect(openSettings).toHaveBeenCalledWith("agents-providers");
+        openSettings.mockRestore();
+      }
+      cleanup();
+    }
+  });
+
   it("shows 5-hour and weekly windows, credit, per-agent share and a limit with Move", async () => {
     render(<MissionControlApp client={client({ story: "saturated" })} now={NOW} />);
     fireEvent.click(await screen.findByRole("button", { name: "Open fleet" }));
@@ -255,6 +311,58 @@ it("reviews and approves the exact stored plan revision through the human client
   await waitFor(() => expect(pause).toHaveBeenCalledWith({ paused: true }));
 });
 
+// Referee (85.2): the plan block shows only when the owner has to act on it; otherwise the drawer is Figma's
+// header, spec, layers, findings, QA and agents. "No spec linked" is prose, not a path.
+it("shows the plan only while it needs the owner, and writes 'No spec linked' in body text", async () => {
+  const { GoalDrawer } = await import("../../../packages/ui/src/mission-control/GoalDrawer.js");
+  const api = client();
+  const goal = await api.goals.create({ programId: "studio-v2", title: "Quiet plan", computerIds: ["computer:build-server"],
+    agentMix: [{ harness: "codex", count: 1 }], needsYouRouting: "inbox", stopAt: { budgetMinor: 125, maxHours: 2 },
+    clientRequestId: "0f8d5a3e-2b7c-4c1e-9a6d-3e5f7a9b1c2d" });
+  for (const [state, shown] of [[undefined, false], ["approved", false], ["awaiting_approval", true], ["paused", true]] as const) {
+    const human = { ...api, goals: { ...api.goals, get: async (...args: Parameters<typeof api.goals.get>) => ({
+      ...await api.goals.get(...args), ...(state ? { orchestration: { state, allPaused: false } } : {}),
+    }) } };
+    render(<GoalDrawer client={human} goalId={goal.id} onOpenAgent={vi.fn()} onMove={vi.fn()} onClose={vi.fn()} />);
+    const spec = await screen.findByText("No spec linked");
+    expect(spec.className).not.toContain("sx-mono");
+    // The job computer is chosen from the 85.19 capacity suggestion (CJ-4), not from every goal's drawer.
+    expect(screen.queryByRole("button", { name: "Review job computer…" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Orchestration plan" }) !== null).toBe(shown);
+    cleanup();
+  }
+  // Review P2: while a goal runs (approved), the plan details hide but Pause all goals stays, with its confirm.
+  const pauseAll = vi.fn().mockResolvedValue({ paused: true });
+  const running = { ...api, conductor: { approve: vi.fn(), pauseAll }, goals: { ...api.goals, get: async (...args: Parameters<typeof api.goals.get>) => ({
+    ...await api.goals.get(...args), orchestration: { state: "approved" as const, allPaused: false },
+  }) } };
+  render(<GoalDrawer client={running} goalId={goal.id} onOpenAgent={vi.fn()} onMove={vi.fn()} onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Pause all goals" }));
+  expect(screen.queryByText("1 × Codex")).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "Confirm pause" }));
+  await waitFor(() => expect(pauseAll).toHaveBeenCalledWith({ paused: true }));
+});
+
+// 85.2: the Spec row opens the file on the computer the plan recorded; a goal without a plan can't prove where it is.
+it("opens the linked spec on its plan's computer, and offers no Open without a plan", async () => {
+  const { GoalDrawer } = await import("../../../packages/ui/src/mission-control/GoalDrawer.js");
+  const api = client();
+  const goal = await api.goals.create({ programId: "studio-v2", title: "Spec linked", computerIds: ["computer:build-server"],
+    agentMix: [{ harness: "codex", count: 1 }], needsYouRouting: "inbox", stopAt: { budgetMinor: 125, maxHours: 2 },
+    specPath: "specs/2787-desktop-files-browser/spec.md", specComputerId: "computer:build-server",
+    clientRequestId: "5e2c7a1b-8d4f-4b3a-9c6e-1f2a3b4c5d6e" });
+  const openFile = vi.spyOn(studioHost.host, "openFile").mockImplementation(() => undefined);
+  render(<GoalDrawer client={api} goalId={goal.id} onOpenAgent={vi.fn()} onMove={vi.fn()} onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open spec" }));
+  expect(openFile).toHaveBeenCalledWith("computer:build-server", "specs/2787-desktop-files-browser/spec.md");
+  cleanup();
+  const imported = { ...api, goals: { ...api.goals, get: async (...args: Parameters<typeof api.goals.get>) => ({ ...await api.goals.get(...args), plan: null }) } };
+  render(<GoalDrawer client={imported} goalId={goal.id} onOpenAgent={vi.fn()} onMove={vi.fn()} onClose={vi.fn()} />);
+  expect(await screen.findByText("specs/2787-desktop-files-browser/spec.md")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Open spec" })).toBeNull();
+  openFile.mockRestore();
+});
+
 it("requires a human spend limit when unset and hides approval when conductor status is unavailable", async () => {
   const { GoalPlan } = await import("../../../packages/ui/src/mission-control/GoalPlan.js");
   const api = client();
@@ -272,7 +380,7 @@ it("requires a human spend limit when unset and hides approval when conductor st
   expect(screen.getByText(/Build server/)).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Token limit"), { target: { value: "500" } });
   expect((screen.getByRole("button", { name: "Approve plan" }) as HTMLButtonElement).disabled).toBe(true);
-  fireEvent.change(screen.getByLabelText("Spend limit (USD cents)"), { target: { value: "250" } });
+  fireEvent.change(screen.getByLabelText("Spend limit (USD)"), { target: { value: "2.50" } });
   fireEvent.click(screen.getByRole("button", { name: "Approve plan" }));
   await waitFor(() => expect(approve).toHaveBeenCalledWith({ goalId: goal.id, revision: goal.revision, tokenCap: 500, costMinor: 250 }));
 });

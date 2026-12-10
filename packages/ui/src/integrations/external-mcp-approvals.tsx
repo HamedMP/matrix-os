@@ -10,6 +10,7 @@
  * reviews which tool on which service is asking, never upstream payloads.
  */
 import { CloudOff, ShieldCheck } from "lucide-react";
+import { MCP_RETRY_LABEL } from "../mcp-settings/model.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../Button.js";
 import { McpInlineNotice } from "./McpInlineNotice.js";
@@ -151,7 +152,7 @@ export function ExternalMcpApprovalsPanel({ transport }: { transport: ExternalMc
       {error ? <div role="alert" className="rounded-xl border px-3 py-2 text-sm" style={{ borderColor: "var(--danger, var(--destructive))", color: "var(--danger-text, var(--destructive-text, var(--danger)))" }}>{error}</div> : null}
       {state.status === "loading" ? <p role="status" className="text-sm" style={muted}>Loading approvals…</p> : null}
       {state.status === "failed" ? <McpInlineNotice role="alert" icon={<CloudOff size={15} />} title={EXTERNAL_MCP_APPROVALS_LOAD_ERROR}
-        action={transport ? <McpRowAction onClick={() => { void reload(); }}>Try again</McpRowAction> : undefined} /> : null}
+        action={transport ? <McpRowAction onClick={() => { void reload(); }}>{MCP_RETRY_LABEL}</McpRowAction> : undefined} /> : null}
       {state.status === "loaded" && state.approvals.length === 0 ? <EmptyState onCheck={() => { void reload(); }} /> : null}
       {state.status === "loaded" && state.approvals.length > 0 ? <ul aria-label="Pending external MCP approvals" className="space-y-2">
         {state.approvals.map(approval => <ApprovalRow key={approval.approvalId} approval={approval} busy={busyId !== null}

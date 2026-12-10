@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely } from "kysely";
 import {
-  AgentBlockSchema, MENTION_INJECT_MAX_BYTES, type AgentBlock, type AgentPage, type AgentRef, type Backlink, type MentionTarget, type MissionActivity,
-  type NeedsYouItem, type PageSendRequest,
+  AgentBlockSchema, MENTION_INJECT_MAX_BYTES, ResultKindSchema, type AgentBlock, type AgentPage, type AgentRef, type Backlink, type MentionTarget, type MissionActivity,
+  type NeedsYouItem, type PageSendRequest, type ResultKind,
 } from "@matrix-os/contracts/agents-mission";
 import { AgentsError } from "../errors.js";
 import type { ApprovalDecisionPort } from "../approvals/decision-port.js";
@@ -13,6 +13,9 @@ const PAGE_LIMIT = 200;
 const MAX_DEPTH = 16;
 const SUGGEST_AFTER = 3;
 const DAY_MS = 86_400_000;
+const RESULT_LABEL: Record<ResultKind, string> = {
+  summary: "summary", pr: "pull request", test_run: "test run", file: "file", decision: "decision", diff: "diff",
+};
 /** Inbox kinds that land in Needs you, mapped to MC-7 kinds; anything else stays in WS-4's own Activity. */
 const NEEDS_YOU_KIND: Record<string, NeedsYouItem["kind"]> = {
   question: "question", decision: "question", stalled: "stalled", deadlock: "deadlock", "agents.auth": "auth", "agents.out_of_usage": "out_of_usage", "agents.maybe_input": "maybe_input",
@@ -26,6 +29,48 @@ function truncateBytes(text: string, max: number): string {
   return bytes.length <= max ? text : `${bytes.subarray(0, max - 3).toString("utf8")}…`;
 }
 
+const POSITION_DIGITS = 20;
+const NUMERIC_POSITION = /^z\d{20}$/;
+
+/**
+ * Fixed-width positions that always grow: the clock in milliseconds, or one past the last position when the clock
+ * did not move, prefixed "z" so they sort after fractional-index positions ("a0", "a1") a projector writes.
+ */
+export function nextPosition(last: string | null, now: Date): string {
+  const clock = BigInt(now.getTime()) * 1_000n;
+  const after = last && NUMERIC_POSITION.test(last) ? BigInt(last.slice(1)) + 1n : 0n;
+  return `z${(clock > after ? clock : after).toString().padStart(POSITION_DIGITS, "0")}`;
+}
+
+/** A claim older than this is treated as uncertain (the gateway may have crashed mid-send): never re-sent automatically. */
+const SEND_CLAIM_STALE_MS = 5 * 60_000;
+
+/** The owner message as stored: the block shape plus the gateway's own delivery bookkeeping. */
+interface StoredMessage {
+  text?: string;
+  /** Ordered `lineage/block` references the message was first sent with; absent on rows from before it was recorded. */
+  refsKey?: string;
+  delivery?: "pending" | "sending" | "sent";
+  claimedAt?: string;
+}
+
+function refKey(refs: ReadonlyArray<{ lineageId: string; blockId: string | null }>): string {
+  return refs.map((ref) => `${ref.lineageId}/${ref.blockId ?? ""}`).join(",");
+}
+
+/** The references of a row stored before `refsKey` existed, from `agent_refs` (their order was not recorded). */
+async function legacyRefKey(db: Kysely<MissionDatabase>, ownerId: string, blockId: string): Promise<string> {
+  const rows = await db.selectFrom("agent_refs").select(["to_lineage_id", "to_block_id"]).where("owner_id", "=", ownerId).where("from_block_id", "=", blockId).limit(16).execute();
+  return refKey(rows.map((row) => ({ lineageId: row.to_lineage_id, blockId: row.to_block_id })));
+}
+
+/** Same references; a legacy row without a recorded order compares as a set. */
+function sameRefs(stored: string, incoming: string, legacy: boolean): boolean {
+  if (!legacy) return stored === incoming;
+  const sort = (key: string) => key.split(",").filter(Boolean).sort().join(",");
+  return sort(stored) === sort(incoming);
+}
+
 export function createPagesService(deps: { db: Kysely<MissionDatabase>; send: NodeSender; decisions: ApprovalDecisionPort; now?: () => Date }) {
   const { db } = deps;
   const now = deps.now ?? (() => new Date());
@@ -35,34 +80,43 @@ export function createPagesService(deps: { db: Kysely<MissionDatabase>; send: No
       .where("owner_id", "=", ownerId).where("id", "=", id).executeTakeFirst();
   }
 
-  async function blocksFor(ownerId: string, lineageId: string): Promise<AgentBlock[]> {
-    const rows = await db.selectFrom("agent_blocks").selectAll().where("owner_id", "=", ownerId).where("lineage_id", "=", lineageId).where("archived_at", "is", null)
-      .orderBy("position", "asc").limit(PAGE_LIMIT).execute();
+  function toBlock(row: { id: string; position: string; revision: number; created_at: Date | string; kind: string; content: unknown }): AgentBlock {
+    const createdAt = new Date(row.created_at).toISOString();
+    // `delivery` is the gateway's own bookkeeping for owner messages, not part of the block shape.
+    const content = { ...(row.content as Record<string, unknown>) };
+    delete content.delivery;
+    delete content.refsKey;
+    delete content.claimedAt;
+    const parsed = AgentBlockSchema.safeParse({ ...content, id: row.id, position: row.position, revision: row.revision, createdAt, kind: row.kind });
     // A block a newer harness wrote in a shape this gateway doesn't know shows as a marker, never a crash.
-    return rows.map((row) => {
-      const parsed = AgentBlockSchema.safeParse({ ...(row.content as object), id: row.id, position: row.position, revision: row.revision, createdAt: new Date(row.created_at).toISOString(), kind: row.kind });
-      return parsed.success ? parsed.data : { id: row.id, position: row.position, revision: row.revision, createdAt: new Date(row.created_at).toISOString(), kind: "marker" as const, text: "Unsupported block" };
-    });
+    return parsed.success ? parsed.data : { id: row.id, position: row.position, revision: row.revision, createdAt, kind: "marker" as const, text: "Unsupported block" };
+  }
+
+  /** The newest page of blocks, oldest first; `nextCursor` reads the page before it (positions before the cursor). */
+  async function blocksFor(ownerId: string, lineageId: string, before?: string): Promise<{ blocks: AgentBlock[]; nextCursor: string | null }> {
+    let query = db.selectFrom("agent_blocks").selectAll().where("owner_id", "=", ownerId).where("lineage_id", "=", lineageId).where("archived_at", "is", null);
+    if (before) query = query.where("position", "<", before);
+    const rows = await query.orderBy("position", "desc").limit(PAGE_LIMIT + 1).execute();
+    const page = rows.slice(0, PAGE_LIMIT).reverse();
+    return { blocks: page.map(toBlock), nextCursor: rows.length > PAGE_LIMIT ? page[0]!.position : null };
   }
 
   return {
-    async page(ownerId: string, lineageId: string): Promise<AgentPage> {
+    async page(ownerId: string, lineageId: string, cursor?: string): Promise<AgentPage> {
       const me = await node(ownerId, lineageId);
       if (!me || me.deleted_at) throw new AgentsError("not_found");
       const chain: AgentRef[] = [];
-      let cursor = me.parent_node_id;
+      let parentId = me.parent_node_id;
       // Breadcrumbs walk parents inside the owner's own nodes only, bounded by depth.
-      while (cursor && chain.length < MAX_DEPTH - 1) {
-        const parent = await node(ownerId, cursor);
-        if (!parent) break;
+      while (parentId && chain.length < MAX_DEPTH - 1) {
+        const parent = await node(ownerId, parentId);
+        if (!parent || parent.deleted_at) break;
         chain.unshift({ lineageId: parent.id, label: parent.name, harness: parent.harness });
-        cursor = parent.parent_node_id;
+        parentId = parent.parent_node_id;
       }
       const agent: AgentRef = { lineageId: me.id, label: me.name, harness: me.harness };
-      return {
-        agent, computerName: me.computer_id, location: me.workspace_id, parent: chain.at(-1) ?? null, breadcrumbs: [...chain, agent],
-        blocks: await blocksFor(ownerId, lineageId), nextCursor: null, catchingUp: false,
-      };
+      const { blocks, nextCursor } = await blocksFor(ownerId, lineageId, cursor);
+      return { agent, computerName: me.computer_id, location: me.workspace_id, parent: chain.at(-1) ?? null, breadcrumbs: [...chain, agent], blocks, nextCursor, catchingUp: false };
     },
 
     async send(ownerId: string, input: PageSendRequest): Promise<{ sent: true; blockId: string }> {
@@ -81,26 +135,61 @@ export function createPagesService(deps: { db: Kysely<MissionDatabase>; send: No
         refs.push({ ...ref, text: truncateBytes(content, MENTION_INJECT_MAX_BYTES) });
       }
       const blockId = `b-${input.clientRequestId.replaceAll("-", "").slice(0, 24)}`;
-      const inserted = await db.transaction().execute(async (trx) => {
-        const position = await trx.selectFrom("agent_blocks").select(sql<string>`coalesce(max(position), '')`.as("max")).where("owner_id", "=", ownerId).where("lineage_id", "=", input.lineageId).executeTakeFirstOrThrow();
-        const row = await trx.insertInto("agent_blocks").values({
-          id: blockId, owner_id: ownerId, lineage_id: input.lineageId, parent_block_id: null, kind: "message", position: `${position.max}z`.slice(-64),
-          content: JSON.stringify({ author: "user", from: null, relation: null, headline: null, text: input.text }), revision: 0, created_at: now(), archived_at: null,
-        }).onConflict((oc) => oc.columns(["owner_id", "id"]).doNothing()).returning("id").executeTakeFirst();
-        if (!row) return false;
+      const refsKey = refKey(input.refs);
+      const claim = await db.transaction().execute(async (trx): Promise<"sent" | "claimed"> => {
+        // One writer per page: positions and delivery claims happen under a per-page lock.
+        await sql`SELECT pg_advisory_xact_lock(hashtext(${`agent_blocks:${ownerId}:${input.lineageId}`}))`.execute(trx);
+        const existing = await trx.selectFrom("agent_blocks").select(["lineage_id", "content", "created_at"]).where("owner_id", "=", ownerId).where("id", "=", blockId).executeTakeFirst();
+        if (existing) {
+          const content = existing.content as StoredMessage;
+          // A retry is the same request: same agent, same text, same references in the same order.
+          const storedRefs = content.refsKey ?? await legacyRefKey(trx, ownerId, blockId);
+          if (existing.lineage_id !== input.lineageId || content.text !== input.text || !sameRefs(storedRefs, refsKey, content.refsKey === undefined)) {
+            throw new AgentsError("conflict");
+          }
+          // Rows written before delivery tracking were sent when they were stored.
+          const delivery = content.delivery ?? "sent";
+          if (delivery === "sent") return "sent";
+          if (delivery === "sending") {
+            // In flight elsewhere: never dispatched twice. A claim left by a crash is uncertain and never re-sent automatically.
+            const claimedAt = content.claimedAt ? Date.parse(content.claimedAt) : new Date(existing.created_at).getTime();
+            throw new AgentsError(now().getTime() - claimedAt > SEND_CLAIM_STALE_MS ? "conflict" : "rate_limited");
+          }
+          const claimed = await trx.updateTable("agent_blocks")
+            .set({ content: sql`content || jsonb_build_object('delivery', 'sending', 'claimedAt', ${now().toISOString()}::text)`, revision: sql`revision + 1` })
+            .where("owner_id", "=", ownerId).where("id", "=", blockId).where(sql<boolean>`content->>'delivery' = 'pending'`)
+            .returning("id").executeTakeFirst();
+          if (!claimed) throw new AgentsError("rate_limited");
+          return "claimed";
+        }
+        const last = await trx.selectFrom("agent_blocks").select("position").where("owner_id", "=", ownerId).where("lineage_id", "=", input.lineageId)
+          .orderBy("position", "desc").limit(1).executeTakeFirst();
+        await trx.insertInto("agent_blocks").values({
+          id: blockId, owner_id: ownerId, lineage_id: input.lineageId, parent_block_id: null, kind: "message", position: nextPosition(last?.position ?? null, now()),
+          content: JSON.stringify({ author: "user", from: null, relation: null, headline: null, text: input.text, refsKey, delivery: "sending", claimedAt: now().toISOString() }),
+          revision: 0, created_at: now(), archived_at: null,
+        }).execute();
         if (refs.length > 0) {
           await trx.insertInto("agent_refs").values(refs.map((ref) => ({
             id: randomUUID(), owner_id: ownerId, from_lineage_id: input.lineageId, from_block_id: blockId, to_lineage_id: ref.lineageId, to_block_id: ref.blockId,
             kind: "mention", excerpt: input.text.slice(0, 280), created_at: now(),
           }))).execute();
         }
-        return true;
+        return "claimed";
       });
-      // Idempotent on clientRequestId: a replay neither re-sends nor duplicates the block.
-      if (inserted) {
+      if (claim === "sent") return { sent: true, blockId };
+      // Only the invocation that claimed the message dispatches it, once; a failure hands it back for a retry.
+      const settle = (delivery: "sent" | "pending") => db.updateTable("agent_blocks")
+        .set({ content: sql`jsonb_set(content, '{delivery}', ${JSON.stringify(delivery)}::jsonb)`, revision: sql`revision + 1` })
+        .where("owner_id", "=", ownerId).where("id", "=", blockId).where(sql<boolean>`content->>'delivery' = 'sending'`).execute();
+      try {
         const appendix = refs.map((ref) => `\n[ref ${ref.lineageId}${ref.blockId ? `/${ref.blockId}` : ""}]\n${ref.text}`).join("");
         await deps.send(ownerId, input.lineageId, truncateBytes(`${input.text}${appendix}`, 16_384));
+      } catch (error: unknown) {
+        await settle("pending");
+        throw error;
       }
+      await settle("sent");
       return { sent: true, blockId };
     },
 
@@ -110,13 +199,22 @@ export function createPagesService(deps: { db: Kysely<MissionDatabase>; send: No
         db.selectFrom("agent_nodes").select(["id", "name", "harness", "state", "computer_id"]).where("owner_id", "=", ownerId).where("deleted_at", "is", null)
           .where("name", "ilike", needle).orderBy("created_at", "desc").limit(15).execute(),
         db.selectFrom("agent_blocks").innerJoin("agent_nodes", (join) => join.onRef("agent_nodes.id", "=", "agent_blocks.lineage_id").onRef("agent_nodes.owner_id", "=", "agent_blocks.owner_id"))
-          .select(["agent_blocks.id", "agent_blocks.lineage_id", "agent_blocks.content", "agent_nodes.name"]).where("agent_blocks.owner_id", "=", ownerId)
-          .where("agent_blocks.kind", "=", "result").where("agent_blocks.archived_at", "is", null)
+          .select(["agent_blocks.id", "agent_blocks.lineage_id", "agent_nodes.name",
+            sql<string | null>`agent_blocks.content->>'title'`.as("title"),
+            sql<string | null>`agent_blocks.content->>'resultKind'`.as("result_kind")]).where("agent_blocks.owner_id", "=", ownerId)
+          .where("agent_blocks.kind", "=", "result").where("agent_blocks.archived_at", "is", null).where("agent_nodes.deleted_at", "is", null)
           .where((eb) => eb.or([eb("agent_nodes.name", "ilike", needle), sql<boolean>`agent_blocks.content->>'title' ILIKE ${needle}`]))
           .orderBy("agent_blocks.created_at", "desc").limit(15).execute(),
       ]);
       return [
-        ...results.map((row) => ({ kind: "result" as const, lineageId: row.lineage_id, blockId: row.id, label: `${row.name}/result · ${String((row.content as { title?: string }).title ?? "").slice(0, 80)}`.slice(0, 120), detail: String((row.content as { resultKind?: string }).resultKind ?? "result"), archived: false })),
+        ...results.map((row): MentionTarget => {
+          const subtype = ResultKindSchema.safeParse(row.result_kind);
+          return {
+            kind: "result", ...(subtype.success ? { resultKind: subtype.data } : {}),
+            lineageId: row.lineage_id, blockId: row.id, label: `${row.name}/result · ${(row.title ?? "").slice(0, 80)}`.slice(0, 120),
+            detail: subtype.success ? RESULT_LABEL[subtype.data] : "result", archived: false,
+          };
+        }),
         ...agents.map((row) => ({ kind: "agent" as const, lineageId: row.id, blockId: null, label: row.name.slice(0, 120), detail: [row.harness, row.state, row.computer_id].filter(Boolean).join(" · ").slice(0, 120), archived: false })),
       ].slice(0, 30);
     },

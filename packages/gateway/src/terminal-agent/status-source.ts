@@ -10,14 +10,26 @@ export interface TerminalAgentStatusSource {
   get(ref: TerminalRef): Promise<TerminalAgentStatusEntry | undefined>;
   /** When text was last sent into this tab by a terminal verb, if recently. */
   sentAt?(ref: TerminalRef): number | undefined;
-  /** Record a send: the next read refreshes, and older reports describe the previous turn. */
-  noteSent?(ref: TerminalRef): void;
+  /**
+   * Record a successful send: the next read refreshes, and older reports describe
+   * the previous turn. `turn` is the herdr-core turn observed before the write.
+   */
+  noteSent?(ref: TerminalRef, turn?: number): void;
+  /**
+   * A fresh read of the tab's herdr-core turn, before a send's final checks. It is
+   * not recorded until `noteSent`, so a send that fails changes nothing (D58).
+   */
+  observeSendTurn?(ref: TerminalRef): Promise<number | undefined>;
+  /** The turn recorded with the last successful send to this tab, if it was known. */
+  sentTurn?(ref: TerminalRef): number | undefined;
   /**
    * Herdr-style agent facts per tab key (spec 2772 agent-status S1), refreshed
    * like `list`. `fresh` is false when the runtime could not answer and these
    * are the last facts it gave.
    */
   agentFacts?(): Promise<{ entries: ReadonlyMap<string, TerminalAgentWireFacts>; fresh: boolean }>;
+  /** Bypass cached and in-flight observations when verifying a physical terminal action. */
+  readFreshAgentFacts?(): Promise<{ entries: ReadonlyMap<string, TerminalAgentWireFacts>; fresh: boolean }>;
 }
 
 const MAX_SENT_TABS = 1_024;
@@ -43,6 +55,9 @@ export function createTerminalAgentStatusSource(options: {
   let warned = false;
   // Bounded: least recently sent tabs drop out past MAX_SENT_TABS.
   const sent = new Map<string, number>();
+  const sentTurns = new Map<string, number>();
+  /** The turn each tab's last successful send sampled, ambiguous or not. */
+  const sampledTurns = new Map<string, number>();
 
   async function load(): Promise<ReadonlyMap<string, TerminalAgentStatusEntry>> {
     if (!options.runtime.listAgentStatuses) return new Map();
@@ -88,6 +103,7 @@ export function createTerminalAgentStatusSource(options: {
 
   return {
     list,
+    readFreshAgentFacts: loadFacts,
     async agentFacts() {
       if (factsCached && now() - factsCached.at < ttlMs) return factsCached.value;
       factsInFlight ??= loadFacts().then((value) => {
@@ -102,19 +118,42 @@ export function createTerminalAgentStatusSource(options: {
     sentAt(ref) {
       return sent.get(terminalRefKey(ref));
     },
-    noteSent(ref) {
+    noteSent(ref, turn) {
+      // The send's time and the turn observed before it are one baseline, set together
+      // only after the write succeeded; a failed send leaves the last good one.
       const key = terminalRefKey(ref);
       sent.delete(key);
       sent.set(key, now());
-      while (sent.size > MAX_SENT_TABS) {
-        const oldest = sent.keys().next().value;
-        if (oldest === undefined) break;
-        sent.delete(oldest);
+      sentTurns.delete(key);
+      // Two successful sends that sampled the same turn cannot be told apart by the turn
+      // that follows: untimed completion stays suppressed until a send samples a newer turn.
+      const ambiguous = turn !== undefined && sampledTurns.get(key) === turn;
+      sampledTurns.delete(key);
+      if (turn !== undefined) sampledTurns.set(key, turn);
+      if (turn !== undefined && !ambiguous) sentTurns.set(key, turn);
+      for (const map of [sent, sentTurns, sampledTurns] as const) {
+        while (map.size > MAX_SENT_TABS) {
+          const oldest = map.keys().next().value;
+          if (oldest === undefined) break;
+          map.delete(oldest);
+        }
       }
       cached = null;
     },
+    async observeSendTurn(ref) {
+      // A read already in flight may predate the send; only one started now counts.
+      await inFlight?.catch(() => undefined);
+      cached = null;
+      return (await list()).get(terminalRefKey(ref))?.turn;
+    },
+    sentTurn(ref) {
+      return sentTurns.get(terminalRefKey(ref));
+    },
   };
 }
+
+/** How long a timed report from before a send still counts as the previous turn. */
+export const SEND_TURN_GRACE_MS = 15_000;
 
 /**
  * Whether a status report predates the latest send, and so belongs to the
@@ -126,4 +165,23 @@ export function reportPredatesSend(entry: Pick<TerminalAgentStatusEntry, "report
   // An untimed report cannot show it came after the send, so it counts as the previous turn (D58).
   if (!entry.reportedAt) return true;
   return Date.parse(entry.reportedAt) < sentAt;
+}
+
+/**
+ * Whether a status read after a send still describes the turn before it, so a
+ * wait must not end on it (D58).
+ * - Timed report: from before the send, and the send is under the grace period old.
+ * - Untimed report: unless herdr-core's turn is verifiably past the turn recorded
+ *   at the send. The grace period never applies, since an untimed report can
+ *   never show it is newer.
+ */
+export function reportIsPreviousTurn(
+  entry: Pick<TerminalAgentStatusEntry, "reportedAt" | "turn">,
+  send: { at: number; turn?: number | undefined },
+  nowMs: number,
+): boolean {
+  if (!entry.reportedAt) {
+    return !(entry.turn !== undefined && send.turn !== undefined && entry.turn > send.turn);
+  }
+  return reportPredatesSend(entry, send.at) && nowMs - send.at < SEND_TURN_GRACE_MS;
 }

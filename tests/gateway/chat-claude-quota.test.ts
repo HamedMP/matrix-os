@@ -39,6 +39,8 @@ async function replay(lines: unknown[], exitCode = 1, cancel = false) {
 }
 
 afterEach(() => vi.useRealTimers());
+// The adapter's internal account-limit attestation (5.5 mid-task switch): weekly text, reset only when exact.
+const WEEK_UNKNOWN_RESET = { window: "week", resetsAt: null };
 
 describe("Claude usage-limit failure through the adapter", () => {
   it.each([
@@ -55,7 +57,7 @@ describe("Claude usage-limit failure through the adapter", () => {
     expect(events).toEqual([{ type: "run.completed", outcome: "failed", error: {
       code: "run_failed", safeMessage: "Usage limit reached. Wait for reset.",
       retryable: false,
-    } }]);
+    }, accountLimit: WEEK_UNKNOWN_RESET }]);
   });
 
   it.each([
@@ -71,7 +73,7 @@ describe("Claude usage-limit failure through the adapter", () => {
     expect(events).toEqual([{ type: "run.completed", outcome: "failed", error: {
       code: "run_failed", safeMessage: "Usage limit reached. Wait for reset.",
       retryable: false,
-    } }]);
+    }, accountLimit: WEEK_UNKNOWN_RESET }]);
   });
 
   it("validates December to January rollover without guessing an expired year", async () => {
@@ -126,10 +128,11 @@ describe("Claude usage-limit failure through the adapter", () => {
     expect(events).toEqual([{ type: "run.completed", outcome: "failed", error: {
       code: "run_failed", safeMessage: "Usage limit reached. Wait for reset.",
       retryable: false,
-    } }]);
+    }, accountLimit: WEEK_UNKNOWN_RESET }]);
   });
   it("keeps temporary native throttling distinct from exhausted allowance", async () => {
     const { events } = await replay([assistantError("Too many requests. Please try again shortly.")]);
+    // Throttling is retryable and never attests an account limit.
     expect(events).toEqual([{ type: "run.completed", outcome: "failed", error: {
       code: "service_unavailable", safeMessage: "Too many requests. Wait a moment and retry.",
       retryable: true, recoveryActions: ["retry"],
@@ -142,7 +145,7 @@ describe("Claude usage-limit failure through the adapter", () => {
     expect(events).toEqual([{ type: "run.completed", outcome: "failed", error: {
       code: "run_failed", safeMessage: "Usage limit reached. Resets 2026-09-14 13:00 UTC.",
       retryable: false,
-    } }]);
+    }, accountLimit: { window: "week", resetsAt: "2026-09-14T13:00:00.000Z" } }]);
   });
   it("retains explicit result-error quota evidence without an assistant envelope", async () => {
     const { events } = await replay([{ type: "result", is_error: true, subtype: "error_during_execution",
@@ -150,14 +153,14 @@ describe("Claude usage-limit failure through the adapter", () => {
     expect(events).toEqual([{ type: "run.completed", outcome: "failed", error: {
       code: "run_failed", safeMessage: "Usage limit reached. Wait for reset.",
       retryable: false,
-    } }]);
+    }, accountLimit: WEEK_UNKNOWN_RESET }]);
   });
   it("reports native assistant-only weekly exhaustion without connection advice or immediate retry", async () => {
     const { events, spawnFn } = await replay([assistantError("You've hit your weekly limit")]);
     expect(events).toEqual([{ type: "run.completed", outcome: "failed", error: {
       code: "run_failed", safeMessage: "Usage limit reached. Wait for reset.",
       retryable: false,
-    } }]);
+    }, accountLimit: WEEK_UNKNOWN_RESET }]);
     expect(spawnFn).toHaveBeenCalledTimes(1);
   });
 });

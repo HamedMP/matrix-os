@@ -22,7 +22,7 @@ import type { AgentsClient } from "./agents-client.js";
 import { muted } from "./agent-styles.js";
 import "./agents-page.css";
 
-export type RunningView = "cards" | "tree";
+export type RunningView = "cards" | "tree" | "list";
 
 const LAST_LINE: Record<ReturnType<typeof nodeAttention>, string> = { needs_you: "?", working: "✻", failed: "✗", done: "✓", idle: "·" };
 const BROADCAST_MAX = 20;
@@ -83,8 +83,9 @@ export interface RunningDisplay {
  * Failed, Done today) as 248 px terminal cards with child strips (80.3). Empty: L6.1 "Nothing running".
  * On the Agents page the header's More menu switches views; standalone, a small toolbar does.
  */
-export function RunningTab({ store, onOpenNode, onNewAgent, display, grouping = "Status", scope = null }: {
+export function RunningTab({ store, onOpenNode, onNewAgent, display, grouping = "Status", scope = null, workingOnly = false }: {
   store: AgentsInboxStore;
+  workingOnly?: boolean;
   display?: RunningDisplay;
   grouping?: RunningGrouping;
   scope?: string | null;
@@ -110,7 +111,10 @@ export function RunningTab({ store, onOpenNode, onNewAgent, display, grouping = 
     ? JSON.stringify(computers.filter((computer) => Object.keys(computer.nodes).length).map((computer) =>
       [computer.computerId, [...new Set(Object.values(computer.nodes).map((node) => node.workspaceId))].sort()])) : "";
   const { projects, retry: retryProjects } = useRunningProjects(store, projectKey);
-  const sections = useMemo(() => runningSections(computers, grouping, projects), [computers, grouping, projects]);
+  const sections = useMemo(() => {
+    const groups = runningSections(computers, grouping, projects);
+    return workingOnly ? groups.filter(group => group.attention === "working") : groups;
+  }, [computers, grouping, projects, workingOnly]);
   const { count, unavailable } = runningInventory(computers);
   const availability = count === null && <div role="status" className="flex items-center justify-center gap-2 p-4 text-xs" style={muted}>
     {unavailable.length ? <>
@@ -122,7 +126,7 @@ export function RunningTab({ store, onOpenNode, onNewAgent, display, grouping = 
     if (count === null) return availability;
     return <div role="status" className="flex flex-col items-center gap-2 p-10 text-center text-xs" data-testid="running-empty">
       <Network size={16} aria-hidden="true" style={muted} />
-      <p className="text-sm font-medium">Nothing running</p>
+      <p className="text-sm font-medium">{workingOnly ? "No agents working" : "Nothing running"}</p>
       <p style={muted}>Start an agent to see it here.</p>
       {onNewAgent ? <Button tone="studio" variant="outline" size="sm" onClick={onNewAgent}>New agent</Button> : null}
     </div>;

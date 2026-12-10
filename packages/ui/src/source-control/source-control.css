@@ -4,6 +4,8 @@
 .st-sc-spacer { flex: 1; }
 .st-sc-grow { flex: 1; }
 .st-sc-alert { margin: 0; padding: 6px 12px; font: var(--studio-text-small); }
+.st-sc-alert-row { display: flex; align-items: center; gap: 8px; padding-right: 12px; }
+.st-sc-alert-row .st-sc-alert { flex: 1; min-width: 0; }
 .st-sc-note { margin: 0; padding: 2px 8px 6px; font: var(--studio-text-body); color: var(--studio-text-muted); }
 .st-sc-hint { margin: 0; padding: 0; font: var(--studio-text-caption); color: var(--studio-text-faint); }
 
@@ -28,7 +30,7 @@
 
 /* 3h.1 layout: diff column + 320px source-control panel */
 .st-sc-tab { height: 100%; min-height: 0; overflow: hidden; }
-.st-sc-view { display: flex; height: 100%; min-height: 0; background: var(--studio-surface-base); color: var(--studio-text-primary); }
+.st-sc-view { position: relative; display: flex; height: 100%; min-height: 0; background: var(--studio-surface-base); color: var(--studio-text-primary); }
 .st-sc-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .st-sc-toolbar {
   display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 8px 0 14px; flex: none;
@@ -89,7 +91,19 @@
 .st-sc-commit-row { display: flex; align-items: center; gap: 8px; }
 .st-sc-suggest { align-self: flex-start; }
 .st-sc-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 1px; }
-.st-sc-pr { padding: 0 8px; }
+.st-sc-pr { display: flex; align-items: center; gap: 6px; min-height: 24px; padding: 0 8px; }
+.st-sc-pr-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--studio-text-body); color: var(--studio-text-primary); }
+.st-sc-pr-draft {
+  flex: none; padding: 1px 6px; border-radius: var(--studio-radius-full); background: var(--studio-surface-hover);
+  font: var(--studio-text-caption-medium); color: var(--studio-text-muted);
+}
+.st-sc-pr-link {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px;
+  border-radius: var(--studio-radius-md); color: var(--studio-text-muted);
+}
+.st-sc-pr-link:hover { background: var(--studio-surface-hover); color: var(--studio-text-primary); }
+.st-sc-pr-link:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: -1px; }
+.st-sc-pr-link svg { width: 14px; height: 14px; }
 
 /* 83.7 right-panel Changes tab `3246:204280` */
 .st-sc-panel { display: flex; flex-direction: column; min-height: 100%; background: var(--studio-surface-base); color: var(--studio-text-primary); }
@@ -100,5 +114,55 @@
 .st-sc-panel-row .st-sc-file { padding: 0; height: 24px; gap: 8px; font: var(--studio-text-small); letter-spacing: var(--studio-text-small-tracking); }
 .st-sc-panel-row .st-sc-counts { font: var(--studio-text-caption); gap: 8px; }
 .st-sc-panel-commit { display: flex; flex-direction: column; gap: 8px; padding: 12px 12px; }
+/* A narrow right panel wraps the buttons instead of clipping "Commit and open PR". */
+.st-sc-panel-commit .st-sc-commit-row { flex-wrap: wrap; }
 .st-sc-panel .st-sc-hint { padding: 0 12px; }
 .st-sc-panel .st-empty { margin: 24px auto; }
+
+/* 3h.4 review comments: a gutter button on hover or keyboard focus, an inline composer, and the batch card bottom-right. */
+.st-sc-line { position: relative; }
+.st-sc-line-comment {
+  position: absolute; z-index: 1; left: 2px; top: 2px; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px;
+  padding: 0; border: 0; border-radius: var(--studio-radius-sm); background: var(--studio-status-info); color: var(--studio-brand-on-accent);
+  cursor: pointer; opacity: 0;
+}
+.st-sc-line-comment svg { width: 12px; height: 12px; }
+.st-sc-line:hover .st-sc-line-comment, .st-sc-line-comment:focus-visible { opacity: 1; }
+.st-sc-line-comment:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: 1px; }
+.st-sc-comment {
+  display: flex; flex-direction: column; gap: 8px; margin: 6px 12px 8px 107px; padding: 10px; font-family: var(--studio-font-sans);
+  border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); background: var(--studio-surface-raised);
+}
+.st-input.st-sc-comment-input { box-sizing: border-box; width: 100%; height: auto; min-height: 52px; padding: 6px 8px; resize: none; font: var(--studio-text-body); }
+.st-sc-comment .st-sc-alert { padding: 0; }
+.st-sc-comment-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.st-sc-review-float { position: absolute; right: 16px; bottom: 16px; z-index: 5; width: min(418px, calc(100% - 32px)); }
+
+/* No project yet (P1 real port): one quiet line, or a short list of the computer's projects. */
+[data-studio-v2] .st-sc-notice {
+  margin: 0;
+  padding: 16px;
+  font-size: var(--studio-text-small);
+  color: var(--studio-text-muted);
+}
+[data-studio-v2] .st-sc-choose-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 8px 12px;
+}
+[data-studio-v2] .st-sc-choose-item {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--studio-text-primary);
+  font: inherit;
+  font-size: var(--studio-text-body);
+  text-align: left;
+  cursor: pointer;
+}
+[data-studio-v2] .st-sc-choose-item:hover {
+  background: var(--studio-surface-hover, rgba(0, 0, 0, 0.05));
+}

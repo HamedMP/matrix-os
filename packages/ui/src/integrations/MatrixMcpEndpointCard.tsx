@@ -118,9 +118,11 @@ export function MatrixMcpEndpointCard({ endpointUrl, connectedServices }: Matrix
                 <button key={setup.id} type="button" role="tab" id={`matrix-mcp-tab-${setup.id}`} aria-selected={selected}
                   aria-controls="matrix-mcp-client-panel" onClick={() => setClient(setup.id)}
                   className="inline-flex items-center gap-1.5 rounded-lg border py-1 pl-1 pr-2.5 text-xs font-medium transition-colors focus-visible:outline-2"
-                  style={selected
-                    ? { borderColor: t.text, background: t.surface, color: t.text, boxShadow: `0 0 0 1px ${t.text}` }
-                    : { borderColor: t.border, background: "transparent", color: t.secondary }}>
+                  style={{
+                    borderColor: t.border,
+                    background: selected ? `var(--studio-selected-bg, ${t.hover})` : "transparent",
+                    color: selected ? t.text : t.secondary,
+                  }}>
                   <ClientMark id={setup.id} />
                   {setup.label}
                 </button>

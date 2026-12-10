@@ -2,6 +2,8 @@ import { randomUUID } from "../random-uuid.js";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import {
   CanonicalProviderCatalogSchema,
+  ProviderTerminalSignInSchema,
+  type ProviderTerminalSignIn,
   ProviderSettingsMutationResponseSchema,
   ProviderSettingsMutationSchema,
   ProviderSettingsSnapshotSchema,
@@ -47,7 +49,7 @@ export class ProviderSettingsTransportError extends Error {
 
 export interface ProviderSettingsTransport {
   getProgressiveSnapshot?(signal: AbortSignal, show: (preview: ProviderSettingsSnapshot) => void): Promise<ProviderSettingsSnapshot>;
-  getManagedCredit?(signal: AbortSignal): Promise<unknown>;
+  getManagedCredit?(signal: AbortSignal, includeDailyCreditSpend?: boolean): Promise<unknown>;
   getSnapshot(signal: AbortSignal, options?: { refresh?: boolean }): Promise<unknown>;
   mutate(mutation: ProviderSettingsMutation, signal: AbortSignal): Promise<unknown>;
 }
@@ -529,10 +531,15 @@ export interface UseProviderSettingsControllerResult extends ProviderSettingsCon
 /** Only server-advertised setup commands run; surfaces provide transport and Terminal chrome. */
 export async function openProviderAgentSetup(input: {
   harness: ProviderHarnessKind;
+  terminalSignIn?: ProviderTerminalSignIn;
   getCatalog: () => Promise<unknown>;
   openCommand: (command: string) => Promise<boolean>;
 }): Promise<boolean> {
   try {
+    if (input.terminalSignIn !== undefined) {
+      const action = ProviderTerminalSignInSchema.safeParse(input.terminalSignIn);
+      return input.harness === "opencode" && action.success && await input.openCommand(action.data.command);
+    }
     const catalog = CanonicalProviderCatalogSchema.parse(await input.getCatalog());
     const driverKind = input.harness === "claude" ? "claude_code" : input.harness;
     const prefix = input.harness === "claude" ? "claude" : input.harness;

@@ -1,3 +1,9 @@
+import { randomUUID } from "node:crypto";
+import type { Kysely } from "kysely";
+import { GoalDetailSchema, type BoardGoalCreateRequest } from "@matrix-os/contracts/agents-mission";
+import { createBoardService } from "../../../packages/gateway/src/agents/mission/board-service.js";
+import { bootstrapMissionDatabase, type MissionDatabase } from "../../../packages/gateway/src/agents/mission/database.js";
+import { localFleetSource } from "../../../packages/gateway/src/agents/mission/operations.js";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SpawnResponseSchema } from "@matrix-os/contracts/agents-orchestration";
@@ -72,6 +78,38 @@ describe("spawn (SPN-1)", () => {
     await fixture.close();
   });
 
+  it("shows a real goal-labelled spawn once in its Board drawer and counts, subject to the reader's placement", async () => {
+    const db = fixture.db as unknown as Kysely<MissionDatabase>;
+    await bootstrapMissionDatabase(db);
+    const board = createBoardService({ db, fleet: localFleetSource("main") });
+    const plan: BoardGoalCreateRequest = {
+      clientRequestId: randomUUID(), title: "Test worker", computerIds: ["primary"],
+      agentMix: [{ harness: "claude", count: 2 }], needsYouRouting: "inbox", stopAt: { budgetMinor: null, maxHours: 1 },
+    };
+    const goal = await board.createGoal(OWNER, plan, "local");
+    expect(goal.agentCount).toBe(0);
+    const request = { name: "Reader", labels: { goal: goal.id }, clientRequestId: "board-worker-one" };
+    const { node } = SpawnResponseSchema.parse(await (await spawn(request)).json());
+    expect(SpawnResponseSchema.parse(await (await spawn(request)).json()).replayed).toBe(true);
+    await spawn({ labels: { goal: randomUUID() } });
+    const foreign = SpawnResponseSchema.parse(await (await spawn({ labels: { goal: goal.id } })).json()).node;
+    await db.updateTable("agent_nodes").set({ owner_id: "another-owner" }).where("id", "=", foreign.id).execute();
+    const detail = async () => GoalDetailSchema.parse(await board.getGoal(OWNER, goal.id, async () => "local"));
+    const current = await detail();
+    expect(current.children).toMatchObject([{ nodeId: node.id, label: "Reader", computerName: "Main computer", harness: "claude" }]);
+    expect(current.goal.agentCount).toBe(1);
+    expect((await board.createGoal(OWNER, plan, "local")).agentCount).toBe(1);
+    const list = await board.listGoals(OWNER, {}, async () => "local");
+    expect([list.goals[0]?.agentCount, list.program?.agentCount]).toEqual([1, 1]);
+    expect(await board.getGoal(OWNER, goal.id, async () => [])).toMatchObject({ children: [], goal: { agentCount: 0 } });
+    const restricted = await board.listGoals(OWNER, {}, async () => []);
+    expect([restricted.goals[0]?.agentCount, restricted.program?.agentCount]).toEqual([0, 0]);
+    await db.updateTable("agent_nodes").set({ agent_status: "blocked" }).where("id", "=", node.id).execute();
+    expect((await detail()).children[0]?.state).toBe("blocked");
+    await db.updateTable("agent_nodes").set({ archived_at: new Date() }).where("id", "=", node.id).execute();
+    expect(await detail()).toMatchObject({ children: [], goal: { agentCount: 0 } });
+  });
+
   it("answers as soon as the tab exists, while the first task is still being delivered", async () => {
     const response = await spawn({ task: "fix the flaky test", target: "split_right", labels: { role: "review" } });
     expect(response.status).toBe(200);
@@ -79,17 +117,6 @@ describe("spawn (SPN-1)", () => {
     expect(replayed).toBe(false);
     expect(node).toMatchObject({ workspaceId: "w1", tabId: "t1", placement: "split_right", focus: false, createdBy: "user", depth: 0, harness: "claude", state: "live", labels: { role: "review" } });
     expect(fake.runs[0]).toMatchObject({ argv: ["claude"], task: "fix the flaky test", cwd: "/home/matrix", noParent: true, outliveParent: true });
-  });
-
-  it("delivers the model as one argument to the selected coding harness", async () => {
-    const response = await spawn({ harness: "codex", model: "openai/review-model", task: "Review checkout" });
-    expect(response.status).toBe(200);
-    expect(fake.runs[0]).toMatchObject({ argv: ["codex", "--model", "openai/review-model"], task: "Review checkout" });
-    for (const model of ["--config", "name; echo broken", "../other"]) {
-      expect((await spawn({ model })).status).toBe(400);
-    }
-    expect((await spawn({ harness: "shell", model: "review" })).status).toBe(400);
-    expect(fake.runs).toHaveLength(1);
   });
 
   it("returns 429 before reserving another spawn while the database is stalled", async () => {

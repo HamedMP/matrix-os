@@ -22,6 +22,10 @@ it("shows saved routes as checking during discovery, then honors confirmed read-
   const table = within(screen.getByRole("table", { name: "Harnesses on this computer" }));
   expect(table.getAllByText(saved.harnesses[0]!.route.modelId).length).toBeGreaterThan(0);
   expect(table.getAllByText("Checking").length).toBeGreaterThan(0);
+  // Lead 93.6 (Figma 3511:248548): checking states carry 93.7's working tone with a spinner.
+  const checking = table.getAllByText("Checking")[0]!.closest(".st-pill");
+  expect(checking?.getAttribute("data-tone")).toBe("working");
+  expect(checking?.querySelector("svg")).not.toBeNull();
   for (const button of table.getAllByRole("button")) expect((button as HTMLButtonElement).disabled).toBe(true);
   view.rerender(<AgentsProvidersView {...props} />);
   expect(screen.getByText("Read only")).toBeTruthy();
@@ -48,14 +52,16 @@ it("opens the selected route from the Studio table while keeping account managem
   expect(select).toHaveBeenCalledWith(pi.id);
   expect(trigger.getAttribute("aria-expanded")).toBe("true");
   expect(within(table.getByRole("row", { name: /OpenClaw/i })).getByText("Unsupported")).toBeTruthy();
-  const accounts = screen.getByText("Accounts and credit").closest("details");
-  expect(accounts?.open).toBe(false);
+  const accounts = screen.getByRole("button", { name: "Accounts and credit" });
+  expect(accounts.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByRole("button", { name: "Refresh provider status" })).toBeNull();
   expect((screen.getByRole("button", { name: /Add account/ }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByText("Accounts and credit"));
-  expect(accounts?.open).toBe(true);
+  expect(accounts.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByRole("button", { name: "Refresh provider status" })).toBeTruthy();
   fireEvent.click(screen.getByText("Accounts and credit"));
   const buy = screen.getByRole("button", { name: "Buy credit" });
-  expect(buy.closest("details")).toBeNull();
+  expect(document.getElementById(accounts.getAttribute("aria-controls")!)?.contains(buy)).toBe(false);
   fireEvent.click(buy);
   expect(screen.getByRole("dialog")).toBeTruthy();
 });
@@ -141,7 +147,9 @@ it("lets a read-only viewer retry unavailable chat credit without opening checko
     onRefresh={refresh} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={buy} />);
   const region = within(screen.getByRole("region", {name: "Matrix AI"}));
   expect(region.getByText("Credit unavailable")).toBeTruthy();
-  fireEvent.click(region.getByRole("button", {name: "Retry credit check"}));
+  const retry = region.getByRole("button", {name: "Retry credit check"});
+  expect(retry.classList.contains("st-btn")).toBe(true);
+  fireEvent.click(retry);
   expect(refresh).toHaveBeenCalledOnce();
   expect(buy).not.toHaveBeenCalled();
 });
@@ -228,7 +236,7 @@ it("opens the actual ChatGPT connection action without a harness workflow or sta
   await waitFor(() => expect(screen.getByRole("button", {name:"Add account"}).getAttribute("aria-haspopup")).toBe("menu"));
   fireEvent.keyDown(screen.getByRole("button", {name:"Add account"}), {key:"ArrowDown"});
   fireEvent.click(await screen.findByRole("menuitem", {name:"Connect ChatGPT"}));
-  const connect = screen.getByRole("button", {name: "Continue with ChatGPT"});
+  const connect = await screen.findByRole("button", {name: "Continue with ChatGPT"});
   await waitFor(() => expect(document.activeElement).toBe(connect));
   expect(local.connect).not.toHaveBeenCalled();
 });
@@ -338,6 +346,63 @@ it("opens Accounts from its own header button and returns focus to it", async ()
   await waitFor(() => expect(document.activeElement).toBe(accounts));
 });
 
+// Figma 93.7 'Settings / Harnesses' (t14m: 'All harnesses' beside Accounts opens a sub-view with '← Agents & providers',
+// fed by the V3 snapshot; Set path and the non-native rows stay hidden until WS-15's discovery backend exists).
+// Faults: 93.7 unreachable; its statuses drifting from 93.6; a Set path with nothing behind it.
+it("opens All harnesses with the same harnesses and statuses, and returns to Agents & providers", async () => {
+  const onRefresh = vi.fn();
+  render(<AgentsProvidersView studioRoutes snapshot={snapshot()} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={onRefresh} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()}
+    studioAccounts={<h2>Account pool</h2>} studioDefaults={<h2>Defaults</h2>} />);
+  const routes = screen.getByRole("table", { name: "Harnesses on this computer" });
+  const routeRows = within(routes).getAllByRole("row").slice(1).filter((row) => !row.classList.contains("matrix-ap-route-editor"))
+    .map((row) => [row.querySelector("th")?.textContent?.trim(), row.querySelector(".st-pill")?.textContent ?? null]);
+  const open = screen.getByRole("button", { name: "All harnesses" });
+  fireEvent.click(open);
+  const catalog = await screen.findByRole("table", { name: "Harnesses on this computer" });
+  expect(within(catalog).getByRole("columnheader", { name: "Found" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Defaults" })).toBeNull();
+  const catalogRows = within(catalog).getAllByRole("row").slice(1)
+    .map((row) => [row.querySelector("th")?.textContent?.trim(), row.querySelector(".st-pill")?.textContent ?? null]);
+  expect(catalogRows.map(([name]) => name)).toEqual(routeRows.map(([name]) => name));
+  for (const [name, status] of routeRows) if (status) expect(catalogRows).toContainEqual([name, status]);
+  expect(screen.queryByRole("button", { name: /Set path/ })).toBeNull();
+  // Lead qa10: Figma 93.7 has a Refresh in its header; it re-reads the harnesses.
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(onRefresh).toHaveBeenCalled());
+  fireEvent.click(screen.getByRole("button", { name: "Back to agents and providers" }));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "All harnesses" })));
+  expect(within(screen.getByRole("table", { name: "Harnesses on this computer" })).queryByRole("columnheader", { name: "Found" })).toBeNull();
+  // Escape closes it too, as on Accounts.
+  fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
+  fireEvent.keyDown(await screen.findByRole("button", { name: "Back to agents and providers" }), { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("columnheader", { name: "Found" })).toBeNull());
+});
+
+// WS-15 93.7 discovery (a95ddeddd1, t14m): Found = version · path, every discovered harness has a row, Set path
+// saves through the host and says so when it didn't. Faults: Found without the path; extra harnesses dropped; a
+// failed save that looks saved.
+it("shows discovered harnesses with version · path and sets a path", async () => {
+  const data = snapshot();
+  data.harnessDiscovery = { state: "ready", revision: 4, canSetPath: true, harnesses: [
+    { id: data.harnesses[0]!.harness, displayName: "x", binary: { state: "found", version: "2.1.4", pathLabel: "~/.local/bin", source: "path" }, overrideSet: false, models: { count: 6, live: true } },
+    { id: "cursor", displayName: "Cursor", binary: { state: "not_found_on_path" }, overrideSet: false },
+  ] };
+  const onSetHarnessPath = vi.fn(async () => false);
+  render(<AgentsProvidersView studioRoutes snapshot={data} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()}
+    onSetHarnessPath={onSetHarnessPath} studioAccounts={<h2>Account pool</h2>} />);
+  fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
+  const catalog = await screen.findByRole("table", { name: "Harnesses on this computer" });
+  expect(within(catalog).getByText("2.1.4 · ~/.local/bin")).toBeTruthy();
+  expect(within(catalog).getByRole("row", { name: /Cursor/ })).toBeTruthy();
+  fireEvent.click(within(catalog).getByRole("button", { name: "Set path for Cursor" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Path to Cursor" }), { target: { value: "/opt/cursor/bin/cursor" } });
+  fireEvent.submit(screen.getByRole("textbox", { name: "Path to Cursor" }).closest("form")!);
+  await waitFor(() => expect(onSetHarnessPath).toHaveBeenCalledWith("cursor", "/opt/cursor/bin/cursor"));
+  expect((await screen.findByRole("alert")).textContent).toBe("Couldn't set the path. Try again.");
+});
+
 // Hamed: add subscriptions from the Accounts page itself. Fault: Add account existed only on the routes header.
 it("offers Add account on the Accounts page without a Manage accounts item", async () => {
   const { AccountsOverview } = await import("../../packages/ui/src/ai-accounts/AccountsOverview.js");
@@ -375,4 +440,41 @@ it("says what is signed in on this computer and offers Sign in here", () => {
   expect(within(codex).getByText("Not signed in")).toBeTruthy();
   fireEvent.click(within(codex).getByRole("button", { name: "Sign in to Codex here" }));
   expect(select).toHaveBeenCalledWith("codex_default");
+});
+
+// Fault seen live: a saved own-account source that is not ready read "Signed in here" next to "Sign in here", and a
+// harness that is not installed read "Signed in here".
+it("never says Signed in here without a ready login on an installed harness", () => {
+  const data = snapshot();
+  const own = { ...data.accessSources[0]!, id: "claude_acct", kind: "provider_account" as const, fundingKind: "owner_subscription" as const,
+    accountId: "acct", displayName: "Claude account", readiness: { ...data.accessSources[0]!.readiness, state: "unknown" as const } };
+  data.accessSources.push(own);
+  data.harnesses[0] = { ...data.harnesses[0]!, accessSourceId: own.id, authState: "unauthenticated" };
+  data.harnesses[1] = { ...data.harnesses[1]!, accessSourceId: own.id, installState: "missing" };
+  render(<AgentsProvidersView studioRoutes snapshot={data} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
+  const table = within(screen.getByRole("table", { name: "Harnesses on this computer" }));
+  expect(within(table.getByRole("row", { name: /^Claude Code/ })).getByText("Not signed in")).toBeTruthy();
+  expect(within(table.getByRole("row", { name: /^Codex/ })).queryByText(/Signed in here/)).toBeNull();
+});
+
+// t14m / fid-harness fb89990cf3: OpenCode's free (Zen) models run with no auth.json. The row must read runnable and
+// free, never "Not signed in" with a sign-in prompt. Fault: free models looked blocked behind a paid key.
+it("shows a keyless OpenCode route as Free and Ready", () => {
+  const data = snapshot();
+  const source = { ...data.accessSources[0]!, id: "harness_opencode_opencode", kind: "harness_profile" as const, harness: "opencode" as const,
+    fundingKind: "owner_account" as const, providerId: "opencode", accountId: null, eligibleModelIds: ["opencode:big-pickle"],
+    readiness: { state: "unknown" as const, checkedAt: null, staleAfter: null, action: "retry" as const, safeReason: "unknown" as const },
+    localObservation: { state: "not_required" as const, checkedAt: new Date().toISOString(), staleAfter: new Date(Date.now() + 5_000).toISOString() } };
+  data.accessSources.push(source);
+  data.harnesses.push({ ...data.harnesses[0]!, id: "opencode_default", harness: "opencode", displayName: "OpenCode", enabled: true,
+    installState: "installed", authState: "unauthenticated", accessSourceId: source.id,
+    route: { kind: "configurable", providerId: "opencode", modelId: "opencode:big-pickle" } });
+  render(<AgentsProvidersView studioRoutes snapshot={data} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
+  const row = within(screen.getByRole("table", { name: "Harnesses on this computer" })).getByRole("row", { name: /^OpenCode/ });
+  expect(within(row).getByText("Free · no sign-in needed")).toBeTruthy();
+  // Lead 93.6 (Figma 3511:248548): Ready is green, as on 93.7. Fault: a ready route drawn as a grey chip.
+  expect(within(row).getByText("Ready").closest(".st-pill")?.getAttribute("data-tone")).toBe("done");
+  expect(within(row).queryByRole("button", { name: /Sign in to OpenCode here/ })).toBeNull();
 });

@@ -1,3 +1,4 @@
+import { bootstrapMemberLimits } from "./member-limit.js";
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely } from "kysely";
 import {
@@ -25,6 +26,7 @@ export class PoolFull extends Error {
 
 interface MemberRow {
   id: string; harness: string; account_ref: string; label: string; provider: string;
+  observation_id: string | null; observed_at: Date | null; cooldown_until: Date | null;
   kind: string; position: number; enabled: boolean;
 }
 
@@ -42,7 +44,8 @@ export class AccountPoolRepository {
         )`.execute(tx);
       await sql`ALTER TABLE ai_account_pool_policy
         ADD COLUMN IF NOT EXISTS offer_resume BOOLEAN NOT NULL DEFAULT true,
-        ADD COLUMN IF NOT EXISTS ask_before_payg BOOLEAN NOT NULL DEFAULT true`.execute(tx);
+        ADD COLUMN IF NOT EXISTS ask_before_payg BOOLEAN NOT NULL DEFAULT true,
+        ADD COLUMN IF NOT EXISTS mid_task_auto_switch BOOLEAN NOT NULL DEFAULT false`.execute(tx);
       await sql`
         CREATE TABLE IF NOT EXISTS ai_account_pool_members (
           id UUID PRIMARY KEY,
@@ -55,44 +58,57 @@ export class AccountPoolRepository {
           enabled BOOLEAN NOT NULL DEFAULT true,
           UNIQUE (harness, account_ref)
         )`.execute(tx);
+      await bootstrapMemberLimits(tx);
       await sql`CREATE INDEX IF NOT EXISTS ai_account_pool_members_harness ON ai_account_pool_members (harness, position)`.execute(tx);
     });
   }
 
-  async get(harness: PoolHarness): Promise<AccountPool> {
+  async listMembers(harness?: PoolHarness, at = new Date()): Promise<AccountPool["members"]> {
+    let query = this.db.selectFrom("ai_account_pool_members").selectAll();
+    if (harness) query = query.where("harness", "=", harness);
+    const rows = await query.orderBy("harness").orderBy("position").execute() as MemberRow[];
+    return rows.map(row => ({
+      id: row.id, harness: row.harness as PoolHarness, accountRef: row.account_ref, label: row.label, provider: row.provider,
+      kind: row.kind as PoolAccountKind, position: row.position, enabled: row.enabled,
+      ...(row.observation_id && row.observed_at && (!row.cooldown_until || new Date(row.cooldown_until) > at) ? {
+        observedLimit: { id: row.observation_id, observedAt: new Date(row.observed_at).toISOString(),
+          cooldownUntil: row.cooldown_until ? new Date(row.cooldown_until).toISOString() : null },
+      } : {}),
+      autoSwitchTarget: isAutoSwitchTarget(row.kind as PoolAccountKind),
+    }));
+  }
+
+  async get(harness: PoolHarness, at = new Date()): Promise<AccountPool> {
     const policy = await this.db.selectFrom("ai_account_pool_policy").selectAll().where("harness", "=", harness).executeTakeFirst();
-    const members = await this.db.selectFrom("ai_account_pool_members").selectAll()
-      .where("harness", "=", harness).orderBy("position").execute() as MemberRow[];
     return {
       harness,
-      members: members.map((row) => ({
-        id: row.id, harness, accountRef: row.account_ref, label: row.label, provider: row.provider,
-        kind: row.kind as PoolAccountKind, position: row.position, enabled: row.enabled,
-        autoSwitchTarget: isAutoSwitchTarget(row.kind as PoolAccountKind),
-      })),
+      members: await this.listMembers(harness, at),
       onLimit: (policy?.on_limit as PoolLimitPolicy | undefined) ?? "ask",
       autoContinue: policy?.auto_continue ?? false,
       offerResumeOnAnotherAccount: policy?.offer_resume ?? true,
       askBeforePayAsYouGo: policy?.ask_before_payg ?? true,
+      midTaskAutoSwitch: policy?.mid_task_auto_switch ?? false,
       revision: policy?.revision ?? 0,
     };
   }
 
   /** Replaces the harness's list and policy in one transaction, if `baseRevision` still matches. */
   async update(input: AccountPoolUpdate): Promise<AccountPool> {
+    const midTask = input.onLimit === "ask" ? false : input.midTaskAutoSwitch;
     await this.db.transaction().execute(async (tx) => {
       // The revision check is in the write: a first write inserts revision 1 only if no row exists.
       if (input.baseRevision === 0) {
         const inserted = await sql`
-          INSERT INTO ai_account_pool_policy (harness, on_limit, auto_continue, offer_resume, ask_before_payg, revision)
+          INSERT INTO ai_account_pool_policy (harness, on_limit, auto_continue, offer_resume, ask_before_payg, mid_task_auto_switch, revision)
           VALUES (${input.harness}, ${input.onLimit}, ${input.autoContinue},
-                  ${input.offerResumeOnAnotherAccount ?? true}, ${input.askBeforePayAsYouGo ?? true}, 1)
+                  ${input.offerResumeOnAnotherAccount ?? true}, ${input.askBeforePayAsYouGo ?? true}, ${midTask ?? false}, 1)
           ON CONFLICT (harness) DO NOTHING RETURNING harness`.execute(tx);
         if (inserted.rows.length === 0) throw new PoolRevisionConflict();
       } else {
         const updated = await tx.updateTable("ai_account_pool_policy")
           .set({ on_limit: input.onLimit, auto_continue: input.autoContinue,
             offer_resume: input.offerResumeOnAnotherAccount, ask_before_payg: input.askBeforePayAsYouGo,
+            mid_task_auto_switch: midTask ?? sql`CASE WHEN on_limit = ${input.onLimit} THEN mid_task_auto_switch ELSE false END`,
             revision: sql`revision + 1` })
           .where("harness", "=", input.harness).where("revision", "=", input.baseRevision)
           .returning("harness").executeTakeFirst();

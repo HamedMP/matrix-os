@@ -100,6 +100,13 @@ export interface TerminalRuntimeSocketServerOptions {
   engineMigration?: (action: "request" | "migrate" | "rollback") => Promise<boolean>;
   /** Every terminal with its address (spec 2772 C1); absent answers an empty list. */
   directory?: { list(): Promise<unknown[]> };
+  /** The owner's own Herdr sessions, read only (spec 2772 herdr-import phase 1); absent answers null. */
+  herdrImport?: { list(): Promise<unknown[]> };
+  /** Herdr import phase 3c; absent answers null. */
+  herdrAdoption?: {
+    adopt(input: { session: string; spaceId: string; exclude: readonly string[] }): Promise<unknown>;
+    unadopt(input: { workspaceId: string; tabIds?: readonly string[] }): Promise<unknown>;
+  };
   /** Literal search over terminal text (spec 2772 C2); absent answers null. */
   search?: { search(input: import("./terminal-search.js").TerminalSearchRequest): Promise<unknown> };
   maxConnections?: number;
@@ -428,6 +435,9 @@ export class TerminalRuntimeSocketServer {
       case "ListWorkspaces": return this.options.runtime.listWorkspaces();
       case "ListAgentStatuses": return this.options.agentStatus?.list() ?? [];
       case "ListAgentFacts": return (await this.options.agentStatus?.agentFacts?.()) ?? [];
+      case "ListHerdrImport": return this.options.herdrImport ? await this.options.herdrImport.list() : null;
+      case "AdoptHerdrTerminals": return this.options.herdrAdoption ? await this.options.herdrAdoption.adopt(request.input) : null;
+      case "UnadoptHerdrTerminals": return this.options.herdrAdoption ? await this.options.herdrAdoption.unadopt(request.input) : null;
       case "EngineMigration": return (await this.options.engineMigration?.(request.input.action)) ?? false;
       case "EngineStatus": return (await this.options.engineStatus?.status()) ?? null;
       case "Directory": return (await this.options.directory?.list()) ?? [];

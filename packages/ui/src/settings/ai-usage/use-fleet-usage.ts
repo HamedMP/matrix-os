@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import type { FleetComputerUsage } from "@matrix-os/contracts/ai-usage";
 import {
   createFleetUsageCache,
   loadFleetUsage,
   type FleetComputer,
+  type FleetUsagePart,
   type UsageRange,
   type UsageSnapshot,
 } from "../../ai-usage/fleet-usage.js";
@@ -20,7 +20,7 @@ export function useFleetUsage(input: {
   timeZone: string;
 }) {
   const [cache] = useState(createFleetUsageCache);
-  const [loaded, setLoaded] = useState<{ range: UsageRange; parts: FleetComputerUsage[] } | null>(null);
+  const [loaded, setLoaded] = useState<{ range: UsageRange; parts: FleetUsagePart[] } | null>(null);
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const { computers, load, range, timeZone } = input;

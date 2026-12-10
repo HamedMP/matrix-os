@@ -3,7 +3,6 @@ import type { AppOsOperation } from "#app-os/operations";
 import type { AppOsScopeDefinition } from "#app-os/scopes";
 import type { PublicApiBinding } from "#public-api/bindings";
 import {
-  AgentWaitInputSchema, AgentWaitResultSchema, AgentReadInputSchema, AgentReadResultSchema, AgentEventPageInputSchema, AgentEventPageSchema,
   AddReviewCommentsRequestSchema, AskDecisionRequestSchema, BroadcastRequestSchema, BroadcastResponseSchema, ChooseDecisionRequestSchema,
   CreateReviewBatchRequestSchema, ReviewBatchResponseSchema, SendReviewBatchRequestSchema, DecideApprovalRequestSchema, DecideApprovalResponseSchema,
   DecisionResponseSchema, InboxActRequestSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
@@ -33,9 +32,6 @@ export const SCOPES = {
 } as const satisfies Record<string, AppOsScopeDefinition>;
 
 export const OPERATIONS = {
-  "agents.nodes.read": { since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "terminal.observe", input: AgentReadInputSchema, output: AgentReadResultSchema },
-  "agents.events": { since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "agents.read", input: AgentEventPageInputSchema, output: AgentEventPageSchema },
-  "agents.wait": { since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "agents.read", input: AgentWaitInputSchema, output: AgentWaitResultSchema },
   "agents.inbox.list": {
     since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "agents.read",
     input: z.strictObject({
@@ -115,30 +111,27 @@ export const OPERATIONS = {
 
 const read = ["app", "view", "token"] as const;
 export const BINDINGS = {
-  "agents.nodes.read": { title: "Read an agent terminal", stability: "beta", grantableTo: ["token"], http: true, cli: { group: "agents", verb: "read", positional: ["nodeId"], aliases: ["tail"] }, mcp: { server: "agents", name: "agents_read" } },
-  "agents.events": { title: "Read the ordered agent event stream", stability: "beta", grantableTo: ["token"], http: true, cli: { group: "agents", verb: "events" }, mcp: { server: "agents", name: "agents_events" } },
-  "agents.wait": { title: "Wait for an observed agent condition", stability: "beta", grantableTo: ["token"], http: true, cli: { group: "agents", verb: "wait", positional: ["nodeId"] }, mcp: { server: "agents", name: "agents_wait" } },
   "agents.inbox.list": { title: "List Activity inbox items", stability: "beta", grantableTo: read, http: true, cli: { group: "inbox", verb: "list" }, mcp: { server: "agents", name: "inbox" } },
   "agents.inbox.counts": { title: "Count Activity inbox items", stability: "beta", grantableTo: read, http: true },
   "agents.inbox.act": { title: "Act on an Activity item", stability: "beta", grantableTo: ["token"], http: true },
-  "agents.spawn": { title: "Start an agent", stability: "beta", grantableTo: ["token"], http: true, cli: { group: "agents", verb: "spawn", positional: ["harness", "task"] }, mcp: { server: "agents", name: "spawn" } },
+  "agents.spawn": { title: "Start an agent", stability: "beta", grantableTo: ["token"], http: true, cli: { group: "agents", verb: "spawn" }, mcp: { server: "agents", name: "spawn" } },
   "agents.nodes.list": { title: "List running and recent agents", stability: "beta", grantableTo: read, http: true, cli: { group: "agents", verb: "ls" }, mcp: { server: "agents", name: "list" } },
-  "agents.nodes.children": { title: "List an agent's helpers", stability: "beta", grantableTo: read, http: true, cli: { group: "agents", verb: "children", positional: ["nodeId"] }, mcp: { server: "agents", name: "children" } },
-  "agents.nodes.send": { title: "Send a message to an agent", stability: "beta", grantableTo: ["token"], http: true, cli: { group: "agents", verb: "send", positional: ["nodeId", "text"] }, mcp: { server: "agents", name: "send" } },
-  "agents.nodes.stop": { title: "Stop an agent", stability: "beta", grantableTo: ["token"], http: true, cli: { group: "agents", verb: "stop", positional: ["nodeId"] }, mcp: { server: "agents", name: "stop" } },
-  "agents.notes.list": { title: "Read a space's shared notes", stability: "beta", grantableTo: read, http: true, cli: { group: "agents", verb: "notes", positional: ["nodeId"] }, mcp: { server: "agents", name: "notes" } },
-  "agents.notes.append": { title: "Add a shared note", stability: "beta", grantableTo: ["token"], http: true, cli: { group: "agents", verb: "note", positional: ["nodeId", "text"] }, mcp: { server: "agents", name: "add_note" } },
+  "agents.nodes.children": { title: "List an agent's helpers", stability: "beta", grantableTo: read, http: true, cli: { group: "agents", verb: "children" }, mcp: { server: "agents", name: "children" } },
+  "agents.nodes.send": { title: "Send a message to an agent", stability: "beta", grantableTo: ["token"], http: true, cli: { group: "agents", verb: "send" }, mcp: { server: "agents", name: "send" } },
+  "agents.nodes.stop": { title: "Stop an agent", stability: "beta", grantableTo: ["token"], http: true, cli: { group: "agents", verb: "stop" }, mcp: { server: "agents", name: "stop" } },
+  "agents.notes.list": { title: "Read a space's shared notes", stability: "beta", grantableTo: read, http: true, cli: { group: "agents", verb: "notes" }, mcp: { server: "agents", name: "notes" } },
+  "agents.notes.append": { title: "Add a shared note", stability: "beta", grantableTo: ["token"], http: true, cli: { group: "agents", verb: "note" }, mcp: { server: "agents", name: "add_note" } },
   "agents.waitGraph.get": { title: "Show which agents wait on which", stability: "beta", grantableTo: read, http: true },
   "agents.races.list": { title: "List races", stability: "beta", grantableTo: read, http: true, cli: { group: "agents", verb: "races" } },
   "agents.races.get": { title: "Show a race", stability: "beta", grantableTo: read, http: true },
   "agents.races.pick": { title: "Pick a race winner", stability: "beta", grantableTo: [], http: true },
-  "agents.decisions.ask": { title: "Ask the person to pick an option", stability: "beta", grantableTo: ["token"], http: true, cli: { group: "agents", verb: "ask", positional: ["question"] }, mcp: { server: "agents", name: "ask" } },
+  "agents.decisions.ask": { title: "Ask the person to pick an option", stability: "beta", grantableTo: ["token"], http: true, cli: { group: "agents", verb: "ask" }, mcp: { server: "agents", name: "ask" } },
   "agents.decisions.get": { title: "Read a decision", stability: "beta", grantableTo: read, http: true },
   "agents.decisions.choose": { title: "Answer a decision", stability: "beta", grantableTo: [], http: true },
   "agents.broadcast": { title: "Send one note to several agents", stability: "beta", grantableTo: ["token"], http: true, cli: { group: "agents", verb: "broadcast" }, mcp: { server: "agents", name: "broadcast" } },
   "agents.reviewBatches.create": { title: "Start a review batch", stability: "beta", grantableTo: ["token"], http: true },
   "agents.reviewBatches.get": { title: "Show a review batch", stability: "beta", grantableTo: read, http: true, cli: { group: "review", verb: "show" } },
   "agents.reviewBatches.add": { title: "Add comments to a review batch", stability: "beta", grantableTo: ["token"], http: true },
-  "agents.reviewBatches.send": { title: "Send a review batch to agents", stability: "beta", grantableTo: ["token"], http: true, cli: { group: "review", verb: "send", positional: ["nodeId", "text"] } },
+  "agents.reviewBatches.send": { title: "Send a review batch to agents", stability: "beta", grantableTo: ["token"], http: true, cli: { group: "review", verb: "send" } },
   "agents.approvals.decide": { title: "Answer an approval", stability: "beta", grantableTo: [], http: true },
 } as const satisfies Record<string, PublicApiBinding>;

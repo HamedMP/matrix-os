@@ -1,4 +1,7 @@
+import * as Collapsible from "@radix-ui/react-collapsible";
+import { ChevronRight } from "lucide-react";
 import { randomUUID } from "../random-uuid.js";
+import { Checkbox } from "../Checkbox.js";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { checkoutUnavailablePresentation } from "./checkout-unavailable-presentation.js";
 import { useDialogFocus } from "./use-dialog-focus.js";
@@ -18,9 +21,22 @@ import type { ProviderSettingsMutationIntent } from "./types.js";
 import { gatewayChatAvailableMicrousd, gatewayCreditLines, gatewayCreditStaleAfter, gatewayPolicyAllowsModel, localDateTimeWithZone, money, shortDate, titleCase } from "./utils.js";
 
 const CREDIT_CHECKOUT_FAILED_MESSAGE = "Checkout could not be opened. Try again.";
-function GatewayDetails({ controls, children }: { controls?: ReactNode; children: ReactNode }) {
+interface GatewayDisclosure {
+  open: boolean;
+  onOpenChange(open: boolean): void;
+}
+
+function GatewayDetails({ controls, disclosure, children }: { controls?: ReactNode; disclosure?: GatewayDisclosure; children: ReactNode }) {
+  const [localOpen, setLocalOpen] = useState(false);
   if (!controls) return <>{children}</>;
-  return <details className="matrix-ap-route-accounts"><summary>Accounts and credit</summary>{controls}{children}</details>;
+  const open = disclosure?.open ?? localOpen;
+  return <Collapsible.Root open={open} onOpenChange={disclosure?.onOpenChange ?? setLocalOpen} className="matrix-ap-route-accounts">
+    <Collapsible.Trigger asChild>
+      <Button tone="studio" variant="ghost" size="sm"><ChevronRight size={14} aria-hidden />Accounts and credit</Button>
+    </Collapsible.Trigger>
+    {/* Mounted account actions register their refs with the Add account menu while collapsed. */}
+    <Collapsible.Content forceMount hidden={!open}>{controls}{children}</Collapsible.Content>
+  </Collapsible.Root>;
 }
 const upstreamOptions = [
   ["cloudflare", "Cloudflare"],
@@ -112,7 +128,9 @@ export function GatewayPanel({
   onUsageHistory,
   subscriptions,
   studioControls,
+  creditDisclosure,
 }: {
+  creditDisclosure?: GatewayDisclosure;
   studioControls?: ReactNode;
   source: ProviderAccessSource | null;
   policy: ProviderGatewayPolicy | null;
@@ -287,7 +305,7 @@ export function GatewayPanel({
         <div>
           {credit.available && <span>Chat credit</span>}
           <strong>{credit.primary}</strong>
-          {!credit.available && <Button size="sm" variant="ghost" aria-label="Retry credit check"
+          {!credit.available && <Button tone={studioControls ? "studio" : undefined} size="sm" variant={studioControls ? "outline" : "ghost"} aria-label="Retry credit check"
             disabled={refreshDisabled} onClick={onRefresh}>Retry</Button>}
           {credit.secondary ? <span>{credit.secondary}</span> : null}
           {reservedCredit ? <span>{reservedCredit}</span> : null}
@@ -324,7 +342,7 @@ export function GatewayPanel({
         </div>
       </div>
 
-      <GatewayDetails controls={studioControls}>
+      <GatewayDetails controls={studioControls} disclosure={creditDisclosure}>
       {(source?.usage.kind === "managed_credit" && source.usage.previewQuota) || speechPreviewQuota ? (
         <div className="matrix-ap-preview-allowances" role="group" aria-label="Preview allowances">
           {source?.usage.kind === "managed_credit" && source.usage.previewQuota ? (
@@ -510,11 +528,11 @@ export function GatewayPanel({
                           const checked = policy.allowedModelIds.includes(model.id);
                           return (
                             <label key={model.id}>
-                              <input
-                                type="checkbox"
+                              <Checkbox
+                                tone="studio"
                                 checked={checked}
                                 aria-label={`Allow ${model.displayName}`}
-                                onChange={() =>
+                                onCheckedChange={() =>
                                   onMutate({
                                     type: "set_gateway_allowlist",
                                     allowedModelIds: checked

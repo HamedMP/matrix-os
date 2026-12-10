@@ -6,7 +6,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const stored = vi.hoisted(() => ({ firstRun: null as unknown }));
 vi.mock("@desktop/renderer/src/lib/operator", () => ({
@@ -30,6 +30,10 @@ async function loadGate(flags: string) {
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
 }
 
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+});
 beforeEach(() => { stored.firstRun = null; });
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 
@@ -90,8 +94,21 @@ describe("FirstRunGate", () => {
   it("Get a Matrix computer asks for an account; Not now returns to Welcome", async () => {
     await loadGate("all");
     fireEvent.click(screen.getByRole("button", { name: /Get a Matrix computer/ }));
-    expect(screen.getByRole("button", { name: "Create an account in the browser" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create account" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Not now" }));
     expect(screen.getByRole("heading", { name: "Welcome to Matrix" })).toBeInTheDocument();
+  });
+
+  // Figma 3a.7 `3041:6490`: Sign in later is a dialog over signed-out Studio, so open terminals stay
+  // mounted and attached while the user signs in; Not now just closes it.
+  it("signing in from signed-out Studio keeps Studio mounted under the dialog", async () => {
+    await loadGate("all");
+    fireEvent.click(screen.getByRole("button", { name: /Use this (Mac|computer)/ }));
+    fireEvent.click(screen.getByText("signed-out studio"));
+    expect(screen.getByRole("dialog", { name: "Sign in to Matrix" })).toBeInTheDocument();
+    expect(screen.getByText("signed-out studio")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    expect(screen.queryByRole("dialog", { name: "Sign in to Matrix" })).not.toBeInTheDocument();
+    expect(screen.getByText("signed-out studio")).toBeInTheDocument();
   });
 });

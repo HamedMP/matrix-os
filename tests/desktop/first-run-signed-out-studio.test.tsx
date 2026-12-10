@@ -14,7 +14,13 @@ const local = vi.hoisted(() => ({
   createFailure: null as null | "timeout",
   status: "ready" as "ready" | "unavailable",
 }));
-vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(async () => ({ value: null })), onEvent: vi.fn(() => () => {}) }));
+const agents = vi.hoisted(() => ({ value: { claude: true, codex: false, opencode: false, pi: false } as Record<string, boolean> | null }));
+vi.mock("@desktop/renderer/src/lib/operator", () => ({
+  invoke: vi.fn(async (channel: string) => (channel === "local-terminal:agents"
+    ? (agents.value ? { status: "ready", agents: agents.value } : { status: "unavailable" })
+    : { value: null })),
+  onEvent: vi.fn(() => () => {}),
+}));
 vi.mock("@desktop/renderer/src/features/terminal/TerminalView", () => ({ default: ({ sessionName, followAppTheme }: { sessionName: string; followAppTheme?: boolean }) => <div data-follow-app={followAppTheme ? "true" : undefined}>{`terminal ${sessionName}`}</div> }));
 vi.mock("@desktop/renderer/src/features/terminal/terminal-runtime", () => ({ createPaneAttachManager: () => ({ dispose: vi.fn() }) }));
 vi.mock("@desktop/renderer/src/features/terminal-window/use-local-terminals", () => ({
@@ -39,6 +45,8 @@ beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   Object.assign(local, { notice: null, createFailure: null, status: "ready" });
   local.retry.mockClear();
+  agents.value = { claude: true, codex: false, opencode: false, pi: false };
+  useFirstRun.setState({ state: { version: 1, completed: true, choice: "this-mac", facts: [] } });
 });
 afterEach(cleanup);
 
@@ -122,5 +130,61 @@ describe("signed-out Studio", () => {
     // D42: the signed-out terminal follows the app Light/Dark mode (WS-1 followAppTheme).
     expect(screen.getByText("terminal local:t9")).toHaveAttribute("data-follow-app", "true");
     expect(useFirstRun.getState().state.facts).toEqual(expect.arrayContaining(["computer-connected", "terminal-opened"]));
+  });
+
+  // Figma L3.1 `3183:122875`: after the first terminal opens, a corner card offers the coding agents This Mac
+  // can start. Faults detected: Start not launching the agent, an Install button that does nothing, the card
+  // returning after the first agent started or after Not now.
+  describe("Start your first agent (L3.1)", () => {
+    async function openFirstTerminal() {
+      render(<SignedOutStudio onSignIn={vi.fn()} onAddSsh={vi.fn()} />);
+      expect(screen.queryByRole("region", { name: "Start your first agent" })).not.toBeInTheDocument();
+      await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: /New terminal/ })[0]!); });
+      return screen.findByRole("region", { name: "Start your first agent" });
+    }
+
+    it("Start launches an installed agent in a new tab and records the first agent", async () => {
+      const card = await openFirstTerminal();
+      expect(within(card).getByText(/^Installed on This (Mac|computer)$/)).toBeInTheDocument();
+      local.create.mockClear();
+      await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Start Claude Code" })); });
+      expect(local.create).toHaveBeenCalledWith({ agent: "claude" });
+      expect(useFirstRun.getState().state.facts).toContain("agent-started");
+      expect(screen.queryByRole("region", { name: "Start your first agent" })).not.toBeInTheDocument();
+    });
+
+    it("agents not found in the shell say so, with no dead button", async () => {
+      const card = await openFirstTerminal();
+      expect(within(card).getAllByText("Not installed")).toHaveLength(3);
+      expect(within(card).queryByRole("button", { name: /Codex/ })).not.toBeInTheDocument();
+      expect(within(card).getByText("Or type an agent name in the terminal.")).toBeInTheDocument();
+    });
+
+    it("an agent installed meanwhile turns into Start when the window regains focus", async () => {
+      const card = await openFirstTerminal();
+      expect(within(card).queryByRole("button", { name: "Start Codex" })).not.toBeInTheDocument();
+      agents.value = { claude: true, codex: true, opencode: false, pi: false };
+      await act(async () => { window.dispatchEvent(new Event("focus")); });
+      expect(await within(card).findByRole("button", { name: "Start Codex" })).toBeInTheDocument();
+    });
+
+    it("Not now hides it", async () => {
+      const card = await openFirstTerminal();
+      fireEvent.click(within(card).getByRole("button", { name: "Not now" }));
+      expect(screen.queryByRole("region", { name: "Start your first agent" })).not.toBeInTheDocument();
+    });
+
+    it("never shows once an agent has started, or when the agent check is unavailable", async () => {
+      useFirstRun.setState({ state: { version: 1, completed: true, choice: "this-mac", facts: ["agent-started"] } });
+      render(<SignedOutStudio onSignIn={vi.fn()} onAddSsh={vi.fn()} />);
+      await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: /New terminal/ })[0]!); });
+      expect(screen.queryByRole("region", { name: "Start your first agent" })).not.toBeInTheDocument();
+      cleanup();
+      useFirstRun.setState({ state: { version: 1, completed: true, choice: "this-mac", facts: [] } });
+      agents.value = null;
+      render(<SignedOutStudio onSignIn={vi.fn()} onAddSsh={vi.fn()} />);
+      await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: /New terminal/ })[0]!); });
+      expect(screen.queryByRole("region", { name: "Start your first agent" })).not.toBeInTheDocument();
+    });
   });
 });

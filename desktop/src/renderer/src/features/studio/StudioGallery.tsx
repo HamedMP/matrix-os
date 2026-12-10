@@ -1,6 +1,8 @@
+import "@matrix-os/ui/terminal-search.css";
+import "@matrix-os/ui/terminal-appearance.css";
 import { useSyncExternalStore } from "react";
 import { OrgAppCatalogGallery, TeamRosterGallery, TEAM_STUDIO_FLAG } from "@matrix-os/ui/team";
-import { AgentsGallery, TestsCiGallery } from "@matrix-os/ui/agents";
+import { AgentsGallery, ReviewBatchGallery, TestsCiGallery, UsageSegmentGallery, WatchdogGallery } from "@matrix-os/ui/agents";
 import { StudioGallery, useStudioRootAttributes } from "@matrix-os/ui/studio";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
 import { useDesktopFlagLookup, desktopStudioMaterial, useDesktopStudioGate } from "./use-desktop-studio-flags";
@@ -18,7 +20,7 @@ function DesktopStudioGalleryOverlay() {
   const enabled = flags.shell === true;
   useStudioRootAttributes(enabled, undefined, desktopStudioMaterial());
   if (!enabled) return null;
-  return <div style={{ position: "fixed", inset: 0, overflow: "auto", zIndex: DESKTOP_Z_INDEX.dialog }}><StudioGallery showAgentFixtures={isFlagOn("studio_v2_agents")}>{isFlagOn(TEAM_STUDIO_FLAG) && <><TeamRosterGallery /><OrgAppCatalogGallery /></>}<AgentsGallery /><TestsCiGallery /></StudioGallery></div>;
+  return <div style={{ position: "fixed", inset: 0, overflow: "auto", zIndex: DESKTOP_Z_INDEX.dialog }}><StudioGallery showTerminalFixtures={isFlagOn("studio_v2_terminals")} showAgentFixtures={isFlagOn("studio_v2_agents")}>{isFlagOn(TEAM_STUDIO_FLAG) && <><TeamRosterGallery /><OrgAppCatalogGallery /></>}<AgentsGallery /><TestsCiGallery /><UsageSegmentGallery /><ReviewBatchGallery /><WatchdogGallery /></StudioGallery></div>;
 }
 
 /** Electron host for the Figma comparison gallery: open with `#studio-gallery` while both flags are on. */

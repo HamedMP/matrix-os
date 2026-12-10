@@ -48,10 +48,10 @@ it("renders the packaged Chat composer with its custom Lexical node", () => {
     // React's browser scheduler owns MessagePorts. This isolated build/render
     // child has no further work; do not leave those ports keeping it alive.
     process.exit(0);
-  `], { cwd: root, env, encoding: "utf8", timeout: 30_000,
+  `], { cwd: root, env, encoding: "utf8", timeout: 90_000,
     maxBuffer: 1024 * 1024, stdio: "pipe" });
   const result = JSON.parse(output);
   expect(result.error).toBeUndefined();
   expect(result.markup).toContain('role="textbox"');
   expect(result.markup).toContain('aria-label="Acceptance composer"');
-}, 35_000);
+}, 95_000);

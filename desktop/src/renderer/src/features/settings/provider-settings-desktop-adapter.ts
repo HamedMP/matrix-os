@@ -14,8 +14,9 @@ import {
   type ProviderSettingsMutationResponse,
   type ProviderSettingsSnapshot,
   type ProviderHarnessKind,
+  type ProviderTerminalSignIn,
 } from "@matrix-os/contracts";
-import { readProviderSettingsStream, githubDeveloperDisconnectCommand, openProviderAgentSetup, canonicalChatProviderCatalogPath, providerSettingsSnapshotPath, providerSettingsActionsPath, providerSettingsManagedCreditPath } from "@matrix-os/ui";
+import { readProviderSettingsStream, githubDeveloperDisconnectCommand, openProviderAgentSetup, canonicalChatProviderCatalogPath, providerSettingsSnapshotPath, providerSettingsActionsPath, managedCreditReadPath } from "@matrix-os/ui";
 import type {
   ProviderSettingsTransport,
   ProviderSettingsTransportErrorCode,
@@ -71,9 +72,9 @@ export function createDesktopProviderSettingsTransport(api: ApiClient): Omit<Pro
         return readProviderSettingsStream(response, lifetime, show);
       },
     }),
-    async getManagedCredit(signal) {
+    async getManagedCredit(signal, includeDailyCreditSpend = false) {
       try {
-        const value = await api.get<unknown>(providerSettingsManagedCreditPath, {
+        const value = await api.get<unknown>(managedCreditReadPath(includeDailyCreditSpend), {
           maxBytes: 16 * 1024, signal, timeoutMs: 10_000, cache: "no-store", omitErrorBody: true,
         });
         const parsed = ProviderManagedCreditObservationSchema.safeParse(value);
@@ -193,9 +194,11 @@ export async function openDesktopProviderAgentSetup(
   api: ApiClient,
   harness: ProviderHarnessKind,
   isIdentityCurrent: () => boolean,
+  terminalSignIn?: ProviderTerminalSignIn,
 ): Promise<boolean> {
   return openProviderAgentSetup({
     harness,
+    terminalSignIn,
     getCatalog: () => api.get(canonicalChatProviderCatalogPath(true, true), {
       maxBytes: MAX_RESPONSE_BYTES, timeoutMs: FUNDED_AI_READINESS_TIMEOUTS.rendererRequestMs,
       signal: AbortSignal.timeout(FUNDED_AI_READINESS_TIMEOUTS.rendererRequestMs),

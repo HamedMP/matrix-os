@@ -1,6 +1,6 @@
 import type { PaneNode } from "@/stores/terminal-store";
 import { isCanonicalShellSessionId } from "./terminal-session-id";
-import { twoWordSessionName } from "./terminal-session-names";
+import { terminalNameForFolder } from "@matrix-os/contracts";
 
 export const DEFAULT_CWD = "projects";
 
@@ -145,9 +145,13 @@ export function genId() {
   return Math.random().toString(36).slice(2, 9);
 }
 
-export function terminalSessionName(requestedLabel = "") {
+/**
+ * A new terminal's name: the label asked for (an agent launch, a typed name) as is; the generic "Shell" action
+ * or no label is named after the start folder (`cwd`, relative to home), numbered past `takenNames`.
+ */
+export function terminalSessionName(requestedLabel = "", cwd = DEFAULT_CWD, takenNames: readonly string[] = []) {
   const label = requestedLabel.trim();
-  return label && label.toLowerCase() !== "shell" ? label : twoWordSessionName();
+  return label && label.toLowerCase() !== "shell" ? label : terminalNameForFolder(cwd, takenNames);
 }
 
 export function splitPaneInTree(node: PaneNode, paneId: string, dir: "horizontal" | "vertical"): PaneNode {

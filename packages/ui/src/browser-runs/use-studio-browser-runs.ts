@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import type { StudioHost } from "../studio/registry/studio-host.js";
 import { browserRunsEnabled } from "./flags.js";
-import { bindBrowserRunNavigation, studioBrowserRunNavigation, type BrowserRunNavigation } from "./run-navigation.js";
+import { bindBrowserRunNavigation, declareBrowserRunWindow, studioBrowserRunNavigation, type BrowserRunNavigation } from "./run-navigation.js";
 import { registerBrowserRunsStudio } from "./studio-registration.js";
 
 /** What the registration needs from a renderer's registry flag lookup (non-React). */
@@ -40,5 +40,11 @@ export function registerBrowserRunsStudioWhenEnabled(host: StudioHost, flags: Br
  * Studio is mounted (Web Desktop and Canvas bind their own; Electron binds once per renderer).
  */
 export function useStudioBrowserRuns(navigation: BrowserRunNavigation = studioBrowserRunNavigation): void {
-  useEffect(() => bindBrowserRunNavigation(navigation), [navigation]);
+  useEffect(() => {
+    const release = bindBrowserRunNavigation(navigation);
+    // Studio's run-window route opens a Browser tab on the run (which follows it), so Studio is a run window
+    // while mounted: Take control needn't wait for a Browser tab to be open already (WS-9, like Web Desktop).
+    const releaseWindow = navigation.openRunWindow ? declareBrowserRunWindow() : null;
+    return () => { releaseWindow?.(); release(); };
+  }, [navigation]);
 }

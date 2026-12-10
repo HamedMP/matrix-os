@@ -20,6 +20,13 @@ export const HarnessLimitSignalSchema = z.object({
 export type HarnessLimitSignal = z.infer<typeof HarnessLimitSignalSchema>;
 
 export const SWITCH_OUTCOMES = ["switched", "exhausted", "asked", "handoff"] as const;
+export interface AccountResumeRequest {
+  eventId: string;
+  sessionRef: string;
+  harness: HarnessLimitSignal["harness"];
+  memberId: string;
+  model: string;
+}
 
 export const AccountSwitchEventSchema = z.object({
   id: z.uuid(),
@@ -35,6 +42,10 @@ export const AccountSwitchEventSchema = z.object({
   resetsAt: z.iso.datetime().nullable(),
   decidedAt: z.iso.datetime(),
   undoneAt: z.iso.datetime().nullable(),
+  fromLabel: z.string().max(64).nullable().optional(),
+  window: HarnessLimitSignalSchema.shape.window.optional(),
+  resumedAt: z.iso.datetime().nullable().optional(),
+  resumeAvailable: z.boolean().optional(),
 }).strict();
 export type AccountSwitchEvent = z.infer<typeof AccountSwitchEventSchema>;
 
@@ -58,10 +69,17 @@ export function decideSwitch(input: {
   const { pool } = input;
   if (pool.onLimit === "handoff") return { outcome: "handoff", to: null };
   if (pool.onLimit === "ask" || !input.autoSwitchEnabled) return { outcome: "asked", to: null };
-  const members = [...pool.members].sort((a, b) => a.position - b.position);
-  const current = members.findIndex((member) => member.id === input.signal.memberId);
-  const ordered = current >= 0 ? [...members.slice(current + 1), ...members.slice(0, current)] : members;
-  const next = ordered.find((member) =>
-    member.enabled && isAutoSwitchTarget(member.kind) && member.id !== input.signal.memberId && !input.unavailable?.has(member.id));
+  const next = nextPoolMember(pool, input.signal.memberId, input.unavailable);
+  if (next && (pool.askBeforePayAsYouGo ?? true) && (next.kind === "api_key" || next.kind === "matrix_credit")) {
+    return { outcome: "asked", to: null };
+  }
   return next ? { outcome: "switched", to: next } : { outcome: "exhausted", to: null };
+}
+
+export function nextPoolMember(pool: AccountPool, memberId: string | null, unavailable?: ReadonlySet<string>): PoolMember | undefined {
+  const members = [...pool.members].sort((a, b) => a.position - b.position);
+  const current = members.findIndex((member) => member.id === memberId);
+  const ordered = current >= 0 ? [...members.slice(current + 1), ...members.slice(0, current)] : members;
+  return ordered.find((member) =>
+    member.enabled && !member.observedLimit && isAutoSwitchTarget(member.kind) && member.id !== memberId && !unavailable?.has(member.id));
 }

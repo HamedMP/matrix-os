@@ -343,17 +343,21 @@ describe("canonical coding Chat Provider adapter", () => {
         providerId: "pi",
         model: "anthropic:claude-sonnet-5",
         approvalPolicy: "on_request",
-        sandboxMode: "read_only",
+        sandboxMode: "workspace_write",
       }),
     );
   });
 
+  // Supervised Pi and OpenCode ask before shell and file changes (approval bridges),
+  // but Plan mode still plans without changing anything.
   it.each([
-    ["pi", "pi_default", "pi"],
-    ["opencode", "opencode_default", "opencode"],
+    ["pi", "pi_default", "pi", "default", "workspace_write"],
+    ["pi", "pi_default", "pi", "review", "read_only"],
+    ["opencode", "opencode_default", "opencode", "default", "workspace_write"],
+    ["opencode", "opencode_default", "opencode", "review", "read_only"],
   ] as const)(
-    "routes %s through the shared coding seam with its exact model and enforceable sandbox",
-    async (providerId, instanceId, driverKind) => {
+    "routes %s (%s, %s mode) through the shared coding seam with its exact model and enforceable sandbox",
+    async (providerId, instanceId, driverKind, interactionMode, sandboxMode) => {
     const createThread = vi.fn(async () => ({
       snapshot: {
         ...snapshot([event({ type: "thread.completed", eventId: "evt_pi_complete", outcome: "completed" })]),
@@ -373,6 +377,7 @@ describe("canonical coding Chat Provider adapter", () => {
 
     for await (const _event of adapter.start(input({
       selection: { instanceId, model: "anthropic:claude-sonnet-5" },
+      interactionMode,
     }))) {
       // Consume completed run.
     }
@@ -384,11 +389,32 @@ describe("canonical coding Chat Provider adapter", () => {
         providerId,
         model: "anthropic:claude-sonnet-5",
         approvalPolicy: "on_request",
-        sandboxMode: "read_only",
+        sandboxMode,
       }),
     );
     },
   );
+
+  it.each(["auto", "full_access"])("still refuses OpenCode %s permission mode", async (permissionMode) => {
+    const store = {
+      createThread: vi.fn(),
+      acceptTurn: vi.fn(),
+      getThread: vi.fn(),
+      abortThread: vi.fn(),
+      submitApproval: vi.fn(),
+      registerEventSink: vi.fn(() => ({ dispose: vi.fn() })),
+    } as unknown as CodingAgentThreadStore & CodingAgentTurnStore;
+    const adapter = createCanonicalCodingChatProviderAdapter({ providerId: "opencode", threads: store });
+    await expect((async () => {
+      for await (const _event of adapter.start(input({
+        selection: { instanceId: "opencode_default", model: "anthropic:claude-sonnet-5" },
+        permissionMode,
+      }))) {
+        // Must not start.
+      }
+    })()).rejects.toThrow();
+    expect(store.createThread).not.toHaveBeenCalled();
+  });
 
   it.each([
     ["supervised", "on_request", "workspace_write"],
@@ -425,6 +451,38 @@ describe("canonical coding Chat Provider adapter", () => {
       );
     },
   );
+
+  // Figma 3b.3: OpenCode reports finished tools, so its own event times date the steps (observedAt); other
+  // providers stream live and keep receipt time (the Codex case below asserts no observedAt).
+  it("carries OpenCode's own step times as observedAt", async () => {
+    const at = (value: AgentThreadEvent, iso: string) => ({ ...value, occurredAt: iso }) as AgentThreadEvent;
+    const store = {
+      createThread: vi.fn(async () => ({
+        snapshot: {
+          ...snapshot([
+            at(event({ type: "tool.started", eventId: "evt_read_start", toolCallId: "tool_read", displayName: "Read file", kind: "dynamic_tool" }), "2026-08-26T00:00:01.000Z"),
+            at(event({ type: "tool.completed", eventId: "evt_read_end", toolCallId: "tool_read", outcome: "success" }), "2026-08-26T00:00:04.500Z"),
+            at(event({ type: "tool.started", eventId: "evt_cmd_start", toolCallId: "tool_cmd", displayName: "Run command", kind: "command" }), "2026-08-26T00:00:05.000Z"),
+            event({ type: "thread.completed", eventId: "evt_oc_complete", outcome: "completed" }),
+          ]),
+          thread: { ...snapshot([]).thread, providerId: "opencode" },
+        },
+        existing: false,
+      })),
+      acceptTurn: vi.fn(), getThread: vi.fn(), abortThread: vi.fn(), submitApproval: vi.fn(),
+      registerEventSink: vi.fn(() => ({ dispose: vi.fn() })),
+    } as unknown as CodingAgentThreadStore & CodingAgentTurnStore;
+    const adapter = createCanonicalCodingChatProviderAdapter({ providerId: "opencode", threads: store });
+
+    const events = [];
+    for await (const candidate of adapter.start(input({ selection: { instanceId: "opencode_default", model: "opencode:big-pickle" } }))) events.push(candidate);
+
+    expect(events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: "agent.activity", activityId: "tool_read", status: "running", observedAt: "2026-08-26T00:00:01.000Z" }),
+      expect.objectContaining({ type: "agent.activity", activityId: "tool_read", status: "completed", observedAt: "2026-08-26T00:00:04.500Z" }),
+      expect.objectContaining({ type: "agent.activity", activityId: "tool_cmd", status: "running", observedAt: "2026-08-26T00:00:05.000Z" }),
+    ]));
+  });
 
   it("projects a typed Codex tool lifecycle through the provider-neutral activity seam", async () => {
     const fake = fakeStore([]);

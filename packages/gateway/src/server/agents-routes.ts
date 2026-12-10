@@ -2,13 +2,15 @@ import { workComputerServices } from "../work-computers/platform-client.js";
 import type { Context, Hono } from "hono";
 import type { UpgradeWebSocket } from "hono/ws";
 import type { Kysely } from "kysely";
+import { SpawnHarnessSchema } from "@matrix-os/contracts/agents-orchestration";
+import { resolveTerminalAgentStatus } from "@matrix-os/contracts/terminal-agent-status";
 import type { RequestPrincipal } from "../request-principal.js";
 import type { TerminalEventHub } from "../terminal-agent/events.js";
 import type { TerminalAgentServices } from "../terminal-agent/services.js";
 import type { AgentsDatabase } from "../agents/database.js";
 import { readAgentsFlags } from "../agents/flags.js";
 import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../agents/services.js";
-import { createAgentsRouteContext } from "../agents/routes/context.js";
+import { createAgentsRouteContext, type AgentsRouteContext } from "../agents/routes/context.js";
 import { createAgentsInboxRoutes } from "../agents/routes/inbox.js";
 import { createAgentsApprovalRoutes } from "../agents/routes/approvals.js";
 import { createAgentsSpawnRoutes } from "../agents/routes/spawn.js";
@@ -37,9 +39,11 @@ import { createWaitObserver } from "../agents/wait-observer.js";
 import { bindAgentNotificationGate } from "../notifications/agent-source.js";
 import { createAgentOrchestrationKernelTools } from "../agents/kernel-tools.js";
 import { registerAgentOperations } from "../agents/operations.js";
-import { createMissionHumanRoutes } from "../agents/mission/human-routes.js";
-import type { AgentsRouteContext } from "../agents/routes/context.js";
 import { missionServicesFactory, registerMissionOperations } from "../agents/mission/operations.js";
+import { createMissionHumanRoutes } from "../agents/mission/human-routes.js";
+import { MISSION_WORKER_TARGET_PATH } from "@matrix-os/contracts/mission-worker-grant";
+import { createMissionWorkerTargetRoutes } from "../public-api/mission-worker-target.js";
+import { isApiTokenRevoked, readApiJwtKeyConfig } from "../public-api/token-auth.js";
 import { createSessionControl, type AgentSessionControl } from "../agents/session-control.js";
 import type { AgentsAnalytics } from "../agents/analytics.js";
 import { AgentsError } from "../agents/errors.js";
@@ -48,9 +52,10 @@ import { isDirectLoopbackCaller } from "../terminal-agent/local-token.js";
 import { registerAgentsStreamWebSocket } from "../agents/routes/stream-ws.js";
 
 export interface AgentOrchestrationMount {
-  routeContext: AgentsRouteContext;
   /** Starts (once) and resolves to the services, or null when killed, misconfigured or startup failed. */
   services(): Promise<AgentOrchestrationServices | null>;
+  /** The owner/flag/person checks the agents routes use, for routes mounted beside them. */
+  routeContext: AgentsRouteContext;
   /** The request-time gate (featureGate port, else the MATRIX_FLAGS stub; the kill switch wins). */
   enabled(): Promise<boolean>;
   /**
@@ -92,7 +97,7 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
   runner?: SpawnRunner;
   homePath?: string;
   sendText?: (ref: TabRef, text: string) => Promise<void>;
-  terminate?: (ref: TabRef) => Promise<void>;
+  terminate?: (ref: TabRef, expectedIncarnation?: string) => Promise<void>;
   env?: Record<string, string | undefined>;
   /** Composer contract (D18): do fallible steps first and mount routes last, since Hono cannot unmount. */
   deferRoutes?: boolean;
@@ -115,7 +120,20 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
     ? { run: (input) => admitted.run(input), discard: (ref, incarnation) => admitted.discard(ref, incarnation), findLaunch: (requestId) => admitted.findLaunch(requestId) }
     : undefined);
   const sendText = options.sendText ?? (admitted ? (ref: TabRef, text: string) => admitted.send(ref, text) : undefined);
-  const terminate = options.terminate ?? (admitted ? (ref: TabRef) => admitted.stop(ref) : undefined);
+  const terminate = options.terminate ?? (admitted ? (ref: TabRef, expectedIncarnation?: string) => admitted.stop(ref, expectedIncarnation) : undefined);
+  const archiveTerminalObservation = terminalAgents ? async (ref: TabRef) => {
+    const before = await terminalAgents.verbs.get(ref);
+    if (!before.tab.incarnation || before.state !== "live") return null;
+    const observed = await terminalAgents.status.readFreshAgentFacts?.();
+    const facts = observed?.fresh ? observed.entries.get(`${ref.workspaceId}:${ref.tabId}`) : undefined;
+    if (!facts) return null;
+    const after = await terminalAgents.verbs.get(ref);
+    if (after.state !== "live" || after.tab.incarnation !== before.tab.incarnation) throw new AgentsError("stale_revision");
+    const agent = resolveTerminalAgentStatus({ ...facts, agentLabel: after.tab.agent?.providerId }, { nowMs: Date.now() }).agent;
+    const harness = SpawnHarnessSchema.safeParse(agent === "antigravity" ? "agy" : agent);
+    if (!harness.success || harness.data === "shell") return null;
+    return { incarnation: before.tab.incarnation, name: after.tab.name, harness: harness.data };
+  } : undefined;
   // Race worktrees only ever come from the worktree manager (managedWorktreePath), never from input.
   const worktreeManager = options.homePath ? createWorktreeManager({ homePath: options.homePath }) : null;
   // A losing racer's worktree is never force-deleted while dirty (race/worktrees.ts).
@@ -135,8 +153,10 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
     const matchesPane = async () => (await terminalAgents.verbs.get(ref)).tab.incarnation === expectedIncarnation;
     if (expectedIncarnation && !await matchesPane()) return null;
     const [read, status] = await Promise.all([terminalAgents.verbs.read(ref, { lines: 0 }), terminalAgents.status.get(ref)]);
-    if (expectedIncarnation && !await matchesPane()) return null;
-    return { ...(read.incomplete ? {} : { screen: read.screen }), ...(status?.reportedAt ? { reportedAt: status.reportedAt } : {}) };
+    const after = expectedIncarnation ? (await terminalAgents.verbs.get(ref)).tab : undefined;
+    if (after && after.incarnation !== expectedIncarnation) return null;
+    return { ...(read.incomplete ? {} : { screen: read.screen }), ...(status?.reportedAt ? { reportedAt: status.reportedAt } : {}),
+      ...(after ? { cwd: after.cwd } : {}) };
   } : undefined;
   const flags = readAgentsFlags(env);
   const killed = env.MATRIX_STUDIO_V2_AGENTS?.trim().toLowerCase() === "off";
@@ -167,12 +187,6 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
   const start = (): Promise<AgentOrchestrationServices | null> => ready ??= startable && options.db
     ? createAgentOrchestrationServices({
       db: options.db as Kysely<AgentsDatabase>, ownerId: owners[0]!, computerId,
-      ...(terminalAgents ? { readTerminal: async (ref: TabRef, incarnation: string, lines: number) => {
-        const matches = async () => (await terminalAgents.verbs.get(ref)).tab.incarnation === incarnation;
-        if (!await matches()) return null;
-        const read = await terminalAgents.verbs.read(ref, { lines });
-        return await matches() ? read : null;
-      } } : {}),
       ...(terminalEvents ? { terminalEvents } : {}),
       ...(runner ? { runner } : {}),
       ...(options.homePath ? { homePath: options.homePath } : {}),
@@ -180,6 +194,7 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
       ...(terminate ? { terminate } : {}),
       ...(interrupt ? { interrupt } : {}),
       ...(progressProbe ? { progressProbe } : {}),
+      ...(archiveTerminalObservation ? { archiveTerminalObservation } : {}),
       ...(worktrees ? { worktrees } : {}),
       ...(projectAdmission ? { projectAdmission } : {}),
       ...(options.analytics ? { analytics: options.analytics } : {}),
@@ -214,8 +229,8 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
   };
   if (!options.deferRoutes) mountRoutes();
   return {
-    routeContext: context,
     services: start,
+    routeContext: context,
     enabled: isEnabled,
     enabledRecently,
     started: () => ready,
@@ -340,8 +355,8 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
   };
   try {
     registerAgentOperations({ services: () => mount.services(), ownerIds: ctx.ownerIds, env: ctx.env });
-    const missionServices = missionServicesFactory({ db: ctx.kysely, homePath: ctx.homePath, provisioner: workComputerServices(ctx.env).provider, agents: () => mount.services() });
-    registerMissionOperations({ services: missionServices, ownerIds: ctx.ownerIds, env: ctx.env });
+    const missionServices = missionServicesFactory({ db: ctx.kysely, runtimeSlot: ctx.env.MATRIX_RUNTIME_SLOT, provisioner: workComputerServices(ctx.env).provider, agents: () => mount.services() });
+    registerMissionOperations({ services: missionServices, readFleetAccounts: ctx.readFleetAccounts, managedCredit: ctx.managedCredit, ownerIds: ctx.ownerIds, env: ctx.env });
     // Human-only mission acts (browser proof via isHumanCaller), behind agents_mission_control too.
     const missionGate = async (): Promise<boolean> => {
       const gate = ctx.ports.get(FEATURE_GATE_PORT);
@@ -356,6 +371,26 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
       });
     };
     ctx.app.route("/api/agents", createMissionHumanRoutes({ context: mount.routeContext, services: missionServices, missionEnabled: missionGate }));
+    ctx.app.route(MISSION_WORKER_TARGET_PATH, createMissionWorkerTargetRoutes({
+      isEnabled: async () => await mount.enabled() && await missionGate()
+        && (await ctx.ports.get(FEATURE_GATE_PORT)?.isEnabled("studio_v2_api") ?? false),
+      local() {
+        const ownerId = ctx.ownerId;
+        const runtimeSlot = ctx.env.MATRIX_RUNTIME_SLOT;
+        const machineId = ctx.env.MATRIX_MACHINE_ID;
+        return ownerId && runtimeSlot && machineId ? { ownerId, runtimeSlot, machineId } : null;
+      },
+      verificationKey: async () => {
+        const key = readApiJwtKeyConfig(ctx.env, await ctx.readApiPublicKey?.());
+        return key && "publicKey" in key ? key.publicKey : null;
+      },
+      isTokenRevoked: isApiTokenRevoked,
+      read: async (ownerId, query, signal) => {
+        const services = await missionServices();
+        if (!services?.readVerifiedGoalWorkers || signal.aborted) return { status: "unavailable" };
+        return services.readVerifiedGoalWorkers(ownerId, query, signal);
+      },
+    }));
     mount.mountRoutes();
   } catch (error: unknown) {
     // The composer gets no handle from a module that failed to start (routes already sealed),

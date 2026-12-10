@@ -7,10 +7,18 @@ export const COMPUTER_EMOJI = [
   "🐇", "🦊", "🐙", "🦉", "🐝", "🐢", "🦋",
   "🐳", "🦩", "🐧", "🦔", "🐸", "🌵", "🍄",
   "🪐", "⚡", "🔥", "🌊", "🍋", "🍉", "🎲",
-  "🚀", "🛰️", "🧊",
+  "🚀", "🌙", "🧊",
 ] as const;
 
-export interface ComputerIdentity { emoji: string; color: ComputerColor }
+/** The picker's 16 icons (Lucide), in Figma's order. */
+export const COMPUTER_ICONS = [
+  "cloud", "laptop", "server", "monitor", "cpu", "hard-drive", "box", "globe",
+  "rabbit", "brain", "zap", "flame", "house", "building-2", "package", "terminal",
+] as const;
+export type ComputerIcon = (typeof COMPUTER_ICONS)[number];
+
+/** A computer's mark: its color, and an icon when chosen (otherwise its emoji). */
+export interface ComputerIdentity { emoji: string; color: ComputerColor; icon?: ComputerIcon }
 
 const MAIN_COMPUTER_ID = "computer:primary";
 const MAIN_IDENTITY: ComputerIdentity = { emoji: "🐇", color: "violet" };

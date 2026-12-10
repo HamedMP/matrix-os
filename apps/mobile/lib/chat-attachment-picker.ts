@@ -3,6 +3,8 @@ import { File } from "expo-file-system";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
 
+import { CameraPermissionError } from "@/lib/camera-permission-error";
+
 import {
   MAX_ATTACHMENT_BYTES,
   MAX_PHOTO_BYTES,
@@ -121,6 +123,21 @@ export async function pickPhotos(limit: number): Promise<PickedAttachments | nul
     prepared.push(await preparePhoto(asset, index));
   }
   return collect(prepared, chosen.length - limit);
+}
+
+/**
+ * M5.5: takes one photo with the camera, prepared as library photos are.
+ * Resolves to null when the person backs out, and rejects with
+ * `CameraPermissionError` when the camera is not allowed.
+ */
+export async function takePhoto(limit: number): Promise<PickedAttachments | null> {
+  if (limit <= 0) return { attachments: [], rejections: ["over_limit"] };
+  const permission = await ImagePicker.requestCameraPermissionsAsync();
+  if (!permission.granted) throw new CameraPermissionError();
+  const result = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], exif: false, quality: 1 });
+  if (result.canceled) return null;
+  const [asset] = result.assets;
+  return asset ? collect([await preparePhoto(asset, 0)], 0) : null;
 }
 
 function prepareFile(file: File, kinds: readonly ChatAttachmentKind[]): Prepared {

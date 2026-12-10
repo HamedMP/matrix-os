@@ -2,13 +2,14 @@ import { terminalTabLaunchFields, isTerminalAgentId } from "@matrix-os/ui/termin
 import { create } from "zustand";
 import { AppError, type AppErrorCategory } from "../../../shared/app-error";
 import type { ApiClient } from "../lib/api";
-import { twoWordShellSessionName } from "../lib/shell-session-names";
+import { terminalNameForFolder } from "@matrix-os/contracts";
 import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "./runtime-generation";
 
 export type ShellSessionPlacement = "active" | "background";
 export type ShellVisualStatus = "running" | "waiting" | "finished" | "idle";
 
 export interface ShellSessionSummary {
+  incarnation?: string;
   name: string;
   workspaceId: string;
   tabId: string;
@@ -44,6 +45,7 @@ export interface ShellSessionSummary {
 
 export type ShellUiStatePatch = Partial<Pick<ShellSessionSummary, "placement" | "lastSeenSeq" | "pinned">>;
 export interface ShellSessionCreateOptions {
+  inventoryRefresh?: "background";
   cmd?: string;
   managedAgent?: import("@matrix-os/ui/terminal-launch").TerminalAgentId;
   agent?: NonNullable<ShellSessionSummary["agent"]>;
@@ -88,8 +90,9 @@ function shellConnectCommand(shell: Pick<ShellSessionSummary, "projectId" | "tab
   return `matrix shell connect --project ${shell.projectId ?? "main"} --tab ${shell.tabId}`;
 }
 
-function nextShellName(): string {
-  return twoWordShellSessionName();
+/** A new terminal is named after its start folder, numbered past the display names this computer lists. */
+function nextShellName(sessions: readonly ShellSessionSummary[]): string {
+  return terminalNameForFolder(DEFAULT_CWD, sessions.flatMap((session) => (session.subtitle ? [session.subtitle] : [])));
 }
 
 function errorCategory(err: unknown): AppErrorCategory {
@@ -116,6 +119,7 @@ function asShellSession(value: unknown, workspace: { id: string; revision: numbe
     name: `${workspace.id}:${record.id}`,
     workspaceId: workspace.id,
     tabId: record.id,
+    incarnation: typeof record.incarnation === "string" && /^ti_[a-f0-9]{32}$/.test(record.incarnation) ? record.incarnation : undefined,
     revision: typeof record.revision === "number" ? record.revision : 0,
     workspaceRevision: workspace.revision,
     ...(workspace.projectId ? { projectId: workspace.projectId } : {}),
@@ -327,9 +331,10 @@ export const useShellSessions = create<ShellSessionsState>()((set, get) => ({
     // must not repopulate the new one (the transition already reset `creating`).
     const generation = captureRuntimeGeneration();
     set({ creating: true, error: null });
-    const displayName = nextShellName();
+    const displayName = nextShellName(get().sessions);
     try {
       const ensured = await api.post<{ workspace?: Record<string, unknown> }>("/api/terminal/workspaces/ensure", {});
+      if (!isCurrentRuntimeGeneration(generation)) return null;
       const workspaceId = typeof ensured.workspace?.id === "string" ? ensured.workspace.id : "";
       if (!/^tws_[0-9a-f]{32}$/.test(workspaceId)) throw new Error("Invalid terminal workspace response");
       const response = await api.post<{ tab?: unknown }>(`/api/terminal/workspaces/${workspaceId}/tabs`, {
@@ -343,36 +348,46 @@ export const useShellSessions = create<ShellSessionsState>()((set, get) => ({
         revision: typeof ensured.workspace?.revision === "number" ? ensured.workspace.revision : 0,
       });
       if (!created) throw new Error("Invalid terminal tab response");
-      const refreshSequence = get().loadSequence + 1;
-      set({ loadSequence: refreshSequence });
-      try {
-        const sessions = await readShellSessions(api);
-        if (!isCurrentRuntimeGeneration(generation)) return null;
-        if (refreshSequence !== get().loadSequence) {
-          set({ creating: false, error: null });
-          return created;
+      const refreshInBackground = options.inventoryRefresh === "background";
+      const sequence = get().loadSequence + 1;
+      const createdName = created.name;
+      const confirmedSessions = insertSessionAt(get().sessions, created, 0);
+      set((state) => ({
+        sessions: confirmedSessions,
+        loadSequence: sequence,
+        creating: !refreshInBackground,
+        loading: true,
+        authoritativeRevision: state.authoritativeRevision + 1,
+      }));
+
+      async function refreshInventory(): Promise<void> {
+        try {
+          const sessions = await readShellSessions(api);
+          if (!isCurrentRuntimeGeneration(generation) || sequence !== get().loadSequence) return;
+          // A rename or reorder may have settled while the inventory was in flight.
+          // Keep the newer local rows until the next regular poll.
+          if (get().sessions !== confirmedSessions) {
+            set({ loading: false });
+            return;
+          }
+          set((state) => ({
+            sessions: sessions.some((session) => session.name === createdName) ? sessions : confirmedSessions,
+            loading: false,
+            authoritativeRevision: state.authoritativeRevision + 1,
+          }));
+        } catch (err: unknown) {
+          if (!isCurrentRuntimeGeneration(generation) || sequence !== get().loadSequence) return;
+          console.error("[shell-sessions] Failed to refresh after shell create:", err);
+          set({ loading: false, error: errorCategory(err) });
         }
-        const refreshed = sessions.find((session) => session.name === created.name) ?? created;
-        set((state) => ({
-          sessions: sessions.some((session) => session.name === created.name) ? sessions : [refreshed, ...state.sessions],
-          creating: false,
-          loading: false,
-          error: null,
-          authoritativeRevision: state.authoritativeRevision + 1,
-        }));
-      } catch (refreshErr: unknown) {
+      }
+
+      if (refreshInBackground) {
+        void refreshInventory();
+      } else {
+        await refreshInventory();
         if (!isCurrentRuntimeGeneration(generation)) return null;
-        if (refreshSequence !== get().loadSequence) {
-          set({ creating: false, error: null });
-          return created;
-        }
-        console.error("[shell-sessions] Failed to refresh after shell create:", refreshErr);
-        set((state) => ({
-          sessions: state.sessions.some((session) => session.name === created.name) ? state.sessions : [created, ...state.sessions],
-          creating: false,
-          loading: false,
-          error: errorCategory(refreshErr),
-        }));
+        set({ creating: false });
       }
       return created;
     } catch (err: unknown) {

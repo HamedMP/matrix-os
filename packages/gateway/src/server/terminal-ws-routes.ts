@@ -1,8 +1,9 @@
 import { Hono, type Context } from "hono";
-import type { UpgradeWebSocket } from "hono/ws";
+import type { UpgradeWebSocket, WSContext } from "hono/ws";
 import { z } from "zod/v4";
 import { CanonicalChatIdSchema, TerminalRefSchema, TerminalTabClientFrameSchema } from "@matrix-os/contracts";
 import { readPreviewTerminalOwner } from "../auth.js";
+import { terminalFailureCloseCode } from "../terminal/attachment-refusal.js";
 import { parseTerminalInputCapabilityRequest } from "../terminal-input-capabilities.js";
 import { shellWsMessageDataToString } from "../shell/index.js";
 import type { RequestPrincipal } from "../request-principal.js";
@@ -20,11 +21,21 @@ interface TerminalWebSocketRouteOptions extends Omit<TerminalTabSessionDeps, "te
  * Register the workspace/tab socket and explicit upgrade responses for retired terminal sockets.
  * Returns the session dependencies, so App OS streams attach with the very same ones.
  */
+/** credit-v1 (spec 2772 P7) stays off until its review and two-viewer qualification pass. */
+export function terminalCreditEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.MATRIX_TERMINAL_CREDIT_V1 === "1";
+}
+
 export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteOptions): TerminalTabSessionDeps {
   const {
     app, upgradeWebSocket, captureTerminalEvent, getPrincipal, logUnexpectedJsonParseFailure, ...sessionOptions
   } = options;
   const { logBestEffortFailure, logUnexpectedWsSendFailure } = sessionOptions;
+  const reject = (ws: WSContext, code: string, message: string, closeCode: number) => {
+    try { ws.send(JSON.stringify({ type: "error", code, message })); }
+    catch (error: unknown) { logUnexpectedWsSendFailure("Terminal tab WebSocket error send failed", error); }
+    ws.close(closeCode);
+  };
   const sessionDeps: TerminalTabSessionDeps = {
     ...sessionOptions,
     telemetry: {
@@ -42,7 +53,7 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
         tabId: c.req.query("tabId"),
       });
       // CLIs released before the `cli` sizing fix declare a sized TTY as `client=hard`.
-      const clientResult = z.enum(["browser", "canvas", "desktop", "electron", "mobile", "cli", "hard"])
+      const clientResult = z.enum(["browser", "canvas", "desktop", "electron", "mobile", "studio", "cli", "hard"])
         .transform((client) => client === "hard" ? "cli" as const : client)
         .safeParse(c.req.query("client"));
       const chatResult = c.req.query("chat") === undefined
@@ -64,7 +75,8 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
       const scrollCapabilityResult = z.literal("native-scroll-v1").optional().safeParse(c.req.query("scrollCapability"));
       const nativeScrollRequested = scrollCapabilityResult.success && scrollCapabilityResult.data !== undefined;
       // Credit flow control (spec 2772 P7) only for clients that ask; others keep today's stream.
-      const creditRequested = c.req.query("creditCapability") === "credit-v1";
+      // Off until WS-1 qualifies it: MATRIX_TERMINAL_CREDIT_V1=1 turns the offer on.
+      const creditRequested = c.req.query("creditCapability") === "credit-v1" && terminalCreditEnabled();
       const validNumbers = Number.isSafeInteger(fromSeq) && fromSeq >= 0
         && Number.isSafeInteger(cols) && cols >= 20 && cols <= 500
         && Number.isSafeInteger(rows) && rows >= 5 && rows <= 200;
@@ -74,8 +86,7 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
         onOpen(_event, ws) {
           if (!refResult.success || !clientResult.success || !chatResult.success || !scrollCapabilityResult.success
             || !attachmentTokenResult.success || !leaseResult.success || !validNumbers) {
-            ws.send(JSON.stringify({ type: "error", code: "invalid_request", message: "Invalid request" }));
-            ws.close();
+            reject(ws, "invalid_request", "Invalid request", 4400);
             return;
           }
           let principal: RequestPrincipal;
@@ -83,9 +94,7 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
             principal = getPrincipal(c);
           } catch (error: unknown) {
             logBestEffortFailure("Terminal tab authorization failed", error);
-            try { ws.send(JSON.stringify({ type: "error", code: "attach_failed", message: "Shell attach failed" })); }
-            catch (sendError: unknown) { logUnexpectedWsSendFailure("Terminal tab WebSocket error send failed", sendError); }
-            ws.close();
+            reject(ws, "attach_failed", "Shell attach failed", terminalFailureCloseCode(error));
             return;
           }
           session = createTerminalTabSession(sessionDeps, {
@@ -114,13 +123,12 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
           try { frame = JSON.parse(raw); }
           catch (error) {
             logUnexpectedJsonParseFailure("Failed to parse terminal tab WebSocket message", error);
-            ws.close();
+            ws.close(1007);
             return;
           }
           const parsed = TerminalTabClientFrameSchema.safeParse(frame);
           if (!parsed.success) {
-            ws.send(JSON.stringify({ type: "error", code: "invalid_message", message: "Invalid message" }));
-            ws.close();
+            reject(ws, "invalid_message", "Invalid message", 1002);
             return;
           }
           session?.receive(parsed.data);

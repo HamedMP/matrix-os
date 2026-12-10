@@ -2,6 +2,7 @@
 // swarm-stub: studio.computerSummary from WS-3
 // The React Native adapter for @matrix-os/client (spec 2794 MB-F4). Screens use
 // only this module; until WS-2 ships the SDK, it reads today's endpoints.
+import { randomUUID } from "expo-crypto";
 import { useAuth } from "@clerk/clerk-expo";
 import { createContext, createElement, useContext, useEffect, useState, type ReactNode } from "react";
 import type { MatrixComputerList } from "@matrix-os/contracts";
@@ -29,6 +30,37 @@ import {
   NodeSendRequestSchema,
   SpawnRequestSchema,
   SpawnResultSchema,
+  MobileFleetSnapshotSchema,
+  MobileMissionActivitySchema,
+  MobileMoveOptionsSchema,
+  MobileAcademyHomeSchema,
+  MobileAgentPageSchema,
+  MobileBrowserRunSchema,
+  MobileBrowserRunsListSchema,
+  MobileBrowserRunStepsSchema,
+  MobileCapacitySchema,
+  MobileJobComputerQuoteSchema,
+  reclaimRequestFor,
+  MobileMentionSearchSchema,
+  pageSendRequest,
+  alwaysAllowRequest,
+  moveRequestFor,
+  broadcastRequestFor,
+  MobileRaceResponseSchema,
+  pickRequestFor,
+  type MobileRace,
+  type MobileFleetSnapshot,
+  type MobileMoveOption,
+  type MobileMoveOptions,
+  type MobileAcademyHome,
+  type MobileAgentPage,
+  type MobileBrowserRun,
+  type MobileBrowserRunStep,
+  type MobileCapacity,
+  type MobileReclaimProposal,
+  type MobileMentionTarget,
+  type MobileMissionActivity,
+  type MobilePendingPermission,
   Ws4NodesListSchema,
   Ws6RabbitListSchema,
   Ws8JobSchema,
@@ -56,6 +88,7 @@ import {
   type SpawnResult,
 } from "@matrix-os/contracts/mobile";
 import { fetchComputers } from "@/lib/requests/computers";
+import { createSettingsClient, type SettingsClientMembers } from "@/lib/settings-client";
 import { AuthenticatedRequestError, buildGatewayRequestUrl, fetchAuthenticatedResponse } from "@/lib/requests/http";
 import {
   MobileTerminalClient,
@@ -78,6 +111,7 @@ import {
 import {
   SUMMARY_MAX_IN_FLIGHT,
   createRequestLimiter,
+  computerDisplayName,
   computerIdOf,
   sessionStatusFromTerminal,
   type ComputerSummary,
@@ -97,7 +131,7 @@ export interface MobileClientDeps {
   listInventory: (token: string) => Promise<MatrixComputerList>;
   listTerminals: (baseUrl: string, token: () => Promise<string | null>) => Promise<TerminalSession[]>;
   renameTerminal: (baseUrl: string, token: () => Promise<string | null>, ref: { workspaceId: string; tabId: string; revision: number }, name: string) => Promise<void>;
-  createTerminal: (baseUrl: string, token: () => Promise<string | null>, name: string) => Promise<string>;
+  createTerminal: (baseUrl: string, token: () => Promise<string | null>, name: string, inWorkspace?: string) => Promise<string>;
   terminalConnector: (baseUrl: string, token: () => Promise<string | null>) => TerminalConnector;
   /** `run` schedules each HTTP read on the client's shared limit (SUMMARY_MAX_IN_FLIGHT). */
   inboxList: (baseUrl: string, token: () => Promise<string | null>, cursor: string | null, run: RequestRunner) => Promise<InboxListResponse>;
@@ -143,15 +177,53 @@ export interface ComputerClient {
     inbox: { list(): Promise<InboxListResponse> };
     // swarm-stub: WS-4 agents.spawn and agents.nodes.{children,send} (spec 2782 SPN-1, SPN-6, BRD-1 send verb)
     spawn(request: SpawnRequest): Promise<SpawnResult>;
+    // swarm-stub: WS-4 mission control `agents.fleet.get` (draft #4264), `POST /api/v1/agents.fleet.get`.
+    fleet(): Promise<MobileFleetSnapshot>;
+    // swarm-stub: WS-4 `agents.activity.get` (draft #4264): Needs-you items and pending permissions, `POST /api/v1/agents.activity.get`.
+    activity(): Promise<MobileMissionActivity>;
+    // swarm-stub: WS-4 `agents.rules.create` (draft #4264). Native adds the mobile_action proof when WS-4 specifies it.
+    createRule(pending: MobilePendingPermission, scope: "agent" | "project"): Promise<void>;
+    // swarm-stub: WS-4 `agents.pages.{get,send}` and `agents.refs.search` (draft #4264).
+    page(lineageId: string): Promise<MobileAgentPage>;
+    sendOnPage(lineageId: string, text: string, refs: readonly MobileMentionTarget[]): Promise<void>;
+    searchMentions(query: string, lineageId: string): Promise<MobileMentionTarget[]>;
+    // swarm-stub: WS-4 `agents.capacity.{get,reclaim,quoteJobComputer,createJobComputer}` (draft #4264).
+    capacity(): Promise<MobileCapacity>;
+    reclaim(proposal: MobileReclaimProposal, itemIds: readonly string[] | null): Promise<void>;
+    approveJobComputer(goalId: string, jobLabel: string): Promise<void>;
+    // swarm-stub: WS-4 `agents.moves.{options,start}` (draft #4264).
+    moveOptions(nodeId: string): Promise<MobileMoveOptions>;
+    startMove(nodeId: string, option: MobileMoveOption): Promise<void>;
     nodes: {
       /** This session's agent node and its children (WS-4 `GET /api/agents/nodes`). */
       forSession(sessionId: string, labelOf: (computerId: string | null) => string): Promise<{ nodeId: string | null; children: AgentNode[] }>;
       send(nodeId: string, request: NodeSendRequest): Promise<void>;
+      // swarm-stub: WS-4 `agents.broadcast` (spec 2782 BRD-1, draft #4264): one note to the live children (M3.7).
+      broadcast(children: readonly AgentNode[], text: string): Promise<void>;
+    };
+    // swarm-stub: WS-4 `agents.races.{get,pick}` (spec 2782 RAC-6, draft #4264): M4.7 Pick a winner.
+    races: {
+      get(raceId: string): Promise<MobileRace>;
+      pick(race: MobileRace, entryId: string): Promise<MobileRace>;
     };
     approvals: {
       decide(approvalId: string, request: ApprovalDecisionRequest): Promise<ApprovalDecisionResult>;
       revoke(approvalId: string, request: ApprovalRevokeRequest): Promise<ApprovalRevokeResult>;
     };
+  };
+  // swarm-stub: browser use `browser.runs.*` (draft #4267), `POST /api/v1/<operation>`.
+  browser: {
+    runs(): Promise<MobileBrowserRun[]>;
+    run(runId: string): Promise<MobileBrowserRun>;
+    steps(runId: string): Promise<MobileBrowserRunStep[]>;
+    decide(runId: string, approvalId: string, decision: "allow_once" | "allow_in_chat" | "not_now" | "cancel"): Promise<MobileBrowserRun>;
+    control(run: Pick<MobileBrowserRun, "runId" | "revision">, action: "takeControl" | "handBack" | "stop"): Promise<MobileBrowserRun>;
+  };
+  // swarm-stub: Academy `academy.*` (cloud-86 draft #4266), `POST /api/v1/<operation>`.
+  academy: {
+    home(): Promise<MobileAcademyHome>;
+    startLesson(lessonId: string, project: string | null): Promise<void>;
+    dismissPick(id: string): Promise<void>;
   };
   studio: { computerSummary(): Promise<ComputerSummary> };
   sessions: {
@@ -163,15 +235,16 @@ export interface ComputerClient {
     rename(session: Pick<StudioSession, "id" | "revision">, name: string, options?: { gateway?: string }): Promise<void>;
   };
   terminals: {
-    /** Creates a terminal tab in the computer's `main` workspace; returns its session id. */
-    create(name: string): Promise<string>;
+    /** Creates a terminal tab in `inWorkspace`, or the computer's `main` workspace; returns its session id. */
+    create(name: string, inWorkspace?: string): Promise<string>;
     // swarm-stub: WS-1 tab attach over JSON frames (`/ws/terminal/tab`) and the warm-attach manager.
     /** Attaches to a tab; Studio v2 attaches as an observer first (MB-V1). */
     connect(options: MobileTerminalConnectOptions): Promise<MobileTerminalConnection | null>;
   };
 }
 
-export interface MobileMatrixClient {
+/** Settings members (lib/settings-client.ts) are optional: a screen handles a client without them. */
+export interface MobileMatrixClient extends Partial<SettingsClientMembers> {
   computers: { list(): Promise<StudioComputer[]> };
   computer(computerId: string): ComputerClient;
 }
@@ -277,7 +350,7 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
           id: computerIdOf(item.handle, item.runtimeSlot),
           handle: item.handle,
           slot: item.runtimeSlot,
-          label: item.label,
+          label: computerDisplayName(item.label, item.kind),
           kind: item.kind,
           availability: item.availability,
           baseUrl: `${deps.hostedUrl}${item.gatewayPath}`,
@@ -346,6 +419,52 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
           const entry = await entryOf();
           return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/agents/spawn", { method: "POST", body: SpawnRequestSchema.parse(request) }, (value) => SpawnResultSchema.parse(value));
         },
+        fleet: async () => {
+          const entry = await entryOf();
+          return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.fleet.get", { method: "POST", body: {} }, (value) => MobileFleetSnapshotSchema.parse(value));
+        },
+        activity: async () => {
+          const entry = await entryOf();
+          return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.activity.get", { method: "POST", body: {} }, (value) => MobileMissionActivitySchema.parse(value));
+        },
+        createRule: async (pending, scope) => {
+          const entry = await entryOf();
+          await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.rules.create", { method: "POST", body: alwaysAllowRequest(pending, scope) }, () => undefined);
+        },
+        page: async (lineageId) => {
+          const entry = await entryOf();
+          return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.pages.get", { method: "POST", body: { lineageId } }, (value) => MobileAgentPageSchema.parse(value));
+        },
+        sendOnPage: async (lineageId, text, refs) => {
+          const entry = await entryOf();
+          await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.pages.send", { method: "POST", body: pageSendRequest(lineageId, text, refs, randomUUID()) }, () => undefined);
+        },
+        searchMentions: async (query, lineageId) => {
+          const entry = await entryOf();
+          const body = await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.refs.search", { method: "POST", body: { q: query.slice(0, 80), lineageId } }, (value) => MobileMentionSearchSchema.parse(value));
+          return body.targets.filter((target) => !target.archived);
+        },
+        capacity: async () => {
+          const entry = await entryOf();
+          return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.capacity.get", { method: "POST", body: {} }, (value) => MobileCapacitySchema.parse(value));
+        },
+        reclaim: async (proposal, itemIds) => {
+          const entry = await entryOf();
+          await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.capacity.reclaim", { method: "POST", body: reclaimRequestFor(proposal, itemIds) }, () => undefined);
+        },
+        approveJobComputer: async (goalId, jobLabel) => {
+          const entry = await entryOf();
+          const quote = await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.capacity.quoteJobComputer", { method: "POST", body: { goalId, jobLabel } }, (value) => MobileJobComputerQuoteSchema.parse(value));
+          await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.capacity.createJobComputer", { method: "POST", body: { quoteId: quote.quoteId, clientRequestId: randomUUID() } }, () => undefined);
+        },
+        moveOptions: async (nodeId) => {
+          const entry = await entryOf();
+          return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.moves.options", { method: "POST", body: { nodeId } }, (value) => MobileMoveOptionsSchema.parse(value));
+        },
+        startMove: async (nodeId, option) => {
+          const entry = await entryOf();
+          await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.moves.start", { method: "POST", body: moveRequestFor(nodeId, option, randomUUID()) }, () => undefined);
+        },
         nodes: {
           forSession: async (sessionId, labelOf) => {
             const entry = await entryOf();
@@ -355,6 +474,20 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
           send: async (nodeId, request) => {
             const entry = await entryOf();
             await deps.agentsJson(entry.computer.baseUrl, entry.token, `/api/agents/nodes/${encodeURIComponent(nodeId)}/send`, { method: "POST", body: NodeSendRequestSchema.parse(request) }, () => undefined);
+          },
+          broadcast: async (children, text) => {
+            const entry = await entryOf();
+            await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.broadcast", { method: "POST", body: broadcastRequestFor(children, text, randomUUID()) }, () => undefined);
+          },
+        },
+        races: {
+          get: async (raceId) => {
+            const entry = await entryOf();
+            return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.races.get", { method: "POST", body: { raceId } }, (value) => MobileRaceResponseSchema.parse(value).race);
+          },
+          pick: async (race, entryId) => {
+            const entry = await entryOf();
+            return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.races.pick", { method: "POST", body: pickRequestFor(race, entryId) }, (value) => MobileRaceResponseSchema.parse(value).race);
           },
         },
         inbox: {
@@ -380,6 +513,43 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
             const entry = await entryOf();
             return deps.revokeApproval(entry.computer.baseUrl, entry.token, approvalId, ApprovalRevokeRequestSchema.parse(request));
           },
+        },
+      },
+      browser: {
+        runs: async () => {
+          const entry = await entryOf();
+          return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/browser.runs.list", { method: "POST", body: { limit: 50 } }, (value) => MobileBrowserRunsListSchema.parse(value).runs);
+        },
+        run: async (runId) => {
+          const entry = await entryOf();
+          return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/browser.runs.get", { method: "POST", body: { runId } }, (value) => MobileBrowserRunSchema.parse(value));
+        },
+        steps: async (runId) => {
+          const entry = await entryOf();
+          return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/browser.runs.steps", { method: "POST", body: { runId } }, (value) => MobileBrowserRunStepsSchema.parse(value).steps);
+        },
+        // swarm-stub: Native decides after local Face ID; `via: "mobile_action"` joins with the proof format.
+        decide: async (runId, approvalId, decision) => {
+          const entry = await entryOf();
+          return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/browser.runs.decide", { method: "POST", body: { runId, approvalId, decision, via: "studio" } }, (value) => MobileBrowserRunSchema.parse(value));
+        },
+        control: async (run, action) => {
+          const entry = await entryOf();
+          return deps.agentsJson(entry.computer.baseUrl, entry.token, `/api/v1/browser.runs.${action}`, { method: "POST", body: { runId: run.runId, baseRevision: run.revision } }, (value) => MobileBrowserRunSchema.parse(value));
+        },
+      },
+      academy: {
+        home: async () => {
+          const entry = await entryOf();
+          return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/academy.home", { method: "POST", body: {} }, (value) => MobileAcademyHomeSchema.parse(value));
+        },
+        startLesson: async (lessonId, project) => {
+          const entry = await entryOf();
+          await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/academy.lessons.start", { method: "POST", body: { lessonId, computerId: entry.computer.id, project } }, () => undefined);
+        },
+        dismissPick: async (id) => {
+          const entry = await entryOf();
+          await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/academy.picks.dismiss", { method: "POST", body: { id } }, () => undefined);
         },
       },
       studio: {
@@ -414,10 +584,10 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
         },
       },
       terminals: {
-        create: async (name) => {
+        create: async (name, inWorkspace) => {
           const entry = await knownEntry(computerId);
           if (!entry) throw new Error(COMPUTER_UNAVAILABLE);
-          return deps.createTerminal(entry.computer.baseUrl, entry.token, name);
+          return deps.createTerminal(entry.computer.baseUrl, entry.token, name, inWorkspace);
         },
         connect: async (options) => {
           const entry = await knownEntry(computerId);
@@ -434,7 +604,7 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
     };
   }
 
-  return { computers: { list }, computer };
+  return { computers: { list }, computer, ...createSettingsClient(deps, list) };
 }
 
 /**
@@ -450,7 +620,7 @@ export function defaultMobileClientDeps(getToken: () => Promise<string | null>, 
     listInventory: (token) => fetchComputers(token, { includeOwned: true }),
     listTerminals: (baseUrl, token) => fetchTerminalSessions(token, baseUrl),
     renameTerminal: (baseUrl, token, ref, name) => renameTerminalSession(token, baseUrl, ref, name),
-    createTerminal: (baseUrl, token, name) => createTerminalSession(token, baseUrl, name),
+    createTerminal: (baseUrl, token, name, inWorkspace) => createTerminalSession(token, baseUrl, name, inWorkspace),
     terminalConnector: (baseUrl, token) => new MobileTerminalClient(new GatewayClient(baseUrl, token)),
     inboxList: async (baseUrl, token, cursor, run) => {
       // Each read (the page and every approval) takes its own slot on the shared limit.

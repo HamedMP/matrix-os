@@ -88,3 +88,37 @@ describe("tab computer marks", () => {
     expect(screen.getByRole("tab", { name: /Terminal/ }).closest(".st-tab")).not.toHaveAttribute("data-accent");
   });
 });
+
+// Hamed (2026-12-10): the marks "don't look great". Figma Studio/Computer mark `3431:237118` and the Icon and
+// color picker `3433:237374` define the glyph, tile and lists; these keep the shipped code to them.
+describe("computer mark matches Figma section 89", () => {
+  it("offers the picker's 24 emoji and 16 icons, in Figma's order", async () => {
+    const { COMPUTER_ICONS } = await import("@matrix-os/ui/studio");
+    expect(COMPUTER_EMOJI).toHaveLength(24);
+    expect(COMPUTER_EMOJI.slice(-3)).toEqual(["🚀", "🌙", "🧊"]);
+    expect(COMPUTER_ICONS).toEqual(["cloud", "laptop", "server", "monitor", "cpu", "hard-drive", "box", "globe",
+      "rabbit", "brain", "zap", "flame", "house", "building-2", "package", "terminal"]);
+  });
+
+  it("draws an icon identity as its Lucide glyph and an emoji identity as its emoji", async () => {
+    const { ComputerMark } = await import("@matrix-os/ui/studio");
+    render(<><ComputerMark identity={{ color: "brown", emoji: "🐙", icon: "server" }} label="build-server" />
+      <ComputerMark identity={{ color: "violet", emoji: "🐇" }} label="Main computer" /></>);
+    const icon = screen.getByRole("img", { name: "build-server" });
+    expect(icon).toHaveAttribute("data-style", "icon");
+    expect(icon.querySelector("svg")).not.toBeNull();
+    expect(icon.textContent).toBe("");
+    expect(screen.getByRole("img", { name: "Main computer" })).toHaveTextContent("🐇");
+  });
+
+  it("ships Figma's glyph sizes and solid accent border, and dims an offline row's mark", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const { resolve } = await import("node:path");
+    const css = await readFile(resolve(process.cwd(), "packages/ui/src/studio/studio.css"), "utf8");
+    const rule = (selector: string) => css.match(new RegExp(`${selector.replace(/[[\]().]/g, "\\$&")}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
+    expect(rule(".st-computer-mark")).toMatch(/border:\s*1px solid var\(--st-computer-accent\)/);
+    expect(rule('.st-computer-mark[data-size="sm"]')).toMatch(/font-size:\s*11px/);
+    expect(rule('.st-computer-mark[data-size="lg"]')).toMatch(/font-size:\s*17px/);
+    expect(rule('[data-dim="true"] > .st-computer-mark')).toMatch(/opacity:\s*0?\.5/);
+  });
+});

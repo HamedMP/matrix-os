@@ -1,3 +1,5 @@
+import { MISSION_WORKER_SOURCE_HEADER } from "@matrix-os/contracts/mission-worker-grant";
+import { readMissionWorkerAdmission } from "../../packages/platform/src/public-api/mission-worker-admission.js";
 import { EventEmitter } from "node:events";
 import type { IncomingMessage, Server } from "node:http";
 import { Kysely } from "kysely";
@@ -242,6 +244,33 @@ describe("scoped tokens through the platform runtime proxy", () => {
     await stream.body?.cancel();
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([`https://${BUILD}:443${streamRoute}`]);
     expect(unsubscribe).toHaveBeenCalledOnce();
+  });
+
+  it("binds Board reader admission to the selected source, caller and requested goal at ingress", async () => {
+    await provision("alice-build", "build", BUILD);
+    const target = platform();
+    const { secret, token } = await mint(target);
+    const access = await accessToken(target, secret);
+    const query = { operation: "agents.goals.get" as const, runtimeSlot: "build", goalId: "goal-a" };
+    const seen: Array<{ machineId: string; slot: string; owner: string; tokenId: string | null }> = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      const ticket = new Headers(init.headers).get(MISSION_WORKER_SOURCE_HEADER) ?? "";
+      const admission = await readMissionWorkerAdmission(ticket, SECRET, query);
+      if (!admission) throw new Error("Missing Board source admission");
+      expect(await readMissionWorkerAdmission(ticket, SECRET, { ...query, goalId: "other" })).toBeNull();
+      seen.push({ owner: admission.sub, machineId: admission.machineId, slot: admission.slot,
+        tokenId: admission.caller.kind === "token" ? admission.caller.tokenId : null });
+      return Response.json({ ok: true });
+    });
+    for (const bearer of ["clerk-session", access]) {
+      const response = await target.fetch(new Request(`https://${HOST}/vm/alice-build/~runtime/build/api/v1/agents.goals.get`, {
+        method: "POST", headers: { ...ownerHeaders, authorization: `Bearer ${bearer}`, [MISSION_WORKER_SOURCE_HEADER]: "inbound-fixture" },
+        body: JSON.stringify({ goalId: query.goalId }),
+      }));
+      expect(response.status).toBe(200);
+    }
+    const source = { owner: "user_alice", machineId: "m-alice-build", slot: "build" };
+    expect(seen).toEqual([{ ...source, tokenId: null }, { ...source, tokenId: token.id }]);
   });
 
   it("keeps the internal API namespace out of both owner-session proxies", async () => {

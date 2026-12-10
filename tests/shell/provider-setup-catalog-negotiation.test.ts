@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { FUNDED_AI_READINESS_TIMEOUTS } from "@matrix-os/contracts";
+import { FUNDED_AI_READINESS_TIMEOUTS, OPENCODE_TERMINAL_SIGN_IN } from "@matrix-os/contracts";
 import { createChatProviderRoutes } from "../../packages/gateway/src/chat/provider-routes";
 import { createChatProviderCatalogService } from "../../packages/gateway/src/chat/provider-catalog";
 import { disconnectedSnapshot } from "../ui/chat-provider-settings-fixture";
@@ -62,6 +62,42 @@ describe("Settings catalog connection-label negotiation", () => {
       expect(open).toHaveBeenCalledExactlyOnceWith(`${workspaceId}:${tab.id}`);
     } else {
       expect(await openDesktopProviderAgentSetup({get,post} as never,"openclaw",() => true)).toBe(true);
+    }
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+  it.each(["web", "electron"])("launches the negotiated OpenCode login on the selected computer in %s", async host => {
+    const workspaceId = `tws_${"1".repeat(32)}`;
+    const tab = { id: `tt_${"2".repeat(32)}`, revision: 1, name: "OpenCode sign-in", cwd: "projects", status: "running" };
+    const post = vi.fn(async (path: string, body: unknown) => {
+      if (path === "/api/terminal/workspaces/ensure") return { workspace: { id: workspaceId, revision: 1 } };
+      expect(path).toBe(`/api/terminal/workspaces/${workspaceId}/tabs`);
+      expect(body).toMatchObject({ command: ["sh", "-lc", OPENCODE_TERMINAL_SIGN_IN.command] });
+      return { tab };
+    });
+    let selected = false;
+    const isCurrent = () => selected;
+    if (host === "web") {
+      const open = vi.fn();
+      vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+        const path = new URL(input, "http://fixture.test").pathname;
+        expect(path.startsWith("/vm/selected/")).toBe(true);
+        return Response.json(await post(path.slice("/vm/selected".length), JSON.parse(String(init?.body))));
+      });
+      const openSignIn = () => openWebProviderAgentSetup("opencode", open, "/vm/selected", isCurrent, OPENCODE_TERMINAL_SIGN_IN);
+      expect(await openSignIn()).toBe(false);
+      selected = true;
+      expect(await openSignIn()).toBe(true);
+      expect(open).toHaveBeenCalledExactlyOnceWith(`${workspaceId}:${tab.id}`);
+    } else {
+      const get = vi.fn(async (path: string) => {
+        expect(path).toContain("/api/terminal/workspaces");
+        return { workspaces: [{ id: workspaceId, revision: 1, tabs: [tab] }] };
+      });
+      const api = { get, post };
+      const openSignIn = () => openDesktopProviderAgentSetup(api as never, "opencode", isCurrent, OPENCODE_TERMINAL_SIGN_IN);
+      expect(await openSignIn()).toBe(false);
+      selected = true;
+      expect(await openSignIn()).toBe(true);
     }
     expect(post).toHaveBeenCalledTimes(2);
   });

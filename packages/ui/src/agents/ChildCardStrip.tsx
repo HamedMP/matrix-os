@@ -2,7 +2,10 @@ import { useEffect, useState } from "react";
 import type { AgentNode } from "@matrix-os/contracts/agents-orchestration";
 import { formatAge } from "./inbox-model.js";
 import { childStrip, finishedChipText, isStaleProgress, nodeAttention, type NodeAttention } from "./nodes-model.js";
-import { muted, border, attentionDot } from "./agent-styles.js";
+import { attentionDot } from "./agent-styles.js";
+import { AgentMark } from "../studio/primitives/AgentMark.js";
+import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
+import "./child-strip.css";
 
 const STATUS: Record<NodeAttention, string> = { needs_you: "needs you", working: "working", failed: "failed", done: "done", idle: "idle" };
 const UNDO_MS = 5_000;
@@ -30,18 +33,20 @@ export function ChildCardStrip({ childNodes, now, computerName, onOpen, onSend }
   }, [pendingClear]);
 
   if (childNodes.length === 0) return null;
-  return <div className="flex flex-col gap-1.5" data-testid="child-strip" aria-label={`Children · ${childNodes.length} (${model.breakdown})`}>
-    <div className="flex flex-wrap gap-1.5">
+  const [finishedHead, ...finishedDetail] = finishedChipText(model.finished).split(" · ");
+  return <div className="ag-children" data-testid="child-strip" aria-label={`Children · ${childNodes.length} (${model.breakdown})`}>
+    <p className="ag-children-head"><span className="ag-children-title">Children · {childNodes.length}</span><span>{model.breakdown}</span></p>
+    <div className="ag-children-row">
       {model.cards.map((child) => <ChildCard key={child.id} child={child} now={now} computerName={computerName} onOpen={() => onOpen(child)} onSend={(text) => onSend(child, text)} />)}
-      {model.overflow > 0 ? <span className="self-center rounded-md border px-2 py-1 text-xs" style={border}>+{model.overflow}</span> : null}
+      {model.overflow > 0 ? <span className="ag-child-more">+{model.overflow}</span> : null}
+      {model.finished.length > 0 ? <button type="button" data-testid="finished-chip" className="ag-child-finished"
+        title="Clear finished children" aria-label={`✓ ${finishedChipText(model.finished)}`} onClick={() => {
+          const ids = model.finished.map((child) => child.id);
+          setCleared((current) => new Set([...current, ...ids]));
+          setPendingClear(ids);
+        }}><span className="ag-child-finished-head">✓ {finishedHead}</span>{finishedDetail.length ? <span className="ag-child-finished-detail">{finishedDetail.join(" · ")}</span> : null}</button> : null}
     </div>
-    {model.finished.length > 0 ? <button type="button" data-testid="finished-chip" className="self-start rounded-full border px-2.5 py-0.5 text-[11px]" style={border}
-      title="Clear finished children" onClick={() => {
-        const ids = model.finished.map((child) => child.id);
-        setCleared((current) => new Set([...current, ...ids]));
-        setPendingClear(ids);
-      }}>✓ {finishedChipText(model.finished)}</button> : null}
-    {pendingClear ? <p role="status" className="text-[11px]" style={muted}>Cleared · <button type="button" className="underline" onClick={() => {
+    {pendingClear ? <p role="status" className="ag-children-note">Cleared · <button type="button" className="ag-children-link" onClick={() => {
       const undone = new Set(pendingClear);
       setCleared((current) => new Set([...current].filter((id) => !undone.has(id))));
       setPendingClear(null);
@@ -69,22 +74,25 @@ function ChildCard({ child, now, computerName, onOpen, onSend }: { child: AgentN
       setNote("Not sent · Retry");
     }
   }
-  return <div data-testid="child-card" className="flex w-[200px] flex-col gap-1 rounded-lg border p-2 text-xs" style={{ ...border, ...(attention === "needs_you" ? { borderColor: attentionDot.needs_you } : {}) }}>
-    <button type="button" className="flex items-center gap-1.5 text-left" onClick={onOpen}>
-      <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ background: attentionDot[attention], opacity: stale ? 0.4 : 1 }} />
-      <span className="min-w-0 flex-1 truncate font-medium">{child.name}</span>
-      <span style={muted}>{STATUS[attention]} · {formatAge(child.lastProgressAt, now)}{stale ? " · stale" : ""}</span>
+  // Figma 80.3: a `Studio/Terminal card` per child (status and name, harness · where · labels, last line).
+  return <div data-testid="child-card" className="ag-child" data-attention={attention}>
+    <button type="button" className="ag-child-open" title={`${child.name} on ${computerName}`} onClick={onOpen}>
+      <span aria-hidden="true" className="ag-child-dot" style={{ background: attentionDot[attention], opacity: stale ? 0.4 : 1 }} />
+      <span className="ag-child-name">{child.name}</span>
+      <span className="ag-child-state">{STATUS[attention]} · {formatAge(child.lastProgressAt, now)}{stale ? " · stale" : ""}</span>
     </button>
-    <p className="truncate" style={muted}>{[child.harness, computerName].filter(Boolean).join(" · ")}{labels.length ? ` · ${labels.map(([key, value]) => (value ? `${key}=${value}` : key)).join(" ")}` : ""}</p>
-    {child.statusMessage ? <p className="line-clamp-2">{child.statusMessage}</p> : null}
-    {composing ? <form className="flex gap-1" onSubmit={(event) => {
+    <p className="ag-child-source">
+      {child.harness && isAgentMarkKind(child.harness) ? <AgentMark agent={child.harness} /> : null}
+      <span>{[child.harness, child.placement.replace("_", " ")].filter(Boolean).join(" · ")}{labels.length ? ` · ${labels.map(([key, value]) => (value ? `${key}=${value}` : key)).join(" ")}` : ""}</span>
+    </p>
+    {child.statusMessage ? <p className="ag-child-line">{attention === "needs_you" ? "? " : "› "}{child.statusMessage}</p> : null}
+    {composing ? <form className="ag-child-send" onSubmit={(event) => {
       event.preventDefault();
       void submit();
     }}>
-      <input autoFocus value={draft} onChange={(event) => setDraft(event.target.value)} aria-label={`Send to ${child.name}`} maxLength={4_000}
-        className="min-w-0 flex-1 rounded border px-1.5 py-0.5" style={border} />
-      <button type="submit" className="rounded border px-1.5" style={border}>Send</button>
-    </form> : <button type="button" className="self-start text-[11px] underline" style={muted} onClick={() => setComposing(true)}>Send to…</button>}
-    {note ? <p role="status" className="text-[11px]" style={muted}>{note}</p> : null}
+      <input autoFocus value={draft} onChange={(event) => setDraft(event.target.value)} aria-label={`Send to ${child.name}`} maxLength={4_000} className="st-input" />
+      <button type="submit" className="st-btn" data-variant="secondary" data-size="sm">Send</button>
+    </form> : <button type="button" className="ag-children-link ag-child-send-open" onClick={() => setComposing(true)}>Send to…</button>}
+    {note ? <p role="status" className="ag-children-note">{note}</p> : null}
   </div>;
 }

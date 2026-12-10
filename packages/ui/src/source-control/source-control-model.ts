@@ -1,5 +1,5 @@
 import { DANGER_TEXT_COLOR, WARNING_TEXT_COLOR } from "../status-text.js";
-import type { SourceControlDiffLine, SourceControlFile, SourceControlFileStatus, SourceControlHunk, SourceControlStatus } from "./source-control-port.js";
+import type { SourceControlDiffLine, SourceControlFile, SourceControlFileStatus, SourceControlHunk, SourceControlPort, SourceControlStatus } from "./source-control-port.js";
 
 export const SOURCE_CONTROL_STATUS_LABEL: Record<SourceControlFileStatus, string> = {
   M: "Modified",
@@ -22,6 +22,10 @@ export const SOURCE_CONTROL_COPY = {
   emptyTitle: "No changes",
   emptyDescription: "Edits on this branch show up here, ready to commit.",
   loadError: "Couldn't load changes. Try again.",
+  loadErrorTitle: "Couldn't load changes",
+  loadErrorDescription: "Check that this computer is online.",
+  notRepositoryTitle: "This project isn't a Git repository",
+  notRepositoryDescription: "Run git init in its folder to see its changes here.",
   diffError: "Couldn't load this diff.",
   commitError: "Couldn't commit. Try again.",
   actionError: "That didn't work. Try again.",
@@ -90,4 +94,29 @@ export function splitDiffRows(hunk: SourceControlHunk): SplitDiffRow[] {
     }
   }
   return rows;
+}
+
+/** A PR link the panel may render: https on github.com only; anything else stays plain text. */
+export function pullRequestHref(url: string | undefined): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && (parsed.hostname === "github.com" || parsed.hostname === "www.github.com") ? parsed.toString() : null;
+  } catch (error: unknown) {
+    if (error instanceof TypeError) return null;
+    throw error;
+  }
+}
+
+/** Push and Pull are offered only when the port has them and the repo can sync (a remote; an upstream to pull). */
+export function canPush(port: Pick<SourceControlPort, "push">, status: SourceControlStatus): boolean {
+  return Boolean(port.push) && status.sync?.push !== false;
+}
+export function canPull(port: Pick<SourceControlPort, "pull">, status: SourceControlStatus): boolean {
+  return Boolean(port.pull) && status.sync?.pull !== false;
+}
+
+/** "Create draft PR" / "Commit and open PR" only when the port can and the project can open one (GitHub, a remote). */
+export function canOpenPullRequest(port: Pick<SourceControlPort, "createDraftPullRequest">, status: SourceControlStatus): boolean {
+  return Boolean(port.createDraftPullRequest) && status.sync?.pullRequest !== false;
 }

@@ -10,7 +10,6 @@ import {
 } from "../../packages/gateway/src/shell/agent-session-bridges.js";
 import {
   ingestAgentBridgePayload,
-  programStatusForHook,
   withBridgeFileLock,
 } from "../../packages/gateway/src/shell/agent-session-bridge-cli.js";
 import { AgentSessionStateStore } from "../../packages/gateway/src/shell/agent-session-state.js";
@@ -303,7 +302,7 @@ describe("agent session bridge registration", () => {
     await writeFile(settingsPath, "{ user config is malformed");
 
     await expect(registerAgentBridges({ homePath: root })).resolves.toEqual({
-      registered: ["codex", "opencode", "pi", "antigravity"],
+      registered: ["codex", "opencode", "pi"],
       failed: ["claude"],
     });
     expect(warn).toHaveBeenCalledWith(
@@ -408,32 +407,4 @@ describe("agent session bridge ingestion", () => {
     expect(JSON.parse(await readFile(join(root, "system", "terminal-status", sessionName, "terminal_3.json"), "utf8")))
       .toMatchObject({ status: "working", source: "hook" });
   });
-});
-
-it("installs agy hooks alongside owner settings and preserves a disabled group on reinstall", async () => {
-  const homePath = await tempRoot();
-  const folder = join(homePath, ".gemini", "config");
-  await mkdir(folder, { recursive: true });
-  const path = join(folder, "hooks.json");
-  const owner = { Stop: [{ type: "command", command: "./finish" }] };
-  await writeFile(path, JSON.stringify({ owner }));
-  await registerAgentBridges({ homePath });
-  const config = JSON.parse(await readFile(path, "utf8"));
-  expect(config.owner).toEqual(owner);
-  expect(config["matrix-session"].Stop[0].command).toMatch(/antigravity Stop$/);
-  expect(config["matrix-session"].PreToolUse[0].matcher).toBe("ask_question");
-  config["matrix-session"].enabled = false;
-  await writeFile(path, JSON.stringify(config));
-  await registerAgentBridges({ homePath });
-  expect(JSON.parse(await readFile(path, "utf8"))).toEqual(config);
-});
-
-it("reports agy questions and idle turns through herdr without treating background tasks or errors as completion", () => {
-  const osc = (event: string, payload: Record<string, unknown>) => programStatusForHook("antigravity", event, payload, { HC_TERMINAL_ID: "t1" });
-  expect(osc("PreInvocation", {})).toContain("working");
-  expect(osc("PreToolUse", { toolCall: { name: "ask_question" } })).toContain("question");
-  expect(osc("PreToolUse", { toolCall: { name: "edit_file" } })).toBeNull();
-  expect(osc("Stop", { fullyIdle: false })).toBeNull();
-  expect(osc("Stop", { fullyIdle: true, terminationReason: "ERROR" })).toContain("error");
-  expect(osc("Stop", { fullyIdle: true, terminationReason: "NO_TOOL_CALL" })).toContain("done");
 });

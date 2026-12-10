@@ -1,3 +1,5 @@
+import { bindMatrixCreditReader } from "../../packages/gateway/src/ai-usage/credit-reader.js";
+import { createAiUsageRoutes } from "../../packages/gateway/src/ai-usage/routes.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   FUNDED_AI_READINESS_CATALOG,
@@ -81,6 +83,7 @@ describe("funded AI policy routes", () => {
 
   async function createTestApp(options: {
     promotionalGrantEnabled?: boolean;
+    promotionalCreditMicrousd?: number;
     topUpEnabled?: boolean;
     routeProbes?: FundedModelProbeService;
     tokenIdFactory?: () => string;
@@ -127,7 +130,7 @@ describe("funded AI policy routes", () => {
     });
     await repository.grantCredit({
       entryId: "grant_routes", identity: { ownerId: "user_alice", machineId: "machine_123", runtimeSlot: "primary" },
-      kind: "promotional_grant", amountMicrousd: 1_000, sourceReference: "route-fixture",
+      kind: "promotional_grant", amountMicrousd: options.promotionalCreditMicrousd ?? 1_000, sourceReference: "route-fixture",
     });
     await repository.grantCredit({
       entryId: "grant_routes_addon", identity: { ownerId: "user_alice", machineId: "machine_123", runtimeSlot: "primary" },
@@ -1300,7 +1303,7 @@ describe("funded AI policy routes", () => {
   });
 
   it("authorizes only through the dedicated timing-safe relay service credential", async () => {
-    const { app } = await createTestApp();
+    const { app } = await createTestApp({ promotionalCreditMicrousd: 25 });
     const issuedResponse = await app.request(fundedCredentialPath(), {
       method: "POST",
       headers: { authorization: `Bearer ${bearerFor("alice")}`, "content-type": "application/json" },
@@ -1324,6 +1327,18 @@ describe("funded AI policy routes", () => {
     const authorization = FundedAiAuthorizationResponseSchema.parse(await authorized.json());
     expect(authorization).toMatchObject({ authorized: true, identity: { ownerId: "user_alice" } });
 
+    const config = loadFundedAiRuntimeConfig({
+      MATRIX_FUNDED_AI_ENABLED: "true", MATRIX_FUNDED_AI_RELAY_URL: "https://relay.example.test",
+      PLATFORM_INTERNAL_URL: "https://platform.example.test", MATRIX_HANDLE: "alice",
+      MATRIX_FUNDED_AI_RUNTIME_TOKEN: bearerFor("alice"), MATRIX_CLERK_USER_ID: "user_alice",
+      MATRIX_MACHINE_ID: "machine_123", MATRIX_RUNTIME_SLOT: "primary",
+    })!;
+    const summaryClient = createFundedAiFundingSummaryClient(config, {
+      fetchFn: async (url, init) => app.request(String(url), init),
+    });
+    const dailySpend = async () => (await summaryClient.getFundingSummary({ includeDailyCreditSpend: true })).funding.spentTodayMicrousd;
+    expect(await dailySpend()).toBe(0);
+
     const lifecycleBody = {
       reservationId: authorization.reservation.reservationId,
       tokenId: issued.credential.tokenId,
@@ -1341,6 +1356,63 @@ describe("funded AI policy routes", () => {
     });
     expect(FundedAiSettlementResponseSchema.parse(await settle.json()))
       .toMatchObject({ status: "settled", actualCostMicrousd: 60 });
+
+    const range = { fromDay: "2026-08-29", throughDay: "2026-08-30", timeZone: "America/Los_Angeles" };
+    const ledgerUsage = (body: unknown = range, token: string | null = bearerFor("alice")) =>
+      app.request(fundedCredentialPath().replace("/funded-credential", "/credit-usage"), {
+        method: "POST", headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    expect((await ledgerUsage(range, null)).status).toBe(401);
+    expect((await ledgerUsage({ ...range, ownerId: "user_alice" })).status).toBe(400);
+    const usageResponse = await ledgerUsage();
+    expect(usageResponse.status).toBe(200);
+    expect(await usageResponse.json()).toMatchObject({ usage: { ...range, spentMicrousd: 60 } });
+    const readPlatform = (url: RequestInfo | URL, init?: RequestInit) => app.request(String(url), init);
+    const gateway = createAiUsageRoutes({
+      homePath: "/owner", runtimeOwnerId: "user_alice", getOwnerId: () => "user_alice",
+      history: { read: async () => ({ version: 1, events: [], issues: 0 }) },
+      matrixCredit: bindMatrixCreditReader(config, readPlatform),
+    });
+    const combined = await (await gateway.request("/api/ai-usage?creditFrom=2026-08-29&creditThrough=2026-08-30&timeZone=America%2FLos_Angeles")).json();
+    expect(combined.matrixCredit).toMatchObject({ ...range, spentMicrousd: 60 });
+    expect(JSON.stringify(combined)).not.toContain("user_alice");
+    const wrongMachine = bindMatrixCreditReader({ ...config, identity: { ...config.identity, machineId: "another_machine" } }, readPlatform)!;
+    await expect(wrongMachine.read(range, AbortSignal.timeout(5000))).rejects.toThrow();
+    expect(await dailySpend()).toBe(60);
+    expect((await summaryClient.getFundingSummary()).funding).not.toHaveProperty("spentTodayMicrousd");
+    // The two settled entries draw on different buckets. A foreign runtime, a previous-day
+    // charge and a charge after the observation time each fall outside this reading.
+    const addon = () => db.executor.updateTable("ai_funded_credit_ledger")
+      .where("reservation_id", "=", lifecycleBody.reservationId).where("kind", "=", "addon_debit");
+    await addon().set({ owner_id: "other_owner" }).execute();
+    expect(await (await ledgerUsage()).json()).toMatchObject({ usage: { spentMicrousd: 25 } });
+    expect(await dailySpend()).toBe(25);
+    await addon().set({ owner_id: "user_alice", runtime_slot: "other" }).execute();
+    expect(await (await ledgerUsage()).json()).toMatchObject({ usage: { spentMicrousd: 25 } });
+    expect(await dailySpend()).toBe(25);
+    await addon().set({ runtime_slot: "primary", created_at: "2026-08-31T00:00:00.000Z" }).execute();
+    expect(await dailySpend()).toBe(25);
+    // Just before and at local midnight belong to different reporting days.
+    await addon().set({ created_at: "2026-08-29T06:59:59.999Z" }).execute();
+    expect(await (await ledgerUsage()).json()).toMatchObject({ usage: { spentMicrousd: 25 } });
+    await addon().set({ created_at: "2026-08-29T07:00:00.000Z" }).execute();
+    expect(await (await ledgerUsage()).json()).toMatchObject({ usage: { spentMicrousd: 60 } });
+    // Midnight repeats in Havana. Both occurrences are part of the same reporting day.
+    const repeatedDay = { fromDay: "2025-11-02", throughDay: "2025-11-02", timeZone: "America/Havana" };
+    for (const [created_at, expected] of [
+      ["2025-11-02T03:59:59.999Z", 0], ["2025-11-02T04:30:00.000Z", 35], ["2025-11-02T05:30:00.000Z", 35],
+    ] as const) {
+      await addon().set({ created_at }).execute();
+      expect(await (await ledgerUsage(repeatedDay)).json()).toMatchObject({ usage: { spentMicrousd: expected } });
+    }
+    await addon().set({ created_at: "2025-11-01T20:00:00.000Z" }).execute();
+    expect(await (await ledgerUsage({ ...repeatedDay, timeZone: "+05" })).json()).toMatchObject({ usage: { spentMicrousd: 35 } });
+    await addon().set({ created_at: "2026-08-30T00:00:00.000Z" }).execute();
+    expect(await dailySpend()).toBe(60);
+    await db.executor.updateTable("ai_funded_credit_ledger").set({ created_at: "2026-08-29T23:59:59.999Z" })
+      .where("reservation_id", "=", lifecycleBody.reservationId).execute();
+    expect(await dailySpend()).toBe(0);
 
     const invalidRelease = await app.request("/internal/ai/funded/release", {
       method: "POST",

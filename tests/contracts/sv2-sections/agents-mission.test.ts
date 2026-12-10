@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
   AgentBlockSchema, AgentPageSchema, BoardGoalCreateRequestSchema, CapacityOverviewSchema, FleetSnapshotSchema, GoalCreateRequestSchema, GoalDetailSchema, GoalsListResponseSchema,
-  HARD_DENY_KINDS, MoveRequestSchema, MoveSchema, PermissionRulesResponseSchema,
+  HARD_DENY_KINDS, MentionTargetSchema, MoveRequestSchema, MoveSchema, PermissionRulesResponseSchema, ResultKindSchema,
 } from "@matrix-os/contracts/agents-mission";
 
 const at = "2026-12-09T10:00:00.000Z";
@@ -17,6 +17,28 @@ const goal = {
 const program = { id: "p1", name: "Studio v2 launch", goalCount: 1, agentCount: 4, computerCount: 2, counts: { on_track: 0, stalled: 1, needs_you: 0, failed: 0, done: 0 }, githubConnected: true };
 
 describe("agents-mission contracts", () => {
+  it("accepts bounded approval commands and location independently on existing page blocks", () => {
+    const approval = { id: "b-approval", position: "a1", revision: 1, createdAt: at,
+      kind: "approval", approvalId: "a1", title: "Install dependencies", state: "pending" };
+    const where = { project: "matrix-os", computerName: "Main computer" };
+    for (const fields of [{}, { command: "pnpm install --frozen-lockfile" }, { where }, { command: "a".repeat(2000), where }]) {
+      expect(AgentBlockSchema.parse({ ...approval, ...fields })).toEqual({ ...approval, ...fields });
+    }
+    for (const fields of [{ command: "a".repeat(2001) }, { where: { project: "matrix-os" } }, { where: { ...where, computerName: "" } }]) {
+      expect(AgentBlockSchema.safeParse({ ...approval, ...fields }).success).toBe(false);
+    }
+  });
+
+  it("accepts each result block kind on a mention and preserves legacy targets", () => {
+    const target = { kind: "result", lineageId: "agent-1", blockId: "b-r", label: "Result", detail: "", archived: false };
+    expect(MentionTargetSchema.parse(target)).toEqual(target);
+    for (const resultKind of ResultKindSchema.options) {
+      expect(MentionTargetSchema.parse({ ...target, resultKind })).toEqual({ ...target, resultKind });
+    }
+    expect(MentionTargetSchema.safeParse({ ...target, resultKind: "other" }).success).toBe(false);
+    expect(MentionTargetSchema.safeParse({ ...target, kind: "agent", resultKind: "pr" }).success).toBe(false);
+  });
+
   it("loads the public goal operation and its schema in a plain Node process", async () => {
     const cwd = fileURLToPath(new URL("../../../packages/contracts/", import.meta.url));
     const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "--eval", `
@@ -72,6 +94,9 @@ describe("agents-mission contracts", () => {
     const computer = { computerId: "c", name: "Main", state: "offline", cpuPct: null, ramPct: null, lastSeenAt: null, queuedCount: 0, saturatedSince: null };
     const fleet = { computers: [computer], accounts: [], creditMinor: null, creditLimitMinor: null, agents: [], limits: [], warning: false, observedAt: at };
     expect(FleetSnapshotSchema.safeParse(fleet).success).toBe(true);
+    for (const accountsSource of ["ok", "unavailable"])
+      expect(FleetSnapshotSchema.parse({ ...fleet, accountsSource }).accountsSource).toBe(accountsSource);
+    expect(FleetSnapshotSchema.safeParse({ ...fleet, accountsSource: "unknown" }).success).toBe(false);
     // Fault: an unknown load reported as 0 instead of null.
     expect(FleetSnapshotSchema.safeParse({ ...fleet, computers: [{ ...computer, cpuPct: undefined }] }).success).toBe(false);
     expect(CapacityOverviewSchema.safeParse({ reclaim: [], jobComputers: [{ id: "j1", goalId: "g1", label: "job · ws9-race", state: "archive_failed", archiveExpiresAt: null }], pausedComputerIds: [], plan: null }).success).toBe(true);

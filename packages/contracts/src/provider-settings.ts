@@ -1,4 +1,5 @@
 import { MatrixOpenAiConnectionSchema } from "#matrix-openai-connection";
+import { ProviderHarnessDiscoverySchema } from "#provider-harness-discovery";
 import { z } from "zod/v4";
 import { canonicalReferenceId, canonicalSafeLabel } from "#canonical-chat-primitives";
 import { IsoTimestampSchema, ProviderModelReferenceSchema } from "#contract-primitives";
@@ -154,6 +155,7 @@ export type ProviderAllowanceWindow = z.infer<typeof ProviderAllowanceWindowSche
 export const ProviderUsageSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("managed_credit"),
+    spentTodayMicrousd: MicrousdSchema.optional(),
     authority: z.literal("matrix_ledger"),
     state: UsageStateSchema,
     scope: z.enum(["access_source", "owner_entitlement"]),
@@ -436,6 +438,7 @@ export const ProviderSettingsSnapshotSchema = z.object({
   supportedActions: z.array(ProviderSettingsSupportedActionSchema).max(16),
   configurationHarnessKinds: z.array(ProviderHarnessKindSchema).max(6).optional(),
   harnessCatalog: z.array(ProviderHarnessCatalogEntrySchema).length(4),
+  harnessDiscovery: ProviderHarnessDiscoverySchema.optional(),
   modelProviders: z.array(ProviderModelProviderSchema).max(32),
   accessSources: z.array(ProviderAccessSourceSchema).max(64),
   accounts: z.array(ProviderAccountSchema).max(128),
@@ -782,11 +785,32 @@ export function isSupportedGenericHarnessCredentialRoute(
   return true;
 }
 
-/** A bound local profile permits an owner-initiated attempt, never remote-auth readiness. */
+/** OpenCode's built-in provider: its free (Zen) models run with no sign-in; only those are listed without a key. */
+export const KEYLESS_OPENCODE_PROVIDER_ID = "opencode";
+
+/**
+ * A route on OpenCode's built-in provider for a model its live catalog lists, observed as needing no sign-in.
+ * Runnable without auth.json or a fresh observation, and labelled free: it carries no funding claim.
+ */
+export function isKeylessNativeHarnessRoute(
+  harness: Pick<ProviderHarnessInstance, "harness" | "accessSourceId" | "route">,
+  source: ProviderAccessSource | null | undefined,
+): boolean {
+  return harness.harness === "opencode" && isNativeGenericHarnessCredentialRoute(harness, source) && !!source
+    && source.providerId === KEYLESS_OPENCODE_PROVIDER_ID && source.eligibleModelIds.includes(harness.route.modelId)
+    && source.readiness.state === "unknown" && source.localObservation?.state === "not_required";
+}
+
+/**
+ * A bound local profile permits an owner-initiated attempt, never remote-auth readiness. One predicate for
+ * Settings enablement, the Chat catalog and execution: a keyless route always qualifies; a credentialed one
+ * needs a fresh local observation.
+ */
 export function isLocallyObservedNativeHarnessRoute(
   harness: Pick<ProviderHarnessInstance, "harness" | "accessSourceId" | "route">,
   source: ProviderAccessSource | null | undefined, now: Date = new Date(),
 ): boolean {
+  if (isKeylessNativeHarnessRoute(harness, source)) return true;
   if (!isNativeGenericHarnessCredentialRoute(harness, source) || !source
     || !source.eligibleModelIds.includes(harness.route.modelId)
     || source.readiness.state !== "unknown" || source.localObservation?.state !== "present_unverified") return false;

@@ -1,4 +1,5 @@
 import type { createNodeWebSocket } from "@hono/node-ws";
+import type { AppAiRouteRuntime } from "../app-ai/runtime.js";
 import type { Hono } from "hono";
 import type { Kysely } from "kysely";
 import type { startUsageHistory } from "../ai-usage/history-service.js";
@@ -61,7 +62,12 @@ export interface StudioV2StartupContext {
   admitBotContinuation?: import("../bots/continuations.js").BotContinuationAdmitter;
   organizationPrecondition?: Pick<import("../collaboration/organization-precondition.js").OrganizationPrecondition, "require">;
   pushAdapter: PushAdapter;
+  appAiRoutes?: AppAiRouteRuntime | null;
   fundedCredentialProvider: ReturnType<typeof createFundedAiServices>["fundedCredentialProvider"];
+  readFleetAccounts?: import("../agents/mission/fleet-accounts.js").ReadMissionFleetAccounts;
+  managedCredit?: import("../agents/mission/operations.js").MissionCreditSource;
+  /** Platform API signing public key from the gateway's host snapshot, including rotations. */
+  readApiPublicKey?: () => Promise<string | null | undefined>;
   terminalAgents: TerminalAgentServices;
   officeDocuments: ReturnType<typeof createGatewayOfficeDocuments>;
   homeMirrorReadiness: ReturnType<typeof createGatewayHomeMirrorLifecycle>["readiness"];
@@ -70,6 +76,8 @@ export interface StudioV2StartupContext {
   captureProductEvent: (event: string, properties?: Record<string, string | number | boolean | undefined>) => void;
   /** Read-only provider V3 snapshot (accounts, access sources). Never mutate providers from a module. */
   aiProviders: Pick<AiProviderService, "getSnapshot">;
+  /** WS-5's Chat run path, bound to `lifecycle.accountSwitch` by the ws5 module (5.5 mid-task switch). */
+  chatAccountSwitch?: Pick<import("../chat/account-switch-binding.js").ChatAccountSwitchBinding, "bind"> | null;
 }
 
 /**
@@ -148,10 +156,14 @@ export const STUDIO_V2_MODULES: readonly StudioV2Module[] = [
   { id: "ws7-brain", start: startBrainStudio },
   { id: "ws9-desktop-files", start: startDesktopFilesStudio },
   { id: "ws15-lifecycle", start: startLifecycleStudio },
+  { id: "herdr-parity", start: (ctx) => import("../terminal-agent/herdr-parity-studio.js").then((m) => m.startHerdrParityStudio(ctx)) },
+  { id: "ws5-chat-account-switch", start: (ctx) => import("../chat/account-switch-studio.js").then((m) => m.startChatAccountSwitchStudio(ctx)) },
   { id: "ws14-voice", start: startVoiceStudio },
   { id: "ws1-terminals", start: (ctx) => import("../terminal/studio-module.js").then((m) => m.startTerminalsStudio(ctx)) },
   { id: "ws18-academy", start: (ctx) => import("../academy/studio.js").then((m) => m.startAcademyStudio(ctx)) },
   { id: "cloud-compute-import", start: (ctx) => import("./compute-import-studio.js").then((m) => m.startComputeImportStudio(ctx)) },
+  { id: "fid-studio-ports", start: (ctx) => import("../studio-ports/studio.js").then((m) => m.startStudioPortsStudio(ctx)) },
+  { id: "fid-studio-source-control", start: (ctx) => import("../studio-source-control/studio.js").then((m) => m.startStudioSourceControlStudio(ctx)) },
 ];
 
 export interface StudioV2Started {

@@ -9,9 +9,10 @@ import { ReadOnlyNotice } from "./ReadOnlyNotice.js";
 import { ProviderWorkflowClientError } from "./provider-workflow-client.js";
 import { hasConfiguredConnection, hasStaleHermesConnection, resolveHarnessConnection, isNativeAccountSource } from "./harness-connection.js";
 import { updateWorkflowRowStatus } from "./workflow-row-status.js";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, Users } from "lucide-react";
-import { type ProviderSettingsSnapshot, type SpeechCapabilitiesResponse } from "@matrix-os/contracts";
+import { isKeylessNativeHarnessRoute, type ProviderSettingsSnapshot, type SpeechCapabilitiesResponse } from "@matrix-os/contracts";
+import type { PoolHarness } from "@matrix-os/contracts/ai-accounts";
 import { RetainedHarnessAction } from "./RetainedHarnessAction.js";
 import { AccountsPanel } from "./AccountsPanel.js";
 import { AccountLifecycleActions } from "./AccountLifecycleActions.js";
@@ -29,6 +30,7 @@ import { ConnectionFallback } from "./ConnectionFallback.js";
 import { useGatewaySelection } from "./use-gateway-selection.js";
 import { HarnessEditor } from "./HarnessEditor.js";
 import { ProviderPoolObservations } from "../ai-accounts/provider-observations.js";
+import { AccountPoolNavigationContext, AccountPoolTargetContext } from "../ai-accounts/account-pool-navigation.js";
 import { AccountAddContext, AccountSignInContext } from "../ai-accounts/AccountsOverview.js";
 import { HarnessRail } from "./HarnessRail.js";
 import { ConnectionChoices } from "./ConnectionChoices.js";
@@ -69,6 +71,7 @@ function VerifiedAgentsProvidersView({
   onOpenBrowser,
   onAddCredit,
   onSetupHarness,
+  onTerminalSignIn,
   workflowClient,
   localChatgptClient,
   onLocalChatgptChanged,
@@ -76,9 +79,19 @@ function VerifiedAgentsProvidersView({
   onOpenAuthorizationUrl,
   onLoadUsageHistory,
   speechClient,
+  onSetHarnessPath,
 }: AgentsProvidersViewProps) {
   const root = useRef<HTMLDivElement>(null);
-  const [accountPage, setAccountPage] = useState<{ target?: HTMLElement } | null>(null);
+  const poolRequest = useContext(AccountPoolNavigationContext);
+  const [poolRequestDenied, setPoolRequestDenied] = useState(false);
+  const [accountNavigation, setAccountNavigation] = useState<{ target?: HTMLElement; pool?: PoolHarness; revision?: number } | null>(null);
+  const hasStudioAccounts = studioRoutes && Boolean(studioAccounts);
+  const accountPage = hasStudioAccounts && accountNavigation !== null;
+  const [creditOpen, setCreditOpen] = useState(false);
+  const focusAccount = (target: HTMLElement) => {
+    setCreditOpen(true);
+    setAccountNavigation({ target });
+  };
   const accountTrigger = useRef<HTMLButtonElement>(null);
   const accountsButton = useRef<HTMLButtonElement>(null);
   // The control that opened the account pool gets focus back when it closes.
@@ -87,23 +100,39 @@ function VerifiedAgentsProvidersView({
   const restoreAccountFocus = useRef(false);
   const closeAccounts = () => {
     restoreAccountFocus.current = true;
-    setAccountPage(null);
+    setAccountNavigation(null);
   };
+  // Figma 93.7 'All harnesses' (t14m): a sub-view like Accounts; focus moves to its back link and returns to the opener.
+  const [harnessesPage, setHarnessesPage] = useState(false);
+  const harnessesButton = useRef<HTMLButtonElement>(null);
+  const harnessesBack = useRef<HTMLButtonElement>(null);
+  const harnessesOpened = useRef(false);
+  const [harnessPathFailed, setHarnessPathFailed] = useState(false);
+  const setHarnessPath = onSetHarnessPath && snapshot.harnessDiscovery?.canSetPath && snapshot.access.mode !== "read_only"
+    ? (id: string, path: string) => {
+        setHarnessPathFailed(false);
+        void onSetHarnessPath(id, path).then((saved) => setHarnessPathFailed(!saved));
+      }
+    : undefined;
   useEffect(() => {
-    if (!accountPage) {
+    if (harnessesPage) { harnessesOpened.current = true; harnessesBack.current?.focus(); return; }
+    if (harnessesOpened.current) { harnessesOpened.current = false; harnessesButton.current?.focus(); }
+  }, [harnessesPage]);
+  useEffect(() => {
+    if (!accountNavigation) {
       if (restoreAccountFocus.current) (accountReturn.current === "accounts" ? accountsButton : accountTrigger).current?.focus();
       restoreAccountFocus.current = false;
       return;
     }
-    const target = accountPage.target;
+    const target = accountNavigation.target;
     if (target?.isConnected && !target.matches(":disabled")) {
       const disclosure = target.closest("details");
       if (disclosure) disclosure.open = true;
       target.focus();
-    } else {
+    } else if (!accountNavigation.pool) {
       accountsBack.current?.focus();
     }
-  }, [accountPage]);
+  }, [accountNavigation]);
   const [chatgptAction, setChatgptAction] = useState<StudioAccountTarget | null>(null);
   const [anthropicAction, setAnthropicAction] = useState<StudioAccountTarget | null>(null);
   const [openaiAction, setOpenaiAction] = useState<StudioAccountTarget | null>(null);
@@ -133,10 +162,11 @@ function VerifiedAgentsProvidersView({
     });
     return () => controller.abort();
   }, [speechClient, speechRefreshRevision]);
+  const includeTerminalSignIn = Boolean(onTerminalSignIn);
   useEffect(() => {
     if (!workflowClient) return;
     const controller = new AbortController();
-    void workflowClient.capabilities(controller.signal).then(value => {
+    void workflowClient.capabilities(controller.signal, includeTerminalSignIn).then(value => {
       if (!controller.signal.aborted) {setWorkflowCapabilities(value.map(managedConnectionCapability)); setWorkflowPermission("available");}
     }).catch(caught => {
       if (controller.signal.aborted) return;
@@ -148,7 +178,7 @@ function VerifiedAgentsProvidersView({
       setWorkflowPermission(caught instanceof ProviderWorkflowClientError && caught.reason === "forbidden" ? "forbidden" : "unknown");
     });
     return () => controller.abort();
-  }, [workflowClient, capabilityRefreshKey]);
+  }, [workflowClient, capabilityRefreshKey, includeTerminalSignIn]);
   const rememberOperation = (id: string, operation: string | null) => setOperationIds(current => {
     const next = { ...current };
     if (operation === null) delete next[id];
@@ -207,6 +237,16 @@ function VerifiedAgentsProvidersView({
   const actions = supportedActions(snapshot);
   const supports = (action: SupportedAction) => actions.includes(action);
   const readOnly = snapshot.access.mode === "read_only";
+  const canOpenPool = !readOnly && workflowPermission !== "forbidden";
+  useEffect(() => {
+    if (!poolRequest || !hasStudioAccounts) return;
+    setPoolRequestDenied(!canOpenPool);
+    if (canOpenPool) {
+      accountReturn.current = "accounts";
+      setAccountNavigation(current => ({ pool: poolRequest.pool, revision: (current?.revision ?? 0) + 1 }));
+    }
+    poolRequest.consume();
+  }, [poolRequest, hasStudioAccounts, canOpenPool]);
   const selectedId = harness?.id ?? null;
   const configurationHarnessKinds = snapshot.configurationHarnessKinds ?? [];
   const { gatewayPending, gatewayError, genericConfiguration, gatewaySource, gatewayProvider, gatewayModel,
@@ -224,7 +264,7 @@ function VerifiedAgentsProvidersView({
   const errorPresentation = settingsErrorPresentation(gatewayError ? null : visibleError);
 
   const openHarness = (id: string, kind: ProviderWorkflowUICapability["harness"]) => {
-    setAccountPage(null);
+    setAccountNavigation(null);
     setExpandedRowId(id);
     setExpandedRowKind(kind);
     setSubscriptionTarget(id);
@@ -248,8 +288,9 @@ function VerifiedAgentsProvidersView({
       isSelected={gatewaySelected}
       savedRouteUnavailable={gatewaySource !== null && harness?.accessSourceId === gatewaySource.id && !gatewaySelected}
       compatibleAgents={compatibleGatewayAgents}
-      onChooseAgent={(id) => { setAccountPage(null); setExpandedRowId(id); setExpandedRowKind(snapshot.harnesses.find(item => item.id === id)?.harness ?? null); onSelectHarness(id); }}
+      onChooseAgent={(id) => { setAccountNavigation(null); setExpandedRowId(id); setExpandedRowKind(snapshot.harnesses.find(item => item.id === id)?.harness ?? null); onSelectHarness(id); }}
       onUseGateway={useGateway}
+      creditDisclosure={{ open: creditOpen, onOpenChange: setCreditOpen }}
       studioControls={studioRoutes ? <div className="matrix-ap-refresh">
         <CheckedAt key={snapshot.refreshedAt} value={snapshot.refreshedAt} />
         <Button tone="studio" variant="secondary" size="sm" onClick={refreshSettings} disabled={busy}>Refresh provider status</Button>
@@ -281,6 +322,9 @@ function VerifiedAgentsProvidersView({
       </header>}
 
       {snapshot.access.mode === "read_only" ? <ReadOnlyNotice access={snapshot.access} /> : null}
+      {poolRequestDenied && !canOpenPool && <div className="matrix-ap-notice" data-tone="neutral" role="status">
+        Account pool changes are unavailable on this computer.
+      </div>}
       {visibleError || gatewayError ? (
         <div className="matrix-ap-notice" data-tone="danger" role="alert">
           <strong>{errorPresentation.title}</strong>
@@ -291,18 +335,35 @@ function VerifiedAgentsProvidersView({
       {historyLoader && historyLoader === onLoadUsageHistory ? <UsageHistoryDialog load={historyLoader} onClose={() => setHistoryLoader(undefined)} /> : null}
       <div className="matrix-ap-workspace">
         {!studioRoutes && gatewayPanel}
-        <div hidden={accountPage !== null} style={accountPage ? undefined : { display: "contents" }}>
+        <div hidden={accountPage} style={accountPage ? undefined : { display: "contents" }} onKeyDown={harnessesPage ? (event) => {
+          const layer = event.target instanceof Element
+            ? event.target.closest('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]') : null;
+          if (event.key === "Escape" && !event.defaultPrevented && !layer) {
+            event.preventDefault();
+            event.stopPropagation();
+            setHarnessesPage(false);
+          }
+        } : undefined}>
+        {/* Its own row, so the workspace grid doesn't stretch the back link to full width (QA 64d1d1defe). */}
+        {harnessesPage ? <div className="matrix-ap-subview-head">
+          <Button ref={harnessesBack} tone="studio" size="sm" variant="ghost" className="matrix-ap-accounts-back" aria-label="Back to agents and providers"
+            onClick={() => setHarnessesPage(false)}><ArrowLeft size={14} aria-hidden />Agents &amp; providers</Button>
+        </div> : null}
+        {harnessesPage && harnessPathFailed ? <div className="matrix-ap-notice" data-tone="danger" role="alert">Couldn't set the path. Try again.</div> : null}
         <HarnessRail
           studioSnapshot={studioRoutes ? snapshot : undefined}
+          catalogView={harnessesPage} onCatalogRefresh={refreshSettings} catalogRefreshing={busy} onCatalogSetPath={setHarnessPath}
           studioActions={studioRoutes && !readOnly ? <div className="matrix-ap-routes-actions">
+            <Button ref={harnessesButton} tone="studio" size="sm" variant="ghost" onClick={() => setHarnessesPage(true)}>All harnesses</Button>
             {studioAccounts ? <Button ref={accountsButton} tone="studio" size="sm" variant="ghost" disabled={workflowPermission === "forbidden"}
-              onClick={() => { accountReturn.current = "accounts"; setAccountPage({}); }}><Users size={12} aria-hidden />Accounts</Button> : null}
+              onClick={() => { accountReturn.current = "accounts"; setAccountNavigation({}); }}><Users size={12} aria-hidden />Accounts</Button> : null}
             <StudioAddAccount
             capabilities={workflowCapabilities.filter(item => rowIdentities.some(row => row.id === item.harnessInstanceId))}
             client={workflowPermission === "available" ? workflowClient : undefined} disabled={mutationsDisabled || workflowPermission === "forbidden"}
             personal={[chatgptAction, anthropicAction, openaiAction]} harnesses={snapshot.harnesses} accounts={snapshot.accounts}
             legacyLogin={supports("start_login")} open={openHarness}
-            triggerRef={accountTrigger} onAccounts={studioAccounts ? target => { accountReturn.current = "add"; setAccountPage({ target }); } : undefined} />
+            triggerRef={accountTrigger} onFocusAccount={target => { accountReturn.current = "add"; focusAccount(target); }}
+            onAccounts={studioAccounts ? () => { accountReturn.current = "add"; setAccountNavigation({}); } : undefined} />
           </div> : null}
           harnesses={snapshot.harnesses}
           inventory={inventoryHarnesses}
@@ -363,6 +424,8 @@ function VerifiedAgentsProvidersView({
               (item) => item.harnessInstanceId === harness.id,
             );
             const guided = Boolean(workflowClient && capability);
+            const terminalSignInAvailable = Boolean(onTerminalSignIn && harness.harness === "opencode" && capability?.terminalSignIn);
+            const canConnectInSettings = capability && (terminalSignInAvailable || capability.loginMethods.some(method => method !== "terminal") || capability.apiKeyProviders.length > 0);
             const { account: selectedAccount, source } = resolveHarnessConnection(harness, snapshot.accounts, snapshot.accessSources);
             const legacyNative = legacyClaudeNativeConnection(harness, snapshot.accounts, snapshot.accessSources, nativeObservationTime.now, nativeObservationTime.observedAt);
             const nativeSource = (harness.harness !== "claude" && harness.harness !== "codex") || isNativeAccountSource(harness.harness, source, selectedAccount);
@@ -395,7 +458,7 @@ function VerifiedAgentsProvidersView({
                   disabled={mutationsDisabled}
                   onMutate={onMutate}
                   onRefreshForConnection={onRefreshForConnection}
-                  onConnectSettings={capability && (capability.loginMethods.some(method => method !== "terminal") || capability.apiKeyProviders.length > 0)
+                  onConnectSettings={canConnectInSettings
                     ? () => requestConnect(harness.id)
                     : undefined}
 
@@ -410,9 +473,9 @@ function VerifiedAgentsProvidersView({
                   && hasConfiguredConnection({ ...harness, configuredEnabled: true, enabled: true }, source) ?
                   <button type="button" className="matrix-ap-button"
                     disabled={mutationsDisabled || workflowPermission === "forbidden" || !onRefreshForConnection}
-                    onClick={() => void connectSaved()}>Connect saved connection</button> : null}
+                    onClick={() => void connectSaved()}>{isKeylessNativeHarnessRoute(harness, source) ? "Turn on" : "Connect saved connection"}</button> : null}
                 {!guided && harness.harness !== "codex" && (harness.configuredEnabled ?? harness.enabled) && supports("set_harness_enabled") ?
-                  <RetainedHarnessAction scopeKey={`${harness.harness}:${harness.id}:disconnect`} scopeOwner={workflowClient} label="Disconnect" disabled={mutationsDisabled || workflowPermission === "forbidden"}
+                  <RetainedHarnessAction scopeKey={`${harness.harness}:${harness.id}:disconnect`} scopeOwner={workflowClient} label={isKeylessNativeHarnessRoute(harness, source) ? "Turn off" : "Disconnect"} appearance={isKeylessNativeHarnessRoute(harness, source) ? "button" : "link"} disabled={mutationsDisabled || workflowPermission === "forbidden"}
                     action={() => onMutate({ type: "set_harness_enabled", harnessInstanceId: harness.id, enabled: false })}
                     onSuccess={refreshSettings} /> : null}
                 {!guided && harness.installState === "installed" ? <details className="matrix-ap-advanced"><summary>Advanced configuration</summary>
@@ -439,7 +502,7 @@ function VerifiedAgentsProvidersView({
                       <ConnectionChoices snapshot={snapshot} harness={harness} gatewaySource={gatewaySource}
                         gatewaySelected={gatewaySelected} onUseGateway={useGateway} canSetRoute={supports("set_route")}
                         disabled={mutationsDisabled} onMutate={onMutate} onRefreshForConnection={onRefreshForConnection}
-                        onConnectSettings={capability && (capability.loginMethods.some(method => method !== "terminal") || capability.apiKeyProviders.length > 0)
+                        onConnectSettings={canConnectInSettings
                           ? () => requestConnect(harness.id) : undefined} />
                       <HarnessEditor snapshot={snapshot} harness={harness} disabled={mutationsDisabled}
                         canUpdate={supports("update_harness")} canSetRoute={supports("set_route")}
@@ -451,7 +514,7 @@ function VerifiedAgentsProvidersView({
                     renderAccountActions={(operationDisabled) => harness.harness === "codex" ? <CodexAccountActions
                       account={nativeSource ? selectedAccount : undefined} harnessId={harness.id} scopeOwner={workflowClient}
                       disabled={operationDisabled || workflowPermission === "forbidden"}
-                      canLogout={supports("logout_account")} canChangeAccount={Boolean(capability?.connectionOptions?.some(option => option.availability === "available"
+                      canLogout={supports("logout_account")} canChangeAccount={terminalSignInAvailable || Boolean(capability?.connectionOptions?.some(option => option.availability === "available"
                         && (option.authKind === "api_key" ? workflowClient.submitConnectionKey : workflowClient.startConnection)))}
                       onMutate={onMutate} onRefresh={refreshSettings}/> : <AccountLifecycleActions
                       accounts={snapshot.accounts.filter(item => harness.accountIds.includes(item.id))}
@@ -476,6 +539,7 @@ function VerifiedAgentsProvidersView({
                     onOperationId={(id) => rememberOperation(harness.id, id)}
                     client={workflowClient}
                     disabled={mutationsDisabled}
+                    onTerminalSignIn={onTerminalSignIn}
                     onSetupHarness={onSetupHarness}
                     onRefresh={refreshSettings}
                     onRefreshAfterLogin={async (receipt) => {
@@ -512,7 +576,7 @@ function VerifiedAgentsProvidersView({
             {supports("add_harness") && configurationHarnessKinds.length > 0 && <span>{studioRoutes ? "Open Accounts and credit to add an agent." : "Use + Add agent above to install or connect an agent."}</span>}
           </div>
         ) : null}
-        {studioRoutes && !readOnly && studioDefaults}
+        {studioRoutes && !readOnly && !harnessesPage && studioDefaults}
         </div>
         {/* Credit controls advertise their existing connection actions while the table is visible. */}
         {studioRoutes && <div onKeyDown={event => {
@@ -527,14 +591,18 @@ function VerifiedAgentsProvidersView({
         }} hidden={Boolean(studioAccounts) && !readOnly && workflowPermission !== "forbidden" && !accountPage}>
           {accountPage && <>
             <Button ref={accountsBack} tone="studio" size="sm" variant="ghost" className="matrix-ap-accounts-back" aria-label="Back to agents and providers" onClick={closeAccounts}><ArrowLeft size={14} aria-hidden />Agents &amp; providers</Button>
-            <AccountSignInContext.Provider value={(id, kind) => { setAccountPage(null); openHarness(id, kind); }}>
+            <AccountSignInContext.Provider value={(id, kind) => { setAccountNavigation(null); openHarness(id, kind); }}>
             <AccountAddContext.Provider value={readOnly ? null : <StudioAddAccount inAccounts
               capabilities={workflowCapabilities.filter(item => rowIdentities.some(row => row.id === item.harnessInstanceId))}
               client={workflowPermission === "available" ? workflowClient : undefined} disabled={mutationsDisabled || workflowPermission === "forbidden"}
               personal={[chatgptAction, anthropicAction, openaiAction]} harnesses={snapshot.harnesses} accounts={snapshot.accounts}
-              legacyLogin={supports("start_login")} open={(id, kind) => { setAccountPage(null); openHarness(id, kind); }}
-              onAccounts={target => setAccountPage({ target })} />}>
-              <ProviderPoolObservations snapshot={snapshot}>{studioAccounts}</ProviderPoolObservations>
+              legacyLogin={supports("start_login")} open={(id, kind) => { setAccountNavigation(null); openHarness(id, kind); }}
+              onFocusAccount={focusAccount} />}>
+              <ProviderPoolObservations snapshot={snapshot}>
+                <AccountPoolTargetContext.Provider key={accountNavigation?.revision} value={accountNavigation?.pool}>
+                  {studioAccounts}
+                </AccountPoolTargetContext.Provider>
+              </ProviderPoolObservations>
             </AccountAddContext.Provider>
             </AccountSignInContext.Provider>
           </>}

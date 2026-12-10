@@ -46,7 +46,7 @@ export async function cliApiConnection(args: Record<string, unknown>, options: C
   };
   const platformUrl = profile.platformUrl;
   let gatewayUrl = profile.gatewayUrl;
-  if (options.gateway && (typeof args.computer === "string" || (envToken !== undefined && !options.session))) {
+  if (options.gateway && envToken !== undefined && !options.session) {
     const inventory = createMatrixClient({ platformUrl, auth, fetch: tagged });
     try {
       if (typeof args.computer === "string") {

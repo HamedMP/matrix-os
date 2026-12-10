@@ -23,8 +23,10 @@ export type InboxItemState = z.infer<typeof InboxItemStateSchema>;
 
 /** The row pill (34.4). Derived from kind; never sent by a source. */
 export type InboxPill = "needs_you" | "failed" | "stalled" | "done" | "info";
+export const MAYBE_INPUT_KIND = "agents.maybe_input";
 const NEEDS_YOU_KINDS: ReadonlySet<string> = new Set(["approval", "question", "decision", "deadlock"]);
 export function inboxPill(kind: InboxKind): InboxPill {
+  if (kind === MAYBE_INPUT_KIND) return "info";
   if (NEEDS_YOU_KINDS.has(kind)) return "needs_you";
   if (kind === "failed") return "failed";
   if (kind === "stalled") return "stalled";
@@ -38,7 +40,7 @@ export function isNeedsYou(kind: InboxKind): boolean {
 
 /** Fixed action vocabulary: actions come from the source type, never from agent text. */
 export const InboxActionTypeSchema = z.enum([
-  "open", "dismiss", "snooze", "reply", "approve", "deny", "ask_why", "nudge", "interrupt", "retry",
+  "open", "dismiss", "snooze", "reply", "approve", "deny", "ask_why", "nudge", "interrupt", "retry", "not_blocked",
 ]);
 export type InboxActionType = z.infer<typeof InboxActionTypeSchema>;
 export const InboxActionSchema = z.object({
@@ -68,12 +70,15 @@ export type InboxTarget = z.infer<typeof InboxTargetSchema>;
 export const WATCHDOG_STALL_MINUTES = 10;
 /** One informational Activity entry per owner and computer for the last rejected wait. */
 export const PREVENTED_WAIT_SOURCE_REF = "wait:prevented";
+/** New desktop clients can request the cwd without changing the strict legacy response shape. */
+export const StallDetailQuerySchema = z.strictObject({ includeCwd: z.literal("1").optional() });
 export const StallDetailSchema = z.object({
   lastProgressAt: z.string().datetime(),
   screenState: z.enum(["unchanged", "changed", "unknown"]),
   sampledAt: z.string().datetime().nullable(),
   snapshot: z.string().max(2048).nullable(),
   waits: z.number().int().nonnegative(),
+  cwd: z.string().max(4096).optional(),
 }).strict();
 export type StallDetail = z.infer<typeof StallDetailSchema>;
 
@@ -159,6 +164,7 @@ export const ClientRequestIdSchema = z.string().min(8).max(64).regex(/^[A-Za-z0-
 
 /** Inbox actions are a discriminated union keyed by `type` (no generic payload). */
 export const InboxActRequestSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("not_blocked"), baseRevision: z.number().int().min(1) }).strict(),
   z.object({ type: z.literal("dismiss"), baseRevision: z.number().int().min(1) }).strict(),
   z.object({ type: z.literal("snooze"), baseRevision: z.number().int().min(1), hours: z.number().int().min(1).max(168).default(24) }).strict(),
   /** Undo a dismiss or snooze within its window: reopens the item. */

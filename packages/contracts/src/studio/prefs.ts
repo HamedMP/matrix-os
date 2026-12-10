@@ -4,7 +4,7 @@ import { StudioComputerIdSchema, STUDIO_MAX_COMPUTERS } from "#studio/computer-i
 import { StudioTabRefSchema } from "#studio/tab-ref";
 
 export const STUDIO_SIDEBAR_WIDTH = { min: 220, max: 480, default: 260 } as const;
-export const STUDIO_RIGHT_PANEL_WIDTH = { min: 240, max: 560, default: 300 } as const;
+export const STUDIO_RIGHT_PANEL_WIDTH = { min: 240, max: 560, default: 380 } as const;
 export const STUDIO_PANE_SPLIT = { min: 0.2, max: 0.8, default: 0.35 } as const;
 export const STUDIO_MAX_OPEN_TABS = 50;
 export const STUDIO_MAX_CLOSED_TABS = 20;

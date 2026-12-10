@@ -16,7 +16,7 @@ export const AGENTS_EVENT_TYPES = [
   "approval.requested", "approval.decided", "approval.applied", "approval.expired",
   "node.spawned", "node.status", "node.finished", "node.removed",
   "space.notes.appended", "race.entry.progress", "race.state", "waitgraph.cycle", "watchdog.stall",
-  "result.published", "handoff", "decision.requested", "decision.chosen", "decision.expired",
+  "handoff", "decision.requested", "decision.chosen", "decision.expired",
 ] as const;
 export const AgentsEventTypeSchema = z.enum(AGENTS_EVENT_TYPES);
 export type AgentsEventType = z.infer<typeof AgentsEventTypeSchema>;

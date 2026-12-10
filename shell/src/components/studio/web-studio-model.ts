@@ -1,6 +1,7 @@
-import { tabSurfaceMeta, type TreeChat, type TreeComputer, type TreeSession, type TabView } from "@matrix-os/ui/studio";
+import { relativeAge, tabSurfaceMeta, type TreeChat, type TreeComputer, type TreeSession, type TabView } from "@matrix-os/ui/studio";
 import { isStudioBuiltinPath, type StudioTabKind, type StudioTabRef } from "@matrix-os/contracts/studio";
 import type { AppWindow } from "@/hooks/useWindowManager";
+import { chatRowStudioStatus, type ChatNavigationRecord } from "@matrix-os/ui";
 
 /** Web windows keep only a path; the last ref opened per built-in path keeps its instance (D68 scope chip). */
 const MAX_REMEMBERED_REFS = 64;
@@ -35,7 +36,7 @@ function sessionKind(path: string): TreeSession["kind"] {
 export function webTabViews(windows: readonly AppWindow[], computer: TabView["computer"], computerId = "computer:primary"): TabView[] {
   return windows.map((win) => ({
     id: win.id, title: win.title, kind: windowTabKind(win.path), badge: "none", computer,
-    scope: tabSurfaceMeta(webWindowRef(win.path, computerId)).scope,
+    ...(() => { const meta = tabSurfaceMeta(webWindowRef(win.path, computerId)); return { scope: meta.scope, icon: meta.icon }; })(),
   }));
 }
 
@@ -52,7 +53,13 @@ export function webCurrentComputer(input: WebComputerInput): TreeComputer {
   };
 }
 
-export function webChats(conversations: ReadonlyArray<{ id: string; preview: string; updatedAt: number }>, limit = 50): TreeChat[] {
+export function webChats(conversations: ReadonlyArray<{ id: string; preview: string; updatedAt: number; canonicalRecord?: ChatNavigationRecord }>, limit = 50, now = Date.now()): TreeChat[] {
   return [...conversations].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit)
-    .map((c) => ({ id: c.id, title: c.preview.trim().slice(0, 80) || "New chat", status: "idle" as const }));
+    .map((c) => {
+      // Figma 3b.2: each chat row shows how long ago it changed ("1h").
+      const meta = Number.isFinite(c.updatedAt) ? relativeAge(new Date(c.updatedAt).toISOString(), now) : undefined;
+      // Figma 3b.2: the row's status (needs you, working, done, failed) from the chat record, idle without one.
+      const status = c.canonicalRecord ? chatRowStudioStatus(c.canonicalRecord, c.canonicalRecord.readState) : "idle";
+      return { id: c.id, title: c.preview.trim().slice(0, 80) || "New chat", status, ...(meta ? { meta } : {}) };
+    });
 }

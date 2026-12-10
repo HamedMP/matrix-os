@@ -35,7 +35,8 @@ export const FleetAccountSchema = z.strictObject({
   resetsAt: MissionTimestamp.nullable(),
   /** Null when the provider has no weekly window ("no weekly"). */
   weeklyResetsAt: MissionTimestamp.nullable(),
-  agentCount: z.number().int().nonnegative(),
+  /** Null when the owner’s live sessions cannot all be attributed. */
+  agentCount: z.number().int().nonnegative().nullable(),
   /** "runs out in about 40 min". */
   runOutEstimate: z.string().max(60).nullable(),
   observedAt: MissionTimestamp,
@@ -69,6 +70,8 @@ export type FleetLimit = z.infer<typeof FleetLimitSchema>;
 export const FleetSnapshotSchema = z.strictObject({
   computers: z.array(FleetComputerSchema).max(64),
   accounts: z.array(FleetAccountSchema).max(32),
+  /** Older gateways omit this field. Only a completed account read can confirm an empty inventory. */
+  accountsSource: z.enum(["ok", "unavailable"]).optional(),
   /** Matrix AI credit in minor units; null when the account has none. */
   creditMinor: z.number().int().nonnegative().nullable(),
   /** The credit the fallback pool started with ("$4.20 / $10 left"). */
@@ -78,7 +81,8 @@ export const FleetSnapshotSchema = z.strictObject({
   warning: z.boolean(),
   observedAt: MissionTimestamp,
 });
-export type FleetSnapshot = z.infer<typeof FleetSnapshotSchema>;
+type FleetSnapshotWire = z.infer<typeof FleetSnapshotSchema>;
+export type FleetSnapshot = FleetSnapshotWire & { accountsSource: NonNullable<FleetSnapshotWire["accountsSource"]> };
 
 export const MOVE_STATES = ["requested", "summarizing", "approvals_cancelled", "starting", "verifying", "stopping_old", "done", "failed", "cancelled"] as const;
 export const MoveStateSchema = z.enum(MOVE_STATES);
@@ -164,13 +168,3 @@ export const HeavyQueueItemSchema = z.strictObject({
   queuedAt: MissionTimestamp,
 });
 export type HeavyQueueItem = z.infer<typeof HeavyQueueItemSchema>;
-
-/** One lease for one local command. A retry of acquire returns the original deadline. */
-export const HeavySlotInputSchema = z.strictObject({
-  action: z.enum(["acquire", "renew", "release"]), requestId: z.string().uuid(), label: z.string().trim().min(1).max(120).optional(),
-}).refine((value) => (value.action === "acquire") === (value.label !== undefined), "Only acquire requires a label");
-export type HeavySlotInput = z.infer<typeof HeavySlotInputSchema>;
-export const HeavySlotResultSchema = z.strictObject({
-  requestId: z.string().uuid(), state: z.enum(["admitted", "busy", "expired", "released"]), expiresAt: z.iso.datetime().nullable(),
-});
-export type HeavySlotResult = z.infer<typeof HeavySlotResultSchema>;

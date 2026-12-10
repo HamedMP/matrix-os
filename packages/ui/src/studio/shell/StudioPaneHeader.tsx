@@ -1,7 +1,10 @@
 import { useState, type KeyboardEvent } from "react";
 import { SquareTerminal, X } from "lucide-react";
-import { terminalDefaultBindings } from "@matrix-os/contracts";
+import { terminalDefaultBindings, terminalKeyboardPlatform } from "@matrix-os/contracts";
 import { AgentLogo } from "../../agent-logo.js";
+import { Button } from "../../Button.js";
+import { presenceLimitAction } from "../model/terminal-presence.js";
+import { openAccountPool } from "../registry/studio-host.js";
 import { isAgentLogoKind } from "../../agent-logo-kind.js";
 import type { StudioComputerIconKind, StudioStatusKind } from "../icon-map.js";
 import { IconButton } from "../primitives/IconButton.js";
@@ -34,6 +37,14 @@ export interface StudioPaneHeaderProps {
   statusExplain?: readonly string[];
   /** Terminals its agents started (Herdr children): a quiet "2 agents" chip that names them. */
   children?: ReadonlyArray<{ id: string; title: string; status: StudioStatusKind }>;
+  /** One host action after the activity (e.g. "Choose another account" at a usage limit): a small Studio button. */
+  action?: { label: string; onClick(): void } | null;
+}
+
+/** The header action for a terminal's presence on both hosts: "Choose another account" at a usage limit, else none. */
+export function presencePaneAction(presence: Parameters<typeof presenceLimitAction>[0]): StudioPaneHeaderProps["action"] {
+  const limit = presenceLimitAction(presence);
+  return limit ? { label: limit.label, onClick: () => openAccountPool(limit.harness) } : null;
 }
 
 /** "claude-code" (Herdr's app name) and "claude" both mean Claude. */
@@ -91,13 +102,14 @@ function PaneTitle({ title, onRename, renameRequest = 0 }: Pick<StudioPaneHeader
 }
 
 /** Figma Pane header `3034:845` (3b.1): status, title, path, computer chip, pane controls, close. */
-export function StudioPaneHeader({ title, path, status, computer, controlsRef, focused, onClose, onRename, renameRequest, agent, activity, children, statusStale, statusExplain }: StudioPaneHeaderProps) {
+export function StudioPaneHeader({ title, path, status, computer, controlsRef, focused, onClose, onRename, renameRequest, agent, activity, children, statusStale, statusExplain, action }: StudioPaneHeaderProps) {
   return (
     <div className="st-pane-header" role="group" aria-label={`${title} pane`} data-focused={focused ? "true" : undefined}>
       {status ? <span className="st-pane-status" title={statusExplain && statusExplain.length > 0 ? statusExplain.join("\n") : undefined}><Status status={status} stale={statusStale} /></span> : agentKind(agent) ? null : <SquareTerminal className="st-pane-header-glyph" aria-hidden strokeWidth={1.75} />}
       <PaneAgentMark agent={agent} />
       <PaneTitle title={title} onRename={onRename} renameRequest={renameRequest} />
       {path || activity ? <span className="st-pane-header-context">{[path, activity].filter(Boolean).join(" · ")}</span> : null}
+      {action ? <Button tone="studio" variant="outline" size="sm" onClick={action.onClick}>{action.label}</Button> : null}
       <span className="st-pane-header-spacer" />
       {children && children.length > 0 ? (
         <span className="st-pane-children" title={children.map((child) => `${child.title} · ${child.status}`).join("\n")} aria-label={`${children.length} started here: ${children.map((child) => child.title).join(", ")}`}>
@@ -128,7 +140,7 @@ function paneKeys(binding: string | undefined, mac: boolean, key?: string): stri
  * (spec 2706 "Shortcuts (macOS)", `terminalDefaultBindings`), so the hint always names the key that works.
  */
 export function studioPaneHints(mac = isMacPlatform()): Array<{ keys: string; label: string }> {
-  const bindings = terminalDefaultBindings("mac", mac);
+  const bindings = terminalDefaultBindings("mac", terminalKeyboardPlatform(mac, globalThis.navigator?.platform ?? ""));
   const hints = [
     { keys: paneKeys(bindings["split-right"], mac), label: "split right" },
     { keys: paneKeys(bindings["split-down"], mac), label: "split down" },
@@ -139,12 +151,13 @@ export function studioPaneHints(mac = isMacPlatform()): Array<{ keys: string; la
 }
 
 /** `extra`: host keys after the pane keys (Web's browser-safe ⌥⇧T / ⌥⇧W). */
-export function StudioPaneHints({ summary, mac, extra = [] }: { summary?: string; mac?: boolean; extra?: ReadonlyArray<{ keys: string; label: string }> }) {
+/** `summarySlot`: a host that knows its panes later (Web) fills the right-hand summary through this element. */
+export function StudioPaneHints({ summary, mac, extra = [], summarySlot }: { summary?: string; mac?: boolean; extra?: ReadonlyArray<{ keys: string; label: string }>; summarySlot?: (element: HTMLElement | null) => void }) {
   return (
     <div className="st-pane-hints" role="note" aria-label="Pane keys">
       {[...studioPaneHints(mac), ...extra].map((hint) => <span key={hint.label}>{`${hint.keys} ${hint.label}`}</span>)}
       <span className="st-pane-hints-spacer" />
-      {summary ? <span>{summary}</span> : null}
+      {summarySlot ? <span ref={summarySlot} /> : summary ? <span>{summary}</span> : null}
     </div>
   );
 }

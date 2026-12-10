@@ -1480,7 +1480,8 @@ describe("WorkTab rail integration", () => {
     expect(root.style.paddingTop).toBe("");
     for (const name of ["Agents", "Schedules"]) {
       fireEvent.click(await screen.findByRole("button", { name, exact: true }));
-      await waitFor(() => expect(root.style.paddingTop).toBe("3rem"));
+      // The Studio subheader is 40px (Figma 3b.2/4.2); the hosted panel starts right below it.
+      await waitFor(() => expect(root.style.paddingTop).toBe("2.5rem"));
     }
     fireEvent.click(screen.getByRole("button", { name: "Close schedules" }));
     await waitFor(() => expect(root.style.paddingTop).toBe(""));

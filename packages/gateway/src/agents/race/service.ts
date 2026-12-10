@@ -497,7 +497,7 @@ export function createRaceService(options: {
         lifetime: "outlive", keep: true, pinSide: false, clientRequestId: launchRequestId(entry.id),
         // Another computer is refused by spawn (XC-3), never run here by mistake.
         ...(entry.computer_id ? { computerId: entry.computer_id } : {}),
-      }, { kind: "user" }));
+      }, { kind: "user", worktreePrepared: true }));
     } catch (error: unknown) {
       console.warn("[agents] race entry spawn failed:", error instanceof Error ? error.name : "unknown_error");
       await changeEntry(ownerId, entry, "pending", { state: "failed", failure: "spawn" });

@@ -1,10 +1,11 @@
-import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from "react";
-import { ChevronDown, Plus } from "lucide-react";
+import { useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { ChevronDown, Plus, type LucideIcon } from "lucide-react";
 import { STUDIO_COMPUTER_ICONS, STUDIO_KIND_ICONS, type StudioComputerIconKind, type StudioStatusKind } from "../icon-map.js";
 import { Status } from "../primitives/Status.js";
 import { ComputerMark } from "../primitives/ComputerMark.js";
 import type { ComputerIdentity } from "../computers/computer-identity.js";
 import type { MachineConnection } from "../primitives/primitive-model.js";
+import { Menu, type MenuSection } from "./Menu.js";
 
 interface RowBase {
   selected?: boolean;
@@ -12,6 +13,9 @@ interface RowBase {
   style?: CSSProperties;
   onClick?: (event: MouseEvent<HTMLDivElement>) => void;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
+  onDoubleClick?: (event: MouseEvent<HTMLDivElement>) => void;
+  /** Native hover tooltip (a terminal row shows its ID). */
+  tooltip?: string;
   onMouseEnter?: () => void;
   onMouseLeave?: () => void;
   /** Hover action (⋯ menu, + new) shown on hover/focus. */
@@ -36,12 +40,14 @@ function rowProps(base: RowBase, label: string) {
     style: base.style,
     onClick: base.onClick,
     onKeyDown: base.onKeyDown,
+    onDoubleClick: base.onDoubleClick,
+    title: base.tooltip,
     onMouseEnter: base.onMouseEnter,
     onMouseLeave: base.onMouseLeave,
   };
 }
 
-const META_TONE: Partial<Record<StudioStatusKind, string>> = { "needs-you": "needs-you", failed: "failed" };
+const META_TONE: Partial<Record<StudioStatusKind, string>> = { "needs-you": "needs-you", failed: "failed", done: "done" };
 
 export interface ComputerRowProps extends RowBase {
   label: string;
@@ -52,13 +58,31 @@ export interface ComputerRowProps extends RowBase {
   /** Tree variant shows the chevron and a + on hover; the top pane does not. */
   tree?: boolean;
   onNew?: () => void;
+  /** The "+" opens this New… menu (Figma L7.1) for the computer instead of running `onNew`. */
+  newMenu?: readonly MenuSection[];
   /** With several computers, the computer's mark (Figma section 89) replaces the kind icon. */
   identity?: ComputerIdentity;
   indent?: number;
 }
 
+/**
+ * A row's "+" that opens the New… menu (Figma L7.1). React bubbles the portaled items' clicks and keys through the row,
+ * so they stop at this boundary and never open, select or toggle the row.
+ */
+function RowNewMenu({ sections, label }: { sections: readonly MenuSection[]; label: string }) {
+  return (
+    <span className="st-row-menu-boundary" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+      <Menu sections={sections} label={label} trigger={
+        <button type="button" className="st-icon-btn st-row-hover-action" data-size="sm" aria-label={label}>
+          <Plus aria-hidden strokeWidth={1.75} />
+        </button>
+      } />
+    </span>
+  );
+}
+
 /** A computer row: dot, name, one meta word ("7 running", "local", "ssh", "retry 3", "3d ago"). */
-export function ComputerRow({ label, kind, connection, meta, stale, tree, onNew, identity, indent = 0, ...base }: ComputerRowProps) {
+export function ComputerRow({ label, kind, connection, meta, stale, tree, onNew, newMenu, identity, indent = 0, ...base }: ComputerRowProps) {
   const Icon = STUDIO_COMPUTER_ICONS[kind];
   const dim = connection === "offline" || connection === "unavailable";
   return (
@@ -70,7 +94,9 @@ export function ComputerRow({ label, kind, connection, meta, stale, tree, onNew,
       {tree ? null : <span className="st-row-spacer" aria-hidden />}
       <span className="st-row-meta" data-tone={connection === "reconnecting" ? "working" : undefined}>{meta}</span>
       {tree ? <span className="st-row-spacer" aria-hidden /> : null}
-      {onNew ? (
+      {newMenu && newMenu.length > 0 ? (
+        <RowNewMenu sections={newMenu} label={`New in ${label}`} />
+      ) : onNew ? (
         <button type="button" className="st-icon-btn st-row-hover-action" data-size="sm" aria-label={`New in ${label}`} onClick={(event) => { event.stopPropagation(); onNew(); }}>
           <Plus aria-hidden strokeWidth={1.75} />
         </button>
@@ -80,16 +106,21 @@ export function ComputerRow({ label, kind, connection, meta, stale, tree, onNew,
   );
 }
 
-export interface ProjectRowProps extends RowBase { name: string; meta?: string; indent?: number; loose?: boolean }
+export interface ProjectRowProps extends RowBase {
+  name: string; meta?: string; indent?: number; loose?: boolean;
+  /** The hover "+" opens this New… menu (Figma L7.1) for the project. */
+  newMenu?: readonly MenuSection[];
+}
 
 /** Figma Project row `3031:122`: chevron, letter tile, name, branch meta. */
-export function ProjectRow({ name, meta, indent = 0, loose, ...base }: ProjectRowProps) {
+export function ProjectRow({ name, meta, indent = 0, loose, newMenu, ...base }: ProjectRowProps) {
   return (
     <div {...rowProps(base, meta ? `${name}, ${meta}` : name)} style={{ ...base.style, paddingLeft: 8 + indent }}>
       <ChevronDown className="st-row-chevron" data-expanded={base.expanded ? "true" : "false"} aria-hidden />
       <span className="st-row-tile" aria-hidden>{loose ? <STUDIO_KIND_ICONS.terminal strokeWidth={1.75} /> : name.slice(0, 1).toLowerCase()}</span>
       <span className="st-row-label">{name}</span>
       {meta ? <span className="st-row-meta">{meta}</span> : null}
+      {newMenu && newMenu.length > 0 ? <RowNewMenu sections={newMenu} label={`New in ${name}`} /> : null}
       {base.hoverAction}
     </div>
   );
@@ -102,17 +133,57 @@ export interface SessionRowProps extends RowBase {
   meta?: string;
   indent?: number;
   dim?: boolean;
+  /** Replaces the kind glyph (a pinned master chat shows the globe, Figma 5.1). */
+  icon?: LucideIcon;
+  /** Inline rename: the label becomes a field while editing. */
+  editing?: boolean;
+  onRenameCommit?: (name: string) => void;
+  /** `via`: "key" (Escape, unchanged Enter) returns focus to the row; "blur" leaves focus where it went. */
+  onRenameCancel?: (via: "key" | "blur") => void;
 }
 
 /** Figma Session row `3031:150`: one status lane, kind icon, title, meta. */
-export function SessionRow({ title, kind, status, meta, indent = 14, dim, ...base }: SessionRowProps) {
-  const Icon = kind === "chat" ? STUDIO_KIND_ICONS.chat : kind === "agent" ? STUDIO_KIND_ICONS.bot : STUDIO_KIND_ICONS.terminal;
+/** Inline rename (Hamed 2026-12-10): Enter saves a changed, non-empty name; Escape or a click away keeps the old one. */
+function RenameField({ title, onCommit, onCancel }: { title: string; onCommit: (name: string) => void; onCancel: (via: "key" | "blur") => void }) {
+  const [value, setValue] = useState(title);
+  const finish = () => {
+    const next = value.trim();
+    if (next && next !== title) onCommit(next);
+    else onCancel("key");
+  };
+  return (
+    <input
+      className="st-row-rename"
+      aria-label={`Rename ${title}`}
+      value={value}
+      maxLength={120}
+      autoFocus
+      onFocus={(event) => event.currentTarget.select()}
+      onChange={(event) => setValue(event.target.value)}
+      onKeyDown={(event) => {
+        // The tree's arrow/Enter keys must not act while typing a name.
+        event.stopPropagation();
+        if (event.key === "Enter") { event.preventDefault(); finish(); }
+        else if (event.key === "Escape") { event.preventDefault(); onCancel("key"); }
+      }}
+      // A click elsewhere just closes the field; focus stays where the user put it.
+      onBlur={() => onCancel("blur")}
+      onClick={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+    />
+  );
+}
+
+export function SessionRow({ title, kind, status, meta, indent = 14, dim, icon, editing, onRenameCommit, onRenameCancel, ...base }: SessionRowProps) {
+  const Icon = icon ?? (kind === "chat" ? STUDIO_KIND_ICONS.chat : kind === "agent" ? STUDIO_KIND_ICONS.bot : STUDIO_KIND_ICONS.terminal);
   return (
     <div {...rowProps(base, meta ? `${title}, ${meta}` : title)} data-dim={dim ? "true" : undefined} style={{ ...base.style, paddingLeft: 8 + indent }}>
       <Status status={status} />
       <Icon aria-hidden strokeWidth={1.75} />
-      <span className="st-row-label">{title}</span>
-      {meta ? <span className="st-row-meta st-row-meta-hideable" data-tone={META_TONE[status]}>{meta}</span> : null}
+      {editing && onRenameCommit && onRenameCancel
+        ? <RenameField title={title} onCommit={onRenameCommit} onCancel={onRenameCancel} />
+        : <span className="st-row-label">{title}</span>}
+      {meta && !editing ? <span className="st-row-meta st-row-meta-hideable" data-tone={META_TONE[status]}>{meta}</span> : null}
       {base.hoverAction}
     </div>
   );

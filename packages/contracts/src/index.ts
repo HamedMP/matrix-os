@@ -11,6 +11,7 @@ export * from "#sites";
 export * from "#chat-drive-project";
 import { TerminalScrollLineSchema, TerminalScrollStateSchema } from "#terminal-scroll";
 export * from "#terminal-scroll";
+export * from "#terminal-names";
 export * from "#private-preview";
 export { APP_GENERATE_CHANNEL, AppGenerateContextSchema, AppGenerateEventSchema, createAppGenerateClient } from "#app-ai";
 export { APP_AI_TIMEOUT_MS, APP_AI_CHANNEL, AppAiInputSchema, AppAiRequestSchema, AppAiResultSchema, createAppAiClient } from "#app-ai";
@@ -100,7 +101,9 @@ export * from "#jev-hermes-route";
 export * from "#kernel-result";
 export * from "#kernel-conversations";
 export * from "#provider-settings";
+export * from "#provider-harness-discovery";
 export * from "#provider-managed-credit";
+export * from "#provider-usage-lines";
 export * from "#funded-ai";
 export * from "#funded-ai-pricing";
 export * from "#jev";
@@ -284,6 +287,13 @@ export const TerminalWorkspaceSchema = z.discriminatedUnion("scope", [
     scope: z.literal("project"),
     projectId: ProjectIdSchema,
   }).strict(),
+  // Herdr import (spec 2772): terminals adopted in place from one of the owner's own Herdr
+  // sessions, one workspace per Herdr space. Only clients that ask (`scopes=herdr`) get these.
+  TerminalWorkspaceBaseSchema.extend({
+    scope: z.literal("herdr"),
+    herdrSession: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/),
+    herdrSpace: z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), name: SafeDisplayStringSchema.nullable() }).strict(),
+  }).strict(),
 ]).superRefine((workspace, context) => {
   workspace.tabs.forEach((tab, index) => {
     if (tab.workspaceId !== workspace.id) {
@@ -378,10 +388,14 @@ export const MatrixComputerSchema = z.object({
   label: z.union([MatrixComputerLabelSchema, OwnedMachineDisplayNameSchema]),
   availability: MatrixComputerAvailabilitySchema,
   kind: MatrixComputerKindSchema,
+  hostedRegion: z.enum(["eu-central", "us-east", "us-west"]).optional(),
   versionLabel: MatrixComputerVersionLabelSchema.optional(),
   gatewayPath: z.string().min(6).max(108),
   capabilities: z.array(MatrixComputerCapabilityIdSchema).max(64),
 }).strict().superRefine((computer, ctx) => {
+  if (computer.kind === "owned" && computer.hostedRegion !== undefined) {
+    ctx.addIssue({ code: "custom", message: "Only hosted computers have a hosted region", path: ["hostedRegion"] });
+  }
   if (computer.kind !== "owned" && !MatrixComputerLabelSchema.safeParse(computer.label).success) {
     ctx.addIssue({ code: "custom", message: "Only owned computers carry a custom label", path: ["label"] });
   }

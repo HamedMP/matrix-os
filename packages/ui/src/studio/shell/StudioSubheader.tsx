@@ -11,7 +11,7 @@ export interface StudioSubheaderProps {
   label?: string;
   /**
    * `overlay` (Electron): drawn over the band the hosted WorkTab reserves at its top.
-   * `flow` (Web): takes its own 48 px row, so the hosted surface reserves nothing.
+   * `flow` (Web): takes its own 40 px row (Figma 3b.2/4.2), so the hosted surface reserves nothing.
    */
   layout?: "overlay" | "flow";
 }

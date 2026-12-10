@@ -43,7 +43,8 @@ export class KeepQueuedEntry extends Error {
   }
 }
 
-export type EnqueueResult = { ok: true; entry: QueuedEntry } | { ok: false; reason: "not_queueable" | "full" };
+/** `storage`: the phone could not save it, so it is not queued and the caller must say so. */
+export type EnqueueResult = { ok: true; entry: QueuedEntry } | { ok: false; reason: "not_queueable" | "full" | "storage" };
 
 export interface OfflineQueueStorage {
   getItem(key: string): Promise<string | null>;
@@ -87,8 +88,30 @@ export function createOfflineActionQueue(options: OfflineQueueOptions) {
     }
   }
 
+  // Writes run one at a time, so a slower earlier write never lands after a later one.
+  let writing: Promise<unknown> = Promise.resolve();
+  function serial<T>(task: () => Promise<T>): Promise<T> {
+    const run = writing.then(task, task);
+    writing = run.catch((error: unknown) => {
+      console.warn("[studio] offline queue write failed", error instanceof Error ? error.name : typeof error);
+    });
+    return run;
+  }
+
   async function save(): Promise<void> {
     await options.storage.setItem(key, JSON.stringify(entries));
+  }
+
+  /** Persists `next` first and only then makes it the queue: an unsaved edit is never reported queued. */
+  async function commit(next: QueuedEntry[]): Promise<boolean> {
+    try {
+      await options.storage.setItem(key, JSON.stringify(next));
+    } catch (error: unknown) {
+      console.warn("[studio] offline queue not saved", error instanceof Error ? error.name : typeof error);
+      return false;
+    }
+    entries = next;
+    return true;
   }
 
   /**
@@ -122,34 +145,32 @@ export function createOfflineActionQueue(options: OfflineQueueOptions) {
         inFlight = null;
       }
       entries = entries.filter((entry) => entry.clientRequestId !== head.clientRequestId);
-      await save();
+      await serial(save);
     }
     return { sent, remaining: entries.length, dropped };
   }
 
   return {
     async enqueue(input: unknown): Promise<EnqueueResult> {
-      await load();
       const parsed = QueuedActionSchema.safeParse(input);
       if (!parsed.success) return { ok: false, reason: "not_queueable" };
-      entries = live(entries);
       const action = parsed.data;
-      if (action.kind === "rename") {
-        // One rename per session: the latest name, against the revision the first one saw.
-        const index = entries.findIndex((entry) => entry.clientRequestId !== inFlight && entry.action.kind === "rename" && entry.action.computerId === action.computerId && entry.action.sessionId === action.sessionId);
-        const existing = index >= 0 ? entries[index] : undefined;
-        if (existing && existing.action.kind === "rename") {
-          const merged: QueuedEntry = { ...existing, action: { ...action, baseRevision: existing.action.baseRevision } };
-          entries = entries.map((entry, i) => (i === index ? merged : entry));
-          await save();
-          return { ok: true, entry: merged };
+      await load();
+      return serial(async (): Promise<EnqueueResult> => {
+        const current = live(entries);
+        if (action.kind === "rename") {
+          // One rename per session: the latest name, against the revision the first one saw.
+          const index = current.findIndex((entry) => entry.clientRequestId !== inFlight && entry.action.kind === "rename" && entry.action.computerId === action.computerId && entry.action.sessionId === action.sessionId);
+          const existing = index >= 0 ? current[index] : undefined;
+          if (existing && existing.action.kind === "rename") {
+            const merged: QueuedEntry = { ...existing, action: { ...action, baseRevision: existing.action.baseRevision } };
+            return await commit(current.map((entry, i) => (i === index ? merged : entry))) ? { ok: true, entry: merged } : { ok: false, reason: "storage" };
+          }
         }
-      }
-      if (entries.length >= OFFLINE_QUEUE_CAP) return { ok: false, reason: "full" };
-      const entry: QueuedEntry = { clientRequestId: options.newId(), queuedAt: now(), action };
-      entries = [...entries, entry];
-      await save();
-      return { ok: true, entry };
+        if (current.length >= OFFLINE_QUEUE_CAP) return { ok: false, reason: "full" };
+        const entry: QueuedEntry = { clientRequestId: options.newId(), queuedAt: now(), action };
+        return await commit([...current, entry]) ? { ok: true, entry } : { ok: false, reason: "storage" };
+      });
     },
     async list(): Promise<QueuedEntry[]> {
       await load();

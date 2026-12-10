@@ -22,7 +22,6 @@ import { previewCommand } from "./commands/preview.js";
 import { runCommand } from "./commands/run.js";
 import { uploadCommand } from "./commands/upload.js";
 import { downloadCommand } from "./commands/download.js";
-import { agentsCommand } from "./commands/agents.js";
 import { agentCommand } from "./commands/agent.js";
 import { collaborationCommand } from "./commands/collaboration.js";
 import { chatsCommand } from "./commands/chats.js";
@@ -48,7 +47,6 @@ export const subCommands = {
   upload: uploadCommand,
   download: downloadCommand,
   agent: agentCommand,
-  agents: agentsCommand,
   collaboration: collaborationCommand,
   chats: chatsCommand,
   port: portCommand,

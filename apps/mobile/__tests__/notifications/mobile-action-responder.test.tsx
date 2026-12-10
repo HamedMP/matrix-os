@@ -5,9 +5,14 @@ jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush }) }));
 jest.mock("../../lib/analytics", () => ({ capture: jest.fn() }));
 let mockFlag: () => Promise<boolean> = async () => false;
 let mockStudio = true;
+const mockAccountListeners = new Set<() => void>();
 jest.mock("../../lib/ws17-flags", () => ({
   resolveWs17SubFlag: () => mockFlag(),
   resolveStudioV2Mobile: async () => mockStudio,
+  onWs17FlagIdentityChange: (listener: () => void) => {
+    mockAccountListeners.add(listener);
+    return () => mockAccountListeners.delete(listener);
+  },
 }));
 const mockAnswer = jest.fn(async (_response: unknown, _options?: unknown) => "submitted" as const);
 jest.mock("../../lib/notifications/mobile-actions", () => ({
@@ -39,6 +44,16 @@ beforeEach(() => {
 });
 
 describe("an iOS cold start from Approve (Codex run 2 P1)", () => {
+  it("opens the fallback Inbox even when the device cannot display a notice", async () => {
+    mockFlag = async () => false;
+    notifications().scheduleNotificationAsync.mockRejectedValueOnce(new Error("unavailable"));
+    render(<MobileActionResponder />);
+    await flush();
+    expect(mockPush).toHaveBeenCalledWith("/inbox");
+    expect(mockAnswer).not.toHaveBeenCalled();
+    expect(notifications().clearLastNotificationResponse).toHaveBeenCalledTimes(1);
+  });
+
   it("never drops the answer silently when the push-action flag is not on: it says so and opens the Inbox", async () => {
     mockFlag = async () => false;
     render(<MobileActionResponder />);
@@ -46,6 +61,23 @@ describe("an iOS cold start from Approve (Codex run 2 P1)", () => {
     expect(notifications().scheduleNotificationAsync).toHaveBeenCalledWith(expect.objectContaining({
       content: expect.objectContaining({ body: "Your answer wasn't sent. Open the Inbox to answer it." }),
     }));
+    expect(mockPush).toHaveBeenCalledWith("/inbox");
+  });
+});
+
+describe("push actions follow the signed-in account (Codex run 4 P1-1)", () => {
+  it("reads the flag again after an account change and never answers with the previous account's assignment", async () => {
+    notifications().getLastNotificationResponse.mockReturnValue(null);
+    mockFlag = async () => true;
+    render(<MobileActionResponder />);
+    await flush();
+    mockFlag = async () => false;
+    await act(async () => { for (const listener of [...mockAccountListeners]) listener(); });
+    await flush();
+    const listener = notifications().addNotificationResponseReceivedListener.mock.calls[0][0];
+    act(() => { listener(tap); });
+    await flush();
+    expect(mockAnswer).not.toHaveBeenCalled();
     expect(mockPush).toHaveBeenCalledWith("/inbox");
   });
 });

@@ -1,8 +1,9 @@
+import { countKernelMcpTools } from "@matrix-os/kernel";
+import { createMcpBuiltinPreferences, createMcpBuiltinSettingsRoutes } from "./mcp-builtin-settings.js";
 import { withCapabilityLookupTimeout } from "./server/capability-lookup-timeout.js";
 import { readConnectedCapabilityIds } from "./server/integration-capability-reader.js";
 import { createTerminalLaunchRuntime } from "./terminal/launch-runtime.js";
 import { fileURLToPath } from "node:url";
-import { startUsageHistory } from "./ai-usage/history-service.js";
 import { createMatrixOpenAiRuntime } from "./server/matrix-openai-runtime.js";
 import { withMatrixOpenAiProviderInstances } from "./bots/matrix-openai-provider-instance.js";
 import { loadGoogleDataPilotConfig } from './google-data/runtime/pilot-config.js';
@@ -123,11 +124,10 @@ import {
 import { ConversationRunRegistry } from "./conversation-run-registry.js";
 import { saveSummary, summarizeConversation } from "./conversation-summary.js";
 import { createConversationStore, type ConversationStore } from "./conversations.js";
-import { createCronChannelTrigger } from "./cron/channel-trigger.js";
-import { createCronService, type CronService } from "./cron/service.js";
-import { createCronStore } from "./cron/store.js";
+import { startGatewayCron } from "./startup/cron.js";
 import { createDispatcher, type Dispatcher } from "./dispatcher.js";
-import { createFundedAiServices } from "./server/funded-ai-services.js";
+import { bindFleetAccounts } from "./ai-accounts/fleet-inventory.js";
+import { bindFleetCredit, createFundedAiServices } from "./server/funded-ai-services.js";
 import { createFundedAiRouteReadinessClient } from "./funded-ai-route-readiness-client.js";
 import { createFundedAiReadinessReader } from "./funded-ai-readiness.js";
 import { initializeJevRuntime } from "./jev/runtime.js";
@@ -240,7 +240,7 @@ import {
 import { createHermesRoutes } from "./routes/hermes.js";
 import { createSettingsRoutes } from "./routes/settings.js";
 import { startGatewayPlugins } from "./server/plugin-startup.js";
-import { registerSettingsRoutes } from "./server/settings-routes.js";
+import { createOwnerUsageSources, registerSettingsRoutes } from "./server/settings-routes.js";
 import { createGatewayHomeMirrorLifecycle } from "./sync/home-mirror-lifecycle.js";
 import { initializeSyncInfrastructure } from "./sync/infrastructure.js";
 
@@ -351,7 +351,7 @@ export async function createGateway(config: GatewayConfig) {
   const nativeProviderProfileGuard = createNativeProviderProfileGuard({ homePath, registry: providerLoginTerminalRegistry });
   const workspaceSessionRuntimeBridge = createSessionRuntimeBridge();
   const shellPreferencesStore = new ShellPreferencesStore({ homePath });
-  const terminalWindowLayoutStore = new TerminalWindowLayoutStore({ homePath });
+  const terminalWindowLayoutStore = new TerminalWindowLayoutStore({ homePath, listCanonicalWorkspaces: () => terminalWorkspaceRuntime.listWorkspaces() });
   const forwardTunnelHub = createForwardTunnelHub();
   // One distinct id for every gateway telemetry event so all events on a
   // dev gateway without owner env vars land under the same person.
@@ -873,6 +873,9 @@ export async function createGateway(config: GatewayConfig) {
   // One document service for the kernel tools and the `/api/office` routes: one per-path lock.
   const officeDocuments = createGatewayOfficeDocuments({ homePath, projects: codingAgentProjectManager, projectOperationAdmission: gatewayCollaboration?.projectOperationAdmission });
   const executionAdmissionFence = createExecutionAdmissionFence();
+  const mcpBuiltinPreferences = kyselyInstance && terminalRuntimeOwnerId
+    ? createMcpBuiltinPreferences(kyselyInstance, terminalRuntimeOwnerId, process.env.MATRIX_RUNTIME_SLOT || "primary")
+    : null;
   const dispatcher: Dispatcher = createDispatcher({
     homePath,
     executionAdmissionFence,
@@ -883,6 +886,7 @@ export async function createGateway(config: GatewayConfig) {
     fundedCredentialProvider,
     osViewTools,
     ownerAudioTranscriber: speechRuntime.ownerAudioTranscriber,
+    readDisabledMcpBuiltins: mcpBuiltinPreferences?.readForRun,
     terminalTools: terminalAgents.kernelTools,
     documentTools: officeDocuments.routes,
   });
@@ -1093,13 +1097,10 @@ export async function createGateway(config: GatewayConfig) {
     pushTokens: ownerDatabaseServices?.pushTokens ?? null, notificationServices: ownerDatabaseServices,
   });
 
-  // Cron service -- scheduled tasks from ~/system/cron.json
-  const cronStore = createCronStore(join(homePath, "system", "cron.json"));
-  const cronService: CronService = createCronService({
-    store: cronStore, catchUpAfter: channelsReady,
-    onTrigger: createCronChannelTrigger({ channelManager, logBestEffortFailure }),
-  });
-  cronService.start();
+  // Cron: ~/system/cron.json jobs; agent jobs run through the dispatcher with run history in owner Postgres.
+  const { cronService, cronRuns, stopCron } = await startGatewayCron({ homePath, ownerDatabase: kyselyInstance, dispatcher,
+    channelManager, conversations, finalize: finalizeWithSummary, catchUpAfter: channelsReady, logBestEffortFailure,
+    routines: () => botServices?.routines, ownerIds: terminalRuntimeOwnerIds });
 
   // Heartbeat runner -- periodic kernel invocation
   const heartbeatConfig = readHeartbeatConfig(configPath, logBestEffortFailure);
@@ -1212,17 +1213,16 @@ export async function createGateway(config: GatewayConfig) {
   app.route("/api/desktop-pairing", await createRuntimeDesktopPairingRoutes({ ownerDatabase: kyselyInstance }));
   app.route("/api/system/private-network", privateNetwork.routes);
   app.route("/api/speech", speechRuntime.routes);
-  const isManagedFeatureRestartIdle = () => dispatcher.activeCount === 0 && dispatcher.queueLength === 0
-    && (codingAgentThreadStore?.idleForRestart ?? true)
-    && (canonicalChatOrchestrator?.idleForRestart ?? true);
   const managedFeatureRestart = createManagedFeatureRestartCoordinator({
-    fence: executionAdmissionFence, isIdle: isManagedFeatureRestartIdle,
+    fence: executionAdmissionFence, hasBoundScopeWorker: () => botServices?.hasBoundScopeWorker ?? false,
+    isIdle: () => dispatcher.activeCount === 0 && dispatcher.queueLength === 0
+      && (codingAgentThreadStore?.idleForRestart ?? true) && (canonicalChatOrchestrator?.idleForRestart ?? true),
   });
   app.route("/api/internal/platform-speech", createPlatformSpeechHostConfigRoutes({
     scheduleRestart: managedFeatureRestart.schedule,
   }));
   app.route("/api/internal/platform-funded-ai", createPlatformFundedAiHostConfigRoutes({
-    isIdle: isManagedFeatureRestartIdle,
+    isIdle: managedFeatureRestart.isIdle,
     scheduleRestart: managedFeatureRestart.schedule,
   }));
   const fundedOwnerIds = new Set([
@@ -1320,6 +1320,14 @@ export async function createGateway(config: GatewayConfig) {
   });
 
   const publicApi = registerPublicApi(app, { env: process.env, browserViewTicket: browserView.viewTicket, browserBrokerControl: async (id, action) => (await sharedBrowserRuntime?.broker.controlLedgerRun(id, action)) ?? false, gate: publicApiGate, version: runningVersion, homePath, watcher, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, terminalEvents: terminalAgents.events, ownerDb: () => ownerDatabaseServices?.kyselyInstance ?? null });
+  app.route("/", createMcpBuiltinSettingsRoutes({
+    env: process.env, isEnabled: async () => Boolean(mcpBuiltinPreferences) && await publicApiGate.isEnabled("studio_v2_api"),
+    read: async () => await mcpBuiltinPreferences?.read() ?? [],
+    write: async (id, enabled) => await mcpBuiltinPreferences?.write(id, enabled) ?? [],
+    count: () => countKernelMcpTools({ db: dispatcher.db, homePath, osViewTools,
+      ownerAudioTranscriber: speechRuntime.ownerAudioTranscriber, terminalTools: terminalAgents.kernelTools,
+      documentTools: officeDocuments.routes }),
+  }));
   browserRunLifecycle = publicApi.browserRunLifecycle;
   const appOs = registerAppOs(app, { homePath, grants: appGrants, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, describeSystem: publicApi.describeSystem, operationHandler: publicApi.operationHandler, publicTerminal: publicApi.handle.publicTerminal });
   registerBridgeDataRoutes(app, {
@@ -1352,7 +1360,7 @@ export async function createGateway(config: GatewayConfig) {
   });
 
   registerHomeUtilityRoutes({
-    app, homePath, conversations, canvasService, dispatcher, cronService,
+    app, homePath, conversations, canvasService, dispatcher, cronService, cronRuns,
     channelManager, interactionLogger, broadcast, logBestEffortFailure, appRemoval: appGrants.removing,
   });
 
@@ -1597,7 +1605,7 @@ export async function createGateway(config: GatewayConfig) {
     if (botServices?.managedAdapter) canonicalExecutableDriverKinds.push("matrix_pi");
     canonicalChatRuntime = await createCanonicalChatRuntime({
       homePath, browserApprovals: supervisedBrowserRuntime?.control, routineActions: botServices?.routineCli,
-      beforeRoutineCreationAdmission: botServices?.beforeRoutineCreationAdmission,
+      beforeRoutineCreationAdmission: botServices?.beforeRoutineCreationAdmission, harnessSettings: providerSettingsStore,
       executionAdmissionFence, ...(chatSeams ? { ephemeralContext: chatSeams.ephemeralContext } : {}),
       ...(chatDriveContext.service ? {drives:chatDriveContext.service} : {}),
       assertChatReferenceAllowed: chatDriveContext.assertChatReferenceAllowed,
@@ -1735,7 +1743,7 @@ export async function createGateway(config: GatewayConfig) {
     chatRepository, chatOrchestrator: canonicalChatOrchestrator, chatExecutionRoots: canonicalChatExecutionRoots,
     // The catalog chat admission uses, so a task's first turn picks modes its agent supports.
     chatCatalog: botServices?.adapter ? withBotProviderInstance(canonicalChatProviderCatalog) : canonicalChatProviderCatalog,
-    terminalRuntime: terminalWorkspaceRuntime, legacySessions: codingAgentSessionManager });
+    terminalRuntime: terminalWorkspaceRuntime, legacySessions: codingAgentSessionManager, assignedTasks: { ownerIds: terminalRuntimeOwnerIds, integrations: internalIntegrationBaseUrl && internalPlatformToken ? createPlatformIntegrationTransport({ baseUrl: internalIntegrationBaseUrl, machineToken: internalPlatformToken }) : integrationRoutes ? createLocalIntegrationTransport(integrationRoutes) : null } });
   if (!providerSettingsStore) throw new Error("Provider settings are unavailable");
   const githubSettingsStore = providerSettingsStore;
   const githubDeveloperSetup = registerGithubDeveloperSetup({
@@ -1766,6 +1774,7 @@ export async function createGateway(config: GatewayConfig) {
     internalBaseUrl: internalIntegrationBaseUrl, machineToken: internalPlatformToken });
   const localChatImportLifecycle = registerCollaborationChatRoutes({
     homePath, fundedCredentialProvider, browserApprovals: supervisedBrowserRuntime?.control,
+    ownerDb: kyselyInstance, harnessDiscoveryEnabled: () => publicApiGate.isEnabled("studio_v2_lifecycle"),
     app, upgradeWebSocket, canonicalChatEventStream, chatRepository, gatewayCollaboration,
     syncR2, runtimeOwnerId: terminalRuntimeOwnerId, runtimeSlot: process.env.MATRIX_RUNTIME_SLOT,
     credentialKey: toolOutputKey, runtimeOwnerIds: terminalRuntimeOwnerIds,
@@ -1785,11 +1794,11 @@ export async function createGateway(config: GatewayConfig) {
     agentRuntimeController: agentRuntimeServices.controller,
     aiProviderService,
   });
-  // Persistent collection is opt-in per computer until product review approves a general rollout (spec 651).
-  const usageHistoryEnabled = process.env.MATRIX_AI_USAGE_HISTORY === "true";
-  const usageHistory = usageHistoryEnabled && kyselyInstance && terminalRuntimeOwnerId ? startUsageHistory({db:kyselyInstance,owner:terminalRuntimeOwnerId,home:homePath}) : undefined;
+  const sources = createOwnerUsageSources({ db: kyselyInstance, owner: terminalRuntimeOwnerId, home: homePath,
+    historyEnabled: process.env.MATRIX_AI_USAGE_HISTORY === "true", funding: fundedAiRuntimeConfig });
+  const { usageHistory } = sources;
   registerSettingsRoutes({
-    app, homePath, settingsRoutes, botServices, runtimeOwnerId: terminalRuntimeOwnerId, usageHistory, usageHistoryEnabled,
+    app, homePath, settingsRoutes, botServices, runtimeOwnerId: terminalRuntimeOwnerId, ...sources,
     getStartedEnabled: process.env.MATRIX_GET_STARTED_ENABLED === "true",
     getOwnerId: (c) => getOptionalRequestPrincipal(c)?.userId ?? null,
     osViewState: osViewStateRepository ? {
@@ -1798,11 +1807,15 @@ export async function createGateway(config: GatewayConfig) {
       onChanged: (ownerId, state) => broadcastToOwner(ownerId, { type: "os-view:changed", revision: state.revision, updatedAt: state.updatedAt }),
     } : null,
   });
-  // Studio v2 workstreams mount here, one line each in server/studio-v2-startup.ts (spec 2780).
   const studioV2 = await startStudioV2({ app, upgradeWebSocket, env: process.env, homePath, kysely: kyselyInstance, chatKysely: chatRepository?.kysely ?? null, ownerKysely: ownerDatabaseServices?.kyselyInstance ?? null, ownerId: terminalRuntimeOwnerId, ownerIds: terminalRuntimeOwnerIds, browserAgentTabs: browserLab.agentTabs, handle: internalHandle, requirePrincipal: requireRequestPrincipal, optionalPrincipal: getOptionalRequestPrincipal, broadcastToOwner, watcher, osViewState: osViewStateRepository, botServices,
     admitBotContinuation: botServices && chatRepository && canonicalChatOrchestrator
       ? createBotContinuationAdmitter({ repository: chatRepository, orchestrator: canonicalChatOrchestrator })
       : undefined,
+    appAiRoutes: appAiRuntime.routeRuntime, chatAccountSwitch: canonicalChatRuntime?.accountSwitch ?? null,
+    readApiPublicKey: publicApiGate.apiPublicKey,
+    readFleetAccounts: bindFleetAccounts(terminalRuntimeOwnerId, process.env.MATRIX_RUNTIME_SLOT ?? "primary", kyselyInstance,
+      providerSettingsStore, () => publicApiGate.isEnabled("studio_v2_lifecycle")),
+    managedCredit: bindFleetCredit(fundedAiRuntimeConfig, process.env.MATRIX_RUNTIME_SLOT ?? "primary", providerSettingsStore),
     organizationPrecondition: gatewayCollaboration?.organizationPrecondition, pushAdapter, fundedCredentialProvider, terminalAgents, officeDocuments, homeMirrorReadiness, usageHistory, aiProviders: aiProviderService, captureProductEvent: captureGatewayProductEvent },
     (message, moduleId, error) => logBestEffortFailure(`${message}: ${moduleId}`, error));
   app.route("/api/hermes", createHermesRoutes({ client: hermesClient }));
@@ -1908,7 +1921,7 @@ export async function createGateway(config: GatewayConfig) {
       heartbeat.stop();
       watchdog.stop();
       proactiveHeartbeat.stop();
-      cronService.stop();
+      stopCron();
       await localChatImportLifecycle.close();
       await closeAppAiCapabilities(appAiRuntime, (error) => {
         logBestEffortFailure("App AI adapter shutdown failed", error);

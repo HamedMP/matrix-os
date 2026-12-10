@@ -1,6 +1,14 @@
 import { z } from "zod/v4";
 import { StudioComputerIdSchema } from "#studio/computer-id";
 
+/**
+ * Studio shows the platform's fixed computer labels ("Main Computer", "Preview Computer", …) in sentence case,
+ * as Figma does; a name the owner chose is shown as typed.
+ */
+export function displayComputerName(label: string): string {
+  return /^(Main|Preview|Additional|Own|This) Computer$/.test(label) ? label.replace(/ Computer$/, " computer") : label;
+}
+
 export const STUDIO_CONNECTIONS = ["connected", "reconnecting", "offline", "signed-out", "unavailable"] as const;
 export type StudioConnection = (typeof STUDIO_CONNECTIONS)[number];
 

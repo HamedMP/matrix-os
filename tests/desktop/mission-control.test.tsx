@@ -92,6 +92,26 @@ describe("MissionControl", () => {
     }
   });
 
+  // Figma L5.1: in Studio, New project is the Studio dialog (same submit path); Desktop keeps its own dialog.
+  it("in Studio, New project opens the Studio dialog instead of the Desktop one", () => {
+    HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    HTMLDialogElement.prototype.close = function () { this.open = false; };
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    useDesktopStudioGate.setState({ shell: true });
+    useStudioShell.setState({ hydrated: true, active: true });
+    useUi.setState({ createProjectOpen: true });
+    try {
+      render(<MissionControl />);
+      expect(screen.getByRole("dialog", { name: "New project" })).toBeTruthy();
+      expect(screen.getByRole("tab", { name: "From a repo" })).toBeTruthy();
+      expect(screen.queryByText("Create a project")).toBeNull();
+    } finally {
+      useUi.setState({ createProjectOpen: false });
+      useDesktopStudioGate.setState({ shell: null });
+      useStudioShell.setState({ active: false });
+    }
+  });
+
   it("uses the native desktop shell instead of permanent sidebar chrome", () => {
     render(<MissionControl />);
 

@@ -17,6 +17,7 @@ vi.mock("../../shell/src/components/terminal/TerminalPane.js", () => ({
 }));
 
 import { PaneGrid } from "../../shell/src/components/terminal/PaneGrid.js";
+import { studioHost } from "@matrix-os/ui/studio";
 
 afterEach(cleanup);
 
@@ -34,6 +35,23 @@ const chrome = {
 };
 
 describe("PaneGrid in Studio", () => {
+  // L10.2 Delete on Web asks "End X?" in the terminal's own pane: the host's overlay renders in that pane only.
+  it("renders the host's pane overlay inside the pane of that terminal", () => {
+    const paneOverlay = (sessionId: string) => (sessionId === "tws_a:tt_2" ? <div role="alertdialog" aria-label="End?" /> : null);
+    render(<StudioPaneChromeContext.Provider value={{ ...chrome, paneOverlay }}><PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" /></StudioPaneChromeContext.Provider>);
+    const card = (name: string) => screen.getByRole("group", { name }).closest(".st-pane-card") as HTMLElement;
+    expect(within(card("Terminal pane")).getByRole("alertdialog", { name: "End?" })).toBeInTheDocument();
+    expect(within(card("warm-tide pane")).queryByRole("alertdialog")).toBeNull();
+  });
+
+  // Lead (QA 746e014ef4): the header path follows the terminal's real start folder, not the pane tree's default.
+  it("shows the terminal's start folder from the host over the pane's own cwd", () => {
+    const cwdOf = (id: string | undefined) => (id === "tws_a:tt_1" ? "projects/fid-team-wt2/repo" : null);
+    render(<StudioPaneChromeContext.Provider value={{ ...chrome, cwdOf }}><PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" /></StudioPaneChromeContext.Provider>);
+    expect(screen.getByRole("group", { name: "warm-tide pane" })).toHaveTextContent("~/projects/fid-team-wt2/repo");
+    expect(screen.getByRole("group", { name: "Terminal pane" })).toHaveTextContent("/srv/app");
+  });
+
   it("gives each pane the Studio header and portals its controls into that header", () => {
     render(<StudioPaneChromeContext.Provider value={chrome}><PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" /></StudioPaneChromeContext.Provider>);
     const first = screen.getByRole("group", { name: "warm-tide pane" });
@@ -45,12 +63,25 @@ describe("PaneGrid in Studio", () => {
 
   // Herdr presence: a pane running an agent shows its mark and status in the header.
   it("shows the running agent's mark and status in the pane header", () => {
-    const presenceOf = (id: string | undefined) => (id === "tws_a:tt_1" ? { agent: "claude", status: "working" as const, activity: null } : null);
+    const presenceOf = (id: string | undefined) => (id === "tws_a:tt_1" ? { agent: "claude", status: "working" as const, activity: null } : id === "tws_a:tt_2" ? { agent: "codex", status: "needs-you" as const, kind: "permission" as const, activity: "Apply patch to src/app.ts?" } : null);
     render(<StudioPaneChromeContext.Provider value={{ ...chrome, presenceOf }}><PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" /></StudioPaneChromeContext.Provider>);
     const first = screen.getByRole("group", { name: "warm-tide pane" });
     expect(within(first).getByRole("img", { name: "Claude" })).toBeInTheDocument();
     expect(within(first).getByRole("img", { name: "Working" })).toBeInTheDocument();
-    expect(within(screen.getByRole("group", { name: "Terminal pane" })).queryByRole("img", { name: "Claude" })).toBeNull();
+    // herdr-parity 7501 blocked/permission: why it needs you leads the activity line (QA-verified on :3890).
+    expect(screen.getByRole("group", { name: "Terminal pane" })).toHaveTextContent("Needs approval · Apply patch to src/app.ts?");
+  });
+
+  // Launch item: a pane whose agent hit a usage limit offers "Choose another account" for that agent's pool.
+  it("offers Choose another account only in the pane at a usage limit, opening that harness's pool", () => {
+    const opened: unknown[] = [];
+    const unbind = studioHost.bind({ openTab: () => undefined, openSettings: (pageId, options) => opened.push([pageId, options]) });
+    const presenceOf = (id: string | undefined) => (id === "tws_a:tt_2" ? { agent: "codex", status: "needs-you" as const, kind: "limit" as const, activity: null } : { agent: "claude", status: "working" as const, activity: null });
+    render(<StudioPaneChromeContext.Provider value={{ ...chrome, presenceOf }}><PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" /></StudioPaneChromeContext.Provider>);
+    expect(within(screen.getByRole("group", { name: "warm-tide pane" })).queryByRole("button", { name: "Choose another account" })).toBeNull();
+    fireEvent.click(within(screen.getByRole("group", { name: "Terminal pane" })).getByRole("button", { name: "Choose another account" }));
+    unbind();
+    expect(opened).toEqual([["agents-providers", { pool: "codex" }]]);
   });
 
   // Herdr F2: only the focused pane starts renaming; Enter renames that pane's terminal.
@@ -87,10 +118,38 @@ describe("PaneGrid in Studio", () => {
     render(<StudioPaneChromeContext.Provider value={chrome}><PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" /></StudioPaneChromeContext.Provider>);
     fireEvent.contextMenu(screen.getAllByTestId("pane")[1]!);
     const menu = await screen.findByRole("menu", { name: "Pane" });
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Split right⌘D", "Split down⌘⇧D", "Clear scrollback⌘K", "Close pane⌘W"].map((label) => /mac/i.test(navigator.platform) ? label : label.replace("⌘⇧", "Ctrl+Shift+").replace("⌘", "Ctrl+")));
+    // Web names the keys that work there (the browser keeps ⌘W/⌘K; Ctrl+D is the shell's EOF).
+    const mac = /mac/i.test(navigator.platform);
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(mac
+      ? ["Split right⌘D", "Split down⇧⌘D", "Clear scrollback", "Close pane"]
+      : ["Split rightCtrl+Shift+D", "Split downCtrl+Alt+Shift+D", "Clear scrollback", "Close pane"]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: /Split right/ }));
     window.removeEventListener("matrix:terminal-pane-action", listener);
     expect(actions).toEqual([{ paneId: "p2", action: { type: "split", direction: "right" } }]);
+  });
+
+  // Integration lead (3b.1 on QA): split pane headers had no ×, and the hint row said "Terminal" instead of
+  // "2 panes · <focused name>".
+  it("gives split panes a × that closes that pane, and fills the hint summary", () => {
+    const actions: unknown[] = [];
+    const listener = (event: Event) => actions.push((event as CustomEvent).detail);
+    window.addEventListener("matrix:terminal-pane-action", listener);
+    const slot = document.createElement("span");
+    document.body.appendChild(slot);
+    render(<StudioPaneChromeContext.Provider value={{ ...chrome, summarySlot: slot }}><PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" /></StudioPaneChromeContext.Provider>);
+    expect(slot).toHaveTextContent("2 panes · warm-tide");
+    fireEvent.click(within(screen.getByRole("group", { name: "Terminal pane" })).getByRole("button", { name: "Close pane" }));
+    window.removeEventListener("matrix:terminal-pane-action", listener);
+    expect(actions).toEqual([{ paneId: "p2", action: { type: "close" } }]);
+    slot.remove();
+  });
+
+  // Fault (4a35b1e441): a // comment inside the JSX fragment rendered as a text banner above every terminal.
+  it("renders no stray source text in the pane grid, in or out of Studio", () => {
+    const { container, rerender } = render(<StudioPaneChromeContext.Provider value={chrome}><PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" /></StudioPaneChromeContext.Provider>);
+    expect(container.textContent).not.toMatch(/\/\/|Figma/);
+    rerender(<PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" />);
+    expect(container.textContent).not.toMatch(/\/\/|Figma/);
   });
 
   it("keeps the floating controls and no header outside Studio", () => {

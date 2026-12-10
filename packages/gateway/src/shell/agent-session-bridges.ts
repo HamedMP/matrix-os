@@ -67,14 +67,6 @@ function normalizedType(
     if (eventName === "PostToolUse" || eventName === "PostToolUseFailure") return "action-updated";
     return null;
   }
-  if (agent === "antigravity") {
-    if (eventName === "SessionStart") return "session-started";
-    if (eventName === "PreInvocation") return "turn-started";
-    if (eventName === "PreToolUse" && objectValue(payload.toolCall)?.name === "ask_question") return "attention-requested";
-    if (eventName === "Stop" && payload.terminationReason === "ERROR") return "turn-failed";
-    if (eventName === "Stop" && payload.fullyIdle === true) return "turn-completed";
-    return null;
-  }
   if (agent === "opencode") {
     if (eventName === "permission.asked") return "attention-requested";
     if (eventName === "permission.replied") return "turn-started";
@@ -173,7 +165,7 @@ function actionForEvent(
   payload: JsonObject,
   type: NormalizedAgentEvent["type"],
 ): string | undefined {
-  if (type === "attention-requested") return eventName === "PreToolUse" ? "Asked a question" : "Requested approval";
+  if (type === "attention-requested") return "Requested approval";
   if (type !== "action-updated") return undefined;
 
   const toolName = stringValue(payload.tool_name)
@@ -325,10 +317,6 @@ export async function registerAgentBridges(
         piExtensionSource(command),
       ),
     },
-    {
-      agent: "antigravity",
-      register: () => registerAgyHooks(join(options.homePath, ".gemini", "config", "hooks.json"), command),
-    },
   ];
   const results = await Promise.all(registrations.map(async ({ agent, register }) => {
     try {
@@ -344,16 +332,6 @@ export async function registerAgentBridges(
     registered: results.filter((result) => result.registered).map((result) => result.agent),
     failed: results.filter((result) => !result.registered).map((result) => result.agent),
   };
-}
-
-async function registerAgyHooks(path: string, command: string) {
-  const groups = z.record(z.string(), z.record(z.string(), z.unknown())).parse(await readJsonIfPresent(path) ?? {});
-  const handler = (name: string) => ({ type: "command", command: command + " antigravity " + name, timeout: 5 });
-  const group = {
-    ...groups["matrix-session"], SessionStart: [handler("SessionStart")], PreInvocation: [handler("PreInvocation")],
-    PreToolUse: [{ matcher: "ask_question", hooks: [handler("PreToolUse")] }], Stop: [handler("Stop")],
-  };
-  await writeOwnedBridgeFile(path, JSON.stringify({ ...groups, "matrix-session": group }, null, 2) + "\n");
 }
 
 async function registerJsonHooks(

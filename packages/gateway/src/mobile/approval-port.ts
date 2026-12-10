@@ -28,10 +28,11 @@ export interface ApprovalDecisionPort {
 }
 
 /** The decision a WS-4 `stale_approval` (or `stale_revision`) error says won, if it carries one. */
-export function staleDecisionOf(error: unknown): { stale: boolean; decision: ApprovalDecision | null; expired: boolean } {
+export function staleDecisionOf(error: unknown): { stale: boolean; decision: ApprovalDecision | null; expired: boolean; reopened: boolean } {
   const code = (error as { code?: unknown } | null)?.code;
-  if (code !== "stale_approval" && code !== "stale_revision") return { stale: false, decision: null, expired: false };
+  if (code !== "stale_approval" && code !== "stale_revision") return { stale: false, decision: null, expired: false, reopened: false };
   const approval = ((error as { detail?: { approval?: { decision?: unknown; state?: unknown } } }).detail?.approval) ?? {};
   const decision = approval.decision === "allow_once" || approval.decision === "allow_session" || approval.decision === "deny" ? approval.decision : null;
-  return { stale: true, decision, expired: approval.state === "expired" };
+  // Pending again with no decision: it was answered and undone after this push was sent.
+  return { stale: true, decision, expired: approval.state === "expired", reopened: approval.state === "pending" && decision === null };
 }

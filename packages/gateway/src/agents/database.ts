@@ -84,6 +84,7 @@ export interface AgentNodesTable {
   space_id: string | null;
   name: string;
   labels: ColumnType<unknown, string, string>;
+  pool_member_id: ColumnType<string | null, string | null | undefined, string | null>;
   harness: string | null;
   template: string | null;
   placement: string;
@@ -108,7 +109,11 @@ export interface AgentNodesTable {
 }
 
 export interface AgentSpacesTable {
+  board_request_id: ColumnType<string | null, string | undefined, never>;
+  board_spec_path: ColumnType<string | null, string | null | undefined, never>;
+  board_spec_computer_id: ColumnType<string | null, string | null | undefined, never>;
   id: string;
+  board_default: ColumnType<boolean, boolean | undefined, boolean>;
   owner_id: string;
   name: string;
   project_id: string | null;
@@ -760,6 +765,24 @@ export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 18, name: "handoff_delivery_state", up: addHandoffDeliveryState },
   { version: 19, name: "race_pick_undo_revision", up: async (trx) => {
     await sql`ALTER TABLE agent_races ADD COLUMN undo_revision integer`.execute(trx);
+  } },
+  { version: 20, name: "node_pool_member", async up(trx) {
+    await sql`ALTER TABLE agent_nodes ADD COLUMN pool_member_id text
+      CHECK (pool_member_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$')`.execute(trx);
+    await sql`CREATE INDEX agent_nodes_live_pool_member ON agent_nodes (owner_id, computer_id, pool_member_id, harness)
+      WHERE deleted_at IS NULL AND state IN ('starting', 'live')`.execute(trx);
+  } },
+  { version: 23, name: "board_default_space", up: async (trx) => {
+    await sql`ALTER TABLE agent_spaces ADD COLUMN board_default boolean NOT NULL DEFAULT false`.execute(trx);
+    await sql`CREATE UNIQUE INDEX agent_spaces_active_board_default ON agent_spaces (owner_id)
+      WHERE board_default AND archived_at IS NULL`.execute(trx);
+  } },
+  { version: 24, name: "named_board_programs", up: async (trx) => {
+    await sql`ALTER TABLE agent_spaces ADD COLUMN board_request_id uuid,
+      ADD COLUMN board_spec_path text CHECK (char_length(board_spec_path) BETWEEN 1 AND 512),
+      ADD COLUMN board_spec_computer_id text,
+      ADD CHECK ((board_spec_path IS NULL) = (board_spec_computer_id IS NULL))`.execute(trx);
+    await sql`CREATE UNIQUE INDEX agent_spaces_board_request ON agent_spaces(owner_id, board_request_id)`.execute(trx);
   } },
 ];
 

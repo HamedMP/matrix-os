@@ -2,7 +2,7 @@
 import type { ComponentProps, ReactNode } from "react";
 import { AtIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button, ChatComposerSelect, ChatSpeechInputButton, ComposerContextRow, DictationUnavailableButton, chatPermissionModeLabel, chatSpeechControlVisible } from "@matrix-os/ui";
+import { Button, ChatComposerSelect, ChatSpeechInputButton, ComposerContextRow, DictationUnavailableButton, studioPermissionModeLabel, chatSpeechControlVisible } from "@matrix-os/ui";
 import { ChatDictationMicButton, type ChatDictationController } from "@matrix-os/ui/chat/dictation";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import type { useChatProviderState } from "../chat-app-provider-setup";
@@ -40,22 +40,24 @@ export function WebStudioMicButton({ dictation, ...props }: ComponentProps<typeo
  * toolbar, and only once a runnable route is selected; bot and shared Chats pass no
  * provider state, so they show no route permission.
  */
-export function WebStudioContextRow({ providerState, projectControl, computerLabel, permissionModeRequest }: {
+export function WebStudioContextRow({ providerState, projectControl, computerLabel, computerControl, permissionModeRequest }: {
   providerState?: ReturnType<typeof useChatProviderState>;
   projectControl?: ReactNode;
   computerLabel?: string;
+  /** The Run on trigger (Figma 93.5), in place of the computer label. */
+  computerControl?: ReactNode;
   permissionModeRequest: number;
 }) {
   const runnable = providerState?.selectionAvailable ? providerState : undefined;
   const selected = runnable?.selected ?? null;
   const permissionControl = runnable && selected && selected.permissionModes.length > 1 ? (
     <ChatComposerSelect openRequest={permissionModeRequest} label="Permission mode" value={selected.permissionMode}
-      options={selected.permissionModes.map((mode) => ({ value: mode, label: chatPermissionModeLabel(mode) }))}
+      options={selected.permissionModes.map((mode) => ({ value: mode, label: studioPermissionModeLabel(mode) }))}
       menuSide="top" menuZIndex={SHELL_Z_INDEX.popover} onChange={runnable.selectPermissionMode} />
   ) : undefined;
   return (
-    <ComposerContextRow projectControl={projectControl} computerLabel={computerLabel}
-      {...(selected ? { permissionLabel: chatPermissionModeLabel(selected.permissionMode) } : {})}
+    <ComposerContextRow projectControl={projectControl} computerLabel={computerLabel} computerControl={computerControl}
+      {...(selected ? { permissionLabel: studioPermissionModeLabel(selected.permissionMode) } : {})}
       permissionControl={permissionControl} />
   );
 }

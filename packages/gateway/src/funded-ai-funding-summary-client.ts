@@ -15,7 +15,7 @@ const MAX_RESPONSE_BYTES = 16 * 1024;
 const SAFE_MESSAGE = "Matrix AI usage is temporarily unavailable";
 
 export interface FundedAiFundingSummaryReader {
-  getFundingSummary(options?: { signal?: AbortSignal }): Promise<
+  getFundingSummary(options?: { signal?: AbortSignal; includeDailyCreditSpend?: boolean }): Promise<
     Pick<FundedAiRuntimeFundingSummaryResponse, "funding" | "policy"> & {
       chatAvailability?: FundedAiChatAvailability;
       upstreamPreference?: FundedAiUpstreamPreferenceView;
@@ -120,6 +120,7 @@ export function createFundedAiFundingSummaryClient(
             "content-type": "application/json",
             accept: "application/json",
             ...phaseHeaders,
+            ...(options.includeDailyCreditSpend ? { "x-matrix-daily-credit-spend": "1" } : {}),
           },
           body,
         });

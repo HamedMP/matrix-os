@@ -83,13 +83,29 @@ function InsightsRow({ insights, busy, onReport, onSkip }: { insights: ImportRun
 }
 
 /** Figma 87.7: overall progress with checkpoints, one row per kind, per-row Undo / Detach. */
-export function ImportProgressView({ run, busy, onUndo, onControl, onBackground, onReport }: {
+/** After a cancel, or a failure that imported nothing, the page still has a way on (UI re-review N1). */
+function NextStep({ run, busy, onStartAgain, onRetry }: { run: ImportRun; busy: boolean; onStartAgain: () => void; onRetry: () => void }) {
+  const stopped = run.status === "cancelled" || (run.status === "failed" && run.counts.imported === 0);
+  if (!stopped) return null;
+  return (
+    <>
+      {run.status === "failed" ? <Button tone="studio" size="sm" disabled={busy} onClick={onRetry}>Retry</Button> : null}
+      <Button tone="studio" variant={run.status === "failed" ? "secondary" : "primary"} size="sm" disabled={busy} onClick={onStartAgain}>Start again</Button>
+    </>
+  );
+}
+
+export function ImportProgressView({ run, busy, onUndo, onControl, onBackground, onReport, onStartAgain, onRetry }: {
   run: ImportRun;
   busy: boolean;
   onUndo: (itemIds: string[]) => void;
   onControl: (action: "pause" | "resume" | "cancel" | "skip_insights") => void;
   onBackground?: () => void;
   onReport: () => void;
+  /** Back to detect, to pick tools again. */
+  onStartAgain: () => void;
+  /** Plan the same import again (a new preview of the same sources). */
+  onRetry: () => void;
 }) {
   const [details, setDetails] = useState(false);
   const active = run.status === "running" || run.status === "paused";
@@ -118,7 +134,8 @@ export function ImportProgressView({ run, busy, onUndo, onControl, onBackground,
         <span className="cx-spacer" />
         {active ? <Button tone="studio" variant="secondary" size="sm" disabled={busy} onClick={() => onControl("cancel")}>Cancel</Button> : null}
         {active && onBackground ? <Button tone="studio" variant="secondary" size="sm" onClick={onBackground}>Background</Button> : null}
-        {!active ? <Button tone="studio" size="sm" onClick={onReport}>Welcome report</Button> : null}
+        {!active && run.counts.imported > 0 ? <Button tone="studio" size="sm" onClick={onReport}>Welcome report</Button> : null}
+        <NextStep run={run} busy={busy} onStartAgain={onStartAgain} onRetry={onRetry} />
         <DetailsToggle open={details} onToggle={() => setDetails((value) => !value)} />
       </div>
     </>

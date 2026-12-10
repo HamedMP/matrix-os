@@ -7,6 +7,24 @@
 @import "../files/files.css";
 @import "../browser-app/browser-app.css";
 
+/*
+ * Shared shadcn components rendered inside Studio (Settings Budgets, Rabbits…) take Studio's surfaces: Figma's
+ * cards are white raised surfaces with Studio borders, not the Matrix theme's grey --card. Same on Web and
+ * Electron, Light and Dark (the --studio-* values follow data-studio-theme). Only while a Studio view is shown,
+ * so Desktop and Canvas keep the Matrix theme.
+ */
+[data-studio-v2][data-studio-active] {
+  --card: var(--studio-surface-raised);
+  --popover: var(--studio-surface-raised);
+  --card-foreground: var(--studio-text-primary);
+  --popover-foreground: var(--studio-text-primary);
+  --border: var(--studio-border-default);
+  --input: var(--studio-border-default);
+  --muted: var(--studio-surface-sunken);
+  --muted-foreground: var(--studio-text-muted);
+  --ring: var(--studio-ring);
+}
+
 .st-root {
   font: var(--studio-text-body);
   letter-spacing: var(--studio-text-body-tracking);
@@ -156,6 +174,27 @@
 .st-sidebar-search input::placeholder { color: var(--studio-text-muted); }
 .st-sidebar-search:focus-within { background: var(--studio-surface-base); box-shadow: inset 0 0 0 1px var(--studio-focus-color); }
 
+/* Checkbox (Studio tone of the shared radix Checkbox): 14 px, tick on the primary fill. */
+.st-checkbox {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 14px; height: 14px; padding: 0; cursor: pointer;
+  border: 1px solid var(--studio-border-strong); border-radius: 3px; background: var(--studio-surface-base); color: var(--studio-action-primary-fg);
+}
+.st-checkbox[data-state="checked"] { border-color: var(--studio-action-primary); background: var(--studio-action-primary); }
+.st-checkbox:disabled { cursor: default; }
+.st-checkbox:focus-visible { outline: var(--studio-focus-outline); outline-offset: var(--studio-focus-offset); }
+.st-checkbox-indicator { display: flex; }
+.st-checkbox-indicator svg { width: 10px; height: 10px; }
+
+/* Radio (Studio tone of the shared radix RadioGroup): 14 px ring, a primary dot when chosen. */
+.st-radio {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 14px; height: 14px; padding: 0; cursor: pointer;
+  border: 1px solid var(--studio-border-strong); border-radius: 999px; background: var(--studio-surface-base);
+}
+.st-radio[data-state="checked"] { border-color: var(--studio-action-primary); }
+.st-radio:disabled { cursor: default; opacity: 0.5; }
+.st-radio:focus-visible { outline: var(--studio-focus-outline); outline-offset: var(--studio-focus-offset); }
+.st-radio-indicator { display: block; width: 6px; height: 6px; border-radius: 999px; background: var(--studio-action-primary); }
+
 /* Switch `3030:199` */
 .st-switch {
   position: relative; width: 28px; height: 16px; border-radius: var(--studio-radius-full); border: 0; padding: 2px; cursor: pointer;
@@ -168,24 +207,31 @@
 }
 .st-switch[aria-checked="true"]::after { transform: translateX(12px); }
 
-/* Info tip `3386:236729` (icon, hover, disclosure) */
-.st-info-tip {
-  display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0; border: 0;
-  border-radius: var(--studio-radius-full); background: none; color: var(--studio-text-muted); cursor: help; flex: none;
+/* Info tip `3386:236729` (icon, hover, disclosure): (i) trigger, portaled detail bubble, "Details ▸" disclosure */
+.st-infotip { display: inline-flex; vertical-align: middle; flex: none; }
+.st-infotip-trigger {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0;
+  border: 0; border-radius: var(--studio-radius-full); background: none; color: var(--studio-text-muted); cursor: help;
 }
-.st-info-tip svg { width: 14px; height: 14px; }
-.st-info-tip:hover { color: var(--studio-text-primary); }
-.st-info-tip:focus-visible, .st-info-disclosure-toggle:focus-visible { outline: var(--studio-focus-outline); outline-offset: var(--studio-focus-offset); }
-.st-info-tip-content {
-  max-width: 280px; padding: 6px 10px; border-radius: var(--studio-radius-sm); background: var(--studio-surface-raised);
-  border: 1px solid var(--studio-border-strong); box-shadow: var(--studio-shadow-float); z-index: 1100;
-  font: var(--studio-text-caption); line-height: 15px; color: var(--studio-text-primary);
+/* The icon is 16 px in Figma; the hit area is 24 px (WCAG 2.5.8). */
+.st-infotip-trigger::before { content: ""; position: absolute; inset: -4px; }
+.st-infotip-trigger svg { width: 14px; height: 14px; }
+.st-infotip-trigger:hover, .st-infotip-trigger:focus-visible { color: var(--studio-text-primary); }
+.st-infotip-trigger:focus-visible, .st-disclosure-trigger:focus-visible { outline: var(--studio-focus-outline); outline-offset: var(--studio-focus-offset); }
+/* Portaled to the body; above Studio menus and dialogs (1000), below toasts (1100) in shell.css. */
+.st-infotip-bubble {
+  position: fixed; z-index: 1050; padding: 6px 10px; border: 1px solid var(--studio-border-strong); border-radius: var(--studio-radius-sm);
+  background: var(--studio-surface-raised); color: var(--studio-text-primary); font: var(--studio-text-small);
+  box-shadow: var(--studio-shadow-float); white-space: normal; width: max-content; max-width: 260px;
 }
-.st-info-disclosure-toggle {
-  padding: 0; border: 0; background: none; cursor: pointer; font: var(--studio-text-caption-medium); color: var(--studio-text-muted);
+.st-infotip-bubble[hidden] { display: none; }
+.st-disclosure-trigger {
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 0; border: 0; background: none; color: var(--studio-text-muted); font: var(--studio-text-caption-medium); cursor: pointer;
 }
-.st-info-disclosure-toggle:hover { color: var(--studio-text-primary); }
-.st-info-disclosure-body { margin-top: 4px; font: var(--studio-text-caption); color: var(--studio-text-muted); }
+.st-disclosure-trigger svg { width: 12px; height: 12px; }
+.st-disclosure-trigger:hover { color: var(--studio-text-primary); }
+.st-disclosure-body { margin-top: 6px; color: var(--studio-text-muted); font: var(--studio-text-small); }
 .st-switch:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* Select `3030:209` (Studio tone of the shared Select trigger) */
@@ -223,6 +269,14 @@
 .st-agent-mark[data-agent="hermes"] { background: #0e7490; color: var(--studio-brand-on-accent); }
 .st-agent-mark[data-agent="matrix"] { background: var(--studio-brand-accent); color: var(--studio-brand-on-accent); }
 .st-agent-mark[data-agent="antigravity"] { background: #fff; }
+/* Dark: pi and OpenCode sit on a dark tile with a hairline, not a white square. */
+[data-studio-theme="dark"] .st-agent-mark[data-agent="pi"],
+[data-studio-theme="dark"] .st-agent-mark[data-agent="opencode"] { background: var(--studio-surface-raised); border: 1px solid var(--studio-border-strong, var(--studio-border-default)); }
+/* Appearance = System drops the attribute; tokens.css applies Dark through the media query, so the marks follow it. */
+@media (prefers-color-scheme: dark) {
+  [data-studio-v2]:not([data-studio-theme="light"]) .st-agent-mark[data-agent="pi"],
+  [data-studio-v2]:not([data-studio-theme="light"]) .st-agent-mark[data-agent="opencode"] { background: var(--studio-surface-raised); border: 1px solid var(--studio-border-strong, var(--studio-border-default)); }
+}
 
 /* Machine chip `3031:674` */
 .st-machine-chip {
@@ -247,11 +301,14 @@
 [data-color="fuchsia"], [data-accent="fuchsia"] { --st-computer-accent: var(--studio-computer-fuchsia); --st-computer-tint: var(--studio-computer-tint-fuchsia); }
 [data-color="slate"], [data-accent="slate"] { --st-computer-accent: var(--studio-computer-slate); --st-computer-tint: var(--studio-computer-tint-slate); }
 .st-computer-mark {
-  display: inline-flex; align-items: center; justify-content: center; flex: none; line-height: 1; border-radius: 4px;
-  background: var(--st-computer-tint); border: 1px solid color-mix(in srgb, var(--st-computer-accent) 45%, transparent);
+  display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; overflow: hidden;
+  line-height: normal; border-radius: 4px; color: var(--st-computer-accent);
+  background: var(--st-computer-tint); border: 1px solid var(--st-computer-accent);
 }
-.st-computer-mark[data-size="sm"] { width: 16px; height: 16px; font-size: 10px; }
-.st-computer-mark[data-size="lg"] { width: 28px; height: 28px; font-size: 16px; border-radius: 7px; }
+.st-computer-mark[data-size="sm"] { width: 16px; height: 16px; font-size: 11px; }
+.st-computer-mark[data-size="lg"] { width: 28px; height: 28px; font-size: 17px; border-radius: 7px; }
+/* Figma Studio/Computer row: an offline computer's mark is dimmed */
+[data-dim="true"] > .st-computer-mark { opacity: 0.5; }
 .st-tab[data-selected="true"][data-accent] { box-shadow: inset 0 -2px 0 var(--st-computer-accent); }
 /* Status bar · computers `3432:237192`: overlapping marks, then "N computers" */
 .st-mark-stack-row { display: inline-flex; align-items: center; gap: 6px; }
@@ -306,3 +363,11 @@ dialog.st-dialog-host::backdrop { background: var(--studio-overlay-scrim); }
 .st-gallery-board h3 { margin: 0; font: var(--studio-text-heading); }
 .st-gallery-board p { margin: 0; font: var(--studio-text-small); color: var(--studio-text-muted); }
 .st-gallery-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* Right panel strip (Figma 3b.14 icon row; 83.7's count as a badge), with the collapse button at the far right. */
+.st-page-tab-count { margin-left: 4px; font: var(--studio-text-caption-medium); color: inherit; font-variant-numeric: tabular-nums; }
+.st-page-tabs[data-variant="icon"] { gap: 4px; border-bottom: 0; min-width: 0; overflow: hidden; }
+.st-page-tabs[data-variant="icon"] .st-page-tab { border-bottom: 0; }
+.st-page-tabs[data-variant="icon"] .st-page-tab:has(.st-page-tab-count) { width: auto; padding: 0 6px; }
+.st-page-tabs[data-variant="icon"] .st-page-tab-count { margin-left: 2px; }
+.st-right-panel-tabs .st-right-panel-close { margin-left: auto; }

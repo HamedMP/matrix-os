@@ -11,26 +11,7 @@ import type { MissionServices } from "./operations.js";
 const MAX_BODY = 16 * 1024;
 
 /** Every act a person must make: it starts work elsewhere, spends money, deletes files or approves a prompt. */
-const planApproval = z.strictObject({
-  goalId: MissionId, revision: z.number().int().nonnegative(), tokenCap: z.number().int().min(0).max(1_000_000_000),
-  costMinor: z.number().int().min(0).max(1_000_000_000),
-});
-
-function conductor(s: MissionServices) {
-  if (!s.conductor) throw new AgentsError("unavailable");
-  return s.conductor;
-}
-
 const HUMAN_ACTS = {
-  "goals/approve-plan": {
-    schema: planApproval,
-    run: (s: MissionServices, input: z.output<typeof planApproval>) =>
-      conductor(s).approve(s.ownerId, input.goalId, input.revision, input.tokenCap, input.costMinor),
-  },
-  "conductor/pause-all": {
-    schema: z.strictObject({ paused: z.boolean() }),
-    run: (s: MissionServices, input: { paused: boolean }) => conductor(s).pauseAll(s.ownerId, input.paused),
-  },
   "moves/start": { schema: MoveRequestSchema, run: (s: MissionServices, input: z.infer<typeof MoveRequestSchema>) => s.board.startMoves(s.ownerId, input).then((moves) => ({ moves })) },
   "rules/create": { schema: PermissionRuleCreateRequestSchema, run: (s: MissionServices, input: z.infer<typeof PermissionRuleCreateRequestSchema>) => s.rules.create(s.ownerId, input, "studio") },
   "activity/decide": {

@@ -10,5 +10,6 @@ export function DesktopAccountPool() {
   const authGeneration = useConnection((state) => state.authGeneration);
   const client = useMemo(() => api && createDesktopAccountPoolClient(api.forSession({ runtimeSlot, authGeneration })),
     [api, runtimeSlot, authGeneration]);
-  return client ? <div className="pb-6"><AccountPoolCard key={JSON.stringify([runtimeSlot, authGeneration])} client={client} /></div> : null;
+  // 5.5 switching choices are live (WS-5 4a589325ac + WS-15 9eafd9b992), still opt-in and per harness.
+  return client ? <div className="pb-6"><AccountPoolCard key={JSON.stringify([runtimeSlot, authGeneration])} client={client} midTaskSwitchAvailable /></div> : null;
 }

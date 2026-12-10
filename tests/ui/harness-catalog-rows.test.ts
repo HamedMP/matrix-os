@@ -1,0 +1,57 @@
+import { describe, expect, it, vi } from "vitest";
+import type { ProviderHarnessDiscovery } from "@matrix-os/contracts";
+import { harnessCatalogRows, setHarnessPathAndRefresh } from "../../packages/ui/src/agents-providers/harness-catalog-rows";
+import { ProviderSettingsTransportError } from "../../packages/ui/src/agents-providers/provider-settings-controller";
+
+// WS-15 93.7 contract (2798 §3.5.1, merged a95ddeddd1): Found = version · path from local discovery, extra discovered
+// harnesses get rows, statuses of known harnesses stay the 93.6 statuses. Faults: Found without the path; Cursor/ACP
+// rows dropped; a known harness's status re-derived differently from 93.6.
+const discovery = (over: Partial<ProviderHarnessDiscovery> = {}): ProviderHarnessDiscovery => ({
+  state: "ready", revision: 4, canSetPath: true,
+  harnesses: [
+    { id: "claude", displayName: "Claude Code", binary: { state: "found", version: "2.1.4", pathLabel: "~/.local/bin", source: "path" }, overrideSet: false, models: { count: 6, live: true } },
+    { id: "codex", displayName: "Codex", binary: { state: "not_found_on_path" }, overrideSet: false },
+    { id: "cursor", displayName: "Cursor", binary: { state: "found", version: null, pathLabel: "/usr/local/bin", source: "common" }, overrideSet: false },
+    { id: "acp:gemini", displayName: "Gemini (ACP)", binary: { state: "checking" }, overrideSet: false },
+  ],
+  ...over,
+});
+const routeRows = [
+  { id: "claude_default", harness: "claude" as const, name: "Claude Code", status: "Needs sign-in", expanded: false },
+  { id: "catalog:codex", harness: "codex" as const, name: "Codex", status: "Not installed", expanded: false },
+];
+
+describe("93.7 rows from harness discovery", () => {
+  it("shows version · path, keeps 93.6 statuses and adds discovered harnesses", () => {
+    const rows = harnessCatalogRows(routeRows, new Map(), discovery());
+    expect(rows.map((row) => row.name)).toEqual(["Claude Code", "Codex", "Cursor", "Gemini (ACP)"]);
+    expect(rows[0]).toMatchObject({ discovery: { state: "found", version: "2.1.4", pathLabel: "~/.local/bin" }, models: { state: "live", count: 6 }, status: "Needs sign-in" });
+    expect(rows[1]).toMatchObject({ id: "codex", discovery: { state: "not_found_on_path" }, status: "Not installed" });
+    expect(rows[2]).toMatchObject({ id: "cursor", mark: { letter: "C" }, discovery: { state: "found", pathLabel: "/usr/local/bin" }, status: "Found" });
+    expect(rows[3]).toMatchObject({ id: "acp:gemini", discovery: { state: "checking" }, status: "Checking" });
+  });
+
+  it("falls back to the snapshot when discovery is unavailable", () => {
+    const facts = new Map([["claude_default", { installState: "installed" as const, version: "2.0", modelCount: 3 }]]);
+    const rows = harnessCatalogRows(routeRows.slice(0, 1), facts, discovery({ state: "unavailable", harnesses: [] }));
+    expect(rows).toEqual([expect.objectContaining({ id: "claude_default", discovery: { state: "found", version: "2.0" }, models: { state: "live", count: 3 } })]);
+  });
+});
+
+describe("Set path", () => {
+  it("saves at the discovery revision, then refreshes", async () => {
+    const setHarnessPath = vi.fn(async () => ({ revision: 5 }));
+    const refresh = vi.fn(async () => undefined);
+    await expect(setHarnessPathAndRefresh({ setHarnessPath }, discovery(), refresh, "codex", "/opt/codex/bin/codex")).resolves.toBe(true);
+    expect(setHarnessPath).toHaveBeenCalledWith("codex", { baseRevision: 4, path: "/opt/codex/bin/codex" });
+    expect(refresh).toHaveBeenCalled();
+  });
+
+  it("refreshes after a stale revision and reports it didn't save", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const refresh = vi.fn(async () => undefined);
+    const setHarnessPath = vi.fn(async () => { throw new ProviderSettingsTransportError("revision_conflict"); });
+    await expect(setHarnessPathAndRefresh({ setHarnessPath }, discovery(), refresh, "codex", "/x")).resolves.toBe(false);
+    expect(refresh).toHaveBeenCalled();
+  });
+});

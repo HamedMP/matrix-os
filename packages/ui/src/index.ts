@@ -85,6 +85,7 @@ export {
   sessionProviderSettingsSnapshotCache,
   createProviderSettingsSnapshotCache,
 } from "./agents-providers/provider-settings-controller.js";
+export { setHarnessPathAndRefresh } from "./agents-providers/harness-catalog-rows.js";
 
 export {
   canonicalChatSubscriptionSelectionMatches,
@@ -96,7 +97,7 @@ export {
   orderCanonicalProviderInstancesForDefault,
 } from "./canonical-provider-choice.js";
 export { readProviderSettingsStream } from "./agents-providers/provider-settings-stream.js";
-export { canonicalChatProviderCatalogPath, providerSettingsSnapshotPath, providerSettingsActionsPath, providerSettingsManagedCreditPath } from "./provider-projection-paths.js";
+export { canonicalChatProviderCatalogPath, providerSettingsSnapshotPath, providerSettingsActionsPath, providerSettingsManagedCreditPath, managedCreditReadPath } from "./provider-projection-paths.js";
 export type { CanonicalProviderChoice } from "./canonical-provider-choice.js";
 export {
   applyCanonicalComposerPreference,
@@ -251,8 +252,9 @@ export {
   usePublishGettingStartedProgress,
   type GettingStartedProgress,
 } from "./getting-started-visibility.js";
+export { gettingStartedColors, type GettingStartedColors } from "./getting-started-colors.js";
 export { GettingStartedMenuSummary, GettingStartedPill } from "./getting-started-pill.js";
-export { gettingStartedNextStep, shouldShowGettingStartedPill } from "./getting-started-progress.js";
+export { gettingStartedNextStep, gettingStartedSummary, shouldShowGettingStartedPill } from "./getting-started-progress.js";
 export { dispatchTerminalPaneRequest, TerminalPaneActionsUnavailableError } from "./terminal/terminal-pane-request.js";
 
 export { createChatAgentClient, type ChatAgentClient, type ChatAgentIntegrationConnection, type ChatAgentDraftRequest, type StartAgentChat } from "./chat-agents/client.js";
@@ -364,6 +366,7 @@ export { ChatRailSection } from "./chat/ChatRailSection.js";
 export { SideChatPanel, type SideChatClient } from "./chat/SideChatPanel.js";
 export { ArchivedChatsPage, type ChatArchiveClient } from "./chat/ArchivedChatsPage.js";
 export { archivedPlaceLabel, archivedRestoredSentence, ARCHIVE_RESTORE_UNDO_MS, ARCHIVE_DELETE_HOLD_MS, type ArchivedStudioOptions } from "./chat/archive-studio.js";
+export { ARCHIVED_SOURCE_LIMIT, mergeArchivedItems, type ArchivedItem, type ArchivedKind, type ArchivedSource, type ArchivedSourceState } from "./chat/archived-items.js";
 export { ChatArchiveFeedback, ChatLifecycleToast, type ChatArchiveNotice } from "./chat/ChatArchiveFeedback.js";
 export { requestChatArchiveUndoShortcut } from "./chat-archive-shortcut.js";
 export { ChatInspectorFileRoot, ChatMessageFileLink, ChatInspectorTabs, ChatInspectorNewTab, ChatInspectorFileHeader, InspectorToolIcon, type InspectorTabItem, type InspectorTool } from "./chat/ChatInspectorTabs.js";
@@ -371,6 +374,7 @@ export { ChatInspectorResizeHandle } from "./chat/ChatInspectorTabs.js";
 export { ChatMenuActionLabel } from "./chat/ChatContextMenu.js";
 export { ChatSourceFilterMenu } from "./chat/ChatContextMenu.js";
 export { SupervisedToolApprovalBar, SupervisedToolApprovalCard } from "./chat/SupervisedToolApprovalCard.js";
+export { ChatApprovalDock, ChatApprovalDockProvider } from "./chat/chat-approval-dock.js";
 
 export { OverflowingChatTitle } from "./chat/OverflowingChatTitle.js";
 
@@ -410,12 +414,13 @@ export { ChatFollowUpEditor, useChatFollowUpDraft } from "./chat/composer/ChatFo
 export { ChatHumanMessageBubble } from "./chat/ChatHumanMessageBubble.js";
 export { ChatComposerSelect, type ChatComposerSelectOption } from "./chat/composer/ChatComposerSelect.js";
 export { ChatComposerOptionControls, ChatComposerAttachButton, type ChatComposerOptionControl } from "./chat/composer/ChatComposerOptionControls.js";
-export { chatPermissionModeLabel } from "./chat/composer/permission-mode-label.js";
-export { ChatModelPicker } from "./chat/composer/ChatModelPicker.js";
+export { chatPermissionModeLabel, studioPermissionModeLabel } from "./chat/composer/permission-mode-label.js";
+export { ChatModelPicker, type ChatModelPickerStudio } from "./chat/composer/ChatModelPicker.js";
 export { StudioModelPickerContent, type StudioModelPickerContentProps, type StudioModelPickerEffort } from "./chat/composer/StudioModelPicker.js";
 export { ChatDiffCard, chatDiffDisplayPath, type ChatDiffCardProps } from "./chat/ChatDiffCard.js";
 export { ChatPlanCard, type ChatPlanCardProps } from "./chat/ChatPlanCard.js";
 export { ChatRunOnMenu, type ChatRunOnMenuProps, type ChatRunOnComputer, type ChatRunOnHarness, type ChatRunOnLoginState } from "./chat/composer/ChatRunOnMenu.js";
+export { ChatSteerQueueSwitch, type ChatSteerQueueSwitchProps, type ChatFollowUpMode } from "./chat/composer/ChatSteerQueueSwitch.js";
 export { ChatProjectContextPicker, type ChatProjectListStatus, type ChatProjectOption } from "./chat/composer/ChatProjectContextPicker.js";
 export { QueuedTurnsPanel, type QueuedTurnAction } from "./chat/composer/QueuedTurnsPanel.js";
 export { ChatSpeechInputButton, ChatSpeechQuotaStatus, chatSpeechControlVisible, DictationUnavailableButton } from "./speech/ChatSpeechInputButton.js";
@@ -460,3 +465,4 @@ export { NotificationSettingsPanel } from "./notifications/NotificationSettingsP
 export * from "./chat/ws5-index.js";
 export * from "./memory/index.js";
 export * from "./source-control/index.js";
+export * from "./studio-ports/index.js";

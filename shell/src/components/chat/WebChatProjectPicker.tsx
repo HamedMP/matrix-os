@@ -15,7 +15,8 @@ function projectContext(projectId: string | undefined, projects: WebProjectsStat
   const repository = project ? repositoryLabel(project) : null;
   return {
     projectId,
-    projectName: project?.name ?? projectId,
+    // Never the raw id (proj_…): a generic label until the list has the name, or once it lost the project.
+    projectName: project?.name ?? "Project",
     projectKind: project?.kind ?? "scratch",
     ...(repository ? { repositoryLabel: repository } : {}),
     status: project || projects.loading ? "ready" : "unavailable",

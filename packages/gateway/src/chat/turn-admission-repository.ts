@@ -179,6 +179,10 @@ async function admitOwnedChatTurn(deps: TurnAdmissionDependencies, ownerInput: C
         context_snapshot: run.context ? jsonb(run.context) : null,
         request_hash: input.requestHash ?? run.context?.requestHash ?? chatContextRequestHash({ ...run, parts: chatMessageContentParts(message.parts) }),
         capability_snapshot: jsonb(run.capabilitySnapshot),
+        // Read under the Chat lock: a later project move never rewrites where this run executed.
+        account_ref: input.runSnapshot?.accountRef ?? null,
+        project_id: current.project_id ?? null,
+        runtime_slot: input.runSnapshot?.runtimeSlot ?? null,
         created_at: run.createdAt,
         updated_at: run.updatedAt,
       }).execute();

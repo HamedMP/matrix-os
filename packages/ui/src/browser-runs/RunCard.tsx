@@ -18,9 +18,26 @@ export interface RunCardProps {
   canTakeControl?: boolean;
 }
 
+function runSiteHost(url: string | null): string | null {
+  if (!url) return null;
+  try {
+    const host = new URL(url).hostname.replace(/^www\./i, "");
+    return host || null;
+  } catch (error: unknown) {
+    if (error instanceof TypeError) return null;
+    throw error;
+  }
+}
+
 function cardTitle(run: BrowserRun): string {
   if (run.state === "first_use") return "Allow browser access?";
-  return run.title;
+  const host = runSiteHost(run.url);
+  if (!host) return run.title;
+  if (run.state === "done" || run.state === "failed" || run.state === "stopped" || run.state === "expired") {
+    return `Browsed ${host}`;
+  }
+  if (run.state === "queued") return `Waiting to browse ${host}`;
+  return `Browsing ${host}`;
 }
 
 function cardWhere(run: BrowserRun): string {

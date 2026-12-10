@@ -10,6 +10,7 @@ import {
   type NoAccountsChoiceId,
 } from "@matrix-os/contracts/ai-accounts";
 import { lifecycleFlagOn, type FlagReader } from "../lifecycle/gate.js";
+import { isPassiveTerminalLimit, passiveTerminalEvent, TERMINAL_SESSION_PATTERN } from "./passive-terminal-limit.js";
 
 /**
  * Every pool account is out (spec 2792 LC-19, E5, Figma 5.6b). One prompt row
@@ -27,6 +28,8 @@ const SWEEP_BATCH = 32;
 
 /** WS-4's session control (interface gap, decision D20): continue a paused session. */
 export interface SessionControlPort {
+  /** Launch a fresh run once for the verified offer. The source remains paused. */
+  resumeOnAccount?(request: import("@matrix-os/contracts/ai-accounts").AccountResumeRequest): Promise<boolean>;
   continueSession(sessionRef: string, reason: "account_reset" | "handoff" | "credit"): Promise<boolean>;
 }
 
@@ -36,6 +39,13 @@ interface PromptRow {
 }
 
 const iso = (value: Date | string | null) => (value === null ? null : new Date(value).toISOString());
+
+// Old gateways could turn a screen observation into a prompt, even without a verified source account or model.
+const switchEventForPrompt = sql`SELECT 1 FROM ai_account_switch_events e
+  WHERE e.id = ai_account_exhausted_prompts.event_id AND e.session_ref = ai_account_exhausted_prompts.session_ref`;
+const unverifiedTerminalPrompt = sql<boolean>`ai_account_exhausted_prompts.session_ref LIKE ${TERMINAL_SESSION_PATTERN}
+  AND NOT EXISTS (${switchEventForPrompt} AND NOT (${passiveTerminalEvent}))`;
+const eligiblePrompt = sql<boolean>`NOT (${unverifiedTerminalPrompt})`;
 
 export class ExhaustedPromptRepository {
   constructor(readonly db: Kysely<any>) {}
@@ -57,28 +67,32 @@ export class ExhaustedPromptRepository {
 
   /** Opens the session's prompt once; later exhaustions of the same session return false. */
   async open(event: AccountSwitchEvent): Promise<boolean> {
+    if (isPassiveTerminalLimit(event.sessionRef, event.fromMemberId, event.model)) return false;
     const inserted = await sql<{ session_ref: string }>`
       INSERT INTO ai_account_exhausted_prompts (session_ref, event_id, harness, resets_at, created_at)
       VALUES (${event.sessionRef}, ${event.id}, ${event.harness}, ${event.resetsAt}, ${event.decidedAt})
-      ON CONFLICT DO NOTHING
+      ON CONFLICT (session_ref) DO UPDATE SET event_id = EXCLUDED.event_id, harness = EXCLUDED.harness,
+        resets_at = EXCLUDED.resets_at, created_at = EXCLUDED.created_at, choice = NULL, chosen_at = NULL, resumed_at = NULL
+      WHERE EXISTS (${switchEventForPrompt} AND (${passiveTerminalEvent}))
       RETURNING session_ref`.execute(this.db);
     return inserted.rows.length === 1;
   }
 
   async pending(limit = 20): Promise<Array<{ eventId: string; sessionRef: string; harness: string; resetsAt: string | null; createdAt: string }>> {
     const rows = await this.db.selectFrom("ai_account_exhausted_prompts").selectAll()
-      .where("choice", "is", null).orderBy("created_at", "desc").limit(limit).execute() as PromptRow[];
+      .where("choice", "is", null).where(eligiblePrompt).orderBy("created_at", "desc").limit(limit).execute() as PromptRow[];
     return rows.map((row) => ({ eventId: row.event_id, sessionRef: row.session_ref, harness: row.harness, resetsAt: iso(row.resets_at), createdAt: iso(row.created_at)! }));
   }
 
   async get(eventId: string): Promise<PromptRow | null> {
-    return (await this.db.selectFrom("ai_account_exhausted_prompts").selectAll().where("event_id", "=", eventId).executeTakeFirst() as PromptRow | undefined) ?? null;
+    return (await this.db.selectFrom("ai_account_exhausted_prompts").selectAll().where("event_id", "=", eventId)
+      .where(eligiblePrompt).executeTakeFirst() as PromptRow | undefined) ?? null;
   }
 
   /** The first answer wins; a second returns null. */
   async choose(eventId: string, choice: NoAccountsChoiceId, at: Date): Promise<{ sessionRef: string } | null> {
     const row = await this.db.updateTable("ai_account_exhausted_prompts").set({ choice, chosen_at: at })
-      .where("event_id", "=", eventId).where("choice", "is", null)
+      .where("event_id", "=", eventId).where("choice", "is", null).where(eligiblePrompt)
       .returning("session_ref").executeTakeFirst() as { session_ref: string } | undefined;
     return row ? { sessionRef: row.session_ref } : null;
   }
@@ -86,7 +100,7 @@ export class ExhaustedPromptRepository {
   async due(now: Date, limit = SWEEP_BATCH): Promise<string[]> {
     const rows = await this.db.selectFrom("ai_account_exhausted_prompts").select("session_ref")
       .where("choice", "=", "wait").where("resumed_at", "is", null).where("resets_at", "<=", now)
-      .orderBy("resets_at").limit(limit).execute() as Array<{ session_ref: string }>;
+      .where(eligiblePrompt).orderBy("resets_at").limit(limit).execute() as Array<{ session_ref: string }>;
     return rows.map((row) => row.session_ref);
   }
 

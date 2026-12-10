@@ -2,7 +2,7 @@
 
 import { ConversationSubagentActivity } from "@matrix-os/ui";
 import type { ChatMessage } from "@/lib/chat";
-import { WorkSteps, workStepVerb, type WorkStep } from "@matrix-os/ui/studio";
+import { WorkSteps, formatStepDuration, workStepVerb, type WorkStep } from "@matrix-os/ui/studio";
 
 function toolContext(msg: ChatMessage): string | undefined {
   if (msg.toolDisplay?.preview) return msg.toolDisplay.preview;
@@ -63,7 +63,8 @@ function toolStep(tool: ChatMessage): WorkStep {
   const display = tool.toolDisplay;
   const { verb, icon } = workStepVerb(display?.label ?? tool.tool ?? "Tool", display?.kind);
   const state = display?.state ?? (tool.content.startsWith("Using ") ? "running" : "completed");
-  return { id: tool.id, verb, icon, state, detail: toolContext(tool), output: display?.detail };
+  const duration = formatStepDuration(display?.startedAt, display?.endedAt);
+  return { id: tool.id, verb, icon, state, detail: toolContext(tool), output: display?.detail, ...(duration ? { meta: duration } : {}) };
 }
 
 /** Figma 3b.3 / 4.2: "Working for 48s · 4 steps" with one 26 px row per tool call. */

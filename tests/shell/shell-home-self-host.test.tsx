@@ -11,6 +11,7 @@ const clerk = vi.hoisted(() => ({
   useAuth: vi.fn(() => {
     throw new Error("Clerk useAuth should not run in self-host mode");
   }),
+  useClerk: vi.fn().mockReturnValue({ user: null, session: null }),
   useUser: vi.fn(() => ({ user: null })),
 }));
 
@@ -21,7 +22,7 @@ const commands = vi.hoisted(() => ({
   unregister: vi.fn(),
 }));
 
-vi.mock("@clerk/nextjs", () => ({ useAuth: clerk.useAuth, useUser: clerk.useUser }));
+vi.mock("@clerk/nextjs", () => clerk);
 vi.mock("@/hooks/useMobileViewport", () => ({ useMobileViewport: () => false }));
 vi.mock("@/hooks/useTheme", () => ({ useTheme: vi.fn() }));
 vi.mock("@/hooks/useDesktopConfig", () => ({ useDesktopConfig: vi.fn() }));
@@ -54,6 +55,7 @@ describe("ShellHome self-host mode", () => {
   beforeEach(() => {
     process.env.MATRIX_SELF_HOSTED = "1";
     clerk.useAuth.mockClear();
+    clerk.useClerk.mockClear();
     clerk.useUser.mockClear();
     canonical.useCanonicalChatState.mockClear();
     commands.register.mockClear();
@@ -70,6 +72,7 @@ describe("ShellHome self-host mode", () => {
     expect(() => render(<ShellHome />)).not.toThrow();
     expect(screen.getByTestId("desktop")).toBeTruthy();
     expect(clerk.useAuth).not.toHaveBeenCalled();
+    expect(clerk.useClerk).not.toHaveBeenCalled();
   });
 
   it("keeps collaboration routing in the standalone shell", () => {
@@ -84,6 +87,7 @@ describe("ShellHome self-host mode", () => {
     render(<ShellHome />);
     expect(screen.getByTestId("desktop")).toBeTruthy();
     expect(clerk.useAuth).toHaveBeenCalled();
+    expect(clerk.useClerk).toHaveBeenCalled();
   });
   it("isolates Chat navigation by the gateway's effective runtime route", () => {
     delete process.env.MATRIX_SELF_HOSTED;

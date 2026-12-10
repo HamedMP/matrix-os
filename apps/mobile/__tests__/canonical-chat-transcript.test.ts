@@ -254,6 +254,13 @@ describe("turns that did not finish", () => {
     expect(notice?.notice?.retryTurnId).toBeUndefined();
   });
 
+  it("marks a turn Matrix AI refused for credit and keeps the message it was sent with (M5.10)", () => {
+    const refused = { code: "insufficient_credit", safeMessage: "Matrix AI credit is used up.", retryable: false };
+    expect(noticeOf(failedChat({ error: refused }))?.notice).toEqual({ tone: "failed", creditOut: "insufficient_credit", inputText: "Second" });
+    const budget = { code: "budget_exceeded", safeMessage: "Monthly AI budget reached.", retryable: false };
+    expect(noticeOf(failedChat({ error: budget }))?.notice).toMatchObject({ creditOut: "budget_exceeded" });
+  });
+
   it("says a stopped turn stopped, with nothing to retry", () => {
     expect(noticeOf(failedChat({ status: "aborted", error: null }))).toMatchObject({
       text: "Agent work stopped.",

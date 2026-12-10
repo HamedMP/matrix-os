@@ -2,9 +2,12 @@
 
 import {
   useGettingStartedVisibility, useGettingStartedPopoverFocus, useGetStartedAnswers, useGetStartedEnded,
-  GmailConnectionChoice, GettingStartedPill, gettingStartedNextStep, shouldShowGettingStartedPill, usePublishGettingStartedProgress,
+  GmailConnectionChoice, GettingStartedPill, gettingStartedColors, gettingStartedSummary, type GettingStartedColors, shouldShowGettingStartedPill, usePublishGettingStartedProgress,
   openGettingStartedBotChat, retryGettingStartedBots, useGettingStartedBots, gettingStartedRowAction, gettingStartedRowView, type GettingStartedRequest, type GettingStartedRowAction, type GettingStartedRowView,
 } from "@matrix-os/ui";
+import { SetupChecklist } from "@matrix-os/ui/studio";
+import { useWebFirstRun } from "../../stores/studio/web-first-run";
+import { useWebStudioShell } from "../../stores/studio/studio-shell";
 import { onboardingChecklist } from "@matrix-os/brand";
 import {
   deriveGettingStartedSnapshot,
@@ -25,7 +28,6 @@ import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import { useGettingStartedConnections } from "./use-getting-started-connections";
 
 const STATUS_TIMEOUT_MS = 10_000;
-const BRAND_COLORS = onboardingChecklist.colors;
 
 export const DESKTOP_APP_DOWNLOAD_URL = "https://matrix-os.com/desktop";
 const DESKTOP_RELEASE_REDIRECT_URL = "https://matrix-os.com/api/desktop-release";
@@ -86,8 +88,8 @@ export function resolveDesktopDownloadSuggestion(
 }
 
 /** Each row's icon, chosen in JSX so the React Compiler sees a fixed component. */
-function RowIconGlyph({ row }: { row: GettingStartedRow }) {
-  const props = { className: "size-4 shrink-0", "aria-hidden": true, style: { color: BRAND_COLORS.subtleText } } as const;
+function RowIconGlyph({ row, colors }: { row: GettingStartedRow; colors: GettingStartedColors }) {
+  const props = { className: "size-4 shrink-0", "aria-hidden": true, style: { color: colors.subtleText } } as const;
   if (row.kind === "tool") return <Plug {...props} />;
   if (row.kind === "bot") return <Bot {...props} />;
   switch (row.id) {
@@ -193,7 +195,7 @@ export async function loadWebGettingStartedSnapshot(
 }
 
 /** One checklist row: label (or its try action), optional help line, and its icon or "Try". */
-function ChecklistRow({ row, view, onActivate }: { row: GettingStartedRow; view: GettingStartedRowView; onActivate(): void }) {
+function ChecklistRow({ row, view, colors, onActivate }: { row: GettingStartedRow; view: GettingStartedRowView; colors: GettingStartedColors; onActivate(): void }) {
   return (
     <button
       type="button"
@@ -202,12 +204,12 @@ function ChecklistRow({ row, view, onActivate }: { row: GettingStartedRow; view:
       className="flex w-full items-center gap-3 px-3 py-2 text-left outline-none transition-colors hover:bg-muted/70 focus-visible:bg-muted/70"
       title={row.status === "unavailable" ? "Status is temporarily unavailable" : undefined}
     >
-      <StepIndicator step={row} />
+      <StepIndicator step={row} colors={colors} />
       <span className="min-w-0 flex-1">
         <span
           className="block truncate"
           style={{
-            color: view.struck ? BRAND_COLORS.subtleText : BRAND_COLORS.text,
+            color: view.struck ? colors.subtleText : colors.text,
             fontSize: 11,
             fontWeight: 400,
             lineHeight: "normal",
@@ -217,31 +219,31 @@ function ChecklistRow({ row, view, onActivate }: { row: GettingStartedRow; view:
           {view.label}
         </span>
         {view.detail ? (
-          <span className="mt-0.5 block truncate" style={{ color: BRAND_COLORS.subtleText, fontSize: 10 }}>{view.detail}</span>
+          <span className="mt-0.5 block truncate" style={{ color: colors.subtleText, fontSize: 10 }}>{view.detail}</span>
         ) : null}
       </span>
       {view.trailing === "icon" ? (
-        <RowIconGlyph row={row} />
+        <RowIconGlyph row={row} colors={colors} />
       ) : view.trailing === "try" ? (
-        <span className="shrink-0 rounded-full border px-2 py-0.5" style={{ borderColor: BRAND_COLORS.border, color: BRAND_COLORS.text, fontSize: 10 }}>Try</span>
+        <span className="shrink-0 rounded-full border px-2 py-0.5" style={{ borderColor: colors.border, color: colors.text, fontSize: 10 }}>Try</span>
       ) : null}
     </button>
   );
 }
 
-function StepIndicator({ step }: { step: { status: GettingStartedStepStatus } }) {
+function StepIndicator({ step, colors }: { step: { status: GettingStartedStepStatus }; colors: GettingStartedColors }) {
   const complete = step.status === "complete";
   return (
     <span
       aria-hidden="true"
       className="flex size-4 shrink-0 items-center justify-center rounded-full"
       style={{
-        background: complete ? BRAND_COLORS.completed : BRAND_COLORS.surface,
-        border: complete ? "none" : `1px solid ${BRAND_COLORS.border}`,
+        background: complete ? colors.completed : colors.surface,
+        border: complete ? "none" : `1px solid ${colors.border}`,
         opacity: step.status === "unavailable" ? 0.55 : 1,
       }}
     >
-      {complete ? <CheckIcon className="size-3" style={{ color: BRAND_COLORS.border }} /> : null}
+      {complete ? <CheckIcon className="size-3" style={{ color: colors.border }} /> : null}
     </span>
   );
 }
@@ -295,10 +297,18 @@ function GettingStartedPopoverContent({
   // Spec 635: lead with the steps that fit the owner's Get started answers.
   const getStartedAnswers = useGetStartedAnswers();
   const bots = useGettingStartedBots(webGettingStartedRequest, getStartedAnswers?.bots, refreshRequest);
-  const { rows, completedCount, total } = useMemo(
+  const guided = useMemo(
     () => gettingStartedRows(snapshot, getStartedAnswers, bots.statuses),
     [getStartedAnswers, snapshot, bots.statuses],
   );
+  const studioEnabled = useWebStudioShell((s) => s.available);
+  const colors = gettingStartedColors(studioEnabled);
+  const facts = useWebFirstRun((s) => s.facts);
+  const { rows, completedCount, total, next, subscription } = useMemo(
+    () => gettingStartedSummary(guided, studioEnabled ? facts : null),
+    [guided, studioEnabled, facts],
+  );
+  const loaded = studioEnabled || snapshot.loaded;
   // After Get started, the checklist reopens on every load until done, but only once per load.
   const getStartedEnded = useGetStartedEnded();
   const autoOpenedThisLoad = useRef(false);
@@ -353,7 +363,7 @@ function GettingStartedPopoverContent({
 
   useEffect(() => {
     if (
-      !snapshot.loaded
+      !loaded
       || blocked
       || isBlocked()
       || autoOpenSuppressed
@@ -364,7 +374,7 @@ function GettingStartedPopoverContent({
     ) return;
     autoOpenedThisLoad.current = true;
     setOpen(true);
-  }, [autoOpenKey, getStartedEnded, completedCount, total, snapshot.loaded, blocked, isBlocked, autoOpenSuppressed, isAutoOpenSuppressed, setOpen]);
+  }, [autoOpenKey, getStartedEnded, completedCount, total, loaded, blocked, isBlocked, autoOpenSuppressed, isAutoOpenSuppressed, setOpen]);
 
   useEffect(() => {
     if (!open) return;
@@ -438,7 +448,6 @@ function GettingStartedPopoverContent({
   }, [open, isBlocked, autoOpenKey]);
 
   const progress = `${(completedCount / total) * 100}%`;
-  const next = useMemo(() => gettingStartedNextStep(rows), [rows]);
   // The account menu's Getting started row opens this checklist as an explicit, focus-moving open.
   const openFromMenu = useCallback(() => {
     if (isBlocked()) return;
@@ -447,14 +456,14 @@ function GettingStartedPopoverContent({
     requestRefresh();
   }, [isBlocked, markManualOpen, requestRefresh, setOpen]);
   usePublishGettingStartedProgress(useMemo(() => (
-    snapshot.loaded ? { completed: completedCount, total, next, open: openFromMenu } : null
-  ), [completedCount, next, openFromMenu, snapshot.loaded, total]));
-  const showPill = shouldShowGettingStartedPill({ loaded: snapshot.loaded, completed: completedCount, total, open: requestedOpen });
+    loaded ? { completed: completedCount, total, next, open: openFromMenu } : null
+  ), [completedCount, next, openFromMenu, loaded, total]));
+  const showPill = shouldShowGettingStartedPill({ loaded, completed: completedCount, total, open: requestedOpen });
 
   return (
     <PopoverPrimitive.Root open={open} onOpenChange={handleRadixOpenChange}>
       {showPill ? <PopoverPrimitive.Trigger asChild>
-        <GettingStartedPill completed={completedCount} total={total} disabled={blocked}
+        <GettingStartedPill studio={studioEnabled} completed={completedCount} total={total} disabled={blocked}
           onClick={() => { if (requestedOpen) setOpen(false); }} />
       </PopoverPrimitive.Trigger> : null}
       <PopoverPrimitive.Portal>
@@ -469,34 +478,43 @@ function GettingStartedPopoverContent({
           onCloseAutoFocus={onCloseAutoFocus}
           onEscapeKeyDown={(event) => event.preventDefault()}
           onInteractOutside={(event) => event.preventDefault()}
-          className="w-[252px] overflow-hidden rounded-[12px] border outline-none"
+          className="w-[252px] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto rounded-[12px] border outline-none"
           style={{
             zIndex: SHELL_Z_INDEX.popover,
-            background: BRAND_COLORS.surface,
-            borderColor: BRAND_COLORS.border,
+            background: colors.surface,
+            borderColor: colors.border,
             boxShadow: onboardingChecklist.shadow,
-            fontFamily: onboardingChecklist.fontFamily,
+            fontFamily: studioEnabled ? "var(--studio-font-sans)" : onboardingChecklist.fontFamily,
           }}
         >
-          <div className="flex items-center justify-between whitespace-nowrap px-3 pb-3 pt-4">
-            <h2 style={{ color: BRAND_COLORS.text, fontSize: 16, fontWeight: 400, lineHeight: "normal" }}>
-              Getting started
-            </h2>
-            <span
-              data-testid="getting-started-counter"
-              style={{ color: BRAND_COLORS.subtleText, fontSize: 11, fontWeight: 500, lineHeight: "normal" }}
-            >
-              {completedCount} of {total}
-            </span>
-          </div>
-          <div className="px-3 pb-4">
-            <div className="h-1 w-full overflow-hidden rounded-[2px]" style={{ background: BRAND_COLORS.progressTrack }}>
-              <div
-                className="h-full transition-[width] duration-200"
-                style={{ width: progress, background: BRAND_COLORS.progressFill }}
-              />
+          {studioEnabled && completedCount < total ? (
+            <SetupChecklist facts={facts} shortcuts={{ "terminal-opened": "Alt+Shift+T" }}
+              actions={subscription ? { "agent-started": {
+                label: subscription.status === "complete" ? "Manage" : "Connect",
+                onClick: () => activateRow(subscription),
+              } } : undefined} />
+          ) : <>
+            <div className="flex items-center justify-between whitespace-nowrap px-3 pb-3 pt-4">
+              <h2 style={{ color: colors.text, fontSize: 16, fontWeight: 400, lineHeight: "normal" }}>
+                Getting started
+              </h2>
+              <span
+                data-testid="getting-started-counter"
+                style={{ color: colors.subtleText, fontSize: 11, fontWeight: 500, lineHeight: "normal" }}
+              >
+                {completedCount} of {total}
+              </span>
             </div>
-          </div>
+            <div className="px-3 pb-4">
+              <div className="h-1 w-full overflow-hidden rounded-[2px]" style={{ background: colors.progressTrack }}>
+                <div
+                  className="h-full transition-[width] duration-200"
+                  style={{ width: progress, background: colors.progressFill }}
+                />
+              </div>
+            </div>
+          </>}
+          {studioEnabled && <h3 className="px-3 pt-2 text-xs font-medium" style={{ color: colors.subtleText }}>More setup options</h3>}
           <div className="pb-1">
             <a
               href={downloadSuggestion.href}
@@ -504,7 +522,7 @@ function GettingStartedPopoverContent({
               rel="noopener noreferrer"
               aria-label={downloadSuggestion.label}
               className="flex w-full items-center gap-3 px-3 py-2 text-left outline-none transition-colors hover:bg-muted/70 focus-visible:bg-muted/70"
-              style={{ color: BRAND_COLORS.text, fontSize: 11 }}
+              style={{ color: colors.text, fontSize: 11 }}
             >
               <DownloadIcon className="size-4 shrink-0" aria-hidden="true" />
               <span className="min-w-0 flex-1">
@@ -512,7 +530,7 @@ function GettingStartedPopoverContent({
                 {downloadSuggestion.guidance ? (
                   <span
                     className="mt-1 block leading-snug"
-                    style={{ color: BRAND_COLORS.subtleText, fontSize: 10 }}
+                    style={{ color: colors.subtleText, fontSize: 10 }}
                   >
                     {downloadSuggestion.guidance}
                   </span>
@@ -525,13 +543,13 @@ function GettingStartedPopoverContent({
               data-testid="getting-started-app-gallery"
               onClick={() => onOpenFirstWork({ kind: "app-gallery" })}
               className="flex w-full items-center gap-3 px-3 py-2 text-left outline-none transition-colors hover:bg-muted/70 focus-visible:bg-muted/70"
-              style={{ color: BRAND_COLORS.text, fontSize: 11 }}
+              style={{ color: colors.text, fontSize: 11 }}
             >
               <Sparkles className="size-4 shrink-0" aria-hidden="true" />
               <span className="min-w-0 flex-1 truncate">{getStartedAppGalleryLabel(getStartedAnswers)} in App Gallery</span>
             </button>
             {rows.map((row) => (
-              <ChecklistRow key={row.id} row={row} view={gettingStartedRowView(row, connectingService, failedServices)} onActivate={() => activateRow(row)} />
+              <ChecklistRow key={row.id} row={row} colors={colors} view={gettingStartedRowView(row, connectingService, failedServices)} onActivate={() => activateRow(row)} />
             ))}
           </div>
         </PopoverPrimitive.Content>

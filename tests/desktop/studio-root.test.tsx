@@ -13,10 +13,14 @@ vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () =>
   const { useSurfaceChromeHost } = await import("@desktop/renderer/src/features/desktop-shell/SurfaceChrome");
   const { InStudioPaneContext } = await import("@desktop/renderer/src/features/studio/studio-pane-context");
   const { useContext } = await import("react");
+  const { useStudioPageBack } = await import("@matrix-os/ui/studio");
   function TabPane({ tab, active, settingsSection }: { tab: { title: string }; active: boolean; settingsSection?: string }) {
     // WorkTab drops its standalone Chat navigation only when a chrome host exists (D38).
     const hosted = useSurfaceChromeHost() !== null;
     const inStudio = useContext(InStudioPaneContext);
+    // A full-page surface (4.3) draws Back to app from the host's context.
+    const back = useStudioPageBack();
+    if (tab.title === "Page test" && active && back) return <button type="button" onClick={back}>Back to app</button>;
     return <div data-testid="pane" data-hosted={hosted || undefined} data-in-studio={inStudio || undefined} data-section={settingsSection}>{`${tab.title}:${active ? "active" : "bg"}`}<textarea aria-label={`${tab.title} input`} /></div>;
   }
   return { TabPane, TabErrorBoundary: ({ children }: { children: React.ReactNode }) => children };
@@ -28,6 +32,14 @@ vi.mock("@desktop/renderer/src/features/settings/SettingsView", async (importOri
       <button type="button" onClick={() => onSectionChange("appearance")}>Appearance</button>
     </nav>
   ),
+}));
+
+// WS-16 growth surfaces, recorded at the producer boundary: each registration's client options, and unregisters.
+const growth = vi.hoisted(() => ({ registered: [] as Array<{ baseUrl?: string; fetchImpl?: typeof fetch }>, unregistered: 0 }));
+vi.mock("@matrix-os/ui/growth", async (load) => ({
+  ...(await load<object>()),
+  createGatewayGrowthClient: (options: { baseUrl?: string; fetchImpl?: typeof fetch } = {}) => ({ options }),
+  registerGrowthStudioSurfaces: (client: { options: { baseUrl?: string; fetchImpl?: typeof fetch } }) => { growth.registered.push(client.options); return () => { growth.unregistered += 1; }; },
 }));
 
 import { invoke } from "@desktop/renderer/src/lib/operator";
@@ -45,16 +57,98 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
   vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => { cb(0); return 0; });
   useTabs.setState({ tabs: [], activeTabId: null });
+  useStudioTabsView.setState({ paletteOpen: false });
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe("Electron Studio root", () => {
+  // WS-16 (requests/ws16-ws3-growth-banner-host.md): growth surfaces bind to the signed-in platform host and reach the
+  // selected computer; a new owner or selected computer registers them again. Faults: the side-effect registration's
+  // same-origin client (no platform host), a previous computer's client reused after a switch.
+  it("registers growth surfaces with the platform host and selected computer, again on a switch", async () => {
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const previous = useConnection.getState();
+    growth.registered.length = 0; growth.unregistered = 0;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+    try {
+      useConnection.setState({ userId: "user_a", platformHost: "https://app.example", runtimeSlot: "primary" });
+      const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      expect(growth.registered.map((options) => options.baseUrl)).toEqual(["https://app.example"]);
+      act(() => { useConnection.setState({ runtimeSlot: "owned-7" }); });
+      expect(growth.registered).toHaveLength(2);
+      expect(growth.unregistered).toBe(1);
+      await growth.registered[1]!.fetchImpl!("https://app.example/api/growth/first-run", { method: "GET" });
+      expect(fetchSpy).toHaveBeenCalledWith("https://app.example/api/growth/first-run?runtime=owned-7", { method: "GET" });
+      act(() => { useConnection.setState({ userId: "user_b" }); });
+      expect(growth.registered).toHaveLength(3);
+      view.unmount();
+      expect(growth.unregistered).toBe(3);
+    } finally {
+      fetchSpy.mockRestore();
+      useConnection.setState({ userId: previous.userId, platformHost: previous.platformHost, runtimeSlot: previous.runtimeSlot });
+    }
+  });
+
+  // Figma 4.3/4.4 (fid-polish): Agents opened as a tab under the computer sidebar instead of a full page.
+  it("a full-page surface hides the sidebar and tab strip; Back and another rail item return to the tabs", async () => {
+    const { registerRailItem, registerStudioBuiltins, registerTabSurface, railItems, STUDIO_RAIL_ICONS, tabSurfaces } = await import("@matrix-os/ui/studio");
+    registerStudioBuiltins();
+    if (!railItems.get("page-rail")) registerRailItem({ id: "page-rail", label: "Page rail", icon: STUDIO_RAIL_ICONS.agents });
+    if (!tabSurfaces.get("builtin:__page-test__")) registerTabSurface({ id: "builtin:__page-test__", kind: "builtin", path: "__page-test__", title: "Page test", railId: "page-rail", page: true, component: () => null });
+    useTabs.getState().openTab({ kind: "terminal", title: "fix-ci", sessionName: "fix-ci" });
+    const first = useTabs.getState().activeTabId;
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    const shell = () => document.querySelector(".st-shell");
+    const railButton = (name: string) => within(screen.getByRole("navigation", { name: "Studio" })).getByRole("button", { name });
+    const openPage = () => act(() => {
+      useTabs.getState().openTab({ kind: "studio", title: "Page test", studioRef: { kind: "builtin", computerId: "local", path: "__page-test__" } });
+      activateStudioTab(useTabs.getState().activeTabId!);
+    });
+    openPage();
+    expect(screen.queryByRole("tablist", { name: "Open tabs" })).toBeNull();
+    expect(shell()).toHaveAttribute("data-sidebar", "collapsed");
+    // QA receipt (fid-polish 5a15ef5): the rail kept Studio current on the Agents page; the page's rail is current.
+    expect(railButton("Page rail")).toHaveAttribute("aria-current", "page");
+    expect(railButton("Studio")).not.toHaveAttribute("aria-current");
+    fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
+    expect(useTabs.getState().activeTabId).toBe(first);
+    expect(screen.getByRole("tablist", { name: "Open tabs" })).toBeInTheDocument();
+    expect(shell()).toHaveAttribute("data-sidebar", "open");
+    openPage();
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Studio" })).getByRole("button", { name: "Studio" }));
+    expect(useTabs.getState().activeTabId).toBe(first);
+    expect(shell()).toHaveAttribute("data-sidebar", "open");
+  });
+
   it("shows Nothing open with actions and no spinner when no tab is open", () => {
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-    expect(screen.getByRole("region", { name: /Nothing open in/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /New chat/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /New terminal/ })).toBeInTheDocument();
+    const home = screen.getByRole("region", { name: /Nothing open in/ });
+    // The sidebar's Chats header also offers New chat (Figma 3b.2); these are the empty state's own actions.
+    expect(within(home).getByRole("button", { name: /New chat/ })).toBeInTheDocument();
+    expect(within(home).getByRole("button", { name: /New terminal/ })).toBeInTheDocument();
     expect(document.querySelector("[aria-busy='true'], .animate-spin")).toBeNull();
+  });
+
+  // Integration lead (3b.9–3b.11 on e500): ⌘K in Studio opened the legacy Desktop palette ("Type a command or
+  // search…", All/Apps/Actions tabs). Studio shows its own palette: open tabs under Recent, Studio commands under Actions.
+  it("⌘K in Studio opens the Studio palette with open tabs and registered commands, and a second ⌘K closes it", async () => {
+    const { registerStudioCommand } = await import("@matrix-os/ui/studio");
+    const run = vi.fn();
+    const undo = registerStudioCommand({ id: "test.palette.cmd", title: "Open Team", group: "Go to", run });
+    try {
+      useTabs.getState().openTab({ kind: "terminal", title: "fix-ci · claude", sessionName: "tws_0123:t1" });
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      act(() => { runStudioShortcut("nav.palette"); });
+      const input = screen.getByRole("combobox", { name: "Search terminals, chats, files and actions" });
+      expect(screen.queryByPlaceholderText("Type a command or search…")).toBeNull();
+      expect(screen.getByRole("option", { name: /fix-ci · claude/ })).toBeInTheDocument();
+      fireEvent.change(input, { target: { value: "team" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(run).toHaveBeenCalledTimes(1);
+      act(() => { runStudioShortcut("nav.palette"); });
+      act(() => { runStudioShortcut("nav.palette"); });
+      expect(screen.queryByRole("combobox", { name: "Search terminals, chats, files and actions" })).toBeNull();
+    } finally { undo(); }
   });
 
   // Fault (D38): the Chat tab rendered WorkTab with no chrome host, so it showed the legacy Chat
@@ -225,7 +319,7 @@ describe("Electron Studio root", () => {
 
   it("new chat takes focus from Studio chrome, preserving text entry outside the pane", () => {
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-    const button = screen.getByRole("button", { name: "New chat" });
+    const button = within(screen.getByRole("region", { name: /Nothing open in/ })).getByRole("button", { name: "New chat" });
     button.focus();
     act(() => { runStudioShortcut("tabs.new-context"); });
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Chat input" }));
@@ -256,7 +350,9 @@ describe("Electron Studio root", () => {
     expect(useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId)?.title).toBe("a");
     act(() => { runStudioShortcut("tabs.close"); });
     expect(useTabs.getState().tabs.map((t) => t.title)).toEqual(["b"]);
-    expect(runStudioShortcut("nav.palette")).toBe(false);
+    // ⌘K is Studio's own palette now (3b.9); the legacy Desktop palette no longer takes it while Studio is shown.
+    act(() => { expect(runStudioShortcut("nav.palette")).toBe(true); });
+    expect(useStudioTabsView.getState().paletteOpen).toBe(true);
   });
 
   it("does not take Desktop shortcuts once Studio unmounts", () => {
@@ -282,18 +378,49 @@ describe("Electron Studio root", () => {
     fireEvent.keyDown(window, { code: "Digit2", ctrlKey: true, metaKey: true });
     expect(onViewChange).toHaveBeenCalledWith("canvas");
     const before = useStudioShell.getState().layout.sidebarCollapsed;
-    fireEvent.keyDown(window, { key: "b", metaKey: true });
+    // ⌘B on macOS; Ctrl+Shift+B elsewhere, where bare Ctrl+B is the shell's (t14m, Herdr).
+    const mac = /mac/i.test(navigator.platform);
+    fireEvent.keyDown(window, { key: "b", code: "KeyB", ...(mac ? { metaKey: true } : { ctrlKey: true, shiftKey: true }) });
     expect(useStudioShell.getState().layout.sidebarCollapsed).toBe(!before);
+    if (!mac) {
+      fireEvent.keyDown(window, { key: "b", code: "KeyB", ctrlKey: true });
+      expect(useStudioShell.getState().layout.sidebarCollapsed).toBe(!before);
+    }
+  });
+
+  // Hamed (13:0x): ⌘⇧N New agent session works on Electron too (Ctrl+Alt+Shift+N off macOS). A registered command's
+  // key runs from Studio's keys unless the catalog binds that id itself (brain.capture), so nothing runs twice.
+  // Faults: a registered key that does nothing on Electron; a catalog command run a second time.
+  it("a registered command's key runs on Electron; a command the catalog binds is left to the catalog", async () => {
+    const { registerStudioCommand, studioCommands } = await import("@matrix-os/ui/studio");
+    const newSession = vi.fn();
+    const capture = vi.fn();
+    const offSession = registerStudioCommand({ id: "agents.new-session", title: "New agent session", group: "Agents", shortcut: "Mod+Shift+N", run: newSession });
+    const offCapture = studioCommands.get("brain.capture") ? () => undefined : registerStudioCommand({ id: "brain.capture", title: "Capture", group: "Brain", shortcut: "Mod+Shift+C", run: capture });
+    try {
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      const mac = /mac/i.test(navigator.platform);
+      fireEvent.keyDown(window, { code: "KeyN", key: "n", ...(mac ? { metaKey: true, shiftKey: true } : { ctrlKey: true, altKey: true, shiftKey: true }) });
+      expect(newSession).toHaveBeenCalledTimes(1);
+      fireEvent.keyDown(window, { code: "KeyC", key: "c", ...(mac ? { metaKey: true, shiftKey: true } : { ctrlKey: true, altKey: true, shiftKey: true }) });
+      expect(capture).not.toHaveBeenCalled();
+    } finally {
+      offSession();
+      offCapture();
+    }
   });
 
   it("⌘⌥B opens and closes the right panel without touching the tabs", () => {
     useTabs.getState().openTab({ kind: "notes", title: "Notes" });
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     expect(screen.queryByRole("complementary", { name: "Right panel" })).toBeNull();
-    fireEvent.keyDown(window, { code: "KeyB", key: "∫", metaKey: true, altKey: true });
+    // ⌘⌥B on macOS, Ctrl+Alt+B elsewhere.
+    const mac = /mac/i.test(navigator.platform);
+    const chord = { code: "KeyB", key: "∫", altKey: true, metaKey: mac, ctrlKey: !mac };
+    fireEvent.keyDown(window, chord);
     expect(screen.getByRole("complementary", { name: "Right panel" })).toBeInTheDocument();
     expect(screen.getByTestId("pane")).toHaveTextContent("Notes:active");
-    fireEvent.keyDown(window, { code: "KeyB", key: "∫", metaKey: true, altKey: true });
+    fireEvent.keyDown(window, chord);
     expect(screen.queryByRole("complementary", { name: "Right panel" })).toBeNull();
   });
 
@@ -340,7 +467,7 @@ describe("Electron Studio root", () => {
   it("New chat opens a draft; Customize in Settings asks for Shortcuts", async () => {
     const { useUi } = await import("@desktop/renderer/src/stores/ui");
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: /New chat/ }));
+    fireEvent.click(within(screen.getByRole("region", { name: /Nothing open in/ })).getByRole("button", { name: /New chat/ }));
     const chat = useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId);
     expect(chat?.chatView).toBe("draft");
     fireEvent.keyDown(window, { key: "?" });
@@ -500,12 +627,19 @@ describe("Electron Studio root", () => {
         let pending: Promise<void> = Promise.resolve();
         act(() => { pending = openNewStudioTerminal(); });
         act(() => { activateStudioTab(first); });
+        // UI review (86f09e597b nit): the late terminal must never be the active tab, not even for one store update,
+        // or a subscriber (the shared pane-focus hook) could act on it.
+        const activeSeen: Array<string | null> = [];
+        const stop = useTabs.subscribe((state) => { activeSeen.push(state.activeTabId); });
         await act(async () => {
           finish({ name: "tws_0123:t7", subtitle: "shell 7", workspaceId: "tws_0123", tabId: "t7", revision: 1, workspaceRevision: 1, cwd: "~" });
           await pending;
         });
+        stop();
+        const terminal = useTabs.getState().tabs.find((t) => t.sessionName === "tws_0123:t7");
+        expect(terminal).toBeDefined();
+        expect(activeSeen).not.toContain(terminal!.id);
         expect(useTabs.getState().activeTabId).toBe(first);
-        expect(useTabs.getState().tabs.some((t) => t.sessionName === "tws_0123:t7")).toBe(true);
       } finally { restore(); }
     });
 
@@ -540,13 +674,33 @@ describe("Electron Studio root", () => {
       try {
         render(<DesktopStudioRoot onViewChange={vi.fn()} />);
         const newOnThisDevice = screen.queryAllByRole("button", { name: /^New in This (Mac|Computer)$/ });
+        // Hamed 2026-12-09: the "+" opens the New… menu; its New terminal starts on that row's computer.
+        const newTerminalFrom = async (plus: HTMLElement) => {
+          await act(async () => { fireEvent.pointerDown(plus, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+          await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New terminal/ })); });
+        };
         if (newOnThisDevice.length) {
-          await act(async () => { fireEvent.click(newOnThisDevice[0]!); });
+          await newTerminalFrom(newOnThisDevice[0]!);
           expect(localCalls()).toHaveLength(1);
         }
-        await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: /^New in / }).find((b) => !/This (Mac|Computer)/.test(b.getAttribute("aria-label") ?? ""))!); });
+        await newTerminalFrom(screen.getAllByRole("button", { name: /^New in / }).find((b) => !/This (Mac|Computer)/.test(b.getAttribute("aria-label") ?? ""))!);
         expect(vpsCreate).toHaveBeenCalledTimes(1);
       } finally { restore(); }
+    });
+
+    // fid-shell: New project from another computer's "+" opened on the current computer; it now preselects that row.
+    it("a computer row's New project opens New project on that row's computer", async () => {
+      const { restore } = await setup({ status: "ready", id: "t9" });
+      const { useStudioNewProjectTarget } = await import("@desktop/renderer/src/features/board/studio-new-project-target");
+      const { useUi } = await import("@desktop/renderer/src/stores/ui");
+      try {
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        const plus = screen.getAllByRole("button", { name: /^New in / }).find((b) => !/This (Mac|Computer)/.test(b.getAttribute("aria-label") ?? ""))!;
+        await act(async () => { fireEvent.pointerDown(plus, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+        await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New project/ })); });
+        expect(useUi.getState().createProjectOpen).toBe(true);
+        expect(useStudioNewProjectTarget.getState().target).toMatchObject({ id: expect.stringMatching(/^computer:/), name: plus.getAttribute("aria-label")!.slice("New in ".length) });
+      } finally { restore(); useUi.getState().setCreateProjectOpen(false); useStudioNewProjectTarget.setState({ target: null }); }
     });
 
     it("a This Mac start that fails stays on This Mac: no VPS fallback, no tab", async () => {

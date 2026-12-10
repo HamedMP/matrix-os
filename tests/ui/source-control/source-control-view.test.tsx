@@ -95,3 +95,58 @@ it("keeps Push after committing everything while the branch is ahead", async () 
   await waitFor(() => expect(push).toHaveBeenCalledTimes(1));
   await waitFor(() => expect(screen.getByLabelText("0 ahead, 0 behind")).toBeTruthy());
 });
+
+// Fault: a created PR is a dead label, or a non-GitHub / non-https URL from the port becomes a link.
+it("links a created draft PR to GitHub only when the URL is https on github.com", async () => {
+  render(<SourceControlView port={createFixtureSourceControlPort()} />);
+  await waitFor(() => expect(changes()).toHaveLength(3));
+  fireEvent.click(screen.getByRole("button", { name: "Create draft PR" }));
+  const link = await screen.findByRole("link", { name: "Open #1 on GitHub" });
+  expect(link.getAttribute("href")).toMatch(/^https:\/\/github\.com\//);
+  expect(link.getAttribute("target")).toBe("_blank");
+  expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+  expect(screen.getByText("Draft")).toBeTruthy();
+});
+
+it("shows an unsafe PR URL as text only", async () => {
+  const status = { ...SOURCE_CONTROL_FIXTURE_STATUS, pullRequest: { number: 7, title: "fix-ci", url: "javascript:alert(1)", draft: false } };
+  render(<SourceControlView port={createFixtureSourceControlPort({ status })} />);
+  await waitFor(() => expect(changes()).toHaveLength(3));
+  expect(screen.getByText("#7 fix-ci")).toBeTruthy();
+  expect(screen.queryByRole("link")).toBeNull();
+  expect(screen.queryByText("Draft")).toBeNull();
+});
+
+// Fault: the Source control tab's failed load is a dead end with an empty sidebar.
+it("offers Try again in the Source control tab after a failed load", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const healthy = createFixtureSourceControlPort();
+  let fail = true;
+  const port = { ...healthy, getStatus: () => (fail ? Promise.reject(new Error("offline")) : healthy.getStatus()) };
+  render(<SourceControlView port={port} />);
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  fail = false;
+  fireEvent.click(retry);
+  await waitFor(() => expect(changes()).toHaveLength(3));
+});
+
+// Fault (QA 74ef1ae420 receipt): the Source control tab offered Push for a repo with no remote.
+it("hides Push in the Source control tab when the repo can't push", async () => {
+  const base = createFixtureSourceControlPort();
+  const status = await base.getStatus();
+  render(<SourceControlView port={{ ...base, getStatus: async () => ({ ...status, sync: { push: false, pull: false } }) }} />);
+  await screen.findAllByText(/reconnect/);
+  expect(screen.queryByRole("button", { name: "Push" })).toBeNull();
+});
+
+// Fault: "Create draft PR" shows for a project that can't open one (not on GitHub, no remote).
+it("offers Create draft PR only when a PR can be opened", async () => {
+  const base = createFixtureSourceControlPort();
+  const status = await base.getStatus();
+  const { unmount } = render(<SourceControlView port={{ ...base, getStatus: async () => ({ ...status, pullRequest: null, sync: { push: true, pull: true, pullRequest: false } }) }} />);
+  await screen.findAllByText(/reconnect/);
+  expect(screen.queryByRole("button", { name: /Create draft PR/ })).toBeNull();
+  unmount();
+  render(<SourceControlView port={{ ...base, getStatus: async () => ({ ...status, pullRequest: null, sync: { push: true, pull: true, pullRequest: true } }) }} />);
+  expect(await screen.findByRole("button", { name: /Create draft PR/ })).toBeTruthy();
+});

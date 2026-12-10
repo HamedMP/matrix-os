@@ -1,4 +1,3 @@
-import { migrateReports } from "./reports.js";
 /**
  * Owner Postgres schema for swarm mission control (spec 2782 mission-control.md, block-model.md,
  * capacity-and-job-computers.md). Its own migration ledger (`mission_schema_migrations`) so it lands
@@ -6,7 +5,6 @@ import { migrateReports } from "./reports.js";
  * Additive only. `agent_blocks` and `agent_refs` are the block-model tables; storage stays minimal
  * (content is jsonb in the shared block shape) while `agent_events` remains the source of truth.
  */
-import { migrateConductor } from "./conductor.js";
 import { sql, type ColumnType, type Kysely, type Transaction } from "kysely";
 import type { AgentsDatabase } from "../database.js";
 
@@ -179,14 +177,6 @@ export interface MissionJobComputersTable {
 export interface MissionDatabase extends AgentsDatabase {
   mission_schema_migrations: { version: number; name: string; applied_at: ColumnType<Date, never, never> };
   mission_goals: MissionGoalsTable;
-  mission_agent_reports: { owner_id: string; request_id: string; seq: ColumnType<string, never, never>; agent_slug: string; report: Json; published: ColumnType<boolean, boolean | undefined, boolean> };
-  mission_conductor: {
-    owner_id: string; goal_id: string; plan_revision: number; epoch: number; paused: boolean;
-    driver: ColumnType<unknown, string | null, string | null>; lease_until: Timestamp | null;
-    deadline: Timestamp | null; token_cap: number; cost_cap: number; tokens_reserved: number; cost_reserved: number;
-  };
-  mission_pause_all: { owner_id: string; paused: boolean };
-  mission_driver_actions: { owner_id: string; goal_id: string; event_id: string; kind: string; target: string; digest: string; created_at: Timestamp; finished_at: Timestamp | null };
   mission_rules: MissionRulesTable;
   mission_rule_events: MissionRuleEventsTable;
   mission_moves: MissionMovesTable;
@@ -290,14 +280,6 @@ export const MISSION_MIGRATIONS: readonly MissionMigration[] = [{ version: 1, na
   version: 3, name: "board_goal_create_plan",
   async up(trx) {
     await sql`ALTER TABLE mission_goals ADD COLUMN create_plan JSONB`.execute(trx);
-  },
-}, { version: 4, name: "goal_conductor", up: migrateConductor }, { version: 5, name: "agent_reports", up: migrateReports }, {
-  version: 6, name: "conductor_deadline",
-  async up(trx) {
-    await sql`ALTER TABLE mission_conductor ADD COLUMN deadline timestamptz`.execute(trx);
-    // Previous approvals did not retain the approval time. Require fresh approval for their timed plans.
-    await sql`UPDATE mission_conductor c SET paused=true, driver=NULL, lease_until=NULL, epoch=c.epoch+1
-      FROM mission_goals g WHERE c.owner_id=g.owner_id AND c.goal_id=g.id AND g.create_plan->'stopAt'->>'maxHours' IS NOT NULL`.execute(trx);
   },
 }];
 

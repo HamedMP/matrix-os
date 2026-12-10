@@ -3,11 +3,10 @@ import { create } from "zustand";
 import { toast } from "sonner";
 import { useTabs, type Tab } from "../../stores/tabs";
 import { closeApp, focusApp } from "../desktop-shell/app-switching";
-import type { SidebarRow } from "@matrix-os/ui/studio";
+import { tabSurfaceMeta, type SidebarRow } from "@matrix-os/ui/studio";
 import { localSessionName } from "../terminal-window/use-local-terminals";
 import { openLocalTerminalTab, openSingleTerminalTab } from "../terminal/open-single-terminal-tab";
-import { endTerminal, runningProgram, useEndTerminalRequest } from "./EndTerminalDialog";
-import { useShellSessions } from "../../stores/shell-sessions";
+import { requestTerminalPaneClose, STUDIO_CLOSE_TERMINAL_PANE } from "./close-focused-terminal";
 
 const MAX_HIDDEN = 50;
 
@@ -17,7 +16,10 @@ interface StudioTabsView {
   mounted: boolean;
   paneFocusRequest: number;
   requestPaneFocus(): void;
+  /** Studio's own ⌘K palette (3b.9) is open; Desktop and Canvas keep the legacy palette. */
+  paletteOpen: boolean;
   setMounted(mounted: boolean): void;
+  setPaletteOpen(open: boolean): void;
   hide(id: string): void;
   show(id: string): void;
 }
@@ -27,7 +29,9 @@ export const useStudioTabsView = create<StudioTabsView>()((set) => ({
   mounted: false,
   paneFocusRequest: 0,
   requestPaneFocus: () => set((state) => ({ paneFocusRequest: state.paneFocusRequest + 1 })),
+  paletteOpen: false,
   setMounted: (mounted) => set({ mounted }),
+  setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
   hide: (id) => set((state) => (state.hidden.includes(id) ? state : { hidden: [...state.hidden, id].slice(-MAX_HIDDEN) })),
   show: (id) => set((state) => (state.hidden.includes(id) ? { hidden: state.hidden.filter((h) => h !== id) } : state)),
 }));
@@ -35,6 +39,11 @@ export const useStudioTabsView = create<StudioTabsView>()((set) => ({
 
 export function visibleStudioTabs(tabs: readonly Tab[], hidden: readonly string[]): Tab[] {
   return tabs.filter((tab) => !hidden.includes(tab.id));
+}
+
+/** A tab whose registered surface is a full page (Figma 4.3 Agents): no sidebar or tab strip while it shows. */
+export function isStudioPageTab(tab: Pick<Tab, "kind" | "studioRef">): boolean {
+  return tab.kind === "studio" && tabSurfaceMeta(tab.studioRef ?? null).page;
 }
 
 /** ⌘W in Studio: closes into the shared closed-app history, so ⌘⇧T reopens it in any view. */
@@ -110,8 +119,8 @@ export async function openNewStudioTerminal(computerId?: string): Promise<void> 
   const background = () => (movedOn = useTabs.getState().activeTabId !== activeTabId);
   if (target.kind === "local") {
     if (!(await openLocalTerminalTab(target.machine, { background }))) return;
-  } else {
-    await openSingleTerminalTab({ background });
+  } else if (!(await openSingleTerminalTab({ background }))) {
+    return;
   }
   if (movedOn) return;
   const active = useTabs.getState().activeTabId;
@@ -136,6 +145,11 @@ export function activateStudioTabByNumber(n: number): void {
  */
 export function runStudioShortcut(id: ShortcutActionId): boolean {
   if (!useStudioTabsView.getState().mounted) return false;
+  if (id === "nav.palette") {
+    const view = useStudioTabsView.getState();
+    view.setPaletteOpen(!view.paletteOpen);
+    return true;
+  }
   const switchMatch = /^app\.switch-([1-9])$/.exec(id);
   if (switchMatch) {
     activateStudioTabByNumber(Number(switchMatch[1]));
@@ -179,13 +193,10 @@ export function runStudioShortcut(id: ShortcutActionId): boolean {
   if (id === "tabs.close" || id === "app.close") {
     const active = useTabs.getState().activeTabId;
     const tab = useTabs.getState().tabs.find((candidate) => candidate.id === active);
-    // Herdr Cmd+W ends a current-computer terminal after asking; Cmd+Shift+W (studio terminal keys) only hides it.
-    const session = tab?.kind === "terminal" && tab.sessionName ? useShellSessions.getState().sessions.find((candidate) => candidate.name === tab.sessionName) : undefined;
-    if (id === "tabs.close" && tab && session) {
-      // Herdr: ask only while a program runs; an idle shell just ends.
-      const program = runningProgram(session);
-      if (program) useEndTerminalRequest.getState().request({ tabId: tab.id, sessionName: session.name, title: session.subtitle || tab.title, program });
-      else void endTerminal(session.name).then((ok) => { if (ok) closeStudioTab(tab.id); });
+    if (id === "tabs.close" && tab?.kind === "terminal" && tab.sessionName && !tab.sharedScopeId) {
+      // The mounted pane supplies live facts, including those from This Mac and SSH.
+      const request = new CustomEvent(STUDIO_CLOSE_TERMINAL_PANE, { detail: tab.id, cancelable: true });
+      if (window.dispatchEvent(request)) requestTerminalPaneClose(tab, () => closeStudioTab(tab.id));
       return true;
     }
     if (active) closeStudioTab(active);
@@ -199,6 +210,19 @@ export function runStudioShortcut(id: ShortcutActionId): boolean {
  * Opens a sidebar row as a Studio tab: This Mac / SSH terminals through the local engine, the current
  * computer's terminals by address, projects as project tabs. Other computers' sessions open with B4.
  */
+/**
+ * 5.1 (Figma `3060:17209`, t1jb call): the master chat is the first tab. Adds it at the front, in the background,
+ * unless a tab already shows it; the tabs store then restores it in place.
+ */
+export function ensureMasterChatTabFirst(master: { chatId: string; title: string }): void {
+  if (useTabs.getState().tabs.some((tab) => tab.chatId === master.chatId)) return;
+  const id = useTabs.getState().openTabInBackground({ kind: "chat", title: master.title, chatId: master.chatId, chatView: "conversation", closable: false });
+  useTabs.setState((state) => {
+    const tab = state.tabs.find((entry) => entry.id === id);
+    return tab ? { tabs: [tab, ...state.tabs.filter((entry) => entry.id !== id)] } : state;
+  });
+}
+
 export function openStudioRow(row: SidebarRow, currentComputerId: string): void {
   const open = useTabs.getState().openTab;
   if (row.type === "session" && (row.computerId === "local" || row.computerId.startsWith("ssh:"))) {
@@ -207,7 +231,17 @@ export function openStudioRow(row: SidebarRow, currentComputerId: string): void 
     open({ kind: "terminal", title: row.session.title, sessionName: row.session.id });
   } else if (row.type === "project" && row.computerId === currentComputerId && row.project.id !== "__loose__") {
     open({ kind: "project", title: row.project.name, projectSlug: row.project.id });
+  } else if (row.type === "chat") {
+    openStudioChatTab(row.chat.id, row.chat.title);
+    return;
   } else return;
+  const id = useTabs.getState().activeTabId;
+  if (id) activateStudioTab(id);
+}
+
+/** A chat as a conversation tab, like Chat import and Rabbits open one: a chat row, or a master chat's scope (5.1). */
+export function openStudioChatTab(chatId: string, title: string): void {
+  useTabs.getState().openTab({ kind: "chat", title, chatId, chatView: "conversation", closable: false });
   const id = useTabs.getState().activeTabId;
   if (id) activateStudioTab(id);
 }

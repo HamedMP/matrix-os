@@ -114,11 +114,13 @@ export class ProjectTaskWork {
     const root = await this.port(() => this.options.ports.projectRoot.resolve(context.project, caller.ownerScope));
     if (!root) throw new ProjectTaskError("task_session_unavailable");
     let worktree: TaskWorktree | null = null;
-    if (root.git && body.worktree !== "none") {
+    const worktreeMode = body.worktree ?? (context.project.worktreePerTask === false && !row.worktree_id ? "none" : "new");
+    if (worktreeMode !== "none" && !root.git && context.project.worktreePerTask) throw new ProjectTaskError("task_session_unavailable");
+    if (root.git && worktreeMode !== "none") {
       worktree = row.worktree_id ? await this.port(() => this.options.ports.worktrees.get({
         projectSlug: slug, ownerScope: caller.ownerScope, worktreeId: row.worktree_id!,
       })) : null;
-      if (!worktree && body.worktree === "existing") throw new ProjectTaskError("invalid_request");
+      if (!worktree && worktreeMode === "existing") throw new ProjectTaskError("invalid_request");
       // An imported task can carry a worktree without its branch; PR work needs the branch.
       if (worktree && !row.branch) row = await this.recordBranch(context, row, worktree);
       if (!worktree) ({ row, worktree } = await this.createWorktree(context, caller, row, view, root.path));
@@ -203,7 +205,9 @@ export class ProjectTaskWork {
         if (await sessions.rootDecided(found.scope, found.row.id)) return true;
         const context = await tasks.open(caller, found.slug);
         let row = await tasks.requireRow(context, found.row.id);
+        if (context.project.worktreePerTask === false && !row.worktree_id) return false;
         const root = await this.port(() => ports.projectRoot.resolve(context.project, ownerScope));
+        if (!root?.git && context.project.worktreePerTask) throw new ProjectTaskError("task_session_unavailable");
         if (!root?.git) return false;
         let worktree = row.worktree_id
           ? await this.port(() => ports.worktrees.get({ projectSlug: found.slug, ownerScope, worktreeId: row.worktree_id! }))

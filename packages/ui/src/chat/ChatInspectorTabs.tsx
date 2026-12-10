@@ -88,7 +88,8 @@ export function ChatInspectorFileRoot({ label, value, onChange }: { label: strin
 }
 export function ChatMessageFileLink({ path, label, onOpen }: { path: string; label: string; onOpen(): void }) {
   return <Button variant="secondary" className="desktop-chat-design chat-message-file-link" aria-label={`Open ${label}`} title={path} onClick={onOpen}
-    style={{ maxWidth: "100%", padding: "7px 10px", border: "1px solid var(--chat-input)", borderRadius: 8, fontFamily: "inherit", fontSize: 14, fontWeight: 400, lineHeight: "20px", color: "var(--chat-fg)", background: "var(--chat-bg)", verticalAlign: "middle" }}>
-    <FileCode2 size={14} aria-hidden style={{ flexShrink: 0 }}/><span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{path}</span>
+    // An inline token: 1px border + 18px line fits the reply's 20px text line, so it never spreads the paragraph.
+    style={{ maxWidth: "100%", gap: 4, padding: "0 6px", border: "1px solid var(--chat-input)", borderRadius: 6, fontFamily: "inherit", fontSize: 13, fontWeight: 400, lineHeight: "18px", color: "var(--chat-fg)", background: "var(--chat-bg)", verticalAlign: "baseline" }}>
+    <FileCode2 size={12} aria-hidden style={{ flexShrink: 0 }}/><span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{path}</span>
   </Button>;
 }

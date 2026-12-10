@@ -39,16 +39,32 @@ function keyedFields(fields: readonly Field[]): Array<{ key: string; field: Fiel
   });
 }
 
+function approvalHeading(approval: BrowserApproval, price: string | null): string {
+  if (approval.riskClass !== "purchase" || !price || approval.title.includes(price)) return approval.title;
+  const item = approval.title.match(/\bwants to buy\s+(.+)$/i)?.[1]?.trim();
+  return item ? `Pay ${price} · ${item}` : `Pay ${price} · ${approval.title}`;
+}
+
 export function ApprovalCard({ approval, computerName, busy, onDecide, onTakeControl, ref }: ApprovalCardProps) {
   const handoff = HANDOFF_CLASSES.has(approval.riskClass);
   const offered = browserDecisionsFor(approval.riskClass).filter((decision) => decision !== "cancel");
   const offersChatGrant = offered.includes("allow_in_chat");
-  // The server-set amount always shows, even when the page fields don't repeat it.
+  // The server-set amount always shows, even when the page fields omit it (or label it Total). Show
+  // Merchant only when supplied by the payload; otherwise label the page origin "Site" (never guess Merchant).
   const price = approvalAmount(approval);
   const pageFields = approval.fields ?? [];
-  const fields = price && !pageFields.some((field) => field.label === "Amount")
-    ? [{ label: "Amount", value: `${price} ${approval.currency}`, mono: true }, ...pageFields]
+  const hasAmount = pageFields.some((field) => field.label === "Amount");
+  const normalizedPageFields = price && !hasAmount
+    ? pageFields.filter((field) => field.label !== "Total")
     : pageFields;
+  const withAmount = price && !hasAmount
+    ? [{ label: "Amount", value: `${price} ${approval.currency}`, mono: true }, ...normalizedPageFields]
+    : normalizedPageFields;
+  const hasOriginField = withAmount.some((field) => field.label === "Merchant" || field.label === "Site");
+  const fields = approval.riskClass === "purchase" && !hasOriginField
+    ? [...withAmount, { label: "Site", value: approval.origin, mono: true }]
+    : withAmount;
+  const heading = approvalHeading(approval, price);
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     // A held ⌘↵ repeats; only the first press answers.
@@ -62,13 +78,16 @@ export function ApprovalCard({ approval, computerName, busy, onDecide, onTakeCon
       tabIndex={-1} onKeyDown={onKeyDown}>
       <div className="bu-approval-head">
         <span className="bu-dot" aria-hidden />
-        <h3 className="bu-approval-title">{approval.title}</h3>
+        <h3 className="bu-approval-title">{heading}</h3>
         <Pill tone="needs-you">{handoff ? "Only you" : "Needs you"}</Pill>
       </div>
       <div className="bu-details">
         <span className="bu-thumb-lg" aria-hidden />
         <dl className="bu-fields">
-          <div className="bu-fields-where"><Globe aria-hidden strokeWidth={1.75} />{approval.page ? `${approval.page} · ${approval.origin}` : approval.origin}</div>
+          <div className="bu-fields-where">
+            <Globe aria-hidden strokeWidth={1.75} />
+            <span className="bu-fields-where-text">{approval.page ? `${approval.page} · ${approval.origin}` : approval.origin}</span>
+          </div>
           {keyedFields(fields).map(({ key, field }) => (
             <div key={key} className="bu-field">
               <dt>{field.label}</dt>

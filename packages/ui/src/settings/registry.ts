@@ -22,6 +22,8 @@ export interface SettingsPageProps {
   context: SettingsHostContext;
   /** The tab a deep link named (for example "agent-access"); pages without tabs ignore it. */
   tab?: string;
+  /** Opens another Settings page by id, so the header and nav follow instead of the page drawing a second location. */
+  onNavigate?: (pageId: string) => void;
 }
 
 export interface SettingsPage {

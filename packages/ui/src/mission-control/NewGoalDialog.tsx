@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Minus, Plus, X } from "lucide-react";
-import type { FleetComputer } from "@matrix-os/contracts/agents-mission";
+import type { BoardGoalCreateRequest, FleetComputer } from "@matrix-os/contracts/agents-mission";
 import { Button } from "../Button.js";
 import { Input } from "../Input.js";
 import { randomUUID } from "../random-uuid.js";
@@ -15,20 +15,11 @@ import { computerLoadLine } from "./board-model.js";
 export type NeedsYouRouting = "inbox" | "inbox_phone" | "parent";
 
 /** The Board's create-goal request (WS-4 `goals.create`, Figma 93.8). */
-export interface NewGoalInput {
-  programId: string;
-  title: string;
-  clientRequestId: string;
-  computerIds: string[];
-  agentMix: Array<{ harness: string; count: number }>;
-  needsYouRouting: NeedsYouRouting;
-  stopAt: { budgetMinor: number | null; maxHours: number | null };
-  specPath?: string;
-  specComputerId?: string;
-}
+export type NewGoalInput = BoardGoalCreateRequest;
 
 /** Harnesses a goal can mix; `agy` is Antigravity's harness id. */
-const HARNESSES: Array<{ id: string; mark: AgentMarkKind; label: string }> = [
+type MixHarness = NewGoalInput["agentMix"][number]["harness"];
+const HARNESSES: Array<{ id: MixHarness; mark: AgentMarkKind; label: string }> = [
   { id: "claude", mark: "claude", label: "Claude" },
   { id: "codex", mark: "codex", label: "Codex" },
   { id: "opencode", mark: "opencode", label: "OpenCode" },
@@ -60,7 +51,8 @@ function byHeadroom(computers: readonly FleetComputer[]): FleetComputer[] {
 
 export interface NewGoalDialogProps {
   open: boolean;
-  programId: string;
+  /** The selected program; omitted for a fresh owner, whose first goal the gateway files under "My goals". */
+  programId?: string;
   computers: readonly FleetComputer[];
   onClose: () => void;
   onCreate: (input: NewGoalInput) => Promise<unknown>;
@@ -75,12 +67,13 @@ export function NewGoalDialog(props: NewGoalDialogProps) {
 
 function NewGoalForm({ programId, computers, onClose, onCreate, onCreated }: NewGoalDialogProps) {
   const ordered = useMemo(() => byHeadroom(computers), [computers]);
-  const [requestId] = useState(() => randomUUID());
+  // One clientRequestId per intent: an unchanged retry reuses it; an edited form is a new intent (WS-4 contract).
+  const attempt = useRef<{ id: string; key: string } | null>(null);
   const [title, setTitle] = useState("");
   const [specPath, setSpecPath] = useState("");
   const [specComputerId, setSpecComputerId] = useState<string>(() => ordered[0]?.computerId ?? "");
   const [computerIds, setComputerIds] = useState<string[]>(() => ordered.filter((c) => c.state !== "offline").slice(0, 1).map((c) => c.computerId));
-  const [mix, setMix] = useState<Array<{ harness: string; count: number }>>([{ harness: "claude", count: 1 }]);
+  const [mix, setMix] = useState<NewGoalInput["agentMix"]>([{ harness: "claude", count: 1 }]);
   const [routing, setRouting] = useState<NeedsYouRouting>("inbox_phone");
   const [stopId, setStopId] = useState<(typeof STOP_AT)[number]["id"]>("25-4");
   const [state, setState] = useState<"idle" | "saving" | "failed" | "saved">("idle");
@@ -89,17 +82,20 @@ function NewGoalForm({ programId, computers, onClose, onCreate, onCreated }: New
   const spec = specPath.trim();
   const valid = title.trim().length > 0 && computerIds.length > 0 && total > 0 && (!spec || specComputerId !== "");
   const toggleComputer = (id: string) => setComputerIds((current) => current.includes(id) ? current.filter((entry) => entry !== id) : current.length >= COMPUTERS_MAX ? current : [...current, id]);
-  const setCount = (harness: string, count: number) => setMix((current) => current.map((entry) => entry.harness === harness ? { ...entry, count } : entry).filter((entry) => entry.count > 0));
+  const setCount = (harness: MixHarness, count: number) => setMix((current) => current.map((entry) => entry.harness === harness ? { ...entry, count } : entry).filter((entry) => entry.count > 0));
   const unused = HARNESSES.filter((h) => !mix.some((entry) => entry.harness === h.id));
 
   const start = () => {
     if (!valid || state === "saving") return;
     const stop = STOP_AT.find((entry) => entry.id === stopId)!;
-    setState("saving");
-    onCreate({
-      programId, title: title.trim().slice(0, 80), clientRequestId: requestId, computerIds, agentMix: mix, needsYouRouting: routing,
+    const plan = {
+      ...(programId ? { programId } : {}), title: title.trim().slice(0, 80), computerIds, agentMix: mix, needsYouRouting: routing,
       stopAt: { budgetMinor: stop.budgetMinor, maxHours: stop.maxHours }, ...(spec ? { specPath: spec.slice(0, 512), specComputerId } : {}),
-    }).then(
+    };
+    const key = JSON.stringify(plan);
+    if (attempt.current?.key !== key) attempt.current = { id: randomUUID(), key };
+    setState("saving");
+    onCreate({ ...plan, clientRequestId: attempt.current.id }).then(
       () => { setState("saved"); onCreated(); },
       (cause: unknown) => { console.warn("[mission-control] create goal failed", cause instanceof Error ? cause.name : "UnknownError"); setState("failed"); },
     );

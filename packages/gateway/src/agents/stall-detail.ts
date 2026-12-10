@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Kysely } from "kysely";
+import { TerminalTabSchema } from "@matrix-os/contracts";
 import { WATCHDOG_STALL_MINUTES, type ActivityInboxItem, type StallDetail } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsDatabase } from "./database.js";
 import { AgentsError } from "./errors.js";
@@ -21,6 +22,7 @@ export async function readStallDetail(options: {
   now(): Date;
   samples: ReadonlyMap<string, { hash: string | null; at: number; unchanged: boolean }>;
   probe?: ProgressProbe;
+  includeCwd?: boolean;
 }, item: ActivityInboxItem): Promise<StallDetail> {
   if (item.source !== "watchdog" || item.kind !== "stalled" || item.target.kind !== "terminal" || item.state !== "open") {
     throw new AgentsError("not_found");
@@ -46,6 +48,10 @@ export async function readStallDetail(options: {
   catch (error: unknown) {
     console.warn("[agents] stalled pane read unavailable:", error instanceof Error ? error.name : "unknown_error");
     return detail;
+  }
+  if (options.includeCwd && facts?.cwd !== undefined) {
+    const cwd = TerminalTabSchema.shape.cwd.safeParse(facts.cwd);
+    if (cwd.success) detail.cwd = cwd.data;
   }
   if (facts?.screen === undefined) return detail;
   const unchanged = createHash("sha256").update(facts.screen).digest("hex") === sample.hash;

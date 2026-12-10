@@ -1,5 +1,5 @@
 import {
-  ACTIVE_BROWSER_RUN_STATES, type BrowserApproval, type BrowserDecision, type BrowserRun, type BrowserRunState,
+  ACTIVE_BROWSER_RUN_STATES, type BrowserAgentAccess, type BrowserApproval, type BrowserDecision, type BrowserRun, type BrowserRunState,
 } from "@matrix-os/contracts/browser-runs";
 import type { PillTone } from "../studio/primitives/primitive-model.js";
 import { formatMoney } from "./format.js";
@@ -128,7 +128,7 @@ export function runCardCopy(run: BrowserRun, options: { computerOnline?: boolean
       };
     }
     case "failed":
-      return { pill: "Stopped", tone: "failed", line: run.reason, actions: ["retry", "open"], attention: false, live: true };
+      return { pill: "Failed", tone: "failed", line: run.reason, actions: ["retry", "open"], attention: false, live: true };
     case "stopped":
       return { pill: "Stopped", tone: "neutral", line: run.reason ?? "Stopped by you", actions: ["steps"], attention: false, live: false };
     case "expired":
@@ -154,7 +154,12 @@ export interface ControlBarCopy {
  * Figma `Browser/Control bar` (84.0): the strip above a watched window. `wide` is the Browser tab form
  * ("codex is browsing in this window on Main computer · Agents profile"); the right panel uses the short one.
  */
-export function controlBarCopy(run: BrowserRun, wide = false, canTakeControl = true): ControlBarCopy {
+export function controlBarCopy(
+  run: BrowserRun,
+  wide = false,
+  canTakeControl = true,
+  accessState?: BrowserAgentAccess["state"] | null,
+): ControlBarCopy {
   switch (run.state) {
     case "browsing":
       return {
@@ -172,6 +177,12 @@ export function controlBarCopy(run: BrowserRun, wide = false, canTakeControl = t
     case "owner_control":
       return { mode: "you", actions: ["hand_back", "stop"], primary: "hand_back", text: `You have control · ${run.actorLabel} paused` };
     case "first_use":
+      if (accessState === "allowed" || accessState === null) {
+        return { mode: "queued", actions: ["stop"], primary: null, text: `Waiting for a browser on ${run.computerName}` };
+      }
+      if (accessState === "denied") {
+        return { mode: "ended", actions: ["stop"], primary: null, text: `Agent access is off on ${run.computerName}` };
+      }
       return { mode: "waiting", actions: ["allow", "not_now"], primary: "allow", text: `Let agents use the browser on ${run.computerName}?` };
     case "queued":
       return { mode: "queued", actions: ["stop"], primary: null, text: `Waiting for a browser on ${run.computerName}` };
@@ -194,12 +205,32 @@ export function approvalDecisionLabel(decision: BrowserDecision, offersChatGrant
   }
 }
 
-/** The run the right panel follows: a pinned run, else the newest active one, else the newest. */
-export function followedRun(runs: readonly BrowserRun[], pinned: string | null): BrowserRun | null {
+const LIVE_WINDOW_STATES: readonly BrowserRunState[] = ["browsing", "waiting_approval", "handoff", "owner_control"];
+
+/**
+ * The run the right panel follows: a pinned run, else the newest active run holding a window (skipping stale
+ * `first_use` rows once the computer's stored access is already allowed or denied), else queued, else newest.
+ */
+export function followedRun(
+  runs: readonly BrowserRun[],
+  pinned: string | null,
+  options: { accessState?: BrowserAgentAccess["state"] | null } = {},
+): BrowserRun | null {
   const byPin = pinned ? runs.find((run) => run.runId === pinned) : undefined;
   if (byPin) return byPin;
   const newest = [...runs].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
-  return newest.find((run) => ACTIVE_BROWSER_RUN_STATES.includes(run.state)) ?? newest[0] ?? null;
+  if (options.accessState === "unset") {
+    return newest.find((run) => ACTIVE_BROWSER_RUN_STATES.includes(run.state)) ?? newest[0] ?? null;
+  }
+  const staleFirstUse = options.accessState === "allowed" || options.accessState === "denied";
+  const eligible = staleFirstUse ? newest.filter((run) => run.state !== "first_use") : newest;
+  return (
+    eligible.find((run) => LIVE_WINDOW_STATES.includes(run.state))
+    ?? eligible.find((run) => ACTIVE_BROWSER_RUN_STATES.includes(run.state))
+    ?? eligible[0]
+    ?? newest[0]
+    ?? null
+  );
 }
 
 export interface ComputerRunGroup { computerId: string; computerName: string; live: BrowserRun[]; queued: BrowserRun[] }
