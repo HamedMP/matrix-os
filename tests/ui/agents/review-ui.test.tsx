@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReviewBatch } from "@matrix-os/contracts/agents-orchestration";
 import { ReviewBatchPanel } from "../../../packages/ui/src/agents/ReviewBatchPanel";
@@ -48,25 +48,32 @@ describe("review batch panel (3h.4)", () => {
     expect(screen.getByText("1 of 3 addressed by fix-ci in 3e1f2a9")).toBeInTheDocument();
   });
 
-  it("reports partial delivery and lets the user retry just the failed recipient", async () => {
+  it("keeps the successful retry visible when an older partial-delivery refresh arrives late", async () => {
     const agents = [{ nodeId: "main:w1:fix-ci:1", name: "fix-ci" }, { nodeId: "main:w1:ux-pass:1", name: "ux-pass" }];
-    const sent: ReviewBatch = { ...BATCH, state: "sent", recipients: [
+    const sent: ReviewBatch = { ...BATCH, state: "sent", revision: 3, recipients: [
       { ...agents[0]!, state: "delivered" }, { ...agents[1]!, state: "failed" },
     ] };
     const send = vi.fn<AgentsClient["reviewBatches"]["send"]>()
       .mockResolvedValueOnce(sent)
-      .mockResolvedValue({ ...sent, recipients: agents.map((agent) => ({ ...agent, state: "delivered" })) });
-    const client = { reviewBatches: { get: vi.fn(async () => BATCH), send } } as unknown as AgentsClient;
-    render(<ReviewBatchPanel client={client} batchId={BATCH.id} agents={agents} onClose={() => undefined} />);
+      .mockResolvedValue({ ...sent, revision: 4, recipients: agents.map((agent) => ({ ...agent, state: "delivered" })) });
+    const refresh = Promise.withResolvers<ReviewBatch>();
+    const get = vi.fn<AgentsClient["reviewBatches"]["get"]>().mockResolvedValueOnce(BATCH).mockReturnValueOnce(refresh.promise);
+    const client = { reviewBatches: { get, send } } as unknown as AgentsClient;
+    const props = { client, batchId: BATCH.id, agents, onClose: () => undefined };
+    const { rerender } = render(<ReviewBatchPanel {...props} />);
     await screen.findByText("3 comments");
     fireEvent.click(screen.getByRole("button", { name: "fix-ci" }));
     fireEvent.click(screen.getByRole("button", { name: "ux-pass" }));
     fireEvent.click(screen.getByRole("button", { name: "Send batch" }));
     expect(await screen.findByRole("status")).toHaveTextContent("Sent to fix-ci");
     expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t send to ux-pass");
+    rerender(<ReviewBatchPanel {...props} revision={3} />);
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
     fireEvent.click(screen.getByRole("button", { name: "Send batch" }));
     expect(send).toHaveBeenLastCalledWith(BATCH.id, [agents[1]!.nodeId]);
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    await act(async () => refresh.resolve(sent));
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("Sent to fix-ci, ux-pass");
   });
 

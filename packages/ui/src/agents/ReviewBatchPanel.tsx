@@ -11,6 +11,14 @@ import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
 import "./agents-page.css";
 const POLL_MS = 10_000;
 
+function latestBatch(current: ReviewBatch | null, incoming: ReviewBatch, batchId: string): ReviewBatch | null {
+  if (incoming.id !== batchId) return current;
+  if (current && incoming.revision < current.revision) return current;
+  // Marking a comment addressed can advance progress without changing the batch revision.
+  if (current && incoming.revision === current.revision && incoming.counts.addressed < current.counts.addressed) return current;
+  return incoming;
+}
+
 function CommentRow({ comment }: { comment: ReviewComment }) {
   const done = comment.addressedCommit !== null;
   return <li className="agents-review-comment">
@@ -28,7 +36,7 @@ function CommentRow({ comment }: { comment: ReviewComment }) {
  * 3h.4 review batch (BRD-2, Figma `3095:50701`): the comments collected from a diff, which are addressed,
  * and Send to the chosen agents. Mounted by the diff surfaces (source control, Markdown review).
  */
-export function ReviewBatchPanel({ client, batchId, agents, onClose, revision = 0 }: {
+interface ReviewBatchPanelProps {
   client: AgentsClient;
   batchId: string;
   /** Agents the batch can go to; `harness` shows their mark. */
@@ -36,7 +44,13 @@ export function ReviewBatchPanel({ client, batchId, agents, onClose, revision = 
   onClose(): void;
   /** Bump when the host adds comments, so the panel re-reads the batch and keeps the chosen agents. */
   revision?: number;
-}) {
+}
+
+export function ReviewBatchPanel(props: ReviewBatchPanelProps) {
+  return <ReviewBatchContent key={props.batchId} {...props} />;
+}
+
+function ReviewBatchContent({ client, batchId, agents, onClose, revision = 0 }: ReviewBatchPanelProps) {
   const [batch, setBatch] = useState<ReviewBatch | null>(null);
   const [chosen, setChosen] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -45,7 +59,9 @@ export function ReviewBatchPanel({ client, batchId, agents, onClose, revision = 
 
   useEffect(() => {
     let live = true;
-    client.reviewBatches.get(batchId).then((value) => { if (live) setBatch(value); }, (failure: unknown) => {
+    client.reviewBatches.get(batchId).then((value) => {
+      if (live) setBatch((current) => latestBatch(current, value, batchId));
+    }, (failure: unknown) => {
       console.warn("[agents] review batch unavailable:", failure instanceof Error ? failure.name : "unknown_error");
       if (live) setError("This review batch is unavailable right now");
     });
@@ -69,7 +85,7 @@ export function ReviewBatchPanel({ client, batchId, agents, onClose, revision = 
     try {
       const sent = await client.reviewBatches.send(batch.id, selectedRecipients);
       const failedIds = sent.recipients.filter((recipient) => recipient.state === "failed").map((recipient) => recipient.nodeId);
-      setBatch(sent);
+      setBatch((current) => latestBatch(current, sent, batchId));
       setChosen(selectedRecipients.filter((nodeId) => failedIds.includes(nodeId)));
       setError(null);
     } catch (failure: unknown) {
