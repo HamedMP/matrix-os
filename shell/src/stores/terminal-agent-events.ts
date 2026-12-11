@@ -8,18 +8,23 @@ import {
 import { buildAuthenticatedWebSocketUrl } from "@/lib/websocket-auth";
 import { getGatewayUrl, getGatewayWs } from "@/lib/gateway";
 
+type TerminalEventsSelection = { generation: number; signal: AbortSignal };
+
 interface TerminalAgentEventsStore extends TerminalEventsState {
   /** HTTP origin and gateway prefix of the connected socket, without credentials or query. */
   connectedGatewayUrl: string | null;
+  connectedBindingGeneration: number | null;
   /** Start the shared connection; returns a release function. */
-  retain(): () => void;
+  retain(selection?: TerminalEventsSelection | null): () => void;
 }
 
 let client: ReturnType<typeof createTerminalEventsClient> | null = null;
 let holders = 0;
 let generation = 0;
 let configuredRoute: string | null = null;
+let configuredSelection: TerminalEventsSelection | null = null;
 const EVENTS_PATH = "/ws/terminal/events";
+const DISCONNECTED = { ...EMPTY_TERMINAL_EVENTS_STATE, connectedGatewayUrl: null, connectedBindingGeneration: null, attention: undefined, team: undefined };
 
 function gatewayFromSocket(value: string, suffix: RegExp): string {
   const url = new URL(value);
@@ -32,27 +37,31 @@ function gatewayFromSocket(value: string, suffix: RegExp): string {
  * surface that shows terminal status (Terminal sidebar, attention toasts).
  */
 export const useTerminalAgentEvents = create<TerminalAgentEventsStore>((set) => ({
-  ...EMPTY_TERMINAL_EVENTS_STATE,
-  connectedGatewayUrl: null,
-  retain() {
+  ...DISCONNECTED,
+  retain(selection) {
     holders += 1;
     const configuredGateway = getGatewayUrl();
     const configuredSocket = typeof window === "undefined" ? null : getGatewayWs();
-    const route = JSON.stringify([configuredGateway, configuredSocket]);
-    if (client && configuredRoute !== route) {
+    const binding = selection === undefined ? configuredSelection : selection;
+    const route = JSON.stringify([configuredGateway, configuredSocket, binding?.generation]);
+    if (client && (configuredRoute !== route || configuredSelection?.signal !== binding?.signal)) {
       generation += 1;
       client.stop();
       client = null;
-      set({ ...EMPTY_TERMINAL_EVENTS_STATE, connectedGatewayUrl: null, attention: undefined, team: undefined });
+      set(DISCONNECTED);
     }
     if (!client && configuredSocket && typeof WebSocket !== "undefined") {
       const currentGeneration = ++generation;
       configuredRoute = route;
+      configuredSelection = binding;
       const expectedGateway = gatewayFromSocket(configuredSocket, /\/ws\/?$/);
       let socketGateway: string | null = null;
-      const isCurrent = () => currentGeneration === generation && getGatewayUrl() === configuredGateway && getGatewayWs() === configuredSocket;
+      const isCurrent = () => currentGeneration === generation && !binding?.signal.aborted
+        && getGatewayUrl() === configuredGateway && getGatewayWs() === configuredSocket;
       client = createTerminalEventsClient({
-        url: () => isCurrent() ? buildAuthenticatedWebSocketUrl(EVENTS_PATH, { cwd: "live", control: "requests", sidebar: "herdr", scopes: "herdr" }) : null,
+        url: () => isCurrent()
+          ? buildAuthenticatedWebSocketUrl(EVENTS_PATH, { cwd: "live", control: "requests", sidebar: "herdr", scopes: "herdr" }, { signal: binding?.signal })
+          : null,
         // A browser WebSocket has every member the client uses; DOM handler
         // signatures are only narrower in their `this` and event types.
         createSocket: (url) => {
@@ -68,10 +77,11 @@ export const useTerminalAgentEvents = create<TerminalAgentEventsStore>((set) => 
         onState: (state) => {
           if (currentGeneration !== generation) return;
           if (!isCurrent()) {
-            set({ ...EMPTY_TERMINAL_EVENTS_STATE, connectedGatewayUrl: null, attention: undefined, team: undefined });
+            set(DISCONNECTED);
             return;
           }
-          set({ ...state, connectedGatewayUrl: state.connected ? socketGateway : null, attention: state.attention, team: state.team });
+          set({ ...state, connectedGatewayUrl: state.connected ? socketGateway : null,
+            connectedBindingGeneration: state.connected ? binding?.generation ?? null : null, attention: state.attention, team: state.team });
         },
       });
     }
@@ -86,7 +96,8 @@ export const useTerminalAgentEvents = create<TerminalAgentEventsStore>((set) => 
         client?.stop();
         client = null;
         configuredRoute = null;
-        set({ ...EMPTY_TERMINAL_EVENTS_STATE, connectedGatewayUrl: null, attention: undefined, team: undefined });
+        configuredSelection = null;
+        set(DISCONNECTED);
       }
     };
   },
