@@ -190,10 +190,17 @@ function ComputersList({ computers, selection, onSelect, identities }: Pick<Stud
   );
 }
 
+const PANE_DRAG_THRESHOLD_PX = 4;
+
 function PaneDivider({ container, split, onPreview, onCommit, label = "Resize computers pane" }: { container: RefObject<HTMLDivElement | null>; split: number; onPreview: (split: number | null) => void; onCommit?: (split: number) => void; label?: string }) {
-  const dragging = useRef<number | null>(null);
-  const commit = () => { if (dragging.current !== null) onCommit?.(dragging.current); stop(); };
-  const stop = () => { dragging.current = null; onPreview(null); };
+  const dragging = useRef<{ pointerId: number; clientY: number; height: number; split: number; next?: number } | null>(null);
+  const stop = (pointerId: number, commit = false) => {
+    const drag = dragging.current;
+    if (!drag || drag.pointerId !== pointerId) return;
+    dragging.current = null;
+    onPreview(null);
+    if (commit && drag.next !== undefined && drag.next !== drag.split) onCommit?.(drag.next);
+  };
   return (
     <div
       className="st-pane-divider"
@@ -204,18 +211,23 @@ function PaneDivider({ container, split, onPreview, onCommit, label = "Resize co
       aria-valuemax={80}
       aria-valuenow={Math.round(split * 100)}
       tabIndex={0}
-      onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)}
-      onPointerMove={(event) => {
-        if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
-        const rect = container.current?.getBoundingClientRect();
-        if (!rect || rect.height === 0) return;
-        const next = clampPaneSplit((event.clientY - rect.top) / rect.height);
-        dragging.current = next;
-        onPreview(next);
+      onPointerDown={(event) => {
+        const height = container.current?.getBoundingClientRect().height;
+        if (event.button !== 0 || !height || dragging.current) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        dragging.current = { pointerId: event.pointerId, clientY: event.clientY, height, split };
       }}
-      onPointerUp={commit}
-      onPointerCancel={stop}
-      onLostPointerCapture={commit}
+      onPointerMove={(event) => {
+        const drag = dragging.current;
+        if (!drag || drag.pointerId !== event.pointerId || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+        const offset = event.clientY - drag.clientY;
+        if (drag.next === undefined && Math.abs(offset) < PANE_DRAG_THRESHOLD_PX) return;
+        drag.next = clampPaneSplit(drag.split + offset / drag.height);
+        onPreview(drag.next);
+      }}
+      onPointerUp={(event) => stop(event.pointerId, true)}
+      onPointerCancel={(event) => stop(event.pointerId)}
+      onLostPointerCapture={(event) => stop(event.pointerId)}
       onKeyDown={(event) => {
         let next: number;
         switch (event.key) {

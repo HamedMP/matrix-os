@@ -154,6 +154,77 @@ const upperTerminalTab = (title: string) => {
 };
 
 describe("Web Studio", () => {
+  it("starts with Computers and Projects expanded and gives the upper pane 45 percent", () => {
+    const previousLayout = useWebStudioShell.getState().layout;
+    try {
+      useWebStudioShell.setState({ active: true, layout: useWebStudioShell.getInitialState().layout });
+      render(<WebViewHost />);
+
+      const upper = within(screen.getByRole("region", { name: "Sidebar scopes" }));
+      const computers = upper.getByRole("button", { name: "Computers", exact: true });
+      const projects = upper.getByRole("button", { name: "Projects", exact: true });
+      expect(computers).toHaveAttribute("aria-expanded", "true");
+      expect(projects).toHaveAttribute("aria-expanded", "true");
+      expect(screen.getByRole("separator", { name: "Resize scopes pane" })).toHaveAttribute("aria-valuenow", "45");
+      expect(useWebStudioShell.getState().layout.sidebarCollapsed).toBe(false);
+
+      fireEvent.click(projects);
+      expect(projects).toHaveAttribute("aria-expanded", "false");
+      expect(computers).toHaveAttribute("aria-expanded", "true");
+    } finally {
+      cleanup();
+      useWebStudioShell.setState({ layout: previousLayout });
+    }
+  });
+
+  it("persists only an intentional divider resize and restores an explicit 20 percent split", async () => {
+    const previousLayout = useWebStudioShell.getState().layout;
+    const initial = { ...useWebStudioShell.getInitialState().layout, paneSplit: 0.45 };
+    const key = "matrix.studio.shell.v1";
+    try {
+      useWebStudioShell.setState({ active: true, layout: initial });
+      const view = render(<WebViewHost />);
+      const divider = screen.getByRole("separator", { name: "Resize scopes pane" });
+      vi.spyOn(divider.parentElement!, "getBoundingClientRect").mockReturnValue({ top: 100, height: 500 } as DOMRect);
+      Object.assign(divider, { setPointerCapture: vi.fn(), hasPointerCapture: () => true });
+      const pointer = (kind: string, clientY: number) => fireEvent(divider, Object.assign(
+        new MouseEvent(kind, { bubbles: true, button: 0, clientY }), { pointerId: 1, isPrimary: true },
+      ));
+      const before = localStorage.getItem(key);
+      pointer("pointerdown", 160);
+      pointer("pointermove", 161);
+      pointer("pointerup", 161);
+      expect(divider).toHaveAttribute("aria-valuenow", "45");
+      expect(localStorage.getItem(key)).toBe(before);
+
+      pointer("pointerdown", 325);
+      pointer("pointermove", 375);
+      expect(divider).toHaveAttribute("aria-valuenow", "55");
+      pointer("lostpointercapture", 375);
+      expect(divider).toHaveAttribute("aria-valuenow", "45");
+      expect(localStorage.getItem(key)).toBe(before);
+
+      pointer("pointerdown", 325);
+      pointer("pointermove", 375);
+      pointer("pointerup", 375);
+      expect(divider).toHaveAttribute("aria-valuenow", "55");
+      expect(useWebStudioShell.getState().layout.paneSplit).toBeCloseTo(0.55);
+
+      fireEvent.keyDown(divider, { key: "Home" });
+      expect(divider).toHaveAttribute("aria-valuenow", "20");
+      const explicit = localStorage.getItem(key)!;
+      view.unmount();
+      useWebStudioShell.setState({ layout: initial });
+      localStorage.setItem(key, explicit);
+      await act(async () => { await useWebStudioShell.persist.rehydrate(); });
+      render(<WebViewHost />);
+      expect(screen.getByRole("separator", { name: "Resize scopes pane" })).toHaveAttribute("aria-valuenow", "20");
+    } finally {
+      cleanup();
+      useWebStudioShell.setState({ layout: previousLayout });
+    }
+  });
+
   it("reopens an unassigned terminal through the upper computer without selecting that computer", () => {
     openWebTerminalRef.mockClear();
     useWebStudioShell.setState({ active: true });
