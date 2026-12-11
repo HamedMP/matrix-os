@@ -4,7 +4,7 @@ import type { SidebarModelConfig, SidebarThenBy } from "./sidebar-config.js";
 import type { SidebarChatScope, SidebarRow, SidebarSpanDecoration } from "./session-tree.js";
 import { filterForest, pushForest, type ForestItem, type ForestRowContext } from "./sidebar-forest.js";
 import {
-  attentionStatusOf, lifecycleAttention, sidebarRollup, sidebarStatusShelf, urgentShelf, type SidebarLifecycleFacts, type SidebarStatusShelf,
+  attentionStatusOf, lifecycleAttention, SIDEBAR_STATUS_SHELVES, sidebarRollup, sidebarStatusShelf, urgentShelf, type SidebarLifecycleFacts, type SidebarStatusShelf,
 } from "./sidebar-shelves.js";
 import type { SidebarChatSource, SidebarComputerSource } from "./sidebar-model.js";
 
@@ -33,6 +33,8 @@ export type Item =
 
 export interface Ctx {
   config: SidebarModelConfig;
+  /** Scope pages keep their existing status sections and list ordering. */
+  scopePage?: true;
   now: number;
   filter: string;
   collapsed: Readonly<Record<string, boolean>>;
@@ -137,7 +139,7 @@ export const itemLifecycle = (item: Item): SidebarLifecycleFacts | null =>
 export function itemAttention(ctx: Ctx, item: Item): EffectiveAttention {
   const hit = ctx.attention.get(item);
   if (hit) return hit;
-  const result = lifecycleAttention(itemLifecycle(item), { status: attentionStatus(ctx, item), updatedAt: item.updatedAt, pr: itemPr(item) },
+  const result = lifecycleAttention(itemLifecycle(item), { status: attentionStatus(ctx, item), updatedAt: sidebarAttentionActivityAt(ctx, item), pr: itemPr(item) },
     { nowMs: ctx.now, idleSettleDays: ctx.config.idleShelfDays });
   ctx.attention.set(item, result);
   return result;
@@ -152,9 +154,7 @@ export function isShelved(ctx: Ctx, item: Item): boolean {
 /** Older keeps idle-settled items available without restoring other attention shelves. */
 export function isHiddenFromSidebar(ctx: Ctx, item: Item): boolean {
   const attention = itemAttention(ctx, item);
-  if (attention.archived || attention.snoozed) return true;
-  if (!attention.settled) return false;
-  return attention.settledBy !== "idle" || !belongsUnderOlder(ctx, item, itemActivity(item));
+  return attention.archived || attention.snoozed || (attention.settled && attention.settledBy !== "idle");
 }
 
 function itemActivity(item: Item): { latest: number; allKnown: boolean } {
@@ -172,6 +172,13 @@ function itemActivity(item: Item): { latest: number; allKnown: boolean } {
   if (item.kind === "node") visit(item.node);
   else add(item.updatedAt);
   return { latest, allKnown };
+}
+
+export function sidebarAttentionActivityAt(ctx: Ctx, item: Item): string | null | undefined {
+  const reason = itemLifecycle(item)?.settleReason;
+  if (ctx.scopePage || (reason && reason !== "idle")) return item.updatedAt;
+  const { latest, allKnown } = itemActivity(item);
+  return allKnown && Number.isFinite(latest) ? new Date(latest).toISOString() : undefined;
 }
 
 function belongsUnderOlder(ctx: Ctx, item: Item, activity: ReturnType<typeof itemActivity>): boolean {
@@ -293,6 +300,7 @@ function pushCurrentList(ctx: Ctx, b: Builder, items: readonly Item[], depth: nu
 }
 
 export function pushList(ctx: Ctx, b: Builder, items: readonly Item[], depth: number, listKey: string, options: PushOptions): boolean {
+  if (ctx.scopePage) return pushCurrentList(ctx, b, items, depth, listKey, options);
   const current: Item[] = [];
   const older: Item[] = [];
   for (const entry of rankItems(ctx, items)) (entry.older ? older : current).push(entry.item);
@@ -337,7 +345,15 @@ export function sidebarFolderLabel(cwd: string | null | undefined): string {
 /** A group's items, optionally grouped by folder. Legacy status grouping keeps one ordered list. */
 export function pushBody(ctx: Ctx, b: Builder, items: readonly Item[], depth: number, groupKey: string, options: PushOptions & { then: SidebarThenBy }): boolean {
   if (options.then === "folder") return pushFolders(ctx, b, items, depth, groupKey, options);
-  return pushList(ctx, b, items, depth, groupKey, options);
+  if (!ctx.scopePage || options.then !== "status") return pushList(ctx, b, items, depth, groupKey, options);
+  for (const { id, label } of SIDEBAR_STATUS_SHELVES) {
+    const on = items.filter((item) => itemShelf(ctx, item) === id);
+    if (on.length === 0) continue;
+    const key = `${groupKey}|${id}`;
+    if (!b.push({ type: "group", key, depth, group: "shelf", shelf: id, label, count: on.length, collapsible: false, expanded: true })) return false;
+    if (!pushCurrentList(ctx, b, on, depth + 1, key, options)) return false;
+  }
+  return true;
 }
 
 // ── Herdr (read-only; slice 2) ─────────────────────────────────────────────────────────────────────────────────
