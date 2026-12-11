@@ -92,3 +92,47 @@ it("reads the owner state fallback and refuses a shared runtime directory", asyn
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it("applies the external source exclusions to overrides and still accepts a custom socket", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mx-v1-herdr-"));
+  const runtime = join(root, "runtime");
+  const alias = join(root, "alias");
+  const dir = join(runtime, "herdr-core");
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await symlink(runtime, alias);
+  const privateSocket = join(dir, "mx.sock");
+  const holder = join(dir, "personal.holder.01234567.sock");
+  const reserved = join(dir, "matrix-managed.sock");
+  const custom = join(dir, "custom.endpoint");
+  const servers = await Promise.all([privateSocket, holder, reserved, custom].map(socketAt));
+  const opened: string[] = [];
+  function discover(path: string, session = "personal") {
+    return createStudioHerdrDiscovery({
+      home: root, uid, privateSocket, env: { HC_SOCKET: path, HC_SESSION: session },
+      openSocket(path) {
+        opened.push(path);
+        const core = fakeCore();
+        core.onCall(({ id, method }) => core.reply(id, {
+          result: method === "server.status" ? { core: { id: "67b2ae55" } } : { terminals: [] },
+        }));
+        return core.socket;
+      },
+    })();
+  }
+  try {
+    for (const [path, session] of [
+      [join(alias, "herdr-core", "mx.sock"), "personal"], [holder, "personal"],
+      [reserved, "personal"], [custom, "matrix-managed"],
+    ]) {
+      expect(await discover(path, session)).toEqual({ status: "ready", sessions: [] });
+    }
+
+    expect(await discover(custom)).toEqual({ status: "ready", sessions: [
+      { session: "personal", status: "ready", coreId: "67b2ae55", terminals: [] },
+    ] });
+    expect(opened).toEqual([custom]);
+  } finally {
+    await Promise.all(servers.map(server => new Promise<void>((done) => server.close(() => done()))));
+    await rm(root, { recursive: true, force: true });
+  }
+});

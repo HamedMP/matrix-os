@@ -1,6 +1,6 @@
-import { lstat, opendir } from "node:fs/promises";
+import { lstat, opendir, stat } from "node:fs/promises";
 import { createConnection } from "node:net";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { z } from "zod/v4";
 import { agentWireFactsFromHc, herdrTerminalLocationFromLabels } from "@matrix-os/contracts/terminal-agent-status";
 import { HcTerminalIdSchema } from "@matrix-os/herdr-core-client/terminal";
@@ -36,8 +36,8 @@ interface DiscoveryOptions {
   openSocket?(path: string): HcSocket;
 }
 
-async function statIfPresent(path: string) {
-  try { return await lstat(path); }
+async function statIfPresent(path: string, follow = false) {
+  try { return await (follow ? stat(path) : lstat(path)); }
   catch (error: unknown) {
     if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") return null;
     throw error;
@@ -51,20 +51,27 @@ async function privateDirectory(path: string, uid: number) {
   return entry;
 }
 
-async function endpoint(path: string, options: DiscoveryOptions) {
-  if (!isAbsolute(path) || (options.privateSocket && resolve(path) === resolve(options.privateSocket))) return false;
+function reservedName(name: string) {
+  return /^matrix(?:-|$)/i.test(name) || /\.holder\./i.test(name);
+}
+
+async function endpoint(session: string, path: string, options: DiscoveryOptions) {
+  if (!isAbsolute(path) || reservedName(session) || reservedName(basename(path).replace(/\.sock$/i, ""))) return false;
   const directory = await privateDirectory(dirname(path), options.uid);
   if (!directory) return false;
   const entry = await statIfPresent(path);
+  if (!entry?.isSocket() || entry.uid !== options.uid) return false;
+  const matrix = options.privateSocket && await statIfPresent(options.privateSocket, true);
+  if (matrix && entry.dev === matrix.dev && entry.ino === matrix.ino) return false;
   // The pinned core lets the process umask set socket permissions inside its mode-0700 directory.
-  return !!entry?.isSocket() && entry.uid === options.uid && ((directory.mode & 0o077) === 0 || (entry.mode & 0o022) === 0);
+  return (directory.mode & 0o077) === 0 || (entry.mode & 0o022) === 0;
 }
 
 async function endpoints(options: DiscoveryOptions): Promise<Endpoint[]> {
   const override = options.env.HC_SOCKET?.trim();
   if (override) {
     const session = StudioHerdrSessionNameSchema.safeParse(options.env.HC_SESSION?.trim() || "default");
-    return session.success && await endpoint(override, options) ? [{ session: session.data, path: override }] : [];
+    return session.success && await endpoint(session.data, override, options) ? [{ session: session.data, path: override }] : [];
   }
   const login = options.loginRuntimeDir ?? `/run/user/${options.uid}`;
   const runtime = options.env.XDG_RUNTIME_DIR?.trim() || (await privateDirectory(login, options.uid) ? login : undefined);
@@ -77,9 +84,9 @@ async function endpoints(options: DiscoveryOptions): Promise<Endpoint[]> {
     if (++scanned > MAX_DIRECTORY_ENTRIES || result.length >= STUDIO_HERDR_MAX_SESSIONS) break;
     if (runtime ? !entry.isSocket() : !entry.isDirectory()) continue;
     const session = StudioHerdrSessionNameSchema.safeParse(runtime ? entry.name.replace(/\.sock$/, "") : entry.name);
-    if (!session.success || (runtime && !entry.name.endsWith(".sock")) || /^matrix(?:-|$)/.test(session.data)) continue;
+    if (!session.success || (runtime && !entry.name.endsWith(".sock"))) continue;
     const path = runtime ? join(directory, entry.name) : join(directory, entry.name, `${entry.name}.sock`);
-    if (await endpoint(path, options)) result.push({ session: session.data, path });
+    if (await endpoint(session.data, path, options)) result.push({ session: session.data, path });
   }
   return result.sort((left, right) => left.session.localeCompare(right.session));
 }
