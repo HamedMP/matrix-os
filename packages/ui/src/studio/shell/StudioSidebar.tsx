@@ -263,7 +263,11 @@ function StudioSidebarV1(props: StudioSidebarProps & { v1: StudioSidebarV1Props 
               const sections = tree.newMenuFor?.(computerId, project);
               const chooser = scope.kind === "computer" ? tree.terminalChooserFor?.(computerId) : null;
               if (chooser) return <RowTerminalChooser chooser={chooser} sections={sections} label={`New in ${label}`} />;
-              return sections?.length ? <RowNewMenu sections={sections} label={`New in ${label}`} /> : null;
+              if (sections?.length) return <RowNewMenu sections={sections} label={`New in ${label}`} />;
+              if (scope.kind === "computer" && tree.onNewInComputer) {
+                return <IconButton icon={Plus} label={`New terminal on ${label}`} onClick={() => tree.onNewInComputer?.(computerId)} />;
+              }
+              return null;
             }}
           />
         </div>
