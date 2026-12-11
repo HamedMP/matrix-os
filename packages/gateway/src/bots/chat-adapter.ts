@@ -30,7 +30,7 @@ const MAX_DELTA_CHARS = 4_000;
 export const MAX_BOT_ACTIVITY_EVENTS = 400;
 const SAFE_REF = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 
-const BotChatStateSchema = z.object({
+export const BotChatStateSchema = z.object({
   taskId: z.string().regex(/^task_[A-Za-z0-9_-]{8,64}$/),
   runtimeHandle: z.string().regex(/^runtime_[a-f0-9]{32}$/).optional(),
   executionGeneration: z.string().regex(/^(0|[1-9][0-9]{0,19})$/).optional(),

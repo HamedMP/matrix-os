@@ -29,6 +29,8 @@ import { ScopeRuntimeClientError } from "../collaboration/scope-runtime-client.j
 import type { BotExecutor } from "./repositories/shared.js";
 import { requireGroupBotAuthority, type GroupBotAuthorizer, BotRuntimeRegistry, BotRuntimeRegistryError, isManagedPiBinding, type BotRuntimeBinding } from "./runtime-registry.js";
 import { startRuntimeHeartbeat } from "./runtime-heartbeat.js";
+import { groupBotScopeHandle } from "./group-scope-handle.js";
+import type { SharedRuntimeBinding } from "../collaboration/shared-runtime-binding.js";
 
 export type BotAdmissionErrorCode = "not_found" | "invalid_root" | "root_changed" | "unavailable" | "capacity_exceeded";
 
@@ -279,9 +281,12 @@ export function createPrivateBotAdmission(deps: {
       if (input.expectedRootFingerprint !== undefined && input.expectedRootFingerprint !== root.fingerprint) {
         throw new BotAdmissionError("root_changed");
       }
-      const scopeHandle = input.group
-        ? `scope_${createHash("sha256").update(`bot-group:${input.ownerId}:${input.group.scopeId}:${input.chatId}:${input.botId}`).digest("hex").slice(0, 32)}`
+      const scopeHandle = group
+        ? groupBotScopeHandle(input.ownerId, group.scopeId, input.chatId, input.botId)
         : privateBotScopeHandle(input.ownerId, input.botId);
+      const binding: SharedRuntimeBinding | undefined = group ? {
+        ownerType: "personal", ownerId: input.ownerId, scopeHandle, chatId: input.chatId, runId: input.runId,
+      } : undefined;
       const manifest: ScopeRuntimeSandboxManifest = {
         version: 1,
         scopeHandle,
@@ -294,6 +299,7 @@ export function createPrivateBotAdmission(deps: {
       try {
         runtime = await deps.host.client.createRuntime({
           scopeHandle,
+          ...(binding ? { binding } : {}),
           // Shared roots use the independently pinned managed Pi mount policy.
           // Private recipes retain their bots-only profile and root restriction.
           profileId: group ? SCOPE_RUNTIME_MANAGED_PI_PROFILE_ID : SCOPE_RUNTIME_BOT_PROFILE_ID,

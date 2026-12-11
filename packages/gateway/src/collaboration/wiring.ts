@@ -381,6 +381,8 @@ async function createPreparedGatewayCollaboration(options: {
   let projectChatBackfill: Promise<void> | undefined;
   let chatExecutionAdapter: CollaborationChatExecutionAdapter | undefined;
   let sharedAiRuntime: Awaited<ReturnType<typeof createSharedAiRuntime>> | undefined;
+  const confirmSharedRuntimeStopped: import("../chat/active-run-recovery.js").ConfirmSharedRuntimeStopped = async (...args) =>
+    sharedAiRuntime?.available === true && await sharedAiRuntime.confirmOrphanedRunStopped(...args);
   let sharedAiOrchestrator: CanonicalChatOrchestrator | undefined;
   let controlLossWatchdog: ReturnType<typeof startControlLossWatchdog> | undefined;
   let terminalAdapter: CollaborationTerminalAdapter | undefined;
@@ -621,6 +623,7 @@ async function createPreparedGatewayCollaboration(options: {
     },
     /** Live policy-qualified execution adapter; absent until shared AI is ready. */
     get chatExecutionAdapter() { return sharedAiRuntime?.available === true ? chatExecutionAdapter : undefined; },
+    confirmSharedRuntimeStopped,
     get sharedAiCapability() {
       return sharedAiRuntime?.available === true
         ? { generation: sharedAiRuntime.executionGeneration, eligibility: sharedAiRuntime.eligibility }
@@ -900,8 +903,7 @@ async function createPreparedGatewayCollaboration(options: {
           if (!sharedAiOrchestrator) throw new Error("Shared execution orchestrator unavailable");
           await sharedAiOrchestrator.cancelSharedRun(...args);
         },
-        confirmOrphanedRunStopped: async (...args) => sharedAiRuntime?.available === true
-          && await sharedAiRuntime.confirmOrphanedRunStopped(...args),
+        confirmOrphanedRunStopped: confirmSharedRuntimeStopped,
         reconcileOwnerRuns: async (owner) => sharedAiOrchestrator?.reconcileActiveRuns(owner),
         startTimer: options.startTimers !== false,
       });

@@ -7,12 +7,15 @@ import type { CanonicalChatProviderRegistry } from "./provider-adapter.js";
 import { ChatRunNotActiveError, type ChatRepository } from "./repository.js";
 import type { ChatOwner } from "./records.js";
 
+export type ConfirmSharedRuntimeStopped = (owner: ChatOwner, scopeId: string, chatId: string, runId: string) => Promise<boolean>;
+
 /** Read recovery may settle orphaned runs, but must never interrupt a live claim/preparation. */
 export async function reconcileOwnerChatRuns(input: {
   repository: Pick<ChatRepository, "listActiveRunContexts" | "finishRun" | "getAdapterState" | "appendAssistantDelta">;
   adapters: Pick<CanonicalChatProviderRegistry, "get">;
   isActiveOrPreparing(runId: string, chatId: string): boolean;
   assertPersonalExecutionAllowed(owner: ChatOwner, chatId: string): Promise<void>;
+  confirmSharedRuntimeStopped?: ConfirmSharedRuntimeStopped;
   persistActivities(owner: ChatOwner, run: CanonicalChatRun, events: Array<Record<string, unknown>>, occurredAt: string): Promise<void>;
   now?: () => Date;
 }, owner: ChatOwner): Promise<number> {
@@ -21,6 +24,18 @@ export async function reconcileOwnerChatRuns(input: {
   for (const context of contexts) {
     if (input.isActiveOrPreparing(context.latestRun.id, context.latestRun.chatId)) continue;
     const completedAt = (input.now ?? (() => new Date()))().toISOString();
+    if (context.sharedScopeId && context.latestRun.startedAt) {
+      const { chatId, id: runId } = context.latestRun;
+      try {
+        if (!await input.confirmSharedRuntimeStopped?.(owner, context.sharedScopeId, chatId, runId)) continue;
+        const finished = await input.repository.finishRun(owner, { chatId, runId, outcome: "failed",
+          sharedRequestState: "interrupted", completedAt, diagnostic: { stage: "recovery", category: "unknown" } });
+        if (finished.transitioned) reconciled += 1;
+      } catch (error: unknown) {
+        console.warn("[chat/recovery] Shared runtime stop proof unavailable", error instanceof Error ? error.name : "UnknownError");
+      }
+      continue;
+    }
     try {
       await input.assertPersonalExecutionAllowed(owner, context.latestRun.chatId);
     } catch (error: unknown) {

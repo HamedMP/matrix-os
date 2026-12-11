@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SharedAiRuntimeRegistry } from "../../packages/gateway/src/collaboration/shared-ai-runtime-registry.js";
 import { createSharedScopedClient } from "../../packages/gateway/src/collaboration/shared-scoped-client.js";
 const runtime = (suffix: string) => `runtime_${suffix.padStart(32, "0")}`;
@@ -6,7 +6,7 @@ describe("shared AI runtime registry", () => {
   it("pins the trusted resolved model before the isolated worker can call the broker", async () => {
     const registry = new SharedAiRuntimeRegistry();
     const client = createSharedScopedClient({ registry,
-      scopeId: "10000000-0000-4000-8000-000000000001", chatId: "chat_1", ownerId: "owner_1", actorId: "editor_1",
+      scopeId: "10000000-0000-4000-8000-000000000001", chatId: "chat_1", ownerId: "owner_1", actorId: "editor_1", runId: "run_1",
       providerIdentity: { driverKind: "claude_code", instanceId: "claude_shared", accessSourceId: "owner_claude_profile" },
       resolveExecutionModel: async model => model === "opus" ? "claude-opus-5" : null,
       client: { capability: () => { throw new Error("unused"); },
@@ -22,6 +22,32 @@ describe("shared AI runtime registry", () => {
       adapterId: "claude-code", harnessVersion: "test" });
     expect(await client.runChat({ ...state, model: "opus", prompt: "Hi" })).toMatchObject({ text: "Reply" });
     await expect(client.runChat({ ...state, model: "invented", prompt: "Hi" })).rejects.toThrow("execution model");
+  });
+  it("forwards the exact bound Stop and revokes its broker binding before contacting the worker", async () => {
+    const registry = new SharedAiRuntimeRegistry();
+    const scopeId = "10000000-0000-4000-8000-000000000001";
+    const scopeHandle = `scope_${scopeId.replaceAll("-", "")}`;
+    const binding = { ownerType: "personal" as const, ownerId: "owner_1", scopeHandle, chatId: "chat_1", runId: "run_1" };
+    const known = { runtimeHandle: runtime("1"), executionGeneration: "7" };
+    const stopBoundRuntime = vi.fn(async () => {
+      expect(registry.lookup(known)).toBeNull();
+      return { ...known, state: "stopped" as const };
+    });
+    const legacyStop = vi.fn(async () => ({}));
+    const client = createSharedScopedClient({ registry, scopeId, chatId: binding.chatId, ownerId: binding.ownerId, actorId: "editor_1", runId: binding.runId,
+      providerIdentity: { driverKind: "codex", instanceId: "codex_default" },
+      client: { capability: () => { throw new Error("unused"); },
+        createRuntime: async () => ({ ...known, state: "running" as const }), runChat: async () => { throw new Error("unused"); },
+        stopRuntime: legacyStop, stopBoundRuntime },
+    });
+    await client.createRuntime({ scopeHandle, binding, workload: "chat_ai", adapterId: "codex", harnessVersion: "test" });
+    expect(registry.lookup(known)).not.toBeNull();
+    expect(client.stopBoundRuntime).toBeDefined();
+    await expect(client.stopBoundRuntime!({ binding: { ...binding, runId: "run_other" }, known })).rejects.toMatchObject({ code: "runtime_unavailable" });
+    expect(registry.lookup(known)).not.toBeNull();
+    await expect(client.stopBoundRuntime!({ binding, known })).resolves.toEqual({ ...known, state: "stopped" });
+    expect(stopBoundRuntime).toHaveBeenCalledExactlyOnceWith({ binding, known });
+    expect(legacyStop).not.toHaveBeenCalled();
   });
   it("authorizes only the exact active runtime generation, action, and selected model", () => {
     const registry = new SharedAiRuntimeRegistry({ now: () => new Date("2026-09-10T00:00:00.000Z") });

@@ -416,6 +416,7 @@ export async function createSharedAiRuntime(options: {
               registry,
               scopeId,
               chatId,
+              runId: run.id,
               ownerId: context.ownerId,
               actorId: context.actorId,
               providerIdentity,

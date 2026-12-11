@@ -218,6 +218,34 @@ describe("canonical shared Chat orchestration", () => {
     const requests = await repository.listSharedQueuedTurns(owner, collaborationIds.chat);
     expect(requests).toMatchObject([{ id: "qturn_interrupted_restart", state: "interrupted" }]);
   });
+
+  it("keeps an orphaned started shared run active until its exact runtime is proven stopped", async () => {
+    await enqueueSharedRequest("qturn_orphaned_execution");
+    const runId = "run_orphaned_execution";
+    const chatId = collaborationIds.chat;
+    const scopeId = collaborationIds.scope;
+    await repository.claimNextQueuedTurn(owner, { chatId, collaborationScopeId: scopeId,
+      turnId: "cturn_orphaned_execution", runId, messageId: "msg_orphaned_execution", claimedAt: now });
+    await repository.markRunRunning(owner, { chatId, runId, startedAt: now });
+    const confirmSharedRuntimeStopped = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const orchestrator = new CanonicalChatOrchestrator({
+      repository,
+      catalog: { getCatalog: async () => { throw new Error("personal catalog must not be used"); } },
+      adapters: new CanonicalChatProviderRegistry([]),
+      collaborationGuard: { assertPersonalExecutionAllowed: async () => {
+        throw Object.assign(new Error("Shared execution is fenced"), { code: "shared_execution_disabled" });
+      } },
+      confirmSharedRuntimeStopped,
+      now: () => new Date(now),
+    });
+    expect(await orchestrator.reconcileActiveRuns(owner)).toBe(0);
+    expect(confirmSharedRuntimeStopped).toHaveBeenCalledWith(owner, scopeId, chatId, runId);
+    expect(await fixture.db.selectFrom("chat_runs").select("status").where("id", "=", runId).executeTakeFirstOrThrow())
+      .toEqual({ status: "running" });
+    expect(await orchestrator.reconcileActiveRuns(owner)).toBe(1);
+    expect(await repository.listSharedQueuedTurns(owner, chatId))
+      .toMatchObject([{ id: "qturn_orphaned_execution", state: "interrupted" }]);
+  });
   it.each(["claim result", "adapter"])("owner reads preserve a live shared request while awaiting %s preparation", async boundary => {
     await enqueueSharedRequest("qturn_owner_read_during_preparation");
     let release!: () => void;

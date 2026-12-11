@@ -41,6 +41,8 @@ describe("scope runtime canonical Chat adapter", () => {
     for await (const event of adapter.start(runInput())) events.push(event);
     expect(client.createRuntime).toHaveBeenCalledWith({
       scopeHandle: "scope_10000000000040008000000000000001",
+      binding: { ownerType: runInput().owner.type, ownerId: runInput().owner.ownerId, scopeHandle: sandbox.scopeHandle,
+        chatId: runInput().chatId, runId: runInput().runId },
       workload: "chat_ai",
       adapterId: "claude-code",
       harnessVersion: "2.1.301",

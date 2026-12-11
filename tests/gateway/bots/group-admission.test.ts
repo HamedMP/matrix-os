@@ -2,6 +2,7 @@ import { CollaborationRevocationEnforcer, SandboxRuntimeRegistry } from "../../.
 import { createBotBrokerActions } from "../../../packages/gateway/src/bots/broker-actions.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -275,6 +276,9 @@ describe("shared group Pi admission", () => {
     expect(authorize).toHaveBeenCalledTimes(2);
     expect(roots.resolve).toHaveBeenCalledWith({ type: "personal", ownerId: OWNER }, root.ref);
     const launch = client.createRuntime.mock.calls[0]![0] as never as { scopeHandle: string; sandbox: { actorId: string; worktree: { hostPath: string } } };
+    const historicalHandle = `scope_${createHash("sha256").update(`bot-group:${OWNER}:${context.scopeId}:${CHAT}:${BOT}`).digest("hex").slice(0, 32)}`;
+    expect(launch).toMatchObject({ scopeHandle: historicalHandle,
+      binding: { ownerType: "personal", ownerId: OWNER, scopeHandle: historicalHandle, chatId: CHAT, runId: request.runId } });
     expect(launch.scopeHandle).not.toBe(privateBotScopeHandle(OWNER, BOT));
     expect(launch.sandbox).toMatchObject({ actorId: "user_member", worktree: { hostPath: root.primaryWorkspaceRoot } });
     expect(registry.lookup({ runtimeHandle: RUNTIME, executionGeneration: "1" })).toMatchObject({ group: { authEpoch: 2, actorId: "user_member" } });

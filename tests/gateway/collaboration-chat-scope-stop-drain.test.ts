@@ -6,6 +6,10 @@
  * execution) after Stop, a drain lost on restart, and a private owner run admitted mid-drain.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
+import type { Kysely } from "kysely";
+import { bootstrapBotDatabase, type OwnerBotDatabase } from "../../packages/gateway/src/bots/database.js";
+import { createBotTasksRepository } from "../../packages/gateway/src/bots/repositories/tasks.js";
 import type { ChatOwner } from "../../packages/gateway/src/chat/records.js";
 import { ChatScopeStopDrain } from "../../packages/gateway/src/collaboration/chat-scope-stop-drain.js";
 import { ScopeRuntimeClientError } from "../../packages/gateway/src/collaboration/scope-runtime-client.js";
@@ -198,12 +202,13 @@ describe("Stop sharing drains shared work that was already running", () => {
 
   it("keeps the fence after orphan reconciliation until the supervisor confirms runtime shutdown", async () => {
     await setUp({ cancelSharedRun: vi.fn(async () => { throw new Error("Dispatch no longer registered"); }) });
-    const stopRuntime = vi.fn()
+    const stopBoundRuntime = vi.fn()
       .mockRejectedValueOnce(new ScopeRuntimeClientError("runtime_unavailable"))
       .mockRejectedValueOnce(new ScopeRuntimeClientError("runtime_not_found"))
+      .mockResolvedValueOnce({ runtimeHandle: `runtime_${"a".repeat(32)}`, executionGeneration: "2", state: "stopped" })
       .mockResolvedValueOnce({ runtimeHandle: `runtime_${"a".repeat(32)}`, executionGeneration: "1", state: "stopped" });
     const confirmOrphanedRunStopped = createSharedChatStopRecovery({
-      db: harness.fixture.db, repository: harness.chatRepository, client: { stopRuntime },
+      db: harness.fixture.db, repository: harness.chatRepository, client: { stopBoundRuntime },
     });
     restarted = new ChatScopeStopDrain({
       db: harness.fixture.db, now: () => now, startTimer: false,
@@ -211,8 +216,6 @@ describe("Stop sharing drains shared work that was already running", () => {
       confirmOrphanedRunStopped,
     });
 
-    await expect(confirmOrphanedRunStopped(owner, scopeId, chatId, runId)).resolves.toBe(false);
-    expect(stopRuntime).not.toHaveBeenCalled();
     const runtimeHandle = `runtime_${"a".repeat(32)}`;
     await harness.chatRepository.updateAdapterState(owner, {
       chatId, runId, driverKind: "claude_code", instanceId: "claude_shared", schemaVersion: 1,
@@ -224,16 +227,50 @@ describe("Stop sharing drains shared work that was already running", () => {
     await expect(confirmOrphanedRunStopped(owner, projectScopeId, chatId, runId)).resolves.toBe(false);
     await expect(confirmOrphanedRunStopped({ type: "personal", ownerId: actors.editor }, scopeId, chatId, runId))
       .resolves.toBe(false);
-    expect(stopRuntime).not.toHaveBeenCalled();
+    expect(stopBoundRuntime).not.toHaveBeenCalled();
     expect(await restarted.recoverPending()).toEqual({ completed: 0, pending: 1 });
-    expect(stopRuntime).toHaveBeenCalledWith({ runtimeHandle });
+    expect(stopBoundRuntime).toHaveBeenCalledWith({ binding: { ownerType: owner.type, ownerId: owner.ownerId,
+      scopeHandle: `scope_${scopeId.replaceAll("-", "")}`, chatId, runId }, known: { runtimeHandle, executionGeneration: "1" } });
     await expect(harness.chatScope.assertPersonalExecutionAllowed(owner, chatId))
       .rejects.toMatchObject({ status: 503 });
     expect(await restarted.recoverPending()).toEqual({ completed: 0, pending: 1 });
     await expect(harness.chatScope.assertPersonalExecutionAllowed(owner, chatId))
       .rejects.toMatchObject({ status: 503 });
+    expect(await restarted.recoverPending()).toEqual({ completed: 0, pending: 1 });
     expect(await restarted.recoverPending()).toEqual({ completed: 1, pending: 0 });
-    expect(stopRuntime).toHaveBeenCalledTimes(3);
+    expect(stopBoundRuntime).toHaveBeenCalledTimes(4);
+    await expect(harness.chatScope.assertPersonalExecutionAllowed(owner, chatId)).resolves.toBeUndefined();
+  });
+
+  it("recovers an exact Matrix Bot shared launch whose acknowledgement was lost", async () => {
+    await setUp({ cancelSharedRun: vi.fn(async () => { throw new Error("Dispatch no longer registered"); }) });
+    const botDb = harness.fixture.db as unknown as Kysely<OwnerBotDatabase>;
+    await bootstrapBotDatabase(botDb);
+    const selection = { instanceId: "matrix_bot_default", model: "auto" };
+    await harness.fixture.db.updateTable("chat_runs").set({ driver_kind: "matrix_bot", instance_id: selection.instanceId,
+      selection: JSON.stringify(selection) })
+      .where("id", "=", runId).execute();
+    const botId = "bot_0123456789abcdef";
+    const runtimeHandle = `runtime_${"a".repeat(32)}`;
+    const binding = { ownerType: owner.type, ownerId: owner.ownerId, chatId, runId,
+      scopeHandle: `scope_${createHash("sha256").update(`bot-group:${owner.ownerId}:${scopeId}:${chatId}:${botId}`).digest("hex").slice(0, 32)}` };
+    const stopBoundRuntime = vi.fn(async () => ({ runtimeHandle, executionGeneration: "2", state: "stopped" as const }));
+    const confirmOrphanedRunStopped = createSharedChatStopRecovery({
+      db: harness.fixture.db, repository: harness.chatRepository, client: { stopBoundRuntime },
+    });
+    expect(await confirmOrphanedRunStopped(owner, scopeId, chatId, runId)).toBe(false);
+    expect(stopBoundRuntime).not.toHaveBeenCalled();
+
+    const tasks = createBotTasksRepository(botDb);
+    const task = await tasks.create({ ownerId: owner.ownerId, chatId, botId, now: now.toISOString() });
+    await tasks.transition({ ownerId: owner.ownerId, taskId: task.taskId, baseRevision: task.revision,
+      to: "running", runId, now: now.toISOString() });
+    const response = await stop();
+    expect(response.status, await response.text()).toBe(200);
+    await finishRun(harness.fixture, "failed");
+    restarted = new ChatScopeStopDrain({ db: harness.fixture.db, now: () => now, startTimer: false, confirmOrphanedRunStopped });
+    expect(await restarted.recoverPending()).toEqual({ completed: 1, pending: 0 });
+    expect(stopBoundRuntime).toHaveBeenCalledExactlyOnceWith({ binding });
     await expect(harness.chatScope.assertPersonalExecutionAllowed(owner, chatId)).resolves.toBeUndefined();
   });
 

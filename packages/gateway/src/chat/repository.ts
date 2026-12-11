@@ -227,6 +227,8 @@ export interface ChatTurnRunContext {
   userMessages: CanonicalChatMessage[];
   turn: CanonicalChatTurn;
   latestRun: CanonicalChatRun;
+  /** Scope of the queue claim that produced this active run, when read for recovery. */
+  sharedScopeId?: string;
   /** Earlier releases could retain Team discussion in a private Retry snapshot. */
   rebuildPrivateHistory?: true;
 }
@@ -1589,6 +1591,9 @@ export class ChatRepository {
     const rows = await this.kysely.selectFrom("chat_runs")
       .innerJoin("chats", "chats.id", "chat_runs.chat_id")
       .select(["chat_runs.chat_id", "chat_runs.turn_id", "chat_runs.id"])
+      .select(eb => eb.selectFrom("chat_queued_turns as claimed").select("collaboration_scope_id")
+        .whereRef("claimed.claimed_run_id", "=", "chat_runs.id").whereRef("claimed.chat_id", "=", "chat_runs.chat_id")
+        .where("claimed.collaboration_scope_id", "is not", null).limit(1).as("shared_scope_id"))
       .where("chats.owner_type", "=", owner.type)
       .where("chats.owner_id", "=", owner.ownerId)
       .where("chat_runs.status", "in", [...ACTIVE_RUNS])
@@ -1598,7 +1603,7 @@ export class ChatRepository {
     const contexts: ChatTurnRunContext[] = [];
     for (const row of rows) {
       const context = await this.getTurnRunContext(owner, row.chat_id, row.turn_id);
-      if (context?.latestRun.id === row.id) contexts.push(context);
+      if (context?.latestRun.id === row.id) contexts.push({ ...context, ...(row.shared_scope_id ? { sharedScopeId: row.shared_scope_id } : {}) });
     }
     return contexts;
   }

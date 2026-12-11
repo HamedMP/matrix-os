@@ -85,7 +85,7 @@ import {
   CanonicalQueueAdmissionError,
   enqueueCanonicalQueuedTurn,
 } from "./queue-admission.js";
-import { reconcileOwnerChatRuns } from "./active-run-recovery.js";
+import { reconcileOwnerChatRuns, type ConfirmSharedRuntimeStopped } from "./active-run-recovery.js";
 import { hasStoppingChatExecution } from "./dispatch-ownership.js";
 import { loadChatResumeCheckpoint } from "./resume-checkpoint.js";
 import { boundedOperation } from "../bounded-operation.js";
@@ -243,6 +243,7 @@ export class CanonicalChatOrchestrator {
     collaborationGuard?: {
       assertPersonalExecutionAllowed(owner: ChatOwner, chatId: string): Promise<void>;
     };
+    confirmSharedRuntimeStopped?: ConfirmSharedRuntimeStopped;
     onAiGeneration?: (input: AiGenerationInput) => void;
     onSharedEvent?: (scopeId: string) => Promise<void>;
     beforePreviewDispatch?: (input: { actorId: string; chatId: string; turnId: string; runId: string;
@@ -1324,6 +1325,7 @@ export class CanonicalChatOrchestrator {
       isActiveOrPreparing: (runId, chatId) => this.active.has(runId) || this.reservedDispatch.has(runId)
         || this.sharedExecution.isPreparingChat(chatId),
       assertPersonalExecutionAllowed: (scope, chatId) => this.assertPersonalExecutionAllowed(scope, chatId),
+      confirmSharedRuntimeStopped: this.options.confirmSharedRuntimeStopped,
       persistActivities: (scope, run, events, at) => this.persistActivities(scope, run, events, at),
       now: this.options.now,
     }, owner);

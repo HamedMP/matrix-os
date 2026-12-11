@@ -143,7 +143,8 @@ export class ChatScopeStopDrain {
     try {
       if (this.options.cancelSharedRun) {
         await this.options.cancelSharedRun(owner, scopeId, work.chatId, work.runId, { sharedRequestState: "interrupted" });
-        return true;
+        // A cancelled dispatch can finish its database row before the hosted worker has stopped.
+        if (!this.options.confirmOrphanedRunStopped) return true;
       }
     } catch (error: unknown) {
       console.warn("[collaboration-stop] shared run cancel deferred", error instanceof Error ? error.name : "UnknownError");

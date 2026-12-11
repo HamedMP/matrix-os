@@ -281,6 +281,7 @@ export async function startCanonicalChat(input: CanonicalChatStartupInput, slots
     ...(canonicalChatCollaborationGuard ? { collaborationGuard: canonicalChatCollaborationGuard } : {}),
     ...(input.gatewayCollaboration ? {
       onSharedEvent: (scopeId: string) => input.gatewayCollaboration!.eventRegistry.broadcastScope(scopeId),
+      confirmSharedRuntimeStopped: input.gatewayCollaboration.confirmSharedRuntimeStopped,
     } : {}),
     onAiGeneration: recordAiGeneration,
     ...(previewDriveWiring.beforeDispatch ? { beforePreviewDispatch: previewDriveWiring.beforeDispatch } : {}),
