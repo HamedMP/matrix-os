@@ -3,11 +3,13 @@ import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod/v4";
 import { CHAT_EXPECTED_TARGET_HEADER, ProjectFolderTargetPathSchema, parseChatExpectedTargetHeader } from "@matrix-os/contracts";
+import { StudioProjectIdSchema } from "@matrix-os/contracts/studio";
 import { processRuntimeIdentity } from "./chat/expected-target.js";
 import { DELEGATED_RUN_PRINCIPAL_CONTEXT_KEY, getOptionalRequestPrincipal, isInteractiveOwnerPrincipal } from "./request-principal.js";
 import type { createProjectFolders } from "./project-folders.js";
 import type { createProjectManager } from "./project-manager.js";
 import { StudioProjectDiscoverySchema, type createStudioProjectDiscovery } from "./studio-project-discovery.js";
+import { createHostedStudioProjectCheckoutReader } from "./studio-hosted-project-checkout.js";
 import type { OwnerScope } from "./state-ops.js";
 
 const FolderPath = z.union([z.literal(""), ProjectFolderTargetPathSchema]);
@@ -52,6 +54,7 @@ export function refuseUnverifiedProjectFolderTarget(c: Context, ownerScope: Owne
 }
 
 export function registerProjectFolderRoutes(app: Hono, options: {
+  homePath: string;
   manager: ReturnType<typeof createProjectManager>;
   folders: ReturnType<typeof createProjectFolders>;
   getOwnerScope(c: Context): OwnerScope;
@@ -59,6 +62,7 @@ export function registerProjectFolderRoutes(app: Hono, options: {
   runtimeOwnerId?: string;
   discoverProjects: ReturnType<typeof createStudioProjectDiscovery>;
 }) {
+  const readCheckout = createHostedStudioProjectCheckoutReader(options);
   async function ownerRequest(c: Context, operation: (ownerScope: OwnerScope) => Promise<Response>): Promise<Response> {
     c.header("Cache-Control", "no-store");
     let ownerScope: OwnerScope;
@@ -101,6 +105,19 @@ export function registerProjectFolderRoutes(app: Hono, options: {
     const result = await options.manager.ensureFolderProject({ ...parsed.data, ownerScope, requireExactPath: true });
     if (!result.ok) return c.json({ error: result.error }, result.status);
     return c.json({ path: result.path, projectId: result.project.id, projectSlug: result.project.slug });
+  }));
+
+  app.get("/api/projects/:projectId/studio-checkout", c => ownerRequest(c, async ownerScope => {
+    const refused = refuseUnverifiedProjectFolderTarget(c, ownerScope, options.runtimeOwnerId);
+    if (refused) return refused;
+    const projectId = StudioProjectIdSchema.safeParse(c.req.param("projectId"));
+    if (!projectId.success) return error(c, 400, "invalid_request", "Project reference is invalid");
+    const { runtimeSlot } = processRuntimeIdentity();
+    const result = await readCheckout(projectId.data, `computer:${runtimeSlot}`, ownerScope, c.req.raw.signal);
+    const retired = refuseUnverifiedProjectFolderTarget(c, ownerScope, options.runtimeOwnerId);
+    if (retired) return retired;
+    if (!result.ok) return c.json({ error: result.error }, result.status as ContentfulStatusCode);
+    return c.json(result.value);
   }));
 
   app.post("/api/projects/terminal-discovery", limit, c => ownerRequest(c, async ownerScope => {
