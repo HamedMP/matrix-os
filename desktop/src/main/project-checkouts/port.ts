@@ -218,7 +218,13 @@ export function createNativeProjectCheckoutPort(options: {
       const stored = await project(projectId);
       const target = await bind(computerId, signal);
       if (!stored.recipeKey || !target.clone) return { ...attempt, status: "failed", code: "unsupported_recipe" };
-      const path = await target.clone.destination(input, signal);
+      let path: string;
+      try {
+        path = await target.clone.destination(input, signal);
+      } catch (error: unknown) {
+        if (error instanceof NativeProjectCloneError) return { ...attempt, status: "failed", code: error.code };
+        throw error;
+      }
       await revalidate(target, signal);
       const verified = { authorityId: target.authorityId, bindingId: target.bindingId, path, recipeKey: stored.recipeKey };
       const { dispatch, result } = await store.reserveClone(input, verified);

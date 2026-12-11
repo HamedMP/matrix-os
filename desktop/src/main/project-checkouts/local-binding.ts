@@ -4,6 +4,7 @@ import { basename, relative, resolve, sep } from "node:path";
 import { isHomeRelativeFolderPath, StudioProjectCheckoutError } from "@matrix-os/contracts/studio";
 import type { NativeCheckoutBinding } from "./port";
 import { readNativeCheckoutGit, readNativeCheckoutProvenance } from "./read-git";
+import { createLocalClonePort, readLocalCloneRecipe, type LocalCloneTransfer } from "./local-clone";
 
 async function physicalDirectory(path: string) {
   const canonical = await realpath(path);
@@ -26,11 +27,14 @@ async function checkoutIdentity(directory: Awaited<ReturnType<typeof physicalDir
   return { identity: key.digest("hex"), kind: git.status, worktreeFamily };
 }
 
-export function createLocalCheckoutBinding({ home, profileId }: { home: string; profileId: string }): NativeCheckoutBinding {
+export function createLocalCheckoutBinding({ home, profileId, transfer }: {
+  home: string; profileId: string; transfer?: LocalCloneTransfer;
+}): NativeCheckoutBinding {
   return {
     computerId: "local",
     authorityId: profileId,
     bindingId: profileId,
+    clone: createLocalClonePort(home, profileId, transfer),
     async inspect(path, signal) {
       signal?.throwIfAborted();
       const request = resolve(home, path);
@@ -72,10 +76,11 @@ export function createLocalCheckoutBinding({ home, profileId }: { home: string; 
       if ((git.status === "clean" || git.status === "dirty") && verified.kind !== "git") {
         throw new StudioProjectCheckoutError("wrong_target");
       }
+      const recipeKey = verified.kind === "git" ? await readLocalCloneRecipe(directory.path, signal) : undefined;
       await assertCurrent();
       signal?.throwIfAborted();
       return {
-        path: directory.path, name: basename(directory.path), git, checkoutIdentity: verified.identity, assertCurrent,
+        path: directory.path, name: basename(directory.path), git, recipeKey, checkoutIdentity: verified.identity, assertCurrent,
         ...(verified.worktreeFamily ? { worktreeFamily: verified.worktreeFamily } : {}),
       };
     },
