@@ -1,12 +1,13 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import {
-  studioSpaceComputerKey, studioSpaceItemKey, studioSpaceMembershipProvenance, type StudioSpace, type StudioSpaceMembership,
+  studioSpaceComputerKey, studioSpaceItemKey, studioSpaceMembershipProvenance, type StudioSpace,
 } from "@matrix-os/contracts/studio";
 import { sidebarTerminalKey } from "../model/sidebar-forest.js";
 import type { SidebarSpaceItemFact } from "../model/sidebar-owner-spaces.js";
 import type { SidebarRow, SidebarScope } from "../model/session-tree.js";
 import type { MenuSection } from "./Menu.js";
 import type { StudioSpacesController, StudioSpacesSnapshot } from "./studio-spaces.js";
+import type { StudioSpaceMembershipRead } from "./use-studio-space-memberships.js";
 
 export interface SidebarSpaceDrag {
   rowKey: string;
@@ -27,16 +28,17 @@ export function useSidebarSpaceActions(
   controller: StudioSpacesController,
   snapshot: StudioSpacesSnapshot,
   facts: readonly SidebarSpaceItemFact[],
-  memberships: readonly StudioSpaceMembership[],
+  read: StudioSpaceMembershipRead,
   notify: (message: string) => void,
 ): SidebarSpaceActions {
   const authority = controller.captureAuthority();
   const data = useMemo(() => ({
     authority,
-    spaces: snapshot.status === "ready" ? snapshot.spaces : [],
+    spaces: read.ready && snapshot.status === "ready" ? snapshot.spaces : [],
     facts: new Map(facts.map((fact) => [fact.rowKey, fact])),
-    memberships: new Map(memberships.map((member) => [`${member.spaceId}|${studioSpaceItemKey(member.item)}`, member])),
-  }), [authority, snapshot, facts, memberships]);
+    memberships: new Map(read.memberships.map((member) => [`${member.spaceId}|${studioSpaceItemKey(member.item)}`, member])),
+    read,
+  }), [authority, snapshot, facts, read]);
   const latest = useRef<typeof data | null>(null);
   useLayoutEffect(() => {
     latest.current = data;
@@ -69,7 +71,7 @@ export function useSidebarSpaceActions(
 
     function apply(drag: SidebarSpaceDrag, target: StudioSpace, present: boolean) {
       const current = () => controller.captureAuthority() === drag.authority;
-      const actionStillCurrent = () => current() && !!currentFact(latest.current, drag)
+      const actionStillCurrent = () => current() && latest.current?.read === data.read && data.read.isCurrent() && !!currentFact(latest.current, drag)
         && latest.current?.spaces.some((space) => space.id === target.id && space.revision === target.revision) === true;
       const fact = currentFact(latest.current, drag);
       if (!fact || !actionStillCurrent()) return;
@@ -83,7 +85,7 @@ export function useSidebarSpaceActions(
     function dropAction(drag: SidebarSpaceDrag, scope: SidebarScope) {
       const from = latest.current;
       const fact = currentFact(from, drag);
-      if (!from || !fact || controller.captureAuthority() !== drag.authority) return null;
+      if (!from || !fact || !from.read.isCurrent() || controller.captureAuthority() !== drag.authority) return null;
       const options = choices(from, drag, fact);
       if (scope.kind === "space") {
         const match = options.find(({ space, member }) => !member && scope.id === `user:${space.id}`);
