@@ -88,14 +88,15 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
             <ChevronDown className="st-v1-chevron" data-expanded={expanded} aria-hidden />
           </button> : <span className="st-v1-disclosure" />}
           <button type="button" className="st-row st-v1-scope" data-studio-nav="" data-scope-row={row.key} data-scope-identity={identity}
-            aria-label={row.label} title={row.path || row.label} aria-pressed={selected} aria-expanded={expandable ? expanded : undefined}
+            aria-label={row.unavailable ? `${row.label}, computer unavailable` : row.label} title={row.path || row.label}
+            data-dim={row.unavailable ? "true" : undefined} aria-pressed={selected} aria-expanded={expandable ? expanded : undefined}
             tabIndex={row.key === tabKey ? 0 : -1} onFocus={() => setFocusKey(row.key)} onKeyDown={(event) => keyDown(event, row, expanded, parent)}
             onClick={() => onSelect(scope)}>
             {Computer && row.computer ? <span className="st-v1-computer-mark" data-kind={row.computer.kind}><Computer aria-hidden /></span>
               : scope.kind === "project" ? <Folder aria-hidden /> : scope.kind === "space" ? <span className="st-v1-space-dot" data-color={row.color} /> : null}
             <span className="st-v1-scope-name">{row.label}</span>
             {row.computer ? <span role="img" aria-label={row.computer.connection} className="st-v1-online" data-connection={row.computer.connection} /> : null}
-            {row.path || row.computer?.meta ? <span className="st-v1-meta">{row.path || row.computer?.meta}</span> : null}
+            {row.unavailable || row.path || row.computer?.meta ? <span className="st-v1-meta">{row.unavailable ? "Computer unavailable" : row.path || row.computer?.meta}</span> : null}
             <span className="st-v1-scope-spacer" />
             {row.count !== undefined ? <span className="st-row-meta">{row.count}</span> : null}
           </button>
