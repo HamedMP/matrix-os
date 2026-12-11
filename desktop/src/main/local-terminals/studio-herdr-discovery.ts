@@ -3,11 +3,11 @@ import { createConnection } from "node:net";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { z } from "zod/v4";
 import { agentWireFactsFromHc, herdrTerminalLocationFromLabels } from "@matrix-os/contracts/terminal-agent-status";
-import { HcTerminalIdSchema } from "@matrix-os/herdr-core-client/terminal";
 import { MachineCoreIdSchema } from "../../shared/local-terminals";
 import {
   STUDIO_HERDR_DISCOVERY_INVOKE, STUDIO_HERDR_MAX_SESSIONS, STUDIO_HERDR_MAX_TERMINALS,
-  StudioHerdrDiscoverySessionSchema, StudioHerdrDiscoveryTerminalSchema, StudioHerdrSessionNameSchema, type StudioHerdrDiscovery,
+  StudioHerdrAdoptionOmissionSchema, StudioHerdrDiscoverySessionSchema, StudioHerdrDiscoveryTerminalSchema, StudioHerdrSessionNameSchema,
+  type StudioHerdrAdoptionOmission, type StudioHerdrDiscovery,
 } from "../../shared/studio-herdr-discovery";
 import type { SenderAuthorizer } from "../ipc/sender-policy";
 import { connectHc, type HcSocket } from "./hc-client";
@@ -19,9 +19,10 @@ const CHANNEL = "studio:herdr-discover";
 const Core = z.object({ core: z.object({ id: MachineCoreIdSchema }) });
 const Inventory = z.object({ terminals: z.array(z.unknown()) });
 const RawTerminal = z.object({
-  address: HcTerminalIdSchema, state: z.literal("live"), created_ms: z.number().int().positive(),
+  address: StudioHerdrAdoptionOmissionSchema.shape.address, state: z.enum(["live", "finished"]),
+  created_ms: z.number().int().positive().nullish().catch(null),
   name: z.string().nullable().optional().catch(null), title: z.string().nullable().optional().catch(null),
-  parent: HcTerminalIdSchema.optional().catch(undefined), labels: z.unknown().optional(),
+  parent: StudioHerdrDiscoveryTerminalSchema.shape.address.optional().catch(undefined), labels: z.unknown().optional(),
 });
 type Session = z.infer<typeof StudioHerdrDiscoverySessionSchema>;
 type Terminal = z.infer<typeof StudioHerdrDiscoveryTerminalSchema>;
@@ -91,17 +92,26 @@ async function endpoints(options: DiscoveryOptions): Promise<Endpoint[]> {
   return result.sort((left, right) => left.session.localeCompare(right.session));
 }
 
-function terminal(raw: unknown): Terminal | null {
+function terminal(raw: unknown): { pane?: Terminal; omitted?: StudioHerdrAdoptionOmission } | null {
   const parsed = RawTerminal.safeParse(raw);
   if (!parsed.success) return null;
-  const { address, created_ms, name, title, labels, parent } = parsed.data;
+  const { address, state, created_ms, name, title, labels, parent } = parsed.data;
+  if (address.includes("/")) return { omitted: { address, reason: "remote-source" } };
+  if (state !== "live") return { omitted: { address, reason: "not-live" } };
+  if (!created_ms) return { omitted: { address, reason: "missing-birth" } };
+  const { space, tab } = herdrTerminalLocationFromLabels(labels);
+  let omitted: StudioHerdrAdoptionOmission | undefined;
+  if (!space && !tab) omitted = { address, reason: "unlabelled" };
+  else if (!space || !tab) omitted = { address, reason: "missing-membership" };
+  else if (!space.name || !tab.name) omitted = { address, reason: "missing-name" };
   const { foreground } = agentWireFactsFromHc(raw, { observedAtMs: null });
-  return {
+  const pane = {
     address, createdAtMs: created_ms, name: safeTerminalTitle(name, title, address).slice(0, 120),
-    ...herdrTerminalLocationFromLabels(labels),
+    space, tab,
     ...(parent && parent !== address ? { parentAddress: parent } : {}),
     ...(foreground?.agent ? { agent: foreground.agent } : {}),
   };
+  return { pane, omitted };
 }
 
 export function createStudioHerdrDiscovery(options: DiscoveryOptions) {
@@ -113,11 +123,18 @@ export function createStudioHerdrDiscovery(options: DiscoveryOptions) {
       try {
         const { core: { id: coreId } } = Core.parse(await core.call("server.status", {}, CALL_TIMEOUT_MS));
         const inventory = Inventory.parse(await core.call("terminal.list", { all: false }, CALL_TIMEOUT_MS));
-        const terminals = inventory.terminals.slice(0, STUDIO_HERDR_MAX_TERMINALS).flatMap((raw) => {
+        const terminals: Terminal[] = [];
+        const omissions: StudioHerdrAdoptionOmission[] = [];
+        let unidentified = 0;
+        for (const raw of inventory.terminals.slice(0, STUDIO_HERDR_MAX_TERMINALS)) {
           const item = terminal(raw);
-          return item ? [item] : [];
-        });
+          if (!item) unidentified += 1;
+          if (item?.pane) terminals.push(item.pane);
+          if (item?.omitted) omissions.push(item.omitted);
+        }
         return { session, coreId, status: "ready", terminals,
+          ...(omissions.length > 0 ? { omissions } : {}),
+          ...(unidentified > 0 ? { unidentified } : {}),
           ...(inventory.terminals.length > STUDIO_HERDR_MAX_TERMINALS ? { truncated: true } : {}) };
       } finally { core.close(); }
     } catch (error: unknown) {
