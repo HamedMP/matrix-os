@@ -28,6 +28,7 @@ import {
 import { prepareChatTerminalProbe } from "./chat-terminal-probe";
 import { openExistingTerminalReader } from "./existing-terminal";
 import { createLocalAgentDetector, type LocalAgentDetection } from "./agent-detection";
+import { nativeTerminalLaunchRepo, TERMINAL_LAUNCH_REPO_LABEL } from "./launch-origin";
 
 const SESSION = "mx";
 // The longest socket herdr-core creates is `<session>.holder.<8 hex>.sock`.
@@ -402,6 +403,7 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
         return id && !id.includes("/") ? `${launch.machine}/${id}` : id;
       }
       const cwd = launch.folder ? await folderUnderHome(launch.folder) : options.home;
+      const repoKey = launch.folder ? await nativeTerminalLaunchRepo(cwd) : undefined;
       const unset = CORE_ONLY_ENV.flatMap((name) => ["-u", name]);
       const folder = launch.agent ? await agentFolder(launch.agent) : undefined;
       const command = launch.agent ? (folder ? withAgentFolder(AGENT_COMMANDS[launch.agent]) : AGENT_COMMANDS[launch.agent]) : undefined;
@@ -413,7 +415,10 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
           ? ["/usr/bin/env", ...unset, "/bin/sh", "-c", AGENT_LAUNCHER, "matrix-agent", options.shell, command]
           : ["/usr/bin/env", ...unset, options.shell, "-l"],
         cwd,
-        labels: launch.agent ? { "matrix.agent": launch.agent } : { [TERMINAL_TITLE_LABEL]: title, [TERMINAL_TITLE_SOURCE_LABEL]: "folder" },
+        labels: {
+          ...(launch.agent ? { "matrix.agent": launch.agent } : { [TERMINAL_TITLE_LABEL]: title, [TERMINAL_TITLE_SOURCE_LABEL]: "folder" }),
+          ...(repoKey ? { [TERMINAL_LAUNCH_REPO_LABEL]: repoKey } : {}),
+        },
         env: { TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "MatrixOS",
           PATH: `${join(options.dataDir, "bin")}:${options.env.PATH ?? "/usr/bin:/bin:/usr/sbin:/sbin"}`,
           ...(folder ? { MATRIX_AGENT_DIR: folder } : {}) },

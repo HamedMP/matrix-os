@@ -1,15 +1,19 @@
-import { useContext, useMemo, useState } from "react";
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { StudioSpace, StudioSpaceMapHerdrInput } from "@matrix-os/contracts/studio";
 import { SectionLoading } from "../../studio-section/SectionStates.js";
 import { Layers, Monitor } from "lucide-react";
+import { Button } from "../../Button.js";
 import { DEFAULT_SIDEBAR_CONFIG, type SidebarModelConfig } from "../model/sidebar-config.js";
 import { buildComputerPageModel, buildSpacePageModel } from "../model/scope-pages.js";
 import type { TabSurfaceProps } from "../registry/registries.js";
 import { runAttentionAction } from "./attention-actions.js";
 import { EmptyState } from "./EmptyState.js";
 import { useScopePageRowActions } from "./scope-page-row-actions.js";
-import { openStudioScope, scopePageToken, STUDIO_COMPUTER_PAGE_PATH, STUDIO_SPACE_PAGE_PATH, StudioScopePageContext, type StudioScopePageHost } from "./scope-page-open.js";
+import { openStudioScope, openStudioSpacePage, scopePageToken, STUDIO_COMPUTER_PAGE_PATH, STUDIO_SPACE_PAGE_PATH, StudioScopePageContext, type StudioScopePageHost } from "./scope-page-open.js";
 import { StudioComputerPage } from "./StudioComputerPage.js";
+import { StudioSpaceSettingsControls } from "./StudioSpaceSettingsControls.js";
 import { StudioSpacePage } from "./StudioSpacePage.js";
+import { useStudioSpaceAuthority, type StudioSpacesController } from "./studio-spaces.js";
 
 /** Sidebar slice 5: the `__space__` and `__computer__` tab surfaces, fed by the host's StudioScopePageContext. */
 
@@ -27,8 +31,45 @@ function useAttentionAction(host: StudioScopePageHost | null) {
   return useMemo(() => (live ? (ref: Parameters<typeof runAttentionAction>[1], action: Parameters<typeof runAttentionAction>[2]) => { void runAttentionAction(live, ref, action, notify); } : undefined), [live, notify]);
 }
 
+function SaveHerdrSpace({ controller, mapping, onSaved }: {
+  controller: StudioSpacesController; mapping: StudioSpaceMapHerdrInput; onSaved(space: StudioSpace): void;
+}) {
+  const authority = useStudioSpaceAuthority(controller);
+  const pending = useRef(false);
+  const mounted = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const save = async () => {
+    if (pending.current || !authority || controller.captureAuthority() !== authority) return;
+    pending.current = true;
+    setBusy(true);
+    setError(false);
+    const stillCurrent = () => mounted.current && controller.captureAuthority() === authority;
+    try {
+      const saved = await controller.mapHerdr(mapping, { canDispatch: stillCurrent });
+      if (stillCurrent()) onSaved(saved);
+    } catch (issue: unknown) {
+      if (stillCurrent()) {
+        console.warn("[studio-spaces] Herdr space save failed", issue instanceof Error ? issue.name : "UnknownError");
+        setError(true);
+      }
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  };
+  return <>
+    <Button tone="studio" variant="outline" size="sm" disabled={!authority || busy} onClick={() => void save()}>Save to Spaces</Button>
+    {error ? <span role="alert">Couldn't save the Space. Try again.</span> : null}
+  </>;
+}
+
 /** The `__space__` tab: the space page from the host's sources, or where it lives when no Studio host is mounted. */
-export function StudioSpacePageSurface({ tabRef }: Partial<TabSurfaceProps>) {
+export function StudioSpacePageSurface({ tabRef, active = true }: Partial<TabSurfaceProps>) {
   const host = useContext(StudioScopePageContext);
   const token = scopePageToken(tabRef, STUDIO_SPACE_PAGE_PATH, "space");
   const [collapsed, toggle] = useShowMore();
@@ -41,10 +82,21 @@ export function StudioSpacePageSurface({ tabRef }: Partial<TabSurfaceProps>) {
   if (!model && host.ready === false) return <SectionLoading slow label="Loading space" />;
   const { newTerminal, openFolder, shareFolder } = host;
   const folder = model?.linkedProject?.folder;
+  const persisted = model && sources?.ownerSpaces?.spaces.find(({ id }) => model.id === `user:${id}`);
+  const settingsControls = persisted && sources && host.ownerSpacesController
+    ? <StudioSpaceSettingsControls key={persisted.id} space={persisted} controller={host.ownerSpacesController}
+      sources={sources} active={active} resolveProjectRepo={host.resolveSpaceProjectRepo} /> : undefined;
   const canStart = newTerminal && folder && (host.canStartTerminal?.(folder.computerId) ?? true);
+  const createActions = active && model ? host.createActionsForSpace?.(model.id) : undefined;
+  const saveHerdrSpace = active && model?.herdrMapping && host.ownerSpacesController
+    ? <SaveHerdrSpace key={JSON.stringify([model.id, model.herdrMapping.source])} controller={host.ownerSpacesController} mapping={model.herdrMapping} onSaved={(space) => {
+      const id = `user:${space.id}`;
+      if (host.openScope) host.openScope({ kind: "space", id });
+      else openStudioSpacePage({ spaceId: id, title: space.name });
+    }} /> : undefined;
   return (
     <>
-      <StudioSpacePage model={model} onOpen={host.onOpen} wrapRow={host.wrapRow} onAttention={onAttention} onShowMore={toggle} {...rowActions}
+      <StudioSpacePage key={model?.id ?? token} model={model} settingsControls={settingsControls} saveHerdrSpace={saveHerdrSpace} createActions={createActions} onOpen={host.onOpen} wrapRow={host.wrapRow} onAttention={onAttention} onShowMore={toggle} {...rowActions}
         {...(openFolder ? { onOpenFolder: openFolder } : {})}
         {...(shareFolder ? { onShareFolder: shareFolder } : {})}
         {...(canStart ? { onNewTerminal: () => newTerminal({ computerId: folder.computerId, folder: folder.path }) } : {})} />

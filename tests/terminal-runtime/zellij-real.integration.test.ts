@@ -38,6 +38,26 @@ describe.runIf(available)("real bundled Zellij 0.44.3 integration", () => {
     if (homePath) await rm(homePath, { recursive: true, force: true });
   });
 
+  it("observes the resolved owner cwd only before a new Zellij tab launches", async () => {
+    const internalName = `matrix-tab-${randomBytes(16).toString("hex")}`;
+    const checkout = await mkdtemp(join(homePath, "checkout-"));
+    const cwd = checkout.slice(homePath.length + 1);
+    const observed: string[] = [];
+    const first = await adapter.createTab(sessionName, { internalName, cwd, command: ["sh"] }, {
+      async observeLaunchCwd(resolved) {
+        expect(await adapter.findTabByInternalName(sessionName, internalName)).toBeUndefined();
+        observed.push(resolved);
+      },
+    });
+    try {
+      const existing = await adapter.createTab(sessionName, { internalName, cwd }, {
+        async observeLaunchCwd(resolved) { observed.push(resolved); },
+      });
+      expect(existing).toEqual(first);
+      expect(observed).toEqual([checkout]);
+    } finally { await adapter.closeTab(sessionName, first.tabId); }
+  }, 30_000);
+
   it("keeps structured tab/pane IDs stable across targeted input, observation, and reconciliation", async () => {
     const firstName = `matrix-tab-${randomBytes(16).toString("hex")}`;
     const secondName = `matrix-tab-${randomBytes(16).toString("hex")}`;

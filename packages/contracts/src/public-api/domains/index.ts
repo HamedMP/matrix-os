@@ -21,6 +21,7 @@ import * as rabbits from "#public-api/domains/rabbits";
 import * as studioRail from "#public-api/domains/studio-rail";
 import * as studioAttention from "#public-api/domains/studio-attention";
 import * as studioUi from "#public-api/domains/studio-ui";
+import * as studioSpaces from "#public-api/domains/studio-spaces";
 import * as computerIdentity from "#public-api/domains/computer-identity";
 import * as rabbitEmployees from "#public-api/domains/rabbit-employees";
 import * as tasks from "#public-api/domains/tasks";
@@ -41,6 +42,7 @@ export const DOMAIN_SCOPES = {
   ...studioRail.SCOPES,
   ...studioAttention.SCOPES,
   ...studioUi.SCOPES,
+  ...studioSpaces.SCOPES,
   ...computerIdentity.SCOPES,
   ...rabbitEmployees.SCOPES,
   ...tasks.SCOPES,
@@ -62,6 +64,7 @@ export const DOMAIN_OPERATIONS = {
   ...studioRail.OPERATIONS,
   ...studioAttention.OPERATIONS,
   ...studioUi.OPERATIONS,
+  ...studioSpaces.OPERATIONS,
   ...computerIdentity.OPERATIONS,
   ...rabbitEmployees.OPERATIONS,
   ...tasks.OPERATIONS,
@@ -83,6 +86,7 @@ export const DOMAIN_BINDINGS = {
   ...studioRail.BINDINGS,
   ...studioAttention.BINDINGS,
   ...studioUi.BINDINGS,
+  ...studioSpaces.BINDINGS,
   ...computerIdentity.BINDINGS,
   ...rabbitEmployees.BINDINGS,
   ...tasks.BINDINGS,

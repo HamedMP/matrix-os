@@ -55,6 +55,8 @@ async function gateway(options: {
   agentFacts?: () => TerminalAgentFactsEntry[];
   nativeTopic?: (ref: { workspaceId: string; tabId: string; incarnation: string }) => Promise<string | null>;
   earlierNativeRows?: number;
+  launchRepos?: () => Promise<ReadonlyMap<string, string>>;
+  tabIncarnation?: () => string;
   agentStatus?: () => "idle" | "working" | undefined;
 } = {}) {
   const project = workspace(matrixWorkspace, matrixTab, options.tabStatus);
@@ -75,13 +77,16 @@ async function gateway(options: {
             nativeHost: { path: "/tmp/earlier-folder.sock", generation: "fixture" },
           })),
           { ...project.tabs[0], nativeHost: { path: "/tmp/fixture.sock", generation: "fixture" } },
-        ] } : project,
+        ] } : options.tabIncarnation ? { ...project, tabs: project.tabs.map((tab) => ({
+          ...tab, incarnation: options.tabIncarnation!(),
+        })) } : project,
         workspace(HERDR_TERMINAL_WORKSPACE_ID, herdrTab, options.tabStatus),
         ...(options.adopted ? [options.adopted()] : []),
       ] as never,
     },
     status: statusSource,
     nativeTopic: options.nativeTopic,
+    launchRepos: options.launchRepos,
     nativeTopicCandidates: options.nativeTopic ? () => [topicRef] : undefined,
     ...(options.seen ? { seen: options.seen } : {}),
     autoStart: false,
@@ -127,6 +132,34 @@ async function gateway(options: {
 
 // Fault detected: a delegated preview collaborator discovers the owner's personal Herdr shells.
 describe("WS /ws/terminal/events", () => {
+  it("streams only negotiated owner launch origins for the same tab birth", async () => {
+    const ref = { workspaceId: matrixWorkspace, tabId: matrixTab };
+    const born = `ti_${"a".repeat(32)}`;
+    let incarnation = born;
+    const origin = "github.com/owner/project";
+    const launchRepos = vi.fn(async () => new Map([[`${ref.workspaceId}:${ref.tabId}:${born}`, origin]]));
+    const { connect, tick } = await gateway({ launchRepos, tabIncarnation: () => incarnation });
+    const old = await connect(`user=${OWNER}&sidebar=herdr`, "snapshot");
+    const preview = await connect(`user=collaborator&previewOwner=${OWNER}&sidebar=herdr&launch=repo-v1`, "snapshot");
+    expect(launchRepos).not.toHaveBeenCalled();
+
+    const owner = await connect(`user=${OWNER}&sidebar=herdr&launch=repo-v1`, "snapshot");
+    await expect.poll(async () => { await tick(); return JSON.stringify(owner.frames); }).toContain(origin);
+    const fresh = await connect(`user=${OWNER}&sidebar=herdr&launch=repo-v1`, "snapshot");
+    expect(fresh.frame.tabs).toContainEqual(expect.objectContaining({
+      ref, sidebar: expect.objectContaining({ incarnation: born, launchRepoKey: origin }),
+    }));
+    expect(JSON.stringify(old.frames)).not.toContain(origin);
+    expect(JSON.stringify(preview.frames)).not.toContain(origin);
+
+    incarnation = `ti_${"b".repeat(32)}`;
+    await tick();
+    const reused = await connect(`user=${OWNER}&sidebar=herdr&launch=repo-v1`, "snapshot");
+    const currentTab = (reused.frame.tabs as Array<{ ref: typeof ref; sidebar?: object }>).find((tab) => tab.ref.tabId === ref.tabId);
+    expect(currentTab?.sidebar).toMatchObject({ incarnation });
+    expect(currentTab?.sidebar).not.toHaveProperty("launchRepoKey");
+  });
+
   it("publishes base names and status before a deferred owner topic, keeping its saved tab name", async () => {
     const pending = Promise.withResolvers<string>();
     let status: "idle" | "working" = "idle";
@@ -166,6 +199,50 @@ describe("WS /ws/terminal/events", () => {
       pending.resolve(topic);
       await connecting;
     }
+  });
+
+  it("only sends the active action to opted-in owners and clears it when its pane proof changes", async () => {
+    const ref = { workspaceId: matrixWorkspace, tabId: matrixTab };
+    const incarnation = `ti_${"a".repeat(32)}`;
+    let report: NonNullable<TerminalAgentFactsEntry["facts"]["report"]> = {
+      state: "working", app: "codex", title: "Repair event replay", msg: "Running tests", atMs: 1,
+    };
+    let paneIncarnation = incarnation;
+    const { connect, tick } = await gateway({
+      agentFacts: () => [{
+        ref,
+        facts: { report, foreground: { name: "codex", agent: "codex" }, observedAtMs: 2 },
+        sidebarBinding: { incarnation: paneIncarnation, paneId: "terminal_1" },
+      }],
+    });
+    const owner = await connect(`user=${OWNER}&sidebar=herdr&rowAction=live`, "snapshot");
+    const legacy = await connect(`user=${OWNER}&sidebar=herdr`, "snapshot");
+    const preview = await connect(`user=user_collaborator&previewOwner=${OWNER}&sidebar=herdr&rowAction=live`, "snapshot");
+    expect(owner.frame.tabs).toContainEqual(expect.objectContaining({
+      ref, sidebar: expect.objectContaining({
+        incarnation,
+        agentSessionTitle: "Repair event replay",
+        currentAction: { text: "Running tests", state: "working", source: "program-report" },
+      }),
+    }));
+    expect(JSON.stringify(legacy.frame)).not.toContain('"currentAction"');
+    expect(JSON.stringify(preview.frame)).not.toContain('"currentAction"');
+    report = { state: "working", app: "codex", title: "Repair event replay", atMs: 2 };
+    await tick();
+    const latestSidebar = (frames: Array<Record<string, unknown>>) => frames
+      .map((frame) => frame.event as { kind?: string; ref?: typeof ref; facts?: unknown } | undefined)
+      .findLast((event) => event?.kind === "sidebar" && event.ref?.tabId === ref.tabId)?.facts;
+    await expect.poll(() => latestSidebar(owner.frames)).toMatchObject({ agentSessionTitle: "Repair event replay" });
+    expect(latestSidebar(owner.frames)).not.toHaveProperty("currentAction");
+    report = { ...report, msg: "Running tests", atMs: 3 };
+    paneIncarnation = `ti_${"b".repeat(32)}`;
+    await tick();
+    await expect.poll(() => latestSidebar(owner.frames)).toMatchObject({ incarnation });
+    expect(latestSidebar(owner.frames)).not.toHaveProperty("currentAction");
+    await expect.poll(() => latestSidebar(owner.frames)).not.toHaveProperty("agentSessionTitle");
+    expect(latestSidebar(owner.frames)).not.toHaveProperty("currentAction");
+    expect(JSON.stringify(legacy.frames)).not.toContain('"currentAction"');
+    expect(JSON.stringify(preview.frames)).not.toContain('"currentAction"');
   });
 
   it("resolves its current proof after 32 earlier rows with no topic proof", async () => {

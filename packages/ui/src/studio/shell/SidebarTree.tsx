@@ -12,10 +12,12 @@ import type { ComputerTerminalChooser } from "./SourcedTerminalChooser.js";
 import { INLINE_CREATE_ROWS, SidebarInlineCreate } from "./SidebarInlineCreate.js";
 import type { InlineCreateModeId, InlineCreateModes, InlineCreatePlace, InlineCreateResult } from "./inline-create.js";
 import { sidebarFolderLabel } from "../model/sidebar-items.js";
+import type { SidebarSpaceActions, SidebarSpaceDrag } from "./sidebar-space-actions.js";
 
 /** Row pitch: Figma sidebar rows are 28 px tall with a 1 px gap (`3088:43881`: rows at y 29, 58, 87…). */
 export const SIDEBAR_ROW_HEIGHT = 29;
 const COMPACT_ROW_HEIGHT = 24;
+const SPACE_DRAG_TYPE = "application/x-matrix-studio-space-item";
 
 /** Trees listening for the row menu's Rename (a module emitter, not a window event). */
 const renameListeners = new Set<(sessionId: string) => void>();
@@ -88,6 +90,7 @@ export interface SidebarTreeProps {
   computerNameChips?: (computerId: string) => readonly string[];
   /** Wraps a row with its context menu (right-click, ⇧F10). */
   wrapRow?: (row: SidebarRow, element: RowElement) => ReactNode;
+  spaceActions?: SidebarSpaceActions;
   sectionActions?: (section: "pinned" | "chats") => ReactNode;
   initialHeight?: number;
   /** A group header's ↗ or a pinned scope row: open the scope's page (slice 5). Without it, no ↗ is shown. */
@@ -115,6 +118,8 @@ export interface SidebarInlineCreateSpec {
   place: InlineCreatePlace;
   modes: InlineCreateModes;
   initialMode: InlineCreateModeId;
+  /** Focus target for an editor opened outside the tree. */
+  restoreFocus?: () => void;
   /** The computer the hint names; defaults to the place's computer id. */
   computerLabel?: string;
 }
@@ -230,7 +235,8 @@ function nearestFocusable(rows: readonly TreeRow[], from: number, direction: 1 |
   return -1;
 }
 
-export function SidebarTree({ rows: sourceRows, compact, statusDot, selectedKey, label = "Computers and chats", onOpen, onOpenTerminalInTab, onToggle, onHover, onNewInComputer, newMenuFor, terminalChooserFor, onRenameSession, onRenameComputer, computerNameChips, wrapRow, sectionActions, initialHeight, onOpenScope, canOpenScope, onShowAllChats, inlineCreate, onInlineCreateClose, archivedCount, onOpenArchive }: SidebarTreeProps) {
+export function SidebarTree({ rows: sourceRows, compact, statusDot, selectedKey, label = "Computers and chats", onOpen, onOpenTerminalInTab, onToggle, onHover, onNewInComputer, newMenuFor, terminalChooserFor, onRenameSession, onRenameComputer, computerNameChips, wrapRow, spaceActions, sectionActions, initialHeight, onOpenScope, canOpenScope, onShowAllChats, inlineCreate, onInlineCreateClose, archivedCount, onOpenArchive }: SidebarTreeProps) {
+  const spaceDrag = useRef<SidebarSpaceDrag | null>(null);
   const rowHeight = compact ? COMPACT_ROW_HEIGHT : SIDEBAR_ROW_HEIGHT;
   // The row whose "+" was pressed last: the inline create row opens under it and focus returns to its "+".
   const plusKey = useRef<string | null>(null);
@@ -245,10 +251,15 @@ export function SidebarTree({ rows: sourceRows, compact, statusDot, selectedKey,
   // Only when the host can open the archive: a row with nothing behind it would be a dead tree item (ui-review).
   const rows: readonly TreeRow[] = archivedCount && archivedCount > 0 && onOpenArchive ? [...withChips, { type: "archive", key: "archive", depth: 0, count: archivedCount }] : withChips;
   const levels = treeLevels(rows);
-  const closeInline = (result?: Extract<InlineCreateResult, { ok: true }>) => {
+  const closeInline = (result?: Extract<InlineCreateResult, { ok: true }>, lightDismiss = false) => {
     const fromPlus = anchorKey !== null && plusKey.current === anchorKey;
     plusKey.current = null;
     onInlineCreateClose?.(result);
+    if (lightDismiss) return;
+    if (inlineCreate?.restoreFocus) {
+      if (!result) requestAnimationFrame(inlineCreate.restoreFocus);
+      return;
+    }
     if (!anchorKey) return;
     requestAnimationFrame(() => {
       const row = document.getElementById(`st-row-${anchorKey}`);
@@ -345,7 +356,7 @@ export function SidebarTree({ rows: sourceRows, compact, statusDot, selectedKey,
       return (
         <div key={row.key} style={{ ...style, height: INLINE_CREATE_ROWS * rowHeight, zIndex: 1 }} role="none">
           <SidebarInlineCreate place={inlineCreate.place} modes={inlineCreate.modes} initialMode={inlineCreate.initialMode}
-            computerLabel={inlineCreate.computerLabel ?? inlineCreate.place.computerId} indent={(row.depth - 1) * 14} onClose={closeInline} />
+            computerLabel={inlineCreate.computerLabel ?? inlineCreate.place.computerId} indent={(row.depth - 1) * 14} onClose={closeInline} onLightDismiss={() => closeInline(undefined, true)} />
         </div>
       );
     }
@@ -421,6 +432,7 @@ export function SidebarTree({ rows: sourceRows, compact, statusDot, selectedKey,
           onOpenTab={!row.inert && onOpenTerminalInTab ? () => onOpenTerminalInTab(row) : undefined}
           onToggleChildren={row.expanded !== undefined ? () => onToggle(row.key) : undefined}
           agent={row.session.agent} process={row.session.process} sub={sessionSub(row)} lines={row.lines}
+          agentSessionTitle={row.session.agentSessionTitle} currentAction={row.session.currentAction} git={row.session.git}
           variant={row.node ? "agent" : row.split ? "split" : row.pane ? "pane" : undefined}
           agentLink={row.pane?.agentLink ? { name: row.pane.agentLink.name, agent: row.pane.agentLink.agent } : undefined}
           editing={editing}
@@ -434,7 +446,7 @@ export function SidebarTree({ rows: sourceRows, compact, statusDot, selectedKey,
       }
       case "chat":
         // Figma 3b.2: a chat row reads like a session row (status, chat glyph, title, meta in the status tint).
-        element = <SessionRow {...common} level={level} title={row.chat.title} kind="chat" status={row.chat.status} meta={row.chat.meta} compact={compact} statusDot={statusDot} indent={(row.depth - 1) * 14} icon={row.pinned ? Globe : undefined} computerChip={row.computerChip} failed={row.failed === true} review={row.review === true} />;
+        element = <SessionRow {...common} level={level} title={row.chat.title} kind="chat" status={row.chat.status} meta={row.chat.meta} currentAction={row.chat.currentAction} git={row.chat.git} compact={compact} statusDot={statusDot} indent={(row.depth - 1) * 14} icon={row.pinned ? Globe : undefined} computerChip={row.computerChip} failed={row.failed === true} review={row.review === true} />;
         break;
       case "group": {
         // Slice 3 (Figma 97.2): a shelf is a quiet label one level under its group, never a tree item.
@@ -459,7 +471,29 @@ export function SidebarTree({ rows: sourceRows, compact, statusDot, selectedKey,
         return never;
       }
     }
-    return <div key={row.key} style={rowStyle} role="none" onPointerDownCapture={markPlus} onKeyDownCapture={markPlus}>{wrapRow ? wrapRow(row, element) : element}</div>;
+    const drag = spaceActions?.dragItem(row);
+    const dropScope = row.type === "group" && row.scope && (row.scope.kind === "space" || row.scope.kind === "unsorted") ? row.scope : undefined;
+    return <div key={row.key} style={rowStyle} role="none" onPointerDownCapture={markPlus} onKeyDownCapture={markPlus}
+      draggable={drag ? true : undefined}
+      onDragStart={drag ? (event) => {
+        event.dataTransfer.setData(SPACE_DRAG_TYPE, "1");
+        event.dataTransfer.effectAllowed = "move";
+        spaceDrag.current = drag;
+      } : undefined}
+      onDragEnd={drag ? () => { spaceDrag.current = null; } : undefined}
+      onDragOver={spaceActions && dropScope ? (event) => {
+        if (!spaceDrag.current || !event.dataTransfer.types.includes(SPACE_DRAG_TYPE) || !spaceActions.canDrop(spaceDrag.current, dropScope)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+      } : undefined}
+      onDrop={spaceActions && dropScope ? (event) => {
+        const source = spaceDrag.current;
+        spaceDrag.current = null;
+        if (!source || !event.dataTransfer.types.includes(SPACE_DRAG_TYPE) || !spaceActions.canDrop(source, dropScope)) return;
+        event.preventDefault();
+        spaceActions.drop(source, dropScope);
+      } : undefined}
+    >{wrapRow ? wrapRow(row, element) : element}</div>;
   };
 
   return (

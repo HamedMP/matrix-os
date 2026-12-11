@@ -127,16 +127,26 @@ const PrFactsFolder = z.string().max(1024).refine(isStudioPrFactsFolder, "Folder
 export const StudioPrFactsRequestSchema = z.strictObject({
   folders: z.array(PrFactsFolder).min(1).max(STUDIO_PR_FACTS_MAX_FOLDERS),
 });
-/** One entry per requested folder, in order; null when there is no repo, no branch, no PR or gh is not signed in. */
+const CheckoutRoot = PrFactsFolder.refine((value) => value.length > 0 && !value.startsWith("/"), "Home-relative checkout root");
+export const StudioPrCheckoutSchema = z.strictObject({
+  root: CheckoutRoot,
+  /** The main checkout that owns the Git metadata. Equal to root for the main checkout. */
+  repositoryRoot: CheckoutRoot,
+  head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+  githubRepository: z.string().max(201).regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/).nullable(),
+});
+/** One entry per requested folder. Local Git provenance is available independently of a GitHub answer. */
 export const StudioPrFactsResponseSchema = z.strictObject({
   facts: z.array(z.strictObject({
     /** As the request named it. */
     folder: PrFactsFolder,
     branch: z.string().min(1).max(255).nullable(),
     pr: StudioPrFactSchema.nullable(),
+    checkout: StudioPrCheckoutSchema.optional(),
   })).max(STUDIO_PR_FACTS_MAX_FOLDERS),
 });
 export type StudioPrFact = z.infer<typeof StudioPrFactSchema>;
+export type StudioPrCheckout = z.infer<typeof StudioPrCheckoutSchema>;
 export type StudioPrFactsResponse = z.infer<typeof StudioPrFactsResponseSchema>;
 
 /** Error codes the client may show; anything else reads as "Source control is unavailable". */

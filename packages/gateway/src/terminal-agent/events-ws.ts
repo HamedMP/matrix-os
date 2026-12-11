@@ -43,6 +43,8 @@ export function registerTerminalEventWebSocket(options: {
     const wantsHerdr = (c.req?.query?.("scopes") ?? "").split(",").includes("herdr");
     const wantsCwd = c.req?.query?.("cwd") === "live";
     const wantsSidebar = c.req?.query?.("sidebar") === "herdr";
+    const wantsRowAction = wantsSidebar && c.req?.query?.("rowAction") === "live";
+    const wantsLaunchRepo = wantsSidebar && c.req?.query?.("launch") === "repo-v1";
     const wantsTeamRequests = c.req?.query?.("control") === "requests";
     return {
       onOpen(_event, ws) {
@@ -67,6 +69,8 @@ export function registerTerminalEventWebSocket(options: {
           handle = options.hub.subscribe({
             ...(ownerItself && wantsCwd ? { includeCwd: true } : {}),
             ...(ownerItself && wantsSidebar ? { includeSidebar: true } : {}),
+            ...(ownerItself && wantsRowAction ? { includeRowAction: true } : {}),
+            ...(ownerItself && wantsLaunchRepo ? { includeLaunchRepo: true } : {}),
             ...(ownerItself && options.teamTerminals ? { includeTeam: true } : {}),
             ...(ownerItself && wantsTeamRequests ? { includeTeamControlRequests: true } : {}),
             send: (frame) => ws.send(JSON.stringify(frame)),

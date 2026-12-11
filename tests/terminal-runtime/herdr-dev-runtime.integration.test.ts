@@ -1,11 +1,14 @@
 // The source-checkout runtime (MATRIX_TERMINAL_RUNTIME_DEV=1) on a real herdr-core:
 // create, type, read, rename and end a terminal through the runtime socket the
 // gateway uses (spec 2772 A2 / E1). Runs the real service entrypoint.
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import { promisify } from "node:util";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { readHostedLaunchRepoFacts } from "../../packages/terminal-runtime/src/hosted-launch-repo-facts.js";
 import { TerminalRuntimeSocketClient } from "../../packages/terminal-runtime/src/socket-client.js";
 import { createScratchCore, realHcOrSkip, type ScratchCore } from "./helpers/real-hc.js";
 
@@ -23,7 +26,7 @@ async function until<T>(check: () => Promise<T | undefined | false>, label: stri
   }
 }
 
-async function startDevRuntime(core: ScratchCore): Promise<{ client: TerminalRuntimeSocketClient; child: ChildProcess; homePath: string }> {
+async function startDevRuntime(core: ScratchCore, identity = { runtimeSlot: "primary", machineId: "fixture-main" }): Promise<{ client: TerminalRuntimeSocketClient; child: ChildProcess; homePath: string }> {
   const homePath = join(core.root, "matrix-home");
   await mkdir(homePath, { recursive: true });
   const socketPath = join(core.root, "rt.sock");
@@ -33,6 +36,7 @@ async function startDevRuntime(core: ScratchCore): Promise<{ client: TerminalRun
       ...core.env,
       MATRIX_TERMINAL_RUNTIME_DEV: "1",
       MATRIX_TERMINAL_ENGINE: "herdr",
+      MATRIX_USER_ID: "fixture-owner", MATRIX_RUNTIME_SLOT: identity.runtimeSlot, MATRIX_MACHINE_ID: identity.machineId,
       MATRIX_HOME: homePath,
       MATRIX_TERMINAL_RUNTIME_SOCKET: socketPath,
       MATRIX_HERDR_CORE_BIN: core.hc,
@@ -53,6 +57,48 @@ async function startDevRuntime(core: ScratchCore): Promise<{ client: TerminalRun
 }
 
 describe.skipIf(skip)("herdr dev runtime end to end", () => {
+  it("binds the admitted task checkout origin before launch and keeps it through a service restart", async () => {
+    const core = await createScratchCore(hc!);
+    cleanups.push(() => core.dispose());
+    const first = await startDevRuntime(core);
+    const launchCwd = "jobs/real-worktree";
+    const checkout = join(first.homePath, launchCwd);
+    await mkdir(checkout, { recursive: true });
+    const git = (...args: string[]) => promisify(execFile)("/usr/bin/git", args, { cwd: checkout, timeout: 5_000 });
+    await git("init", "--quiet");
+    await git("config", "--local", "remote.origin.url", "git@github.com:Owner/Project.git");
+    const scope = { homePath: first.homePath, ownerId: "fixture-owner", runtimeSlot: "primary", machineId: "fixture-main" };
+    const ws = await first.client.ensureWorkspace();
+    const tab = await first.client.createTab(ws.id, { name: "worktree", cwd: launchCwd });
+    const key = `${ws.id}:${tab.id}:${tab.incarnation}`;
+    await expect.poll(async () => (await readHostedLaunchRepoFacts(scope)).get(key)).toBe("github.com/owner/project");
+
+    await git("config", "--local", "remote.origin.url", "https://github.com/other/project.git");
+    const stopped = once(first.child, "exit");
+    first.child.kill("SIGTERM");
+    await stopped;
+    const second = await startDevRuntime(core);
+    const listed = (await second.client.listWorkspaces()).find((workspace) => workspace.id === ws.id);
+    expect(listed?.tabs).toContainEqual(expect.objectContaining({ id: tab.id, cwd: launchCwd, incarnation: tab.incarnation }));
+    expect((await readHostedLaunchRepoFacts(scope)).get(key)).toBe("github.com/owner/project");
+
+    const peerCore = await createScratchCore(hc!, "mxpeer");
+    cleanups.push(() => peerCore.dispose());
+    const peerId = { runtimeSlot: "owned-fixture", machineId: "fixture-peer" };
+    const peer = await startDevRuntime(peerCore, peerId);
+    const peerCheckout = join(peer.homePath, "different-checkout");
+    await mkdir(peerCheckout);
+    const peerGit = (...args: string[]) => promisify(execFile)("/usr/bin/git", args, { cwd: peerCheckout, timeout: 5_000 });
+    await peerGit("init", "--quiet");
+    await peerGit("config", "--local", "remote.origin.url", "https://github.com/owner/project.git");
+    const peerWs = await peer.client.ensureWorkspace();
+    const peerTab = await peer.client.createTab(peerWs.id, { name: "worktree", cwd: "different-checkout" });
+    const peerScope = { homePath: peer.homePath, ownerId: scope.ownerId, ...peerId };
+    await expect.poll(async () => (await readHostedLaunchRepoFacts(peerScope)).get(`${peerWs.id}:${peerTab.id}:${peerTab.incarnation}`)).toBe("github.com/owner/project");
+    const peerRepos = await readHostedLaunchRepoFacts(peerScope);
+    expect(peerRepos.get(key)).toBeUndefined();
+  }, 90_000);
+
   it("create, type, rename, read, end on herdr via the runtime socket", async () => {
     const core = await createScratchCore(hc!);
     cleanups.push(() => core.dispose());

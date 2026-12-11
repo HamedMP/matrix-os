@@ -41,7 +41,12 @@ export function registerWebSourceControlStudio(host: StudioHost): void {
     {
       listProjects: (computerId) => (computerId.startsWith("computer:") ? listProjects() : Promise.resolve([])),
       // The Review shelf's PR fact: only this page's computer has a gateway here.
-      loadPrFacts: (computerId, folders) => (computerId.startsWith("computer:") ? gateway.prFacts(folders) : null),
+      loadPrFacts: (computerId, folders) => {
+        // Web Studio aliases its document computer to computer:primary on every runtime.
+        if (computerId !== "computer:primary") return null;
+        const url = getGatewayUrl();
+        return gateway.prFacts(folders).then((facts) => (getGatewayUrl() === url ? facts : { facts: [] }));
+      },
     },
   );
   // Figma 17.3 Ports for the page's computer. Web has no "open in a Browser tab at this URL" hand-off yet, and

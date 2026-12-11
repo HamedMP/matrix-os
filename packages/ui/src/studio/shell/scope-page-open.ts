@@ -1,3 +1,4 @@
+import type { StudioSpacesController } from "./studio-spaces.js";
 import { createContext, type ReactNode } from "react";
 import { isHomeRelativeFolderPath, StudioComputerIdSchema, type StudioTabRef } from "@matrix-os/contracts/studio";
 import { studioScopeToken } from "../model/scope-pages.js";
@@ -8,6 +9,8 @@ import { isSidebarStatusShelf } from "../model/queue-model.js";
 import { shelfLabel, type SidebarStatusShelf } from "../model/sidebar-shelves.js";
 import { studioHost } from "../registry/studio-host.js";
 import type { AttentionNotify } from "./attention-actions.js";
+import type { SpacePageCreateActions } from "./StudioSpacePage.js";
+import type { StudioSpaceProjectRepoResolver } from "./StudioSpaceSettingsControls.js";
 import type { ScopeRowElement } from "./ScopePageRows.js";
 import type { StudioAttention } from "./studio-attention.js";
 import type { StudioInboxHost } from "./StudioInbox.js";
@@ -36,6 +39,8 @@ export const STUDIO_QUEUE_PAGE_PATH = "__queue__";
 
 /** What a host hands the scope pages: the sidebar's own (attention-placed) sources and its row actions. */
 export interface StudioScopePageHost {
+  ownerSpacesController?: StudioSpacesController;
+  resolveSpaceProjectRepo?: StudioSpaceProjectRepoResolver;
   sources: SidebarSources;
   /**
    * False until the host's sources have loaded (a reload, a late remote snapshot): a missing scope then shows a loading
@@ -62,6 +67,8 @@ export interface StudioScopePageHost {
   newTerminal?: (target: { computerId: string; folder?: string }) => void;
   /** Which computers `newTerminal` can start on; all when absent. */
   canStartTerminal?: (computerId: string) => boolean;
+  /** Inline actions authorized by the host for the exact space and current binding. */
+  createActionsForSpace?: (spaceId: string) => SpacePageCreateActions;
   /** Opens a scope page the host's way (Electron also shows the tab); the pages' own space links use it. */
   openScope?: (scope: SidebarScope) => void;
   /**

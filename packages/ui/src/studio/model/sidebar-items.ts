@@ -250,9 +250,9 @@ export function pushItem(ctx: Ctx, b: Builder, item: Item, depth: number, option
   // An open PR on the item itself (not a child) marks its row with the PR glyph.
   const review = sidebarStatusShelf(item.status, itemPr(item)).shelf === "review";
   if (item.kind === "chat") {
-    const { id, title, status, meta, ref } = item.chat;
+    const { id, title, status, meta, ref, currentAction, git } = item.chat;
     return b.push({
-      type: "chat", key: item.key, depth, chat: { id, title, status, ...(meta ? { meta } : {}), ...(ref ? { ref } : {}) }, pinned: false,
+      type: "chat", key: item.key, depth, chat: { id, title, status, ...(meta ? { meta } : {}), ...(ref ? { ref } : {}), ...(currentAction ? { currentAction } : {}), ...(git ? { git } : {}) }, pinned: false,
       ...(status === "failed" ? { failed: true as const } : {}), ...(review ? { review: true as const } : {}),
     });
   }

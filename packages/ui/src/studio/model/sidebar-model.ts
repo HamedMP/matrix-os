@@ -1,3 +1,4 @@
+import type { StudioSpace, StudioSpaceComputer } from "@matrix-os/contracts/studio";
 import type { AttentionItemRef, AttentionSettleReason, StudioTabRef } from "@matrix-os/contracts/studio";
 import type { StudioComputerIconKind, StudioStatusKind } from "../icon-map.js";
 import type { MachineConnection } from "../primitives/primitive-model.js";
@@ -12,6 +13,7 @@ import {
 import { lensGroups, pushGroup, sidebarFolderLabel } from "./sidebar-lens.js";
 import { projectHomeFolders, sidebarLiveFolder } from "./sidebar-live-folder.js";
 import { workspacePresentation } from "./sidebar-workspace.js";
+import { primarySpaceItems } from "./sidebar-space-trees.js";
 import type { SidebarLifecycleFacts, SidebarPrFact } from "./sidebar-shelves.js";
 
 /**
@@ -40,7 +42,7 @@ export const sidebarComputerKey = (computerId: string) => `c:${computerId}`;
 /** Bounds on chats read per build (the hosts already page; this only stops a runaway list). */
 const MAX_CHATS = 5_000;
 
-export interface SidebarTerminalSource extends Pick<ForestTerminal, "workspaceTab" | "agentSessionTitle" | "foregroundAgent"> {
+export interface SidebarTerminalSource extends Pick<ForestTerminal, "workspaceTab" | "agentSessionTitle" | "foregroundAgent" | "currentAction" | "git" | "spaceExclusions"> {
   /** Canonical `workspaceId:tabId` (Electron This Mac/SSH: the local address). */
   id: string;
   title: string;
@@ -48,10 +50,14 @@ export interface SidebarTerminalSource extends Pick<ForestTerminal, "workspaceTa
   meta?: string;
   kind?: TreeSession["kind"];
   incarnation?: string;
+  /** Native core creation time, required for durable Space membership. */
+  createdAtMs?: number;
   ref?: StudioTabRef;
   projectId?: string | null;
   /** Launch folder (relative to home; "" is home; null or absent is unknown). Kept for recovery and as the fallback. */
   cwd?: string | null;
+  /** Repository identity attested at launch for this exact hosted incarnation. */
+  launchRepoKey?: string;
   /**
    * Where it is now (WS-1 live cwd), already matched by the host (incarnation on gateways, native address on This
    * Computer); null or absent = unknown. Folder grouping and folder names prefer it; display only.
@@ -123,6 +129,7 @@ export interface SidebarComputerSource {
 }
 
 export interface SidebarChatSource extends TreeChat {
+  spaceIds?: readonly string[] | null;
   /** The computer it ran on, if any; chats have no computer in the Computer lens (their own Chats group). */
   computerId?: string;
   projectId?: string | null;
@@ -146,9 +153,16 @@ export interface SidebarChatSource extends TreeChat {
 
 export type { SidebarAgentSource, SidebarHerdrSource, SidebarSplitSource, SidebarWorkspaceTab } from "./sidebar-forest.js";
 
+export interface SidebarOwnerSpaces {
+  spaces: readonly StudioSpace[];
+  /** A verified mapping from this host's sidebar IDs to the persisted computer identities. */
+  computers: Readonly<Record<string, StudioSpaceComputer>>;
+}
+
 export interface SidebarSources {
   computers: readonly SidebarComputerSource[];
   chats?: readonly SidebarChatSource[];
+  ownerSpaces?: SidebarOwnerSpaces;
   /** WS-4 inventory nodes of every computer (`sidebarAgentsFromNodes`). */
   agents?: readonly SidebarAgentSource[];
   now: number;
@@ -266,7 +280,8 @@ export function sidebarSpaceId(value: string): string {
 export function sidebarSpaceLabel(sources: SidebarSources, id: string): string {
   const [kind, ...rest] = id.split(":");
   const value = rest.join(":");
-  if (kind === "user") return sources.computers.flatMap((computer) => computer.spaces ?? []).find((space) => space.id === value)?.name ?? value;
+  if (kind === "user") return sources.ownerSpaces?.spaces.find((space) => space.id === value)?.name
+    ?? sources.computers.flatMap((computer) => computer.spaces ?? []).find((space) => space.id === value)?.name ?? value;
   if (kind === "proj") return sources.computers.flatMap((computer) => computer.projects).find((project) => project.id === value || project.name.toLowerCase() === value.toLowerCase())?.name ?? value;
   if (kind === "herdr") return rest.at(-1) ?? id;
   return id;
@@ -306,10 +321,12 @@ export function sidebarItems(config: SidebarModelConfig, sources: SidebarSources
 export function buildSidebarModel(config: SidebarModelConfig, sources: SidebarSources, state: SidebarModelState = {}): SidebarModel {
   const { ctx, nodes, chats } = sidebarItems(config, sources, state);
   const cap = state.cap ?? SIDEBAR_ROW_CAP;
-  const everything = [...nodes, ...chats];
+  const pinned = new Set(sidebarPinnedItemKeys(config));
+  const allItems = [...nodes, ...chats];
+  const everything = config.groupBy === "workspace" || config.groupBy === "space"
+    ? primarySpaceItems(sources, allItems, (item) => !pinned.has(item.key) && !isHiddenFromSidebar(ctx, item)) : allItems;
   const byKey = new Map(everything.map((item) => [item.key, item]));
-  const pinKeys = [...new Set(sidebarPinnedItemKeys(config))].filter((key) => byKey.has(key));
-  const pinned = new Set(pinKeys);
+  const pinKeys = [...pinned].filter((key) => byKey.has(key));
   const live = everything.filter((item) => !pinned.has(item.key) && !isHiddenFromSidebar(ctx, item));
   const settles = derivedSettles(ctx, everything);
 
@@ -328,7 +345,11 @@ export function buildSidebarModel(config: SidebarModelConfig, sources: SidebarSo
     if (capped) break;
     if (zone === "pinned") {
       const items = pinKeys.flatMap((key) => filterItem(ctx, byKey.get(key)!) ?? []);
-      const scopes = sidebarPinnedScopes(config).flatMap((pin) => scopeRow(sources, pin) ?? [])
+      const ownerPins = (sources.ownerSpaces?.spaces ?? []).filter((space) => space.pinned)
+        .map((space) => ({ kind: "space" as const, id: `user:${space.id}` }));
+      const ownerIds = new Set(sources.ownerSpaces?.spaces.map((space) => `user:${space.id}`));
+      const saved = sidebarPinnedScopes(config).filter((pin) => pin.kind !== "space" || !ownerIds.has(sidebarSpaceId(pin.id)));
+      const scopes = [...ownerPins, ...saved].flatMap((pin) => scopeRow(sources, pin) ?? [])
         .filter((row) => !ctx.filter || (row.type === "scope" && matches(ctx.filter, row.label)));
       const chips = spans(items);
       const inner = zoneBody(cap - b.rows.length - 1, (z) => {

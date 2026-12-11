@@ -36,6 +36,8 @@ const OWNER_COOKIE_ORIGIN_GATED_OPERATIONS: ReadonlySet<string> = new Set([
   'computers.update', 'computers.remove', 'computers.identity.set', 'computers.identity.named.set', 'computers.identity.theme.set',
   'studio.ui.patch', 'studio.ui.undo', 'studio.ui.reset',
   'studio.attention.set', 'studio.attention.undo',
+  'studio.spaces.create', 'studio.spaces.update', 'studio.spaces.delete',
+  'studio.spaces.setMembership', 'studio.spaces.mapHerdr', 'studio.spaces.importLegacy',
 ]);
 
 const STATUS: Record<AppOsErrorCode, 400 | 403 | 404 | 409 | 413 | 429 | 503> = {

@@ -222,11 +222,43 @@ export async function readStudioResumeCommand(
  * route's error code ("offline", "other_computer" for This computer and SSH machines, null when unknown).
  */
 export async function mkdirStudioFolder(
-  input: { computerId: string; name: string; parent: string; requestId: string },
+  input: StudioFolderCreateInput & { computerId: string },
   signal: AbortSignal,
 ): Promise<{ ok: true; folder: string } | { ok: false; code: string | null }> {
   const client = computerClient(input.computerId);
   if (!client) return { ok: false, code: "other_computer" };
+  return postStudioFolder(client, input, signal);
+}
+
+type StudioFolderCreateInput = { name: string; parent: string; requestId: string };
+
+/** Snapshot an exact signed-in runtime for a persistent Space's folder writes and navigation. */
+export function bindStudioFolderWrites(computerId: string) {
+  const { api, status, runtimeSlot, authGeneration, userId } = useConnection.getState();
+  const slot = runtimeSlot ?? "primary";
+  if (!api || !userId || status !== "signed-in" || studioComputerIdForSlot(slot) !== computerId) return null;
+  const generation = captureRuntimeGeneration();
+  const client = api.forSession({ runtimeSlot: slot, authGeneration });
+  const isCurrent = () => {
+    const state = useConnection.getState();
+    return state.api === api && state.userId === userId && state.status === "signed-in"
+      && state.authGeneration === authGeneration && (state.runtimeSlot ?? "primary") === slot && isCurrentRuntimeGeneration(generation);
+  };
+  return {
+    bindingKey: JSON.stringify([authGeneration, generation, slot]),
+    isCurrent,
+    async mkdir(input: StudioFolderCreateInput, signal: AbortSignal) {
+      if (signal.aborted || !isCurrent()) return { ok: false as const, code: "other_computer" };
+      return postStudioFolder(client, input, signal);
+    },
+  };
+}
+
+async function postStudioFolder(
+  client: ApiClient,
+  input: StudioFolderCreateInput,
+  signal: AbortSignal,
+): Promise<{ ok: true; folder: string } | { ok: false; code: string | null }> {
   try {
     const body = await client.post<{ path?: unknown }>(
       "/api/projects/mkdir",

@@ -1,14 +1,15 @@
+import { studioSpaceComputerKey, studioSpaceIntakeRules, type StudioSpace, type StudioSpaceMapHerdrInput } from "@matrix-os/contracts/studio";
 import type { AttentionItemRef } from "@matrix-os/contracts/studio";
-import type { ComputerColor } from "../computers/computer-identity.js";
 import type { StudioComputerIconKind } from "../icon-map.js";
 import type { MachineConnection } from "../primitives/primitive-model.js";
 import { relativeAge } from "./current-computer.js";
-import type { SidebarRow } from "./session-tree.js";
+import type { SidebarSpaceColor, SidebarRow } from "./session-tree.js";
 import { sidebarPinnedScopes, type SidebarGroupBy, type SidebarModelConfig } from "./sidebar-config.js";
 import { builder, isShelved, isStaleChat, itemComputers, itemLifecycle, itemShelf, type Ctx, type Item } from "./sidebar-items.js";
 import { lensGroups, pushGroup, sidebarFolderLabel, type GroupSpec } from "./sidebar-lens.js";
 import type { ForestItem } from "./sidebar-forest.js";
 import { sidebarItems, sidebarSpaceId, type SidebarSources } from "./sidebar-model.js";
+import { primarySpaceItems, scopedSpaceNodes } from "./sidebar-space-trees.js";
 
 /**
  * Sidebar slice 5 (fid-shell; requests/sidebar-option-a.md "MODEL v2", Figma 97.3 space page, 97.5 computer page): the
@@ -62,8 +63,10 @@ export interface ScopePageState {
 function pageLens(config: SidebarModelConfig, sources: SidebarSources, groupBy: SidebarGroupBy, state: ScopePageState) {
   const { ctx: shared, nodes, chats } = sidebarItems({ ...config, groupBy, thenBy: "status" }, sources, { collapsed: state.collapsed ?? {} });
   const ctx: Ctx = { ...shared, scopePage: true };
-  const live = [...nodes, ...chats].filter((item) => !isStaleChat(ctx, item) && !isShelved(ctx, item));
-  return { ctx, lens: lensGroups(ctx, sources, live, chats) };
+  const allItems = [...nodes, ...chats];
+  const placed = groupBy === "space" ? primarySpaceItems(sources, allItems, (item) => !isShelved(ctx, item)) : allItems;
+  const live = placed.filter((item) => !isStaleChat(ctx, item) && !isShelved(ctx, item));
+  return { ctx, nodes, lens: lensGroups(ctx, sources, live, chats, groupBy === "space") };
 }
 
 function groupRows(ctx: Ctx, group: GroupSpec): ScopePageRows {
@@ -105,13 +108,14 @@ export interface SpacePageModel extends ScopePageRows {
   id: string;
   kind: SpacePageKind;
   label: string;
-  color?: ComputerColor;
+  color?: SidebarSpaceColor;
   /** "Space · 7 items on 3 computers · bound to matrix-os". */
   facts: { items: number; computers: number; boundTo?: string };
   linkedProject: SpaceLinkedProject | null;
+  herdrMapping?: StudioSpaceMapHerdrInput;
   intake: SpaceIntakeRule[];
   /** What the space's settings are today; editing them arrives with WS-1 user spaces. */
-  settings: { kind: string; color?: ComputerColor; computers: string; pinned: boolean };
+  settings: { kind: string; color?: SidebarSpaceColor; computers: string; pinned: boolean };
 }
 
 const SPACE_KIND_LABEL: Record<SpacePageKind, string> = { project: "Project space", herdr: "Herdr space", user: "Your space" };
@@ -153,24 +157,59 @@ function spaceIntake(kind: SpacePageKind, group: GroupSpec, sources: SidebarSour
   return rules;
 }
 
+function persistedSpaceProject(space: StudioSpace, sources: SidebarSources): SpaceLinkedProject | null {
+  const linked = space.linkedProject;
+  if (!linked) return null;
+  const { computer, path } = linked.folder;
+  const key = studioSpaceComputerKey(computer);
+  const computerId = Object.entries(sources.ownerSpaces?.computers ?? {}).find(([, candidate]) => studioSpaceComputerKey(candidate) === key)?.[0];
+  const project = sources.computers.find((entry) => entry.id === computerId)?.projects.find((entry) => entry.folder === path);
+  const name = project?.name ?? (path.split("/").filter(Boolean).at(-1) || "Home");
+  return { name, projectId: project?.id ?? space.id, computers: computerId ? 1 : 0,
+    ...(computerId ? { folder: { computerId, path } } : {}), ...(project?.branch ? { branch: project.branch } : {}) };
+}
+
+function persistedSpaceIntake(space: StudioSpace): SpaceIntakeRule[] {
+  return studioSpaceIntakeRules(space).map((id) => {
+    if (id === "repo-rule") {
+      const linked = space.linkedProject!;
+      const location = linked.repoKey ?? sidebarFolderLabel(linked.folder.path);
+      return { id, label: "Repo rule", detail: `New terminals started in ${location}${linked.repoKey ? ", on any computer" : ""}` };
+    }
+    if (id === "herdr" && space.source.kind === "herdr") return { id, label: "Adopted from Herdr", detail: space.source.session };
+    return { id, label: "Added by hand", detail: "Terminals, agents and chats you move into this space" };
+  });
+}
+
 /** The space page for a space id or its tab token, or null when no such space exists any more. */
 export function buildSpacePageModel(config: SidebarModelConfig, sources: SidebarSources, match: string, state: ScopePageState = {}): SpacePageModel | null {
-  const { ctx, lens } = pageLens(config, sources, "space", state);
-  const group = lens.groups.find((entry) => entry.scope.kind === "space" && matchesScope(entry.scope.id, match));
-  if (!group) return null;
-  const id = group.scope.id;
+  const { ctx, lens, nodes } = pageLens(config, sources, "space", state);
+  const scoped = lens.groups.find((entry) => entry.scope.kind === "space" && matchesScope(entry.scope.id, match));
+  if (!scoped) return null;
+  const id = scoped.scope.id;
   const kind = spaceKind(id);
   const userSpace = kind === "user" ? sources.computers.flatMap((computer) => computer.spaces ?? []).find((space) => `user:${space.id}` === id) : undefined;
-  const project = kind === "project" ? linkedProject(sources, group.label) : userSpace?.repo ? linkedProject(sources, userSpace.repo) : null;
-  const pinned = sidebarPinnedScopes(config).some((pin) => pin.kind === "space" && sidebarSpaceId(pin.id) === id);
-  const computers = kind === "herdr" ? sources.computers.find((entry) => entry.id === group.scope.computerId)?.label ?? "One computer" : "Any computer";
+  const persisted = kind === "user" ? sources.ownerSpaces?.spaces.find((space) => `user:${space.id}` === id) : undefined;
+  const group = persisted ? {
+    ...scoped,
+    items: [
+      ...scopedSpaceNodes(sources, nodes, persisted.id, (item) => !isShelved(ctx, item)),
+      ...scoped.items.filter((item) => item.kind === "chat"),
+    ],
+  } : scoped;
+  const project = persisted ? persistedSpaceProject(persisted, sources)
+    : kind === "project" ? linkedProject(sources, group.label) : userSpace?.repo ? linkedProject(sources, userSpace.repo) : null;
+  const pinned = persisted?.pinned ?? sidebarPinnedScopes(config).some((pin) => pin.kind === "space" && sidebarSpaceId(pin.id) === id);
+  const computers = kind === "herdr" || persisted?.placement.kind === "computer"
+    ? sources.computers.find((entry) => entry.id === group.scope.computerId)?.label ?? "One computer" : "Any computer";
   const boundTo = project?.name ?? userSpace?.repo;
   return {
     id, kind, label: group.label, ...(group.color ? { color: group.color } : {}),
     facts: { items: group.items.length, computers: computersOf(group.items).size, ...(boundTo ? { boundTo } : {}) },
     ...groupRows(ctx, group),
     linkedProject: project,
-    intake: spaceIntake(kind, group, sources, project, userSpace?.repo),
+    ...(group.herdrMapping ? { herdrMapping: group.herdrMapping } : {}),
+    intake: persisted ? persistedSpaceIntake(persisted) : spaceIntake(kind, group, sources, project, userSpace?.repo),
     settings: { kind: SPACE_KIND_LABEL[kind], ...(group.color ? { color: group.color } : {}), computers, pinned },
   };
 }
@@ -186,7 +225,7 @@ export interface ComputerHealthStats {
 }
 
 export interface ComputerPageProject { id: string; name: string; folder: string | null; branch?: string; terminals: number; checkouts: string[] }
-export interface ComputerPageSpace { id: string; label: string; color?: ComputerColor; here: number; total: number }
+export interface ComputerPageSpace { id: string; label: string; color?: SidebarSpaceColor; here: number; total: number }
 
 export interface ComputerPageModel extends ScopePageRows {
   id: string;

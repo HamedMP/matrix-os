@@ -49,7 +49,7 @@ it("updates the sidebar from the selected gateway's live folder stream between l
   try {
     await vi.waitFor(() => expect(sockets).toHaveLength(1));
     const socket = sockets[0]!;
-    expect(socket.url).toBe("wss://gateway.test/vm/main/ws/terminal/events?cwd=live&control=requests&sidebar=herdr&scopes=herdr&token=fixture-token");
+    expect(socket.url).toBe("wss://gateway.test/vm/main/ws/terminal/events?cwd=live&control=requests&sidebar=herdr&scopes=herdr&rowAction=live&launch=repo-v1&token=fixture-token");
     socket.onmessage?.({ data: JSON.stringify({ type: "snapshot", seq: 1, tabs: [{ ref, name: "shell", cwd, state: "live" }] }) });
     socket.onmessage?.({ data: JSON.stringify({ type: "event", seq: 2, event: { kind: "cwd", ref, currentFolder } }) });
     expect(withEventFolders(sessions, useTerminalAgentEvents.getState().tabs)).toEqual([

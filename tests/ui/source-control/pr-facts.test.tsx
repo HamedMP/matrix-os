@@ -12,13 +12,14 @@ import { registerWebSourceControlStudio } from "../../../shell/src/components/so
 import { registerDesktopSourceControlStudio } from "../../../desktop/src/renderer/src/features/source-control/register-source-control-studio.js";
 
 const PR = { state: "open", number: 7, title: "Wait for close", url: "https://github.com/o/r/pull/7" };
+const CHECKOUT = { root: "projects/sample", repositoryRoot: "projects/sample", head: "1".repeat(40), githubRepository: "o/r" };
 const answer = (folders: readonly string[], prFor: (folder: string) => unknown) => ({
-  facts: folders.map((folder) => ({ folder, branch: "fix-ci", pr: prFor(folder) })),
+  facts: folders.map((folder) => ({ folder, branch: "fix-ci", checkout: CHECKOUT, pr: prFor(folder) })),
 });
 
-function Facts({ computerId, folders }: { computerId: string | null; folders: string[] }) {
-  const facts = useStudioPrFacts(computerId, folders);
-  return <ul>{folders.map((folder) => <li key={folder} data-folder={folder}>{facts.get(folder)?.state ?? "none"}</li>)}</ul>;
+function Facts({ computerId, folders, cacheScope }: { computerId: string | null; folders: string[]; cacheScope?: string }) {
+  const facts = useStudioPrFacts(computerId, folders, cacheScope);
+  return <ul>{folders.map((folder) => <li key={folder} data-folder={folder} data-branch={facts.get(folder)?.branch}>{facts.get(folder)?.pr?.state ?? "none"}</li>)}</ul>;
 }
 const stateOf = (folder: string) => document.querySelector(`[data-folder='${folder}']`)?.textContent;
 
@@ -39,6 +40,7 @@ describe("useStudioPrFacts", () => {
     release();
     await waitFor(() => expect(stateOf("/h/a")).toBe("open"));
     expect(stateOf("/h/b")).toBe("none");
+    expect(document.querySelector('[data-folder="/h/b"]')?.getAttribute("data-branch")).toBe("fix-ci");
   });
 
   it("passes home-relative folders through as given and keys the answer by them", async () => {
@@ -86,6 +88,20 @@ describe("useStudioPrFacts", () => {
     expect(stateOf("/h/y")).toBe("none");
     warn.mockRestore();
   });
+
+  it("does not reuse a PR fact for a different account with the same slot and folder", async () => {
+    let active = true;
+    const loader = vi.fn(async (_computer: string, folders: readonly string[]) => answer(folders, () => active ? PR : null));
+    setStudioPrFactsLoader(loader);
+    const props = { computerId: "computer:primary", folders: ["/h/a"] };
+    const host = render(<Facts {...props} cacheScope="owner-a" />);
+    await waitFor(() => expect(stateOf("/h/a")).toBe("open"));
+    active = false;
+    host.rerender(<Facts {...props} cacheScope="owner-b" />);
+    expect(stateOf("/h/a")).toBe("none");
+    await waitFor(() => expect(loader).toHaveBeenCalledTimes(2));
+    expect(stateOf("/h/a")).toBe("none");
+  });
 });
 
 describe("PR facts on both hosts", () => {
@@ -93,9 +109,10 @@ describe("PR facts on both hosts", () => {
     const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => new Response(JSON.stringify(answer(JSON.parse(String(init?.body)).folders, () => PR)), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     registerWebSourceControlStudio({ openTab: vi.fn(), openSettings: vi.fn() });
-    render(<><Facts computerId="computer:primary" folders={["/home/u/projects/a/repo"]} /><Facts computerId="local" folders={["/Users/u/a"]} /></>);
+    render(<><Facts computerId="computer:primary" folders={["/home/u/projects/a/repo"]} /><Facts computerId="local" folders={["/Users/u/a"]} /><Facts computerId="computer:other" folders={["/home/other/projects/b/repo"]} /></>);
     await waitFor(() => expect(stateOf("/home/u/projects/a/repo")).toBe("open"));
     expect(stateOf("/Users/u/a")).toBe("none");
+    expect(stateOf("/home/other/projects/b/repo")).toBe("none");
     const prCalls = fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/api/studio/source-control/pr-facts"));
     expect(prCalls).toHaveLength(1);
     expect(prCalls[0]![1]).toMatchObject({ method: "POST", credentials: "include" });
@@ -104,13 +121,20 @@ describe("PR facts on both hosts", () => {
 
   it("Electron asks the selected computer's gateway only", async () => {
     const { useConnection } = await import("../../../desktop/src/renderer/src/stores/connection.js");
-    const post = vi.fn(async (_path: string, body: { folders: string[] }) => answer(body.folders, () => ({ ...PR, state: "merged" })));
-    useConnection.setState({ runtimeSlot: "primary", api: { get: vi.fn(), post } as never });
+    const { createApiClient } = await import("../../../desktop/src/renderer/src/lib/api.js");
+    const { DESKTOP_REQUEST_SESSION_HEADER } = await import("../../../desktop/src/shared/request-session.js");
+    const send = vi.fn(async (_url: string, init?: RequestInit) =>
+      new Response(JSON.stringify(answer(JSON.parse(String(init?.body)).folders, () => ({ ...PR, state: "merged" })))));
+    useConnection.setState({
+      runtimeSlot: "second", authGeneration: 7,
+      api: createApiClient({ baseUrl: "https://studio.test", getRuntimeSlot: () => "primary", fetchFn: send }),
+    });
     registerDesktopSourceControlStudio({ openTab: vi.fn(), openSettings: vi.fn() });
-    render(<><Facts computerId="computer:primary" folders={["/home/u/a"]} /><Facts computerId="computer:other" folders={["/home/u/b"]} /></>);
+    render(<><Facts computerId="computer:second" folders={["/home/u/a"]} /><Facts computerId="computer:primary" folders={["/home/u/b"]} /></>);
     await waitFor(() => expect(stateOf("/home/u/a")).toBe("merged"));
     expect(stateOf("/home/u/b")).toBe("none");
-    expect(post).toHaveBeenCalledTimes(1);
-    expect(post.mock.calls[0]![0]).toBe("/api/studio/source-control/pr-facts");
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]![0]).toBe("https://studio.test/api/studio/source-control/pr-facts?runtime=second");
+    expect(new Headers(send.mock.calls[0]![1]?.headers).get(DESKTOP_REQUEST_SESSION_HEADER)).toBe('[7,"second"]');
   });
 });

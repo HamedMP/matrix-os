@@ -64,7 +64,7 @@ export const useTerminalAgentEvents = create<TerminalAgentEventsStore>((set) => 
         && getGatewayUrl() === configuredGateway && getGatewayWs() === configuredSocket;
       client = createTerminalEventsClient({
         url: () => isCurrent()
-          ? buildAuthenticatedWebSocketUrl(EVENTS_PATH, { cwd: "live", control: "requests", sidebar: "herdr", scopes: "herdr" }, { signal: binding?.signal, gatewayUrl: binding?.gatewayUrl, requireToken: !!binding?.gatewayUrl })
+          ? buildAuthenticatedWebSocketUrl(EVENTS_PATH, { cwd: "live", control: "requests", sidebar: "herdr", scopes: "herdr", rowAction: "live", launch: "repo-v1" }, { signal: binding?.signal, gatewayUrl: binding?.gatewayUrl, requireToken: !!binding?.gatewayUrl })
           : null,
         // A browser WebSocket has every member the client uses; DOM handler
         // signatures are only narrower in their `this` and event types.
