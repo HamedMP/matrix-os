@@ -4,7 +4,7 @@
  * Each mode is a spec its owner supplies; the row only renders it. fid-shell owns the row and the New… entries;
  * fid-team supplies the `git-url` mode (Open folder… › From a Git URL); hosts supply the others from their own paths.
  */
-export type InlineCreateModeId = "folder" | "terminal" | "chat" | "agent" | "git-url";
+export type InlineCreateModeId = "space" | "folder" | "terminal" | "chat" | "agent" | "git-url";
 
 /** Where the row was opened: the place its "+" belongs to. */
 export interface InlineCreatePlace {
