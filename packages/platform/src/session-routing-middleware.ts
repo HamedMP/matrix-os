@@ -1012,6 +1012,14 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
     if (runningMachine) {
       runtimeSlot = runningMachine.runtimeSlot;
     }
+    // A root API call whose `?runtime=` computer is gone must fail, not reach another one; page loads still fall back.
+    const routedSlot = (runningMachine ?? requestedActiveMachine)?.runtimeSlot;
+    if (isGatewayPath && !previewHostHandle && runtimeSelection.source === 'query' && identity.userId
+      && routedSlot && routedSlot !== runtimeSelection.slot
+      && !await getAccessibleActiveUserMachineByClerkId(db, identity.userId, runtimeSelection.slot)) {
+      applyNoStoreHeaders(c);
+      return c.json({ error: 'Matrix computer unavailable', code: 'machine_unavailable' }, 410);
+    }
     if (pilotAppCapability && runningMachine && !isPilotCohortMember(pilotCohortPolicy, runningMachine.clerkUserId)) {
       applyNoStoreHeaders(c);
       return c.json({ error: 'Access unavailable' }, 403);

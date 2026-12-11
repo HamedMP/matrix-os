@@ -8,6 +8,9 @@ import type { MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { fetchWithStaleConnectionRetry } from "./customer-vps-dispatcher.js";
 
+const MESSAGING_BRIDGE_LINK_START_PATH = /^\/api\/messages\/bridge\/(whatsapp|telegram|linkedin)\/link$/;
+const MESSAGING_BRIDGE_LINK_START_PROXY_TIMEOUT_MS = 50_000;
+
 /**
  * Keep header waits bounded without timing out a healthy streaming body. Pooled
  * upstream sockets can go stale, so a body-less GET/HEAD is replayed once.
@@ -26,7 +29,10 @@ export async function fetchRuntimeProxy(
       ? SITE_PUBLISH_PROXY_TIMEOUT_MS
       // A long dictation transcribes for longer than the default proxy budget.
       : init.method === "POST" && path === "/api/speech/transcriptions"
-        ? SPEECH_TRANSCRIPTION_PROXY_TIMEOUT_MS : timeoutMs;
+        ? SPEECH_TRANSCRIPTION_PROXY_TIMEOUT_MS
+        // A chat-app link start waits for the bridge's first QR or code: keep it above the UI's 45 s.
+        : init.method === "POST" && MESSAGING_BRIDGE_LINK_START_PATH.test(path)
+          ? MESSAGING_BRIDGE_LINK_START_PROXY_TIMEOUT_MS : timeoutMs;
   if (!releaseTimeoutAfterHeaders) {
     const deadline = AbortSignal.timeout(operationTimeoutMs);
     const upstreamSignal = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline;
