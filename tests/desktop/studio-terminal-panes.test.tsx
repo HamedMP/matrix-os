@@ -113,6 +113,11 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const tab = (sessionName = ORIGIN, id = "tab-1") => ({ id, kind: "terminal", title: "main", sessionName }) as Tab;
 
 describe("Studio terminal panes", () => {
+  it("uses the exact canonical pane ID when a mounted terminal has no display facts", () => {
+    render(<StudioTab tab={tab()} slot={document.createElement("div")} />);
+    expect(screen.getByRole("button", { name: `Find in ${ORIGIN}` })).toBeVisible();
+  });
+
   it.each([false, true])("opens a terminal to the side of the visible main pane (stored terminal = %s)", async (stored) => {
     const first = { name: ORIGIN, workspaceId: WS, tabId: ORIGIN.split(":")[1]!, revision: 1, workspaceRevision: 1, cwd: "projects/first" };
     const second = { ...first, name: session(2), tabId: session(2).split(":")[1]!, cwd: "projects/second" };
@@ -124,7 +129,7 @@ describe("Studio terminal panes", () => {
     useShellSessions.setState({ sessions: [first, second, third] });
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     fireEvent.click(screen.getByRole("treeitem", { name: /^first, Idle/ }));
-    const main = await screen.findByRole("region", { name: "first" });
+    const main = await screen.findByRole("region", { name: "Main terminal · first" });
     const original = within(main).getByTestId("terminal");
     fireEvent.contextMenu(screen.getByRole("treeitem", { name: /^second, Idle/ }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Open to the side" }));
@@ -228,7 +233,7 @@ describe("Studio terminal panes", () => {
         await waitFor(() => expect(useConnection.getState().runtimeSlot).toBe("primary"));
         expect(canceled).toBe(true);
         if (intent === "select current") {
-          expect(screen.getByRole("region", { name: "current" })).toContainElement(paneOf(current.name));
+          expect(screen.getByRole("region", { name: "Main terminal · current" })).toContainElement(paneOf(current.name));
           expect(useTabs.getState().tabs).toEqual([foreground]);
         } else {
           expect(useTabs.getState().tabs).toEqual([]);

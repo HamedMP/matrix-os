@@ -134,7 +134,8 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
       ? origin
       : terminals.find((terminal) => byId.has(nativeAddress(terminal))) ?? (byId.has(id) ? origin : undefined);
     if (!representative) return [];
-    return [{ id, key: representative, terminals, title: nativeTerminalDisplayName(byId.get(nativeAddress(representative))) }];
+    const address = nativeAddress(representative);
+    return [{ id, key: representative, terminals, title: nativeTerminalDisplayName(address, byId.get(address)) }];
   });
   const activeTab = tabs.find(({ id }) => id === activeId);
   const activeAddress = activeTab ? nativeAddress(activeTab.key) : activeId;
@@ -158,7 +159,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
     const presence = terminalPresence(sessionName, [], facts);
     return {
       ...presence,
-      title: nativeTerminalDisplayName(fact),
+      title: nativeTerminalDisplayName(id, fact),
       cwd: fact?.currentFolder?.cwd ?? fact?.folder,
       computer: computer ? { name: computer.label, kind: computer.kind, connection: computer.connection } : undefined,
     };

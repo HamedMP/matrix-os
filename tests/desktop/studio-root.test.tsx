@@ -1237,7 +1237,7 @@ describe("Electron Studio root", () => {
       const childRow = mark(/^Check tests/, "shell");
       expect(Number(childRow.getAttribute("aria-level"))).toBe(Number(terminal.getAttribute("aria-level")) + 1);
       fireEvent.click(terminal);
-      expect(screen.getByRole("region", { name: "Verified terminal" })).toBeVisible();
+      expect(screen.getByRole("region", { name: "Main terminal · Verified terminal" })).toBeVisible();
       expect(useTabs.getState().tabs).toEqual([]);
       fireEvent.click(within(terminal).getByRole("button", { name: "Open Verified terminal in a tab" }));
       expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)?.sessionName).toBe(name);

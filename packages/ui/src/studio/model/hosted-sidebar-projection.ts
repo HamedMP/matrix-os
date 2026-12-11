@@ -3,7 +3,7 @@ import { tabAgentStatus } from "../../terminal-agents/agent-status.js";
 import { terminalFactsKey } from "../../terminal-agents/attention.js";
 import { matchingTerminalSidebarFacts, type TerminalEventsState } from "../../terminal-agents/events-state.js";
 import type { SidebarTerminalSource } from "./sidebar-model.js";
-import { workspaceTerminalTitle } from "./sidebar-workspace.js";
+import { terminalDisplayName } from "./terminal-display-name.js";
 import { presenceFromAgentStatus, type StudioTerminalPresence } from "./terminal-presence.js";
 
 /** A host supplies only the connected event state for the same verified runtime as the listed terminals. */
@@ -31,7 +31,12 @@ export function hostedSidebarProjection(terminals: readonly SidebarTerminalSourc
     const parentTerminalId = parent && parent.key !== terminal.id && matched.get(parent.key)?.incarnation === parent.incarnation ? parent.key : null;
     const tab = facts?.workspaceTab ?? terminal.workspaceTab;
     const displayFolder = terminal.currentFolder ?? terminal.cwd;
-    const title = workspaceTerminalTitle(tab ? tab.tabName : terminal.herdrTab, facts?.agentSessionTitle, displayFolder);
+    const title = terminalDisplayName({
+      tabName: tab ? tab.tabName : terminal.herdrTab,
+      agentSessionTitle: facts?.agentSessionTitle,
+      cwd: displayFolder,
+      paneId: terminal.id,
+    });
     titles.set(terminal.id, title);
     // Older gateways never send `sidebar`. Keep their status within this verified runtime, without carrying names or
     // foreground metadata. An explicit clear or a different incarnation cannot take the compatibility path.

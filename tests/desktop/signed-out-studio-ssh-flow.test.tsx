@@ -185,12 +185,13 @@ it("defaults to Space and offers Project only for verified folders on the select
   const computer = sessions.getByRole("treeitem", { name: /^This computer/ });
   const localShell = sessions.getByRole("treeitem", { name: /^tools, zsh/ });
   expect(Number(localShell.getAttribute("aria-level"))).toBe(Number(computer.getAttribute("aria-level")) + 1);
-  const sshComputer = sessions.getByRole("treeitem", { name: /^linux-fixture/ });
-  const remoteShell = sessions.getByRole("treeitem", { name: /^Terminal, bash/ });
+  const sshComputer = sessions.getByRole("treeitem", { name: /^linux-fixture, ssh$/ });
+  const remoteShell = sessions.getByRole("treeitem", { name: /^linux-fixture\/t7, bash/ });
   expect(Number(remoteShell.getAttribute("aria-level"))).toBe(Number(sshComputer.getAttribute("aria-level")) + 1);
   expect(remoteShell.querySelector('[data-status="working"]')).not.toBeNull();
   fireEvent.click(remoteShell);
   expect(await screen.findByText("Terminal session local:linux-fixture/t7")).toHaveAttribute("data-focused", "true");
+  expect(screen.getByRole("button", { name: "Find in linux-fixture/t7" })).toBeVisible();
   expect(ipc.invoke).not.toHaveBeenCalledWith("local-terminal:create", expect.anything());
 });
 
