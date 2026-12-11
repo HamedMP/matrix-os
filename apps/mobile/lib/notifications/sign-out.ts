@@ -1,7 +1,7 @@
 import { RUNTIME_WAKE_ATTEMPT_TIMEOUT_MS, RUNTIME_WAKE_BUDGET_MS } from "@matrix-os/contracts/runtime-lifecycle";
 import { Platform } from "react-native";
 import { queuePushChange } from "@/lib/push-registration-sync";
-import { unregisterPushDelivery } from "@/lib/push";
+import { unregisterPlatformPushDelivery, unregisterPushDelivery } from "@/lib/push";
 import { confirmHostedDeliveryDetached, prepareNotificationSignOut, SELF_HOSTED_NOTIFICATION_OWNER } from "./native-state";
 
 // A write can use the full wake retry budget and finish its last attempt.
@@ -80,7 +80,8 @@ async function detachDelivery(
   getToken: () => Promise<string | null>,
   isCurrent: () => boolean,
 ): Promise<void> {
-  if (gateways.length === 0 || !isCurrent()) return;
+  // The platform may hold this phone even when no computer does (spec 652 C2).
+  if (!isCurrent()) return;
   const limit = deadline(PUSH_WRITE_DRAIN_MS);
   try {
     const detach = queuePushChange(async () => {
@@ -91,7 +92,7 @@ async function detachDelivery(
       if (!token || limit.signal.aborted || !isCurrent()) return;
       // Keep the write queue occupied until the requests have settled, even if
       // the local sign-out has reached its deadline.
-      await Promise.all(gateways.map(async (gatewayUrl) => {
+      await Promise.all([...gateways.map(async (gatewayUrl) => {
         try {
           const detached = await unregisterPushDelivery({ gatewayUrl, clerkToken: token, signal: limit.signal });
           if (detached) await confirmHostedDeliveryDetached(ownerId, gatewayUrl);
@@ -100,7 +101,9 @@ async function detachDelivery(
             console.warn("[mobile] Push delivery unregister unavailable", error instanceof Error ? error.name : "UnknownError");
           }
         }
-      }));
+      }), unregisterPlatformPushDelivery({ ownerId, clerkToken: token }).catch((error: unknown) => {
+        console.warn("[mobile] Platform push device cleanup unavailable", error instanceof Error ? error.name : "UnknownError");
+      })]);
     });
     await Promise.race([detach, limit.expired]);
   } finally {

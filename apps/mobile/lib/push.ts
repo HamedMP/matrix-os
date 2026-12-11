@@ -5,8 +5,9 @@ import { Platform } from "react-native";
 import { z } from "zod/v4";
 import { CanonicalChatIdSchema, MatrixComputerHandleSchema, ThreadIdSchema } from "@matrix-os/contracts";
 import {
-  confirmHostedDeliveryDetached, notificationDeliveryGuard, rememberHostedDeliveryTarget,
+  confirmHostedDeliveryDetached, hasHostedDeliveryTargets, notificationDeliveryGuard, rememberHostedDeliveryTarget,
 } from "@/lib/notifications/native-state";
+import { registerPlatformPushDevice, unregisterPlatformPushDevice } from "@/lib/notifications/platform-devices";
 import { parseNotificationAlert, sameNotificationRuntime, type NotificationTarget } from "@/lib/notifications/wire";
 
 import { fetchPushRegistrationStatus, refreshPushRegistration, unregisterPushRegistration, updatePushRegistration } from "@/lib/requests/settings";
@@ -270,6 +271,36 @@ export async function enablePushNotifications(input: PushRegistrationSession): P
     platform: Platform.OS,
     enabled: true,
   });
+  registerWithPlatform(input, token, identity, delivery.isCurrent);
+}
+
+/**
+ * Spec 652 C2: a Matrix Cloud computer's registration also registers the
+ * phone with the platform. Only those sessions carry the owner's Clerk token;
+ * self-hosted computers never reach the platform. Runs in the background, so
+ * the platform cannot fail or delay the computer's registration.
+ */
+function registerWithPlatform(input: PushRegistrationSession, token: string, identity: string, isCurrent: () => boolean) {
+  if (!input.ownerId) return;
+  void registerPlatformPushDevice({ ownerId: input.ownerId, clerkToken: input.clerkToken, token, identity, isCurrent });
+}
+
+/** The platform keeps the phone while any of the owner's computers may still push to it. */
+async function releasePlatformDevice(ownerId: string, clerkToken: RequestToken, token: string): Promise<void> {
+  try {
+    if (await hasHostedDeliveryTargets(ownerId)) return;
+  } catch (error: unknown) {
+    // Without the ledger, keep the registration: computers name the phones they push to.
+    console.warn("[mobile] Push delivery targets unavailable", error instanceof Error ? error.name : "UnknownError");
+    return;
+  }
+  await unregisterPlatformPushDevice({ ownerId, clerkToken, token });
+}
+
+/** Sign-out removes this phone from the platform while the owner's Clerk session still works. */
+export async function unregisterPlatformPushDelivery(input: { ownerId: string; clerkToken: RequestToken }): Promise<void> {
+  const token = await SecureStore.getItemAsync(PUSH_TOKEN_KEY) ?? await SecureStore.getItemAsync(PUSH_IDENTITY_KEY);
+  if (token) await unregisterPlatformPushDevice({ ...input, token });
 }
 
 /** Refresh delivery for an existing consent; the server makes the final check. */
@@ -284,7 +315,11 @@ export async function refreshPushNotifications(input: PushRegistrationSession, i
   if (!delivery?.isCurrent()) return false;
   await SecureStore.setItemAsync(PUSH_TOKEN_KEY, token);
   if (!delivery.isCurrent()) return false;
-  return refreshPushRegistration({ ...input, clerkToken: delivery.clerkToken, identity, expoPushToken: token, platform: Platform.OS });
+  const registered = await refreshPushRegistration({
+    ...input, clerkToken: delivery.clerkToken, identity, expoPushToken: token, platform: Platform.OS,
+  });
+  if (registered) registerWithPlatform(input, token, identity, delivery.isCurrent);
+  return registered;
 }
 
 export async function disablePushNotifications(input: PushRegistrationSession): Promise<void> {
@@ -299,7 +334,10 @@ export async function disablePushNotifications(input: PushRegistrationSession): 
     ...(cached && cached !== token ? { deliveryToken: cached } : {}),
   });
   // The explicit opt-out removed the current computer's delivery.
-  if (input.ownerId) await confirmHostedDeliveryDetached(input.ownerId, input.gatewayUrl);
+  if (input.ownerId) {
+    await confirmHostedDeliveryDetached(input.ownerId, input.gatewayUrl);
+    void releasePlatformDevice(input.ownerId, input.clerkToken, cached ?? token);
+  }
 }
 
 
