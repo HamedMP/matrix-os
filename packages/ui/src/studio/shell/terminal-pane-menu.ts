@@ -3,6 +3,13 @@ import { terminalDefaultBindings } from "@matrix-os/contracts";
 import { BUILTIN_TERMINAL_THEMES, xtermTheme } from "@matrix-os/terminal-themes";
 import type { MenuEntry, MenuSection } from "./Menu.js";
 
+export const STUDIO_SPLIT_FOCUSED_PANE = "matrix:studio-split-focused-pane";
+
+/** Ask the named Studio terminal surface to split the pane it currently owns. */
+export function splitStudioFocusedPane(surfaceId: string): void {
+  window.dispatchEvent(new CustomEvent(STUDIO_SPLIT_FOCUSED_PANE, { detail: surfaceId }));
+}
+
 export const studioPaneThemeChoices = BUILTIN_TERMINAL_THEMES.filter(({ id }) =>
   id === "paper" || id === "midnight" || id === "high-contrast",
 );

@@ -98,7 +98,7 @@ let useDesktopMode: typeof import("../../shell/src/stores/desktop-mode").useDesk
 let launch: typeof import("../../shell/src/lib/web-desktop-app-launch");
 
 beforeAll(async () => {
-  vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", "studio_v2,studio_v2_shell");
+  vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", "studio_v2,studio_v2_shell,studio_v2_terminals");
   ({ WebViewHost } = await import("../../shell/src/components/studio/WebViewHost"));
   ({ useWebStudioShell } = await import("../../shell/src/stores/studio/studio-shell"));
   ({ useWindowManager } = await import("../../shell/src/hooks/useWindowManager"));
@@ -136,6 +136,69 @@ async function groupByComputer() {
 }
 
 describe("Web Studio", () => {
+  it("finds and opens a terminal from the inventory before it has a window", async () => {
+    const previousFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => new Response(null, { status: 404 })));
+    openWebTerminalRef.mockClear();
+    try {
+      useWebStudioShell.setState({ active: true });
+      render(<WebViewHost />);
+      expect(useWindowManager.getState().windows).toHaveLength(0);
+      fireEvent.keyDown(window, { code: "KeyK", key: "k", ctrlKey: true });
+      const input = screen.getByRole("combobox", { name: "Search terminals, chats, files and actions" });
+      const actions = within(screen.getByRole("group", { name: "Actions" }));
+      expect(actions.getAllByRole("option").slice(0, 2).map((option) => option.textContent)).toEqual([
+        expect.stringContaining("New terminal"), expect.stringContaining("New chat"),
+      ]);
+      fireEvent.change(input, { target: { value: "api" } });
+      const terminals = within(screen.getByRole("group", { name: "Terminals & chats" }));
+      const hit = terminals.getByRole("option", { name: /api.*Main computer/ });
+      fireEvent.click(hit);
+      expect(openWebTerminalRef).toHaveBeenCalledExactlyOnceWith("tws_a:tt_api");
+    } finally {
+      vi.stubGlobal("fetch", previousFetch);
+    }
+  });
+
+  it("searches on the document's computer and leaves an unbound computer's files alone", async () => {
+    const previousFetch = globalThis.fetch;
+    const requests = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input), window.location.origin);
+      if (url.pathname !== "/api/files/search") return new Response(null, { status: 404 });
+      return Response.json({
+        query: url.searchParams.get("q"),
+        results: [{ path: "src/anchor.ts", name: "anchor.ts", type: "file", matches: [{ text: "anchor.ts", type: "name" }] }],
+        truncated: false,
+      });
+    });
+    vi.stubGlobal("fetch", requests);
+    pairedNodes.list = [{ id: "node:n1", label: "build-box", kind: "ssh", connection: "connected", meta: "ssh", projects: [] }];
+    const openPalette = () => {
+      const mac = /mac/i.test(navigator.platform);
+      fireEvent.keyDown(window, { code: "KeyK", key: "k", ...(mac ? { metaKey: true } : { ctrlKey: true }) });
+      return screen.getByRole("combobox", { name: "Search terminals, chats, files and actions" });
+    };
+    try {
+      useWebStudioShell.setState({ active: true });
+      render(<WebViewHost />);
+      await groupByComputer();
+      const input = openPalette();
+      fireEvent.change(input, { target: { value: "  anchor  " } });
+      expect(await screen.findByRole("option", { name: /anchor\.ts.*src/ })).toBeVisible();
+      fireEvent.keyDown(input, { key: "Escape" });
+
+      fireEvent.click(screen.getByRole("button", { name: "Open build-box" }));
+      expect(screen.getByRole("heading", { name: "build-box", level: 1 })).toBeVisible();
+      fireEvent.change(openPalette(), { target: { value: "anchor" } });
+      expect(await screen.findByText("No matches for “anchor”")).toBeVisible();
+      const fileRequests = requests.mock.calls.filter(([url]) => String(url).includes("/api/files/search"));
+      expect(fileRequests).toEqual([[expect.stringContaining("/api/files/search?q=anchor&limit=100"), expect.objectContaining({ signal: expect.any(AbortSignal) })]]);
+    } finally {
+      pairedNodes.list = [];
+      vi.stubGlobal("fetch", previousFetch);
+    }
+  });
+
   // Keep the real WebStudio/window-manager/tab boundary; only pane content is a fixture.
   // Fault: Web tab activation/closing changes the selected panel without handing focus to its input.
   it("focuses the active Web pane on mount, a numbered shortcut and closing the active tab", () => {

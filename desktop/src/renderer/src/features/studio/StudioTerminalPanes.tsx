@@ -1,7 +1,7 @@
 // Herdr panes in a Studio terminal tab (spec 2706 "Panes", Figma 3b.1): ⌘D / ⌘⇧D split the focused
 // terminal with a new one on the same computer, laid out as client-side panes (Matrix splits are views, not
 // Zellij panes). Closing a pane hides it; its terminal keeps running and stays in the sidebar.
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
   closePane, focusPane, leaves, MAX_PANES_PER_TAB, paneRects, resizeFocusedPane, resizeSplit, singlePaneTab, splitFrames, splitPane, toggleZoom,
@@ -9,7 +9,7 @@ import {
 } from "@matrix-os/ui/terminal-pane-tree";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
-import { ContextMenu, openSettings, presencePaneAction, StudioPaneHeader, studioPaneThemeChoices, studioPaneXtermTheme, terminalPaneMenuSections } from "@matrix-os/ui/studio";
+import { ContextMenu, openSettings, presencePaneAction, STUDIO_SPLIT_FOCUSED_PANE, StudioPaneHeader, studioPaneThemeChoices, studioPaneXtermTheme, terminalPaneMenuSections } from "@matrix-os/ui/studio";
 import { EndTerminalConfirm } from "./EndTerminalDialog";
 import { StudioPaneDescribeContext } from "./studio-pane-context";
 import { useDesktopFlagLookup } from "./use-desktop-studio-flags";
@@ -238,6 +238,15 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
   const [finds, setFinds] = useState<{ seen: number; byTerminal: Record<string, number> }>(() => ({ seen: findRequest, byTerminal: { [sessionName]: findRequest } }));
   const all = leaves(tree.root);
   const focusedTerminal = all.find((leaf) => leaf.id === tree.focus)?.terminal ?? sessionName;
+  const splitFocused = useEffectEvent(() => onPaneAction(focusedTerminal, { type: "split", direction: "right" }));
+  useEffect(() => {
+    if (!active) return;
+    const handleSplitRequest = (event: Event) => {
+      if ((event as CustomEvent<unknown>).detail === tabId) splitFocused();
+    };
+    window.addEventListener(STUDIO_SPLIT_FOCUSED_PANE, handleSplitRequest);
+    return () => window.removeEventListener(STUDIO_SPLIT_FOCUSED_PANE, handleSplitRequest);
+  }, [active, tabId]);
   if (finds.seen !== findRequest) {
     const byTerminal: Record<string, number> = {};
     for (const leaf of all) if (finds.byTerminal[leaf.terminal] !== undefined) byTerminal[leaf.terminal] = finds.byTerminal[leaf.terminal]!;

@@ -109,6 +109,17 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const tab = (sessionName = ORIGIN, id = "tab-1") => ({ id, kind: "terminal", title: "main", sessionName }) as Tab;
 
 describe("Studio terminal panes", () => {
+  it("splits only the focused pane of the Studio tab named in a palette request", async () => {
+    render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
+    const request = (tabId: string) => window.dispatchEvent(new CustomEvent("matrix:studio-split-focused-pane", { detail: tabId }));
+    act(() => request("another-tab"));
+    expect(create).not.toHaveBeenCalled();
+    act(() => request("tab-1"));
+    await waitFor(() => expect(sessionsShown()).toEqual([ORIGIN, session(2)]));
+    expect(create).toHaveBeenCalledOnce();
+    expect(focusedSession()).toBe(session(2));
+  });
+
   it("⌘D splits right: a new terminal on the same computer opens beside the focused one and takes focus", async () => {
     render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
     expect(sessionsShown()).toEqual([ORIGIN]);

@@ -1,5 +1,5 @@
 import type { StudioTabKind } from "@matrix-os/contracts/studio";
-import { surfaceProjectFor, tabSurfaceMeta, type ActiveTabScope, type ComputerIdentity, type TabView, type TreeComputer } from "@matrix-os/ui/studio";
+import { STUDIO_KIND_ICONS, surfaceProjectFor, tabSurfaceMeta, type ActiveTabScope, type ComputerIdentity, type SidebarSources, type StudioPaletteItem, type TabView, type TreeComputer } from "@matrix-os/ui/studio";
 import type { Tab, TabKind } from "../../stores/tabs";
 import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../../shared/local-terminals";
 
@@ -32,6 +32,27 @@ export function desktopTabScope(tab: Tab | undefined, connectedComputerId: strin
   // A tab without its own project takes the one its surface declares (a file's diff tab, fid-files-office 3h.1).
   if (ref) return { computerId: ref.computerId, projectId: ref.kind === "project" ? ref.projectId : tab.projectSlug ?? surfaceProjectFor(ref), activeTab: ref };
   return { computerId: localTerminalComputerId(tab) ?? connectedComputerId, projectId: tab.projectSlug ?? null, activeTab: null };
+}
+
+/** Restored tabs already mounted in Studio can be activated before inventory has loaded them. */
+export function desktopRestoredPaletteItems(tabs: readonly Tab[], sources: SidebarSources, connectedComputerId: string,
+  inventory: readonly StudioPaletteItem[], activate: (tabId: string) => void): StudioPaletteItem[] {
+  return [...tabs].reverse().flatMap((tab) => {
+    const terminal = tab.kind === "terminal";
+    if ((!terminal && tab.kind !== "work" && tab.kind !== "chat") || tab.sharedScopeId) return [];
+    const { computerId, projectId } = desktopTabScope(tab, connectedComputerId);
+    const ref = terminal ? tab.sessionName : tab.chatId;
+    if (ref && inventory.some(({ id }) => id === `${terminal ? "terminal" : "chat"}:${computerId}:${ref}`)) return [];
+    const computer = sources.computers.find(({ id }) => id === computerId);
+    const project = computer?.projects.find(({ id }) => id === projectId)?.name ?? projectId;
+    return [{
+      id: `tab:${tab.id}`,
+      label: tab.kind === "work" ? tab.chatTitle ?? tab.title : tab.title,
+      icon: terminal ? STUDIO_KIND_ICONS.terminal : STUDIO_KIND_ICONS.chat,
+      context: [project, computer?.label].filter(Boolean).join(" · "),
+      run: () => activate(tab.id),
+    }];
+  });
 }
 
 /**

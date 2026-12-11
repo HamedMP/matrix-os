@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  activeTabBranch, StudioPageBackContext, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
+  activeTabBranch, safeHomeRelativeFolder, splitStudioFocusedPane, studioShortcut, StudioPageBackContext, StudioPalette, studioPaletteActions, studioPaletteInventory, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
   masterChatTabViews,
   computerIdentityStore, ComputerIdentityEditor, useComputerIdentityState, useComputerIdentitySync, type ComputerIdentityClient,
   useSidebarCollapsed,
@@ -36,7 +36,8 @@ import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
 import { useShellSessions } from "../../stores/shell-sessions";
 import { useStudioTerminalKeys } from "./use-studio-terminal-keys";
-import { registerTerminalRowMenu, setTerminalRowMenuComputer, setTerminalRowMenuPresence } from "./terminal-row-menu";
+import { openStudioTerminalBeside, registerTerminalRowMenu, setTerminalRowMenuComputer, setTerminalRowMenuPresence } from "./terminal-row-menu";
+import { useDesktopPaletteNewTerminalKey, useDesktopStudioPaletteFiles } from "../../lib/studio-palette-files";
 import { useDesktopStudioChats } from "./desktop-studio-chats";
 import { presenceBadge, presenceStale, terminalPresence, withLocalPresence } from "./terminal-presence";
 import { useDesktopAgentsInbox, useDesktopSidebarAgents, useDesktopSidebarHerdr, useDesktopSidebarSplits } from "./use-desktop-sidebar-sources";
@@ -59,9 +60,9 @@ import { useHostedSettingsSection } from "../settings/use-hosted-settings-sectio
 import { matrixClientFor } from "../../lib/matrix-client";
 import { useBrowserRunsBinding } from "../chat/use-browser-runs-binding";
 import { InStudioPaneContext } from "./studio-pane-context";
-import { desktopTabScope, desktopTabViews } from "./desktop-tab-views";
+import { desktopRestoredPaletteItems, desktopTabScope, desktopTabViews } from "./desktop-tab-views";
 import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
-import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, ensureMasterChatTabFirst, isNativeEmbedTab, isStudioPageTab, openNewStudioTerminal, openStudioChatTab, openStudioRow, resolveNewTerminalTarget, runStudioShortcut, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
+import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, ensureMasterChatTabFirst, isNativeEmbedTab, isStudioPageTab, openNewStudioTerminal, openStudioChatTab, openStudioRow, resolveNewTerminalTarget, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
 import { desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import { useDesktopStudioMaterial } from "../window/use-native-window-appearance";
 import { useScopedComputerProjects } from "../../lib/scoped-computer-projects";
@@ -344,7 +345,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   }, [patchSidebar]);
   // Figma 3b.2 + L10.1: this computer's chats under Chats, with the chat row menu; master chats stay tab-only (5.1).
   const masterChatIds = useMemo(() => new Set(masters.map((row) => row.chatId)), [masters]);
-  const { chats, dialog: chatDeleteDialog } = useDesktopStudioChats({ computerId, api, runtimeSlot: data.runtimeSlot, authGeneration,
+  const { chats, dialog: chatDeleteDialog, records: chatRecords } = useDesktopStudioChats({ computerId, api, runtimeSlot: data.runtimeSlot, authGeneration,
     projects: data.projects, openChat: openStudioChatTab, closeChatTabs: closeStudioChatTabs, masterChatIds });
   // Herdr presence per terminal tab: agent mark + status on the tab, in its pane header, and on its sidebar row (95.14).
   const eventTabs = useTerminalAgentEvents((state) => state.tabs);
@@ -431,20 +432,11 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     }), (id) => visibleTabs.find((tab) => tab.id === id)?.chatId, masters),
     [visibleTabs, data.label, data.kind, connection, identities, computerId, localComputers, presenceOf, masters],
   );
-  // Studio palette (3b.9): open terminals and chats under Recent, registered Studio commands under Actions.
+  // Studio palette (3b.9–3b.10): the live terminal/chat inventory and registered Studio commands.
   const paletteOpen = useStudioTabsView((s) => s.paletteOpen);
   const setPaletteOpen = useStudioTabsView((s) => s.setPaletteOpen);
-  const paletteActions = useStudioCommandItems(isFlagOn);
-  const paletteRecent = useMemo<StudioPaletteItem[]>(() => visibleTabs
-    .filter((tab) => tab.kind === "terminal" || tab.kind === "work" || tab.kind === "chat")
-    .slice(-8).reverse()
-    .map((tab) => ({
-      id: `tab:${tab.id}`,
-      label: tab.kind === "work" ? tab.chatTitle ?? tab.title : tab.title,
-      icon: tab.kind === "terminal" ? STUDIO_KIND_ICONS.terminal : STUDIO_KIND_ICONS.chat,
-      context: [data.projects.find((p) => p.slug === tab.projectSlug)?.name ?? tab.projectSlug, data.label].filter(Boolean).join(" · "),
-      run: () => activateStudioTab(tab.id),
-    })), [visibleTabs, data.projects, data.label]);
+  const registeredPaletteActions = useStudioCommandItems(isFlagOn);
+  const newTerminalKey = useDesktopPaletteNewTerminalKey();
   const activeTabEntry = tabs.find((t) => t.id === activeTabId);
   // D68: a tab whose surface declares a home rail (Discover → Team) selects it on activation.
   const activeRail = tabSurfaceMeta(activeTabEntry?.kind === "studio" ? activeTabEntry.studioRef ?? null : null).railId;
@@ -453,6 +445,19 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // The right panel follows the active tab's own computer and project (D22, Tests & CI 3h.3); project folders
   // are known for the connected computer only, so another computer's tab resolves no folder rather than A's.
   const scope = desktopTabScope(activeTabEntry, computerId);
+  const paletteFiles = useDesktopStudioPaletteFiles(selection === "all" ? scope.computerId : selection, data.label);
+  const paletteInventory = useMemo(() => studioPaletteInventory(placedSources, computerId, {
+    canOpenTerminal: (id) => id === computerId || id === STUDIO_LOCAL_COMPUTER_ID || id.startsWith("ssh:"),
+    openTerminal: (id, terminal, split) => {
+      if (split && id === computerId && id === scope.computerId && openStudioTerminalBeside(terminal.id)) return;
+      openStudioRow({ type: "session", key: `palette:${id}:${terminal.id}`, depth: 0, computerId: id,
+        projectId: terminal.projectId ?? "", session: { ...terminal, kind: terminal.kind ?? "terminal" } }, computerId);
+    },
+    openChat: openStudioChatTab,
+    chatProject: (id) => chatRecords.find((record) => record.chat.id === id)?.projectId,
+  }), [placedSources, computerId, scope.computerId, chatRecords]);
+  const restoredPaletteItems = useMemo(() => desktopRestoredPaletteItems(visibleTabs, placedSources, computerId,
+    paletteInventory.searchItems, activateStudioTab), [visibleTabs, placedSources, computerId, paletteInventory.searchItems]);
   // P1: a tab on another Matrix computer B reads B's projects through B's client; folders are keyed per computer, so
   // a slug on both resolves to B's own folder and nothing falls back to this computer's.
   const scopedProjects = useScopedComputerProjects(scope.computerId);
@@ -524,6 +529,19 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     openNew: (placeComputerId, path) => setInlineCreate({ place: { computerId: placeComputerId, parentFolder: path }, initialMode: "folder" }),
     openFiles: () => { useTabs.getState().openTab(FILES_WORKSPACE_TAB_SPEC); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); },
   }), []);
+  const activePaletteProject = activeProject && scope.computerId === computerId && (selection === "all" || selection === computerId)
+    ? data.projects.find((project) => project.id === activeProject.id || project.slug === activeProject.slug) : null;
+  const paletteProjectFolder = activePaletteProject?.localPath ? safeHomeRelativeFolder(activePaletteProject.localPath) : null;
+  const paletteActions = studioPaletteActions(registeredPaletteActions, {
+    newTerminal: activePaletteProject && paletteProjectFolder
+      ? { run: () => { void folderHost.openTerminal?.(computerId, paletteProjectFolder); }, context: `in ${activePaletteProject.name}` }
+      : { run: newTerminal, shortcut: newTerminalKey },
+    newChat: { run: newChat },
+    splitRight: activeTerminalTabId && !activeTabEntry?.sharedScopeId
+      ? { run: () => splitStudioFocusedPane(activeTerminalTabId), shortcut: studioShortcut("terminal.split-right") } : undefined,
+    switchComputer: { run: () => setPopoverOpen(true), context: data.label },
+    settings: { run: () => studioHost.host.openSettings("general"), shortcut: hostShortcuts.find(({ id }) => id === "nav.settings")?.shortcut },
+  });
   // Slice 5 (Figma 97.3, 97.5): the space and computer pages read the sidebar's sources and open rows like a sidebar
   // click; a group header's ↗ opens them (shown, like the Inbox), and a project/folder header's ↗ the folder page.
   const scopeOpener = useMemo(() => studioScopeOpener(placedSources, { openFolder: openFolderTab }), [placedSources]);
@@ -772,14 +790,15 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       <StudioPalette
         open={paletteOpen}
         onOpenChange={setPaletteOpen}
-        recent={paletteRecent}
+        recent={[...paletteInventory.recent, ...restoredPaletteItems].slice(0, 3)}
+        searchItems={[...paletteInventory.searchItems, ...restoredPaletteItems]}
+        files={paletteFiles}
         actions={paletteActions}
         computerLabel={data.label}
         fallback={{
           terminalContext: data.label,
           runInTerminal: () => { void openNewStudioTerminal(); },
-          searchOutput: () => runStudioShortcut("terminal.focus"),
-          askMatrix: () => runStudioShortcut("tabs.new-context"),
+          askMatrix: newChat,
         }}
       />
       {/* Section 89: one Icon and color picker for the sidebar, Settings › Computers and the computer page. */}
