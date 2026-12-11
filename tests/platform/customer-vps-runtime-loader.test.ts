@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { copyFileSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 
 describe('customer VPS production runtime loader', () => {
   it('loads the compiled gateway with the package-aware production launcher', () => {
@@ -23,16 +23,17 @@ describe('customer VPS production runtime loader', () => {
       'await import("@matrix-os/terminal-runtime/user-systemd-capacity")',
     );
 
-    const build = spawnSync(
+    // A busy runner can spend more than two minutes compiling this workspace.
+    // execFileSync also throws if a timed-out child handles SIGTERM and exits 0.
+    execFileSync(
       'pnpm',
       ['--filter', '@matrix-os/gateway', 'build'],
       {
         cwd: root,
         encoding: 'utf8',
-        timeout: 120_000,
+        timeout: 240_000,
       },
     );
-    expect(build.status, build.stderr || build.stdout).toBe(0);
 
     const sourceAppRuntime = join(root, 'packages/gateway/src/app-runtime');
     const builtAppRuntime = join(root, 'packages/gateway/dist/app-runtime');
@@ -41,11 +42,11 @@ describe('customer VPS production runtime loader', () => {
       copyFileSync(join(sourceAppRuntime, name), join(builtAppRuntime, name));
     }
 
-    const result = spawnSync('node', ['--import=tsx', smokePath], {
+    const output = execFileSync(process.execPath, ['--import=tsx', smokePath], {
       cwd: root,
       encoding: 'utf8',
       timeout: 30_000,
     });
-    expect(result.status, result.stderr || result.stdout).toBe(0);
-  }, 180_000);
+    expect(output).toContain('Gateway production workspace imports resolved');
+  }, 280_000);
 });
