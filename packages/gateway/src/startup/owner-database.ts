@@ -36,6 +36,8 @@ import { prepareGatewayCollaborationDatabase, type GatewayCollaborationConfig, t
 import { MessagingKyselyRepository } from "../messages/repository.js";
 import { createPushTokenStore, type PushTokenStore } from "../notifications/push-tokens.js";
 import { bootstrapNotificationDatabase, type NotificationDatabase } from "../notifications/schema.js";
+import { bootstrapGuardianLocalState, type GuardianLocalStateDatabase } from "../guardian/local-state.js";
+import { createGuardianRuntime, type GuardianRuntime } from "../guardian/runtime.js";
 import { registerNativeAppStorage } from "../native-app-storage.js";
 import { OsViewStateRepository } from "../os-view-state/repository.js";
 import { bootstrapProjectTaskDatabase, type ProjectTaskDatabase } from "../project-tasks/database.js";
@@ -81,6 +83,8 @@ export async function bootOwnerDatabaseWithFallback(
 export interface OwnerDatabaseServices extends OwnerDatabaseFallbackServices {
   notificationPresence?: import("../notifications/presence-registry.js").NotificationPresenceRegistry;
   notificationRouter?: ReturnType<typeof import("../notifications/router.js").createNotificationRouter>;
+  /** Onboarding Guardian (spec 2711); null when this computer names no owner. */
+  guardian?: GuardianRuntime | null;
   appDb: AppDb | null;
   queryEngine: QueryEngine | null;
   kvStore: KvStore | null;
@@ -201,7 +205,10 @@ export async function initializeOwnerDatabaseServices(
         else failClosedReason = construction.reason;
       }
       services.chatEventStream = createGatewayChatEventStream({
-        onChatEvent: input => services.notificationRouter?.onChatEvent(input),
+        onChatEvent: input => {
+          services.guardian?.onChatEvent(input); // Never throws: it only starts a background report.
+          services.notificationRouter?.onChatEvent(input);
+        },
         projectOwnerToolOutput: options.projectOwnerToolOutput,
         repository: chatRepository,
         reconcileOwner: (owner) => options.getCanonicalChatOrchestrator()?.reconcileActiveRuns(owner) ?? Promise.resolve(),
@@ -228,6 +235,8 @@ export async function initializeOwnerDatabaseServices(
       services.messagingRepository = messagingRepository;
       await messagingRepository.bootstrap();
       await bootstrapNotificationDatabase(kysely as Kysely<NotificationDatabase>);
+      await bootstrapGuardianLocalState(kysely as Kysely<GuardianLocalStateDatabase>);
+      services.guardian = createGuardianRuntime({ chatRepository, db: kysely as Kysely<GuardianLocalStateDatabase> });
       services.pushTokens = createPushTokenStore(kysely as Kysely<NotificationDatabase>);
       services.canvasSubscriptionHub = new CanvasSubscriptionHub({
         authorize: async (subscriber) => Boolean(await canvasRepository.get(
