@@ -218,7 +218,7 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
         ...(request.template ? { template: request.template } : {}),
         ...(request.task ? { task: request.task } : {}),
         ...(projectId ? { projectId } : {}),
-        ...(request.parent ? { parent: request.parent } : { noParent: true }),
+        ...(request.parent ? { parent: request.parent, lineageOrigin: admitted.agent ? "agent" : "user" } : { noParent: true }),
         outliveParent: request.lifetime === "outlives-parent",
         labels,
       }));

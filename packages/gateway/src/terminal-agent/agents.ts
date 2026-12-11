@@ -63,6 +63,8 @@ export interface TerminalRunInput {
   noParent?: boolean;
   outliveParent?: boolean;
   labels?: Record<string, string>;
+  /** Private origin of the admitted terminal spawn route. Agents.spawn already records its own nodes. */
+  lineageOrigin?: "user" | "agent";
   /**
    * The id the tab is created under. A caller that derives it from its own request can find
    * the tab again from the moment it exists, with no label or record written yet.
@@ -79,6 +81,25 @@ export interface TerminalRunResult {
   tab: TerminalTab;
   parent?: TerminalRef;
   firstMessage?: TerminalFirstMessage;
+}
+
+export interface TerminalLineageEndpoint {
+  ref: TerminalRef;
+  incarnation: string;
+  name: string;
+  harness: string | null;
+}
+
+export interface TerminalSpawnLineage {
+  parent: TerminalLineageEndpoint;
+  child: TerminalLineageEndpoint;
+  createdBy: "user" | "agent";
+  outliveParent: boolean;
+}
+
+function liveLineageEndpoint(ref: TerminalRef, tab: TerminalTab | undefined): TerminalLineageEndpoint | null {
+  if (!tab?.incarnation || tab.accessScope !== "owner" || (tab.status !== "running" && tab.status !== "idle")) return null;
+  return { ref, incarnation: tab.incarnation, name: tab.name, harness: tab.agent?.providerId ?? null };
 }
 
 /** Refused by the wait graph: waiting here would close a cycle (spec 2782 LIV-4). */
@@ -118,9 +139,10 @@ export function createTerminalAgents(options: {
   const admitWorkspace = options.admitWorkspace ?? (<T>(_workspaceId: string, operation: () => Promise<T>) => operation());
   const sleep = options.sleep ?? ((ms: number) => delay(ms).then(() => undefined));
   let waitObserver: TerminalWaitObserver | null = null;
+  let lineageObserver: ((lineage: TerminalSpawnLineage) => Promise<void>) | null = null;
 
-  async function findTab(ref: TerminalRef): Promise<TerminalTab | undefined> {
-    const workspace = (await options.runtime.listWorkspaces()).find((candidate) => candidate.id === ref.workspaceId);
+  async function findTab(ref: TerminalRef, workspaces?: readonly TerminalWorkspace[]): Promise<TerminalTab | undefined> {
+    const workspace = (workspaces ?? await options.runtime.listWorkspaces()).find((candidate) => candidate.id === ref.workspaceId);
     const tab = workspace?.tabs.find((candidate) => candidate.id === ref.tabId);
     return tab?.accessScope === "owner" ? tab : undefined;
   }
@@ -231,6 +253,8 @@ export function createTerminalAgents(options: {
         }
       }
       const parentTab = parent ? await findTab(parent) : undefined;
+      const observer = lineageObserver;
+      const lineage = input.lineageOrigin && observer && parent && liveLineageEndpoint(parent, parentTab);
       // Build and bound the first message before anything is started: a task that
       // does not fit is refused instead of being cut short.
       const task = [template?.body, input.task].filter((part): part is string => Boolean(part?.trim())).join("\n\n");
@@ -264,6 +288,20 @@ export function createTerminalAgents(options: {
           console.warn("[gateway] terminal launch cleanup failed", cleanupError instanceof Error ? cleanupError.name : "unknown_error");
         });
         throw error;
+      }
+      if (lineage && observer && input.lineageOrigin) {
+        try {
+          const current = await options.runtime.listWorkspaces();
+          const liveParent = liveLineageEndpoint(lineage.ref, await findTab(lineage.ref, current));
+          const child = liveLineageEndpoint(ref, await findTab(ref, current));
+          if (liveParent?.incarnation === lineage.incarnation && child?.incarnation === tab.incarnation && child
+            && lineageObserver === observer && !closing.signal.aborted) {
+            await observer({ parent: liveParent, child, createdBy: input.lineageOrigin, outliveParent: input.outliveParent === true });
+          }
+        } catch (error: unknown) {
+          // The terminal already exists. An unavailable sidebar projection must not invite a second launch.
+          console.warn("[gateway] terminal lineage unavailable:", error instanceof Error ? error.name : "unknown_error");
+        }
       }
       try {
         input.onStarted?.({ ref, tab, ...(parent ? { parent } : {}) });
@@ -395,6 +433,11 @@ export function createTerminalAgents(options: {
     observeWaits(observer: TerminalWaitObserver): () => void {
       waitObserver = observer;
       return () => { if (waitObserver === observer) waitObserver = null; };
+    },
+
+    observeLineage(observer: (lineage: TerminalSpawnLineage) => Promise<void>): () => void {
+      lineageObserver = observer;
+      return () => { if (lineageObserver === observer) lineageObserver = null; };
     },
 
     /** Ends child waits (as timeouts) and pending parent notes; resolves once the waits returned. */

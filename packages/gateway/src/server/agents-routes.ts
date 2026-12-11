@@ -332,6 +332,10 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
     if (!services) return async () => undefined;
     return createWaitObserver({ ownerId: services.ownerId, spawn: services.spawn, waitGraph: services.waitGraph })(parent, children);
   });
+  const stopLineage = ctx.terminalAgents.agents.observeLineage?.(async (lineage) => {
+    const services = await mount.enabledRecently() ? await mount.services() : null;
+    await services?.spawn.recordTerminalLineage(services.ownerId, lineage);
+  });
   // INB-10: agent items push only while WS-4 is on (the router asks on every pass).
   const unbindNotifications = bindAgentNotificationGate(mount.enabledRecently);
   // D20 'agents.sessionControl': false while WS-4 is off or not started, never throws.
@@ -350,6 +354,7 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
   // With the flag off or startup failed, the routes still answer 503, never 404.
   const close = async () => {
     stopObserving();
+    stopLineage?.();
     unbindNotifications();
     ctx.terminalAgents.setOrchestration(null);
     await mount.close();

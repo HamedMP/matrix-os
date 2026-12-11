@@ -10,6 +10,8 @@ import { resolveWithinHome } from "../path-security.js";
 import { safeAnalytics, type AgentsAnalytics } from "./analytics.js";
 import type { InboxService } from "./inbox-service.js";
 import { terminalAgentsError } from "./terminal-errors.js";
+import type { TerminalSpawnLineage } from "../terminal-agent/agents.js";
+import { insertTerminalLineageNode } from "./terminal-lineage.js";
 
 type Row = Selectable<AgentNodesTable>;
 export interface TabRef { workspaceId: string; tabId: string }
@@ -76,6 +78,8 @@ export interface SpawnService {
   children(ownerId: string, nodeId: string, tree: boolean): Promise<AgentNode[]>;
   /** The node for a terminal tab, if one was spawned or adopted there. */
   forTab(ownerId: string, tab: TabRef): Promise<AgentNode | null>;
+  /** Record an actual parent and child observed by the admitted terminal launcher. */
+  recordTerminalLineage(ownerId: string, lineage: TerminalSpawnLineage): Promise<void>;
   /** After a restart: ends terminals of spawns that never got a node and frees their request ids. */
   reconcile(ownerId: string): Promise<number>;
   close(): Promise<void>;
@@ -109,11 +113,18 @@ export function createSpawnService(options: {
     }
   };
 
-  async function latestForTab(ownerId: string, tab: SpawnCallerTab): Promise<Row | undefined> {
-    let query = db.selectFrom("agent_nodes").selectAll().where("owner_id", "=", ownerId).where("workspace_id", "=", tab.workspaceId)
+  async function latestForTab(ownerId: string, tab: SpawnCallerTab, executor = db): Promise<Row | undefined> {
+    let query = executor.selectFrom("agent_nodes").selectAll().where("owner_id", "=", ownerId).where("workspace_id", "=", tab.workspaceId)
       .where("tab_id", "=", tab.tabId).where("deleted_at", "is", null);
     if (tab.incarnation) query = query.where("incarnation", "=", tab.incarnation);
     return query.orderBy("created_at", "desc").limit(1).executeTakeFirst();
+  }
+
+  function emitSpawn(trx: Parameters<typeof appendAgentEvent>[0], ownerId: string, node: Row, at: Date) {
+    return appendAgentEvent(trx, {
+      ownerId, type: "node.spawned", subjectKind: "node", subjectId: node.id, revision: node.revision,
+      payload: { node: nodeFromRow(node) }, at,
+    });
   }
 
   /** A pane that was not spawned through here (a person opened it) becomes a depth-0 node when it spawns. */
@@ -122,18 +133,12 @@ export function createSpawnService(options: {
     if (existing) return existing;
     const at = now();
     const incarnation = tab.incarnation ?? "adopted";
-    const id = spawnedNodeId(options.computerId, tab, incarnation);
     const created = await db.transaction().execute(async (trx) => {
-      const inserted = await trx.insertInto("agent_nodes").values({
-        id, owner_id: ownerId, computer_id: options.computerId, workspace_id: tab.workspaceId, tab_id: tab.tabId, incarnation,
-        parent_node_id: null, space_id: null, name: "Terminal", labels: "{}", harness: null, template: null, placement: "tab", focus: false,
-        pin_side: false, lifetime: "outlive", keep: true, state: "live", exit_code: null, created_by: "user", depth: 0, agent_status: null, status_message: null, display_name: null,
-        pinned: false, archived_at: null, deleted_at: null, revision: 1, last_progress_at: at, created_at: at, finished_at: null,
-      }).onConflict((conflict) => conflict.doNothing()).returningAll().executeTakeFirst();
-      if (inserted) await appendAgentEvent(trx, {
-        ownerId, type: "node.spawned", subjectKind: "node", subjectId: inserted.id, revision: inserted.revision,
-        payload: { node: nodeFromRow(inserted) }, at,
+      const inserted = await insertTerminalLineageNode(trx, {
+        ownerId, computerId: options.computerId, at, createdBy: "user",
+        endpoint: { ref: tab, incarnation, name: "Terminal", harness: null },
       });
+      if (inserted) await emitSpawn(trx, ownerId, inserted, at);
       return inserted;
     });
     if (created) {
@@ -194,6 +199,23 @@ export function createSpawnService(options: {
   }
 
   return {
+    async recordTerminalLineage(ownerId, lineage) {
+      const at = now();
+      const wrote = await db.transaction().execute(async (trx) => {
+        const base = { ownerId, computerId: options.computerId, at };
+        const freshParent = await insertTerminalLineageNode(trx, { ...base, endpoint: lineage.parent, createdBy: "user" });
+        const parent = freshParent ?? await latestForTab(ownerId, { ...lineage.parent.ref, incarnation: lineage.parent.incarnation }, trx);
+        if (!parent || parent.depth >= MAX_SPAWN_DEPTH) return false;
+        const child = await insertTerminalLineageNode(trx, {
+          ...base, endpoint: lineage.child, parent, createdBy: lineage.createdBy, outliveParent: lineage.outliveParent,
+        });
+        if (freshParent) await emitSpawn(trx, ownerId, freshParent, at);
+        if (child) await emitSpawn(trx, ownerId, child, at);
+        return Boolean(freshParent || child);
+      });
+      if (wrote) changed(ownerId);
+    },
+
     async spawn(ownerId, input, initiator) {
       if (input.target === "computer" || (input.computerId && input.computerId !== options.computerId)) {
         // XC-3: another computer needs the computerLink adapter (Stack C).
