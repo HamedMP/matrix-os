@@ -1,11 +1,15 @@
 import type { CanonicalProviderCatalog } from "@matrix-os/contracts";
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { computerBindingKey } from "@matrix-os/ui/computers";
+import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { ApiClient } from "../../lib/api";
 import { useConnection } from "../../stores/connection";
 import { desktopProviderIdentityKey } from "../../lib/provider-settings-identity";
 import { failClosedProviderCatalog } from "./provider-catalog-client";
 import { desktopProviderCatalogCache, observeDesktopProviderCatalog } from "./provider-catalog-coordinator";
+import type { DesktopHostedComputerBinding } from "../settings/DesktopComputerBindingProvider";
 export { failClosedProviderCatalog, fetchCanonicalProviderCatalog } from "./provider-catalog-client";
+
+export const BoundChatCatalogContext = createContext<DesktopHostedComputerBinding | null>(null);
 
 export function useChatProviderCatalog(
   fallback: CanonicalProviderCatalog,
@@ -13,17 +17,22 @@ export function useChatProviderCatalog(
 ) {
   const connectionApi = useConnection((state) => state.api);
   const connectionStatus = useConnection((state) => state.status);
-  const identityKey = useConnection(desktopProviderIdentityKey);
+  const connectionIdentity = useConnection(desktopProviderIdentityKey);
   const generation = useConnection((state) => state.providerCatalogGeneration);
-  const api = options.api === undefined ? connectionApi : options.api;
+  const binding = useContext(BoundChatCatalogContext);
+  const identityKey = binding ? computerBindingKey(binding) : connectionIdentity;
+  const cache = binding?.chatCatalog ?? desktopProviderCatalogCache;
+  const api = options.api === null ? null : binding?.chatApi ?? options.api ?? connectionApi;
   const active = options.active ?? true;
-  const snapshot = useSyncExternalStore(desktopProviderCatalogCache.subscribe, desktopProviderCatalogCache.getSnapshot);
+  const snapshot = useSyncExternalStore(cache.subscribe, cache.getSnapshot);
   // Visibility is presentation only. Root prewarm/schedule and cache lifetime do
   // not depend on whether an individual consumer is mounted or active.
   useEffect(() => {
-    if (active && api) observeDesktopProviderCatalog(options.api);
-  }, [active, api, identityKey, generation]);
-  const currentScope = snapshot.identityKey === identityKey && connectionStatus !== "signed-out" && Boolean(api);
+    if (!active || !api) return;
+    if (binding) binding.startChatCatalog();
+    else observeDesktopProviderCatalog(options.api);
+  }, [active, api, identityKey, generation, binding, options.api]);
+  const currentScope = snapshot.identityKey === identityKey && connectionStatus !== "signed-out" && Boolean(api) && !binding?.signal.aborted;
   const currentGeneration = currentScope && snapshot.generation === generation;
   const retained = currentScope ? snapshot.catalog : null;
   const authoritySuspended = Boolean(retained && (!currentGeneration || snapshot.authoritySuspended));
@@ -38,5 +47,5 @@ export function useChatProviderCatalog(
     lastSuccessAt: currentScope ? snapshot.lastSuccessAt : null,
     refreshError: currentScope ? snapshot.refreshError : null, authoritySuspended,
     hasTrustedCatalog: Boolean(retained && currentGeneration && !snapshot.authoritySuspended),
-    refresh: desktopProviderCatalogCache.refresh };
+    refresh: cache.refresh };
 }
