@@ -13,3 +13,4 @@ export * from "#studio/source-control";
 export * from "#studio/ui-config";
 export * from "#studio/attention";
 export * from "#studio/spaces";
+export * from "#studio/project-checkouts";
