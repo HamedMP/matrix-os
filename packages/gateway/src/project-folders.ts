@@ -3,12 +3,13 @@
 // therefore an ordinary owner workspace and may be selected or created.
 import { createHash } from "node:crypto";
 import { lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, rmdir, stat } from "node:fs/promises";
-import { join, relative, resolve, sep } from "node:path";
+import { basename, join, relative, resolve, sep } from "node:path";
 import { z } from "zod/v4";
 import { PROJECT_SLUG_REGEX } from "./project-registry.js";
 import { validateGitHubUrl } from "./github-project-clone.js";
 import { canonicalProjectFolder, eligibleFolderPath } from "./project-folder-path.js";
-import { isFsError, pinDirectory } from "./app-gallery/pinned-directory.js";
+import { isFsError, pinDirectory, type PinnedDirectory } from "./app-gallery/pinned-directory.js";
+import { createPrivateStage } from "./app-gallery/filesystem.js";
 import { defaultFilesExclusions } from "./files-root.js";
 import { withOwnerFileMutation, withOwnerFilePublishLock } from "./owner-file-mutations.js";
 import type { RuntimeIdentity } from "./chat/expected-target.js";
@@ -20,6 +21,7 @@ import {
   resolveWithinHome,
 } from "./path-security.js";
 import { atomicCreateJson, readJsonFile, withProjectLock, type OwnerScope } from "./state-ops.js";
+import { restoreWithoutReplacing } from "./trash-restore.js";
 
 type Result<T> = { ok: true; status?: number } & T;
 type Failure = { ok: false; status: number; error: { code: string; message: string } };
@@ -62,6 +64,38 @@ async function directoryIdentity(path: string, pinned = false): Promise<string |
     if (isFsError(error, "ENOENT") || isFsError(error, "ENOTDIR")) return null;
     throw error;
   }
+}
+
+const BROWSER_STAGE_CHILD = "folder";
+
+/** Use the existing owner-mutation staging root. Public file APIs cannot address it. */
+async function withStagedBrowserFolder<T>(homePath: string, use: (stage: PinnedDirectory, identity: string) => Promise<T>): Promise<T> {
+  const home = await pinDirectory(homePath);
+  try {
+    const stage = await createPrivateStage(home);
+    try {
+      const child = await stage.directory.createChild(BROWSER_STAGE_CHILD);
+      let identity: string | null = null;
+      try {
+        identity = await directoryIdentity(child.path, true);
+        if (identity === null) throw new Error("Folder staging identity unavailable");
+        return await use(stage.directory, identity);
+      } finally {
+        const path = `${stage.directory.path}/${BROWSER_STAGE_CHILD}`;
+        try {
+          if (identity !== null && await directoryIdentity(path) === identity) await rmdir(path);
+        } catch (error) {
+          if (!isFsError(error, "ENOENT") && !isFsError(error, "ENOTEMPTY")) throw error;
+        } finally { await child.close(); }
+      }
+    } finally { await stage.release(); }
+  } finally { await home.close(); }
+}
+
+function subprocessDirectory(directory: PinnedDirectory): string {
+  // The exclusive rename helper opens its final path component with O_NOFOLLOW.
+  // Use the owning process's retained descriptor as an ancestor of that open.
+  return `/proc/${process.pid}/fd/${basename(directory.path)}/.`;
 }
 
 export function createProjectFolders(options: { homePath: string }) {
@@ -403,22 +437,25 @@ export function createProjectFolders(options: { homePath: string }) {
           }
 
           await pruneReceipts();
-          await lock.assertHeld();
-          if (parentId === null || !await parentIsCurrent()) return changed();
-          signal.throwIfAborted();
-          const child = await parentHandle.createChild(name);
-          try {
-            const childId = await directoryIdentity(child.path, true);
-            const childIsCurrent = async () => childId !== null && await parentIsCurrent()
+          if (parentId === null) return changed();
+          return await withStagedBrowserFolder(selected.home, async (stage, childId) => {
+            const childIsCurrent = async () => await parentIsCurrent()
               && await directoryIdentity(childPath) === childId;
             await lock.assertHeld();
-            if (childId === null || !await childIsCurrent()) return changed();
+            if (!await parentIsCurrent()) return changed();
+            signal.throwIfAborted();
+            const moved = await restoreWithoutReplacing(
+              subprocessDirectory(parentHandle), BROWSER_STAGE_CHILD, name, subprocessDirectory(stage),
+            );
+            if (!moved) return failure(409, "folder_conflict", "A folder with that name already exists");
+            await lock.assertHeld();
+            if (!await childIsCurrent()) return changed();
             const published = await atomicCreateJson(receiptFile, {
               fingerprint, path, ownerScope, createdAt: new Date().toISOString(), directory: { parent: parentId, child: childId },
             } satisfies FolderRequestReceipt);
             if (!published) return failure(409, "request_conflict", "Folder request changed");
             return await childIsCurrent() ? { ok: true, status: 201, path } : changed();
-          } finally { await child.close(); }
+          });
         } finally { await parentHandle.close(); }
       }));
     } catch (error) {
