@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import React from "react";
+import { readFile } from "node:fs/promises";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BrainEntity, BrainOnboardingState, BrainSuggestion } from "@matrix-os/contracts/brain";
 import { HerOnboarding } from "../../../packages/ui/src/brain-onboarding/HerOnboarding";
 import { OnboardingRequestError, type OnboardingClient } from "../../../packages/ui/src/brain-onboarding/onboarding-client";
+import { SuggestionsView } from "../../../packages/ui/src/brain-onboarding/SuggestionsView";
 
 void React;
 const at = "2026-12-08T03:00:00.000Z";
@@ -59,6 +61,26 @@ function fakeClient(options: { notedBy?: BrainOnboardingState["notedBy"]; voiceB
 
 describe("Her onboarding (typed path)", () => {
   afterEach(cleanup);
+
+  it("keeps enabled Undo at full opacity on a declined suggestion", async () => {
+    const client = fakeClient();
+    const { suggestions } = await client.suggestions();
+    const card = suggestions[0]!;
+    await client.decide(card.id, "not_now", card.revision);
+    const stylesheet = document.createElement("style");
+    stylesheet.textContent = await readFile("packages/ui/src/brain-onboarding/her.css", "utf8");
+    document.head.append(stylesheet);
+    try {
+      render(<SuggestionsView client={client} onBack={vi.fn()} onContinue={vi.fn()} />);
+      const undo = await screen.findByRole("button", { name: "Undo" });
+      expect(undo).toBeEnabled();
+      for (let element: HTMLElement | null = undo; element; element = element.parentElement) {
+        expect(Number(getComputedStyle(element).opacity || 1)).toBe(1);
+      }
+    } finally {
+      stylesheet.remove();
+    }
+  });
 
   it("walks hello → life with Noted chips → suggestions → done, listing only what was accepted", async () => {
     const client = fakeClient();
