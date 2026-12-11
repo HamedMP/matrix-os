@@ -102,9 +102,10 @@ it("applies the external source exclusions to overrides and still accepts a cust
   await symlink(runtime, alias);
   const privateSocket = join(dir, "mx.sock");
   const holder = join(dir, "personal.holder.01234567.sock");
+  const legacyHolder = join(dir, "personal.holder.sock");
   const reserved = join(dir, "matrix-managed.sock");
   const custom = join(dir, "custom.endpoint");
-  const servers = await Promise.all([privateSocket, holder, reserved, custom].map(socketAt));
+  const servers = await Promise.all([privateSocket, holder, legacyHolder, reserved, custom].map(socketAt));
   const opened: string[] = [];
   function discover(path: string, session = "personal") {
     return createStudioHerdrDiscovery({
@@ -121,7 +122,7 @@ it("applies the external source exclusions to overrides and still accepts a cust
   }
   try {
     for (const [path, session] of [
-      [join(alias, "herdr-core", "mx.sock"), "personal"], [holder, "personal"],
+      [join(alias, "herdr-core", "mx.sock"), "personal"], [holder, "personal"], [legacyHolder, "personal"],
       [reserved, "personal"], [custom, "matrix-managed"],
     ]) {
       expect(await discover(path, session)).toEqual({ status: "ready", sessions: [] });

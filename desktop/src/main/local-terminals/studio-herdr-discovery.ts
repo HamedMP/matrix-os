@@ -52,7 +52,7 @@ async function privateDirectory(path: string, uid: number) {
 }
 
 function reservedName(name: string) {
-  return /^matrix(?:-|$)/i.test(name) || /\.holder\./i.test(name);
+  return /^matrix(?:-|$)/i.test(name) || /\.holder(?:\.|$)/i.test(name);
 }
 
 async function endpoint(session: string, path: string, options: DiscoveryOptions) {
