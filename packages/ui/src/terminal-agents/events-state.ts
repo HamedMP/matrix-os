@@ -139,7 +139,7 @@ export function reduceTerminalEvents(state: TerminalEventsState, input: unknown)
     return { ...rest, connected: true, seq: frame.seq, tabs };
   }
   if (frame.type === "missed" || frame.type === "shutdown") {
-    // The transport can stay open while observations wait for a complete snapshot.
+    // The transport can still be open, but observations are unusable until the next complete snapshot.
     return clearTerminalLiveFacts({ ...state, connected: false, team: undefined });
   }
   if (frame.type === "attention") return { ...state, seq: frame.seq, attention: frame.tabs };

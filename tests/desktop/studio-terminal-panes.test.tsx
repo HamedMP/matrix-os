@@ -54,6 +54,8 @@ import { DesktopStudioRoot } from "@desktop/renderer/src/features/studio/Desktop
 import { openNewStudioTerminal, openStudioRow, runStudioShortcut, selectStudioRow, useStudioTabsView, useStudioTarget } from "@desktop/renderer/src/features/studio/studio-actions";
 import { studioHost, type SidebarRow } from "@matrix-os/ui/studio";
 import { singlePaneTab, splitPane } from "@matrix-os/ui/terminal-pane-tree";
+import { EMPTY_TERMINAL_EVENTS_STATE, reduceTerminalEvents } from "@matrix-os/ui/terminal-agents";
+import { useTerminalAgentEvents } from "@desktop/renderer/src/stores/terminal-agent-events";
 import { AppError } from "../../desktop/src/shared/app-error";
 
 const hex = (n: number) => n.toString(16).padStart(32, "0");
@@ -113,6 +115,11 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const tab = (sessionName = ORIGIN, id = "tab-1") => ({ id, kind: "terminal", title: "main", sessionName }) as Tab;
 
 describe("Studio terminal panes", () => {
+  it("uses the exact canonical pane ID when a mounted terminal has no display facts", () => {
+    render(<StudioTab tab={tab()} slot={document.createElement("div")} />);
+    expect(screen.getByRole("button", { name: `Find in ${ORIGIN}` })).toBeVisible();
+  });
+
   it.each([false, true])("opens a terminal to the side of the visible main pane (stored terminal = %s)", async (stored) => {
     const first = { name: ORIGIN, workspaceId: WS, tabId: ORIGIN.split(":")[1]!, revision: 1, workspaceRevision: 1, cwd: "projects/first" };
     const second = { ...first, name: session(2), tabId: session(2).split(":")[1]!, cwd: "projects/second" };
@@ -124,7 +131,7 @@ describe("Studio terminal panes", () => {
     useShellSessions.setState({ sessions: [first, second, third] });
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     fireEvent.click(screen.getByRole("treeitem", { name: /^first, Idle/ }));
-    const main = await screen.findByRole("region", { name: "first" });
+    const main = await screen.findByRole("region", { name: "Main terminal · first" });
     const original = within(main).getByTestId("terminal");
     fireEvent.contextMenu(screen.getByRole("treeitem", { name: /^second, Idle/ }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Open to the side" }));
@@ -133,6 +140,46 @@ describe("Studio terminal panes", () => {
     expect(within(main).getAllByTestId("terminal")[1]).toHaveAttribute("data-session", second.name);
     expect(useTabs.getState().tabs).toHaveLength(stored ? 1 : 0);
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it("renames a hosted row, its mounted pane and explicit tab when the exact live cwd changes", async () => {
+    const ref = { workspaceId: WS, tabId: ORIGIN.split(":")[1]! };
+    const incarnation = `ti_${hex(11)}`;
+    const listed = { ...ref, name: ORIGIN, cwd: "projects/start", incarnation, revision: 1, workspaceRevision: 1, subtitle: "Terminal",
+      currentFolder: { cwd: "projects/current-listed", incarnation, updatedAt: new Date().toISOString() } };
+    const previousConnection = useConnection.getState();
+    const previousEvents = useTerminalAgentEvents.getState();
+    useConnection.setState({ status: "signed-in", userId: "owner", runtimeSlot: "primary", api: null });
+    useTabs.setState({ tabs: [], activeTabId: null });
+    useShellSessions.setState({ sessions: [listed] });
+    vi.mocked(invoke).mockResolvedValue({ value: null } as never);
+    const snapshot = reduceTerminalEvents(EMPTY_TERMINAL_EVENTS_STATE, {
+      type: "snapshot", seq: 1, tabs: [{ ref, name: "legacy title", cwd: listed.cwd, state: "live" }],
+    });
+    useTerminalAgentEvents.setState({ ...snapshot, runtimeSlot: "primary" });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    const row = (title: string) => screen.getByRole("treeitem", { name: new RegExp(`^${title}, Idle`) });
+    const cwd = (seq: number, path: string, version: string) => {
+      act(() => useTerminalAgentEvents.setState(reduceTerminalEvents(useTerminalAgentEvents.getState(), {
+        type: "event", seq, event: { kind: "cwd", ref, currentFolder: { cwd: path, incarnation: version, updatedAt: new Date().toISOString() } },
+      })));
+    };
+    try {
+      fireEvent.click(row("current-listed"));
+      const attach = screen.getByTestId("terminal");
+      cwd(2, "projects/scratchpad", incarnation);
+      expect(row("scratchpad")).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("button", { name: "Find in scratchpad" })).toBeVisible();
+      expect(screen.getByTestId("terminal")).toBe(attach);
+      fireEvent.click(within(row("scratchpad")).getByRole("button", { name: "Open scratchpad in a tab" }));
+      expect(screen.getByRole("tab", { name: /scratchpad/ })).toHaveAttribute("aria-selected", "true");
+      cwd(3, "projects/foreign", `ti_${hex(12)}`);
+      expect(row("current-listed")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Find in current-listed" })).toBeVisible();
+      expect(screen.getByRole("tab", { name: /current-listed/ })).toHaveAttribute("aria-selected", "true");
+      expect(paneOf(ORIGIN)).toHaveTextContent("projects/current-listed");
+      expect(screen.queryByText("foreign")).toBeNull();
+    } finally { view.unmount(); useConnection.setState(previousConnection); useTerminalAgentEvents.setState(previousEvents); }
   });
 
   it("closing the background anchor leaves the primary terminal mounted", async () => {
@@ -228,7 +275,7 @@ describe("Studio terminal panes", () => {
         await waitFor(() => expect(useConnection.getState().runtimeSlot).toBe("primary"));
         expect(canceled).toBe(true);
         if (intent === "select current") {
-          expect(screen.getByRole("region", { name: "current" })).toContainElement(paneOf(current.name));
+          expect(screen.getByRole("region", { name: "Main terminal · current" })).toContainElement(paneOf(current.name));
           expect(useTabs.getState().tabs).toEqual([foreground]);
         } else {
           expect(useTabs.getState().tabs).toEqual([]);

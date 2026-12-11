@@ -1,3 +1,4 @@
+import { terminalDisplayLabel, terminalDisplayName } from "@matrix-os/ui/studio/model";
 import {
   localComputerLabel, localMachineConnection, localMachineMeta, presenceFromAgentStatus, sidebarComputerFromTree,
   type SidebarComputerSource, type StudioStatusKind, type TreeComputer, type TreeSession,
@@ -14,14 +15,17 @@ export function localFactStatus(fact: Pick<LocalTerminalFact, "status" | "finish
 
 function toSession(fact: LocalTerminalFact): TreeSession {
   const status = localFactStatus(fact);
-  return { id: fact.id, title: fact.title || "Terminal", kind: "terminal", status, meta: status === "needs-you" ? "Needs you" : status === "failed" ? "Failed" : undefined };
+  return { id: fact.id, title: nativeTerminalDisplayName(fact.id, fact), kind: "terminal", status, meta: status === "needs-you" ? "Needs you" : status === "failed" ? "Failed" : undefined };
 }
 
 /** Use native naming and verified folders for signed-out Studio. A legacy title may be a shell prompt. */
-export function nativeTerminalDisplayName(fact: LocalTerminalFact | undefined): string {
-  const folder = fact?.currentFolder?.cwd;
-  return fact?.terminalName ?? fact?.tab?.name ?? fact?.agentSessionTitle
-    ?? (folder === "" ? "Home" : folder?.split("/").at(-1)) ?? "Terminal";
+export function nativeTerminalDisplayName(paneId: string, fact?: LocalTerminalFact): string {
+  return terminalDisplayName({
+    tabName: terminalDisplayLabel(fact?.terminalName) ?? fact?.tab?.name,
+    agentSessionTitle: fact?.agentSessionTitle,
+    cwd: fact?.currentFolder?.cwd,
+    paneId,
+  });
 }
 
 /**
@@ -60,7 +64,7 @@ export function localStudioSidebarComputers(
       const { space, tab, terminalName, foreground } = fact;
       return {
         ...terminal,
-        title: nativeTerminalDisplayName(fact),
+        title: nativeTerminalDisplayName(fact.id, fact),
         projectId: null,
         agent: presence.agent ?? fact.agent,
         process: foreground === null ? undefined : foreground?.name ?? presence.program?.name ?? fact.program,
@@ -75,7 +79,7 @@ export function localStudioSidebarComputers(
           workspaceId: space?.id,
           workspaceName: space?.name,
           tabId: tab?.id,
-          tabName: terminalName ?? tab?.name,
+          tabName: terminalDisplayLabel(terminalName) ?? tab?.name,
         } : undefined,
       };
     });

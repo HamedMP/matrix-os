@@ -1,3 +1,4 @@
+import { terminalDisplayName } from "@matrix-os/ui/studio/model";
 import { StudioUpdateButton } from "../updates/StudioUpdateButton";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -8,7 +9,7 @@ import {
   computerIdentityStore, ComputerIdentityEditor, useComputerIdentityState, useComputerIdentitySync, type ComputerIdentityClient,
   useSidebarCollapsed,
   scopeNewMenu,
-  useSidebarThenBy, terminalFolderNow, withEventFolders, withNativeFolders, type InlineCreateModeId, type InlineCreatePlace,
+  useSidebarThenBy, terminalFolderNow, withNativeFolders, type InlineCreateModeId, type InlineCreatePlace,
   buildInboxModel, isStudioInboxRef, openStudioInbox, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
   useStudioAttention, type AttentionNotify, type AttentionSdkClient, type InboxTabId,
   sidebarSelectedFolderKey, studioScopeOpener, StudioScopePageContext, type SidebarScope, type StudioScopePageHost,
@@ -40,16 +41,16 @@ import { useStudioTerminalKeys } from "./use-studio-terminal-keys";
 import { openStudioTerminalBeside, registerTerminalRowMenu, setTerminalRowMenuComputer, setTerminalRowMenuPresence } from "./terminal-row-menu";
 import { useDesktopPaletteNewTerminalKey, useDesktopStudioPaletteFiles } from "../../lib/studio-palette-files";
 import { useDesktopStudioChats } from "./desktop-studio-chats";
-import { presenceBadge, presenceStale, terminalPresence, withLocalPresence } from "./terminal-presence";
-import { useDesktopAgentsInbox, useDesktopSidebarAgents, useDesktopSidebarHerdr, useDesktopSidebarSplits } from "./use-desktop-sidebar-sources";
-import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
+import { presenceBadge, presenceStale, terminalPresence } from "./terminal-presence";
+import { useDesktopAgentsInbox, useDesktopHostedSidebar, useDesktopSidebarAgents, useDesktopSidebarHerdr, useDesktopSidebarSplits } from "./use-desktop-sidebar-sources";
+import { EMPTY_TERMINAL_EVENTS_STATE, mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { desktopTerminalFolderFor, useTerminalAgentEvents } from "../../stores/terminal-agent-events";
 import { openDesktopFolderTab as openFolderTab } from "./desktop-folder-open";
 import { useUi } from "../../stores/ui";
 import { useStudioShell } from "../../stores/studio/studio-shell";
 import { desktopComputersStore } from "../../stores/studio/computers";
 import { useFirstRun } from "../first-run/first-run-store";
-import { localStudioComputers, nativeTerminalDisplayName } from "../first-run/local-studio-model";
+import { localStudioComputers, localStudioSidebarComputers, nativeTerminalDisplayName } from "../first-run/local-studio-model";
 import { useLocalTerminals } from "../terminal-window/use-local-terminals";
 import { useSshMachines } from "../terminal-window/use-ssh-machines";
 import { LOCAL_TERMINAL_SESSION_PREFIX, type LocalMachine, type LocalTerminalFact } from "../../../../shared/local-terminals";
@@ -161,7 +162,7 @@ function useFleetRefresh() {
   return useStudioComputers(desktopComputersStore);
 }
 
-function useCurrentComputerData() {
+function useCurrentComputerData(signedIn: boolean) {
   const api = useConnection((s) => s.api);
   const runtimeSlot = useConnection((s) => s.runtimeSlot);
   const handle = useConnection((s) => s.handle);
@@ -169,7 +170,7 @@ function useCurrentComputerData() {
   const shells = useShellSessions((s) => s.sessions);
   // Live agent facts arrive in their own store; merge them as the Terminals page does, so an agent that
   // starts working or needs help shows in the sidebar at once.
-  const agentTabs = useTerminalAgentEvents((s) => s.tabs);
+  const agentTabs = useTerminalAgentEvents((s) => !signedIn || s.runtimeSlot === runtimeSlot ? s.tabs : EMPTY_TERMINAL_EVENTS_STATE.tabs);
   const sessions = useMemo(() => mergeTerminalAgentStatus(shells, agentTabs), [shells, agentTabs]);
   const projects = useBoard((s) => s.projects);
   useEffect(() => {
@@ -191,7 +192,7 @@ function useCurrentComputerData() {
   const kind = computers.find((c) => c.runtimeSlot === runtimeSlot)?.kind === "owned" ? "owned" as const : "matrix" as const;
   // `name` is the terminal address (the open key); the user's name for it is `subtitle`.
   const namedSessions = useMemo(() => sessions.map((s) => ({ ...s, title: s.subtitle })), [sessions]);
-  return { label, kind, runtimeSlot: runtimeSlot ?? "primary", namedSessions, projects, connected: Boolean(api) };
+  return { label, kind, runtimeSlot: runtimeSlot ?? "primary", namedSessions, shells, projects, connected: Boolean(api) };
 }
 
 /** This computer and SSH terminals run in the local engine; renaming them goes through the Terminal window for now. */
@@ -234,7 +235,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const api = useConnection((s) => s.api);
   const authGeneration = useConnection((s) => s.authGeneration);
   useBrowserRunsBinding(); // WS-9 agent browser use: gateway-backed client
-  const data = useCurrentComputerData();
+  const signedIn = status === "signed-in";
+  const data = useCurrentComputerData(signedIn);
   const sessionsLoaded = useStudioSessionsLoaded();
   const fleet = useFleetRefresh();
   // This computer and SSH machines sit next to Matrix computers (R15), from the same local engine the first run uses.
@@ -308,6 +310,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const computer = useMemo(() => buildCurrentComputer({
     id: computerId, label: data.label, kind: data.kind, connection, projects: data.projects, sessions: data.namedSessions, now: Date.now(),
   }), [computerId, data.label, data.kind, connection, data.projects, data.namedSessions]);
+  const localFactsById = useMemo(() => new Map(localFacts.map((fact) => [fact.id, fact])), [localFacts]);
   const localComputers = useMemo(() => localStudioComputers(typeof navigator === "undefined" ? "" : navigator.platform, localFacts, sshMachines), [localFacts, sshMachines]);
   // Paired matrix-node machines (spec 2798, Figma 87.x) follow the Matrix computers.
   const nodeComputers = useComputeNodeComputers({ enabled: isFlagOn(COMPUTE_NODES_FLAG) });
@@ -354,7 +357,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const { chats, dialog: chatDeleteDialog, records: chatRecords } = useDesktopStudioChats({ computerId, api, runtimeSlot: data.runtimeSlot, authGeneration,
     projects: data.projects, openChat: openStudioChatTab, closeChatTabs: closeStudioChatTabs, masterChatIds });
   // Herdr presence per terminal tab: agent mark + status on the tab, in its pane header, and on its sidebar row (95.14).
-  const eventTabs = useTerminalAgentEvents((state) => state.tabs);
+  const eventTabs = useTerminalAgentEvents((state) => !signedIn || state.runtimeSlot === data.runtimeSlot ? state.tabs : EMPTY_TERMINAL_EVENTS_STATE.tabs);
   const eventRuntimeSlot = useTerminalAgentEvents((state) => state.runtimeSlot);
   const terminalFolderAction = (name: string) => {
     const pane = data.namedSessions.find((session) => session.name === name);
@@ -367,31 +370,39 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       if (path !== null) openFolderTab({ computerId, path });
     };
   };
-  const presenceOf = useCallback((sessionName: string | undefined) => terminalPresence(sessionName, data.namedSessions, localFacts, eventTabs), [data.namedSessions, localFacts, eventTabs]);
+  const legacyPresenceOf = useCallback((sessionName: string | undefined) => terminalPresence(sessionName, data.namedSessions, localFacts, eventTabs), [data.namedSessions, localFacts, eventTabs]);
   // Slice 2: split Studio tabs with their panes, and the read-only Herdr group.
   const sidebarSplits = useDesktopSidebarSplits();
-  const sidebarHerdr = useDesktopSidebarHerdr(data.connected ? computerId : null);
+  const sidebarHerdr = useDesktopSidebarHerdr(data.connected ? `${authGeneration}:${computerId}` : null);
+  const currentSidebar = useMemo(() => {
+    const sessions = signedIn ? data.shells : data.namedSessions;
+    const source = sidebarComputerSource({
+      id: computerId, label: data.label, kind: data.kind, connection, projects: data.projects, sessions, now: Date.now(),
+    }, signedIn ? undefined : legacyPresenceOf);
+    return { ...source, terminals: source.terminals.map((terminal, index) => {
+      const session = sessions[index];
+      return session?.subtitle ? { ...terminal, workspaceTab: { workspaceId: session.workspaceId, tabId: session.tabId, tabName: session.subtitle } } : terminal;
+    }) };
+  }, [computerId, data.label, data.kind, connection, data.projects, data.shells, data.namedSessions, signedIn, legacyPresenceOf]);
+  const hosted = useDesktopHostedSidebar(signedIn ? data.runtimeSlot : null, currentSidebar.terminals, sidebarHerdr.terminals);
+  const presenceOf = useCallback((sessionName: string | undefined) => {
+    if (!hosted || isLocalSessionName(sessionName)) return legacyPresenceOf(sessionName);
+    return hosted.presenceOf(sessionName);
+  }, [hosted, legacyPresenceOf]);
   // Hamed 16:2x: each computer's device name feeds its default name: this device's host name (until main answers, its
   // label), "Main computer" for the primary Matrix computer, the platform or SSH name for the rest.
   const hostName = useStudioDeviceName();
   const sidebarComputers = useMemo(() => {
-    const current = sidebarComputerSource({ id: computerId, label: data.label, kind: data.kind, connection, projects: data.projects, sessions: data.namedSessions, now: Date.now() }, presenceOf);
     return [
-      { ...current, deviceName: data.runtimeSlot === "primary" ? "Main computer" : data.label, machineId: computerId, terminals: [...current.terminals, ...sidebarHerdr.terminals], splits: sidebarSplits, herdr: sidebarHerdr.herdr },
-      ...computers.slice(1).map((tree) => {
-        // This Computer's terminals: their current folder from the native facts, by address (never an SSH machine's).
-        const source = withNativeFolders(sidebarComputerFromTree(tree), localFacts);
-        const deviceName = tree.id === STUDIO_LOCAL_COMPUTER_ID && hostName ? hostName : tree.label;
-        // This computer / SSH rows: the live process and the agent's reply time from herdr-core's facts (by `local:<address>`).
-        const native = tree.id === STUDIO_LOCAL_COMPUTER_ID || tree.id.startsWith("ssh:");
-        return { ...source, deviceName, machineId: tree.id, terminals: source.terminals.map((terminal) => {
-          if (native) return withLocalPresence(terminal, presenceOf);
-          const presence = presenceOf(terminal.id);
-          return presence ? { ...terminal, agent: presence.agent ?? terminal.agent ?? null, ...(presence.program?.name ? { process: presence.program.name } : {}) } : terminal;
-        }) };
-      }),
+      { ...currentSidebar, deviceName: data.runtimeSlot === "primary" ? "Main computer" : data.label, machineId: computerId, terminals: hosted?.terminals ?? [...currentSidebar.terminals, ...sidebarHerdr.terminals], splits: sidebarSplits, herdr: sidebarHerdr.herdr },
+      ...localStudioSidebarComputers(localComputers, localFactsById, Date.now()).map((source) => ({
+        ...withNativeFolders(source, localFacts), deviceName: source.id === STUDIO_LOCAL_COMPUTER_ID && hostName ? hostName : source.label, machineId: source.id,
+      })),
+      ...computers.slice(1 + localComputers.length).map((tree) => ({
+        ...sidebarComputerFromTree(tree), deviceName: tree.label, machineId: tree.id,
+      })),
     ];
-  }, [computerId, data.label, data.kind, data.runtimeSlot, connection, data.projects, data.namedSessions, computers, presenceOf, sidebarSplits, sidebarHerdr, localFacts, hostName]);
+  }, [computerId, data.label, data.runtimeSlot, computers, currentSidebar, hosted, sidebarSplits, sidebarHerdr, localComputers, localFactsById, localFacts, hostName]);
   // Then by (Status · Folder · Nothing) persists in the sidebar ui-config; an unknown persisted value reads as Status.
   const [sidebarThenBy, setSidebarThenBy] = useSidebarThenBy(sidebarConfig.thenBy, patchSidebarConfig);
   // One set of sources feeds the sidebar and the Inbox (slice 1c), so they never disagree.
@@ -431,13 +442,24 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const computerMarks = useMemo(() => [...identities.values()], [identities]);
   // The row menu's "Choose another account" reads the same live presence as the tabs and pane headers.
   useEffect(() => { setTerminalRowMenuPresence(presenceOf); }, [presenceOf]);
+  const displayNameOf = useCallback((name: string, sharedScope?: string) => {
+    if (name.startsWith(LOCAL_TERMINAL_SESSION_PREFIX)) {
+      const address = name.slice(LOCAL_TERMINAL_SESSION_PREFIX.length);
+      return nativeTerminalDisplayName(address, localFactsById.get(address));
+    }
+    const session = data.namedSessions.find((candidate) => candidate.name === name);
+    return (!sharedScope ? hosted?.titleOf(name) : null)
+      ?? terminalDisplayName({ tabName: session?.title, cwd: session?.cwd, paneId: name });
+  }, [localFactsById, data.namedSessions, hosted]);
   const tabViews = useMemo(
     // A tab showing a master chat reads "Matrix · <scope>" with the globe (5.1).
     () => masterChatTabViews(desktopTabViews(panelTabs, { name: data.label, kind: data.kind, connection, identity: identities.get(computerId) }, localComputers, (id) => identities.get(id), (tab) => {
+      if (tab.sharedScopeId) return null;
+      const title = tab.sessionName ? displayNameOf(tab.sessionName) : null;
       const presence = presenceOf(tab.sessionName);
-      return presence ? { agent: presence.agent, badge: presenceBadge(presence.status) } : null;
+      return title || presence ? { title, agent: presence?.agent ?? null, badge: presenceBadge(presence?.status) } : null;
     }), (id) => visibleTabs.find((tab) => tab.id === id)?.chatId, masters),
-    [visibleTabs, panelTabs, data.label, data.kind, connection, identities, computerId, localComputers, presenceOf, masters],
+    [visibleTabs, panelTabs, data.label, data.kind, connection, identities, computerId, localComputers, displayNameOf, presenceOf, masters],
   );
   // Studio palette (3b.9–3b.10): the live terminal/chat inventory and registered Studio commands.
   const paletteOpen = useStudioTabsView((s) => s.paletteOpen);
@@ -645,7 +667,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             checklist={firstRunHydrated ? { facts, actions: checklistActions } : undefined} />
         ): panelTabs.map((tab) => (
           <div key={tab.id} className="st-tab-panel" ref={tab.id === mainTerminal?.tab.id ? mainTerminalPanel : undefined}
-            role={tab.id === mainTerminal?.tab.id ? "region" : "tabpanel"} aria-label={tab.id === mainTerminal?.tab.id ? tab.title : undefined}
+            role={tab.id === mainTerminal?.tab.id ? "region" : "tabpanel"} aria-label={tab.id === mainTerminal?.tab.id ? `Main terminal · ${tab.sessionName ? displayNameOf(tab.sessionName) : tab.title}` : undefined}
             aria-labelledby={tab.id === mainTerminal?.tab.id ? undefined : `st-tab-${tab.id}`} hidden={tab.id !== activeTabId}>
             <TabErrorBoundary tabTitle={tab.title} onClose={() => closeStudioTab(tab.id)}>
               {tab.kind === "work" ? (
@@ -656,19 +678,19 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                 <StudioTerminalPane
                   sharedChrome={!tab.sharedScopeId}
                   tabId={tab.id}
-                  presence={presenceOf(tab.sessionName)}
+                  presence={tab.sharedScopeId ? null : presenceOf(tab.sessionName)}
                   onOpenFolder={terminalFolderAction(tab.sessionName)}
                   describe={(terminal) => {
-                    const pane = presenceOf(terminal);
+                    const pane = tab.sharedScopeId ? null : presenceOf(terminal);
                     const session = data.namedSessions.find((candidate) => candidate.name === terminal);
                     const view = tabViews.find((candidate) => candidate.id === tab.id);
                     const native = isLocalSessionName(terminal) ? localFacts.find((fact) => fact.id === terminal.slice(LOCAL_TERMINAL_SESSION_PREFIX.length)) : undefined;
                     const spaceName = native?.space?.name;
-                    // Where it is NOW: WS-1's live folder from the events stream for this incarnation, else its start folder.
-                    const [live] = session ? withEventFolders([session], eventTabs) : [];
+                    const projected = tab.sharedScopeId ? undefined : hosted?.terminals.find(({ id }) => id === terminal);
+                    const cwd = projected ? projected.currentFolder ?? projected.cwd : terminalFolderNow(session);
                     return {
-                      title: native ? nativeTerminalDisplayName(native) : session?.title || "Terminal",
-                      cwd: native?.currentFolder?.cwd ?? terminalFolderNow(live) ?? undefined,
+                      title: displayNameOf(terminal, tab.sharedScopeId),
+                      cwd: native?.currentFolder?.cwd ?? cwd ?? undefined,
                       computer: view?.computer,
                       space: spaceName && view?.computer ? { label: spaceName, machine: view.computer.name, color: defaultSpaceColor(spaceName) } : undefined,
                       onOpenFolder: terminalFolderAction(terminal),
@@ -676,7 +698,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                       stale: presenceStale(pane), explain: pane?.explain, children: pane?.children,
                     };
                   }}
-                  title={data.namedSessions.find((session) => session.name === tab.sessionName)?.title || tab.title}
+                  title={displayNameOf(tab.sessionName, tab.sharedScopeId)}
                   renameRequest={terminalKeys.tabId === tab.id ? terminalKeys.rename : undefined}
                   findRequest={terminalKeys.tabId === tab.id ? terminalKeys.find : 0}
                   onRename={isLocalSessionName(tab.sessionName) ? undefined : (name) => renameCurrentComputerTerminal(tab.sessionName!, name)}

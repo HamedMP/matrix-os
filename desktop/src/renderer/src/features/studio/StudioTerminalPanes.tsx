@@ -1,3 +1,4 @@
+import { terminalDisplayName } from "@matrix-os/ui/studio/model";
 // Herdr panes in a Studio terminal tab (spec 2706 "Panes", Figma 3b.1): ⌘D / ⌘⇧D split the focused
 // terminal with a new one on the same computer, laid out as client-side panes (Matrix splits are views, not
 // Zellij panes). Closing a pane hides it; its terminal keeps running and stays in the sidebar.
@@ -269,7 +270,11 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
   };
   const paneInfo = (leaf: PaneLeaf) => {
     const pane = describe?.(leaf.terminal);
-    const title = pane?.title ?? (leaf.terminal === sessionName ? host?.title : undefined) ?? "Terminal";
+    const title = terminalDisplayName({
+      tabName: pane?.title ?? (leaf.terminal === sessionName ? host?.title : undefined),
+      cwd: pane?.cwd,
+      paneId: leaf.terminal.startsWith(LOCAL_TERMINAL_SESSION_PREFIX) ? leaf.terminal.slice(LOCAL_TERMINAL_SESSION_PREFIX.length) : leaf.terminal,
+    });
     const detail = [pane?.computer?.name, pane?.cwd ?? pane?.program?.name].filter(Boolean).join(" · ");
     const session = teamSharing ? sessions.find(({ name }) => name === leaf.terminal) : undefined;
     const action = presencePaneAction(pane?.status ? { agent: pane.agent ?? null, status: pane.status, kind: pane.kind } : null);

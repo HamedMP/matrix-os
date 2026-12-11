@@ -1190,6 +1190,141 @@ describe("Electron Studio root", () => {
     expect(row).toHaveAccessibleName("api, Needs you");
   });
 
+  it("uses hosted sidebar facts only for the current runtime and exact terminal incarnation", async () => {
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
+    const { useTerminalAgentEvents } = await import("@desktop/renderer/src/stores/terminal-agent-events");
+    const { EMPTY_TERMINAL_EVENTS_STATE, reduceTerminalEvents } = await import("@matrix-os/ui/terminal-agents");
+    const previousConnection = useConnection.getState();
+    const previousEvents = useTerminalAgentEvents.getState();
+    const previousSessions = useShellSessions.getState().sessions;
+    const ref = { workspaceId: `tws_${"a".repeat(32)}`, tabId: `tt_${"b".repeat(32)}` };
+    const name = `${ref.workspaceId}:${ref.tabId}`;
+    const incarnation = `ti_${"c".repeat(32)}`;
+    const session = { ...ref, name, incarnation, revision: 1, workspaceRevision: 1, cwd: "projects/current", agent: "claude" as const };
+    const childRef = { ...ref, tabId: `tt_${"e".repeat(32)}` };
+    const child = { ...session, ...childRef, name: `${ref.workspaceId}:${childRef.tabId}`, incarnation: `ti_${"f".repeat(32)}`, cwd: "projects/worker" };
+    const verified = reduceTerminalEvents(EMPTY_TERMINAL_EVENTS_STATE, {
+      type: "snapshot", seq: 1, tabs: [{
+        ref, name: "Legacy prompt", cwd: session.cwd, state: "live", sidebar: {
+          incarnation, workspaceTab: { ...ref, workspaceName: "Hosted workspace", tabName: "Verified terminal" },
+          foreground: { name: "codex", agent: "codex" },
+        },
+      }, {
+        ref: childRef, name: "Worker prompt", cwd: child.cwd, state: "live", sidebar: {
+          incarnation: child.incarnation, workspaceTab: { ...childRef, workspaceName: "Hosted workspace" },
+          agentSessionTitle: "Check tests", parent: { key: name, incarnation },
+        },
+      }],
+    });
+    expect(verified.tabs[name]?.sidebar?.incarnation).toBe(incarnation);
+
+    useConnection.setState({ status: "signed-in", runtimeSlot: "owned-7" });
+    useShellSessions.setState({ sessions: [session, child] });
+    useTerminalAgentEvents.setState({ ...verified, runtimeSlot: "primary" });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    const mark = (pattern: RegExp, agent: string) => {
+      const row = screen.getByRole("treeitem", { name: pattern });
+      expect(row.querySelector(`[data-herdr-agent=${agent}]`)).toBeInTheDocument();
+      return row;
+    };
+    try {
+      expect(screen.queryByText("Verified terminal")).toBeNull();
+      mark(/^current/, "shell");
+      act(() => useTerminalAgentEvents.setState({ runtimeSlot: "owned-7" }));
+      expect(screen.getByText("Hosted workspace")).toBeInTheDocument();
+      const terminal = mark(/^Verified terminal/, "codex");
+      const childRow = mark(/^Check tests/, "shell");
+      expect(Number(childRow.getAttribute("aria-level"))).toBe(Number(terminal.getAttribute("aria-level")) + 1);
+      fireEvent.click(terminal);
+      expect(screen.getByRole("region", { name: "Main terminal · Verified terminal" })).toBeVisible();
+      expect(useTabs.getState().tabs).toEqual([]);
+      fireEvent.click(within(terminal).getByRole("button", { name: "Open Verified terminal in a tab" }));
+      expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)?.sessionName).toBe(name);
+      expect(screen.getByRole("tab", { name: "Codex Verified terminal" })).toBeInTheDocument();
+
+      act(() => useShellSessions.setState({ sessions: [{ ...session, incarnation: `ti_${"d".repeat(32)}` }, child] }));
+      expect(screen.queryByText("Verified terminal")).toBeNull();
+      const replacement = mark(/^current/, "shell");
+      expect(mark(/^Check tests/, "shell")).toHaveAttribute("aria-level", replacement.getAttribute("aria-level"));
+
+      act(() => {
+        useShellSessions.setState({ sessions: [session, child] });
+        useTerminalAgentEvents.setState(reduceTerminalEvents(verified, { type: "missed", seq: 2 }));
+      });
+      expect(screen.queryByText("Hosted workspace")).toBeNull();
+      mark(/^current/, "shell");
+
+      const legacySnapshot = { type: "snapshot", seq: 4, tabs: [{
+        ref, name: "Old gateway prompt", cwd: session.cwd, state: "live", agentStatus: "blocked", statusMessage: "Old activity",
+      }] };
+      const legacy = reduceTerminalEvents(EMPTY_TERMINAL_EVENTS_STATE, legacySnapshot);
+      act(() => useTerminalAgentEvents.setState({ ...legacy, runtimeSlot: "primary" }));
+      expect(mark(/^current/, "shell")).not.toHaveAccessibleName(/Needs you/);
+      act(() => useTerminalAgentEvents.setState({ ...legacy, runtimeSlot: "owned-7" }));
+      expect(mark(/^current/, "shell")).toHaveAccessibleName(/Needs you/);
+      expect(within(screen.getByRole("tab", { name: /^current/ })).getByLabelText("Needs you")).toBeInTheDocument();
+      expect(screen.queryByText("Old gateway prompt")).toBeNull();
+      expect(screen.queryByText("Old activity")).toBeNull();
+
+      const gap = reduceTerminalEvents(legacy, { type: "missed", seq: 5 });
+      act(() => useTerminalAgentEvents.setState(gap));
+      expect(mark(/^current/, "shell")).not.toHaveAccessibleName(/Needs you/);
+      const resumed = reduceTerminalEvents(gap, { ...legacySnapshot, seq: 6 });
+      act(() => useTerminalAgentEvents.setState(resumed));
+      expect(mark(/^current/, "shell")).toHaveAccessibleName(/Needs you/);
+
+      act(() => useTerminalAgentEvents.setState(reduceTerminalEvents(resumed, {
+        type: "event", seq: 7, event: { kind: "sidebar", ref, facts: null },
+      })));
+      expect(mark(/^current/, "shell")).not.toHaveAccessibleName(/Needs you/);
+    } finally {
+      view.unmount();
+      useTerminalAgentEvents.setState(previousEvents);
+      useShellSessions.setState({ sessions: previousSessions });
+      useConnection.setState(previousConnection);
+    }
+  });
+
+  it("uses the current hosted label of an adopted Herdr terminal and opens its Matrix address", async () => {
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const { useTerminalAgentEvents } = await import("@desktop/renderer/src/stores/terminal-agent-events");
+    const { EMPTY_TERMINAL_EVENTS_STATE, reduceTerminalEvents } = await import("@matrix-os/ui/terminal-agents");
+    const previousConnection = useConnection.getState();
+    const previousEvents = useTerminalAgentEvents.getState();
+    const ref = { workspaceId: `tws_${"1".repeat(32)}`, tabId: `tt_${"2".repeat(32)}` };
+    const incarnation = `ti_${"3".repeat(32)}`;
+    const adopted = { scope: "herdr", id: ref.workspaceId, herdrSession: "team", herdrSpace: { id: "space-1", name: "Team space" },
+      tabs: [{ id: ref.tabId, name: "Legacy prompt", status: "running", incarnation, cwd: "projects/current", herdrTab: { id: "tab-1", name: "Previous imported label" } }] };
+    const get = vi.fn(async (path: string) => {
+      if (path === "/api/terminal/workspaces?scopes=herdr") return { workspaces: [adopted] };
+      if (path === "/api/terminal/herdr-import") return { sessions: [] };
+      return { workspaces: [], projects: [] };
+    });
+    const events = reduceTerminalEvents(EMPTY_TERMINAL_EVENTS_STATE, { type: "snapshot", seq: 1, tabs: [{
+      ref, name: "Legacy prompt", cwd: "projects/current", state: "live", sidebar: {
+        incarnation, workspaceTab: { workspaceId: ref.workspaceId, workspaceName: "Team space", tabId: "tab-1" },
+        agentSessionTitle: "Review changes", foreground: { name: "codex", agent: "codex" },
+      },
+    }] });
+    useConnection.setState({ status: "signed-in", runtimeSlot: "owned-7", api: { get, forRuntime: () => ({ get }) } as never });
+    useTerminalAgentEvents.setState({ ...events, runtimeSlot: "owned-7" });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    try {
+      const row = await screen.findByRole("treeitem", { name: /^Review changes/ });
+      expect(get).toHaveBeenCalledWith("/api/terminal/workspaces?scopes=herdr");
+      expect(screen.queryByText("Previous imported label")).toBeNull();
+      expect(row.querySelector('[data-herdr-agent="codex"]')).toBeInTheDocument();
+      fireEvent.click(within(row).getByRole("button", { name: "Open Review changes in a tab" }));
+      expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)?.sessionName).toBe(`${ref.workspaceId}:${ref.tabId}`);
+      expect(screen.getByRole("tab", { name: "Codex Review changes" })).toBeInTheDocument();
+    } finally {
+      view.unmount();
+      useTerminalAgentEvents.setState(previousEvents);
+      useConnection.setState(previousConnection);
+    }
+  });
+
   it("? opens the shortcut sheet outside inputs only", () => {
     render(<><input aria-label="field" /><DesktopStudioRoot onViewChange={vi.fn()} /></>);
     fireEvent.keyDown(screen.getByLabelText("field"), { key: "?" });
