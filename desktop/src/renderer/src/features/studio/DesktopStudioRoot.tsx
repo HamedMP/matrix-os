@@ -1,7 +1,7 @@
 import { StudioUpdateButton } from "../updates/StudioUpdateButton";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
+  useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSidebarModel, sidebarChatKey, sidebarComputerFromTree, sidebarComputerSource, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   activeTabBranch, safeHomeRelativeFolder, splitStudioFocusedPane, studioShortcut, StudioPageBackContext, StudioPalette, studioPaletteActions, studioPaletteInventory, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
   masterChatTabViews,
@@ -500,7 +500,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // Herdr Cmd+] / Cmd+[: next / previous terminal in sidebar order, also while a terminal has focus.
   const selectedTerminalKey = mainTerminal?.rowKey ?? sidebarKeyForTab(activeTabEntry, computerId);
   useTerminalNavigationKeys(rows, selectedTerminalKey, openRow);
-  useNextNeedingYouCommand(rows, selectedTerminalKey, openRow, toast);
+  const selectedChatId = activeTabEntry?.chatView === "conversation" && !activeTabEntry.sharedScopeId ? activeTabEntry.chatId : undefined;
+  useNextNeedingYouCommand(rows, selectedTerminalKey ?? (selectedChatId ? sidebarChatKey(selectedChatId) : null), openRow, toast);
   // Slice 1c (Figma 97.9): the Inbox tab reads the sidebar's sources and opens rows like a sidebar click.
   // The filter lists every computer on the account (runtime computers, This computer, SSH), not only the sidebar's.
   const runtimeComputers = useRuntimeComputers((s) => s.computers);

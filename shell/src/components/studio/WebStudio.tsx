@@ -11,7 +11,7 @@ import { useStudioConnectors } from "@matrix-os/ui/mcp-settings";
 import { webStudioConnectorsSource } from "./web-studio-connectors";
 import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingWidgetHost";
 import {
-  BROWSER_RESERVED_SHORTCUTS, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, sidebarTerminalKey, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
+  BROWSER_RESERVED_SHORTCUTS, buildSidebarModel, sidebarChatKey, sidebarComputerFromTree, sidebarComputerSource, sidebarTerminalKey, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, surfaceProjectFor, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   activeTabBranch, isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, splitStudioFocusedPane, studioShortcut, useStudioChordKeys, useTerminalNavigationKeys, StudioPalette, STUDIO_KIND_ICONS, studioPaletteActions, studioPaletteInventory, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
   ComputerIdentityEditor, useComputerIdentitySync, type ComputerIdentityClient,
@@ -528,7 +528,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const selectedSidebarKey = selectedTerminalKey ?? sidebarSelectedFolderKey(rows, activeRef, placedSources);
   // Herdr Cmd+] / Cmd+[: next / previous terminal in sidebar order, also while a terminal has focus.
   useTerminalNavigationKeys(rows, selectedTerminalKey, openRow);
-  useNextNeedingYouCommand(rows, selectedTerminalKey, openRow, toast);
+  const selectedChatKey = activePath === "__chat__" && chat?.sessionId ? sidebarChatKey(chat.sessionId) : null;
+  useNextNeedingYouCommand(rows, selectedTerminalKey ?? selectedChatKey, openRow, toast);
   // Slice 1c (Figma 97.9): the Inbox tab reads the sidebar's sources and opens rows like a sidebar click.
   // The filter lists every Matrix computer on the account, not only the ones this sidebar lists.
   const accountComputers = useWebAccountComputers(COMPUTER_ID);

@@ -9,6 +9,8 @@ import "@testing-library/jest-dom/vitest";
 import { act, within, cleanup, fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CommandPalette } from "../../shell/src/components/CommandPalette";
+import type { ChatState } from "../../shell/src/hooks/useChatState";
+import { waitingChats } from "../studio/fixtures/waiting-chats";
 
 function render(ui: React.ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -142,6 +144,35 @@ const terminalSidebarRow = (ref: string) => {
 };
 
 describe("Web Studio", () => {
+  it("Next needing you advances from the active waiting Chat and wraps on Web", async () => {
+    const { studioCommands } = await import("@matrix-os/ui/studio");
+    const records = waitingChats();
+    const [first, second] = records.map((item) => item.chat.id);
+    const conversations = records.map((record) => ({
+      id: record.chat.id, preview: record.chat.title, messageCount: record.chat.messageCount,
+      updatedAt: Date.parse(record.chat.updatedAt), createdAt: Date.parse(record.chat.createdAt), canonicalRecord: record,
+    }));
+    const switched = vi.fn<(id: string) => void>();
+    function Host() {
+      const [sessionId, setSessionId] = React.useState<string>();
+      const chat = {
+        conversations, sessionId,
+        switchConversation(id: string) { switched(id); setSessionId(id); },
+      } as ChatState;
+      return <WebViewHost chat={chat} />;
+    }
+
+    useWebStudioShell.setState({ active: true });
+    render(<Host />);
+    const next = () => { act(() => { studioCommands.get("studio.next-needing-you")!.run(); }); };
+    next();
+    expect(switched).toHaveBeenLastCalledWith(first);
+    next();
+    expect(switched).toHaveBeenLastCalledWith(second);
+    next();
+    expect(switched).toHaveBeenLastCalledWith(first);
+  });
+
   it("finds and opens a terminal from the inventory before it has a window", async () => {
     const previousFetch = globalThis.fetch;
     vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => new Response(null, { status: 404 })));
