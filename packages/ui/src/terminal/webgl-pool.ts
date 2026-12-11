@@ -64,6 +64,18 @@ export function createWebglPool(options: { max?: number } = {}): WebglPool {
 /** The window's shared pool. */
 export const terminalWebglPool: WebglPool = createWebglPool();
 
+export type TerminalRendererReason = "pending" | "active" | "disabled" | "unavailable" | "context-lost" | "pool-evicted" | "cached";
+
+/** Host diagnostics contain renderer state only. The addon owns the actual renderer switch. */
+export function setTerminalRendererStatus(
+  terminal: { element?: HTMLElement | null }, renderer: "webgl" | "dom", reason: TerminalRendererReason,
+): void {
+  const element = terminal.element;
+  if (!element) return;
+  element.dataset.terminalRenderer = renderer;
+  element.dataset.terminalRendererReason = reason;
+}
+
 /**
  * Runs `run` once the current frame has painted (two animation frames), so
  * work such as creating a WebGL context never delays a terminal's first paint.

@@ -14,9 +14,16 @@ interface GridTerminal {
   onScroll?: (listener: () => void) => { dispose(): void };
   onKey?: (listener: (event: { key: string; domEvent: KeyboardEvent }) => void) => { dispose(): void };
   scrollToLine?: (line: number) => void;
+  modes?: { mouseTrackingMode: "none" | "x10" | "vt200" | "drag" | "any" };
   buffer?: { active: { type?: string; baseY: number; viewportY: number; cursorX: number; cursorY: number;
     getLine?: (row: number) => { getCell(column: number): { getChars(): string; getWidth(): number; isBgDefault(): boolean; isInverse?: () => number } | undefined } | undefined;
   } };
+}
+
+type ChromiumWheelEvent = WheelEvent & { wheelDeltaX?: number; wheelDeltaY?: number };
+
+function remainingWheelDelta(legacy: number | undefined, delta: number, remaining: number): number | undefined {
+  return legacy === undefined ? undefined : delta === 0 ? 0 : legacy * remaining / delta;
 }
 
 interface GridPresentationOptions {
@@ -127,12 +134,19 @@ export function createTerminalGridPresentation(options: GridPresentationOptions)
     if (event.shiftKey && (event.key === "PageUp" || event.key === "PageDown")) onNavigation();
   };
 
-  const onWheel = (event: WheelEvent & { matrixGridCorrected?: boolean }) => {
+  const onWheel = (event: ChromiumWheelEvent & { matrixGridCorrected?: boolean }) => {
     if (event.matrixGridCorrected || event.defaultPrevented || !element || !stage || !(event.target instanceof Element) || !host.contains(event.target)) return;
     const scale = presentationScale * (options.getParentScale?.() ?? 1);
     if (!Number.isFinite(scale) || scale <= 0) return;
-    if (event.cancelable && event.deltaY && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) onNavigation();
-    const pan = panTerminalGrid(event, host, stage, contentGrid ?? options.getTerminal());
+    const terminal = options.getTerminal();
+    const mouse = terminal.modes?.mouseTrackingMode;
+    const applicationWheel = terminal.buffer?.active.type === "alternate" || (mouse !== undefined && mouse !== "none");
+    if (!applicationWheel && event.cancelable && event.deltaY && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) onNavigation();
+    // Let xterm deliver the original wheel delta to applications using mouse
+    // reporting or the alternate-screen cursor fallback, even in a clipped pane.
+    const pan = applicationWheel
+      ? { deltaX: event.deltaX, deltaY: event.deltaY, panned: false, verticalPanned: false }
+      : panTerminalGrid(event, host, stage, contentGrid ?? terminal);
     if (pan.verticalPanned) {
       scrollbar?.cancelPending();
       railPannedAway = false;
@@ -153,6 +167,7 @@ export function createTerminalGridPresentation(options: GridPresentationOptions)
     const target = overTerminal ? event.target : element.querySelector(".xterm-screen") ?? element;
     const corrected = new WheelEvent("wheel", {
       bubbles: event.bubbles, cancelable: event.cancelable, composed: event.composed,
+      view: event.view,
       clientX: rect.left + x / scale,
       clientY: rect.top + y / scale,
       screenX: event.screenX, screenY: event.screenY,
@@ -160,7 +175,13 @@ export function createTerminalGridPresentation(options: GridPresentationOptions)
       ctrlKey: event.ctrlKey, altKey: event.altKey, shiftKey: event.shiftKey, metaKey: event.metaKey,
       button: event.button, buttons: event.buttons,
     });
-    Object.defineProperty(corrected, "matrixGridCorrected", { value: true });
+    // Chromium supplies legacy deltas with the opposite sign on synthetic
+    // wheels. xterm prefers them, so forward the real gesture's calibration.
+    Object.defineProperties(corrected, {
+      matrixGridCorrected: { value: true },
+      wheelDeltaX: { value: remainingWheelDelta(event.wheelDeltaX, event.deltaX, pan.deltaX) },
+      wheelDeltaY: { value: remainingWheelDelta(event.wheelDeltaY, event.deltaY, pan.deltaY) },
+    });
     event.stopImmediatePropagation();
     target.dispatchEvent(corrected);
     // Synthetic events have no native scrolling default. Preserve the real

@@ -62,11 +62,9 @@ import {
   IMAGE_ADDON_OPTIONS,
   MAX_OSC52_BASE64_LENGTH,
   OSC52_ALLOWED_TARGETS,
-  TERMINAL_FAST_SCROLL_SENSITIVITY,
   TERMINAL_LEGACY_LINE_HEIGHT,
   TERMINAL_LEGACY_OPTION_IS_META,
   TERMINAL_SCROLLBACK_LINES,
-  TERMINAL_SCROLL_SENSITIVITY,
   applyXtermScrollOptions,
   applyXtermScrollSurface,
   applyXtermSurfaceBackground,
@@ -78,7 +76,6 @@ import {
   suppressXtermNativeKeyboard,
   terminalDebug,
   terminalTelemetry,
-  toDisposableWebglAddon,
   type CanonicalReplayRequest,
   type DisposableWebglAddon,
 } from "./terminal-xterm-runtime";
@@ -88,7 +85,8 @@ import {
   terminalWebSocketPathForSession,
 } from "./terminal-session-id";
 import { createXtermLogger } from "./xterm-logger";
-import { afterFirstPaint, terminalWebglPool, type WebglLease } from "@matrix-os/ui/terminal-webgl";
+import { afterFirstPaint, setTerminalRendererStatus, terminalWebglPool, type TerminalRendererReason, type WebglLease } from "@matrix-os/ui/terminal-webgl";
+import { terminalScrollOptions } from "@matrix-os/ui/terminal-scroll-options";
 import { createTerminalCreditAcker, type TerminalCreditAcker } from "@matrix-os/ui/terminal-credit";
 import { buildTerminalConnectionQuery } from "./terminal-connection-query";
 import { createColdReplayVisibility, type ColdReplayVisibility } from "./cold-replay-visibility";
@@ -611,7 +609,7 @@ export function TerminalPane({
 
       // Fully disposes the WebGL renderer, dropping back to xterm's DOM
       // renderer (the default once no WebGL addon is loaded).
-      const disposeWebgl = () => {
+      const disposeWebgl = (reason?: TerminalRendererReason) => {
         teardownWebglSubscription();
         webglLeaseRef.current?.release();
         webglLeaseRef.current = null;
@@ -624,6 +622,7 @@ export function TerminalPane({
             console.warn("WebGL addon dispose failed:", err instanceof Error ? err.message : err);
           }
         }
+        if (reason) setTerminalRendererStatus(term, "dom", reason);
       };
 
       const container = containerRef.current;
@@ -655,7 +654,6 @@ export function TerminalPane({
       let term: Terminal;
       let fitAddon: FitAddon;
       let searchAddon: unknown = null;
-      let webglAddon: unknown = null;
       let cancelWebglAfterPaint: (() => void) | null = null;
       // Acks ride the pane's current socket; a gateway without credit-v1 never gets one.
       const creditAcker = creditAckerRef.current ??= createTerminalCreditAcker({
@@ -737,7 +735,7 @@ export function TerminalPane({
         teardownWebglSubscription();
         webglContextLossDisposableRef.current = addon.onContextLoss(() => {
           log("webgl-context-loss", { recreateAttempted: webglRecreateAttemptedRef.current });
-          disposeWebgl();
+          disposeWebgl("context-lost");
           if (!webglRecreateAttemptedRef.current && !disposed) {
             webglRecreateAttemptedRef.current = true;
             void enableWebgl();
@@ -747,35 +745,33 @@ export function TerminalPane({
 
       // Instantiates and loads the WebGL renderer. Must run only after
       // term.open() + an initial fit(), and only client-side (browser-only
-      // addon). Returns the addon, or null when WebGL is unavailable / fails —
-      // in which case xterm keeps using the DOM renderer.
-      const enableWebgl = async (): Promise<unknown> => {
+      // addon). The terminal keeps using DOM if WebGL is unavailable.
+      const enableWebgl = async (): Promise<void> => {
         if (disposed || webglDisabled) {
-          return null;
+          return;
         }
         try {
           // react-doctor-disable-next-line react-hooks-js/todo -- React Compiler cannot lower dynamic import() expressions; lazy-loading the WebGL addon this way is intentional code-splitting, not a defect.
           const { WebglAddon } = await import("@xterm/addon-webgl");
           if (disposed) {
-            return null;
+            return;
           }
           const addon = new WebglAddon();
-          term.loadAddon(addon);
           webglAddonRef.current = addon;
           webglLeaseRef.current?.release();
           webglLeaseRef.current = terminalWebglPool.acquire(() => {
             log("webgl-evicted");
             webglLeaseRef.current = null;
-            disposeWebgl();
+            disposeWebgl("pool-evicted");
           });
+          term.loadAddon(addon);
           wireWebglContextLoss(addon);
+          setTerminalRendererStatus(term, "webgl", "active");
           log("webgl-enabled");
-          return addon;
         } catch (err: unknown) {
           log("webgl-unavailable", { message: err instanceof Error ? err.message : String(err) });
           console.warn("WebGL renderer unavailable, using DOM renderer:", err instanceof Error ? err.message : err);
-          disposeWebgl();
-          return null;
+          disposeWebgl("unavailable");
         }
       };
 
@@ -792,10 +788,10 @@ export function TerminalPane({
           }
         }
         term = cached.terminal;
-        applyXtermScrollOptions(term);
+        setTerminalRendererStatus(term, "dom", webglDisabled ? "disabled" : "pending");
+        applyXtermScrollOptions(term, terminalSmoothScroll);
         fitAddon = cached.fitAddon;
         searchAddon = cached.searchAddon;
-        webglAddon = null;
         // Cached terminals intentionally never retain WebGL. Restore starts on
         // the DOM renderer, then re-enables WebGL after attach + fit.
         webglAddonRef.current = null;
@@ -822,9 +818,7 @@ export function TerminalPane({
         refreshTerminalRenderer(term);
         scheduleStableFit();
         if (!webglDisabled && restoredFitSucceeded) {
-          void enableWebgl().then((addon) => {
-            webglAddon = addon;
-          });
+          void enableWebgl();
         }
       } else {
         // Cache miss — create fresh terminal
@@ -839,12 +833,9 @@ export function TerminalPane({
         const xterm = new XTerm({
           cursorBlink,
           cursorStyle: terminalCursorStyle,
-          smoothScrollDuration: terminalSmoothScroll ? 125 : 0,
+          ...terminalScrollOptions(terminalSmoothScroll),
           scrollback: accountTerminalOptions.scrollback ?? TERMINAL_SCROLLBACK_LINES,
           ...(accountTerminalOptions.lineHeight !== undefined ? { lineHeight: accountTerminalOptions.lineHeight } : {}),
-          scrollSensitivity: TERMINAL_SCROLL_SENSITIVITY,
-          fastScrollSensitivity: TERMINAL_FAST_SCROLL_SENSITIVITY,
-          scrollOnUserInput: true,
           rightClickSelectsWord: false,
           allowProposedApi: true,
           logger: createXtermLogger(),
@@ -877,6 +868,7 @@ export function TerminalPane({
         }
 
         term = xterm;
+        setTerminalRendererStatus(term, "dom", webglDisabled ? "disabled" : "pending");
         fitAddon = nextFitAddon;
         termRef.current = xterm;
         fitAddonRef.current = nextFitAddon;
@@ -890,9 +882,7 @@ export function TerminalPane({
         // its context is lost (see enableWebgl / wireWebglContextLoss).
         if (!webglDisabled) {
           cancelWebglAfterPaint = afterFirstPaint(() => {
-            void enableWebgl().then((addon) => {
-              webglAddon = addon;
-            });
+            void enableWebgl();
           });
         }
 
@@ -1733,13 +1723,8 @@ export function TerminalPane({
         } else if (wsRef.current) {
           // Tab switch — cache the terminal for instant restore
           log("cleanup-cache-terminal");
-          const retainedWebglAddon = webglAddonRef.current ?? toDisposableWebglAddon(webglAddon);
-          if (retainedWebglAddon && !webglAddonRef.current) {
-            webglAddonRef.current = retainedWebglAddon;
-          }
-          log("webgl-disposed-before-cache", { hadWebgl: Boolean(retainedWebglAddon) });
-          disposeWebgl();
-          webglAddon = null;
+          log("webgl-disposed-before-cache", { hadWebgl: Boolean(webglAddonRef.current) });
+          disposeWebgl("cached");
           const termElement = (term as { element?: HTMLElement }).element;
           if (termElement?.parentNode) {
             termElement.parentNode.removeChild(termElement);
@@ -1814,7 +1799,7 @@ export function TerminalPane({
           fontSize: terminalFontSize,
           cursorBlink,
           cursorStyle: terminalCursorStyle,
-          smoothScrollDuration: terminalSmoothScroll ? 125 : 0,
+          smoothScrollDuration: terminalScrollOptions(terminalSmoothScroll).smoothScrollDuration,
           ligatures: terminalLigatures,
           fit: !Boolean(sessionIdRef.current && isCanonicalShellSessionId(sessionIdRef.current)),
           // Without the account look a reused terminal returns to the local values, not the last account ones.

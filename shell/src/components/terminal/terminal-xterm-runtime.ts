@@ -1,5 +1,6 @@
 import type { IImageAddonOptions } from "@xterm/addon-image";
 import type { Terminal } from "@xterm/xterm";
+import { terminalScrollOptions } from "@matrix-os/ui/terminal-scroll-options";
 import { capturePostHogEvent, capturePostHogLog } from "@/lib/posthog-client";
 import { isTerminalDebugEnabled } from "@/lib/terminal-debug";
 
@@ -22,8 +23,6 @@ export const TERMINAL_SCROLLBACK_LINES = 10_000;
 // Local (legacy) values for the options the account look can set (spec 2772 T5).
 export const TERMINAL_LEGACY_LINE_HEIGHT = 1;
 export const TERMINAL_LEGACY_OPTION_IS_META = true;
-export const TERMINAL_SCROLL_SENSITIVITY = 1;
-export const TERMINAL_FAST_SCROLL_SENSITIVITY = 5;
 export const TERMINAL_MINIMUM_READABLE_FONT_SIZE = 10;
 export const TERMINAL_CANONICAL_MAX_COLS = 500;
 export const TERMINAL_CANONICAL_MAX_ROWS = 200;
@@ -129,11 +128,9 @@ export function applyXtermScrollSurface(
   viewport.style.touchAction = "pan-y";
 }
 
-export function applyXtermScrollOptions(term: Terminal): void {
+export function applyXtermScrollOptions(term: Terminal, smooth?: boolean): void {
   term.options.scrollback = TERMINAL_SCROLLBACK_LINES;
-  term.options.scrollSensitivity = TERMINAL_SCROLL_SENSITIVITY;
-  term.options.fastScrollSensitivity = TERMINAL_FAST_SCROLL_SENSITIVITY;
-  term.options.scrollOnUserInput = true;
+  Object.assign(term.options, terminalScrollOptions(smooth));
   term.options.rightClickSelectsWord = false;
 }
 

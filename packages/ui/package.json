@@ -81,6 +81,7 @@
     "./routine-action": "./src/routine-action/index.ts",
     "./terminal-launch": "./src/terminal/agent-launch.ts",
     "./terminal-webgl": "./src/terminal/webgl-pool.ts",
+    "./terminal-scroll-options": "./src/terminal/scroll-options.ts",
     "./terminal-credit": "./src/terminal/credit-acker.ts",
     "./routine-origin": "./src/chat/routine-origin.ts",
     "./random-uuid": "./src/random-uuid.ts",

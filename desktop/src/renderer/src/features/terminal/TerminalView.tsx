@@ -11,7 +11,8 @@ import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { WebglAddon } from "@xterm/addon-webgl";
-import { afterFirstPaint, terminalWebglPool, type WebglLease } from "@matrix-os/ui/terminal-webgl";
+import { afterFirstPaint, setTerminalRendererStatus, terminalWebglPool, type TerminalRendererReason, type WebglLease } from "@matrix-os/ui/terminal-webgl";
+import { terminalScrollOptions } from "@matrix-os/ui/terminal-scroll-options";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import "@xterm/xterm/css/xterm.css";
 import { Button } from "../../design/primitives";
@@ -341,6 +342,7 @@ export default function TerminalView({
     const screenReaderMode = navigator.webdriver === true;
     const terminal = new Terminal({
       allowProposedApi: true,
+      ...terminalScrollOptions(),
       cursorBlink: DESKTOP_TERMINAL_DEFAULTS.cursorBlink,
       // Playwright needs readable terminal text while WebGL is active.
       screenReaderMode,
@@ -369,6 +371,7 @@ export default function TerminalView({
     terminal.loadAddon(searchAddon);
     setSearch(searchAddon);
     terminal.open(host);
+    setTerminalRendererStatus(terminal, "dom", "pending");
     // A terminal created after the account look loaded (a session switch) takes it now.
     applyDesktopTerminalLook(terminal, latestAccountLookRef.current);
     confirmedSelectionRef.current = "";
@@ -555,7 +558,10 @@ export default function TerminalView({
     // (spec 2772 P9). Evicted or lost, the terminal keeps drawing with the DOM renderer.
     let webgl: { dispose(): void } | null = null;
     let webglLease: WebglLease | null = null;
-    const disposeWebgl = () => {
+    let webglContextLoss: { dispose(): void } | null = null;
+    const disposeWebgl = (reason?: TerminalRendererReason) => {
+      webglContextLoss?.dispose();
+      webglContextLoss = null;
       webglLease?.release();
       webglLease = null;
       const addon = webgl;
@@ -565,19 +571,21 @@ export default function TerminalView({
       } catch (err: unknown) {
         console.warn("[terminal] webgl dispose failed:", err instanceof Error ? err.message : String(err));
       }
+      if (reason) setTerminalRendererStatus(terminal, "dom", reason);
     };
     const cancelWebgl = afterFirstPaint(() => {
       try {
         const addon = new WebglAddon();
-        terminal.loadAddon(addon);
         webgl = addon;
         webglLease = terminalWebglPool.acquire(() => {
           webglLease = null;
-          disposeWebgl();
+          disposeWebgl("pool-evicted");
         });
-        addon.onContextLoss(disposeWebgl);
+        terminal.loadAddon(addon);
+        webglContextLoss = addon.onContextLoss(() => disposeWebgl("context-lost"));
+        setTerminalRendererStatus(terminal, "webgl", "active");
       } catch (err: unknown) {
-        disposeWebgl();
+        disposeWebgl("unavailable");
         console.warn("[terminal] webgl unavailable:", err instanceof Error ? err.message : String(err));
       }
     });
