@@ -114,6 +114,8 @@ export interface SidebarInlineCreateSpec {
   place: InlineCreatePlace;
   modes: InlineCreateModes;
   initialMode: InlineCreateModeId;
+  /** Focus target for an editor opened outside the tree. */
+  restoreFocus?: () => void;
   /** The computer the hint names; defaults to the place's computer id. */
   computerLabel?: string;
 }
@@ -248,6 +250,10 @@ export function SidebarTree({ rows: sourceRows, compact, selectedKey, label = "C
     const fromPlus = anchorKey !== null && plusKey.current === anchorKey;
     plusKey.current = null;
     onInlineCreateClose?.(result);
+    if (inlineCreate?.restoreFocus) {
+      if (!result) requestAnimationFrame(inlineCreate.restoreFocus);
+      return;
+    }
     if (!anchorKey) return;
     requestAnimationFrame(() => {
       const row = document.getElementById(`st-row-${anchorKey}`);

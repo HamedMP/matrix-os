@@ -36,6 +36,7 @@ export interface StudioSidebarProps extends Omit<SidebarTreeProps, "rows"> {
   onNew?: () => void;
   /** The Chats header's "+" (Figma 3b.2); without it the header offers only Filter. */
   onNewChat?: () => void;
+  onNewSpace?: GroupBySwitcherProps["onNewSpace"];
   /** Rendered between the bottom pane header and the tree (setup checklist, banners). */
   notice?: ReactNode;
   /**
@@ -81,7 +82,7 @@ type OptionAProps = Omit<StudioSidebarProps, "groupBy"> & {
 
 /** Sidebar slice 1b/3: search, Inbox, the lens switch, then one list of zones (and the Archive row via `tree`). */
 function GroupedSidebar(props: OptionAProps) {
-  const { rows, signedIn, search, onSearch, onSignIn, onNew, notice, groupBy, groupByOptions, onGroupByChange, thenBy, onThenByChange, inlineCreate, inbox,
+  const { rows, signedIn, search, onSearch, onSignIn, onNew, notice, groupBy, groupByOptions, onGroupByChange, thenBy, onThenByChange, inlineCreate, inbox, onNewSpace,
     split: _split, onSplitChange: _onSplitChange, onAddComputer, onSelect, computers, selection, identities,
     onUseThisMac: _onUseThisMac, onNewChat: _onNewChat, ...tree } = props;
   const onNewInComputer = tree.onNewInComputer ?? (onNew ? () => onNew() : undefined);
@@ -96,7 +97,7 @@ function GroupedSidebar(props: OptionAProps) {
           <ComputersList computers={computers} identities={identities} selection={selection} onSelect={onSelect} />
         </div>
       ) : null}
-      <GroupBySwitcher value={groupBy} onChange={onGroupByChange} groupByOptions={groupByOptions} thenBy={thenBy} onThenByChange={onThenByChange} />
+      <GroupBySwitcher value={groupBy} onChange={onGroupByChange} groupByOptions={groupByOptions} thenBy={thenBy} onThenByChange={onThenByChange} onNewSpace={onNewSpace} />
       <div className="st-sidebar-bottom">
         {notice}
         <SidebarTree rows={rows} {...tree} compact={compact} label="Sessions" onNewInComputer={onNewInComputer} inlineCreate={inlineSpec(computers, inlineCreate)} />
@@ -222,7 +223,7 @@ function PaneDivider({ container, split, onPreview, onCommit }: { container: Ref
  */
 export function StudioSidebar(props: StudioSidebarProps) {
   // The Archive row belongs to the lens list (GroupedSidebar); the older two-pane layout has no Live to end.
-  const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, onNewChat, notice, inlineCreate, inbox,
+  const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, onNewChat, notice, inlineCreate, inbox, onNewSpace: _onNewSpace,
     archivedCount: _archivedCount, onOpenArchive: _onOpenArchive, ...tree } = props;
   const container = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);

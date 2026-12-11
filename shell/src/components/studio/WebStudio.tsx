@@ -17,8 +17,8 @@ import {
   ComputerIdentityEditor, useComputerIdentitySync, type ComputerIdentityClient,
   masterChatTabViews, withoutMasterChats,
   useSidebarCollapsed,
-  scopeNewMenu,
-  useSidebarThenBy, terminalFolderNow, withEventFolders, type InlineCreateModeId, type InlineCreatePlace,
+  createStudioSpaceInlineMode, createStudioSpacePageInlineActions, openStudioSpacePage, scopeNewMenu,
+  useSidebarThenBy, terminalFolderNow, withEventFolders, type InlineCreateMode, type InlineCreateModeId, type InlineCreatePlace,
   buildInboxModel, openStudioInbox, STUDIO_INBOX_PATH, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
   useStudioAttention, type AttentionNotify, type AttentionSdkClient,
   openFolderPage, scopePageToken, sidebarSelectedFolderKey, STUDIO_COMPUTER_PAGE_PATH, studioScopeOpener, StudioScopePageContext, type StudioScopePageHost,
@@ -26,7 +26,7 @@ import {
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
   useSidebarPrFacts, useStudioSpaceMemberships,
 } from "@matrix-os/ui/studio";
-import { StudioComputerIdSchema, type ClientViewMode } from "@matrix-os/contracts/studio";
+import { StudioComputerIdSchema, isHomeRelativeFolderPath, type ClientViewMode, type StudioSpace } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { useWebFirstRun, useWebPaneSnapshots, useWebStudioShell } from "@/lib/studio-host-stores";
@@ -60,7 +60,7 @@ import { COMPUTE_NODES_FLAG, useComputeNodeComputers } from "@matrix-os/ui/compu
 import { useShellFlagLookup } from "./use-shell-studio-flags";
 import { useStudioBrowserRuns } from "@matrix-os/ui/browser-runs";
 import { getShellMatrixClient } from "@/lib/matrix-client";
-import { webInlineCreateModes } from "./web-inline-create-modes";
+import { createWebSpaceFolderAction, webInlineCreateModes } from "./web-inline-create-modes";
 import { openWebStudioAgentRow } from "./web-studio-agent-row";
 import { useWebAccountComputers } from "./use-web-account-computers";
 import { webInboxTerminalOps } from "./web-inbox-terminal-ops";
@@ -78,7 +78,7 @@ import { webStudioTerminalKey } from "./web-studio-terminal-keys";
 import { setWebTerminalRowMenuState, WEB_TERMINAL_RENAME_EVENT } from "./web-terminal-row-menu";
 import { useWebStudioChatRowMenu } from "./web-chat-row-menu";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
-import { gatewayTerminalPresence, hostedSidebarProjection, sidebarStudioSpaceFacts, studioScopeToken, withSidebarOwnerSpaces } from "@matrix-os/ui/studio/model";
+import { gatewayTerminalPresence, hostedSidebarProjection, sidebarStudioSpaceFacts, studioScopeToken, withSidebarOwnerSpaces, type SidebarOwnerSpaces } from "@matrix-os/ui/studio/model";
 import { webTerminalPaneName, webTerminalTitleOf } from "./web-studio-terminals";
 import { toast } from "sonner";
 import { useWebRowTerminalChooser, useWebTerminalChooser } from "./use-web-terminal-chooser";
@@ -152,7 +152,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   useWebChecklistObservation(connected, windows);
   // Figma 3b.13: the sidebar lists this computer's real terminal tabs, grouped by project (as Electron does).
   const terminalBinding = useWebTerminalBinding();
-  const { spacesController, spacesSnapshot, spaceAuthorityKey } = useWebStudioSpaces(startup.cacheScope?.userId, startup.sessionId);
+  const spaceOwnerId = startup.cacheScope?.userId;
+  const { spacesController, spacesSnapshot, spaceAuthorityKey } = useWebStudioSpaces(spaceOwnerId, startup.sessionId);
   const bindingRequired = useWebTerminalBindingRequired();
   const terminals = useWebStudioTerminals(terminalBinding, bindingRequired);
   const eventTabs = useWebTerminalEvents(terminalBinding, bindingRequired);
@@ -245,7 +246,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const baseSidebarSources = useMemo(() => ({
     computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now(),
   }), [sidebarComputers, chats, sidebarAgents]);
-  const ownerSpaces = useMemo(() => ({
+  const ownerSpaces = useMemo<SidebarOwnerSpaces>(() => ({
     spaces: spacesSnapshot.spaces,
     computers: terminalBinding ? { [COMPUTER_ID]: { kind: "runtime" as const, runtimeSlot: terminalBinding.target.runtimeSlot } } : {},
   }), [spacesSnapshot.spaces, terminalBinding]);
@@ -609,7 +610,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   };
   // Slice 1d (Figma 99.2; Hamed 14:4x: projects are folders): New folder and Open folder… › From a Git URL open the
   // sidebar's inline create row at the place whose "+" was used (the tab-strip New… uses this computer's home).
-  const [inlineCreate, setInlineCreate] = useState<{ place: InlineCreatePlace; initialMode: InlineCreateModeId } | null>(null);
+  const [inlineCreate, setInlineCreate] = useState<{
+    place: InlineCreatePlace; initialMode: InlineCreateModeId; spaceMode?: InlineCreateMode;
+    spaceAuthority?: string; restoreFocus?: () => void;
+  } | null>(null);
   const inlineModes = useMemo(() => webInlineCreateModes(COMPUTER_ID, COMPUTER_LABEL), []);
   // Figma 99.1 folder page (fid-team): this computer's folder metadata, WS-9's Files tab, live terminals and actions.
   const folderHost = useMemo(() => createWebFolderPageHost({
@@ -623,6 +627,17 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // ENG-767: a project or folder group header's folder, for its row menu's Share… (both flags; never home).
   const rowFolderFor = useCallback((scope: SidebarScope) => studioScopeFolderTarget(scope, placedSources), [placedSources]);
   const shareFolder = useMemo(() => studioFolderShareOpener(shellFlagLookup), [shellFlagLookup]);
+  const openCreatedSpace = useCallback((space: StudioSpace) => {
+    openStudioSpacePage({ spaceId: `user:${space.id}`, computerId: COMPUTER_ID, title: space.name });
+  }, []);
+  const spacesReady = !!spaceAuthorityKey && spacesSnapshot.status === "ready";
+  const createActionsForSpace = useMemo(() => spacesReady && spaceAuthorityKey ? createStudioSpacePageInlineActions({
+    controller: spacesController, authorityKey: spaceAuthorityKey,
+    folderAction: (folder, isScopeCurrent) => createWebSpaceFolderAction(folder, {
+      binding: terminalBinding, ownerId: spaceOwnerId, computerId: COMPUTER_ID, computerLabel: COMPUTER_LABEL,
+    }, isScopeCurrent),
+    onCreated: openCreatedSpace,
+  }) : undefined, [spacesController, spacesReady, spaceAuthorityKey, terminalBinding, spaceOwnerId, openCreatedSpace]);
   const scopeHost = useMemo<StudioScopePageHost>(() => ({
     // ui-review P2: until the first list answer, a missing space/computer is "loading", not "gone".
     ready: terminals.loaded,
@@ -637,12 +652,34 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       else newTerminal();
     },
     openScope: scopeOpener.open,
+    createActionsForSpace,
     // Page rows offer the Inbox's row actions (Approve, Open logs, Restart, Reply, Open PR) from the same adapters.
     rowActions: inboxHost,
-  }), [terminals.loaded, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, shellFlagLookup, rowFolderFor, shareFolder, folderHost, newTerminal, scopeOpener, inboxHost]);
+  }), [terminals.loaded, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, shellFlagLookup, rowFolderFor, shareFolder, folderHost, newTerminal, scopeOpener, inboxHost, createActionsForSpace]);
   const openInline = (computerId: string, initialMode: InlineCreateModeId, project?: { id: string }) => {
     const folder = project ? sidebarComputers.find((entry) => entry.id === computerId)?.projects.find((entry) => entry.id === project.id)?.folder : null;
     setInlineCreate({ place: { computerId, parentFolder: folder ?? "" }, initialMode });
+  };
+  const openInlineSpace = (options?: { computerId?: string; project?: { id: string }; restoreFocus?: () => void }) => {
+    if (!spacesReady || !spaceAuthorityKey) return;
+    const scoped = options?.computerId;
+    const computer = scoped ? ownerSpaces.computers[scoped] : undefined;
+    if (scoped && !computer) return;
+    const folder = options?.project ? sidebarComputers.find((entry) => entry.id === scoped)?.projects.find((project) => project.id === options.project?.id)?.folder : undefined;
+    if (options?.project && (folder == null || !isHomeRelativeFolderPath(folder))) return;
+    const spaceMode = createStudioSpaceInlineMode({
+      controller: spacesController,
+      scope: computer ? {
+        placement: { kind: "computer", computer },
+        ...(folder != null && isHomeRelativeFolderPath(folder) ? { linkedProject: { folder: { computer, path: folder } } } : {}),
+      } : undefined,
+      isScopeCurrent: scoped ? () => !!terminalBinding && !terminalBinding.signal.aborted && getGatewayUrl() === terminalBinding.documentGatewayUrl : undefined,
+      onCreated: openCreatedSpace,
+    });
+    setInlineCreate({
+      place: { computerId: scoped ?? COMPUTER_ID, parentFolder: folder ?? "" }, initialMode: "space",
+      spaceMode, spaceAuthority: spaceAuthorityKey, restoreFocus: options?.restoreFocus,
+    });
   };
   // Figma L7.1. Web binds ⌥⇧N/⌥⇧T (the browser keeps ⌘N/⌘T). No "Choose a folder…": Web has no folder picker yet.
   // Figma 25.1 (t1jb): New… › New terminal opens the chooser for this document's computer.
@@ -651,6 +688,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const rowTerminalChooser = useWebRowTerminalChooser({ onManage: openMatrixModelSettings, thisComputerId: COMPUTER_ID });
   const newMenu = useNewMenuSections({
     isFlagOn: shellFlagLookup, newChat: { run: newChat, shortcut: "Alt+Shift+N" }, newTerminal: { run: newTerminal, shortcut: "Alt+Shift+T", chooser: terminalChooser },
+    newSpace: spacesReady ? { run: () => openInlineSpace() } : undefined,
     newFolder: { run: () => openInline(COMPUTER_ID, "folder") }, openFolder: { fromGitUrl: { run: () => openInline(COMPUTER_ID, "git-url") } },
   });
   const agentEnabled = useShellMatrixAgentEnabled();
@@ -762,17 +800,22 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             thenBy={sidebarThenBy} onThenByChange={setSidebarThenBy}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })}
             onOpen={openRow} onToggle={toggleCollapsed} onNew={newTerminal} onNewChat={newChat}
+            onNewSpace={spacesReady ? (restoreFocus) => openInlineSpace({ restoreFocus }) : undefined}
             // Hamed 2026-12-10: rename a terminal inline in the sidebar; the same server rename as the pane header.
             onRenameSession={(row, name) => paneChrome.rename?.(row.session.id, name)}
             onRenameComputer={(computerId, name) => { void renameComputerFromSidebar(computerId, name, { notify: (message) => toast.error(message), defaultLabel: sidebarSources.computers.find((computer) => computer.id === computerId)?.defaultLabel }); }}
             computerNameChips={(computerId) => sidebarComputerNameChips(sidebarSources.computers, computerId, computerNameTheme)}
-            newMenuFor={(computerId, project) => scopeNewMenu(newMenu, {
+            newMenuFor={(computerId, project) => scopeNewMenu(newMenu.map((section) => ({
+              ...section, items: section.items.filter((item) => item.id !== "new-space" || !!ownerSpaces.computers[computerId]),
+            })), {
+              "new-space": () => openInlineSpace({ computerId, project }),
               "new-folder": () => openInline(computerId, "folder", project),
               "open-folder-git-url": () => openInline(computerId, "git-url", project),
               ...(project ? { "new-terminal": () => newTerminalInProject(project) } : {}),
             })}
             terminalChooserFor={rowTerminalChooser}
-            inlineCreate={inlineCreate ? { ...inlineCreate, modes: inlineModes } : null}
+            inlineCreate={inlineCreate && (!inlineCreate.spaceMode || (spacesReady && inlineCreate.spaceAuthority === spaceAuthorityKey))
+              ? { ...inlineCreate, modes: inlineCreate.spaceMode ? [inlineCreate.spaceMode] : inlineModes } : null}
             // The new folder or terminal shows up through the normal refresh.
             onInlineCreateClose={(result) => { setInlineCreate(null); if (result) refreshTerminals(); }}
             onAddComputer={() => open("Computers", "__computers__")}
