@@ -5,7 +5,7 @@ import { ShortcutOverridesSchema } from "@matrix-os/contracts/keyboard-shortcuts
 // schema-validated keys, bounded panel-layout retention.
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod/v4";
 import { FirstRunStateV1Schema, StudioShellPrefsV1Schema } from "@matrix-os/contracts/studio";
 import { FONT_OPTIONS, MONO_FONT_OPTIONS } from "@matrix-os/brand/themes";
@@ -118,6 +118,7 @@ const KEY_SCHEMAS = {
   desktopUpdateRelease: DesktopUpdateReleaseSchema,
   keyboardShortcuts: ShortcutOverridesSchema,
   notificationDeviceId: z.uuid(),
+  studioDeviceId: z.uuid(),
 } as const;
 
 export type LocalStoreKey = keyof typeof KEY_SCHEMAS;
@@ -139,6 +140,7 @@ export interface LocalStore {
   /** Saves (or, with null, forgets) one installed app's window state; the oldest beyond the cap are dropped. */
   setInstalledAppWindowBounds(installId: string, bounds: LocalStoreValue<"windowBounds"> | null): Promise<void>;
   acknowledgeDesktopUpdateRelease(version: string): Promise<boolean>;
+  getStudioDeviceId(legacyDeviceId?: string): Promise<string>;
 }
 
 export function createLocalStore(options: LocalStoreOptions): LocalStore {
@@ -202,6 +204,18 @@ export function createLocalStore(options: LocalStoreOptions): LocalStore {
   }
 
   return {
+    async getStudioDeviceId(legacyDeviceId) {
+      const current = KEY_SCHEMAS.studioDeviceId.safeParse((await readState()).studioDeviceId);
+      if (current.success) return current.data;
+      const fallback = KEY_SCHEMAS.studioDeviceId.safeParse(legacyDeviceId);
+      let id: string | undefined;
+      await enqueue((state) => {
+        const saved = KEY_SCHEMAS.studioDeviceId.safeParse(state.studioDeviceId);
+        id = saved.success ? saved.data : fallback.success ? fallback.data : randomUUID();
+        state.studioDeviceId = id;
+      });
+      return KEY_SCHEMAS.studioDeviceId.parse(id);
+    },
     async get(key) {
       const state = await readState();
       const result = KEY_SCHEMAS[key].safeParse(state[key]);

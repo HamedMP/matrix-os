@@ -21,6 +21,7 @@ import {
   studioTabPanel, useStudioPaneFocus,
 } from "@matrix-os/ui/studio";
 import { invoke } from "../../lib/operator";
+import { useStudioDeviceId } from "./use-studio-device-id";
 import { desktopInlineCreateModes } from "./desktop-inline-create-modes";
 import { desktopAccountComputers } from "./desktop-account-computers";
 import { desktopInboxTerminalOps } from "./desktop-inbox-terminal-ops";
@@ -126,24 +127,6 @@ const desktopIdentityClient = (): ComputerIdentityClient | null => {
   const api = useConnection.getState().api;
   return api ? matrixClientFor(api) as unknown as ComputerIdentityClient : null;
 };
-
-const DEVICE_KEY_STORAGE = "matrix.studio.deviceKey";
-/**
- * This computer's identity key on this install (`device:<uuid>`), so each Mac or PC keeps its own icon and color. Kept in
- * renderer storage; if storage is cleared or unavailable, This computer shows its default and is not editable.
- */
-function desktopDeviceKey(): string | undefined {
-  try {
-    const saved = window.localStorage.getItem(DEVICE_KEY_STORAGE);
-    if (saved && /^device:[a-z0-9][a-z0-9-]{7,63}$/.test(saved)) return saved;
-    const created = `device:${crypto.randomUUID()}`;
-    window.localStorage.setItem(DEVICE_KEY_STORAGE, created);
-    return created;
-  } catch (error: unknown) {
-    console.warn("[studio] device key unavailable", error instanceof Error ? error.name : "UnknownError");
-    return undefined;
-  }
-}
 
 /** R22: the list refreshes on mount, window focus and every 30 s while visible; refresh never flashes loading over shown data. */
 function useFleetRefresh() {
@@ -264,7 +247,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const railPane = useRailPane(isFlagOn);
   // A dev build with no signed-in owner still customizes the rail, for this session only (section 91 on dev).
   const railCustomize = useAccountRailPreferences(useConnection((s) => s.userId), desktopRailClient, { sessionFallback: import.meta.env.DEV });
-  const [deviceKey] = useState(desktopDeviceKey);
+  const deviceId = useStudioDeviceId();
+  const deviceKey = deviceId ? `device:${deviceId}` : undefined;
   useComputerIdentitySync(useConnection((s) => s.userId), desktopIdentityClient, deviceKey);
   // WS-16 growth surfaces bind to the signed-in platform host and the selected computer; a new owner or computer
   // registers them again and remounts the banner outlet, so a previous owner's state or open dialog never carries over.
