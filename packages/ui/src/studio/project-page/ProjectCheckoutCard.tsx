@@ -30,12 +30,13 @@ const DEFAULT_MARKS: Record<"local" | "ssh" | "hosted", ComputerIdentity> = {
 
 function CheckoutFacts({ checkout, open }: { checkout: StudioCheckout; open?: () => void }) {
   const { branch, ahead, behind, status } = checkout.git;
+  const branchLabel = branch ?? (status === "clean" || status === "dirty" ? "Detached HEAD" : null);
   return (
     <div className="st-project-checkout">
       <code className="st-project-checkout-path">{checkout.path}</code>
       <div className="st-project-checkout-git">
-        {status === "clean" || status === "dirty" ? (
-          <span className="st-project-branch"><GitBranch aria-hidden />{branch ?? "Detached HEAD"}</span>
+        {branchLabel !== null ? (
+          <span className="st-project-branch"><GitBranch aria-hidden />{branchLabel}</span>
         ) : null}
         {ahead !== null && behind !== null ? (
           <span className="st-project-divergence" aria-label={`${ahead} ahead, ${behind} behind`}>
