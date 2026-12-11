@@ -1,6 +1,6 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import { access, mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { access, copyFile, mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Kysely } from "kysely";
@@ -24,6 +24,11 @@ import { createProjectManager } from "../../packages/gateway/src/project-manager
 import { createWorkspaceRoutes } from "../../packages/gateway/src/workspace-routes.js";
 import { createTestPGlite } from "../helpers/pglite-test-helper.js";
 import { githubClonePrerequisiteResult } from "../helpers/github-clone-prerequisites.js";
+
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  return { ...actual, execFile: vi.fn(actual.execFile), spawn: vi.fn(actual.spawn) };
+});
 
 const ownerScope = { type: "user", id: "fixture-owner" } as const;
 
@@ -244,7 +249,9 @@ describe("folder-first projects", () => {
     const folder = join(homePath, "work", "sample");
     await promisify(execFile)("/usr/bin/git", ["init", "--quiet", "-b", "qa-topic", folder], { timeout: 5_000 });
     await writeFile(join(folder, "untracked.txt"), "fixture change");
+    const launchesBeforeCatalog = [vi.mocked(execFile).mock.calls.length, vi.mocked(spawn).mock.calls.length];
     const ready = await catalog(here);
+    expect([vi.mocked(execFile).mock.calls.length, vi.mocked(spawn).mock.calls.length]).toEqual(launchesBeforeCatalog);
     expect(ready.status).toBe(200);
     expect(ready.headers.get("cache-control")).toBe("no-store");
     const { project } = await ready.json();
@@ -252,7 +259,7 @@ describe("folder-first projects", () => {
     expect(project).toMatchObject({
       projectId: first.projectId, homeComputerId: null, homeState: "unset",
       checkouts: [{ ...ref, runtimeProjectId: first.projectId, path: "work/sample", git: {
-        branch: "qa-topic", ahead: null, behind: null, status: "dirty",
+        branch: "qa-topic", ahead: null, behind: null, status: "unavailable",
       } }],
       targets: [{ computerId: "computer:laptop", state: { status: "ready", checkouts: [ref] } }],
     });
@@ -268,6 +275,82 @@ describe("folder-first projects", () => {
     expect(replacement.git).toMatchObject({ branch: null, status: "not_git" });
     await mkdir(join(folder, ".git"));
     expect((await catalog(here)).status).toBe(503);
+  });
+
+  it("publishes genuine linked metadata and refuses copied or protected Git locators", async () => {
+    const exec = promisify(execFile);
+    const source = join(homePath, "source");
+    const linked = join(homePath, "linked");
+    const copied = join(homePath, "copied");
+    const protectedRepo = join(homePath, ".ssh", "fixture");
+    const protectedLinked = join(homePath, "protected-linked");
+    const git = (...args: string[]) => exec("/usr/bin/git", args, { timeout: 5_000 });
+    await mkdir(protectedRepo, { recursive: true });
+    for (const repo of [source, protectedRepo]) {
+      await git("init", "--quiet", "-b", "main", repo);
+      await git("-C", repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+        "commit", "--allow-empty", "-qm", "Initial fixture");
+    }
+    await git("-C", source, "worktree", "add", "-qb", "release/next", linked);
+    await git("-C", protectedRepo, "worktree", "add", "-qb", "protected", protectedLinked);
+    await mkdir(copied);
+    await copyFile(join(linked, ".git"), join(copied, ".git"));
+
+    const engine = await createTestPGlite();
+    const db = new Kysely({ dialect: engine.dialect });
+    onTestFinished(() => db.destroy());
+    const manager = createProjectManager({ homePath, runtimeSlot: "laptop", ownerDatabase: () => db });
+    const routes = createWorkspaceRoutes({ homePath, projectManager: manager, folderRuntimeOwnerId: ownerScope.id });
+    const app = new Hono().use("*", (context, next) => {
+      markAuthContextReady(context);
+      setPlatformVerifiedPrincipal(context, ownerScope.id);
+      return next();
+    }).route("/", routes);
+    vi.stubEnv("MATRIX_USER_ID", ownerScope.id);
+    vi.stubEnv("MATRIX_MACHINE_ID", "machine_fixture");
+    vi.stubEnv("MATRIX_RUNTIME_SLOT", "laptop");
+    onTestFinished(() => vi.unstubAllEnvs());
+    const headers = { [CHAT_EXPECTED_TARGET_HEADER]: encodeChatExpectedTargetHeader({
+      ownerId: ownerScope.id, machineId: "machine_fixture", runtimeSlot: "laptop",
+    }) };
+    async function catalogFor(path: string) {
+      const project = await manager.ensureFolderProject({ path, ownerScope });
+      if (!project.ok) throw new Error("Missing registered folder fixture");
+      return () => app.request(`/api/projects/${project.project.id}/studio-checkout`, { headers });
+    }
+    const catalogLinked = await catalogFor("linked");
+    const ready = await catalogLinked();
+    expect(ready.status).toBe(200);
+    expect(ready.headers.get("cache-control")).toBe("no-store");
+    const { project } = await ready.json();
+    expect(project.checkouts[0]).toMatchObject({
+      path: "linked", git: { branch: "release/next", ahead: null, behind: null, status: "unavailable" },
+    });
+    const copiedReply = await (await catalogFor("copied"))();
+    expect(copiedReply.status).toBe(503);
+    expect(copiedReply.headers.get("cache-control")).toBe("no-store");
+    expect((await (await catalogFor("protected-linked"))()).status).toBe(503);
+
+    const gitDir = join(source, ".git", "worktrees", "linked");
+    await writeFile(join(gitDir, "commondir"), `${join(protectedRepo, ".git")}\n`);
+    expect((await catalogLinked()).status).toBe(503);
+    await writeFile(join(gitDir, "commondir"), "../..\n");
+    const getProject = manager.getProject.bind(manager);
+    vi.spyOn(manager, "getProject").mockImplementationOnce(async (...args) => {
+      await writeFile(join(gitDir, "gitdir"), `${join(copied, ".git")}\n`);
+      return getProject(...args);
+    });
+    const retired = await catalogLinked();
+    expect(retired.status).toBe(409);
+    expect(retired.headers.get("cache-control")).toBe("no-store");
+    await writeFile(join(gitDir, "gitdir"), `${join(linked, ".git")}\n`);
+    await writeFile(join(gitDir, "HEAD"), "a".repeat(8192));
+    const unknown = await catalogLinked();
+    expect(unknown.status).toBe(200);
+    expect((await unknown.json()).project.checkouts[0]).toMatchObject({
+      checkoutId: project.checkouts[0].checkoutId,
+      git: { branch: null, ahead: null, behind: null, status: "unavailable" },
+    });
   });
 
   it("binds first Chat, terminal and agent actions to their folder project IDs", async () => {

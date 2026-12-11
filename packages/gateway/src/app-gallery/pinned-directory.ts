@@ -30,6 +30,10 @@ export class PinnedDirectory {
   async identity(): Promise<{ dev: number; ino: number }> {
     const info = await this.handle.stat(); return { dev: info.dev, ino: info.ino };
   }
+  async physicalIdentity(): Promise<string> {
+    const { dev, ino, birthtimeNs } = await this.handle.stat({ bigint: true });
+    return `${dev}:${ino}:${birthtimeNs}`;
+  }
   async isPrivate(): Promise<boolean> {
     const info = await this.handle.stat();
     return info.isDirectory() && (info.mode & 0o077) === 0 && info.uid === process.getuid?.();
