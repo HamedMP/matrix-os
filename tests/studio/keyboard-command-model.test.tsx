@@ -109,3 +109,13 @@ it("shows the configured native chords and omits disabled keys from the sheet", 
     expect(within(next as HTMLElement).getByText("Tab")).toBeVisible();
   } finally { releases.forEach((release) => release()); }
 });
+
+it.each(["web", "electron"] as const)("shows pane keys on %s before a terminal view mounts", (host) => {
+  HTMLDialogElement.prototype.showModal ??= function () { this.open = true; };
+  HTMLDialogElement.prototype.close ??= function () { this.open = false; };
+  render(<ShortcutSheet host={host} open onClose={() => undefined} isFlagOn={() => true} />);
+  const sheet = within(screen.getByRole("dialog", { name: "Keyboard shortcuts" }));
+  for (const title of ["Split right", "Move pane focus", "Rename terminal"]) {
+    expect(sheet.getByText(title, { exact: true })).toBeVisible();
+  }
+});
