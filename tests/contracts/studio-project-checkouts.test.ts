@@ -86,4 +86,25 @@ describe("Studio V1 checkout wire", () => {
     }).success).toBe(true);
     expect(studio.StudioProjectIdSchema.safeParse(largest + "x").success).toBe(false);
   });
+
+  it("matches the resolved checkout to the exact selected computer and its ready Project readback", () => {
+    const snapshot = studio.StudioProjectSchema.parse({
+      projectId, name: "matrix-os", homeComputerId: main, homeState: "ready",
+      checkouts: [mainCheckout, siblingCheckout],
+      targets: [
+        { computerId: main, state: { status: "ready", checkouts: [{ projectId, computerId: main, checkoutId: mainCheckout.checkoutId }] } },
+        { computerId: sibling, state: { status: "ready", checkouts: [{ projectId, computerId: sibling, checkoutId: siblingCheckout.checkoutId }] } },
+      ],
+    });
+    const { git: _git, ...resolved } = siblingCheckout;
+    const match = (project: studio.StudioProject) => studio.matchStudioProjectCheckout(sibling, resolved, project);
+    expect(match(snapshot)).toEqual(siblingCheckout);
+    expect(studio.matchStudioProjectCheckout(main, resolved, snapshot)).toBeNull();
+    expect(match({ ...snapshot, projectId: "proj_other" })).toBeNull();
+    expect(match({ ...snapshot, checkouts: [mainCheckout, { ...siblingCheckout, path: "/home/owner/other" }] })).toBeNull();
+    expect(match({ ...snapshot, targets: [{ computerId: sibling, state: { status: "offline" } }] })).toBeNull();
+    expect(match({ ...snapshot, targets: [{ computerId: sibling, state: { status: "ready", checkouts: [] } }] })).toBeNull();
+    expect(match({ ...snapshot, targets: [...snapshot.targets, snapshot.targets[1]!] })).toBeNull();
+    expect(match({ ...snapshot, checkouts: [...snapshot.checkouts, siblingCheckout] })).toBeNull();
+  });
 });

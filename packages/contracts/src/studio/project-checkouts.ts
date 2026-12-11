@@ -96,6 +96,26 @@ export const StudioProjectSchema = StudioProjectHomeSchema.extend({
 });
 export type StudioProject = z.infer<typeof StudioProjectSchema>;
 
+/** Use the producer's canonical resolve receipt. The host checks its binding lifetime before accepting an open. */
+export function matchStudioProjectCheckout(
+  computerId: StudioComputerId,
+  resolved: StudioResolvedProjectCheckout,
+  project: StudioProject,
+): StudioCheckout | null {
+  if (resolved.computerId !== computerId || project.projectId !== resolved.projectId) return null;
+  const targets = project.targets.filter((target) => target.computerId === computerId);
+  const target = targets[0]?.state;
+  if (targets.length !== 1 || target?.status !== "ready") return null;
+
+  const matches = (ref: StudioCheckoutRef) => ref.projectId === resolved.projectId
+    && ref.checkoutId === resolved.checkoutId && ref.computerId === computerId;
+  if (target.checkouts.filter(matches).length !== 1) return null;
+  const checkouts = project.checkouts.filter(matches);
+  const checkout = checkouts[0];
+  return checkouts.length === 1 && checkout?.path === resolved.path && checkout.runtimeProjectId === resolved.runtimeProjectId
+    ? checkout : null;
+}
+
 export const StudioCloneAttemptSchema = z.strictObject({
   projectId: StudioProjectIdSchema,
   computerId: StudioComputerIdSchema,
