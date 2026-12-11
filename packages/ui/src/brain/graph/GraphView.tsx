@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Maximize2, Plus } from "lucide-react";
 import { brainErrorCopy, type BrainGraph, type BrainGraphNodeType } from "@matrix-os/contracts/brain";
 import { GraphFilters, type GraphFilterState } from "./GraphFilters.js";
@@ -163,6 +163,7 @@ export function GraphView({ loadGraph, currentPath, toolbarActions, onOpenNote }
   const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, scale: 1 });
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const stageSize = useRef({ width: 0, height: 0 });
 
   const load = useGraphLoad(loadGraph, local && currentPath ? currentPath : undefined, filters);
 
@@ -171,12 +172,32 @@ export function GraphView({ loadGraph, currentPath, toolbarActions, onOpenNote }
   const { positions, settled } = useGraphLayout(input);
   const selectedIndex = graph && selected ? graph.nodes.findIndex((node) => node.path === selected) : -1;
 
-  // Centre the layout once per graph.
+  const centerViewport = useCallback(() => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const width = wrap.clientWidth;
+    const height = wrap.clientHeight;
+    stageSize.current = { width, height };
+    setViewport({ x: width / 2, y: height / 2, scale: 1 });
+  }, []);
+
   useEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap || !graph) return;
-    setViewport({ x: wrap.clientWidth / 2, y: wrap.clientHeight / 2, scale: 1 });
-  }, [graph]);
+    centerViewport();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      const { width, height } = stageSize.current;
+      const next = { width: wrap.clientWidth, height: wrap.clientHeight };
+      if (next.width === width && next.height === height) return;
+      stageSize.current = next;
+      // Keep the same world point at the centre, preserving the user's pan and zoom.
+      setViewport((current) => ({ ...current, x: current.x + (next.width - width) / 2, y: current.y + (next.height - height) / 2 }));
+      setHover(null);
+    });
+    observer.observe(wrap);
+    return () => observer.disconnect();
+  }, [centerViewport, graph]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -251,7 +272,7 @@ export function GraphView({ loadGraph, currentPath, toolbarActions, onOpenNote }
         <div className="mxb-graph__zoom">
           <button type="button" aria-label="Zoom in" onClick={() => setViewport((v) => ({ ...v, scale: Math.min(4, v.scale * 1.25) }))}><Plus size={14} aria-hidden="true" /></button>
           <span>{Math.round(viewport.scale * 100)}%</span>
-          <button type="button" aria-label="Fit" onClick={() => { const wrap = wrapRef.current; if (wrap) setViewport({ x: wrap.clientWidth / 2, y: wrap.clientHeight / 2, scale: 1 }); }}><Maximize2 size={12} aria-hidden="true" /></button>
+          <button type="button" aria-label="Fit" onClick={centerViewport}><Maximize2 size={12} aria-hidden="true" /></button>
         </div>
       </div>
     </section>
