@@ -818,11 +818,17 @@ describe("Web Studio", () => {
     useWebStudioShell.setState({ active: true });
     render(<ComputerBindingContext.Provider value={store}><WebViewHost /></ComputerBindingContext.Provider>);
 
-    fireEvent.keyDown(screen.getByTestId("studio-new-menu"), { key: "ArrowDown" });
-    const newTerminal = await screen.findByTestId("studio-new-terminal");
+    const opener = screen.getByTestId("studio-new-menu");
+    fireEvent.keyDown(opener, { key: "ArrowDown" });
+    const portal = await waitFor(() => {
+      const menu = document.getElementById(opener.getAttribute("aria-controls") ?? "");
+      expect(menu).toHaveAttribute("role", "menu");
+      return menu!;
+    });
+    const newTerminal = await within(portal).findByTestId("studio-new-terminal");
     expect(newTerminal).toHaveAttribute("role", "menuitem");
     fireEvent.click(newTerminal);
-    const shell = await screen.findByTestId("studio-terminal-shell");
+    const shell = await within(portal).findByTestId("studio-terminal-shell");
     expect(shell).toHaveAttribute("role", "menuitem");
     fireEvent.click(shell);
 
