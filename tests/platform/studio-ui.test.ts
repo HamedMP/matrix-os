@@ -32,12 +32,12 @@ const repo = (onCommitted?: (owner: string, surface: string, revision: number) =
 describe("studio ui config", () => {
   it("reads defaults at revision 0, then commits patches against the revision", async () => {
     const r = repo();
-    expect(await r.get(alice, "sidebar")).toMatchObject({ revision: 0, groupBy: "space" });
+    expect(await r.get(alice, "sidebar")).toMatchObject({ revision: 0, groupBy: "workspace" });
     const first = await r.patch(alice, "sidebar", { baseRevision: 0, patch: { groupBy: "project" } });
     expect(first).toMatchObject({ status: "committed", config: { revision: 1, groupBy: "project" } });
     expect(await r.patch(alice, "sidebar", { baseRevision: 0, patch: { groupBy: "folder" } })).toEqual({ status: "conflict" });
     expect(await r.get(alice, "sidebar")).toMatchObject({ revision: 1, groupBy: "project" });
-    expect(await r.get(bob, "sidebar")).toMatchObject({ revision: 0, groupBy: "space" });
+    expect(await r.get(bob, "sidebar")).toMatchObject({ revision: 0, groupBy: "workspace" });
   });
 
   it("lets exactly one of two first writers commit, and tells others only after commit", async () => {
@@ -64,7 +64,7 @@ describe("studio ui config", () => {
     await r.patch(alice, "sidebar", { baseRevision: 1, patch: { groupBy: "folder" } });
     expect(await r.undo(alice, "sidebar", { baseRevision: 2 })).toMatchObject({ status: "committed", config: { revision: 3, groupBy: "project" } });
     expect(await r.undo(alice, "sidebar", { baseRevision: 2 })).toEqual({ status: "conflict" });
-    expect(await r.reset(alice, "sidebar", { baseRevision: 3 })).toMatchObject({ status: "committed", config: { revision: 4, groupBy: "space" } });
+    expect(await r.reset(alice, "sidebar", { baseRevision: 3 })).toMatchObject({ status: "committed", config: { revision: 4, groupBy: "workspace" } });
   });
 
   it("keeps at most the history limit per owner and surface", async () => {
@@ -96,7 +96,7 @@ describe("studio.ui operations", () => {
       expect(await patch(owner, { surface: "sidebar", baseRevision: 0, patch: { groupBy: "status" } })).toMatchObject({ ok: true, result: { revision: 1, groupBy: "status" } });
       expect(await patch(owner, { surface: "sidebar", baseRevision: 0, patch: { groupBy: "space" } })).toMatchObject({ ok: false, error: { code: "conflict" } });
       expect(await patch(owner, { surface: "sidebar", baseRevision: 1, patch: { nope: 1 } })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
-      expect(await platformOperationHandlerFor("studio.ui.undo")!(owner, { surface: "sidebar", baseRevision: 1 })).toMatchObject({ ok: true, result: { revision: 2, groupBy: "space" } });
+      expect(await platformOperationHandlerFor("studio.ui.undo")!(owner, { surface: "sidebar", baseRevision: 1 })).toMatchObject({ ok: true, result: { revision: 2, groupBy: "workspace" } });
       expect(await platformOperationHandlerFor("studio.ui.get")!({ clerkUserId: bob } as never, { surface: "sidebar" })).toMatchObject({ ok: true, result: { revision: 0 } });
     } finally {
       clearPlatformOperationHandlers();
