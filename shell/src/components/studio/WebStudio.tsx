@@ -597,7 +597,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const selectedChatKey = activeWindow?.path === "__chat__" && chat?.sessionId ? sidebarChatKey(chat.sessionId) : null;
   const selectedSidebarKey = selectedTerminalKey ?? selectedChatKey ?? sidebarSelectedFolderKey(rows, activeRef, placedSources);
   // Herdr Cmd+] / Cmd+[: next / previous terminal in sidebar order, also while a terminal has focus.
-  useTerminalNavigationKeys(rows, selectedTerminalKey, openRow);
+  useTerminalNavigationKeys(sidebarV1.model.terminalRows, selectedTerminalKey, openRow);
   useNextNeedingYouCommand(rows, selectedTerminalKey, openRow, toast);
   // Slice 1c (Figma 97.9): the Inbox tab reads the sidebar's sources and opens rows like a sidebar click.
   // The filter lists every Matrix computer on the account, not only the ones this sidebar lists.
