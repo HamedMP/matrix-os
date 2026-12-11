@@ -24,6 +24,8 @@ export interface TimeGridProps {
   onOpenEvent(eventId: string, anchor: HTMLElement): void;
   onChangeTime(eventId: string, startMs: number, endMs: number): void;
   onProposal(proposalId: string): void;
+  /** Mark agent proposals whose start has passed as expired (spec 2788 CAL-2, with studio_v2_office). */
+  expireProposals?: boolean;
   onPickDay(dayKey: string): void;
   /** A time the agent answered with that has no proposal block; drawn as a marker. */
   marker?: { id: string; start: IsoInstant; end: IsoInstant } | null;
@@ -206,6 +208,7 @@ export function TimeGrid(props: TimeGridProps) {
                 onEventClick={props.onOpenEvent}
                 onEventKeyDown={onEventKeyDown}
                 onProposal={props.onProposal}
+                expiredBefore={props.expireProposals ? props.now : null}
               />
             ))}
           </div>

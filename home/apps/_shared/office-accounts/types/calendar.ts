@@ -225,6 +225,17 @@ export interface InviteOptions {
   sendInvites: boolean;
 }
 
+export interface CreateEventOptions extends InviteOptions {
+  /**
+   * The proposal this event comes from; absent for an event the owner made by
+   * hand. Creating the same proposal on the same calendar again, from this or
+   * any other window, resolves to the event the first create made and tells
+   * nobody a second time. If that event was deleted since, it rejects with
+   * `not_supported` rather than adding it again.
+   */
+  proposalId?: string;
+}
+
 export interface RespondOptions {
   comment?: string;
   /** Tell the organiser. Defaults to true. */
@@ -240,7 +251,7 @@ export interface CalendarProvider {
   listCalendars(): Promise<CalendarInfo[]>;
   /** Occurrences of recurring events are returned as separate events, ordered by start. */
   listEvents(request: ListEventsRequest): Promise<CalendarEvent[]>;
-  createEvent(draft: EventDraft, options: InviteOptions): Promise<CalendarEvent>;
+  createEvent(draft: EventDraft, options: CreateEventOptions): Promise<CalendarEvent>;
   /**
    * An occurrence id changes that occurrence; a `seriesId` changes the whole
    * series. A repeat rule is set on a series or a single event, never on one

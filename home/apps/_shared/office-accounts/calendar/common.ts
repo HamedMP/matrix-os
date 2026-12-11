@@ -276,7 +276,22 @@ export function instantWithOffset(value: unknown): IsoInstant | undefined {
  * give different ids.
  */
 export function meetingRequestId(salt: string, value: unknown): string {
-  const text = `${salt}\u0000${JSON.stringify(value)}`;
+  return `mx-${hash64(`${salt}\u0000${JSON.stringify(value)}`)}`;
+}
+
+/**
+ * The event id a proposal's create asks for: the same in every window for one
+ * proposal and calendar, so the provider refuses a second create instead of
+ * adding the event (and inviting its guests) twice. Hex, which is inside the
+ * base32hex alphabet Google requires of a caller-chosen id.
+ */
+export function proposalEventId(proposalId: string, calendarId: string): string {
+  const text = JSON.stringify([proposalId, calendarId]);
+  return `mp${hash64(`1\u0000${text}`)}${hash64(`2\u0000${text}`)}`;
+}
+
+/** 16 hex characters. Not a cryptographic hash: it only has to keep an owner's own ids apart. */
+function hash64(text: string): string {
   let a = 0x811c9dc5;
   let b = 0x01000193 ^ text.length;
   for (let index = 0; index < text.length; index++) {
@@ -285,7 +300,7 @@ export function meetingRequestId(salt: string, value: unknown): string {
     b = Math.imul(b ^ code, 0x5bd1e995) >>> 0;
     b ^= b >>> 15;
   }
-  return `mx-${a.toString(16).padStart(8, "0")}${(b >>> 0).toString(16).padStart(8, "0")}`;
+  return `${a.toString(16).padStart(8, "0")}${(b >>> 0).toString(16).padStart(8, "0")}`;
 }
 
 /** A per-provider random salt for meeting request ids. */

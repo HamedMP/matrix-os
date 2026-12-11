@@ -6,6 +6,7 @@ import {
   htmlToText,
   ianaZone,
   listCalendarAccounts,
+  MAX_CALENDAR_ACCOUNTS,
   mergeBusyIntervals,
 } from "../../../../home/apps/_shared/office-accounts/calendar/index";
 import { calendarAccountId } from "../../../../home/apps/_shared/office-accounts/types/calendar";
@@ -122,6 +123,18 @@ describe("connected calendar accounts", () => {
     } finally {
       globals.MatrixOS = before;
     }
+  });
+
+  // Fault (Codex r8 P1 4): discovery cut 21 accounts to 20 before the store could see the overflow,
+  // so Today offered free time over the omitted account's meetings.
+  it("reports one account past the limit so the store knows some were not read", async () => {
+    const bridge = new AccountsBridge();
+    bridge.rows = Array.from({ length: MAX_CALENDAR_ACCOUNTS + 3 }, (_, index) => (
+      { service: "google_calendar", account_label: `A${index}`, account_email: `a${index}@example.com`, status: "active" }
+    ));
+    const accounts = await listCalendarAccounts(bridge);
+    expect(accounts).toHaveLength(MAX_CALENDAR_ACCOUNTS + 1);
+    expect(bridge.calls).toEqual([]);
   });
 
   it("ignores a connected calendar service that has no adapter, so the owner is asked to connect one", async () => {

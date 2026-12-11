@@ -10,6 +10,7 @@ import type {
   CalendarEvent,
   CalendarInfo,
   CalendarProvider,
+  CreateEventOptions,
   EventChanges,
   EventDraft,
   EventDraftAttendee,
@@ -30,6 +31,7 @@ import {
   meetingRequestId,
   normalizeAttendees,
   notSupported,
+  proposalEventId,
   randomSalt,
   requireAttendees,
   requireDraft,
@@ -60,6 +62,15 @@ const MAX_LOCATION = 1024;
 const MAX_DESCRIPTION = 8192;
 const MAX_COMMENT = 1024;
 const SERVICE = CALENDAR_SERVICE_IDS.google;
+/** The gateway's bound on the proposal id it stores with the event. */
+const PROPOSAL_TAG = /^[^\x00-\x1f\x7f]{1,256}$/;
+/**
+ * What a refused or lost create of a proposal can arrive as. Google answers a
+ * second insert of the same id with 409, which the gateway reports as a plain
+ * failure; a lost reply looks the same. The other codes (not connected, rate
+ * limited, not allowed) mean the request never reached the calendar.
+ */
+const MAYBE_CREATED: readonly string[] = ["failed", "conflict", "multiple_accounts"];
 const CHANGE_KEYS = ["title", "start", "end", "allDay", "timeZone", "location", "descriptionText", "recurrence", "reminders"] as const;
 
 function nextPageToken(reply: JsonRecord): string | undefined {
@@ -232,11 +243,37 @@ export function createGoogleCalendarProvider(options: CalendarProviderOptions): 
     return people;
   }
 
-  async function createEvent(draft: EventDraft, invite: InviteOptions): Promise<CalendarEvent> {
+  /**
+   * The event an earlier create of this proposal made, read by the id every
+   * such create asks for. A read sends nothing to the guests. `failure` is
+   * thrown again when no such event can be read.
+   */
+  async function createdEarlier(calendarId: string, providerEventId: string, failure: ProviderError, fallbackZone: string | undefined): Promise<CalendarEvent> {
+    let reply: JsonRecord;
+    try {
+      reply = requireRecord(await caller.call("get_event", { calendarId, eventId: providerEventId }), service, "get_event");
+    } catch (error: unknown) {
+      // The caller logged the read's own code; the owner is told why the create failed.
+      if (error instanceof ProviderError) throw failure;
+      throw error;
+    }
+    if (reply.id !== providerEventId) throw failure;
+    if (reply.status === "cancelled") throw notSupported("This proposal was already added, and its event was deleted since.");
+    const entry = normalizeGoogleEvent(reply, calendarId, owner(), fallbackZone);
+    if (!entry) throw failure;
+    return remember(entry);
+  }
+
+  async function createEvent(draft: EventDraft, invite: CreateEventOptions): Promise<CalendarEvent> {
     requireDraft(draft);
+    const proposalId = invite.proposalId || undefined;
+    const id = proposalId === undefined ? undefined : proposalEventId(proposalId, draft.calendarId);
+    const fallbackZone = draft.allDay ? undefined : draft.timeZone;
     const times: ResolvedTimes = { allDay: draft.allDay, start: draft.start, end: draft.end, timeZone: draft.timeZone };
     const params: JsonRecord = {
       calendarId: draft.calendarId,
+      ...(id !== undefined ? { id } : {}),
+      ...(proposalId !== undefined && PROPOSAL_TAG.test(proposalId) ? { proposalId } : {}),
       summary: requireLength(requireTitle(draft.title), MAX_SUMMARY, "title"),
       ...timeParams(times),
       ...(draft.descriptionText ? { description: requireLength(draft.descriptionText, MAX_DESCRIPTION, "description") } : {}),
@@ -247,8 +284,14 @@ export function createGoogleCalendarProvider(options: CalendarProviderOptions): 
       ...(draft.reminders ? { reminders: reminders(draft.reminders) } : {}),
       sendUpdates: invite.sendInvites ? "all" : "none",
     };
-    const data = await caller.call("create_event_with_attendees", params);
-    return eventFromReply(data, draft.calendarId, draft.allDay ? undefined : draft.timeZone);
+    let data: unknown;
+    try {
+      data = await caller.call("create_event_with_attendees", params);
+    } catch (error: unknown) {
+      if (id === undefined || !(error instanceof ProviderError) || !MAYBE_CREATED.includes(error.code)) throw error;
+      return createdEarlier(draft.calendarId, id, error, fallbackZone);
+    }
+    return eventFromReply(data, draft.calendarId, fallbackZone);
   }
 
   async function updateEvent(eventId: string, changes: EventChanges, invite: InviteOptions): Promise<CalendarEvent> {

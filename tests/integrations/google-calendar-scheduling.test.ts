@@ -309,7 +309,7 @@ describe("Google Calendar scheduling actions", () => {
   it("publishes metadata for every schema key so the app route accepts it", () => {
     const createKeys = ["attendees", "calendarId", "conferenceRequestId", "description", "end", "endDate", "location", "recurrence",
       "reminders", "sendUpdates", "start", "startDate", "summary", "timeZone"];
-    expect(Object.keys(writes.create_event_with_attendees!.params).sort()).toEqual(createKeys);
+    expect(Object.keys(writes.create_event_with_attendees!.params).sort()).toEqual([...createKeys, "id", "proposalId"].sort());
     expect(Object.keys(writes.update_event_details!.params).sort()).toEqual([...createKeys, "etag", "eventId"].sort());
     expect(writes.create_event_with_attendees!.params.sendUpdates).toMatchObject({ type: "string", required: true });
     expect(writes.create_event_with_attendees!.params.attendees!.type).toBe("array");

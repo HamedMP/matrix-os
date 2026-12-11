@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { MAX_FREE_BUSY_ADDRESSES, ProviderError, type EventChanges } from "../../../../home/apps/_shared/office-accounts/types/calendar";
 import { resolvePeople } from "../../../../home/apps/calendar/src/agent/availability";
 import { createMemoryPersistence } from "../../../../home/apps/calendar/src/model/preferences";
+import { MAX_PROPOSALS } from "../../../../home/apps/calendar/src/model/proposals";
 import { createCalendarStore } from "../../../../home/apps/calendar/src/model/store";
 import { PROPOSAL_USED_MESSAGE } from "../../../../home/apps/calendar/src/model/store-schedule";
 import { DEFAULT_WORKING_HOURS } from "../../../../home/apps/calendar/src/model/slots";
@@ -142,6 +143,31 @@ function heldProposals() {
 }
 
 describe("calendar store: a late proposal-table read", () => {
+  it("bounds retry history while keeping a slow decline pending and deduplicated", async () => {
+    const persistence = createMemoryPersistence({ proposals: [ROW] });
+    const held = Promise.withResolvers<void>();
+    const remove = vi.spyOn(persistence, "deleteProposal").mockImplementation(async (id) => {
+      if (id === ROW.id) return held.promise;
+      throw new Error("storage unavailable");
+    });
+    const store = createCalendarStore({ connect: async () => [], persistence, now: () => NOW, log: () => undefined });
+    await store.init();
+    const [slow] = store.getSnapshot().proposals;
+    const declining = store.dismissProposal(slow);
+    for (let index = 0; index <= MAX_PROPOSALS; index++) {
+      const [replacement] = store.receiveProposals([{ ...ROW, id: `replacement-${index}` }]);
+      await store.dismissProposal(replacement);
+    }
+
+    const attempts = store.getSnapshot().proposalDeclines;
+    expect.soft(attempts.filter(({ status }) => status === "failed")).toHaveLength(MAX_PROPOSALS);
+    expect(attempts[0]).toMatchObject({ proposal: slow, status: "saving" });
+    await store.dismissProposal(slow);
+    expect(remove.mock.calls.filter(([id]) => id === ROW.id)).toHaveLength(1);
+    held.resolve();
+    await declining;
+  });
+
   // Outcome: a dismissed agent proposal stays gone even when an older read of the table answers last.
   // Fault: the older read, which still listed the row, puts it back on the grid.
   it("does not put back a proposal dismissed while the read was out", async () => {
