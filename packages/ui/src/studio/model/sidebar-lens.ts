@@ -10,7 +10,7 @@ import {
 import type { SidebarComputerSource, SidebarSources } from "./sidebar-model.js";
 import { sidebarLens } from "./sidebar-config.js";
 import { pushWorkspaces, workspaceLabel, type WorkspaceItem } from "./sidebar-workspace.js";
-import { forestSpaceIds, primarySpaceItems } from "./sidebar-space-trees.js";
+import { forestSpaceIds } from "./sidebar-space-trees.js";
 
 /**
  * Sidebar slice 1b lenses (requests/sidebar-option-a.md "MODEL v2"; Figma 97.2): the Live zone's groups for Group by
@@ -118,12 +118,10 @@ function itemSpaceIds(item: Item): readonly string[] {
 function spaceLens(sources: SidebarSources, live: readonly Item[], allChats: readonly Item[], includeSecondary = false): LensGroups {
   const user = persistedSpaceGroups(sources);
   const ownerIds = new Set(sources.ownerSpaces?.spaces.map(({ id }) => id));
-  const computers = new Map(sources.computers.map((computer) => [computer.id, computer]));
-  const items = primarySpaceItems(live, ownerIds, computers);
   const herdr = new Map<string, { spec: GroupSpec; order: [number, number] }>();
   const projects = new Map<string, GroupSpec>();
   const unsorted = unsortedSpec();
-  unsorted.showEmpty = user.size > 0 && items.some((item) => itemSpaceIds(item).filter((id) => ownerIds.has(id)).length === 1);
+  unsorted.showEmpty = user.size > 0 && live.some((item) => itemSpaceIds(item).filter((id) => ownerIds.has(id)).length === 1);
   sources.computers.forEach((computer) => {
     for (const space of (computer.spaces ?? []).slice(0, 200)) {
       const id = `user:${space.id}`;
@@ -152,7 +150,7 @@ function spaceLens(sources: SidebarSources, live: readonly Item[], allChats: rea
   user.forEach((group, id) => register(id, group));
   projects.forEach((group, id) => register(id, group));
   register("unsorted", unsorted);
-  for (const item of items) {
+  for (const item of live) {
     if (item.kind === "chat") continue;
     const computerIndex = sources.computers.findIndex((computer) => computer.id === item.computer.id);
     const anchor = item.node.anchor;
@@ -274,13 +272,10 @@ export function lensGroups(ctx: Ctx, sources: SidebarSources, live: readonly Ite
   switch (sidebarLens(ctx.config.groupBy)) {
     case "workspace": {
       const spaces = persistedSpaceGroups(sources);
-      const ids = new Set(sources.ownerSpaces?.spaces.map(({ id }) => id));
-      const computers = new Map(sources.computers.map((computer) => [computer.id, computer]));
-      const items = primarySpaceItems(live, ids, computers);
       const assigned = new Set<string>();
       const extraSpaces = new Map<string, number>();
       const unsorted = unsortedSpec();
-      for (const item of items) {
+      for (const item of live) {
         const ids = itemSpaceIds(item).map((id) => `user:${id}`).filter((id) => spaces.has(id));
         if (ids.length === 0) continue;
         place(spaces, ids[0]!, item, true);
@@ -288,7 +283,7 @@ export function lensGroups(ctx: Ctx, sources: SidebarSources, live: readonly Ite
         if (ids.length === 1) unsorted.showEmpty = true;
         if (ids.length > 1) extraSpaces.set(item.key, ids.length - 1);
       }
-      const layout = computerLens(sources, items.filter((item) => !assigned.has(item.key)), allChats.filter((item) => !assigned.has(item.key)), true);
+      const layout = computerLens(sources, live.filter((item) => !assigned.has(item.key)), allChats.filter((item) => !assigned.has(item.key)), true);
       for (const group of spaces.values()) {
         group.shelves = false;
         group.extraSpaces = extraSpaces;

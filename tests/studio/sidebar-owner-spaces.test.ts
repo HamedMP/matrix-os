@@ -68,6 +68,15 @@ describe("Owner space membership", () => {
     expect(child?.depth).toBe(parent!.depth + 1);
     const withoutWorker = buildSpacePageModel(config, view([{ ...input, present: false }, { ...input, item: coordinator }]), `user:${manualId}`)!;
     expect(withoutWorker.rows.filter((row) => row.type === "session").map((row) => row.node?.nodeId)).toEqual(["coordinator"]);
+    const shell = facts.find(({ item }) => item.kind === "terminal" && `${item.workspaceId}:${item.tabId}` === ref("2"))!.item;
+    const agentInSpace = view([input, { ...input, item: shell, present: false }]);
+    const retained = buildSpacePageModel(config, agentInSpace, `user:${manualId}`)!;
+    expect.soft(retained.rows.filter((row) => row.type === "session").map((row) => row.node?.nodeId)).toEqual(["worker"]);
+    const snoozed = view([input, { ...input, item: coordinator }]);
+    snoozed.agents = snoozed.agents?.map((node) => node.nodeId === "coordinator"
+      ? { ...node, lifecycle: { snoozedUntil: new Date(now + 3_600_000).toISOString() } } : node);
+    const afterSnooze = buildSpacePageModel(config, snoozed, `user:${manualId}`)!;
+    expect(afterSnooze.rows.filter((row) => row.type === "session").map((row) => row.node?.nodeId)).toEqual(["worker"]);
   });
 
   it("uses exact launch and manually added identities across computers, with no stale or cwd assignment", () => {

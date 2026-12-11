@@ -1,17 +1,21 @@
 import type { ForestItem } from "./sidebar-forest.js";
 import type { Item } from "./sidebar-items.js";
-import type { SidebarComputerSource } from "./sidebar-model.js";
+import type { SidebarComputerSource, SidebarSources } from "./sidebar-model.js";
 
 type NodeItem = Extract<Item, { kind: "node" }>;
 
 function excludesSpace(node: ForestItem, id: string): boolean {
-  return node.anchor?.spaceExclusions?.includes(id) === true || node.node?.spaceExclusions?.includes(id) === true;
+  const represented = node.kind === "agent" ? node.node : node.anchor;
+  return represented?.spaceExclusions?.includes(id) === true;
 }
 
 export function forestSpaceIds(node: ForestItem): readonly string[] {
   const terminal = node.anchor;
   const assigned = terminal?.spaceIds ?? (terminal?.spaceId ? [terminal.spaceId] : []);
-  return [...new Set([...assigned, ...(node.node?.spaceIds ?? [])])].filter((id) => !excludesSpace(node, id));
+  return [...new Set([
+    ...assigned.filter((id) => !terminal?.spaceExclusions?.includes(id)),
+    ...(node.node?.spaceIds ?? []).filter((id) => !node.node?.spaceExclusions?.includes(id)),
+  ])];
 }
 
 function itemFor(node: ForestItem, root: NodeItem, computers: ReadonlyMap<string, SidebarComputerSource>): NodeItem {
@@ -19,19 +23,24 @@ function itemFor(node: ForestItem, root: NodeItem, computers: ReadonlyMap<string
     updatedAt: node.updatedAt, computer: computers.get(node.computerId) ?? root.computer };
 }
 
-/** Leave children under their real parent until a child has an explicit Space placement of its own. */
-export function primarySpaceItems(items: readonly Item[], ids: ReadonlySet<string>, computers: ReadonlyMap<string, SidebarComputerSource>): readonly Item[] {
+/** Partition before zones or lifecycle hide a parent with independently assigned children. */
+export function primarySpaceItems(sources: SidebarSources, items: readonly Item[], isVisible: (item: Item) => boolean): readonly Item[] {
+  const ids = new Set(sources.ownerSpaces?.spaces.map(({ id }) => id));
   if (!ids.size) return items;
+  const computers = new Map(sources.computers.map((computer) => [computer.id, computer]));
   return items.flatMap<Item>((item) => {
     if (item.kind !== "node") return [item];
     const top = item;
     const detached: NodeItem[] = [];
-    function partition(node: ForestItem, inherited?: string, root = false): ForestItem | null {
-      const ownerSpace = forestSpaceIds(node).find((id) => ids.has(id))
-        ?? (inherited && !excludesSpace(node, inherited) ? inherited : undefined);
-      const children = node.children.flatMap((child) => partition(child, ownerSpace) ?? []);
+    function partition(node: ForestItem, inherited: string | undefined, parentVisible: boolean): ForestItem | null {
+      const assigned = forestSpaceIds(node).find((id) => ids.has(id));
+      const ownerSpace = assigned ?? (inherited && !excludesSpace(node, inherited) ? inherited : undefined);
+      const root = node === top.node;
+      const separate = !root && (ownerSpace !== inherited || (!!assigned && !parentVisible));
+      const visible = (root || separate || parentVisible) && (node.children.length === 0 || isVisible(root ? top : itemFor(node, top, computers)));
+      const children = node.children.flatMap((child) => partition(child, ownerSpace, visible) ?? []);
       const current = children.length === node.children.length && children.every((child, index) => child === node.children[index]) ? node : { ...node, children };
-      if (root || ownerSpace === inherited) return current;
+      if (!separate) return current;
       detached.push(itemFor(current, top, computers));
       return null;
     }
@@ -41,12 +50,16 @@ export function primarySpaceItems(items: readonly Item[], ids: ReadonlySet<strin
 }
 
 /** A Space may show secondary members, including a child whose parent belongs to the same Space. */
-export function scopedSpaceNodes(items: readonly Item[], scopeId: string, ids: ReadonlySet<string>, computers: ReadonlyMap<string, SidebarComputerSource>): NodeItem[] {
+export function scopedSpaceNodes(sources: SidebarSources, items: readonly Item[], scopeId: string, isVisible: (item: Item) => boolean): NodeItem[] {
+  const ids = new Set(sources.ownerSpaces?.spaces.map(({ id }) => id));
+  const computers = new Map(sources.computers.map((computer) => [computer.id, computer]));
   return items.flatMap((item) => {
     if (item.kind !== "node") return [];
+    const top = item;
     function project(node: ForestItem, inherited: boolean): ForestItem[] {
       const own = forestSpaceIds(node).filter((id) => ids.has(id));
-      const here = own.includes(scopeId) || (own.length === 0 && inherited && !excludesSpace(node, scopeId));
+      const member = own.includes(scopeId) || (own.length === 0 && inherited && !excludesSpace(node, scopeId));
+      const here = member && isVisible(itemFor(node, top, computers));
       const children = node.children.flatMap((child) => project(child, here));
       return here ? [{ ...node, children }] : children;
     }

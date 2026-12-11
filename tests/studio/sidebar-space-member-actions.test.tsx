@@ -9,14 +9,16 @@ import { sidebarStudioSpaceFacts, withSidebarOwnerSpaces } from "../../packages/
 
 afterEach(cleanup);
 
-it.each(["menu", "drag", "pending-read"])("keeps an exact terminal membership through %s", async (interaction) => {
+it.each(["menu", "drag", "pending-read", "pinned-parent"])("keeps an exact terminal membership through %s", async (interaction) => {
   const computerId = "computer:main";
   const computer = { kind: "runtime", runtimeSlot: "primary" } as const;
   const id = "4844a161-accc-4fb9-86fd-cc1029af3d9d";
   const workspaceId = `tws_${"1".repeat(32)}`;
   const tabId = `tt_${"2".repeat(32)}`;
   const incarnation = `ti_${"3".repeat(32)}`;
-  const item = { kind: "terminal", computer, workspaceId, tabId, incarnation };
+  const pinnedParent = interaction === "pinned-parent";
+  const item = pinnedParent ? { kind: "agent", computer, nodeId: "worker" } : { kind: "terminal", computer, workspaceId, tabId, incarnation };
+  const parentRef = `${workspaceId}:tt_${"5".repeat(32)}`;
   let space: StudioSpace = {
     id, revision: 1, name: "Release queue", color: null, placement: { kind: "all" }, pinned: false, linkedProject: null,
     source: { kind: "created" }, updatedAt: new Date().toISOString(),
@@ -28,8 +30,14 @@ it.each(["menu", "drag", "pending-read"])("keeps an exact terminal membership th
       terminals: [
         { id: `${workspaceId}:${tabId}`, incarnation, title: "Test shell", workspaceTab: { tabName: "Test shell" }, status: "idle" },
         ...(second ? [{ id: `${workspaceId}:tt_${"4".repeat(32)}`, incarnation, title: "Other shell", status: "idle" as const }] : []),
+        ...(pinnedParent ? [{ id: parentRef, incarnation, title: "Coordinator", workspaceTab: { tabName: "Coordinator" }, status: "working" as const }] : []),
       ],
     }], now: Date.now(),
+    ...(pinnedParent ? { agents: [
+      { nodeId: "coordinator", computerId, runtimeSlot: "primary", terminalId: parentRef, incarnation, title: "Coordinator", status: "working" as const, live: true },
+      { nodeId: "worker", computerId, runtimeSlot: "primary", terminalId: `${workspaceId}:${tabId}`, incarnation,
+        parentNodeId: "coordinator", title: "Test shell", status: "idle" as const, live: true },
+    ] } : {}),
   };
   let membership: StudioSpaceSetMembershipInput | undefined;
   const setMembership = vi.fn(async (input: StudioSpaceSetMembershipInput) => {
@@ -52,7 +60,10 @@ it.each(["menu", "drag", "pending-read"])("keeps an exact terminal membership th
     const membershipRead = studio.useStudioSpaceMembershipRead(controller, snapshot, facts);
     const spaces = { spaces: snapshot.spaces, computers };
     const current = withSidebarOwnerSpaces(sources, spaces, facts, membershipRead.memberships);
-    const { rows } = studio.buildSidebarModel({ ...studio.DEFAULT_SIDEBAR_CONFIG, groupBy: second ? "space" : "workspace", thenBy: "none" }, current);
+    const { rows } = studio.buildSidebarModel({
+      ...studio.DEFAULT_SIDEBAR_CONFIG, groupBy: second ? "space" : "workspace", thenBy: "none",
+      ...(pinnedParent ? { pins: [{ kind: "terminal", id: `a:${computerId}:coordinator` }] } : {}),
+    }, current, { collapsed: { "z:pinned": false } });
     const spaceActions = studio.useSidebarSpaceActions(controller, snapshot, facts, membershipRead, reportFailure);
     return <studio.SidebarTree rows={rows} onOpen={vi.fn()} onToggle={vi.fn()} initialHeight={300}
       spaceActions={spaceActions}
@@ -70,7 +81,7 @@ it.each(["menu", "drag", "pending-read"])("keeps an exact terminal membership th
     effectAllowed: "none", dropEffect: "none",
   };
   await waitFor(() => expect(terminal().closest("[draggable=true]")).not.toBeNull());
-  if (interaction === "menu") {
+  if (interaction === "menu" || pinnedParent) {
     fireEvent.contextMenu(terminal());
     const add = await screen.findByRole("menuitem", { name: "Add to space" });
     fireEvent.keyDown(add, { key: "ArrowRight" });
@@ -87,6 +98,13 @@ it.each(["menu", "drag", "pending-read"])("keeps an exact terminal membership th
   }
   await waitFor(() => expect(setMembership).toHaveBeenLastCalledWith({ id, baseRevision: 1, item, present: true }, expect.anything()));
 
+  if (pinnedParent) {
+    const release = screen.getByRole("treeitem", { name: "Release queue" });
+    await waitFor(() => expect(release.parentElement?.nextElementSibling).toContainElement(terminal()));
+    const pinnedHeader = screen.getByRole("treeitem", { name: "Pinned, 1" });
+    expect(pinnedHeader.parentElement?.nextElementSibling).toContainElement(screen.getByRole("treeitem", { name: /^Coordinator/ }));
+    return;
+  }
   await waitFor(() => expect(terminal().closest("[draggable=true]")).not.toBeNull());
   if (interaction === "menu") {
     await act(async () => fireEvent.contextMenu(terminal()));

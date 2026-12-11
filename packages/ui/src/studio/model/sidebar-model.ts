@@ -13,6 +13,7 @@ import {
 import { lensGroups, pushGroup, sidebarFolderLabel } from "./sidebar-lens.js";
 import { projectHomeFolders, sidebarLiveFolder } from "./sidebar-live-folder.js";
 import { workspacePresentation } from "./sidebar-workspace.js";
+import { primarySpaceItems } from "./sidebar-space-trees.js";
 import type { SidebarLifecycleFacts, SidebarPrFact } from "./sidebar-shelves.js";
 
 /**
@@ -320,10 +321,12 @@ export function sidebarItems(config: SidebarModelConfig, sources: SidebarSources
 export function buildSidebarModel(config: SidebarModelConfig, sources: SidebarSources, state: SidebarModelState = {}): SidebarModel {
   const { ctx, nodes, chats } = sidebarItems(config, sources, state);
   const cap = state.cap ?? SIDEBAR_ROW_CAP;
-  const everything = [...nodes, ...chats];
+  const pinned = new Set(sidebarPinnedItemKeys(config));
+  const allItems = [...nodes, ...chats];
+  const everything = config.groupBy === "workspace" || config.groupBy === "space"
+    ? primarySpaceItems(sources, allItems, (item) => !pinned.has(item.key) && !isShelved(ctx, item)) : allItems;
   const byKey = new Map(everything.map((item) => [item.key, item]));
-  const pinKeys = [...new Set(sidebarPinnedItemKeys(config))].filter((key) => byKey.has(key));
-  const pinned = new Set(pinKeys);
+  const pinKeys = [...pinned].filter((key) => byKey.has(key));
   // Archived, snoozed and settled items (visit, idleShelfDays, merged PR) leave Live; idle items stay on their Idle shelf.
   const live = everything.filter((item) => !pinned.has(item.key) && !isStaleChat(ctx, item) && !isShelved(ctx, item));
   const settles = derivedSettles(ctx, everything);
