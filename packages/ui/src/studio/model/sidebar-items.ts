@@ -4,7 +4,7 @@ import type { SidebarModelConfig, SidebarThenBy } from "./sidebar-config.js";
 import type { SidebarChatScope, SidebarRow, SidebarSpanDecoration } from "./session-tree.js";
 import { filterForest, pushForest, type ForestItem, type ForestRowContext } from "./sidebar-forest.js";
 import {
-  attentionStatusOf, lifecycleAttention, SIDEBAR_STATUS_SHELVES, sidebarRollup, sidebarStatusShelf, urgentShelf, type SidebarLifecycleFacts, type SidebarStatusShelf,
+  attentionStatusOf, lifecycleAttention, lifecycleAttentionState, SIDEBAR_STATUS_SHELVES, sidebarRollup, sidebarStatusShelf, urgentShelf, type SidebarLifecycleFacts, type SidebarStatusShelf,
 } from "./sidebar-shelves.js";
 import type { SidebarChatSource, SidebarComputerSource } from "./sidebar-model.js";
 
@@ -153,6 +153,7 @@ export function isShelved(ctx: Ctx, item: Item): boolean {
 
 /** Older keeps idle-settled items available without restoring other attention shelves. */
 export function isHiddenFromSidebar(ctx: Ctx, item: Item): boolean {
+  if (item.status === "done" && itemPr(item)?.state === "merged" && settled(itemShelf(ctx, item))) return true;
   const attention = itemAttention(ctx, item);
   return attention.archived || attention.snoozed || (attention.settled && attention.settledBy !== "idle");
 }
@@ -175,7 +176,7 @@ function itemActivity(item: Item): { latest: number; allKnown: boolean } {
 }
 
 export function sidebarAttentionActivityAt(ctx: Ctx, item: Item): string | null | undefined {
-  const reason = itemLifecycle(item)?.settleReason;
+  const reason = lifecycleAttentionState(itemLifecycle(item))?.settleReason;
   if (ctx.scopePage || (reason && reason !== "idle")) return item.updatedAt;
   const { latest, allKnown } = itemActivity(item);
   return allKnown && Number.isFinite(latest) ? new Date(latest).toISOString() : undefined;

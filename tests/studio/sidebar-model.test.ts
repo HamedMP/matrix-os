@@ -110,6 +110,26 @@ it("keeps quiet trees current when a child is recent or unknown or the shelf age
   expect(currentIds(10)).toEqual(["parent-recent", "recent", "parent-unknown", "unknown-child", "settled"]);
 });
 
+it("keeps a merged PR excluded even when it follows idle settlement at the same activity time", () => {
+  const lifecycle = { settledAt: ago(DAY), settleReason: "idle" as const };
+  const cfg = config({ groupBy: "computer" });
+  const terminal = { id: "quiet", title: "Result", status: "done" as const, updatedAt: ago(8 * DAY), lifecycle };
+  const rows = (patch: Partial<typeof terminal> & { pr?: { state: "merged" } }) => rowsOf(cfg,
+    { now: NOW, computers: [{ ...MAIN, terminals: [{ ...terminal, ...patch }] }] });
+  expect(rows({}).some((row) => row.type === "group" && row.group === "older")).toBe(true);
+  const merged = rows({ pr: { state: "merged" } });
+  expect(merged.some((row) => row.type === "group" && row.group === "older")).toBe(false);
+  expect(merged.some((row) => row.type === "session")).toBe(false);
+});
+
+it("keeps a legacy manual settlement when a quiet child has newer activity", () => {
+  const sources: SidebarSources = { now: NOW, computers: [{ ...MAIN, terminals: [
+    { id: "manually-settled", title: "Settled", status: "done", updatedAt: ago(8 * DAY), lifecycle: { settledAt: ago(2 * DAY) } },
+    { id: "recent-child", title: "Child", status: "done", updatedAt: ago(DAY), parentTerminalId: "manually-settled" },
+  ] }] };
+  expect(rowsOf(config({ groupBy: "computer" }), sources).some((row) => row.type === "session")).toBe(false);
+});
+
 describe("sidebar lenses", () => {
   it("Space keeps project spaces and Unsorted in one list without status subheaders", () => {
     expect(lines(config())).toEqual([
