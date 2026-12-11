@@ -9,6 +9,8 @@ import { ProjectFenceError } from "../../packages/gateway/src/collaboration/proj
 const key = (n: number) => `${ref(n).workspaceId}:${ref(n).tabId}`;
 
 const ref = (n: number) => ({ workspaceId: `tws_${"0".repeat(32)}`, tabId: `tt_${String(n).padStart(32, "0")}` });
+const incarnation = (tabId: string) => tabId.replace(/^tt_/, "ti_");
+const verifiedPane = (pane: ReturnType<typeof ref>) => ({ ...pane, incarnation: incarnation(pane.tabId) });
 const record = (n: number, labels: Record<string, string>, parent?: number) => ({
   ref: ref(n), labels, outliveParent: false, createdAt: "2026-12-08T01:00:00.000Z", ...(parent ? { parent: ref(parent) } : {}),
 });
@@ -34,7 +36,10 @@ function setup(overrides: Partial<TerminalSpawnDeps> = {}, userId = "owner", opt
     statuses: new Map<string, string>(),
   };
   const tabsOf = (workspaceId: string) => [...world.tabs].filter(([tabKey]) => tabKey.startsWith(workspaceId))
-    .map(([tabKey, status]) => ({ id: tabKey.split(":")[1], workspaceId, status, accessScope: "owner" }));
+    .map(([tabKey, status]) => {
+      const id = tabKey.split(":")[1]!;
+      return { id, workspaceId, status, incarnation: incarnation(id), accessScope: "owner" };
+    });
   const deps: TerminalSpawnDeps = {
     workspaces: { list: vi.fn(async () => [
       { id: ref(1).workspaceId, scope: "main", tabs: tabsOf(ref(1).workspaceId) },
@@ -425,8 +430,8 @@ describe("terminal spawn primitives", () => {
 // principals only for their own space".
 describe("terminal spawn primitives: an agent caller stays in its own space", () => {
   /** An agent whose credential the gateway verified as belonging to the terminal `self`. */
-  const agent = (overrides: Partial<TerminalSpawnDeps> = {}, self: { workspaceId: string; tabId: string } = ref(1)) => (
-    setup({ agentTerminal: () => self, ...overrides }, "owner", { source: "configured-container" })
+  const agent = (overrides: Partial<TerminalSpawnDeps> = {}, self = ref(1)) => (
+    setup({ agentTerminal: () => verifiedPane(self), ...overrides }, "owner", { source: "configured-container" })
   );
   const forbidden = async (res: Response) => {
     expect(res.status).toBe(403);
@@ -476,6 +481,16 @@ describe("terminal spawn primitives: an agent caller stays in its own space", ()
     expect(deps.agents.run).not.toHaveBeenCalled();
     expect(deps.verbs.send).not.toHaveBeenCalled();
     expect(deps.waiter.wait).not.toHaveBeenCalled();
+  });
+
+  it("requires a verified physical incarnation for agent spawn and retains ref-only wait and send", async () => {
+    const wait = vi.fn(async () => ({ reason: "stopped", status: "done" }) as never);
+    const { deps, post } = agent({ agentTerminal: () => ref(1), waiter: { wait } });
+
+    await forbidden(await post("spawn", { name: "worker", parent: ref(1) }));
+    expect(deps.agents.run).not.toHaveBeenCalled();
+    expect((await post("wait", { waiter: ref(1), targets: [ref(2)], timeoutMs: 1_000 })).status).toBe(200);
+    expect((await post("send", { text: "hi", to: { ref: ref(2) }, sender: ref(1) })).status).toBe(200);
   });
 
   it("an agent spawn names itself as the running parent and starts the child in its own space", async () => {
@@ -598,7 +613,7 @@ describe("terminal spawn primitives: an agent caller stays in its own space", ()
     });
 
     it("a bearer the gateway ties to a terminal acts in that terminal's space only", async () => {
-      const { deps, post } = setup({ agentTerminal: () => ref(1) }, "owner", {
+      const { deps, post } = setup({ agentTerminal: () => verifiedPane(ref(1)) }, "owner", {
         use: authMiddleware(RUNTIME, { localTerminalAgentToken: () => LOCAL }),
         getPrincipal: (c) => requireRequestPrincipal(c, { configuredUserId: "owner", isTrustedSingleUserGateway: true, authEnabled: true }),
         env: { incoming: { socket: { remoteAddress: "127.0.0.1" } } },

@@ -162,13 +162,16 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
    * that terminal as `named` (its parent, waiter or sender) and stays in that terminal's
    * workspace. Null, which every route answers with 403, when no terminal was verified,
    * when `named` is missing or another terminal, or when the terminal is not running.
+   * Spawn also requires the credential to have been bound to that pane's incarnation.
    */
   async function callerSpace(
     c: Context, admitted: { agent: boolean; principal: RequestPrincipal }, named: TerminalRef | undefined,
+    options?: { requireIncarnation: true },
   ): Promise<AgentSpace | null | undefined> {
     if (!admitted.agent) return undefined;
     const self = await deps.agentTerminal?.(c, admitted.principal);
     if (!self || !named || refKey(named) !== refKey(self)) return null;
+    if (options?.requireIncarnation && !self.incarnation) return null;
     const space = agentSpace(await deps.workspaces.list(), self);
     return self.incarnation && space?.incarnation !== self.incarnation ? null : space;
   }
@@ -209,7 +212,7 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
     if (!TerminalLabelsSchema.safeParse(labels).success) return c.json({ error: "invalid_request" }, 400);
     try {
       // An agent's child starts in the agent's own space: its own terminal is the parent.
-      const space = await callerSpace(c, admitted, request.parent);
+      const space = await callerSpace(c, admitted, request.parent, { requireIncarnation: true });
       if (space === null) return c.json({ error: "forbidden" }, 403);
       if (space && request.projectId !== undefined && request.projectId !== space.projectId) return c.json({ error: "forbidden" }, 403);
       const projectId = space ? space.projectId : request.projectId;
