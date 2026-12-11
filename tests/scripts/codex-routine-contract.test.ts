@@ -8,6 +8,7 @@ import { CODEX_VERIFIED_VERSION } from "../../packages/contracts/src/index.js";
 import { verifyCodexProviderContracts } from "../../scripts/lib/codex-provider-contract-check.mjs";
 
 import { codex0172ServerDigests } from "../fixtures/codex-0172/server-protocol-digests.js";
+import { codex0174ServerDigests } from "../fixtures/codex-0174/server-protocol-digests.js";
 
 const execBytes = readFileSync(new URL("../fixtures/codex-0158/exec-events.rs", import.meta.url));
 const historicalServerDigests = {
@@ -72,7 +73,7 @@ const mutations = [
 const routineFixtures: Record<string, string> = {
   "0.166.0": "0166", "0.167.0": "0167", "0.167.1": "0167", "0.167.2": "0167",
   "0.169.0": "0169", "0.169.1": "0169", "0.170.0": "0170", "0.171.0": "0171", "0.172.0": "0172",
-  "0.174.0": "0174", "0.175.0": "0175",
+  "0.174.0": "0174", "0.175.0": "0175", "0.177.1": "01771",
 };
 const historicalDigestsByFixture: Record<string, Record<string, string>> = {
   "0166": historicalServerDigests, "0167": historical0167ServerDigests,
@@ -85,7 +86,15 @@ it.each(Object.keys(routineFixtures))("rejects every changed routine payload in 
   const schemaBytes = gunzipSync(readFileSync(new URL(
     `../fixtures/codex-${fixture}/app-server-schema-${fixture}.json.gz`, import.meta.url,
   )));
-  const historical = ["0174", "0175"].includes(fixture) ? {} : { ...codex0172ServerDigests, ...historicalDigestsByFixture[fixture] };
+  let historical: Record<string, string> = {};
+  if (fixture === "0174" || fixture === "0175") {
+    historical = codex0174ServerDigests;
+  } else if (fixture !== "01771") {
+    historical = { ...codex0172ServerDigests, ...historicalDigestsByFixture[fixture] };
+  }
+  const currentExecBytes = fixture === "01771"
+    ? readFileSync(new URL("../fixtures/codex-01771/exec-events.rs", import.meta.url))
+    : execBytes;
   const appServerContract = {
     ...app,
     latestVerifiedVersion: version,
@@ -93,7 +102,7 @@ it.each(Object.keys(routineFixtures))("rejects every changed routine payload in 
   };
   const verify = (bytes: Buffer, contract: typeof appServerContract) => verifyCodexProviderContracts({
     version, execContract: { ...exec, latestVerifiedVersion: version }, appServerContract: contract,
-    execSchemaBytes: execBytes, appServerSchemaBytes: bytes, runtimeTarget: "linux-x64",
+    execSchemaBytes: currentExecBytes, appServerSchemaBytes: bytes, runtimeTarget: "linux-x64",
   });
   expect(() => verify(schemaBytes, appServerContract)).not.toThrow();
   for (const { name, mutate } of mutations) {

@@ -9,7 +9,7 @@ import { gunzipSync } from "node:zlib";
 import { createInterface } from "node:readline";
 
 const requestedQualification = process.env.CODEX_FIXTURE_QUALIFICATION;
-const qualification = ["0172", "0174", "0175"].includes(requestedQualification) ? requestedQualification : "0171";
+const qualification = ["0172", "0174", "0175", "01771"].includes(requestedQualification) ? requestedQualification : "0171";
 const schema = JSON.parse(gunzipSync(readFileSync(new URL(
   `./codex-${qualification}/app-server-schema-${qualification}.json.gz`, import.meta.url,
 ))).toString("utf8"));
@@ -49,19 +49,20 @@ for await (const line of createInterface({ input: process.stdin, crlfDelay: Infi
     const answer = { id: "native-answer-0171", type: "agentMessage", phase: "final_answer", text: "Safe provider answer.",
       moderation: { moderated: true, display: { version: 1, mode: "block", reason: { kind: "cyber", trustedAccess: true } } } };
     const items = [tool, answer];
-    if (qualification === "0174" || qualification === "0175") {
+    if (["0174", "0175", "01771"].includes(qualification)) {
       answer.moderation.promptWellbeingResults = [{ inputItemId: "private-scored-input", labels: ["private-wellbeing-label"], scores: { fixture: 0.5 } }];
       items.push({
         id: "native-image-0174", type: "imageGeneration", status: "completed",
         result: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jT1sAAAAASUVORK5CYII=",
         imageMetadata: { request: "private-image-metadata" },
+        ...(qualification === "01771" ? { inputImages: [{ path: "remote-project/private-image-source.png", sha256: "f".repeat(64) }] } : {}),
       });
     }
     for (const item of items) {
       notify({ method: "item/started", params: { threadId, turnId, item, startedAtMs: 1 } });
       notify({ method: "item/completed", params: { threadId, turnId, item, completedAtMs: 2, ...(item === answer ? { contentTokenCount: 8 } : {}) } });
     }
-    notify({ method: "turn/completed", params: { threadId, turn: { id: turnId, status, items, itemsView: "full", startedAt: null, completedAt: null, durationMs: null,
+    notify({ method: "turn/completed", params: { threadId, turn: { id: turnId, ...(qualification === "01771" ? { clientTurnId: "private-client-turn-id" } : {}), status, items, itemsView: "full", startedAt: null, completedAt: null, durationMs: null,
       error: status === "failed" ? error : null } } });
     process.exit(0);
   } else {

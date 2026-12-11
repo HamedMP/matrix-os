@@ -1,6 +1,7 @@
-// Baseline fields superseded by 0.174.0. Historical verification restores
+// Historical payload fields superseded by later releases. Verification restores
 // these after spreading the latest production contract.
 export const codex0172ServerDigests = {
+  "mcpServer/elicitation/request": "62f54dddd212962a5658c2ffe6009edcbead3a9c6890fd8f2b313a6b155ef2d8",
   "item/started": "1cf755b3b0248c131b3cce5356815d36693f883465cc466732e37545c7176f6d",
   "item/completed": "eb0ef6d56c7b04e2bc7965790427397d7968475fb05dcc5cbd623028f6ab845e",
   "turn/completed": "89bf8943994c4d1313dc0e6d17d4f4c47056257d136d1c3e6ca8bbbc97268276",
