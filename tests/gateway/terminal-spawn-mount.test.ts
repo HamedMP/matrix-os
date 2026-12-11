@@ -38,7 +38,7 @@ it("admits a verified pane only as its own parent through the mounted spawn rout
       terminateTab: vi.fn(),
     };
     const app = new Hono();
-    app.use("*", authMiddleware(ownerToken, { verifyTerminalTabToken: credentials.verify }));
+    app.use("*", authMiddleware(ownerToken, { verifyTerminalTabToken: credentials.verifyBinding }));
     registerShellTerminalRoutes({
       app, homePath, terminalWorkspaceRuntime: runtime as never, terminalRuntimeOwnerIds: [owner],
       terminalAgentServices: {
@@ -60,7 +60,7 @@ it("admits a verified pane only as its own parent through the mounted spawn rout
     const spawn = await post("/api/terminal/spawn", paneToken, { parent });
     expect(spawn.status).toBe(201);
     expect(await spawn.json()).toMatchObject({ ref: child, parent });
-    expect(run).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ parent }));
+    expect(run).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ parent, expectedParentIncarnation: tab.incarnation }));
 
     current = false;
     expect((await post("/api/terminal/spawn", paneToken, { parent })).status).toBe(401);

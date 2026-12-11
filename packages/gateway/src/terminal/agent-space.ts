@@ -18,6 +18,7 @@ export function isOwnerSession(c: Context, principal: RequestPrincipal): boolean
 /** The space an agent caller works in: the workspace of the terminal it runs in. */
 export interface AgentSpace {
   workspaceId: string;
+  incarnation?: string;
   /** The project new terminals in this space belong to; none for the main workspace. */
   projectId?: string;
 }
@@ -28,5 +29,9 @@ export function agentSpace(workspaces: readonly TerminalWorkspace[], self: Termi
   const workspace = workspaces.find((candidate) => candidate.id === self.workspaceId);
   const tab = workspace?.tabs.find((candidate) => candidate.id === self.tabId);
   if (!workspace || !tab || tab.accessScope !== "owner" || tab.status === "exited" || tab.status === "failed") return null;
-  return { workspaceId: workspace.id, ...(workspace.scope === "project" ? { projectId: workspace.projectId } : {}) };
+  return {
+    workspaceId: workspace.id,
+    ...(tab.incarnation ? { incarnation: tab.incarnation } : {}),
+    ...(workspace.scope === "project" ? { projectId: workspace.projectId } : {}),
+  };
 }

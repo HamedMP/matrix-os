@@ -1180,7 +1180,7 @@ export async function createGateway(config: GatewayConfig) {
       resolveMatrixMcpRunContext: matrixMcpCapabilities.resolveRunContext,
       localTerminalAgentToken: () => localTerminalAgentToken?.token,
       readApiPublicKey: publicApiGate.apiPublicKey,
-      verifyTerminalTabToken: terminalTabCredentials.verify,
+      verifyTerminalTabToken: terminalTabCredentials.verifyBinding,
     },
   });
   notificationPresence.registerRoutes(app, upgradeWebSocket);

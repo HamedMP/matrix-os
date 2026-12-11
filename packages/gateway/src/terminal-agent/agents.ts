@@ -66,6 +66,8 @@ export interface TerminalRunInput {
   labels?: Record<string, string>;
   /** Private origin of the admitted terminal spawn route. Agents.spawn already records its own nodes. */
   lineageOrigin?: "user" | "agent";
+  /** Binds a confined spawn to the physical terminal that was admitted. */
+  expectedParentIncarnation?: string;
   /**
    * The id the tab is created under. A caller that derives it from its own request can find
    * the tab again from the moment it exists, with no label or record written yet.
@@ -247,6 +249,10 @@ export function createTerminalAgents(options: {
 
   async function startRegisteredTerminal(input: TerminalRunInput, parent: TerminalRef | undefined, template: Awaited<ReturnType<TerminalTemplates["get"]>>) {
     const workspace = await options.runtime.ensureWorkspace(input.projectId ? { projectId: input.projectId } : {});
+    if (input.expectedParentIncarnation
+      && (!parent || liveLineageEndpoint(parent, await findTab(parent))?.incarnation !== input.expectedParentIncarnation)) {
+      throw new TerminalAgentVerbError("not_found");
+    }
     const command = template ? ["sh", "-lc", template.command] : input.argv;
     const tab = await options.runtime.createTab(workspace.id, {
       ...(input.tabId ? { tabId: input.tabId } : {}),
@@ -291,6 +297,9 @@ export function createTerminalAgents(options: {
         }
       }
       const parentTab = parent ? await findTab(parent) : undefined;
+      if (input.expectedParentIncarnation && parentTab?.incarnation !== input.expectedParentIncarnation) {
+        throw new TerminalAgentVerbError("not_found");
+      }
       const observer = lineageObserver;
       const lineage = input.lineageOrigin && observer && parent && liveLineageEndpoint(parent, parentTab);
       // Build and bound the first message before anything is started: a task that

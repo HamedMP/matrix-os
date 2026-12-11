@@ -20,7 +20,10 @@ export const PARENT = { workspaceId: WORKSPACE, tabId: `tt_${"1".repeat(32)}` };
 const OWNER_TOKEN = "fixture-owner-runtime-bearer";
 const at = "2026-12-11T12:00:00.000Z";
 
-export async function managedLineageFixture(options: { beforeProjection?: () => Promise<void> } = {}) {
+export async function managedLineageFixture(options: {
+  beforeProjection?: () => Promise<void>;
+  afterVerify?: () => Promise<void>;
+} = {}) {
   const homePath = await mkdtemp(join(tmpdir(), "matrix-managed-lineage-"));
   const { db, close } = await createAgentsTestDb();
   vi.stubEnv("MATRIX_USER_ID", OWNER);
@@ -40,7 +43,7 @@ export async function managedLineageFixture(options: { beforeProjection?: () => 
   });
   const runtime = {
     listWorkspaces: async () => [workspace()],
-    ensureWorkspace: async () => workspace(),
+    ensureWorkspace: vi.fn(async () => workspace()),
     listAgentStatuses: async () => tabs.map(({ id }) => ({
       ref: { workspaceId: WORKSPACE, tabId: id }, status: "idle" as const, source: "reporter" as const, reportedAt: at,
     })),
@@ -63,7 +66,13 @@ export async function managedLineageFixture(options: { beforeProjection?: () => 
   let handle: Awaited<ReturnType<typeof startAgentsStudio>> | undefined;
   try {
     const app = new Hono();
-    app.use("*", authMiddleware(OWNER_TOKEN, { verifyTerminalTabToken: credentials.verify }));
+    app.use("*", authMiddleware(OWNER_TOKEN, {
+      async verifyTerminalTabToken(token) {
+        const verified = await credentials.verifyBinding(token);
+        if (verified) await options.afterVerify?.();
+        return verified;
+      },
+    }));
     registerShellTerminalRoutes({
       app, homePath, terminalWorkspaceRuntime: runtime as never, terminalRuntimeOwnerIds: [OWNER],
       terminalAgentServices: terminalAgents, terminalWindowLayoutStore: {} as never,
@@ -98,10 +107,11 @@ export async function managedLineageFixture(options: { beforeProjection?: () => 
       headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
       body: JSON.stringify({ parent, name: "Worker", argv: ["fixture-worker"], task }),
     }, { incoming: { socket: { remoteAddress: "127.0.0.1" } } });
-    const ownerRequest = (path: string, init?: RequestInit) => {
+    const ownerRequest = (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : input, "https://matrix.test");
       const headers = new Headers(init?.headers);
       headers.set("authorization", `Bearer ${OWNER_TOKEN}`);
-      return app.request(path, { ...init, headers });
+      return app.request(`${url.pathname}${url.search}`, { ...init, headers });
     };
     const readNodes = async () => {
       const response = await ownerRequest("/api/agents/nodes");

@@ -276,7 +276,7 @@ export function authMiddleware(
     /** The local terminal-agent token for calls from inside this machine's terminals. */
     localTerminalAgentToken?: () => string | undefined;
     readApiPublicKey?: () => Promise<string | null | undefined>;
-    verifyTerminalTabToken?: TerminalTabCredentials["verify"];
+    verifyTerminalTabToken?: TerminalTabCredentials["verifyBinding"];
   },
 ): MiddlewareHandler {
   const webhookProviders = options?.webhookProviders ?? new Set<string>();

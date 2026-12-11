@@ -10,6 +10,8 @@ const MAX_CREDENTIALS = 1_024;
 const LIVE_CHECK_TIMEOUT_MS = 1_500;
 const VERIFIED_TERMINAL = Symbol("verifiedAgentTerminal");
 
+export type VerifiedAgentTerminalBinding = TerminalRef & { incarnation?: string };
+
 export type TerminalCredentialEnvironment = Readonly<{ MATRIX_TERMINAL_TOKEN: string }>;
 export interface TerminalCredentialLifetime {
   /** Abort on exit, termination or loss of lifecycle observation for this launch. */
@@ -50,29 +52,35 @@ export function createTerminalTabCredentials({ capacity = MAX_CREDENTIALS } = {}
     }
   }
 
+  async function verifyBinding(token: string): Promise<VerifiedAgentTerminalBinding | undefined> {
+    if (token.length !== TERMINAL_TAB_TOKEN_PREFIX.length + 64 || !TOKEN_PATTERN.test(token)) return undefined;
+    const hash = digest(token);
+    let key: Buffer | undefined;
+    // Buffer keys use identity. Compare digest bytes in constant time without an early match exit.
+    for (const candidate of entries.keys()) {
+      if (timingSafeEqual(hash, candidate)) key = candidate;
+    }
+    if (!key) return undefined;
+    const entry = entries.get(key)!;
+    const { lifetime } = entry;
+    try {
+      if (await boundedOperation((signal) => lifetime.isCurrent(signal), LIVE_CHECK_TIMEOUT_MS, lifetime.signal)
+        && !lifetime.signal.aborted && entries.has(key)) return { ...entry.ref, ...(entry.incarnation ? { incarnation: entry.incarnation } : {}) };
+    } catch (error) {
+      if (!lifetime.signal.aborted && entries.has(key)) {
+        console.warn("[terminal-agent] Credential liveness check failed", error instanceof Error ? "Error" : "unknown_error");
+      }
+    }
+    entry.revoke();
+    return undefined;
+  }
+
   return {
     async verify(token: string): Promise<TerminalRef | undefined> {
-      if (token.length !== TERMINAL_TAB_TOKEN_PREFIX.length + 64 || !TOKEN_PATTERN.test(token)) return undefined;
-      const hash = digest(token);
-      let key: Buffer | undefined;
-      // Buffer keys use identity. Compare digest bytes in constant time without an early match exit.
-      for (const candidate of entries.keys()) {
-        if (timingSafeEqual(hash, candidate)) key = candidate;
-      }
-      if (!key) return undefined;
-      const entry = entries.get(key)!;
-      const { lifetime } = entry;
-      try {
-        if (await boundedOperation((signal) => lifetime.isCurrent(signal), LIVE_CHECK_TIMEOUT_MS, lifetime.signal)
-          && !lifetime.signal.aborted && entries.has(key)) return { ...entry.ref };
-      } catch (error) {
-        if (!lifetime.signal.aborted && entries.has(key)) {
-          console.warn("[terminal-agent] Credential liveness check failed", error instanceof Error ? "Error" : "unknown_error");
-        }
-      }
-      entry.revoke();
-      return undefined;
+      const binding = await verifyBinding(token);
+      return binding ? { workspaceId: binding.workspaceId, tabId: binding.tabId } : undefined;
     },
+    verifyBinding,
 
     async launch(start: (options: { env: TerminalCredentialEnvironment }) => Promise<TerminalCredentialLaunchResult>): Promise<TerminalTab> {
       if (closed) throw new TerminalRuntimeError("unavailable");
@@ -112,10 +120,16 @@ export function createTerminalTabCredentials({ capacity = MAX_CREDENTIALS } = {}
 export type TerminalTabCredentials = ReturnType<typeof createTerminalTabCredentials>;
 
 /** Called by authMiddleware only, after validating the credential and its route. */
-export function markVerifiedAgentTerminal(c: Context, ref: TerminalRef): void {
-  c.set(VERIFIED_TERMINAL as never, Object.freeze({ ...ref }));
+export function markVerifiedAgentTerminal(c: Context, binding: VerifiedAgentTerminalBinding): void {
+  c.set(VERIFIED_TERMINAL as never, Object.freeze({ ...binding }));
+}
+
+/** Private admission can keep the physical incarnation captured by credential verification. */
+export function getVerifiedAgentTerminalBinding(c: Context): VerifiedAgentTerminalBinding | undefined {
+  return c.get(VERIFIED_TERMINAL as never) as VerifiedAgentTerminalBinding | undefined;
 }
 
 export function getVerifiedAgentTerminal(c: Context): TerminalRef | undefined {
-  return c.get(VERIFIED_TERMINAL as never) as TerminalRef | undefined;
+  const binding = getVerifiedAgentTerminalBinding(c);
+  return binding ? { workspaceId: binding.workspaceId, tabId: binding.tabId } : undefined;
 }

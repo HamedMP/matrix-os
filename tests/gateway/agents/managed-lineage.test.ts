@@ -95,3 +95,37 @@ it("keeps a fast worker in its original tree when it spawns a grandchild before 
     await fixture.dispose();
   }
 }, 25_000);
+
+it("refuses a credential whose physical origin is replaced after verification", async () => {
+  const verified = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const fixture = await managedLineageFixture({ afterVerify: () => { verified.resolve(); return resume.promise; } });
+  const spawning = fixture.spawn(PARENT);
+  try {
+    await verified.promise;
+    fixture.tabs[0] = { ...fixture.origin, incarnation: `ti_${"c".repeat(32)}` };
+    resume.resolve();
+    expect((await spawning).status).toBe(403);
+    expect(fixture.runtime.createTab).not.toHaveBeenCalled();
+    expect(await fixture.readNodes()).toEqual([]);
+  } finally {
+    resume.resolve();
+    await spawning;
+    await fixture.dispose();
+  }
+}, 25_000);
+
+it("fences a parent replaced while resolving the worker workspace", async () => {
+  const fixture = await managedLineageFixture();
+  try {
+    fixture.runtime.ensureWorkspace.mockImplementationOnce(async () => {
+      fixture.tabs[0] = { ...fixture.origin, incarnation: `ti_${"c".repeat(32)}` };
+      return (await fixture.runtime.listWorkspaces())[0]!;
+    });
+    expect((await fixture.spawn(PARENT)).status).toBe(404);
+    expect(fixture.runtime.createTab).not.toHaveBeenCalled();
+    expect(await fixture.readNodes()).toEqual([]);
+  } finally {
+    await fixture.dispose();
+  }
+}, 25_000);

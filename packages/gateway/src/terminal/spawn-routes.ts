@@ -28,6 +28,7 @@ import {
   type TerminalRunResult,
 } from "../terminal-agent/agents.js";
 import type { TerminalAgentRecord } from "../terminal-agent/registry.js";
+import type { VerifiedAgentTerminalBinding } from "../terminal-agent/tab-credential.js";
 import { reportIsPreviousTurn, type TerminalAgentStatusSource } from "../terminal-agent/status-source.js";
 import { TERMINAL_SEND_TEXT_MAX_CHARS, TerminalAgentVerbError, type TerminalAgentStatus } from "../terminal-agent/verbs.js";
 import { TERMINAL_WAIT_MAX_MS as WAIT_CHECK_IN_MAX_MS, TerminalWaitCapacityError, type TerminalWaitResult } from "../terminal-agent/wait.js";
@@ -87,7 +88,7 @@ export interface TerminalSpawnDeps {
    * credential; never read from anything the caller can choose (body, query, headers
    * it sets itself). Without it, or when it returns undefined, agent callers are refused.
    */
-  agentTerminal?(context: Context, principal: RequestPrincipal): TerminalRef | undefined | Promise<TerminalRef | undefined>;
+  agentTerminal?(context: Context, principal: RequestPrincipal): VerifiedAgentTerminalBinding | undefined | Promise<VerifiedAgentTerminalBinding | undefined>;
   terminalOwnerIds: readonly string[];
   enabled?: () => boolean | Promise<boolean>;
   rateLimiter?: RateLimiter;
@@ -168,7 +169,8 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
     if (!admitted.agent) return undefined;
     const self = await deps.agentTerminal?.(c, admitted.principal);
     if (!self || !named || refKey(named) !== refKey(self)) return null;
-    return agentSpace(await deps.workspaces.list(), self);
+    const space = agentSpace(await deps.workspaces.list(), self);
+    return self.incarnation && space?.incarnation !== self.incarnation ? null : space;
   }
 
   function failure(c: Context, error: unknown, label: string) {
@@ -219,6 +221,7 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
         ...(request.task ? { task: request.task } : {}),
         ...(projectId ? { projectId } : {}),
         ...(request.parent ? { parent: request.parent, lineageOrigin: admitted.agent ? "agent" : "user" } : { noParent: true }),
+        ...(space?.incarnation ? { expectedParentIncarnation: space.incarnation } : {}),
         outliveParent: request.lifetime === "outlives-parent",
         labels,
       }));
