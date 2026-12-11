@@ -96,6 +96,20 @@ export const StudioProjectSchema = StudioProjectHomeSchema.extend({
 });
 export type StudioProject = z.infer<typeof StudioProjectSchema>;
 
+export const StudioHostedProjectCheckoutResponseSchema = z.strictObject({ project: StudioProjectSchema }).refine(({ project }) => {
+  const [checkout] = project.checkouts;
+  const [target] = project.targets;
+  return project.checkouts.length === 1 && project.targets.length === 1 && checkout !== undefined && target !== undefined
+    && checkout.computerId.startsWith("computer:") && checkout.runtimeProjectId === project.projectId
+    && target.computerId === checkout.computerId && target.state.status === "ready"
+    && target.state.checkouts.length === 1 && target.state.checkouts[0]?.checkoutId === checkout.checkoutId;
+});
+
+/** Use this path only with the verified binding for the Project's runtime. Send the expected target on GET. */
+export function studioHostedProjectCheckoutPath(projectId: StudioProjectId): string {
+  return `/api/projects/${StudioProjectIdSchema.parse(projectId)}/studio-checkout`;
+}
+
 /** Use the producer's canonical resolve receipt. The host checks its binding lifetime before accepting an open. */
 export function matchStudioProjectCheckout(
   computerId: StudioComputerId,

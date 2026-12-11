@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { access, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Kysely } from "kysely";
@@ -232,6 +232,42 @@ describe("folder-first projects", () => {
     expect(boundLocation.headers.get("cache-control")).toBe("no-store");
     expect(await boundLocation.json()).toEqual({ path: "work/sample" });
     expect(await (await location(null)).json()).toEqual({ path: "work/sample" });
+
+    const catalog = (target: typeof here | null, projectId = first.projectId) => app.request(
+      `/api/projects/${projectId}/studio-checkout`, {
+        headers: {
+          "x-verified-owner": "yes",
+          ...(target ? { [CHAT_EXPECTED_TARGET_HEADER]: encodeChatExpectedTargetHeader(target) } : {}),
+        },
+      },
+    );
+    const folder = join(homePath, "work", "sample");
+    await promisify(execFile)("/usr/bin/git", ["init", "--quiet", "-b", "qa-topic", folder], { timeout: 5_000 });
+    await writeFile(join(folder, "untracked.txt"), "fixture change");
+    const ready = await catalog(here);
+    expect(ready.status).toBe(200);
+    expect(ready.headers.get("cache-control")).toBe("no-store");
+    const { project } = await ready.json();
+    const ref = { projectId: first.projectId, computerId: "computer:laptop", checkoutId: expect.stringMatching(/^checkout_/) };
+    expect(project).toMatchObject({
+      projectId: first.projectId, homeComputerId: null, homeState: "unset",
+      checkouts: [{ ...ref, runtimeProjectId: first.projectId, path: "work/sample", git: {
+        branch: "qa-topic", ahead: null, behind: null, status: "dirty",
+      } }],
+      targets: [{ computerId: "computer:laptop", state: { status: "ready", checkouts: [ref] } }],
+    });
+    expect((await catalog({ ...here, runtimeSlot: "primary" })).status).toBe(409);
+    expect((await catalog(null)).status).toBe(400);
+    expect((await catalog(here, "proj_other")).status).toBe(404);
+    expect((await (await catalog(here)).json()).project.checkouts[0].checkoutId).toBe(project.checkouts[0].checkoutId);
+
+    await rename(folder, join(homePath, "work", "previous"));
+    await mkdir(folder);
+    const replacement = (await (await catalog(here)).json()).project.checkouts[0];
+    expect(replacement.checkoutId).not.toBe(project.checkouts[0].checkoutId);
+    expect(replacement.git).toMatchObject({ branch: null, status: "not_git" });
+    await mkdir(join(folder, ".git"));
+    expect((await catalog(here)).status).toBe(503);
   });
 
   it("binds first Chat, terminal and agent actions to their folder project IDs", async () => {
