@@ -18,6 +18,7 @@ const sources = {
       terminal("t3", { workspaceTab: { ...workspaceTab, tabId: "subagent", tabName: null }, parentTerminalId: "t4", agentSessionTitle: "Check docs", process: "opencode" }),
       terminal("t4", { workspaceTab: { ...workspaceTab, tabId: "review", tabName: null }, agentSessionTitle: "Review", process: "claude-code" }),
       terminal("t5", { process: "unrecognized", agent: "codex" }),
+      terminal("t6", { parentTerminalId: "t2", agentSessionTitle: "Review split output", process: "pi" }),
     ], [{ id: "view1", originTerminalId: "t1", panes: [{ paneId: "left", terminalId: "t1" }, { paneId: "right", terminalId: "t2" }] }]),
     computer("ssh:vps", "vps", [
       terminal("vps/t1", { workspaceTab, process: "pi", status: "working" }),
@@ -44,6 +45,7 @@ describe("Workspace sidebar", () => {
     const sharedTab = items.find((row) => row.computerId === "ssh:vps" && row.inert)!;
     expect(split.session).toMatchObject({ title: "Shipping", id: "t1", incarnation: "origin", agent: "codex", status: "needs-you" });
     expect(pane).toMatchObject({ depth: split.depth + 1, session: { title: "docs", id: "t2", status: "needs-you" } });
+    expect(items).toContainEqual(expect.objectContaining({ depth: pane.depth + 1, session: expect.objectContaining({ id: "t6", title: "Review split output" }) }));
     expect(parent.session).toMatchObject({ title: "Review", agent: "claude" });
     expect(child).toMatchObject({ depth: parent.depth + 1, session: { id: "t3", title: "Check docs", agent: "opencode" } });
     expect(remote).toMatchObject({ depth: parent.depth, session: { id: "vps/t4", title: "apps" } });
@@ -56,6 +58,15 @@ describe("Workspace sidebar", () => {
     expect(standalone.session.title).toBe("Terminal");
     expect(standalone.session.agent).toBeUndefined();
     expect(items.every((row) => !row.computerChip && row.session.title !== "user@host:~")).toBe(true);
+  });
+
+  it("keeps same-ID imported tabs from different Herdr sessions separate when neither has a space", () => {
+    const base = computer("local", "This computer", []);
+    const imported = (session: string) => ({ session, terminals: ["t1", "t2"].map((address) => ({
+      address, title: "user@host:~", spaceId: null, spaceName: null, tabId: "shared", tabName: session, adopted: false,
+    })) });
+    const { rows } = buildSidebarModel(config, { now, computers: [{ ...base, herdr: { adoptedLoaded: false, sessions: [imported("alpha"), imported("beta")] } }] });
+    expect(sessions(rows).filter((row) => row.expanded).map((row) => [row.session.title, row.depth])).toEqual([["alpha", 1], ["beta", 1]]);
   });
 
   it("uses folder fallback and responds to a typed title and foreground update through the same key", () => {

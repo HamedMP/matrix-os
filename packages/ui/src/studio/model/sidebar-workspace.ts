@@ -30,10 +30,11 @@ function location(node: ForestItem): SidebarWorkspaceTab {
   const session = herdr?.session ?? terminal?.herdrSession;
   if (session) {
     const space = herdr?.spaceId ?? terminal?.herdrSpaceId;
+    const tab = herdr?.tabId ?? terminal?.herdrTabId;
     return {
       workspaceId: space ? JSON.stringify(["herdr", session, space]) : null,
       workspaceName: herdr?.spaceName ?? terminal?.herdrSpace,
-      tabId: herdr?.tabId ?? terminal?.herdrTabId,
+      tabId: tab ? JSON.stringify(["herdr", session, tab]) : null,
       tabName: herdr?.tabName ?? terminal?.herdrTab,
     };
   }
