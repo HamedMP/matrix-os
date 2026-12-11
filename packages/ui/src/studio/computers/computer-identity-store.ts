@@ -20,6 +20,8 @@ export interface ComputerIdentityClient {
   } };
 }
 
+type IdentityOperations = ComputerIdentityClient["computers"]["identity"];
+
 /** `stale`: the store moved to another account while the save was in flight; nothing changed on screen. */
 export type ComputerIdentitySaveResult = { ok: true } | { ok: false; reason: "conflict" | "failed" | "invalid" | "unsupported" | "stale" };
 
@@ -146,7 +148,27 @@ function createComputerIdentityStore() {
   let deviceKey: string | null = null;
   let generation = 0;
   const listeners = new Set<() => void>();
-  const publish = (next: State) => { state = next; for (const listener of [...listeners]) listener(); };
+  const publish = (next: State) => {
+    state = next;
+    for (const listener of [...listeners]) {
+      try {
+        listener();
+      } catch (error: unknown) {
+        console.warn("[studio] computer identity subscriber failed", error instanceof Error ? error.name : "UnknownError");
+      }
+    }
+  };
+
+  /** An older SDK can lack this namespace. Defaults stay available without an identity transport. */
+  function identityOperations(): IdentityOperations | null {
+    try {
+      const identity = getClient?.()?.computers?.identity;
+      return typeof identity?.list === "function" && typeof identity.set === "function" ? identity : null;
+    } catch (error: unknown) {
+      console.warn("[studio] computer identity client unavailable", error instanceof Error ? error.name : "UnknownError");
+      return null;
+    }
+  }
 
   /** A Studio computer id as its identity key; This Mac (`local`) is keyed per device, or not at all without one. */
   function keyFor(computerId: string): string | null {
@@ -190,24 +212,24 @@ function createComputerIdentityStore() {
    * The owner's identities with names when the platform has the named operations; otherwise (a platform from before
    * computer names) the released list, so icons and revisions still show and renaming reports unsupported.
    */
-  async function readItems(client: ComputerIdentityClient): Promise<{ items: Array<{ computerId: string; identity: ComputerIdentityChoice | null; name: string | null; revision: number }>; named: boolean }> {
-    if (client.computers.identity.named) {
+  async function readItems(identity: IdentityOperations): Promise<{ items: Array<{ computerId: string; identity: ComputerIdentityChoice | null; name: string | null; revision: number }>; named: boolean }> {
+    if (identity.named) {
       try {
-        return { items: ComputerIdentityNamedListOutputSchema.parse(await client.computers.identity.named.list({})).items, named: true };
+        return { items: ComputerIdentityNamedListOutputSchema.parse(await identity.named.list({})).items, named: true };
       } catch (err: unknown) {
         // A passing failure (timeout, unavailable) keeps what is shown; only a missing operation turns names off.
         if (!MISSING_OPERATION.has(errorCode(err) ?? "")) throw err;
         console.warn("[studio] named computer identities missing; reading icons only", errorCode(err));
       }
     }
-    const legacy = ComputerIdentityListOutputSchema.parse(await client.computers.identity.list({}));
+    const legacy = ComputerIdentityListOutputSchema.parse(await identity.list({}));
     return { items: legacy.items.map((item) => ({ ...item, name: null })), named: false };
   }
 
-  async function readTheme(client: ComputerIdentityClient): Promise<ComputerNameThemeState | null> {
-    if (!client.computers.identity.theme) return null;
+  async function readTheme(identity: IdentityOperations): Promise<ComputerNameThemeState | null> {
+    if (!identity.theme) return null;
     try {
-      return ComputerNameThemeStateSchema.parse(await client.computers.identity.theme.get({}));
+      return ComputerNameThemeStateSchema.parse(await identity.theme.get({}));
     } catch (err: unknown) {
       if (MISSING_OPERATION.has(errorCode(err) ?? "")) return null;
       throw err;
@@ -215,11 +237,11 @@ function createComputerIdentityStore() {
   }
 
   async function refresh(): Promise<void> {
-    const client = getClient?.();
-    if (!client) return;
+    const identity = identityOperations();
+    if (!identity) return;
     const at = generation;
     try {
-      const [{ items, named }, theme] = await Promise.all([readItems(client), readTheme(client)]);
+      const [{ items, named }, theme] = await Promise.all([readItems(identity), readTheme(identity)]);
       if (at !== generation) return;
       publish({ ...state, namesSupported: named, theme, entries: new Map(items.map((item) => [item.computerId, { identity: toIdentity(item.identity), name: item.name, revision: item.revision }])) });
     } catch (err: unknown) {
@@ -228,19 +250,19 @@ function createComputerIdentityStore() {
   }
 
   async function save(computerId: string, change: ComputerIdentityChange): Promise<ComputerIdentitySaveResult> {
-    const client = getClient?.();
+    const identity = identityOperations();
     const key = keyFor(computerId);
-    if (!client || !key) return { ok: false, reason: "failed" };
+    if (!identity || !key) return { ok: false, reason: "failed" };
     if (change.identity === undefined && change.name === undefined) return { ok: true };
     const current = state.entries.get(key);
     const baseRevision = current?.revision ?? 0;
-    const namedOps = state.namesSupported === false ? undefined : client.computers.identity.named;
+    const namedOps = state.namesSupported === false ? undefined : identity.named;
     if (!namedOps && change.name !== undefined) return { ok: false, reason: "unsupported" };
     const at = generation;
     try {
       const committed = namedOps
         ? ComputerIdentityNamedSetOutputSchema.parse(await namedOps.set({ computerId: key, ...change, baseRevision }))
-        : { ...ComputerIdentitySetOutputSchema.parse(await client.computers.identity.set({ computerId: key, identity: change.identity ?? null, baseRevision })), name: current?.name ?? null };
+        : { ...ComputerIdentitySetOutputSchema.parse(await identity.set({ computerId: key, identity: change.identity ?? null, baseRevision })), name: current?.name ?? null };
       // Rebound to another account while this was in flight: its result belongs to the previous owner.
       if (at !== generation) return { ok: false, reason: "stale" };
       const entries = new Map(state.entries);
@@ -305,11 +327,11 @@ function createComputerIdentityStore() {
     },
     /** The owner's theme for default computer names, changed against the revision read. */
     async setTheme(theme: ComputerNameTheme): Promise<ComputerIdentitySaveResult> {
-      const client = getClient?.();
-      if (!client?.computers.identity.theme) return { ok: false, reason: client ? "unsupported" : "failed" };
+      const identity = identityOperations();
+      if (!identity?.theme) return { ok: false, reason: identity ? "unsupported" : "failed" };
       const at = generation;
       try {
-        const committed = ComputerNameThemeStateSchema.parse(await client.computers.identity.theme.set({ theme, baseRevision: state.theme?.revision ?? 0 }));
+        const committed = ComputerNameThemeStateSchema.parse(await identity.theme.set({ theme, baseRevision: state.theme?.revision ?? 0 }));
         if (at !== generation) return { ok: false, reason: "stale" };
         publish({ ...state, theme: committed });
         return { ok: true };
@@ -331,7 +353,7 @@ function createComputerIdentityStore() {
     /** Stored identities for these Studio computer ids (only the ones the owner changed), from `entries` (a snapshot). */
     stored: (ids: readonly string[], entries: ReadonlyMap<string, StoredEntry> = state.entries) => storedFor(ids, entries),
     /** Whether this computer can be given an identity here (This Mac needs a device key). */
-    editable: (computerId: string) => Boolean(getClient) && keyFor(computerId) !== null,
+    editable: (computerId: string) => keyFor(computerId) !== null && identityOperations() !== null,
     /** The sidebar's computers (id -> name), replacing the previous list; unchanged lists publish nothing. */
     setKnown(computers: ReadonlyArray<{ id: string; name: string }>) {
       const next = new Map(computers.slice(0, MAX_KNOWN).map((computer) => [computer.id, computer.name]));
