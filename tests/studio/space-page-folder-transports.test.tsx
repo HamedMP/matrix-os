@@ -10,6 +10,8 @@ import { join } from "node:path";
 import { createProjectFolders } from "../../packages/gateway/src/project-folders";
 import { createApiClient } from "@desktop/renderer/src/lib/api";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
+import { useComputerBinding, type ComputerBinding } from "@matrix-os/ui/computers";
+import { WebComputerBindingProvider } from "../../shell/src/components/settings/sections/WebComputerBindingProvider";
 import * as desktop from "@desktop/renderer/src/features/studio/desktop-inline-create-modes";
 import * as web from "../../shell/src/components/studio/web-inline-create-modes";
 import {
@@ -35,32 +37,44 @@ afterEach(async () => {
 });
 
 async function setup(host: "Web" | "Electron", deferResponse = false) {
-  const ownerHome = await mkdtemp(join(tmpdir(), "matrix-space-folder-"));
-  home = ownerHome;
+  const fixtureHome = await mkdtemp(join(tmpdir(), "matrix-space-folder-"));
+  home = fixtureHome;
+  const ownerHome = join(fixtureHome, "main");
+  const otherHome = join(fixtureHome, "other");
   await mkdir(join(ownerHome, parentFolder), { recursive: true });
+  await mkdir(join(otherHome, parentFolder), { recursive: true });
   const folders = createProjectFolders({ homePath: ownerHome });
+  const otherFolders = createProjectFolders({ homePath: otherHome });
+  const ownerId = "owner-step12";
+  let cookieTarget = "main";
   let release: () => void = () => undefined;
   let reachedProducer: () => void = () => undefined;
   const producer = new Promise<void>((resolve) => { reachedProducer = resolve; });
   const deferred = new Promise<void>((resolve) => { release = resolve; });
-  const request = async (url: string, init?: RequestInit) => {
+  const request = vi.fn(async (url: string, init?: RequestInit) => {
     const req = new Request(url, init);
-    if (new URL(url).pathname !== "/api/projects/mkdir" || req.method !== "POST") return new Response(null, { status: 404 });
-    const result = await folders.createFolder({ ...await req.json(), ownerScope: { type: "user", id: "owner-step12" } });
+    const path = new URL(url).pathname;
+    if (path === "/api/system/info" && req.method === "GET") {
+      return Response.json({ runtime: { handle: cookieTarget, runtimeSlot: "primary", machineId: `${cookieTarget}-machine` } });
+    }
+    if (req.method !== "POST" || !path.endsWith("/api/projects/mkdir")) return new Response(null, { status: 404 });
+    const target = host === "Web" && path === "/api/projects/mkdir" ? cookieTarget
+      : path === "/vm/other/~runtime/primary/api/projects/mkdir" ? "other" : "main";
+    const result = await (target === "main" ? folders : otherFolders)
+      .createFolder({ ...await req.json(), ownerScope: { type: "user", id: ownerId } });
     const response = Response.json(result.ok ? { path: result.path } : { error: result.error }, { status: result.status });
     reachedProducer();
     if (deferResponse) await deferred;
     return response;
-  };
+  });
   if (host === "Web") vi.stubGlobal("fetch", request);
   else useConnection.setState({ api: createApiClient({ baseUrl: "https://fixture.invalid", getRuntimeSlot: () => "primary", fetchFn: request }),
-    runtimeSlot: "primary", status: "signed-in", userId: "owner-step12" });
-  const resolved = (runtimeSlot: string) => {
+    runtimeSlot: "primary", status: "signed-in", userId: ownerId });
+  const resolvedBound = (binding: ComputerBinding | null, runtimeSlot: string, scopeOwner = ownerId) => {
     const folder = { computer: { kind: "runtime" as const, runtimeSlot }, path: parentFolder };
-    return host === "Web" ? web.createWebSpaceFolderAction(folder, computerId, "Main computer", () => true)
+    return host === "Web" ? web.createWebSpaceFolderAction(folder, { binding, ownerId: scopeOwner, computerId, computerLabel: "Main computer" }, () => true)
       : desktop.createDesktopSpaceFolderAction(folder, "Main computer", () => true);
   };
-  const folder = resolved("primary");
   const openTab = vi.fn();
   unbind = studioHost.bind({ openTab, openSettings: vi.fn() });
   const scope: StudioScopePageHost = {
@@ -68,26 +82,43 @@ async function setup(host: "Web" | "Electron", deferResponse = false) {
       projects: [{ id: "linked", name: "linked", folder: parentFolder }], terminals: [] }], chats: [] },
     config: DEFAULT_SIDEBAR_CONFIG,
     onOpen: vi.fn(),
-    createActionsForSpace: (id) => id === spaceId && folder ? { folder } : {},
   };
-  const tree = (active: boolean) => <StudioScopePageContext.Provider value={scope}>
-    <StudioSpacePageSurface tabRef={ref} active={active} />
-  </StudioScopePageContext.Provider>;
+  let bound: ComputerBinding | null = null;
+  function Page({ active }: { active: boolean }) {
+    const binding = useComputerBinding();
+    bound = binding.status === "bound" ? binding.binding : null;
+    const folder = resolvedBound(bound, "primary");
+    const scopeForPage = { ...scope, createActionsForSpace: (id: string) => id === spaceId && folder ? { folder } : {} };
+    return <StudioScopePageContext.Provider value={scopeForPage}>
+      <StudioSpacePageSurface tabRef={ref} active={active} />
+    </StudioScopePageContext.Provider>;
+  }
+  const session = { key: "session-a", isCurrent: () => true, token: async () => "fixture-token" };
+  const tree = (active: boolean) => host === "Web"
+    ? <WebComputerBindingProvider gatewayUrl={window.location.origin} ownerId={ownerId} session={session}><Page active={active} /></WebComputerBindingProvider>
+    : <Page active={active} />;
   const view = render(tree(true));
-  const trigger = screen.queryByRole("button", { name: "New folder" });
+  const trigger = await screen.findByRole("button", { name: "New folder" });
   const editor = () => {
     expect(trigger).toBeInTheDocument();
     if (!trigger) throw new Error("The linked folder create control is missing");
     fireEvent.click(trigger);
     return screen.getByRole("textbox", { name: "Folder name" });
   };
-  return { view, tree, trigger, editor, producer, release, openTab, resolved, contents: () => readdir(join(ownerHome, parentFolder)) };
+  return {
+    view, tree, trigger, editor, producer, release, openTab, request,
+    resolved: (runtimeSlot: string, owner?: string) => resolvedBound(bound, runtimeSlot, owner),
+    switchCookie: () => { cookieTarget = "other"; },
+    contents: () => readdir(join(ownerHome, parentFolder)),
+    otherContents: () => readdir(join(otherHome, parentFolder)),
+  };
 }
 
 describe.each(["Web", "Electron"] as const)("%s Space page folder create", (host) => {
   it("cancels without touching the parent, then creates the folder under the exact bound parent", async () => {
     const fixture = await setup(host);
     expect(fixture.resolved("owned-12345678")).toBeUndefined();
+    if (host === "Web") expect(fixture.resolved("primary", "other-owner")).toBeUndefined();
     const cancelled = fixture.editor();
     fireEvent.change(cancelled, { target: { value: "discarded" } });
     fireEvent.keyDown(cancelled, { key: "Escape" });
@@ -98,6 +129,12 @@ describe.each(["Web", "Electron"] as const)("%s Space page folder create", (host
     fireEvent.keyDown(entered, { key: "Enter" });
     await waitFor(() => expect(entered).not.toBeInTheDocument());
     expect(await fixture.contents()).toEqual(["team-folder"]);
+    expect(await fixture.otherContents()).toEqual([]);
+    if (host === "Web") {
+      expect(fixture.request.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+        "/api/system/info", "/api/system/info", "/vm/main/~runtime/primary/api/projects/mkdir",
+      ]);
+    }
     expect(fixture.openTab).toHaveBeenCalledWith(
       expect.objectContaining({ computerId, params: { path: "projects/linked/team-folder" } }), expect.anything(),
     );
@@ -114,4 +151,20 @@ describe.each(["Web", "Electron"] as const)("%s Space page folder create", (host
     expect(await fixture.contents()).toEqual(["team-folder"]);
     expect(fixture.openTab).not.toHaveBeenCalled();
   });
+});
+
+it("does not write to another Web computer after the root route cookie changes within the same document", async () => {
+  const fixture = await setup("Web");
+  const entered = fixture.editor();
+  fireEvent.change(entered, { target: { value: "after-switch" } });
+  fixture.switchCookie();
+  fireEvent.keyDown(entered, { key: "Enter" });
+  await waitFor(() => expect(entered).not.toBeInTheDocument());
+  expect(await fixture.otherContents()).toEqual([]);
+  expect(await fixture.contents()).toEqual([]);
+  expect(fixture.openTab).not.toHaveBeenCalled();
+  expect(fixture.request.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+    "/api/system/info",
+    "/api/system/info",
+  ]);
 });

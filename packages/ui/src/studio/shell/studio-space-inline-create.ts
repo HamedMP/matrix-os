@@ -33,7 +33,7 @@ export function createStudioSpaceInlineMode({ controller, scope, isScopeCurrent,
       const input = StudioSpaceCreateInputSchema.safeParse({ ...scope, ...attempt });
       if (!input.success) return { ok: false, error: UNAVAILABLE };
       try {
-        const space = await controller.create(input.data, { signal });
+        const space = await controller.create(input.data, { signal, canDispatch: () => current(signal) });
         if (!current(signal)) return { ok: false, error: UNAVAILABLE };
         onCreated(space);
         attempt = undefined;

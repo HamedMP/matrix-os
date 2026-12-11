@@ -1,6 +1,6 @@
 import { isHomeRelativeFolderPath } from "@matrix-os/contracts/studio";
+import { computerBindingKey, type ComputerBinding } from "@matrix-os/ui/computers";
 import { createFolderInlineMode, createTerminalInlineMode, openFolderPage, type InlineCreateModes, type SpacePageCreateAction, type StudioSpaceLinkedFolder } from "@matrix-os/ui/studio";
-import { currentDocumentSlot } from "@/lib/agent-terminal-open";
 import { getGatewayUrl } from "@/lib/gateway";
 import { createStudioFolder } from "@/lib/studio-terminal-host";
 import { createWebGitUrlMode } from "@/lib/web-clone-folder";
@@ -28,21 +28,27 @@ export function webInlineCreateModes(thisComputerId: string, thisComputerName: s
   ];
 }
 
-/** Project writes from a persisted Space link use the gateway of this exact Web document. */
-export function createWebSpaceFolderAction(folder: StudioSpaceLinkedFolder, computerId: string, computerLabel: string, isScopeCurrent: () => boolean): SpacePageCreateAction | undefined {
-  if (typeof window === "undefined" || folder.computer.kind !== "runtime" || !folder.path || !isHomeRelativeFolderPath(folder.path)) return;
-  const { runtimeSlot } = folder.computer;
-  const gatewayUrl = getGatewayUrl();
-  const current = () => currentDocumentSlot() === runtimeSlot && getGatewayUrl() === gatewayUrl && isScopeCurrent();
-  if (!current() || (runtimeSlot !== "primary" && !gatewayUrl.endsWith(`/~runtime/${runtimeSlot}`))) return;
+/** A persisted Space link can write only through its verified hosted runtime. */
+export function createWebSpaceFolderAction(folder: StudioSpaceLinkedFolder, { binding, ownerId, computerId, computerLabel }: {
+  binding: ComputerBinding | null;
+  ownerId: string | null | undefined;
+  computerId: string;
+  computerLabel: string;
+}, isScopeCurrent: () => boolean): SpacePageCreateAction | undefined {
+  if (!binding || binding.kind !== "hosted" || !ownerId || binding.target.ownerId !== ownerId
+    || folder.computer.kind !== "runtime" || folder.computer.runtimeSlot !== binding.target.runtimeSlot
+    || !folder.path || !isHomeRelativeFolderPath(folder.path)) return;
+  const documentGatewayUrl = getGatewayUrl();
+  const current = () => !binding.signal.aborted && getGatewayUrl() === documentGatewayUrl && isScopeCurrent();
+  if (!current()) return;
   return {
-    bindingKey: JSON.stringify([gatewayUrl, runtimeSlot, folder.path]),
+    bindingKey: JSON.stringify([computerBindingKey(binding), computerId, folder.path]),
     place: { computerId, parentFolder: folder.path },
     computerLabel,
     mode: createFolderInlineMode({
       mkdir: async (input, signal) => {
         if (!current() || input.computerId !== computerId || input.parentFolder !== folder.path) return { ok: false, code: "other_computer" };
-        return createStudioFolder({ name: input.name, parent: folder.path, requestId: input.requestId }, signal, { gatewayUrl });
+        return createStudioFolder({ name: input.name, parent: folder.path, requestId: input.requestId }, signal, { binding });
       },
       onCreated: ({ folder: path }) => { if (current()) openFolderPage({ computerId, path }); },
     }),
