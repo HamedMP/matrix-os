@@ -160,6 +160,7 @@ function factFrom(id: string, tracked: Tracked): LocalTerminalFact {
   const terminalName = named ?? safeName(tracked.name);
   return {
     id,
+    ...(tracked.createdMs && { createdAtMs: tracked.createdMs }),
     title: safeTerminalTitle(tracked.labels[TERMINAL_TITLE_LABEL], tracked.title, tracked.name),
     ...(terminalName ? { terminalName } : {}),
     ...(space ? { space } : {}),

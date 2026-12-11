@@ -14,6 +14,8 @@ export function terminalRowKey(machineId: string, terminalId: string): string {
  */
 export interface LocalTerminalFact {
   id: string;
+  /** The core's creation timestamp, independent of status time and reconnect. */
+  createdAtMs?: number;
   title: string;
   /** What the program last reported (OSC 7501), or null. */
   status: TerminalAgentWord | null;
