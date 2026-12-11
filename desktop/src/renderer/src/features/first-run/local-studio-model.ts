@@ -1,5 +1,9 @@
-import { localComputerLabel, localMachineConnection, localMachineMeta, type StudioStatusKind, type TreeComputer, type TreeSession } from "@matrix-os/ui/studio";
+import {
+  localComputerLabel, localMachineConnection, localMachineMeta, presenceFromAgentStatus, sidebarComputerFromTree,
+  type SidebarComputerSource, type StudioStatusKind, type TreeComputer, type TreeSession,
+} from "@matrix-os/ui/studio";
 import type { LocalMachine, LocalTerminalFact } from "../../../../shared/local-terminals";
+import { localFactAgentStatus, localForegroundAgent } from "../studio/terminal-agent-facts";
 
 const STATUS: Record<string, StudioStatusKind> = { idle: "idle", working: "working", done: "done", blocked: "needs-you", error: "failed" };
 
@@ -11,6 +15,13 @@ export function localFactStatus(fact: Pick<LocalTerminalFact, "status" | "finish
 function toSession(fact: LocalTerminalFact): TreeSession {
   const status = localFactStatus(fact);
   return { id: fact.id, title: fact.title || "Terminal", kind: "terminal", status, meta: status === "needs-you" ? "Needs you" : status === "failed" ? "Failed" : undefined };
+}
+
+/** Use native naming and verified folders for signed-out Studio. A legacy title may be a shell prompt. */
+export function nativeTerminalDisplayName(fact: LocalTerminalFact | undefined): string {
+  const folder = fact?.currentFolder?.cwd;
+  return fact?.terminalName ?? fact?.tab?.name ?? fact?.agentSessionTitle
+    ?? (folder === "" ? "Home" : folder?.split("/").at(-1)) ?? "Terminal";
 }
 
 /**
@@ -32,4 +43,39 @@ export function localStudioComputers(platform: string, facts: readonly LocalTerm
     };
   });
   return [local, ...ssh];
+}
+
+/** Local and SSH inventory for the grouped sidebar. The legacy Home bucket is not a project fact. */
+export function localStudioSidebarComputers(
+  computers: readonly TreeComputer[], factsById: ReadonlyMap<string, LocalTerminalFact>, nowMs: number,
+): SidebarComputerSource[] {
+  return computers.map((computer) => {
+    const source = sidebarComputerFromTree(computer);
+    const terminals = source.terminals.map((terminal) => {
+      const fact = factsById.get(terminal.id);
+      if (!fact) return { ...terminal, projectId: null };
+      const presence = presenceFromAgentStatus(localFactAgentStatus(fact, { nowMs, observedAtMs: null }));
+      const { space, tab, terminalName, foreground } = fact;
+      return {
+        ...terminal,
+        title: nativeTerminalDisplayName(fact),
+        projectId: null,
+        agent: presence.agent ?? fact.agent,
+        process: foreground === null ? undefined : foreground?.name ?? presence.program?.name ?? fact.program,
+        foregroundAgent: localForegroundAgent(fact),
+        status: presence.status,
+        meta: presence.status === "needs-you" ? "Needs you" : presence.status === "failed" ? "Failed" : undefined,
+        lastReplyAt: presence.lastReplyAt,
+        parentTerminalId: fact.parent,
+        agentSessionTitle: fact.agentSessionTitle,
+        workspaceTab: space || tab || terminalName ? {
+          workspaceId: space?.id,
+          workspaceName: space?.name,
+          tabId: tab?.id,
+          tabName: terminalName ?? tab?.name,
+        } : undefined,
+      };
+    });
+    return { ...source, projects: [], terminals };
+  });
 }

@@ -46,6 +46,14 @@ describe("Terminal agent chooser (25.1)", () => {
     expect(screen.getByRole("menuitem", { name: /^Manage agents…/ })).toHaveTextContent("Settings › Agents & providers");
   });
 
+  it("shows the pinned Herdr marks for available agents and the plain shell", async () => {
+    await openChooser({ agents: [...agents, { id: "opencode", label: "OpenCode", state: "installed" }] });
+    const marks = [[/^Shell/, "shell"], [/^Claude/, "claude"], [/^Codex/, "codex"], [/^OpenCode/, "opencode"], [/^Pi/, "pi"], [/Antigravity/, "antigravity"]] as const;
+    for (const [name, mark] of marks) {
+      expect(screen.getByRole("menuitem", { name }).querySelector(`[data-herdr-agent="${mark}"]`)).not.toBeNull();
+    }
+  });
+
   it("starts, installs and manages on the computer it opened for; a missing agent with no installer can't start", async () => {
     const h = await openChooser();
     await act(async () => { fireEvent.click(screen.getByRole("menuitem", { name: /^Claude/ })); });

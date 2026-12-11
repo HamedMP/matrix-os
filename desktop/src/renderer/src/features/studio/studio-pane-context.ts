@@ -1,5 +1,6 @@
 import { createContext } from "react";
 import type { StudioTerminalPresence } from "@matrix-os/ui/studio";
+import type { ActiveSpaceChip } from "@matrix-os/ui/terminal-pane-layout";
 
 /**
  * True for tab panes rendered by Electron Studio (DesktopStudioRoot). Shared panes (TabPane) use it for
@@ -17,9 +18,17 @@ export const StudioPaneControlsHostContext = createContext<HTMLElement | null>(n
 /** Herdr Cmd+F in a Studio terminal: bumped per request; TerminalView opens its find bar when it grows. */
 export const StudioPaneFindRequestContext = createContext(0);
 
+export const StudioPaneActionsContext = createContext<{
+  title: string;
+  hideTab(): void;
+  rename?: (name: string) => void;
+  renameRequest?: number;
+} | null>(null);
+
 /** What a pane header shows for a terminal in a split Studio tab (title, folder, computer, Herdr presence). */
 export interface StudioPaneDescription extends Pick<StudioTerminalPresence, "stale" | "explain" | "children"> {
   title: string;
+  space?: ActiveSpaceChip;
   cwd?: string | null;
   onOpenFolder?: () => void;
   computer?: { name: string; kind: import("@matrix-os/ui/studio").StudioComputerIconKind; connection: import("@matrix-os/ui/studio").MachineConnection };

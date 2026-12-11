@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 import { presencePaneAction, StudioPaneHeader, StudioPaneHints, type StudioComputerIconKind } from "@matrix-os/ui/studio";
 import type { MachineConnection } from "@matrix-os/ui/studio";
-import { StudioPaneControlsHostContext, StudioPaneDescribeContext, StudioPaneFindRequestContext, type StudioPaneDescription } from "./studio-pane-context";
+import { StudioPaneActionsContext, StudioPaneControlsHostContext, StudioPaneDescribeContext, StudioPaneFindRequestContext, type StudioPaneDescription } from "./studio-pane-context";
 import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
 import { useTabs } from "../../stores/tabs";
 import { requestTerminalPaneClose, STUDIO_CLOSE_TERMINAL_PANE } from "./close-focused-terminal";
@@ -26,6 +26,8 @@ export interface StudioTerminalPaneProps {
   presence?: TerminalPresence | null;
   /** Each terminal's header facts, for split panes (each gets its own header, Figma 3b.1). */
   describe?: (terminal: string) => StudioPaneDescription;
+  /** The embedded Herdr tree supplies the visible pane header and toolbar. */
+  sharedChrome?: boolean;
 }
 
 /**
@@ -33,7 +35,7 @@ export interface StudioTerminalPaneProps {
  * terminal's own pane controls portaled into its slot, close) and the Herdr pane keys below. The Studio sidebar
  * stays the session navigator.
  */
-export function StudioTerminalPane({ title, cwd, computer, onClose, onOpenFolder, children, onRename, renameRequest, findRequest = 0, tabId, presence, describe }: StudioTerminalPaneProps) {
+export function StudioTerminalPane({ title, cwd, computer, onClose, onOpenFolder, children, onRename, renameRequest, findRequest = 0, tabId, presence, describe, sharedChrome = false }: StudioTerminalPaneProps) {
   const [controlsHost, setControlsHost] = useState<HTMLElement | null>(null);
   const handleClose = useEffectEvent((event: Event) => {
     if (!tabId || (event as CustomEvent<unknown>).detail !== tabId) return;
@@ -51,18 +53,20 @@ export function StudioTerminalPane({ title, cwd, computer, onClose, onOpenFolder
   const split = useStudioPaneTrees((state) => (tabId ? state.trees[tabId]?.tab.root.type === "split" : false)) && Boolean(describe);
   return (
     <div className="st-terminal-pane">
-      {split ? null : <StudioPaneHeader title={title} path={presence?.cwd ?? cwd} statusStale={presenceStale(presence)} statusExplain={presence?.explain} computer={computer} controlsRef={setControlsHost} onClose={onClose} onOpenFolder={onOpenFolder} onRename={onRename} renameRequest={renameRequest} agent={presence?.agent} status={presence?.agent || presence?.status !== "idle" ? presence?.status : undefined} activity={presenceActivity(presence)} children={presence?.children} action={presencePaneAction(presence)} />}
+      {split || sharedChrome ? null : <StudioPaneHeader title={title} path={presence?.cwd ?? cwd} statusStale={presenceStale(presence)} statusExplain={presence?.explain} computer={computer} controlsRef={setControlsHost} onClose={onClose} onOpenFolder={onOpenFolder} onRename={onRename} renameRequest={renameRequest} agent={presence?.agent} status={presence?.agent || presence?.status !== "idle" ? presence?.status : undefined} activity={presenceActivity(presence)} children={presence?.children} action={presencePaneAction(presence)} />}
       <StudioPaneDescribeContext.Provider value={describe ?? null}>
       <StudioPaneControlsHostContext.Provider value={controlsHost}>
         <StudioPaneFindRequestContext.Provider value={findRequest}>
+          <StudioPaneActionsContext.Provider value={sharedChrome ? { title, hideTab: onClose, rename: onRename, renameRequest } : null}>
           <div className="st-terminal-pane-body">
             {children}
             {tabId ? <EndTerminalConfirm tabId={tabId} rowOnly={split} onEnded={onClose} /> : null}
           </div>
+          </StudioPaneActionsContext.Provider>
         </StudioPaneFindRequestContext.Provider>
       </StudioPaneControlsHostContext.Provider>
       </StudioPaneDescribeContext.Provider>
-      <StudioPaneHints summary={title} />
+      {sharedChrome ? null : <StudioPaneHints summary={title} />}
     </div>
   );
 }

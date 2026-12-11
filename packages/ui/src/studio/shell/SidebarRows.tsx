@@ -2,6 +2,7 @@ import { useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEve
 import { ArrowUpRight, ChevronDown, Columns2, Folder, GitBranch, GitPullRequest, Inbox, MessageSquare, Monitor, Plus, Square, type LucideIcon } from "lucide-react";
 import { isAgentLogoKind } from "../../agent-logo-kind.js";
 import { PaneAgentMark } from "./StudioPaneHeader.js";
+import { HerdrAgentMark } from "../../terminal/HerdrAgentMark.js";
 import { STUDIO_COMPUTER_ICONS, STUDIO_KIND_ICONS, type StudioComputerIconKind, type StudioStatusKind } from "../icon-map.js";
 import { Status } from "../primitives/Status.js";
 import { ComputerMark } from "../primitives/ComputerMark.js";
@@ -418,7 +419,8 @@ export function SessionRow({
           onClick={onToggleChildren ? (event: MouseEvent<SVGSVGElement>) => { event.stopPropagation(); onToggleChildren(); } : undefined}
         />
       ) : null}
-      {logo && !icon && (compact || (variant !== "split" && variant !== "pane")) ? <PaneAgentMark agent={logo} size={14} /> : <Icon aria-hidden strokeWidth={1.75} />}
+      {kind !== "chat" && !icon && (compact || logo || !variant) ? <HerdrAgentMark agent={agent} size={14} decorative={!agent} />
+        : <Icon aria-hidden strokeWidth={1.75} />}
       {editing && onRenameCommit && onRenameCancel
         ? <RenameField title={title} onCommit={onRenameCommit} onCancel={onRenameCancel} />
         : <span className="st-row-label">{title}{grey && !compact ? <span className="st-row-sub">{` ${grey}`}</span> : null}{linkTo && !compact ? <span className="st-row-sub">{` ↳ ${linkTo}`}</span> : null}</span>}

@@ -114,11 +114,13 @@ export async function fetchHerdrCore({ platform, arch, outDir, manifest, fetchIm
       // Size-checked above, before it was copied here.
       texts.push(await readFile(join(outDir, name), "utf8"));
     }
+    const markNotices = await readFile(join(ROOT, "packages/ui/src/terminal/herdr-agent-mark-LICENSES.txt"), "utf8");
     await writeFile(join(outDir, "NOTICES.txt"), [
       `Matrix OS includes herdr-core ${pinned.version} (${pinned.license ?? "see below"}), which runs local terminals.`,
       `Source: ${pinned.source ?? "https://github.com/herdrdev/herdr-core"}`,
       "", "==== herdr-core licence ====", "", texts[0],
       "", "==== herdr-core third-party notices ====", "", texts[1],
+      "", "==== Herdr App terminal mark notices ====", "", markNotices,
     ].join("\n"));
     return join(outDir, "hc");
   } finally {

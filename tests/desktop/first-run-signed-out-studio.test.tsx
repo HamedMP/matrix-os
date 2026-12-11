@@ -34,7 +34,7 @@ vi.mock("@desktop/renderer/src/features/terminal-window/use-local-terminals", ()
   localSessionName: (id: string) => `local:${id}`,
   useLocalTerminals: () => ({
     state: local.status === "ready"
-      ? { status: "ready", terminals: [], facts: [{ id: "t9", title: "zsh", status: "idle", statusAt: null, turn: 0, seenTurn: null, finished: false }] }
+      ? { status: "ready", terminals: [], facts: [{ id: "t9", title: "zsh", terminalName: "zsh", status: "idle", statusAt: null, turn: 0, seenTurn: null, finished: false }] }
       : { status: "unavailable" },
     creating: false,
     create: local.create,
@@ -174,17 +174,22 @@ describe("signed-out Studio", () => {
     expect(local.retry).toHaveBeenCalledTimes(1);
   });
 
-  // Rail items that need an account did nothing when clicked while signed out; they are not offered.
-  it("the signed-out rail offers only Studio", async () => {
+  it("the signed-out rail opens the local terminal and uses the existing sign-in action for Chat", async () => {
     const { registerRailItem, railItems } = await import("@matrix-os/ui/studio");
     const { Bot } = await import("lucide-react");
     railItems.clear();
     const { registerStudioBuiltins } = await import("@matrix-os/ui/studio");
     registerStudioBuiltins();
     registerRailItem({ id: "agents", label: "Agents", icon: Bot });
-    render(<SignedOutStudio onSignIn={vi.fn()} onAddSsh={vi.fn()} />);
-    const rail = screen.getByRole("navigation", { name: "Studio" });
-    expect(within(rail).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Studio"]);
+    const onSignIn = vi.fn();
+    render(<SignedOutStudio onSignIn={onSignIn} onAddSsh={vi.fn()} />);
+    const rail = within(screen.getByRole("navigation", { name: "Studio" }));
+    expect(rail.queryByRole("button", { name: "Agents" })).not.toBeInTheDocument();
+    fireEvent.click(rail.getByRole("button", { name: "Terminal", exact: true }));
+    expect(await screen.findByText("terminal local:t9")).toHaveAttribute("data-focused", "true");
+    expect(onSignIn).not.toHaveBeenCalled();
+    fireEvent.click(rail.getByRole("button", { name: "Chat (sign in required)" }));
+    expect(onSignIn).toHaveBeenCalledTimes(1);
     railItems.clear();
   });
 

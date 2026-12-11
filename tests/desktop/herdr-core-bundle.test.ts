@@ -72,6 +72,8 @@ describe("pinned herdr-core", () => {
     expect(notices).toContain("Matrix OS includes herdr-core 0.1.19");
     expect(notices).toContain("Apache License");
     expect(notices).toContain("notices");
+    const markNotice = readFileSync(new URL("../../packages/ui/src/terminal/herdr-agent-mark-LICENSES.txt", import.meta.url), "utf8");
+    expect(notices).toContain(markNotice.trim());
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("https://releases.herdr.dev/core/0.1.19/herdr-core-macos-aarch64.tar.gz");
     expect(init.redirect).toBe("error");

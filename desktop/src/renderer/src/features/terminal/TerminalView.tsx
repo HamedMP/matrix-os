@@ -120,6 +120,7 @@ interface TerminalViewProps {
   visualScale?: number;
   onRecreate?: () => void;
   controlsHost?: HTMLElement | null;
+  showPrimaryPaneActions?: boolean;
   /** Changes each time the person asks to find text (Cmd+F in the Terminal window). */
   findRequest?: number;
   /** The Terminal window's own panes take the pane buttons and keys instead of Zellij (spec 2706). */
@@ -188,6 +189,7 @@ export default function TerminalView({
   visualScale = 1,
   onRecreate,
   controlsHost,
+  showPrimaryPaneActions,
   findRequest = 0,
   onPaneAction,
   attachManager: attachManagerProp,
@@ -986,7 +988,7 @@ export default function TerminalView({
     >
       {controlsHost === undefined ? <TerminalControls layers={DESKTOP_Z_INDEX} controls={controls} theme={terminalTheme}
         attachment={{ enabled: controls.enabled, onSelectFiles: selectFiles }} /> : controlsHost ? createPortal(
-        <TerminalControls layers={DESKTOP_Z_INDEX} controls={controls} placement="header" theme={{ background: "var(--bg-surface)", foreground: "var(--text-primary)" }}
+        <TerminalControls layers={DESKTOP_Z_INDEX} controls={controls} placement="header" showPrimaryPaneActions={showPrimaryPaneActions} theme={{ background: "var(--bg-surface)", foreground: "var(--text-primary)" }}
           attachment={{ enabled: controls.enabled, onSelectFiles: selectFiles }} />,
         controlsHost,
       ) : null}

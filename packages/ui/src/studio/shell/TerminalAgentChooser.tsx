@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import * as DropdownPrimitive from "@radix-ui/react-dropdown-menu";
 import { ChevronRight, Download, Terminal } from "lucide-react";
 import type { StudioComputerIconKind } from "../icon-map.js";
-import { AgentMark } from "../primitives/AgentMark.js";
+import { HerdrAgentMark } from "../../terminal/HerdrAgentMark.js";
 import { Kbd } from "../primitives/Kbd.js";
 import { MachineChip } from "../primitives/MachineChip.js";
 import type { AgentMarkKind, MachineConnection } from "../primitives/primitive-model.js";
@@ -74,7 +74,7 @@ export function TerminalAgentChooser({ computer, agents, shellShortcut, onShell,
       {note ? <p className="st-terminal-chooser-note" role="note">{note}</p>
         : reachable ? null : <p className="st-terminal-chooser-note" role="note">Reconnect to start a terminal</p>}
       <DropdownPrimitive.Item className="st-menu-item st-terminal-chooser-row" disabled={!(shellAvailable ?? reachable)} onSelect={() => onShell(opened.id)}>
-        <Terminal aria-hidden strokeWidth={1.75} />
+        <HerdrAgentMark decorative size={14} />
         <span className="st-terminal-chooser-text"><span className="st-terminal-chooser-name">Shell</span></span>
         {shellShortcut ? <Kbd shortcut={shellShortcut} /> : null}
       </DropdownPrimitive.Item>
@@ -86,7 +86,7 @@ export function TerminalAgentChooser({ computer, agents, shellShortcut, onShell,
           <DropdownPrimitive.Item key={agent.id} className="st-menu-item st-terminal-chooser-row" data-agent-state={agent.state} disabled={blocked}
             aria-label={canInstall ? `Install ${agent.label}` : undefined}
             onSelect={() => (canInstall ? onInstall!(opened.id, agent.id) : onStart(opened.id, agent.id))}>
-            <span className="st-terminal-chooser-mark" aria-hidden><AgentMark agent={agent.id} /></span>
+            <HerdrAgentMark agent={agent.id} decorative size={14} />
             <span className="st-terminal-chooser-text">
               <span className="st-terminal-chooser-name">{agent.label}</span>
               <span className="st-terminal-chooser-sub">{agentStatus(agent, canInstall)}</span>

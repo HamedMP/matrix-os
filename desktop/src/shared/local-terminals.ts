@@ -2,7 +2,7 @@
 // The renderer names terminals and sends keystrokes; it never sees the
 // herdr-core socket, its path, or raw JSON-RPC.
 import { z } from "zod/v4";
-import { TerminalCurrentFolderSchema } from "@matrix-os/contracts/terminal-agent-status";
+import { HerdrImportTerminalSchema, TerminalCurrentFolderSchema } from "@matrix-os/contracts/terminal-agent-status";
 import {
   HC_TERMINAL_ADDRESS_PATTERN, HC_TERMINAL_ID_PATTERN, HC_TERMINAL_LIST_MAX, HcTerminalIdSchema, HcTerminalSchema,
   HcTerminalStatusSchema, type HcTerminal, type HcTerminalStatus,
@@ -127,6 +127,13 @@ export type LocalTerminal = HcTerminal;
 export const LocalTerminalFactSchema = z.strictObject({
   id: LocalTerminalAddressSchema,
   title: z.string().max(256),
+  /** The owner/core assigned name, independent of the program's legacy title. */
+  terminalName: z.string().min(1).max(120).optional(),
+  space: HerdrImportTerminalSchema.shape.space.unwrap().optional(),
+  tab: HerdrImportTerminalSchema.shape.tab.unwrap().optional(),
+  agentSessionTitle: z.string().min(1).max(120).optional(),
+  /** Latest observed foreground. Null clears any legacy agent or program fallback. */
+  foreground: z.strictObject({ name: z.string().min(1).max(64), agent: z.string().min(1).max(32).optional() }).nullable().optional(),
   status: LocalTerminalStatusSchema.nullable(),
   statusMessage: z.string().max(200).regex(/^[^\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]*$/).optional(),
   statusAt: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),

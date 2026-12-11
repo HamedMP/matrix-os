@@ -49,7 +49,8 @@ import { useDesktopTerminalControls } from "@desktop/renderer/src/features/termi
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
 import { useTabs, type Tab } from "@desktop/renderer/src/stores/tabs";
 import { StudioTerminalPane } from "@desktop/renderer/src/features/studio/StudioTerminalPane";
-import { runStudioShortcut, useStudioTabsView } from "@desktop/renderer/src/features/studio/studio-actions";
+import { DesktopStudioRoot } from "@desktop/renderer/src/features/studio/DesktopStudioRoot";
+import { runStudioShortcut, useStudioTabsView, useStudioTarget } from "@desktop/renderer/src/features/studio/studio-actions";
 import { studioHost } from "@matrix-os/ui/studio";
 import { AppError } from "../../desktop/src/shared/app-error";
 
@@ -109,6 +110,89 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const tab = (sessionName = ORIGIN, id = "tab-1") => ({ id, kind: "terminal", title: "main", sessionName }) as Tab;
 
 describe("Studio terminal panes", () => {
+  it.each([
+    { selection: "local", machine: undefined, origin: "t1", split: "t2" },
+    { selection: "ssh:fixture-box", machine: "fixture-box", origin: "fixture-box/t1", split: "fixture-box/t2" },
+  ])("New terminal uses the shared pane controls and exact attach keys on $selection", async ({ selection, machine, origin, split }) => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal("DragEvent", MouseEvent);
+    const previousSelection = useStudioTarget.getState().selection;
+    const previousTabs = useTabs.getState();
+    const previousApi = useConnection.getState().api;
+    useConnection.setState({ api: null });
+    useStudioTarget.setState({ selection });
+    useTabs.setState({ tabs: [], activeTabId: null });
+    let creates = 0;
+    const facts = [origin, split].map((id, index) => ({
+      id, title: "fixture@host:~", terminalName: index ? "Fixture helper" : "Fixture shell",
+      space: { id: "fixture-space", name: "Fixture workspace" }, status: "idle", statusAt: null, turn: 0, seenTurn: null, finished: false,
+    }));
+    vi.mocked(invoke).mockImplementation(async (channel) => {
+      switch (channel) {
+        case "local-terminal:watch": return { status: "ready", terminals: facts };
+        case "local-terminal:machines": return { status: "ready", machines: machine ? [{ name: machine, target: "operator@fixture.test", state: "connected", temporary: false }] : [] };
+        case "local-terminal:agents": return { status: "unavailable" };
+        case "local-terminal:create": return { status: "ready", id: creates++ === 0 ? origin : split };
+        default: return { value: null };
+      }
+    });
+    try {
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      const studio = within(screen.getByTestId("studio-root"));
+      await act(async () => { fireEvent.pointerDown(studio.getByRole("button", { name: "New…" }), { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+      await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New terminal/ })); });
+      if (!machine) await act(async () => { fireEvent.click(await screen.findByRole("menuitem", { name: /^Shell/ })); });
+      await waitFor(() => expect(sessionsShown()).toEqual([`local:${origin}`]));
+      const source = terminals()[0]!;
+      expect(source).toHaveAttribute("data-focused", "true");
+      expect(invoke).toHaveBeenCalledWith("local-terminal:create", { cols: 100, rows: 30, ...(machine ? { machine } : {}) });
+      expect(source.closest("[data-terminal-pane-layout]")).not.toBeNull();
+      expect(studio.getByRole("status", { name: /^Space Fixture workspace on / })).toBeVisible();
+      expect(studio.getByRole("region", { name: "Fixture shell" })).toContainElement(source);
+
+      fireEvent.click(studio.getByRole("button", { name: /^Split right pane / }));
+      await waitFor(() => expect(sessionsShown()).toEqual([`local:${origin}`, `local:${split}`]));
+      const sibling = terminals()[1]!;
+      const originalPane = paneOf(`local:${origin}`);
+      const siblingPane = paneOf(`local:${split}`);
+      expect(sibling).toHaveAttribute("data-focused", "true");
+      expect(vi.mocked(invoke).mock.calls.filter(([channel]) => channel === "local-terminal:create").map(([, request]) => request)).toEqual(
+        Array.from({ length: 2 }, () => ({ cols: 100, rows: 30, ...(machine ? { machine } : {}) })),
+      );
+
+      const divider = studio.getByRole("separator", { name: "Resize panes" });
+      fireEvent.keyDown(divider, { key: "ArrowRight" });
+      expect(divider).toHaveAttribute("aria-valuenow", "55");
+      fireEvent.click(within(originalPane).getByRole("button", { name: /^Move / }));
+      expect(source).toHaveAttribute("data-focused", "true");
+      fireEvent.click(within(originalPane).getByRole("button", { name: /^Zoom pane / }));
+      expect(siblingPane).toHaveAttribute("aria-hidden", "true");
+      fireEvent.click(within(originalPane).getByRole("button", { name: /^Restore pane / }));
+      expect(siblingPane).not.toHaveAttribute("aria-hidden");
+      expect(terminals()).toEqual([source, sibling]);
+
+      fireEvent.dragStart(within(siblingPane).getByRole("button", { name: /^Move / }));
+      vi.spyOn(originalPane, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 200));
+      fireEvent.dragOver(originalPane, { clientX: 1, clientY: 100 });
+      fireEvent.drop(originalPane);
+      expect(terminals()).toEqual([sibling, source]);
+
+      const reopened = useTabs.getState().activeTabId!;
+      const activeTab = within(studio.getByRole("tablist", { name: "Open tabs" })).getByRole("tab", { selected: true });
+      act(() => { useTabs.getState().openTab({ kind: "work", route: "chat", title: "Another tab" }); });
+      fireEvent.click(activeTab);
+      expect(useTabs.getState().activeTabId).toBe(reopened);
+      expect(terminals()).toEqual([sibling, source]);
+      expect(creates).toBe(2);
+    } finally {
+      cleanup();
+      useConnection.setState({ api: previousApi });
+      useStudioTarget.setState({ selection: previousSelection });
+      useTabs.setState(previousTabs);
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("splits only the focused pane of the Studio tab named in a palette request", async () => {
     render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
     const request = (tabId: string) => window.dispatchEvent(new CustomEvent("matrix:studio-split-focused-pane", { detail: tabId }));
@@ -216,25 +300,22 @@ describe("Studio terminal panes", () => {
     expect(terminals()[0]).toBe(original);
   });
 
-  // Figma 3b.1: once split, every pane carries its own header (title, status), and close hides that pane.
-  it("gives each split pane its own Figma header", async () => {
+  it("keeps each Herdr pane's status and child detail, and Close hides only that pane", async () => {
     const describe = (terminal: string) => terminal === ORIGIN
       ? { title: "fix-ci", agent: "claude", status: "working" as const, stale: true, explain: ["Working reported by Claude"], children: [{ id: session(2), title: "tests", status: "done" as const }] }
       : { title: "tests", status: "done" as const };
     render(<StudioPaneDescribeContext.Provider value={describe}><StudioTab tab={tab()} slot={document.createElement("span")} /></StudioPaneDescribeContext.Provider>);
-    expect(screen.queryByRole("group", { name: "fix-ci pane" })).toBeNull();
     await act$(ORIGIN, { type: "split", direction: "right" });
-    await waitFor(() => expect(screen.getByRole("group", { name: "tests pane" })).toBeInTheDocument());
-    const original = within(screen.getByRole("group", { name: "fix-ci pane" }));
-    expect(original.getByRole("img", { name: "Claude" })).toBeInTheDocument();
+    const original = within(await screen.findByRole("region", { name: "fix-ci" }));
+    expect(original.getByRole("img", { name: "Claude Code" })).toBeInTheDocument();
     expect(original.getByRole("img", { name: "Working" })).toHaveAttribute("data-stale", "true");
     expect(original.getByRole("button", { name: "Working status details" })).toHaveAccessibleDescription(/Working reported by Claude/);
     const childDetails = original.getByRole("button", { name: "1 agent started here" });
     act(() => childDetails.focus());
     expect(screen.getByRole("tooltip")).toHaveTextContent("tests · Done");
-    const split = within(screen.getByRole("group", { name: "tests pane" }));
+    const split = within(await screen.findByRole("region", { name: "tests" }));
     expect(split.queryByRole("button", { name: /started here/ })).toBeNull();
-    fireEvent.click(split.getByRole("button", { name: "Close pane" }));
+    fireEvent.click(split.getByRole("button", { name: "Close pane tests" }));
     await waitFor(() => expect(sessionsShown()).toEqual([ORIGIN]));
   });
 
@@ -247,9 +328,9 @@ describe("Studio terminal panes", () => {
       : { title: "tests", agent: "codex", status: "needs-you" as const, kind: "limit" as const });
     render(<StudioPaneDescribeContext.Provider value={describe}><StudioTab tab={tab()} slot={document.createElement("span")} /></StudioPaneDescribeContext.Provider>);
     await act$(ORIGIN, { type: "split", direction: "right" });
-    await waitFor(() => expect(screen.getByRole("group", { name: "tests pane" })).toBeInTheDocument());
-    expect(within(screen.getByRole("group", { name: "fix-ci pane" })).queryByRole("button", { name: "Choose another account" })).toBeNull();
-    fireEvent.click(within(screen.getByRole("group", { name: "tests pane" })).getByRole("button", { name: "Choose another account" }));
+    const side = within(await screen.findByRole("region", { name: "tests" }));
+    expect(within(screen.getByRole("region", { name: "fix-ci" })).queryByRole("button", { name: "Choose another account" })).toBeNull();
+    fireEvent.click(side.getByRole("button", { name: "Choose another account" }));
     unbind();
     expect(opened).toEqual([["agents-providers", { pool: "codex" }]]);
   });

@@ -455,7 +455,7 @@ describe("local terminal host against a scripted core", () => {
     expect(argv.slice(-2)).toEqual(["/bin/zsh", "-l"]);
     expect(Object.keys(runs[0]!.params.env as object).sort()).toEqual(["COLORTERM", "PATH", "TERM", "TERM_PROGRAM"]);
     // Named after the folder it starts in (home), for every client of the core.
-    expect(runs[0]!.params.labels).toEqual({ "matrix.title": "home" });
+    expect(runs[0]!.params.labels).toEqual({ "matrix.title": "home", "matrix.title.source": "folder" });
   });
 
   it("names a plain shell started in a folder after that folder", async () => {
@@ -465,7 +465,7 @@ describe("local terminal host against a scripted core", () => {
     });
     mkdirSync(join(root, "projects", "site", "repo"), { recursive: true });
     await host.create({ cols: 100, rows: 30 }, { folder: "projects/site/repo" });
-    expect(runs[0]!.params.labels).toEqual({ "matrix.title": "site" });
+    expect(runs[0]!.params.labels).toEqual({ "matrix.title": "site", "matrix.title.source": "folder" });
   });
 
   // Fault detected: an agent started from the window runs a command the renderer
@@ -525,7 +525,7 @@ describe("local terminal host against a scripted core", () => {
     await expect(host.put("t1", "shot.png", "aGk=")).resolves.toBe("/tmp/hc/t1/shot.png");
     await expect(host.list()).resolves.toEqual([{ id: "t1", title: "review", status: null }]);
     expect(calls.filter((call) => call.method !== "terminal.list").map((call) => [call.method, call.params])).toEqual([
-      ["terminal.label", { terminal: "t1", labels: { "matrix.title": "review" } }],
+      ["terminal.label", { terminal: "t1", labels: { "matrix.title": "review", "matrix.title.source": "user" } }],
       ["terminal.put", { terminal: "t1", name: "shot.png", data: "aGk=" }],
     ]);
   });

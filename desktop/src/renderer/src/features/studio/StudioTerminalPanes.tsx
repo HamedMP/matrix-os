@@ -1,17 +1,21 @@
 // Herdr panes in a Studio terminal tab (spec 2706 "Panes", Figma 3b.1): ⌘D / ⌘⇧D split the focused
 // terminal with a new one on the same computer, laid out as client-side panes (Matrix splits are views, not
 // Zellij panes). Closing a pane hides it; its terminal keeps running and stays in the sidebar.
-import { useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { Button } from "@matrix-os/ui";
+import { Folder, Search } from "lucide-react";
+import { HerdrAgentMark } from "@matrix-os/ui/terminal/herdr-agent-mark";
+import { SpaceChip, TerminalPaneTree, type PaneButton } from "@matrix-os/ui/terminal-pane-layout";
+import type { XtermThemeOptions } from "@matrix-os/terminal-themes";
 import {
-  closePane, focusPane, leaves, MAX_PANES_PER_TAB, paneRects, resizeFocusedPane, resizeSplit, singlePaneTab, splitFrames, splitPane, toggleZoom,
-  type PaneLeaf, type PaneRect, type PaneTab, type SplitFrame,
+  closePane, focusPane, leaves, MAX_PANES_PER_TAB, movePane, resizeFocusedPane, resizeSplit, singlePaneTab, splitPane, toggleZoom,
+  type PaneLeaf, type PaneTab,
 } from "@matrix-os/ui/terminal-pane-tree";
-import type { TerminalPaneAction } from "@matrix-os/contracts";
+import { terminalDefaultBindings, terminalKeyboardPlatform, type TerminalPaneAction } from "@matrix-os/contracts";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
-import { ContextMenu, openSettings, presencePaneAction, STUDIO_SPLIT_FOCUSED_PANE, StudioPaneHeader, studioPaneThemeChoices, studioPaneXtermTheme, terminalPaneMenuSections } from "@matrix-os/ui/studio";
+import { ContextMenu, formatShortcut, IconButton, isMacPlatform, openSettings, presencePaneAction, STUDIO_SPLIT_FOCUSED_PANE, StudioPaneChildren, StudioPaneStatus, StudioPaneTitle, studioPaneThemeChoices, studioPaneXtermTheme, terminalPaneMenuSections } from "@matrix-os/ui/studio";
 import { EndTerminalConfirm } from "./EndTerminalDialog";
-import { StudioPaneDescribeContext } from "./studio-pane-context";
+import { StudioPaneActionsContext, StudioPaneDescribeContext } from "./studio-pane-context";
 import { useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import TerminalView from "../terminal/TerminalView";
 import { StudioDesktopTerminalSharing } from "../terminal/DesktopTerminalSharing";
@@ -26,11 +30,8 @@ import {
   studioTerminalNames, useStudioPaneThemeInputs, useStudioPaneTrees,
 } from "../../lib/studio-terminal-host";
 
-const GAP_PX = 8;
-const EDGE_PX = GAP_PX / 2;
 const NOTICE_MS = 5_000;
 const MAX_FOLDER_LENGTH = 256;
-const FULL: PaneRect = { x: 0, y: 0, width: 1, height: 1 };
 const newId = () => crypto.randomUUID().replace(/-/g, "").slice(0, 16);
 
 type Notice = "split-limit" | "split-failed" | null;
@@ -39,6 +40,18 @@ const NOTICE_TEXT: Record<Exclude<Notice, null>, string> = {
   "split-limit": `This tab has ${MAX_PANES_PER_TAB} panes, the most it can hold. Close one to split again.`,
   "split-failed": "Couldn't start a terminal for the new pane. Try again.",
 };
+
+function paneShortcutHints(): Partial<Record<PaneButton, string>> {
+  const mac = isMacPlatform();
+  const bindings = terminalDefaultBindings("mac", terminalKeyboardPlatform(mac, navigator.platform));
+  const keys: Record<PaneButton, keyof typeof bindings> = {
+    "split-right": "split-right", "split-down": "split-down", zoom: "fullscreen", close: "close",
+  };
+  return Object.fromEntries(Object.entries(keys).flatMap(([button, key]) => {
+    const binding = bindings[key];
+    return binding ? [[button, formatShortcut(binding, mac)]] : [];
+  }));
+}
 
 /**
  * Starts a terminal beside `sessionName` on the same computer: This computer or the SSH machine for a local
@@ -78,57 +91,19 @@ export async function startTerminalBeside(sessionName: string): Promise<string |
   }
 }
 
-/** A unit-square rectangle in the panes area: 4px from the edges, 8px between neighbours (Figma 3b.1). */
-function placed(rect: PaneRect): CSSProperties {
-  return {
-    position: "absolute",
-    margin: 0,
-    left: `calc(${rect.x * 100}% + ${EDGE_PX}px)`,
-    top: `calc(${rect.y * 100}% + ${EDGE_PX}px)`,
-    width: `calc(${rect.width * 100}% - ${GAP_PX}px)`,
-    height: `calc(${rect.height * 100}% - ${GAP_PX}px)`,
-    display: "flex",
-    flexDirection: "column",
-  };
-}
-
-function Divider({ frame, area, covered, onResize }: {
-  frame: SplitFrame; area: RefObject<HTMLDivElement | null>; covered: boolean; onResize(ratio: number): void;
-}) {
-  const { axis, ratio, rect } = frame;
-  const dragging = useRef(false);
-  const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const box = area.current?.getBoundingClientRect();
-    if (!dragging.current || !box) return;
-    onResize(axis === "row"
-      ? ((event.clientX - box.left) / Math.max(1, box.width) - rect.x) / Math.max(1e-6, rect.width)
-      : ((event.clientY - box.top) / Math.max(1, box.height) - rect.y) / Math.max(1e-6, rect.height));
-  };
-  const stop = () => { dragging.current = false; };
-  const at = axis === "row" ? rect.x + rect.width * ratio : rect.y + rect.height * ratio;
-  const style: CSSProperties = axis === "row"
-    ? { position: "absolute", left: `calc(${at * 100}% - ${EDGE_PX}px)`, width: GAP_PX, top: `${rect.y * 100}%`, height: `${rect.height * 100}%`, cursor: "col-resize" }
-    : { position: "absolute", top: `calc(${at * 100}% - ${EDGE_PX}px)`, height: GAP_PX, left: `${rect.x * 100}%`, width: `${rect.width * 100}%`, cursor: "row-resize" };
-  if (covered) return null;
-  return (
-    <div role="separator" aria-label="Resize panes" aria-orientation={axis === "row" ? "vertical" : "horizontal"}
-      aria-valuemin={10} aria-valuemax={90} aria-valuenow={Math.round(ratio * 100)} tabIndex={-1} style={style}
-      onPointerDown={(event) => { dragging.current = true; event.currentTarget.setPointerCapture(event.pointerId); }}
-      onPointerMove={onPointerMove} onPointerUp={stop} onPointerCancel={stop} />
-  );
-}
-
-/** A pane added by a split streams through an attachment of its own, so every visible pane stays live. */
-function OwnAttachmentTerminal(props: Omit<Parameters<typeof TerminalView>[0], "attachManager">) {
+/** Choose an attachment once per panel so changing the tree's origin keeps surviving pane instances. */
+function StudioLeafTerminal({ ownAttachment, ...props }: Omit<Parameters<typeof TerminalView>[0], "attachManager"> & { ownAttachment: boolean }) {
+  const [ownsManager] = useState(ownAttachment);
   const [manager, setManager] = useState<AttachManager | null>(null);
   useEffect(() => {
+    if (!ownsManager) return;
     const created = createPaneAttachManager();
     // react-doctor-disable-next-line react-doctor/no-derived-state-effect -- an external resource made and disposed with the pane
     setManager(created);
     return () => created.dispose();
-  }, []);
-  if (!manager) return null;
-  return <TerminalView {...props} attachManager={manager} />;
+  }, [ownsManager]);
+  if (ownsManager && !manager) return null;
+  return <TerminalView {...props} attachManager={manager ?? undefined} />;
 }
 
 export interface StudioTerminalPanesProps {
@@ -142,9 +117,14 @@ export interface StudioTerminalPanesProps {
   controlsHost?: HTMLElement | null;
   /** Herdr Cmd+F, routed to the focused pane. */
   findRequest?: number;
+  ownAttachment?: boolean;
+  paneTheme?: XtermThemeOptions;
+  /** The first-run appearance picker can keep a live attachment without giving it keyboard focus. */
+  acceptsFocus?: boolean;
+  snapshotKeyFor?: (sessionName: string) => string;
 }
 
-export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 1, followAppTheme, controlsHost, findRequest = 0 }: StudioTerminalPanesProps) {
+export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 1, followAppTheme, controlsHost, findRequest = 0, ownAttachment = false, paneTheme, acceptsFocus = true, snapshotKeyFor }: StudioTerminalPanesProps) {
   const flagOn = useDesktopFlagLookup();
   const terminalThemes = flagOn("studio_v2_terminals");
   const teamSharing = flagOn("studio_v2_team_org") && flagOn("studio_v2_team_sharing");
@@ -154,7 +134,6 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
   const tree = saved?.origin === sessionName ? saved.tab : solo;
   const [notice, setNotice] = useState<Notice>(null);
   const splitting = useRef(false);
-  const area = useRef<HTMLDivElement>(null);
 
   // The tree as it is now, for a split that finishes after an await.
   const latest = useCallback((): PaneTab => {
@@ -234,10 +213,12 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
     if (current.focus !== leafId && leaves(current.root).some((leaf) => leaf.id === leafId)) save({ ...current, focus: leafId });
   }, [latest, save]);
 
-  // Cmd+F goes to the pane focused when it was pressed; the others keep the request they last saw.
-  const [finds, setFinds] = useState<{ seen: number; byTerminal: Record<string, number> }>(() => ({ seen: findRequest, byTerminal: { [sessionName]: findRequest } }));
+  const describe = useContext(StudioPaneDescribeContext);
+  const host = useContext(StudioPaneActionsContext);
   const all = leaves(tree.root);
+  const splitTab = tree.root.type === "split";
   const focusedTerminal = all.find((leaf) => leaf.id === tree.focus)?.terminal ?? sessionName;
+  const space = describe?.(focusedTerminal).space;
   const splitFocused = useEffectEvent(() => onPaneAction(focusedTerminal, { type: "split", direction: "right" }));
   useEffect(() => {
     if (!active) return;
@@ -247,19 +228,23 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
     window.addEventListener(STUDIO_SPLIT_FOCUSED_PANE, handleSplitRequest);
     return () => window.removeEventListener(STUDIO_SPLIT_FOCUSED_PANE, handleSplitRequest);
   }, [active, tabId]);
-  if (finds.seen !== findRequest) {
+
+  // The host and the header can request find independently. Each request reaches only its intended terminal.
+  const [finds, setFinds] = useState(() => ({ seen: findRequest, sequence: findRequest, byTerminal: { [sessionName]: findRequest } }));
+  const findInPane = (terminal: string, seen = findRequest) => {
+    const sequence = Math.max(seen, finds.sequence + 1);
     const byTerminal: Record<string, number> = {};
     for (const leaf of all) if (finds.byTerminal[leaf.terminal] !== undefined) byTerminal[leaf.terminal] = finds.byTerminal[leaf.terminal]!;
-    byTerminal[focusedTerminal] = findRequest;
-    setFinds({ seen: findRequest, byTerminal });
+    byTerminal[terminal] = sequence;
+    setFinds({ seen, sequence, byTerminal });
+  };
+  if (finds.seen !== findRequest) {
+    if (findRequest > 0) findInPane(focusedTerminal);
+    else setFinds({ ...finds, seen: 0 });
   }
 
-  const rects = paneRects(tree.root);
-  const splitTab = tree.root.type === "split";
-  // Figma 3b.1: once split, each pane has its own header, and its controls render there.
-  const describe = useContext(StudioPaneDescribeContext);
   const [paneHosts, setPaneHosts] = useState<Record<string, HTMLElement | null>>({});
-  // One stable ref callback per terminal: a new one each render would detach and re-attach it, setting state forever.
+  // Stable ref per attached terminal, even while the pane is moved or zoomed.
   const hostRefs = useRef(new Map<string, (element: HTMLElement | null) => void>());
   const paneHostRef = useCallback((terminal: string) => {
     let ref = hostRefs.current.get(terminal);
@@ -270,78 +255,76 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
     }
     return ref;
   }, []);
-  const renderTerminal = (leaf: PaneLeaf, focused: boolean, overrideId?: string | null) => {
-    const props = {
-      sessionName: leaf.terminal,
-      active,
-      focused: active && focused,
-      visualScale,
-      followAppTheme,
-      paneTheme: studioPaneXtermTheme(overrideId),
-      controlsHost: splitTab && describe ? paneHosts[leaf.terminal] ?? null : focused ? controlsHost : null,
-      findRequest: finds.byTerminal[leaf.terminal] ?? 0,
-      onPaneAction: (action: TerminalPaneAction) => onPaneAction(leaf.terminal, action),
+  const onPaneButton = (leafId: string, button: PaneButton) => {
+    const current = latest();
+    const leaf = leaves(current.root).find(({ id }) => id === leafId);
+    if (!leaf) return;
+    if (button === "close" && current.root.type === "leaf") { host?.hideTab(); return; }
+    switch (button) {
+      case "split-right": onPaneAction(leaf.terminal, { type: "split", direction: "right" }); break;
+      case "split-down": onPaneAction(leaf.terminal, { type: "split", direction: "down" }); break;
+      case "zoom": onPaneAction(leaf.terminal, { type: "fullscreen" }); break;
+      case "close": onPaneAction(leaf.terminal, { type: "close" }); break;
+    }
+  };
+  const paneInfo = (leaf: PaneLeaf) => {
+    const pane = describe?.(leaf.terminal);
+    const title = pane?.title ?? (leaf.terminal === sessionName ? host?.title : undefined) ?? "Terminal";
+    const detail = [pane?.computer?.name, pane?.cwd ?? pane?.program?.name].filter(Boolean).join(" · ");
+    const session = teamSharing ? sessions.find(({ name }) => name === leaf.terminal) : undefined;
+    const action = presencePaneAction(pane?.status ? { agent: pane.agent ?? null, status: pane.status, kind: pane.kind } : null);
+    return {
+      title, detail, icon: <HerdrAgentMark agent={pane?.agent} size={13} />,
+      extra: (
+        <div className="flex shrink-0 items-center gap-1">
+          {pane?.status && (pane.agent || pane.status !== "idle") ? <StudioPaneStatus status={pane.status} statusStale={pane.stale} statusExplain={pane.explain} /> : null}
+          <StudioPaneChildren>{pane?.children}</StudioPaneChildren>
+          {leaf.terminal === sessionName && host?.rename ? <StudioPaneTitle title={title} onRename={host.rename} renameRequest={host.renameRequest} editableOnly /> : null}
+          {action ? <Button tone="studio" variant="outline" size="sm" onClick={action.onClick}>{action.label}</Button> : null}
+          {pane?.onOpenFolder ? <IconButton icon={Folder} label="Open folder view" onClick={pane.onOpenFolder} /> : null}
+          <IconButton icon={Search} label={`Find in ${title}`} onClick={() => { focusLeaf(leaf.id); findInPane(leaf.terminal); }} />
+          <span ref={paneHostRef(leaf.terminal)} />
+          {session?.status === "active" && session.incarnation && pane?.computer?.kind === "matrix"
+            ? <StudioDesktopTerminalSharing terminalId={leaf.terminal} version={session.incarnation} name={title} computerName={pane.computer.name} /> : null}
+          {splitTab && describe ? <EndTerminalConfirm tabId={tabId} paneSession={leaf.terminal} /> : null}
+        </div>
+      ),
     };
-    // The tab's own terminal keeps the app's shared attachment it had before any split.
-    return leaf.terminal === sessionName ? <TerminalView {...props} /> : <OwnAttachmentTerminal {...props} />;
+  };
+  const renderTerminal = (leaf: PaneLeaf, focused: boolean) => {
+    const session = terminalThemes ? sessions.find(({ name }) => name === leaf.terminal) : undefined;
+    const incarnation = session?.incarnation;
+    const revision = session?.revision;
+    const overrideId = session?.themeOverrideId ?? null;
+    const controlSlot = host || splitTab && describe ? paneHosts[leaf.terminal] ?? null : focused ? controlsHost : null;
+    return (
+      <ContextMenu label="Pane" sections={terminalPaneMenuSections({
+        splitRight: () => onPaneButton(leaf.id, "split-right"),
+        splitDown: () => onPaneButton(leaf.id, "split-down"),
+        close: splitTab ? () => onPaneButton(leaf.id, "close") : undefined,
+        theme: incarnation && revision !== undefined ? {
+          defaultName, choices: studioPaneThemeChoices, overrideId,
+          onSelect: (id) => { if (id !== overrideId) void savePaneTheme(leaf.terminal, incarnation, revision, id); },
+          onEdit: () => openSettings("appearance"),
+        } : undefined,
+      })}>
+        <div className="relative flex min-h-0 min-w-0 flex-1">
+          <StudioLeafTerminal sessionName={leaf.terminal} ownAttachment={ownAttachment || leaf.terminal !== sessionName}
+            active={active} focused={acceptsFocus && active && focused} visualScale={visualScale} followAppTheme={followAppTheme}
+            snapshotKey={snapshotKeyFor?.(leaf.terminal)}
+            paneTheme={studioPaneXtermTheme(overrideId) ?? paneTheme} controlsHost={controlSlot} showPrimaryPaneActions={false}
+            findRequest={finds.byTerminal[leaf.terminal] ?? 0} onPaneAction={(action) => onPaneAction(leaf.terminal, action)} />
+        </div>
+      </ContextMenu>
+    );
   };
 
   return (
-    <div ref={area} className="relative min-h-0 min-w-0 flex-1" data-studio-panes={all.length}>
-      {all.map((leaf) => {
-        const session = terminalThemes || teamSharing ? sessions.find(({ name }) => name === leaf.terminal) : undefined;
-        const incarnation = terminalThemes ? session?.incarnation : undefined;
-        const revision = session?.revision;
-        const overrideId = terminalThemes ? session?.themeOverrideId ?? null : null;
-        const focused = leaf.id === tree.focus;
-        const zoomed = tree.zoom === leaf.id;
-        const hidden = tree.zoom !== null && !zoomed;
-        const header = splitTab && describe ? paneHosts[leaf.terminal] : focused ? controlsHost : null;
-        const pane = describe?.(leaf.terminal);
-        // A lone terminal fills the tab as before; split panes are bordered cards.
-        const style: CSSProperties = splitTab
-          ? { ...placed(zoomed ? FULL : rects.get(leaf.id) ?? FULL), display: "flex", flexDirection: "column", ...(zoomed ? { zIndex: 1 } : {}) }
-          : { position: "absolute", inset: 0, display: "flex", flexDirection: "column" };
-        return (
-          // Keyed by terminal, which a tree holds at most once, so a split never remounts a terminal.
-          <section key={leaf.terminal} data-pane={leaf.id} data-terminal={leaf.terminal} data-focused={splitTab ? String(focused) : undefined}
-            aria-hidden={hidden || undefined} inert={hidden || undefined}
-            className={splitTab ? "st-pane-card" : undefined} style={style}
-            onPointerDownCapture={() => { if (!focused) focusLeaf(leaf.id); }}
-            onFocusCapture={() => { if (!focused) focusLeaf(leaf.id); }}>
-            {splitTab && pane ? (
-                <StudioPaneHeader title={pane.title} path={pane.cwd} computer={pane.computer} agent={pane.agent} activity={pane.activity}
-                  onOpenFolder={pane.onOpenFolder}
-                  action={presencePaneAction(pane.status ? { agent: pane.agent ?? null, status: pane.status, kind: pane.kind } : null)}
-                  status={pane.agent || (pane.status && pane.status !== "idle") ? pane.status : undefined} focused={focused}
-                  statusStale={pane.stale} statusExplain={pane.explain} children={pane.children}
-                  controlsRef={paneHostRef(leaf.terminal)} onClose={() => onPaneAction(leaf.terminal, { type: "close" })} />
-            ) : null}
-            {teamSharing && header && session?.status === "active" && session.incarnation && pane?.computer?.kind === "matrix"
-              ? createPortal(<StudioDesktopTerminalSharing terminalId={leaf.terminal} version={session.incarnation}
-                name={pane.title} computerName={pane.computer.name} />, header) : null}
-            {splitTab && describe ? <EndTerminalConfirm tabId={tabId} paneSession={leaf.terminal} /> : null}
-            {/* Figma 19.5 pane menu on right-click (and Shift+F10), acting on this pane. */}
-            <ContextMenu label="Pane" sections={terminalPaneMenuSections({
-              splitRight: () => onPaneAction(leaf.terminal, { type: "split", direction: "right" }),
-              splitDown: () => onPaneAction(leaf.terminal, { type: "split", direction: "down" }),
-              close: splitTab ? () => onPaneAction(leaf.terminal, { type: "close" }) : undefined,
-              theme: incarnation && revision !== undefined ? {
-                defaultName, choices: studioPaneThemeChoices, overrideId,
-                onSelect: (id) => {
-                  if (id !== overrideId) void savePaneTheme(leaf.terminal, incarnation, revision, id);
-                },
-                onEdit: () => openSettings("appearance"),
-              } : undefined,
-            })}>
-              <div className="relative flex min-h-0 min-w-0 flex-1">{renderTerminal(leaf, focused, overrideId)}</div>
-            </ContextMenu>
-          </section>
-        );
-      })}
-      {splitFrames(tree.root).map((frame) => (
-        <Divider key={frame.id} frame={frame} area={area} covered={tree.zoom !== null} onResize={(ratio) => save(resizeSplit(latest(), frame.id, ratio))} />
-      ))}
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-studio-panes={all.length}>
+      {space ? <div className="flex shrink-0 px-2 pt-1"><SpaceChip space={space} /></div> : null}
+      <TerminalPaneTree embedded tab={tree} paneInfo={paneInfo} renderPane={renderTerminal} onPaneButton={onPaneButton} shortcutHints={paneShortcutHints()}
+        onFocus={focusLeaf} onResize={(id, ratio) => save(resizeSplit(latest(), id, ratio))}
+        onMove={(source, target, edge) => save(movePane(latest(), source, target, edge, newId))} />
       {notice ? (
         <div role="status" className="pointer-events-none absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-md border px-3 py-1.5 text-xs"
           style={{ borderColor: "var(--studio-border-default, var(--border-subtle))", background: "var(--studio-surface-base, var(--bg-surface))", color: "var(--studio-text-muted, var(--text-secondary))" }}>

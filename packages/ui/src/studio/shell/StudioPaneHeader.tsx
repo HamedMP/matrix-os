@@ -1,7 +1,8 @@
 import { useState, type KeyboardEvent } from "react";
-import { Folder, SquareTerminal, X } from "lucide-react";
+import { Folder, X } from "lucide-react";
 import { terminalDefaultBindings, terminalKeyboardPlatform } from "@matrix-os/contracts";
 import { AgentLogo } from "../../agent-logo.js";
+import { HerdrAgentMark } from "../../terminal/HerdrAgentMark.js";
 import { Button } from "../../Button.js";
 import { presenceLimitAction } from "../model/terminal-presence.js";
 import { openAccountPool } from "../registry/studio-host.js";
@@ -67,7 +68,7 @@ export function PaneAgentMark({ agent, size = 16 }: { agent: string | null | und
 
 const MAX_TERMINAL_NAME = 120;
 
-function PaneTitle({ title, onRename, renameRequest = 0 }: Pick<StudioPaneHeaderProps, "title" | "onRename" | "renameRequest">) {
+export function StudioPaneTitle({ title, onRename, renameRequest = 0, editableOnly = false }: Pick<StudioPaneHeaderProps, "title" | "onRename" | "renameRequest"> & { editableOnly?: boolean }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(title);
   const [seenRequest, setSeenRequest] = useState(renameRequest);
@@ -77,6 +78,7 @@ function PaneTitle({ title, onRename, renameRequest = 0 }: Pick<StudioPaneHeader
     if (onRename && renameRequest > seenRequest) { setDraft(title); setEditing(true); }
   }
   if (!editing || !onRename) {
+    if (editableOnly) return null;
     return <span className="st-pane-header-title" onDoubleClick={onRename ? () => { setDraft(title); setEditing(true); } : undefined}>{title}</span>;
   }
   const commit = () => {
@@ -104,7 +106,7 @@ function PaneTitle({ title, onRename, renameRequest = 0 }: Pick<StudioPaneHeader
   );
 }
 
-function PaneStatus({ status, statusStale, statusExplain }: Pick<StudioPaneHeaderProps, "statusStale" | "statusExplain"> & { status: StudioStatusKind }) {
+export function StudioPaneStatus({ status, statusStale, statusExplain }: Pick<StudioPaneHeaderProps, "statusStale" | "statusExplain"> & { status: StudioStatusKind }) {
   const marker = <Status status={status} stale={statusStale} />;
   if (!statusStale && !statusExplain?.length) return marker;
   return (
@@ -117,24 +119,30 @@ function PaneStatus({ status, statusStale, statusExplain }: Pick<StudioPaneHeade
   );
 }
 
+export function StudioPaneChildren({ children }: Pick<StudioPaneHeaderProps, "children">) {
+  if (!children?.length) return null;
+  const count = `${children.length} ${children.length === 1 ? "agent" : "agents"}`;
+  return (
+    <StudioInfoTip position="bottom" className="st-pane-children" label={`${count} started here`}
+      trigger={<>{children.slice(0, 3).map((child) => <Status key={child.id} status={child.status} />)}{count}</>}>
+      <ul className="st-pane-detail-list ph-no-capture">
+        {children.map((child) => <li key={child.id}>{child.title} · {statusLabel(child.status)}</li>)}
+      </ul>
+    </StudioInfoTip>
+  );
+}
+
 /** Figma Pane header `3034:845` (3b.1): status, title, path, computer chip, pane controls, close. */
 export function StudioPaneHeader({ title, path, status, computer, controlsRef, focused, onClose, onOpenFolder, onRename, renameRequest, agent, activity, children, statusStale, statusExplain, action }: StudioPaneHeaderProps) {
   return (
     <div className="st-pane-header" role="group" aria-label={`${title} pane`} data-focused={focused ? "true" : undefined}>
-      {status ? <PaneStatus status={status} statusStale={statusStale} statusExplain={statusExplain} /> : agentKind(agent) ? null : <SquareTerminal className="st-pane-header-glyph" aria-hidden strokeWidth={1.75} />}
-      <PaneAgentMark agent={agent} />
-      <PaneTitle title={title} onRename={onRename} renameRequest={renameRequest} />
+      {status ? <StudioPaneStatus status={status} statusStale={statusStale} statusExplain={statusExplain} /> : null}
+      <HerdrAgentMark agent={agent} decorative={!agent} />
+      <StudioPaneTitle title={title} onRename={onRename} renameRequest={renameRequest} />
       {path || activity ? <span className="st-pane-header-context">{[path, activity].filter(Boolean).join(" · ")}</span> : null}
       {action ? <Button tone="studio" variant="outline" size="sm" onClick={action.onClick}>{action.label}</Button> : null}
       <span className="st-pane-header-spacer" />
-      {children && children.length > 0 ? (
-        <StudioInfoTip position="bottom" className="st-pane-children" label={`${children.length} ${children.length === 1 ? "agent" : "agents"} started here`}
-          trigger={<>{children.slice(0, 3).map((child) => <Status key={child.id} status={child.status} />)}{`${children.length} ${children.length === 1 ? "agent" : "agents"}`}</>}>
-          <ul className="st-pane-detail-list ph-no-capture">
-            {children.map((child) => <li key={child.id}>{child.title} · {statusLabel(child.status)}</li>)}
-          </ul>
-        </StudioInfoTip>
-      ) : null}
+      <StudioPaneChildren>{children}</StudioPaneChildren>
       {computer ? <MachineChip name={computer.name} kind={computer.kind} connection={computer.connection} /> : null}
       {onOpenFolder ? <Button tone="studio" variant="outline" size="sm" onClick={onOpenFolder}><Folder className="st-pane-folder-icon" aria-hidden />Open folder view</Button> : null}
       <span className="st-pane-header-controls" ref={controlsRef} />

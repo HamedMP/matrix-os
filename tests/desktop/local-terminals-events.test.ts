@@ -57,7 +57,7 @@ describe("local terminal events", () => {
     ]);
     await vi.advanceTimersByTimeAsync(100);
     expect(h.latest()).toEqual([
-      { id: "t1", title: "Review", status: "done", statusAt: 2_000, turn: 3, seenTurn: 3, finished: false, agent: "claude", folder: "/Users/me" },
+      { id: "t1", title: "Review", terminalName: "Review", status: "done", statusAt: 2_000, turn: 3, seenTurn: 3, finished: false, agent: "claude", folder: "/Users/me" },
       { id: "t2", title: "helper", status: "working", statusAt: 3_000, turn: 0, seenTurn: null, finished: false, parent: "t1", folder: "/Users/me" },
       { id: "t3", title: "zsh", status: null, statusAt: 4_000, turn: 0, seenTurn: null, finished: true, finishedSeen: false, agent: "codex", folder: "/Users/me" },
     ]);
@@ -84,6 +84,54 @@ describe("local terminal events", () => {
     h.cores[0]!.event("foreground", "t1", { name: "node\u001b", cwd: "/Users/me/projects/app" });
     await vi.advanceTimersByTimeAsync(100);
     expect(h.latest()[0]).toMatchObject({ program: "node", folder: "…/projects/app" });
+  });
+
+  it("keeps native tab location, explicit terminal name and agent session title separate from OSC titles", async () => {
+    const h = harness();
+    h.events.start();
+    const core = h.cores[0]!;
+    core.hello();
+    core.snapshot([
+      terminal("t1", { title: "me@local:~", labels: { "matrix.title": "folder-2", "matrix.title.source": "folder" } }),
+      terminal("vps/t1", { title: "me@vps:~", name: "review", labels: { "herdr.space": "work", "herdr.tab": "work-tab", where: "Work / Terminal A" },
+        status: { state: "working", app: "claude-code", title: "Agent session" },
+        foreground: { name: "node", argv: ["node", "/tools/claude"] } }),
+    ]);
+    await vi.advanceTimersByTimeAsync(100);
+    const native = h.latest().find((fact) => fact.id === "t1");
+    const remote = () => h.latest().find((fact) => fact.id === "vps/t1");
+    expect(native).not.toHaveProperty("terminalName");
+    expect(native).not.toHaveProperty("tab");
+    expect(native).not.toHaveProperty("space");
+    expect(native).not.toHaveProperty("agentSessionTitle");
+    expect(remote()).toMatchObject({ terminalName: "review", space: { id: "work", name: "Work" },
+      tab: { id: "work-tab", name: "Terminal A" }, agentSessionTitle: "Agent session", foreground: { name: "node", agent: "claude" } });
+    expect(remote()?.foreground).not.toHaveProperty("argv");
+
+    core.event("title", "vps/t1", { title: "next@vps:/somewhere" });
+    core.event("labels", "vps/t1", { labels: { "matrix.title": "Renamed", "matrix.title.source": "user",
+      "herdr.space": "work", "herdr.tab": "work-tab", where: "Work / Renamed tab" } });
+    core.event("foreground", "vps/t1", { name: "bash" });
+    core.event("status", "vps/t1", { status: { state: "idle", app: "unknown", title: "Other prompt" } });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(remote()).toMatchObject({ terminalName: "Renamed", tab: { id: "work-tab", name: "Renamed tab" }, foreground: { name: "bash" } });
+    expect(remote()?.foreground).not.toHaveProperty("agent");
+    expect(remote()).not.toHaveProperty("agentSessionTitle");
+
+    core.event("foreground", "vps/t1", { name: "codex" });
+    core.event("status", "vps/t1", { status: { state: "working", app: "codex", title: "Codex session" } });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(remote()).toMatchObject({ agent: "codex", program: "codex",
+      foreground: { name: "codex", agent: "codex" }, agentSessionTitle: "Codex session" });
+
+    core.event("lost", "vps/t1", {});
+    await vi.advanceTimersByTimeAsync(100);
+    expect(remote()?.foreground).toBeNull();
+    expect(remote()).not.toHaveProperty("agentSessionTitle");
+    expect(remote()?.tab?.id).toBe("work-tab");
+    core.event("foreground", "vps/t1", { name: "bash" });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(remote()?.foreground).toEqual({ name: "bash" });
   });
 
   it("reports the exact current local folder without applying this computer's home to SSH terminals", async () => {
@@ -154,13 +202,46 @@ describe("local terminal events", () => {
     expect(h.latest().map((fact) => fact.id)).toEqual(["t1"]);
   });
 
-  it("keeps facts of terminals on added machines under their machine address", async () => {
+  it("preserves a bare local parent on a mirrored SSH terminal", async () => {
     const h = harness();
     h.events.start();
     h.cores[0]!.hello();
     h.cores[0]!.snapshot([terminal("vps/t4", { parent: "t2" })]);
     await vi.advanceTimersByTimeAsync(100);
-    expect(h.latest()).toEqual([expect.objectContaining({ id: "vps/t4", parent: "vps/t2" })]);
+    expect(h.latest()).toEqual([expect.objectContaining({ id: "vps/t4", parent: "t2" })]);
+  });
+
+  it("preserves core-localized SSH parents in the snapshot and lifecycle events", async () => {
+    const h = harness();
+    h.events.start();
+    const core = h.cores[0]!;
+    core.hello();
+    core.snapshot([terminal("vps/t4", { parent: "vps/t2" })]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest()[0]?.parent).toBe("vps/t2");
+
+    core.event("created", "vps/t5", terminal("vps/t5", { parent: "vps/t2" }));
+    core.event("restarted", "vps/t4", terminal("vps/t4", { parent: "other/t2" }));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest().map(({ id, parent }) => [id, parent])).toEqual([
+      ["vps/t4", "other/t2"], ["vps/t5", "vps/t2"],
+    ]);
+  });
+
+  it("omits invalid and self-referencing parent addresses", async () => {
+    const h = harness();
+    h.events.start();
+    const core = h.cores[0]!;
+    core.hello();
+    core.snapshot([
+      terminal("vps/t4", { parent: "vps/vps/t2" }),
+      terminal("vps/t5", { parent: "vps/t5" }),
+      terminal("t2", { parent: "t2" }),
+    ]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest().map(({ id, parent }) => [id, parent])).toEqual([
+      ["vps/t4", undefined], ["vps/t5", undefined], ["t2", undefined],
+    ]);
   });
 
   it("drops terminals it cannot read and strips control characters from titles", async () => {
@@ -196,6 +277,40 @@ describe("local terminal events", () => {
     expect(h.cores[1]!.destroyed).toBe(true);
     await vi.advanceTimersByTimeAsync(0);
     expect(h.cores).toHaveLength(3);
+  });
+
+  it("keeps foreground unavailable across reconnect until the same terminal reports a fresh process", async () => {
+    const h = harness();
+    h.events.start();
+    const address = "vps/t1";
+    const labels = { "matrix.agent": "codex" };
+    const core = h.cores[0]!;
+    core.hello();
+    core.snapshot([terminal(address, { labels, foreground: { name: "codex" } })]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest()[0]?.foreground).toEqual({ name: "codex", agent: "codex" });
+
+    core.emit("close");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.latest()[0]).toMatchObject({ id: address, agent: "codex", foreground: null });
+    const reconnected = h.cores[1]!;
+    reconnected.hello();
+    reconnected.snapshot([terminal(address, { labels })]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest()[0]).toMatchObject({ id: address, agent: "codex", foreground: null });
+
+    reconnected.event("foreground", address, { name: "bash" });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest()[0]?.foreground).toEqual({ name: "bash" });
+
+    reconnected.emit("close");
+    await vi.advanceTimersByTimeAsync(1_000);
+    const reused = h.cores[2]!;
+    reused.hello();
+    reused.snapshot([terminal(address, { created_ms: 2_000, labels: { "matrix.agent": "claude" } })]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest()[0]).toMatchObject({ id: address, agent: "claude" });
+    expect(h.latest()[0]).not.toHaveProperty("foreground");
   });
 
   it("reconnects when the core goes silent past its heartbeat", async () => {

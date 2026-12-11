@@ -4,7 +4,7 @@ import { LOCAL_TERMINAL_SESSION_PREFIX, type LocalTerminalFact } from "../../../
 import { childrenOf } from "@matrix-os/contracts/terminal-agent-status";
 import { gatewayTerminalPresence, presenceFromAgentStatus, type SidebarTerminalSource, type StudioTerminalPresence } from "@matrix-os/ui/studio/model";
 import type { TerminalTabFacts } from "@matrix-os/ui/terminal-agents";
-import { localFactAgentStatus } from "./terminal-agent-facts";
+import { localFactAgentStatus, localForegroundAgent } from "./terminal-agent-facts";
 
 /** What a terminal shows on its tab and pane header, Herdr-style (shared with Web Studio). */
 export type TerminalPresence = StudioTerminalPresence;
@@ -37,7 +37,10 @@ export function terminalPresence(sessionName: string | undefined, sessions: read
       return { id: child.id, title: child.title || status.program?.name || "Terminal", status: status.status, agent: status.agent };
     });
     // The shared mapping, so This computer terminals carry the agent's reply time (lastReplyAt) like gateway ones.
-    return { ...presenceFromAgentStatus(resolved), ...(children.length > 0 ? { children } : {}) };
+    const presence = presenceFromAgentStatus(resolved);
+    const foregroundAgent = localForegroundAgent(fact);
+    return { ...presence, agent: foregroundAgent === undefined ? presence.agent ?? fact.agent ?? null : foregroundAgent,
+      ...(children.length > 0 ? { children } : {}) };
   }
   // Main computer: herdr-parity's agent facts from /ws/terminal/events, when the stream knows the tab.
   const live = gatewayTerminalPresence(sessionName, eventTabs, Date.now());

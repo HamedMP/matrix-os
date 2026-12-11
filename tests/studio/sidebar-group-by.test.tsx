@@ -80,6 +80,7 @@ describe("the default workspace sidebar", () => {
     expect(container.querySelector('[data-sidebar-density="compact"]')).not.toBeNull();
     expect(container.querySelector('[data-shelf-header]')).toBeNull();
     const working = screen.getByRole("treeitem", { name: /Terminal, Working/i });
+    expect(working.querySelector('[data-herdr-agent="shell"]')).not.toBeNull();
     expect(working.querySelector('.st-row-status [data-status="working"] .st-status-dot')).not.toBeNull();
     expect(screen.queryByRole("radiogroup", { name: "Group by" })).toBeNull();
     const options = within(openOptions()).getByRole("group", { name: "Group by" });

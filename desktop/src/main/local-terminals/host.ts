@@ -20,7 +20,7 @@ import { installLocalStatusReporter } from "./status-reporter";
 import { describeError } from "./describe-error";
 import { connectHc, HcVersionMismatchError, type HcConnection, type HcSocket } from "./hc-client";
 import { handOverOlderCore, isOlderBundledLine } from "./core-upgrade";
-import { createAttachmentSlots, createHcSessions, TERMINAL_TITLE_LABEL, type AttachmentSlots, type HcSessionSink } from "./hc-sessions";
+import { createAttachmentSlots, createHcSessions, TERMINAL_TITLE_LABEL, TERMINAL_TITLE_SOURCE_LABEL, type AttachmentSlots, type HcSessionSink } from "./hc-sessions";
 import {
   createLocalTerminalEvents, FINISHED_SEEN_LABEL, HERDR_SEEN_LABEL,
   type LocalTerminalEvents, type LocalTerminalEventsOptions,
@@ -413,7 +413,7 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
           ? ["/usr/bin/env", ...unset, "/bin/sh", "-c", AGENT_LAUNCHER, "matrix-agent", options.shell, command]
           : ["/usr/bin/env", ...unset, options.shell, "-l"],
         cwd,
-        labels: launch.agent ? { "matrix.agent": launch.agent } : { [TERMINAL_TITLE_LABEL]: title },
+        labels: launch.agent ? { "matrix.agent": launch.agent } : { [TERMINAL_TITLE_LABEL]: title, [TERMINAL_TITLE_SOURCE_LABEL]: "folder" },
         env: { TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "MatrixOS",
           PATH: `${join(options.dataDir, "bin")}:${options.env.PATH ?? "/usr/bin:/bin:/usr/sbin:/sbin"}`,
           ...(folder ? { MATRIX_AGENT_DIR: folder } : {}) },

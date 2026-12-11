@@ -48,10 +48,11 @@ import { useUi } from "../../stores/ui";
 import { useStudioShell } from "../../stores/studio/studio-shell";
 import { desktopComputersStore } from "../../stores/studio/computers";
 import { useFirstRun } from "../first-run/first-run-store";
-import { localStudioComputers } from "../first-run/local-studio-model";
+import { localStudioComputers, nativeTerminalDisplayName } from "../first-run/local-studio-model";
 import { useLocalTerminals } from "../terminal-window/use-local-terminals";
 import { useSshMachines } from "../terminal-window/use-ssh-machines";
-import type { LocalMachine, LocalTerminalFact } from "../../../../shared/local-terminals";
+import { LOCAL_TERMINAL_SESSION_PREFIX, type LocalMachine, type LocalTerminalFact } from "../../../../shared/local-terminals";
+import { defaultSpaceColor } from "@matrix-os/ui/terminal-pane-layout";
 import { TabErrorBoundary, TabPane } from "../mission-control/TabContent";
 import { StudioSurfaceChrome } from "./StudioSurfaceChrome";
 import { StudioTerminalPane } from "./StudioTerminalPane";
@@ -643,6 +644,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                 </StudioSurfaceChrome>
               ) : tab.kind === "terminal" && tab.sessionName ? (
                 <StudioTerminalPane
+                  sharedChrome={!tab.sharedScopeId}
                   tabId={tab.id}
                   presence={presenceOf(tab.sessionName)}
                   onOpenFolder={terminalFolderAction(tab.sessionName)}
@@ -650,10 +652,15 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                     const pane = presenceOf(terminal);
                     const session = data.namedSessions.find((candidate) => candidate.name === terminal);
                     const view = tabViews.find((candidate) => candidate.id === tab.id);
+                    const native = isLocalSessionName(terminal) ? localFacts.find((fact) => fact.id === terminal.slice(LOCAL_TERMINAL_SESSION_PREFIX.length)) : undefined;
+                    const spaceName = native?.space?.name;
                     // Where it is NOW: WS-1's live folder from the events stream for this incarnation, else its start folder.
                     const [live] = session ? withEventFolders([session], eventTabs) : [];
                     return {
-                      title: session?.title || session?.name || "Terminal", cwd: terminalFolderNow(live) ?? undefined, computer: view?.computer,
+                      title: native ? nativeTerminalDisplayName(native) : session?.title || "Terminal",
+                      cwd: native?.currentFolder?.cwd ?? terminalFolderNow(live) ?? undefined,
+                      computer: view?.computer,
+                      space: spaceName && view?.computer ? { label: spaceName, machine: view.computer.name, color: defaultSpaceColor(spaceName) } : undefined,
                       onOpenFolder: terminalFolderAction(terminal),
                       program: pane?.program, agent: pane?.agent, status: pane?.status, activity: pane?.activity, kind: pane?.kind,
                       stale: presenceStale(pane), explain: pane?.explain, children: pane?.children,
