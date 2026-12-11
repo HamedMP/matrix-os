@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { PinnedDirectory } from "../../packages/gateway/src/app-gallery/pinned-directory.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../packages/gateway/src/request-principal.js";
 import * as stateOps from "../../packages/gateway/src/state-ops.js";
+import * as trashRestore from "../../packages/gateway/src/trash-restore.js";
 import { createWorkspaceRoutes } from "../../packages/gateway/src/workspace-routes.js";
 
 const target = { ownerId: "fixture-owner", machineId: "machine_project", runtimeSlot: "laptop" };
@@ -108,6 +109,40 @@ describe("hosted Studio browser mkdir", () => {
       return written;
     });
     expect(await (await create()).json()).toMatchObject({ error: { code: "target_changed" } });
+    expect((await create()).status).toBe(409);
+    expect(await readFile(join(home, "work", "created", "owner-file"), "utf8")).toBe("owner data");
+  });
+
+  it("does not adopt a public child replaced before the first identity read", async () => {
+    const { home, create } = await fixture();
+    const published = Promise.withResolvers<void>();
+    const replacementComplete = Promise.withResolvers<void>();
+    async function holdBeforeRead() {
+      published.resolve();
+      await replacementComplete.promise;
+    }
+    const openChild = PinnedDirectory.prototype.child;
+    vi.spyOn(PinnedDirectory.prototype, "child").mockImplementation(async function (this: PinnedDirectory, name) {
+      if (name === "created") await holdBeforeRead();
+      return openChild.call(this, name);
+    });
+    const publish = trashRestore.restoreWithoutReplacing;
+    vi.spyOn(trashRestore, "restoreWithoutReplacing").mockImplementation(async (...args) => {
+      const moved = await publish(...args);
+      if (moved && args[2] === "created") await holdBeforeRead();
+      return moved;
+    });
+
+    const pending = create();
+    await published.promise;
+    try {
+      await rename(join(home, "work", "created"), join(home, "work", "previous"));
+      await mkdir(join(home, "work", "created"));
+      await writeFile(join(home, "work", "created", "owner-file"), "owner data");
+    } finally { replacementComplete.resolve(); }
+    const refused = await pending;
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: { code: "target_changed" } });
     expect((await create()).status).toBe(409);
     expect(await readFile(join(home, "work", "created", "owner-file"), "utf8")).toBe("owner data");
   });
