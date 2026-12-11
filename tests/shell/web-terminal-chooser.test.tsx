@@ -128,7 +128,7 @@ describe("Web 25.1 chooser", () => {
     await act(async () => { reply?.(Response.json({ agents: [{ id: "claude", installState: "installed" }] })); });
     expect(firstTransport.mock.calls[0]?.[1].signal.aborted).toBe(true);
     expect(screen.getByRole("menuitem", { name: /^Claude/ })).toHaveTextContent("Not installed");
-    await act(async () => { fireEvent.click(screen.getByRole("menuitem", { name: /^Shell/ })); });
+    await act(async () => { fireEvent.click(screen.getByTestId("studio-terminal-shell")); });
     await waitFor(() => expect(openWebAgentRow).toHaveBeenCalledWith({ computerId: second.computerId, runtimeSlot: secondTarget.runtimeSlot, workspaceId, tabId }, secondTarget.runtimeSlot));
     expect(firstTransport.mock.calls.map(([path]) => path)).toEqual(["/api/agents"]);
     expect(secondTransport.mock.calls.map(([path]) => path)).toEqual(["/api/agents", "/api/terminal/workspaces/ensure", `/api/terminal/workspaces/${workspaceId}/tabs`]);

@@ -8,6 +8,7 @@ import { matchesShortcut } from "../model/shortcuts.js";
 export interface MenuEntry {
   id: string;
   label: string;
+  testId?: string;
   /** A quiet second line under the label (Figma 97.2 "Then by: Status" lists its shelves); it describes the item. */
   subtitle?: string;
   icon?: LucideIcon;
@@ -109,6 +110,7 @@ function MenuEntryItem({ item, kit, container, onPanel }: { item: MenuEntry; kit
   if (!item.children) {
     return (
       <Item className="st-menu-item" data-destructive={destructive} disabled={item.disabled}
+        data-testid={item.testId}
         data-menu-entry={item.keys ? item.id : undefined} aria-keyshortcuts={item.keys?.join(" ")} onSelect={(event: Event) => {
         if (item.panel && onPanel) {
           event.preventDefault();

@@ -143,7 +143,7 @@ export function TabBar({ tabs, activeId, onActivate, onClose, onNew, newMenu, on
         ))}
       </div>
       {newMenu && newMenu.length > 0
-        ? <Menu sections={newMenu} label="New" trigger={<IconButton icon={Plus} label="New…" />} />
+        ? <Menu sections={newMenu} label="New" trigger={<IconButton icon={Plus} label="New…" data-testid="studio-new-menu" />} />
         : onNew ? <IconButton icon={Plus} label="New tab" onClick={onNew} /> : null}
       <span className="st-tabbar-spacer" />
       {trailing}
