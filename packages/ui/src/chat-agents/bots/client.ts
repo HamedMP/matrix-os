@@ -2,11 +2,12 @@ import { createRoutineOriginClient, type RoutineOriginClient, type RoutineOrigin
 import { ROUTINE_DESTINATION_PATH, RoutineDestinationViewSchema, RoutineCliRememberTargetSchema, RoutineCliResetTargetSchema } from "@matrix-os/contracts/routine-destination";
 import type { RoutineDestinationClient } from "../../routine-destination/use-routine-destination.js";
 import { CreateManagedCustomBotRequestSchema, RecoverManagedCustomBotRequestSchema, type CreateManagedCustomBotRequest } from "@matrix-os/contracts";
+import { readBotRecipeSetupContext } from "@matrix-os/client";
 import {createBotConnectionClient, type BotConnectionClient} from "./provider-connections-client.js";
 import {
   BotChatBindingResponseSchema, BotAuthorityViewSchema, BotDirectChatResponseSchema, BotGrantIdSchema, BotInteractionIdSchema, BotInteractionSchema,
   BotMemoryItemIdSchema, BotMemoryMutationRequestSchema, BotMemoryMutationResponseSchema,
-  BotRecipeRefSchema, BotRecipeSetupContextSchema, BotRecipeListResponseSchema, BotTaskListResponseSchema, CanonicalChatIdSchema, ChatAgentIdSchema,
+  BotRecipeListResponseSchema, BotTaskListResponseSchema, CanonicalChatIdSchema, ChatAgentIdSchema,
   InstantiateBotRequestSchema, InstantiateBotResponseSchema, ResolveBotInteractionRequestSchema,
   ResolveBotInteractionResponseSchema, RevokeBotGrantResponseSchema,
   type BotAuthorityView, type BotInteraction, type BotMemoryMutationRequest,
@@ -54,7 +55,7 @@ export interface BotClient extends Partial<BotConnectionClient> {
   directChat(agentId: string): Promise<string | null>;
   directBot(chatId: string): Promise<string | null>;
   recipes(): Promise<BotRecipeSummary[]>;
-  recipeSetupContext?(ref: BotRecipeRef): Promise<BotRecipeSetupContext>;
+  recipeSetupContext?(ref: BotRecipeRef, options?: { signal?: AbortSignal }): Promise<BotRecipeSetupContext>;
   createCustom?(input: CreateManagedCustomBotRequest): Promise<InstantiateBotResponse>;
   recoverManagedCustom?(agentId: string, input: { baseRevision: number }): Promise<InstantiateBotResponse>;
   instantiate(input: InstantiateBotRequest): Promise<InstantiateBotResponse>;
@@ -90,11 +91,12 @@ export function createBotClient(request: BotRequest): BotClient {
     directChat: async (agentId) => (await call(`${agentPath(agentId)}/direct-chat`, "GET", BotChatBindingResponseSchema)).chatId,
     directBot: async (chatId) => (await call(`${chatPath(chatId)}/bot`, "GET", BotDirectChatResponseSchema)).agentId,
     recipes: async () => (await call("/api/chat-agents/bot-recipes", "GET", BotRecipeListResponseSchema)).recipes,
-    recipeSetupContext: async (ref) => {
-      const { recipeId, version } = BotRecipeRefSchema.parse(ref);
-      const context = await call(`/api/chat-agents/bot-recipes/${encodeURIComponent(recipeId)}/${encodeURIComponent(version)}/setup-context`, "GET", BotRecipeSetupContextSchema);
-      if (context.recipeId !== recipeId || context.version !== version) throw new BotClientError(null, fallbackMessage);
-      return context;
+    recipeSetupContext: async (ref, options) => {
+      try {
+        return await readBotRecipeSetupContext(request, ref, options);
+      } catch (error: unknown) {
+        throw safeError(error);
+      }
     },
     createCustom: (input) => call("/api/chat-agents/managed-custom", "POST", InstantiateBotResponseSchema, CreateManagedCustomBotRequestSchema.parse(input)),
     recoverManagedCustom: (agentId, input) => call(`${agentPath(agentId)}/recover-managed-custom`, "POST", InstantiateBotResponseSchema, RecoverManagedCustomBotRequestSchema.parse(input)),

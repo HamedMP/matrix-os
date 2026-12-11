@@ -10,20 +10,22 @@ export function useBotRecipeSetupContext(botClient: BotClient | undefined, recip
   const key = JSON.stringify([recipeId, version, attempt]);
   useEffect(() => {
     if (!recipeId || !version) return;
-    let current = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     const load = async () => {
       try {
         if (!botClient?.recipeSetupContext) throw new Error("Recipe context unavailable");
-        const context = await botClient.recipeSetupContext({ recipeId, version });
+        const context = await botClient.recipeSetupContext({ recipeId, version }, { signal });
         if (context.recipeId !== recipeId || context.version !== version) throw new Error("Recipe changed");
-        if (current) setResult({ client: botClient, key, context });
+        if (!signal.aborted) setResult({ client: botClient, key, context });
       } catch (failure: unknown) {
+        if (signal.aborted) return;
         console.warn("[chat-agents] Recipe setup unavailable:", failure instanceof Error ? failure.name : "UnknownError");
-        if (current) setResult({ client: botClient, key, context: null });
+        setResult({ client: botClient, key, context: null });
       }
     };
     void load();
-    return () => { current = false; };
+    return () => controller.abort();
   }, [botClient, recipeId, version, key]);
   const loaded = result?.key === key && result.client === botClient ? result : null;
   return { loaded, key, retry: () => setAttempt(value => value + 1) };

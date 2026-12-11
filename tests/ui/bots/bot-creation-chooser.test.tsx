@@ -284,7 +284,7 @@ it("returns focus to the heading when closing scratch during discovery without s
 
 it("opens a gallery inspiration as an unsaved scratch draft without inventing resource bindings", async () => {
   const { client, bots } = fixture(), start = vi.fn();
-  const record = { chat: { id: "chat_setup01", ownerScope: { type: "personal", ownerId: "owner" }, revision: 0 } };
+  const record = { chat: { id: "chat_setup01", ownerScope: { type: "personal", ownerId: "owner" }, lifecycle: "active", revision: 0 } };
   const setupChat = { create: vi.fn(async () => record), admitTurn: vi.fn(() => new Promise(() => {})), detail: vi.fn(async () => ({ record, messages: [], activities: [], runs: [], turns: [] })), cancelRun: vi.fn() };
   render(<ChatAgentsPanel client={{ ...client, setupChat: setupChat as never }} view="recipes" onClose={vi.fn()} onStartChat={start}/>);
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Ad Spend Watch" } });
@@ -308,14 +308,14 @@ it("uses the selected native recipe version and confirms the reviewed configurat
     integrations: [{ service: "gmail", effects: ["read"], required: true }], mcpServers: [] };
   const recipeSetupContext = vi.fn(async () => context);
   bots.instantiate.mockResolvedValue({ chatId: "chat_writing01" });
-  const record = { chat: { id: "chat_drafting1", ownerScope: { type: "personal", ownerId: "owner" }, revision: 0 } };
+  const record = { chat: { id: "chat_drafting1", ownerScope: { type: "personal", ownerId: "owner" }, lifecycle: "active", revision: 0 } };
   const setupChat = { create: vi.fn(async () => record), detail: vi.fn(async () => ({ record, activities: [], runs: [], messages: [], turns: [] })),
     admitTurn: vi.fn(() => new Promise(() => {})), cancelRun: vi.fn() };
   render(<ChatAgentsPanel client={{ ...client, bots: { ...bots, recipeSetupContext } as never, setupChat: setupChat as never }}
     onOpenBotChat={open} onClose={vi.fn()} view="recipes" />);
   fireEvent.click(await screen.findByRole("button", { name: "Use Writing Bot" }));
   const ref = { recipeId: recipe.recipeId, version: recipe.version };
-  await waitFor(() => expect(recipeSetupContext).toHaveBeenCalledWith(ref));
+  await waitFor(() => expect(recipeSetupContext).toHaveBeenCalledWith(ref, { signal: expect.any(AbortSignal) }));
   await waitFor(() => expect(setupChat.admitTurn).toHaveBeenCalledOnce());
   expect(setupChat.admitTurn).toHaveBeenCalledWith(record.chat.id, expect.objectContaining({ botCreation: expect.objectContaining({
     seed: { kind: "recipe", ...ref }, draft: expect.objectContaining({ name: recipe.name, instructions: context.instructions }),
@@ -352,4 +352,19 @@ it("keeps a failed recipe context read on that template and starts no model turn
   expect(await screen.findByRole("button", { name: "Start from scratch" })).toBeVisible();
   expect(setupChat.admitTurn).not.toHaveBeenCalled();
   expect(bots.instantiate).not.toHaveBeenCalled();
+});
+
+it("aborts an in-flight recipe context read when the owner leaves the setup", async () => {
+  const { client, bots } = fixture();
+  const read = vi.fn((_ref: unknown, _options?: { signal?: AbortSignal }) => new Promise<never>(() => {}));
+  const setupChat = { create: vi.fn(), detail: vi.fn(), admitTurn: vi.fn(), cancelRun: vi.fn() };
+  const view = render(<ChatAgentsPanel client={{ ...client, bots: { ...bots, recipeSetupContext: read } as never, setupChat }}
+    onClose={vi.fn()} onOpenBotChat={vi.fn()} view="recipes" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Use Writing Bot" }));
+  await waitFor(() => expect(read).toHaveBeenCalledOnce());
+  const signal = read.mock.calls[0]?.[1]?.signal;
+  expect(signal?.aborted).toBe(false);
+  view.unmount();
+  expect(signal?.aborted).toBe(true);
+  expect(setupChat.admitTurn).not.toHaveBeenCalled();
 });
