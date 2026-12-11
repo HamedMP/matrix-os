@@ -7,7 +7,7 @@ import { registerNativeAppDataIpc, type NativeAppDataRequester } from "./native-
 import type { NativeAppDataChangeStream } from "./native-app-data-changes";
 import {
   APP_DATA_CHANGE_CHANNEL, AcceptChoreSwapResultSchema, AppDataChangeSchema, isAppDataChangeForIdentity, isPersonalAppWriteAction,
-  MergePeopleResultSchema, PersonalWritesAvailabilitySchema,
+  MergePeopleResultSchema, PersonalWritesAvailabilitySchema, UpdateBirthdayGiftIdeasResultSchema,
 } from "@matrix-os/contracts/app-data";
 export { createNativeAppAiRequester } from "./native-app-ai";
 import { z } from "zod/v4";
@@ -61,6 +61,8 @@ function parseQueryResponse(query: NativeAppQuery, value: unknown): unknown {
         return MergePeopleResultSchema;
       case "acceptChoreSwap":
         return AcceptChoreSwapResultSchema;
+      case "updateBirthdayGiftIdeas":
+        return UpdateBirthdayGiftIdeasResultSchema;
       case "update":
       case "bulkUpdate":
       case "delete":
@@ -182,7 +184,8 @@ export function createNativeAppQueryRequester(
     const query = NativeAppQuerySchema.parse(rawQuery);
     if ((query.action === "mergePeople" && slug !== "brain-people")
       || (query.action === "acceptChoreSwap" && slug !== "chores")
-      || (query.action === "personalWritesAvailable" && slug !== "brain-people" && slug !== "chores")) {
+      || (query.action === "updateBirthdayGiftIdeas" && slug !== "birthdays")
+      || (query.action === "personalWritesAvailable" && !["brain-people", "chores", "birthdays"].includes(slug))) {
       throw new Error("Personal writes unavailable");
     }
     const token = options.getToken();

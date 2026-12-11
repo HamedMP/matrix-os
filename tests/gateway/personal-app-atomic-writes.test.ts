@@ -5,6 +5,7 @@ import { KyselyPGlite } from "kysely-pglite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import peopleManifest from "../../home/apps/brain-people/matrix.json";
 import choresManifest from "../../home/apps/chores/matrix.json";
+import birthdaysManifest from "../../home/apps/birthdays/matrix.json";
 import { createAppDb, type AppDb } from "../../packages/gateway/src/app-db";
 import { createAppRegistry } from "../../packages/gateway/src/app-db-registry";
 import { createQueryEngine, type QueryEngine } from "../../packages/gateway/src/app-db-query";
@@ -21,6 +22,7 @@ describe("owner-personal app atomic writes through the mounted bridge", () => {
   let engine: QueryEngine;
   let app: Hono;
   let notify: ReturnType<typeof vi.fn>;
+  let legacyNotify: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
     const instance = await KyselyPGlite.create();
@@ -28,11 +30,12 @@ describe("owner-personal app atomic writes through the mounted bridge", () => {
     db = bundle.db;
     await db.bootstrap();
     const appRegistry = createAppRegistry(db, bundle.kysely);
-    for (const manifest of [peopleManifest, choresManifest]) {
+    for (const manifest of [peopleManifest, choresManifest, birthdaysManifest]) {
       await appRegistry.register({ slug: manifest.slug, name: manifest.name, tables: manifest.storage.tables });
     }
     engine = createQueryEngine(db);
     notify = vi.fn();
+    legacyNotify = vi.fn();
     app = new Hono();
     app.use("*", async (c, next) => {
       markAuthContextReady(c);
@@ -43,7 +46,7 @@ describe("owner-personal app atomic writes through the mounted bridge", () => {
     });
     registerBridgeDataRoutes(app, {
       homePath: "/unused", queryEngine: engine, appRegistry, kvStore: null,
-      ensureAppProvisioned: async () => {}, broadcast: () => { throw Error("atomic events must be owner-scoped"); },
+      ensureAppProvisioned: async () => {}, broadcast: legacyNotify,
       personalWrites: { env: { NODE_ENV: "production", MATRIX_USER_ID: "owner" }, broadcastToOwner: notify },
       queryBodyLimit: bodyLimit({ maxSize: 64 * 1024 }), dataBodyLimit: bodyLimit({ maxSize: 1024 }),
       logUnexpectedJsonParseFailure: vi.fn(),
@@ -159,5 +162,37 @@ describe("owner-personal app atomic writes through the mounted bridge", () => {
     for (const row of [body.chore, body.withChore]) expect(await engine.findOne("chores", "chores", row.id)).toMatchObject(row);
     expect(await engine.findOne("chores", "swaps", body.swapId)).toMatchObject({ status: "requested" });
     expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("returns one authoritative gift list when two edits contend on the same legacy null", async () => {
+    const { id: dateId } = await engine.insert("birthdays", "dates", { name: "Alex", gift_ideas: null });
+    const action = { app: "birthdays", action: "updateBirthdayGiftIdeas", dateId, expected: null };
+    expect(await (await query({ app: "birthdays", action: "personalWritesAvailable" })).json()).toEqual({ available: true });
+    const replies = await Promise.all([query({ ...action, next: ["Book"] }), query({ ...action, next: ["Puzzle"] })]);
+    const results = await Promise.all(replies.map((reply) => reply.json()));
+    const winner = results.find((result) => result.ok);
+    expect(winner?.giftIdeas).toHaveLength(1);
+    expect(results).toContainEqual({ ok: false, reason: "stale" });
+    expect(await engine.findOne("birthdays", "dates", dateId)).toMatchObject({ gift_ideas: winner.giftIdeas });
+    expect(notify).toHaveBeenCalledExactlyOnceWith("owner", { type: "data:change", app: "birthdays", key: "dates" });
+    expect(legacyNotify).not.toHaveBeenCalled();
+    await engine.delete("birthdays", "dates", dateId);
+    expect(await (await query({ ...action, expected: winner.giftIdeas, next: ["Plant"] })).json()).toEqual({ ok: false, reason: "missing" });
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects legacy replacements and cross-app gift writes while preserving ordinary date edits", async () => {
+    const inserted = await query({ app: "birthdays", action: "insert", table: "dates", data: { name: "Alex" } });
+    expect(inserted.status).toBe(201);
+    const { id: dateId } = await inserted.json();
+    expect(await engine.findOne("birthdays", "dates", dateId)).toMatchObject({ gift_ideas: [] });
+    const legacy = { app: "birthdays", table: "dates", id: dateId, action: "update" };
+    expect((await query({ ...legacy, data: { name: "Updated", gift_ideas: ["Unsafe legacy edit"] } })).status).toBe(409);
+    expect((await query({ ...legacy, data: { name: "Updated" } })).status).toBe(200);
+    const action = { app: "birthdays", action: "updateBirthdayGiftIdeas", dateId, expected: [], next: ["Plant"] };
+    expect((await query({ ...action, app: "chores" })).status).toBe(400);
+    expect((await query(action, { "test-actor": "another-user" })).status).toBe(403);
+    expect((await query({ ...action, next: ["🎁".repeat(101)] })).status).toBe(400);
+    expect(await engine.findOne("birthdays", "dates", dateId)).toMatchObject({ name: "Updated", gift_ideas: [] });
   });
 });

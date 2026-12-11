@@ -257,6 +257,10 @@ export interface MatrixOSDb {
     { ok: true; outcome: "accepted"; swapId: string; assignments: [MatrixOSChoreAssignmentSnapshot, MatrixOSChoreAssignmentSnapshot] }
     | { ok: true; outcome: "already_accepted"; swapId: string } | { ok: false; reason: "stale" }
   >;
+  /** Birthdays only. Pass the original stored array or null, before display normalization. */
+  updateBirthdayGiftIdeas?(input: { dateId: string; expected: string[] | null; next: string[] }): Promise<
+    { ok: true; giftIdeas: string[] } | { ok: false; reason: "stale" | "missing" }
+  >;
   delete(table: string, id: string): Promise<{ ok: true }>;
   count(table: string, filter?: MatrixOSDbFilter): Promise<number>;
   appInfo(): Promise<{ installedVersion: string | null }>;

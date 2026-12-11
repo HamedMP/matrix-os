@@ -62,8 +62,18 @@ export const PersonalWritesAvailableSchema = z.strictObject({ action: z.literal(
 export const PersonalWritesAvailabilitySchema = z.strictObject({ available: z.boolean() });
 export const MergePeopleActionSchema = MergePeopleInputSchema.extend({ action: z.literal("mergePeople") });
 export const AcceptChoreSwapActionSchema = AcceptChoreSwapInputSchema.extend({ action: z.literal("acceptChoreSwap") });
+const BirthdayGiftIdeasSchema = z.array(z.string().refine((value) => value.length <= 200 && value.trim().length > 0)).max(20)
+  .refine((ideas) => new Set(ideas).size === ideas.length);
+export const UpdateBirthdayGiftIdeasInputSchema = z.strictObject({
+  dateId: PersonalAppRowIdSchema, expected: z.array(z.string()).nullable(), next: BirthdayGiftIdeasSchema,
+});
+export const UpdateBirthdayGiftIdeasActionSchema = UpdateBirthdayGiftIdeasInputSchema.extend({ action: z.literal("updateBirthdayGiftIdeas") });
+export const UpdateBirthdayGiftIdeasResultSchema = z.union([
+  z.strictObject({ ok: z.literal(true), giftIdeas: BirthdayGiftIdeasSchema }),
+  z.strictObject({ ok: z.literal(false), reason: z.enum(["stale", "missing"]) }),
+]);
 export function isPersonalAppWriteAction(action: string): boolean {
-  return action === "personalWritesAvailable" || action === "mergePeople" || action === "acceptChoreSwap";
+  return action === "personalWritesAvailable" || action === "mergePeople" || action === "acceptChoreSwap" || action === "updateBirthdayGiftIdeas";
 }
 export const MergePeopleResultSchema = z.union([
   z.strictObject({ ok: z.literal(true), person: PeopleMergeSnapshotSchema, removedId: PersonalAppRowIdSchema }),
@@ -81,6 +91,8 @@ export type MergePeopleInput = z.infer<typeof MergePeopleInputSchema>;
 export type AcceptChoreSwapInput = z.infer<typeof AcceptChoreSwapInputSchema>;
 export type MergePeopleResult = z.infer<typeof MergePeopleResultSchema>;
 export type AcceptChoreSwapResult = z.infer<typeof AcceptChoreSwapResultSchema>;
+export type UpdateBirthdayGiftIdeasInput = z.infer<typeof UpdateBirthdayGiftIdeasInputSchema>;
+export type UpdateBirthdayGiftIdeasResult = z.infer<typeof UpdateBirthdayGiftIdeasResultSchema>;
 
 /** Bytes of the gateway request body for `request` on behalf of `app`. */
 export function appDataRequestBytes(app: string, request: AppDataRequest): number {

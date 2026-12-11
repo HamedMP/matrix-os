@@ -52,6 +52,12 @@ const BridgeKvBodySchema = z.discriminatedUnion("action", [
   }),
 ]);
 
+const PERSONAL_WRITE_TABLES = { "brain-people": ["people"], chores: ["chores", "swaps"], birthdays: ["dates"] } as const;
+
+function initializesEmptyGifts(row: Record<string, unknown>): boolean {
+  return !("gift_ideas" in row) || Array.isArray(row.gift_ideas) && row.gift_ideas.length === 0;
+}
+
 export function registerBridgeDataRoutes(app: Hono, options: BridgeDataRouteOptions): void {
   const {
     homePath, queryEngine, appRegistry, kvStore, ensureAppProvisioned,
@@ -91,7 +97,7 @@ export function registerBridgeDataRoutes(app: Hono, options: BridgeDataRouteOpti
       try {
         await ensureAppProvisioned(body.app);
         const registered = await appRegistry.get(body.app);
-        const tables = body.app === "brain-people" ? ["people"] : ["chores", "swaps"];
+        const tables = PERSONAL_WRITE_TABLES[body.app];
         const available = Boolean(registered && tables.every((table) => Object.hasOwn(registered.tables, table)));
         if (body.action === "personalWritesAvailable") return c.json({ available });
         if (!available) return c.json({ error: "Personal writes unavailable" }, 503);
@@ -102,6 +108,11 @@ export function registerBridgeDataRoutes(app: Hono, options: BridgeDataRouteOpti
           return c.json({ ok: true });
         }
 
+        if (body.action === "updateBirthdayGiftIdeas") {
+          const result = await queryEngine.updateBirthdayGiftIdeas(body);
+          if (result.ok) personalWrites.broadcastToOwner(owner.principal.userId, { type: "data:change", app: "birthdays", key: "dates" });
+          return c.json(result);
+        }
         const result = body.action === "mergePeople" ? await queryEngine.mergePeople(body) : await queryEngine.acceptChoreSwap(body);
         if (result.ok && !("outcome" in result && result.outcome === "already_accepted")) {
           for (const key of tables) personalWrites.broadcastToOwner(owner.principal.userId, { type: "data:change", app: body.app, key });
@@ -127,6 +138,11 @@ export function registerBridgeDataRoutes(app: Hono, options: BridgeDataRouteOpti
     const action = body.action;
     const appSlug = action === "listApps" ? "" : body.app;
     const safeTable = "table" in body ? body.table : "";
+    const birthdayDates = appSlug === "birthdays" && safeTable === "dates";
+    if (birthdayDates && (((action === "update" || action === "compareAndSwap") && "gift_ideas" in body.data)
+      || (action === "bulkUpdate" && body.updates.some(({ data }) => "gift_ideas" in data)))) {
+      return c.json({ error: "Gift ideas require a guarded update" }, 409);
+    }
     if (appSlug === "chores" && safeTable === "swaps" && action === "update" && "status" in body.data) {
       return c.json({ error: "Invalid swap status update" }, 400);
     }
@@ -150,15 +166,17 @@ export function registerBridgeDataRoutes(app: Hono, options: BridgeDataRouteOpti
         case "findOne":
           return c.json(await queryEngine.findOne(appSlug, safeTable, body.id));
         case "insert": {
-          const result = await queryEngine.insert(appSlug, safeTable, body.data);
+          if (birthdayDates && !initializesEmptyGifts(body.data)) return c.json({ error: "Invalid gift idea initialization" }, 400);
+          const result = await queryEngine.insert(appSlug, safeTable, birthdayDates ? { ...body.data, gift_ideas: [] } : body.data);
           broadcast({ type: "data:change", app: appSlug, key: safeTable });
           return c.json(result, 201);
         }
         case "bulkInsert": {
+          if (birthdayDates && !body.rows.every(initializesEmptyGifts)) return c.json({ error: "Invalid gift idea initialization" }, 400);
           const result = await queryEngine.bulkInsert(
             appSlug,
             safeTable,
-            body.rows,
+            birthdayDates ? body.rows.map((row) => ({ ...row, gift_ideas: [] })) : body.rows,
           );
           broadcast({ type: "data:change", app: appSlug, key: safeTable });
           return c.json(result, 201);
