@@ -1,10 +1,11 @@
-import type { KeyboardEvent } from "react";
+import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import { CircleDot, Folder, GitBranch, Layers, ListFilter, Monitor, type LucideIcon } from "lucide-react";
 import { Menu, type MenuSection } from "./Menu.js";
 import { SIDEBAR_GROUP_BY, SIDEBAR_THEN_BY, sidebarLens, type SidebarGroupBy, type SidebarThenBy } from "../model/sidebar-config.js";
 import { SIDEBAR_STATUS_SHELVES } from "../model/sidebar-shelves.js";
 
 const OPTIONS: Record<(typeof SIDEBAR_GROUP_BY)[number], { label: string; icon: LucideIcon }> = {
+  workspace: { label: "Workspace", icon: Folder },
   space: { label: "Space", icon: Layers },
   // Hamed 14:4x: a project is its folder; the Project lens groups by folder.
   project: { label: "Project", icon: GitBranch },
@@ -26,7 +27,9 @@ export function groupByLabel(value: SidebarGroupBy): string {
 export interface GroupBySwitcherProps {
   value: SidebarGroupBy;
   onChange?: (value: SidebarGroupBy) => void;
-  /** Then by (Status by default); the Status lens ignores it, so its choices are disabled there. */
+  /** Lenses supported by the host. Include the current lens. */
+  groupByOptions?: readonly (typeof SIDEBAR_GROUP_BY)[number][];
+  /** Then by is optional. The Status lens ignores it. */
   thenBy?: SidebarThenBy;
   onThenByChange?: (value: SidebarThenBy) => void;
 }
@@ -40,13 +43,26 @@ const STEP: Record<string, number | "first" | "last"> = { ArrowRight: 1, ArrowDo
  * "Group by" (the same four) and "Then by" (Status, subtitled with its shelves · Folder · Nothing), off in the Status
  * lens. A persisted `folder` lens reads as Project.
  */
-export function GroupBySwitcher({ value, onChange, thenBy = "status", onThenByChange }: GroupBySwitcherProps) {
+export function GroupBySwitcher({ value, onChange, groupByOptions = SIDEBAR_GROUP_BY, thenBy = "none", onThenByChange }: GroupBySwitcherProps) {
   const lens = sidebarLens(value);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const focusTrigger = useRef(false);
+  useLayoutEffect(() => {
+    if (lens !== "workspace" || !focusTrigger.current) return;
+    focusTrigger.current = false;
+    // The host can apply the change asynchronously. Keep focus if the user moved it elsewhere while waiting.
+    if (!document.activeElement || document.activeElement === document.body) trigger.current?.focus();
+  }, [lens]);
+  const changeFromRadio = (next: SidebarGroupBy) => {
+    focusTrigger.current = next === "workspace";
+    onChange?.(next);
+  };
+  const tabStop = Math.max(0, groupByOptions.indexOf(lens));
   const thenByOff = lens === "status" || !onThenByChange;
   const sections: MenuSection[] = [
     {
       id: "group-by", label: "Group by", radio: true,
-      items: SIDEBAR_GROUP_BY.map((id) => ({ id, label: OPTIONS[id].label, icon: OPTIONS[id].icon, checked: id === lens, onSelect: () => onChange?.(id) })),
+      items: groupByOptions.map((id) => ({ id, label: OPTIONS[id].label, icon: OPTIONS[id].icon, checked: id === lens, onSelect: () => onChange?.(id) })),
     },
     {
       id: "then-by", label: "Then by", radio: true,
@@ -60,23 +76,25 @@ export function GroupBySwitcher({ value, onChange, thenBy = "status", onThenByCh
     const step = STEP[event.key];
     if (step === undefined) return;
     event.preventDefault();
-    const count = SIDEBAR_GROUP_BY.length;
+    const count = groupByOptions.length;
     const next = step === "first" ? 0 : step === "last" ? count - 1 : (index + step + count) % count;
     event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus();
-    onChange?.(SIDEBAR_GROUP_BY[next]!);
+    changeFromRadio(groupByOptions[next]!);
   };
   return (
     <div className="st-group-by">
-      <div className="st-lens-switch" role="radiogroup" aria-label="Group by">
-        {SIDEBAR_GROUP_BY.map((id, index) => (
-          <button key={id} type="button" role="radio" className="st-lens-option" aria-checked={id === lens} tabIndex={id === lens ? 0 : -1}
-            onClick={() => { if (id !== lens) onChange?.(id); }} onKeyDown={(event) => onKeyDown(event, index)}>
+      {lens === "workspace" ? null : <div className="st-lens-switch" role="radiogroup" aria-label="Group by">
+        {groupByOptions.map((id, index) => (
+          <button key={id} type="button" role="radio" className="st-lens-option" aria-checked={id === lens} tabIndex={index === tabStop ? 0 : -1}
+            onClick={() => { if (id !== lens) changeFromRadio(id); }} onKeyDown={(event) => onKeyDown(event, index)}>
             {OPTIONS[id].label}
           </button>
         ))}
-      </div>
+      </div>}
       <Menu sections={sections} label="Group by and Then by" align="end" trigger={
-        <button type="button" className="st-lens-filter" aria-label="Group by and Then by" data-then-by-off={thenByOff ? "true" : undefined}>
+        <button ref={trigger} type="button" className="st-lens-filter" aria-label="Group by and Then by" data-then-by-off={thenByOff ? "true" : undefined}
+          data-workspace-trigger={lens === "workspace" ? "true" : undefined}>
+          {lens === "workspace" ? <span>Group by</span> : null}
           <ListFilter aria-hidden strokeWidth={1.75} />
         </button>
       } />

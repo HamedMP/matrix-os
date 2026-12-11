@@ -751,3 +751,6 @@
   background: var(--studio-action-primary); color: var(--studio-action-primary-fg); font: var(--studio-text-small-medium);
 }
 .st-menu-item .st-terminal-chooser-install svg { width: 12px; height: 12px; color: inherit; }
+
+.st-sidebar[data-sidebar-density="compact"] .st-sidebar-bottom { --studio-size-row: 23px; }
+.st-lens-filter[data-workspace-trigger="true"] { width: auto; gap: 5px; padding: 0 7px; font: var(--studio-text-caption); }

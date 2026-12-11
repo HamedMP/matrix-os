@@ -6,12 +6,12 @@
 // aria-expanded); a header click opening instead of collapsing; ↗ not reaching the host (or shown with no host page);
 // a roll-up count badge on group headers; Show more / Show all not wired; a terminal row no longer opening; the sidebar
 // leaking into session replay.
-import React from "react";
+import React, { useState } from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
-  buildSidebarModel, DEFAULT_SIDEBAR_CONFIG, StudioSidebar, type SidebarChatSource, type SidebarComputerSource, type SidebarConfig, type SidebarGroupBy, type TreeComputer,
+  buildSidebarModel, DEFAULT_SIDEBAR_CONFIG, GroupBySwitcher, StudioSidebar, type SidebarChatSource, type SidebarComputerSource, type SidebarConfig, type SidebarGroupBy, type TreeComputer,
 } from "@matrix-os/ui/studio";
 
 beforeAll(() => {
@@ -43,7 +43,7 @@ const TREE: TreeComputer[] = SOURCES.map(({ id, label, kind, connection }) => ({
 
 type Handler = ReturnType<typeof vi.fn>;
 function renderSidebar(cfg: Partial<SidebarConfig> = {}, handlers: Partial<Record<"onOpen" | "onToggle" | "onSelect" | "onGroupByChange" | "onThenByChange" | "onOpenScope" | "onShowAllChats", Handler | undefined>> = {}, chats: SidebarChatSource[] = [{ id: "c1", title: "Plan launch week", status: "idle" }], collapsed: Record<string, boolean> = {}) {
-  const config = { ...DEFAULT_SIDEBAR_CONFIG, ...cfg };
+  const config = { ...DEFAULT_SIDEBAR_CONFIG, groupBy: "space" as const, thenBy: "status" as const, ...cfg };
   const model = buildSidebarModel(config, { computers: SOURCES, chats, now: NOW }, { collapsed });
   const h = { onOpen: vi.fn(), onToggle: vi.fn(), onSelect: vi.fn(), onGroupByChange: vi.fn(), onThenByChange: vi.fn(), onOpenScope: vi.fn(), onShowAllChats: vi.fn(), ...handlers };
   render(
@@ -68,17 +68,38 @@ function openOptions() {
 
 // Slice 3 replaced the "Group by Space ▾" dropdown with a segmented lens switch plus a filter menu (Figma 97.2
 // `3617:2`), so these tests now drive the radiogroup and the filter button instead of the old trigger.
+describe("the default workspace sidebar", () => {
+  it("uses compact rows, shows a right status dot, and places alternate lenses in Group by", () => {
+    const config = DEFAULT_SIDEBAR_CONFIG;
+    const rows = buildSidebarModel(config, { computers: SOURCES.slice(0, 1), now: NOW }).rows;
+    const onGroupByChange = vi.fn();
+    const { container } = render(<StudioSidebar computers={TREE.slice(0, 1)} rows={rows} groupBy={config.groupBy} thenBy={config.thenBy}
+      selection="all" signedIn search="" onSearch={vi.fn()} split={0.4} onOpen={vi.fn()} onToggle={vi.fn()}
+      onSelect={vi.fn()} onGroupByChange={onGroupByChange} />);
+    expect(config).toMatchObject({ groupBy: "workspace", thenBy: "none" });
+    expect(container.querySelector('[data-sidebar-density="compact"]')).not.toBeNull();
+    expect(container.querySelector('[data-shelf-header]')).toBeNull();
+    const working = screen.getByRole("treeitem", { name: /Terminal, Working/i });
+    expect(working.querySelector('.st-row-status [data-status="working"] .st-status-dot')).not.toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "Group by" })).toBeNull();
+    const options = within(openOptions()).getByRole("group", { name: "Group by" });
+    expect(within(options).getByRole("menuitemradio", { name: "Workspace" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(within(options).getByRole("menuitemradio", { name: "Computer" }));
+    expect(onGroupByChange).toHaveBeenLastCalledWith("computer");
+  });
+});
+
 describe("lens switch", () => {
   // Hamed 14:4x: projects are folders, so Folder leaves the switcher (the config keeps it as Project's alias).
-  it("is a radiogroup of Space, Project, Computer and Status with the current one checked; a click chooses", () => {
+  it("is a radiogroup with the current lens checked; a click chooses", () => {
     const h = renderSidebar();
     const lenses = screen.getByRole("radiogroup", { name: "Group by" });
     const radios = within(lenses).getAllByRole("radio");
-    expect(radios.map((radio) => radio.textContent)).toEqual(["Space", "Project", "Computer", "Status"]);
+    expect(radios.map((radio) => radio.textContent)).toEqual(["Workspace", "Space", "Project", "Computer", "Status"]);
     expect(within(lenses).getByRole("radio", { name: "Space" })).toHaveAttribute("aria-checked", "true");
     expect(radios.filter((radio) => radio.getAttribute("aria-checked") === "true")).toHaveLength(1);
     // Roving tabindex: only the checked lens is in the tab order.
-    expect(radios.map((radio) => radio.tabIndex)).toEqual([0, -1, -1, -1]);
+    expect(radios.map((radio) => radio.tabIndex)).toEqual([-1, 0, -1, -1, -1]);
     fireEvent.click(within(lenses).getByRole("radio", { name: "Status" }));
     expect(h.onGroupByChange).toHaveBeenCalledWith("status");
   });
@@ -92,13 +113,98 @@ describe("lens switch", () => {
     fireEvent.keyDown(computer, { key: "ArrowLeft" });
     expect(h.onGroupByChange).toHaveBeenLastCalledWith("project");
     fireEvent.keyDown(screen.getByRole("radio", { name: "Computer" }), { key: "Home" });
-    expect(h.onGroupByChange).toHaveBeenLastCalledWith("space");
+    expect(h.onGroupByChange).toHaveBeenLastCalledWith("workspace");
     cleanup();
     const wrap = renderSidebar({ groupBy: "status" });
     fireEvent.keyDown(screen.getByRole("radio", { name: "Status" }), { key: "ArrowRight" });
-    expect(wrap.onGroupByChange).toHaveBeenLastCalledWith("space");
+    expect(wrap.onGroupByChange).toHaveBeenLastCalledWith("workspace");
     fireEvent.keyDown(screen.getByRole("radio", { name: "Status" }), { key: "ArrowDown" });
-    expect(wrap.onGroupByChange).toHaveBeenLastCalledWith("space");
+    expect(wrap.onGroupByChange).toHaveBeenLastCalledWith("workspace");
+  });
+
+  it.each(["Home", "ArrowRight", "click"])("keeps focus on the persistent Group by trigger when %s selects Workspace", (gesture) => {
+    function ControlledLenses() {
+      const [lens, setLens] = useState<SidebarGroupBy>(gesture === "ArrowRight" ? "status" : "computer");
+      return <GroupBySwitcher value={lens} onChange={setLens} />;
+    }
+    render(<ControlledLenses />);
+    const trigger = screen.getByRole("button", { name: "Group by and Then by" });
+    const selected = screen.getByRole("radio", { name: gesture === "ArrowRight" ? "Status" : "Computer" });
+    selected.focus();
+    if (gesture === "click") fireEvent.click(screen.getByRole("radio", { name: "Workspace" }));
+    else fireEvent.keyDown(selected, { key: gesture });
+    expect(screen.queryByRole("radiogroup", { name: "Group by" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Group by and Then by" })).toBe(trigger);
+    expect(trigger).toHaveFocus();
+    const options = within(openOptions()).getByRole("group", { name: "Group by" });
+    expect(within(options).getByRole("menuitemradio", { name: "Workspace" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(within(options).getByRole("menuitemradio", { name: "Computer" }));
+    expect(screen.getByRole("radio", { name: "Computer" })).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("keeps the signed-out computer selector and SSH action above the restricted grouping controls", () => {
+    const onAddComputer = vi.fn();
+    const onSelect = vi.fn();
+    const onGroupByChange = vi.fn();
+    const props = {
+      computers: TREE, rows: [], groupBy: "computer", groupByOptions: ["computer", "status"], selection: TREE[1]!.id,
+      search: "", onSearch: vi.fn(), split: 0.4, onOpen: vi.fn(), onToggle: vi.fn(), onSelect, onAddComputer, onGroupByChange,
+    } as const;
+    const { rerender } = render(<StudioSidebar {...props} signedIn={false} />);
+    const computers = screen.getByRole("listbox", { name: "Computers" });
+    expect(within(computers).getByRole("option", { name: /build-server/ })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(within(computers).getByRole("option", { name: /Main computer/ }));
+    expect(onSelect).toHaveBeenCalledWith(TREE[0]!.id);
+    fireEvent.click(screen.getByRole("button", { name: "Add a computer" }));
+    expect(onAddComputer).toHaveBeenCalledOnce();
+
+    const lenses = screen.getByRole("radiogroup", { name: "Group by" });
+    expect(within(lenses).getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["Computer", "Status"]);
+    fireEvent.keyDown(within(lenses).getByRole("radio", { name: "Computer" }), { key: "ArrowLeft" });
+    expect(onGroupByChange).toHaveBeenLastCalledWith("status");
+    expect(within(lenses).getByRole("radio", { name: "Status" })).toHaveFocus();
+    const menuLenses = within(openOptions()).getByRole("group", { name: "Group by" });
+    expect(within(menuLenses).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["Computer", "Status"]);
+
+    rerender(<StudioSidebar {...props} signedIn />);
+    expect(screen.queryByRole("listbox", { name: "Computers" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add a computer" })).toBeNull();
+  });
+
+  it("nests a typed native child and reopens its full SSH address while keeping the parent mark and plain-shell fallback", () => {
+    const machines: SidebarComputerSource[] = [
+      { id: "local", label: "This computer", kind: "local", connection: "connected", projects: [], terminals: [
+        { id: "t2", title: "Local shell", status: "idle" },
+      ] },
+      { id: "ssh:vps", label: "vps", kind: "ssh", connection: "connected", projects: [], terminals: [
+        { id: "vps/t4", title: "Child shell", status: "idle", process: "zsh", parentTerminalId: "vps/t2" },
+        { id: "vps/t2", title: "Review change", status: "working", agent: "codex" },
+        { id: "vps/t5", title: "Unmatched shell", status: "idle", parentTerminalId: "t2" },
+        { id: "vps/t6", title: "Cycle A", status: "idle", parentTerminalId: "vps/t7" },
+        { id: "vps/t7", title: "Cycle B", status: "idle", parentTerminalId: "vps/t6" },
+      ] },
+    ];
+    const config = { ...DEFAULT_SIDEBAR_CONFIG, groupBy: "computer", thenBy: "none" } as const;
+    const { rows } = buildSidebarModel(config, { computers: machines, now: NOW });
+    const onOpen = vi.fn();
+    render(<StudioSidebar computers={machines.map((machine) => ({ ...machine, projects: [] }))} rows={rows}
+      groupBy="computer" selection="ssh:vps" selectedKey="t:ssh:vps:vps/t4" signedIn={false} search="" onSearch={vi.fn()} split={0.4}
+      onOpen={onOpen} onSelect={vi.fn()} onToggle={vi.fn()} />);
+    const parent = screen.getByRole("treeitem", { name: /^Review change/ });
+    expect(parent).toHaveAttribute("aria-expanded", "true");
+    expect(within(parent).getByRole("img", { name: "Codex" })).toBeInTheDocument();
+    expect(parent.querySelector('.st-row-status [data-status="working"]')).not.toBeNull();
+    const child = screen.getByRole("treeitem", { name: /Child shell, zsh/ });
+    expect(Number(child.getAttribute("aria-level"))).toBe(Number(parent.getAttribute("aria-level")) + 1);
+    expect(child).toHaveAttribute("aria-selected", "true");
+    for (const name of ["Unmatched shell", "Cycle A", "Cycle B"]) {
+      const plain = screen.getByRole("treeitem", { name });
+      expect(plain).toHaveAttribute("aria-level", parent.getAttribute("aria-level"));
+      expect(plain).not.toHaveAttribute("aria-expanded");
+      expect(within(plain).queryByRole("img")).toBeNull();
+    }
+    fireEvent.click(child);
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ computerId: "ssh:vps", session: expect.objectContaining({ id: "vps/t4" }) }));
   });
 
   it("a persisted `folder` lens reads as Project, checked, without crashing", () => {
@@ -111,7 +217,7 @@ describe("lens switch", () => {
     const h = renderSidebar();
     const lenses = within(openOptions()).getByRole("group", { name: "Group by" });
     const items = within(lenses).getAllByRole("menuitemradio");
-    expect(items.map((item) => item.textContent)).toEqual(["Space", "Project", "Computer", "Status"]);
+    expect(items.map((item) => item.textContent)).toEqual(["Workspace", "Space", "Project", "Computer", "Status"]);
     expect(items.every((item) => !item.hasAttribute("aria-label"))).toBe(true);
     expect(within(lenses).getByRole("menuitemradio", { name: "Space" })).toHaveAttribute("aria-checked", "true");
     fireEvent.click(within(lenses).getByRole("menuitemradio", { name: "Status" }));

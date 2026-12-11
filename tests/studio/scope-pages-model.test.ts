@@ -14,7 +14,7 @@ import {
 
 const NOW = Date.parse("2026-12-10T12:00:00Z");
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
-const CONFIG: SidebarModelConfig = { ...DEFAULT_SIDEBAR_CONFIG, thenBy: "status" };
+const CONFIG: SidebarModelConfig = { ...DEFAULT_SIDEBAR_CONFIG, groupBy: "space", thenBy: "status" };
 
 const MAIN: SidebarComputerSource = {
   id: "computer:main", label: "Main computer", kind: "matrix", connection: "connected",

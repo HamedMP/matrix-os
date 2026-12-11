@@ -8,6 +8,7 @@ import {
 } from "./sidebar-items.js";
 import type { SidebarComputerSource, SidebarSources } from "./sidebar-model.js";
 import { sidebarLens } from "./sidebar-config.js";
+import { pushWorkspaces, workspaceLabel, type WorkspaceItem } from "./sidebar-workspace.js";
 
 /**
  * Sidebar slice 1b lenses (requests/sidebar-option-a.md "MODEL v2"; Figma 97.2): the Live zone's groups for Group by
@@ -43,6 +44,7 @@ export interface GroupSpec {
   /** Computer lens: render as the computer row, with Herdr groups inside; shown even when empty. */
   computer?: SidebarComputerSource;
   herdrItems?: Item[];
+  workspace?: boolean;
   shelves: boolean;
   worktrees?: boolean;
   /** All of the scope's chats (recent or not), for "N chats · Show all". */
@@ -210,9 +212,9 @@ function projectLens(sources: SidebarSources, live: readonly Item[], allChats: r
 
 const isOffline = (computer: SidebarComputerSource) => computer.connection === "offline" || computer.connection === "unavailable";
 
-function computerLens(sources: SidebarSources, live: readonly Item[], allChats: readonly Item[]): LensGroups {
+function computerLens(sources: SidebarSources, live: readonly Item[], allChats: readonly Item[], workspace = false): LensGroups {
   const groups = sources.computers.map((computer) => spec(`c:${computer.id}`, "project", computer.label, { kind: "computer", id: computer.id }, {
-    computer, herdrItems: [], shelves: !isOffline(computer),
+    computer, herdrItems: [], shelves: !isOffline(computer), workspace,
   }));
   const chats = chatsSpec();
   const liveSet = new Set(live);
@@ -220,7 +222,7 @@ function computerLens(sources: SidebarSources, live: readonly Item[], allChats: 
     if (item.kind === "chat") continue;
     const group = groups.find((entry) => entry.computer?.id === item.computer.id);
     if (!group) continue;
-    if (herdrPlace(item)) group.herdrItems!.push(item);
+    if (!workspace && herdrPlace(item)) group.herdrItems!.push(item);
     else group.items.push(item);
   }
   for (const chat of allChats) {
@@ -240,6 +242,7 @@ function statusLens(ctx: Ctx, live: readonly Item[], allChats: readonly Item[]):
 
 export function lensGroups(ctx: Ctx, sources: SidebarSources, live: readonly Item[], allChats: readonly Item[]): LensGroups {
   switch (sidebarLens(ctx.config.groupBy)) {
+    case "workspace": return computerLens(sources, live, allChats, true);
     case "project": return projectLens(sources, live, allChats);
     case "computer": return computerLens(sources, live, allChats);
     case "status": return statusLens(ctx, live, allChats);
@@ -304,7 +307,9 @@ function pushGroupBody(ctx: Ctx, b: Builder, group: GroupSpec, items: readonly I
 /** Renders one lens group: its header (no count badge; ↗ scope), then its body when open. */
 export function pushGroup(ctx: Ctx, b: Builder, group: GroupSpec): boolean {
   const hit = !ctx.filter || matches(ctx.filter, group.label);
-  const items = hit ? group.items : group.items.flatMap((item) => filterItem(ctx, item) ?? []);
+  const items = hit ? group.items : group.items.flatMap((item) => group.workspace && item.kind === "node" && matches(ctx.filter, workspaceLabel(item))
+    ? [item]
+    : filterItem(ctx, item) ?? []);
   const herdrItems = group.herdrItems ?? [];
   const herdrShown = hit ? herdrItems : herdrItems.flatMap((item) => filterItem(ctx, item) ?? []);
   if (items.length === 0 && herdrShown.length === 0 && !(group.computer && hit)) return true;
@@ -339,6 +344,7 @@ export function pushGroup(ctx: Ctx, b: Builder, group: GroupSpec): boolean {
     chatScope: { scopeKind: group.scope.kind, scopeId: group.scope.id }, chatTotal: group.chatTotal,
   };
   if (group.herdrTabs) return pushHerdrTabs(ctx, b, group.key, items, 1);
+  if (group.workspace) return pushWorkspaces(ctx, b, group.key, items.filter((item): item is WorkspaceItem => item.kind === "node"), group.shelves ? ctx.config.thenBy : "none");
   if (!pushGroupBody(ctx, b, group, items, options)) return false;
   if (group.computer && herdrItems.length > 0) {
     return pushHerdrGroups({ ...ctx, filter: hit ? "" : ctx.filter }, b, group.computer, herdrItems, 1);

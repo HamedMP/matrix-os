@@ -253,7 +253,7 @@ describe("read-only Herdr group", () => {
   it("Group by Space: one space group per Herdr session › space (Herdr's order, before project spaces), native tabs inside", () => {
     const sources = withHerdr(DISCOVERED, ADOPTED);
     // Herdr spaces keep Herdr's own tabs and get no status shelves, even with Then by: Status on.
-    const model = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, sources);
+    const model = buildSidebarModel({ ...DEFAULT_SIDEBAR_CONFIG, groupBy: "space", thenBy: "status" }, sources);
     expect(model.rows.map(describeRow)).toEqual([
       "zone Live",
       "group Herdr · default › matrix-os",

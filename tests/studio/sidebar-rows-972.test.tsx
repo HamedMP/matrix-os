@@ -38,7 +38,7 @@ const CHATS: SidebarChatSource[] = [{ id: "c1", title: "Plan launch week", statu
 const TREE: TreeComputer[] = [{ id: MAIN.id, label: MAIN.label, kind: MAIN.kind, connection: MAIN.connection, projects: [] }];
 
 function renderSidebar(options: { config?: Partial<SidebarConfig>; collapsed?: Record<string, boolean>; archivedCount?: number; onOpenArchive?: () => void } = {}) {
-  const config = { ...DEFAULT_SIDEBAR_CONFIG, ...options.config };
+  const config = { ...DEFAULT_SIDEBAR_CONFIG, groupBy: "space" as const, thenBy: "status" as const, ...options.config };
   const model = buildSidebarModel(config, { computers: [MAIN], chats: CHATS, now: NOW }, { collapsed: options.collapsed ?? {} });
   const onToggle = vi.fn();
   const onOpen = vi.fn();

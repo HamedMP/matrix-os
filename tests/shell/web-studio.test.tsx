@@ -126,14 +126,28 @@ async function pickView(title: string) {
   act(() => { fireEvent.click(option); });
 }
 
-/**
- * Sidebar slice 1b: computer rows (and their "+") live in the Computer lens; with no owner the switch lasts the session.
- * Slice 3 made the lens switch a segmented radiogroup (Figma 97.2), so the lens is chosen there, not from a dropdown.
- */
-async function groupByComputer() {
-  await act(async () => { fireEvent.click(within(screen.getByRole("radiogroup", { name: "Group by" })).getByRole("radio", { name: "Computer" })); });
-  await waitFor(() => expect(screen.getByRole("radio", { name: "Computer" })).toHaveAttribute("aria-checked", "true"));
+/** Choose a lens through the compact Workspace menu or an explicit lens's segmented control. */
+async function groupBy(name: "Space" | "Project" | "Computer" | "Status") {
+  const radios = screen.queryByRole("radiogroup", { name: "Group by" });
+  if (radios) {
+    await act(async () => { fireEvent.click(within(radios).getByRole("radio", { name })); });
+  } else {
+    const trigger = screen.getByRole("button", { name: "Group by and Then by" });
+    await act(async () => { fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+    const menu = await screen.findByRole("menu");
+    const choices = within(menu).getByRole("group", { name: "Group by" });
+    await act(async () => { fireEvent.click(within(choices).getByRole("menuitemradio", { name })); });
+  }
+  await waitFor(() => expect(screen.getByRole("radio", { name })).toHaveAttribute("aria-checked", "true"));
 }
+
+const groupByComputer = () => groupBy("Computer");
+const terminalSidebarRow = (ref: string) => {
+  const tree = screen.getByRole("tree", { name: "Sessions" });
+  const entries = within(tree).getAllByRole("treeitem").filter((row) => row.id.endsWith(`:${ref}`));
+  expect(entries).toHaveLength(1);
+  return entries[0]!;
+};
 
 describe("Web Studio", () => {
   it("finds and opens a terminal from the inventory before it has a window", async () => {
@@ -651,6 +665,7 @@ describe("Web Studio", () => {
     try {
       useWebStudioShell.setState({ active: true });
       const view = render(<WebViewHost />);
+      await groupBy("Space");
       fireEvent.click(screen.getByRole("button", { name: "Open kiki" }));
       expect(useWindowManager.getState().windows.map((w) => w.path)).toEqual(["__space__"]);
       expect(screen.getByRole("heading", { level: 1, name: "kiki" })).toBeInTheDocument();
@@ -664,12 +679,12 @@ describe("Web Studio", () => {
       expect(useWindowManager.getState().windows.map((w) => w.path)).toEqual(["__space__", "__computer__"]);
       expect(screen.getByRole("heading", { level: 1, name: "Main computer" })).toBeInTheDocument();
       // The Project lens: no folder known for kiki yet, so no ↗; once its folder is known, ↗ opens the folder page.
-      await act(async () => { fireEvent.click(within(screen.getByRole("radiogroup", { name: "Group by" })).getByRole("radio", { name: "Project" })); });
+      await groupBy("Project");
       expect(screen.queryByRole("button", { name: "Open kiki" })).toBeNull();
       view.unmount();
       terminalProjects.list = [{ id: "p1", slug: "kiki", name: "kiki", localPath: "/home/u/code/kiki" }];
       render(<WebViewHost />);
-      await act(async () => { fireEvent.click(within(screen.getByRole("radiogroup", { name: "Group by" })).getByRole("radio", { name: "Project" })); });
+      await groupBy("Project");
       fireEvent.click(screen.getByRole("button", { name: "Open kiki" }));
       expect(useWindowManager.getState().windows.map((w) => w.path)).toContain("__folder__");
     } finally {
@@ -684,7 +699,7 @@ describe("Web Studio", () => {
   it("a Status lens shelf's ↗ opens its queue page from the sidebar's sources", async () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
-    await act(async () => { fireEvent.click(within(screen.getByRole("radiogroup", { name: "Group by" })).getByRole("radio", { name: "Status" })); });
+    await groupBy("Status");
     fireEvent.click(screen.getByRole("button", { name: "Open Idle" }));
     expect(useWindowManager.getState().windows.map((w) => [w.path, w.title])).toEqual([["__queue__", "Idle"]]);
     expect(screen.getByRole("heading", { level: 1, name: "Idle" })).toBeInTheDocument();
@@ -768,7 +783,7 @@ describe("Web Studio", () => {
     render(<WebViewHost />);
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
     expect(appsTab()).toHaveAttribute("aria-selected", "true");
-    fireEvent.click(screen.getAllByRole("treeitem").find((row) => row.textContent?.includes("api"))!);
+    fireEvent.click(terminalSidebarRow("tws_a:tt_api"));
     // The row attaches its real terminal (workspaceId:tabId) in a Terminal tab.
     expect(openWebTerminalRef).toHaveBeenCalledWith("tws_a:tt_api");
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
@@ -802,7 +817,7 @@ describe("Web Studio", () => {
   it("right-clicking a terminal row opens its menu on the first try", async () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
-    const row = screen.getAllByRole("treeitem").find((r) => r.textContent?.includes("api"))!;
+    const row = terminalSidebarRow("tws_a:tt_api");
     fireEvent.contextMenu(row);
     const menu = await screen.findByRole("menu");
     expect(within(menu).getByRole("menuitem", { name: /Open in new tab/ })).toBeInTheDocument();
@@ -813,7 +828,7 @@ describe("Web Studio", () => {
     useWindowManager.setState({ windows: [{ id: "t1", title: "Terminal", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "t1" });
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
-    fireEvent.click(screen.getAllByRole("treeitem").find((row) => row.textContent?.includes("web"))!);
+    fireEvent.click(terminalSidebarRow("tws_a:tt_web"));
     expect(screen.getByRole("tab", { name: /web/ })).toBeInTheDocument();
   });
 

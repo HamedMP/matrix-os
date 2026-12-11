@@ -39,7 +39,7 @@ const AGENTS = [
   agent("noref", "", 10, { parentNodeId: "factory", terminalId: null }),
 ];
 // Slice 1b: these check row visuals at a fixed depth, so Then by: Status (shelves) is off.
-const rows = (collapsed: Record<string, boolean> = {}) => buildSidebarModel({ ...DEFAULT_SIDEBAR_CONFIG, thenBy: "none" }, { computers: [MAIN], agents: AGENTS, now: Date.now() }, { collapsed }).rows;
+const rows = (collapsed: Record<string, boolean> = {}) => buildSidebarModel({ ...DEFAULT_SIDEBAR_CONFIG, groupBy: "space", thenBy: "none" }, { computers: [MAIN], agents: AGENTS, now: Date.now() }, { collapsed }).rows;
 const row = (name: RegExp) => screen.getByRole("treeitem", { name });
 
 describe("slice 2 rows", () => {
@@ -100,7 +100,7 @@ describe("slice 2 rows", () => {
     const herdr: SidebarComputerSource = { ...MAIN, splits: [], terminals: [], herdr: { adoptedLoaded: true, sessions: [{ session: "default", terminals: [
       { address: "t1", title: "api", spaceId: "s1", spaceName: "matrix-os", tabId: null, tabName: null, adopted: false, process: "bun" },
     ] }] } };
-    const model = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, { computers: [herdr], now: Date.now() });
+    const model = buildSidebarModel({ ...DEFAULT_SIDEBAR_CONFIG, groupBy: "space" }, { computers: [herdr], now: Date.now() });
     const onOpen = vi.fn();
     const onRename = vi.fn();
     render(<SidebarTree rows={model.rows} onOpen={onOpen} onToggle={vi.fn()} onRenameSession={onRename} initialHeight={900} />);
