@@ -4,11 +4,15 @@ import { runDiscoveryMigrations } from "../../../packages/gateway/src/discovery/
 import { appendDiscoveryEvent, listDiscoveryEvents, pruneDiscoveryEvents } from "../../../packages/gateway/src/discovery/events.js";
 import { ProgrammeService } from "../../../packages/gateway/src/discovery/programme-service.js";
 import { InterviewService } from "../../../packages/gateway/src/discovery/interview-service.js";
-import { hostKeyFromBytes } from "../../../packages/gateway/src/discovery/host-key.js";
 import { DiscoveryError } from "../../../packages/gateway/src/discovery/errors.js";
-import { randomBytes } from "node:crypto";
-import { defaultInterviewDraft, PROGRAMME_LIMITS } from "../../../packages/contracts/src/discovery/index.js";
+import { SessionService } from "../../../packages/gateway/src/discovery/session-service.js";
 import { createPostgresSchema, POSTGRES_URL, sql } from "./postgres-helpers.js";
+import { randomBytes } from "node:crypto";
+import { Hono } from "hono";
+import { CONSENT_POLICY_VERSION, defaultInterviewDraft, PROGRAMME_LIMITS } from "../../../packages/contracts/src/discovery/index.js";
+import { hostKeyFromBytes } from "../../../packages/gateway/src/discovery/host-key.js";
+import { startDiscovery, type DiscoveryRuntime } from "../../../packages/gateway/src/startup/discovery.js";
+import { headerActor, programmeBody, req, staticGate } from "./helpers.js";
 
 
 describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: concurrency", () => {
@@ -213,4 +217,200 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: concurrency", () =>
       expect(results[1]!.status).toBe("fulfilled");
     }
   }, 60_000);
+});
+
+describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: interview and session races", () => {
+  let pg: Awaited<ReturnType<typeof createPostgresSchema>>;
+  let db: Kysely<any>;
+  let runtime: DiscoveryRuntime;
+  let app: Hono;
+  let pid: string;
+  let iid: string;
+
+  beforeEach(async () => {
+    pg = await createPostgresSchema();
+    db = pg.connect(8);
+    runtime = await startDiscovery({ kysely: db, ownerId: "owner_1", hostLabel: "x", gate: staticGate("all"), resolveActor: headerActor, hostKey: hostKeyFromBytes(randomBytes(32)), mailer: { sendInvite: async () => undefined } });
+    app = new Hono().route("/api/discovery", runtime.routes);
+    pid = (await runtime.programmes!.create("owner_1", programmeBody)).programme.id;
+    const draft = { ...defaultInterviewDraft(["Finance"]), title: "Paying suppliers", goals: ["Map it"], topics: [{ id: "receiving", title: "Receiving", required: true, questions: ["Where does an invoice arrive?", "Who checks it?"] }] };
+    iid = (await runtime.interviews!.publish(pid, (await runtime.interviews!.create(pid, "owner_1", draft)).id, 1)).id;
+  });
+  afterEach(async () => { await runtime.close(); await pg.destroy(db); });
+  const call = (path: string, init: Parameters<typeof req>[1] = {}) => app.request(req(`/api/discovery/programmes/${pid}${path}`, init));
+  /** Invites the member and returns their "I agree, start" body for the card they see now. */
+  const agree = async (actor: `member:${string}`) => {
+    await runtime.interviews!.invite(pid, iid, { people: [{ kind: "member", actorId: actor.slice(7), displayName: "Member", roleLabel: "", teamLabel: "" }], message: "", dueAt: null });
+    const mine = await (await call(`/interviews/${iid}/mine`, { actor })).json();
+    return { mode: "text", consent: { decision: "agreed", policyVersion: CONSENT_POLICY_VERSION, cardHash: mine.consentCard.cardHash } };
+  };
+
+  it("refuses invitations that wait behind an archive which commits first", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    const archive = db.transaction().execute(async (trx) => {
+      await sql`UPDATE discovery_interviews SET status = 'archived' WHERE id = ${iid}`.execute(trx);
+      await held;
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    const invite = call(`/interviews/${iid}/invitations`, { method: "POST", body: { people: [{ kind: "external", email: "a@acme.example", displayName: "A", roleLabel: "", teamLabel: "Finance" }] } });
+    await new Promise((r) => setTimeout(r, 200));
+    release();
+    await archive;
+    expect((await invite).status).toBe(400);
+    expect(await db.selectFrom("discovery_invitations").selectAll().execute()).toEqual([]);
+  });
+
+  it("refuses a start that waits behind an archive which commits first", async () => {
+    const body = await agree("member:late");
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    const archive = db.transaction().execute(async (trx) => {
+      await sql`UPDATE discovery_interviews SET status = 'archived' WHERE id = ${iid}`.execute(trx);
+      await held;
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    const started = call(`/interviews/${iid}/sessions`, { method: "POST", actor: "member:late", body });
+    await new Promise((r) => setTimeout(r, 200));
+    release();
+    await archive;
+    expect((await started).status).toBe(400);
+    expect(await db.selectFrom("discovery_interview_sessions").selectAll().execute()).toEqual([]);
+  });
+
+  it("enforces the accepted duration when an organiser edit waits behind start", async () => {
+    const interview = await runtime.interviews!.get(pid, iid);
+    const short = await runtime.interviews!.update(pid, iid, interview.revision, { ...interview.draft, interviewer: { ...interview.draft.interviewer, maxMinutes: 5 } });
+    const actor = "member:deadline";
+    const agreed = await agree(actor);
+    const locked = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const respondent = pg.connect(1, async (connection) => {
+      const execute = connection.executeQuery.bind(connection);
+      connection.executeQuery = async (query) => {
+        const result = await execute(query);
+        if (query.sql.includes("SELECT status, draft FROM discovery_interviews")) {
+          locked.resolve();
+          await release.promise;
+        }
+        return result;
+      };
+    });
+    let clock = new Date();
+    const sessions = new SessionService({ db: respondent as never, interviews: runtime.interviews!, now: () => clock });
+    const started = sessions.start(pid, iid, { actorId: "deadline", displayName: "Member" }, agreed.consent);
+    try {
+      let edited: Promise<unknown>;
+      try {
+        await Promise.race([locked.promise, started.then(() => { throw new Error("expected the start lock"); })]);
+        edited = runtime.interviews!.update(pid, iid, short.revision, { ...short.draft, interviewer: { ...short.draft.interviewer, maxMinutes: 30 } });
+      } finally {
+        release.resolve();
+      }
+      const [session] = await Promise.all([started, edited]);
+      clock = new Date(Date.parse(session.startedAt!) + 8 * 60_000);
+      const late = await sessions.answer(session.id, "deadline", session.revision, "After the agreed deadline");
+      expect(late.state).toBe("ended");
+      expect(late.maxMinutes).toBe(5);
+      expect(late.segments.filter((segment) => segment.speaker === "respondent")).toEqual([]);
+    } finally {
+      await Promise.allSettled([started]);
+      await respondent.destroy();
+    }
+  });
+
+  it("returns the saved due date east of UTC (pg reads DATE as local midnight)", async () => {
+    const tz = process.env.TZ;
+    process.env.TZ = "Asia/Tokyo";
+    try {
+      await call(`/interviews/${iid}/invitations`, { method: "POST", body: { people: [{ kind: "external", email: "d@acme.example", displayName: "D", roleLabel: "", teamLabel: "Finance" }], dueAt: "2026-12-20" } });
+      const list = await (await call(`/interviews/${iid}/invitations`)).json();
+      expect(list.items[0].dueAt).toBe("2026-12-20");
+    } finally {
+      process.env.TZ = tz;
+    }
+  });
+
+  it("keeps a session whose resume commits while the expiry sweep is running", async () => {
+    const begin = await call(`/interviews/${iid}/sessions`, { method: "POST", actor: "member:sweep", body: await agree("member:sweep") });
+    const session = await begin.json();
+    await sql`UPDATE discovery_interview_sessions SET last_active_at = now() - interval '40 days' WHERE id = ${session.id}`.execute(db);
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    const resume = db.transaction().execute(async (trx) => {
+      await sql`UPDATE discovery_interview_sessions SET last_active_at = now() WHERE id = ${session.id}`.execute(trx);
+      await held;
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    const sweeper = new SessionService({ db: db as never, interviews: runtime.interviews! });
+    const sweep = sweeper.sweepExpired(new Date());
+    await new Promise((r) => setTimeout(r, 200));
+    release();
+    await resume;
+    expect(await sweep).toBe(0);
+    expect((await db.selectFrom("discovery_interview_sessions").select("state").where("id", "=", session.id).executeTakeFirstOrThrow()).state).toBe("active");
+  });
+
+  it("keeps a reminder unspent while the adapter is pending and dispatches a double click once", async () => {
+    await agree("member:reminder");
+    const [invitation] = (await runtime.interviews!.invitations(pid, iid)).items;
+    const other = pg.connect(1);
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let deliveries = 0;
+    const options = {
+      now: () => new Date(Date.now() + 2 * 86_400_000),
+      hostKey: async () => hostKeyFromBytes(randomBytes(32)),
+      inbox: { push: async () => {
+        deliveries += 1;
+        if (deliveries === 1) {
+          entered.resolve();
+          await release.promise;
+        }
+      } },
+    };
+    const organizer = new InterviewService({ ...options, db: db as never });
+    const duplicate = new InterviewService({ ...options, db: other as never });
+    const first = organizer.remind(pid, iid, [invitation!.id]);
+    try {
+      await Promise.race([entered.promise, first.then(() => { throw new Error("expected a pending delivery"); })]);
+      expect((await duplicate.invitations(pid, iid)).items[0]).toMatchObject({ remindCount: 0, lastRemindedAt: null });
+      expect(await duplicate.remind(pid, iid, [invitation!.id])).toMatchObject({ reminded: [], delivered: 0 });
+      expect(deliveries).toBe(1);
+    } finally {
+      release.resolve();
+      await first;
+      await other.destroy();
+    }
+    expect(await first).toMatchObject({ reminded: [invitation!.id], delivered: 1 });
+    expect((await organizer.invitations(pid, iid)).items[0]!.remindCount).toBe(1);
+  });
+
+  it("never leaves a started interview with a declined invitation", async () => {
+    const actors = ["member:a1", "member:a2", "member:a3", "member:a4"] as const;
+    await Promise.all(actors.map(async (actor) => {
+      const body = await agree(actor);
+      const [started, declined] = await Promise.all([
+        call(`/interviews/${iid}/sessions`, { method: "POST", actor, body }),
+        call(`/interviews/${iid}/decline`, { method: "POST", actor, body: { policyVersion: CONSENT_POLICY_VERSION, cardHash: body.consent.cardHash } }),
+      ]);
+      // Decline then start is allowed ("Answer in writing instead"); neither may fail with a server error.
+      expect(started.status).toBe(201);
+      expect([200, 400]).toContain(declined.status);
+    }));
+    const rows = await sql<{ status: string; live: string }>`SELECT i.status, count(s.id) AS live FROM discovery_invitations i LEFT JOIN discovery_interview_sessions s ON s.invitation_id = i.id AND s.state <> 'deleted' GROUP BY i.id, i.status`.execute(db);
+    for (const row of rows.rows) expect(row.status === "declined" && Number(row.live) > 0).toBe(false);
+  });
+
+  it("leaves no transcript behind when a delete races the last answer", async () => {
+    const begin = await call(`/interviews/${iid}/sessions`, { method: "POST", actor: "member:jo", body: await agree("member:jo") });
+    const session = await begin.json();
+    const first = await (await app.request(req(`/api/discovery/sessions/${session.id}/answers`, { method: "POST", actor: "member:jo", body: { baseRevision: session.revision, text: "By email" } }))).json();
+    const [answered, deleted] = await Promise.all([
+      app.request(req(`/api/discovery/sessions/${session.id}/answers`, { method: "POST", actor: "member:jo", body: { baseRevision: first.revision, text: "The clerk" } })),
+      app.request(req(`/api/discovery/sessions/${session.id}`, { method: "DELETE", actor: "member:jo", body: { confirm: "DELETE" } })),
+    ]);
+    expect(answered.status === 200 || deleted.status === 200).toBe(true);
+    if (deleted.status === 200) expect(await db.selectFrom("discovery_transcript_segments").selectAll().where("session_id", "=", session.id).execute()).toEqual([]);
+  });
 });

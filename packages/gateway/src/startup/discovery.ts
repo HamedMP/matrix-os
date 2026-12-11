@@ -13,6 +13,7 @@ import { InterviewService, type DiscoveryInboxPort, type DiscoveryMailerPort } f
 import { loadOrCreateDiscoveryHostKey, type DiscoveryHostKey } from "../discovery/host-key.js";
 import type { VoicePersonasPort } from "../discovery/routes/interviews.js";
 import { DiscoveryError } from "../discovery/errors.js";
+import { SessionService } from "../discovery/session-service.js";
 import type { RequestPrincipal } from "../request-principal.js";
 import type { StudioV2ModuleContext, StudioV2ModuleHandle } from "../server/studio-v2-startup.js";
 
@@ -95,6 +96,7 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
     return hostKey;
   };
   const interviews = new InterviewService({ db, hostKey: loadHostKey, inbox: options.inbox ?? null, mailer: options.mailer ?? null, now, warn });
+  const sessions = new SessionService({ db, interviews, now });
   const overview = new OverviewService(programmes, {
     interviews: (pid) => interviews.coverage(pid),
     counts: async () => ({ interviews: await interviews.countAll(await programmes.activeIds()) }),
@@ -111,6 +113,7 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
     host,
     rabbitsAvailable: Boolean(options.rabbits),
     interviews,
+    sessions,
     ...(options.personas ? { personas: options.personas } : {}),
     warn,
   });
@@ -118,11 +121,14 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
   let sweeping: Promise<unknown> | null = null;
   const timer = setInterval(() => {
     if (sweeping) return;
-    sweeping = pruneDiscoveryEvents(db, now())
-      .catch((error: unknown) => warn("discovery_sweep_failed", error))
-      .finally(() => {
-        sweeping = null;
-      });
+    // Each part reports its own failure, and the guard stays until both have settled:
+    // a failed prune must not start a second sweep on top of one still running.
+    sweeping = Promise.allSettled([
+      pruneDiscoveryEvents(db, now()).catch((error: unknown) => warn("discovery_event_prune_failed", error)),
+      sessions.sweepExpired(now()).catch((error: unknown) => warn("discovery_session_sweep_failed", error)),
+    ]).finally(() => {
+      sweeping = null;
+    });
   }, options.sweepIntervalMs ?? DISCOVERY_SWEEP_INTERVAL_MS);
   timer.unref?.();
 
