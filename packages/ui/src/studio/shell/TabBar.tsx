@@ -1,14 +1,9 @@
-import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useRef, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Plus, Share2, X, type LucideIcon } from "lucide-react";
-import { createPortal } from "react-dom";
 import type { StudioTabKind } from "@matrix-os/contracts/studio";
 import { STUDIO_KIND_ICONS } from "../icon-map.js";
 import { IconButton } from "../primitives/IconButton.js";
-import { Status } from "../primitives/Status.js";
-import { MachineChip, shortComputerName } from "../primitives/MachineChip.js";
-import { machineConnectionLabel, type MachineConnection } from "../primitives/primitive-model.js";
-import { ComputerMark } from "../primitives/ComputerMark.js";
-import { ComputerHoverCard } from "./ComputerHoverCard.js";
+import type { MachineConnection } from "../primitives/primitive-model.js";
 import { Menu, type MenuSection } from "./Menu.js";
 import { HerdrAgentMark } from "../../terminal/HerdrAgentMark.js";
 import type { ComputerIdentity } from "../computers/computer-identity.js";
@@ -21,11 +16,11 @@ export interface TabView {
   title: string;
   kind: StudioTabKind;
   badge?: TabBadge;
-  /** `identity` (emoji + color) replaces the name chip when tabs span computers (Figma section 89). */
+  /** Computer data is also used by the pane header. */
   computer: { name: string; kind: StudioComputerIconKind; connection: MachineConnection; identity?: ComputerIdentity };
   /** One accent pulse (first working terminal of first run). */
   pulse?: boolean;
-  /** D68 scope chip from the tab surface's `scopeLabel` ("Company"); none when null or empty. */
+  /** D68 scope from the tab surface's `scopeLabel` ("Company"). */
   scope?: string | null;
   /** The agent running in a terminal tab: its real mark replaces the terminal glyph (Herdr, Figma 3b.1). */
   agent?: string | null;
@@ -51,61 +46,27 @@ export interface TabProps extends TabView {
   onContextMenu?: (event: MouseEvent<HTMLDivElement>) => void;
   onDragStart?: (event: DragEvent<HTMLDivElement>) => void;
   onDrop?: (event: DragEvent<HTMLDivElement>) => void;
-  /** Mark the computer on the tab (tabs from different computers are open); with one computer, nothing. */
-  showComputerName?: boolean;
 }
 
-/**
- * Figma Tab `3031:481` / Tab · computer `3431:237266`: 28 px pill; with tabs on several computers, the computer's
- * mark leads and the active tab is underlined in its color (or a named chip when no identity is known).
- */
-/** Computer hover card (Figma `3432:237297`): opens after ~400 ms of hover or on keyboard focus; Escape closes. */
-function useComputerHoverCard(enabled: boolean) {
-  const [open, setOpen] = useState(false);
-  const anchorRef = useRef<HTMLDivElement | null>(null);
-  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const cancelHover = () => { if (hoverTimer.current) clearTimeout(hoverTimer.current); hoverTimer.current = null; };
-  useEffect(() => cancelHover, []);
-  return {
-    open,
-    anchorRef,
-    close: () => setOpen(false),
-    hover: enabled ? {
-      onPointerEnter: () => { cancelHover(); hoverTimer.current = setTimeout(() => setOpen(true), 400); },
-      onPointerLeave: () => { cancelHover(); setOpen(false); },
-    } : {},
-    focus: enabled ? { onFocus: () => setOpen(true), onBlur: () => setOpen(false) } : {},
-  };
-}
+const BADGE_LABEL: Record<Exclude<TabBadge, "none">, string> = {
+  dirty: "Unsaved", working: "Working", "needs-you": "Needs you", done: "Done",
+};
 
-function TabBadgeDot({ badge }: { badge: TabBadge }) {
-  if (badge !== "dirty" && badge !== "needs-you" && badge !== "done") return null;
-  return <span className="st-tab-badge" data-badge={badge} role="img" aria-label={badge === "dirty" ? "Unsaved" : badge === "done" ? "Done" : "Needs you"} />;
-}
-
-export function Tab({ id, title, kind, badge = "none", computer, pulse, scope, agent, icon, active, onActivate, onClose, onContextMenu, onDragStart, onDrop, showComputerName = true }: TabProps) {
+export function Tab({ id, title, kind, badge = "none", pulse, scope, agent, icon, active, onActivate, onClose, onContextMenu, onDragStart, onDrop }: TabProps) {
   const Icon = icon ?? KIND_ICON[kind];
-  const computerLabel = `${computer.name}, ${machineConnectionLabel(computer.connection)}`;
-  const mark = showComputerName && computer.identity ? computer.identity : null;
-  const hoverCard = useComputerHoverCard(mark !== null);
-  const cardId = `st-tab-card-${id}`;
-  const card = mark && hoverCard.open ? { ...computer, identity: mark } : null;
+  const badgeLabel = badge === "none" ? undefined : BADGE_LABEL[badge];
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onActivate(); }
     if (event.key === "Delete") { event.preventDefault(); onClose(); }
-    if (event.key === "Escape" && hoverCard.open) { event.preventDefault(); hoverCard.close(); }
   };
   return (
     <div
-      ref={hoverCard.anchorRef}
       className="st-tab"
       data-studio-nav=""
       data-selected={active ? "true" : undefined}
       data-pulse={pulse ? "true" : undefined}
-      data-accent={mark ? mark.color : undefined}
       draggable
-      title={mark ? undefined : `${title} · ${computer.name}`}
-      {...hoverCard.hover}
+      title={scope ? `${title} · ${scope}` : title}
       onAuxClick={(event) => { if (event.button === 1) onClose(); }}
       onContextMenu={onContextMenu}
       onDragStart={onDragStart}
@@ -119,23 +80,17 @@ export function Tab({ id, title, kind, badge = "none", computer, pulse, scope, a
         aria-selected={active}
         tabIndex={active ? 0 : -1}
         className="st-tab-main"
-        aria-describedby={card ? cardId : undefined}
+        aria-description={scope || undefined}
         onClick={onActivate}
         onKeyDown={onKeyDown}
-        {...hoverCard.focus}
       >
-        {mark ? <ComputerMark identity={mark} label={computerLabel} /> : null}
         {kind === "terminal" && !icon ? <HerdrAgentMark agent={agent} size={14} decorative={!agent} /> : <Icon aria-hidden strokeWidth={1.75} />}
         <span className="st-tab-label">{title}</span>
-        {badge === "working" ? <Status status="working" /> : null}
-        {scope ? <span className="st-tab-scope">{scope}</span> : null}
-        <TabBadgeDot badge={badge} />
-        {showComputerName && !mark ? <MachineChip name={computer.name} shortName={shortComputerName(computer.name)} kind={computer.kind} connection={computer.connection} compact /> : null}
+        <span className="st-tab-badge" data-badge={badge} role={badgeLabel ? "img" : undefined} aria-label={badgeLabel} aria-hidden={!badgeLabel || undefined} />
       </button>
       <button type="button" className="st-tab-close" aria-label={`Close ${title}`} tabIndex={-1} onClick={onClose}>
         <X aria-hidden strokeWidth={1.75} />
       </button>
-      {card && typeof document !== "undefined" ? createPortal(<ComputerHoverCard id={cardId} computer={card} tabTitle={title} badge={badge} anchorRef={hoverCard.anchorRef} />, document.body) : null}
     </div>
   );
 }
@@ -155,8 +110,6 @@ export interface TabBarProps {
 /** Figma Tab bar `3097:51103`. Arrow keys move between tabs; drag reorders. */
 export function TabBar({ tabs, activeId, onActivate, onClose, onNew, newMenu, onMove, trailing }: TabBarProps) {
   const dragging = useRef<string | null>(null);
-  // Titles come first: the computer is named on tabs only when they span more than one computer.
-  const mixedComputers = new Set(tabs.map((tab) => tab.computer.name)).size > 1;
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
     const index = tabs.findIndex((tab) => tab.id === activeId);
@@ -174,7 +127,6 @@ export function TabBar({ tabs, activeId, onActivate, onClose, onNew, newMenu, on
           <Tab
             key={tab.id}
             {...tab}
-            showComputerName={mixedComputers}
             active={tab.id === activeId}
             onActivate={() => onActivate(tab.id)}
             onClose={() => onClose(tab.id)}
