@@ -13,7 +13,7 @@ import { computerIdentityStore, useComputerIdentityState } from "../computers/co
 import { SectionHeader } from "./SectionHeader.js";
 import { SIDEBAR_ROW_HEIGHT, SidebarTree, type SidebarInlineCreateSpec, type SidebarTreeProps } from "./SidebarTree.js";
 import { EmptyState } from "./EmptyState.js";
-import { GroupBySwitcher } from "./GroupBySwitcher.js";
+import { GroupBySwitcher, type GroupBySwitcherProps } from "./GroupBySwitcher.js";
 import type { SidebarGroupBy, SidebarThenBy } from "../model/sidebar-config.js";
 
 /** The top pane scrolls after 6 computer rows (Figma "many computers" `3194:179399`). */
@@ -45,6 +45,7 @@ export interface StudioSidebarProps extends Omit<SidebarTreeProps, "rows"> {
    */
   groupBy?: SidebarGroupBy;
   onGroupByChange?: (groupBy: SidebarGroupBy) => void;
+  groupByOptions?: GroupBySwitcherProps["groupByOptions"];
   thenBy?: SidebarThenBy;
   onThenByChange?: (thenBy: SidebarThenBy) => void;
   /** Slice 1d (Figma 99.2): the inline create row (null = closed); its hint names the place's computer. */
@@ -73,19 +74,28 @@ function inlineSpec(computers: readonly TreeComputer[], spec: StudioSidebarProps
   return { ...spec, computerLabel: computers.find((computer) => computer.id === spec.place.computerId)?.label ?? "this computer" };
 }
 
-type OptionAProps = Omit<StudioSidebarProps, "groupBy"> & { groupBy: SidebarGroupBy };
+type OptionAProps = Omit<StudioSidebarProps, "groupBy"> & {
+  groupBy: SidebarGroupBy;
+  identities: ReadonlyMap<string, ComputerIdentity> | null;
+};
 
 /** Sidebar slice 1b/3: search, Inbox, the lens switch, then one list of zones (and the Archive row via `tree`). */
 function GroupedSidebar(props: OptionAProps) {
-  const { rows, signedIn, search, onSearch, onSignIn, onNew, notice, groupBy, onGroupByChange, thenBy, onThenByChange, inlineCreate, inbox,
-    split: _split, onSplitChange: _onSplitChange, onAddComputer: _onAddComputer, onSelect: _onSelect,
-    computers, selection: _selection, onUseThisMac: _onUseThisMac, onNewChat: _onNewChat, ...tree } = props;
+  const { rows, signedIn, search, onSearch, onSignIn, onNew, notice, groupBy, groupByOptions, onGroupByChange, thenBy, onThenByChange, inlineCreate, inbox,
+    split: _split, onSplitChange: _onSplitChange, onAddComputer, onSelect, computers, selection, identities,
+    onUseThisMac: _onUseThisMac, onNewChat: _onNewChat, ...tree } = props;
   const onNewInComputer = tree.onNewInComputer ?? (onNew ? () => onNew() : undefined);
   return (
     <div className="st-sidebar ph-no-capture" data-group-by={groupBy}>
       <SidebarSearch value={search} onChange={onSearch} />
       {inbox ? <InboxRow {...inbox} /> : null}
-      <GroupBySwitcher value={groupBy} onChange={onGroupByChange} thenBy={thenBy} onThenByChange={onThenByChange} />
+      {!signedIn && onAddComputer ? (
+        <div className="st-sidebar-top">
+          <SectionHeader label="Computers" count={computers.length} actions={<IconButton icon={Plus} label="Add a computer" onClick={onAddComputer} />} />
+          <ComputersList computers={computers} identities={identities} selection={selection} onSelect={onSelect} />
+        </div>
+      ) : null}
+      <GroupBySwitcher value={groupBy} onChange={onGroupByChange} groupByOptions={groupByOptions} thenBy={thenBy} onThenByChange={onThenByChange} />
       <div className="st-sidebar-bottom">
         {notice}
         <SidebarTree rows={rows} {...tree} label="Sessions" onNewInComputer={onNewInComputer} inlineCreate={inlineSpec(computers, inlineCreate)} />
@@ -237,7 +247,7 @@ export function StudioSidebar(props: StudioSidebarProps) {
   }), [computers, entries]);
   const [preview, setPreview] = useState<number | null>(null);
   if (computers.length === 0) return <NoComputers search={search} onSearch={onSearch} onAddComputer={onAddComputer} onUseThisMac={onUseThisMac} />;
-  if (props.groupBy) return <GroupedSidebar {...props} groupBy={props.groupBy} />;
+  if (props.groupBy) return <GroupedSidebar {...props} computers={!signedIn && onAddComputer ? named : computers} identities={identities} groupBy={props.groupBy} />;
   const selected = named.find((c) => c.id === selection);
   // Filter (Figma 3b.2, both headers) filters the sidebar through its search field.
   const focusSearch = () => searchRef.current?.focus();

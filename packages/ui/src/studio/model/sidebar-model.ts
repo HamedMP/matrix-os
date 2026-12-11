@@ -73,6 +73,8 @@ export interface SidebarTerminalSource {
   agent?: string | null;
   /** The foreground program ("zsh", "bun"), shown grey after the name. */
   process?: string | null;
+  /** Native parent address, matched to a live terminal's exact id on this computer. */
+  parentTerminalId?: string | null;
   /** Adopted Herdr terminals (phase 3b, `scopes=herdr`): the session, native space and tab; null when not adopted. */
   herdrSession?: string | null;
   herdrSpaceId?: string | null;
