@@ -53,6 +53,30 @@ describe("hosted Studio presentation", () => {
     expect(hostedSidebarProjection(listed, { ...legacy, connected: false }, now).presenceOf(parentId)).toBeNull();
   });
 
+  it.each(["missed", "shutdown"])("withholds legacy and typed observations after %s until the replacement snapshot", (type) => {
+    const tabs = [
+      { ref: parentRef, name: "legacy tab", cwd: "projects/repo", state: "live", agentStatus: "blocked" },
+      { ref: childRef, name: "typed tab", cwd: "projects/repo", state: "live",
+        currentFolder: { cwd: "projects/current", incarnation: second, updatedAt: new Date(now).toISOString() },
+        sidebar: { incarnation: second, workspaceTab: { workspaceId, tabId: childRef.tabId, tabName: "Typed tab" } },
+      },
+    ];
+    const snapshot = { type: "snapshot", seq: 1, tabs };
+    const started = reduceTerminalEvents(EMPTY_TERMINAL_EVENTS_STATE, snapshot);
+    const withTeam = reduceTerminalEvents(started, { type: "team", seq: 2, tabs: {} });
+    expect(withTeam.team).toEqual({});
+    expect(hostedSidebarProjection(listed, withTeam, now).presenceOf(parentId)?.status).toBe("needs-you");
+    const gap = reduceTerminalEvents(withTeam, { type, seq: 3 });
+    expect(gap.connected).toBe(false);
+    expect(gap.team).toBeUndefined();
+    expect(gap.tabs[childId]).toMatchObject({ sidebar: null, currentFolder: null });
+    expect(hostedSidebarProjection(listed, gap, now).presenceOf(parentId)).toBeNull();
+    const next = reduceTerminalEvents(gap, { ...snapshot, seq: 4 });
+    expect(next.connected).toBe(true);
+    expect(hostedSidebarProjection(listed, next, now).presenceOf(parentId)?.status).toBe("needs-you");
+    expect(next.tabs[childId]?.currentFolder?.cwd).toBe("projects/current");
+  });
+
   it("suppresses a stale parent and avoids accepting a stale child after ref reuse or loss of the runtime", () => {
     const stale = hostedSidebarProjection(listed, events(previous), now);
     expect(stale.terminals[0]).toMatchObject({ id: parentId, incarnation: first, foregroundAgent: null, agent: null, process: null });
