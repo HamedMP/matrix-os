@@ -126,6 +126,8 @@ export type LocalTerminal = HcTerminal;
  */
 export const LocalTerminalFactSchema = z.strictObject({
   id: LocalTerminalAddressSchema,
+  /** Creation time from the bound core, used with the full address to recognize a reused pane. */
+  createdAtMs: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   title: z.string().max(256),
   /** The owner/core assigned name, independent of the program's legacy title. */
   terminalName: z.string().min(1).max(120).optional(),
