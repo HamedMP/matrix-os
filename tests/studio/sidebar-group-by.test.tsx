@@ -70,15 +70,15 @@ function openOptions() {
 // `3617:2`), so these tests now drive the radiogroup and the filter button instead of the old trigger.
 describe("lens switch", () => {
   // Hamed 14:4x: projects are folders, so Folder leaves the switcher (the config keeps it as Project's alias).
-  it("is a radiogroup of Space, Project, Computer and Status with the current one checked; a click chooses", () => {
+  it("is a radiogroup with the current lens checked; a click chooses", () => {
     const h = renderSidebar();
     const lenses = screen.getByRole("radiogroup", { name: "Group by" });
     const radios = within(lenses).getAllByRole("radio");
-    expect(radios.map((radio) => radio.textContent)).toEqual(["Space", "Project", "Computer", "Status"]);
+    expect(radios.map((radio) => radio.textContent)).toEqual(["Workspace", "Space", "Project", "Computer", "Status"]);
     expect(within(lenses).getByRole("radio", { name: "Space" })).toHaveAttribute("aria-checked", "true");
     expect(radios.filter((radio) => radio.getAttribute("aria-checked") === "true")).toHaveLength(1);
     // Roving tabindex: only the checked lens is in the tab order.
-    expect(radios.map((radio) => radio.tabIndex)).toEqual([0, -1, -1, -1]);
+    expect(radios.map((radio) => radio.tabIndex)).toEqual([-1, 0, -1, -1, -1]);
     fireEvent.click(within(lenses).getByRole("radio", { name: "Status" }));
     expect(h.onGroupByChange).toHaveBeenCalledWith("status");
   });
@@ -92,13 +92,13 @@ describe("lens switch", () => {
     fireEvent.keyDown(computer, { key: "ArrowLeft" });
     expect(h.onGroupByChange).toHaveBeenLastCalledWith("project");
     fireEvent.keyDown(screen.getByRole("radio", { name: "Computer" }), { key: "Home" });
-    expect(h.onGroupByChange).toHaveBeenLastCalledWith("space");
+    expect(h.onGroupByChange).toHaveBeenLastCalledWith("workspace");
     cleanup();
     const wrap = renderSidebar({ groupBy: "status" });
     fireEvent.keyDown(screen.getByRole("radio", { name: "Status" }), { key: "ArrowRight" });
-    expect(wrap.onGroupByChange).toHaveBeenLastCalledWith("space");
+    expect(wrap.onGroupByChange).toHaveBeenLastCalledWith("workspace");
     fireEvent.keyDown(screen.getByRole("radio", { name: "Status" }), { key: "ArrowDown" });
-    expect(wrap.onGroupByChange).toHaveBeenLastCalledWith("space");
+    expect(wrap.onGroupByChange).toHaveBeenLastCalledWith("workspace");
   });
 
   it("keeps the signed-out computer selector and SSH action above the restricted grouping controls", () => {
@@ -176,7 +176,7 @@ describe("lens switch", () => {
     const h = renderSidebar();
     const lenses = within(openOptions()).getByRole("group", { name: "Group by" });
     const items = within(lenses).getAllByRole("menuitemradio");
-    expect(items.map((item) => item.textContent)).toEqual(["Space", "Project", "Computer", "Status"]);
+    expect(items.map((item) => item.textContent)).toEqual(["Workspace", "Space", "Project", "Computer", "Status"]);
     expect(items.every((item) => !item.hasAttribute("aria-label"))).toBe(true);
     expect(within(lenses).getByRole("menuitemradio", { name: "Space" })).toHaveAttribute("aria-checked", "true");
     fireEvent.click(within(lenses).getByRole("menuitemradio", { name: "Status" }));

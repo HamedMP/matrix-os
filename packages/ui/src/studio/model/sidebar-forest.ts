@@ -84,6 +84,14 @@ export interface SidebarHerdrSource {
   adoptedLoaded: boolean;
 }
 
+/** Verified presentation identity. These ids group rows and never replace the terminal attach key. */
+export interface SidebarWorkspaceTab {
+  workspaceId?: string | null;
+  workspaceName?: string | null;
+  tabId?: string | null;
+  tabName?: string | null;
+}
+
 /** The terminal fields the forest reads (SidebarTerminalSource satisfies it). */
 export interface ForestTerminal {
   id: string;
@@ -104,6 +112,10 @@ export interface ForestTerminal {
   exitCode?: number | null;
   agent?: string | null;
   process?: string | null;
+  workspaceTab?: SidebarWorkspaceTab;
+  agentSessionTitle?: string | null;
+  /** Resolved identity of the foreground process. Null explicitly means shell or an unknown program. */
+  foregroundAgent?: string | null;
   parentTerminalId?: string | null;
   herdrSession?: string | null;
   herdrSpaceId?: string | null;
@@ -126,7 +138,7 @@ export interface ForestComputer {
 }
 
 export interface ForestItem {
-  kind: "terminal" | "agent" | "split" | "pane" | "herdr";
+  kind: "terminal" | "agent" | "split" | "pane" | "herdr" | "tab";
   key: string;
   computerId: string;
   title: string;
@@ -390,16 +402,18 @@ export function forestRow(item: ForestItem, depth: number, extra: { expanded?: b
         return {
           ...base, terminalKey: sidebarTerminalKey(item.computerId, node.terminalId), node: decoration,
           session: {
-            id: node.terminalId, title: node.title, kind: "agent", status: node.status, agent: node.harness ?? null,
+            id: node.terminalId, title: item.title, kind: "agent", status: node.status, agent: node.harness ?? null,
             ...(node.incarnation ? { incarnation: node.incarnation } : {}), ...(node.meta ? { meta: node.meta } : {}),
           },
         };
       }
       return {
         ...base, inert: true, node: decoration,
-        session: { id: node.nodeId, title: node.title, kind: "agent", status: node.status, ...(node.meta ? { meta: node.meta } : {}), agent: node.harness ?? null },
+        session: { id: node.nodeId, title: item.title, kind: "agent", status: node.status, ...(node.meta ? { meta: node.meta } : {}), agent: node.harness ?? null },
       };
     }
+    case "tab":
+      return { ...base, session: session(t!), inert: true };
     case "split":
       return { ...base, session: session(t!), split: { panes: item.panes ?? item.children.length } };
     case "pane": {

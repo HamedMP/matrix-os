@@ -5,6 +5,7 @@ import { SIDEBAR_GROUP_BY, SIDEBAR_THEN_BY, sidebarLens, type SidebarGroupBy, ty
 import { SIDEBAR_STATUS_SHELVES } from "../model/sidebar-shelves.js";
 
 const OPTIONS: Record<(typeof SIDEBAR_GROUP_BY)[number], { label: string; icon: LucideIcon }> = {
+  workspace: { label: "Workspace", icon: Folder },
   space: { label: "Space", icon: Layers },
   // Hamed 14:4x: a project is its folder; the Project lens groups by folder.
   project: { label: "Project", icon: GitBranch },

@@ -21,7 +21,7 @@ const MAX_PINS = 64;
 const MAX_SEGMENTS = 32;
 
 const SidebarFields = {
-  groupBy: z.enum(["space", "project", "computer", "status", "folder"]),
+  groupBy: z.enum(["workspace", "space", "project", "computer", "status", "folder"]),
   /** Lenses (Figma 97.2): within a group, subheaders by status (Needs you · Running · Idle · Done), by folder, or none. */
   thenBy: z.enum(["status", "folder", "none"]),
   // Zones pinned | live | idle; the earlier ids stay valid so saved configs keep loading.

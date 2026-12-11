@@ -59,7 +59,7 @@ export type SidebarSpaceKind = "user" | "herdr" | "project";
  * Unsorted), a status shelf inside a group (Then by: Status), a worktree inside a project, and the read-only Herdr
  * session › space › tab groups.
  */
-export type SidebarGroupKind = "space" | "project" | "status" | "folder" | "chats" | "unsorted" | "shelf" | "worktree" | "herdr" | "herdr-space" | "herdr-tab";
+export type SidebarGroupKind = "workspace" | "space" | "project" | "status" | "folder" | "chats" | "unsorted" | "shelf" | "worktree" | "herdr" | "herdr-space" | "herdr-tab";
 
 
 /** What a group header's ↗ opens as a scoped page (slice 5), or a pinned scope row points at. */
