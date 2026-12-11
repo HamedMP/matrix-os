@@ -1674,6 +1674,16 @@ describe("Electron Studio root", () => {
       await chooseExport(oversized);
       expect(await screen.findByText("Choose a valid Studio Next Spaces export.")).toBeVisible();
       expect(oversizedRead).not.toHaveBeenCalled();
+      const valid = legacySpacesExport.spaces.spaces[0]!;
+      const malformed = { ...valid, id: "invalid-space-id" };
+      for (const spaces of [[malformed], [valid, malformed], [valid, { ...valid, name: "Duplicate" }]]) {
+        const rejected = { ...legacySpacesExport, spaces: { version: 1, spaces }, workspace: { tabs: [] } };
+        await chooseExport(new File([JSON.stringify(rejected)], "invalid-records.json", { type: "application/json" }));
+        expect(await screen.findByText("Choose a valid Studio Next Spaces export.")).toBeVisible();
+        expect(screen.queryByRole("button", { name: "Import to this account" })).toBeNull();
+        expect(screen.queryByText("Previous Spaces imported.")).toBeNull();
+        expect(writes()).toEqual([]);
+      }
       const file = new File([contents], "studio-next-spaces.json", { type: "application/json" });
       const delayed = new File([contents], "delayed.json", { type: "application/json" });
       const read = Promise.withResolvers<string>();

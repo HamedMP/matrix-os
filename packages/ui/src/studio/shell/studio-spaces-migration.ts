@@ -23,8 +23,10 @@ const Document = z.object({
 });
 const OldKey = /^[\w|:.-]{1,200}$/;
 const LegacyWorkspace = z.object({ tabs: z.array(z.unknown()).max(400) });
+const ExportSpaceDocument = Document.extend({ spaces: z.array(OldSpace).max(MAX_STUDIO_SPACES) })
+  .refine(({ spaces }) => new Set(spaces.map(({ id }) => id)).size === spaces.length, "Duplicate Space ID");
 const LegacyExport = z.strictObject({
-  format: z.literal("matrix-studio-next-spaces"), version: z.literal(1), spaces: Document, workspace: LegacyWorkspace,
+  format: z.literal("matrix-studio-next-spaces"), version: z.literal(1), spaces: ExportSpaceDocument, workspace: LegacyWorkspace,
 });
 type PreviousSpaces = Pick<StudioLegacyMigrationInput, "raw" | "pinnedIds">;
 const PinnedSpaceTab = z.object({
