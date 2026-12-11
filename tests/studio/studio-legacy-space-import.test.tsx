@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { StudioSpaceImportLegacyInput } from "@matrix-os/contracts/studio";
 import * as studio from "@matrix-os/ui/studio";
@@ -35,8 +35,6 @@ it.each(["hosted", "this-mac", "other-device"])("imports previous %s Spaces only
     id: "600fd4bc-cf19-4e27-a0af-1b01a5fed89d", revision: 1, name: "Release queue", pinned: true,
   }));
   const controller = studio.createStudioSpacesController();
-  controller.bind("owner", { list: async () => ({ spaces: [] }), importLegacy: spacesImport } as unknown as studio.StudioSpacesSdk);
-  await controller.refresh();
   const sources: studio.SidebarSources = {
     now: 0,
     ownerSpaces: { spaces: [], computers: { [computerId]: computer } },
@@ -48,6 +46,11 @@ it.each(["hosted", "this-mac", "other-device"])("imports previous %s Spaces only
   };
   const items = sidebarStudioSpaceFacts(sources, sources.ownerSpaces!.computers);
   render(<studio.StudioLegacySpacesImport controller={controller} authorityKey="owner" deviceId={deviceId} sources={sources} items={items} />);
+  expect(screen.queryByRole("button", { name: "Import previous Spaces" })).toBeNull();
+  await act(async () => {
+    controller.bind("owner", { list: async () => ({ spaces: [] }), importLegacy: spacesImport } as unknown as studio.StudioSpacesSdk);
+    await controller.refresh();
+  });
   fireEvent.click(screen.getByRole("button", { name: "Import previous Spaces" }));
   expect(spacesImport).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Import to this account" }));

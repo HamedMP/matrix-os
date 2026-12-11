@@ -3,7 +3,7 @@ import { Button } from "../../Button.js";
 import type { SidebarSpaceItemFact } from "../model/sidebar-owner-spaces.js";
 import type { SidebarSources } from "../model/sidebar-model.js";
 import { legacyStudioInventory, migrateLegacyStudioSpaces, readLegacyStudioSpaces } from "./studio-spaces-migration.js";
-import type { StudioSpacesController } from "./studio-spaces.js";
+import { useStudioSpaceAuthority, type StudioSpacesController } from "./studio-spaces.js";
 
 export function StudioLegacySpacesImport({ controller, authorityKey, deviceId, sources, items }: {
   controller: StudioSpacesController;
@@ -26,7 +26,7 @@ export function StudioLegacySpacesImport({ controller, authorityKey, deviceId, s
     }
   }, []);
 
-  const authority = controller.captureAuthority();
+  const authority = useStudioSpaceAuthority(controller);
   if (!previous || !authorityKey || !authority || !deviceId || snapshot.status !== "ready") return null;
   const outcome = result?.authority === authority ? result : null;
   const transfer = async () => {

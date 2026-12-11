@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { studioSpaceItemKey, type StudioSpaceItem, type StudioSpaceMembership } from "@matrix-os/contracts/studio";
 import type { SidebarSpaceItemFact } from "../model/sidebar-owner-spaces.js";
-import type { StudioSpacesController, StudioSpacesSnapshot } from "./studio-spaces.js";
+import { useStudioSpaceAuthority, type StudioSpacesController, type StudioSpacesSnapshot } from "./studio-spaces.js";
 
 const EMPTY: readonly StudioSpaceMembership[] = [];
 const BATCH_SIZE = 30;
@@ -20,7 +20,7 @@ export function useStudioSpaceMembershipRead(
 ): StudioSpaceMembershipRead {
   const request = useMemo(() => JSON.stringify([...new Map(items.map(({ item }) => [studioSpaceItemKey(item), item])).values()]), [items]);
   const revision = useMemo(() => revisions(snapshot), [snapshot]);
-  const authority = controller.captureAuthority();
+  const authority = useStudioSpaceAuthority(controller);
   const [loaded, setLoaded] = useState<{ authority: symbol; request: string; revision: string; memberships: readonly StudioSpaceMembership[] } | null>(null);
 
   useEffect(() => {

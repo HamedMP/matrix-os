@@ -6,7 +6,7 @@ import { sidebarTerminalKey } from "../model/sidebar-forest.js";
 import type { SidebarSpaceItemFact } from "../model/sidebar-owner-spaces.js";
 import type { SidebarRow, SidebarScope } from "../model/session-tree.js";
 import type { MenuSection } from "./Menu.js";
-import type { StudioSpacesController, StudioSpacesSnapshot } from "./studio-spaces.js";
+import { useStudioSpaceAuthority, type StudioSpacesController, type StudioSpacesSnapshot } from "./studio-spaces.js";
 import type { StudioSpaceMembershipRead } from "./use-studio-space-memberships.js";
 
 export interface SidebarSpaceDrag {
@@ -31,7 +31,7 @@ export function useSidebarSpaceActions(
   read: StudioSpaceMembershipRead,
   notify: (message: string) => void,
 ): SidebarSpaceActions {
-  const authority = controller.captureAuthority();
+  const authority = useStudioSpaceAuthority(controller);
   const data = useMemo(() => ({
     authority,
     spaces: read.ready && snapshot.status === "ready" ? snapshot.spaces : [],
