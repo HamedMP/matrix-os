@@ -1,12 +1,13 @@
 import { closePane, leaves } from "@matrix-os/ui/terminal-pane-tree";
 import type { ComputerBinding } from "@matrix-os/ui/computers";
+import { resolveTerminalAgentStatus } from "@matrix-os/contracts/terminal-agent-status";
 import { toast } from "sonner";
 import { useTabs, type Tab } from "../../stores/tabs";
 import { useShellSessions } from "../../stores/shell-sessions";
 import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
 import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "../../stores/runtime-generation";
 import { terminalEndProgram, useEndTerminalRequest } from "./EndTerminalDialog";
-import { bindGuardedTerminalEnd } from "./guarded-terminal-end";
+import { bindGuardedTerminalEnd, bindHostedTerminalEnd } from "./guarded-terminal-end";
 import { activeStudioMainTerminal, useStudioMainTerminal } from "./studio-main-terminal";
 import type { StudioPaneDescription } from "./studio-pane-context";
 
@@ -16,7 +17,7 @@ export interface StudioCaptureTerminalClose {
   terminal: string;
   add(tabId: string, close: () => void): void;
 }
-export type StudioCloseIntent = "hide" | "end";
+export type StudioCloseIntent = "hide" | "end" | "focused";
 export interface StudioCloseRequest { tabId: string; intent: StudioCloseIntent; terminal?: string }
 
 export function currentStudioTerminalTab(id: string): Tab | undefined {
@@ -81,7 +82,8 @@ export function captureTerminalPaneClose(tab: Tab, closeWindow: () => void, aggr
     }
   };
 
-  return { name, currentTarget, closeView };
+  const isFinalPane = () => currentTree()?.root.type !== "split";
+  return { name, currentTarget, closeView, isFinalPane };
 }
 
 export function captureStudioTerminalViews(terminal: string, closeTab: (id: string) => void, skipId?: string): () => void {
@@ -103,21 +105,24 @@ export function captureStudioTerminalViews(terminal: string, closeTab: (id: stri
 export function requestTerminalPaneClose(tab: Tab, closeWindow: () => void, intent: StudioCloseIntent, describe?: (terminal: string) => StudioPaneDescription, aggregate?: StudioPaneCloseOrigin, binding?: ComputerBinding, requestedTerminal?: string) {
   const captured = captureTerminalPaneClose(tab, closeWindow, aggregate, requestedTerminal);
   if (!captured) return;
-  const { name, currentTarget, closeView } = captured;
-  if (intent === "hide") { closeView(); return; }
-  const end = bindGuardedTerminalEnd(name, binding);
+  const { name, closeView, isFinalPane } = captured;
+  if (intent === "hide" || (intent === "focused" && !isFinalPane())) { closeView(); return; }
+  const currentTarget = () => captured.currentTarget() && (intent !== "focused" || isFinalPane());
+  const hosted = intent === "focused" ? bindHostedTerminalEnd(name, binding, true) : null;
+  const end = intent === "focused" ? hosted?.end : bindGuardedTerminalEnd(name, binding);
   if (!end || !currentTarget()) { toast.error("Couldn't end this terminal."); return; }
   const closeOtherViews = captureStudioTerminalViews(name, (id) => useTabs.getState().closeTab(id), tab.id);
   const closeEndedViews = () => { closeView(); closeOtherViews(); };
   const pane = describe?.(name);
   const session = useShellSessions.getState().sessions.find((item) => item.name === name);
-  const program = terminalEndProgram(pane, session);
+  const program = hosted?.foreground ? resolveTerminalAgentStatus({ foreground: hosted.foreground }, { nowMs: Date.now() }).program?.name
+    : terminalEndProgram(pane, session);
   if (!program) {
-    void end().then((ended) => { if (ended) closeEndedViews(); else toast.error("Couldn't end this terminal."); });
+    void end().then((ended) => { if (ended) closeEndedViews(); else if (ended === false) toast.error("Couldn't end this terminal."); });
     return;
   }
   useEndTerminalRequest.getState().request({
     tabId: tab.id, sessionName: name, program, title: session?.subtitle || pane?.title || tab.title,
-    shortcut: { currentTarget, closeView: closeEndedViews, end },
+    shortcut: { currentTarget, closeView: closeEndedViews, end: async () => (await end()) === true },
   });
 }

@@ -298,7 +298,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   }, []);
   const refreshTerminals = terminals.refresh;
   const { savePaneTheme } = terminals;
-  const paneThemesEnabled = shellFlagLookup("studio_v2_terminals");
+  const studioTerminalsEnabled = shellFlagLookup("studio_v2_terminals");
   const shareRuntimeId = useWebCollaborationRuntimeId(shellFlagLookup("studio_v2_team_org") && shellFlagLookup("studio_v2_team_sharing"));
   const { sessions: listedSessions, projects: listedProjects } = terminals;
   const importedTerminals = sidebarHerdr.terminals;
@@ -342,6 +342,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       renameRequest,
       findRequest,
       terminalBindingGeneration: terminalBinding?.generation,
+      endFinalPaneOnClose: studioTerminalsEnabled,
       requestCloseTerminal: terminalBinding ? (target) => {
         const incarnation = byName.get(target.terminalRef)?.incarnation ?? importedById.get(target.terminalRef)?.incarnation;
         void closeTerminal({ ...target, incarnation });
@@ -352,7 +353,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         return session?.incarnation && session.status === "active" ? <StudioWebTerminalSharing terminalId={sessionId}
           version={session.incarnation} runtimeId={shareRuntimeId} name={session.title ?? "Terminal"} computerName={COMPUTER_LABEL} /> : null;
       } : undefined,
-      themeOf: paneThemesEnabled ? (sessionId) => {
+      themeOf: studioTerminalsEnabled ? (sessionId) => {
         const session = sessionId ? byName.get(sessionId) : undefined;
         const ref = sessionId;
         const incarnation = session?.incarnation;
@@ -377,7 +378,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         });
       },
     };
-  }, [listedSessions, listedProjects, liveSessions, importedTerminals, eventTabs, hostedProjection, projectedById, paneConnection, renameRequest, findRequest, terminalBinding, closeTerminal, refreshTerminals, paneThemesEnabled, shareRuntimeId, savePaneTheme, openSettings]);
+  }, [listedSessions, listedProjects, liveSessions, importedTerminals, eventTabs, hostedProjection, projectedById, paneConnection, renameRequest, findRequest, terminalBinding, closeTerminal, refreshTerminals, studioTerminalsEnabled, shareRuntimeId, savePaneTheme, openSettings]);
   const tabs = useMemo(() => webTabViews(windows, chip, COMPUTER_ID), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
   const focusedTerminalPanes = useWebPaneSnapshots((state) => state.focusedPanes);
   const studioTabs = useMemo(() => masterChatTabViews(tabs.map((tab) => {

@@ -37,6 +37,7 @@ export interface StudioPaneChrome {
   /** The hint row's right slot: "2 panes · <focused name>" (Figma 3b.1 Pane hints). */
   summarySlot?: HTMLElement | null;
   terminalBindingGeneration?: number;
+  endFinalPaneOnClose?: boolean;
   requestCloseTerminal?: (target: Omit<WebTerminalCloseTarget, "incarnation">) => void;
   /** Confirmation for a program running in this pane. */
   paneOverlay?: (sessionId: string, paneId: string, windowId?: string) => ReactNode;

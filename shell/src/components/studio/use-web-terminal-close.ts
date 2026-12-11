@@ -7,6 +7,14 @@ import type { WebTerminalSession } from "./web-studio-terminals";
 
 export const WEB_TERMINAL_ENDED = "matrix:studio-terminal-ended";
 
+export interface WebTerminalEndedDetail {
+  terminalRef: string;
+  incarnation: string;
+  generation: number;
+  gatewayUrl: string;
+  documentGatewayUrl: string;
+}
+
 export function useWebTerminalClose(binding: HostedWebTerminalBinding | null) {
   const cache = useQueryClient();
   useEffect(() => () => {
@@ -18,6 +26,7 @@ export function useWebTerminalClose(binding: HostedWebTerminalBinding | null) {
     const herdrKey = webTerminalInventoryKey("web-studio-herdr", binding);
     const matches = (id: string, incarnation?: string) => id === target.terminalRef && incarnation === target.incarnation;
     return requestWebTerminalClose(binding, target, () => {
+      if (!binding || !target.incarnation) return;
       // Cancel earlier lists before removing the acknowledged exact incarnation.
       void cache.cancelQueries({ queryKey: ownerKey, exact: true });
       void cache.cancelQueries({ queryKey: herdrKey, exact: true });
@@ -28,8 +37,9 @@ export function useWebTerminalClose(binding: HostedWebTerminalBinding | null) {
       const replacement = sessions?.some((item) => item.name === target.terminalRef && !matches(item.name, item.incarnation))
         || imported?.terminals.some((item) => item.id === target.terminalRef && !matches(item.id, item.incarnation));
       if (replacement) return;
-      window.dispatchEvent(new CustomEvent(WEB_TERMINAL_ENDED, {
-        detail: { terminalRef: target.terminalRef, generation: binding?.generation },
+      window.dispatchEvent(new CustomEvent<WebTerminalEndedDetail>(WEB_TERMINAL_ENDED, {
+        detail: { terminalRef: target.terminalRef, incarnation: target.incarnation, generation: binding.generation,
+          gatewayUrl: binding.gatewayUrl, documentGatewayUrl: binding.documentGatewayUrl },
       }));
     }, revealPane);
   }, [binding, cache]);

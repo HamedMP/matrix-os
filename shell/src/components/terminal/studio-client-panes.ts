@@ -5,10 +5,11 @@ import { toast } from "sonner";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
 import type { PaneTab } from "@matrix-os/ui/terminal-pane-tree";
 import { STUDIO_SPLIT_FOCUSED_PANE } from "@matrix-os/ui/studio";
-import { WEB_TERMINAL_ENDED } from "../studio/use-web-terminal-close";
+import { WEB_TERMINAL_ENDED, type WebTerminalEndedDetail } from "../studio/use-web-terminal-close";
 import { useWebEndTerminalRequest } from "../studio/web-end-terminal";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { getGatewayUrl } from "@/lib/gateway";
+import { useTerminalAgentEvents } from "@/stores/terminal-agent-events";
 import { getAllPaneIds, type PaneNode } from "@/stores/terminal-store";
 import { isHerdrRefKey } from "./herdr-shell-session";
 import { paneRects } from "./pane-grid-layout";
@@ -137,7 +138,10 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
     const remaining = tabs.filter((tab) => tab.id !== tabId);
     if (remaining.length === 0 && current.launchTargetId) {
       const windows = useWindowManager.getState();
-      if (windows.windows.find((win) => win.id === current.launchTargetId)?.terminalPersistence === "ephemeral") current.tabsRef.current = [];
+      if (windows.windows.find((win) => win.id === current.launchTargetId)?.terminalPersistence === "ephemeral") {
+        current.tabsRef.current = [];
+        current.setTabs([]);
+      }
       windows.closeWindow(current.launchTargetId);
       return;
     }
@@ -236,23 +240,40 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
     if (!tab) return;
     const pane = tab.paneTree.type === "pane" ? tab.paneTree : focusedPaneId && findLeaf(tab.paneTree, focusedPaneId);
     if (!pane) return;
-    if (event.type === STUDIO_END_FOCUSED_PANE) {
-      if (pane.sessionId) chrome.requestCloseTerminal?.({
+    const endFinal = event.type === STUDIO_CLOSE_FOCUSED_PANE && chrome.endFinalPaneOnClose && tab.paneTree.type === "pane";
+    if (event.type === STUDIO_END_FOCUSED_PANE || (endFinal && pane.sessionId)) {
+      if (!pane.sessionId) return;
+      if (!chrome.requestCloseTerminal) {
+        if (endFinal) toast.error("Couldn't verify this terminal. Refresh and try again.");
+        return;
+      }
+      chrome.requestCloseTerminal({
         terminalRef: pane.sessionId, title: chrome.titleOf(pane.sessionId, pane.cwd) ?? pane.sessionId,
         paneId: pane.id, windowId: launchTargetId,
+        ...(endFinal ? { canEnd: () => {
+          const current = latest.current;
+          const root = current.tabsRef.current.find((entry) => entry.id === tab.id)?.paneTree;
+          return useWindowManager.getState().windows.some((window) => window.id === launchTargetId)
+            && current.activeTabId === tab.id && root?.type === "pane" && root.id === pane.id && root.sessionId === pane.sessionId;
+        } } : {}),
       });
     } else {
       run(pane.id, { type: "close" });
     }
   });
-  const terminalEnded = useEffectEvent((event: Event) => {
-    const { terminalRef, generation } = (event as CustomEvent<{ terminalRef: string; generation: number }>).detail;
-    if (!chrome || chrome.terminalBindingGeneration !== generation) return;
-    for (const tab of latest.current.tabsRef.current) {
-      for (const id of getAllPaneIds(tab.paneTree)) {
-        if (findLeaf(tab.paneTree, id)?.sessionId === terminalRef) run(id, { type: "close" });
-      }
-    }
+  const terminalEnded = useEffectEvent((detail: WebTerminalEndedDetail): boolean => {
+    const { terminalRef, generation, gatewayUrl, documentGatewayUrl, incarnation } = detail;
+    if (!chrome || chrome.terminalBindingGeneration !== generation || getGatewayUrl() !== documentGatewayUrl) return true;
+    const panes = latest.current.tabsRef.current.flatMap(({ paneTree }) =>
+      getAllPaneIds(paneTree).filter((id) => findLeaf(paneTree, id)?.sessionId === terminalRef));
+    if (panes.length === 0) return true;
+    const events = useTerminalAgentEvents.getState();
+    if (!events.connected || events.connectedBindingGeneration !== generation || events.connectedGatewayUrl !== gatewayUrl) return false;
+    const observed = events.tabs[terminalRef];
+    if (observed && !observed.sidebar?.incarnation) return false;
+    if (observed?.sidebar?.incarnation && observed.sidebar.incarnation !== incarnation) return true;
+    for (const id of panes) run(id, { type: "close" });
+    return true;
   });
   const windowId = options.launchTargetId;
   useEffect(() => {
@@ -266,12 +287,25 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
       const pane = tab.paneTree.type === "pane" ? tab.paneTree : focusedPaneId && findLeaf(tab.paneTree, focusedPaneId);
       if (pane) run(pane.id, { type: "split", direction: "right" });
     };
-    const ended = (event: Event) => terminalEnded(event);
+    const pendingEnds = new Map<string, WebTerminalEndedDetail>();
+    const ended = (event: Event) => {
+      const { detail } = event as CustomEvent<WebTerminalEndedDetail>;
+      if (terminalEnded(detail)) return;
+      // An event gap clears the birth proof. Reconcile only once the same binding has a current snapshot.
+      const { documentGatewayUrl, gatewayUrl, generation, terminalRef, incarnation } = detail;
+      const key = JSON.stringify([documentGatewayUrl, gatewayUrl, generation, terminalRef, incarnation]);
+      if (pendingEnds.size < MAX_STUDIO_PANES || pendingEnds.has(key)) pendingEnds.set(key, detail);
+    };
+    const stopWatchingEnds = useTerminalAgentEvents.subscribe(() => {
+      for (const [key, detail] of pendingEnds) if (terminalEnded(detail)) pendingEnds.delete(key);
+    });
     window.addEventListener(STUDIO_CLOSE_FOCUSED_PANE, listener);
     window.addEventListener(STUDIO_END_FOCUSED_PANE, listener);
     window.addEventListener(WEB_TERMINAL_ENDED, ended);
     window.addEventListener(STUDIO_SPLIT_FOCUSED_PANE, splitFocused);
     return () => {
+      stopWatchingEnds();
+      pendingEnds.clear();
       window.removeEventListener(STUDIO_CLOSE_FOCUSED_PANE, listener);
       window.removeEventListener(STUDIO_END_FOCUSED_PANE, listener);
       window.removeEventListener(WEB_TERMINAL_ENDED, ended);

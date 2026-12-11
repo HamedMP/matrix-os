@@ -4,6 +4,9 @@
 // Faults detected: Ctrl+Shift+D / Split right going to the retired server /pane-actions route (toast, no split);
 // a split pane with no terminal behind it; "New terminal" reattaching the last terminal instead of creating one.
 import React, { useContext, useEffect, useRef, useState } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createBindingRequest } from "@matrix-os/ui/computers";
+import { reduceTerminalEvents } from "@matrix-os/ui/terminal-agents";
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
@@ -71,7 +74,11 @@ import { drainTerminalLaunchQueue, enqueueTerminalLaunch } from "../../shell/src
 import { useWindowManager } from "../../shell/src/hooks/useWindowManager.js";
 import { openNewWebTerminal } from "../../shell/src/components/studio/use-web-studio-terminals.js";
 import { useWebEndTerminalRequest } from "../../shell/src/components/studio/web-end-terminal";
-import { closeStudioFocusedPane, dispatchStudioOpenBeside } from "../../shell/src/components/terminal/studio-client-panes.js";
+import { WEB_TERMINAL_ENDED, useWebTerminalClose } from "../../shell/src/components/studio/use-web-terminal-close";
+import { getGatewayUrl } from "../../shell/src/lib/gateway";
+import { webTerminalInventoryKey, type HostedWebTerminalBinding } from "../../shell/src/lib/web-terminal-binding";
+import { useTerminalAgentEvents } from "../../shell/src/stores/terminal-agent-events";
+import { closeStudioFocusedPane, dispatchStudioOpenBeside, MAX_STUDIO_PANES } from "../../shell/src/components/terminal/studio-client-panes.js";
 import { TerminalSearchBar } from "../../shell/src/components/terminal/TerminalSearchBar.js";
 import { useTerminalFocusRequest } from "../../shell/src/components/terminal/useTerminalFocusRequest.js";
 import { TERMINAL_INPUT_EVENT, type TerminalInputEventDetail } from "../../shell/src/components/terminal/terminal-input-event.js";
@@ -286,20 +293,135 @@ describe("Studio Terminal tab panes run on the client pane tree", () => {
 
   it.each([false, true])("closes only the focused split pane (program running = %s)", async (running) => {
     const targetId = "studio-terminal";
-    const chromeWithPresence = { ...chrome, presenceOf: () => ({ status: "idle" as const, activity: null, agent: null, program: running ? { name: "vim" } : null }) };
+    const requestCloseTerminal = vi.fn();
+    const chromeWithPresence = { ...chrome, endFinalPaneOnClose: true, requestCloseTerminal,
+      presenceOf: () => ({ status: "idle" as const, activity: null, agent: null, program: running ? { name: "vim" } : null }) };
     render(<StudioPaneChromeContext.Provider value={chromeWithPresence}><TerminalApp launchTargetId={targetId} embeddedChrome sessionList={false} /></StudioPaneChromeContext.Provider>);
     await settle();
     const first = (lastTree() as { id: string }).id;
     act(() => lastRun()!(first, { type: "split", direction: "right" }));
     await settle();
     const split = lastTree();
+    const survivor = document.querySelector(`[data-bound-ref="${REF_KEY}"]`);
+    expect(survivor).toBeInstanceOf(HTMLElement);
     const request = (id: string) => act(() => closeStudioFocusedPane(id));
     request("background-window");
     expect(lastTree()).toEqual(split);
     request(targetId);
     expect(lastTree()).toMatchObject({ type: "pane", id: first, sessionId: REF_KEY });
+    expect(document.querySelector(`[data-bound-ref="${REF_KEY}"]`)).toBe(survivor);
     expect(grid.props.at(-1)!.focusedPaneId).toBe(first);
+    expect(requestCloseTerminal).not.toHaveBeenCalled();
     expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "DELETE")).toEqual([]);
+  });
+
+  it("V1 focused Close requests guarded End for the final pane and waits for acknowledgment", async () => {
+    const requestCloseTerminal = vi.fn();
+    const id = "studio-terminal";
+    const previousWindows = useWindowManager.getState();
+    useWindowManager.setState({ windows: [{ id, title: "Terminal", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: id });
+    try {
+      const pane = await renderStudioTerminal({ ...chrome, windowId: id, endFinalPaneOnClose: true, requestCloseTerminal });
+      const attachment = document.querySelector(`[data-bound-ref="${REF_KEY}"]`);
+      expect(attachment).toBeInstanceOf(HTMLElement);
+      act(() => closeStudioFocusedPane(id));
+      expect(requestCloseTerminal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ terminalRef: REF_KEY, paneId: pane, windowId: id }));
+      expect(document.querySelector(`[data-bound-ref="${REF_KEY}"]`)).toBe(attachment);
+      const { canEnd } = requestCloseTerminal.mock.calls[0]![0];
+      expect(canEnd()).toBe(true);
+      act(() => useWindowManager.getState().closeWindow(id));
+      expect(canEnd()).toBe(false);
+    } finally { useWindowManager.setState(previousWindows); }
+  });
+
+  it.each(["retry", "replacement", "missed", "missed-ended", "unrelated-ends"] as const)("V1 final pane keeps its attachment while End is pending (%s)", async (scenario) => {
+    const id = "studio-terminal";
+    const ref = { workspaceId: WORKSPACE_ID, tabId: TAB_ID };
+    const incarnation = `ti_${"1".repeat(32)}`;
+    const documentGatewayUrl = getGatewayUrl();
+    const target = { ownerId: "fixture-owner", machineId: "main", runtimeSlot: "primary" };
+    const signal = new AbortController().signal;
+    let settleEnd!: (value: Response) => void;
+    let response = new Promise<Response>((resolve) => { settleEnd = resolve; });
+    const transport = vi.fn(() => response);
+    const request = createBindingRequest({ signal, target, transport });
+    const binding: HostedWebTerminalBinding = { kind: "hosted", computerId: "computer:primary", signal, target,
+      gatewayUrl: `${documentGatewayUrl}/~runtime/primary`, documentGatewayUrl, generation: 1, request,
+      requestWhen: async (path, init, current) => current() ? request(path, init) : null };
+    const previousWindows = useWindowManager.getState();
+    const previousEvents = useTerminalAgentEvents.getState();
+    const observe = (birth: string) => useTerminalAgentEvents.setState({ connected: true,
+      connectedBindingGeneration: binding.generation, connectedGatewayUrl: binding.gatewayUrl, tabs: {
+        [REF_KEY]: { ref, name: "shell", state: "live", cwd: "projects", sidebar: { incarnation: birth, workspaceTab: ref, foreground: { name: "zsh" } } },
+      } });
+    const client = new QueryClient();
+    const listKey = webTerminalInventoryKey("web-studio-terminals", binding);
+    client.setQueryData(listKey, [{ name: REF_KEY, incarnation }]);
+    function BoundTerminal() {
+      const end = useWebTerminalClose(binding);
+      return <StudioPaneChromeContext.Provider value={{ ...chrome, windowId: id, terminalBindingGeneration: binding.generation,
+        endFinalPaneOnClose: true, requestCloseTerminal: (input) => { void end({ ...input, incarnation }); } }}>
+        <TerminalApp launchTargetId={id} embeddedChrome sessionList={false} />
+      </StudioPaneChromeContext.Provider>;
+    }
+    useWindowManager.setState({ windows: [{ id, title: "Terminal", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: id });
+    try {
+      render(<QueryClientProvider client={client}><BoundTerminal /></QueryClientProvider>);
+      await settle();
+      const attachment = document.querySelector(`[data-bound-ref="${REF_KEY}"]`);
+      expect(attachment).toBeInstanceOf(HTMLElement);
+      act(() => { observe(incarnation); closeStudioFocusedPane(id); });
+      if (scenario === "retry") {
+        act(() => closeStudioFocusedPane(id));
+        expect(transport).toHaveBeenCalledOnce();
+        expect(document.querySelector(`[data-bound-ref="${REF_KEY}"]`)).toBe(attachment);
+        await act(async () => { settleEnd(new Response(null, { status: 409 })); });
+        expect(document.querySelector(`[data-bound-ref="${REF_KEY}"]`)).toBe(attachment);
+        response = Promise.resolve(new Response(null, { status: 204 }));
+        await act(async () => { closeStudioFocusedPane(id); });
+        expect(transport).toHaveBeenCalledTimes(2);
+        expect(useWindowManager.getState().windows.some((window) => window.id === id)).toBe(false);
+      } else {
+        expect(transport).toHaveBeenCalledOnce();
+        const replacement = `ti_${"2".repeat(32)}`;
+        if (scenario === "replacement" || scenario === "missed") act(() => observe(replacement));
+        if (scenario !== "replacement") {
+          act(() => useTerminalAgentEvents.setState((current) => ({
+            ...reduceTerminalEvents(current, { type: "missed", seq: 2 }), connectedBindingGeneration: null, connectedGatewayUrl: null,
+          })));
+          expect(useTerminalAgentEvents.getState().connected).toBe(false);
+        }
+        if (scenario === "unrelated-ends") {
+          act(() => {
+            for (let index = 0; index < MAX_STUDIO_PANES; index += 1) {
+              window.dispatchEvent(new CustomEvent(WEB_TERMINAL_ENDED, { detail: {
+                terminalRef: `${WORKSPACE_ID}:tt_${(100 + index).toString(16).padStart(32, "0")}`, incarnation,
+                generation: binding.generation, gatewayUrl: binding.gatewayUrl, documentGatewayUrl,
+              } }));
+            }
+          });
+        }
+        expect(client.getQueryData(listKey)).toEqual([{ name: REF_KEY, incarnation }]);
+        await act(async () => { settleEnd(new Response(null, { status: 204 })); });
+        expect(client.getQueryData(listKey)).toEqual([]);
+        expect(useWindowManager.getState().windows.some((window) => window.id === id)).toBe(true);
+        expect(document.querySelector(`[data-bound-ref="${REF_KEY}"]`)).toBe(attachment);
+        if (scenario === "missed") {
+          act(() => observe(replacement));
+          expect(useWindowManager.getState().windows.some((window) => window.id === id)).toBe(true);
+          expect(document.querySelector(`[data-bound-ref="${REF_KEY}"]`)).toBe(attachment);
+        }
+        if (scenario === "missed-ended" || scenario === "unrelated-ends") {
+          act(() => useTerminalAgentEvents.setState((current) => ({
+            ...reduceTerminalEvents(current, { type: "snapshot", seq: 3, tabs: [] }), connectedBindingGeneration: binding.generation, connectedGatewayUrl: binding.gatewayUrl,
+          })));
+          expect(useWindowManager.getState().windows.some((window) => window.id === id)).toBe(false);
+        }
+      }
+    } finally {
+      useWindowManager.setState(previousWindows);
+      useTerminalAgentEvents.setState(previousEvents);
+    }
   });
 
   it("routes the pane close button, context menu and End shortcut to the exact terminal", async () => {

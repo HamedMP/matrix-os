@@ -97,6 +97,16 @@ function WithBoundEnd({ request, children }: { request: (path: string, init: Req
   return <ComputerBindingContext.Provider value={store}>{children}</ComputerBindingContext.Provider>;
 }
 
+function MountedCloseTab({ tabId }: { tabId: string }) {
+  const active = useTabs((state) => state.tabs.find((item) => item.id === tabId));
+  if (!active) return null;
+  return <InStudioPaneContext.Provider value>
+    <StudioTerminalPane tabId={tabId} title={active.title} sharedChrome onClose={() => useTabs.getState().closeTab(tabId)}>
+      <TabPane tab={active} active />
+    </StudioTerminalPane>
+  </InStudioPaneContext.Provider>;
+}
+
 let created: number;
 let create: ReturnType<typeof vi.fn>;
 const api = { post: vi.fn(), get: vi.fn(), patch: vi.fn() };
@@ -500,6 +510,106 @@ describe("Studio terminal panes", () => {
       expect(deletion).toHaveBeenCalledWith(`/api/terminal/workspaces/${WS}/tabs/${origin.tabId}/end?expectedIncarnation=${origin.incarnation}`, expect.objectContaining({ method: "DELETE" }));
       expect(useTabs.getState().activeTabId).toBe(restored.id);
     } finally { useStudioTabsView.getState().setMounted(false); }
+  });
+
+  it("V1 focused Close confirms the final busy pane before ending its exact birth", async () => {
+    flags.terminalLooks = true;
+    const active: Tab = { ...tab(), id: "v1-final-busy", closable: true };
+    const origin: ShellSessionSummary = { name: ORIGIN, workspaceId: WS, tabId: ORIGIN.split(":")[1]!, revision: 1, workspaceRevision: 1,
+      cwd: "projects/current", incarnation: `ti_${hex(11)}`, subtitle: "Busy shell", agent: "codex", visualStatus: "running" };
+    const deletion = vi.fn(async () => new Response(null, { status: 204 }));
+    useTabs.setState({ tabs: [active], activeTabId: active.id });
+    useConnection.setState({ status: "signed-in", userId: "owner", runtimeSlot: "primary" });
+    useShellSessions.setState({ sessions: [origin] });
+    const previousEvents = useTerminalAgentEvents.getState();
+    const observed = { connected: true, runtimeSlot: "primary", tabs: {
+      [ORIGIN]: { ref: { workspaceId: origin.workspaceId!, tabId: origin.tabId! }, name: "Busy shell", cwd: origin.cwd!, state: "live", sidebar: {
+        incarnation: origin.incarnation!, workspaceTab: { workspaceId: origin.workspaceId!, tabId: origin.tabId! }, foreground: { name: "codex" },
+      } },
+    } } as const;
+    useTerminalAgentEvents.setState(observed);
+    useStudioTabsView.getState().setMounted(true);
+    try {
+      render(<WithBoundEnd request={deletion}><MountedCloseTab tabId={active.id} /></WithBoundEnd>);
+      const attachment = within(paneOf(ORIGIN)).getByTestId("terminal");
+      act(() => { runStudioShortcut("tabs.close"); });
+      const confirm = screen.getByRole("alertdialog");
+      expect(confirm).toHaveTextContent("codex is still running.");
+      fireEvent.click(within(confirm).getByRole("button", { name: "Keep" }));
+      expect(screen.getByTestId("terminal")).toBe(attachment);
+      expect(deletion).not.toHaveBeenCalled();
+      act(() => { runStudioShortcut("tabs.close"); });
+      act(() => { useTerminalAgentEvents.setState({ runtimeSlot: "other-computer" }); });
+      fireEvent.click(screen.getByRole("button", { name: "End" }));
+      await waitFor(() => expect(screen.getByRole("alertdialog")).toHaveTextContent("It could not be ended."));
+      expect(deletion).not.toHaveBeenCalled();
+      expect(screen.getByTestId("terminal")).toBe(attachment);
+      act(() => { useTerminalAgentEvents.setState(observed); });
+      fireEvent.click(screen.getByRole("button", { name: "End" }));
+      await waitFor(() => expect(useTabs.getState().tabs.some((item) => item.id === active.id)).toBe(false));
+      expect(deletion).toHaveBeenCalledExactlyOnceWith(`/api/terminal/workspaces/${WS}/tabs/${origin.tabId}/end?expectedIncarnation=${origin.incarnation}`,
+        expect.objectContaining({ method: "DELETE", headers: expect.objectContaining({ "x-matrix-expected-target": expect.any(String) }) }));
+    } finally {
+      useStudioTabsView.getState().setMounted(false);
+      useTerminalAgentEvents.setState(previousEvents);
+    }
+  });
+
+  it("V1 focused Close keeps a split sibling mounted without ending either terminal", async () => {
+    flags.terminalLooks = true;
+    const active: Tab = { ...tab(), id: "v1-focused-split", closable: true };
+    const deletion = vi.fn(async () => new Response(null, { status: 204 }));
+    const solo = singlePaneTab(ORIGIN, () => crypto.randomUUID());
+    const split = splitPane(solo, solo.focus, "right", session(2), () => crypto.randomUUID())!;
+    useTabs.setState({ tabs: [active], activeTabId: active.id });
+    useStudioPaneTrees.getState().save(active.id, { origin: ORIGIN, tab: { ...split, focus: solo.focus } });
+    useStudioTabsView.getState().setMounted(true);
+    try {
+      render(<WithBoundEnd request={deletion}><MountedCloseTab tabId={active.id} /></WithBoundEnd>);
+      const sibling = within(paneOf(session(2))).getByTestId("terminal");
+      act(() => { runStudioShortcut("tabs.close"); });
+      expect(sessionsShown()).toEqual([session(2)]);
+      expect(screen.getByTestId("terminal")).toBe(sibling);
+      expect(focusedSession()).toBe(session(2));
+      expect(useTabs.getState().activeTabId).toBe(active.id);
+      expect(deletion).not.toHaveBeenCalled();
+    } finally { useStudioTabsView.getState().setMounted(false); }
+  });
+
+  it("V1 focused Close claims one idle End until it settles and permits retry", async () => {
+    flags.terminalLooks = true;
+    const active: Tab = { ...tab(), id: "v1-final-idle", closable: true };
+    const ref = { workspaceId: WS, tabId: ORIGIN.split(":")[1]! };
+    const incarnation = `ti_${hex(11)}`;
+    const origin: ShellSessionSummary = { ...ref, name: ORIGIN, revision: 1, workspaceRevision: 1, cwd: "projects/current", incarnation };
+    let settleEnd!: (value: Response) => void;
+    let response = new Promise<Response>((resolve) => { settleEnd = resolve; });
+    const deletion = vi.fn(() => response);
+    const previousEvents = useTerminalAgentEvents.getState();
+    useTabs.setState({ tabs: [active], activeTabId: active.id });
+    useConnection.setState({ status: "signed-in", userId: "owner", runtimeSlot: "primary" });
+    useShellSessions.setState({ sessions: [origin] });
+    useTerminalAgentEvents.setState({ connected: true, runtimeSlot: "primary", tabs: {
+      [ORIGIN]: { ref, name: ORIGIN, cwd: origin.cwd, state: "live", sidebar: { incarnation, workspaceTab: ref, foreground: { name: "zsh" } } },
+    } });
+    useStudioTabsView.getState().setMounted(true);
+    try {
+      render(<WithBoundEnd request={deletion}><MountedCloseTab tabId={active.id} /></WithBoundEnd>);
+      const attachment = screen.getByTestId("terminal");
+      act(() => { runStudioShortcut("tabs.close"); });
+      act(() => { runStudioShortcut("tabs.close"); });
+      expect(deletion).toHaveBeenCalledOnce();
+      expect(screen.getByTestId("terminal")).toBe(attachment);
+      await act(async () => { settleEnd(new Response(null, { status: 409 })); });
+      expect(screen.getByTestId("terminal")).toBe(attachment);
+      response = Promise.resolve(new Response(null, { status: 204 }));
+      act(() => { runStudioShortcut("tabs.close"); });
+      await waitFor(() => expect(screen.queryByTestId("terminal")).toBeNull());
+      expect(deletion).toHaveBeenCalledTimes(2);
+    } finally {
+      useStudioTabsView.getState().setMounted(false);
+      useTerminalAgentEvents.setState(previousEvents);
+    }
   });
 
   it.each(["terminals", "terminal"] as const)("a late End does not close the %s tab after its target pane was hidden", async (kind) => {
