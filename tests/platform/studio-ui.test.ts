@@ -26,8 +26,8 @@ beforeEach(async () => {
 afterEach(async () => { await destroyTestPlatformDb(db); });
 
 const rail = () => createStudioRailRepository(db.kysely as unknown as Kysely<StudioRailDatabase>);
-const repo = (onCommitted?: (owner: string, surface: string, revision: number) => void) =>
-  createStudioUiRepository(db.kysely as unknown as Kysely<StudioUiDatabase & StudioRailDatabase>, { rail: rail(), onCommitted });
+const repo = (onCommitted?: (owner: string, surface: string, revision: number) => void, enableSidebarV2Persistence?: () => boolean) =>
+  createStudioUiRepository(db.kysely as unknown as Kysely<StudioUiDatabase & StudioRailDatabase>, { rail: rail(), onCommitted, enableSidebarV2Persistence });
 
 describe("studio ui config", () => {
   it("reads defaults at revision 0, then commits patches against the revision", async () => {
@@ -139,6 +139,75 @@ describe("studio.ui operations", () => {
       expect(await patch(owner, { surface: "sidebar", baseRevision: 1, patch: { nope: 1 } })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
       expect(await platformOperationHandlerFor("studio.ui.undo")!(owner, { surface: "sidebar", baseRevision: 1 })).toMatchObject({ ok: true, result: { revision: 2, groupBy: "workspace" } });
       expect(await platformOperationHandlerFor("studio.ui.get")!({ clerkUserId: bob } as never, { surface: "sidebar" })).toMatchObject({ ok: true, result: { revision: 0 } });
+    } finally {
+      clearPlatformOperationHandlers();
+    }
+  });
+});
+
+describe("versioned sidebar configuration persistence", () => {
+  const sections = [
+    { kind: "pinned" },
+    { kind: "custom", id: "deploys", title: "Deploys", filter: { computerIds: ["ssh:ci"] } },
+    { kind: "live", hidden: true },
+  ];
+
+  it("uses one revision and history while serving the exact legacy view", async () => {
+    const notify = vi.fn();
+    const r = repo(notify, () => true);
+    await r.patch(alice, "sidebar", { baseRevision: 0, patch: { groupBy: "project" } });
+    const v2 = await r.patchSidebar(alice, { baseRevision: 1, patch: { density: "compact", sections } }, 2);
+    expect(v2).toMatchObject({ status: "committed", config: { version: 2, revision: 2, density: "compact", sections } });
+    expect(await r.get(alice, "sidebar")).toEqual({
+      version: 1, revision: 2, groupBy: "project", thenBy: "none", sections: [{ kind: "pinned" }, { kind: "live" }],
+      decorations: { agentIcon: true, status: true, meta: true, badges: true, treeLines: true }, pins: [], favourites: [], idleShelfDays: 7,
+    });
+    expect(await r.undo(alice, "sidebar", { baseRevision: 2 })).toMatchObject({ status: "invalid" });
+    expect(await r.reset(alice, "sidebar", { baseRevision: 2 })).toMatchObject({ status: "invalid" });
+    expect(await r.patch(alice, "sidebar", { baseRevision: 1, patch: { sections: [] } })).toEqual({ status: "conflict" });
+    expect(await r.patch(alice, "sidebar", { baseRevision: 2, patch: { sections: [] } })).toMatchObject({ status: "invalid" });
+    expect(await r.patch(alice, "sidebar", { baseRevision: 2, patch: { idleShelfDays: 9 } }))
+      .toMatchObject({ status: "committed", config: { version: 1, revision: 3, idleShelfDays: 9 } });
+    expect(await r.getSidebar(alice)).toMatchObject({ version: 2, revision: 3, density: "compact", sections });
+    expect(await r.undoSidebar(alice, { baseRevision: 3 }, 2))
+      .toMatchObject({ status: "committed", config: { version: 2, revision: 4, density: "compact", idleShelfDays: 7, sections } });
+    expect(await r.getSidebar(bob)).toMatchObject({ revision: 0, density: "comfortable" });
+    expect(notify.mock.calls.map((call) => call[2])).toEqual([1, 2, 3, 4]);
+  });
+
+  it("leaves stored v1 rows and history intact while v2 persistence is disabled", async () => {
+    const notify = vi.fn();
+    const r = repo(notify);
+    await r.patch(alice, "sidebar", { baseRevision: 0, patch: { groupBy: "project" } });
+    expect(await r.patchSidebar(alice, { baseRevision: 0, patch: { sections } }, 2)).toEqual({ status: "conflict" });
+    expect(await r.patchSidebar(alice, { baseRevision: 1, patch: { sections } }, 2)).toEqual({ status: "unavailable" });
+    expect(await r.getSidebar(alice)).toMatchObject({ version: 2, revision: 1, groupBy: "project" });
+    const { rows } = await sql<{ version: number }>`SELECT (config->>'version')::int AS version
+      FROM studio_ui_config_history WHERE owner = ${alice} AND surface = 'sidebar' ORDER BY revision`.execute(db.kysely);
+    expect(rows).toEqual([{ version: 1 }, { version: 1 }]);
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
+  it("serves the version selected on each of the four existing owner operations", async () => {
+    const { registerStudioUiOperations } = await import("../../packages/platform/src/studio-ui/operations.js");
+    const { clearPlatformOperationHandlers, platformOperationHandlerFor } = await import("../../packages/platform/src/public-api/operation-handlers.js");
+    const { studioUiResponseSchema } = await import("@matrix-os/contracts/public-api");
+    registerStudioUiOperations(repo(undefined, () => true));
+    try {
+      const owner = { clerkUserId: alice } as never;
+      const v2 = { surface: "sidebar", sidebarConfigVersion: 2 } as const;
+      const legacy = { surface: "sidebar" } as const;
+      const get = platformOperationHandlerFor("studio.ui.get")!;
+      const patch = platformOperationHandlerFor("studio.ui.patch")!;
+      const undo = platformOperationHandlerFor("studio.ui.undo")!;
+      const reset = platformOperationHandlerFor("studio.ui.reset")!;
+      expect(await get(owner, v2)).toMatchObject({ ok: true, result: { version: 2, revision: 0 } });
+      expect(await patch(owner, { ...v2, baseRevision: 0, patch: { sections } }))
+        .toMatchObject({ ok: true, result: { version: 2, revision: 1, sections } });
+      const old = await get(owner, legacy);
+      expect(old.ok && studioUiResponseSchema(legacy).safeParse(old.result).success).toBe(true);
+      expect(await undo(owner, { ...v2, baseRevision: 1 })).toMatchObject({ ok: true, result: { version: 2, revision: 2 } });
+      expect(await reset(owner, { ...v2, baseRevision: 2 })).toMatchObject({ ok: true, result: { version: 2, revision: 3 } });
     } finally {
       clearPlatformOperationHandlers();
     }
