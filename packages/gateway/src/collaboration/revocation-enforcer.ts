@@ -49,6 +49,8 @@ interface RuntimeBinding {
   runtimeHandle: string;
   /** Abort paid inference synchronously before waiting for a physical stop. */
   onStop?: () => void;
+  /** Run-bound runtimes retain proof across supervisor restart. */
+  stop?: () => Promise<void>;
 }
 
 /**
@@ -149,13 +151,13 @@ export class SandboxRuntimeRegistry {
     let failed = false;
     for (const binding of bindings) {
       try {
-        await this.options.client.stopRuntime({ runtimeHandle: binding.runtimeHandle });
+        await (binding.stop?.() ?? this.options.client.stopRuntime({ runtimeHandle: binding.runtimeHandle }));
         if (this.bindings.get(binding.runtimeHandle) === binding) {
           this.bindings.delete(binding.runtimeHandle);
         }
         stopped += 1;
       } catch (error: unknown) {
-        if (error instanceof ScopeRuntimeClientError && error.code === "runtime_not_found") {
+        if (!binding.stop && error instanceof ScopeRuntimeClientError && error.code === "runtime_not_found") {
           if (this.bindings.get(binding.runtimeHandle) === binding) {
             this.bindings.delete(binding.runtimeHandle);
           }
@@ -191,7 +193,7 @@ export class SandboxRuntimeRegistry {
     const binding = this.bindings.get(runtimeHandle);
     this.bindings.delete(runtimeHandle);
     if (binding) this.notifyStop(binding);
-    const stop = this.options.client.stopRuntime({ runtimeHandle }).then(() => undefined, (error: unknown) => {
+    const stop = (binding?.stop?.() ?? this.options.client.stopRuntime({ runtimeHandle })).then(() => undefined, (error: unknown) => {
       console.warn("[collaboration-revocation] evicted sandbox runtime stop failed",
         error instanceof Error ? error.name : "UnknownError");
     });

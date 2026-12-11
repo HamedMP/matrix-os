@@ -1,3 +1,12 @@
+import type { ScopeRuntimeLaunchBinding, ScopeRuntimeIdentity } from "@matrix-os/scope-runtime";
+import { createMatrixBotChatProviderAdapter } from "../../../packages/gateway/src/bots/chat-adapter.js";
+import { createBotTaskOrchestrator } from "../../../packages/gateway/src/bots/task-orchestrator.js";
+import { createBotBindingsRepository } from "../../../packages/gateway/src/bots/repositories/bindings.js";
+import { createBotStateTransactions } from "../../../packages/gateway/src/bots/events.js";
+import { createBotRecipeCatalog } from "../../../packages/gateway/src/bots/recipe-catalog.js";
+import { MATRIX_BOT_SELECTION } from "../../../packages/gateway/src/bots/selection.js";
+import { ChatRepository } from "../../../packages/gateway/src/chat/repository.js";
+import type { ChatDatabase } from "../../../packages/gateway/src/chat/database.js";
 import { CollaborationRevocationEnforcer, SandboxRuntimeRegistry } from "../../../packages/gateway/src/collaboration/revocation-enforcer.js";
 import { createBotBrokerActions } from "../../../packages/gateway/src/bots/broker-actions.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -62,7 +71,14 @@ function tracking(client: { stopRuntime(input: { runtimeHandle: string }): Promi
 function setup(authorizeGroup?: GroupBotAuthorizer, duringLaunch?: () => void) {
   const registry = new BotRuntimeRegistry();
   const roots = { resolve: vi.fn(async () => root) };
-  const client = { createRuntime: vi.fn(async (_input: unknown) => { duringLaunch?.(); return { runtimeHandle: RUNTIME, executionGeneration: "1" }; }), stopRuntime: vi.fn(async () => undefined) };
+  const client = { createRuntime: vi.fn(async (_input: unknown): Promise<ScopeRuntimeIdentity & { state?: "running" }> => {
+    duringLaunch?.();
+    return { runtimeHandle: RUNTIME, executionGeneration: "1", state: "running" };
+  }), stopRuntime: vi.fn(async () => undefined),
+    stopBoundRuntime: vi.fn(async ({ known }: { binding: ScopeRuntimeLaunchBinding; known?: ScopeRuntimeIdentity }) => ({
+      ...(known ?? { runtimeHandle: RUNTIME, executionGeneration: "1" }), state: "stopped" as const,
+    })),
+  };
   const revocation = tracking(client);
   const admission = createPrivateBotAdmission({ db, registry, roots, homePath, getGroupRevocation: () => revocation, host: { available: true, client: client as never }, authorizeGroup });
   return { admission, registry, roots, client, revocation };
@@ -95,7 +111,6 @@ describe("shared group Pi admission", () => {
       if (timer) clearTimeout(timer);
       release(); await pending; timeout.mockRestore(); vi.mocked(realpath).mockRestore();
       launched = fixture.client.createRuntime.mock.calls.length;
-      await fixture.admission.release(RUNTIME);
     }
     expect(observed!).toMatchObject({ kind: "refused", error: expect.objectContaining({ code: "unavailable" }) });
     expect(launched!).toBe(0); expect(fixture.registry.size).toBe(0); expect(fixture.revocation.runtimes.size).toBe(0);
@@ -123,12 +138,11 @@ describe("shared group Pi admission", () => {
       if (timer) clearTimeout(timer);
       release(); await pending; timeout.mockRestore();
       afterLateRegistrySize = fixture.registry.size;
-      await fixture.admission.release(RUNTIME);
     }
     expect(observed!).toMatchObject({ kind: "refused", error: expect.objectContaining({ code: "unavailable" }) });
     expect(afterLateRegistrySize!).toBe(0);
     if (check === 1) expect(fixture.client.createRuntime).not.toHaveBeenCalled();
-    else expect(fixture.client.stopRuntime).toHaveBeenCalledWith({ runtimeHandle: RUNTIME });
+    else expect(fixture.client.stopBoundRuntime).toHaveBeenCalledWith(expect.objectContaining({ known: { runtimeHandle: RUNTIME, executionGeneration: "1" } }));
   });
   it("refuses group launch without live revocation tracking", async () => {
     const { roots, registry, client } = setup(async () => context);
@@ -145,14 +159,16 @@ describe("shared group Pi admission", () => {
     await expect(fixture.admission.admit(request)).rejects.toMatchObject({ code: "not_found" });
     expect(fixture.registry.size).toBe(0);
     expect(fixture.revocation.runtimes.size).toBe(0);
-    expect(fixture.client.stopRuntime).toHaveBeenCalledWith({ runtimeHandle: RUNTIME });
+    expect(fixture.client.stopBoundRuntime).toHaveBeenCalledWith(expect.objectContaining({ known: { runtimeHandle: RUNTIME, executionGeneration: "1" } }));
   });
   it("aborts actual in-flight broker inference before a slow physical stop finishes", async () => {
     const fixture = setup(async () => context);
     await fixture.admission.admit(request);
     expect(fixture.revocation.runtimes.size).toBe(1);
     let finishStop!: () => void;
-    fixture.client.stopRuntime.mockImplementationOnce(() => new Promise<void>(resolve => { finishStop = resolve; }));
+    fixture.client.stopBoundRuntime.mockImplementationOnce(({ known }) => new Promise(resolve => {
+      finishStop = () => resolve({ ...known!, state: "stopped" });
+    }));
     let signal: AbortSignal | undefined;
     const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
       signal = init!.signal!;
@@ -181,23 +197,32 @@ describe("shared group Pi admission", () => {
     await fixture.admission.admit(request); await fixture.admission.admit({...request,runId:"run_group2"});
     const identity={ownerId:OWNER,chatId:CHAT,executionGeneration:"1"};
     const signals=[fixture.registry.inferenceSignal({...identity,runtimeHandle:RUNTIME,runId:request.runId}),fixture.registry.inferenceSignal({...identity,runtimeHandle:second,runId:"run_group2"})];
-    let finishStop!:()=>void; fixture.client.stopRuntime.mockImplementationOnce(()=>new Promise<void>(resolve=>{finishStop=resolve;}));
+    let finishStop!: () => void;
+    fixture.client.stopBoundRuntime.mockImplementationOnce(({ known }) => new Promise(resolve => {
+      finishStop = () => resolve({ ...known!, state: "stopped" });
+    }));
     const pending=fixture.revocation.revocations.revoke(context.scopeId,context.actorId);
     expect(signals.map(signal=>signal?.aborted)).toEqual([true,true]);
+    await vi.waitFor(() => expect(fixture.client.stopBoundRuntime).toHaveBeenCalledOnce());
     finishStop(); await pending;
   });
-  it("removes revocation tracking on normal release even when stopping fails", async () => {
-    const fixture=setup(async()=>context); await fixture.admission.admit(request);
-    fixture.client.stopRuntime.mockRejectedValueOnce(new ScopeRuntimeClientError("runtime_unavailable"));
-    await fixture.admission.release(RUNTIME);
-    expect(fixture.revocation.runtimes.size).toBe(0);expect(fixture.registry.size).toBe(0);
+  it("removes broker authority and retries the same proof when group cleanup fails", async () => {
+    const fixture = setup(async () => context);
+    const runtime = await fixture.admission.admit(request);
+    fixture.client.stopBoundRuntime.mockRejectedValueOnce(new ScopeRuntimeClientError("runtime_unavailable"));
+    await expect(runtime.stopGroup!()).rejects.toMatchObject({ name: "GroupBotCleanupUnconfirmedError" });
+    expect(fixture.revocation.runtimes.size).toBe(0);
+    expect(fixture.registry.size).toBe(0);
+    await expect(runtime.stopGroup!()).resolves.toBeUndefined();
+    expect(fixture.client.stopBoundRuntime.mock.calls[0]).toEqual(fixture.client.stopBoundRuntime.mock.calls[1]);
+    expect(fixture.client.stopRuntime).not.toHaveBeenCalled();
   });
   it("cleans both registries and stops the worker if tracking bind fails", async () => {
     const fixture=setup(async()=>context);
     vi.spyOn(fixture.revocation.runtimes,"bind").mockImplementationOnce(()=>{throw new Error("tracking unavailable");});
     await expect(fixture.admission.admit(request)).rejects.toThrow("tracking unavailable");
     expect(fixture.registry.size).toBe(0);expect(fixture.revocation.runtimes.size).toBe(0);
-    expect(fixture.client.stopRuntime).toHaveBeenCalledWith({runtimeHandle:RUNTIME});
+    expect(fixture.client.stopBoundRuntime).toHaveBeenCalledWith(expect.objectContaining({ known: { runtimeHandle: RUNTIME, executionGeneration: "1" } }));
   });
   it("aborts and unbinds a worker evicted by bounded revocation capacity", async () => {
     const fixture=setup(async()=>context);const second=`runtime_${"d".repeat(32)}`;
@@ -306,7 +331,7 @@ describe("shared group Pi admission", () => {
     let epoch = 2;
     const { admission, client, registry } = setup(async () => ({ ...context, authEpoch: epoch }), () => { epoch += 1; });
     await expect(admission.admit(request)).rejects.toThrow("authority changed");
-    expect(client.stopRuntime).toHaveBeenCalledWith({ runtimeHandle: RUNTIME });
+    expect(client.stopBoundRuntime).toHaveBeenCalledWith(expect.objectContaining({ known: { runtimeHandle: RUNTIME, executionGeneration: "1" } }));
     expect(registry.size).toBe(0);
   });
   it.each(["bots", "agent-workspaces", "system"])("refuses a shared folder Project under private %s", async (directory) => {
@@ -333,7 +358,9 @@ describe("shared group Pi admission", () => {
     const { admission, client, roots, registry, revocation } = setup(async () => context);
     const worktree = join(homePath, "worktrees", "company", "review"); await mkdir(worktree, { recursive: true });
     roots.resolve.mockResolvedValue({ ...root, primaryWorkspaceRoot: worktree });
-    await expect(admission.admit(request)).resolves.toMatchObject({ runtimeHandle: RUNTIME }); await admission.release(RUNTIME);
+    const runtime = await admission.admit(request);
+    expect(runtime.runtimeHandle).toBe(RUNTIME);
+    await runtime.stopGroup!();
     const outside = await realpath(await mkdtemp(join(tmpdir(), "matrix-external-root-")));
     try {
       for (const candidate of [outside, join(homePath, "projects")]) {
@@ -377,16 +404,15 @@ describe("shared group Pi admission", () => {
     expect(client.createRuntime).not.toHaveBeenCalled();
   });
 
-  it("always unbinds before a supervisor stop failure and preserves unexpected launch failures", async () => {
+  it("fences an ambiguous group launch whose cleanup cannot be confirmed", async () => {
     const { admission, client, registry } = setup(async () => context);
-    await admission.admit(request);
-    client.stopRuntime.mockRejectedValueOnce(new ScopeRuntimeClientError("runtime_unavailable"));
-    await expect(admission.release(RUNTIME)).resolves.toBeUndefined(); expect(registry.size).toBe(0);
-    await admission.admit(request);
-    const outage = new Error("supervisor transport failed"); client.stopRuntime.mockRejectedValueOnce(outage);
-    await expect(admission.release(RUNTIME)).rejects.toBe(outage); expect(registry.size).toBe(0);
+    const outage = new Error("supervisor transport failed");
     client.createRuntime.mockRejectedValueOnce(outage);
-    await expect(admission.admit(request)).rejects.toBe(outage); expect(registry.size).toBe(0);
+    client.stopBoundRuntime.mockRejectedValueOnce(new ScopeRuntimeClientError("runtime_unavailable"));
+    await expect(admission.admit(request)).rejects.toMatchObject({ name: "GroupBotCleanupUnconfirmedError" });
+    expect(registry.size).toBe(0);
+    expect(client.stopBoundRuntime).toHaveBeenCalledWith({ binding: expect.objectContaining({ runId: request.runId }) });
+    expect(client.stopRuntime).not.toHaveBeenCalled();
   });
 
 });
@@ -397,13 +423,13 @@ describe("shared group Pi renewal after Runtime integration", () => {
     const fixture = setup(async () => context);
     const renewRuntime = vi.fn(async () => undefined);
     Object.assign(fixture.client, { renewRuntime });
-    await fixture.admission.admit(request);
+    const runtime = await fixture.admission.admit(request);
     const binding = fixture.registry.lookupRun({ runtimeHandle: RUNTIME, executionGeneration: "1", runId: request.runId })!;
     await fixture.admission.renew(binding, undefined, request.group!.executionRoot);
     expect(renewRuntime).toHaveBeenCalledTimes(1);
     expect(fixture.roots.resolve).toHaveBeenLastCalledWith({ type: "personal", ownerId: OWNER }, request.group!.executionRoot);
     expect(fixture.registry.lookupRun(binding)).toEqual(binding);
-    await fixture.admission.release(RUNTIME);
+    await runtime.stopGroup!();
   });
 
   it.each(["authority", "root", "missing_root"] as const)("refuses renewal after %s changes before renewing the host", async (change) => {
@@ -411,12 +437,78 @@ describe("shared group Pi renewal after Runtime integration", () => {
     const fixture = setup(authorize);
     const renewRuntime = vi.fn(async () => undefined);
     Object.assign(fixture.client, { renewRuntime });
-    await fixture.admission.admit(request);
+    const runtime = await fixture.admission.admit(request);
     const binding = fixture.registry.lookupRun({ runtimeHandle: RUNTIME, executionGeneration: "1", runId: request.runId })!;
     if (change === "authority") authorize.mockResolvedValue({ ...context, authEpoch: context.authEpoch + 1 });
     if (change === "root") fixture.roots.resolve.mockResolvedValue({ ...root, fingerprint: "a".repeat(64) });
     await expect(fixture.admission.renew(binding, undefined, change === "missing_root" ? undefined : request.group!.executionRoot)).rejects.toMatchObject({ code: expect.stringMatching(/not_found|root_changed|invalid_root/) });
     expect(renewRuntime).not.toHaveBeenCalled();
-    await fixture.admission.release(RUNTIME);
+    await runtime.stopGroup!();
+  });
+});
+
+
+describe("group Matrix Bot terminal projection", () => {
+  it.each([
+    { scenario: "completed", confirmed: false, taskStatus: "running" },
+    { scenario: "cancelled", confirmed: false, taskStatus: "running" },
+    { scenario: "lost launch reply", confirmed: false, taskStatus: "running" },
+    { scenario: "completed", confirmed: true, taskStatus: "completed" },
+    { scenario: "cancelled", confirmed: true, taskStatus: "cancelled" },
+    { scenario: "lost launch reply", confirmed: true, taskStatus: "blocked" },
+  ] as const)("applies terminal projection after $scenario only with Stop proof ($confirmed)", async ({ scenario, confirmed, taskStatus }) => {
+    const authorizeGroup = async () => context;
+    const fixture = setup(authorizeGroup);
+    const controller = new AbortController();
+    const waitForWorker = Promise.withResolvers<void>();
+    const runBot = vi.fn(async ({ command, signal }: { command: { kind: string; runId: string }; signal?: AbortSignal }) => {
+      if (command.kind !== "bot.run") return { ok: true as const, reply: {} };
+      waitForWorker.resolve();
+      if (scenario === "cancelled") await new Promise<void>(resolve => signal!.addEventListener("abort", () => resolve(), { once: true }));
+      return { ok: true as const, reply: { runId: command.runId, status: "completed", toolActions: 0, sessionRevision: 1 } };
+    });
+    if (scenario === "lost launch reply") fixture.client.createRuntime.mockRejectedValueOnce(new ScopeRuntimeClientError("runtime_unavailable"));
+    if (!confirmed) {
+      if (scenario === "lost launch reply") fixture.client.stopBoundRuntime.mockRejectedValue(new ScopeRuntimeClientError("runtime_unavailable"));
+      else fixture.client.stopBoundRuntime.mockResolvedValue({ runtimeHandle: RUNTIME, executionGeneration: "9", state: "stopped" });
+    }
+    const orchestrator = createBotTaskOrchestrator({
+      expectedOwnerId: OWNER,
+      agents: { get: async () => ({ id: BOT, name: "Writing Bot", description: "", instructions: "Help the team write.", archived: false,
+        selection: MATRIX_BOT_SELECTION, recipeRef: { recipeId: "writing-bot", version: "2026-09-27.1" }, revision: 1, createdAt: NOW, updatedAt: NOW }) },
+      bindings: createBotBindingsRepository(db),
+      transact: createBotStateTransactions(new ChatRepository(db as unknown as Kysely<ChatDatabase>)),
+      recipes: createBotRecipeCatalog(),
+      resolveRoute: async () => { throw new Error("Shared turn must not use a personal route"); },
+      resolveGroupRun: async () => request.group!,
+      resolveGroupRoute: async () => ({ route: request.route, accessSourceId: "matrix_included" }),
+      authorizeGroup,
+      admission: fixture.admission,
+      registry: fixture.registry,
+      client: { runBot: runBot as never },
+      cancelGraceMs: 5,
+    });
+    const provider = createMatrixBotChatProviderAdapter({ orchestrator, stopRuntime: fixture.client.stopRuntime });
+    const onCleanupUnconfirmed = vi.fn();
+    const events = (async () => {
+      const output = [];
+      for await (const event of provider.start({ owner: { type: "personal", ownerId: OWNER }, chatId: CHAT, turnId: "cturn_1", runId: request.runId,
+        prompt: "Revise this.", parts: [{ type: "text", text: "Revise this." }], selection: MATRIX_BOT_SELECTION, sharedScopeId: context.scopeId,
+        interactionMode: "default", permissionMode: "default", signal: controller.signal, onCleanupUnconfirmed } as never)) output.push(event);
+      return output;
+    })();
+    if (scenario === "cancelled") {
+      await Promise.race([waitForWorker.promise, events]);
+      controller.abort();
+    }
+    const observed = await events;
+    expect(fixture.client.createRuntime).toHaveBeenCalledOnce();
+    expect(observed.some(event => event.type === "run.completed")).toBe(confirmed);
+    expect(onCleanupUnconfirmed).toHaveBeenCalledTimes(confirmed ? 0 : 1);
+    expect(await db.selectFrom("bot_tasks").select(["run_id", "status"]).execute()).toEqual([{ run_id: request.runId, status: taskStatus }]);
+    const { binding } = fixture.client.createRuntime.mock.calls[0]![0] as { binding: ScopeRuntimeLaunchBinding };
+    const known = scenario === "lost launch reply" ? undefined : { runtimeHandle: RUNTIME, executionGeneration: "1" };
+    expect(fixture.client.stopBoundRuntime).toHaveBeenCalledWith({ binding, ...(known ? { known } : {}) });
+    expect(fixture.client.stopRuntime).not.toHaveBeenCalled();
   });
 });

@@ -20,6 +20,7 @@ import {
   type CanonicalChatProviderAdapter,
   type CanonicalProviderRunEvent,
 } from "../chat/provider-adapter.js";
+import { GroupBotCleanupUnconfirmedError } from "./admission.js";
 import type { BotTaskOrchestrator, BotTurnResult } from "./task-orchestrator.js";
 
 const MAX_DELTA_CHARS = 4_000;
@@ -155,6 +156,7 @@ export function createMatrixBotChatProviderAdapter(options: {
       let activities = 0;
       let ownsScheduledTask = false;
       let resultUnconfirmed = false;
+      let cleanupUnconfirmed = false;
       try {
         for await (const item of handle.events) {
           if (item.kind === "routine_action") { yield CanonicalProviderRunEventSchema.parse(item.event); continue; }
@@ -187,11 +189,15 @@ export function createMatrixBotChatProviderAdapter(options: {
         // A consumer that stopped reading early must not leave the bot running for its whole turn.
         if (!drained) try { await options.orchestrator.cancel(input.runId); }
         catch (error: unknown) {
-          if (!scheduled) throw error;
-          console.warn("[bots] routine cancellation unconfirmed", error instanceof Error ? error.name : "UnknownError");
+          if (!scheduled && !input.sharedScopeId) throw error;
+          console.warn("[bots] Bot cancellation unconfirmed", error instanceof Error ? error.name : "UnknownError");
           resultUnconfirmed = true;
         }
         result = await handle.result.catch((error: unknown) => {
+          if (error instanceof GroupBotCleanupUnconfirmedError) {
+            cleanupUnconfirmed = true;
+            input.onCleanupUnconfirmed?.();
+          }
           console.warn("[bots] bot turn failed:", error instanceof Error ? error.name : "UnknownError");
           return { status: scheduled ? "uncertain" as const : "failed" as const };
         });
@@ -208,6 +214,7 @@ export function createMatrixBotChatProviderAdapter(options: {
           }
         }
       }
+      if (cleanupUnconfirmed) return;
       if (options.proposals && !scheduled && result.status === "uncertain") throw new CanonicalProviderRunRecoveryPendingError({
         code: "run_unavailable", safeMessage: "The routine approval result is unknown. Matrix will check it before closing this Run.",
         retryable: false, recoveryActions: [],

@@ -35,7 +35,7 @@ import {
 import type { ChatAgentStore } from "../chat/agent-store.js";
 import { createCanonicalCliEventQueue, type CanonicalCliEventQueue } from "../chat/cli-process.js";
 import type { ScopeRuntimeHostClient } from "../scope-runtime-host/index.js";
-import { BotAdmissionError, type PrivateBotAdmission, type GroupBotRunRequest } from "./admission.js";
+import { BotAdmissionError, GroupBotCleanupUnconfirmedError, type PrivateBotAdmission, type PrivateBotRunRequest, type GroupBotRunRequest } from "./admission.js";
 import { readTrustedBotRunLimits } from "./trusted-inference-limits.js";
 import { BotBrokerActionError, untilAborted, type BotEventSink, type BotRunSource } from "./broker-actions.js";
 import { BotRecipeCatalogError, type BotRecipeCatalog } from "./recipe-catalog.js";
@@ -96,6 +96,7 @@ interface ActiveRun {
   prelaunch: AbortController;
   spec?: BotRunSpec;
   runtime?: { runtimeHandle: string; executionGeneration: string };
+  stopGroup?: () => Promise<void>;
   renewal?: { stop(): Promise<void> };
   queue: CanonicalCliEventQueue<BotTurnEvent>;
   stopping?: "cancelled" | "lease_lost" | "deadline";
@@ -225,7 +226,7 @@ export function createBotTaskOrchestrator(deps: {
   }
 
   function releaseRuntime(run: ActiveRun, runtimeHandle: string): Promise<void> {
-    return run.releasing ??= deps.admission.release(runtimeHandle);
+    return run.releasing ??= run.stopGroup?.() ?? deps.admission.release(runtimeHandle);
   }
 
   async function stopRuntime(run: ActiveRun, runId: string, reason: "cancelled" | "lease_lost" | "deadline"): Promise<void> {
@@ -501,13 +502,16 @@ export function createBotTaskOrchestrator(deps: {
     let runtime;
     try {
       await setup(() => run.inputs!.revalidate());
-      runtime = await setup(() => deps.admission.admit({
+      const admissionRequest: PrivateBotRunRequest = {
         ownerId: input.ownerId, botId, chatId: input.chatId, taskId: task.taskId, runId: input.runId,
         ...(isolatedModel ? { recipeRef: agent.recipeRef } : {}),
         ...(isManagedCustomBot(agent) ? { managedDefinitionRevision: agent.revision } : {}),
         route: resolved.route, accessSourceId: resolved.accessSourceId, ...(resolved.subscription ? { subscription: resolved.subscription } : {}), ...(resolved.anthropicApi ? { anthropicApi: resolved.anthropicApi } : {}), ...(resolved.openaiApi ? { openaiApi: resolved.openaiApi } : {}), capabilities, requestClass: input.backgroundTaskId ? "background" : "interactive",
         ...(group ? { group, expectedRootFingerprint: group.executionRootFingerprint, signal: run.signal } : {}),
-      }), (lateRuntime) => deps.admission.release(lateRuntime.runtimeHandle));
+      };
+      // Group admission has bounded host calls. Await its cleanup proof even if the run aborts during launch.
+      runtime = group ? await deps.admission.admit(admissionRequest)
+        : await setup(() => deps.admission.admit(admissionRequest), (lateRuntime) => deps.admission.release(lateRuntime.runtimeHandle));
     } catch (error: unknown) {
       if (interrupted(error)) return settle(task, interruptedStatus());
       if (!(error instanceof BotAdmissionError)) throw error;
@@ -516,9 +520,29 @@ export function createBotTaskOrchestrator(deps: {
       return !group && error.code === "capacity_exceeded" ? { ...result, retryableBeforeDispatch: true } : result;
     }
     const binding = deps.registry.lookupRun({ runtimeHandle: runtime.runtimeHandle, executionGeneration: runtime.executionGeneration, runId: input.runId });
-    if (!binding || isManagedPiBinding(binding)) { await deps.admission.release(runtime.runtimeHandle); return settle(task, "failed"); }
-    run.runtime = { runtimeHandle: runtime.runtimeHandle, executionGeneration: runtime.executionGeneration };
-    run.queue.push({ kind: "state", state: { taskId: task.taskId, ...run.runtime } });
+    if (group && !runtime.stopGroup) throw new GroupBotCleanupUnconfirmedError();
+    run.stopGroup = runtime.stopGroup;
+    const identity = { runtimeHandle: runtime.runtimeHandle, executionGeneration: runtime.executionGeneration };
+    run.runtime = identity;
+    if (!binding || isManagedPiBinding(binding)) { await releaseRuntime(run, runtime.runtimeHandle); return settle(task, "failed"); }
+    run.queue.push({ kind: "state", state: { taskId: task.taskId, ...identity } });
+
+    const finish = async (status: BotRunStatus, blockedReason?: BotBlockedReason): Promise<BotTurnResult> => {
+      if (group) {
+        await stopRenewal(run);
+        if (run.stopping && run.worker) {
+          run.worker.stop();
+          await run.worker.done;
+        }
+        try {
+          await (run.worker?.release() ?? releaseRuntime(run, runtime.runtimeHandle));
+        } catch (error: unknown) {
+          throw new GroupBotCleanupUnconfirmedError(error);
+        }
+        if (run.stopping) return settle(task, interruptedStatus());
+      }
+      return settle(task, status, blockedReason);
+    };
 
     let onStopped: () => void = () => undefined;
     const stopped = new Promise<null>((resolve) => {
@@ -534,23 +558,23 @@ export function createBotTaskOrchestrator(deps: {
         });
       }, ...(group ? [group.executionRoot] as const : [] as const));
       // Cancelled while the runtime was being admitted: the run never starts.
-      if (input.signal.aborted || run.stopping) return await settle(task, run.stopping === "lease_lost" ? "failed" : "cancelled");
+      if (input.signal.aborted || run.stopping) return await finish(run.stopping === "lease_lost" ? "failed" : "cancelled");
       run.inputs.bind(binding);
       if (isolatedModel) {
         const binding = deps.registry.lookupRun({ ...run.runtime, runId: input.runId });
-        if (!binding) return await settle(task, "blocked", "policy_denied");
+        if (!binding) return await finish("blocked", "policy_denied");
         const isolatedTurn = await setup(() => deps.isolatedChat!.claim(binding));
-        if (run.stopping === "lease_lost") return await settle(task, "failed");
-        if (!isolatedTurn?.target) return await settle(task, "blocked", "policy_denied");
+        if (run.stopping === "lease_lost") return await finish("failed");
+        if (!isolatedTurn?.target) return await finish("blocked", "policy_denied");
         run.spec = BotRunSpecSchema.parse({ ...run.spec, isolatedTurn });
       }
       await setup(() => run.inputs!.revalidate());
-      if (run.stopping === "lease_lost") return await settle(task, "failed");
+      if (run.stopping === "lease_lost") return await finish("failed");
       await setup(async () => { await deps.assertSource?.(binding, input.signal); });
-      if (input.signal.aborted || run.stopping) return await settle(task, run.stopping === "lease_lost" ? "failed" : "cancelled");
-      const proposal = await deps.routineProposals?.consume(binding, run.signal);
+      if (input.signal.aborted || run.stopping) return await finish(run.stopping === "lease_lost" ? "failed" : "cancelled");
+      const proposal = !group && await deps.routineProposals?.consume(binding, run.signal);
       if (proposal) return proposal; // Its pending approval/task state committed atomically; never generic settle/inference.
-      if (internalScheduleChat && routineProposalModel) return await settle(task, "blocked", "policy_denied");
+      if (internalScheduleChat && routineProposalModel) return await finish("blocked", "policy_denied");
       run.worker = createBotWorkerDrain({ graceMs: cancelGraceMs,
         release: () => releaseRuntime(run, run.runtime!.runtimeHandle),
         onError: error => console.warn("[bots] bot runtime grace release failed:", error instanceof Error ? error.name : "UnknownError"),
@@ -560,21 +584,24 @@ export function createBotTaskOrchestrator(deps: {
         stopped,
       ]);
       // Stop is final even if an uncooperative worker replies with success afterward.
-      if (run.stopping === "cancelled") return await settle(task, "cancelled");
-      if (run.stopping === "lease_lost" || reply === null) return await settle(task, "failed");
+      if (run.stopping === "cancelled") return await finish("cancelled");
+      if (run.stopping === "lease_lost" || reply === null) return await finish("failed");
       const outcome = reply.ok ? BotRunOutcomeSchema.safeParse(reply.reply) : undefined;
-      if (!outcome?.success || outcome.data.runId !== input.runId) return await settle(task, "failed");
-      if (await deps.routineProposals?.recover({ ownerId: task.ownerId, taskId: task.taskId, chatId: task.chatId, runId: input.runId })) return { status: "waiting_person" };
-      return await settle(task, outcome.data.status, outcome.data.blockedReason);
+      if (!outcome?.success || outcome.data.runId !== input.runId) return await finish("failed");
+      if (!group && await deps.routineProposals?.recover({ ownerId: task.ownerId, taskId: task.taskId, chatId: task.chatId, runId: input.runId })) return { status: "waiting_person" };
+      return await finish(outcome.data.status, outcome.data.blockedReason);
     } catch (error: unknown) {
+      if (error instanceof GroupBotCleanupUnconfirmedError) throw error;
       if (!run.stopping) console.warn("[bots] bot run failed:", error instanceof Error ? error.name : "UnknownError");
-      return await settle(task, run.stopping === "cancelled" ? "cancelled" : "failed");
+      return await finish(run.stopping === "cancelled" ? "cancelled" : "failed");
     } finally {
       run.finished = true;
       run.setupAbort.signal.removeEventListener("abort", onStopped);
       await stopRenewal(run);
-      if (run.stopping && run.worker) run.worker.stop();
-      else await (run.worker?.release() ?? releaseRuntime(run, run.runtime.runtimeHandle));
+      if (!group) {
+        if (run.stopping && run.worker) run.worker.stop();
+        else await (run.worker?.release() ?? releaseRuntime(run, runtime.runtimeHandle));
+      }
     }
   }
 

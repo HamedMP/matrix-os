@@ -286,6 +286,7 @@ describe("Stop sharing drains shared work that was already running", () => {
     expect(hosted.stopCommands()).toBe(2);
     await expect(hosted.client.stopBoundRuntime({ binding })).resolves.toMatchObject({ state: "stopped", executionGeneration: "7" });
     expect(hosted.stopCommands()).toBe(2);
+    await expect(tasks.get({ ownerId: owner.ownerId, taskId: task.taskId })).resolves.toMatchObject({ status: "failed" });
     await expect(harness.chatScope.assertPersonalExecutionAllowed(owner, chatId)).resolves.toBeUndefined();
   });
 

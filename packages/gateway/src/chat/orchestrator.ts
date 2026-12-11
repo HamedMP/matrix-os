@@ -291,6 +291,7 @@ export class CanonicalChatOrchestrator {
         safeError("capability_mismatch", "This shared Run is no longer active."),
         409,
       ),
+      ...(options.confirmSharedRuntimeStopped ? { confirmSharedRuntimeStopped: options.confirmSharedRuntimeStopped } : {}),
       ...(options.onSharedEvent ? { onSharedEvent: options.onSharedEvent } : {}),
       ...(options.now ? { now: options.now } : {}),
     };

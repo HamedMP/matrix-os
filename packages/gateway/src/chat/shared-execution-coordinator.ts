@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { CanonicalChatMessage, CanonicalChatRun } from "@matrix-os/contracts";
+import type { ConfirmSharedRuntimeStopped } from "./active-run-recovery.js";
 import { diagnoseChatRunFailure } from "./failure-diagnostic.js";
 import type { CanonicalChatProviderAdapter } from "./provider-adapter.js";
 import type { ChatRepository, ClaimedQueuedTurn } from "./repository.js";
@@ -49,6 +50,7 @@ export interface SharedChatExecutionCoordinatorOptions {
   getActiveRun(runId: string): SharedActiveRunHandle | undefined;
   startDispatch(input: StartSharedDispatchInput): void;
   onSharedEvent?: (scopeId: string) => Promise<void>;
+  confirmSharedRuntimeStopped?: ConfirmSharedRuntimeStopped;
   runUnavailableError?: () => Error;
   now?: () => Date;
 }
@@ -205,6 +207,10 @@ export class SharedChatExecutionCoordinator {
       runId,
       ...(state ? { state: active.adapter.parseState(state.state) } : {}),
     });
+    if (active.adapter.driverKind === "matrix_bot"
+      && !await this.options.confirmSharedRuntimeStopped?.(owner, scopeId, chatId, runId)) {
+      throw this.options.runUnavailableError?.() ?? new Error("Shared runtime Stop is unconfirmed");
+    }
     await this.options.repository.finishRun(owner, {
       chatId,
       runId,

@@ -30,7 +30,7 @@ import type { BotExecutor } from "./repositories/shared.js";
 import { requireGroupBotAuthority, type GroupBotAuthorizer, BotRuntimeRegistry, BotRuntimeRegistryError, isManagedPiBinding, type BotRuntimeBinding } from "./runtime-registry.js";
 import { startRuntimeHeartbeat } from "./runtime-heartbeat.js";
 import { groupBotScopeHandle } from "./group-scope-handle.js";
-import type { SharedRuntimeBinding } from "../collaboration/shared-runtime-binding.js";
+import { assertSharedRuntimeStopped, type SharedRuntimeBinding, type SharedRuntimeIdentity } from "../collaboration/shared-runtime-binding.js";
 
 export type BotAdmissionErrorCode = "not_found" | "invalid_root" | "root_changed" | "unavailable" | "capacity_exceeded";
 
@@ -39,6 +39,13 @@ export class BotAdmissionError extends Error {
   constructor(readonly code: BotAdmissionErrorCode) {
     super(`Bot admission failed: ${code}`);
     this.name = "BotAdmissionError";
+  }
+}
+
+export class GroupBotCleanupUnconfirmedError extends Error {
+  constructor(cause?: unknown) {
+    super("Group Bot runtime cleanup is unconfirmed", { cause });
+    this.name = "GroupBotCleanupUnconfirmedError";
   }
 }
 
@@ -87,6 +94,7 @@ export interface AdmittedBotRuntime {
   runtimeHandle: string;
   executionGeneration: string;
   rootFingerprint: string;
+  stopGroup?: () => Promise<void>;
 }
 
 export function createPrivateBotAdmission(deps: {
@@ -183,17 +191,29 @@ export function createPrivateBotAdmission(deps: {
   }
 
   /** Abort renewal and unbind immediately, then drain briefly before host stop. */
-  async function release(runtimeHandle: string): Promise<void> {
+  async function revokeRuntime(runtimeHandle: string): Promise<void> {
     const heartbeat = heartbeats.get(runtimeHandle);
     heartbeats.delete(runtimeHandle);
     const stopped = heartbeat?.stop();
     deps.registry.release(runtimeHandle);
     await stopped;
+  }
+
+  async function release(runtimeHandle: string): Promise<void> {
+    await revokeRuntime(runtimeHandle);
     try {
       await deps.host.client.stopRuntime({ runtimeHandle });
     } catch (error: unknown) {
       if (!(error instanceof ScopeRuntimeClientError)) throw error;
       console.warn("[bots] bot runtime stop failed:", error.code);
+    }
+  }
+
+  async function stopBound(binding: SharedRuntimeBinding, known?: SharedRuntimeIdentity): Promise<void> {
+    try {
+      await assertSharedRuntimeStopped(deps.host.client, binding, known);
+    } catch (error: unknown) {
+      throw new GroupBotCleanupUnconfirmedError(error);
     }
   }
 
@@ -295,9 +315,9 @@ export function createPrivateBotAdmission(deps: {
         network: "broker_only",
       };
       if (input.group && input.signal?.aborted) throw new BotAdmissionError("unavailable");
-      let runtime: { runtimeHandle: string; executionGeneration: string };
+      let runtime: SharedRuntimeIdentity;
       try {
-        runtime = await deps.host.client.createRuntime({
+        const { runtimeHandle, executionGeneration } = await deps.host.client.createRuntime({
           scopeHandle,
           ...(binding ? { binding } : {}),
           // Shared roots use the independently pinned managed Pi mount policy.
@@ -308,13 +328,24 @@ export function createPrivateBotAdmission(deps: {
           harnessVersion: SCOPE_RUNTIME_BOT_HARNESS_VERSION,
           sandbox: manifest,
         });
+        runtime = { runtimeHandle, executionGeneration };
       } catch (error: unknown) {
+        if (binding) await stopBound(binding);
         if (error instanceof ScopeRuntimeClientError) throw new BotAdmissionError("unavailable");
         throw error;
       }
+      // Revocation and normal teardown share one in-flight proof for this generation.
+      let stopping: Promise<void> | undefined;
+      const stopGroup = binding ? () => stopping ??= (async () => {
+        await revokeRuntime(runtime.runtimeHandle);
+        await stopBound(binding, runtime);
+      })().catch((error: unknown) => {
+        stopping = undefined;
+        throw error;
+      }) : undefined;
       try {
         // Provisioning awaits external work; authority may have changed since preflight.
-        // Refuse publication and stop the new workload through the existing cleanup path.
+        // Revoke broker authority and confirm physical exit before releasing a group launch.
         if (!await groupWait(input, () => ownsChat(input))) throw new BotAdmissionError("not_found");
         // Recheck after launch; membership can be revoked while runtime creation waits.
         if (group) await groupWait(input, () => requireGroupBotAuthority({ ownerId: input.ownerId, chatId: input.chatId, runId: input.runId, group: group! }, deps.authorizeGroup));
@@ -345,15 +376,15 @@ export function createPrivateBotAdmission(deps: {
           ...(group ? { group } : {}),
         }, group ? () => revocation!.runtimes.release(runtime.runtimeHandle) : undefined);
         if (group) revocation!.runtimes.bind({ scopeId: group.scopeId, actorId: group.actorId, runtimeHandle: runtime.runtimeHandle,
-          onStop: () => deps.registry.release(runtime.runtimeHandle) });
+          onStop: () => deps.registry.release(runtime.runtimeHandle), stop: stopGroup });
       } catch (error: unknown) {
-        await release(runtime.runtimeHandle);
+        await (stopGroup?.() ?? release(runtime.runtimeHandle));
         if (error instanceof BotRuntimeRegistryError && error.code === "capacity_exceeded") {
           throw new BotAdmissionError("capacity_exceeded");
         }
         throw error;
       }
-      return { ...runtime, rootFingerprint: root.fingerprint };
+      return { ...runtime, rootFingerprint: root.fingerprint, ...(stopGroup ? { stopGroup } : {}) };
     },
     release,
     ownsDirectChat: ({ ownerId, botId, chatId }: { ownerId: string; botId: string; chatId: string }) => ownsChat({ ownerId, botId, chatId }),

@@ -3,7 +3,7 @@ import { adapter, catalog } from "./chat-orchestrator-test-support.js";
 import { createExecutionAdmissionFence } from "../../packages/gateway/src/execution-admission-fence.js";
 import { createManagedFeatureRestartCoordinator } from "../../packages/gateway/src/managed-feature-restart.js";
 import { CanonicalChatOrchestrator } from "../../packages/gateway/src/chat/orchestrator.js";
-import { SharedChatRunPreparationError } from "../../packages/gateway/src/chat/shared-execution-coordinator.js";
+import { SharedChatExecutionCoordinator, SharedChatRunPreparationError } from "../../packages/gateway/src/chat/shared-execution-coordinator.js";
 import { CanonicalChatProviderRegistry } from "../../packages/gateway/src/chat/provider-adapter.js";
 import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
 import { createCanonicalChatService } from "../../packages/gateway/src/chat/service.js";
@@ -172,6 +172,30 @@ describe("canonical shared Chat orchestration", () => {
     expect(client.stopRuntime).toHaveBeenCalledWith({ runtimeHandle });
     expect(await fixture.db.selectFrom("chat_runs").select(["status", "outcome"])
       .where("chat_id", "=", collaborationIds.chat).executeTakeFirstOrThrow()).toEqual({ status: "running", outcome: null });
+  });
+  it("holds an active grouped Matrix Bot run when cancel returns before hosted Stop proof", async () => {
+    await enqueueSharedRequest("qturn_group_cancel_proof");
+    const runId = "run_group_cancel_proof";
+    const { chat: chatId, scope: scopeId } = collaborationIds;
+    await repository.claimNextQueuedTurn(owner, { chatId, collaborationScopeId: scopeId, turnId: "cturn_group_cancel_proof",
+      runId, messageId: "msg_group_cancel_proof", claimedAt: now });
+    await repository.markRunRunning(owner, { chatId, runId, startedAt: now });
+    const cancel = vi.fn(async () => undefined);
+    const confirmSharedRuntimeStopped = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const coordinator = new SharedChatExecutionCoordinator({ repository, confirmSharedRuntimeStopped,
+      isClosing: () => false, atCapacity: () => false, hasActiveRun: () => true,
+      getActiveRun: () => ({ controller: new AbortController(), adapter: { ...adapter(async function* () {}), driverKind: "matrix_bot", cancel },
+        owner, chatId, runId, sharedScopeId: scopeId, instanceId: "matrix_bot_default" }),
+      reserveDispatchSlot: () => undefined, releaseDispatchSlot: () => undefined, startDispatch: () => undefined,
+    });
+    await expect(coordinator.cancel(owner, scopeId, chatId, runId)).rejects.toThrow();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(await fixture.db.selectFrom("chat_runs").select("status").where("id", "=", runId).executeTakeFirstOrThrow())
+      .toEqual({ status: "running" });
+    await coordinator.cancel(owner, scopeId, chatId, runId);
+    expect(confirmSharedRuntimeStopped).toHaveBeenCalledWith(owner, scopeId, chatId, runId);
+    expect(await fixture.db.selectFrom("chat_runs").select("outcome").where("id", "=", runId).executeTakeFirstOrThrow())
+      .toEqual({ outcome: "aborted" });
   });
   it("preserves an explicit unavailable request when the rollout fence changes after claim", async () => {
     await enqueueSharedRequest("qturn_policy_changed");
