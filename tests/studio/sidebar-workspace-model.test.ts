@@ -96,6 +96,7 @@ describe("Workspace sidebar", () => {
     const renamed = { ...base, terminals: [terminal("t1", { workspaceTab, process: "/bin/codex", status: "working" })] };
     expect(read(renamed, "shipping")).toMatchObject([{ key: "t:local:t1", session: { title: "Shipping", status: "working", agent: "codex" } }]);
     expect(read(renamed, "user@host")).toEqual([]);
-    expect(buildSidebarModel({ ...config, thenBy: "status" }, { now, computers: [renamed] }).rows).toContainEqual(expect.objectContaining({ type: "group", group: "shelf", shelf: "working" }));
+    expect(buildSidebarModel({ ...config, thenBy: "status" }, { now, computers: [renamed] }).rows)
+      .toEqual(buildSidebarModel(config, { now, computers: [renamed] }).rows);
   });
 });

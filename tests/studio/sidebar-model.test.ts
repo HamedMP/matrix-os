@@ -1,14 +1,6 @@
-// Sidebar slice 1b (requests/sidebar-option-a.md "MODEL v2: Hamed 14:3x"; Figma 97.2 `3608:2`, 97.7 `3610:2`):
-// buildSidebarModel renders ONE list of two zones (Pinned, Live by lens) with Then by: Status shelves. The Idle Nd+
-// zone is retired (t14m "idleShelfDays = 7 … no separate Idle 3d+ zone"): idle items stay on their group's Idle shelf,
-// done items idle past idleShelfDays auto-settle (effectiveAttention) and leave Live.
-// Faults detected: an item listed twice or never; a lens putting an item in the wrong group; shelves out of order, empty
-// shelves rendered or nested twice in the Status lens; computer chips shown on a one-computer group or missing on a
-// spanning one; a cross-computer swarm split apart (or not linked back in the Computer lens); an item in two spaces
-// duplicated; items with no project vanishing instead of landing in Unsorted; two checkouts mixed together; an offline
-// computer's group disappearing; failed rows not surfacing in Needs you; old chats flooding the sidebar or the preview
-// cap not holding; pinned items duplicated in Live; an old idle item leaving Live, or an old done item staying; a
-// shelf made collapsible; a collapsed header without its roll-up; the 10,000-row cap not holding.
+// Studio groups list each item once, order siblings by attention and activity,
+// and keep quiet older items under their own group. Exercise the original
+// scope, split, agent parent, pinned item and row-cap contracts as well.
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SIDEBAR_CONFIG, sidebarZones, type SidebarConfig, type SidebarModelConfig } from "../../packages/ui/src/studio/model/sidebar-config";
 import {
@@ -73,112 +65,144 @@ const describeRow = (row: SidebarRow): string => {
 const rowsOf = (cfg: SidebarConfig, sources: SidebarSources = SOURCES, state = {}) => buildSidebarModel(cfg, sources, state).rows;
 const lines = (cfg: SidebarConfig, sources: SidebarSources = SOURCES, state = {}) => rowsOf(cfg, sources, state).map(describeRow);
 
-describe("lenses with Then by: Status", () => {
-  // Rewritten for the retired Idle zone: old-factory (4 days idle) and scratch (5 days idle) now stay on their group's
-  // Idle shelf instead of an "Idle 3d+" zone at the end.
-  it("Space (default): one list, project spaces then Unsorted, shelves in order, empty shelves skipped, no Idle zone", () => {
+it("orders each group by attention and recency, then keeps only eligible quiet items under Older", () => {
+  const sources: SidebarSources = { now: NOW, computers: [{ ...MAIN, terminals: [
+    { id: "idle-old", title: "Older shell", status: "idle", updatedAt: ago(8 * DAY) },
+    { id: "working-old", title: "Older running", status: "working", updatedAt: ago(14 * DAY) },
+    { id: "unknown", title: "Unknown time", status: "idle" },
+    { id: "done-recent", title: "Recent result", status: "done", updatedAt: ago(1) },
+    { id: "working-new", title: "Recent running", status: "working", updatedAt: ago(2) },
+    { id: "needs-you", title: "Approval requested", status: "needs-you", updatedAt: ago(30) },
+    { id: "settled-old", title: "Idle-settled", status: "done", updatedAt: ago(10 * DAY), lifecycle: { settledAt: ago(DAY), settleReason: "idle" } },
+    { id: "done-pr", title: "Merged PR", status: "done", updatedAt: ago(12 * DAY), pr: { state: "merged" } },
+    { id: "manual-old", title: "Manually settled", status: "idle", updatedAt: ago(12 * DAY), lifecycle: { settledAt: ago(DAY), settleReason: "manual" } },
+    { id: "archived", title: "Archived", status: "idle", updatedAt: ago(12 * DAY), lifecycle: { archivedAt: ago(DAY) } },
+    { id: "snoozed", title: "Snoozed", status: "idle", updatedAt: ago(12 * DAY), lifecycle: { snoozedUntil: new Date(NOW + 60_000).toISOString() } },
+  ] }, { ...BUILD, terminals: [{ id: "same-age", title: "Build older shell", status: "idle", updatedAt: ago(8 * DAY) }] }] };
+  const cfg = config({ groupBy: "computer", thenBy: "status", idleShelfDays: 7 });
+  const closed = rowsOf(cfg, sources);
+  expect(closed.filter((row) => row.type === "session").map((row) => row.session.id)).toEqual([
+    "needs-you", "working-new", "working-old", "done-recent", "unknown",
+  ]);
+  expect(closed.some((row) => row.type === "group" && row.group === "shelf")).toBe(false);
+  const footers = closed.filter((row) => row.type === "group" && row.label.startsWith("Older · "));
+  expect(footers.map((row) => row.type === "group" && [row.label, row.expanded])).toEqual([["Older · 2", false], ["Older · 1", false]]);
+  const open = rowsOf(cfg, sources, { collapsed: { [footers[0]!.key]: true } });
+  expect(open.filter((row) => row.type === "session").map((row) => row.session.id)).toEqual([
+    "needs-you", "working-new", "working-old", "done-recent", "unknown", "idle-old", "settled-old",
+  ]);
+  expect(rowsOf(cfg, sources, { filter: "build older shell" }).some((row) => row.type === "session" && row.session.id === "same-age")).toBe(true);
+});
+
+it("keeps quiet trees current when a child is recent or unknown or the shelf age grows", () => {
+  const lifecycle = { settledAt: ago(DAY), settleReason: "idle" as const };
+  const sources: SidebarSources = { now: NOW, computers: [{ ...MAIN, terminals: [
+    { id: "parent-recent", title: "Parent with recent child", status: "done", updatedAt: ago(8 * DAY), lifecycle },
+    { id: "recent", title: "Recent child", status: "done", updatedAt: ago(DAY), parentTerminalId: "parent-recent" },
+    { id: "parent-unknown", title: "Parent with unknown child", status: "done", updatedAt: ago(8 * DAY) },
+    { id: "unknown-child", title: "Unknown child", status: "done", parentTerminalId: "parent-unknown" },
+    { id: "settled", title: "Quiet result", status: "done", updatedAt: ago(8 * DAY), lifecycle },
+    { id: "settled-manually", title: "Manual result", status: "done", updatedAt: ago(8 * DAY), lifecycle: { ...lifecycle, settleReason: "manual" } },
+  ] }] };
+  const currentIds = (idleShelfDays: number) => rowsOf(config({ groupBy: "computer", idleShelfDays }), sources)
+    .flatMap((row) => row.type === "session" ? [row.session.id] : []);
+  expect(currentIds(7)).toEqual(["parent-recent", "recent", "parent-unknown", "unknown-child"]);
+  expect(currentIds(10)).toEqual(["parent-recent", "recent", "parent-unknown", "unknown-child", "settled"]);
+});
+
+it("keeps a merged PR excluded even when it follows idle settlement at the same activity time", () => {
+  const lifecycle = { settledAt: ago(DAY), settleReason: "idle" as const };
+  const cfg = config({ groupBy: "computer" });
+  const terminal = { id: "quiet", title: "Result", status: "done" as const, updatedAt: ago(8 * DAY), lifecycle };
+  const rows = (patch: Partial<typeof terminal> & { pr?: { state: "merged" } }) => rowsOf(cfg,
+    { now: NOW, computers: [{ ...MAIN, terminals: [{ ...terminal, ...patch }] }] });
+  expect(rows({}).some((row) => row.type === "group" && row.group === "older")).toBe(true);
+  const merged = rows({ pr: { state: "merged" } });
+  expect(merged.some((row) => row.type === "group" && row.group === "older")).toBe(false);
+  expect(merged.some((row) => row.type === "session")).toBe(false);
+});
+
+it("keeps a legacy manual settlement when a quiet child has newer activity", () => {
+  const sources: SidebarSources = { now: NOW, computers: [{ ...MAIN, terminals: [
+    { id: "manually-settled", title: "Settled", status: "done", updatedAt: ago(8 * DAY), lifecycle: { settledAt: ago(2 * DAY) } },
+    { id: "recent-child", title: "Child", status: "done", updatedAt: ago(DAY), parentTerminalId: "manually-settled" },
+  ] }] };
+  expect(rowsOf(config({ groupBy: "computer" }), sources).some((row) => row.type === "session")).toBe(false);
+});
+
+describe("sidebar lenses", () => {
+  it("Space keeps project spaces and Unsorted in one list without status subheaders", () => {
     expect(lines(config())).toEqual([
       "zone Live",
       "group factory",
-      "  shelf Working 2",
-      "    terminal factory",
-      "    terminal gateway",
-      "  shelf Idle 2",
-      "    terminal matrix-os-2",
-      "    terminal old-factory",
+      "  terminal gateway",
+      "  terminal factory",
+      "  terminal matrix-os-2",
+      "  terminal old-factory",
       "group matrix-os",
-      "  shelf Idle 1",
-      "    terminal matrix-os",
+      "  terminal matrix-os",
       "group deploy",
-      "  shelf Needs you 1",
-      "    terminal deploy (failed)",
-      "  shelf Working 1",
-      "    terminal vercel-deploy",
+      "  terminal deploy (failed)",
+      "  terminal vercel-deploy",
       "group Unsorted",
-      "  shelf Working 1",
-      "    chat Plan launch week",
-      "  shelf Idle 1",
-      "    terminal scratch",
-      "  shelf Done 1",
-      "    chat Research: OSC status",
+      "  chat Plan launch week",
+      "  terminal scratch",
+      "  chat Research: OSC status",
     ]);
   });
 
-  // Figma 97.2: shelf subheaders are quiet labels, never collapsible (no chevron, not a tree item).
-  it("shelves are not collapsible and ignore a stale collapse key", () => {
+  it("a stored Then by Status choice and collapse key keep the same flat groups", () => {
     const rows = rowsOf(config(), SOURCES, { collapsed: { "g:space:proj:factory|working": true } });
-    const shelves = rows.filter((row) => row.type === "group" && row.group === "shelf");
-    expect(shelves.length).toBeGreaterThan(0);
-    for (const shelf of shelves) expect(shelf).toMatchObject({ collapsible: false, expanded: true });
-    expect(lines(config()).slice(2, 5)).toEqual(["  shelf Working 2", "    terminal factory", "    terminal gateway"]);
+    expect(rows.some((row) => row.type === "group" && row.group === "shelf")).toBe(false);
+    expect(rows).toEqual(rowsOf(config({ thenBy: "none" })));
   });
 
-  it("Then by: none drops the shelves and keeps the same groups", () => {
-    // old-factory joins its group now that the Idle zone is retired.
-    expect(lines(config({ thenBy: "none" })).slice(0, 8)).toEqual([
-      "zone Live", "group factory", "  terminal factory", "  terminal matrix-os-2", "  terminal gateway", "  terminal old-factory", "group matrix-os", "  terminal matrix-os",
-    ]);
-  });
-
-  it("Project: projects across computers, then Unsorted; Then by none lists items flat", () => {
+  it("Project groups projects across computers and puts Unsorted at the end", () => {
     const rows = lines(config({ groupBy: "project" }));
-    expect(rows.slice(0, 4)).toEqual(["zone Live", "group factory", "  shelf Working 2", "    terminal factory"]);
-    expect(rows.indexOf("group Unsorted")).toBeGreaterThan(rows.indexOf("group deploy"));
-    // The Idle zone is retired: the list ends with Unsorted, which now also holds the old idle scratch terminal.
-    expect(lines(config({ groupBy: "project", thenBy: "none" })).slice(-7)).toEqual([
-      "group deploy", "  terminal vercel-deploy", "  terminal deploy (failed)", "group Unsorted", "  terminal scratch", "  chat Plan launch week", "  chat Research: OSC status",
+    expect(rows.slice(0, 4)).toEqual(["zone Live", "group factory", "  terminal gateway", "  terminal factory"]);
+    expect(rows.slice(-7)).toEqual([
+      "group deploy", "  terminal deploy (failed)", "  terminal vercel-deploy", "group Unsorted", "  chat Plan launch week", "  terminal scratch", "  chat Research: OSC status",
     ]);
   });
 
-  it("Computer: one group per computer with no running badge, then Chats (no computer)", () => {
+  it("Computer shows one group per computer and a separate Chats group", () => {
     expect(lines(config({ groupBy: "computer" }))).toEqual([
       "zone Live",
       "computer Main",
-      "  shelf Working 2",
-      "    terminal factory",
-      "    terminal gateway",
-      // The Idle zone is retired: the old idle terminals stay on Main's Idle shelf.
-      "  shelf Idle 4",
-      "    terminal matrix-os-2",
-      "    terminal old-factory",
-      "    terminal matrix-os",
-      "    terminal scratch",
+      "  terminal gateway",
+      "  terminal factory",
+      "  terminal matrix-os-2",
+      "  terminal matrix-os",
+      "  terminal old-factory",
+      "  terminal scratch",
       "computer build",
-      "  shelf Needs you 1",
-      "    terminal deploy (failed)",
-      "  shelf Working 1",
-      "    terminal vercel-deploy",
+      "  terminal deploy (failed)",
+      "  terminal vercel-deploy",
       "group Chats · no computer",
-      "  shelf Working 1",
-      "    chat Plan launch week",
-      "  shelf Done 1",
-      "    chat Research: OSC status",
+      "  chat Plan launch week",
+      "  chat Research: OSC status",
     ]);
-    const flat = lines(config({ groupBy: "computer", thenBy: "none" }));
-    expect(flat.slice(1, 5)).toEqual(["computer Main", "  terminal factory", "  terminal matrix-os-2", "  terminal gateway"]);
   });
 
-  it("Status: the shelves are the groups (no double nesting), in SIDEBAR_STATUS_SHELVES order, with chips when spanning", () => {
+  it("Status uses status as the primary groups and keeps activity order inside them", () => {
     expect(lines(config({ groupBy: "status" }))).toEqual([
       "zone Live",
       "group Needs you",
       "  terminal deploy (failed)",
       "group Working",
-      "  terminal factory [Main]",
       "  terminal gateway [Main]",
+      "  terminal factory [Main]",
       "  terminal vercel-deploy [build]",
       "  chat Plan launch week",
-      // The Idle zone is retired: old idle terminals stay in the Idle group.
       "group Idle",
       "  terminal matrix-os-2",
-      "  terminal old-factory",
       "  terminal matrix-os",
+      "  terminal old-factory",
       "  terminal scratch",
       "group Done",
       "  chat Research: OSC status",
     ]);
-    // thenBy has no effect in the Status lens.
-    expect(lines(config({ groupBy: "status", thenBy: "none" }))).toEqual(lines(config({ groupBy: "status" })));
+    expect(lines(config({ groupBy: "status", thenBy: "folder" }))).toEqual(lines(config({ groupBy: "status" })));
     expect(SIDEBAR_STATUS_SHELVES.map((shelf) => shelf.label)).toEqual(["Needs you", "Review", "Working", "Idle", "Done"]);
   });
 
@@ -213,11 +237,11 @@ describe("lenses with Then by: Status", () => {
     expect(deploy).toMatchObject({ failed: true });
   });
 
-  it("rows move between shelves as their status changes (recompute)", () => {
+  it("rows move forward as their attention changes", () => {
     const changed: SidebarComputerSource = { ...BUILD, terminals: BUILD.terminals.map((t) => (t.id === "tws_d:t1" ? { ...t, status: "needs-you" as const } : t)) };
     const rows = lines(config(), { ...SOURCES, computers: [MAIN, changed] });
     const at = rows.indexOf("group deploy");
-    expect(rows.slice(at, at + 4)).toEqual(["group deploy", "  shelf Needs you 2", "    terminal vercel-deploy", "    terminal deploy (failed)"]);
+    expect(rows.slice(at, at + 3)).toEqual(["group deploy", "  terminal vercel-deploy", "  terminal deploy (failed)"]);
   });
 });
 
@@ -244,13 +268,13 @@ describe("zones", () => {
     expect(sidebarZones({ sections: [{ kind: "pinned" }, { kind: "live" }, { kind: "idle" }] })).toEqual([{ zone: "pinned", collapsed: false }, { zone: "live", collapsed: false }]);
   });
 
-  it("an old item that still runs or needs you stays on its shelf", () => {
+  it("an old working terminal stays in its group above Older", () => {
     const stale: SidebarComputerSource = { ...MAIN, terminals: [{ id: "w:busy", title: "busy", status: "working", projectId: "factory", updatedAt: ago(10 * DAY) }] };
-    expect(lines(config(), { computers: [stale], now: NOW })).toEqual(["zone Live", "group factory", "  shelf Working 1", "    terminal busy"]);
+    expect(lines(config(), { computers: [stale], now: NOW })).toEqual(["zone Live", "group factory", "  terminal busy"]);
   });
 
   // t14m: one setting (idleShelfDays, default 7) decides auto-settle via effectiveAttention (no stored state yet).
-  it("done items idle past idleShelfDays (or with a merged PR) auto-settle out of Live; idle items stay on the Idle shelf", () => {
+  it("Older follows idleShelfDays while merged PRs stay shelved", () => {
     const main: SidebarComputerSource = {
       ...MAIN, terminals: [
         { id: "w:old-done", title: "old-done", status: "done", projectId: "factory", updatedAt: ago(8 * DAY) },
@@ -260,10 +284,10 @@ describe("zones", () => {
       ],
     };
     expect(lines(config(), { computers: [main], now: NOW })).toEqual([
-      "zone Live", "group factory", "  shelf Idle 1", "    terminal old-idle", "  shelf Done 1", "    terminal new-done",
+      "zone Live", "group factory", "  terminal new-done", "  group Older · 2 (collapsed)",
     ]);
-    // A shorter setting settles sooner; pinned items never settle away.
-    expect(lines(config({ idleShelfDays: 1 }), { computers: [main], now: NOW })).not.toContain("    terminal new-done");
+    // A shorter setting moves quiet rows under Older sooner. Pins stay visible.
+    expect(lines(config({ idleShelfDays: 1 }), { computers: [main], now: NOW })).toContain("  group Older · 3 (collapsed)");
     expect(lines(config({ pins: [{ kind: "terminal", id: "t:computer:main:w:old-done" }] }), { computers: [main], now: NOW })).toContain("  terminal old-done");
   });
 
@@ -276,7 +300,7 @@ describe("zones", () => {
   });
 
   it("search keeps groups whose name matches and filters items elsewhere", () => {
-    expect(lines(config({ thenBy: "none" }), SOURCES, { filter: "deploy" })).toEqual(["zone Live", "group deploy", "  terminal vercel-deploy", "  terminal deploy (failed)"]);
+    expect(lines(config({ thenBy: "none" }), SOURCES, { filter: "deploy" })).toEqual(["zone Live", "group deploy", "  terminal deploy (failed)", "  terminal vercel-deploy"]);
   });
 
   it("caps at 10,000 rows with a cap row", () => {
@@ -292,7 +316,7 @@ describe("span rules", () => {
     const other: SidebarComputerSource = { ...BUILD, projects: [{ id: "p-mos", name: "matrix-os" }], terminals: [{ id: "w:x", title: "ci", status: "idle", projectId: "p-mos", updatedAt: ago(1) }] };
     const rows = lines(config({ groupBy: "project", thenBy: "none" }), { computers: [MAIN, other], now: NOW });
     const at = rows.indexOf("group matrix-os · 2 computers");
-    expect(rows.slice(at, at + 3)).toEqual(["group matrix-os · 2 computers", "  terminal matrix-os [Main]", "  terminal ci [build]"]);
+    expect(rows.slice(at, at + 3)).toEqual(["group matrix-os · 2 computers", "  terminal ci [build]", "  terminal matrix-os [Main]"]);
     expect(rows).toContain("  terminal factory");
   });
 
@@ -309,9 +333,8 @@ describe("span rules", () => {
     expect(rows).toEqual([
       "zone Live",
       "group factory · 2 computers",
-      "  shelf Needs you 1",
-      "    agent reconnect-fix [Main]",
-      "      subagent worker-1 [build]",
+      "  agent reconnect-fix [Main]",
+      "    subagent worker-1 [build]",
     ]);
     const collapsed = rowsOf(config(), { computers: [SWARM_MAIN, SWARM_BUILD], agents: AGENTS, now: NOW }, { collapsed: { "a:computer:main:n-fix": true } });
     expect(collapsed.find((row) => row.key === "a:computer:main:n-fix")).toMatchObject({ expanded: false, rollup: "1 needs you" });
@@ -336,7 +359,7 @@ describe("span rules", () => {
   it("items with no project or space go to Unsorted at the bottom", () => {
     const rows = lines(config({ thenBy: "none" }), { computers: [{ ...MAIN, terminals: [...MAIN.terminals, { id: "main:t8", title: "loose", status: "working", updatedAt: ago(1) }] }], now: NOW });
     // The Idle zone is retired, so Unsorted ends the list and also holds the old idle scratch terminal.
-    expect(rows.slice(-3)).toEqual(["group Unsorted", "  terminal scratch", "  terminal loose"]);
+    expect(rows.slice(-3)).toEqual(["group Unsorted", "  terminal loose", "  terminal scratch"]);
   });
 
   it("two checkouts of a project on one computer get a worktree sub-group", () => {
@@ -366,29 +389,30 @@ describe("many chats", () => {
     Array.from({ length: n }, (_, i) => ({ id: `${prefix}${i}`, title: `${prefix}${i}`, status, projectId: "factory", updatedAt: ago(minutes + i) }));
   const sources = (list: SidebarChatSource[]): SidebarSources => ({ computers: [{ ...MAIN, terminals: [] }], chats: list, now: NOW });
 
-  it("Idle/Done preview 6 per shelf, then Show more in place, then 'N chats · Show all' for the scope", () => {
+  it("Quiet chats preview six per group and keep Show more above Older", () => {
     const list = [...chats(9, "done", 10), ...chats(2, "working", 1, "w"), ...chats(1, "done", 8 * DAY, "old")];
     const rows = lines(config(), sources(list));
     expect(rows).toEqual([
       "zone Live", "group factory",
-      "  shelf Working 2", "    chat w0", "    chat w1",
-      "  shelf Done 9", "    chat c0", "    chat c1", "    chat c2", "    chat c3", "    chat c4", "    chat c5", "    more +3",
+      "  chat w0", "  chat w1",
+      "  chat c0", "  chat c1", "  chat c2", "  chat c3", "  chat c4", "  chat c5", "  more +3",
+      "  group Older · 1 (collapsed)",
     ]);
     const more = rowsOf(config(), sources(list)).find((row) => row.type === "more")!;
-    expect(more.key).toBe("more:g:space:proj:factory|done");
+    expect(more.key).toBe("more:g:space:proj:factory");
     const open = rowsOf(config(), sources(list), { collapsed: { [more.key]: true } });
-    expect(open.map(describeRow).slice(-5)).toEqual(["    chat c6", "    chat c7", "    chat c8", "    more less", "    show-all 12"]);
-    expect(open.at(-1)).toMatchObject({ type: "show-all", scope: { scopeKind: "space", scopeId: "proj:factory" } });
+    expect(open.map(describeRow).slice(-6)).toEqual(["  chat c6", "  chat c7", "  chat c8", "  more less", "  show-all 12", "  group Older · 1 (collapsed)"]);
+    expect(open.find((row) => row.type === "show-all")).toMatchObject({ type: "show-all", scope: { scopeKind: "space", scopeId: "proj:factory" } });
   });
 
-  it("Idle/Done chats older than 7 days leave the sidebar; needs-you, running and pinned chats always show", () => {
+  it("older quiet chats collapse while running and pinned chats stay visible", () => {
     const list = [
       { id: "old", title: "old done", status: "done" as const, updatedAt: ago(8 * DAY) },
       { id: "oldrun", title: "old running", status: "working" as const, updatedAt: ago(8 * DAY) },
       { id: "oldpin", title: "old pinned", status: "done" as const, updatedAt: ago(30 * DAY) },
     ];
     const rows = lines(config({ pins: [{ kind: "terminal", id: "chat:oldpin" }], thenBy: "none" }), { computers: [{ ...MAIN, terminals: [] }], chats: list, now: NOW });
-    expect(rows).toEqual(["zone Pinned", "  chat old pinned", "zone Live", "group Unsorted", "  chat old running"]);
+    expect(rows).toEqual(["zone Pinned", "  chat old pinned", "zone Live", "group Unsorted", "  chat old running", "  group Older · 1 (collapsed)"]);
   });
 });
 
