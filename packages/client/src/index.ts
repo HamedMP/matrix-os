@@ -39,6 +39,9 @@ export {
   createStudioSourceControlGateway, StudioSourceControlGatewayError,
   type StudioSourceControlGateway, type StudioSourceControlProject,
 } from "./studio/source-control-gateway.js";
+export {
+  createGatewayFolderBrowser, type GatewayFolderBrowser, type GatewayFolderBrowserRequest, type GatewayFolderOpenResult,
+} from "./studio/folder-browser-gateway.js";
 export { teamSharingPaths } from "./collaboration/team-sharing.js";
 export { createTeamTerminalRequests, readTeamShareOrganization, type TeamShareOrganizationDirectory } from "./collaboration/team-terminal.js";
 export {
