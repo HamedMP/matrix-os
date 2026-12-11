@@ -63,6 +63,12 @@ interface OwnerSpace {
   placement?: { kind: "all" } | { kind: "computer"; computer: SpaceComputerIdentity };
 }
 
+interface UnsortedSpace {
+  scope: Extract<StudioSidebarV1Scope, { kind: "space" }>;
+  tabIds: ReadonlySet<string>;
+  knownUserSpaces: ReadonlyMap<string, unknown>;
+}
+
 type StudioSidebarV1Sources = SidebarSources & {
   ownerSpaces?: { spaces: readonly OwnerSpace[]; computers?: Readonly<Record<string, SpaceComputerIdentity>> };
 };
@@ -138,12 +144,24 @@ function includesChat(scope: StudioSidebarV1Scope, chat: Extract<Item, { kind: "
     && (!scope.computerId || computerId === scope.computerId) && chat.projectId === scope.id;
 }
 
-function scopedItems(ctx: Ctx, items: readonly Item[], scope: StudioSidebarV1Scope, computers: ReadonlyMap<string, SidebarComputerSource>, agentsOnly = false): Item[] {
+function nodeInUnsorted(space: UnsortedSpace, node: ForestItem): boolean {
+  const id = node.terminal?.id ?? node.anchor?.id;
+  return node.computerId === space.scope.computerId && !!id && space.tabIds.has(id)
+    && !spaceMemberships(node).some((spaceId) => space.knownUserSpaces.has(spaceId));
+}
+
+function chatInUnsorted(space: UnsortedSpace, chat: Extract<Item, { kind: "chat" }>["chat"]): boolean {
+  return chatComputerId(chat) === space.scope.computerId && !chatSpaceMemberships(chat).some((spaceId) => space.knownUserSpaces.has(spaceId));
+}
+
+function scopedItems(ctx: Ctx, items: readonly Item[], scope: StudioSidebarV1Scope, computers: ReadonlyMap<string, SidebarComputerSource>,
+  { agentsOnly = false, unsorted }: { agentsOnly?: boolean; unsorted?: UnsortedSpace } = {},
+): Item[] {
   const walk = (node: ForestItem): Item[] => {
     const computer = computers.get(node.computerId);
     // Keep a child with its own match reachable even if its parent is outside this scope.
     const children = node.children.flatMap(walk);
-    if (!computer || !includesNode(scope, node)) return children;
+    if (!computer || !(unsorted ? nodeInUnsorted(unsorted, node) : includesNode(scope, node))) return children;
     const agent = identifyAgent(node.terminal?.foregroundAgent);
     if (agentsOnly && (node.kind === "split" || !agent)) return children;
     const projected: ForestItem = { ...node, children: children.flatMap((item) => item.kind === "node" ? [item.node] : []),
@@ -152,10 +170,14 @@ function scopedItems(ctx: Ctx, items: readonly Item[], scope: StudioSidebarV1Sco
     const item: Item = { kind: "node", key: node.key, computer, node: projected, status: node.status, title: node.title, updatedAt: node.updatedAt };
     return isHiddenFromSidebar(ctx, item) ? children : [item];
   };
-  return items.flatMap((item) => item.kind === "node" ? walk(item.node) : includesChat(scope, item.chat) && !isStaleChat(ctx, item) && !isHiddenFromSidebar(ctx, item) ? [item] : []);
+  return items.flatMap((item) => {
+    if (item.kind === "node") return walk(item.node);
+    const matches = unsorted ? chatInUnsorted(unsorted, item.chat) : includesChat(scope, item.chat);
+    return matches && !isStaleChat(ctx, item) && !isHiddenFromSidebar(ctx, item) ? [item] : [];
+  });
 }
 
-function scopeCounts(items: readonly Item[]): ReadonlyMap<string, number> {
+function scopeCounts(items: readonly Item[], unsortedByComputer: ReadonlyMap<string, UnsortedSpace>): ReadonlyMap<string, number> {
   const counts = new Map<string, number>();
   const add = (scope: StudioSidebarV1Scope) => {
     const key = studioSidebarV1ScopeKey(scope);
@@ -173,12 +195,17 @@ function scopeCounts(items: readonly Item[]): ReadonlyMap<string, number> {
     for (const id of spaceMemberships(node)) add({ kind: "space", id: `user:${id}` });
     const native = nativeHerdrSpace(node);
     if (native) add({ kind: "space", id: native.id });
+    const unsorted = unsortedByComputer.get(node.computerId);
+    if (unsorted && nodeInUnsorted(unsorted, node)) add(unsorted.scope);
   });
   for (const item of items) {
     if (item.kind !== "chat") continue;
     const chat = item.chat;
-    makeScopes(chatComputerId(chat), chat.projectId);
+    const computerId = chatComputerId(chat);
+    makeScopes(computerId, chat.projectId);
     for (const id of chatSpaceMemberships(chat)) add({ kind: "space", id: `user:${id}` });
+    const unsorted = computerId && unsortedByComputer.get(computerId);
+    if (unsorted && chatInUnsorted(unsorted, chat)) add(unsorted.scope);
   }
   return counts;
 }
@@ -225,6 +252,7 @@ export function buildStudioSidebarV1(
   const representedOwners = new Set<string>();
   const all = occurrence({ scope: STUDIO_SIDEBAR_ALL, label: "All" }, "computers");
   const projectRows: StudioSidebarV1ScopeRow[] = [];
+  const unsortedByComputer = new Map<string, UnsortedSpace>();
   const computerRows = sources.computers.map((computer) => {
     const row = occurrence({ scope: { kind: "computer", id: computer.id }, label: computer.label, computer }, "computers");
     const projects = computer.projects.map((project) => ({
@@ -260,8 +288,16 @@ export function buildStudioSidebarV1(
     const nativeSpaces = [...nativeNames].map(([id, label]) => occurrence({
       scope: { kind: "space", id, computerId: computer.id }, label, color: spaceColor(id), ...tabProps(tabGroups.native.get(id)?.tabs),
     }, row.key));
-    row.tabs = [...tabGroups.loose.values()];
-    row.children = [...userSpaces, ...nativeSpaces, ...projects.map((project) => occurrence(project, row.key))];
+    row.children = [...userSpaces, ...nativeSpaces];
+    const unsortedScope = { kind: "space", id: `unsorted:${computer.id}`, computerId: computer.id } as const;
+    if (tabGroups.loose.size || (selection.kind === "space" && selection.id === unsortedScope.id)) {
+      const { tabs, status } = tabProps(tabGroups.loose);
+      unsortedByComputer.set(computer.id, {
+        scope: unsortedScope, knownUserSpaces,
+        tabIds: new Set(tabs.flatMap((tab) => tab.rows.map((pane) => pane.session.id))),
+      });
+      row.children.push(occurrence({ scope: unsortedScope, label: "Unsorted", tabs, status }, row.key));
+    }
     return row;
   });
 
@@ -289,7 +325,7 @@ export function buildStudioSidebarV1(
   const ownerIds = new Set(ownerSpaces.map(({ row }) => row.scope.id));
   const ownerRows = ownerSpaces.map(({ row }) => row);
   const unplaced = ownerSpaces.filter(({ empty }) => empty).map(({ row }) => occurrence(row, "computers"));
-  const scopes = [all, ...unplaced, ...computerRows, ...computerRows.flatMap((row) => row.children ?? [])];
+  const scopes = [all, ...unplaced, ...computerRows, ...computerRows.flatMap((row) => row.children ?? []), ...projectRows];
   const pinnedRows = ownerSpaces.filter(({ pinned }) => pinned).map(({ row }) => row);
   const pinnedKeys = new Set(pinnedRows.map(({ scope }) => studioSidebarV1ScopeKey(scope)));
   for (const pin of sidebarPinnedScopes(config)) {
@@ -305,21 +341,23 @@ export function buildStudioSidebarV1(
     const scope = row.scope.kind === "space" && row.scope.id.startsWith("user:") ? { kind: "space" as const, id: row.scope.id } : row.scope;
     pinnedRows.push(occurrence({ scope, label: row.label, color: row.color, computer: row.computer }, "pinned"));
   }
-  const counts = scopeCounts(scopedItems(ctx, [...nodes, ...chats], STUDIO_SIDEBAR_ALL, computers));
-  for (const row of [...scopes, ...pinnedRows, ...projectRows]) {
+  const counts = scopeCounts(scopedItems(ctx, [...nodes, ...chats], STUDIO_SIDEBAR_ALL, computers), unsortedByComputer);
+  for (const row of [...scopes, ...pinnedRows]) {
     const key = studioSidebarV1ScopeKey(row.scope);
     row.pinned = pinnedKeys.has(key);
     row.count = counts.get(key) ?? 0;
   }
   const selectedKey = studioSidebarV1ScopeKey(selection);
   const label = selection.kind === "all" ? "Everything" : [...ownerRows, ...scopes].find(({ scope }) => studioSidebarV1ScopeKey(scope) === selectedKey)?.label ?? selection.id;
-  const items = scopedItems(ctx, [...nodes, ...chats], selection, computers, true).flatMap((item) => filterItem(ctx, item) ?? []);
+  const candidateUnsorted = selection.kind === "space" && selection.computerId ? unsortedByComputer.get(selection.computerId) : undefined;
+  const unsorted = candidateUnsorted?.scope.id === selection.id ? candidateUnsorted : undefined;
+  const items = scopedItems(ctx, [...nodes, ...chats], selection, computers, { agentsOnly: true, unsorted }).flatMap((item) => filterItem(ctx, item) ?? []);
   const b = builder(state.cap ?? SIDEBAR_ROW_CAP);
   const displayedComputers = new Set<string>();
   items.forEach((item) => itemComputers(item, displayedComputers));
   pushList(ctx, b, items, 0, selectedKey, { chips: displayedComputers.size > 1 });
   const terminals = builder(state.cap ?? SIDEBAR_ROW_CAP);
-  const terminalItems = scopedItems(ctx, nodes, selection, computers).flatMap((item) => filterItem(ctx, item) ?? []);
+  const terminalItems = scopedItems(ctx, nodes, selection, computers, { unsorted }).flatMap((item) => filterItem(ctx, item) ?? []);
   pushList(ctx, terminals, terminalItems, 0, selectedKey, { chips: false });
   let count = items.filter((item) => item.kind === "chat").length;
   visit(items, (node) => { if (node.kind !== "split") count += 1; });

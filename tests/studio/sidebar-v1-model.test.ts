@@ -114,6 +114,7 @@ it("keeps exact terminal tabs under their verified Space and rolls up the most u
       { id: index ? "ci/t2" : "t2", title: "Home", status: "needs-you" as const, workspaceTab: second },
       { id: index ? "ci/t4" : "t4", title: "Home", status: "idle" as const, workspaceTab: second },
       { id: index ? "ci/t3" : "t3", title: "Unassigned shell", status: "idle" as const },
+      { id: index ? "ci/t5" : "t5", title: "Unassigned agent", status: "working" as const, foregroundAgent: "codex" },
     ],
   }));
   const model = buildStudioSidebarV1(DEFAULT_SIDEBAR_CONFIG, { computers, now: 0 }, STUDIO_SIDEBAR_ALL);
@@ -132,7 +133,21 @@ it("keeps exact terminal tabs under their verified Space and rolls up the most u
     { label: "Release build", rows: [{ computerId: B, session: { id: "ci/t1" } }] },
     { label: "Release watch", rows: [{ computerId: B, session: { id: "ci/t2" } }, { computerId: B, session: { id: "ci/t4" } }] },
   ]);
-  expect(ssh.tabs).toMatchObject([{ label: "Unassigned shell", rows: [{ session: { id: "ci/t3" } }] }]);
+  expect(local.tabs).toBeUndefined();
+  expect(ssh.tabs).toBeUndefined();
+  expect(ssh.children?.every(({ scope }) => scope.kind === "space")).toBe(true);
+  const sshUnsorted = ssh.children!.find(({ label }) => label === "Unsorted")!;
+  const localUnsorted = local.children!.find(({ label }) => label === "Unsorted")!;
+  expect(studioSidebarV1ScopeKey(sshUnsorted.scope)).not.toBe(studioSidebarV1ScopeKey(localUnsorted.scope));
+  expect(sshUnsorted.tabs).toMatchObject([
+    { label: "Unassigned shell", rows: [{ computerId: B, session: { id: "ci/t3" } }] },
+    { label: "Unassigned agent", rows: [{ computerId: B, session: { id: "ci/t5" } }] },
+  ]);
+  const selected = buildStudioSidebarV1(DEFAULT_SIDEBAR_CONFIG, { computers, now: 0 }, sshUnsorted.scope);
+  expect(selected).toMatchObject({ label: "Unsorted", count: 1, rows: [
+    { type: "session", computerId: B, session: { id: "ci/t5" } },
+  ] });
+  expect(selected.terminalRows.map((row) => row.type === "session" ? row.session.id : row.key)).toEqual(["ci/t5", "ci/t3"]);
 });
 
 it("rolls up a member Chat on its exact computer and in the pinned owner Space", () => {

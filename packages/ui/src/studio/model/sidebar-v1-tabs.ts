@@ -41,16 +41,16 @@ export function sidebarV1Tabs(computer: SidebarComputerSource, userSpaceIds: Rea
     const ownAddress = terminal.id.split("/").at(-1);
     const named = (value?: string | null) => {
       const label = terminalDisplayLabel(value);
-      return label === terminal.id || label === ownAddress ? undefined : label;
+      return label === terminal.id || label === ownAddress || label?.toLowerCase() === "unnamed terminal" ? undefined : label;
     };
+    const listedTitle = named(terminal.title);
     const label = terminalDisplayName({
       tabName: named(typedName === undefined ? terminal.herdrTab : typedName),
-      agentSessionTitle: named(terminal.agentSessionTitle),
-      cwd: (terminal.currentFolder ?? terminal.cwd) || undefined,
-      paneId: named(terminal.title) ?? "Unnamed terminal",
-    });
+      cwd: terminal.currentFolder ?? terminal.cwd,
+      paneId: "",
+    }) || named(terminal.agentSessionTitle) || (listedTitle?.toLowerCase() === "home" ? "" : listedTitle) || "";
     const row = forestRow({ kind: "terminal", key: sidebarTerminalKey(computer.id, terminal.id), computerId: computer.id,
-      title: label, status: terminal.status, terminal: { ...terminal, title: label }, children: [],
+      title: label || terminal.id, status: terminal.status, terminal: { ...terminal, title: label || terminal.id }, children: [],
     }, 0, {}, { looseProjectId: LOOSE_PROJECT_ID, projects });
     const add = (tabs: Map<string, StudioSidebarV1Tab>) => {
       const current = tabs.get(key);

@@ -12,28 +12,49 @@ import { StudioSidebar } from "../../packages/ui/src/studio/shell/StudioSidebar"
 
 afterEach(cleanup);
 
-it("keeps computers collapsed initially and exact native addresses in tooltips", () => {
-  const computer = { id: "local", label: "Mac", kind: "local", connection: "connected", projects: [], terminals: [
+it("keeps direct computer children as Spaces, with Projects and exact terminal actions in their own locations", () => {
+  const computer = { id: "local", label: "Mac", kind: "local", connection: "connected", projects: [{ id: "release", name: "Release project" }], terminals: [
     { id: "t1j0", title: "t1j0", status: "idle" },
     { id: "t1j1", title: "t1j1", agentSessionTitle: "Release planning", status: "working" },
-    { id: "t1j2", title: "t1j2", cwd: "/Users/fixture/matrix-os", status: "idle" },
+    { id: "t1j2", title: "t1j2", cwd: "/Users/fixture/matrix-os", agentSessionTitle: "Prompt fragment", status: "idle" },
+    { id: "t1j3", title: "Home", cwd: "/Users/fixture/matrix-os", status: "idle", workspaceTab: {
+      workspaceId: "build", workspaceName: "Build", tabId: "test", tabName: "Unit tests",
+    } },
+    { id: "t1j4", title: "Home", status: "idle" },
   ] } as const;
   const model = buildStudioSidebarV1(DEFAULT_SIDEBAR_CONFIG, { computers: [computer], now: 0 }, STUDIO_SIDEBAR_ALL);
   const open = vi.fn();
-  render(<StudioSidebar computers={[computer]} rows={model.rows} signedIn selection="all" onSelect={vi.fn()} onOpen={open}
+  const addProject = vi.fn();
+  render(<StudioSidebar computers={[computer]} rows={model.rows} signedIn selection="all" onSelect={vi.fn()} onOpen={open} onAddProject={addProject}
     search="" onSearch={vi.fn()} onToggle={vi.fn()} split={0.5} v1={{ model, selection: STUDIO_SIDEBAR_ALL, onSelect: vi.fn() }} />);
 
-  const upper = within(screen.getByRole("region", { name: "Sidebar scopes" }));
-  expect(upper.getByRole("button", { name: "Mac" })).toHaveAttribute("aria-expanded", "false");
-  expect(upper.queryByRole("button", { name: "Unnamed terminal" })).toBeNull();
-  fireEvent.click(upper.getByRole("button", { name: "Expand Mac" }));
-  expect(upper.queryByText(/^t1j[012]$/)).toBeNull();
-  const unnamed = upper.getByRole("button", { name: "Unnamed terminal" });
+  const computers = within(screen.getByRole("region", { name: "Computers" }));
+  const projects = within(screen.getByRole("region", { name: "Projects" }));
+  expect(computers.getByRole("button", { name: "Mac" })).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(computers.getByRole("button", { name: "Expand Mac" }));
+  expect(computers.getByRole("button", { name: "Build", exact: true })).toBeVisible();
+  expect(computers.getByRole("button", { name: "Unsorted", exact: true })).toBeVisible();
+  expect(computers.queryByRole("button", { name: "Release project", exact: true })).toBeNull();
+  expect(projects.getByRole("button", { name: "Release project", exact: true })).toBeVisible();
+  expect(computers.queryByRole("button", { name: "matrix-os", exact: true })).toBeNull();
+
+  fireEvent.click(computers.getByRole("button", { name: "Expand Unsorted" }));
+  expect(computers.queryByText(/^(?:t1j[0-4]|Unnamed terminal|Home)$/)).toBeNull();
+  expect(computers.queryByRole("button", { name: "Prompt fragment" })).toBeNull();
+  const unnamed = computers.getByRole("button", { name: "Open terminal t1j0" });
   expect(unnamed).toHaveAttribute("title", "t1j0");
-  expect(upper.getByRole("button", { name: "Release planning" })).toHaveAttribute("title", "t1j1");
-  expect(upper.getByRole("button", { name: "matrix-os" })).toHaveAttribute("title", "t1j2");
+  expect(computers.getByRole("button", { name: "Open terminal t1j4" })).toHaveAttribute("title", "t1j4");
+  expect(computers.getByRole("button", { name: "Release planning" })).toHaveAttribute("title", "t1j1");
+  expect(computers.getByRole("button", { name: "matrix-os" })).toHaveAttribute("title", "t1j2");
+  fireEvent.click(computers.getByRole("button", { name: "Expand Build" }));
+  expect(computers.getByRole("button", { name: "Unit tests" })).toHaveAttribute("title", "t1j3");
   fireEvent.click(unnamed);
   expect(open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ session: expect.objectContaining({ id: "t1j0" }) }));
+
+  fireEvent.click(projects.getByRole("button", { name: "Projects", exact: true }));
+  expect(projects.queryByRole("button", { name: "Release project", exact: true })).toBeNull();
+  fireEvent.click(projects.getByRole("button", { name: "Open folder…" }));
+  expect(addProject).toHaveBeenCalledOnce();
 });
 
 it("discloses a Space's named tab and opens its exact terminal without changing the scope", () => {
