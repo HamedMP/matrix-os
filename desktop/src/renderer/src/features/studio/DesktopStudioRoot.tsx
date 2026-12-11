@@ -46,7 +46,7 @@ import { useStudioTerminalKeys } from "./use-studio-terminal-keys";
 import { openStudioTerminalBeside, registerTerminalRowMenu, setTerminalRowMenuComputer, setTerminalRowMenuPresence } from "./terminal-row-menu";
 import { useDesktopPaletteNewTerminalKey, useDesktopStudioPaletteFiles } from "../../lib/studio-palette-files";
 import { useDesktopStudioChats } from "./desktop-studio-chats";
-import { bindNativeSpaceLaunch, useDesktopStudioSpaces } from "./use-desktop-studio-spaces";
+import { bindDesktopLocalSpaceLink, bindNativeSpaceLaunch, useDesktopStudioSpaces } from "./use-desktop-studio-spaces";
 import { presenceBadge, presenceStale, terminalPresence } from "./terminal-presence";
 import { useDesktopAgentsInbox, useDesktopHostedSidebar, useDesktopSidebarAgents, useDesktopSidebarHerdr, useDesktopSidebarSplits } from "./use-desktop-sidebar-sources";
 import { EMPTY_TERMINAL_EVENTS_STATE, mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
@@ -606,14 +606,22 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const scopeHost = useMemo<StudioScopePageHost>(() => ({
     // ui-review P2: until the first session list answer, a missing space/computer is "loading", not "gone".
     ready: sessionsLoaded,
-    ownerSpaceListReady: spacesSnapshot.status !== "loading",
+    ownerSpaceList: spacesSnapshot.status !== "signed-out" ? {
+      status: spacesSnapshot.status,
+      retry() {
+        void spacesController.refresh().catch((error: unknown) => {
+          console.warn("[studio-spaces] retry failed", error instanceof Error ? error.name : "UnknownError");
+        });
+      },
+    } : undefined,
+    ownerSpacesController: spacesAuthorityKey ? spacesController : undefined,
     sources: placedSources, config: { ...sidebarConfig, thenBy: sidebarThenBy }, onOpen: openRow, attention, notify: attentionNotify,
     wrapRow: (row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn} folderFor={rowFolderFor}>{element}</RegistryRowMenu>,
     canOpenFolder: ({ computerId: id }) => id === STUDIO_LOCAL_COMPUTER_ID || id === computerId,
-    openFolder: ({ computerId: id, path }) => {
+    openFolder: ({ computerId: id, path }, space) => {
       if (id === STUDIO_LOCAL_COMPUTER_ID && path.startsWith("/")) {
-        const authority = spacesController.captureAuthority();
-        if (authority) openDesktopLinkedLocalFolder(path, () => spacesController.captureAuthority() === authority);
+        const current = bindDesktopLocalSpaceLink(spacesController, space, path, deviceId);
+        if (current) openDesktopLinkedLocalFolder(path, current);
       } else if (id === computerId || id === STUDIO_LOCAL_COMPUTER_ID) openFolderTab({ computerId: id, path });
     },
     openScope,
@@ -624,21 +632,21 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     // New terminal reaches This computer, SSH machines and the current Matrix computer (others say to open them first).
     canStartTerminal: (id, folder) => id === computerId || (folder === undefined
       ? id === STUDIO_LOCAL_COMPUTER_ID || id.startsWith("ssh:") : id === STUDIO_LOCAL_COMPUTER_ID && nativeFolderLaunchReady),
-    newTerminal: ({ computerId: id, folder }) => {
+    newTerminal: ({ computerId: id, folder }, space) => {
       if (folder === undefined) { void openNewStudioTerminal(id); return; }
       if (id === computerId) { void folderHost.openTerminal?.(id, folder); return; }
       if (id === STUDIO_LOCAL_COMPUTER_ID && nativeFolderLaunchReady) {
-        const authority = spacesController.captureAuthority();
-        if (!authority) return;
-        void resolveDesktopLinkedFolder(folder, () => spacesController.captureAuthority() === authority, (path, current) => {
+        const isScopeCurrent = bindDesktopLocalSpaceLink(spacesController, space, folder, deviceId);
+        if (!isScopeCurrent) return;
+        void resolveDesktopLinkedFolder(folder, isScopeCurrent, (path, current) => {
           let foreground = false;
-          void openLocalTerminalTab(undefined, { folder: path, background: () => !(foreground = current()) }).then((opened) => {
+          void openLocalTerminalTab(undefined, { folder: path, canStart: current, background: () => !(foreground = current()) }).then((opened) => {
             if (opened && foreground) showActiveTab();
           });
         });
       }
     },
-  }), [sessionsLoaded, spacesSnapshot.status, spacesController, nativeFolderLaunchReady, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, isFlagOn, rowFolderFor, shareFolder, openScope, computerId, folderHost, inboxHost, createActionsForSpace]);
+  }), [sessionsLoaded, spacesSnapshot.status, spacesAuthorityKey, spacesController, deviceId, nativeFolderLaunchReady, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, isFlagOn, rowFolderFor, shareFolder, openScope, computerId, folderHost, inboxHost, createActionsForSpace]);
   const openInline = (placeComputerId: string, initialMode: InlineCreateModeId) => setInlineCreate({ place: { computerId: placeComputerId, parentFolder: "" }, initialMode });
   // Figma L7.1 New… menu on the tab-strip +. No "Choose a folder…": Electron has no host folder picker for it yet.
   // 25.1 (fid-harness 859b2bb41e): New terminal opens the agent chooser in place on This computer and the connected

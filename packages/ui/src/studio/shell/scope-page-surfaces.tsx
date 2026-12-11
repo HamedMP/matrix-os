@@ -1,5 +1,5 @@
 import { useContext, useMemo, useState } from "react";
-import { SectionLoading } from "../../studio-section/SectionStates.js";
+import { SectionError, SectionLoading } from "../../studio-section/SectionStates.js";
 import { isHomeRelativeFolderPath } from "@matrix-os/contracts/studio";
 import { Layers, Monitor } from "lucide-react";
 import { DEFAULT_SIDEBAR_CONFIG, type SidebarModelConfig } from "../model/sidebar-config.js";
@@ -40,7 +40,11 @@ export function StudioSpacePageSurface({ tabRef, active = true }: Partial<TabSur
   const model = useMemo(() => (sources && token ? buildSpacePageModel(config, sources, token, { collapsed }) : null), [config, sources, token, collapsed]);
   const { panel, ...rowActions } = useScopePageRowActions(host);
   if (!host || !token) return <EmptyState icon={Layers} title="Open this space in Studio" description="Space pages show in Studio, beside the sidebar that groups your work by space." />;
-  if (!model && (host.ready === false || host.ownerSpaceListReady === false)) return <SectionLoading slow label="Loading space" />;
+  if (!model) {
+    const ownerList = /^user[:-]/.test(token) ? host.ownerSpaceList : undefined;
+    if (ownerList?.status === "unavailable") return <SectionError title="Couldn't load space" onRetry={ownerList.retry} />;
+    if (host.ready === false || ownerList?.status === "loading") return <SectionLoading slow label="Loading space" />;
+  }
   const { newTerminal, openFolder, shareFolder } = host;
   const folder = model?.linkedProject?.folder;
   const persisted = model && sources?.ownerSpaces?.spaces.find(({ id }) => model.id === `user:${id}`);
@@ -53,9 +57,9 @@ export function StudioSpacePageSurface({ tabRef, active = true }: Partial<TabSur
   return (
     <>
       <StudioSpacePage key={createScope} model={model} settingsControls={settingsControls} createActions={createActions} onOpen={host.onOpen} wrapRow={host.wrapRow} onAttention={onAttention} onShowMore={toggle} {...rowActions}
-        {...(canOpen ? { onOpenFolder: openFolder } : {})}
+        {...(canOpen ? { onOpenFolder: (target) => openFolder(target, persisted || undefined) } : {})}
         {...(shareFolder && folder && isHomeRelativeFolderPath(folder.path) ? { onShareFolder: shareFolder } : {})}
-        {...(canStart ? { onNewTerminal: () => newTerminal({ computerId: folder.computerId, folder: folder.path }) } : {})} />
+        {...(canStart ? { onNewTerminal: () => newTerminal({ computerId: folder.computerId, folder: folder.path }, persisted || undefined) } : {})} />
       {panel}
     </>
   );

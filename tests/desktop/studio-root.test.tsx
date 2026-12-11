@@ -1382,7 +1382,10 @@ describe("Electron Studio root", () => {
     } finally { view.unmount(); useConnection.setState(previous); }
   });
 
-  it.each([null, "fixture-ci"])("restores the owner Space and exposes only verified folder actions (%s)", async (sshHost) => {
+  it.each(["local", "ssh", "relinked", "unavailable"] as const)("restores the owner Space with current folder actions (%s)", async (scenario) => {
+    const sshHost = scenario === "ssh" ? "fixture-ci" : null;
+    const { toast } = await import("sonner");
+    const messages = vi.spyOn(toast, "error");
     const { useConnection } = await import("@desktop/renderer/src/stores/connection");
     const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
     const { registerStudioBuiltins, studioScopeToken } = await import("@matrix-os/ui/studio");
@@ -1398,7 +1401,17 @@ describe("Electron Studio root", () => {
     const linked = { id, name: "My persisted project space", revision: 1, color: null, placement: { kind: "all" },
       linkedProject: { folder: { computer, path } }, pinned: true, source: { kind: "created" }, updatedAt: new Date().toISOString() };
     let reply!: (result: unknown) => void;
-    const post = vi.fn(() => new Promise<unknown>((resolve) => { reply = resolve; }));
+    let reject!: (error: Error) => void;
+    let settleFolder: ((result: { path: string }) => void) | undefined;
+    let holdFolder = false;
+    let nextList = linked;
+    let lists = 0;
+    let failLaunch = scenario === "relinked";
+    const post = vi.fn(async (request: string) => {
+      if (request !== "/api/v1/studio.spaces.list") return {};
+      if (++lists > 1) return { ok: true, result: { spaces: [nextList] } };
+      return new Promise<unknown>((resolve, refused) => { reply = resolve; reject = refused; });
+    });
     const forSession = vi.fn(() => ({ post }));
     const api = { baseUrl: "https://platform.example", get: vi.fn(async () => ({})), post: vi.fn(async () => ({})),
       forRuntime: () => ({ get: vi.fn(async () => ({})), post: vi.fn(async () => ({})) }), forSession };
@@ -1408,8 +1421,11 @@ describe("Electron Studio root", () => {
       if (method === "local-terminal:machines") return { status: "ready", machines: [
         { name: "fixture-ci", target: "operator@fixture.invalid", state: "connected", temporary: false },
       ] } as never;
-      if (method === "deeplink:resolve-open-folder") return { path: "work/linked-repo" } as never;
-      if (method === "local-terminal:create") return { status: "ready", id: "t8" } as never;
+      if (method === "deeplink:resolve-open-folder") {
+        if (holdFolder) return await new Promise((resolve) => { settleFolder = resolve; });
+        return { path: nextList.linkedProject.folder.path.replace("/home/desktop/", "") } as never;
+      }
+      if (method === "local-terminal:create") return (failLaunch ? { status: "unavailable" } : { status: "ready", id: "t8" }) as never;
       return { value: null } as never;
     });
     const invokeCount = vi.mocked(invoke).mock.calls.length;
@@ -1423,9 +1439,40 @@ describe("Electron Studio root", () => {
       await waitFor(() => expect(post).toHaveBeenCalledOnce());
       expect(screen.queryByText("This space is gone")).toBeNull();
       expect(screen.getByRole("status", { name: "Loading space" })).toBeVisible();
-      await act(async () => reply({ ok: true, result: { spaces: [linked] } }));
+      if (scenario === "unavailable") {
+        await act(async () => reject(new Error("unavailable")));
+        expect(screen.queryByText("This space is gone")).toBeNull();
+        expect(await screen.findByRole("heading", { name: "Couldn't load space" })).toBeVisible();
+        fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      } else {
+        await act(async () => reply({ ok: true, result: { spaces: [linked] } }));
+      }
       const page = await screen.findByRole("heading", { name: linked.name });
       const scopePage = within(page.closest(".st-scope-page")! as HTMLElement);
+      if (scenario === "unavailable") return;
+      if (scenario === "relinked") {
+        fireEvent.click(scopePage.getByRole("button", { name: "New terminal" }));
+        await waitFor(() => expect(messages).toHaveBeenCalledWith(expect.stringContaining("Couldn't start"), expect.anything()));
+        const last = messages.mock.lastCall?.[1]?.action;
+        expect(last && typeof last === "object" && "onClick" in last).toBe(true);
+        holdFolder = true;
+        fireEvent.click(scopePage.getByRole("button", { name: "Open project linked-repo" }));
+        await waitFor(() => expect(settleFolder).toBeDefined());
+        nextList = { ...linked, revision: 2, linkedProject: { folder: { computer, path: "/home/desktop/work/new-repo" } } };
+        await act(async () => window.dispatchEvent(new Event("focus")));
+        await screen.findByRole("button", { name: "Open project new-repo" });
+        await act(async () => { settleFolder?.({ path: "work/linked-repo" }); });
+        expect(useTabs.getState().tabs.some((tab) => tab.studioRef?.kind === "builtin" && tab.studioRef.params?.path === "work/linked-repo")).toBe(false);
+        const createsBeforeRetry = vi.mocked(invoke).mock.calls.filter(([method]) => method === "local-terminal:create").length;
+        if (last && typeof last === "object" && "onClick" in last) await act(async () => { last.onClick(new MouseEvent("click")); });
+        expect(vi.mocked(invoke).mock.calls.filter(([method]) => method === "local-terminal:create")).toHaveLength(createsBeforeRetry);
+        holdFolder = false;
+        failLaunch = false;
+        const currentPage = screen.getByRole("heading", { name: linked.name }).closest(".st-scope-page")!;
+        fireEvent.click(within(currentPage as HTMLElement).getByRole("button", { name: "New terminal" }));
+        await waitFor(() => expect(invoke).toHaveBeenCalledWith("local-terminal:create", { cols: 100, rows: 30, folder: "work/new-repo" }));
+        return;
+      }
       if (sshHost) {
         expect(scopePage.queryByRole("button", { name: "Open project linked-repo" })).toBeNull();
         expect(scopePage.queryByRole("button", { name: "New terminal" })).toBeNull();
@@ -1435,7 +1482,8 @@ describe("Electron Studio root", () => {
           && tab.studioRef.computerId === "local" && tab.studioRef.params?.path === "work/linked-repo")).toBe(true));
         expect(await screen.findByRole("heading", { level: 1, name: "linked-repo" })).toBeVisible();
         act(() => activateStudioTab(spaceTabId));
-        fireEvent.click(scopePage.getByRole("button", { name: "New terminal" }));
+        const restoredPage = await screen.findByRole("heading", { name: linked.name });
+        fireEvent.click(within(restoredPage.closest(".st-scope-page")! as HTMLElement).getByRole("button", { name: "New terminal" }));
         await waitFor(() => expect(useTabs.getState().tabs.some((tab) => tab.kind === "terminal" && tab.sessionName === "local:t8")).toBe(true));
         expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)?.sessionName).toBe("local:t8");
         expect(invoke).toHaveBeenCalledWith("deeplink:resolve-open-folder", { path });
@@ -1445,6 +1493,7 @@ describe("Electron Studio root", () => {
         method === "deeplink:resolve-open-folder" || method === "local-terminal:create")).toEqual([]);
     } finally {
       view.unmount(); unbind(); useConnection.setState(previous); useShellSessions.setState(previousSessions);
+      messages.mockRestore();
       vi.mocked(invoke).mockImplementation(async () => ({ value: null }) as never);
     }
   });

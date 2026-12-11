@@ -60,7 +60,8 @@ export async function openSingleTerminalTab(options: OpenTerminalOptions = {}): 
 const LOCAL_AGENT_TITLES: Record<LocalTerminalAgent, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode", pi: "Pi" };
 
 /** `agent` starts that coding agent instead of a shell (25.1 chooser); not with `machine`. */
-export async function openLocalTerminalTab(machine?: string, options: OpenTerminalOptions & { agent?: LocalTerminalAgent; folder?: string } = {}): Promise<boolean> {
+export async function openLocalTerminalTab(machine?: string, options: OpenTerminalOptions & { agent?: LocalTerminalAgent; folder?: string; canStart?: () => boolean } = {}): Promise<boolean> {
+  if (options.canStart?.() === false) return false;
   const agent = machine ? undefined : options.agent;
   const folder = machine ? undefined : options.folder;
   try {

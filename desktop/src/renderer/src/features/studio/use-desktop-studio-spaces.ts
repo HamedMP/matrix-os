@@ -1,7 +1,7 @@
 import type { SidebarSpaceItemFact } from "@matrix-os/ui/studio/model";
 import type { LocalTerminalFact } from "../../../../shared/local-terminals";
 import { useMemo, useState } from "react";
-import { createStudioSpacesController, useStudioSpaces } from "@matrix-os/ui/studio";
+import { createStudioSpacesController, useStudioSpaces, type StudioScopeSpaceIdentity, type StudioSpacesController } from "@matrix-os/ui/studio";
 import { createSessionMatrixClient } from "../../lib/matrix-client";
 import { useConnection } from "../../stores/connection";
 
@@ -34,4 +34,21 @@ export function bindNativeSpaceLaunch(
     const { cwd, repoKey } = fact.launch;
     return { ...record, launch: { item, folder: { computer: item.computer, path: cwd }, ...(repoKey ? { repoKey } : {}) } };
   });
+}
+
+
+/** A delayed native action belongs to the exact saved Space revision and folder. */
+export function bindDesktopLocalSpaceLink(
+  controller: StudioSpacesController, space: StudioScopeSpaceIdentity | undefined, absolute: string, deviceId: string | undefined,
+): (() => boolean) | null {
+  const authority = controller.captureAuthority();
+  if (!authority || !space || !deviceId) return null;
+  return () => {
+    const snapshot = controller.getSnapshot();
+    if (controller.captureAuthority() !== authority || snapshot.status !== "ready") return false;
+    const record = snapshot.spaces.find(({ id, revision }) => id === space.id && revision === space.revision);
+    const linked = record?.linkedProject?.folder;
+    return linked?.path === absolute && linked.computer.kind === "native"
+      && linked.computer.deviceId === deviceId && linked.computer.sshHost === null;
+  };
 }

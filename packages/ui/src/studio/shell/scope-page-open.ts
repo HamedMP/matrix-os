@@ -1,6 +1,6 @@
 import type { StudioSpacesController } from "./studio-spaces.js";
 import { createContext, type ReactNode } from "react";
-import { isHomeRelativeFolderPath, StudioComputerIdSchema, type StudioTabRef } from "@matrix-os/contracts/studio";
+import { isHomeRelativeFolderPath, StudioComputerIdSchema, type StudioSpace, type StudioTabRef } from "@matrix-os/contracts/studio";
 import { studioScopeToken } from "../model/scope-pages.js";
 import type { SidebarModelConfig } from "../model/sidebar-config.js";
 import type { SidebarRow, SidebarScope } from "../model/session-tree.js";
@@ -37,6 +37,8 @@ export const STUDIO_COMPUTER_PAGE_PATH = "__computer__";
 export const STUDIO_QUEUE_PAGE_PATH = "__queue__";
 
 /** What a host hands the scope pages: the sidebar's own (attention-placed) sources and its row actions. */
+export type StudioScopeSpaceIdentity = Pick<StudioSpace, "id" | "revision">;
+
 export interface StudioScopePageHost {
   ownerSpacesController?: StudioSpacesController;
   sources: SidebarSources;
@@ -45,7 +47,7 @@ export interface StudioScopePageHost {
    * state instead of "gone". Absent = ready.
    */
   ready?: boolean;
-  ownerSpaceListReady?: boolean;
+  ownerSpaceList?: { status: "loading" | "ready" | "unavailable"; retry: () => void };
   /** The owner's sidebar config (pins, idleShelfDays); defaults when absent. */
   config?: SidebarModelConfig;
   /** The host's sidebar row opener (settle-on-visit included). */
@@ -56,7 +58,7 @@ export interface StudioScopePageHost {
   attention?: StudioAttention | null;
   notify?: AttentionNotify;
   /** Opens a folder's page (fid-team's folder page); without it, no project Open buttons. */
-  openFolder?: (target: { computerId: string; path: string }) => void;
+  openFolder?: (target: { computerId: string; path: string }, space?: StudioScopeSpaceIdentity) => void;
   canOpenFolder?: (target: { computerId: string; path: string }) => boolean;
   /** ENG-767: Share… for a project's folder (`studioFolderShareOpener(isFlagOn)`); absent hides it. */
   shareFolder?: (target: { computerId: string; path: string }) => void;
@@ -64,7 +66,7 @@ export interface StudioScopePageHost {
    * Starts a terminal on a computer, in `folder` (home-relative) when given: the space page passes its linked project's
    * root, so the terminal joins the space by its repo rule. Without it, no New terminal button.
    */
-  newTerminal?: (target: { computerId: string; folder?: string }) => void;
+  newTerminal?: (target: { computerId: string; folder?: string }, space?: StudioScopeSpaceIdentity) => void;
   /** Which computers `newTerminal` can start on; all when absent. */
   canStartTerminal?: (computerId: string, folder?: string) => boolean;
   /** Inline actions authorized by the host for the exact space and current binding. */
