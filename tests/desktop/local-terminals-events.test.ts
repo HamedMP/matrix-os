@@ -365,14 +365,25 @@ describe("local terminal events", () => {
     expect(h.cores).toHaveLength(3);
   });
 
-  it("keeps foreground unavailable across reconnect until the same terminal reports a fresh process", async () => {
+  it.each(["t1", "ci/t1"])("keeps %s foreground unavailable until a fresh process is observed", async (address) => {
     const h = harness();
     h.events.start();
-    const address = "vps/t1";
     const labels = { "matrix.agent": "codex" };
     const core = h.cores[0]!;
     core.hello();
     core.snapshot([terminal(address, { labels, foreground: { name: "codex" } })]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest()[0]?.foreground).toEqual({ name: "codex", agent: "codex" });
+
+    core.event("foreground", address, { cwd: "/tmp" });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest()[0]).toMatchObject({ id: address, agent: "codex", foreground: null });
+
+    core.event("status", address, { status: { state: "working", app: "codex", title: "Checking tests" } }, 12);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest()[0]).toMatchObject({ agentSessionTitle: "Checking tests", foreground: null });
+
+    core.event("foreground", address, { name: "codex" }, 13);
     await vi.advanceTimersByTimeAsync(100);
     expect(h.latest()[0]?.foreground).toEqual({ name: "codex", agent: "codex" });
 
@@ -388,6 +399,19 @@ describe("local terminal events", () => {
     reconnected.event("foreground", address, { name: "bash" });
     await vi.advanceTimersByTimeAsync(100);
     expect(h.latest()[0]?.foreground).toEqual({ name: "bash" });
+
+    const processes = [
+      [{ name: "claude-code" }, "claude"],
+      [{ name: "node", argv: ["node", "/tools/codex.js"] }, "codex"],
+      [{ name: "agy" }, "antigravity"],
+      [{ name: "opencode" }, "opencode"],
+      [{ name: "node", argv: ["node", "/tools/pi.js"] }, "pi"],
+    ] as const;
+    for (const [index, [foreground, agent]] of processes.entries()) {
+      reconnected.event("foreground", address, foreground, 12 + index);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(LocalTerminalFactSchema.parse(h.latest()[0]).foreground).toEqual({ name: foreground.name, agent });
+    }
 
     reconnected.emit("close");
     await vi.advanceTimersByTimeAsync(1_000);
