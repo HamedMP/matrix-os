@@ -118,10 +118,20 @@ describe("local terminal events", () => {
     expect(remote()?.foreground).not.toHaveProperty("agent");
     expect(remote()).not.toHaveProperty("agentSessionTitle");
 
+    core.event("foreground", "vps/t1", { name: "codex" });
+    core.event("status", "vps/t1", { status: { state: "working", app: "codex", title: "Codex session" } });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(remote()).toMatchObject({ agent: "codex", program: "codex",
+      foreground: { name: "codex", agent: "codex" }, agentSessionTitle: "Codex session" });
+
     core.event("lost", "vps/t1", {});
     await vi.advanceTimersByTimeAsync(100);
-    expect(remote()).not.toHaveProperty("foreground");
+    expect(remote()?.foreground).toBeNull();
+    expect(remote()).not.toHaveProperty("agentSessionTitle");
     expect(remote()?.tab?.id).toBe("work-tab");
+    core.event("foreground", "vps/t1", { name: "bash" });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(remote()?.foreground).toEqual({ name: "bash" });
   });
 
   it("reports the exact current local folder without applying this computer's home to SSH terminals", async () => {
