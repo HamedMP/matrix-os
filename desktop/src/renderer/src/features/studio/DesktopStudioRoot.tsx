@@ -296,10 +296,15 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   useChecklistObservation({ status, connected: data.connected, tabs, sessions: data.namedSessions, hydrated: firstRunHydrated });
   useStudioKeys({ onViewChange, setLayout, openSheet: () => setSheetOpen(true), isFlagOn });
 
-  useEffect(() => {
-    useStudioTabsView.getState().setMounted(true);
-    return () => useStudioTabsView.getState().setMounted(false);
-  }, []);
+  useLayoutEffect(() => {
+    const { setMounted } = useStudioTabsView.getState();
+    setMounted(true);
+    return () => {
+      setMounted(false);
+      // The scope belongs to this Studio mount. New starts at All on the next entry.
+      setSelection("all");
+    };
+  }, [setSelection]);
 
   const computerId = `computer:${data.runtimeSlot}`;
   useEffect(() => { useStudioTarget.getState().setCurrentComputer(computerId); }, [computerId]);

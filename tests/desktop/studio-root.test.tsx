@@ -663,6 +663,38 @@ describe("Electron Studio root", () => {
     expect(screen.queryByRole("region", { name: /Nothing open in/ })).toBeNull();
   });
 
+  it("uses the visible All scope for New terminal after leaving and returning to V1", async () => {
+    const { default: DesktopViewHost } = await import("@desktop/renderer/src/features/studio/DesktopViewHost");
+    const { useDesktopStudioGate } = await import("@desktop/renderer/src/features/studio/use-desktop-studio-flags");
+    const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const previous = useConnection.getState();
+    const oldCreate = useShellSessions.getState().create;
+    const hosted = vi.fn(async () => ({ name: "main:t99", subtitle: "New hosted tab" }));
+    const restoreInvoke = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (method, args) => {
+      if (method === "local-terminal:machines") return { status: "ready", machines: [{ name: "ci", target: "owner@ci", state: "connected" }] } as never;
+      if (method === "local-terminal:create") return { status: "ready", id: "ci/t99" } as never;
+      return restoreInvoke(method, args);
+    });
+    const get = vi.fn(async () => ({}));
+    useConnection.setState({ api: { get, forRuntime: () => ({ get, forSession: () => ({ get }) }) } as never });
+    useShellSessions.setState({ create: hosted as never });
+    useStudioShell.setState({ active: true, hydrated: true });
+    useDesktopStudioGate.setState({ shell: true });
+    const view = render(<DesktopViewHost overlayOpen={false} />);
+    try {
+      fireEvent.click(await sidebarScopes().findByRole("button", { name: "ci", exact: true }));
+      act(() => useStudioShell.getState().setView("desktop"));
+      expect(screen.queryByRole("region", { name: "Sidebar scopes" })).toBeNull();
+      act(() => useStudioShell.getState().setView("studio"));
+      expect(sidebarScopes().getByRole("button", { name: "All", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await act(async () => { runStudioShortcut("tabs.new"); });
+      expect(invoke).not.toHaveBeenCalledWith("local-terminal:create", expect.objectContaining({ machine: "ci" }));
+      expect(hosted).toHaveBeenCalledTimes(1);
+    } finally { view.unmount(); useConnection.setState(previous); useShellSessions.setState({ create: oldCreate }); vi.mocked(invoke).mockImplementation(restoreInvoke); }
+  });
+
   // Hamed P0 (215a05d947): the Desktop view menu (in NavigationHeader, a sibling of the view host) lost its
   // Studio row. The host publishes its Studio entry renderer-wide while the gate is on.
   it("the view host publishes the Studio entry outside its tree, only while Studio is available", async () => {

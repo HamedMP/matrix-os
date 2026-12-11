@@ -410,6 +410,18 @@ it("creates a terminal on the selected SSH computer and attaches the address ret
   expect(screen.getByText("Terminal session local:linux-fixture/t21")).toHaveAttribute("data-focused", "true");
 });
 
+it("starts a terminal directly on the signed-out SSH scope without changing All", async () => {
+  machines = [machine];
+  createdTerminal = terminal("linux-fixture/t21", "Direct remote shell");
+  render(<FirstRunGate />);
+  await status(2);
+  await act(async () => { fireEvent.click(scopes().getByRole("button", { name: "New terminal on linux-fixture" })); });
+  expect(scopes().getByRole("button", { name: "All", exact: true })).toHaveAttribute("aria-pressed", "true");
+  expect(ipc.invoke).toHaveBeenCalledWith("local-terminal:create", { cols: 100, rows: 30, machine: "linux-fixture" });
+  act(() => terminalListener?.({ terminals: [existingTerminal, createdTerminal] }));
+  expect(screen.getByText("Terminal session local:linux-fixture/t21")).toHaveAttribute("data-focused", "true");
+});
+
 async function openSignedOutSshSplit() {
   machines = [machine];
   const space = { id: "build-space", name: "Build workspace" };
