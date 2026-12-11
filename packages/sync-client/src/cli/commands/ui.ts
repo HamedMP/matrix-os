@@ -1,13 +1,13 @@
+import { isDeepStrictEqual } from "node:util";
 import { defineCommand } from "citty";
 import { MatrixClientError } from "@matrix-os/client";
-import { UI_CONFIG_SURFACES, type UiConfigSurface } from "@matrix-os/contracts/studio";
+import { applyUiConfigPatch, UiConfigSchemas, UI_CONFIG_SURFACES, type UiConfig, type UiConfigSurface } from "@matrix-os/contracts/studio";
 import { cliApiClient } from "../api-client.js";
 import { reportApiFailure } from "./api.js";
 
 /**
- * `matrix ui get|set|patch|undo|reset` (composable UI): the owner's sidebar, rail, tabs and status
- * bar config, owner-global through `studio.ui.*`. Agents use this (see ~/matrix.md): every write
- * reads the current revision first and retries once if another writer got in between.
+ * `matrix ui` uses the owner's account configuration through `studio.ui.*`.
+ * Reviewed writes send the exact revision printed by the preview or previous edit.
  */
 export interface UiClient {
   studio: {
@@ -43,17 +43,23 @@ function errorCode(err: unknown): string | undefined {
   return typeof err === "object" && err !== null && "code" in err && typeof err.code === "string" ? err.code : undefined;
 }
 
-async function revisionOf(client: UiClient, surface: UiConfigSurface): Promise<number> {
-  const current = await client.studio.ui.get({ surface }) as { revision?: unknown };
-  return typeof current.revision === "number" ? current.revision : 0;
+async function readConfig<S extends UiConfigSurface>(client: UiClient, surface: S): Promise<UiConfig<S>> {
+  const parsed = UiConfigSchemas[surface].safeParse(await uiGet(client, surface));
+  if (!parsed.success) throw new MatrixClientError("unavailable");
+  return parsed.data as UiConfig<S>;
 }
 
-async function withRevision(client: UiClient, surface: UiConfigSurface, write: (baseRevision: number) => Promise<unknown>): Promise<unknown> {
+async function withRevision(
+  client: UiClient, surface: UiConfigSurface, baseRevision: number | undefined, retry: boolean,
+  write: (baseRevision: number) => Promise<unknown>,
+): Promise<unknown> {
+  if (baseRevision !== undefined) return write(baseRevision);
+  const current = await readConfig(client, surface);
   try {
-    return await write(await revisionOf(client, surface));
+    return await write(current.revision);
   } catch (err: unknown) {
-    if (errorCode(err) !== "conflict") throw err;
-    return write(await revisionOf(client, surface));
+    if (!retry || errorCode(err) !== "conflict") throw err;
+    return write((await readConfig(client, surface)).revision);
   }
 }
 
@@ -61,31 +67,52 @@ export async function uiGet(client: UiClient, surfaceInput: unknown): Promise<un
   return client.studio.ui.get({ surface: surfaceOf(surfaceInput) });
 }
 
-export async function uiPatch(client: UiClient, surfaceInput: unknown, json: string): Promise<unknown> {
-  const surface = surfaceOf(surfaceInput);
+function parsePatch(json: string): Record<string, unknown> {
   let patch: unknown;
   try { patch = JSON.parse(json); } catch (error: unknown) {
     if (!(error instanceof SyntaxError)) throw error;
     throw invalid();
   }
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw invalid();
-  return withRevision(client, surface, (baseRevision) => client.studio.ui.patch({ surface, baseRevision, patch: patch as Record<string, unknown> }));
+  return patch as Record<string, unknown>;
 }
 
-export async function uiSet(client: UiClient, surfaceInput: unknown, key: string, value: string): Promise<unknown> {
+async function uiDiff(client: UiClient, surfaceInput: unknown, json: string) {
+  if (surfaceOf(surfaceInput) !== "sidebar") throw invalid();
+  const patch = parsePatch(json);
+  const current = await readConfig(client, "sidebar");
+  const baseRevision = current.revision;
+  const applied = applyUiConfigPatch("sidebar", current, { baseRevision, patch });
+  if (!applied.ok) throw new MatrixClientError(applied.reason === "conflict" ? "conflict" : "invalid_request");
+  const changes = (Object.keys(current) as (keyof typeof current)[]).sort()
+    .filter((key) => key !== "version" && key !== "revision" && !isDeepStrictEqual(current[key], applied.config[key]))
+    .map((key) => ({ key, before: current[key], after: applied.config[key] }));
+  return { surface: "sidebar", baseRevision, changes };
+}
+
+function patchConfig(client: UiClient, surface: UiConfigSurface, patch: Record<string, unknown>, revision?: number) {
+  const retry = !Object.values(patch).some(Array.isArray);
+  return withRevision(client, surface, revision, retry, (baseRevision) => client.studio.ui.patch({ surface, baseRevision, patch }));
+}
+
+export async function uiPatch(client: UiClient, surfaceInput: unknown, json: string, revision?: number): Promise<unknown> {
+  return patchConfig(client, surfaceOf(surfaceInput), parsePatch(json), revision);
+}
+
+export async function uiSet(client: UiClient, surfaceInput: unknown, key: string, value: string, revision?: number): Promise<unknown> {
   const surface = surfaceOf(surfaceInput);
   if (!/^[A-Za-z]{1,32}$/.test(key)) throw invalid();
-  return withRevision(client, surface, (baseRevision) => client.studio.ui.patch({ surface, baseRevision, patch: { [key]: parseUiValue(value) } }));
+  return patchConfig(client, surface, { [key]: parseUiValue(value) }, revision);
 }
 
-export async function uiUndo(client: UiClient, surfaceInput: unknown): Promise<unknown> {
+export async function uiUndo(client: UiClient, surfaceInput: unknown, revision?: number): Promise<unknown> {
   const surface = surfaceOf(surfaceInput);
-  return withRevision(client, surface, (baseRevision) => client.studio.ui.undo({ surface, baseRevision }));
+  return withRevision(client, surface, revision, false, (baseRevision) => client.studio.ui.undo({ surface, baseRevision }));
 }
 
-export async function uiReset(client: UiClient, surfaceInput: unknown): Promise<unknown> {
+export async function uiReset(client: UiClient, surfaceInput: unknown, revision?: number): Promise<unknown> {
   const surface = surfaceOf(surfaceInput);
-  return withRevision(client, surface, (baseRevision) => client.studio.ui.reset({ surface, baseRevision }));
+  return withRevision(client, surface, revision, false, (baseRevision) => client.studio.ui.reset({ surface, baseRevision }));
 }
 
 const profileArgs = {
@@ -93,6 +120,16 @@ const profileArgs = {
   dev: { type: "boolean", required: false, default: false },
 } as const;
 const surfaceArg = { surface: { type: "positional", required: true, description: `One of ${UI_CONFIG_SURFACES.join(", ")}` } } as const;
+const patchArg = { json: { type: "positional", required: true } } as const;
+const revisionArg = { "base-revision": { type: "string", description: "Require this exact revision" } } as const;
+
+function revisionFromArgs(args: Record<string, unknown>): number | undefined {
+  const value = args["base-revision"];
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || !/^\d{1,16}$/.test(value) || !Number.isSafeInteger(Number(value))) throw invalid();
+  return Number(value);
+}
+
 const sessionClient = async (args: Record<string, unknown>) => (await cliApiClient(args, { session: true })) as unknown as UiClient;
 
 const action = (name: string, description: string, args: Record<string, unknown>, run: (client: UiClient, args: Record<string, unknown>) => Promise<unknown>) =>
@@ -112,13 +149,16 @@ export const uiCommand = defineCommand({
   meta: { name: "ui", description: "Read and change your Studio sidebar, rail, tabs and status bar (owner-global, with undo)" },
   subCommands: {
     get: action("get", "Print a surface's config", {}, (client, args) => uiGet(client, args.surface)),
+    diff: action("diff", "Preview a sidebar patch and print its base revision", patchArg,
+      (client, args) => uiDiff(client, args.surface, String(args.json))),
     set: action("set", "Set one key: matrix ui set sidebar groupBy status", {
-      key: { type: "positional", required: true }, value: { type: "positional", required: true },
-    }, (client, args) => uiSet(client, args.surface, String(args.key), String(args.value))),
-    patch: action("patch", "Apply a JSON patch: matrix ui patch sidebar '{\"thenBy\":\"none\"}'", {
-      json: { type: "positional", required: true },
-    }, (client, args) => uiPatch(client, args.surface, String(args.json))),
-    undo: action("undo", "Undo the latest change to a surface", {}, (client, args) => uiUndo(client, args.surface)),
-    reset: action("reset", "Reset a surface to the defaults", {}, (client, args) => uiReset(client, args.surface)),
+      ...revisionArg, key: { type: "positional", required: true }, value: { type: "positional", required: true },
+    }, (client, args) => uiSet(client, args.surface, String(args.key), String(args.value), revisionFromArgs(args))),
+    patch: action("patch", "Apply a JSON patch to a surface", { ...patchArg, ...revisionArg },
+      (client, args) => uiPatch(client, args.surface, String(args.json), revisionFromArgs(args))),
+    undo: action("undo", "Undo the latest change to a surface", revisionArg,
+      (client, args) => uiUndo(client, args.surface, revisionFromArgs(args))),
+    reset: action("reset", "Reset a surface to the defaults", revisionArg,
+      (client, args) => uiReset(client, args.surface, revisionFromArgs(args))),
   },
 });

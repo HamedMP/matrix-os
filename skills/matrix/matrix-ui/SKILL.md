@@ -21,14 +21,16 @@ The full guide, with every key, is `~/matrix.md` (Matrix rewrites it on every st
 ```bash
 matrix ui get sidebar                         # current config, with its revision
 matrix ui set sidebar groupBy status          # one key; values are JSON when they parse
-matrix ui patch sidebar '{"thenBy":"none"}'   # several keys; arrays replace whole
-matrix ui undo sidebar                        # undo the latest change
-matrix ui reset sidebar                       # back to the defaults
+matrix ui diff sidebar '{"thenBy":"status"}'  # preview and read baseRevision
+matrix ui patch sidebar --base-revision 14 '{"thenBy":"status"}'  # use the preview's baseRevision
+matrix ui undo sidebar --base-revision 15     # use the accepted change's revision
+matrix ui reset sidebar                       # back to the defaults, optionally at a supplied revision
 ```
 
 Surfaces: `sidebar`, `rail`, `tabs`, `statusbar`. Config follows the owner's account on every computer.
 
 Rules:
 - Use only the keys `matrix ui get` shows. Anything else is refused with the reason; fix it and try again.
-- Read before you change lists (`pins`, `order`, `hidden`): patch with the whole new list.
-- After a change, tell the person what changed and that `matrix ui undo <surface>` reverts it.
+- Read before changing a list. A patch replaces the whole list.
+- If a reviewed revision is stale, read again and show a fresh diff before applying.
+- After a change, tell the person what changed and give them the undo command with the accepted revision.

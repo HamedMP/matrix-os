@@ -1,9 +1,21 @@
 // Detects (composable UI, agent path): `matrix ui` writing without the current revision (lost
 // updates), a value typed as text where JSON was meant ("true", "7"), an unknown surface or a
 // non-object patch reaching the platform, and a stale write not retried on the fresh revision.
-import { describe, expect, it, vi } from "vitest";
+import { runCommand } from "citty";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultUiConfig, applyUiConfigPatch, type UiConfig } from "../../packages/contracts/src/studio/ui-config.js";
-import { parseUiValue, uiGet, uiPatch, uiSet, uiUndo } from "../../packages/sync-client/src/cli/commands/ui.js";
+import { cliApiClient } from "../../packages/sync-client/src/cli/api-client.js";
+import { parseUiValue, uiCommand, uiGet, uiPatch, uiSet, uiUndo } from "../../packages/sync-client/src/cli/commands/ui.js";
+
+vi.mock(import("../../packages/sync-client/src/cli/api-client.js"), async (importOriginal) => ({
+  ...await importOriginal(),
+  cliApiClient: vi.fn(),
+}));
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.mocked(cliApiClient).mockReset();
+});
 
 function fakeClient() {
   let config: UiConfig<"sidebar"> = defaultUiConfig("sidebar");
@@ -51,5 +63,54 @@ describe("matrix ui", () => {
     await expect(uiPatch(f.client, "sidebar", "[1,2]")).rejects.toMatchObject({ code: "invalid_request" });
     await expect(uiPatch(f.client, "sidebar", "{not json")).rejects.toMatchObject({ code: "invalid_request" });
     expect(f.client.studio.ui.patch).not.toHaveBeenCalled();
+  });
+
+  it("prints a read-only diff at the fetched revision and applies that exact preview", async () => {
+    const f = fakeClient();
+    f.bump({ groupBy: "status" });
+    vi.mocked(cliApiClient).mockResolvedValue(f.client as never);
+    const output = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const patch = '{"thenBy":"none","decorations":{"badges":false}}';
+
+    await runCommand(uiCommand, { rawArgs: ["diff", "sidebar", patch] });
+    const diff = JSON.parse(output.mock.calls[0]![0]);
+    const before = defaultUiConfig("sidebar").decorations;
+    expect(diff).toEqual({
+      surface: "sidebar",
+      baseRevision: 1,
+      changes: [{ key: "decorations", before, after: { ...before, badges: false } }],
+    });
+    expect(cliApiClient).toHaveBeenCalledWith(expect.anything(), { session: true });
+    expect(f.client.studio.ui.get).toHaveBeenCalledExactlyOnceWith({ surface: "sidebar" });
+    expect(f.client.studio.ui.patch).not.toHaveBeenCalled();
+
+    await runCommand(uiCommand, { rawArgs: ["patch", "sidebar", "--base-revision", String(diff.baseRevision), patch] });
+    expect(f.client.studio.ui.patch).toHaveBeenCalledExactlyOnceWith({
+      surface: "sidebar", baseRevision: 1, patch: JSON.parse(patch),
+    });
+    expect(f.client.studio.ui.get).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(output.mock.calls[1]![0])).toMatchObject({ revision: 2, decorations: { badges: false } });
+  });
+
+  it.each([
+    ["patch", ['{"groupBy":"computer"}']],
+    ["undo", []],
+    ["reset", []],
+  ] as const)("reports a stale reviewed %s once without rebasing", async (verb, positional) => {
+    const f = fakeClient();
+    f.bump({ groupBy: "project" });
+    vi.mocked(cliApiClient).mockResolvedValue(f.client as never);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const exit = process.exitCode;
+    try {
+      await runCommand(uiCommand, { rawArgs: [verb, "sidebar", ...positional, "--base-revision", "0"] });
+      expect(f.client.studio.ui[verb]).toHaveBeenCalledTimes(1);
+      expect(f.client.studio.ui[verb].mock.calls[0]?.[0]).toMatchObject({ surface: "sidebar", baseRevision: 0 });
+      expect(f.client.studio.ui.get).not.toHaveBeenCalled();
+      expect(error).toHaveBeenCalledWith(expect.stringMatching(/conflict/i));
+      expect(await uiGet(f.client, "sidebar")).toMatchObject({ revision: 1, groupBy: "project" });
+    } finally {
+      process.exitCode = exit;
+    }
   });
 });
