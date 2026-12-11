@@ -20,7 +20,7 @@ import {
   createStudioScopeFolderEditor, createStudioSpacePageInlineActions, openStudioSpacePage, scopePageToken, STUDIO_SPACE_PAGE_PATH,
   studioFolderShareOpener, studioScopeFolderTarget,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
-  useSidebarPrFacts, useSidebarSpaceActions, useStudioSpaceMembershipRead,
+  StudioLegacySpacesImport, useSidebarPrFacts, useSidebarSpaceActions, useStudioSpaceMembershipRead,
   studioTabPanel, useStudioPaneFocus,
 } from "@matrix-os/ui/studio";
 import { invoke } from "../../lib/operator";
@@ -872,6 +872,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             selection={selection}
             onSelect={setSelection}
             signedIn={status === "signed-in"}
+            notice={status === "signed-in" && deviceId ? <StudioLegacySpacesImport controller={spacesController}
+              authorityKey={spacesAuthorityKey} deviceId={deviceId} sources={sidebarSources} items={spaceItems} /> : null}
             search={search}
             onSearch={setSearch}
             split={layout.paneSplit}

@@ -1620,6 +1620,69 @@ describe("Electron Studio root", () => {
     } finally { view.unmount(); useConnection.setState(previous); useShellSessions.setState(previousSessions); useTerminalAgentEvents.setState(previousEvents); }
   });
 
+  it("imports previous This Mac Space metadata only after confirming the bound Electron account", async () => {
+    const { LEGACY_STUDIO_SPACES_STORAGE_KEY } = await import("@matrix-os/ui/studio");
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const previous = useConnection.getState();
+    const legacyId = "us_42";
+    const workspaceKey = "studio-next:workspace.v1";
+    const oldSpaces = localStorage.getItem(LEGACY_STUDIO_SPACES_STORAGE_KEY);
+    const oldWorkspace = localStorage.getItem(workspaceKey);
+    const name = "Previous release queue";
+    const deviceId = "a292d9bf-0963-4803-9520-c1946df6ec64";
+    const document = JSON.stringify({ version: 1, spaces: [{ id: legacyId, computer: "this-mac", name, color: "blue" }],
+      members: { "this-mac|local:t7": legacyId } });
+    const workspace = JSON.stringify({ tabs: [{ kind: "studio-scope", params: { scope: "space", scopeId: legacyId, pinned: true } }] });
+    localStorage.setItem(LEGACY_STUDIO_SPACES_STORAGE_KEY, document);
+    localStorage.setItem(workspaceKey, workspace);
+    vi.mocked(invoke).mockImplementation(async (method) => {
+      if (method === "studio:device-id") return { deviceId } as never;
+      if (method === "local-terminal:watch") return { status: "ready", terminals: [{ id: "t7", title: "A newer local shell",
+        terminalName: "A newer local shell", status: "idle", statusAt: null, turn: 0, seenTurn: null, finished: false,
+        createdAtMs: 1_800_000_000_000 }] } as never;
+      return { value: null } as never;
+    });
+    const computer = { kind: "native", deviceId, sshHost: null };
+    const source = { kind: "legacy", deviceId, legacyId };
+    const placement = { kind: "computer", computer };
+    const importPath = "/api/v1/studio.spaces.importLegacy";
+    const auth = { authGeneration: 7, runtimeSlot: "primary" };
+    const post = vi.fn(async (path: string, _input: unknown, _options: unknown) => {
+      if (path === "/api/v1/studio.spaces.list") return { ok: true, result: { spaces: [] } };
+      if (path === "/api/v1/studio.spaces.members") return { ok: true, result: { memberships: [] } };
+      if (path === importPath) return { ok: true, result: { id: "3ca47c83-b717-440e-ad18-8b26a66b92c8", name, revision: 1,
+        color: "blue", placement, linkedProject: null, source, pinned: true, updatedAt: new Date().toISOString() } };
+      return { ok: false };
+    });
+    const get = vi.fn(async () => ({}));
+    const forSession = vi.fn((_session: typeof auth) => ({ get, post }));
+    const api = { baseUrl: "https://platform.example", get, post, forRuntime: () => ({ get, post }), forSession };
+    useConnection.setState({ ...auth, status: "signed-in", userId: "owner", platformHost: api.baseUrl, api: api as never });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    try {
+      expect(await screen.findByRole("treeitem", { name: /^A newer local shell/ })).toBeVisible();
+      const opener = await screen.findByRole("button", { name: "Import previous Spaces" });
+      fireEvent.click(opener);
+      expect(post.mock.calls.filter(([path]) => path === importPath)).toEqual([]);
+      fireEvent.click(screen.getByRole("button", { name: "Import to this account" }));
+      expect(await screen.findByText("1 saved item could not be matched. You can retry.")).toBeVisible();
+      expect(post.mock.calls.filter(([path]) => path === importPath)).toEqual([[importPath, {
+        source, name, color: "blue", placement, pinned: true, items: [],
+      }, expect.objectContaining({ signal: expect.any(AbortSignal) })]]);
+      expect(forSession).toHaveBeenCalledWith(auth);
+      expect(localStorage.getItem(LEGACY_STUDIO_SPACES_STORAGE_KEY)).toBe(document);
+      expect(localStorage.getItem(workspaceKey)).toBe(workspace);
+    } finally {
+      view.unmount();
+      useConnection.setState(previous);
+      vi.mocked(invoke).mockImplementation(async () => ({ value: null }) as never);
+      for (const [key, value] of [[LEGACY_STUDIO_SPACES_STORAGE_KEY, oldSpaces], [workspaceKey, oldWorkspace]] as const) {
+        if (value === null) localStorage.removeItem(key);
+        else localStorage.setItem(key, value);
+      }
+    }
+  });
+
   it("creates a Space inline from the Electron Studio New menu", async () => {
     const { registerStudioBuiltins, studioScopeToken } = await import("@matrix-os/ui/studio");
     const { bindDesktopStudioHost } = await import("@desktop/renderer/src/features/studio/desktop-studio-host");
