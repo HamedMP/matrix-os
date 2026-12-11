@@ -124,6 +124,7 @@ export function openStudioScope(scope: SidebarScope, sources?: SidebarSources): 
 export function studioScopeFolderTarget(scope: SidebarScope, sources: SidebarSources): { computerId: string; path: string } | null {
   if (scope.kind === "project") {
     for (const computer of sources.computers) {
+      if (scope.computerId && computer.id !== scope.computerId) continue;
       const project = computer.projects.find((entry) => entry.id === scope.id);
       if (project?.folder != null && isHomeRelativeFolderPath(project.folder)) return { computerId: computer.id, path: project.folder };
     }

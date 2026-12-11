@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import { Inbox, Laptop, ListFilter, Plus, Server } from "lucide-react";
+import { Inbox, Laptop, ListFilter, Pencil, Plus, Server, Terminal } from "lucide-react";
 import { Button } from "../../Button.js";
 import { IconButton } from "../primitives/IconButton.js";
 import { SidebarSearch } from "../primitives/SidebarSearch.js";
@@ -7,19 +7,24 @@ import { STUDIO_RAIL_ICONS } from "../icon-map.js";
 import type { SidebarRow, TreeComputer } from "../model/session-tree.js";
 import { computerMeta, countRunning } from "../model/session-tree.js";
 import { clampPaneSplit } from "../model/layout.js";
-import { ComputerRow } from "./SidebarRows.js";
+import { ComputerRow, RowNewMenu, RowTerminalChooser } from "./SidebarRows.js";
 import { assignComputerIdentities, type ComputerIdentity } from "../computers/computer-identity.js";
 import { computerIdentityStore, useComputerIdentityState } from "../computers/computer-identity-store.js";
 import { SectionHeader } from "./SectionHeader.js";
 import { SIDEBAR_ROW_HEIGHT, SidebarTree, type SidebarInlineCreateSpec, type SidebarTreeProps } from "./SidebarTree.js";
 import { EmptyState } from "./EmptyState.js";
 import { GroupBySwitcher, type GroupBySwitcherProps } from "./GroupBySwitcher.js";
+import { SidebarScopePane, type StudioSidebarV1Props } from "./SidebarScopePane.js";
 import type { SidebarGroupBy, SidebarThenBy } from "../model/sidebar-config.js";
 
 /** The top pane scrolls after 6 computer rows (Figma "many computers" `3194:179399`). */
 export const TOP_PANE_MAX_ROWS = 6;
 
+export type { StudioSidebarV1Props } from "./SidebarScopePane.js";
+
 export interface StudioSidebarProps extends Omit<SidebarTreeProps, "rows"> {
+  v1?: StudioSidebarV1Props;
+  onAddProject?: () => void;
   computers: readonly TreeComputer[];
   rows: readonly SidebarRow[];
   selection: "all" | string;
@@ -183,7 +188,7 @@ function ComputersList({ computers, selection, onSelect, identities }: Pick<Stud
   );
 }
 
-function PaneDivider({ container, split, onPreview, onCommit }: { container: RefObject<HTMLDivElement | null>; split: number; onPreview: (split: number | null) => void; onCommit?: (split: number) => void }) {
+function PaneDivider({ container, split, onPreview, onCommit, label = "Resize computers pane" }: { container: RefObject<HTMLDivElement | null>; split: number; onPreview: (split: number | null) => void; onCommit?: (split: number) => void; label?: string }) {
   const dragging = useRef<number | null>(null);
   const commit = () => { if (dragging.current !== null) onCommit?.(dragging.current); stop(); };
   const stop = () => { dragging.current = null; onPreview(null); };
@@ -192,7 +197,9 @@ function PaneDivider({ container, split, onPreview, onCommit }: { container: Ref
       className="st-pane-divider"
       role="separator"
       aria-orientation="horizontal"
-      aria-label="Resize computers pane"
+      aria-label={label}
+      aria-valuemin={20}
+      aria-valuemax={80}
       aria-valuenow={Math.round(split * 100)}
       tabIndex={0}
       onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)}
@@ -208,10 +215,79 @@ function PaneDivider({ container, split, onPreview, onCommit }: { container: Ref
       onPointerCancel={stop}
       onLostPointerCapture={commit}
       onKeyDown={(event) => {
-        if (event.key === "ArrowUp") onCommit?.(clampPaneSplit(split - 0.05));
-        if (event.key === "ArrowDown") onCommit?.(clampPaneSplit(split + 0.05));
+        let next: number;
+        switch (event.key) {
+          case "ArrowUp": next = split - 0.05; break;
+          case "ArrowDown": next = split + 0.05; break;
+          case "Home": next = 0; break;
+          case "End": next = 1; break;
+          default: return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        onCommit?.(clampPaneSplit(next));
       }}
     />
+  );
+}
+
+function StudioSidebarV1(props: StudioSidebarProps & { v1: StudioSidebarV1Props }) {
+  const {
+    v1, onAddProject, computers, signedIn: _signedIn, selection: _selection, onSelect: _onSelect, rows: _rows,
+    groupBy: _groupBy, onGroupByChange: _onGroupByChange, groupByOptions: _groupByOptions,
+    thenBy: _thenBy, onThenByChange: _onThenByChange, onSignIn: _onSignIn, onUseThisMac: _onUseThisMac,
+    search, onSearch, split, onSplitChange, onAddComputer, onNew, onNewChat, notice, inlineCreate, inbox, ...tree
+  } = props;
+  const container = useRef<HTMLDivElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const inlineTrigger = useRef<HTMLButtonElement | null>(null);
+  const [preview, setPreview] = useState<number | null>(null);
+  const rememberInlineTrigger = ({ target }: { target: EventTarget }) => {
+    if (target instanceof Element) {
+      const button = target.closest<HTMLButtonElement>(".st-row-menu-boundary button");
+      if (button) inlineTrigger.current = button;
+    }
+  };
+  return (
+    <div className="st-sidebar st-sidebar-v1 ph-no-capture" onFocusCapture={rememberInlineTrigger} onPointerDownCapture={rememberInlineTrigger}>
+      <SidebarSearch value={search} onChange={onSearch} inputRef={searchRef} />
+      {inbox ? <InboxRow {...inbox} /> : null}
+      <div className="st-v1-panes" ref={container}>
+        <div className="st-sidebar-top" style={{ flexBasis: `${Math.round((preview ?? split) * 100)}%` }}>
+          <SidebarScopePane {...v1} onOpenScope={tree.onOpenScope} canOpenScope={tree.canOpenScope} onAddComputer={onAddComputer} onAddProject={onAddProject}
+            rowActions={({ scope, label }) => {
+              if (scope.kind === "all" || scope.kind === "space") return null;
+              const computerId = scope.kind === "computer" ? scope.id : scope.computerId;
+              if (!computerId) return null;
+              const project = scope.kind === "project" ? computers.find((computer) => computer.id === computerId)?.projects.find((item) => item.id === scope.id) : undefined;
+              const sections = tree.newMenuFor?.(computerId, project);
+              const chooser = scope.kind === "computer" ? tree.terminalChooserFor?.(computerId) : null;
+              if (chooser) return <RowTerminalChooser chooser={chooser} sections={sections} label={`New in ${label}`} />;
+              return sections?.length ? <RowNewMenu sections={sections} label={`New in ${label}`} /> : null;
+            }}
+          />
+        </div>
+        <PaneDivider container={container} split={preview ?? split} onPreview={setPreview} onCommit={onSplitChange} label="Resize scopes pane" />
+        <div className="st-sidebar-bottom">
+          <SectionHeader label={`${v1.model.label} · ${v1.model.count}`} actions={<>
+            {onNew ? <IconButton icon={Terminal} label="New terminal" onClick={onNew} /> : null}
+            {onNewChat ? <IconButton icon={Pencil} label="New chat" onClick={onNewChat} /> : null}
+          </>} />
+          {notice}
+          <SidebarTree rows={v1.model.rows} {...tree} label="Sessions" statusDot inlineCreate={inlineSpec(computers, inlineCreate)}
+            onInlineCreateClose={(result) => {
+              tree.onInlineCreateClose?.(result);
+              const trigger = inlineTrigger.current;
+              inlineTrigger.current = null;
+              if (!result && trigger?.isConnected) requestAnimationFrame(() => { if (trigger.isConnected) trigger.focus(); });
+            }}
+          />
+          {v1.model.rows.length === 0 && !inlineCreate ? (
+            <p className="st-v1-empty">{search.trim() ? "No matching items." : "Nothing here yet. Start a terminal or a chat."}</p>
+          ) : null}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -222,7 +298,7 @@ function PaneDivider({ container, split, onPreview, onCommit }: { container: Ref
  */
 export function StudioSidebar(props: StudioSidebarProps) {
   // The Archive row belongs to the lens list (GroupedSidebar); the older two-pane layout has no Live to end.
-  const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, onNewChat, notice, inlineCreate, inbox,
+  const { v1, onAddProject: _onAddProject, computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, onNewChat, notice, inlineCreate, inbox,
     archivedCount: _archivedCount, onOpenArchive: _onOpenArchive, ...tree } = props;
   const container = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -247,6 +323,7 @@ export function StudioSidebar(props: StudioSidebarProps) {
     return name === computer.label ? computer : { ...computer, label: name };
   }), [computers, entries]);
   const [preview, setPreview] = useState<number | null>(null);
+  if (v1) return <StudioSidebarV1 {...props} v1={v1} />;
   if (computers.length === 0) return <NoComputers search={search} onSearch={onSearch} onAddComputer={onAddComputer} onUseThisMac={onUseThisMac} />;
   if (props.groupBy) return <GroupedSidebar {...props} computers={!signedIn && onAddComputer ? named : computers} identities={identities} groupBy={props.groupBy} />;
   const selected = named.find((c) => c.id === selection);

@@ -14,6 +14,7 @@ export * from "./terminal-presence.js";
 export * from "./sidebar-collapsed.js";
 export * from "./sidebar-config.js";
 export * from "./sidebar-model.js";
+export * from "./sidebar-v1.js";
 export * from "./hosted-sidebar-projection.js";
 export * from "./sidebar-shelves.js";
 export * from "./inbox-model.js";

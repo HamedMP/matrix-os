@@ -93,7 +93,7 @@ export interface ComputerRowProps extends RowBase {
  * A row's "+" that opens the New… menu (Figma L7.1). React bubbles the portaled items' clicks and keys through the row,
  * so they stop at this boundary and never open, select or toggle the row.
  */
-function RowNewMenu({ sections, label }: { sections: readonly MenuSection[]; label: string }) {
+export function RowNewMenu({ sections, label }: { sections: readonly MenuSection[]; label: string }) {
   return (
     <span className="st-row-menu-boundary" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
       <Menu sections={sections} label={label} trigger={
@@ -106,7 +106,7 @@ function RowNewMenu({ sections, label }: { sections: readonly MenuSection[]; lab
 }
 
 /** A computer row's "+" as 25.1's chooser (item 7): the source is taken at open; the row's other New… entries sit under it. */
-function RowTerminalChooser({ chooser, sections, label }: { chooser: ComputerTerminalChooser; sections?: readonly MenuSection[]; label: string }) {
+export function RowTerminalChooser({ chooser, sections, label }: { chooser: ComputerTerminalChooser; sections?: readonly MenuSection[]; label: string }) {
   return (
     <span className="st-row-menu-boundary" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
       <SourcedTerminalChooserMenu source={chooser.source} onManage={chooser.onManage} onError={chooser.onError} shellShortcut={chooser.shellShortcut}
