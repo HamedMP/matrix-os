@@ -91,11 +91,13 @@ locator() (
 )
 
 git_proof() (
-  local marker git_dir common_dir git_id common_id head branch
+  local marker marker_id= backlink git_dir common_dir git_id common_id head branch
   [[ ! -L .git ]] || return 16
   if [[ -d .git ]]; then
     git_dir="$path/.git"
   else
+    [[ -f .git ]] || return 15
+    marker_id=$(identity .git) || return 15
     marker=$(read_leaf .git) || return $?
     case "$marker" in 'gitdir: '*) git_dir=$(locator "$path" "\${marker#'gitdir: '}") || return $? ;; *) return 15 ;; esac
   fi
@@ -103,6 +105,7 @@ git_proof() (
   git_id=$(identity .) || return 15
   common_dir=$git_dir
   if [[ -e commondir || -L commondir ]]; then
+    [[ -n "$marker_id" ]] || return 15
     marker=$(read_leaf commondir) || return $?
     common_dir=$(locator "$git_dir" "$marker") || return $?
   fi
@@ -113,6 +116,14 @@ git_proof() (
   walk_directory "$git_dir" || return $?
   [[ "$(identity .)" = "$git_id" ]] || return 17
   head=$(read_leaf HEAD) || return $?
+  if [[ -n "$marker_id" ]]; then
+    # A Git file by itself is not evidence that the linked metadata owns this worktree.
+    backlink=$(read_leaf gitdir) || return $?
+    backlink=$(locator "$git_dir" "$backlink") || return $?
+    [[ "$backlink" = "$path/.git" ]] || return 17
+    walk_directory "$path" || return $?
+    [[ "$(identity .)" = "$dir_id" && -f .git && ! -L .git && "$(identity .git)" = "$marker_id" ]] || return 17
+  fi
   case "$head" in
     'ref: refs/heads/'*) branch="\${head#'ref: refs/heads/'}"; [[ -n "$branch" && \${#branch} -le 255 ]] || return 15 ;;
     *) [[ "$head" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || return 15; branch=- ;;

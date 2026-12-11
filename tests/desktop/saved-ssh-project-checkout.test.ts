@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -201,6 +201,13 @@ describe("saved SSH Project checkout binding", () => {
     expect((await port.readProject(checkout.projectId)).checkouts).toContainEqual(expect.objectContaining({
       ...linkedCheckout, git: { branch: "topic-linked", ahead: null, behind: null, status: "unavailable" },
     }));
+
+    const copied = "work/copied-marker";
+    await mkdir(join(home, copied));
+    await copyFile(join(home, linked, ".git"), join(home, copied, ".git"));
+    await expect(port.resolveProjectCheckout({ computerId: selected, path: copied }))
+      .rejects.toMatchObject({ code: "wrong_target" });
+    expect((await port.readProject(checkout.projectId)).checkouts).toHaveLength(2);
 
     const excluded = join(home, ".ssh", "excluded");
     await mkdir(excluded, { recursive: true });
