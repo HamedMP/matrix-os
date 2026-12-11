@@ -6,7 +6,7 @@
 import { StringDecoder } from "node:string_decoder";
 import { z } from "zod/v4";
 import { isAbsolute, relative, sep } from "node:path";
-import { agentWireFactsFromHc, herdrTerminalLocationFromLabels, terminalCurrentAction, TerminalFolderPathSchema } from "@matrix-os/contracts/terminal-agent-status";
+import { agentWireFactsFromHc, herdrTerminalLocationFromLabels, herdrTerminalTabDisplayLabel, terminalCurrentAction, TerminalFolderPathSchema } from "@matrix-os/contracts/terminal-agent-status";
 import { StudioNativeTerminalLaunchSchema, StudioSpaceRepoKeySchema } from "@matrix-os/contracts/studio";
 import {
   LOCAL_TERMINAL_ADDRESS_PATTERN, LOCAL_TERMINAL_FACTS_MAX, LocalTerminalStatusSchema, type LocalTerminalFact,
@@ -162,6 +162,7 @@ function factFrom(id: string, tracked: Tracked): LocalTerminalFact {
   const labelled = tracked.labels[AGENT_LABEL];
   const agent = labelled && AGENTS.has(labelled) ? labelled as LocalTerminalFact["agent"] : tracked.app && Object.hasOwn(AGENT_APPS, tracked.app) ? AGENT_APPS[tracked.app] : undefined;
   const { space, tab } = herdrTerminalLocationFromLabels(tracked.labels);
+  const herdrTabLabel = tab ? null : herdrTerminalTabDisplayLabel(tracked.labels);
   const named = tracked.labels[TERMINAL_TITLE_SOURCE_LABEL] === "folder" ? undefined : safeName(tracked.labels[TERMINAL_TITLE_LABEL]);
   const terminalName = named ?? safeName(tracked.name);
   return {
@@ -172,6 +173,7 @@ function factFrom(id: string, tracked: Tracked): LocalTerminalFact {
     ...(terminalName ? { terminalName } : {}),
     ...(space ? { space } : {}),
     ...(tab ? { tab } : {}),
+    ...(herdrTabLabel ? { herdrTabLabel } : {}),
     ...(tracked.agentSessionTitle ? { agentSessionTitle: tracked.agentSessionTitle } : {}),
     ...(tracked.currentAction ? { currentAction: tracked.currentAction } : {}),
     ...(tracked.foreground !== undefined ? { foreground: tracked.foreground } : {}),

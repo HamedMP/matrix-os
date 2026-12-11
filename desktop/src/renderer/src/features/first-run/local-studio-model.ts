@@ -18,12 +18,21 @@ function toSession(fact: LocalTerminalFact): TreeSession {
   return { id: fact.id, title: nativeTerminalDisplayName(fact.id, fact), kind: "terminal", status, meta: status === "needs-you" ? "Needs you" : status === "failed" ? "Failed" : undefined };
 }
 
-/** Use native naming and verified folders for signed-out Studio. A legacy title may be a shell prompt. */
+function nativeAssignedTerminalName(fact?: LocalTerminalFact): string | undefined {
+  const name = terminalDisplayLabel(fact?.terminalName);
+  return name && !/^home(?:-\d+)?$/i.test(name) ? name : undefined;
+}
+
+function nativeTerminalTabName(fact?: LocalTerminalFact): string | undefined {
+  return terminalDisplayLabel(fact?.tab?.name) ?? terminalDisplayLabel(fact?.herdrTabLabel);
+}
+
+/** Use native naming and verified folders. A legacy title may be a shell prompt. */
 export function nativeTerminalDisplayName(paneId: string, fact?: LocalTerminalFact): string {
   return terminalDisplayName({
-    tabName: terminalDisplayLabel(fact?.terminalName) ?? fact?.tab?.name,
+    tabName: nativeAssignedTerminalName(fact) ?? nativeTerminalTabName(fact),
     agentSessionTitle: fact?.agentSessionTitle,
-    cwd: fact?.currentFolder?.cwd,
+    cwd: fact?.currentFolder?.cwd || (paneId.includes("/") ? fact?.folder : undefined),
     paneId,
   });
 }
@@ -61,7 +70,8 @@ export function localStudioSidebarComputers(
       const updatedAt = fact.statusAt === null ? null : new Date(fact.statusAt).toJSON();
       const presenceFact = updatedAt === null && fact.statusAt !== null ? { ...fact, statusAt: null } : fact;
       const presence = presenceFromAgentStatus(localFactAgentStatus(presenceFact, { nowMs, observedAtMs: null }));
-      const { space, tab, terminalName, foreground } = fact;
+      const { space, tab, foreground } = fact;
+      const tabName = nativeTerminalTabName(fact) ?? nativeAssignedTerminalName(fact);
       const foregroundAgent = localForegroundAgent(fact);
       return {
         ...terminal,
@@ -78,11 +88,11 @@ export function localStudioSidebarComputers(
         agentSessionTitle: fact.agentSessionTitle,
         currentAction: fact.currentAction,
         createdAtMs: fact.createdAtMs,
-        workspaceTab: space || tab || terminalName ? {
+        workspaceTab: space || tab || tabName ? {
           workspaceId: space?.id,
           workspaceName: space?.name,
           tabId: tab?.id,
-          tabName: terminalDisplayLabel(tab?.name) ?? terminalDisplayLabel(terminalName),
+          tabName,
         } : undefined,
       };
     });

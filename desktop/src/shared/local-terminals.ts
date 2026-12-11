@@ -147,6 +147,8 @@ export const LocalTerminalFactSchema = z.strictObject({
   terminalName: z.string().min(1).max(120).optional(),
   space: HerdrImportTerminalSchema.shape.space.unwrap().optional(),
   tab: HerdrImportTerminalSchema.shape.tab.unwrap().optional(),
+  /** Display-only tab text from a complete Herdr location label without a typed tab ID. */
+  herdrTabLabel: z.string().min(1).max(120).optional(),
   agentSessionTitle: z.string().min(1).max(120).optional(),
   currentAction: TerminalCurrentActionSchema.optional(),
   /** Latest observed foreground. Null clears any legacy agent or program fallback. */

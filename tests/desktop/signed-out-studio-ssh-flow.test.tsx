@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import React from "react";
+import { EventEmitter } from "node:events";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_FIRST_RUN_STATE, type FirstRunStateV1 } from "@matrix-os/contracts/studio";
 import type { LocalMachine, LocalTerminalFact } from "../../desktop/src/shared/local-terminals";
+import { createLocalTerminalEvents } from "@desktop/main/local-terminals/hc-events";
+import { LOCAL_TERMINAL_VERSION } from "@desktop/shared/local-terminals";
 
 const ipc = vi.hoisted(() => ({ invoke: vi.fn(), onEvent: vi.fn() }));
 vi.mock("@desktop/renderer/src/lib/operator", () => ipc);
@@ -358,6 +361,47 @@ it("uses verified native space, tab and name facts without merging a matching SS
   fireEvent.click(remoteRow);
   expect(await screen.findByText("Terminal session local:linux-fixture/t7")).toHaveAttribute("data-focused", "true");
   expect(screen.getByRole("tab", { name: /Remote build turn/ })).toHaveAttribute("aria-selected", "true");
+});
+
+it("keeps native Herdr names and folder names through the mounted V1 facts path", async () => {
+  const core = Object.assign(new EventEmitter(), { write: vi.fn(), destroy: vi.fn() });
+  const events = createLocalTerminalEvents({
+    open: () => core, expectedVersion: LOCAL_TERMINAL_VERSION, homePath: "/Users/fixture",
+    onChange: (terminals) => terminalListener?.({ terminals }),
+  });
+  const reply = (id: number, result: unknown) => core.emit("data", Buffer.from(`${JSON.stringify({ id, result })}\n`));
+  try {
+    render(<FirstRunGate />);
+    await studio();
+    events.start();
+    reply(1, { version: LOCAL_TERMINAL_VERSION, generation: 1 });
+    reply(2, { terminals: [
+      { address: "t7", state: "live", created_ms: 10, name: "home", title: "Home",
+        labels: { where: "Factory / Worker" }, foreground: { name: "zsh", cwd: "/Users/fixture" } },
+      { address: "t8", state: "live", created_ms: 11, name: "Home", title: "Home",
+        foreground: { name: "zsh", cwd: "/Users/fixture/projects/billing" } },
+      { address: "t9", state: "live", created_ms: 12, name: "home", title: "Home",
+        labels: { "herdr.space": "sp_verified", "herdr.tab": "tb_shell", where: "Verified workspace / Workspace shell" } },
+      { address: "t10", state: "live", created_ms: 13, name: "home-4", title: "Home",
+        labels: { "herdr.space": "sp_verified", "herdr.tab": "tb_data", where: "Verified workspace / Data shell" } },
+      { address: "t11", state: "live", created_ms: 14, name: "home-5", title: "Home",
+        labels: { "herdr.space": "sp_other", "herdr.tab": "tb_shell", where: "Verified workspace / Other shell" } },
+    ] });
+    await waitFor(() => expect(events.facts()).toHaveLength(5));
+    expandScope("This computer");
+    await waitFor(() => expect(scopes().getAllByRole("button", { name: "Verified workspace", exact: true })).toHaveLength(2));
+    const spaces = scopes().getAllByRole("button", { name: "Verified workspace", exact: true });
+    expect(new Set(spaces.map((space) => space.getAttribute("data-scope-identity"))).size).toBe(2);
+    scopes().getAllByRole("button", { name: "Expand Verified workspace", exact: true }).forEach((button) => fireEvent.click(button));
+    expect(terminalTab("Workspace shell")).toHaveAttribute("title", "t9");
+    expect(terminalTab("Data shell")).toHaveAttribute("title", "t10");
+    expect(terminalTab("Other shell")).toHaveAttribute("title", "t11");
+    // Display labels alone do not prove which native workspace owns this pane.
+    expect(scopes().queryByRole("button", { name: "Factory", exact: true })).toBeNull();
+    expect(scopes().queryByRole("button", { name: /^home$/i })).toBeNull();
+    expect(terminalTab("Worker")).toHaveAttribute("title", "t7");
+    expect(terminalTab("billing")).toHaveAttribute("title", "t8");
+  } finally { events.stop(); }
 });
 
 it("uses the same meaningful Herdr tab name in Workspace and the pane when the terminal name is generic", async () => {
