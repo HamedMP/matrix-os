@@ -59,11 +59,16 @@ describe("shared Studio Open folder", () => {
     fireEvent.click(modal().getByRole("button", { name: /ci/ }));
     fireEvent.click(modal().getByRole("button", { name: "Browse ci" }));
 
-    expect(await modal().findByText("ci-release")).toBeVisible();
+    const branch = await modal().findByText("ci-release");
+    expect(branch).toBeVisible();
+    for (const element of [branch, pathField(), modal().getByText("On ci"), modal().getByText("repo")]) {
+      expect(element.closest(".ph-no-capture")).toBeInTheDocument();
+    }
     expect(remote.listFolders).toHaveBeenCalledWith({ computerId: "ssh:ci", path: "" }, expect.any(AbortSignal));
     expect(local.listFolders).not.toHaveBeenCalled();
     fireEvent.keyDown(listing(), { key: "ArrowDown" });
     expect(modal().getByRole("option", { selected: true })).toHaveTextContent("repo");
+    expect(modal().getByText("~/repo").closest(".ph-no-capture")).toBeInTheDocument();
     expect(remote.openProject).not.toHaveBeenCalled();
     fireEvent.click(open());
     expect(remote.openProject).toHaveBeenCalledExactlyOnceWith("repo", expect.any(AbortSignal));
@@ -76,6 +81,10 @@ describe("shared Studio Open folder", () => {
     const normalizeAbsolutePath = vi.fn(() => normal.promise);
     mount({ computers: computers.slice(0, 1), bindingFor: () => ({ ...local, normalizeAbsolutePath }) });
     await modal().findByText("local-main");
+    fireEvent.change(pathField(), { target: { value: "~//" } });
+    fireEvent.submit(pathField().closest("form")!);
+    expect(modal().getByRole("alert")).toHaveTextContent(/within this computer’s home/);
+    expect(normalizeAbsolutePath).not.toHaveBeenCalled();
     fireEvent.change(pathField(), { target: { value: "/Users/test/code" } });
     fireEvent.keyDown(pathField(), { key: "Backspace" });
     expect(local.listFolders).toHaveBeenCalledTimes(1);
@@ -127,6 +136,19 @@ describe("shared Studio Open folder", () => {
     act(() => local.retire());
     expect(modal().queryByText("local-main")).toBeNull();
     expect(modal().getByRole("alert")).toHaveTextContent(/connection changed/i);
+    expect(open()).toBeDisabled();
+  });
+
+  it("requires authorization for slash-only absolute input instead of listing home again", async () => {
+    const local = binding("local-main");
+    const normalizeAbsolutePath = vi.fn<NonNullable<StudioFolderBrowserBinding["normalizeAbsolutePath"]>>().mockResolvedValue(null);
+    mount({ computers: computers.slice(0, 1), bindingFor: () => ({ ...local, normalizeAbsolutePath }) });
+    await modal().findByText("local-main");
+    fireEvent.change(pathField(), { target: { value: "///" } });
+    fireEvent.submit(pathField().closest("form")!);
+    expect(await modal().findByRole("alert")).toHaveTextContent(/within this computer’s home/);
+    expect(normalizeAbsolutePath).toHaveBeenCalledExactlyOnceWith("/", expect.any(AbortSignal));
+    expect(local.listFolders).toHaveBeenCalledOnce();
     expect(open()).toBeDisabled();
   });
 

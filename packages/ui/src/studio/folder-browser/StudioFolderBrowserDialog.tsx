@@ -3,7 +3,7 @@ import { Check } from "lucide-react";
 import { Button } from "../../Button.js";
 import { Dialog } from "../../Dialog.js";
 import { isHomeRelativeFolderPath, type StudioComputerId } from "@matrix-os/contracts/studio";
-import { computerKind, FolderBrowserComputerMark } from "./FolderBrowserComputer.js";
+import { FolderBrowserComputerKind, FolderBrowserComputerMark } from "./FolderBrowserComputer.js";
 import { Status } from "../primitives/Status.js";
 import { FolderBrowserDirectory } from "./FolderBrowserDirectory.js";
 import { folderBrowserError } from "./folder-browser-directory.js";
@@ -102,7 +102,7 @@ function BrowserSession({ host, request, close }: {
               <span className="st-folder-browser-computer-mark"><FolderBrowserComputerMark computer={computer} /></span>
               <span className="st-folder-browser-computer-label">
                 <strong>{computer.name}</strong>
-                <span>{computerKind(computer.computerId).title} · {status}</span>
+                <span><FolderBrowserComputerKind id={computer.computerId} /> · {status}</span>
               </span>
               <Status status={enabled ? "done" : "offline"} label={status} dot />
               {selected === computer.computerId ? <Check className="st-folder-browser-computer-check" size={16} aria-hidden /> : null}
@@ -125,7 +125,7 @@ export function StudioFolderBrowserDialog({ controller, host }: {
   host: StudioFolderBrowserHost;
 }) {
   const { request, close } = controller;
-  return <Dialog open={request !== null} onClose={close} tone="studio" aria-label="Open folder" className="st-folder-browser">
+  return <Dialog open={request !== null} onClose={close} tone="studio" aria-label="Open folder" className="st-folder-browser ph-no-capture">
     <h2 className="st-dialog-title st-folder-browser-title">Open folder</h2>
     {request ? <BrowserSession key={request.id} host={host} request={request} close={close} /> : null}
   </Dialog>;
