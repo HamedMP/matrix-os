@@ -653,16 +653,16 @@ describe("Web Studio", () => {
     const { studioHost } = await import("@matrix-os/ui/studio");
     const { takeChatComposerFocus } = await import("@matrix-os/ui");
     const switchConversation = vi.fn();
-    const chat = { connected: true, conversations: [], messages: [], switchConversation } as unknown as import("../../shell/src/hooks/useChatState").ChatState;
+    const chat = { connected: true, conversations: [], messages: [], switchConversation, authorityKey: "account-a:runtime-a" } as unknown as import("../../shell/src/hooks/useChatState").ChatState;
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost chat={chat} />);
     act(() => studioHost.host.openTab({ kind: "chat", computerId: "computer:other", chatId: "same-ref" }, { composerFocus: true }));
     expect(switchConversation).not.toHaveBeenCalled();
-    expect(takeChatComposerFocus("same-ref")).toBe(false);
+    expect(takeChatComposerFocus("same-ref", undefined, chat.authorityKey)).toBe(false);
     act(() => studioHost.host.openTab({ kind: "chat", computerId: "computer:primary", chatId: "same-ref" }, { composerFocus: true }));
     expect(switchConversation).toHaveBeenCalledExactlyOnceWith("same-ref");
-    expect(takeChatComposerFocus("same-ref")).toBe(true);
-    expect(takeChatComposerFocus("same-ref")).toBe(false);
+    expect(takeChatComposerFocus("same-ref", undefined, chat.authorityKey)).toBe(true);
+    expect(takeChatComposerFocus("same-ref", undefined, chat.authorityKey)).toBe(false);
   });
 
   it("keeps the Inbox and scope page host objects stable across an unrelated Studio render", () => {

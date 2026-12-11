@@ -16,7 +16,7 @@ vi.mock("../../shell/src/components/chat/web-projects", async (original) => ({
 }));
 const { WebChatTabSurface } = await import("../../shell/src/components/chat/WebChatTabSurface");
 const { createStudioHost } = await import("../../packages/ui/src/studio/registry/studio-host");
-const { pendingChatComposerFocus, takeChatComposerFocus } = await import("../../packages/ui/src/chat/chat-composer-focus");
+const { pendingChatComposerFocus, scopeChatComposerFocus, takeChatComposerFocus } = await import("../../packages/ui/src/chat/chat-composer-focus");
 
 /** `loaded: false` is the moment after selecting the chat, while the previous chat's transcript is still shown. */
 function chatState(loaded: boolean): ChatState {
@@ -29,9 +29,11 @@ function chatState(loaded: boolean): ChatState {
 }
 
 /** The Inbox's Reply through a bound shared host, as fid-shell calls it. */
-function replyOpen(composerFocus: boolean) {
+function replyOpen(composerFocus: boolean, authorityKey?: string, isCurrent?: () => boolean) {
   const handle = createStudioHost();
-  handle.bind({ openTab: vi.fn(), openSettings: vi.fn() });
+  handle.bind({ openTab: (ref) => {
+    if (ref.kind === "chat" && authorityKey) scopeChatComposerFocus(ref.computerId, ref.chatId, authorityKey, isCurrent);
+  }, openSettings: vi.fn() });
   handle.host.openTab({ kind: "chat", computerId: "computer:primary", chatId: "chat_reply" },
     { title: "Plan sprint", focus: true, ...(composerFocus ? { composerFocus: true } : {}) });
 }
@@ -57,6 +59,26 @@ describe("Web Studio Chat composer focus on Reply (Figma 97.9)", () => {
     await screen.findByText("Plan the sprint");
     await waitFor(() => expect(composer()).toHaveFocus());
     expect(pendingChatComposerFocus()).toBeNull();
+  });
+
+  it("only focuses a same-ID composer from a fresh Answer under its current authority", async () => {
+    const first = { ...chatState(false), authorityKey: "account-a:runtime-a" };
+    const replacement = { ...chatState(true), authorityKey: "account-b:runtime-b" };
+    let firstCurrent = true;
+    replyOpen(true, first.authorityKey, () => firstCurrent);
+    const view = render(<WebChatTabSurface chat={first} active visible />);
+    await act(async () => { await Promise.resolve(); });
+    expect(composer()).not.toHaveFocus();
+    expect(pendingChatComposerFocus()).not.toBeNull();
+
+    firstCurrent = false;
+    view.rerender(<WebChatTabSurface chat={replacement} active visible />);
+    await screen.findByText("Plan the sprint");
+    await act(async () => { await Promise.resolve(); });
+    expect(composer()).not.toHaveFocus();
+
+    act(() => replyOpen(true, replacement.authorityKey, () => true));
+    await waitFor(() => expect(composer()).toHaveFocus());
   });
 
   // Fault: opening a chat from anywhere else stole keyboard focus into its composer.

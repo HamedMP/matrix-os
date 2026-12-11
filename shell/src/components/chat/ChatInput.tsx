@@ -257,7 +257,7 @@ export function ChatInput({
 
   // Inbox Reply (openTab(chat, { composerFocus: true })): the host passes `focusChatId` only once this chat is the
   // visible tab with its transcript mounted; each request taken focuses the composer once.
-  const replyFocus = useChatComposerFocusRequest(studio?.focusChatId, Boolean(studio?.focusChatId));
+  const replyFocus = useChatComposerFocusRequest(studio?.focusChatId, Boolean(studio?.focusChatId), studio?.focusAuthorityKey);
   useEffect(() => {
     // react-doctor-disable-next-line react-doctor/no-event-handler -- the request comes from another surface (the Inbox), so focusing after commit is the only place it can happen
     if (replyFocus > 0) textareaRef.current?.focus();

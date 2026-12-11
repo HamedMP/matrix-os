@@ -21,6 +21,7 @@ export interface WebStudioComposer {
    * Reply, `openTab(chat, { composerFocus: true })`) focuses this composer.
    */
   focusChatId?: string;
+  focusAuthorityKey?: string;
 }
 
 /** Studio's `@` control: starts a mention so the composer's own picker opens. */

@@ -15,7 +15,7 @@ export { masterChatChrome, openMasterChatScope, type MasterChatChrome, type Mast
 export { masterChatRow, useMasterChats, type MasterChatRow } from "./use-master-chats.js";
 export { masterChatConnectorChips, masterChatSeesItems, type MasterChatConnectors, type MasterChatSees, type MasterChatSeesChip } from "./master-chat-sees.js";
 export { MessageActionBar, MessageCopyAction, type MessageActionBarProps } from "./MessageActionBar.js";
-export { CHAT_COMPOSER_FOCUS_TTL_MS, cancelChatComposerFocus, requestChatComposerFocus, takeChatComposerFocus, useChatComposerFocusRequest } from "./chat-composer-focus.js";
+export { CHAT_COMPOSER_FOCUS_TTL_MS, cancelChatComposerFocus, requestChatComposerFocus, scopeChatComposerFocus, takeChatComposerFocus, useChatComposerFocusRequest } from "./chat-composer-focus.js";
 export { ChatTurnMenu, type ChatTurnMenuProps, type TurnActionSource } from "./ChatTurnMenu.js";
 export { ChatReplyMeta, type ChatReplyMetaProps } from "./ChatReplyMeta.js";
 export { chatReplyMetaFor, chatReplyRuns, type ChatReplyRun } from "./chat-reply-runs.js";

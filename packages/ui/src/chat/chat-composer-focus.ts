@@ -8,7 +8,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
  */
 export const CHAT_COMPOSER_FOCUS_TTL_MS = 15_000;
 
-type Request = { computerId: string; chatId: string; at: number };
+type Request = { computerId: string; chatId: string; at: number; authorityKey?: string; isCurrent?: () => boolean };
 
 let pending: Request | null = null;
 let version = 0;
@@ -29,6 +29,12 @@ export function requestChatComposerFocus(computerId: string, chatId: string, now
   changed();
 }
 
+/** Bind the admitted request before the host switches the visible Chat. */
+export function scopeChatComposerFocus(computerId: string, chatId: string, authorityKey: string, isCurrent?: () => boolean): void {
+  if (pending?.computerId !== computerId || pending.chatId !== chatId) return;
+  pending = { ...pending, authorityKey, isCurrent };
+}
+
 /** Drop a request when its host retires or refuses that exact target. */
 export function cancelChatComposerFocus(computerId: string, chatId: string): void {
   if (pending?.computerId !== computerId || pending.chatId !== chatId) return;
@@ -37,13 +43,13 @@ export function cancelChatComposerFocus(computerId: string, chatId: string): voi
 }
 
 /** Takes the request for `chatId` if it is waiting and fresh; a stale request is dropped. True once per request. */
-export function takeChatComposerFocus(chatId: string, now = Date.now()): boolean {
+export function takeChatComposerFocus(chatId: string, now = Date.now(), authorityKey?: string): boolean {
   if (!pending) return false;
-  if (now - pending.at > CHAT_COMPOSER_FOCUS_TTL_MS) {
+  if (now - pending.at > CHAT_COMPOSER_FOCUS_TTL_MS || pending.isCurrent?.() === false) {
     pending = null;
     return false;
   }
-  if (pending.chatId !== chatId) return false;
+  if (pending.chatId !== chatId || (pending.authorityKey && pending.authorityKey !== authorityKey)) return false;
   pending = null;
   return true;
 }
@@ -63,12 +69,12 @@ const snapshot = () => version;
  * A count that goes up each time this surface takes a composer-focus request for `chatId`. Pass `ready` only once the
  * chat is the active tab and its transcript is mounted, so the composer never takes focus before that.
  */
-export function useChatComposerFocusRequest(chatId: string | null | undefined, ready: boolean): number {
+export function useChatComposerFocusRequest(chatId: string | null | undefined, ready: boolean, authorityKey?: string): number {
   const current = useSyncExternalStore(subscribe, snapshot, snapshot);
   const [taken, setTaken] = useState(0);
   useEffect(() => {
     // react-doctor-disable-next-line react-doctor/no-derived-state-effect -- taking a one-shot request from an external store must happen after commit, once the transcript is mounted
-    if (ready && chatId && takeChatComposerFocus(chatId)) setTaken((count) => count + 1);
-  }, [chatId, ready, current]);
+    if (ready && chatId && takeChatComposerFocus(chatId, undefined, authorityKey)) setTaken((count) => count + 1);
+  }, [chatId, ready, current, authorityKey]);
   return taken;
 }
