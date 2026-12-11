@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLocalTerminalEvents } from "@desktop/main/local-terminals/hc-events";
+import { LocalTerminalFactSchema } from "@desktop/shared/local-terminals";
 import type { LocalTerminalFact } from "@matrix-os/ui/terminal-status-sidebar";
 
 // Spec 2706 layer 4: the Terminal window learns local terminal status from
@@ -57,10 +58,27 @@ describe("local terminal events", () => {
     ]);
     await vi.advanceTimersByTimeAsync(100);
     expect(h.latest()).toEqual([
-      { id: "t1", title: "Review", terminalName: "Review", status: "done", statusAt: 2_000, turn: 3, seenTurn: 3, finished: false, agent: "claude", folder: "/Users/me" },
-      { id: "t2", title: "helper", status: "working", statusAt: 3_000, turn: 0, seenTurn: null, finished: false, parent: "t1", folder: "/Users/me" },
-      { id: "t3", title: "zsh", status: null, statusAt: 4_000, turn: 0, seenTurn: null, finished: true, finishedSeen: false, agent: "codex", folder: "/Users/me" },
+      { id: "t1", createdAtMs: 1_000, title: "Review", terminalName: "Review", status: "done", statusAt: 2_000, turn: 3, seenTurn: 3, finished: false, agent: "claude", folder: "/Users/me" },
+      { id: "t2", createdAtMs: 1_000, title: "helper", status: "working", statusAt: 3_000, turn: 0, seenTurn: null, finished: false, parent: "t1", folder: "/Users/me" },
+      { id: "t3", createdAtMs: 1_000, title: "zsh", status: null, statusAt: 4_000, turn: 0, seenTurn: null, finished: true, finishedSeen: false, agent: "codex", folder: "/Users/me" },
     ]);
+  });
+
+  it("keeps exact SSH address and core creation time through the IPC schema and replaces it on reuse", async () => {
+    const h = harness();
+    h.events.start();
+    const core = h.cores[0]!;
+    core.hello();
+    core.snapshot([terminal("vps/t1", { status_ms: 2_000 }), terminal("t1", { created_ms: null, status_ms: 2_000 })]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(LocalTerminalFactSchema.parse(h.events.fact("vps/t1"))).toMatchObject({ id: "vps/t1", createdAtMs: 1_000 });
+    expect(LocalTerminalFactSchema.parse(h.events.fact("t1"))).not.toHaveProperty("createdAtMs");
+    core.event("restarted", "vps/t1", terminal("vps/t1", { created_ms: 3_000 }));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(LocalTerminalFactSchema.parse(h.events.fact("vps/t1"))).toMatchObject({ id: "vps/t1", createdAtMs: 3_000 });
+    core.event("restarted", "vps/t1", terminal("vps/t1", { created_ms: 0 }), 12);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(LocalTerminalFactSchema.parse(h.events.fact("vps/t1"))).not.toHaveProperty("createdAtMs");
   });
 
   // Fault detected (Greptile, #3566): an app named like an Object property ("constructor") gave a
