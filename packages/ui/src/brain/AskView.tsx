@@ -31,16 +31,19 @@ export function AnswerText({ answer, sources, cited, onOpenSource }: {
   const citedSet = new Set(cited);
   const parts: ReactNode[] = [];
   let last = 0;
-  for (const match of answer.matchAll(/\[(\d{1,3})\]/g)) {
-    const n = Number(match[1]);
-    const source = byNumber.get(n);
-    if (!source || !citedSet.has(n)) continue;
-    parts.push(answer.slice(last, match.index));
-    parts.push(
-      <button key={`${match.index}-${n}`} type="button" className="mxb-cite" title={source.title}
-        aria-label={`Open source ${n}: ${source.title}`} onClick={() => onOpenSource(source)}>[{n}]</button>,
-    );
-    last = match.index! + match[0].length;
+  // Keep short citation runs and their punctuation together when the answer wraps.
+  for (const group of answer.matchAll(/((?:\[\d{1,3}\]){1,4})([.,;:!?…’”)}]{1,4})?/g)) {
+    const citations = Array.from(group[1]!.matchAll(/\[(\d{1,3})\]/g), (match) => {
+      const n = Number(match[1]);
+      const source = byNumber.get(n);
+      if (!source || !citedSet.has(n)) return match[0];
+      return <button key={`${match.index}-${n}`} type="button" className="mxb-cite" title={source.title}
+        aria-label={`Open source ${n}: ${source.title}`} onClick={() => onOpenSource(source)}>[{n}]</button>;
+    });
+    if (citations.every((citation) => typeof citation === "string")) continue;
+    parts.push(answer.slice(last, group.index));
+    parts.push(<span key={group.index} className="mxb-cite-run">{citations}{group[2]}</span>);
+    last = group.index! + group[0].length;
   }
   parts.push(answer.slice(last));
   return <p className="mxb-ask__answer">{parts}</p>;

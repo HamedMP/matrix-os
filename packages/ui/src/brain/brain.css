@@ -413,6 +413,7 @@
 .mxb-ask__answer { margin: 0; font-size: 14px; line-height: 1.6; white-space: pre-wrap; }
 .mxb-ask__status { margin: 0; color: var(--mxb-muted); font-size: 13px; }
 .mxb-ask__status--warn { color: var(--mxb-warning); }
+.mxb-cite-run { white-space: nowrap; overflow-wrap: normal; }
 .mxb-cite {
   border: 0; padding: 0 1px; background: transparent; color: var(--mxb-accent);
   font: inherit; font-weight: 600; cursor: pointer;

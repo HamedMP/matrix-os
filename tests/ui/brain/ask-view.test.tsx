@@ -51,6 +51,18 @@ describe("Brain AskView", () => {
     expect(h.client.ask).toHaveBeenCalledWith({ question: "What did Maya and I decide about Lisbon?", scope: { kind: "all" } });
   });
 
+  it("keeps adjacent citations and their period in one line-break group", async () => {
+    const answer = "Maya joins on the 17th [1][2]. The original note has [999].";
+    const h = setup(Promise.resolve(result({ answer })));
+    const lastCitation = await screen.findByRole("button", { name: "Open source 2: Maya Chen" });
+    const textGroup = lastCitation.parentElement;
+    expect(textGroup).toHaveTextContent(/^\[1\]\[2\]\.$/);
+    expect(lastCitation.closest("p")?.textContent).toBe(answer);
+    fireEvent.click(lastCitation);
+    expect(h.onOpenNote).toHaveBeenCalledWith("People/Maya Chen.md");
+    expect(screen.queryByRole("button", { name: /Open source 999/ })).not.toBeInTheDocument();
+  });
+
   it("says nothing matches and offers Search when there are no sources", async () => {
     const h = setup(Promise.resolve(result({ status: "no_sources", answer: null, cited: [], sources: [], route: null })));
     fireEvent.click(await screen.findByRole("button", { name: "Search instead" }));
