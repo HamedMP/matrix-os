@@ -47,7 +47,6 @@ directory_identity() {
   /usr/bin/stat -c '%d:%i:%W:%Z' . 2>/dev/null || /usr/bin/stat -f '%d:%i:%B:%c' . 2>/dev/null
 }
 identity=$(directory_identity) || exit 15
-[[ -z "$expected_directory" || "$identity" = "$expected_directory" ]] || exit 17
 
 git_fields() (
   if cd -P -- "$1/.git" 2>/dev/null && [[ "$(/bin/pwd -P)" = "$2/.git" ]] &&
@@ -69,11 +68,10 @@ git_fields() (
   printf '0\\000\\000'
 )
 
-printf 'mx-folders-v1\\000%s\\000' "$identity"
 scanned=0
-emitted=0
 outcome=complete
 scanned_all=0
+names=()
 while IFS= read -r -d '' item; do
   if [[ -z "$item" ]]; then
     IFS= read -r -d '' enumerator_exit || exit 15
@@ -88,16 +86,33 @@ while IFS= read -r -d '' item; do
   [[ \${#name} -le 255 && -d "$item" && ! -L "$item" ]] || continue
   [[ "$show_hidden" = 1 || "$name" != .* ]] || continue
   protected "\${path:+$path/}$name" && continue
+  names+=("$name")
+done < <(/usr/bin/find -P . ! -name . -prune -print0 2>/dev/null; printf '\\000%s\\000' "$?")
+[[ "$outcome" != complete || "$scanned_all" = 1 ]] || exit 15
+
+snapshot_stream() { printf '%s\\000' "$outcome" "\${names[@]}"; }
+if [[ -x /usr/bin/sha256sum ]]; then
+  snapshot=$(snapshot_stream | /usr/bin/sha256sum) || exit 15
+else
+  snapshot=$(snapshot_stream | /usr/bin/shasum -a 256) || exit 15
+fi
+snapshot="$identity:\${snapshot%% *}"
+[[ -z "$expected_directory" || "$snapshot" = "$expected_directory" ]] || exit 17
+printf 'mx-folders-v1\\000%s\\000' "$snapshot"
+
+emitted=0
+for name in "\${names[@]}"; do
   if [[ -n "$after" ]]; then
     [[ "$name" != "$after" ]] || after=
     continue
   fi
   if ((emitted == 500)); then outcome=more; break; fi
   ((emitted += 1))
+  item="./$name"
+  [[ -d "$item" && ! -L "$item" ]] || exit 17
   printf '%s\\000' "$name"
   git_fields "$item" "$directory/$name"
-done < <(/usr/bin/find -P . ! -name . -prune -print0 2>/dev/null; printf '\\000%s\\000' "$?")
-[[ "$outcome" != complete || "$scanned_all" = 1 ]] || exit 15
+done
 [[ -z "$after" ]] || exit 14
 [[ "$(/bin/pwd -P)" = "$directory" && "$(directory_identity)" = "$identity" ]] || exit 17
 printf '\\000%s\\000' "$outcome"
