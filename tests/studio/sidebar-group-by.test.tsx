@@ -141,6 +141,21 @@ describe("lens switch", () => {
     expect(screen.getByRole("radio", { name: "Computer" })).toHaveAttribute("aria-checked", "true");
   });
 
+  it("keeps Spaces and projects when Home targets the already selected Space radio", () => {
+    function ControlledLenses() {
+      const [lens, setLens] = useState<SidebarGroupBy>("workspace");
+      return <GroupBySwitcher value={lens} onChange={setLens} />;
+    }
+    render(<ControlledLenses />);
+    const layout = within(openOptions()).getByRole("group", { name: "Layout" });
+    fireEvent.click(within(layout).getByRole("menuitemradio", { name: "Spaces and projects" }));
+    const space = screen.getByRole("radio", { name: "Space", checked: true });
+    space.focus();
+    fireEvent.keyDown(space, { key: "Home" });
+    expect(space).toHaveFocus();
+    expect(within(openOptions()).getByRole("menuitemradio", { name: "Spaces and projects" })).toBeChecked();
+  });
+
   it("keeps the signed-out computer selector and SSH action above the restricted grouping controls", () => {
     const onAddComputer = vi.fn();
     const onSelect = vi.fn();
