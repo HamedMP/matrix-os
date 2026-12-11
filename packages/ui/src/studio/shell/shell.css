@@ -802,3 +802,5 @@ button.st-v1-disclosure:focus-visible { outline: 1px solid var(--studio-focus-co
 .st-v1-space-dot[data-color="red"] { background: var(--studio-status-failed); }
 .st-v1-space-dot[data-color="magenta"] { background: var(--studio-computer-fuchsia); }
 .st-v1-empty { padding: 6px 8px; margin: 0; font: var(--studio-text-small); color: var(--studio-text-muted); }
+
+.st-v1-scope .st-v1-space-star { width: 10px; height: 10px; color: var(--st-computer-accent, var(--studio-status-working)); fill: currentColor; }

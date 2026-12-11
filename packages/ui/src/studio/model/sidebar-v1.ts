@@ -1,3 +1,4 @@
+import type { SidebarCustomSectionFilter, SidebarUiConfigV2 } from "@matrix-os/contracts/studio";
 import type { ComputerColor } from "../computers/computer-identity.js";
 import type { SidebarRow, SidebarScope } from "./session-tree.js";
 import { SIDEBAR_ROW_CAP } from "./session-tree.js";
@@ -7,6 +8,7 @@ import { builder, filterItem, isHiddenFromSidebar, isStaleChat, itemComputers, p
 import { sidebarItems, sidebarSpaceId, type SidebarComputerSource, type SidebarModelState, type SidebarSources } from "./sidebar-model.js";
 import { spaceColor } from "./sidebar-lens.js";
 import { studioScopeToken } from "./scope-pages.js";
+import { matchesSidebarV1CustomFilter, projectSidebarV1Config } from "./sidebar-v1-config.js";
 
 export type StudioSidebarV1Scope =
   | { kind: "all"; id: "all" }
@@ -40,11 +42,9 @@ export interface StudioSidebarV1ScopeRow {
   children?: StudioSidebarV1ScopeRow[];
 }
 
-export interface StudioSidebarV1Section {
-  id: "pinned" | "computers" | "projects";
-  rows: StudioSidebarV1ScopeRow[];
-  collapsed?: boolean;
-}
+export type StudioSidebarV1Section =
+  | { id: "pinned" | "computers" | "projects"; rows: StudioSidebarV1ScopeRow[]; collapsed?: boolean }
+  | { id: `custom:${string}`; title: string; rows: []; items: SidebarRow[]; collapsed?: boolean };
 
 type SpaceComputerIdentity =
   | { kind: "runtime"; runtimeSlot: string }
@@ -67,6 +67,7 @@ export interface StudioSidebarV1Model {
   rows: SidebarRow[];
   label: string;
   count: number;
+  view?: Pick<ReturnType<typeof projectSidebarV1Config>, "lower" | "split" | "density" | "spaceMark">;
 }
 
 function occurrence(row: Omit<StudioSidebarV1ScopeRow, "key">, parent: string): StudioSidebarV1ScopeRow {
@@ -130,17 +131,30 @@ function includesChat(scope: StudioSidebarV1Scope, chat: Extract<Item, { kind: "
     && (!scope.computerId || computerId === scope.computerId) && chat.projectId === scope.id;
 }
 
-function scopedItems(ctx: Ctx, items: readonly Item[], scope: StudioSidebarV1Scope, computers: ReadonlyMap<string, SidebarComputerSource>): Item[] {
+function scopedItems(ctx: Ctx, items: readonly Item[], scope: StudioSidebarV1Scope, computers: ReadonlyMap<string, SidebarComputerSource>, custom?: SidebarCustomSectionFilter): Item[] {
   const walk = (node: ForestItem): Item[] => {
     const computer = computers.get(node.computerId);
     // Keep a child with its own match reachable even if its parent is outside this scope.
     const children = node.children.flatMap(walk);
     if (!computer || !includesNode(scope, node)) return children;
+    if (custom && !matchesSidebarV1CustomFilter(custom, {
+      computerId: node.computerId, spaceIds: spaceMemberships(node), kind: node.kind === "agent" ? "agent" : "terminal",
+      status: ctx.offline.has(node.computerId) ? "offline" : node.status, title: node.title,
+    })) return children;
     const projected: ForestItem = { ...node, children: children.flatMap((item) => item.kind === "node" ? [item.node] : []) };
     const item: Item = { kind: "node", key: node.key, computer, node: projected, status: node.status, title: node.title, updatedAt: node.updatedAt };
     return isHiddenFromSidebar(ctx, item) ? children : [item];
   };
-  return items.flatMap((item) => item.kind === "node" ? walk(item.node) : includesChat(scope, item.chat) && !isStaleChat(ctx, item) && !isHiddenFromSidebar(ctx, item) ? [item] : []);
+  return items.flatMap((item) => {
+    if (item.kind === "node") return walk(item.node);
+    if (!includesChat(scope, item.chat) || isStaleChat(ctx, item) || isHiddenFromSidebar(ctx, item)) return [];
+    const computerId = chatComputerId(item.chat);
+    if (custom && !matchesSidebarV1CustomFilter(custom, {
+      computerId, kind: "chat", spaceIds: chatSpaceMemberships(item.chat), title: item.title,
+      status: computerId && ctx.offline.has(computerId) ? "offline" : item.status,
+    })) return [];
+    return [item];
+  });
 }
 
 function scopeCounts(items: readonly Item[]): ReadonlyMap<string, number> {
@@ -175,7 +189,7 @@ export function buildStudioSidebarV1(
   config: SidebarModelConfig,
   sources: StudioSidebarV1Sources,
   selection: StudioSidebarV1Scope,
-  state: SidebarModelState = {},
+  state: SidebarModelState & { viewConfig?: SidebarUiConfigV2 } = {},
 ): StudioSidebarV1Model {
   const { ctx, nodes, chats } = sidebarItems({ ...config, groupBy: "space", thenBy: "none" }, sources, state);
   const computers = new Map(sources.computers.map((computer) => [computer.id, computer]));
@@ -283,12 +297,21 @@ export function buildStudioSidebarV1(
   let count = items.filter((item) => item.kind === "chat").length;
   visit(items, (node) => { if (node.kind !== "split") count += 1; });
 
-  return {
-    sections: [
-      { id: "pinned", rows: pinnedRows, collapsed: config.sections.find(({ kind }) => kind === "pinned")?.collapsed },
-      { id: "computers", rows: [all, ...unplaced, ...computerRows] },
-      { id: "projects", rows: projectRows },
-    ],
-    rows: b.rows, label, count,
+  const builtins: Record<"pinned" | "computers" | "projects", StudioSidebarV1Section> = {
+    pinned: { id: "pinned", rows: pinnedRows, collapsed: config.sections.find(({ kind }) => kind === "pinned")?.collapsed },
+    computers: { id: "computers", rows: [all, ...unplaced, ...computerRows] },
+    projects: { id: "projects", rows: projectRows },
   };
+  if (!state.viewConfig) return { sections: Object.values(builtins), rows: b.rows, label, count };
+
+  const { upper, ...view } = projectSidebarV1Config(state.viewConfig);
+  const sections = upper.map((section): StudioSidebarV1Section => {
+    if (section.kind !== "custom") return { ...builtins[section.kind], collapsed: section.collapsed };
+    const custom = scopedItems(ctx, [...nodes, ...chats], STUDIO_SIDEBAR_ALL, computers, section.filter)
+      .flatMap((item) => filterItem(ctx, item) ?? []);
+    const list = builder(state.cap ?? SIDEBAR_ROW_CAP);
+    pushList(ctx, list, custom, 0, section.id, { chips: true });
+    return { id: `custom:${section.id}`, title: section.title, collapsed: section.collapsed, rows: [], items: list.rows };
+  });
+  return { sections, rows: b.rows, label, count, view };
 }

@@ -232,6 +232,21 @@ function PaneDivider({ container, split, onPreview, onCommit, label = "Resize co
   );
 }
 
+function v1ScopeActions(
+  { scope, label }: import("../model/sidebar-v1.js").StudioSidebarV1ScopeRow,
+  computers: readonly TreeComputer[],
+  tree: Pick<SidebarTreeProps, "newMenuFor" | "terminalChooserFor">,
+) {
+  if (scope.kind === "all" || scope.kind === "space") return null;
+  const computerId = scope.kind === "computer" ? scope.id : scope.computerId;
+  if (!computerId) return null;
+  const project = scope.kind === "project" ? computers.find((computer) => computer.id === computerId)?.projects.find((item) => item.id === scope.id) : undefined;
+  const sections = tree.newMenuFor?.(computerId, project);
+  const chooser = scope.kind === "computer" ? tree.terminalChooserFor?.(computerId) : null;
+  if (chooser) return <RowTerminalChooser chooser={chooser} sections={sections} label={`New in ${label}`} />;
+  return sections?.length ? <RowNewMenu sections={sections} label={`New in ${label}`} /> : null;
+}
+
 function StudioSidebarV1(props: StudioSidebarProps & { v1: StudioSidebarV1Props }) {
   const {
     v1, onAddProject, computers, signedIn, selection: _selection, onSelect: _onSelect, rows: _rows,
@@ -243,6 +258,11 @@ function StudioSidebarV1(props: StudioSidebarProps & { v1: StudioSidebarV1Props 
   const searchRef = useRef<HTMLInputElement | null>(null);
   const inlineTrigger = useRef<HTMLButtonElement | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
+  const configured = v1.model.view;
+  const paneSplit = preview ?? configured?.split ?? split;
+  const compact = configured?.density === "compact";
+  const lowerVisible = !configured || configured.lower !== null;
+  const showLower = !configured?.lower?.collapsed;
   const rememberInlineTrigger = ({ target }: { target: EventTarget }) => {
     if (target instanceof Element) {
       const button = target.closest<HTMLButtonElement>(".st-row-menu-boundary button");
@@ -250,49 +270,61 @@ function StudioSidebarV1(props: StudioSidebarProps & { v1: StudioSidebarV1Props 
     }
   };
   return (
-    <div className="st-sidebar st-sidebar-v1 ph-no-capture" onFocusCapture={rememberInlineTrigger} onPointerDownCapture={rememberInlineTrigger}>
+    <div className="st-sidebar st-sidebar-v1 ph-no-capture" data-sidebar-density={configured?.density} onFocusCapture={rememberInlineTrigger} onPointerDownCapture={rememberInlineTrigger}>
       <SidebarSearch value={search} onChange={onSearch} inputRef={searchRef} />
       {inbox ? <InboxRow {...inbox} /> : null}
       <div className="st-v1-panes" ref={container}>
-        <div className="st-sidebar-top" style={{ flexBasis: `${Math.round((preview ?? split) * 100)}%` }}>
+        <div className="st-sidebar-top" style={{ flexBasis: lowerVisible ? `${Math.round(paneSplit * 100)}%` : "100%" }}>
           <SidebarScopePane {...v1} onOpenScope={tree.onOpenScope} canOpenScope={tree.canOpenScope} onAddComputer={onAddComputer} onAddProject={onAddProject}
-            rowActions={({ scope, label }) => {
-              if (scope.kind === "all" || scope.kind === "space") return null;
-              const computerId = scope.kind === "computer" ? scope.id : scope.computerId;
-              if (!computerId) return null;
-              const project = scope.kind === "project" ? computers.find((computer) => computer.id === computerId)?.projects.find((item) => item.id === scope.id) : undefined;
-              const sections = tree.newMenuFor?.(computerId, project);
-              const chooser = scope.kind === "computer" ? tree.terminalChooserFor?.(computerId) : null;
-              if (chooser) return <RowTerminalChooser chooser={chooser} sections={sections} label={`New in ${label}`} />;
-              return sections?.length ? <RowNewMenu sections={sections} label={`New in ${label}`} /> : null;
-            }}
+            renderItems={(items, id, label) => <SidebarTree rows={items} compact={compact} statusDot label={label}
+              rowIdPrefix={`st-row-${id}-`} selectedKey={tree.selectedKey} onOpen={tree.onOpen} onToggle={tree.onToggle}
+              wrapRow={tree.wrapRow} initialHeight={Math.min(items.length, 6) * (compact ? 24 : SIDEBAR_ROW_HEIGHT)}
+            />}
+            rowActions={(row) => v1ScopeActions(row, computers, tree)}
           />
         </div>
-        <PaneDivider container={container} split={preview ?? split} onPreview={setPreview} onCommit={onSplitChange} label="Resize scopes pane" />
-        <div className="st-sidebar-bottom">
-          <SectionHeader label={`${v1.model.label} · ${v1.model.count}`} actions={<>
-            {onNew ? <IconButton icon={Terminal} label="New terminal" onClick={onNew} /> : null}
-            {onNewChat ? <IconButton icon={Pencil} label="New chat" onClick={onNewChat} /> : null}
-          </>} />
-          {notice}
-          <SidebarTree rows={v1.model.rows} {...tree} label="Sessions" statusDot inlineCreate={inlineSpec(computers, inlineCreate)}
-            onInlineCreateClose={(result) => {
-              tree.onInlineCreateClose?.(result);
-              const trigger = inlineTrigger.current;
-              inlineTrigger.current = null;
-              if (!result && trigger?.isConnected) requestAnimationFrame(() => { if (trigger.isConnected) trigger.focus(); });
-            }}
-          />
-          {v1.model.rows.length === 0 && !inlineCreate ? (
-            <p className="st-v1-empty">{search.trim() ? "No matching items." : onNewChat ? "Nothing here yet. Start a terminal or a chat." : "Nothing here yet. Start a terminal."}</p>
-          ) : null}
-          {!signedIn && onSignIn ? (
-            <EmptyState align="start" icon={Server} title="Add a Matrix computer"
-              description="Sign in to run agents on a cloud computer that stays on when your computer sleeps."
-              actions={<Button tone="studio" variant="outline" size="sm" onClick={onSignIn}>Sign in</Button>} />
-          ) : null}
-        </div>
+        {lowerVisible ? <PaneDivider container={container} split={paneSplit} onPreview={setPreview} onCommit={onSplitChange} label="Resize scopes pane" /> : null}
+        {lowerVisible ? <StudioSidebarV1Items v1={v1} tree={tree} showLower={showLower} compact={compact}
+          search={search} signedIn={signedIn} onSignIn={onSignIn} onNew={onNew} onNewChat={onNewChat} notice={notice}
+          inline={inlineSpec(computers, inlineCreate)}
+          onInlineClose={(result) => {
+            tree.onInlineCreateClose?.(result);
+            const trigger = inlineTrigger.current;
+            inlineTrigger.current = null;
+            if (!result && trigger?.isConnected) requestAnimationFrame(() => { if (trigger.isConnected) trigger.focus(); });
+          }}
+        /> : null}
       </div>
+    </div>
+  );
+}
+
+type StudioSidebarV1ItemsProps = Pick<StudioSidebarProps, "search" | "signedIn" | "onSignIn" | "onNew" | "onNewChat" | "notice"> & {
+  v1: StudioSidebarV1Props;
+  tree: Omit<SidebarTreeProps, "rows">;
+  showLower: boolean;
+  compact: boolean;
+  inline: SidebarInlineCreateSpec | null;
+  onInlineClose: SidebarTreeProps["onInlineCreateClose"];
+};
+
+function StudioSidebarV1Items({ v1, tree, showLower, compact, search, signedIn, onSignIn, onNew, onNewChat, notice, inline, onInlineClose }: StudioSidebarV1ItemsProps) {
+  const empty = search.trim() ? "No matching items." : onNewChat ? "Nothing here yet. Start a terminal or a chat." : "Nothing here yet. Start a terminal.";
+  return (
+    <div className="st-sidebar-bottom">
+      <SectionHeader label={`${v1.model.label} · ${v1.model.count}`} actions={<>
+        {onNew ? <IconButton icon={Terminal} label="New terminal" onClick={onNew} /> : null}
+        {onNewChat ? <IconButton icon={Pencil} label="New chat" onClick={onNewChat} /> : null}
+      </>} />
+      {notice}
+      {showLower ? <SidebarTree rows={v1.model.rows} {...tree} label="Sessions" compact={compact} statusDot
+        inlineCreate={inline} onInlineCreateClose={onInlineClose} /> : null}
+      {showLower && v1.model.rows.length === 0 && !inline ? <p className="st-v1-empty">{empty}</p> : null}
+      {!signedIn && onSignIn ? (
+        <EmptyState align="start" icon={Server} title="Add a Matrix computer"
+          description="Sign in to run agents on a cloud computer that stays on when your computer sleeps."
+          actions={<Button tone="studio" variant="outline" size="sm" onClick={onSignIn}>Sign in</Button>} />
+      ) : null}
     </div>
   );
 }

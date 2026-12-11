@@ -41,8 +41,8 @@ export function requestSidebarRename(sessionId: string): void {
 
 /** The row menu's Copy ID: the terminal's tab ID (`tt_…`, what `matrix shell connect --tab` takes), as the row tooltip shows. */
 /** After an inline rename, keyboard focus returns to the row. */
-function focusRow(key: string): void {
-  requestAnimationFrame(() => document.getElementById(`st-row-${key}`)?.focus());
+function focusRow(id: string): void {
+  requestAnimationFrame(() => document.getElementById(id)?.focus());
 }
 
 export async function copyTerminalId(sessionId: string): Promise<boolean> {
@@ -60,6 +60,7 @@ export async function copyTerminalId(sessionId: string): Promise<boolean> {
 
 
 export interface SidebarTreeProps {
+  rowIdPrefix?: string;
   rows: readonly SidebarRow[];
   compact?: boolean;
   statusDot?: boolean;
@@ -235,7 +236,7 @@ function nearestFocusable(rows: readonly TreeRow[], from: number, direction: 1 |
   return -1;
 }
 
-export function SidebarTree({ rows: sourceRows, compact, statusDot, selectedKey, label = "Computers and chats", onOpen, onOpenTerminalInTab, onToggle, onHover, onNewInComputer, newMenuFor, terminalChooserFor, onRenameSession, onRenameComputer, computerNameChips, wrapRow, spaceActions, sectionActions, initialHeight, onOpenScope, canOpenScope, onShowAllChats, inlineCreate, onInlineCreateClose, archivedCount, onOpenArchive }: SidebarTreeProps) {
+export function SidebarTree({ rowIdPrefix = "st-row-", rows: sourceRows, compact, statusDot, selectedKey, label = "Computers and chats", onOpen, onOpenTerminalInTab, onToggle, onHover, onNewInComputer, newMenuFor, terminalChooserFor, onRenameSession, onRenameComputer, computerNameChips, wrapRow, spaceActions, sectionActions, initialHeight, onOpenScope, canOpenScope, onShowAllChats, inlineCreate, onInlineCreateClose, archivedCount, onOpenArchive }: SidebarTreeProps) {
   const spaceDrag = useRef<SidebarSpaceDrag | null>(null);
   const rowHeight = compact ? COMPACT_ROW_HEIGHT : SIDEBAR_ROW_HEIGHT;
   // The row whose "+" was pressed last: the inline create row opens under it and focus returns to its "+".
@@ -262,7 +263,7 @@ export function SidebarTree({ rows: sourceRows, compact, statusDot, selectedKey,
     }
     if (!anchorKey) return;
     requestAnimationFrame(() => {
-      const row = document.getElementById(`st-row-${anchorKey}`);
+      const row = document.getElementById(`${rowIdPrefix}${anchorKey}`);
       if (!row) return;
       // Focus within the row reveals its hover "+", which then takes focus.
       row.focus();
@@ -304,7 +305,7 @@ export function SidebarTree({ rows: sourceRows, compact, statusDot, selectedKey,
     if (target < 0) target = nearestFocusable(rows, clamped, direction === 1 ? -1 : 1);
     if (target < 0) return;
     setFocusIndex(target);
-    requestAnimationFrame(() => document.getElementById(`st-row-${rows[target]?.key}`)?.focus());
+    requestAnimationFrame(() => document.getElementById(`${rowIdPrefix}${rows[target]?.key}`)?.focus());
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -337,8 +338,8 @@ export function SidebarTree({ rows: sourceRows, compact, statusDot, selectedKey,
         break;
       case "F2": {
         // The row that has the key (the focused row) is the one to rename.
-        const targetId = (event.target as HTMLElement).closest?.('[id^="st-row-"]')?.id;
-        const target: TreeRow = rows.find((candidate) => `st-row-${candidate.key}` === targetId) ?? row;
+        const targetId = (event.target as HTMLElement).closest?.(`[id^="${rowIdPrefix}"]`)?.id;
+        const target: TreeRow = rows.find((candidate) => `${rowIdPrefix}${candidate.key}` === targetId) ?? row;
         if (target.type === "session" && !target.inert && onRenameSession) { event.preventDefault(); setEditingKey(target.key); }
         else if (target.type === "computer" && onRenameComputer) { event.preventDefault(); setEditingKey(target.key); }
         break;
@@ -364,7 +365,7 @@ export function SidebarTree({ rows: sourceRows, compact, statusDot, selectedKey,
     if (row.type === "archive") {
       return (
         <div key={row.key} style={style} role="none">
-          <ArchiveRow id={`st-row-${row.key}`} level={level} focused={index === focus} count={row.count} interactive={Boolean(onOpenArchive)}
+          <ArchiveRow id={`${rowIdPrefix}${row.key}`} level={level} focused={index === focus} count={row.count} interactive={Boolean(onOpenArchive)}
             onClick={() => { setFocusIndex(index); onOpenArchive?.(); }} />
         </div>
       );
@@ -374,7 +375,7 @@ export function SidebarTree({ rows: sourceRows, compact, statusDot, selectedKey,
       if ((event.target as Element).closest?.(".st-row-menu-boundary")) plusKey.current = row.key;
     };
     const common = {
-      id: `st-row-${row.key}`,
+      id: `${rowIdPrefix}${row.key}`,
       focused: index === focus,
       selected: selectedKey != null && (row.key === selectedKey || (row.type === "session" && row.terminalKey === selectedKey)),
       onMouseEnter: () => onHover?.(row),
@@ -397,8 +398,8 @@ export function SidebarTree({ rows: sourceRows, compact, statusDot, selectedKey,
         element = <ComputerRow {...common} tree level={1} expanded={row.expanded} label={row.computer.label} kind={row.computer.kind} connection={row.computer.connection} meta={row.meta} stale={row.computer.stale} onNew={onNewInComputer ? () => onNewInComputer(row.computer.id) : undefined} newMenu={newMenuFor?.(row.computer.id)} onOpenScope={openScope(row.scope)}
           chooser={terminalChooserFor?.(row.computer.id) ?? undefined}
           editing={editing} renameChips={chips} rollup={row.rollup}
-          onRenameCommit={(name) => { setEditingKey(null); onRenameComputer?.(computerRow.computer.id, name); focusRow(computerRow.key); }}
-          onRenameCancel={(via) => { setEditingKey(null); if (via === "key") focusRow(computerRow.key); }}
+          onRenameCommit={(name) => { setEditingKey(null); onRenameComputer?.(computerRow.computer.id, name); focusRow(`${rowIdPrefix}${computerRow.key}`); }}
+          onRenameCancel={(via) => { setEditingKey(null); if (via === "key") focusRow(`${rowIdPrefix}${computerRow.key}`); }}
           onDoubleClick={onRenameComputer ? () => setEditingKey(computerRow.key) : undefined} />;
         break;
       }
@@ -436,8 +437,8 @@ export function SidebarTree({ rows: sourceRows, compact, statusDot, selectedKey,
           variant={row.node ? "agent" : row.split ? "split" : row.pane ? "pane" : undefined}
           agentLink={row.pane?.agentLink ? { name: row.pane.agentLink.name, agent: row.pane.agentLink.agent } : undefined}
           editing={editing}
-          onRenameCommit={(name) => { setEditingKey(null); onRenameSession?.(sessionRow, name); focusRow(sessionRow.key); }}
-          onRenameCancel={(via) => { setEditingKey(null); if (via === "key") focusRow(sessionRow.key); }}
+          onRenameCommit={(name) => { setEditingKey(null); onRenameSession?.(sessionRow, name); focusRow(`${rowIdPrefix}${sessionRow.key}`); }}
+          onRenameCancel={(via) => { setEditingKey(null); if (via === "key") focusRow(`${rowIdPrefix}${sessionRow.key}`); }}
           onDoubleClick={renamable ? () => setEditingKey(row.key) : undefined}
         />;
         // Nothing to act on: no row menu for a discovered Herdr terminal or an agent with no terminal listed.

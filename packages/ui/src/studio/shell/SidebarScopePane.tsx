@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowUpRight, Bookmark, ChevronDown, Folder, Plus } from "lucide-react";
+import { ArrowUpRight, Bookmark, ChevronDown, Folder, Plus, Star } from "lucide-react";
 import { STUDIO_COMPUTER_ICONS } from "../icon-map.js";
 import {
   studioSidebarV1ScopeKey, type StudioSidebarV1Model, type StudioSidebarV1Scope, type StudioSidebarV1ScopeRow,
@@ -18,11 +18,12 @@ type ScopePaneProps = StudioSidebarV1Props & Pick<SidebarTreeProps, "onOpenScope
   onAddComputer?: () => void;
   onAddProject?: () => void;
   rowActions?: (row: StudioSidebarV1ScopeRow) => ReactNode;
+  renderItems?: (items: readonly import("../model/session-tree.js").SidebarRow[], id: string, title: string) => ReactNode;
 };
 
 const SECTION_LABEL = { pinned: "Pinned", computers: "Computers", projects: "Projects" } as const;
 
-export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpenScope, canOpenScope, onAddComputer, onAddProject, rowActions }: ScopePaneProps) {
+export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpenScope, canOpenScope, onAddComputer, onAddProject, rowActions, renderItems }: ScopePaneProps) {
   const [expansion, setExpansion] = useState<Readonly<Record<string, boolean>>>({});
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const region = useRef<HTMLDivElement>(null);
@@ -93,7 +94,7 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
             tabIndex={row.key === tabKey ? 0 : -1} onFocus={() => setFocusKey(row.key)} onKeyDown={(event) => keyDown(event, row, expanded, parent)}
             onClick={() => onSelect(scope)}>
             {Computer && row.computer ? <span className="st-v1-computer-mark" data-kind={row.computer.kind}><Computer aria-hidden /></span>
-              : scope.kind === "project" ? <Folder aria-hidden /> : scope.kind === "space" ? <span className="st-v1-space-dot" data-color={row.color} /> : null}
+              : scope.kind === "project" ? <Folder aria-hidden /> : scope.kind === "space" ? (model.view?.spaceMark === "star" ? <Star className="st-v1-space-star" data-color={row.color} aria-hidden /> : <span className="st-v1-space-dot" data-color={row.color} />) : null}
             <span className="st-v1-scope-name">{row.label}</span>
             {row.computer ? <span role="img" aria-label={row.computer.connection} className="st-v1-online" data-connection={row.computer.connection} /> : null}
             {row.unavailable || row.path || row.computer?.meta ? <span className="st-v1-meta">{row.unavailable ? "Computer unavailable" : row.path || row.computer?.meta}</span> : null}
@@ -122,17 +123,19 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
     <div className="st-v1-scopes" role="region" aria-label="Sidebar scopes" ref={region} tabIndex={-1}>
       {activeSections.map((section) => {
         const expanded = expansion[section.id] ?? !section.collapsed;
+        const label = "title" in section ? section.title : SECTION_LABEL[section.id];
         const add = section.id === "computers" ? onAddComputer : section.id === "projects" ? onAddProject : undefined;
         return (
-          <section key={section.id} className="st-v1-section" aria-label={SECTION_LABEL[section.id]}>
+          <section key={section.id} className="st-v1-section" aria-label={label}>
             <div className="st-v1-section-header">
               <button type="button" aria-expanded={expanded} onClick={() => toggle(section.id, !expanded)}>
-                <ChevronDown className="st-v1-chevron" data-expanded={expanded} aria-hidden />{SECTION_LABEL[section.id]}
+                <ChevronDown className="st-v1-chevron" data-expanded={expanded} aria-hidden />{label}
               </button>
               <span className="st-v1-section-line" />
               {add ? <IconButton icon={Plus} label={section.id === "computers" ? "Add a computer" : "New project"} onClick={add} /> : null}
             </div>
-            {expanded ? <ul>{section.rows.map((row) => renderRow(row, null))}</ul> : null}
+            {expanded ? ("items" in section ? renderItems?.(section.items, section.id, label)
+              : <ul>{section.rows.map((row) => renderRow(row, null))}</ul>) : null}
           </section>
         );
       })}
