@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -7,6 +9,7 @@ import { createResumeFacts } from "../../../packages/gateway/src/chat/resume-fac
 import type { TerminalSourcePort, RetainedTerminalStartup } from "../../../packages/gateway/src/terminal/retained-binding.js";
 import { TerminalRuntime } from "../../../packages/terminal-runtime/src/runtime.js";
 import { TerminalWorkspaceStore } from "../../../packages/terminal-runtime/src/workspace-store.js";
+import { hostedLaunchRepoRecorder, readHostedLaunchRepoFacts } from "../../../packages/terminal-runtime/src/hosted-launch-repo-facts.js";
 import { createTerminalTabCredentials, type TerminalCredentialEnvironment } from "../../../packages/gateway/src/terminal-agent/tab-credential.js";
 const principal = { userId: "clerk_actual", source: "jwt" as const }, generation = "gen_" + "b".repeat(64);
 const supervisor = { pid: 10, ppid: 1, uid: 501, gid: 20, start: "10" }, hostIdentity = { ...supervisor, pid: 20, ppid: 10, start: "20" }, root = { ...supervisor, pid: 30, ppid: 20, start: "30" };
@@ -42,13 +45,37 @@ async function fixture(limits: { maxTabsPerWorkspace?: number; maxTabsTotal?: nu
   const launchRuntime = unavailable === "native-tab-support"
     ? { listWorkspaces: runtime.listWorkspaces.bind(runtime), createTab: runtime.createTab.bind(runtime) }
     : runtime;
-  const coordinator = createCanonicalTerminalLaunch({ runtime: launchRuntime, host, credentials, launcher: { build: vi.fn(async () => ({ command: "/fixed/claude", args: [], cwd: home, env: { HOME: home, PATH: "/bin" }, inheritEnv: false as const })) },
+  const launchEnv = { MATRIX_USER_ID: principal.userId, MATRIX_RUNTIME_SLOT: "primary", MATRIX_MACHINE_ID: "computer-current" };
+  const coordinator = createCanonicalTerminalLaunch({ runtime: launchRuntime, host, credentials,
+    launchRepo: hostedLaunchRepoRecorder(home, "native", launchEnv), launcher: { build: vi.fn(async () => ({ command: "/fixed/claude", args: [], cwd: home, env: { HOME: home, PATH: "/bin" }, inheritEnv: false as const })) },
     generation, homePath: home, computerId: unavailable === "computer" ? "" : "computer-current", ownerIds: [principal.userId, "configured_platform_owner"],
     routines: { runtime: { register }, isShared, binPath: "/fixed/matrix.mjs", endpoint: "http://127.0.0.1:4000/api/routine-cli/execute" }, readProcess: async pid => [supervisor, hostIdentity, root].find(value => value.pid === pid)! }); closes.push(coordinator.close);
   const launch = () => coordinator.launch(principal, workspace.id, { name: "Claude", cwd: "", managedLaunch: { harness: "claude" } });
   return { coordinator, register, isShared, store, runtime, zellij, host, launch, workspace, channel, startup, home, path, credentials, token: () => token, port: () => port, beforeJoin: () => beforeJoin, loseProof: () => { boundCurrent = false; channel.abort(); },
     setNativeSessionPending(pending: boolean) { nativeSessionPending = pending; } };
 }
+
+it("snapshots the native worktree origin before it dispatches the prepared launch", async () => {
+  const f = await fixture();
+  const cwd = join(f.home, "prepared-worktree");
+  await mkdir(cwd);
+  const git = (...args: string[]) => promisify(execFile)("/usr/bin/git", args, { cwd, timeout: 5_000 });
+  await git("init", "--quiet");
+  await git("config", "--local", "remote.origin.url", "git@github.com:Owner/Project.git");
+  f.host.start.mockImplementationOnce(async input => {
+    await input.onPrepared?.({ path: f.path });
+    await git("config", "--local", "remote.origin.url", "https://github.com/other/project.git");
+    input.onDispatchSettled?.();
+    return { reference: { path: f.path }, status: "running" };
+  });
+  const tab = await f.coordinator.launchPrepared({
+    principal, workspaceId: f.workspace.id, name: "Claude", cwd: "prepared-worktree", harness: "claude",
+    launch: { command: "/fixed/claude", args: [], cwd, env: { HOME: f.home, PATH: "/bin" }, inheritEnv: false },
+    policy: { live: true, scope: "personal", interactionMode: "default", permissionMode: "full_access", originCeiling: "full", revision: "fixture" },
+  });
+  const repos = await readHostedLaunchRepoFacts({ homePath: f.home, ownerId: principal.userId, runtimeSlot: "primary", machineId: "computer-current" });
+  expect(repos.get(`${tab.workspaceId}:${tab.id}:${tab.incarnation}`)).toBe("github.com/owner/project");
+});
 
 it("binds a privately delivered native credential to the final canonical tab and revokes it on exit", async () => {
   const f = await fixture({}, undefined, true);

@@ -53,9 +53,12 @@ import {
   type TerminalRuntimeWorkspaceState,
   type TerminalSnapshot,
 } from "./workspace-store.js";
+import type { HostedLaunchRepoRecorder } from "./hosted-launch-repo-facts.js";
 /** Bounds a Zellij call; `deadline` is an absolute epoch-ms time after which it fails. */
 export interface ZellijOperationOptions {
   deadline?: number;
+  /** Called with the adapter’s resolved cwd immediately before an actual new process. */
+  observeLaunchCwd?: (cwd: string) => Promise<void>;
 }
 
 export interface ZellijRuntimeAdapter {
@@ -149,6 +152,7 @@ export interface TerminalRuntimeOptions {
   store: TerminalWorkspaceStore;
   zellij: ZellijRuntimeAdapter;
   nativeHosts?: NativeTerminalHosts;
+  launchRepo?: HostedLaunchRepoRecorder;
   maxTabsPerWorkspace?: number;
   maxTabsTotal?: number;
   /** New herdr tabs per window, runtime-wide (spec 2772 E4); default 120 per minute. */
@@ -227,6 +231,7 @@ export class TerminalRuntime {
   private readonly observers = new Map<string, ObserverState>();
   private readonly observerReservations = new Map<string, number>();
   private readonly nativeHosts?: NativeTerminalHosts;
+  private readonly launchRepo?: HostedLaunchRepoRecorder;
   private readonly exits?: TerminalExitRecorder;
   private readonly recordedReconcileMs: number;
   private lastRecordedReconcile = Number.NEGATIVE_INFINITY;
@@ -263,6 +268,7 @@ export class TerminalRuntime {
     this.store = options.store;
     this.zellij = options.zellij;
     this.nativeHosts = options.nativeHosts;
+    this.launchRepo = options.launchRepo;
     this.exits = options.exits;
     this.recordedReconcileMs = z.number().int().min(0).max(24 * 60 * 60_000).parse(options.recordedReconcileMs ?? 5 * 60_000);
     this.maxTabsPerWorkspace = z.number().int().min(1).max(10_000).parse(options.maxTabsPerWorkspace ?? 64);
@@ -397,6 +403,7 @@ export class TerminalRuntime {
       let sessionName: string | undefined;
       let startupCommand: string[] = [];
       let internalName: string | undefined;
+      let launchRepoKey: string | undefined;
       try {
         const runtimeWorkspace = await this.requireRuntimeWorkspace(workspaceId);
         const restarting = stagedTab && runtimeWorkspace.tabs[stagedTab.id];
@@ -423,6 +430,11 @@ export class TerminalRuntime {
           : undefined;
         if (!runtimeIds) {
           const launch = await this.commandLaunch({ workspaceId, tabId: stagedTab.id }, internalTab.zellijTabName, startupCommand, Boolean(internalTab.nativeHost));
+          const launchRepo = this.launchRepo;
+          const observeLaunchCwd = launchRepo && !existing && runtimeWorkspace.scope !== "herdr"
+            && internalTab.accessScope === "owner" && !internalTab.nativeHost
+            ? async (cwd: string) => { launchRepoKey = await launchRepo.capture(cwd); }
+            : undefined;
           // The command starts inside createTab: mark the pane's start before it.
           const launchedAt = this.store.currentTime();
           runtimeIds = {
@@ -430,7 +442,7 @@ export class TerminalRuntime {
               internalName: internalTab.zellijTabName,
               cwd: internalTab.cwd,
               ...(launch.command ? { command: launch.command } : {}),
-            }),
+            }, ...(observeLaunchCwd ? [{ observeLaunchCwd }] as const : [])),
             launchedAt,
             exitRecorded: launch.exitRecorded,
           };
@@ -438,6 +450,7 @@ export class TerminalRuntime {
         }
         const tab = await this.store.activateTab({ workspaceId, tabId: stagedTab.id }, runtimeIds);
         await this.restartObserver(workspaceId);
+        if (launchRepoKey) await this.launchRepo?.record(tab, launchRepoKey);
         return tab;
       } catch (error) {
         if (stagedTab?.nativeHost) {

@@ -8,6 +8,7 @@
 // Consumed as raw TS source by plain Node: import only from packages, never
 // from "./module.js" siblings.
 import { z } from "zod/v4";
+import { StudioSpaceRepoKeySchema } from "#studio/spaces";
 
 /** An observed folder on the terminal's own computer. Empty means owner home. */
 export const TerminalFolderPathSchema = z.string().max(1024)
@@ -631,6 +632,7 @@ export function terminalCurrentAction(
 
 /** Sidebar projection for an explicitly opted-in owner event stream. */
 export const TerminalSidebarFactsSchema = z.strictObject({
+  launchRepoKey: StudioSpaceRepoKeySchema.optional(),
   incarnation: TerminalFolderSampleSchema.shape.incarnation,
   paneId: TerminalSidebarBindingSchema.shape.paneId,
   workspaceTab: z.strictObject({

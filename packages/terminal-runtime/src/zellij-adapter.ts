@@ -10,6 +10,7 @@ import { z } from "zod/v4";
 import { TerminalPaneActionSchema, type TerminalPaneAction } from "@matrix-os/contracts";
 import type {
   ZellijAttachment,
+  ZellijOperationOptions,
   ZellijObserver,
   ZellijObserverEvent,
   ZellijRuntimeAdapter,
@@ -212,7 +213,7 @@ export class ZellijCliRuntimeAdapter implements ZellijRuntimeAdapter {
     internalName: string;
     cwd: string;
     command?: string[];
-  }>, operationDeadline?: number): Promise<Record<string, { tabId: number; paneId: string }>> {
+  }>, operationDeadline?: number, observeLaunchCwd?: ZellijOperationOptions["observeLaunchCwd"]): Promise<Record<string, { tabId: number; paneId: string }>> {
     const { sessionName, binaryPath } = await this.resolveWorkspaceTarget(sessionNameInput);
     const requested = z.array(z.object({
       internalName: z.string().regex(TAB_NAME),
@@ -250,6 +251,7 @@ export class ZellijCliRuntimeAdapter implements ZellijRuntimeAdapter {
         ["--session", sessionName, "action", ...args], binaryPath, remainingCommandTimeout(operationDeadline),
       );
       const viewers = await readClientPanes(action);
+      await observeLaunchCwd?.(cwd);
       const output = await this.run([
         "--session", sessionName, "action", "new-tab",
         "--name", input.internalName,
@@ -333,7 +335,7 @@ export class ZellijCliRuntimeAdapter implements ZellijRuntimeAdapter {
     internalName: string;
     cwd: string;
     command?: string[];
-  }, options: { deadline?: number } = {}): Promise<{ tabId: number; paneId: string }> {
+  }, options: ZellijOperationOptions = {}): Promise<{ tabId: number; paneId: string }> {
     const internalName = z.string().regex(TAB_NAME).parse(input.internalName);
     await this.resolveCwd(input.cwd);
     const controlDeadline = Date.now() + TERMINAL_RUNTIME_CONTROL_OPERATION_TIMEOUT_MS;
@@ -341,6 +343,7 @@ export class ZellijCliRuntimeAdapter implements ZellijRuntimeAdapter {
       sessionNameInput,
       [{ ...input, internalName }],
       options.deadline === undefined ? controlDeadline : Math.min(controlDeadline, options.deadline),
+      options.observeLaunchCwd,
     );
     return prepared[internalName]!;
   }
