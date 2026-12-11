@@ -1,0 +1,232 @@
+import { AppGenerateContextSchema } from "@matrix-os/contracts";
+import { APP_OS_ERROR_MESSAGES, APP_OS_OPERATIONS, AppOsError, appOsFailure, isAppOsAppOperationName, type AppOsCallReply, type AppOsErrorCode, type AppOsScope } from "@matrix-os/contracts/app-os";
+import { randomUUID } from "@matrix-os/ui/random-uuid";
+import { z } from "zod/v4";
+import type { AppOsBinding, AppOsHost, AppOsHostOptions } from "./app-os-host";
+
+/** Calls, streams and tasks one document may have open here, counting those that wait for the owner. */
+const MAX_PENDING = 32;
+/** A sandboxed app frame has an opaque origin. Legacy file apps may share the shell's. */
+const OPAQUE_ORIGIN = "null";
+
+/** Loads of one viewer whose documents may still send something: the shown one always, and the latest others. */
+const MAX_LOADS = 4;
+
+const DocumentIdSchema = z.string().min(1).max(64);
+/** An app's own operation. The client checks this too, but a page can skip the client. */
+const OperationSchema = z.string().refine(isAppOsAppOperationName);
+const RequestSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("describe") }),
+  z.strictObject({ kind: z.literal("call"), operation: OperationSchema, input: z.unknown() }),
+  z.strictObject({ kind: z.literal("open"), operation: OperationSchema, input: z.unknown() }),
+]);
+const StreamMessageSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("data"), frame: z.unknown() }),
+  z.strictObject({ type: z.literal("close") }),
+]);
+
+/** What an app may see of an error. The installation stays with the host. */
+export function appFacingAppOsError(error: { code: AppOsErrorCode; scope?: AppOsScope }) {
+  return { code: error.code, message: APP_OS_ERROR_MESSAGES[error.code], ...(error.scope ? { scope: error.scope } : {}) };
+}
+function appFacingReply(reply: AppOsCallReply) {
+  return reply.ok ? { ok: true, result: reply.result } : { ok: false, error: appFacingAppOsError(reply.error) };
+}
+
+/** One HTML the viewer injected, with the installation that was there before it was fetched. */
+interface AppLoad {
+  app: string;
+  binding: AppOsBinding;
+  documentId: string | null;
+  checking: boolean;
+  /** A later load is on its way, or was asked for. */
+  superseded: boolean;
+}
+interface AppDocument { app: string; id: string; host: AppOsHost; pending: number; disposed: boolean }
+
+/**
+ * The trusted end of `MatrixOS.os`, `generate()` and `navigate()` for one app
+ * viewer. It names the app itself and serves one loaded document at a time:
+ * another document, or another app, ends everything the previous one started.
+ */
+export function createAppOsFrameBridge({ createHost, readBinding, onReplaced, forgetViewer }: {
+  createHost(options: Pick<AppOsHostOptions, "app" | "viewerId" | "documentId" | "binding">): AppOsHost;
+  readBinding(app: string): Promise<AppOsBinding>;
+  /** The page reloaded itself and another installation is there now, so the viewer has to load the app again. */
+  onReplaced(): void;
+  forgetViewer(id: string): void;
+}) {
+  const viewerId = randomUUID();
+  /** By the key injected into the document. A page the frame navigates to cannot know it, nor can the previous app. */
+  const loads = new Map<string, AppLoad>();
+  let ahead: { app: string; binding: Promise<AppOsBinding> } | null = null;
+  let current: AppDocument | null = null;
+  /** The key in the document the viewer shows. */
+  let shown: string | null = null;
+  let closes = 0;
+
+  const loadOf = (key: unknown): AppLoad | undefined => typeof key === "string" ? loads.get(key) : undefined;
+  /** Starts the read that the next `beginLoad` of the app uses, so it can run beside other work. */
+  async function prepareLoad(app: string): Promise<void> {
+    ahead = { app, binding: readBinding(app) };
+    await ahead.binding;
+  }
+  /** Await this before fetching the app's HTML. Resolves with the key to inject into it. */
+  async function beginLoad(app: string): Promise<string> {
+    const prepared = ahead?.app === app ? ahead.binding : null;
+    ahead = null;
+    for (const load of loads.values()) load.superseded = true;
+    const key = randomUUID();
+    const generation = closes;
+    const binding = await (prepared ?? readBinding(app));
+    if (generation !== closes) return key;
+    loads.set(key, { app, binding, documentId: null, checking: false, superseded: false });
+    for (const old of [...loads.keys()]) if (loads.size > MAX_LOADS && old !== shown) loads.delete(old);
+    return key;
+  }
+  /** The viewer now shows the document with this key. It is served until another one takes its place. */
+  function showLoad(key: string): void { if (loads.has(key)) shown = key; }
+  /** A page can reload itself at any time. It keeps its installation, and gets a new frame when there is another one. */
+  async function checkReload(load: AppLoad): Promise<void> {
+    if (load.checking || load.superseded) return;
+    load.checking = true;
+    const installation = (await readBinding(load.app))?.installation;
+    load.checking = false;
+    if (!installation || installation === load.binding?.installation || load.superseded) return;
+    load.superseded = true;
+    onReplaced();
+  }
+  function dispose(): void {
+    const ended = current;
+    current = null;
+    if (!ended) return;
+    ended.disposed = true;
+    ended.host.dispose();
+  }
+  function documentOf(data: Record<string, unknown>, app: string): AppDocument | null {
+    const id = DocumentIdSchema.safeParse(data.documentId);
+    const load = loadOf(data.documentKey);
+    if (!id.success || data.app !== app || !load) return null;
+    if (current?.id !== id.data || current.app !== app) {
+      dispose();
+      if (load.documentId !== null) void checkReload(load);
+      load.documentId = id.data;
+      current = { app, id: id.data, host: createHost({ app, viewerId, documentId: randomUUID(), binding: load.binding }), pending: 0, disposed: false };
+    }
+    return current;
+  }
+
+  async function serve(document: AppDocument, payload: unknown, port: MessagePort): Promise<void> {
+    const request = RequestSchema.safeParse(payload);
+    if (request.success && request.data.kind === "open") return serveStream(document, request.data, port);
+    let reply: unknown = appOsFailure("invalid_request");
+    try {
+      if (request.success) {
+        reply = request.data.kind === "describe" ? await document.host.describe()
+          : appFacingReply(await document.host.call(request.data.operation, request.data.input));
+      }
+    } catch (error: unknown) {
+      console.warn("[app-os] request unavailable", error instanceof Error ? error.name : "UnknownError");
+      reply = appOsFailure("unavailable");
+    }
+    port.postMessage(reply);
+    port.close();
+  }
+
+  async function serveStream(document: AppDocument, { operation, input }: { operation: string; input?: unknown }, port: MessagePort): Promise<void> {
+    const end = (message: unknown) => { port.postMessage(message); port.close(); };
+    try {
+      const stream = await document.host.open(operation, input, {
+        onEvent: (event) => port.postMessage({ type: "event", event }),
+        onClose: (reason) => end({ type: "closed", reason }),
+      });
+      port.onmessage = ({ data }: MessageEvent) => {
+        const message = StreamMessageSchema.safeParse(data);
+        try {
+          if (message.success && message.data.type === "data") stream.send(message.data.frame);
+          else stream.close();
+        } catch (error: unknown) {
+          console.warn("[app-os] stream input refused", error instanceof Error ? error.name : "UnknownError");
+          stream.close();
+        }
+      };
+      port.postMessage({ type: "opened" });
+    } catch (error: unknown) {
+      end({ type: "error", error: appFacingAppOsError(error instanceof AppOsError ? error : new AppOsError("unavailable")) });
+    }
+  }
+
+  function track(document: AppDocument, work: Promise<void>): void {
+    document.pending++;
+    void work.catch((error: unknown) => console.warn("[app-os] request failed", error instanceof Error ? error.name : "UnknownError"))
+      .finally(() => { document.pending--; });
+  }
+
+  return {
+    prepareLoad,
+    beginLoad,
+    showLoad,
+    /** For a file request of the document with this key. */
+    installationOf: (key: unknown): string | undefined => loadOf(key)?.binding?.installation,
+    /** The document went away. What the owner refused this viewer stays refused. */
+    dispose,
+    /** The viewer closed or shows another app, so a later document may ask again. */
+    close(): void {
+      dispose();
+      closes++;
+      // A reload check still under way must not reload what the viewer shows next.
+      for (const load of loads.values()) load.superseded = true;
+      loads.clear();
+      shown = null;
+      ahead = null;
+      forgetViewer(viewerId);
+    },
+    /** True when the message is finished with here. A task message that may go on returns false. */
+    handleMessage(event: MessageEvent, { app, source }: { app: string; source: MessageEventSource | null | undefined }): boolean {
+      const data: unknown = event.data;
+      if (typeof data !== "object" || data === null || !("type" in data)) return false;
+      const message = data as Record<string, unknown>;
+      const task = message.type === "os:generate" || message.type === "os:navigate";
+      const ending = message.type === "os:bridge-dispose";
+      if (!task && !ending && message.type !== "os:app-os") return false;
+      if (!source || event.source !== source || (event.origin !== OPAQUE_ORIGIN && event.origin !== window.location.origin)) return !ending;
+      if (ending) {
+        // A late goodbye from the previous document must not end the next one.
+        if (message.app === app && (message.documentId === undefined || message.documentId === current?.id)) dispose();
+        return false;
+      }
+      const document = documentOf(message, app);
+      if (task) return document === null;
+      const port = event.ports[0];
+      if (!port) return true;
+      if (!document || document.pending >= MAX_PENDING) {
+        // The page waits for an answer, also one whose document is no longer served.
+        const failure = appOsFailure(document ? "busy" : "unavailable");
+        port.postMessage(isOpen(message.payload) ? { type: "error", error: failure.error } : failure);
+        port.close();
+        return true;
+      }
+      track(document, serve(document, message.payload, port));
+      return true;
+    },
+    /** Starts agent work for the document that just asked, once `kernel.submit` accepts its exact text. */
+    submitTask(text: string, deliver: () => void): void {
+      const document = current;
+      const context = AppGenerateContextSchema.safeParse(text);
+      if (!document || !context.success || document.pending >= MAX_PENDING) {
+        console.warn("[app-os] app task refused");
+        return;
+      }
+      track(document, (async () => {
+        const reply = await document.host.call("kernel.submit", { context: context.data });
+        if (document.disposed) return;
+        if (reply.ok && APP_OS_OPERATIONS["kernel.submit"].output.safeParse(reply.result).success) deliver();
+        else console.warn("[app-os] app task refused", reply.ok ? "invalid_reply" : reply.error.code);
+      })());
+    },
+  };
+}
+
+function isOpen(payload: unknown): boolean {
+  return typeof payload === "object" && payload !== null && "kind" in payload && payload.kind === "open";
+}

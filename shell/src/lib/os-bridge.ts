@@ -10,6 +10,7 @@ import {
 } from "@matrix-os/contracts";
 import { APP_FILES_BRIDGE_PATH, MAX_APP_FILE_REQUEST_BYTES } from "@matrix-os/contracts/app-files";
 import { buildFilesBridgeSource } from "./os-bridge-files";
+import { buildAppOsBridgeSource } from "./os-bridge-app-os";
 
 export type BridgeMessage =
   | { type: "os:generate"; app: string; payload: { context: string } }
@@ -220,6 +221,8 @@ export function buildBridgeScript(
   themeVars?: ThemeVars,
   design?: string,
   participant?: CollaborationParticipant | null,
+  /** Proves to the host that a message comes from a document it injected. Without it the host refuses App OS use. */
+  documentKey = "",
 ): string {
   const inventoryIdentity = appName.replace(/^apps\//, "");
   const useOwnerInventory = isAppGalleryInventoryIdentity(inventoryIdentity);
@@ -240,8 +243,11 @@ export function buildBridgeScript(
   var currentDesign = ${JSON.stringify(designId)};
   var storedValuePrefix = ${JSON.stringify(APP_BRIDGE_STORED_VALUE_PREFIX)};
 
+  // Tells the host which loaded document speaks, so a reload counts as a new one.
+  var appOsIdentity = { key: ${JSON.stringify(documentKey)}, id: Date.now().toString(36) + Math.random().toString(36).slice(2) };
+
   var pendingFetches = [];
-  window.addEventListener("pagehide", function() { pendingFetches.slice().forEach(function(cancel) { cancel(); }); post("os:bridge-dispose", {}); });
+  window.addEventListener("pagehide", function() { pendingFetches.slice().forEach(function(cancel) { cancel(); }); postFromDocument("os:bridge-dispose", {}); });
 
   function encodeStoredValue(value) {
     var envelope = value === undefined ? { undefined: true } : { value: value };
@@ -269,6 +275,10 @@ export function buildBridgeScript(
 	  function post(type, payload) {
 	    window.parent.postMessage({ type: type, app: app, payload: payload }, "*");
 	  }
+
+  function postFromDocument(type, payload) {
+    window.parent.postMessage({ type: type, app: app, payload: payload, documentKey: appOsIdentity.key, documentId: appOsIdentity.id }, "*");
+  }
 
 	  function parentFetch(url, init, timeoutMs) {
 	    return new Promise(function(resolve, reject) {
@@ -300,7 +310,7 @@ export function buildBridgeScript(
 	        }
 	      };
 	      window.parent.postMessage(
-	        { type: "os:bridge-fetch", app: app, payload: { url: url, init: init || {} } },
+	        { type: "os:bridge-fetch", app: app, documentKey: appOsIdentity.key, payload: { url: url, init: init || {} } },
 	        "*",
 	        [channel.port2]
 	      );
@@ -429,15 +439,20 @@ export function buildBridgeScript(
     if (e.data.type === "os:collaboration-change") notifyCollaborationChange();
   });
 
+  var appOs = ${buildAppOsBridgeSource()};
+
   window.MatrixOS = {
+    os: appOs.os,
+    terminal: appOs.terminal,
+
     generate: function(context) {
-      post("os:generate", { context: context });
+      postFromDocument("os:generate", { context: context });
     },
 
     navigate: function(route, context) {
       var payload = { route: route };
       if (context) payload.context = context;
-      post("os:navigate", payload);
+      postFromDocument("os:navigate", payload);
     },
 
     readData: function(key) {
