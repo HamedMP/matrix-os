@@ -1,0 +1,60 @@
+.st-v1-section[data-section="projects"] .st-v1-section-header {
+  height: 40px;
+  padding-inline: 8px;
+}
+
+.st-v1-section[data-section="projects"] .st-v1-section-header > button:first-child {
+  min-height: 40px;
+}
+
+.st-v1-projects-open {
+  position: relative;
+  margin-inline-start: auto;
+  transition: background-color 150ms ease-out, color 150ms ease-out;
+}
+
+.st-v1-projects-open::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+
+.st-v1-projects-list {
+  min-block-size: 112px;
+}
+
+.st-v1-projects-list .st-empty {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 4px 8px;
+  padding: 8px;
+}
+
+.st-v1-projects-list .st-empty-glyph {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--studio-radius-sm);
+  pointer-events: none;
+}
+
+.st-v1-projects-list .st-empty-glyph svg {
+  width: 14px;
+  height: 14px;
+}
+
+.st-v1-projects-list .st-empty-title {
+  font: var(--studio-text-small-medium);
+  text-wrap: balance;
+}
+
+.st-v1-projects-list .st-empty-desc {
+  margin-top: 2px;
+}
+
+.st-v1-projects-list .st-empty-actions {
+  grid-column: 2;
+}
+
+.st-v1-projects-list .st-empty-actions .st-btn {
+  min-block-size: 40px;
+}
