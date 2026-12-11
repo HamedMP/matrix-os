@@ -1,3 +1,4 @@
+import { openLocalTerminalTab } from "../terminal/open-single-terminal-tab";
 import { sidebarStudioSpaceFacts, terminalDisplayName, withSidebarOwnerSpaces, type SidebarOwnerSpaces } from "@matrix-os/ui/studio/model";
 import { STUDIO_ROW_END_CONFIRM_ID, useDesktopTerminalRowEnd } from "./use-desktop-terminal-row-end";
 import { EndTerminalConfirm } from "./EndTerminalDialog";
@@ -49,7 +50,7 @@ import { presenceBadge, presenceStale, terminalPresence } from "./terminal-prese
 import { useDesktopAgentsInbox, useDesktopHostedSidebar, useDesktopSidebarAgents, useDesktopSidebarHerdr, useDesktopSidebarSplits } from "./use-desktop-sidebar-sources";
 import { EMPTY_TERMINAL_EVENTS_STATE, mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { desktopTerminalFolderFor, useTerminalAgentEvents } from "../../stores/terminal-agent-events";
-import { openDesktopFolderTab as openFolderTab } from "./desktop-folder-open";
+import { openDesktopFolderTab as openFolderTab, openDesktopLinkedLocalFolder, resolveDesktopLinkedFolder } from "./desktop-folder-open";
 import { useUi } from "../../stores/ui";
 import { useStudioShell } from "../../stores/studio/studio-shell";
 import { desktopComputersStore } from "../../stores/studio/computers";
@@ -589,22 +590,42 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const rowFolderFor = useCallback((scope: SidebarScope) => studioScopeFolderTarget(scope, placedSources), [placedSources]);
   const shareFolder = useMemo(() => studioFolderShareOpener(isFlagOn, openFolderTab), [isFlagOn]);
   // One object while its inputs hold (WS-3 react-doctor), like the Inbox host.
+  const nativeFolderLaunchReady = local.state.status === "ready";
   const scopeHost = useMemo<StudioScopePageHost>(() => ({
     // ui-review P2: until the first session list answer, a missing space/computer is "loading", not "gone".
     ready: sessionsLoaded,
+    ownerSpaceListReady: spacesSnapshot.status !== "loading",
     sources: placedSources, config: { ...sidebarConfig, thenBy: sidebarThenBy }, onOpen: openRow, attention, notify: attentionNotify,
     wrapRow: (row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn} folderFor={rowFolderFor}>{element}</RegistryRowMenu>,
-    openFolder: openFolderTab, openScope,
+    canOpenFolder: ({ computerId: id }) => id === STUDIO_LOCAL_COMPUTER_ID || id === computerId,
+    openFolder: ({ computerId: id, path }) => {
+      if (id === STUDIO_LOCAL_COMPUTER_ID && path.startsWith("/")) {
+        const authority = spacesController.captureAuthority();
+        if (authority) openDesktopLinkedLocalFolder(path, () => spacesController.captureAuthority() === authority);
+      } else if (id === computerId || id === STUDIO_LOCAL_COMPUTER_ID) openFolderTab({ computerId: id, path });
+    },
+    openScope,
     ...(shareFolder ? { shareFolder } : {}),
     // Page rows offer the Inbox's row actions (Approve, Open logs, Restart, Reply, Open PR) from the same adapters.
     rowActions: inboxHost,
     // New terminal reaches This computer, SSH machines and the current Matrix computer (others say to open them first).
-    canStartTerminal: (id) => id === STUDIO_LOCAL_COMPUTER_ID || id.startsWith("ssh:") || id === computerId,
+    canStartTerminal: (id, folder) => id === computerId || (folder === undefined
+      ? id === STUDIO_LOCAL_COMPUTER_ID || id.startsWith("ssh:") : id === STUDIO_LOCAL_COMPUTER_ID && nativeFolderLaunchReady),
     newTerminal: ({ computerId: id, folder }) => {
-      if (folder !== undefined && folderHost.openTerminal) void folderHost.openTerminal(id, folder);
-      else void openNewStudioTerminal(id);
+      if (folder === undefined) { void openNewStudioTerminal(id); return; }
+      if (id === computerId) { void folderHost.openTerminal?.(id, folder); return; }
+      if (id === STUDIO_LOCAL_COMPUTER_ID && nativeFolderLaunchReady) {
+        const authority = spacesController.captureAuthority();
+        if (!authority) return;
+        void resolveDesktopLinkedFolder(folder, () => spacesController.captureAuthority() === authority, (path, current) => {
+          let foreground = false;
+          void openLocalTerminalTab(undefined, { folder: path, background: () => !(foreground = current()) }).then((opened) => {
+            if (opened && foreground) showActiveTab();
+          });
+        });
+      }
     },
-  }), [sessionsLoaded, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, isFlagOn, rowFolderFor, shareFolder, openScope, computerId, folderHost, inboxHost]);
+  }), [sessionsLoaded, spacesSnapshot.status, spacesController, nativeFolderLaunchReady, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, isFlagOn, rowFolderFor, shareFolder, openScope, computerId, folderHost, inboxHost]);
   const openInline = (placeComputerId: string, initialMode: InlineCreateModeId) => setInlineCreate({ place: { computerId: placeComputerId, parentFolder: "" }, initialMode });
   // Figma L7.1 New… menu on the tab-strip +. No "Choose a folder…": Electron has no host folder picker for it yet.
   // 25.1 (fid-harness 859b2bb41e): New terminal opens the agent chooser in place on This computer and the connected

@@ -1,5 +1,6 @@
 import { useContext, useMemo, useState } from "react";
 import { SectionLoading } from "../../studio-section/SectionStates.js";
+import { isHomeRelativeFolderPath } from "@matrix-os/contracts/studio";
 import { Layers, Monitor } from "lucide-react";
 import { DEFAULT_SIDEBAR_CONFIG, type SidebarModelConfig } from "../model/sidebar-config.js";
 import { buildComputerPageModel, buildSpacePageModel } from "../model/scope-pages.js";
@@ -38,15 +39,16 @@ export function StudioSpacePageSurface({ tabRef }: Partial<TabSurfaceProps>) {
   const model = useMemo(() => (sources && token ? buildSpacePageModel(config, sources, token, { collapsed }) : null), [config, sources, token, collapsed]);
   const { panel, ...rowActions } = useScopePageRowActions(host);
   if (!host || !token) return <EmptyState icon={Layers} title="Open this space in Studio" description="Space pages show in Studio, beside the sidebar that groups your work by space." />;
-  if (!model && host.ready === false) return <SectionLoading slow label="Loading space" />;
+  if (!model && (host.ready === false || host.ownerSpaceListReady === false)) return <SectionLoading slow label="Loading space" />;
   const { newTerminal, openFolder, shareFolder } = host;
   const folder = model?.linkedProject?.folder;
-  const canStart = newTerminal && folder && (host.canStartTerminal?.(folder.computerId) ?? true);
+  const canStart = newTerminal && folder && (host.canStartTerminal?.(folder.computerId, folder.path) ?? true);
+  const canOpen = openFolder && folder && (host.canOpenFolder?.(folder) ?? true);
   return (
     <>
       <StudioSpacePage model={model} onOpen={host.onOpen} wrapRow={host.wrapRow} onAttention={onAttention} onShowMore={toggle} {...rowActions}
-        {...(openFolder ? { onOpenFolder: openFolder } : {})}
-        {...(shareFolder ? { onShareFolder: shareFolder } : {})}
+        {...(canOpen ? { onOpenFolder: openFolder } : {})}
+        {...(shareFolder && folder && isHomeRelativeFolderPath(folder.path) ? { onShareFolder: shareFolder } : {})}
         {...(canStart ? { onNewTerminal: () => newTerminal({ computerId: folder.computerId, folder: folder.path }) } : {})} />
       {panel}
     </>

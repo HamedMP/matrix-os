@@ -1382,6 +1382,73 @@ describe("Electron Studio root", () => {
     } finally { view.unmount(); useConnection.setState(previous); }
   });
 
+  it.each([null, "fixture-ci"])("restores the owner Space and exposes only verified folder actions (%s)", async (sshHost) => {
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
+    const { registerStudioBuiltins, studioScopeToken } = await import("@matrix-os/ui/studio");
+    const { bindDesktopStudioHost } = await import("@desktop/renderer/src/features/studio/desktop-studio-host");
+    registerStudioBuiltins();
+    const unbind = bindDesktopStudioHost();
+    const previous = useConnection.getState();
+    const previousSessions = useShellSessions.getState();
+    const deviceId = "a292d9bf-0963-4803-9520-c1946df6ec64";
+    const id = "3ca47c83-b717-440e-ad18-8b26a66b92c8";
+    const path = sshHost ? "/srv/work/linked-repo" : "/home/desktop/work/linked-repo";
+    const computer = { kind: "native", deviceId, sshHost };
+    const linked = { id, name: "My persisted project space", revision: 1, color: null, placement: { kind: "all" },
+      linkedProject: { folder: { computer, path } }, pinned: true, source: { kind: "created" }, updatedAt: new Date().toISOString() };
+    let reply!: (result: unknown) => void;
+    const post = vi.fn(() => new Promise<unknown>((resolve) => { reply = resolve; }));
+    const forSession = vi.fn(() => ({ post }));
+    const api = { baseUrl: "https://platform.example", get: vi.fn(async () => ({})), post: vi.fn(async () => ({})),
+      forRuntime: () => ({ get: vi.fn(async () => ({})), post: vi.fn(async () => ({})) }), forSession };
+    vi.mocked(invoke).mockImplementation(async (method) => {
+      if (method === "studio:device-id") return { deviceId } as never;
+      if (method === "local-terminal:watch") return { status: "ready", terminals: [] } as never;
+      if (method === "local-terminal:machines") return { status: "ready", machines: [
+        { name: "fixture-ci", target: "operator@fixture.invalid", state: "connected", temporary: false },
+      ] } as never;
+      if (method === "deeplink:resolve-open-folder") return { path: "work/linked-repo" } as never;
+      if (method === "local-terminal:create") return { status: "ready", id: "t8" } as never;
+      return { value: null } as never;
+    });
+    const invokeCount = vi.mocked(invoke).mock.calls.length;
+    useConnection.setState({ status: "signed-in", userId: "owner", authGeneration: 7, runtimeSlot: "primary", platformHost: api.baseUrl, api: api as never });
+    useShellSessions.setState({ authoritativeRevision: 1 });
+    const spaceTabId = useTabs.getState().openTab({ kind: "studio", title: linked.name, studioRef: {
+      kind: "builtin", computerId: "local", path: "__space__", params: { space: studioScopeToken(`user:${id}`) },
+    } });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    try {
+      await waitFor(() => expect(post).toHaveBeenCalledOnce());
+      expect(screen.queryByText("This space is gone")).toBeNull();
+      expect(screen.getByRole("status", { name: "Loading space" })).toBeVisible();
+      await act(async () => reply({ ok: true, result: { spaces: [linked] } }));
+      const page = await screen.findByRole("heading", { name: linked.name });
+      const scopePage = within(page.closest(".st-scope-page")! as HTMLElement);
+      if (sshHost) {
+        expect(scopePage.queryByRole("button", { name: "Open project linked-repo" })).toBeNull();
+        expect(scopePage.queryByRole("button", { name: "New terminal" })).toBeNull();
+      } else {
+        fireEvent.click(await scopePage.findByRole("button", { name: "Open project linked-repo" }));
+        await waitFor(() => expect(useTabs.getState().tabs.some((tab) => tab.studioRef?.kind === "builtin"
+          && tab.studioRef.computerId === "local" && tab.studioRef.params?.path === "work/linked-repo")).toBe(true));
+        expect(await screen.findByRole("heading", { level: 1, name: "linked-repo" })).toBeVisible();
+        act(() => activateStudioTab(spaceTabId));
+        fireEvent.click(scopePage.getByRole("button", { name: "New terminal" }));
+        await waitFor(() => expect(useTabs.getState().tabs.some((tab) => tab.kind === "terminal" && tab.sessionName === "local:t8")).toBe(true));
+        expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)?.sessionName).toBe("local:t8");
+        expect(invoke).toHaveBeenCalledWith("deeplink:resolve-open-folder", { path });
+        expect(invoke).toHaveBeenCalledWith("local-terminal:create", { cols: 100, rows: 30, folder: "work/linked-repo" });
+      }
+      if (sshHost) expect(vi.mocked(invoke).mock.calls.slice(invokeCount).filter(([method]) =>
+        method === "deeplink:resolve-open-folder" || method === "local-terminal:create")).toEqual([]);
+    } finally {
+      view.unmount(); unbind(); useConnection.setState(previous); useShellSessions.setState(previousSessions);
+      vi.mocked(invoke).mockImplementation(async () => ({ value: null }) as never);
+    }
+  });
+
   it("? opens the shortcut sheet outside inputs only", () => {
     render(<><input aria-label="field" /><DesktopStudioRoot onViewChange={vi.fn()} /></>);
     fireEvent.keyDown(screen.getByLabelText("field"), { key: "?" });

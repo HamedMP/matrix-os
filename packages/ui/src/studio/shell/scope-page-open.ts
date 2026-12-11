@@ -42,6 +42,7 @@ export interface StudioScopePageHost {
    * state instead of "gone". Absent = ready.
    */
   ready?: boolean;
+  ownerSpaceListReady?: boolean;
   /** The owner's sidebar config (pins, idleShelfDays); defaults when absent. */
   config?: SidebarModelConfig;
   /** The host's sidebar row opener (settle-on-visit included). */
@@ -53,6 +54,7 @@ export interface StudioScopePageHost {
   notify?: AttentionNotify;
   /** Opens a folder's page (fid-team's folder page); without it, no project Open buttons. */
   openFolder?: (target: { computerId: string; path: string }) => void;
+  canOpenFolder?: (target: { computerId: string; path: string }) => boolean;
   /** ENG-767: Share… for a project's folder (`studioFolderShareOpener(isFlagOn)`); absent hides it. */
   shareFolder?: (target: { computerId: string; path: string }) => void;
   /**
@@ -61,7 +63,7 @@ export interface StudioScopePageHost {
    */
   newTerminal?: (target: { computerId: string; folder?: string }) => void;
   /** Which computers `newTerminal` can start on; all when absent. */
-  canStartTerminal?: (computerId: string) => boolean;
+  canStartTerminal?: (computerId: string, folder?: string) => boolean;
   /** Opens a scope page the host's way (Electron also shows the tab); the pages' own space links use it. */
   openScope?: (scope: SidebarScope) => void;
   /**
