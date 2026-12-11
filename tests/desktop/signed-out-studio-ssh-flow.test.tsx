@@ -22,6 +22,7 @@ vi.mock("@desktop/renderer/src/features/terminal/TerminalView", () => ({
 
 import FirstRunGate from "@desktop/renderer/src/features/first-run/FirstRunGate";
 import { useFirstRun } from "@desktop/renderer/src/features/first-run/first-run-store";
+import { localStudioComputers, localStudioSidebarComputers } from "@desktop/renderer/src/features/first-run/local-studio-model";
 
 const dns = "linux.fixture.test";
 const sshUserTarget = `operator@${dns}`;
@@ -77,12 +78,26 @@ const studio = () => screen.findByTestId("signed-out-studio");
 const dialog = () => screen.findByRole("dialog", { name: "Add machine" });
 const status = (count: number) => screen.findByLabelText(new RegExp(`^Computers: ${count} computers? · Not signed in$`));
 
-function openLenses() {
-  const trigger = screen.getByRole("button", { name: "Group by and Then by" });
-  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" });
-  fireEvent.click(trigger);
-  return within(within(screen.getByRole("menu")).getByRole("group", { name: "Group by" }));
+function lenses() {
+  return within(screen.getByRole("radiogroup", { name: "Group by" }));
 }
+
+it("projects bounded native status timestamps without changing local or exact SSH row IDs", () => {
+  const observed = Date.UTC(2026, 11, 1);
+  const rows = [
+    { ...existingTerminal, statusAt: observed },
+    { ...terminal("linux-fixture/t7", "Remote"), statusAt: observed + 1_000 },
+    { ...terminal("t8", "Future"), statusAt: Number.MAX_SAFE_INTEGER },
+    terminal("t9", "Unobserved"),
+  ];
+  const computers = localStudioComputers("Linux", rows, [machine]);
+  const sources = localStudioSidebarComputers(computers, new Map(rows.map((row) => [row.id, row])), observed + 60_000);
+  const terminals = sources.flatMap((source) => source.terminals);
+  expect(terminals.find((item) => item.id === "t7")?.updatedAt).toBe("2026-12-01T00:00:00.000Z");
+  expect(terminals.find((item) => item.id === "linux-fixture/t7")?.updatedAt).toBe("2026-12-01T00:00:01.000Z");
+  expect(terminals.find((item) => item.id === "t8")?.updatedAt).toBeUndefined();
+  expect(terminals.find((item) => item.id === "t9")?.updatedAt).toBeUndefined();
+});
 
 it("keeps the local terminal service idle until a Welcome choice needs it", async () => {
   savedFirstRun = DEFAULT_FIRST_RUN_STATE;
@@ -149,20 +164,22 @@ it("shows a successfully added SSH machine without a window refocus", async () =
   expect(within(screen.getByRole("listbox", { name: "Computers" })).getByRole("option", { name: /linux-fixture/ })).toBeVisible();
 });
 
-it("defaults to Workspace with no fabricated space or status subheaders for ungrouped native shells", async () => {
+it("defaults to Space and offers Project only for verified folders on the selected computers", async () => {
   machines = [machine];
   render(<FirstRunGate />);
   await status(2);
+  expect(lenses().queryByRole("radio", { name: "Project" })).toBeNull();
   const updatedAt = new Date().toISOString();
   act(() => terminalListener?.({ terminals: [
     { ...existingTerminal, title: "operator@local:~", terminalName: undefined, program: "zsh", currentFolder: { cwd: "projects/tools", updatedAt } },
     { ...terminal("linux-fixture/t7", "operator@remote:~"), terminalName: undefined, program: "bash", status: "working", statusAt: Date.now(), turn: 1 },
   ] }));
 
-  const lenses = openLenses();
-  expect(lenses.getByRole("menuitemradio", { name: "Workspace", exact: true })).toBeChecked();
-  expect(lenses.getAllByRole("menuitemradio").map((radio) => radio.textContent)).toEqual(["Workspace", "Computer", "Status"]);
-  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  expect(lenses().getByRole("radio", { name: "Space", exact: true })).toHaveAttribute("aria-checked", "true");
+  expect(lenses().getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["Space", "Project", "Computer", "Status"]);
+  fireEvent.click(lenses().getByRole("radio", { name: "Project" }));
+  expect(screen.getByRole("treeitem", { name: /^~\/projects\/tools/ })).toBeInTheDocument();
+  fireEvent.click(lenses().getByRole("radio", { name: "Space", exact: true }));
   const sessions = within(screen.getByRole("tree", { name: "Sessions" }));
   expect(sessions.queryByText(/operator@|^Home$|^Workspace$|^Working$|^Idle$/)).not.toBeInTheDocument();
   const computer = sessions.getByRole("treeitem", { name: /^This computer/ });
@@ -237,9 +254,9 @@ it("groups local and SSH facts in the sidebar and reopens the exact prefixed chi
     { ...terminal("linux-fixture/t9", "SSH shell"), parent: "t7", program: "bash" },
   ] }));
 
-  fireEvent.click(openLenses().getByRole("menuitemradio", { name: "Computer", exact: true }));
+  fireEvent.click(lenses().getByRole("radio", { name: "Computer", exact: true }));
   expect(screen.getByRole("radio", { name: "Computer" })).toBeChecked();
-  expect(screen.queryByRole("radio", { name: /Space|Project/ })).not.toBeInTheDocument();
+  expect(lenses().getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["Space", "Computer", "Status"]);
   const sessions = within(screen.getByRole("tree", { name: "Sessions" }));
   const local = sessions.getByRole("treeitem", { name: "Existing local terminal, zsh" });
   expect(within(local).queryByRole("img", { name: "Codex" })).not.toBeInTheDocument();

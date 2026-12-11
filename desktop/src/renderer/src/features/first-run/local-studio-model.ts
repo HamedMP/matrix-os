@@ -54,7 +54,9 @@ export function localStudioSidebarComputers(
     const terminals = source.terminals.map((terminal) => {
       const fact = factsById.get(terminal.id);
       if (!fact) return { ...terminal, projectId: null };
-      const presence = presenceFromAgentStatus(localFactAgentStatus(fact, { nowMs, observedAtMs: null }));
+      const updatedAt = fact.statusAt === null ? null : new Date(fact.statusAt).toJSON();
+      const presenceFact = updatedAt === null && fact.statusAt !== null ? { ...fact, statusAt: null } : fact;
+      const presence = presenceFromAgentStatus(localFactAgentStatus(presenceFact, { nowMs, observedAtMs: null }));
       const { space, tab, terminalName, foreground } = fact;
       return {
         ...terminal,
@@ -64,6 +66,7 @@ export function localStudioSidebarComputers(
         process: foreground === null ? undefined : foreground?.name ?? presence.program?.name ?? fact.program,
         foregroundAgent: localForegroundAgent(fact),
         status: presence.status,
+        ...(updatedAt ? { updatedAt } : {}),
         meta: presence.status === "needs-you" ? "Needs you" : presence.status === "failed" ? "Failed" : undefined,
         lastReplyAt: presence.lastReplyAt,
         parentTerminalId: fact.parent,
