@@ -16,6 +16,11 @@ function folderName(value?: string | null): string | undefined {
   return name(value)?.split("/").filter(Boolean).at(-1);
 }
 
+/** The trusted display-name chain. Raw terminal and prompt titles are intentionally absent. */
+export function workspaceTerminalTitle(tabName?: string | null, agentSessionTitle?: string | null, folder?: string | null): string {
+  return name(tabName) ?? name(agentSessionTitle) ?? folderName(folder) ?? "Terminal";
+}
+
 function canonicalLocation(id: string | undefined): SidebarWorkspaceTab | undefined {
   if (!id?.startsWith("tws_")) return undefined;
   const [workspaceId, tabId, extra] = id.split(":");
@@ -26,6 +31,7 @@ function canonicalLocation(id: string | undefined): SidebarWorkspaceTab | undefi
 
 function location(node: ForestItem): SidebarWorkspaceTab {
   const terminal = node.anchor;
+  if (terminal?.workspaceTab) return terminal.workspaceTab;
   const herdr = node.herdr;
   const session = herdr?.session ?? terminal?.herdrSession;
   if (session) {
@@ -38,7 +44,7 @@ function location(node: ForestItem): SidebarWorkspaceTab {
       tabName: herdr?.tabName ?? terminal?.herdrTab,
     };
   }
-  return terminal?.workspaceTab ?? canonicalLocation(terminal?.id ?? node.node?.terminalId ?? undefined) ?? {};
+  return canonicalLocation(terminal?.id ?? node.node?.terminalId ?? undefined) ?? {};
 }
 
 export function workspaceLabel(item: WorkspaceItem): string {
@@ -58,8 +64,8 @@ function tabStatus(nodes: readonly ForestItem[], own: StudioStatusKind): StudioS
 export function workspacePresentation(node: ForestItem): ForestItem {
   const terminal = node.terminal;
   const tab = location(node);
-  const title = name(tab.tabName) ?? name(terminal?.agentSessionTitle) ?? name(node.node?.title)
-    ?? folderName(terminal?.currentFolder ?? terminal?.cwd ?? node.herdr?.cwd) ?? "Terminal";
+  const title = workspaceTerminalTitle(tab.tabName, name(terminal?.agentSessionTitle) ?? node.node?.title,
+    terminal?.currentFolder ?? terminal?.cwd ?? node.herdr?.cwd);
   const process = terminal?.process ?? node.herdr?.process;
   const labelAgent = terminal?.agent ?? node.herdr?.agent ?? node.node?.harness;
   const agent = terminal?.foregroundAgent !== undefined ? identifyAgent(terminal.foregroundAgent)
