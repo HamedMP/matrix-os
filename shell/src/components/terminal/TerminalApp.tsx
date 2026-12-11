@@ -1362,7 +1362,7 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
                 ) : null}
                 {!suspended && studioPanes.run ? (
                   <WebStudioTerminalLayout tab={activeTab} tabs={tabs} focusedPaneId={focusedPaneId} zoomedPaneId={studioPanes.zoomedIn(activeTab.paneTree)}
-                    onFocusPane={requestPaneFocus} onAction={studioPanes.run} onEdit={studioPanes.editLayout}
+                    onFocusPane={requestPaneFocus} onAction={studioPanes.run} onEdit={studioPanes.editLayout} renameRequest={studioPanes.renameRequest}
                     onSelectTab={storeApi.setActiveTab} onCloseTab={studioPanes.closeTabView}
                     unavailableSessionIds={unavailableSessionIds}
                     surface={{ theme: designTheme, focusRequestId, onSessionAttached: handleSessionAttached, onSessionEnded: markHerdrSessionEnded,

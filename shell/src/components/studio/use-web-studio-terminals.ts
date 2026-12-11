@@ -11,7 +11,7 @@ import { useWindowManager } from "@/hooks/useWindowManager";
 import { enqueueExistingTerminalRef } from "@/lib/provider-terminal-session";
 import { enqueueTerminalLaunch } from "@/lib/terminal-launch";
 import { createFolderTerminal, createProjectTerminal } from "@/lib/web-project-terminal";
-import { readStudioProjects, readStudioTerminalWorkspaces, renameStudioTerminalTab, writeStudioPaneTheme } from "@/lib/studio-terminal-host";
+import { readStudioProjects, readStudioTerminalWorkspaces, renameStudioTerminalTab, writeStudioPaneTheme, type StudioTerminalRenameTarget } from "@/lib/studio-terminal-host";
 import { webProjects, webTerminalSessions, type WebTerminalSession } from "./web-studio-terminals";
 
 const SESSIONS_REFRESH_MS = 5_000;
@@ -59,10 +59,10 @@ export function useWebStudioTerminals(binding?: HostedWebTerminalBinding | null,
 }
 
 /** Herdr F2: renames a terminal tab (`workspaceId:tabId`) at the revision the sidebar last read. */
-export async function renameWebTerminal(terminalRef: string, name: string, baseRevision: number): Promise<void> {
+export async function renameWebTerminal(terminalRef: string, name: string, baseRevision: number, target?: StudioTerminalRenameTarget): Promise<boolean> {
   const [workspaceId, tabId] = terminalRef.split(":");
   if (!workspaceId || !tabId) throw new Error("Not a terminal reference");
-  await renameStudioTerminalTab(workspaceId, tabId, name, baseRevision);
+  return renameStudioTerminalTab(workspaceId, tabId, name, baseRevision, target);
 }
 
 /** The Terminal tab that hosts attached terminals (not a shared-app or ephemeral setup one). */

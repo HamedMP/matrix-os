@@ -8,7 +8,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@te
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
-import { studioCommands } from "@matrix-os/ui/studio";
+import { studioCommands, useStudioChordKeys } from "@matrix-os/ui/studio";
 import { ComputerBindingContext, createComputerBindingStore } from "@matrix-os/ui/computers";
 import { getGatewayUrl } from "../../shell/src/lib/gateway.js";
 import type { HostedWebTerminalBinding } from "../../shell/src/lib/web-terminal-binding.js";
@@ -74,7 +74,7 @@ import { dispatchTerminalPaneAction } from "../../shell/src/components/terminal/
 import { useWebTerminalControls } from "../../shell/src/components/terminal/useWebTerminalControls.js";
 import { drainTerminalLaunchQueue, enqueueTerminalLaunch } from "../../shell/src/lib/terminal-launch.js";
 import { useWindowManager } from "../../shell/src/hooks/useWindowManager.js";
-import { openNewWebTerminal } from "../../shell/src/components/studio/use-web-studio-terminals.js";
+import { openNewWebTerminal, renameWebTerminal } from "../../shell/src/components/studio/use-web-studio-terminals.js";
 import { useWebEndTerminalRequest } from "../../shell/src/components/studio/web-end-terminal";
 import { closeStudioFocusedPane, dispatchStudioOpenBeside } from "../../shell/src/components/terminal/studio-client-panes.js";
 import { TerminalSearchBar } from "../../shell/src/components/terminal/TerminalSearchBar.js";
@@ -148,6 +148,65 @@ describe("Studio Terminal tab panes run on the client pane tree", () => {
     await renderStudioTerminal({ ...chrome, titleOf: webTerminalTitleOf(new Map(), new Map(), new Map()) });
     const pane = document.querySelector(`[data-terminal="${REF_KEY}"]`)!;
     expect(pane.getAttribute("aria-label")).toBe("projects");
+  });
+  it("routes F2 to the verified focused pane and retires a deferred rename on switch", async () => {
+    const { windows, focusedWindowId } = useWindowManager.getState();
+    const id = "studio-terminal";
+    const documentGatewayUrl = getGatewayUrl();
+    const gatewayUrl = `${documentGatewayUrl}/vm/main/~runtime/main`;
+    const patch = vi.fn(async () => json({}));
+    let preflight: Promise<void> = Promise.resolve();
+    const requestWhen = vi.fn<HostedWebTerminalBinding["requestWhen"]>(async (path, init, current) => {
+      await preflight;
+      return current() ? patch(`${gatewayUrl}${path}`, init) : null;
+    });
+    const binding: HostedWebTerminalBinding = {
+      computerId: "computer:main", kind: "hosted", generation: 1, signal: new AbortController().signal,
+      target: { ownerId: "fixture-owner", machineId: "fixture-machine", runtimeSlot: "main" },
+      gatewayUrl, documentGatewayUrl, request: vi.fn(), requestWhen,
+    };
+    const bindingSource = createComputerBindingStore({ status: "bound", binding });
+    useWindowManager.setState({ windows: [{ id, title: "Terminal", path: "__terminal__", x: 0, y: 0, width: 1, height: 1,
+      minimized: false, zIndex: 1 }], focusedWindowId: id });
+    function Host() {
+      useStudioChordKeys({ host: "web", sidebar: vi.fn(), rightPanel: vi.fn(), view: vi.fn(), isFlagOn: () => true });
+      return <StudioPaneChromeContext.Provider value={{ ...chrome, windowId: id, terminalBindingGeneration: binding.generation,
+        presenceOf: () => ({ status: "idle", agent: null, activity: null }), rename: vi.fn(),
+        prepareRename: (sessionId: string, current: () => boolean) => (name: string) => {
+          void renameWebTerminal(sessionId, name, 1, { binding, isCurrent: current });
+        },
+      }}>
+        <TerminalApp launchTargetId={id} embeddedChrome sessionList={false} />
+      </StudioPaneChromeContext.Provider>;
+    }
+    try {
+      render(<ComputerBindingContext.Provider value={bindingSource}><Host /></ComputerBindingContext.Provider>);
+      await settle();
+      act(() => dispatchStudioOpenBeside(NEW_REF_KEY, id));
+      await settle();
+      const pane = document.querySelector(`[data-terminal="${NEW_REF_KEY}"]`)! as HTMLElement;
+      expect(fireEvent.keyDown(within(pane).getByRole("textbox"), { key: "F2" })).toBe(false);
+      const input = within(pane).getByRole("textbox", { name: "Rename terminal" });
+      expect(document.activeElement).toBe(input);
+      fireEvent.change(input, { target: { value: "Focused sibling" } });
+      await act(async () => fireEvent.submit(input.closest("form")!));
+      expect(patch).toHaveBeenCalledExactlyOnceWith(`${gatewayUrl}/api/terminal/workspaces/${WORKSPACE_ID}/tabs/${NEW_TAB_ID}`,
+        expect.objectContaining({ method: "PATCH", body: { name: "Focused sibling", baseRevision: 1 } }));
+
+      const deferred = Promise.withResolvers<void>();
+      preflight = deferred.promise;
+      fireEvent.keyDown(within(pane).getByRole("textbox"), { key: "F2" });
+      const second = within(pane).getByRole("textbox", { name: "Rename terminal" });
+      fireEvent.change(second, { target: { value: "Obsolete name" } });
+      fireEvent.submit(second.closest("form")!);
+      const rename = studioCommands.get("terminal.rename");
+      await act(async () => {
+        useWindowManager.setState({ focusedWindowId: "another-tab" });
+        expect(rename?.canRun?.()).toBe(false);
+        deferred.resolve();
+      });
+      expect(patch).toHaveBeenCalledTimes(1);
+    } finally { useWindowManager.setState({ windows, focusedWindowId }); }
   });
   it.each(["binding", "pane", "herdr"] as const)("uses only the verified Web computer for registered pane commands (%s case)", async (scenario) => {
     const { windows, focusedWindowId } = useWindowManager.getState();

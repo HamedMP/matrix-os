@@ -301,6 +301,11 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const paneConnection = chip.connection;
   const paneChrome = useMemo<StudioPaneChrome>(() => {
     const byName = new Map(listedSessions.map((session) => [session.name, session]));
+    const reportRenameFailure = (error: unknown) => {
+      console.warn("[studio] terminal rename failed:", error instanceof Error ? error.name : "UnknownError");
+      toast.error("Couldn't rename this terminal. Try again.");
+      refreshTerminals();
+    };
     const liveByName = new Map(liveSessions.map((session) => [session.name, session]));
     const projectNames = new Map<string, string>();
     for (const project of listedProjects) {
@@ -366,11 +371,16 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       rename: (sessionId, name) => {
         const revision = byName.get(sessionId)?.revision;
         if (revision === undefined) { toast.error("Couldn't rename this terminal."); return; }
-        renameWebTerminal(sessionId, name, revision).then(refreshTerminals, (error: unknown) => {
-          console.warn("[studio] terminal rename failed:", error instanceof Error ? error.message : "unknown");
-          toast.error("Couldn't rename this terminal. Try again.");
-          refreshTerminals();
-        });
+        renameWebTerminal(sessionId, name, revision).then(refreshTerminals, reportRenameFailure);
+      },
+      prepareRename: (sessionId, isCurrent) => {
+        const revision = byName.get(sessionId)?.revision;
+        if (revision === undefined || !terminalBinding) return null;
+        return (name) => {
+          void renameWebTerminal(sessionId, name, revision, { binding: terminalBinding, isCurrent }).then((written) => {
+            if (written && isCurrent()) refreshTerminals();
+          }, (error: unknown) => { if (isCurrent()) reportRenameFailure(error); });
+        };
       },
     };
   }, [listedSessions, listedProjects, liveSessions, importedTerminals, eventTabs, hostedProjection, projectedById, paneConnection, renameRequest, findRequest, terminalBinding, closeTerminal, refreshTerminals, paneThemesEnabled, shareRuntimeId, savePaneTheme, openSettings]);
@@ -751,7 +761,6 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       const terminal = focusedTerminal();
       if (terminal) closeStudioFocusedPane(terminal.id, true);
     } },
-    "terminal.rename": { canRun: () => Boolean(focusedTerminal()), run: () => setRenameRequest((n) => n + 1) },
   });
   useStudioChordKeys({
     host: "web", isFlagOn: shellFlagLookup,

@@ -14,7 +14,7 @@ import { useWebTerminalBinding, type HostedWebTerminalBinding } from "@/lib/web-
 import { getAllPaneIds, type PaneNode } from "@/stores/terminal-store";
 import { isHerdrRefKey } from "./herdr-shell-session";
 import { paneRects } from "./pane-grid-layout";
-import { StudioPaneChromeContext } from "./studio-pane-chrome";
+import { StudioPaneChromeContext, type StudioPaneRenameRequest } from "./studio-pane-chrome";
 import { closePaneInTree, genId, getFirstPaneId, hasPaneId, splitPaneWithPane, terminalSessionName, type Tab } from "./terminal-layout";
 import { parseTerminalRefKey, terminalRefKey } from "./terminal-session-id";
 import { studioHerdrTab, studioPaneTree } from "./studio-herdr-layout";
@@ -135,6 +135,7 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
   const chrome = useContext(StudioPaneChromeContext);
   const inStudio = chrome !== null;
   const [zoomed, setZoomed] = useState<string | null>(null);
+  const [renameRequest, setRenameRequest] = useState<StudioPaneRenameRequest | null>(null);
   const splitting = useRef(false);
   const latest = useRef(options);
   const latestChrome = useRef(chrome);
@@ -303,7 +304,8 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
     if (!inStudio || !windowId || !surfaceFocused || !binding) return;
     const split = studioKeyboardDefinition("terminal.split-right");
     const focus = studioKeyboardDefinition("terminal.focus");
-    if (!split || !focus) return;
+    const rename = studioKeyboardDefinition("terminal.rename");
+    if (!split || !focus || !rename) return;
     let registered = true;
 
     function viewCurrent(): boolean {
@@ -360,7 +362,24 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
         if (pane && typeof direction === "string") run(pane.id, { type: "focus", direction });
       },
     });
-    return () => { registered = false; unregisterFocus(); unregisterSplit(); };
+    function prepareRename() {
+      const pane = commandPane();
+      const tabId = activeTab()?.id;
+      if (!pane?.sessionId || !tabId) return null;
+      const commit = latestChrome.current?.prepareRename?.(pane.sessionId, () => {
+        const current = commandPane();
+        return activeTab()?.id === tabId && current?.id === pane.id && current.sessionId === pane.sessionId;
+      });
+      return commit ? { paneId: pane.id, commit } : null;
+    }
+    const unregisterRename = registerStudioCommand({
+      id: rename.id, title: rename.title, group: rename.group, canRun: () => prepareRename() !== null,
+      run() {
+        const request = prepareRename();
+        if (request) setRenameRequest(request);
+      },
+    });
+    return () => { registered = false; unregisterRename(); unregisterFocus(); unregisterSplit(); };
   }, [inStudio, windowId, surfaceFocused, run, binding, bindingSource]);
 
   // L10.2 "Open to the side": the terminal joins the active tab beside the focused pane (or is focused if it is there).
@@ -395,5 +414,5 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
 
   /** The pane PaneGrid shows over the others while one is zoomed; the others stay mounted behind it. */
   const zoomedIn = (tree: PaneNode): string | null => (zoomed && findLeaf(tree, zoomed) ? zoomed : null);
-  return { run: inStudio ? run : null, zoomedIn, editLayout, closeTabView };
+  return { run: inStudio ? run : null, zoomedIn, editLayout, closeTabView, renameRequest };
 }

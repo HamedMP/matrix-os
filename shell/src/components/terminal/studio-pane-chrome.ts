@@ -24,6 +24,7 @@ export interface StudioPaneChrome {
   presenceOf?: (sessionId: string | undefined) => StudioTerminalPresence | null;
   /** Herdr F2: renames a pane's terminal; omitted where renaming is unavailable. */
   rename?: (sessionId: string, name: string) => void;
+  prepareRename?: (sessionId: string, isCurrent: () => boolean) => ((name: string) => void) | null;
   themeOf?: (sessionId: string | undefined) => {
     overrideId: string | null;
     onSelect(id: string | null): void;
@@ -40,6 +41,11 @@ export interface StudioPaneChrome {
   requestCloseTerminal?: (target: Omit<WebTerminalCloseTarget, "incarnation">) => void;
   /** Confirmation for a program running in this pane. */
   paneOverlay?: (sessionId: string, paneId: string, windowId?: string) => ReactNode;
+}
+
+export interface StudioPaneRenameRequest {
+  paneId: string;
+  commit(name: string): void;
 }
 
 export const StudioPaneChromeContext = createContext<StudioPaneChrome | null>(null);
