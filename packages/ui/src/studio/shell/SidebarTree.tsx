@@ -12,10 +12,12 @@ import type { ComputerTerminalChooser } from "./SourcedTerminalChooser.js";
 import { INLINE_CREATE_ROWS, SidebarInlineCreate } from "./SidebarInlineCreate.js";
 import type { InlineCreateModeId, InlineCreateModes, InlineCreatePlace, InlineCreateResult } from "./inline-create.js";
 import { sidebarFolderLabel } from "../model/sidebar-items.js";
+import type { SidebarSpaceActions, SidebarSpaceDrag } from "./sidebar-space-actions.js";
 
 /** Row pitch: Figma sidebar rows are 28 px tall with a 1 px gap (`3088:43881`: rows at y 29, 58, 87…). */
 export const SIDEBAR_ROW_HEIGHT = 29;
 const COMPACT_ROW_HEIGHT = 24;
+const SPACE_DRAG_TYPE = "application/x-matrix-studio-space-item";
 
 /** Trees listening for the row menu's Rename (a module emitter, not a window event). */
 const renameListeners = new Set<(sessionId: string) => void>();
@@ -87,6 +89,7 @@ export interface SidebarTreeProps {
   computerNameChips?: (computerId: string) => readonly string[];
   /** Wraps a row with its context menu (right-click, ⇧F10). */
   wrapRow?: (row: SidebarRow, element: RowElement) => ReactNode;
+  spaceActions?: SidebarSpaceActions;
   sectionActions?: (section: "pinned" | "chats") => ReactNode;
   initialHeight?: number;
   /** A group header's ↗ or a pinned scope row: open the scope's page (slice 5). Without it, no ↗ is shown. */
@@ -231,7 +234,8 @@ function nearestFocusable(rows: readonly TreeRow[], from: number, direction: 1 |
   return -1;
 }
 
-export function SidebarTree({ rows: sourceRows, compact, selectedKey, label = "Computers and chats", onOpen, onOpenTerminalInTab, onToggle, onHover, onNewInComputer, newMenuFor, terminalChooserFor, onRenameSession, onRenameComputer, computerNameChips, wrapRow, sectionActions, initialHeight, onOpenScope, canOpenScope, onShowAllChats, inlineCreate, onInlineCreateClose, archivedCount, onOpenArchive }: SidebarTreeProps) {
+export function SidebarTree({ rows: sourceRows, compact, selectedKey, label = "Computers and chats", onOpen, onOpenTerminalInTab, onToggle, onHover, onNewInComputer, newMenuFor, terminalChooserFor, onRenameSession, onRenameComputer, computerNameChips, wrapRow, spaceActions, sectionActions, initialHeight, onOpenScope, canOpenScope, onShowAllChats, inlineCreate, onInlineCreateClose, archivedCount, onOpenArchive }: SidebarTreeProps) {
+  const spaceDrag = useRef<SidebarSpaceDrag | null>(null);
   const rowHeight = compact ? COMPACT_ROW_HEIGHT : SIDEBAR_ROW_HEIGHT;
   // The row whose "+" was pressed last: the inline create row opens under it and focus returns to its "+".
   const plusKey = useRef<string | null>(null);
@@ -466,7 +470,29 @@ export function SidebarTree({ rows: sourceRows, compact, selectedKey, label = "C
         return never;
       }
     }
-    return <div key={row.key} style={rowStyle} role="none" onPointerDownCapture={markPlus} onKeyDownCapture={markPlus}>{wrapRow ? wrapRow(row, element) : element}</div>;
+    const drag = spaceActions?.dragItem(row);
+    const dropScope = row.type === "group" && row.scope && (row.scope.kind === "space" || row.scope.kind === "unsorted") ? row.scope : undefined;
+    return <div key={row.key} style={rowStyle} role="none" onPointerDownCapture={markPlus} onKeyDownCapture={markPlus}
+      draggable={drag ? true : undefined}
+      onDragStart={drag ? (event) => {
+        event.dataTransfer.setData(SPACE_DRAG_TYPE, "1");
+        event.dataTransfer.effectAllowed = "move";
+        spaceDrag.current = drag;
+      } : undefined}
+      onDragEnd={drag ? () => { spaceDrag.current = null; } : undefined}
+      onDragOver={spaceActions && dropScope ? (event) => {
+        if (!spaceDrag.current || !event.dataTransfer.types.includes(SPACE_DRAG_TYPE) || !spaceActions.canDrop(spaceDrag.current, dropScope)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+      } : undefined}
+      onDrop={spaceActions && dropScope ? (event) => {
+        const source = spaceDrag.current;
+        spaceDrag.current = null;
+        if (!source || !event.dataTransfer.types.includes(SPACE_DRAG_TYPE) || !spaceActions.canDrop(source, dropScope)) return;
+        event.preventDefault();
+        spaceActions.drop(source, dropScope);
+      } : undefined}
+    >{wrapRow ? wrapRow(row, element) : element}</div>;
   };
 
   return (
