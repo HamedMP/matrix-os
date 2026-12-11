@@ -749,10 +749,10 @@ export default function TerminalView({
     }, { cols: terminal.cols, rows: terminal.rows }, chatId);
     attachmentRef.current = attachment;
     const dataDisposable = terminal.onData((data) => {
-      attachment.write(data);
+      attachment.write(gridPresentationRef.current?.applicationWheelInput(data) ?? data);
     });
     const binaryDisposable = terminal.onBinary((data) => {
-      attachment.writeBinary(data);
+      attachment.writeBinary(gridPresentationRef.current?.applicationWheelInput(data) ?? data);
     });
     const proposed = proposedTerminalDimensions(fit, terminal, hostRef.current);
     sentSizeRef.current = null;

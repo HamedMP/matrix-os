@@ -1592,14 +1592,15 @@ export function TerminalPane({
       onDataDisposableRef.current = term.onData((data: string) => {
         const ws = wsRef.current;
         if (hasWriteOwnershipRef.current && ws && ws.readyState === WebSocket.OPEN) {
-          sendTerminalInputFrame(ws, sessionIdRef.current, data);
+          sendTerminalInputFrame(ws, sessionIdRef.current, gridPresentation.applicationWheelInput(data));
         }
       });
 
       onBinaryDisposableRef.current?.dispose();
-      onBinaryDisposableRef.current = term.onBinary((data: string) => {
+      onBinaryDisposableRef.current = term.onBinary((rawData: string) => {
         const ws = wsRef.current;
         if (!hasWriteOwnershipRef.current || !ws || ws.readyState !== WebSocket.OPEN) return;
+        const data = gridPresentation.applicationWheelInput(rawData);
         if ([...data].some((value) => value.charCodeAt(0) > 0xff)) {
           console.warn("[terminal] Rejected invalid binary terminal input");
           return;

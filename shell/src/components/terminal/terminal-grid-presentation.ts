@@ -140,6 +140,7 @@ export function createWebTerminalGridPresentation({
     proposeViewportDimensions, rememberViewportDeclaration,
     scheduleSoftGridLayout, scheduleViewportMeasurement,
     applyCanonicalGridSize,
+    applicationWheelInput: presentation.applicationWheelInput,
     resetViewportDeclaration() { lastDeclaredSize = null; },
     dispose() {
       presentation.dispose();

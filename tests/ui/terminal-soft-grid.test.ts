@@ -338,7 +338,7 @@ describe("shared terminal grid presentation", () => {
   });
 
   it.each([ ["alternate", "none"], ["normal", "vt200"], ["alternate", "drag"] ])(
-    "gives the complete wheel once to xterm for the %s buffer with %s mouse tracking",
+    "encodes the wheel once for the %s buffer with %s mouse tracking",
     (type, mouseTrackingMode) => {
       const { host, root, terminal, layout } = setup(0.5);
       Object.assign(terminal, { modes: { mouseTrackingMode } });
@@ -355,11 +355,29 @@ describe("shared terminal grid presentation", () => {
       root.dispatchEvent(wheel);
 
       expect(delivered).toHaveLength(1);
-      expect(delivered[0]).toMatchObject({ deltaY: -50, clientX: 80, clientY: 100 });
+      expect(delivered[0]).toMatchObject({ deltaY: -1, deltaMode: 1, clientX: 80, clientY: 100 });
       expect(host.scrollTop).toBe(prior);
       expect(wheel.defaultPrevented).toBe(true);
     },
   );
+
+  it("sends a multi-line application wheel in one write using xterm's encoded report", () => {
+    const { root, terminal, presentation, layout } = setup();
+    Object.defineProperty(terminal, "buffer", { value: { active: { type: "alternate", baseY: 0, viewportY: 0, cursorX: 0, cursorY: 0 } } });
+    layout(1_600, 900);
+    const sequence = "\x1bOA";
+    const sent: string[] = [];
+    root.addEventListener("wheel", (event) => {
+      sent.push(presentation.applicationWheelInput(sequence));
+      event.preventDefault();
+    });
+
+    root.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaMode: 1, deltaY: -3 }));
+    expect(sent).toEqual([sequence.repeat(3)]);
+    expect(presentation.applicationWheelInput(sequence)).toBe(sequence);
+    root.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaMode: 1, deltaY: -200 }));
+    expect(sent[1]).toBe(sequence.repeat(32));
+  });
 
   it("lets pixel wheel gestures reach both outer edges before scrolling the terminal", () => {
     const { host, root, layout } = setup();

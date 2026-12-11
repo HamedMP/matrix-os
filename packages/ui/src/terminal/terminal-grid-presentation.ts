@@ -22,6 +22,9 @@ interface GridTerminal {
 
 type ChromiumWheelEvent = WheelEvent & { wheelDeltaX?: number; wheelDeltaY?: number };
 
+const MAX_WHEEL_REPORTS = 32;
+const APPLICATION_WHEEL_REPORT = /^\x1b(?:[\[O][AB]|\[<6[45];\d+;\d+M|\[M[`a][\x20-\xff]{2})$/;
+
 function remainingWheelDelta(legacy: number | undefined, delta: number, remaining: number): number | undefined {
   return legacy === undefined ? undefined : delta === 0 ? 0 : legacy * remaining / delta;
 }
@@ -105,6 +108,11 @@ export function createTerminalGridPresentation(options: GridPresentationOptions)
   let liveContentHeight = 0;
   let contentGrid: { cols: number; rows: number } | undefined;
   let outputSubscription: { dispose(): void } | undefined;
+  let wheelGesture: { mode: string; at: number; fraction: number } | undefined;
+  let wheelReports = 1;
+
+  const applicationWheelInput = (data: string): string =>
+    wheelReports > 1 && APPLICATION_WHEEL_REPORT.test(data) ? data.repeat(wheelReports) : data;
 
   const onBlankMouseDown = (event: MouseEvent) => {
     if (event.button !== 0 || event.defaultPrevented || !element ||
@@ -136,14 +144,35 @@ export function createTerminalGridPresentation(options: GridPresentationOptions)
 
   const onWheel = (event: ChromiumWheelEvent & { matrixGridCorrected?: boolean }) => {
     if (event.matrixGridCorrected || event.defaultPrevented || !element || !stage || !(event.target instanceof Element) || !host.contains(event.target)) return;
-    const scale = presentationScale * (options.getParentScale?.() ?? 1);
+    const parentScale = options.getParentScale?.() ?? 1;
+    const scale = presentationScale * parentScale;
     if (!Number.isFinite(scale) || scale <= 0) return;
     const terminal = options.getTerminal();
     const mouse = terminal.modes?.mouseTrackingMode;
     const applicationWheel = terminal.buffer?.active.type === "alternate" || (mouse !== undefined && mouse !== "none");
-    if (!applicationWheel && event.cancelable && event.deltaY && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) onNavigation();
-    // Let xterm deliver the original wheel delta to applications using mouse
-    // reporting or the alternate-screen cursor fallback, even in a clipped pane.
+    const plainWheel = event.cancelable && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+    if (!applicationWheel && plainWheel && event.deltaY) onNavigation();
+    const mode = event.deltaMode;
+    const rowHeight = visualCellHeight * parentScale;
+    const rows = mode === WheelEvent.DOM_DELTA_LINE ? event.deltaY
+      : mode === WheelEvent.DOM_DELTA_PAGE ? event.deltaY * terminal.rows : event.deltaY / rowHeight;
+    let appSteps: number | undefined;
+    if (applicationWheel && plainWheel && event.deltaY && Number.isFinite(rows)) {
+      const modeKey = `${terminal.buffer?.active.type}/${mouse}/${mode}`;
+      const recent = wheelGesture?.mode === modeKey && event.timeStamp - wheelGesture.at < 200;
+      const total = rows + (recent ? wheelGesture.fraction : 0);
+      appSteps = Math.trunc(total);
+      wheelGesture = { mode: modeKey, at: event.timeStamp, fraction: total - appSteps };
+      if (appSteps === 0) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+    } else {
+      wheelGesture = undefined;
+    }
+    // Route application-owned scrolling to xterm's mouse or cursor encoder
+    // even when a clipped pane has outer overflow.
     const pan = applicationWheel
       ? { deltaX: event.deltaX, deltaY: event.deltaY, panned: false, verticalPanned: false }
       : panTerminalGrid(event, host, stage, contentGrid ?? terminal);
@@ -158,7 +187,7 @@ export function createTerminalGridPresentation(options: GridPresentationOptions)
       if (pan.deltaX === 0 && pan.deltaY === 0) return;
     }
     const overTerminal = element.contains(event.target);
-    if (scale === 1 && !pan.panned && overTerminal) return;
+    if (appSteps === undefined && scale === 1 && !pan.panned && overTerminal) return;
     const rect = element.getBoundingClientRect();
     // Content clipping must not turn the remaining viewport into a wheel dead
     // zone. Forward its gesture to xterm at a valid canonical-grid coordinate.
@@ -171,7 +200,8 @@ export function createTerminalGridPresentation(options: GridPresentationOptions)
       clientX: rect.left + x / scale,
       clientY: rect.top + y / scale,
       screenX: event.screenX, screenY: event.screenY,
-      deltaX: pan.deltaX, deltaY: pan.deltaY, deltaZ: event.deltaZ, deltaMode: event.deltaMode,
+      deltaX: pan.deltaX, deltaY: appSteps === undefined ? pan.deltaY : Math.sign(appSteps),
+      deltaZ: event.deltaZ, deltaMode: appSteps === undefined ? mode : WheelEvent.DOM_DELTA_LINE,
       ctrlKey: event.ctrlKey, altKey: event.altKey, shiftKey: event.shiftKey, metaKey: event.metaKey,
       button: event.button, buttons: event.buttons,
     });
@@ -183,7 +213,14 @@ export function createTerminalGridPresentation(options: GridPresentationOptions)
       wheelDeltaY: { value: remainingWheelDelta(event.wheelDeltaY, event.deltaY, pan.deltaY) },
     });
     event.stopImmediatePropagation();
-    target.dispatchEvent(corrected);
+    // xterm encodes one report per event. Keep its exact button/key encoding
+    // and repeat that report in one synchronous transport write.
+    wheelReports = Math.min(MAX_WHEEL_REPORTS, Math.abs(appSteps ?? 1));
+    try {
+      target.dispatchEvent(corrected);
+    } finally {
+      wheelReports = 1;
+    }
     // Synthetic events have no native scrolling default. Preserve the real
     // event's default unless xterm consumed the corrected wheel report.
     if (corrected.defaultPrevented) event.preventDefault();
@@ -379,6 +416,7 @@ export function createTerminalGridPresentation(options: GridPresentationOptions)
     scrollbar = undefined;
     railPannedAway = false;
     historyWasObserved = false;
+    wheelGesture = undefined;
     scrollSubscription?.dispose();
     keySubscription?.dispose();
     keySubscription = undefined;
@@ -408,7 +446,7 @@ export function createTerminalGridPresentation(options: GridPresentationOptions)
     presentationScale = 1;
   };
   return {
-    schedule, reset,
+    schedule, reset, applicationWheelInput,
     dispose() {
       disposed = true;
       host.removeEventListener("wheel", onWheel, true);
