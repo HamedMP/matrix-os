@@ -10,6 +10,7 @@ import type { OwnerScope } from "./state-ops.js";
 
 const FolderPath = z.union([z.literal(""), ProjectFolderTargetPathSchema]);
 const Target = z.strictObject({ path: FolderPath });
+const MetadataRequest = Target.extend({ repo: z.literal("link-v1").optional() });
 const Clone = z.strictObject({
   url: z.string().min(1).max(2048), parentFolder: FolderPath, name: z.string().min(1).max(128),
   clientRequestId: z.string().min(5).max(132).regex(/^req_[A-Za-z0-9_-]+$/),
@@ -55,12 +56,13 @@ export function registerProjectFolderRoutes(app: Hono, options: {
   }
 
   app.get("/api/projects/folder-metadata", c => ownerRequest(c, async ownerScope => {
-    const parsed = Target.safeParse(c.req.query());
+    const parsed = MetadataRequest.safeParse(c.req.query());
     if (!parsed.success) return error(c, 400, "invalid_request", "Folder reference is invalid");
-    const result = await options.manager.readFolderMetadata({ ...parsed.data, ownerScope });
+    if (parsed.data.repo && !options.runtimeOwnerId) return error(c, 403, "forbidden", "This folder belongs to the computer owner");
+    const result = await options.manager.readFolderMetadata({ path: parsed.data.path, ownerScope, includeLinkRepo: parsed.data.repo === "link-v1" });
     if (!result.ok) return c.json({ error: result.error }, result.status);
-    const { path, hasMetadata, projectId, projectSlug, tabs } = result;
-    return c.json({ path, hasMetadata, projectId, projectSlug, tabs });
+    const { path, hasMetadata, projectId, projectSlug, tabs, repoKey } = result;
+    return c.json({ path, hasMetadata, projectId, projectSlug, tabs, ...(repoKey !== undefined ? { repoKey } : {}) });
   }));
 
   app.post("/api/projects/folder-target", limit, c => ownerRequest(c, async ownerScope => {

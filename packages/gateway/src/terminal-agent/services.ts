@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { createTaskWorktreeResolver } from "./task-worktree.js";
 import { createLaunchProjects, type LaunchProjectLookup, type LaunchProjects } from "./launch-project.js";
-import type { TerminalRuntimeSocketClient } from "@matrix-os/terminal-runtime";
+import { hostedLaunchRepoScope, readHostedLaunchRepoFacts, type TerminalRuntimeSocketClient } from "@matrix-os/terminal-runtime";
 import type { AgentOrchestrationKernelTools, TerminalAgentKernelTools } from "@matrix-os/kernel";
 import type { TerminalWorkspaceProjectAdmission } from "../shell/workspace-routes.js";
 import { TerminalAgentVerbError } from "./verbs.js";
@@ -164,7 +164,11 @@ export function createTerminalAgentServices(options: {
     parentsCache = { at: Date.now(), value };
     return value;
   };
+  const launchRepoScope = hostedLaunchRepoScope(homePath);
+  const ownLaunchRepos = launchRepoScope && options.terminalOwnerIds.includes(launchRepoScope.ownerId)
+    && (options.runtimeSlot ?? "primary") === launchRepoScope.runtimeSlot;
   const events = createTerminalEventHub({ runtime: pipelineRuntime, status, seen, parents,
+    launchRepos: ownLaunchRepos ? () => readHostedLaunchRepoFacts(launchRepoScope) : undefined,
     nativeTopic: options.nativeTopic, nativeTopicCandidates: options.nativeTopicCandidates });
   const templates = createTerminalTemplates({ homePath });
   const agents = createTerminalAgents({

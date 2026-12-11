@@ -12,6 +12,7 @@ import { z } from "zod/v4";
 import { migrateTerminalWorkspaces, rollbackTerminalWorkspaceMigration } from "./migration.js";
 import { initializeMatrixZellijConfig } from "./zellij-bootstrap.js";
 import { TerminalRuntime } from "./runtime.js";
+import { hostedLaunchRepoRecorder } from "./hosted-launch-repo-facts.js";
 import { TerminalRuntimeSocketClient } from "./socket-client.js";
 import { TerminalRuntimeSocketServer } from "./socket-server.js";
 import { TerminalExitRecorder } from "./exit-recorder.js";
@@ -197,6 +198,7 @@ async function runInstalledRuntime(options: {
   const runtime = new TerminalRuntime({
     store,
     exits,
+    launchRepo: hostedLaunchRepoRecorder(homePath, "runtime"),
     nativeHosts: createNativeTerminalHosts({ homePath, runtimeRoot: terminalRuntimeRoot }),
     zellij: createEngineRoutingAdapter({
       zellij, ...(herdr ? { herdr } : {}),

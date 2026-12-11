@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  StudioSpaceCreateInputSchema, StudioSpaceItemSchema, StudioSpaceSchema, studioSpaceIntakeRules, studioSpaceMembershipProvenance,
+  StudioSpaceCreateInputSchema, StudioSpaceItemSchema, StudioSpaceSchema, studioRepoKeyFromRemote, studioSpaceIntakeRules, studioSpaceMembershipProvenance,
 } from '@matrix-os/contracts/studio';
 
 const primary = { kind: 'runtime', runtimeSlot: 'primary' } as const;
@@ -15,6 +15,14 @@ const space = StudioSpaceSchema.parse({
 });
 
 describe('Studio space intake', () => {
+  it('uses the same repository key for supported checkout origins and omits credential-bearing URLs', () => {
+    expect(studioRepoKeyFromRemote('git@github.com:Owner/Factory.git')).toBe(repoKey);
+    expect(studioRepoKeyFromRemote('https://github.com/owner/factory.git')).toBe(repoKey);
+    expect(studioRepoKeyFromRemote('ssh://git@git.example/Group/Repo.git')).toBe('git.example/Group/Repo');
+    expect(studioRepoKeyFromRemote('https://token@github.com/owner/factory.git')).toBeUndefined();
+    expect(studioRepoKeyFromRemote('file:///path/to/repo')).toBeUndefined();
+    expect(studioRepoKeyFromRemote('https://github.com/owner/factory.git?token=private')).toBeUndefined();
+  });
   it('uses a matching terminal launch and repo identity across computers', () => {
     expect(studioSpaceIntakeRules(space)).toEqual(['repo-rule', 'by-hand']);
     const launch = { item: pane, folder: { computer: laptop, path: 'worktrees/factory' }, repoKey };

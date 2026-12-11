@@ -103,6 +103,7 @@ export interface TerminalEventSubscriber {
   includeCwd?: boolean;
   includeSidebar?: boolean;
   includeRowAction?: boolean;
+  includeLaunchRepo?: boolean;
   includeNodeReports?: boolean;
   /** Private owner WebSocket only. Preview and API subscribers receive no presence. */
   includeTeam?: boolean;
@@ -151,7 +152,7 @@ interface Listed {
 
 function factsFrom(workspaces: TerminalWorkspace[], statuses: ReadonlyMap<string, {
   status: TerminalAgentStatus; message?: string; reportedAt?: string;
-}>, agentFacts: AgentFactsRead, parents: ReadonlyMap<string, string>, includeSidebar: boolean, topics: ReadonlyMap<string, string>): Listed {
+}>, agentFacts: AgentFactsRead, parents: ReadonlyMap<string, string>, includeSidebar: boolean, topics: ReadonlyMap<string, string>, launchRepos?: ReadonlyMap<string, string>): Listed {
   const facts = new Map<string, TerminalTabFacts>();
   const done = new Map<string, DoneTab>();
   // Every owner tab, so lifecycle changes (an exit and its code) are diffed before any
@@ -180,6 +181,10 @@ function factsFrom(workspaces: TerminalWorkspace[], statuses: ReadonlyMap<string
     else if (status?.status === "done") done.set(terminalRefKey(ref), { at: status.reportedAt ?? tab.updatedAt, finished: false });
     const currentFolder = currentTerminalFolder(agentFacts, ref, tab);
     const sidebar = includeSidebar ? terminalSidebarFacts(workspace, tab, agentFacts, liveIncarnations, topics.get(terminalRefKey(ref))) : undefined;
+    if (sidebar && workspace.scope !== "herdr") {
+      const repo = launchRepos?.get(`${terminalRefKey(ref)}:${sidebar.incarnation}`);
+      if (repo) sidebar.launchRepoKey = repo;
+    }
     facts.set(terminalRefKey(ref), {
       ref,
       name: tab.name,
@@ -213,13 +218,14 @@ function projectTab(tab: TerminalTabFacts, subscriber: TerminalEventSubscriber):
 }
 
 function visibleSidebarFacts(facts: TerminalSidebarFacts, subscriber: TerminalEventSubscriber): TerminalSidebarFacts {
-  const { parent, currentAction, ...base } = facts;
+  const { parent, currentAction, launchRepoKey, ...base } = facts;
   const [workspaceId, tabId] = parent?.key.split(":") ?? [];
   const showParent = parent && (!subscriber.visible || (workspaceId && tabId && subscriber.visible({ workspaceId, tabId })));
   return {
     ...base,
     ...(showParent ? { parent } : {}),
     ...(subscriber.includeRowAction && currentAction ? { currentAction } : {}),
+    ...(subscriber.includeLaunchRepo && launchRepoKey ? { launchRepoKey } : {}),
   };
 }
 
@@ -311,12 +317,15 @@ export function createTerminalEventHub(options: {
   parents?: () => Promise<ReadonlyMap<string, string>>;
   nativeTopic?: NativeSidebarTopicReader;
   nativeTopicCandidates?: () => readonly NativeSidebarTopicRef[];
+  launchRepos?: () => Promise<ReadonlyMap<string, string>>;
 }): TerminalEventHub {
   const now = options.now ?? Date.now;
   const nativeTopics = createNativeSidebarTopicCache({ read: options.nativeTopic, candidates: options.nativeTopicCandidates, now });
   const staleMs = options.staleMs ?? DEFAULT_STALE_MS;
   const subscribers = new Set<SubscriberState>();
   let facts: Map<string, TerminalTabFacts> | null = null;
+  let launchRepos: ReadonlyMap<string, string> | undefined;
+  let readingLaunchRepos = false;
   // Bounded by the listing (at most 1,000 workspaces); replaced on every tick.
   let herdrWorkspaces: ReadonlySet<string> = new Set();
   let previousHerdr: ReadonlySet<string> = new Set();
@@ -408,6 +417,14 @@ export function createTerminalEventHub(options: {
       if (now() - subscriber.lastTouched > staleMs) evict(subscriber);
     }
     if (subscribers.size === 0) return;
+    const includeLaunchRepo = [...subscribers].some(({ includeSidebar, includeLaunchRepo }) => includeSidebar && includeLaunchRepo);
+    if (includeLaunchRepo && options.launchRepos && !readingLaunchRepos) {
+      readingLaunchRepos = true;
+      // Launch metadata is advisory. Let the next tick publish it without holding live status.
+      void options.launchRepos().then((repos) => { launchRepos = repos; }).catch((error: unknown) => {
+        console.warn("[gateway] terminal launch repository facts unavailable", error instanceof Error ? error.name : "unknown_error");
+      }).finally(() => { readingLaunchRepos = false; });
+    }
     const [workspaces, statuses, agentFacts, parents] = await Promise.all([
       options.runtime.listWorkspaces({ includeHerdr: true }), options.status.list(), options.status.agentFacts?.() ?? NO_AGENT_FACTS,
       options.parents?.().catch((error: unknown) => {
@@ -424,7 +441,7 @@ export function createTerminalEventHub(options: {
     previousHerdr = new Set(listedHerdr);
     const includeSidebar = [...subscribers].some(subscriber => subscriber.includeSidebar);
     const topics = nativeTopics.lookup(workspaces, includeSidebar);
-    const listed = factsFrom(workspaces, statuses, agentFacts, parents, includeSidebar, topics);
+    const listed = factsFrom(workspaces, statuses, agentFacts, parents, includeSidebar, topics, includeLaunchRepo ? launchRepos : undefined);
     const next = listed.facts;
     const events = facts ? diff(facts, next) : [];
     facts = next;

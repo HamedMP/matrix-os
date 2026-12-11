@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { access, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -65,6 +67,33 @@ describe("folder-first projects", () => {
     expect(await (await request(retry)).json()).toMatchObject({ error: { code: "clone_failed" } });
     await expect(access(join(homePath, "retry"))).rejects.toMatchObject({ code: "ENOENT" });
     expect(await (await request(retry)).json()).toEqual({ folder: "retry" });
+  });
+
+  it("attests only the selected Git root for an opted-in owner", async () => {
+    const checkout = join(homePath, "checkout");
+    await mkdir(join(checkout, "nested"), { recursive: true });
+    const git = (...args: string[]) => promisify(execFile)("/usr/bin/git", args, { cwd: checkout, timeout: 5_000 });
+    await git("init", "--quiet");
+    await git("config", "--local", "remote.origin.url", "git@github.com:Owner/Project.git");
+    const manager = createProjectManager({ homePath });
+    const owned = createWorkspaceRoutes({
+      homePath, projectManager: manager, getOwnerScope: () => ownerScope, folderRuntimeOwnerId: ownerScope.id,
+    });
+    const metadata = "/api/projects/folder-metadata";
+    const response = await owned.request(`${metadata}?path=checkout&repo=link-v1`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    await expect(response.json()).resolves.toMatchObject({ path: "checkout", repoKey: "github.com/owner/project" });
+    await expect((await owned.request(`${metadata}?path=checkout/nested&repo=link-v1`)).json())
+      .resolves.toMatchObject({ path: "checkout/nested", repoKey: null });
+    await expect((await owned.request(`${metadata}?path=checkout`)).json()).resolves.not.toHaveProperty("repoKey");
+    await git("config", "--local", "remote.origin.url", "https://github.com/other/project.git");
+    await expect((await owned.request(`${metadata}?path=checkout&repo=link-v1`)).json())
+      .resolves.toMatchObject({ repoKey: "github.com/other/project" });
+    const delegated = new Hono().use("*", (c, next) => { markDelegatedRunPrincipal(c); return next(); }).route("/", owned);
+    expect((await delegated.request(`${metadata}?path=checkout&repo=link-v1`)).status).toBe(403);
+    const withoutOwner = createWorkspaceRoutes({ homePath, projectManager: manager, getOwnerScope: () => ownerScope });
+    expect((await withoutOwner.request(`${metadata}?path=checkout&repo=link-v1`)).status).toBe(403);
   });
 
   it("shows source control on a Git folder and rejects a different signed-in owner", async () => {
