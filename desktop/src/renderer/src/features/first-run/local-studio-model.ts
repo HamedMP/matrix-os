@@ -1,4 +1,4 @@
-import { terminalDisplayName } from "@matrix-os/ui/studio/model";
+import { terminalDisplayLabel, terminalDisplayName } from "@matrix-os/ui/studio/model";
 import {
   localComputerLabel, localMachineConnection, localMachineMeta, presenceFromAgentStatus, sidebarComputerFromTree,
   type SidebarComputerSource, type StudioStatusKind, type TreeComputer, type TreeSession,
@@ -21,7 +21,7 @@ function toSession(fact: LocalTerminalFact): TreeSession {
 /** Use native naming and verified folders for signed-out Studio. A legacy title may be a shell prompt. */
 export function nativeTerminalDisplayName(paneId: string, fact?: LocalTerminalFact): string {
   return terminalDisplayName({
-    tabName: terminalDisplayName({ tabName: fact?.terminalName, paneId: fact?.tab?.name ?? "" }),
+    tabName: terminalDisplayLabel(fact?.terminalName) ?? fact?.tab?.name,
     agentSessionTitle: fact?.agentSessionTitle,
     cwd: fact?.currentFolder?.cwd,
     paneId,
@@ -79,7 +79,7 @@ export function localStudioSidebarComputers(
           workspaceId: space?.id,
           workspaceName: space?.name,
           tabId: tab?.id,
-          tabName: terminalName ?? tab?.name,
+          tabName: terminalDisplayLabel(terminalName) ?? tab?.name,
         } : undefined,
       };
     });

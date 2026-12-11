@@ -1,3 +1,4 @@
+import { sidebarLiveFolder } from "./sidebar-live-folder.js";
 import { identifyAgent, resolveTerminalAgentStatus } from "@matrix-os/contracts/terminal-agent-status";
 import { tabAgentStatus } from "../../terminal-agents/agent-status.js";
 import { terminalFactsKey } from "../../terminal-agents/attention.js";
@@ -30,11 +31,13 @@ export function hostedSidebarProjection(terminals: readonly SidebarTerminalSourc
     const parent = facts?.parent;
     const parentTerminalId = parent && parent.key !== terminal.id && matched.get(parent.key)?.incarnation === parent.incarnation ? parent.key : null;
     const tab = facts?.workspaceTab ?? terminal.workspaceTab;
-    const displayFolder = terminal.currentFolder ?? terminal.cwd;
+    const currentFolder = events?.connected && event?.state === "live" && terminalFactsKey(event.ref) === terminal.id && event.currentFolder !== undefined
+      ? sidebarLiveFolder(terminal.incarnation, event.currentFolder)
+      : terminal.currentFolder;
     const title = terminalDisplayName({
       tabName: tab ? tab.tabName : terminal.herdrTab,
       agentSessionTitle: facts?.agentSessionTitle,
-      cwd: displayFolder,
+      cwd: currentFolder ?? terminal.cwd,
       paneId: terminal.id,
     });
     titles.set(terminal.id, title);
@@ -49,7 +52,7 @@ export function hostedSidebarProjection(terminals: readonly SidebarTerminalSourc
       presences.set(terminal.id, { ...presence, agent, program });
     }
     return {
-      ...terminal, title, ...(tab ? { workspaceTab: tab } : {}), agentSessionTitle: facts?.agentSessionTitle ?? null,
+      ...terminal, title, currentFolder, ...(tab ? { workspaceTab: tab } : {}), agentSessionTitle: facts?.agentSessionTitle ?? null,
       parentTerminalId, agent, foregroundAgent: agent, process: foreground?.name ?? null,
       ...(presence ? { status: presence.status } : {}),
       ...(presence && "lastReplyAt" in presence ? { lastReplyAt: presence.lastReplyAt } : {}),

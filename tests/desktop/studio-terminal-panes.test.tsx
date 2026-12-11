@@ -54,6 +54,8 @@ import { DesktopStudioRoot } from "@desktop/renderer/src/features/studio/Desktop
 import { openNewStudioTerminal, openStudioRow, runStudioShortcut, selectStudioRow, useStudioTabsView, useStudioTarget } from "@desktop/renderer/src/features/studio/studio-actions";
 import { studioHost, type SidebarRow } from "@matrix-os/ui/studio";
 import { singlePaneTab, splitPane } from "@matrix-os/ui/terminal-pane-tree";
+import { EMPTY_TERMINAL_EVENTS_STATE, reduceTerminalEvents } from "@matrix-os/ui/terminal-agents";
+import { useTerminalAgentEvents } from "@desktop/renderer/src/stores/terminal-agent-events";
 import { AppError } from "../../desktop/src/shared/app-error";
 
 const hex = (n: number) => n.toString(16).padStart(32, "0");
@@ -138,6 +140,44 @@ describe("Studio terminal panes", () => {
     expect(within(main).getAllByTestId("terminal")[1]).toHaveAttribute("data-session", second.name);
     expect(useTabs.getState().tabs).toHaveLength(stored ? 1 : 0);
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it("renames a hosted row, its mounted pane and explicit tab when the exact live cwd changes", async () => {
+    const ref = { workspaceId: WS, tabId: ORIGIN.split(":")[1]! };
+    const incarnation = `ti_${hex(11)}`;
+    const listed = { ...ref, name: ORIGIN, cwd: "projects/start", incarnation, revision: 1, workspaceRevision: 1, subtitle: "Terminal" };
+    const previousConnection = useConnection.getState();
+    const previousEvents = useTerminalAgentEvents.getState();
+    useConnection.setState({ status: "signed-in", userId: "owner", runtimeSlot: "primary", api: null });
+    useTabs.setState({ tabs: [], activeTabId: null });
+    useShellSessions.setState({ sessions: [listed] });
+    vi.mocked(invoke).mockResolvedValue({ value: null } as never);
+    const snapshot = reduceTerminalEvents(EMPTY_TERMINAL_EVENTS_STATE, {
+      type: "snapshot", seq: 1, tabs: [{ ref, name: "legacy title", cwd: listed.cwd, state: "live" }],
+    });
+    useTerminalAgentEvents.setState({ ...snapshot, runtimeSlot: "primary" });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    const row = (title: string) => screen.getByRole("treeitem", { name: new RegExp(`^${title}, Idle`) });
+    const cwd = (seq: number, path: string, version: string) => {
+      act(() => useTerminalAgentEvents.setState(reduceTerminalEvents(useTerminalAgentEvents.getState(), {
+        type: "event", seq, event: { kind: "cwd", ref, currentFolder: { cwd: path, incarnation: version, updatedAt: new Date().toISOString() } },
+      })));
+    };
+    try {
+      fireEvent.click(row("start"));
+      const attach = screen.getByTestId("terminal");
+      cwd(2, "projects/scratchpad", incarnation);
+      expect(row("scratchpad")).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("button", { name: "Find in scratchpad" })).toBeVisible();
+      expect(screen.getByTestId("terminal")).toBe(attach);
+      fireEvent.click(within(row("scratchpad")).getByRole("button", { name: "Open scratchpad in a tab" }));
+      expect(screen.getByRole("tab", { name: /scratchpad/ })).toHaveAttribute("aria-selected", "true");
+      cwd(3, "projects/foreign", `ti_${hex(12)}`);
+      expect(row("start")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Find in start" })).toBeVisible();
+      expect(screen.getByRole("tab", { name: /start/ })).toHaveAttribute("aria-selected", "true");
+      expect(screen.queryByText("foreign")).toBeNull();
+    } finally { view.unmount(); useConnection.setState(previousConnection); useTerminalAgentEvents.setState(previousEvents); }
   });
 
   it("closing the background anchor leaves the primary terminal mounted", async () => {

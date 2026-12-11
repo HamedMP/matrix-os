@@ -223,6 +223,18 @@ it("uses verified native space, tab and name facts without merging a matching SS
   expect(screen.getByRole("tab", { name: /Remote build turn/ })).toHaveAttribute("aria-selected", "true");
 });
 
+it("uses the same meaningful Herdr tab name in Workspace and the pane when the terminal name is generic", async () => {
+  render(<FirstRunGate />);
+  await studio();
+  act(() => terminalListener?.({ terminals: [{
+    ...existingTerminal, terminalName: "Terminal", tab: { id: "release-tab", name: "Release prep" }, agentSessionTitle: "Old release topic",
+  }] }));
+  const row = screen.getByRole("treeitem", { name: /^Release prep/ });
+  fireEvent.click(row);
+  expect(screen.getByRole("button", { name: "Find in Release prep" })).toBeVisible();
+  expect(screen.queryByRole("treeitem", { name: /^Old release topic/ })).toBeNull();
+});
+
 it("keeps a disconnected SSH terminal on shell until a fresh foreground observation", async () => {
   machines = [machine];
   render(<FirstRunGate />);
