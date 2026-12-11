@@ -92,7 +92,9 @@ describe("desktop billing settings", () => {
     render(<BillingSection />);
 
     await waitFor(() => expect(screen.getByText("Billing active")).not.toBeNull());
-    expect(api.get).toHaveBeenCalledWith("/billing/status?trialOfferVersion=2");
+    expect(api.get).toHaveBeenCalledWith("/billing/status?trialOfferVersion=2", {
+      headers: { "x-matrix-billing-default-plan": "1" },
+    });
     expect(screen.getByText("Builder")).not.toBeNull();
     expect(screen.getByText("2 of 2")).not.toBeNull();
     expect(screen.queryByText("Default machine")).toBeNull();
@@ -224,7 +226,21 @@ describe("desktop billing settings", () => {
     }));
   });
 
-  it("shows fourteen Starter days and three Builder and Max days from the server policy", async () => {
+  it("selects Starter when billing status defaults past the waitlisted Builder", async () => {
+    useConnection.setState({ api: makeApi({
+      access: { runtimeProxyAllowed: false, reason: "no_entitlement" },
+      entitlement: null,
+      trialOffer: { eligible: false, durationDays: 3, defaultPlanSlug: "matrix_starter" },
+    }) as never });
+
+    render(<BillingSection />);
+
+    const plan = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Plan" });
+    expect(plan.value).toBe("matrix_starter");
+    expect(screen.getByRole("button", { name: "Continue to checkout" })).toBeTruthy();
+  });
+
+  it("shows fourteen Starter days and three Builder days without offering Max", async () => {
     useConnection.setState({ api: makeApi({
       access: { runtimeProxyAllowed: false, reason: "no_entitlement" }, entitlement: null,
       trialOffer: { eligible: true, durationDays: 3,
@@ -235,8 +251,7 @@ describe("desktop billing settings", () => {
     await screen.findByRole("button", { name: "Start 14-day trial" });
     fireEvent.change(screen.getByRole("combobox", { name: "Plan" }), { target: { value: "matrix_builder" } });
     expect(screen.getByRole("button", { name: "Start 3-day trial" })).toBeTruthy();
-    fireEvent.change(screen.getByRole("combobox", { name: "Plan" }), { target: { value: "matrix_max" } });
-    expect(screen.getByRole("button", { name: "Start 3-day trial" })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /Max/ })).toBeNull();
     expect(screen.getByText("$0 today")).toBeTruthy();
   });
 

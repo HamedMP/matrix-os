@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { MATRIX_FREE_UPGRADE_UNAVAILABLE, MATRIX_HOSTED_TRIAL_RETENTION_NOTICE } from "@matrix-os/contracts";
+import { checkoutRefusalMessage } from "@matrix-os/ui/billing";
 import { desktopPalette } from "@matrix-os/brand/tokens";
 import {
   CreditCardIcon,
@@ -187,6 +188,12 @@ export function BillingCheckoutPanel({
         }
         if (response.status === 409 && body?.code === MATRIX_FREE_UPGRADE_UNAVAILABLE.code) {
           reportCheckoutError(MATRIX_FREE_UPGRADE_UNAVAILABLE.code, MATRIX_FREE_UPGRADE_UNAVAILABLE.message);
+          return;
+        }
+        // Builder full, 64 GB by request, or a plan this region lacks: say what to do, not "failed".
+        const refusal = response.status === 409 ? checkoutRefusalMessage(body) : null;
+        if (refusal) {
+          reportCheckoutError(refusal.code, refusal.message);
           return;
         }
         reportCheckoutError(`http_${response.status}`);

@@ -282,6 +282,14 @@ describe("installGatewayCors", () => {
     ]));
   });
 
+  it("permits the billing default plan opt-in on a desktop preflight", () => {
+    const { session, fire } = corsSession();
+    installGatewayCors(session, () => GATEWAY, "null");
+    const res = fire({ url: `${GATEWAY}/billing/status?trialOfferVersion=2`, method: "OPTIONS" });
+    expect(res.responseHeaders?.["Access-Control-Allow-Headers"]?.[0]
+      .toLowerCase().split(/,\s*/)).toContain("x-matrix-billing-default-plan");
+  });
+
   it("permits the direct collaboration headers the shared client sends to the platform relay", () => {
     const { session, fire } = corsSession();
     installGatewayCors(session, () => GATEWAY, "null");
