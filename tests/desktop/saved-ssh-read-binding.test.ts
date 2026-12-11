@@ -8,12 +8,14 @@ import { fakeCore } from "./fixtures/fake-herdr-core";
 
 type Core = ReturnType<typeof fakeCore>;
 type Call = Core["sent"]["calls"][number];
+const profileA = "c25c1b02-8e4a-474b-8652-9908a340c220";
+const profileB = "8622db12-f0cb-43ba-9e92-2f951792225d";
 const fixtures: string[] = [];
 afterEach(() => {
   for (const dir of fixtures.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function start(script: (core: Core, call: Call) => void) {
+function start(script: (core: Core, call: Call) => void, profileId = async () => profileA) {
   const root = mkdtempSync(join(tmpdir(), "mx-saved-ssh-"));
   fixtures.push(root);
   const cores: Core[] = [];
@@ -21,7 +23,7 @@ function start(script: (core: Core, call: Call) => void) {
   const host = createLocalTerminalHost({
     binaryPath: process.execPath, expectedVersion: LOCAL_TERMINAL_VERSION,
     runtimeDir: join(root, "r"), dataDir: join(root, "d"), home: root, shell: "/bin/sh",
-    env: { HOME: root, PATH: "/usr/bin" }, uid: userInfo().uid, startCore,
+    env: { HOME: root, PATH: "/usr/bin" }, uid: userInfo().uid, startCore, profileId,
     openSocket() {
       const core = fakeCore();
       core.onCall(call => script(core, call));
@@ -40,6 +42,7 @@ describe("saved SSH folder read binding", () => {
   function savedMachine() {
     let machines: Array<typeof ci & { temporary?: boolean }> = [ci];
     let local = { id: "0123456789abcdef", name: "desktop" };
+    let profile = profileA;
     let beforeReply: (() => void) | undefined;
     const executions: Call["params"][] = [];
     const h = start((core, call) => {
@@ -50,9 +53,10 @@ describe("saved SSH folder read binding", () => {
         beforeReply?.();
         core.reply(call.id, { result: reply });
       }
-    });
+    }, async () => profile);
     return { ...h, executions, changeMachines: (next: typeof machines) => { machines = next; },
-      changeLocal: (next: typeof local) => { local = next; }, onExec: (callback: () => void) => { beforeReply = callback; } };
+      changeLocal: (next: typeof local) => { local = next; }, changeProfile: (next: string) => { profile = next; },
+      onExec: (callback: () => void) => { beforeReply = callback; } };
   }
 
   it("routes signed-out ci through the existing private core by verified core ID and keeps a stable binding for paging", async () => {
@@ -153,17 +157,54 @@ describe("saved SSH folder read binding", () => {
     }
   });
 
-  it("retires an in-flight reply and paging binding on private core disconnect", async () => {
+  it("keeps checkout authority through reconnect while retiring the old reply and paging binding", async () => {
     const { host, cores, onExec, executions } = savedMachine();
+    const restarted = savedMachine();
     try {
-      const binding = () => host.withSavedSshRead("ssh:ci", async ({ bindingId }) => bindingId);
+      const readIds = async ({ authorityId, bindingId }: { authorityId: string; bindingId: string }) => ({ authorityId, bindingId });
+      const binding = () => host.withSavedSshRead("ssh:ci", readIds);
       const old = await binding();
+      expect(old.authorityId).toMatch(/^[a-zA-Z0-9_-]{43}$/);
       onExec(() => cores[0]!.socket.emit("close"));
       await expect(host.withSavedSshRead("ssh:ci", ({ run }) => run(directoryCommand))).rejects.toMatchObject({ code: "target_changed" });
       expect(cores).toHaveLength(1);
       expect(executions).toHaveLength(1);
-      expect(await binding()).not.toBe(old);
+      const reconnected = await binding();
+      expect(reconnected.authorityId).toBe(old.authorityId);
+      expect(reconnected.bindingId).not.toBe(old.bindingId);
       expect(cores).toHaveLength(2);
+      const freshHost = await restarted.host.withSavedSshRead("ssh:ci", readIds);
+      expect(freshHost.authorityId).toBe(old.authorityId);
+      expect(freshHost.bindingId).not.toBe(reconnected.bindingId);
+    } finally {
+      host.dispose();
+      restarted.host.dispose();
+    }
+  });
+
+  it("gives a different checkout authority to a replaced core, route, or installation profile", async () => {
+    const { host, changeMachines, changeProfile } = savedMachine();
+    try {
+      const authority = () => host.withSavedSshRead("ssh:ci", async ({ authorityId }) => authorityId);
+      const original = await authority();
+      changeMachines([{ ...ci, id: "8888888888888888" }]);
+      expect(await authority()).not.toBe(original);
+      changeMachines([{ ...ci, target: "tailscale ssh another-ci" }]);
+      expect(await authority()).not.toBe(original);
+      changeMachines([{ ...ci, session: "other" }]);
+      expect(await authority()).not.toBe(original);
+      changeMachines([ci]);
+      changeProfile(profileB);
+      expect(await authority()).not.toBe(original);
+    } finally { host.dispose(); }
+  });
+
+  it("drops a directory observation when its installation profile changes during the read", async () => {
+    const { host, changeProfile, executions, onExec } = savedMachine();
+    onExec(() => changeProfile(profileB));
+    try {
+      await expect(host.withSavedSshRead("ssh:ci", ({ run }) => run(directoryCommand))).rejects.toMatchObject({ code: "target_changed" });
+      expect(executions).toHaveLength(1);
     } finally { host.dispose(); }
   });
 

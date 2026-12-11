@@ -833,6 +833,7 @@ if (!gotLock) {
       const localTerminalHost = createLocalTerminalHost({
         ...localRuntime,
         expectedVersion: LOCAL_TERMINAL_VERSION,
+        profileId: () => store.getStudioDeviceId(),
         home: homedir(),
         shell: localLoginShell(process.env, () => userInfo().shell),
         env: process.env,
