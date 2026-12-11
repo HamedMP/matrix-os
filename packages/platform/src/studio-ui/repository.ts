@@ -26,6 +26,7 @@ export interface StudioUiDatabase { studio_ui_config: StudioUiConfigTable; studi
 export type StudioUiWrite<S extends UiConfigSurface = UiConfigSurface> =
   | { status: 'committed'; config: UiConfig<S> }
   | { status: 'conflict' }
+  | { status: 'unavailable' }
   | { status: 'invalid'; detail: string };
 
 type Db = Kysely<StudioUiDatabase & StudioRailDatabase>;
@@ -59,13 +60,28 @@ export function createStudioUiRepository(db: Db, options: {
     return parsed.ok ? parsed.config : { ...defaultUiConfig(surface), revision: row.revision };
   }
 
-  async function remember(owner: string, surface: UiConfigSurface, config: UiConfig): Promise<void> {
-    await db.insertInto('studio_ui_config_history')
+  async function remember(connection: Db, owner: string, surface: UiConfigSurface, config: UiConfig): Promise<void> {
+    await connection.insertInto('studio_ui_config_history')
       .values({ owner, surface, revision: config.revision, config: JSON.stringify(config), created_at: now() })
       .onConflict((oc) => oc.columns(['owner', 'surface', 'revision']).doNothing()).execute();
     await sql`DELETE FROM studio_ui_config_history WHERE owner = ${owner} AND surface = ${surface}
       AND revision < (SELECT min(revision) FROM (SELECT revision FROM studio_ui_config_history
-        WHERE owner = ${owner} AND surface = ${surface} ORDER BY revision DESC LIMIT ${STUDIO_UI_HISTORY_LIMIT}) AS kept)`.execute(db);
+        WHERE owner = ${owner} AND surface = ${surface} ORDER BY revision DESC LIMIT ${STUDIO_UI_HISTORY_LIMIT}) AS kept)`.execute(connection);
+  }
+
+  async function writeStored<S extends UiConfigSurface>(
+    connection: Db, owner: string, surface: S, current: UiConfig<S>, next: UiConfig<S>,
+  ): Promise<UiConfig<S> | null> {
+    const { revision: _revision, ...stored } = next;
+    void _revision;
+    const values = { config: JSON.stringify(stored), updated_at: now() };
+    const row = current.revision === 0
+      ? await connection.insertInto('studio_ui_config').values({ owner, surface, ...values, revision: 1 })
+        .onConflict((oc) => oc.columns(['owner', 'surface']).doNothing()).returning(['revision']).executeTakeFirst()
+      : await connection.updateTable('studio_ui_config').set({ ...values, revision: sql<number>`revision + 1` })
+        .where('owner', '=', owner).where('surface', '=', surface).where('revision', '=', current.revision)
+        .returning(['revision']).executeTakeFirst();
+    return row ? { ...next, revision: row.revision } : null;
   }
 
   /** Writes `next` (revision = current + 1) against `current.revision`. */
@@ -76,25 +92,26 @@ export function createStudioUiRepository(db: Db, options: {
       const written = await options.rail.set(owner, { order: rail.order, hidden: rail.hidden, baseRevision: current.revision });
       if (written.status !== 'committed') return { status: 'conflict' };
       committed = { version: 1, revision: written.prefs.revision, order: written.prefs.order, hidden: written.prefs.hidden } as UiConfig<S>;
+    } else if (surface === 'sidebar') {
+      committed = await db.transaction().execute(async (transaction) => {
+        const saved = await writeStored(transaction, owner, surface, current, next);
+        if (!saved) return null;
+        await remember(transaction, owner, surface, current);
+        await remember(transaction, owner, surface, saved);
+        return saved;
+      });
     } else {
-      const { revision: _revision, ...stored } = next;
-      void _revision;
-      const values = { config: JSON.stringify(stored), updated_at: now() };
-      const row = current.revision === 0
-        ? await db.insertInto('studio_ui_config').values({ owner, surface, ...values, revision: 1 })
-          .onConflict((oc) => oc.columns(['owner', 'surface']).doNothing()).returning(['revision']).executeTakeFirst()
-        : await db.updateTable('studio_ui_config').set({ ...values, revision: sql<number>`revision + 1` })
-          .where('owner', '=', owner).where('surface', '=', surface).where('revision', '=', current.revision)
-          .returning(['revision']).executeTakeFirst();
-      if (!row) return { status: 'conflict' };
-      committed = { ...next, revision: row.revision };
+      committed = await writeStored(db, owner, surface, current, next);
     }
-    try {
-      // The version before the change too, so undo works for a rail first written elsewhere.
-      await remember(owner, surface, current);
-      await remember(owner, surface, committed);
-    } catch (err: unknown) {
-      console.warn('[studio-ui] history write failed', err instanceof Error ? err.name : 'UnknownError');
+    if (!committed) return { status: 'conflict' };
+    if (surface !== 'sidebar') {
+      try {
+        // The version before the change too, so undo works for a rail first written elsewhere.
+        await remember(db, owner, surface, current);
+        await remember(db, owner, surface, committed);
+      } catch (err: unknown) {
+        console.warn('[studio-ui] history write failed', err instanceof Error ? err.name : 'UnknownError');
+      }
     }
     try {
       options.onCommitted?.(owner, surface, committed.revision);
@@ -121,6 +138,9 @@ export function createStudioUiRepository(db: Db, options: {
       const before = current.revision <= 1 ? null : await db.selectFrom('studio_ui_config_history').select('config')
         .where('owner', '=', owner).where('surface', '=', surface).where('revision', '=', current.revision - 1).executeTakeFirst();
       const parsed = before ? parseUiConfigFile(surface, before.config) : null;
+      if (surface === 'sidebar' && current.revision > 1 && (!parsed?.ok || parsed.config.revision !== current.revision - 1)) {
+        return { status: 'unavailable' };
+      }
       const previous = parsed?.ok ? parsed.config : defaultUiConfig(surface);
       return write(owner, surface, current, { ...previous, revision: current.revision + 1 });
     },

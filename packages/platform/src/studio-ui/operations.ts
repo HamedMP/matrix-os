@@ -12,7 +12,7 @@ import type { StudioUiRepository, StudioUiWrite } from './repository.js';
 export function createStudioUiHandlers(repository: Pick<StudioUiRepository, 'get' | 'patch' | 'undo' | 'reset'>) {
   const reply = (written: StudioUiWrite): AppOsCallReply => (written.status === 'committed'
     ? { ok: true, result: written.config }
-    : appOsFailure(written.status === 'conflict' ? 'conflict' : 'invalid_request'));
+    : appOsFailure(written.status === 'invalid' ? 'invalid_request' : written.status));
   const guarded = async (what: string, work: () => Promise<AppOsCallReply>): Promise<AppOsCallReply> => {
     try {
       return await work();
