@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import type { MatrixComputer } from "@matrix-os/contracts";
 import { StudioComputerIdSchema, displayComputerName } from "@matrix-os/contracts/studio";
 import { currentDocumentSlot } from "@/lib/agent-terminal-open";
 import { getShellMatrixClient } from "@/lib/matrix-client";
@@ -17,21 +18,25 @@ export function webAccountComputers(items: readonly { runtimeSlot: string; label
   });
 }
 
-const NONE: readonly WebAccountComputer[] = [];
+const NO_COMPUTERS: readonly MatrixComputer[] = [];
 
-/**
- * Every Matrix computer on the account (the authorized inventory, `computers.list`), read once per mount, for the
- * Inbox's computer filter (lead: QA has Main + QA Laptop). A failed read lists none; the sidebar's computers remain.
- */
-export function useWebAccountComputers(thisComputerId: string): readonly WebAccountComputer[] {
-  const [computers, setComputers] = useState<readonly WebAccountComputer[]>(NONE);
+/** Load the existing authorized account inventory without aliasing its canonical runtime slots. */
+export function useWebAccountComputerInventory(authorityKey: string): readonly MatrixComputer[] {
+  const [inventory, setInventory] = useState<{ authorityKey: string; computers: readonly MatrixComputer[] }>();
   useEffect(() => {
     const controller = new AbortController();
     getShellMatrixClient().computers.list({}, { signal: controller.signal }).then(
-      (page) => { if (!controller.signal.aborted) setComputers(webAccountComputers(page.items, currentDocumentSlot(), thisComputerId)); },
+      (page) => { if (!controller.signal.aborted) setInventory({ authorityKey, computers: page.items }); },
       (error: unknown) => { if (!controller.signal.aborted) console.warn("[studio] account computers unavailable:", error instanceof Error ? error.name : "UnknownError"); },
     );
     return () => controller.abort();
-  }, [thisComputerId]);
-  return computers;
+  }, [authorityKey]);
+  return inventory?.authorityKey === authorityKey ? inventory.computers : NO_COMPUTERS;
+}
+
+/** The Inbox uses the document's logical computer id for compatibility with its sidebar sources. */
+export function useWebAccountComputers(thisComputerId: string, authorityKey = ""): readonly WebAccountComputer[] {
+  const inventory = useWebAccountComputerInventory(authorityKey);
+  const slot = currentDocumentSlot();
+  return useMemo(() => webAccountComputers(inventory, slot, thisComputerId), [inventory, slot, thisComputerId]);
 }
