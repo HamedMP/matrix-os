@@ -90,12 +90,6 @@ interface Tracked {
   currentFolder: LocalTerminalFact["currentFolder"];
 }
 
-/** `vps/t4` with parent `t2` means `vps/t2`: a parent is always on its child's machine. */
-function machinePrefix(address: string): string {
-  const slash = address.indexOf("/");
-  return slash < 0 ? "" : address.slice(0, slash + 1);
-}
-
 function localCurrentFolder(
   home: string | undefined, address: string, path: string | undefined, at: number,
   previous?: LocalTerminalFact["currentFolder"],
@@ -112,7 +106,8 @@ function trackedFrom(raw: unknown, homePath: string | undefined, at: number): [s
   if (!parsed.success) return null;
   const terminal = parsed.data;
   const status = LocalTerminalStatusSchema.safeParse(terminal.status?.state);
-  const parent = terminal.parent ? `${machinePrefix(terminal.address)}${terminal.parent}` : undefined;
+  // The receiving core already translates mirrored parent addresses. A bare ID can be local.
+  const parent = terminal.parent;
   const finished = terminal.state === "finished";
   return [terminal.address, {
     title: terminal.title ?? null,
@@ -124,7 +119,7 @@ function trackedFrom(raw: unknown, homePath: string | undefined, at: number): [s
     statusAt: (finished ? terminal.finished_ms : terminal.status_ms) ?? terminal.created_ms ?? null,
     turn: terminal.turn ?? 0,
     finished,
-    parent: parent && LOCAL_TERMINAL_ADDRESS_PATTERN.test(parent) ? parent : undefined,
+    parent: parent && parent !== terminal.address && LOCAL_TERMINAL_ADDRESS_PATTERN.test(parent) ? parent : undefined,
     program: finished ? undefined : terminal.foreground?.name?.replace(UNSAFE_CHARS, "").slice(0, 64) || undefined,
     folder: shortFolder(terminal.foreground?.cwd ?? terminal.cwd),
     currentFolder: finished ? undefined : localCurrentFolder(homePath, terminal.address, terminal.foreground?.cwd, at),

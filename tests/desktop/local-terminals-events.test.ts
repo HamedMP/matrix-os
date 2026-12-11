@@ -154,13 +154,46 @@ describe("local terminal events", () => {
     expect(h.latest().map((fact) => fact.id)).toEqual(["t1"]);
   });
 
-  it("keeps facts of terminals on added machines under their machine address", async () => {
+  it("preserves a bare local parent on a mirrored SSH terminal", async () => {
     const h = harness();
     h.events.start();
     h.cores[0]!.hello();
     h.cores[0]!.snapshot([terminal("vps/t4", { parent: "t2" })]);
     await vi.advanceTimersByTimeAsync(100);
-    expect(h.latest()).toEqual([expect.objectContaining({ id: "vps/t4", parent: "vps/t2" })]);
+    expect(h.latest()).toEqual([expect.objectContaining({ id: "vps/t4", parent: "t2" })]);
+  });
+
+  it("preserves core-localized SSH parents in the snapshot and lifecycle events", async () => {
+    const h = harness();
+    h.events.start();
+    const core = h.cores[0]!;
+    core.hello();
+    core.snapshot([terminal("vps/t4", { parent: "vps/t2" })]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest()[0]?.parent).toBe("vps/t2");
+
+    core.event("created", "vps/t5", terminal("vps/t5", { parent: "vps/t2" }));
+    core.event("restarted", "vps/t4", terminal("vps/t4", { parent: "other/t2" }));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest().map(({ id, parent }) => [id, parent])).toEqual([
+      ["vps/t4", "other/t2"], ["vps/t5", "vps/t2"],
+    ]);
+  });
+
+  it("omits invalid and self-referencing parent addresses", async () => {
+    const h = harness();
+    h.events.start();
+    const core = h.cores[0]!;
+    core.hello();
+    core.snapshot([
+      terminal("vps/t4", { parent: "vps/vps/t2" }),
+      terminal("vps/t5", { parent: "vps/t5" }),
+      terminal("t2", { parent: "t2" }),
+    ]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest().map(({ id, parent }) => [id, parent])).toEqual([
+      ["vps/t4", undefined], ["vps/t5", undefined], ["t2", undefined],
+    ]);
   });
 
   it("drops terminals it cannot read and strips control characters from titles", async () => {
