@@ -72,6 +72,25 @@ const getAttempt = (cloneHere: ReturnType<typeof fixture>["cloneHere"]) => {
 afterEach(cleanup);
 
 describe("V1 registered Project Checkouts and Clone here", () => {
+  it.each(["release/next", null])("keeps SSH Git status explicit when branch is %s and divergence is unknown", async (branch) => {
+    const remoteRef = { projectId, computerId: ci, checkoutId: remoteCheckout.checkoutId };
+    const port = fixture({
+      ...initial,
+      checkouts: [localCheckout, { ...remoteCheckout, git: { branch, ahead: null, behind: null, status: "unavailable" } }],
+      targets: initial.targets.map((target) => target.computerId === ci
+        ? { computerId: ci, state: { status: "ready", checkouts: [remoteRef] } }
+        : target),
+    });
+    mount(port.host);
+    await findProject();
+
+    const ssh = computerCard("ci");
+    expect(ssh.getByText("Git status unavailable")).toBeVisible();
+    if (branch !== null) expect(ssh.getByText(branch)).toBeVisible();
+    expect(ssh.queryByText("Detached HEAD")).not.toBeInTheDocument();
+    expect(ssh.queryByLabelText(/ahead, .*behind/)).not.toBeInTheDocument();
+  });
+
   it("gives equal Project IDs separate native and hosted tab keys", () => {
     const native = studio.studioProjectPageRef(projectId);
     const hosted = studio.studioProjectPageRef(projectId, cloud);
