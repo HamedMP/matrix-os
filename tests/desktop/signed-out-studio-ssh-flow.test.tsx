@@ -418,7 +418,10 @@ it("keeps a signed-out SSH split in its verified space and reopens its existing 
 
 it("reattaches a hidden signed-out SSH origin in the same split tab", async () => {
   const { sessions, tabs, source, split } = await openSignedOutSshSplit();
-  fireEvent.click(screen.getByRole("button", { name: "Close pane Build shell" }));
+  fireEvent.click(screen.getByRole("button", { name: "Move Build shell" }));
+  const shortcut = ipc.onEvent.mock.calls.find(([channel]) => channel === "shortcut:action")?.[1];
+  expect(shortcut).toBeTypeOf("function");
+  act(() => shortcut({ id: "tabs.close", phase: "down" }));
   expect(source).not.toBeInTheDocument();
   expect(split).toBeVisible();
   fireEvent.click(sessions.getByRole("treeitem", { name: /^Build shell/ }));
