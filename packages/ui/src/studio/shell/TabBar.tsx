@@ -63,7 +63,7 @@ export function Tab({ id, title, kind, badge = "none", pulse, scope, agent, icon
   };
   return (
     <div
-      className="st-tab"
+      className={kind === "project" ? "st-tab ph-no-capture" : "st-tab"}
       data-studio-nav=""
       data-selected={active ? "true" : undefined}
       data-pulse={pulse ? "true" : undefined}

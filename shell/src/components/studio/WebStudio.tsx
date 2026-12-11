@@ -733,7 +733,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     newSpace: spacesReady ? { run: () => openInlineSpace() } : undefined,
     newFolder: { run: () => openInline(COMPUTER_ID, "folder") },
     openFolder: {
-      choose: folderBrowser.host.computers.some(({ availability }) => availability === "ready") ? { run: folderBrowser.openDefault } : undefined,
+      choose: { run: folderBrowser.openDefault },
       fromGitUrl: { run: () => openInline(COMPUTER_ID, "git-url") },
     },
   });
