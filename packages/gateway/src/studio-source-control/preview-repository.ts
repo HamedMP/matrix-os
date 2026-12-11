@@ -35,23 +35,6 @@ async function exists(directory: PinnedDirectory, name: string): Promise<boolean
   }
 }
 
-async function ensureLocalObjectStore(objects: PinnedDirectory): Promise<void> {
-  let info: PinnedDirectory;
-  try {
-    info = await objects.child("info");
-  } catch (error: unknown) {
-    if (isFsError(error, "ENOENT")) return;
-    throw error;
-  }
-  try {
-    if (await exists(info, "alternates") || await exists(info, "http-alternates")) {
-      throw new SourceControlError("unavailable");
-    }
-  } finally {
-    await info.close();
-  }
-}
-
 async function readPointer(directory: PinnedDirectory, name: string): Promise<string> {
   const file = await directory.readFile(name, POINTER_BYTES, { singleLink: true });
   const text = file.toString("utf8").replace(/\r?\n$/, "");
@@ -122,7 +105,6 @@ async function openRepository(checkoutPath: string, repositoryRoot: string): Pro
     }
 
     const objects = retain(await common.child("objects"));
-    await ensureLocalObjectStore(objects);
     const head = await resolveHead(gitDir, common);
     const identities = await Promise.all(directories.map((directory) => directory.identity()));
     return { checkout, objects, head, identities, close };
