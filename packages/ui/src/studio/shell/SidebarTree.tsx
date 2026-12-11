@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactElement, type ReactNode } from "react";
 import { Globe } from "lucide-react";
 
 type RowElement = ReactElement<{ onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void }>;
@@ -63,6 +63,8 @@ export interface SidebarTreeProps {
   selectedKey?: string | null;
   label?: string;
   onOpen: (row: SidebarRow) => void;
+  /** Explicit tab open from ↗ or a modified row activation. Ordinary activation calls onOpen. */
+  onOpenTerminalInTab?: (row: Extract<SidebarRow, { type: "session" }>) => void;
   onToggle: (key: string) => void;
   /** Hover intent (prefetch after 120 ms is the host's job). */
   onHover?: (row: SidebarRow | null) => void;
@@ -227,7 +229,7 @@ function nearestFocusable(rows: readonly TreeRow[], from: number, direction: 1 |
   return -1;
 }
 
-export function SidebarTree({ rows: sourceRows, compact, selectedKey, label = "Computers and chats", onOpen, onToggle, onHover, onNewInComputer, newMenuFor, terminalChooserFor, onRenameSession, onRenameComputer, computerNameChips, wrapRow, sectionActions, initialHeight, onOpenScope, canOpenScope, onShowAllChats, inlineCreate, onInlineCreateClose, archivedCount, onOpenArchive }: SidebarTreeProps) {
+export function SidebarTree({ rows: sourceRows, compact, selectedKey, label = "Computers and chats", onOpen, onOpenTerminalInTab, onToggle, onHover, onNewInComputer, newMenuFor, terminalChooserFor, onRenameSession, onRenameComputer, computerNameChips, wrapRow, sectionActions, initialHeight, onOpenScope, canOpenScope, onShowAllChats, inlineCreate, onInlineCreateClose, archivedCount, onOpenArchive }: SidebarTreeProps) {
   const rowHeight = compact ? COMPACT_ROW_HEIGHT : SIDEBAR_ROW_HEIGHT;
   // The row whose "+" was pressed last: the inline create row opens under it and focus returns to its "+".
   const plusKey = useRef<string | null>(null);
@@ -256,9 +258,10 @@ export function SidebarTree({ rows: sourceRows, compact, selectedKey, label = "C
     });
   };
   /** What a non-toggle row does on click or Enter: a pinned scope opens its page, Show all its Chats page. */
-  const activate = (row: SidebarRow) => {
+  const activate = (row: SidebarRow, explicitTab = false) => {
     if (row.type === "scope") { if (canOpenScope?.(row.scope) ?? true) onOpenScope?.(row.scope); }
     else if (row.type === "show-all") onShowAllChats?.(row.scope);
+    else if (explicitTab && row.type === "session" && !row.inert && onOpenTerminalInTab) onOpenTerminalInTab(row);
     else if (!(row.type === "session" && row.inert)) onOpen(row);
   };
   const [focusIndex, setFocusIndex] = useState(0);
@@ -318,7 +321,7 @@ export function SidebarTree({ rows: sourceRows, compact, selectedKey, label = "C
         if (!isFocusable(row)) break;
         if (row.type === "archive") onOpenArchive?.();
         else if (togglesOnClick(row) && row.type !== "workspace") onToggle(row.key);
-        else activate(row);
+        else activate(row, event.metaKey || event.ctrlKey);
         break;
       case "F2": {
         // The row that has the key (the focused row) is the one to rename.
@@ -364,10 +367,10 @@ export function SidebarTree({ rows: sourceRows, compact, selectedKey, label = "C
       selected: selectedKey != null && (row.key === selectedKey || (row.type === "session" && row.terminalKey === selectedKey)),
       onMouseEnter: () => onHover?.(row),
       onMouseLeave: () => onHover?.(null),
-      onClick: () => {
+      onClick: (event: MouseEvent<HTMLDivElement>) => {
         setFocusIndex(index);
         if (togglesOnClick(row)) onToggle(row.key);
-        else activate(row);
+        else activate(row, event.metaKey || event.ctrlKey);
       },
     };
     const openScope = (scope: SidebarScope | undefined) => (scope && onOpenScope && (canOpenScope?.(scope) ?? true) ? () => onOpenScope(scope) : undefined);
@@ -414,6 +417,7 @@ export function SidebarTree({ rows: sourceRows, compact, selectedKey, label = "C
           // The terminal's ID, quietly: hover shows it; the row menu copies it.
           tooltip={row.inert ? undefined : `ID ${row.session.id.split(":").pop() ?? row.session.id}`}
           expanded={row.expanded}
+          onOpenTab={!row.inert && onOpenTerminalInTab ? () => onOpenTerminalInTab(row) : undefined}
           onToggleChildren={row.expanded !== undefined ? () => onToggle(row.key) : undefined}
           agent={row.session.agent} process={row.session.process} sub={sessionSub(row)} lines={row.lines}
           variant={row.node ? "agent" : row.split ? "split" : row.pane ? "pane" : undefined}

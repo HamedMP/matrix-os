@@ -19,6 +19,27 @@ const computer = (n: number): TreeComputer => ({
 });
 
 describe("SidebarTree", () => {
+  it("keeps ordinary activation separate from explicit open in a tab", () => {
+    const liveRows = buildSessionTree({ computers: [computer(2)], selection: "all" });
+    const rows = liveRows.map((row) => row.type === "session" && row.session.id === "s1" ? { ...row, inert: true } : row);
+    const onOpen = vi.fn();
+    const openInTab = vi.fn();
+    render(<SidebarTree rows={rows} onOpen={onOpen} onOpenTerminalInTab={openInTab} onToggle={vi.fn()} />);
+    const row = screen.getByRole("treeitem", { name: "session 0" });
+    const target = rows.find((item) => item.type === "session" && item.session.id === "s0");
+    fireEvent.click(row);
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(target);
+    fireEvent.click(row, { metaKey: true });
+    fireEvent.click(screen.getByRole("button", { name: "Open session 0 in a tab" }));
+    fireEvent.keyDown(row, { key: "Enter", ctrlKey: true });
+    expect(openInTab.mock.calls).toEqual([[target], [target], [target]]);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    const inert = screen.getByRole("treeitem", { name: "session 1" });
+    fireEvent.click(inert, { metaKey: true });
+    expect(screen.queryByRole("button", { name: "Open session 1 in a tab" })).toBeNull();
+    expect(openInTab).toHaveBeenCalledTimes(3);
+  });
+
   it("renders at most 60 rows for 10,000 sessions", () => {
     const rows = buildSessionTree({ computers: [computer(10_000)], selection: "all" });
     render(<SidebarTree rows={rows} onOpen={vi.fn()} onToggle={vi.fn()} initialHeight={900} />);
