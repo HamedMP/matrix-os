@@ -36,6 +36,7 @@ const ListedTerminalSchema = z.object({
 const WHERE_LABEL = "where";
 /** The label a rename sets; it wins over the program's own title. */
 export const TERMINAL_TITLE_LABEL = "matrix.title";
+export const TERMINAL_TITLE_SOURCE_LABEL = "matrix.title.source";
 const PutResultSchema = z.object({ path: z.string().min(1).max(4096) });
 // A terminal started on an added machine has that machine's address (`vps/t7`).
 const RanSchema = z.object({ address: z.string().regex(LOCAL_TERMINAL_ADDRESS_PATTERN) });
@@ -188,7 +189,7 @@ export function createHcSessions(options: {
     /** Names a terminal for every client of this core: a label, so the program's own title stays. */
     async rename(id: string, name: string): Promise<void> {
       const core = await options.ensure();
-      await core.call("terminal.label", { terminal: id, labels: { [TERMINAL_TITLE_LABEL]: safeTerminalTitle(name) } });
+      await core.call("terminal.label", { terminal: id, labels: { [TERMINAL_TITLE_LABEL]: safeTerminalTitle(name), [TERMINAL_TITLE_SOURCE_LABEL]: "user" } });
     },
 
     /** Writes a pasted file beside the terminal, on its machine; returns where it landed. */

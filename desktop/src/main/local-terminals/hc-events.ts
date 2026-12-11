@@ -6,13 +6,13 @@
 import { StringDecoder } from "node:string_decoder";
 import { z } from "zod/v4";
 import { isAbsolute, relative, sep } from "node:path";
-import { TerminalFolderPathSchema } from "@matrix-os/contracts/terminal-agent-status";
+import { agentWireFactsFromHc, herdrTerminalLocationFromLabels, TerminalFolderPathSchema } from "@matrix-os/contracts/terminal-agent-status";
 import {
   LOCAL_TERMINAL_ADDRESS_PATTERN, LOCAL_TERMINAL_FACTS_MAX, LocalTerminalStatusSchema, type LocalTerminalFact,
 } from "../../shared/local-terminals";
 import { describeError } from "./describe-error";
 import type { HcSocket } from "./hc-client";
-import { safeTerminalTitle, TERMINAL_TITLE_LABEL } from "./hc-sessions";
+import { safeTerminalTitle, TERMINAL_TITLE_LABEL, TERMINAL_TITLE_SOURCE_LABEL } from "./hc-sessions";
 
 /** The longest line read: a snapshot of every terminal with its full argv. */
 const MAX_LINE_BYTES = 16 * 1024 * 1024;
@@ -44,12 +44,21 @@ const Count = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const StatusSchema = z.object({
   state: z.string().max(32),
   app: z.string().max(64).optional().catch(undefined),
+  title: z.string().max(4_096).optional().catch(undefined),
   msg: z.string().max(4_096).optional().catch(undefined),
 }).nullable().optional().catch(null);
 // Control characters and bidirectional overrides can disguise a message.
 const UNSAFE_CHARS = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 const safeMessage = (value: string | undefined) => value?.replace(UNSAFE_CHARS, "").trim().slice(0, 200) || undefined;
+const safeName = (value: string | null | undefined) => value?.replace(UNSAFE_CHARS, "").trim().slice(0, 120) || undefined;
+const sessionTitle = (status: z.infer<typeof StatusSchema>) => status?.app && Object.hasOwn(AGENT_APPS, status.app)
+  ? safeName(status.title) : undefined;
 const LabelsSchema = z.record(z.string().max(128), z.string().max(1_024)).nullable().optional().catch(null);
+const ForegroundSchema = z.object({
+  name: z.string().max(256).optional().catch(undefined),
+  cwd: z.string().max(4_096).optional().catch(undefined),
+  argv: z.array(z.string().max(4_096)).max(256).optional().catch(undefined),
+});
 const TerminalSchema = z.object({
   address: z.string().regex(LOCAL_TERMINAL_ADDRESS_PATTERN),
   state: z.enum(["live", "finished"]),
@@ -63,9 +72,13 @@ const TerminalSchema = z.object({
   turn: Count.optional().catch(0),
   labels: LabelsSchema,
   cwd: z.string().max(4_096).optional().catch(undefined),
-  foreground: z.object({ name: z.string().max(256).optional().catch(undefined), cwd: z.string().max(4_096).optional().catch(undefined) })
-    .nullable().optional().catch(null),
+  foreground: ForegroundSchema.nullable().optional().catch(null),
 });
+
+function foregroundFact(foreground: unknown): LocalTerminalFact["foreground"] {
+  const resolved = agentWireFactsFromHc({ foreground }, { observedAtMs: null }).foreground;
+  return resolved ? { name: resolved.name, ...(resolved.agent ? { agent: resolved.agent } : {}) } : undefined;
+}
 /** The last two parts of a folder, for display. */
 function shortFolder(path: string | undefined): string | undefined {
   if (!path) return undefined;
@@ -81,11 +94,13 @@ interface Tracked {
   status: LocalTerminalFact["status"];
   message: string | undefined;
   app: string | undefined;
+  agentSessionTitle: string | undefined;
   statusAt: number | null;
   turn: number;
   finished: boolean;
   parent: string | undefined;
   program: string | undefined;
+  foreground: LocalTerminalFact["foreground"];
   folder: string | undefined;
   currentFolder: LocalTerminalFact["currentFolder"];
 }
@@ -116,11 +131,13 @@ function trackedFrom(raw: unknown, homePath: string | undefined, at: number): [s
     status: finished || !status.success ? null : status.data,
     message: finished || !status.success ? undefined : safeMessage(terminal.status?.msg),
     app: terminal.status?.app,
+    agentSessionTitle: finished || !status.success ? undefined : sessionTitle(terminal.status),
     statusAt: (finished ? terminal.finished_ms : terminal.status_ms) ?? terminal.created_ms ?? null,
     turn: terminal.turn ?? 0,
     finished,
     parent: parent && parent !== terminal.address && LOCAL_TERMINAL_ADDRESS_PATTERN.test(parent) ? parent : undefined,
     program: finished ? undefined : terminal.foreground?.name?.replace(UNSAFE_CHARS, "").slice(0, 64) || undefined,
+    foreground: finished ? undefined : foregroundFact(terminal.foreground),
     folder: shortFolder(terminal.foreground?.cwd ?? terminal.cwd),
     currentFolder: finished ? undefined : localCurrentFolder(homePath, terminal.address, terminal.foreground?.cwd, at),
   }];
@@ -130,9 +147,17 @@ function factFrom(id: string, tracked: Tracked): LocalTerminalFact {
   const seen = Number.parseInt(tracked.labels[HERDR_SEEN_LABEL] ?? "", 10);
   const labelled = tracked.labels[AGENT_LABEL];
   const agent = labelled && AGENTS.has(labelled) ? labelled as LocalTerminalFact["agent"] : tracked.app && Object.hasOwn(AGENT_APPS, tracked.app) ? AGENT_APPS[tracked.app] : undefined;
+  const { space, tab } = herdrTerminalLocationFromLabels(tracked.labels);
+  const named = tracked.labels[TERMINAL_TITLE_SOURCE_LABEL] === "folder" ? undefined : safeName(tracked.labels[TERMINAL_TITLE_LABEL]);
+  const terminalName = named ?? safeName(tracked.name);
   return {
     id,
     title: safeTerminalTitle(tracked.labels[TERMINAL_TITLE_LABEL], tracked.title, tracked.name),
+    ...(terminalName ? { terminalName } : {}),
+    ...(space ? { space } : {}),
+    ...(tab ? { tab } : {}),
+    ...(tracked.agentSessionTitle ? { agentSessionTitle: tracked.agentSessionTitle } : {}),
+    ...(tracked.foreground ? { foreground: tracked.foreground } : {}),
     status: tracked.status,
     ...(tracked.status && tracked.message ? { statusMessage: tracked.message } : {}),
     statusAt: tracked.statusAt,
@@ -194,7 +219,9 @@ export function createLocalTerminalEvents(options: LocalTerminalEventsOptions) {
     clearTimers();
     opened.destroy();
     for (const [id, tracked] of terminals) {
-      if (tracked.currentFolder) terminals.set(id, { ...tracked, currentFolder: undefined });
+      if (tracked.currentFolder || tracked.foreground || tracked.agentSessionTitle) {
+        terminals.set(id, { ...tracked, currentFolder: undefined, foreground: undefined, agentSessionTitle: undefined });
+      }
     }
     announce();
     if (!running || retry) return;
@@ -218,6 +245,7 @@ export function createLocalTerminalEvents(options: LocalTerminalEventsOptions) {
         const word = LocalTerminalStatusSchema.safeParse(status?.state);
         terminals.set(id, {
           ...tracked, status: word.success ? word.data : null, message: word.success ? safeMessage(status?.msg) : undefined,
+          agentSessionTitle: !tracked.finished && word.success ? sessionTitle(status) : undefined,
           app: status?.app ?? tracked.app, statusAt: now(),
         });
         return;
@@ -236,21 +264,23 @@ export function createLocalTerminalEvents(options: LocalTerminalEventsOptions) {
         return;
       }
       case "foreground": {
-        const foreground = z.object({ name: z.string().max(256).optional(), cwd: z.string().max(4_096).optional() }).catch({}).parse(data);
+        const foreground = ForegroundSchema.catch({}).parse(data);
         terminals.set(id, {
           ...tracked,
           program: foreground.name?.replace(UNSAFE_CHARS, "").slice(0, 64) || tracked.program,
+          foreground: tracked.finished ? undefined : foregroundFact(foreground),
           folder: shortFolder(foreground.cwd) ?? tracked.folder,
           currentFolder: tracked.finished ? undefined : localCurrentFolder(options.homePath, id, foreground.cwd, now(), tracked.currentFolder),
         });
         return;
       }
       case "lost":
-        terminals.set(id, { ...tracked, currentFolder: undefined });
+        terminals.set(id, { ...tracked, currentFolder: undefined, foreground: undefined, agentSessionTitle: undefined });
         return;
       case "finished": {
         const at = Count.nullable().catch(null).parse(data.finished_ms);
-        terminals.set(id, { ...tracked, finished: true, status: null, message: undefined, program: undefined, currentFolder: undefined, statusAt: at ?? now() });
+        terminals.set(id, { ...tracked, finished: true, status: null, message: undefined, program: undefined,
+          foreground: undefined, agentSessionTitle: undefined, currentFolder: undefined, statusAt: at ?? now() });
         return;
       }
       default:
