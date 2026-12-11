@@ -163,12 +163,20 @@ export function studioRegisteredKeyboardAction(
   return null;
 }
 
+const CONTEXTUAL_PANE_KEYS = ["terminal.split-right", "terminal.focus", "terminal.rename"] as const;
+
 /** Every command with a shortcut, core first; filtered by a case-insensitive query over title and group. */
 export function shortcutEntries(commands: readonly StudioCommand[], query = "", omit: readonly string[] = [], mac = isMacPlatform(), platform = nativePlatform(), host?: StudioKeyboardHost, nativeBindings?: EffectiveShortcuts): ShortcutEntry[] {
   // A command that runs a core key from the palette (Toggle right panel) shares its id and is listed once, as core.
   const coreIds = new Set(STUDIO_CORE_SHORTCUTS.map((entry) => entry.id));
   const omitted = new Set(omit);
-  const registered = commands.flatMap((command): ShortcutEntry[] => {
+  // Pane handlers mount with the active terminal, while their documented keys belong on the sheet anywhere in Studio.
+  const paneKeys = host ? CONTEXTUAL_PANE_KEYS.flatMap((id) => {
+    const entry = studioKeyboardDefinition(id);
+    return entry && !commands.some((command) => command.id === id) ? [entry] : [];
+  }) : [];
+  const presented: readonly Pick<StudioCommand, "id" | "title" | "group" | "shortcut">[] = [...commands, ...paneKeys];
+  const registered = presented.flatMap((command): ShortcutEntry[] => {
     const keyboard = host ? studioKeyboardDefinition(command.id) : undefined;
     if (keyboard && host) {
       const [shortcut, ...alternatives] = studioKeyboardPresentation(keyboard, host, mac, nativeBindings);
