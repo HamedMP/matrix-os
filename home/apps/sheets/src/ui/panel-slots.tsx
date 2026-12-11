@@ -1,3 +1,4 @@
+import type { SheetSelection } from "../agent";
 /**
  * The right panel: change review (`ui/review` over the `review/` controller)
  * and the assistant (`ui/agent` over the `agent/` assistant).
@@ -100,12 +101,16 @@ export interface AgentPanelSlotProps {
   /** Why the assistant is off, shown when `aiAvailable` is false. */
   unavailableMessage?: string;
   onClose: () => void;
+  askContext?: { label: string; selection: SheetSelection } | null;
+  onClearAskContext?: () => void;
+  /** Bumped to move the focus into the panel. */
+  focusKey?: number;
 }
 
-export function AgentPanelSlot({ assistant, grid, aiAvailable, unavailableMessage, onClose }: AgentPanelSlotProps) {
+export function AgentPanelSlot({ assistant, grid, aiAvailable, unavailableMessage, onClose, askContext = null, onClearAskContext, focusKey = 0 }: AgentPanelSlotProps) {
   return (
     <PanelBoundary name="SheetsAgentPanel" onClose={onClose}>
-      <SheetsAgentPanel assistant={assistant} getSelection={() => selectionFromGrid(grid)} beforeAction={() => grid.commitEdit()} onClose={onClose} aiAvailable={aiAvailable} unavailableMessage={unavailableMessage} />
+      <SheetsAgentPanel assistant={assistant} getSelection={() => selectionFromGrid(grid)} beforeAction={() => grid.commitEdit()} onClose={onClose} aiAvailable={aiAvailable} unavailableMessage={unavailableMessage} askContext={askContext} onClearAskContext={onClearAskContext} focusKey={focusKey} />
     </PanelBoundary>
   );
 }
