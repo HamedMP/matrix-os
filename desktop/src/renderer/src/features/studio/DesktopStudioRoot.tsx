@@ -1,15 +1,15 @@
-import { terminalDisplayName } from "@matrix-os/ui/studio/model";
+import { buildStudioSidebarV1, STUDIO_SIDEBAR_ALL, type StudioSidebarV1Scope, sidebarStudioSpaceFacts, terminalDisplayName, withSidebarOwnerSpaces, type SidebarOwnerSpaces } from "@matrix-os/ui/studio/model";
 import { STUDIO_ROW_END_CONFIRM_ID, useDesktopTerminalRowEnd } from "./use-desktop-terminal-row-end";
 import { EndTerminalConfirm } from "./EndTerminalDialog";
 import { StudioUpdateButton } from "../updates/StudioUpdateButton";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   activeTabBranch, safeHomeRelativeFolder, splitStudioFocusedPane, studioShortcut, StudioPageBackContext, StudioPalette, studioPaletteActions, studioPaletteInventory, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
   masterChatTabViews,
   computerIdentityStore, ComputerIdentityEditor, useComputerIdentityState, useComputerIdentitySync, type ComputerIdentityClient,
-  useSidebarCollapsed,
+  useSidebarCollapsed, useStudioSpaceMemberships,
   scopeNewMenu,
   useSidebarThenBy, terminalFolderNow, withNativeFolders, type InlineCreateModeId, type InlineCreatePlace,
   buildInboxModel, isStudioInboxRef, openStudioInbox, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
@@ -21,6 +21,9 @@ import {
   studioTabPanel, useStudioPaneFocus,
 } from "@matrix-os/ui/studio";
 import { invoke } from "../../lib/operator";
+import { sidebarScopeComputer, writeDesktopSidebarScopePin } from "./desktop-studio-sidebar-v1";
+import { useStudioDeviceId } from "./use-studio-device-id";
+import { bindNativeSpaceLaunch, useDesktopStudioSpaces } from "./use-desktop-studio-spaces";
 import { desktopInlineCreateModes } from "./desktop-inline-create-modes";
 import { desktopAccountComputers } from "./desktop-account-computers";
 import { desktopInboxTerminalOps } from "./desktop-inbox-terminal-ops";
@@ -126,24 +129,6 @@ const desktopIdentityClient = (): ComputerIdentityClient | null => {
   const api = useConnection.getState().api;
   return api ? matrixClientFor(api) as unknown as ComputerIdentityClient : null;
 };
-
-const DEVICE_KEY_STORAGE = "matrix.studio.deviceKey";
-/**
- * This computer's identity key on this install (`device:<uuid>`), so each Mac or PC keeps its own icon and color. Kept in
- * renderer storage; if storage is cleared or unavailable, This computer shows its default and is not editable.
- */
-function desktopDeviceKey(): string | undefined {
-  try {
-    const saved = window.localStorage.getItem(DEVICE_KEY_STORAGE);
-    if (saved && /^device:[a-z0-9][a-z0-9-]{7,63}$/.test(saved)) return saved;
-    const created = `device:${crypto.randomUUID()}`;
-    window.localStorage.setItem(DEVICE_KEY_STORAGE, created);
-    return created;
-  } catch (error: unknown) {
-    console.warn("[studio] device key unavailable", error instanceof Error ? error.name : "UnknownError");
-    return undefined;
-  }
-}
 
 /** R22: the list refreshes on mount, window focus and every 30 s while visible; refresh never flashes loading over shown data. */
 function useFleetRefresh() {
@@ -252,6 +237,11 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // The sidebar selection is shared with ⌘T, + and the palette, so New terminal targets it (item 15).
   const selection = useStudioTarget((s) => s.selection);
   const setSelection = useStudioTarget((s) => s.setSelection);
+  const [sidebarScope, setSidebarScope] = useState<StudioSidebarV1Scope>(STUDIO_SIDEBAR_ALL);
+  const selectSidebarScope = useCallback((scope: StudioSidebarV1Scope) => {
+    setSidebarScope(scope);
+    setSelection(sidebarScopeComputer(scope));
+  }, [setSelection]);
   // Collapsed groups are shared with the other host and kept across reloads (Hamed 2026-12-09).
   const [collapsed, toggleCollapsed] = useSidebarCollapsed();
   const [search, setSearch] = useState("");
@@ -264,7 +254,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const railPane = useRailPane(isFlagOn);
   // A dev build with no signed-in owner still customizes the rail, for this session only (section 91 on dev).
   const railCustomize = useAccountRailPreferences(useConnection((s) => s.userId), desktopRailClient, { sessionFallback: import.meta.env.DEV });
-  const [deviceKey] = useState(desktopDeviceKey);
+  const deviceId = useStudioDeviceId();
+  const deviceKey = deviceId ? `device:${deviceId}` : undefined;
+  const { controller: spacesController, snapshot: spacesSnapshot, authorityKey: spacesAuthorityKey } = useDesktopStudioSpaces();
   useComputerIdentitySync(useConnection((s) => s.userId), desktopIdentityClient, deviceKey);
   // WS-16 growth surfaces bind to the signed-in platform host and the selected computer; a new owner or computer
   // registers them again and remounts the banner outlet, so a previous owner's state or open dialog never carries over.
@@ -298,10 +290,15 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   useChecklistObservation({ status, connected: data.connected, tabs, sessions: data.namedSessions, hydrated: firstRunHydrated });
   useStudioKeys({ onViewChange, setLayout, openSheet: () => setSheetOpen(true), isFlagOn });
 
-  useEffect(() => {
-    useStudioTabsView.getState().setMounted(true);
-    return () => useStudioTabsView.getState().setMounted(false);
-  }, []);
+  useLayoutEffect(() => {
+    const { setMounted } = useStudioTabsView.getState();
+    setMounted(true);
+    return () => {
+      setMounted(false);
+      // The scope belongs to this Studio mount. New starts at All on the next entry.
+      setSelection("all");
+    };
+  }, [setSelection]);
 
   const computerId = `computer:${data.runtimeSlot}`;
   useEffect(() => { useStudioTarget.getState().setCurrentComputer(computerId); }, [computerId]);
@@ -406,9 +403,25 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     ];
   }, [computerId, data.label, data.runtimeSlot, computers, currentSidebar, hosted, sidebarSplits, sidebarHerdr, localComputers, localFactsById, localFacts, hostName]);
   // Then by (Status · Folder · Nothing) persists in the sidebar ui-config; an unknown persisted value reads as Status.
-  const [sidebarThenBy, setSidebarThenBy] = useSidebarThenBy(sidebarConfig.thenBy, patchSidebarConfig);
+  const [sidebarThenBy] = useSidebarThenBy(sidebarConfig.thenBy, patchSidebarConfig);
   // One set of sources feeds the sidebar and the Inbox (slice 1c), so they never disagree.
-  const unnamedSidebarSources = useMemo(() => ({ computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now() }), [sidebarComputers, chats, sidebarAgents]);
+  const baseSidebarSources = useMemo(() => ({ computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now() }), [sidebarComputers, chats, sidebarAgents]);
+  const ownerSpaces = useMemo<SidebarOwnerSpaces>(() => ({
+    spaces: spacesSnapshot.spaces,
+    computers: {
+      ...(spacesAuthorityKey ? { [computerId]: { kind: "runtime", runtimeSlot: data.runtimeSlot } } : {}),
+      ...(spacesAuthorityKey && deviceId ? {
+        [STUDIO_LOCAL_COMPUTER_ID]: { kind: "native", deviceId, sshHost: null },
+        ...Object.fromEntries(sshMachines.map(({ name }) => [`ssh:${name}`, { kind: "native" as const, deviceId, sshHost: name }])),
+      } : {}),
+    },
+  }), [spacesSnapshot.spaces, spacesAuthorityKey, computerId, data.runtimeSlot, deviceId, sshMachines]);
+  const spaceItems = useMemo(() => bindNativeSpaceLaunch(sidebarStudioSpaceFacts(baseSidebarSources, ownerSpaces.computers), localFactsById),
+    [baseSidebarSources, ownerSpaces.computers, localFactsById]);
+  const memberships = useStudioSpaceMemberships(spacesController, spacesSnapshot, spaceItems);
+  const unnamedSidebarSources = useMemo(() => spacesAuthorityKey
+    ? withSidebarOwnerSpaces(baseSidebarSources, ownerSpaces, spaceItems, memberships) : baseSidebarSources,
+    [spacesAuthorityKey, baseSidebarSources, ownerSpaces, spaceItems, memberships]);
   // fid-files-office PR facts: the connected Matrix computer's items carry their folder's PR (Review, Open PR). It is the
   // only computer with a PR loader here (This computer, SSH and other computers have none yet).
   const prSidebarSources = useSidebarPrFacts(unnamedSidebarSources, computerId);
@@ -431,7 +444,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // Automatic settles (idle days, merged PR) reach the Settled history once per item and activity.
   const settleDerived = attention.settleDerived;
   useEffect(() => { settleDerived(sidebar.settles); }, [settleDerived, sidebar.settles]);
-  const rows = sidebar.rows;
+  const sidebarV1 = useMemo(() => buildStudioSidebarV1({ ...sidebarConfig, thenBy: sidebarThenBy }, placedSources, sidebarScope, { collapsed, filter: search }),
+    [sidebarConfig, sidebarThenBy, placedSources, sidebarScope, collapsed, search]);
+  const rows = sidebarV1.rows;
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
   const panelTabs = useMemo(() => mainTerminal ? [...visibleTabs, mainTerminal.tab] : visibleTabs, [visibleTabs, mainTerminal]);
   // Computer identity (Figma section 89): the owner's icon and color per computer (else the default), shared by every tab.
@@ -516,16 +531,16 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const health = fleetHealth(computers.map((c) => ({ id: c.id, label: c.label, connection: c.connection, kind: c.kind })), status === "signed-in");
 
   const openRow = useCallback((row: SidebarRow, inTab = false) => {
-    if (row.type === "computer") { setSelection(row.computer.id); return; }
+    if (row.type === "computer") { selectSidebarScope({ kind: "computer", id: row.computer.id }); return; }
     // Settle-on-visit: opening a done item settles it (a no-op when nothing changed since).
     attention.visitRow(row);
     if (inTab) openStudioRow(row, computerId);
     else selectStudioRow(row, computerId);
-  }, [setSelection, attention, computerId]);
+  }, [selectSidebarScope, attention, computerId]);
   // Herdr Cmd+] / Cmd+[: next / previous terminal in sidebar order, also while a terminal has focus.
   const selectedTerminalKey = mainTerminal?.rowKey ?? sidebarKeyForTab(activeTabEntry, computerId);
   useTerminalNavigationKeys(rows, selectedTerminalKey, openRow);
-  useNextNeedingYouCommand(rows, selectedTerminalKey, openRow, toast);
+  useNextNeedingYouCommand(sidebar.rows, selectedTerminalKey, openRow, toast);
   // Slice 1c (Figma 97.9): the Inbox tab reads the sidebar's sources and opens rows like a sidebar click.
   // The filter lists every computer on the account (runtime computers, This computer, SSH), not only the sidebar's.
   const runtimeComputers = useRuntimeComputers((s) => s.computers);
@@ -589,7 +604,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // One object while its inputs hold (WS-3 react-doctor), like the Inbox host.
   const scopeHost = useMemo<StudioScopePageHost>(() => ({
     // ui-review P2: until the first session list answer, a missing space/computer is "loading", not "gone".
-    ready: sessionsLoaded,
+    ready: sessionsLoaded && (!spacesAuthorityKey || spacesSnapshot.status !== "loading"),
+    ownerSpacesController: spacesAuthorityKey ? spacesController : undefined,
     sources: placedSources, config: { ...sidebarConfig, thenBy: sidebarThenBy }, onOpen: openRow, attention, notify: attentionNotify,
     wrapRow: (row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn} folderFor={rowFolderFor}>{element}</RegistryRowMenu>,
     openFolder: openFolderTab, openScope,
@@ -602,7 +618,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       if (folder !== undefined && folderHost.openTerminal) void folderHost.openTerminal(id, folder);
       else void openNewStudioTerminal(id);
     },
-  }), [sessionsLoaded, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, isFlagOn, rowFolderFor, shareFolder, openScope, computerId, folderHost, inboxHost]);
+  }), [sessionsLoaded, spacesAuthorityKey, spacesController, spacesSnapshot.status, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, isFlagOn, rowFolderFor, shareFolder, openScope, computerId, folderHost, inboxHost]);
   const openInline = (placeComputerId: string, initialMode: InlineCreateModeId) => setInlineCreate({ place: { computerId: placeComputerId, parentFolder: "" }, initialMode });
   // Figma L7.1 New… menu on the tab-strip +. No "Choose a folder…": Electron has no host folder picker for it yet.
   // 25.1 (fid-harness 859b2bb41e): New terminal opens the agent chooser in place on This computer and the connected
@@ -770,18 +786,16 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             computers={sidebarTreeComputers}
             onNewChat={newChat}
             rows={rows}
-            groupBy={sidebarConfig.groupBy}
-            onGroupByChange={(groupBy) => patchSidebarConfig({ groupBy })}
-            thenBy={sidebarThenBy}
-            onThenByChange={setSidebarThenBy}
+            v1={{ model: sidebarV1, selection: sidebarScope, onSelect: selectSidebarScope,
+              onPinScope: (scope, pinned) => { void writeDesktopSidebarScopePin(scope, pinned, patchSidebar, spacesController); } }}
             selection={selection}
-            onSelect={setSelection}
+            onSelect={(id) => selectSidebarScope(id === "all" ? STUDIO_SIDEBAR_ALL : { kind: "computer", id })}
             signedIn={status === "signed-in"}
             search={search}
             onSearch={setSearch}
             split={layout.paneSplit}
             onSplitChange={(paneSplit) => setLayout({ paneSplit })}
-            onOpen={openRow}
+            onOpen={(row) => openRow(row, true)}
             onOpenTerminalInTab={(row) => openRow(row, true)}
             onToggle={toggleCollapsed}
             // Hamed 2026-12-10: rename a terminal inline in the sidebar.

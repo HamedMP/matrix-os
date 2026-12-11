@@ -75,6 +75,7 @@ import {registerAiUsageIpc} from "./ipc/ai-usage";
 import {createUsageSyncService} from "./usage-sync/service";
 import { registerLocalChatImportIpc } from "./ipc/local-chat-import";
 import { registerIpcHandlers } from "./ipc/handlers";
+import { registerStudioDeviceIdentityIpc } from "./ipc/studio-device-identity";
 import { registerChatElectronPreview } from "./chat-electron-preview/register";
 import { createChatElectronPreviewTransport } from "./chat-electron-preview/transport";
 import { registerChatMacTerminal } from "./chat-mac-terminal/register";
@@ -903,6 +904,7 @@ if (!gotLock) {
         settingsAuth: auth,
         take: notificationLinks.take,
       });
+      registerStudioDeviceIdentityIpc(ipcMain, store, authorizeSender);
       registerIpcHandlers(ipcMain, {
         authorizeSender, routedBrowserTools: routedBrowserTools(ws9Router),
         // Windows is out of scope for the Terminal window (spec 651).

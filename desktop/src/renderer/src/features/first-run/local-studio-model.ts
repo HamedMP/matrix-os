@@ -62,19 +62,22 @@ export function localStudioSidebarComputers(
       const presenceFact = updatedAt === null && fact.statusAt !== null ? { ...fact, statusAt: null } : fact;
       const presence = presenceFromAgentStatus(localFactAgentStatus(presenceFact, { nowMs, observedAtMs: null }));
       const { space, tab, terminalName, foreground } = fact;
+      const foregroundAgent = localForegroundAgent(fact);
       return {
         ...terminal,
         title: nativeTerminalDisplayName(fact.id, fact),
         projectId: null,
-        agent: presence.agent ?? fact.agent,
+        agent: foregroundAgent === undefined ? presence.agent ?? fact.agent : foregroundAgent,
         process: foreground === null ? undefined : foreground?.name ?? presence.program?.name ?? fact.program,
-        foregroundAgent: localForegroundAgent(fact),
+        foregroundAgent,
         status: presence.status,
         ...(updatedAt ? { updatedAt } : {}),
         meta: presence.status === "needs-you" ? "Needs you" : presence.status === "failed" ? "Failed" : undefined,
         lastReplyAt: presence.lastReplyAt,
         parentTerminalId: fact.parent,
         agentSessionTitle: fact.agentSessionTitle,
+        currentAction: fact.currentAction,
+        createdAtMs: fact.createdAtMs,
         workspaceTab: space || tab || terminalName ? {
           workspaceId: space?.id,
           workspaceName: space?.name,
