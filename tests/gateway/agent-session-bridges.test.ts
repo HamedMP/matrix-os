@@ -258,7 +258,7 @@ describe("agent session bridge registration", () => {
       hooks: [expect.objectContaining({ command: "/user/start.sh" })],
     }));
     expect(codex.hooks.PreToolUse).toEqual([{ matcher: "Bash|apply_patch", hooks: [{
-      type: "command", timeout: 5,
+      type: "command", timeout: 5, async: true,
       command: expect.stringContaining(`${command} codex PreToolUse`),
     }] }]);
     expect(codex.hooks.Stop.filter((entry: unknown) => JSON.stringify(entry).includes(command))).toHaveLength(1);

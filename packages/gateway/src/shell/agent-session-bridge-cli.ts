@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { AgentSessionStateStore, AgentKind } from "./agent-session-state.js";
 import { codexTerminalHookAction } from "./codex-terminal-hook-action.js";
-import { writeAgentBridgeTty } from "./agent-bridge-tty.js";
+import { withAgentBridgeTty } from "./agent-bridge-tty.js";
 import { encodeProgramStatus } from "@matrix-os/contracts/terminal-program-status";
 
 const MAX_BRIDGE_STDIN_BYTES = 65_536;
@@ -146,8 +146,16 @@ async function main(): Promise<void> {
     const agent = process.argv[2] === "codex" ? "codex" : (await import("./agent-session-state.js")).AgentKindSchema.parse(process.argv[2]);
     if (agent === "codex" && eventName === "PreToolUse" && (sessionName || !process.env.HC_TERMINAL_ID)) return;
     if (eventName && !sessionName && process.argv[4] !== "approval") {
-      const sequence = await programStatusForHook(agent, eventName, await readBoundedStdin(), process.env);
-      if (sequence) await writeAgentBridgeTty(sequence, agent === "codex");
+      const payload = await readBoundedStdin();
+      const sequence = await programStatusForHook(agent, eventName, payload, process.env);
+      if (sequence) await withAgentBridgeTty(agent === "codex", async tty => {
+        if (agent === "codex" && (eventName === "PreToolUse" || eventName === "PostToolUse" || eventName === "PermissionRequest" || eventName === "Stop")) {
+          const { writeOrderedCodexAction } = await import("./codex-terminal-action-order.js");
+          await writeOrderedCodexAction(eventName, payload, tty, sequence);
+        } else {
+          await tty.write(sequence);
+        }
+      });
       return;
     }
     if (!eventName || !sessionName) return;

@@ -361,7 +361,7 @@ async function registerJsonHooks(
         hooks: [{
           type: "command",
           command: hookCommand,
-          ...(asynchronous ? { async: true } : {}),
+          ...(asynchronous || codexPreTool ? { async: true } : {}),
           timeout: variant.timeoutSeconds,
         }],
       });

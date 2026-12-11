@@ -65,6 +65,7 @@ Output `TerminalAgentStatus`:
   - It writes `ESC ] 7501 ; state=…:app=…:kind=…:msg=<b64> ESC \` to the controlling tty (`/dev/tty`) when stdout is not a terminal, because agents capture hook stdout. herdr-core then records the state as the program's own.
   - Managed Codex 0.171.0 writes fixed tool descriptions through `matrix-agent-bridge` on the Linux host. Its command hooks start in a new session. The bridge can write to the nearest controlling PTY only after checking the same-UID process ancestry and matching the open device to that ancestor's descriptor. It uses no terminal address or path from the hook payload.
   - On first launch or after a hook definition changes, Codex offers its native hook review. The owner can review the exact Matrix `PreToolUse`, `PostToolUse` and `Stop` definitions there or in `/hooks`. Pre-tool reports the action, post-tool clears it, and Stop reports completion. Codex skips any definition the owner leaves untrusted. Bridge registration never writes Codex trust state.
+  - The pre-tool report runs asynchronously. A private bounded journal under the runtime directory records recent tool completions and turn boundaries by hashed identity so a late start cannot revive a completed action or replace a permission prompt. The journal stores no command text, paths or model output.
   - On Zellij tabs it keeps writing the status file until migration ends.
 
 ## S6. Explain

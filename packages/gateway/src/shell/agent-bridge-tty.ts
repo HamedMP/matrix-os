@@ -65,14 +65,14 @@ async function openCodexAncestorTty(): Promise<FileHandle | undefined> {
   }
 }
 
-export async function writeAgentBridgeTty(sequence: string, detachedCodex: boolean): Promise<void> {
+export async function withAgentBridgeTty(detachedCodex: boolean, write: (tty: FileHandle) => Promise<void>): Promise<void> {
   const tty = await open("/dev/tty", OPEN_TTY).catch((error: unknown) => {
     if (detachedCodex && disappeared(error)) return openCodexAncestorTty();
     throw error;
   });
   if (!tty) return;
   try {
-    await tty.write(sequence);
+    await write(tty);
   } finally {
     await tty.close();
   }
