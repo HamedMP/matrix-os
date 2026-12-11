@@ -9,6 +9,7 @@ export class GalleryError extends Error {
 export class GalleryFileError extends GalleryError {
   constructor(message: string) { super(503, message); }
 }
+export class GalleryFileTooLargeError extends GalleryFileError {}
 export function isFsError(error: unknown, code: string): boolean {
   return error instanceof Error && "code" in error && error.code === code;
 }
@@ -52,9 +53,10 @@ export class PinnedDirectory {
     const handle = await this.openFile(name, constants.O_RDONLY | constants.O_NONBLOCK);
     try {
       const info = await handle.stat();
-      if (!info.isFile() || info.size > maxBytes || (options.singleLink && info.nlink !== 1)) {
+      if (!info.isFile() || (options.singleLink && info.nlink !== 1)) {
         throw new GalleryFileError("Invalid file");
       }
+      if (info.size > maxBytes) throw new GalleryFileTooLargeError("Invalid file");
       const bytes = Buffer.alloc(maxBytes + 1);
       let count = 0;
       while (count < bytes.length) {
@@ -62,7 +64,7 @@ export class PinnedDirectory {
         if (result.bytesRead === 0) break;
         count += result.bytesRead;
       }
-      if (count > maxBytes) throw new GalleryFileError("File too large");
+      if (count > maxBytes) throw new GalleryFileTooLargeError("File too large");
       // Template traversal retains these buffers. A subarray would retain the
       // entire read budget for every small file instead of its actual content.
       // Avoid the global small-buffer pool: dependencies may enlarge it, which

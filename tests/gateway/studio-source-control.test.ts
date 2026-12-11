@@ -201,6 +201,18 @@ describe("studio source control: diff", () => {
     });
   });
 
+  it("reports an oversized working file as too_large before reading Git objects", async () => {
+    const s = setup(); seedRepo(s);
+    writeFileSync(join(s.project, "a.ts"), Buffer.alloc(600 * 1024, 97));
+    const run = vi.spyOn(gitRunner, "runBounded");
+    try {
+      await expect(sc(s).diff(s.project, "a.ts", { readOnlyPreview: true })).rejects.toMatchObject({ code: "too_large" });
+      expect(run).not.toHaveBeenCalled();
+    } finally {
+      run.mockRestore();
+    }
+  });
+
   it("accepts a registered linked worktree and refuses redirected gitdir or commondir", async () => {
     const s = setup(); seedRepo(s);
     const other = setup(); seedRepo(other);

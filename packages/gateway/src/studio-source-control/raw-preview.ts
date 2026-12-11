@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { STUDIO_SOURCE_CONTROL_MAX_LINE, type StudioSourceControlDiff } from "@matrix-os/contracts/studio";
 import { diffIndices } from "node-diff3";
-import { isSupportedGalleryComponent, type PinnedDirectory } from "../app-gallery/pinned-directory.js";
+import { GalleryFileTooLargeError, isSupportedGalleryComponent, type PinnedDirectory } from "../app-gallery/pinned-directory.js";
 import { SourceControlError } from "./errors.js";
 import { readPreviewFile, withPreviewRepository } from "./preview-repository.js";
 import { runBounded } from "./run-bounded.js";
@@ -110,7 +110,10 @@ export async function readRawPreview(gitCommand: string, checkout: string, path:
   try {
     signal.throwIfAborted();
     const diff = await withPreviewRepository(checkout, repositoryRoot, async ({ checkout: pinned, objects, head }) => {
-      const current = await readPreviewFile(pinned, segments, FILE_BYTES);
+      const current = await readPreviewFile(pinned, segments, FILE_BYTES).catch((error: unknown) => {
+        if (error instanceof GalleryFileTooLargeError) throw new SourceControlError("too_large");
+        throw error;
+      });
       signal.throwIfAborted();
       const baseline = head ? await readHeadBlob(gitCommand, objects, head, path, signal) : null;
       if ((!baseline && !current) || (baseline && current && baseline.equals(current))) {
