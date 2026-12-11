@@ -19,7 +19,8 @@ A terminal can't move between herdr-core sessions, so import adopts it in place.
   - At most 512 terminals per session, 5 s per session. A session that can't be read is listed as `unavailable`, without its error.
 - **Per terminal** (bounded, sanitised):
   - address, name, title;
-  - space `{id, name}` and tab `{id, name}` from the labels `herdr.space`, `herdr.tab` and `where` ("<space> / <tab>");
+  - space `{id, name}` and tab `{id, name}` from the shared `herdrTerminalLocationFromLabels` parser, using `herdr.space`, `herdr.tab` and the Herdr-written `where` label. Names stay null when a label is missing or the display label is ambiguous. OSC titles are separate from grouping;
+  - optional `parentAddress` for a bare, valid parent address on the same core. Join only within the returned computer and Herdr session. Adopted terminal opens still use their Matrix ref and incarnation;
   - cwd relative to the owner's home (null outside it);
   - creation time;
   - `adopted` (labelled `matrix.owner=matrix`);

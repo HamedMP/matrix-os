@@ -38,7 +38,7 @@ export function createHerdrAdoptionService<A extends ZellijRuntimeAdapter = Zell
     const next = previous.catch(() => undefined).then(work);
     const settled = next.finally(() => { if (locks.get(session) === settled) locks.delete(session); });
     locks.set(session, settled);
-    return next;
+    return settled;
   };
   const byWorkspaceSession = new Map<string, A>();
 
