@@ -7,6 +7,10 @@ import React, { useContext, useEffect, useRef, useState } from "react";
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
+import { studioCommands } from "@matrix-os/ui/studio";
+import { ComputerBindingContext, createComputerBindingStore } from "@matrix-os/ui/computers";
+import { getGatewayUrl } from "../../shell/src/lib/gateway.js";
+import type { HostedWebTerminalBinding } from "../../shell/src/lib/web-terminal-binding.js";
 
 vi.mock("@clerk/nextjs", () => { const getToken = async () => null; return { useAuth: () => ({ getToken, userId: "fixture-owner", sessionId: "fixture-session" }) }; });
 
@@ -143,6 +147,61 @@ describe("Studio Terminal tab panes run on the client pane tree", () => {
     const pane = document.querySelector(`[data-terminal="${REF_KEY}"]`)!;
     expect(pane.getAttribute("aria-label")).toBe("projects");
   });
+  it("uses only the focused Web terminal for registered split and directional focus", async () => {
+    const { windows, focusedWindowId } = useWindowManager.getState();
+    const id = "studio-terminal";
+    const gatewayUrl = getGatewayUrl();
+    const binding: HostedWebTerminalBinding = {
+      computerId: "computer:main", kind: "hosted", generation: 1, signal: new AbortController().signal,
+      target: { ownerId: "fixture-owner", machineId: "fixture-machine", runtimeSlot: "main" },
+      gatewayUrl, documentGatewayUrl: gatewayUrl, request: vi.fn(), requestWhen: vi.fn(),
+    };
+    const bindingSource = createComputerBindingStore({ status: "bound", binding });
+    useWindowManager.setState({
+      windows: [{ id, title: "Terminal", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }],
+      focusedWindowId: id,
+    });
+    try {
+      render(<ComputerBindingContext.Provider value={bindingSource}>
+        <StudioPaneChromeContext.Provider value={{ ...chrome, windowId: id, terminalBindingGeneration: binding.generation,
+          presenceOf: () => ({ status: "idle", agent: null, activity: null }) }}>
+          <TerminalApp launchTargetId={id} embeddedChrome sessionList={false} />
+        </StudioPaneChromeContext.Provider>
+      </ComputerBindingContext.Provider>);
+      await settle();
+      expect(lastTree()).toMatchObject({ type: "pane", sessionId: REF_KEY });
+      const firstPane = (lastTree() as { id: string }).id;
+      const split = studioCommands.get("terminal.split-right");
+      expect(split?.canRun?.()).toBe(true);
+      await act(async () => split?.run());
+      await settle();
+      expect(lastTree()).toMatchObject({ type: "split", children: [
+        { sessionId: REF_KEY }, { sessionId: NEW_REF_KEY },
+      ] });
+      const focus = studioCommands.get("terminal.focus");
+      expect(focus?.canRun?.()).toBe(true);
+      act(() => focus?.run("left"));
+      expect(grid.props.at(-1)?.focusedPaneId).toBe(firstPane);
+
+      act(() => useWindowManager.setState({ focusedWindowId: "another-tab" }));
+      expect(split?.canRun?.()).toBe(false);
+      await act(async () => split?.run());
+      expect(tabPosts()).toHaveLength(1);
+      expect(studioCommands.get("terminal.focus")).toBeUndefined();
+
+      act(() => useWindowManager.setState({ focusedWindowId: id }));
+      const rebound = studioCommands.get("terminal.split-right");
+      expect(rebound?.canRun?.()).toBe(true);
+      act(() => bindingSource.set({ status: "connecting", computerId: "computer:other" }));
+      expect(rebound?.canRun?.()).toBe(false);
+      await act(async () => rebound?.run());
+      expect(tabPosts()).toHaveLength(1);
+    } finally {
+      cleanup();
+      useWindowManager.setState({ windows, focusedWindowId });
+    }
+  });
+
   it("masks portalled terminal status explanations and children before and after the tooltip opens", async () => {
     await renderStudioTerminal({ ...chrome, presenceOf: () => ({
       agent: "codex", activity: null, status: "needs-you", explain: ["Synthetic approval detail"],

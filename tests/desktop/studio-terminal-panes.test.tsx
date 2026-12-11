@@ -52,7 +52,7 @@ import { StudioTerminalPane } from "@desktop/renderer/src/features/studio/Studio
 import { useStudioMainTerminal } from "@desktop/renderer/src/features/studio/studio-main-terminal";
 import { DesktopStudioRoot } from "@desktop/renderer/src/features/studio/DesktopStudioRoot";
 import { openNewStudioTerminal, openStudioRow, runStudioShortcut, selectStudioRow, useStudioTabsView, useStudioTarget } from "@desktop/renderer/src/features/studio/studio-actions";
-import { studioHost, type SidebarRow } from "@matrix-os/ui/studio";
+import { studioCommands, studioHost, type SidebarRow } from "@matrix-os/ui/studio";
 import { singlePaneTab, splitPane } from "@matrix-os/ui/terminal-pane-tree";
 import { EMPTY_TERMINAL_EVENTS_STATE, reduceTerminalEvents } from "@matrix-os/ui/terminal-agents";
 import { useTerminalAgentEvents } from "@desktop/renderer/src/stores/terminal-agent-events";
@@ -126,6 +126,33 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const tab = (sessionName = ORIGIN, id = "tab-1") => ({ id, kind: "terminal", title: "main", sessionName }) as Tab;
 
 describe("Studio terminal panes", () => {
+  it("uses the bound active pane for registered split and directional focus", async () => {
+    const first = {
+      name: ORIGIN, workspaceId: WS, tabId: ORIGIN.split(":")[1]!, revision: 1, workspaceRevision: 1,
+      cwd: "", status: "active", incarnation: `ti_${hex(1)}`,
+    } satisfies ShellSessionSummary;
+    const second = { ...first, name: session(2), tabId: session(2).split(":")[1]!, incarnation: `ti_${hex(2)}` };
+    useShellSessions.setState({ sessions: [first, second] });
+    useConnection.setState({ runtimeSlot: "primary" });
+    const mount = render(<WithBoundEnd request={vi.fn()}><StudioTab tab={tab()} slot={document.createElement("div")} /></WithBoundEnd>);
+    const split = studioCommands.get("terminal.split-right");
+    expect(split?.canRun?.()).toBe(true);
+    await act(async () => split?.run());
+    await waitFor(() => expect(focusedSession()).toBe(second.name));
+    const focus = studioCommands.get("terminal.focus");
+    expect(focus?.canRun?.()).toBe(true);
+    act(() => focus?.run("left"));
+    expect(focusedSession()).toBe(first.name);
+
+    act(() => useConnection.setState({ runtimeSlot: "other", api: null }));
+    expect(split?.canRun?.()).toBe(false);
+    await act(async () => split?.run());
+    expect(create).toHaveBeenCalledTimes(1);
+    mount.unmount();
+    expect(studioCommands.get("terminal.split-right")).toBeUndefined();
+    expect(focus?.canRun?.()).toBe(false);
+  });
+
   it("uses the exact canonical pane ID when a mounted terminal has no display facts", () => {
     render(<StudioTab tab={tab()} slot={document.createElement("div")} />);
     expect(screen.getByRole("button", { name: `Find in ${ORIGIN}` })).toBeVisible();
