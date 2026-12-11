@@ -56,7 +56,8 @@ export function GroupBySwitcher({ value, onChange, groupByOptions = SIDEBAR_GROU
     const count = visible.length;
     const next = step === "first" ? 0 : step === "last" ? count - 1 : (index + step + count) % count;
     event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus();
-    onChange?.(visible[next]!);
+    const option = visible[next];
+    if (option && option !== lens) onChange?.(option);
   };
   return (
     <div className="st-group-by">
