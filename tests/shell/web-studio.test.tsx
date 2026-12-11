@@ -126,18 +126,10 @@ async function pickView(title: string) {
   act(() => { fireEvent.click(option); });
 }
 
-/** Choose a lens through the compact Workspace menu or an explicit lens's segmented control. */
+/** Choose a lens through the segmented control. */
 async function groupBy(name: "Space" | "Project" | "Computer" | "Status") {
-  const radios = screen.queryByRole("radiogroup", { name: "Group by" });
-  if (radios) {
-    await act(async () => { fireEvent.click(within(radios).getByRole("radio", { name })); });
-  } else {
-    const trigger = screen.getByRole("button", { name: "Group by and Then by" });
-    await act(async () => { fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
-    const menu = await screen.findByRole("menu");
-    const choices = within(menu).getByRole("group", { name: "Group by" });
-    await act(async () => { fireEvent.click(within(choices).getByRole("menuitemradio", { name })); });
-  }
+  const radios = screen.getByRole("radiogroup", { name: "Group by" });
+  await act(async () => { fireEvent.click(within(radios).getByRole("radio", { name })); });
   await waitFor(() => expect(screen.getByRole("radio", { name })).toHaveAttribute("aria-checked", "true"));
 }
 
@@ -666,7 +658,10 @@ describe("Web Studio", () => {
       useWebStudioShell.setState({ active: true });
       const view = render(<WebViewHost />);
       await groupBy("Space");
-      fireEvent.click(screen.getByRole("button", { name: "Open kiki" }));
+      const options = screen.getByRole("button", { name: "Group by and Then by" });
+      fireEvent.pointerDown(options, { button: 0, ctrlKey: false, pointerType: "mouse" });
+      fireEvent.click(await screen.findByRole("menuitemradio", { name: "Spaces and projects" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Open kiki" }));
       expect(useWindowManager.getState().windows.map((w) => w.path)).toEqual(["__space__"]);
       expect(screen.getByRole("heading", { level: 1, name: "kiki" })).toBeInTheDocument();
       openWebTerminalRef.mockClear();

@@ -33,6 +33,14 @@ export function sidebarLens(groupBy: SidebarGroupBy): Exclude<SidebarGroupBy, "f
   return groupBy === "folder" ? "project" : groupBy;
 }
 
+const SIDEBAR_LENS_LABELS: Record<Exclude<SidebarGroupBy, "folder">, string> = {
+  workspace: "Space", space: "Space", project: "Project", computer: "Computer", status: "Status",
+};
+
+export function groupByLabel(value: SidebarGroupBy): string {
+  return SIDEBAR_LENS_LABELS[sidebarLens(value)];
+}
+
 export const DEFAULT_SIDEBAR_CONFIG: SidebarConfig = defaultUiConfig("sidebar");
 
 /**
