@@ -637,10 +637,12 @@ describe("terminal workspace gateway routes", () => {
       method: "DELETE", headers: { [CHAT_EXPECTED_TARGET_HEADER]: encodeChatExpectedTargetHeader(target) },
     });
     expect((await end(mount(true), `?expectedIncarnation=${incarnation}`)).status).toBe(404);
+    expect((await mount().request(`${path}?expectedIncarnation=${incarnation}`, { method: "DELETE" })).status).toBe(400);
     expect((await end(mount(), "")).status).toBe(400);
     expect((await end(mount(), `?expectedIncarnation=${incarnation}&expectedIncarnation=${stale}`)).status).toBe(400);
     expect((await end(mount(), `?expectedIncarnation=${incarnation}`, { ...identity, machineId: "different" })).status).toBe(409);
     expect(deleteTab).not.toHaveBeenCalled();
+    expect(fence).not.toHaveBeenCalled();
 
     expect((await end(mount(), `?expectedIncarnation=${stale}`)).status).toBe(404);
     expect(fence).not.toHaveBeenCalled();

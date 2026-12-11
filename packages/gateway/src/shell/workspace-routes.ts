@@ -435,7 +435,7 @@ export function createTerminalWorkspaceRoutes(options: {
       return c.json({ error: "Terminal operation failed" }, 404);
     }
     return next();
-  }, expectedTarget, async (c) => {
+  }, terminalExpectedTargetGuard(options.getPrincipal, options.runtimeIdentity, { required: true }), async (c) => {
     try {
       const deleteTab = options.runtime.deleteTab?.bind(options.runtime);
       if (!deleteTab) return c.json({ error: "Terminal operation unavailable" }, 503);
