@@ -1,0 +1,181 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir, userInfo } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createLocalTerminalHost } from "@desktop/main/local-terminals/host";
+import { LOCAL_TERMINAL_VERSION } from "@desktop/shared/local-terminals";
+import { fakeCore } from "./fixtures/fake-herdr-core";
+
+type Core = ReturnType<typeof fakeCore>;
+type Call = Core["sent"]["calls"][number];
+const fixtures: string[] = [];
+afterEach(() => {
+  for (const dir of fixtures.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function start(script: (core: Core, call: Call) => void) {
+  const root = mkdtempSync(join(tmpdir(), "mx-saved-ssh-"));
+  fixtures.push(root);
+  const cores: Core[] = [];
+  const startCore = vi.fn(async () => { throw new Error("fixture core already running"); });
+  const host = createLocalTerminalHost({
+    binaryPath: process.execPath, expectedVersion: LOCAL_TERMINAL_VERSION,
+    runtimeDir: join(root, "r"), dataDir: join(root, "d"), home: root, shell: "/bin/sh",
+    env: { HOME: root, PATH: "/usr/bin" }, uid: userInfo().uid, startCore,
+    openSocket() {
+      const core = fakeCore();
+      core.onCall(call => script(core, call));
+      cores.push(core);
+      return core.socket;
+    },
+  }, { output: vi.fn(), closed: vi.fn() });
+  return { host, cores, startCore };
+}
+
+describe("saved SSH folder read binding", () => {
+  const ci = { name: "ci", id: "fedcba1234567890", target: "tailscale ssh ci", via: true, session: "mx", state: "connected" };
+  const directoryCommand = ["python3", "-c", "fixture script", "projects/a folder"] as const;
+  const reply = { code: 0, stdout: Buffer.from("fixture listing").toString("base64"), stderr: "", timed_out: false, truncated: false, ms: 1 };
+
+  function savedMachine() {
+    let machines: Array<typeof ci & { temporary?: boolean }> = [ci];
+    let local = { id: "0123456789abcdef", name: "desktop" };
+    let beforeReply: (() => void) | undefined;
+    const executions: Call["params"][] = [];
+    const h = start((core, call) => {
+      if (call.method === "server.status") core.reply(call.id, { result: { core: local } });
+      if (call.method === "machine.list") core.reply(call.id, { result: { machines } });
+      if (call.method === "machine.exec") {
+        executions.push(call.params);
+        beforeReply?.();
+        core.reply(call.id, { result: reply });
+      }
+    });
+    return { ...h, executions, changeMachines: (next: typeof machines) => { machines = next; },
+      changeLocal: (next: typeof local) => { local = next; }, onExec: (callback: () => void) => { beforeReply = callback; } };
+  }
+
+  it("routes signed-out ci through the existing private core by verified core ID and keeps a stable binding for paging", async () => {
+    const { host, executions, cores, startCore } = savedMachine();
+    try {
+      const request = () => host.withSavedSshRead("ssh:ci", async ({ bindingId, run }) => ({ bindingId, result: await run(directoryCommand) }));
+      const first = await request();
+      expect(first.bindingId).toBeTruthy();
+      expect(first.bindingId).not.toContain(ci.target);
+      expect(first.result).toEqual(reply);
+      expect(await request()).toEqual(first);
+      expect(executions).toEqual([
+        { on: ci.id, argv: directoryCommand, timeout: expect.any(Number) },
+        { on: ci.id, argv: directoryCommand, timeout: expect.any(Number) },
+      ]);
+      expect(cores).toHaveLength(1);
+      expect(startCore).not.toHaveBeenCalled();
+    } finally { host.dispose(); }
+  });
+
+  it("rejects temporary, login-required, offline and shadowed machine identities before any command", async () => {
+    const { host, changeMachines, changeLocal, executions } = savedMachine();
+    try {
+      const request = () => host.withSavedSshRead("ssh:ci", ({ run }) => run(directoryCommand));
+      for (const [machines, code] of [
+        [[{ ...ci, temporary: true }], "unavailable"],
+        [[{ ...ci, state: "needs_login" }], "ssh_auth_required"],
+        [[{ ...ci, state: "unreachable" }], "offline"],
+        [[ci, { ...ci, name: ci.id, id: "8888888888888888" }], "target_changed"],
+      ] as const) {
+        changeMachines([...machines]);
+        await expect(request()).rejects.toMatchObject({ code });
+      }
+      changeMachines([ci]);
+      changeLocal({ id: "0123456789abcdef", name: ci.id });
+      await expect(request()).rejects.toMatchObject({ code: "target_changed" });
+      expect(executions).toEqual([]);
+    } finally { host.dispose(); }
+  });
+
+  it("rejects a replaced alias at dispatch and a changed route before publishing the reply", async () => {
+    const { host, changeMachines, onExec, executions } = savedMachine();
+    try {
+      await expect(host.withSavedSshRead("ssh:ci", ({ run }) => {
+        changeMachines([{ ...ci, id: "8888888888888888" }]);
+        return run(directoryCommand);
+      })).rejects.toMatchObject({ code: "target_changed" });
+      expect(executions).toEqual([]);
+      changeMachines([ci]);
+      onExec(() => changeMachines([{ ...ci, session: "different" }]));
+      await expect(host.withSavedSshRead("ssh:ci", ({ run }) => run(directoryCommand))).rejects.toMatchObject({ code: "target_changed" });
+      expect(executions).toHaveLength(1);
+    } finally { host.dispose(); }
+  });
+
+  it("does not retarget a selected alias behind deferred removal and re-add", async () => {
+    const removalStarted = Promise.withResolvers<void>();
+    const releaseRemoval = Promise.withResolvers<void>();
+    const replacement = { ...ci, id: "8888888888888888", target: "replacement.example.test", via: false };
+    let machines = [ci];
+    const executions: Call["params"][] = [];
+    const { host } = start((core, call) => {
+      if (call.method === "server.status") core.reply(call.id, { result: { core: { id: "0123456789abcdef", name: "desktop" } } });
+      if (call.method === "machine.list") core.reply(call.id, { result: { machines } });
+      if (call.method === "machine.rm") {
+        removalStarted.resolve();
+        void releaseRemoval.promise.then(() => {
+          machines = [];
+          core.reply(call.id, { result: {} });
+        });
+      }
+      if (call.method === "machine.add") {
+        machines = [replacement];
+        core.reply(call.id, { result: replacement });
+      }
+      if (call.method === "machine.exec") {
+        executions.push(call.params);
+        core.reply(call.id, { result: reply });
+      }
+    });
+    try {
+      const removing = host.removeMachine("ci");
+      await removalStarted.promise;
+      const adding = host.addMachine({ name: "ci", target: replacement.target });
+      const list = vi.fn(({ run }: { run(argv: readonly string[]): Promise<unknown> }) => run(directoryCommand));
+      const result = host.withSavedSshRead("ssh:ci", list).then((value) => ({ value }), (error: unknown) => ({ error }));
+      // The captured machine is still present while the queued replacement waits for acknowledgment.
+      await new Promise(resolve => setImmediate(resolve));
+      releaseRemoval.resolve();
+      await removing;
+      expect(await adding).toMatchObject({ ok: true, machine: { coreId: replacement.id } });
+      expect(await result).toMatchObject({ error: { code: "target_changed" } });
+      expect(list).not.toHaveBeenCalled();
+      expect(executions).toEqual([]);
+    } finally {
+      releaseRemoval.resolve();
+      host.dispose();
+    }
+  });
+
+  it("retires an in-flight reply and paging binding on private core disconnect", async () => {
+    const { host, cores, onExec, executions } = savedMachine();
+    try {
+      const binding = () => host.withSavedSshRead("ssh:ci", async ({ bindingId }) => bindingId);
+      const old = await binding();
+      onExec(() => cores[0]!.socket.emit("close"));
+      await expect(host.withSavedSshRead("ssh:ci", ({ run }) => run(directoryCommand))).rejects.toMatchObject({ code: "target_changed" });
+      expect(cores).toHaveLength(1);
+      expect(executions).toHaveLength(1);
+      expect(await binding()).not.toBe(old);
+      expect(cores).toHaveLength(2);
+    } finally { host.dispose(); }
+  });
+
+  it("discards a reply after cancellation and spends no second command on the retired request", async () => {
+    const { host, onExec, executions } = savedMachine();
+    const controller = new AbortController();
+    onExec(() => controller.abort());
+    try {
+      const request = () => host.withSavedSshRead("ssh:ci", ({ run }) => run(directoryCommand), controller.signal);
+      await expect(request()).rejects.toMatchObject({ name: "AbortError" });
+      await expect(request()).rejects.toMatchObject({ name: "AbortError" });
+      expect(executions).toHaveLength(1);
+    } finally { host.dispose(); }
+  });
+});
