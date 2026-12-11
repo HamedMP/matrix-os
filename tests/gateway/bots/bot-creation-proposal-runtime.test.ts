@@ -11,7 +11,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { BotCreationSnapshotSchema, projectChatBotCreationResponse, CanonicalChatDetailResponseSchema } from "@matrix-os/contracts";
+import { BotCreationSnapshotSchema, projectChatBotCreationResponse, CanonicalChatDetailResponseSchema, CanonicalChatTurnAdmissionResponseSchema } from "@matrix-os/contracts";
 import { createBotTools } from "../../../packages/bot-runtime/src/tools.js";
 import { ChatAgentContext } from "../../../packages/gateway/src/chat/agent-context.js";
 import { createManagedPiOwnerTools } from "../../../packages/gateway/src/chat/managed-pi-owner-tools.js";
@@ -21,6 +21,10 @@ import { managedPiChatInstances } from "../../../packages/gateway/src/chat/manag
 import { CanonicalChatOrchestrator } from "../../../packages/gateway/src/chat/orchestrator.js";
 import { CanonicalChatProviderRegistry } from "../../../packages/gateway/src/chat/provider-adapter.js";
 import { ChatRepository } from "../../../packages/gateway/src/chat/repository.js";
+import { createCanonicalChatRoutes } from "../../../packages/gateway/src/chat/routes.js";
+import { createCanonicalChatService } from "../../../packages/gateway/src/chat/service.js";
+import { bootstrapChatSharing } from "../../../packages/gateway/src/chat/sharing.js";
+import { DELEGATED_RUN_PRINCIPAL_CONTEXT_KEY, type RequestPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { BotRuntimeRegistry } from "../../../packages/gateway/src/bots/runtime-registry.js";
 import { createBotBindingsRepository } from "../../../packages/gateway/src/bots/repositories/bindings.js";
 import { makeAiProviderSnapshot } from "../../fixtures/ai-provider-snapshot.js";
@@ -100,19 +104,72 @@ it.each([
     runs: runtime.runs, events: runtime.events, tools: createBotToolDispatcher({ homePath: home, managedWorkspace: admission.workspace, managedTools: ownerTools }),
     inference: { homePath: home, lifetime: lifetime.signal } });
   const repository = new ChatRepository(db as unknown as Kysely<ChatDatabase>);
+  await bootstrapChatSharing(repository.kysely);
   const agentContext = new ChatAgentContext({ repository, agents: { get: vi.fn() }, botChats: { directBot: async (owner, chatId) => (await createBotBindingsRepository(db).forChat({ ownerId: owner.ownerId, chatId }))[0]?.botId ?? null }, enabled: () => true });
   const catalog = { getCatalog: async () => ({ revision: "creation_test", drivers: [{ kind: "matrix_pi" as const, displayName: "Pi", adapterVersion: "1", capabilityClass: "system_agent" as const }], instances: managedPiChatInstances(providerSnapshot).map(instance => ({ ...instance, catalogRevision: "creation_test" })) }) };
   const orchestrator = new CanonicalChatOrchestrator({ repository, agentContext, catalog, adapters: new CanonicalChatProviderRegistry([runtime.adapter]) });
   const owner = { type: "personal" as const, ownerId: OWNER };
+  const service = { ...createCanonicalChatService(repository), admitTurn: orchestrator.admitTurn.bind(orchestrator) };
+  const routes = createCanonicalChatRoutes({ service, getPrincipal: () => ({ userId: OWNER, source: "jwt" }) });
+  const send = (chatId: string, input: unknown) => routes.request(`/api/chats/${chatId}/turns`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input),
+  });
   try {
     await repository.create(owner, { id: "chat_creation_runtime", clientRequestId: "req_creation_chat", title: "Create Bot" });
     const botCreation = BotCreationSnapshotSchema.parse({ sessionId: "creation_runtime", draftRevision: 7, intent: fixture.intent, seed: { kind: "scratch" }, draft: { name: "", description: "", instructions: "", selection: null } });
-    const accepted = await orchestrator.admitTurn({ userId: OWNER, source: "jwt" }, owner, "chat_creation_runtime", { clientRequestId: "req_creation_turn", baseRevision: 0, parts: [{ type: "text", text: "Create a daily planner draft" }], selection: { instanceId: "matrix_pi_default", model: "claude-sonnet-5" }, interactionMode: "default", permissionMode: "supervised", botCreation });
-    expect(accepted.run.context?.botCreation).toEqual(botCreation);
+    if (fixture.flow === "interactive draft") {
+      const creating = {
+        clientRequestId: "req_no_owner_http", baseRevision: 0, parts: [{ type: "text" as const, text: "Configure a draft" }],
+        selection: { instanceId: "matrix_pi_default", model: "claude-sonnet-5" }, interactionMode: "default", permissionMode: "supervised", botCreation,
+      };
+      for (const source of ["configured-container", "jwt"] as const) {
+        const principal: RequestPrincipal = { userId: OWNER, source };
+        const routes = createCanonicalChatRoutes({
+          getPrincipal: context => {
+            if (source === "jwt") context.set(DELEGATED_RUN_PRINCIPAL_CONTEXT_KEY, true);
+            return principal;
+          },
+          service,
+        });
+        const denied = await routes.request("/api/chats/chat_creation_runtime/turns", {
+          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(creating),
+        });
+        expect(denied.status).toBe(400);
+        expect(await denied.json()).toMatchObject({ error: { code: "authorization_failed" } });
+      }
+      expect((await repository.getDetailPage(owner, "chat_creation_runtime", { limit: 50 }))?.runs).toEqual([]);
+      expect(createRuntime).not.toHaveBeenCalled();
+    }
+    if (fixture.flow === "legacy draft") {
+      const linked = "chat_template_public_link";
+      await repository.create(owner, { id: linked, clientRequestId: "req_public_link_chat", title: "Linked Chat" });
+      await sql`INSERT INTO chat_shares (id, chat_id, token_hash, snapshot, expires_at)
+        VALUES ('30000000-0000-4000-8000-000000000176', ${linked}, 'previous-public-link', '{}'::jsonb, now() + interval '1 day')`.execute(db);
+      const denied = await send(linked, { clientRequestId: "req_shared_draft", baseRevision: 0,
+        parts: [{ type: "text", text: "Configure a draft" }],
+        selection: { instanceId: "matrix_pi_default", model: "claude-sonnet-5" },
+        interactionMode: "default", permissionMode: "supervised", botCreation });
+      expect(denied.status).toBe(409);
+      expect((await repository.getDetailPage(owner, linked, { limit: 50 }))?.runs).toEqual([]);
+      expect(createRuntime).not.toHaveBeenCalled();
+    }
+    const response = await send("chat_creation_runtime", { clientRequestId: "req_creation_turn", baseRevision: 0, parts: [{ type: "text", text: "Create a daily planner draft" }], selection: { instanceId: "matrix_pi_default", model: "claude-sonnet-5" }, interactionMode: "default", permissionMode: "supervised", botCreation });
+    expect(response.status).toBe(202);
+    const accepted = CanonicalChatTurnAdmissionResponseSchema.parse(await response.json());
     await vi.waitFor(async () => expect((await repository.get(owner, accepted.run.chatId))?.activeRun).toBeUndefined(), { timeout: 10_000 });
     const detail = await repository.getDetailPage(owner, accepted.run.chatId, { limit: 100 });
+    expect(detail!.runs[0]?.context?.botCreation).toEqual(botCreation);
     expect(detail!.activities.filter(activity => activity.type === fixture.activity)).toEqual([expect.objectContaining({ sessionId: "creation_runtime", baseDraftRevision: 7, ...fixture.args })]);
     expect(detail!.runs[0]?.status).toBe("completed");
+    if (fixture.flow === "interactive draft") {
+      const read = () => routes.request(`/api/chats/${accepted.run.chatId}?botCreationVersion=2`);
+      const beforeLink = CanonicalChatDetailResponseSchema.parse(await (await read()).json());
+      expect(beforeLink.activities.some(activity => activity.type === fixture.activity)).toBe(true);
+      await sql`INSERT INTO chat_shares (id, chat_id, token_hash, snapshot, expires_at)
+        VALUES ('30000000-0000-4000-8000-000000000177', ${accepted.run.chatId}, 'later-public-link', '{}'::jsonb, now() + interval '1 day')`.execute(db);
+      const afterLink = CanonicalChatDetailResponseSchema.parse(await (await read()).json());
+      expect(afterLink.activities.some(activity => activity.type === fixture.activity)).toBe(false);
+    }
     expect(contexts).toHaveLength(fixture.intent && fixture.activity !== "bot.connection.requested" ? 1 : 2);
     CanonicalChatDetailResponseSchema.parse(projectChatBotCreationResponse(detail, "1"));
     const legacy = projectChatBotCreationResponse(detail, "0");
@@ -130,20 +187,21 @@ it.each([
       { ...botCreation, sessionId: "creation_other" },
       { ...botCreation, seed: { kind: "recipe" as const, recipeId: "personal-daily-brief", version: "2026-09-27.1" } },
       undefined,
-    ]) await expect(orchestrator.admitTurn({ userId: OWNER, source: "jwt" }, owner, accepted.run.chatId,
-      { ...nextTurn, botCreation: different })).rejects.toThrow();
+    ]) expect((await send(accepted.run.chatId, { ...nextTurn, botCreation: different })).status).toBe(409);
     expect(createRuntime).toHaveBeenCalledTimes(1);
 
     if (fixture.activity === "bot.setup.question") {
       const answer = "Weekdays, particularly Monday morning";
-      const followup = await orchestrator.admitTurn({ userId: OWNER, source: "jwt" }, owner, accepted.run.chatId,
+      const reply = await send(accepted.run.chatId,
         { ...nextTurn, parts: [{ type: "text", text: answer }], botCreation: { ...botCreation, intent: "reply" } });
-      expect(followup.run.context?.history).toBeUndefined();
+      expect(reply.status).toBe(202);
+      const followup = CanonicalChatTurnAdmissionResponseSchema.parse(await reply.json());
       await vi.waitFor(async () => expect((await repository.get(owner, accepted.run.chatId))?.activeRun).toBeUndefined());
       expect(contexts).toHaveLength(2);
       for (const text of ["Create a daily planner draft", fixture.args.question, answer]) expect(contexts[1]).toContain(text);
       const second = await repository.getDetailPage(owner, accepted.run.chatId, { limit: 100 });
       expect(second!.runs.find(item => item.id === followup.run.id)?.status).toBe("completed");
+      expect(second!.runs.find(item => item.id === followup.run.id)?.context?.history).toBeUndefined();
     }
 
     // An archived shared scope can outlive the Chat's visible collaboration marker.
@@ -152,11 +210,11 @@ it.each([
     await sql`INSERT INTO collaboration_scopes
       (id,owner_type,owner_id,kind,resource_id,membership_mode,lifecycle,revision,auth_epoch,authority_runtime_id,authority_generation,created_at,updated_at)
       VALUES ('30000000-0000-4000-8000-000000000123','personal',${OWNER},'chat',${reusedChat},'direct','archived',1,1,'vps:draft',1,now(),now())`.execute(db);
-    await expect(orchestrator.admitTurn({ userId: OWNER, source: "jwt" }, owner, reusedChat, {
+    expect((await send(reusedChat, {
       clientRequestId: "req_shared_draft", baseRevision: 0, parts: [{ type: "text", text: "Help with an Agent draft." }],
       selection: { instanceId: "matrix_pi_default", model: "claude-sonnet-5" }, interactionMode: "default",
       permissionMode: "supervised", botCreation,
-    })).rejects.toThrow();
+    })).status).toBe(409);
     expect((await repository.getDetailPage(owner, reusedChat, { limit: 100 }))?.messages).toEqual([]);
 
   } finally {

@@ -1,5 +1,5 @@
 import { ROUTINE_DIRECT_DISPATCH, type RoutineDirectDispatch } from "./routine-direct-admission.js";
-import { admittedOwnerHttpInput, type OwnerHttpInputProvenance } from "./owner-http-input.js";
+import { admittedOwnerHttpInput, hasOwnerHttpInput, type OwnerHttpInputProvenance } from "./owner-http-input.js";
 import { routineCreationContext } from "./routine-creation-policy.js";
 import { chatFollowUpPromptOverride, type ChatProviderPromptOverride } from "./chat-follow-up-prompt.js";
 import { prepareChatSessionContext } from "./session-history.js";
@@ -121,7 +121,8 @@ async function admitTimedTurn(
       || !interview.prompt.trim() || Buffer.byteLength(interview.prompt) > 60 * 1024)) {
       throw new CanonicalChatOrchestrationError(safeError("authorization_failed", "Project setup is unavailable."), 400);
     }
-    if (input.botCreation && (owner.type !== "personal" || principal.userId !== owner.ownerId)) {
+    const ownerHttpInput = admittedOwnerHttpInput(principal, owner, provenance);
+    if (input.botCreation && !hasOwnerHttpInput(owner, ownerHttpInput, principal.userId)) {
       throw new CanonicalChatOrchestrationError(safeError("authorization_failed", "Agent setup is private to its owner."), 400);
     }
     if (input.routineCreation && (owner.type !== "personal" || principal.userId !== owner.ownerId)) {
@@ -350,7 +351,7 @@ async function admitTimedTurn(
       timer?.mark("admission_post_catalog", phaseStartedAt);
       const repositoryStartedAt = timer ? performance.now() : 0;
       admitted = await deps.repository.admitTurn(owner, {
-        ...admittedOwnerHttpInput(principal, owner, provenance),
+        ...ownerHttpInput,
         chatId,
         baseRevision: input.baseRevision,
         requestHash,

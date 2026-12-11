@@ -100,13 +100,15 @@ import { WebDesktopSurface } from "./desktop/WebDesktopSurface";
 import { appSlugFromPath } from "@matrix-os/ui/desktop";
 import {
   WebDesktopControls,
-  type WebDesktopSettingsSection,
+  type WebDesktopSettingsSection as WebDesktopControlsSettingsSection,
 } from "./desktop/WebDesktopControls";
 import { openShellSupport } from "@/lib/posthog-client";
 import { Reorder } from "framer-motion";
 import { useDiscoverCommand } from "./discovery/use-discover-command";
 
 const GATEWAY_URL = getGatewayUrl();
+
+type WebDesktopSettingsSection = WebDesktopControlsSettingsSection | "skills";
 
 interface DesktopProps {
   launchAppPath?: string | null;
@@ -806,6 +808,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
     openFiles: () => openAppOrFocus("__file-browser__", "Files"),
     openPreview: () => openAppOrFocus("__preview-window__", "Preview"),
     openMcpSettings: () => openWebSettings("integrations"),
+    openSkillsSettings: () => openWebSettings("skills"),
     mcpSettingsOpen: settingsOpen,
   }), [openAppOrFocus, openWebSettings, settingsOpen]);
   const openGettingStartedWork = useGettingStartedDestination(chat, openAppOrFocus);

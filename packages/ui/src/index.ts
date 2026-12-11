@@ -267,7 +267,9 @@ export { createChatAgentClient, type ChatAgentClient, type ChatAgentIntegrationC
 export { ChatAgentsEntry, ChatAgentsRailSection } from "./chat-agents/ChatAgentsEntry.js";
 export { ChatSidebarAddAction } from "./chat-agents/ChatSidebarAddAction.js";
 export { ChatAgentsContent } from "./chat-agents/ChatAgentsContent.js";
+export type { AgentSetupResource } from "./chat-agents/AgentSetupResources.js";
 export { BotRunMessageBody, BotUnassignedMessageBody } from "./chat-agents/bots/BotMessageBody.js";
+export { botSetupReview, type BotSetupReview } from "./chat-agents/bots/bot-setup-review.js";
 export {RoutineMessageMeta, RoutineOccurrenceMessage, RoutineMessageReadNotice, useRoutineMessageState} from "./chat-agents/bots/RoutineMessage.js";
 export {routineMessageTimeline, routineRequestFireId, routineOccurrenceTime, routineOccurrenceOutcome} from "./chat-agents/bots/routine-transcript.js";
 export type {RoutineOccurrence} from "./chat-agents/bots/routine-transcript.js";

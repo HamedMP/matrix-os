@@ -1,8 +1,6 @@
 import { botDraftPatchMatchesChoices, BotConnectionRequestedSchema, BotDraftProposalSchema, BotSavedSettingsProposalSchema, ChatAgentIdSchema, BotSetupQuestionSchema, type CanonicalChatRun } from "@matrix-os/contracts";
 import { createHash, randomUUID } from "node:crypto";
 
-export const SLACK_REVIEW_PROPOSAL_MARKER = "slack_review_policy_suggested";
-
 /** Control replay and normal delivery use the same durable identity. */
 export function activityPersistenceId(runId: string, event: Record<string, unknown>): string {
   let key: string | undefined;
@@ -31,7 +29,8 @@ export function assertBotDraftProposalAuthority(run: Pick<CanonicalChatRun, "dri
   }
   if (run.driverKind === "matrix_bot" && event.type === "bot.draft.proposed") {
     const proposal = BotSavedSettingsProposalSchema.parse(payload);
-    if (!run.context?.botCreation && ChatAgentIdSchema.safeParse(proposal.sessionId).success && proposal.baseDraftRevision > 0) return;
+    if (!run.context?.botCreation && ChatAgentIdSchema.safeParse(proposal.sessionId).success
+      && proposal.baseDraftRevision > 0 && proposal.patch.slackReviewPolicy === undefined) return;
     throw new Error("Invalid Bot settings proposal provenance");
   }
   const proposal = event.type === "bot.setup.question" ? BotSetupQuestionSchema.parse(payload) : BotDraftProposalSchema.parse(payload);

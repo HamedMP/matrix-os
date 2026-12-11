@@ -248,7 +248,6 @@ export interface ChatRunEventsTable {
   /** Position in the Run's write order, moved by every insert and rewrite. Added by `bootstrapChatBranching`. */
   write_seq?: string | number | null;
   event: JsonValue;
-  slack_review_proposal: Generated<unknown>;
   occurred_at: Timestamp;
 }
 
@@ -716,8 +715,7 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
   `.execute(db);
   await sql`
     ALTER TABLE chat_run_events
-    ADD COLUMN IF NOT EXISTS run_seq BIGINT,
-    ADD COLUMN IF NOT EXISTS slack_review_proposal JSONB
+    ADD COLUMN IF NOT EXISTS run_seq BIGINT
   `.execute(db);
   await sql`
     WITH existing_max AS (

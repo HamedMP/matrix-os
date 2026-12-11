@@ -1,5 +1,5 @@
 "use client";
-import { chatReplyRuns, planAwaitingApproval, QUEUED_EDIT_SAVE_FAILED, queuedTurnEditParts, type CanonicalChatClientAdmission } from "@matrix-os/ui";
+import { botSetupReview, chatReplyRuns, planAwaitingApproval, QUEUED_EDIT_SAVE_FAILED, queuedTurnEditParts, type CanonicalChatClientAdmission } from "@matrix-os/ui";
 import { randomUUID } from "@matrix-os/ui/random-uuid";
 import { browserRetryTarget } from "@matrix-os/ui/browser-runs";
 import { createCanonicalChatRowActions } from "@/lib/canonical-chat-client";
@@ -1256,6 +1256,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     loadedChatId: selectedDetail?.record.chat.id,
     busy: (sameAuthority && submitting) || detailLoading || Boolean(selectedDetail?.record.activeRun),
     activeRunId: selectedDetail?.record.activeRun?.runId,
+    botSetupReview: botSetupReview(selectedDetail),
     currentTool: null,
     connected,
     queue: [],

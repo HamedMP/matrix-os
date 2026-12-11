@@ -34,8 +34,10 @@ export async function privateBotSourceChat(db: Executor, owner: ChatOwner, chatI
   return db.selectFrom("chats").select("title")
     .where("id", "=", chatId).where("owner_type", "=", "personal").where("owner_id", "=", owner.ownerId)
     .where("lifecycle", "=", "active").where("project_id", "is", null).where("collaboration", "is", null)
-    .where(eb => eb.not(eb.exists(eb.selectFrom("bot_chat_bindings").select("chat_id")
-      .whereRef("bot_chat_bindings.chat_id", "=", "chats.id").where("removed_at", "is", null).where("kind", "!=", "direct"))))
+    .where(sql<boolean>`NOT EXISTS (
+      SELECT 1 FROM bot_chat_bindings binding
+      WHERE binding.chat_id = chats.id AND binding.removed_at IS NULL AND binding.kind <> 'direct'
+    )`)
     .where(eb => eb.not(hasNonPrivateChatScopeSql(eb.ref("chats.owner_type"), eb.ref("chats.owner_id"), eb.ref("chats.id"))))
     .where(eb => eb.not(eb.exists(eb.selectFrom("chat_shares").select("id")
       .whereRef("chat_shares.chat_id", "=", "chats.id").where("expires_at", ">", new Date()))))
@@ -81,7 +83,7 @@ export async function assertPrivateRoutineRun(executor: Executor, owner: ChatOwn
   const run = await executor.selectFrom("chat_runs")
     .select(["turn_id", sql<boolean>`context_snapshot->'botCreation' IS NOT NULL`.as("drafting")])
     .where("id", "=", runId).where("chat_id", "=", chatId).executeTakeFirst();
-  if (run?.drafting && await hasNonPrivateChatScope(executor, owner, chatId)) throw new ChatConflictError(chatId, 0);
+  if (run?.drafting && !await privateBotSourceChat(executor, owner, chatId)) throw new ChatConflictError(chatId, 0);
   if (run) await assertPrivateRoutineTurn(executor, owner, chatId, run.turn_id);
 }
 

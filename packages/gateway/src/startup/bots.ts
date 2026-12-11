@@ -295,6 +295,7 @@ export async function startBots(options: {
     chats: options.repository,
     agents: options.agents,
     recipes,
+    personality: { homePath: options.homePath, runtimeOwnerId: options.runtimeOwnerId },
     validateSelection: createBotCreationSelectionValidator({ available: () => Boolean(options.host?.available), providers: options.providers,
       ...(options.matrixOpenAi ? { matrixOpenAi: options.matrixOpenAi } : {}), ...(options.matrixAnthropic ? { matrixAnthropic: options.matrixAnthropic } : {}), ...(chatgptPlanPeers ? { chatgptPlan: chatgptPlanPeers } : {}) }),
     customRecipes,

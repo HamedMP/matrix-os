@@ -5,11 +5,7 @@ import { hasLiveRoutineChat } from "./routine-authorization.js";
 import type { BotRuntimeBinding } from "./runtime-registry.js";
 import type { BotRoutineApprovals } from "./routine-approval.js";
 import { readResolvedRoutineApproval } from "./routine-approval-receipt.js";
-
-const explanation = "\n\nCurrent Chat schedule state (read by Matrix from owner records):\n";
-const limitation = "\nThis describes stored state and does not authorize execution. Historical pending-approval messages are not current state. Do not claim a task still awaits approval unless pending is nonzero. resolvedApproval describes only the owner decision matched to this continuation; never call that approval pending. Active does not mean running now. Use Schedules for exact task details. Current broker permissions remain authoritative.";
-// At most 32 non-archived owner routines and 32 projected pending approvals.
-export const ROUTINE_CHAT_CONTEXT_RESERVATION = explanation + JSON.stringify({ active: 32, paused: 32, needsReview: 32, pending: 32, resolvedApproval: "approved" }) + limitation;
+import { formatRoutineChatContext } from "./routine-prompt-context.js";
 
 /** No model/user field is accepted. Called again at spec delivery, after admission. */
 export async function describeRoutineChatPhase(db: BotExecutor, approvals: BotRoutineApprovals, binding: BotRuntimeBinding, now: string): Promise<string | null> {
@@ -33,5 +29,5 @@ export async function describeRoutineChatPhase(db: BotExecutor, approvals: BotRo
     else if (row.status === "paused") counts.paused += 1;
     else counts.active += 1;
   }
-  return explanation + JSON.stringify(counts) + limitation;
+  return formatRoutineChatContext(counts);
 }

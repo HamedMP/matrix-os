@@ -402,6 +402,7 @@ export function createBotToolDispatcher(deps: {
       if (request.capability === "bot.settings.propose") {
         if (!deps.proposeSettings || isManagedPiBinding(binding) || binding.group || binding.requestClass !== "interactive") throw new BotBrokerActionError("not_granted");
         const { args } = request;
+        if ("patch" in args && args.patch.slackReviewPolicy !== undefined) throw new BotBrokerActionError("not_granted");
         if ("resource" in args && args.resource.kind === "integration" && getService(args.resource.service)?.id !== args.resource.service) {
           throw new BotBrokerActionError("not_granted");
         }

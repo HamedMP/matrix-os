@@ -5,6 +5,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ChatApp } from "../../shell/src/components/ChatApp.js";
 import type { ChatAgentClient } from "../../packages/ui/src/chat-agents/client.js";
 import { BotChatPanel } from "../../packages/ui/src/chat-agents/bots/BotChatPanel.js";
+import { clientFixture, saved } from "../desktop/chat-agents-fixture.js";
+import { savedBotSettingsDetail } from "../contracts/fixtures/canonical-chat.js";
+import { botSetupReview } from "../../packages/ui/src/chat-agents/bots/bot-setup-review.js";
 
 vi.mock("@clerk/nextjs", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@clerk/nextjs")>()),
@@ -12,7 +15,30 @@ vi.mock("@clerk/nextjs", async (importOriginal) => ({
   useAuth: () => ({ userId: null, sessionId: null }),
 }));
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+it("offers the owner's saved settings proposal in the Web Chat transcript", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const detail = savedBotSettingsDetail(saved.id);
+  const chatId = detail.record.chat.id;
+  const agents = { ...clientFixture(),
+    bots: {
+      directBot: vi.fn(async () => saved.id), interactions: vi.fn(async () => []),
+      tasks: vi.fn(async () => []), authority: vi.fn(async () => undefined),
+    },
+    setupChat: { detail: vi.fn(async () => detail) },
+  };
+  agents.list.mockResolvedValue({ enabled: true, agents: [saved] });
+  render(<ChatApp
+    messages={[{ id: "msg_owner", role: "user", requestId: detail.runs[0]!.id, content: "Change your instructions", timestamp: 0 }]}
+    sessionId={chatId} loadedChatId={chatId} busy={false} connected conversations={[]}
+    onNewChat={vi.fn()} onSwitchConversation={vi.fn()} onSubmit={vi.fn()} agentClient={agents as unknown as ChatAgentClient}
+    botSetupReview={botSetupReview(detail)}
+  />);
+  expect(await screen.findByRole("button", { name: "Save changes" })).toBeTruthy();
+  expect(screen.getByText("Review only the changed files.")).toBeTruthy();
+  expect(agents.update).not.toHaveBeenCalled();
+});
 
 it("hides Web Bot chrome and inline requests with its window while preserving the draft", async () => {
   const client = { bots: {

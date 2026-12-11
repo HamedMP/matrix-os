@@ -14,7 +14,7 @@ import { canonicalChatExecutionControls, canonicalChatFollowUp } from "@matrix-o
 import { chatAttachmentComposerPolicy, PLAN_INTERACTION_MODE, planAwaitingApproval, subscribeToChatMemoryRemembered, useChatComposerFocusRequest, useChatMemoryRememberedTick, type ChatMemoryRememberedSubscribe } from "@matrix-os/ui";
 import { QUEUED_EDIT_PLACEHOLDER, queuedTurnEditParts, queuedTurnEditText, queuedTurnStillQueued } from "@matrix-os/ui";
 import { openChatProviderSettings } from "./open-chat-provider-settings";
-import { openProviderSettings } from "../settings/open-provider-settings";
+import { openAgentResourceSettings, openProviderSettings } from "../settings/open-provider-settings";
 import { useProviderPreferences } from "../settings/provider-preferences";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
 import { projectContext } from "./canonical-project-context";
@@ -27,7 +27,7 @@ import {
   isChatUnread,
   chatReadAction,
   CanonicalSharedChatPanel,
-  BotChatPanel, BotModelRecoveryProvider,
+  BotChatPanel, BotModelRecoveryProvider, botSetupReview,
   BotComposerControls,
   useDirectBotBinding, useBotExecution, botSubmissionParts,
   BotDraftRecoveryPanel,
@@ -478,6 +478,7 @@ function CanonicalChatWorkspaceContent({
     projectLabel,
   );
   const activeRun = controller.detail?.record.activeRun;
+  const setupReview = botSetupReview(controller.detail);
   const projectedSharedChat = sharedChatMembershipFromProjection(controller.detail?.record.chat.collaboration);
   const projectSetup = useDesktopProjectSetup({ api, projectId: slashProjectId ?? null, chatId: routedComposerChatId,
     live, eligible: Boolean(slashProjectId && !directBotId && !explicitSharedRoute && !projectedSharedChat && (!slashRun?.executionRoot || slashRun.executionRoot.kind === "project")),
@@ -1350,6 +1351,7 @@ function CanonicalChatWorkspaceContent({
           <>
             {!directBotId ? chatSharingAction : null}
             <BotChatPanel key={controller.detail.record.chat.id} chatId={controller.detail.record.chat.id} visible={live && !inspectorExclusive}
+              settingsRunId={setupReview?.settingsRunId} connectionRunId={setupReview?.connectionRunId} onOpenResourceSettings={openAgentResourceSettings}
               client={client.agents} directBotId={directBotId} detailsContainer={frameDetailsContainer ?? botDetailsContainer} headerContainer={botHeaderContainer}
               headerActions={chatSharingAction}
               onModelChanged={() => setBotEventRevision(value => value + 1)} onSetup={openChatProviderSettings} onRefreshCatalog={liveCatalog.refresh} catalog={providerCatalog} catalogLoading={providerCatalogLoading} refreshKey={botEventRevision}>

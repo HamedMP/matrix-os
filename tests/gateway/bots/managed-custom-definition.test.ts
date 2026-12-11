@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Kysely } from "kysely";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CreateManagedCustomBotRequestSchema } from "@matrix-os/contracts";
+import type { EmployeeMailboxState } from "@matrix-os/contracts/rabbits";
 import { ChatAgentStore } from "../../../packages/gateway/src/chat/agent-store.js";
 import { ChatRepository } from "../../../packages/gateway/src/chat/repository.js";
 import type { ChatDatabase } from "../../../packages/gateway/src/chat/database.js";
@@ -18,7 +19,8 @@ import { createBotTaskOrchestrator } from "../../../packages/gateway/src/bots/ta
 import { createBotBindingsRepository } from "../../../packages/gateway/src/bots/repositories/bindings.js";
 import { createBotStateTransactions } from "../../../packages/gateway/src/bots/events.js";
 import { BotRuntimeRegistry } from "../../../packages/gateway/src/bots/runtime-registry.js";
-import { BOT_SYSTEM_PROMPT_TOKEN_BUDGET, buildBotSystemPrompt, estimatePromptTokens } from "../../../packages/gateway/src/bots/system-prompt.js";
+import { BOT_SYSTEM_PROMPT_TOKEN_BUDGET, buildBotSystemPrompt, delegatedMailboxInstructions, estimatePromptTokens } from "../../../packages/gateway/src/bots/system-prompt.js";
+import { ROUTINE_CHAT_CONTEXT_RESERVATION } from "../../../packages/gateway/src/bots/routine-prompt-context.js";
 import { createCanonicalProviderCatalogFixture } from "../../contracts/fixtures/canonical-chat.js";
 import { OWNER, createBotStateDatabase } from "./bot-state-support.js";
 
@@ -37,6 +39,7 @@ let service: ReturnType<typeof createBotInstantiation>;
 let routes: ReturnType<typeof createChatAgentRoutes>;
 let procedures: ReturnType<typeof createBotProcedureResolver>;
 let gmailLookup: ReturnType<typeof vi.fn>;
+let mailboxState: EmployeeMailboxState | null;
 
 async function skill(instructions: string) {
   const directory = join(home, "skills/matrix/integrations");
@@ -44,6 +47,7 @@ async function skill(instructions: string) {
   await writeFile(join(directory, "SKILL.md"), `---\nname: matrix-integrations\ndescription: Safe tools\nauthor: Matrix OS\n---\n${instructions}\n`);
 }
 beforeEach(async () => {
+  mailboxState = null;
   state = await createBotStateDatabase();
   home = await mkdtemp(join(tmpdir(), "matrix-custom-definition-"));
   repository = new ChatRepository(state.db as unknown as Kysely<ChatDatabase>);
@@ -59,7 +63,8 @@ beforeEach(async () => {
     account_label: "Personal", account_email: "owner@example.test", status: "active" as const }]);
   routes = createChatAgentRoutes({ agents, repository, recipes, context: new ChatAgentContext({ agents, repository, recipes, enabled: () => true }),
     enabled: () => true, catalog: { getCatalog: async () => createCanonicalProviderCatalogFixture() },
-    getPrincipal: () => ({ userId: OWNER, source: "jwt" }), listGmailAccounts: gmailLookup });
+    getPrincipal: () => ({ userId: OWNER, source: "jwt" }), listGmailAccounts: gmailLookup,
+    mailboxes: { current: async () => mailboxState } });
 });
 afterEach(async () => { await agents.close(); await state.destroy(); await rm(home, { recursive: true, force: true }); });
 
@@ -127,14 +132,15 @@ it("accepts a full prompt exactly at the runtime budget and trims only optional 
   const firstAgent = (await agents.get(owner, first.agent.id))!;
   const base = await procedures.resolve(OWNER, firstAgent);
   const now = new Date("2026-10-09T00:00:00.000Z");
-  const overhead = estimatePromptTokens(buildBotSystemPrompt({ botName: input.name, instructions: "", recipe: base, now }));
+  const reservedSuffix = ROUTINE_CHAT_CONTEXT_RESERVATION;
+  const overhead = estimatePromptTokens(buildBotSystemPrompt({ botName: input.name, instructions: "", recipe: base, now, reservedSuffix }) + reservedSuffix);
   const instructions = "漢".repeat(BOT_SYSTEM_PROMPT_TOKEN_BUDGET - overhead);
   const boundary = await service.createCustom(OWNER, { ...input, clientRequestId: "req_custom_boundary", instructions });
   const agent = (await agents.get(owner, boundary.agent.id))!;
   const resolved = await procedures.resolve(OWNER, agent);
   const prompt = buildBotSystemPrompt({ botName: agent.name, instructions: resolved.instructions, recipe: resolved, now,
-    memory: ["漢".repeat(1000)] });
-  expect(estimatePromptTokens(prompt)).toBe(BOT_SYSTEM_PROMPT_TOKEN_BUDGET);
+    memory: ["漢".repeat(1000)], reservedSuffix });
+  expect(estimatePromptTokens(prompt + reservedSuffix)).toBe(BOT_SYSTEM_PROMPT_TOKEN_BUDGET);
   expect(prompt).toContain(instructions);
   expect(prompt).not.toContain("What the owner has told you before");
   await expect(service.createCustom(OWNER, { ...input, clientRequestId: "req_custom_boundary_plus", instructions: instructions + "漢" }))
@@ -155,6 +161,21 @@ it("preserves active replay even when installed skills subsequently exceed admis
   const created = await service.createCustom(OWNER, { ...input, recipe });
   await skill("漢".repeat(7500));
   await expect(service.createCustom(OWNER, { ...input, recipe })).resolves.toEqual({ ...created, operation: "replayed" });
+});
+
+it("keeps managed custom edits within the delegated mailbox's prompt budget", async () => {
+  const created = await service.createCustom(OWNER, input);
+  const agent = (await agents.get(owner, created.agent.id))!;
+  const procedure = await procedures.resolve(OWNER, agent);
+  const now = new Date("2026-10-09T00:00:00.000Z");
+  const prompt = { botName: agent.name, instructions: "", recipe: procedure, now, reservedSuffix: ROUTINE_CHAT_CONTEXT_RESERVATION };
+  const overhead = estimatePromptTokens(buildBotSystemPrompt(prompt) + prompt.reservedSuffix);
+  const instructions = "漢".repeat(BOT_SYSTEM_PROMPT_TOKEN_BUDGET - overhead - 1);
+  expect(() => buildBotSystemPrompt({ ...prompt, instructions })).not.toThrow();
+  mailboxState = { revision: 3, binding: { key: "a".repeat(32), service: "gmail", address: "planner@example.test", send: false } };
+  expect(() => buildBotSystemPrompt({ ...prompt, instructions: instructions + delegatedMailboxInstructions(mailboxState) })).toThrow();
+  expect((await patch(agent.id, { baseRevision: 1, instructions })).status).toBe(400);
+  expect((await agents.get(owner, agent.id))?.revision).toBe(1);
 });
 
 it("preserves pending creation state on a newly oversized skill and recovers the original IDs", async () => {
@@ -302,12 +323,13 @@ it("counts integration account intent against the complete budget before create 
   const selected = { ...recipe, integrations: Array.from({ length: 8 }, (_, index) => ({ service: "gmail", accountLabel: `Work${index}` })) };
   const base = await resolveManagedCustomDefinition({ ...input, description: "", instructions: "", recipe: selected }, recipes);
   const now = new Date("2026-10-09T00:00:00.000Z");
-  const overhead = estimatePromptTokens(buildBotSystemPrompt({ botName: input.name, instructions: base.instructions, recipe: base, now }));
+  const reservedSuffix = ROUTINE_CHAT_CONTEXT_RESERVATION;
+  const overhead = estimatePromptTokens(buildBotSystemPrompt({ botName: input.name, instructions: base.instructions, recipe: base, now, reservedSuffix }) + reservedSuffix);
   const request = { ...input, recipe: selected, instructions: "漢".repeat(BOT_SYSTEM_PROMPT_TOKEN_BUDGET - overhead) };
   const created = await service.createCustom(OWNER, request);
   const saved = (await agents.get(owner, created.agent.id))!;
   const runtime = await procedures.resolve(OWNER, saved);
-  expect(estimatePromptTokens(buildBotSystemPrompt({ botName: saved.name, instructions: runtime.instructions, recipe: runtime, now })))
+  expect(estimatePromptTokens(buildBotSystemPrompt({ botName: saved.name, instructions: runtime.instructions, recipe: runtime, now, reservedSuffix }) + reservedSuffix))
     .toBe(BOT_SYSTEM_PROMPT_TOKEN_BUDGET);
   const enlarged = { ...selected, integrations: selected.integrations.map((item, index) => ({ ...item, accountLabel: "漢".repeat(80) + index })) };
   const rejected = { ...request, clientRequestId: "req_account_label_budget", recipe: enlarged };

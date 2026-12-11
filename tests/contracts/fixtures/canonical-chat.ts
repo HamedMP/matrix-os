@@ -7,6 +7,7 @@ import type {
   CanonicalChatSnapshot,
   CanonicalProviderCatalog,
 } from "../../../packages/contracts/src/index.js";
+import { BOT_SETTINGS_PROPOSAL_ACTIVITY_ID, CanonicalChatDetailResponseSchema } from "../../../packages/contracts/src/index.js";
 
 export const CANONICAL_CHAT_FIXTURE_STATES = [
   "idle",
@@ -41,6 +42,26 @@ export interface CanonicalChatFixture {
 }
 
 const now = "2026-08-25T00:00:00.000Z";
+
+export function savedBotSettingsDetail(agentId: string) {
+  const { snapshot } = createCanonicalChatFixture("completed");
+  const { project: _project, providerBinding: _binding, ...chat } = snapshot.chat;
+  const selection = { instanceId: "matrix_bot_default", model: "auto" };
+  const run = { ...snapshot.runs[0]!, driverKind: "matrix_bot", instanceId: selection.instanceId, selection,
+    executionRoot: undefined, executionRootFingerprint: undefined };
+  const patch = { instructions: "Review only the changed files." };
+  return CanonicalChatDetailResponseSchema.parse({
+    record: { chat: { ...chat, currentSelection: selection } },
+    messages: [{ ...snapshot.messages[0], actorId: chat.ownerScope.ownerId }],
+    turns: snapshot.turns, runs: [run],
+    activities: [
+      { type: "agent.activity", id: "activity_saved_settings", chatId: chat.id, runId: run.id,
+        activityId: BOT_SETTINGS_PROPOSAL_ACTIVITY_ID, kind: "phase", label: "Suggested changes", status: "completed", occurredAt: now },
+      { type: "bot.draft.proposed", id: "activity_settings_proposal", chatId: chat.id, runId: run.id,
+        proposalId: "proposal_fixture", sessionId: agentId, baseDraftRevision: 1, patch, occurredAt: now },
+    ],
+  });
+}
 
 export function routineReceiptReadFixture(chatId: string): CanonicalChatMessage[] {
   const base = { chatId, createdAt: now };

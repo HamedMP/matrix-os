@@ -15,6 +15,7 @@ const CAPABILITY: Record<RabbitRunStep["capability"], string> = {
   "jev.inbox": "Read the inbox", "mcp.inventory": "List tools", "mcp.describe": "Read tool details", "mcp.search": "Search tools",
   "mcp.call": "Use a tool", "memory.propose": "Suggest a memory", "memory.search": "Search memories",
   "interaction.create": "Ask you something", "artifact.write": "Write a file", "artifact.read": "Read a file",
+  "bot.creation.propose": "Suggest an agent draft", "bot.settings.propose": "Suggest agent settings",
 };
 const PHASE: Record<RabbitRunStep["phase"], string> = {
   prepared: "Waiting to run", dispatched: "Running", observed_complete: "Done", effect_unknown: "Result unknown",

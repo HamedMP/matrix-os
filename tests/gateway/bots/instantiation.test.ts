@@ -15,9 +15,16 @@ import {
   instantiationPayloadHash,
 } from "../../../packages/gateway/src/bots/instantiation.js";
 import { createBotRecipeCatalog } from "../../../packages/gateway/src/bots/recipe-catalog.js";
+import { BOT_SYSTEM_PROMPT_TOKEN_BUDGET, buildBotSystemPrompt, estimatePromptTokens } from "../../../packages/gateway/src/bots/system-prompt.js";
+import type { OwnerPersonalityConfig } from "../../../packages/gateway/src/bots/owner-personality.js";
+import { ROUTINE_CHAT_CONTEXT_RESERVATION } from "../../../packages/gateway/src/bots/routine-prompt-context.js";
 import { createBotOperationReconciler } from "../../../packages/gateway/src/bots/reconciliation.js";
 import { createBotBindingsRepository } from "../../../packages/gateway/src/bots/repositories/bindings.js";
 import { createBotOperationsRepository } from "../../../packages/gateway/src/bots/repositories/operations.js";
+import { createChatAgentRoutes } from "../../../packages/gateway/src/chat/agent-routes.js";
+import { ChatAgentContext } from "../../../packages/gateway/src/chat/agent-context.js";
+import { createBotProcedureResolver } from "../../../packages/gateway/src/bots/custom-procedure.js";
+import { createChatAgentRecipeResolver } from "../../../packages/gateway/src/chat/agent-recipe.js";
 import { MATRIX_BOT_SELECTION } from "../../../packages/gateway/src/bots/selection.js";
 import { managedCustomOperationRequestId } from "../../../packages/gateway/src/bots/custom-creation-authority.js";
 import { OWNER, createBotStateDatabase, createRealBotStateDatabase } from "./bot-state-support.js";
@@ -53,9 +60,11 @@ function setup(overrides: {
   ensureWorkspace?: (botId: string) => Promise<void>;
   validateSelection?: Parameters<typeof createBotInstantiation>[0]["validateSelection"];
   recipes?: ReturnType<typeof createBotRecipeCatalog>;
+  personality?: OwnerPersonalityConfig;
 } = {}) {
   return createBotInstantiation({
     db,
+    customRecipes: createChatAgentRecipeResolver({ skillsRoot: home, services: [{ id: "slack", name: "Slack" }] }),
     validateSelection: overrides.validateSelection,
     chats: overrides.chats ?? chats,
     agents: {
@@ -65,6 +74,7 @@ function setup(overrides: {
       ...overrides.agents,
     },
     recipes: overrides.recipes ?? createBotRecipeCatalog(),
+    personality: overrides.personality,
     ensureWorkspace: overrides.ensureWorkspace ?? ((botId) => ensureBotWorkspace(home, botId)),
     now: () => new Date(clock),
   });
@@ -107,6 +117,134 @@ describe("bot instantiation", () => {
     expect(events.filter((event) => event.event_type === "bot.created")).toEqual([
       { event_type: "bot.created", payload: { agentId: created.agent.id, chatId: created.chatId, revision: 1 } },
     ]);
+  });
+
+  it("reopens the confirmed setup on its native recipe and replays only the same draft", async () => {
+    const service = setup();
+    const configuration = { description: "Support notes", instructions: "Write a short support digest.",
+      recipe: { skills: [], integrations: [{ service: "slack" }], output: "Three bullets." } };
+    const input = request({ configuration });
+    const created = await service.instantiate(OWNER, input);
+    const saved = (await agents.get(scope, created.agent.id))!;
+    expect(saved).toMatchObject({ ...configuration, recipeRef: WRITING });
+    const catalog = createBotRecipeCatalog();
+    const procedure = await createBotProcedureResolver({ agents, db, recipes: catalog,
+      customRecipes: createChatAgentRecipeResolver({ skillsRoot: home, services: [{ id: "slack", name: "Slack" }] }) }).resolve(OWNER, saved);
+    expect(procedure).toMatchObject({ ...WRITING, output: "Three bullets." });
+    expect(procedure.integrations).toContainEqual({ service: "slack", required: false, effects: ["read"] });
+    expect(procedure.instructions).toContain(configuration.instructions);
+    expect(procedure.capabilities).toEqual(expect.arrayContaining(catalog.resolve(WRITING).capabilities));
+    await expect(service.instantiate(OWNER, input)).resolves.toMatchObject({ chatId: created.chatId, operation: "replayed" });
+    await expect(service.instantiate(OWNER, request({ configuration: { ...configuration, instructions: "Another draft" } })))
+      .rejects.toMatchObject({ code: "conflict" });
+    expect(await agents.count(scope)).toBe(1);
+  });
+
+  it("updates supplemental recipe intent only at Save and keeps stricter native effects when reopened", async () => {
+    const recipes = createBotRecipeCatalog();
+    const ref = { recipeId: "jev-inbox-triage", version: "2026-10-06.1" };
+    const created = await setup().instantiate(OWNER, request({ recipe: ref }));
+    const customRecipes = createChatAgentRecipeResolver({ skillsRoot: home,
+      services: [{ id: "gmail", name: "Gmail" }, { id: "slack", name: "Slack" }] });
+    const app = createChatAgentRoutes({ agents, repository: chats, botRecipes: recipes, recipes: customRecipes,
+      context: new ChatAgentContext({ agents, repository: chats, recipes: customRecipes, enabled: () => true }),
+      enabled: () => true, getPrincipal: () => ({ userId: OWNER, source: "jwt" }), catalog: { getCatalog: vi.fn() },
+    });
+    const path = "/api/chat-agents/" + created.agent.id;
+    const save = (body: unknown) => app.request(path, { method: "PATCH", body: JSON.stringify(body), headers: { "content-type": "application/json" } });
+    const recipe = { skills: [], integrations: [{ service: "gmail" }, { service: "slack" }], output: "Short report." };
+    expect((await save({ baseRevision: 1, recipe, instructions: "Write in English." })).status).toBe(200);
+    expect((await save({ baseRevision: 1, instructions: "Stale edit" })).status).toBe(409);
+    const saved = (await agents.get(scope, created.agent.id))!;
+    expect(saved).toMatchObject({ revision: 2, recipeRef: ref, recipe, instructions: "Write in English." });
+    const resolver = createBotProcedureResolver({ db, agents, recipes, customRecipes });
+    expect((await resolver.resolve(OWNER, saved)).integrations).toEqual([
+      ...recipes.resolve(ref).integrations, { service: "slack", effects: ["read"], required: false },
+    ]);
+    expect((await save({ baseRevision: 2, recipe: null })).status).toBe(200);
+    const removed = (await agents.get(scope, saved.id))!;
+    expect(removed.recipe).toBeUndefined();
+    expect((await resolver.resolve(OWNER, removed)).integrations).toEqual(recipes.resolve(ref).integrations);
+    const oversized = await save({ baseRevision: removed.revision, instructions: "学".repeat(7200) });
+    expect(oversized.status).toBe(400);
+    expect((await agents.get(scope, saved.id))?.revision).toBe(removed.revision);
+    const prompt = { botName: removed.name, instructions: "", recipe: recipes.resolve(ref), now: new Date(clock) };
+    const withoutReservation = estimatePromptTokens(buildBotSystemPrompt(prompt));
+    const almostFull = "学".repeat(BOT_SYSTEM_PROMPT_TOKEN_BUDGET - withoutReservation - 1);
+    expect(() => buildBotSystemPrompt({ ...prompt, instructions: almostFull, reservedSuffix: ROUTINE_CHAT_CONTEXT_RESERVATION })).toThrow();
+    expect((await save({ baseRevision: removed.revision, instructions: almostFull })).status).toBe(400);
+    expect((await agents.get(scope, saved.id))?.revision).toBe(removed.revision);
+  });
+
+  it("rejects a legacy binding skill on a native setup before reserving any creation", async () => {
+    await expect(setup().instantiate(OWNER, request({ configuration: { description: "", instructions: "Test",
+      recipe: { skills: ["matrix-jev-email-triage"], integrations: [], output: "Summary" } } })))
+      .rejects.toMatchObject({ code: "invalid_request", reason: "unsupported_skill" });
+    expect(await operation()).toBeUndefined();
+  });
+
+  it("rejects a removed Skill before reserving a named recipe creation", async () => {
+    await expect(setup().instantiate(OWNER, request({ configuration: { description: "", instructions: "Prepare a report",
+      recipe: { skills: ["removed-recipe-skill"], integrations: [], output: "Summary" } } })))
+      .rejects.toMatchObject({ code: "invalid_request", reason: "unsupported_skill" });
+    expect(await operation()).toBeUndefined();
+  });
+
+  it("includes the owner's current SOUL when qualifying a new named recipe", async () => {
+    const recipes = createBotRecipeCatalog();
+    const ref = { recipeId: "matrix-bot", version: "2026-10-10.1" };
+    const ownerSoul = "学".repeat(400);
+    await mkdir(join(home, "system"), { recursive: true });
+    await writeFile(join(home, "system/soul.md"), ownerSoul);
+    const prompt = { botName: "Planner", instructions: "", recipe: recipes.resolve(ref), now: new Date(clock),
+      reservedSuffix: ROUTINE_CHAT_CONTEXT_RESERVATION };
+    const overhead = estimatePromptTokens(buildBotSystemPrompt(prompt) + prompt.reservedSuffix);
+    const instructions = "学".repeat(BOT_SYSTEM_PROMPT_TOKEN_BUDGET - overhead - 1);
+    expect(() => buildBotSystemPrompt({ ...prompt, instructions, ownerSoul })).toThrow();
+
+    await expect(setup({ personality: { homePath: home, runtimeOwnerId: OWNER } }).instantiate(OWNER, request({ recipe: ref,
+      name: prompt.botName, configuration: { description: "", instructions } })))
+      .rejects.toMatchObject({ code: "invalid_request", reason: "prompt_too_large" });
+    expect(await operation()).toBeUndefined();
+  });
+
+  it.each([undefined, "Planner"])("qualifies Matrix Bot creation without configuration for the name %s", async (name) => {
+    await mkdir(join(home, "system"), { recursive: true });
+    await writeFile(join(home, "system/soul.md"), "é".repeat(8192));
+    const recipe = { recipeId: "matrix-bot", version: "2026-10-10.1" };
+    await expect(setup({ personality: { homePath: home, runtimeOwnerId: OWNER } }).instantiate(OWNER, request({ recipe, name })))
+      .rejects.toMatchObject({ code: "invalid_request", reason: "prompt_too_large" });
+    expect(await operation()).toBeUndefined();
+  });
+
+  it("rejects a name-only edit when the delegated mailbox uses the remaining private prompt budget", async () => {
+    const recipes = createBotRecipeCatalog();
+    const base = recipes.resolve(WRITING);
+    const mailbox = { revision: 3, binding: { key: "a".repeat(32), service: "gmail" as const,
+      address: "planner@example.test", send: false } };
+    const mailboxInstructions = "\nYour delegated mailbox is planner@example.test. Use integration.call with service gmail, connectionId employee_mailbox_3, action list_messages and empty params to read it. This mailbox is read-only.";
+    const prompt = { botName: "Planner", instructions: mailboxInstructions, recipe: base, now: new Date(clock),
+      reservedSuffix: ROUTINE_CHAT_CONTEXT_RESERVATION };
+    const overhead = estimatePromptTokens(buildBotSystemPrompt(prompt) + prompt.reservedSuffix);
+    const instructions = "学".repeat(BOT_SYSTEM_PROMPT_TOKEN_BUDGET - overhead);
+    const created = await setup({ recipes }).instantiate(OWNER, request({ name: prompt.botName,
+      configuration: { description: "", instructions } }));
+    const currentMailbox = vi.fn(async () => mailbox);
+    const app = createChatAgentRoutes({ agents, repository: chats, botRecipes: recipes,
+      context: new ChatAgentContext({ agents, repository: chats, enabled: () => true }),
+      enabled: () => true, getPrincipal: () => ({ userId: OWNER, source: "jwt" }), catalog: { getCatalog: vi.fn() },
+      mailboxes: { current: currentMailbox },
+    });
+    const nextName = "学".repeat(32);
+    expect(() => buildBotSystemPrompt({ ...prompt, botName: nextName, instructions })).not.toThrow();
+    expect(() => buildBotSystemPrompt({ ...prompt, botName: nextName, instructions: instructions + mailboxInstructions })).toThrow();
+    const save = () => app.request(`/api/chat-agents/${created.agent.id}`, { method: "PATCH",
+      body: JSON.stringify({ baseRevision: 1, name: nextName }), headers: { "content-type": "application/json" } });
+    expect((await save()).status).toBe(400);
+    expect((await agents.get(scope, created.agent.id))?.revision).toBe(1);
+    currentMailbox.mockRejectedValueOnce(new Error("Mailboxes unavailable"));
+    expect((await save()).status).toBe(200);
+    expect((await agents.get(scope, created.agent.id))?.name).toBe(nextName);
   });
 
   it("reads a creation request's reserved bot, payload and whether it finished", async () => {

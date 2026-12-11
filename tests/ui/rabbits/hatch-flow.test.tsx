@@ -54,6 +54,70 @@ async function open(server = draftServer(), onHatched = vi.fn()) {
 }
 
 describe("HatchFlow (R.3–R.5c)", () => {
+  it("opens the pinned draft by ID and saves against the returned revision", async () => {
+    const server = draftServer();
+    server.otherWindow({ purpose: "Imported purpose" });
+    const { draftId, revision } = server.current();
+    render(<HatchFlow client={server.client} draftId={draftId} onCancel={vi.fn()} onHatched={vi.fn()} />);
+    const purpose = await screen.findByDisplayValue("Imported purpose");
+    expect(server.client.drafts.get).toHaveBeenCalledWith(draftId, expect.any(AbortSignal));
+    expect(server.client.drafts.list).not.toHaveBeenCalled();
+    expect(server.client.drafts.create).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Start over" })).toBeNull();
+    fireEvent.change(purpose, { target: { value: "Review imported purpose" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(HATCH_AUTOSAVE_MS + 10); });
+    expect(server.client.drafts.update).toHaveBeenCalledWith(draftId, {
+      baseRevision: revision, payload: { purpose: "Review imported purpose" },
+    });
+  });
+
+  it("keeps a pinned Hatch unavailable after a mismatched reply and retries only its ID", async () => {
+    const server = draftServer();
+    const draftId = "hdr_fedcba9876543210";
+    render(<HatchFlow client={server.client} draftId={draftId} onCancel={vi.fn()} onHatched={vi.fn()} />);
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await act(async () => { await Promise.resolve(); });
+    expect(server.client.drafts.get).toHaveBeenCalledTimes(2);
+    expect(server.client.drafts.get).toHaveBeenLastCalledWith(draftId, expect.any(AbortSignal));
+    expect(server.client.drafts.create).not.toHaveBeenCalled();
+    expect(server.client.drafts.list).not.toHaveBeenCalled();
+    expect(server.client.drafts.update).not.toHaveBeenCalled();
+  });
+
+  it("does not adopt a different draft returned by a pinned autosave", async () => {
+    const server = draftServer();
+    const { draftId } = server.current();
+    server.client.drafts.update.mockResolvedValueOnce({ ...server.current(), draftId: "hdr_fedcba9876543210" });
+    render(<HatchFlow client={server.client} draftId={draftId} onCancel={vi.fn()} onHatched={vi.fn()} />);
+    const purpose = await screen.findByLabelText("What is your rabbit for?");
+    await act(async () => { await Promise.resolve(); });
+    fireEvent.change(purpose, { target: { value: "Only this draft" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(HATCH_AUTOSAVE_MS + 10); });
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect((purpose as HTMLTextAreaElement).disabled || purpose.closest("fieldset")?.disabled).toBe(true);
+    expect(server.client.drafts.update.mock.calls.map(([id]) => id)).toEqual([draftId]);
+  });
+
+  it("closes the pinned view on a binding change before it can adopt a delayed old reply", async () => {
+    const original = draftServer();
+    const replacement = draftServer();
+    const { draftId } = original.current();
+    const lateRead = Promise.withResolvers<HatchDraft>();
+    vi.mocked(original.client.drafts.get).mockReturnValue(lateRead.promise);
+    const view = render(<HatchFlow client={original.client} draftId={draftId} onCancel={vi.fn()} onHatched={vi.fn()} />);
+    await act(async () => { await Promise.resolve(); });
+    const signal = vi.mocked(original.client.drafts.get).mock.calls[0]?.[1];
+    expect(signal?.aborted).toBe(false);
+    view.rerender(<HatchFlow client={replacement.client} draftId={draftId} onCancel={vi.fn()} onHatched={vi.fn()} />);
+    await act(async () => { lateRead.resolve(original.current()); });
+    expect(signal?.aborted).toBe(true);
+    expect(screen.getByText("Open this draft on the computer where it was loaded.")).toBeTruthy();
+    expect(replacement.client.drafts.get).not.toHaveBeenCalled();
+    expect(replacement.client.drafts.create).not.toHaveBeenCalled();
+    expect(replacement.client.drafts.update).not.toHaveBeenCalled();
+  });
+
   it("updates the preview in the same render and keeps input across Back and Next", async () => {
     await open();
     fireEvent.change(screen.getByLabelText("What is your rabbit for?"), { target: { value: "Keep CI green" } });
@@ -314,6 +378,44 @@ describe("HatchFlow (R.3–R.5c)", () => {
     expect(server.client.drafts.hatch).toHaveBeenLastCalledWith(server.current().draftId,
       expect.objectContaining({ baseRevision: server.current().revision, confirmSettings: true }));
     expect(server.current().payload.autonomy).toBe("full");
+  });
+
+  it("closes the pinned editor when Hatch conflicts with a completed draft", async () => {
+    const server = draftServer();
+    const { draftId } = server.current();
+    render(<HatchFlow client={server.client} draftId={draftId} onCancel={vi.fn()} onHatched={vi.fn()} />);
+    const purpose = await screen.findByLabelText("What is your rabbit for?");
+    fireEvent.change(purpose, { target: { value: "Keep CI green" } });
+    for (let step = 0; step < 4; step += 1) fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    server.client.drafts.hatch.mockImplementationOnce(async () => {
+      vi.mocked(server.client.drafts.get).mockResolvedValueOnce(HatchDraftSchema.parse({ ...server.current(),
+        hatchedRabbitId: "bot_0123456789abcdef", hatchRequestId: "req_hatch_other_window" }));
+      throw new RabbitsClientError("conflict");
+    });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Hatch" })); });
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Finish hatching" })).toBeNull();
+    expect(server.client.drafts.create).not.toHaveBeenCalled();
+  });
+
+  it("uses the pinned draft's completed receipt after a lost response from its own Hatch", async () => {
+    reducedMotion = true;
+    const server = draftServer();
+    const { draftId } = server.current();
+    const onHatched = vi.fn();
+    render(<HatchFlow client={server.client} draftId={draftId} onCancel={vi.fn()} onHatched={onHatched} />);
+    const purpose = await screen.findByLabelText("What is your rabbit for?");
+    fireEvent.change(purpose, { target: { value: "Keep CI green" } });
+    for (let step = 0; step < 4; step += 1) fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    server.client.drafts.hatch.mockImplementationOnce(async (_id: string, input: { clientRequestId: string }) => {
+      vi.mocked(server.client.drafts.get).mockResolvedValueOnce(HatchDraftSchema.parse({ ...server.current(),
+        hatchedRabbitId: "bot_0123456789abcdef", hatchRequestId: input.clientRequestId }));
+      throw new RabbitsClientError("unavailable");
+    });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Hatch" })); });
+    await act(async () => { await vi.runOnlyPendingTimersAsync(); });
+    expect(onHatched).toHaveBeenCalledWith({ rabbitId: "bot_0123456789abcdef", draftId, operation: "replayed" });
+    expect(server.client.drafts.hatch).toHaveBeenCalledOnce();
   });
 
   it("wobbles the egg while a slow Hatch is in flight, then lands it when the rabbit exists (Codex r5 P2, FR-11)", async () => {

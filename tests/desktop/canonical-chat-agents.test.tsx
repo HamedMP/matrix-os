@@ -17,7 +17,7 @@ import { ChatAgentsContent } from "../../packages/ui/src/chat-agents/ChatAgentsC
 import { ChatAgentsEntry as AgentsLauncher } from "../../packages/ui/src/chat-agents/ChatAgentsEntry";
 import { seedNewChatDraft } from "@desktop/renderer/src/features/chat/use-chat-composer-drafts";
 import { useRetainedComposerDrafts } from "@desktop/renderer/src/features/chat/retained-composer-drafts";
-import { createCanonicalChatFixture } from "../contracts/fixtures/canonical-chat";
+import { createCanonicalChatFixture, savedBotSettingsDetail } from "../contracts/fixtures/canonical-chat";
 const agent = { kind: "agent" as const, id: "bot_meeting01", label: "Meeting helper" };
 const contextChat = { kind: "chat" as const, id: "chat_notes", label: "Meeting notes" };
 beforeEach(() => {
@@ -28,6 +28,25 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 beforeEach(mockSharedComposerPopoverLayout);
+
+it("offers the owner's saved settings proposal in the Electron Chat transcript", async () => {
+  const client = createCanonicalChatWorkspaceClient();
+  const detail = savedBotSettingsDetail(saved.id);
+  const botClient = createBotClient(async (path, method) => {
+    if (method === "GET" && path === `/api/chats/${detail.record.chat.id}/bot`) return { agentId: saved.id };
+    if (path.endsWith("/interactions") || path.endsWith("/tasks")) return { items: [] };
+    throw new Error(`Unexpected fixture request: ${method} ${path}`);
+  });
+  const agents = { ...clientFixture(), bots: botClient, setupChat: { detail: vi.fn(async () => detail) } } as unknown as ChatAgentClient;
+  vi.mocked(agents.list).mockResolvedValue({ enabled: true, agents: [saved] });
+  client.agents = agents;
+  vi.mocked(client.list).mockResolvedValue({ items: [detail.record] });
+  vi.mocked(client.getDetail).mockResolvedValue(detail);
+  render(<CanonicalChatWorkspace client={client} active catalog={providerCatalog} initialChatId={detail.record.chat.id} />);
+  expect(await screen.findByRole("button", { name: "Save changes" })).toBeTruthy();
+  expect(screen.getByText("Review only the changed files.")).toBeTruthy();
+  expect(agents.update).not.toHaveBeenCalled();
+});
 it("keeps a rail Agent's identity on a new draft and clears it for a later ordinary draft", async () => {
   const client = createCanonicalChatWorkspaceClient();
   vi.mocked(client.list).mockResolvedValue({ items: [] });

@@ -1,7 +1,7 @@
 import { useCallback, useId, useState, type KeyboardEvent } from "react";
 import { DEFAULT_RABBIT_SLIDERS, HATCH_STEPS, compileRabbitInstructions, type HatchCommitResponse, type HatchDraftPayload, type HatchStep } from "@matrix-os/contracts/rabbits";
 import type { RabbitsClient } from "../rabbits-client.js";
-import { useHatchDraft } from "../use-hatch-draft.js";
+import { useHatchDraft, type HatchDraftSource } from "../use-hatch-draft.js";
 import { EggAnimation } from "./EggAnimation.js";
 import { prefersReducedMotion } from "./motion.js";
 import { LivePreviewCard } from "./LivePreviewCard.js";
@@ -59,7 +59,7 @@ function AdvancedPanel({ payload }: { payload: HatchDraftPayload }) {
 
 /** The resumed-draft notices: a claimed draft can only be finished; an unfinished one can be started over. */
 function DraftNotice({ claimed, resumed, hatching, onFinish, onStartOver }: {
-  claimed: boolean; resumed: boolean; hatching: boolean; onFinish: () => void; onStartOver: () => void;
+  claimed: boolean; resumed: boolean; hatching: boolean; onFinish: () => void; onStartOver?: () => void;
 }) {
   if (claimed) {
     return (
@@ -72,20 +72,36 @@ function DraftNotice({ claimed, resumed, hatching, onFinish, onStartOver }: {
   if (!resumed) return null;
   return (
     <p className="matrix-hatch-resumed" role="status">
-      Picked up your unfinished rabbit. <button type="button" className="matrix-rabbit-back" onClick={onStartOver} disabled={hatching}>Start over</button>
+      Picked up your unfinished rabbit. {onStartOver ? <button type="button" className="matrix-rabbit-back" onClick={onStartOver} disabled={hatching}>Start over</button> : null}
     </p>
   );
 }
 
-/** R.3–R.5c Hatch: five steps, a live preview, Advanced collapsed, then the hatch moment. */
-export function HatchFlow({ client, onHatched, onCancel, templateId }: {
+type HatchFlowProps = HatchDraftSource & {
   client: RabbitsClient;
-  /** Start from a server-owned template (34.1). */
-  templateId?: string;
   onHatched: (result: HatchCommitResponse) => void;
   onCancel: () => void;
-}) {
-  const hatch = useHatchDraft(client, templateId ? { templateId } : {});
+};
+
+/** R.3–R.5c Hatch: create from a template or open an authenticated draft from the same computer. */
+export function HatchFlow(props: HatchFlowProps) {
+  if (props.draftId === undefined) return <HatchEditor {...props} />;
+  return <PinnedHatchFlow key={props.draftId} {...props} />;
+}
+
+function PinnedHatchFlow(props: HatchFlowProps) {
+  // Keep the first authenticated binding for this draft. A new client must open its own flow.
+  const [boundClient] = useState(() => props.client);
+  if (props.client !== boundClient) return <div className="matrix-rabbits-stale" role="status">
+    Open this draft on the computer where it was loaded.
+    <button type="button" className="matrix-rabbit-back" onClick={props.onCancel}>Close</button>
+  </div>;
+  return <HatchEditor {...props} />;
+}
+
+function HatchEditor(props: HatchFlowProps) {
+  const { client, onHatched, onCancel, draftId } = props;
+  const hatch = useHatchDraft(client, props);
   const [egg, setEgg] = useState<HatchCommitResponse | null>(null);
   const index = HATCH_STEPS.indexOf(hatch.step);
   const workBlocksNext = hatch.step === "environment" && hatch.work.invalid;
@@ -121,7 +137,7 @@ export function HatchFlow({ client, onHatched, onCancel, templateId }: {
       <div className="matrix-hatch-body">
         <div className="matrix-hatch-main">
           <DraftNotice claimed={hatch.claimed} resumed={hatch.resumed} hatching={hatch.hatching}
-            onFinish={() => void commit()} onStartOver={() => void hatch.startOver()} />
+            onFinish={() => void commit()} onStartOver={draftId === undefined ? () => void hatch.startOver() : undefined} />
           <fieldset className="matrix-hatch-fields" disabled={!hatch.ready || hatch.hatching || hatch.claimed || hatch.hasConflict}>
             <StepBody hatch={hatch} />
           </fieldset>

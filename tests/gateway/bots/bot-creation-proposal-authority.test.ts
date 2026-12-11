@@ -21,13 +21,12 @@ it("accepts text-only proposals for an exact Bot identity from the direct Bot ad
   expect(() => assertBotDraftProposalAuthority(run, change)).toThrow();
 });
 
-it("keeps a standing Slack review policy outside Agent creation authority", () => {
+it("declines standing Slack review policies in this Chat setup carry", () => {
   const patch = { slackReviewPolicy: "Review requests in the linked channel, using the thread to find the PR." };
   expect(() => assertBotDraftProposalAuthority({ driverKind: "matrix_bot" },
-    { ...event, sessionId: "bot_reviewer01", baseDraftRevision: 1, patch })).not.toThrow();
+    { ...event, sessionId: "bot_reviewer01", baseDraftRevision: 1, patch })).toThrow();
   expect(() => assertBotDraftProposalAuthority(run, { ...event, patch })).toThrow();
 });
-
 
 it("accepts connection navigation only for the matching owner setup reply without arbitrary addresses", () => {
   const { patch: _unused, ...identity } = event;

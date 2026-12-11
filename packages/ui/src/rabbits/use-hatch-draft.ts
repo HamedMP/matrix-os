@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { HatchCommitResponse, HatchDraft, HatchDraftPayload, HatchStep } from "@matrix-os/contracts/rabbits";
+import { HatchDraftIdSchema, type HatchCommitResponse, type HatchDraft, type HatchDraftPayload, type HatchStep } from "@matrix-os/contracts/rabbits";
 import { randomUUID } from "../random-uuid.js";
 import { RabbitsClientError, type RabbitsClient } from "./rabbits-client.js";
 import { DEFAULT_HATCH_LOOK } from "./hatch/careers.js";
@@ -7,6 +7,11 @@ import { useRabbitWorkFields } from "./use-rabbit-work-fields.js";
 import { hatchSettings, rebaseDraftEdits } from "./hatch-draft-edits.js";
 
 export const HATCH_AUTOSAVE_MS = 400;
+export type HatchDraftSource = { draftId: string; templateId?: never } | { templateId?: string; draftId?: never };
+
+function assertPinnedDraft(draft: HatchDraft, draftId?: string): void {
+  if (draftId !== undefined && (draft.draftId !== draftId || draft.hatchedRabbitId !== null)) throw new RabbitsClientError("not_found");
+}
 
 /**
  * Hatch input that failed to save after its flow closed (a save in flight at close, or the close-time flush).
@@ -53,8 +58,7 @@ function takeUnsavedDraft(client: RabbitsClient, draftId: string): DraftEdits | 
  * updates in the same render), then autosaves after 400 ms against the
  * draft's revision. Saves run one at a time; back and forward never lose input.
  */
-export function useHatchDraft(client: RabbitsClient, options: { templateId?: string } = {}) {
-  const templateId = options.templateId;
+export function useHatchDraft(client: RabbitsClient, { templateId, draftId }: HatchDraftSource = {}) {
   const [draft, setDraft] = useState<HatchDraft | null>(null);
   const [payload, setPayload] = useState<HatchDraftPayload>({});
   const [step, setStep] = useState<HatchStep>("purpose");
@@ -103,6 +107,7 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
 
   useEffect(() => {
     let cancelled = false;
+    const request = new AbortController();
     const create = () => client.drafts.create(templateId
       ? { clientRequestId: `${createRequestId}_${attempt}`, source: "template", templateId }
       : { clientRequestId: `${createRequestId}_${attempt}`, source: "blank" });
@@ -110,8 +115,17 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
     // hatch holds) instead of using up another slot. Start over (attempt > 0) always starts fresh.
     const start = async () => {
       const closing = closingDraftsByClient.get(client);
-      if (closing?.size) await Promise.allSettled([...closing.values()]);
+      const pending = draftId !== undefined ? closing?.get(draftId) : undefined;
+      if (pending) await Promise.allSettled([pending]);
+      else if (draftId === undefined && closing?.size) await Promise.allSettled([...closing.values()]);
       if (cancelled) return;
+      if (draftId !== undefined) {
+        const existing = await client.drafts.get(HatchDraftIdSchema.parse(draftId), request.signal);
+        if (cancelled) return;
+        assertPinnedDraft(existing, draftId);
+        adopt(existing, true);
+        return;
+      }
       if (attempt === 0) {
         const drafts = await client.drafts.list(undefined, templateId ? { templateId } : undefined);
         if (cancelled) return;
@@ -123,6 +137,12 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
       if (!cancelled) adopt(created, false);
     };
     start().catch(async (failure: unknown) => {
+      if (cancelled) return;
+      if (draftId !== undefined) {
+        console.warn("[rabbits] pinned draft read failed", failure instanceof RabbitsClientError ? failure.code : "UnknownError");
+        setError("This Hatch draft couldn't be opened. Try again.");
+        return;
+      }
       if (failure instanceof RabbitsClientError && failure.code === "capacity") {
         // The cap spans all sources. Let the owner choose before opening a different workflow's draft.
         try {
@@ -141,8 +161,8 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
       }
       if (!cancelled) setError("Hatch couldn't start. Try again.");
     });
-    return () => { cancelled = true; };
-  }, [client, templateId, createRequestId, attempt, startTry, adopt]);
+    return () => { cancelled = true; request.abort(); };
+  }, [client, templateId, draftId, createRequestId, attempt, startTry, adopt]);
 
   /** After a failed start: tries the same start again (no draft is discarded). */
   const retryStart = useCallback(() => { setError(null); setStartTry((value) => value + 1); }, []);
@@ -159,6 +179,7 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
 
   /** Discards this flow's own draft and starts fresh, after any save in flight. Never touches other drafts. */
   const startOver = useCallback(async () => {
+    if (draftId !== undefined) return;
     const reset = (chain.current ?? Promise.resolve()).then(async () => {
       try {
         const target = latest.current;
@@ -182,11 +203,22 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
     });
     chain.current = reset;
     await reset;
-  }, [client, resetWork]);
+  }, [client, draftId, resetWork]);
+
+  const closeUnavailablePin = useCallback((failure: unknown, current: HatchDraft): boolean => {
+    if (draftId === undefined || latest.current?.draftId !== current.draftId || !(failure instanceof RabbitsClientError)
+      || !["not_found", "invalid_request"].includes(failure.code)) return false;
+    keepUnsavedDraft(client, { base: current, changes: dirty.current });
+    dirty.current = {};
+    latest.current = null;
+    setDraft(null);
+    setError("This Hatch draft couldn't be reopened. Try again.");
+    return true;
+  }, [client, draftId]);
 
   const saveNow = useCallback(async (nextStep?: HatchStep, afterConflict = false): Promise<HatchDraft | null> => {
     const current = latest.current;
-    if (!current || conflict.current) return null;
+    if (!current || conflict.current || draftId !== undefined && current.draftId !== draftId) return null;
     const changes = dirty.current;
     if (Object.keys(changes).length === 0 && (!nextStep || nextStep === current.step)) return current;
     dirty.current = {};
@@ -195,17 +227,20 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
         ...(Object.keys(changes).length ? { payload: changes } : {}) });
       // A reply for a draft that Start over replaced is ignored.
       if (latest.current?.draftId !== current.draftId) return null;
+      assertPinnedDraft(saved, draftId);
       latest.current = saved;
       setDraft(saved);
       return saved;
     } catch (failure: unknown) {
       // Keep the unsaved input: merge it back so the next save retries it.
       dirty.current = { ...changes, ...dirty.current };
+      if (closeUnavailablePin(failure, current)) return null;
       if (failure instanceof RabbitsClientError && failure.code === "conflict" && !afterConflict) {
         // Another window saved this draft: take its newest version, keep this window's unsaved edits on top, retry once.
         try {
           const fresh = await client.drafts.get(current.draftId);
           if (latest.current?.draftId !== current.draftId) return null;
+          assertPinnedDraft(fresh, draftId);
           latest.current = fresh;
           setDraft(fresh);
           const edits = { base: current, changes: dirty.current };
@@ -216,6 +251,7 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
           setError("This draft changed in another window. Your latest edits are kept on top.");
           return saveNow(nextStep, true);
         } catch (reload: unknown) {
+          if (closeUnavailablePin(reload, current)) return null;
           console.warn("[rabbits] draft reload failed", reload instanceof RabbitsClientError ? reload.code : "UnknownError");
         }
       }
@@ -229,7 +265,7 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
       setError("Your input is kept here, but it didn't save yet.");
       return null;
     }
-  }, [client, rebase]);
+  }, [client, closeUnavailablePin, draftId, rebase]);
 
   /** Saves queue behind each other, so autosave and step changes never race on a revision. */
   const save = useCallback((nextStep?: HatchStep): Promise<HatchDraft | null> => {
@@ -284,11 +320,16 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
     if (hatchingRef.current || conflict.current || (invalidWork && !latest.current?.hatchRequestId)) return null;
     hatchingRef.current = true;
     setHatching(true);
+    let submittedRequestId: string | undefined;
     // The commit joins the save queue, so no save can move the revision under it.
     const commit = (chain.current ?? Promise.resolve()).then(async () => {
       // An interrupted hatch holds the draft (claimed): finish it as it is, with its stored revision and request.
       const held = latest.current;
-      if (held?.hatchRequestId) return client.drafts.hatch(held.draftId, { baseRevision: held.revision, clientRequestId: held.hatchRequestId });
+      if (!held || draftId !== undefined && held.draftId !== draftId) return null;
+      if (held.hatchRequestId) {
+        submittedRequestId = held.hatchRequestId;
+        return client.drafts.hatch(held.draftId, { baseRevision: held.revision, clientRequestId: submittedRequestId });
+      }
       // The preview shows the default look until one is chosen; hatch that same look.
       if (!latest.current?.payload.look && !dirty.current.look) dirty.current = { ...dirty.current, look: DEFAULT_HATCH_LOOK };
       const saved = await saveNow("hatch");
@@ -297,7 +338,8 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
         setError("These settings changed in another window. Review them before hatching.");
         return null;
       }
-      return client.drafts.hatch(saved.draftId, { baseRevision: saved.revision, clientRequestId: hatchRequestId, confirmSettings: true });
+      submittedRequestId = hatchRequestId;
+      return client.drafts.hatch(saved.draftId, { baseRevision: saved.revision, clientRequestId: submittedRequestId, confirmSettings: true });
     });
     // Later saves wait for the commit to settle; its failure is reported by the catch below, not by the queue.
     chain.current = commit.then(() => undefined, (failure: unknown) => {
@@ -318,6 +360,12 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
       if (current) {
         try {
           const fresh = await client.drafts.get(current.draftId);
+          if (latest.current?.draftId !== current.draftId) return null;
+          if (draftId === fresh.draftId && fresh.hatchedRabbitId && submittedRequestId && fresh.hatchRequestId === submittedRequestId) {
+            setError(null);
+            return { rabbitId: fresh.hatchedRabbitId, draftId: fresh.draftId, operation: "replayed" };
+          }
+          assertPinnedDraft(fresh, draftId);
           if (latest.current?.draftId === fresh.draftId) {
             latest.current = fresh;
             setDraft(fresh);
@@ -326,6 +374,7 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
             setPayload({ ...fresh.payload, ...dirty.current });
           }
         } catch (reload: unknown) {
+          if (closeUnavailablePin(reload, current)) return null;
           console.warn("[rabbits] draft reload failed", reload instanceof RabbitsClientError ? reload.code : "UnknownError");
         }
       }
@@ -334,7 +383,7 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
       hatchingRef.current = false;
       setHatching(false);
     }
-  }, [client, saveNow, hatchRequestId, invalidWork, payload]);
+  }, [client, closeUnavailablePin, draftId, saveNow, hatchRequestId, invalidWork, payload]);
 
   // An interrupted hatch holds this draft: fields lock and the only action is to finish (or Start over later).
   const claimed = Boolean(draft?.hatchRequestId);

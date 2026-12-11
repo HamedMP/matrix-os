@@ -81,6 +81,7 @@ export interface ChatState {
   busy: boolean;
   /** Cancellable run from the selected canonical Chat detail, separate from admission/loading. */
   activeRunId?: string;
+  botSetupReview?: import("@matrix-os/ui").BotSetupReview;
   /** Name of the currently-running tool, or null when the agent is just
       generating text. */
   currentTool: string | null;

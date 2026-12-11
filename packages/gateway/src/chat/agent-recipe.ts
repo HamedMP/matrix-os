@@ -20,7 +20,7 @@ export interface ChatAgentRecipeResolver {
 }
 
 export class ChatAgentRecipeResolverError extends Error {
-  constructor(readonly code: "recipe_unavailable") {
+  constructor(readonly code: "recipe_unavailable" | "skill_missing") {
     super(code);
     this.name = "ChatAgentRecipeResolverError";
   }
@@ -97,7 +97,7 @@ export function createChatAgentRecipeResolver(options: {
         const installed = recipe.skills.length ? await discoverRecipeSkills(options) : [];
         const skills = recipe.skills.map((id) => {
           const skill = installed.find((entry) => entry.id === id);
-          if (!skill) throw new ChatAgentRecipeResolverError("recipe_unavailable");
+          if (!skill) throw new ChatAgentRecipeResolverError("skill_missing");
           return { id, name: skill.name, instructions: skill.instructions, sha256: skill.sha256, sourceFile: skill.sourceFile };
         });
         return ResolvedChatAgentRecipeSchema.parse({ skills, integrations: recipe.integrations, output: recipe.output,

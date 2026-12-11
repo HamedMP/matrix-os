@@ -7,7 +7,7 @@ import { prepareSteerableBotInputs, type SteerableBotInputs } from "./steerable-
 import { deliverAcknowledgedSteer } from "../chat/steering-delivery.js";
 import { sql } from "kysely";
 import { isolatedChatModelMatches, isManagedCustomBot, type ChatAgent } from "@matrix-os/contracts";
-import { sameCustomCoordinatorSelection } from "./custom-procedure.js";
+import { resolveRuntimeProcedure, sameCustomCoordinatorSelection } from "./custom-procedure.js";
 import { recipeCoordinatorSelection } from "./coordinator-selection.js";
 import { isRoutineDirectChatId } from "./routine-direct-chat-identity.js";
 /**
@@ -50,9 +50,8 @@ import { createBotTasksRepository, type BotBlockedReason, type BotTask } from ".
 import { BotRouteError, type ResolvedBotRoute } from "./route-resolver.js";
 import { requireGroupBotAuthority, type GroupBotAuthorizer, BOT_RUNTIME_REGISTRY_CAPACITY, isManagedPiBinding, type BotRuntimeRegistry } from "./runtime-registry.js";
 import { readOwnerSoul, OwnerPersonalityError, type OwnerPersonalityConfig } from "./owner-personality.js";
-import { buildBotSystemPrompt, BotSystemPromptError } from "./system-prompt.js";
-import { ROUTINE_OCCURRENCE_CONTEXT_SUFFIX, withApprovedRoutineOccurrence } from "./routine-prompt-context.js";
-import { ROUTINE_CHAT_CONTEXT_RESERVATION } from "./routine-chat-context.js";
+import { buildBotSystemPrompt, BotSystemPromptError, delegatedMailboxInstructions } from "./system-prompt.js";
+import { ROUTINE_CHAT_CONTEXT_RESERVATION, ROUTINE_OCCURRENCE_CONTEXT_SUFFIX, withApprovedRoutineOccurrence } from "./routine-prompt-context.js";
 import { BotSetupStepError, runBotSetupStep } from "./setup-step.js";
 
 /** How long a worker that took the cancel has to end its run before its runtime is stopped. */
@@ -343,16 +342,15 @@ export function createBotTaskOrchestrator(deps: {
     let mailboxInstructions = "";
     try {
       if (isManagedCustomBot(agent) && (!deps.resolveProcedure || !sameCustomCoordinatorSelection(input.selection, agent.selection))) return { status: "failed" };
-      recipe = deps.resolveProcedure ? await setup(() => deps.resolveProcedure!(input.ownerId, agent)) : deps.recipes.resolve(agent.recipeRef);
+      recipe = await setup(async () => resolveRuntimeProcedure(deps, input.ownerId, agent, !group));
       if (!group && !input.backgroundTaskId && deps.mailboxes) {
         const state = await setup(() => deps.mailboxes!.current(input.ownerId, botId).catch((error: unknown) => {
           console.warn("[bots] delegated mailbox unavailable:", error instanceof Error ? error.name : "UnknownError");
           return null;
         }));
         if (state?.binding) {
-          const mailbox = state.binding;
           recipe = { ...recipe, capabilities: [...new Set([...recipe.capabilities, "integration.call" as const])] };
-          mailboxInstructions = `\nYour delegated mailbox is ${mailbox.address}. Use integration.call with service ${mailbox.service}, connectionId employee_mailbox_${state.revision}, action list_messages and empty params to read it.${mailbox.send ? " Use send_employee_mail with to, subject and body for an owner-approved send." : " This mailbox is read-only."}`;
+          mailboxInstructions = delegatedMailboxInstructions(state);
         }
       }
     } catch (error: unknown) {
@@ -499,9 +497,11 @@ export function createBotTaskOrchestrator(deps: {
         }
         ownerSoul = await setup(() => readOwnerSoul(deps.personality!.homePath));
       }
+      const instructions = isManagedCustomBot(agent) || agent.recipe && deps.resolveProcedure
+        ? recipe.instructions : agent.instructions;
       run.spec = BotRunSpecSchema.parse({
         route: resolved.route,
-        systemPrompt: buildBotSystemPrompt({ botName: agent.name, instructions: (isManagedCustomBot(agent) ? recipe.instructions : agent.instructions) + (isolatedModel ? "" : mailboxInstructions), recipe, memory, ownerSoul, reservedSuffix: !group && deps.routineExecution ? input.backgroundTaskId ? ROUTINE_OCCURRENCE_CONTEXT_SUFFIX : deps.routineExecution.describeChatPhase ? ROUTINE_CHAT_CONTEXT_RESERVATION : undefined : undefined, audience: group ? "group" : "personal", now: new Date(now()) }),
+        systemPrompt: buildBotSystemPrompt({ botName: agent.name, instructions: instructions + (isolatedModel ? "" : mailboxInstructions), recipe, memory, ownerSoul, reservedSuffix: !group && deps.routineExecution ? input.backgroundTaskId ? ROUTINE_OCCURRENCE_CONTEXT_SUFFIX : deps.routineExecution.describeChatPhase ? ROUTINE_CHAT_CONTEXT_RESERVATION : undefined : undefined, audience: group ? "group" : "personal", now: new Date(now()) }),
         capabilities,
         limits: isolatedModel ? { maxToolActions: 1, maxInferenceCalls: 1 } : limits,
         turn: { kind: "prompt", text: run.inputs.prompt(input.text), ...(run.inputs.imageCount ? { imageCount: run.inputs.imageCount } : {}) },

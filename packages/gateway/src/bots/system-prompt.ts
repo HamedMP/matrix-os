@@ -6,6 +6,7 @@
  */
 import { ownerPersonalitySection } from "./owner-personality.js";
 import type { BotRecipe } from "./recipe-catalog.js";
+import type { EmployeeMailboxState } from "@matrix-os/contracts/rabbits";
 
 export const BOT_SYSTEM_PROMPT_TOKEN_BUDGET = 7_000;
 
@@ -58,6 +59,13 @@ function integrationLines(recipe: Pick<BotRecipe, "integrations">): string {
   if (recipe.integrations.length === 0) return "- none required; ask before connecting any service";
   return recipe.integrations.map(({ service, effects, required }) =>
     `- ${service}: ${effects.join(", ")}${required ? " (required)" : " (optional; request only when needed)"}`).join("\n");
+}
+
+export function delegatedMailboxInstructions(state: EmployeeMailboxState | null | undefined): string {
+  if (!state?.binding) return "";
+  const mailbox = state.binding;
+  const send = mailbox.send ? " Use send_employee_mail with to, subject and body for an owner-approved send." : " This mailbox is read-only.";
+  return `\nYour delegated mailbox is ${mailbox.address}. Use integration.call with service ${mailbox.service}, connectionId employee_mailbox_${state.revision}, action list_messages and empty params to read it.${send}`;
 }
 
 export function buildBotSystemPrompt(input: {

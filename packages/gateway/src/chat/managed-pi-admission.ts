@@ -12,7 +12,7 @@ import type { BotExecutor } from "../bots/repositories/shared.js";
 import type { ResolvedBotRoute } from "../bots/route-resolver.js";
 import type { ChatExecutionRootResolver } from "./execution-root.js";
 import { resolveManagedPiPlan, resolveManagedPiAnthropic, resolveManagedPiOpenAi, sameManagedPiRoute } from "./managed-pi-route.js";
-import { hasNonPrivateChatScope } from "./private-routine-authority.js";
+import { privateBotSourceChat } from "./private-routine-authority.js";
 import { managedPiWorkspace } from "./managed-pi-workspace.js";
 import { projectSetupWorkspaceFingerprint } from "./project-setup-workspace.js";
 
@@ -28,7 +28,8 @@ export function createManagedPiAdmission(deps: {
   const heartbeats = new Map<string, { stop(): Promise<void> }>(); // at most one per registry binding (capacity 64)
   async function authority(input: { ownerId: string; chatId: string; runId: string }, allowPending = false) {
     const row = await deps.db.selectFrom("chat_runs as run").innerJoin("chats as chat", "chat.id", "run.chat_id")
-      .select(["run.instance_id", "run.selection", "run.execution_root", "run.execution_root_fingerprint", "run.permission_mode", "run.context_snapshot", "chat.project_id"])
+      .innerJoin("chat_turns as turn", join => join.onRef("turn.id", "=", "run.turn_id").onRef("turn.chat_id", "=", "run.chat_id"))
+      .select(["run.instance_id", "run.selection", "run.execution_root", "run.execution_root_fingerprint", "run.permission_mode", "run.context_snapshot", "turn.owner_http_input", "chat.project_id"])
       .where("run.id", "=", input.runId).where("chat.id", "=", input.chatId)
       .where("chat.owner_id", "=", input.ownerId).where("chat.owner_type", "=", "personal")
       .where("chat.collaboration", "is", null).where("chat.lifecycle", "=", "active")
@@ -42,9 +43,9 @@ export function createManagedPiAdmission(deps: {
     const context = contextValue == null ? null : ChatRunContextSchema.safeParse(contextValue);
     if (context && !context.success) throw new BotAdmissionError("not_found");
     const parsedContext = context?.success ? context.data : undefined;
-    if (parsedContext?.botCreation && (row.instance_id !== "matrix_pi_default" || row.project_id || row.execution_root
+    if (parsedContext?.botCreation && (!row.owner_http_input || row.instance_id !== "matrix_pi_default" || row.project_id || row.execution_root
       || parsedContext.projectSetupDraft || parsedContext.agent || parsedContext.chats.length || parsedContext.drives?.length
-      || await hasNonPrivateChatScope(deps.db, { type: "personal", ownerId: input.ownerId }, input.chatId))) throw new BotAdmissionError("not_found");
+      || !await privateBotSourceChat(deps.db, { type: "personal", ownerId: input.ownerId }, input.chatId))) throw new BotAdmissionError("not_found");
     return { ...row, botCreation: parsedContext?.botCreation, setupDraft: context?.success ? context.data.projectSetupDraft : undefined };
 
   }

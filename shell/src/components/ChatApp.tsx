@@ -28,7 +28,7 @@ import type { ChatAgentDraftRequest, ChatCollaborationView, ProjectChatSlashScop
 import { useChatReadState } from "@matrix-os/ui";
 import type { CanonicalSubmitChatInputRequest } from "@matrix-os/contracts";
 
-import { useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback, type ReactNode } from "react";
+import { useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback, useContext, type ReactNode } from "react";
 import { WebChatQueuedTurns } from "./chat/WebChatQueuedTurns";
 import { WebChatProjectPicker } from "./chat/WebChatProjectPicker";
 import { WebChatComposerControls } from "./chat/WebChatComposerControls";
@@ -46,7 +46,7 @@ import { FocusedWebProject } from "./chat/FocusedWebProject";
 import { WebProjectHome } from "./chat/WebProjectHome";
 import { ChatTicketBar } from "./chat/ChatTicketBar";
 import { useProjectHomeView } from "./chat/project-home-view";
-import { readWebProjectAgentContext } from "./chat/WebProjectAgentContext";
+import { readWebProjectAgentContext, WebProjectAgentContextNavigation } from "./chat/WebProjectAgentContext";
 import { toGatewayProjectFileResource, projectChats, useWebProjects, type WebProject } from "./chat/web-projects";
 import { getGatewayUrl } from "@/lib/gateway";
 import { SharedWithMeNav } from "./chat/SharedWithMeNav";
@@ -147,6 +147,7 @@ interface ChatAppProps {
   messages: ChatMessage[];
   sessionId: string | undefined;
   loadedChatId?: string;
+  botSetupReview?: import("@matrix-os/ui").BotSetupReview;
   busy: boolean;
   activeRunId?: string;
   onAbortCurrent?: () => void;
@@ -239,6 +240,7 @@ function ChatAppContent({
   messages,
   sessionId,
   loadedChatId,
+  botSetupReview,
   busy,
   activeRunId,
   onAbortCurrent,
@@ -287,6 +289,8 @@ function ChatAppContent({
   const [projectChatsRevision, setProjectChatsRevision] = useState(0);
   const [boardDetails, setBoardDetails] = useState<{ projectId: string; taskId: string } | null>(null);
   const agentsNavigation = useChatAgentsNavigation();
+  const settingsNavigation = useContext(WebProjectAgentContextNavigation);
+  const setupReview = botSetupReview?.chatId === sessionId ? botSetupReview : undefined;
   useCloseAgentsOnDraftRequest(composerDraftRequest?.id);
   const summaryClient = agentSummaryClient ?? agentClient;
   const [localUnreadOnly, setUnreadOnly] = useState(false);
@@ -823,7 +827,7 @@ function ChatAppContent({
       {!mobile && archivesOpen && archiveClient ? <div className="relative flex min-w-0 flex-1">{windowControls || !sidebarOpen ? <div className="absolute left-3 top-2 z-10 flex items-center">{windowControls}{!sidebarOpen ? sidebarToggle : null}</div> : null}<ArchivedChatsPage key={JSON.stringify([authorityKey, projectGatewayUrl])}
         client={pageClient!} projects={webProjects.projects} onChanged={historyChanged} refreshVersion={projectArchiveVersion} studio={archiveStudio}/></div> : null}
       {/* Main content */}
-      <div hidden={archivesOpen && !mobile} className={archivesOpen && !mobile ? "hidden" : "contents"}><BotModelRecoveryProvider agentId={directBotId} client={agentClient} onSetup={openProviderSettings} onRefreshCatalog={providerState.refresh}><ChatAgentsContent client={agentClient} scopeKey={JSON.stringify([authorityKey, sessionId ?? "draft"])} onOpenBotChat={onSwitchConversation}
+      <div hidden={archivesOpen && !mobile} className={archivesOpen && !mobile ? "hidden" : "contents"}><BotModelRecoveryProvider agentId={directBotId} client={agentClient} onSetup={openProviderSettings} onRefreshCatalog={providerState.refresh}><ChatAgentsContent onOpenResourceSettings={settingsNavigation ? resource => (resource === "skills" ? settingsNavigation.openSkillsSettings : settingsNavigation.openMcpSettings)?.() : undefined} resourceSettingsOpen={settingsNavigation?.mcpSettingsOpen} client={agentClient} scopeKey={JSON.stringify([authorityKey, sessionId ?? "draft"])} onOpenBotChat={onSwitchConversation}
         providerCatalog={agentProviderCatalog} headerLeading={<>{windowControls}{sidebarToggle}</>}>
       <main ref={setBotDetailsContainer} className="matrix-bot-chat-layout @container/bot-chat relative flex flex-1 flex-col min-w-0" style={{ display: archivesOpen && !mobile ? "none" : undefined }}>
         {/* Top bar; a Studio host shows it in its own subheader instead. */}
@@ -838,6 +842,8 @@ function ChatAppContent({
         ) : <>
         {projectSetup.header}
         <BotChatPanel key={JSON.stringify([authorityKey, sessionId])} chatId={sessionId} client={agentClient} directBotId={directBotId} visible={visible} detailsContainer={botDetailsContainer}
+          settingsRunId={setupReview?.settingsRunId} connectionRunId={setupReview?.connectionRunId}
+          onOpenResourceSettings={settingsNavigation?.openMcpSettings}
           headerLeading={<>{windowControls}{sidebarToggle}{headerNewChat}</>}
           headerActions={<>
             {sessionId ? <ChatSharing key={sessionId} chatId={sessionId} /> : null}

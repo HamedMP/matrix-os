@@ -21,7 +21,10 @@ import { revokeHermesJevCapabilitiesForAgent } from "./hermes-integration-capabi
 import type { ChatRepository } from "./repository.js";
 import { validateChatProviderSelection, type ChatProviderCatalogService } from "./provider-catalog.js";
 import type { ManagedCustomRecovery } from "../bots/managed-custom-recovery.js";
-import { ManagedCustomDefinitionError, resolveManagedCustomDefinition } from "../bots/custom-definition.js";
+import { configuredCatalogProcedure, ManagedCustomDefinitionError, resolveManagedCustomDefinition } from "../bots/custom-definition.js";
+import type { BotRecipeCatalog } from "../bots/recipe-catalog.js";
+import type { OwnerPersonalityConfig } from "../bots/owner-personality.js";
+import type { EmployeeMailboxes } from "../rabbits/mailboxes.js";
 
 const ListSchema = z.object({ includeManagedCustomRecoveries: z.literal("true").optional() }).strict();
 
@@ -41,6 +44,9 @@ export function createChatAgentRoutes(options: {
   repository?: ChatRepository;
   context?: ChatAgentContext;
   recipes?: ChatAgentRecipeResolver;
+  botRecipes?: BotRecipeCatalog;
+  personality?: OwnerPersonalityConfig;
+  mailboxes?: Pick<EmployeeMailboxes, "current">;
   enabled(): boolean;
   catalog: Pick<ChatProviderCatalogService, "getCatalog">;
   getPrincipal(context: Context): RequestPrincipal;
@@ -154,14 +160,24 @@ export function createChatAgentRoutes(options: {
       || !isDeepStrictEqual(selectionIdentity(input.selection), selectionIdentity(current.selection)));
     const recipeChanged = input.recipe !== undefined && (!managed
       || !isDeepStrictEqual(input.recipe ?? undefined, current.recipe));
+    const nameChanged = input.name !== undefined && input.name !== current.name;
+    const instructionsChanged = input.instructions !== undefined && input.instructions !== current.instructions;
+    const definition = { ...current, ...input, recipe: input.recipe === null ? undefined : input.recipe ?? current.recipe };
+    const promptMailbox = () => options.mailboxes?.current(principal.userId, id).catch((error: unknown) => {
+      console.warn("[chat-agents] Delegated mailbox unavailable:", error instanceof Error ? error.name : "UnknownError");
+      return null;
+    });
     // Editors resubmit unchanged executable fields. Description/withdrawal
     // recovery must not depend on rereading skills or rebinding the same source.
     if (managed && input.recipe?.skills.includes("matrix-jev-email-triage")) throw new ManagedCustomDefinitionError("unsupported_skill");
-    if (managed && (input.name !== undefined && input.name !== current.name
-      || input.instructions !== undefined && input.instructions !== current.instructions
-      || recipeChanged || selectionChanged || input.archived === false)) {
-      await resolveManagedCustomDefinition({ ...current, ...input,
-        recipe: input.recipe === null ? undefined : input.recipe ?? current.recipe }, options.recipes);
+    if (managed && (nameChanged || instructionsChanged || recipeChanged || selectionChanged || input.archived === false)) {
+      await resolveManagedCustomDefinition(definition, options.recipes, await promptMailbox());
+    }
+    const namedRecipeChanged = recipeChanged && !isDeepStrictEqual(definition.recipe, current.recipe);
+    if (!managed && current.recipeRef && (namedRecipeChanged || instructionsChanged || nameChanged && options.botRecipes)) {
+      if (!options.botRecipes) throw new Error("Bot recipe catalog unavailable");
+      await configuredCatalogProcedure(options.botRecipes.resolve(current.recipeRef), definition, options.recipes,
+        { ownerId: principal.userId, personality: options.personality, mailbox: await promptMailbox() });
     }
     if (input.selection && [MATRIX_PI_CHATGPT_PLAN_INSTANCE_ID, MATRIX_PI_ANTHROPIC_API_INSTANCE_ID, "matrix_pi_openai_api"].includes(input.selection.instanceId)) return c.json({ error: "Choose an available Agent model." }, 400);
     if (input.selection && ["matrix_chatgpt_plan", MATRIX_ANTHROPIC_API_INSTANCE_ID, "matrix_openai_api"].includes(input.selection.instanceId) && !current.recipeRef) return c.json({ error: "Choose a Matrix Bot for this connection." }, 400);

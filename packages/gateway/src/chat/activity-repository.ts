@@ -1,4 +1,4 @@
-import { assertBotDraftProposalAuthority, SLACK_REVIEW_PROPOSAL_MARKER } from "./activity-persistence.js";
+import { assertBotDraftProposalAuthority } from "./activity-persistence.js";
 import { canProposeBotSettings } from "./bot-settings-authority.js";
 import { assertPrivateRoutineRun } from "./private-routine-authority.js";
 import { CanonicalChatIdSchema, CanonicalChatRunActivitySchema, CanonicalOwnerScopeSchema, type CanonicalChatRunActivity } from "@matrix-os/contracts";
@@ -106,10 +106,8 @@ export async function appendRunActivities(deps: ActivityWriteDependencies,
             : "patch" in proposal ? { patch: proposal.patch } : { question: proposal.question, suggestedReplies: proposal.suggestedReplies }),
         });
         const previous = await trx.selectFrom("chat_run_events").select("id").where("run_id", "=", runId)
-          .where(eb => eb.or([
-            eb(sql<string>`event->>'type'`, "in", ["bot.draft.proposed", "bot.setup.question", "bot.connection.requested"]),
-            eb("slack_review_proposal", "is not", null),
-          ])).limit(1).executeTakeFirst();
+          .where(sql<string>`event->>'type'`, "in", ["bot.draft.proposed", "bot.setup.question", "bot.connection.requested"])
+          .limit(1).executeTakeFirst();
         if (previous && previous.id !== proposals[0]!.id) throw new ChatConflictError(chatId, Number(current.revision));
       }
       if (expectedInputClaim) {
@@ -177,21 +175,13 @@ export async function appendRunActivities(deps: ActivityWriteDependencies,
           ...activity,
           sequence: nextSequence,
         });
-        const reviewProposal = sequenced.type === "bot.draft.proposed" && "slackReviewPolicy" in sequenced.patch ? sequenced : undefined;
-        // Keep the event parseable by older runtimes while this owner-only proposal is pending.
-        const durableEvent = reviewProposal ? {
-          id: sequenced.id, chatId, runId, sequence: nextSequence, occurredAt: sequenced.occurredAt,
-          type: "agent.activity", activityId: SLACK_REVIEW_PROPOSAL_MARKER, kind: "phase",
-          status: "completed", label: "Agent settings suggested",
-        } : sequenced;
         const row = await trx.insertInto("chat_run_events").values({
           id: sequenced.id,
           chat_id: chatId,
           run_id: runId,
           run_seq: nextSequence,
           write_seq: nextWrite,
-          event: jsonb(durableEvent),
-          ...(reviewProposal ? { slack_review_proposal: jsonb(reviewProposal) } : {}),
+          event: jsonb(sequenced),
           occurred_at: sequenced.occurredAt,
         }).onConflict((oc) => oc.column("id").doNothing()).returning("id").executeTakeFirst();
         if (row) {

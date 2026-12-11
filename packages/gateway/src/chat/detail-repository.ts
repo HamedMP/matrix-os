@@ -11,6 +11,7 @@ import {
 import { sql, type Kysely } from "kysely";
 import type { ChatDatabase } from "./database.js";
 import { toQueuedTurn } from "./queue-repository.js";
+import { privateBotSourceChat } from "./private-routine-authority.js";
 import {
   toActivities,
   toMessage,
@@ -34,6 +35,11 @@ export interface ChatDetailPage {
   queuedTurns: CanonicalChatQueuedTurn[];
   terminalSessionIds: string[];
   nextBeforeSeq?: number;
+}
+
+function isBotSetupActivity(activity: CanonicalChatRunActivity): boolean {
+  return activity.type === "bot.draft.proposed" || activity.type === "bot.setup.question"
+    || activity.type === "bot.connection.requested";
 }
 
 export class ChatDetailRepository {
@@ -178,12 +184,15 @@ export class ChatDetailRepository {
       .orderBy("position")
       .limit(20)
       .execute();
+    const storedActivities = toActivities(boundedActivityRows);
+    const activities = storedActivities.some(isBotSetupActivity) && !await privateBotSourceChat(this.kysely, owner, parsedChatId)
+      ? storedActivities.filter(activity => !isBotSetupActivity(activity)) : storedActivities;
     return {
       record,
       messages: selectedMessageRows.map(row => withChatFollowUpSuggestion(toMessage(row), row.follow_up_suggestion)),
       turns: turnRows.map(toTurn),
       runs: runRows.map(toRun),
-      activities: toActivities(boundedActivityRows),
+      activities,
       queuedTurns: queuedTurnRows.map(toQueuedTurn),
       terminalSessionIds: terminalBindings.reverse().map((binding) => binding.session_id),
       ...(hasOlder && selectedMessageRows[0]

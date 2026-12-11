@@ -202,6 +202,9 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
   }));
   app.route("/", createChatAgentRoutes({
     recovery: botServices?.recovery,
+    botRecipes: botServices?.recipes,
+    personality: { homePath: options.homePath, runtimeOwnerId: options.runtimeOwnerId },
+    mailboxes: botServices?.mailboxes,
     ...(canonicalChatRuntime && chatRepository ? {
       agents: canonicalChatRuntime.agents,
       context: canonicalChatRuntime.context,

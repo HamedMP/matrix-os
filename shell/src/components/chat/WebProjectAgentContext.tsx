@@ -24,6 +24,7 @@ export const WebProjectAgentContextNavigation = createContext<{
   openFiles: () => void;
   openPreview?: () => void;
   openMcpSettings: () => void;
+  openSkillsSettings?: () => void;
   mcpSettingsOpen?: boolean;
 } | null>(null);
 

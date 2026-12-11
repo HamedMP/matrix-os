@@ -298,6 +298,7 @@ export function DesktopWindow({
                 messages={chat.messages}
                 sessionId={chat.sessionId}
                 loadedChatId={chat.loadedChatId}
+                botSetupReview={chat.botSetupReview}
                 busy={chat.busy}
                 activeRunId={chat.activeRunId}
                 onAbortCurrent={chat.abortCurrent}
