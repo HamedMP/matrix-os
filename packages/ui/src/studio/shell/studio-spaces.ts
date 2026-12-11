@@ -101,7 +101,12 @@ export function createStudioSpacesController() {
         return client.create(input, callOptions);
       }, upsert, options.signal);
     },
-    async update(input: StudioSpaceUpdateInput) { return write((client, options) => client.update(input, options), upsert); },
+    async update(input: StudioSpaceUpdateInput, options: { signal?: AbortSignal; canDispatch?: () => boolean } = {}) {
+      return write((client, callOptions) => {
+        if (options.canDispatch && !options.canDispatch()) throw new DOMException("Studio Space changed", "AbortError");
+        return client.update(input, callOptions);
+      }, upsert, options.signal);
+    },
     async delete(input: StudioSpaceDeleteInput) {
       return write((client, options) => client.delete(input, options), ({ id }, spaces) => spaces.filter((space) => space.id !== id));
     },

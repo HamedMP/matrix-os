@@ -46,7 +46,7 @@ import { useStudioTerminalKeys } from "./use-studio-terminal-keys";
 import { openStudioTerminalBeside, registerTerminalRowMenu, setTerminalRowMenuComputer, setTerminalRowMenuPresence } from "./terminal-row-menu";
 import { useDesktopPaletteNewTerminalKey, useDesktopStudioPaletteFiles } from "../../lib/studio-palette-files";
 import { useDesktopStudioChats } from "./desktop-studio-chats";
-import { bindDesktopLocalSpaceLink, bindNativeSpaceLaunch, useDesktopStudioSpaces } from "./use-desktop-studio-spaces";
+import { bindDesktopLocalSpaceLink, bindNativeSpaceLaunch, resolveDesktopSpaceProjectRepo, useDesktopStudioSpaces } from "./use-desktop-studio-spaces";
 import { presenceBadge, presenceStale, terminalPresence } from "./terminal-presence";
 import { useDesktopAgentsInbox, useDesktopHostedSidebar, useDesktopSidebarAgents, useDesktopSidebarHerdr, useDesktopSidebarSplits } from "./use-desktop-sidebar-sources";
 import { EMPTY_TERMINAL_EVENTS_STATE, mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
@@ -615,6 +615,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       },
     } : undefined,
     ownerSpacesController: spacesAuthorityKey ? spacesController : undefined,
+    resolveSpaceProjectRepo: spacesAuthorityKey ? resolveDesktopSpaceProjectRepo : undefined,
     sources: placedSources, config: { ...sidebarConfig, thenBy: sidebarThenBy }, onOpen: openRow, attention, notify: attentionNotify,
     wrapRow: (row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn} folderFor={rowFolderFor}>{element}</RegistryRowMenu>,
     canOpenFolder: ({ computerId: id }) => id === STUDIO_LOCAL_COMPUTER_ID || id === computerId,

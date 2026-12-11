@@ -48,15 +48,15 @@ export function StudioSpacePageSurface({ tabRef, active = true }: Partial<TabSur
   const { newTerminal, openFolder, shareFolder } = host;
   const folder = model?.linkedProject?.folder;
   const persisted = model && sources?.ownerSpaces?.spaces.find(({ id }) => model.id === `user:${id}`);
-  const settingsControls = active && persisted && sources && host.ownerSpacesController
-    ? <StudioSpaceSettingsControls key={persisted.id} space={persisted} controller={host.ownerSpacesController} sources={sources} /> : undefined;
+  const settingsControls = persisted && sources && host.ownerSpacesController
+    ? <StudioSpaceSettingsControls key={persisted.id} space={persisted} controller={host.ownerSpacesController}
+      sources={sources} resolveProjectRepo={active ? host.resolveSpaceProjectRepo : undefined} /> : undefined;
   const canStart = newTerminal && folder && (host.canStartTerminal?.(folder.computerId, folder.path) ?? true);
   const canOpen = openFolder && folder && (host.canOpenFolder?.(folder) ?? true);
   const createActions = active && model ? host.createActionsForSpace?.(model.id) : undefined;
-  const createScope = JSON.stringify([model?.id, createActions?.space?.bindingKey, createActions?.folder?.bindingKey]);
   return (
     <>
-      <StudioSpacePage key={createScope} model={model} settingsControls={settingsControls} createActions={createActions} onOpen={host.onOpen} wrapRow={host.wrapRow} onAttention={onAttention} onShowMore={toggle} {...rowActions}
+      <StudioSpacePage key={model?.id ?? token} model={model} settingsControls={settingsControls} createActions={createActions} onOpen={host.onOpen} wrapRow={host.wrapRow} onAttention={onAttention} onShowMore={toggle} {...rowActions}
         {...(canOpen ? { onOpenFolder: (target) => openFolder(target, persisted || undefined) } : {})}
         {...(shareFolder && folder && isHomeRelativeFolderPath(folder.path) ? { onShareFolder: shareFolder } : {})}
         {...(canStart ? { onNewTerminal: () => newTerminal({ computerId: folder.computerId, folder: folder.path }, persisted || undefined) } : {})} />

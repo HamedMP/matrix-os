@@ -10,6 +10,7 @@ import { shelfLabel, type SidebarStatusShelf } from "../model/sidebar-shelves.js
 import { studioHost } from "../registry/studio-host.js";
 import type { AttentionNotify } from "./attention-actions.js";
 import type { SpacePageCreateActions } from "./StudioSpacePage.js";
+import type { StudioSpaceProjectRepoResolver } from "./StudioSpaceSettingsControls.js";
 import type { ScopeRowElement } from "./ScopePageRows.js";
 import type { StudioAttention } from "./studio-attention.js";
 import type { StudioInboxHost } from "./StudioInbox.js";
@@ -41,6 +42,7 @@ export type StudioScopeSpaceIdentity = Pick<StudioSpace, "id" | "revision">;
 
 export interface StudioScopePageHost {
   ownerSpacesController?: StudioSpacesController;
+  resolveSpaceProjectRepo?: StudioSpaceProjectRepoResolver;
   sources: SidebarSources;
   /**
    * False until the host's sources have loaded (a reload, a late remote snapshot): a missing scope then shows a loading

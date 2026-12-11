@@ -73,6 +73,25 @@ describe("New… › New folder (L7.1)", () => {
     expect(openFiles).not.toHaveBeenCalled();
   });
 
+  it("runs the mounted Studio editor from the existing key without opening Files", () => {
+    firstSeen();
+    const openInlineFolder = vi.fn(() => true);
+    const openFiles = vi.fn();
+    const release = studioHost.bind({ openTab: vi.fn(), openSettings: vi.fn(), openInlineFolder });
+    try {
+      undo = registerFilesNewFolderAction({ openFiles });
+      act(() => setActiveContext({ computerId: "computer:primary", projectId: null, tabId: "active-space", project: null }));
+      const command = studioCommandForEvent({ key: "n", code: "KeyN", ctrlKey: true, altKey: true, shiftKey: false, metaKey: false }, studioCommands.list(), (flag) => flag === "studio_v2_ws9", false);
+      expect(command?.id).toBe("files.new-folder");
+      act(() => command!.run());
+      expect(openInlineFolder).toHaveBeenCalledOnce();
+      expect(openFiles).not.toHaveBeenCalled();
+      expect(firstSeen()).toBeNull();
+    } finally {
+      release();
+    }
+  });
+
   it("opens the Files builtin through the Studio host by default (Web)", () => {
     const openTab = vi.fn();
     const release = studioHost.bind({ openTab } as never);
