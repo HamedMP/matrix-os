@@ -12,7 +12,6 @@ import { MessagingSelect } from "../MessagingSelect.js";
 const CAP_CHOICES = [5_000_000, 10_000_000, 20_000_000, 50_000_000, 100_000_000];
 const muted: CSSProperties = { fontSize: 12, color: "var(--studio-text-muted, var(--muted-foreground))" };
 const box: CSSProperties = { border: "1px solid var(--studio-border-default, var(--border))", borderRadius: 14, overflow: "auto", marginBottom: 24 };
-const rowStyle: CSSProperties = { display: "grid", gridTemplateColumns: "1.4fr 0.9fr 0.7fr 1.6fr 0.8fr", gap: 12, alignItems: "center", padding: "6px 14px", fontSize: 13 };
 
 export function usageTone(share: number): "green" | "amber" | "red" {
   return share >= 0.9 ? "red" : share >= 0.5 ? "amber" : "green";
@@ -28,7 +27,7 @@ function UsageBar({ row }: { row: SlackSpendRow }) {
   const share = row.capMicrousd > 0 ? Math.min(1, row.spendMicrousd / row.capMicrousd) : 1;
   const percent = Math.round(share * 100);
   return (
-    <div style={{ position: "relative" }}>
+    <div className="ms-slack-spend-usage" style={{ position: "relative" }}>
       <div aria-hidden="true" style={{ height: 6, borderRadius: 999, background: "var(--studio-surface-chrome, var(--muted))", overflow: "hidden" }}>
         <div style={{ width: `${percent}%`, height: "100%", background: TONE[usageTone(share)] }} />
       </div>
@@ -88,7 +87,7 @@ export function SlackSpendTable({ client, teamId }: { client: MessagingClient; t
   if (!page) return <p style={{ fontSize: 13 }} aria-busy="true">Loading spend…</p>;
   return (
     <section aria-label="Slack spend">
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+      <div className="ms-slack-spend-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
         <div>
           <h4 className="ms-slack-settings-heading" style={{ marginBottom: 0 }}>Spend by requester</h4>
           <p style={{ ...muted, margin: "2px 0 0" }}>Every Slack request is billed to the person who asked, with a monthly cap.</p>
@@ -103,7 +102,7 @@ export function SlackSpendTable({ client, teamId }: { client: MessagingClient; t
       ) : (
         <div style={box}>
           {page.rows.map((row, index) => (
-            <div key={row.actorId} style={{ ...rowStyle, borderTop: index ? "1px solid var(--studio-border-default, var(--border))" : undefined }}>
+            <div key={row.actorId} className="ms-slack-spend-row" style={{ borderTop: index ? "1px solid var(--studio-border-default, var(--border))" : undefined }}>
               <span style={{ fontWeight: 500 }}>{row.name ?? "Member"}</span>
               <span style={muted}>{row.requests === 1 ? "1 request" : `${row.requests} requests`}</span>
               <span>{formatMicrousd(row.spendMicrousd)}{row.reservedMicrousd > 0 ? <span style={muted}> · billing…</span> : null}</span>

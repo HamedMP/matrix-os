@@ -1,4 +1,5 @@
 .ms-slack-settings {
+  container: slack-settings / inline-size;
   color: var(--studio-text-primary, var(--foreground));
 }
 
@@ -63,4 +64,89 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
+}
+
+.ms-slack-channel-mobile-label {
+  display: none;
+}
+
+.ms-slack-spend-row {
+  display: grid;
+  grid-template-columns: 1.4fr 0.9fr 0.7fr 1.6fr 0.8fr;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 14px;
+  font-size: 13px;
+}
+
+@container slack-settings (max-width: 580px) {
+  .ms-slack-channels-table {
+    overflow: hidden;
+  }
+
+  .ms-slack-channels-table table,
+  .ms-slack-channels-table tbody {
+    display: block;
+  }
+
+  .ms-slack-channels-table thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .ms-slack-channels-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: 4px;
+  }
+
+  .ms-slack-channels-table tbody td,
+  .ms-slack-spend-row > :first-child {
+    overflow-wrap: anywhere;
+  }
+
+  .ms-slack-grant {
+    box-sizing: border-box;
+    max-inline-size: calc(100% - 4px);
+  }
+
+  .ms-slack-grant > span {
+    min-inline-size: 0;
+  }
+
+  .ms-slack-grant > button {
+    flex-shrink: 0;
+  }
+
+  .ms-slack-channel-mobile-label {
+    display: block;
+    margin-block-end: 4px;
+    color: var(--studio-text-muted, var(--muted-foreground));
+    font: var(--studio-text-small);
+  }
+
+  .ms-slack-channel-route {
+    flex-wrap: wrap;
+  }
+
+  .ms-slack-spend-header {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .ms-slack-spend-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px 12px;
+    padding-block: 12px;
+  }
+
+  .ms-slack-spend-row > :first-child,
+  .ms-slack-spend-usage,
+  .ms-slack-spend-row > :last-child {
+    grid-column: 1 / -1;
+  }
 }

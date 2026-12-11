@@ -53,8 +53,8 @@ function GrantsCell({ row, canEdit, onAdd, onRemove }: { row: SlackChannelRouteR
   return (
     <span>
       {row.grants.map((grant) => (
-        <span key={grant.grantId} style={chip}>
-          {`${grant.grantId} ${grant.access}`}
+        <span key={grant.grantId} className="ms-slack-grant" style={chip}>
+          <span>{`${grant.grantId} ${grant.access}`}</span>
           {canEdit ? <Button tone="studio" size="sm" variant="ghost" type="button" aria-label={`Remove ${grant.grantId} from #${row.name ?? row.channelId}`} onClick={() => onRemove(grant.grantId)}>×</Button> : null}
         </span>
       ))}
@@ -179,15 +179,16 @@ export function SlackChannelsTable({ client, teamId }: { client: MessagingClient
       {grantsChanged ? <p role="alert" style={{ fontSize: 12 }}>Changed elsewhere. This is the latest; make your change again.</p> : null}
       {failed ? <p role="alert" style={{ fontSize: 12 }}>Couldn't save. Your change is still shown; try again.</p> : null}
       <div className="ms-slack-channels-table">
-        <table style={{ width: "100%", borderCollapse: "collapse" }}>
+        {/* Explicit roles preserve table navigation when narrow CSS restyles the rows. */}
+        <table role="table" style={{ width: "100%", borderCollapse: "collapse" }}>
           <thead><tr><th scope="col" style={head}>Channel</th><th scope="col" style={head}>Runs on</th><th scope="col" style={head}>Tool grants</th><th scope="col" style={head}>Who can ask</th></tr></thead>
-          <tbody>
+          <tbody role="rowgroup">
             {load.rows.map((row) => (
-              <tr key={row.channelId} style={{ borderTop: "1px solid var(--studio-border-default, var(--border))" }}>
+              <tr key={row.channelId} role="row" style={{ borderTop: "1px solid var(--studio-border-default, var(--border))" }}>
                 <td style={{ ...cell, fontWeight: 500 }}>{`# ${row.name ?? row.channelId}`}</td>
-                <td style={cell}><RouteCell row={row} canEdit={load.canEdit} bound={projectBound.has(row.channelId)} onChange={(route) => void changeRoute(row, route)} /></td>
-                <td style={cell}><GrantsCell row={row} canEdit={load.canEdit} onAdd={(id) => void grant(row, id, true)} onRemove={(id) => void grant(row, id, false)} /></td>
-                <td style={cell}>{row.route === "disabled" ? "—" : row.whoCanAsk === "group" ? "One group" : "Channel members"}</td>
+                <td style={cell}><span className="ms-slack-channel-mobile-label" aria-hidden="true">Runs on</span><RouteCell row={row} canEdit={load.canEdit} bound={projectBound.has(row.channelId)} onChange={(route) => void changeRoute(row, route)} /></td>
+                <td style={cell}><span className="ms-slack-channel-mobile-label" aria-hidden="true">Tool grants</span><GrantsCell row={row} canEdit={load.canEdit} onAdd={(id) => void grant(row, id, true)} onRemove={(id) => void grant(row, id, false)} /></td>
+                <td style={cell}><span className="ms-slack-channel-mobile-label" aria-hidden="true">Who can ask</span>{row.route === "disabled" ? "—" : row.whoCanAsk === "group" ? "One group" : "Channel members"}</td>
               </tr>
             ))}
           </tbody>
