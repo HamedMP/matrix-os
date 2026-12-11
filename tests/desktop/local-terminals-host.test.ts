@@ -468,6 +468,22 @@ describe("local terminal host against a scripted core", () => {
     expect(runs[0]!.params.labels).toEqual({ "matrix.title": "site", "matrix.title.source": "folder" });
   });
 
+  it("records the verified local launch repo in the core run without sending the remote URL", async () => {
+    const runs: Call[] = [];
+    const { host, root } = start((core, call) => {
+      if (call.method === "terminal.run") { runs.push(call); core.reply(call.id, { result: { address: "t9" } }); }
+    });
+    const cwd = join(root, "projects", "factory");
+    mkdirSync(join(cwd, "src"), { recursive: true });
+    execFileSync("/usr/bin/git", ["init", "-q", cwd]);
+    execFileSync("/usr/bin/git", ["-C", cwd, "config", "remote.origin.url", "git@github.com:Owner/Factory.git"]);
+    await host.create({ cols: 100, rows: 30 }, { folder: "projects/factory/src" });
+    expect(runs[0]!.params).toMatchObject({
+      cwd: realpathSync(join(cwd, "src")), labels: { "matrix.launch.repo": "github.com/owner/factory" },
+    });
+    expect(JSON.stringify(runs[0]!.params)).not.toContain("git@github.com");
+  });
+
   // Fault detected: an agent started from the window runs a command the renderer
   // chose, runs outside the user's home, or loses its login environment.
   it("starts a known agent through the login shell, in a folder under home only", async () => {

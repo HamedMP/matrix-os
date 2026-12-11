@@ -18,11 +18,32 @@ export const StudioSpacePlacementSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("all") }),
   z.strictObject({ kind: z.literal("computer"), computer: StudioSpaceComputerSchema }),
 ]);
+export const StudioAbsoluteFolderPathSchema = z.string().max(1024)
+  .refine((path) => path.startsWith("/") && isHomeRelativeFolderPath(path.slice(1)), "Invalid absolute folder path");
+export const StudioSpaceRepoKeySchema = z.string().max(300)
+  .regex(/^[a-z0-9][a-z0-9.-]*\/[A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$/);
+export const StudioNativeTerminalLaunchSchema = z.strictObject({ cwd: StudioAbsoluteFolderPathSchema, repoKey: StudioSpaceRepoKeySchema.optional() });
+export type StudioNativeTerminalLaunch = z.infer<typeof StudioNativeTerminalLaunchSchema>;
+
 export const StudioSpaceLinkedProjectSchema = z.strictObject({
   folder: z.strictObject({ computer: StudioSpaceComputerSchema, path: z.string().max(1024) }).refine(({ computer, path }) =>
-    computer.kind === "runtime" ? isHomeRelativeFolderPath(path) : path.startsWith("/") && isHomeRelativeFolderPath(path.slice(1)), "Invalid folder path"),
-  repoKey: z.string().max(300).regex(/^[a-z0-9][a-z0-9.-]*\/[A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$/).optional(),
+    computer.kind === "runtime" ? isHomeRelativeFolderPath(path) : StudioAbsoluteFolderPathSchema.safeParse(path).success, "Invalid folder path"),
+  repoKey: StudioSpaceRepoKeySchema.optional(),
 });
+
+/** An origin read from checkout metadata. The key contains no credentials or URL query. */
+export function studioRepoKeyFromRemote(remote: string): string | undefined {
+  const value = remote.trim();
+  if (value.length > 1024) return undefined;
+  const scp = /^git@([A-Za-z0-9.-]+):([A-Za-z0-9_./-]+)$/.exec(value);
+  const url = URL.canParse(value) ? new URL(value) : undefined;
+  const ssh = url?.protocol === "ssh:" && (!url.username || url.username === "git");
+  if (!scp && (!url || (url.protocol !== "https:" && !ssh) || url.username && !ssh || url.password || url.port || url.search || url.hash)) return undefined;
+  const host = (scp?.[1] ?? url!.hostname).toLowerCase();
+  const path = (scp?.[2] ?? url!.pathname.slice(1)).replace(/\.git$/, "");
+  const result = StudioSpaceRepoKeySchema.safeParse(`${host}/${host === "github.com" ? path.toLowerCase() : path}`);
+  return result.success ? result.data : undefined;
+}
 
 export const StudioSpaceHerdrSourceSchema = z.strictObject({
   kind: z.literal("herdr"), computer: StudioSpaceComputerSchema,

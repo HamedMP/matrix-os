@@ -3,6 +3,7 @@
 // herdr-core socket, its path, or raw JSON-RPC.
 import { z } from "zod/v4";
 import { HerdrImportTerminalSchema, TerminalCurrentActionSchema, TerminalCurrentFolderSchema } from "@matrix-os/contracts/terminal-agent-status";
+import { StudioNativeTerminalLaunchSchema } from "@matrix-os/contracts/studio";
 import {
   HC_TERMINAL_ADDRESS_PATTERN, HC_TERMINAL_ID_PATTERN, HC_TERMINAL_LIST_MAX, HcTerminalIdSchema, HcTerminalSchema,
   HcTerminalStatusSchema, type HcTerminal, type HcTerminalStatus,
@@ -128,6 +129,8 @@ export const LocalTerminalFactSchema = z.strictObject({
   id: LocalTerminalAddressSchema,
   /** Creation time from the bound core, used with the full address to recognize a reused pane. */
   createdAtMs: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  /** Initial cwd and verified checkout origin on this exact core record. */
+  launch: StudioNativeTerminalLaunchSchema.optional(),
   title: z.string().max(256),
   /** The owner/core assigned name, independent of the program's legacy title. */
   terminalName: z.string().min(1).max(120).optional(),

@@ -7,12 +7,14 @@ import { StringDecoder } from "node:string_decoder";
 import { z } from "zod/v4";
 import { isAbsolute, relative, sep } from "node:path";
 import { agentWireFactsFromHc, herdrTerminalLocationFromLabels, terminalCurrentAction, TerminalFolderPathSchema } from "@matrix-os/contracts/terminal-agent-status";
+import { StudioNativeTerminalLaunchSchema, StudioSpaceRepoKeySchema } from "@matrix-os/contracts/studio";
 import {
   LOCAL_TERMINAL_ADDRESS_PATTERN, LOCAL_TERMINAL_FACTS_MAX, LocalTerminalStatusSchema, type LocalTerminalFact,
 } from "../../shared/local-terminals";
 import { describeError } from "./describe-error";
 import type { HcSocket } from "./hc-client";
 import { safeTerminalTitle, TERMINAL_TITLE_LABEL, TERMINAL_TITLE_SOURCE_LABEL } from "./hc-sessions";
+import { TERMINAL_LAUNCH_REPO_LABEL } from "./launch-origin";
 
 /** The longest line read: a snapshot of every terminal with its full argv. */
 const MAX_LINE_BYTES = 16 * 1024 * 1024;
@@ -91,6 +93,7 @@ interface Tracked {
   title: string | null;
   name: string | null;
   createdMs: number | null;
+  launch?: LocalTerminalFact["launch"];
   labels: Record<string, string>;
   status: LocalTerminalFact["status"];
   message: string | undefined;
@@ -129,10 +132,13 @@ function trackedFrom(raw: unknown, homePath: string | undefined, at: number): [s
   const parent = terminal.parent;
   const finished = terminal.state === "finished";
   const foreground = finished ? undefined : foregroundFact(terminal.foreground);
+  const repo = StudioSpaceRepoKeySchema.safeParse(terminal.labels?.[TERMINAL_LAUNCH_REPO_LABEL]);
+  const launch = StudioNativeTerminalLaunchSchema.safeParse({ cwd: terminal.cwd, ...(repo.success ? { repoKey: repo.data } : {}) });
   return [terminal.address, {
     title: terminal.title ?? null,
     name: terminal.name ?? null,
     createdMs: terminal.created_ms ?? null,
+    ...(terminal.created_ms && launch.success ? { launch: launch.data } : {}),
     labels: terminal.labels ?? {},
     status: finished || !status.success ? null : status.data,
     message: finished || !status.success ? undefined : safeMessage(terminal.status?.msg),
@@ -161,6 +167,7 @@ function factFrom(id: string, tracked: Tracked): LocalTerminalFact {
   return {
     id,
     ...(tracked.createdMs && { createdAtMs: tracked.createdMs }),
+    ...(tracked.launch && { launch: tracked.launch }),
     title: safeTerminalTitle(tracked.labels[TERMINAL_TITLE_LABEL], tracked.title, tracked.name),
     ...(terminalName ? { terminalName } : {}),
     ...(space ? { space } : {}),
