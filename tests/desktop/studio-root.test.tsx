@@ -7,6 +7,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { browseThisComputer, chooseCurrentLocalFolder } from "./studio-folder-browser-fixture";
 
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(async () => ({ value: null })), onEvent: vi.fn(() => () => {}) }));
 // The Inbox and scope page context values each render of the Inbox tab saw (WS-3 react-doctor: stable host objects).
@@ -158,10 +159,8 @@ describe("Electron Studio root", () => {
     }
   });
 
-  it.each(["All", "This computer", "ci"])("opens a picked local Project from %s before recording Home", async (scopeName) => {
+  it.each(["All", "This computer", "ci"])("opens a browsed local Project from %s before recording Home", async (scopeName) => {
     const { useConnection } = await import("@desktop/renderer/src/stores/connection");
-    const { toast } = await import("sonner");
-    const notice = vi.spyOn(toast, "info").mockImplementation(() => "fixture-toast");
     const previous = useConnection.getState();
     const operator = vi.mocked(invoke);
     const before = operator.getMockImplementation()!;
@@ -169,16 +168,18 @@ describe("Electron Studio root", () => {
     const ref = { projectId: "proj_picked", checkoutId: "checkout_picked", computerId: "local" };
     const path = "/home/fixture/projects/picked";
     let home = false;
-    const firstPicker = Promise.withResolvers<{ status: "selected"; path: string }>();
-    let delayPicker = true;
+    const firstList = Promise.withResolvers<unknown>();
+    let delayList = true;
     const requests: string[] = [];
     operator.mockImplementation(async (method, args) => {
       switch (method) {
         case "studio:device-id": return { deviceId: "00000000-0000-4000-8000-000000000001" } as never;
         case "local-terminal:machines": return { status: "ready", machines: [{ name: "ci", target: "owner@ci", state: "connected" }] } as never;
-        case "studio:pick-local-project-folder":
-          requests.push("pick");
-          return delayPicker ? firstPicker.promise as never : { status: "selected", path: "projects/picked" } as never;
+        case "studio:list-folders": {
+          const { path } = args as { path: string };
+          requests.push(`list:${path}`);
+          return delayList ? firstList.promise as never : { status: "ok", computerId: "local", path, entries: [], truncated: false } as never;
+        }
         case "studio:project-checkout-resolve":
           expect(args).toEqual({ computerId: "local", path: "projects/picked" });
           return { status: "ok", result: { ...ref, path } } as never;
@@ -210,25 +211,27 @@ describe("Electron Studio root", () => {
       expect(picker).toBeEnabled();
       expect(requests).toEqual(["initial"]);
       fireEvent.click(picker);
-      if (scopeName === "ci") expect(notice).toHaveBeenCalledWith("Opening a folder on This computer.");
-      else expect(notice).not.toHaveBeenCalled();
+      expect(operator).not.toHaveBeenCalledWith("studio:pick-local-project-folder", expect.anything());
+      await browseThisComputer();
+      await waitFor(() => expect(requests).toEqual(["initial", "list:"]));
       chooseScope(scopeName === "ci" ? "This computer" : "ci");
-      await act(async () => { firstPicker.resolve({ status: "selected", path: "projects/picked" }); });
+      await act(async () => { firstList.resolve({ status: "ok", computerId: "local", path: "", entries: [], truncated: false }); });
+      expect(screen.queryByRole("dialog", { name: "Open folder" })).toBeNull();
       expect(operator).not.toHaveBeenCalledWith("studio:project-checkout-resolve", expect.anything());
-      expect(requests).toEqual(["initial", "pick"]);
-      delayPicker = false;
+      delayList = false;
       chooseScope(scopeName);
       fireEvent.click(picker);
+      await chooseCurrentLocalFolder("projects/picked");
       expect(await screen.findByRole("heading", { name: "Picked repository" })).toBeVisible();
       expect(await screen.findByText("Home: This computer")).toBeVisible();
       const project = await projects.findByRole("button", { name: "Picked repository", exact: true });
       fireEvent.click(project);
       expect(picker).toBeEnabled();
-      expect(requests).toEqual(["initial", "pick", "pick", "accepted", "refresh"]);
-    } finally { view.unmount(); useConnection.setState(previous); operator.mockImplementation(before); notice.mockRestore(); }
+      expect(requests).toEqual(["initial", "list:", "list:", "list:projects/picked", "accepted", "refresh"]);
+    } finally { view.unmount(); useConnection.setState(previous); operator.mockImplementation(before); }
   });
 
-  it("ignores a picker reply after selecting the same owner Space on another computer", async () => {
+  it("ignores a folder listing after selecting the same owner Space on another computer", async () => {
     const { useConnection } = await import("@desktop/renderer/src/stores/connection");
     const previous = useConnection.getState();
     const operator = vi.mocked(invoke);
@@ -243,13 +246,13 @@ describe("Electron Studio root", () => {
     const members = [null, "ci"].map((sshHost) => ({ spaceId: space.id, present: true, item: {
       kind: "native-terminal", computer: { kind: "native", deviceId, sshHost }, address: sshHost ? `${sshHost}/t7` : "t7", createdAtMs,
     } }));
-    const picked = Promise.withResolvers<{ status: "selected"; path: string }>();
+    const listing = Promise.withResolvers<unknown>();
     operator.mockImplementation(async (method, args) => {
       if (method === "studio:device-id") return { deviceId } as never;
       if (method === "local-terminal:watch") return { status: "ready", terminals: [terminal("t7"), terminal("ci/t7")] } as never;
       if (method === "local-terminal:machines") return { status: "ready", machines: [{ name: "ci", target: "owner@ci", state: "connected" }] } as never;
       if (method === "studio:project-checkout-list") return { status: "ok", result: { projects: [] } } as never;
-      if (method === "studio:pick-local-project-folder") return picked.promise as never;
+      if (method === "studio:list-folders") return listing.promise as never;
       return before(method, args);
     });
     const post = vi.fn(async (path: string) => {
@@ -271,12 +274,63 @@ describe("Electron Studio root", () => {
       fireEvent.click(await local.findByRole("button", { name: space.name, exact: true }));
       const projectSection = within(scopes.getByRole("region", { name: "Projects" }));
       fireEvent.click(projectSection.getAllByRole("button", { name: "Open folder…" })[0]!);
-      expect(operator).toHaveBeenCalledWith("studio:pick-local-project-folder", {});
+      await browseThisComputer();
+      await waitFor(() => expect(operator).toHaveBeenCalledWith("studio:list-folders", expect.objectContaining({ computerId: "local", path: "" })));
       fireEvent.click(await remote.findByRole("button", { name: space.name, exact: true }));
-      await act(async () => { picked.resolve({ status: "selected", path: "projects/late" }); });
+      await act(async () => { listing.resolve({ status: "ok", computerId: "local", path: "", entries: [{ name: "late", isDir: true, isGitRepo: false }], truncated: false }); });
+      expect(screen.queryByRole("dialog", { name: "Open folder" })).toBeNull();
+      expect(operator).not.toHaveBeenCalledWith("studio:pick-local-project-folder", expect.anything());
       expect(operator).not.toHaveBeenCalledWith("studio:project-checkout-resolve", expect.anything());
       expect(operator).not.toHaveBeenCalledWith("studio:project-checkout-opened", expect.anything());
     } finally { view.unmount(); useConnection.setState(previous); operator.mockImplementation(before); }
+  });
+
+  it("routes the active Folder page and the registered palette command into one local browser", async () => {
+    const { runStudioShortcut } = await import("@desktop/renderer/src/features/studio/studio-actions");
+    const { bindThisComputerFiles } = await import("@desktop/renderer/src/features/files/this-computer-files");
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const previous = useConnection.getState();
+    const operator = vi.mocked(invoke);
+    const before = operator.getMockImplementation()!;
+    operator.mockClear();
+    operator.mockImplementation(async (method, args) => {
+      if (method === "studio:device-id") return { deviceId: "00000000-0000-4000-8000-000000000001" } as never;
+      if (method === "studio:project-checkout-list") return { status: "ok", result: { projects: [] } } as never;
+      if (method === "studio:list-folders") return { status: "ok", computerId: "local", path: (args as { path: string }).path, truncated: false,
+        entries: [{ name: "docs", isDir: true, isGitRepo: false }, { name: "README.md", isDir: false, isGitRepo: false }] } as never;
+      return before(method, args);
+    });
+    useConnection.setState({ status: "signed-in", runtimeSlot: "primary" });
+    const fetchLocal = vi.fn(async (input: RequestInfo | URL) => {
+      const request = new URL(String(input));
+      expect(request.origin).toBe("http://this-computer.invalid");
+      expect(request.searchParams.get("path")).toBe("projects/local-folder");
+      return Response.json({ path: "projects/local-folder", entries: [{ name: "README.md", type: "file", gitStatus: null }] });
+    });
+    const releaseLocal = bindThisComputerFiles({ fetch: fetchLocal });
+    const tab = useTabs.getState().openTab({ kind: "studio", title: "Local folder", studioRef: {
+      kind: "builtin", computerId: "local", path: "__folder__", params: { path: "projects/local-folder" },
+    } });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    try {
+      expect((await screen.findAllByText("README.md")).some((file) => file.closest("[data-folder-files]"))).toBe(true);
+      expect(fetchLocal).toHaveBeenCalled();
+      fireEvent.click(await screen.findByRole("button", { name: "Browse folders" }));
+      const browser = await browseThisComputer();
+      expect(await browser.findByRole("option", { name: /docs/ })).toBeVisible();
+      expect(browser.queryByRole("option", { name: /README.md/ })).toBeNull();
+      expect(operator).toHaveBeenCalledWith("studio:list-folders", expect.objectContaining({ computerId: "local", path: "projects/local-folder" }));
+      fireEvent.click(browser.getByRole("button", { name: "Cancel" }));
+
+      act(() => { expect(runStudioShortcut("nav.palette")).toBe(true); });
+      const palette = within(await screen.findByRole("dialog", { name: "Command palette" }));
+      fireEvent.change(palette.getByRole("combobox"), { target: { value: "Open folder" } });
+      fireEvent.click(palette.getByRole("option", { name: /Open folder/ }));
+      expect(screen.getAllByRole("dialog", { name: "Open folder" })).toHaveLength(1);
+      expect(useTabs.getState().activeTabId).toBe(tab);
+      expect(operator).not.toHaveBeenCalledWith("studio:pick-local-project-folder", expect.anything());
+      expect(operator).not.toHaveBeenCalledWith("studio:project-checkout-opened", expect.anything());
+    } finally { view.unmount(); releaseLocal(); useConnection.setState(previous); operator.mockImplementation(before); }
   });
 
   it("keeps a newer focused main pane when a deferred Project checkout read returns", async () => {
@@ -300,7 +354,7 @@ describe("Electron Studio root", () => {
         case "studio:device-id": return { deviceId: "00000000-0000-4000-8000-000000000001" } as never;
         case "local-terminal:watch": return { status: "ready", terminals } as never;
         case "studio:project-checkout-list": return { status: "ok", result: { projects: [] } } as never;
-        case "studio:pick-local-project-folder": return { status: "selected", path: "projects/delayed" } as never;
+        case "studio:list-folders": return { status: "ok", computerId: "local", path: (args as { path: string }).path, entries: [], truncated: false } as never;
         case "studio:project-checkout-resolve": return { status: "ok", result: { ...checkout, path } } as never;
         case "studio:project-checkout-read": return read.promise as never;
         default: return before(method, args);
@@ -322,6 +376,7 @@ describe("Electron Studio root", () => {
       expect(initialView?.rowKey).toBe("t:local:t72");
       const projects = within(scopes.getByRole("region", { name: "Projects" }));
       fireEvent.click(projects.getAllByRole("button", { name: "Open folder…" })[0]!);
+      await chooseCurrentLocalFolder("projects/delayed");
       await waitFor(() => expect(operator).toHaveBeenCalledWith("studio:project-checkout-read", { projectId: checkout.projectId }));
       next();
       const newer = useStudioMainTerminal.getState().selection;

@@ -1,8 +1,14 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { FolderOpen } from "lucide-react";
 import { toast } from "sonner";
-import { STUDIO_LOCAL_COMPUTER_ID, StudioProjectCheckoutError, type StudioCheckoutRef, type StudioProjectHome } from "@matrix-os/contracts/studio";
-import type { StudioProjectPageHost } from "@matrix-os/ui/studio";
+import { matchStudioProjectCheckout, parseStudioListFoldersResult, STUDIO_LOCAL_COMPUTER_ID, StudioComputerIdSchema, StudioProjectCheckoutError, type StudioCheckoutRef, type StudioComputerId, type StudioFolderListPort, type StudioProjectHome } from "@matrix-os/contracts/studio";
+import {
+  registerStudioCommand, useStudioFolderBrowser, type StudioFolderBrowserBinding,
+  type StudioFolderBrowserHost, type StudioFolderBrowserInitialContext, type StudioProjectPageHost,
+} from "@matrix-os/ui/studio";
+import type { SidebarComputerSource } from "@matrix-os/ui/studio/model";
 import { leaves } from "@matrix-os/ui/terminal-pane-tree";
+import type { LocalMachine } from "../../../../shared/local-terminals";
 import { invoke } from "../../lib/operator";
 import { useConnection } from "../../stores/connection";
 import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
@@ -13,8 +19,11 @@ type Foreground = string | { rowKey: string } | null;
 interface Options {
   deviceId?: string;
   computerName: string;
+  computers: readonly Pick<SidebarComputerSource, "id" | "label" | "connection">[];
+  machines: readonly LocalMachine[];
   scopeKey: string;
   selectedComputerId: string;
+  focusedComputerId?: string;
   foreground: Foreground;
   readForeground?(): Foreground;
   readFocusedPane?(): string | null;
@@ -28,13 +37,28 @@ export function projectFocusedPane(tabId: string | null | undefined): string | n
   return pane ? JSON.stringify([pane.id, pane.terminal]) : null;
 }
 
-/** A local picker and Project catalog owned by the current installation profile. */
-export function useNativeProjectIngress({ deviceId, computerName, scopeKey, selectedComputerId, foreground, readForeground, readFocusedPane, openProject, onAcceptedHome }: Options) {
+export function useDesktopOpenFolderCommand(open: () => void): void {
+  const run = useEffectEvent(open);
+  useEffect(() => registerStudioCommand({
+    id: "studio.open-folder", title: "Open folder…", group: "Navigate", icon: FolderOpen,
+    keywords: ["folder", "browse", "project"], run: () => run(),
+  }), []);
+}
+
+function savedMachineIdentity(machine: LocalMachine | undefined): string | null {
+  return machine?.state === "connected" && !machine.temporary && machine.coreId
+    ? JSON.stringify([machine.coreId, machine.target, machine.ssh]) : null;
+}
+
+/** One Studio folder browser and the local Project catalog for the current installation. */
+export function useNativeProjectIngress({ deviceId, computerName, computers, machines, scopeKey, selectedComputerId, focusedComputerId, foreground, readForeground, readFocusedPane, openProject, onAcceptedHome }: Options) {
   const authGeneration = useConnection((state) => state.authGeneration);
   const [authority, setAuthority] = useState<{ deviceId: string; authGeneration: number; signal: AbortSignal }>();
   const [catalogRevision, setCatalogRevision] = useState(0);
-  const pending = useRef(false);
-  const view = useRef<{ scopeKey: string; selectedComputerId: string; foreground: Foreground } | null>(null);
+  const controller = useStudioFolderBrowser();
+  const view = useRef<AbortController | null>(null);
+  const session = useRef<{ lifetime: AbortController; current(): boolean } | null>(null);
+  const liveMachines = useRef(machines);
 
   useLayoutEffect(() => {
     if (!deviceId) return;
@@ -43,9 +67,15 @@ export function useNativeProjectIngress({ deviceId, computerName, scopeKey, sele
     return () => controller.abort();
   }, [deviceId, authGeneration]);
   useLayoutEffect(() => {
-    view.current = { scopeKey, selectedComputerId, foreground };
-    return () => { view.current = null; };
-  }, [scopeKey, selectedComputerId, foreground]);
+    const lifetime = new AbortController();
+    view.current = lifetime;
+    return () => { lifetime.abort(); view.current = null; };
+  }, [authGeneration, scopeKey, selectedComputerId, foreground]);
+  useLayoutEffect(() => { liveMachines.current = machines; }, [machines]);
+  useLayoutEffect(() => useStudioPaneTrees.subscribe(() => {
+    const active = session.current;
+    if (active && !active.current()) active.lifetime.abort();
+  }), []);
 
   const binding = authority?.deviceId === deviceId && authority?.authGeneration === authGeneration ? authority : undefined;
   // Re-read the visible Project after the producer acknowledges the first open.
@@ -73,56 +103,112 @@ export function useNativeProjectIngress({ deviceId, computerName, scopeKey, sele
   }, [binding, computerName, catalogRevision]);
 
   const catalog = host.catalog;
-  const pick = () => {
-    if (!binding || !catalog) { toast.error("Couldn't open a folder on This computer. Try again."); return; }
+  const open = (initial?: StudioFolderBrowserInitialContext) => {
     const origin = view.current;
+    if (!origin || origin.signal.aborted) return;
+    controller.close(false);
+    session.current?.lifetime.abort();
+    const lifetime = new AbortController();
     const focusedPane = readFocusedPane?.();
-    const authorityCurrent = () => !binding.signal.aborted && useConnection.getState().authGeneration === binding.authGeneration;
-    const current = () => authorityCurrent() && view.current === origin && origin?.scopeKey === scopeKey && origin.selectedComputerId === selectedComputerId
-      && origin.foreground === foreground && (!readForeground || readForeground() === foreground)
-      && readFocusedPane?.() === focusedPane;
-    if (pending.current || !current()) return;
-    pending.current = true;
-    if (selectedComputerId !== "all" && selectedComputerId !== STUDIO_LOCAL_COMPUTER_ID) {
-      toast.info("Opening a folder on This computer.");
-    }
-    void (async () => {
+    const current = () => !lifetime.signal.aborted && !origin.signal.aborted && !initial?.signal?.aborted
+      && useConnection.getState().authGeneration === authGeneration
+      && (!readForeground || readForeground() === foreground) && readFocusedPane?.() === focusedPane;
+    if (!current()) return;
+    session.current = { lifetime, current };
+    const selection = StudioComputerIdSchema.safeParse(selectedComputerId === "all" ? focusedComputerId : selectedComputerId);
+    controller.open({
+      ...initial, computerId: initial?.computerId ?? (selection.success ? selection.data : undefined),
+      signal: AbortSignal.any([origin.signal, lifetime.signal, ...(initial?.signal ? [initial.signal] : [])]),
+    });
+  };
+
+  const authorityCurrent = () => Boolean(binding && !binding.signal.aborted && useConnection.getState().authGeneration === binding.authGeneration);
+  const requestCurrent = (signal?: AbortSignal, targetCurrent: () => boolean = () => true) => {
+    const origin = session.current;
+    return () => authorityCurrent() && session.current === origin && origin?.current() === true && !signal?.aborted && targetCurrent();
+  };
+  const listNative = (id: StudioComputerId, targetCurrent?: () => boolean): StudioFolderListPort["listFolders"] =>
+    async (request, signal) => {
+      const current = requestCurrent(signal, targetCurrent);
+      if (request.computerId !== id || !current()) return { status: "error", code: "target_changed" };
+      try {
+        const reply = await invoke("studio:list-folders", request);
+        if (!current()) return { status: "error", code: "target_changed" };
+        return parseStudioListFoldersResult(request, reply) ?? { status: "error", code: "unavailable" };
+      } catch (error: unknown) {
+        console.warn("[studio-folders] Native listing unavailable", error instanceof Error ? error.name : "UnknownError");
+        return { status: "error", code: current() ? "unavailable" : "target_changed" };
+      }
+    };
+  const local: StudioFolderBrowserBinding | null = binding && catalog && !/^win/i.test(navigator.platform) ? {
+    key: catalog.key,
+    signal: binding.signal,
+    listFolders: listNative(STUDIO_LOCAL_COMPUTER_ID),
+    async normalizeAbsolutePath(path, signal) {
+      const current = requestCurrent(signal);
+      if (!current()) return null;
+      const result = await invoke("deeplink:resolve-open-folder", { path });
+      return current() ? result.path : null;
+    },
+    async openProject(path, signal) {
+      const current = requestCurrent(signal);
+      if (!current()) return { status: "error", code: "target_changed" };
       let opened = false;
       try {
-        const picked = await invoke("studio:pick-local-project-folder", {});
-        if (!current() || picked.status === "cancelled") return;
-        if (picked.status !== "selected" || picked.path === "") { toast.error("Choose an existing checkout folder on This computer."); return; }
-        const reply = await invoke("studio:project-checkout-resolve", { computerId: STUDIO_LOCAL_COMPUTER_ID, path: picked.path });
-        if (!current()) return;
+        if (!path) return { status: "error", code: "invalid_path" };
+        const reply = await invoke("studio:project-checkout-resolve", { computerId: STUDIO_LOCAL_COMPUTER_ID, path });
+        if (!current()) return { status: "error", code: "target_changed" };
         if (reply.status !== "ok" || reply.result.computerId !== STUDIO_LOCAL_COMPUTER_ID) {
-          toast.error("This folder could not be opened as a Project.");
-          return;
+          return { status: "error", code: "unavailable" };
         }
-        const { projectId, checkoutId, computerId, path } = reply.result;
-        const project = await catalog.readProject(projectId);
-        if (!current()) return;
-        const target = project.targets.find((item) => item.computerId === computerId)?.state;
-        const sameRef = (item: StudioCheckoutRef) => item.projectId === projectId && item.checkoutId === checkoutId && item.computerId === computerId;
-        if (target?.status !== "ready" || !target.checkouts.some(sameRef) || !project.checkouts.some((item) => sameRef(item) && item.path === path)) {
-          toast.error("This checkout is unavailable.");
-          return;
-        }
+        const { projectId, checkoutId, computerId } = reply.result;
+        const project = await catalog.readProject(projectId, signal);
+        if (!current()) return { status: "error", code: "target_changed" };
+        if (!matchStudioProjectCheckout(STUDIO_LOCAL_COMPUTER_ID, reply.result, project)) return { status: "error", code: "target_changed" };
         opened = openProject({ projectId, title: project.name });
-        if (!opened || !authorityCurrent()) return;
+        if (!opened || !authorityCurrent()) return { status: "error", code: "target_changed" };
         const ref = { projectId, checkoutId, computerId };
         const accepted = await invoke("studio:project-checkout-opened", ref);
-        if (!authorityCurrent()) return;
-        if (accepted.status !== "ok" || accepted.result.projectId !== projectId) {
+        if (authorityCurrent() && accepted.status === "ok" && accepted.result.projectId === projectId) {
+          setCatalogRevision((revision) => revision + 1);
+          await onAcceptedHome(ref, accepted.result);
+        } else if (authorityCurrent()) {
           toast.error("Couldn't save this Project's home.");
-          return;
         }
-        setCatalogRevision((revision) => revision + 1);
-        await onAcceptedHome(ref, accepted.result);
+        return { status: "opened" };
       } catch (error: unknown) {
         console.warn("[studio-projects] Open failed", error instanceof Error ? error.name : "UnknownError");
-        if (opened ? authorityCurrent() : current()) toast.error("Couldn't open that Project.");
-      } finally { pending.current = false; }
-    })();
+        if (opened && authorityCurrent()) toast.error("Couldn't save this Project's home.");
+        return opened ? { status: "opened" } : { status: "error", code: current() ? "unavailable" : "target_changed" };
+      }
+    },
+  } : null;
+
+  const bindingFor = (id: StudioComputerId): StudioFolderBrowserBinding | null => {
+    if (id === STUDIO_LOCAL_COMPUTER_ID) return local;
+    if (!binding || !id.startsWith("ssh:")) return null;
+    const name = id.slice(4);
+    const identity = savedMachineIdentity(machines.find((machine) => machine.name === name));
+    if (!identity) return null;
+    return {
+      key: JSON.stringify([binding.deviceId, binding.authGeneration, id, identity]), signal: binding.signal,
+      listFolders: listNative(id, () => savedMachineIdentity(liveMachines.current.find((machine) => machine.name === name)) === identity),
+    };
   };
-  return { host, pick };
+  const browserHost: StudioFolderBrowserHost = {
+    computers: computers.flatMap((computer) => {
+      const id = StudioComputerIdSchema.safeParse(computer.id);
+      if (!id.success) return [];
+      const machine = machines.find(({ name }) => id.data === `ssh:${name}`);
+      return [{ computerId: id.data, name: computer.label,
+        availability: bindingFor(id.data) ? "ready" : machine?.state === "needs_login" ? "ssh_auth_required"
+          : computer.connection === "offline" ? "offline" : "unavailable" }];
+    }),
+    bindingFor,
+  };
+  const browseFolders = (computerId: string, path: string) => {
+    const id = StudioComputerIdSchema.safeParse(computerId);
+    if (id.success) open({ computerId: id.data, path });
+  };
+  return { host, controller, browserHost, open, browseFolders };
 }

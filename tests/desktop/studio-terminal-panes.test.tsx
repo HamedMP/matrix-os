@@ -7,6 +7,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { chooseCurrentLocalFolder } from "./studio-folder-browser-fixture";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
 
 const paneActions = new Map<string, (action: TerminalPaneAction) => void>();
@@ -151,12 +152,12 @@ describe("Studio terminal panes", () => {
     const checkout = { projectId: "proj_delayed", checkoutId: "checkout_delayed", computerId: "local" };
     const path = "/home/fixture/projects/delayed";
     const terminal = (id: string, title: string) => ({ id, title, terminalName: title, status: "idle", statusAt: null, turn: 0, seenTurn: null, finished: false });
-    vi.mocked(invoke).mockImplementation(async (method) => {
+    vi.mocked(invoke).mockImplementation(async (method, args) => {
       switch (method) {
         case "studio:device-id": return { deviceId: "00000000-0000-4000-8000-000000000001" } as never;
         case "local-terminal:watch": return { status: "ready", terminals: [terminal("t71", "First pane"), terminal("t72", "Second pane")] } as never;
         case "studio:project-checkout-list": return { status: "ok", result: { projects: [] } } as never;
-        case "studio:pick-local-project-folder": return { status: "selected", path: "projects/delayed" } as never;
+        case "studio:list-folders": return { status: "ok", computerId: "local", path: (args as { path: string }).path, entries: [], truncated: false } as never;
         case "studio:project-checkout-resolve": return { status: "ok", result: { ...checkout, path } } as never;
         case "studio:project-checkout-read": return read.promise as never;
         default: return { value: null } as never;
@@ -171,6 +172,7 @@ describe("Studio terminal panes", () => {
       await waitFor(() => expect(picker).toBeEnabled());
       expect(focusedSession()).toBe(origin);
       fireEvent.click(picker);
+      await chooseCurrentLocalFolder("projects/delayed");
       await waitFor(() => expect(invoke).toHaveBeenCalledWith("studio:project-checkout-read", { projectId: checkout.projectId }));
       const attachment = within(paneOf(sibling)).getByTestId("terminal");
       fireEvent.pointerDown(attachment);
