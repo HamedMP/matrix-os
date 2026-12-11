@@ -42,9 +42,9 @@ async function readPointer(directory: PinnedDirectory, name: string): Promise<st
   return text;
 }
 
-async function resolveHead(gitDir: PinnedDirectory, common: PinnedDirectory): Promise<string | null> {
+async function resolveHead(gitDir: PinnedDirectory, common: PinnedDirectory): Promise<{ head: string | null; branch: string | null }> {
   const head = await readPointer(gitDir, "HEAD");
-  if (OBJECT_ID.test(head)) return head;
+  if (OBJECT_ID.test(head)) return { head, branch: null };
   const ref = head.slice("ref: ".length);
   const segments = ref.split("/");
   if (!head.startsWith("ref: refs/heads/") || !segments.every(isSupportedGalleryComponent)) {
@@ -54,9 +54,8 @@ async function resolveHead(gitDir: PinnedDirectory, common: PinnedDirectory): Pr
   const packed = loose === null ? await readPreviewFile(common, ["packed-refs"], PACKED_REFS_BYTES) : null;
   const id = loose?.toString("utf8").trim() ?? packed?.toString("utf8").split("\n")
     .find((line) => line.endsWith(` ${ref}`))?.split(" ", 1)[0];
-  if (id === undefined) return null;
-  if (!OBJECT_ID.test(id)) throw new SourceControlError("unavailable");
-  return id;
+  if (id !== undefined && !OBJECT_ID.test(id)) throw new SourceControlError("unavailable");
+  return { head: id ?? null, branch: ref.slice("refs/heads/".length) };
 }
 
 function namesPath(pointer: string, from: string, absolute: string): boolean {
@@ -67,6 +66,7 @@ type PreviewRepository = {
   checkout: PinnedDirectory;
   objects: PinnedDirectory;
   head: string | null;
+  branch: string | null;
   identities: ReadonlyArray<{ dev: number; ino: number }>;
   close: () => Promise<void>;
 };
@@ -105,9 +105,9 @@ async function openRepository(checkoutPath: string, repositoryRoot: string): Pro
     }
 
     const objects = retain(await common.child("objects"));
-    const head = await resolveHead(gitDir, common);
+    const ref = await resolveHead(gitDir, common);
     const identities = await Promise.all(directories.map((directory) => directory.identity()));
-    return { checkout, objects, head, identities, close };
+    return { checkout, objects, ...ref, identities, close };
   } catch (error: unknown) {
     await close();
     if (error instanceof SourceControlError) throw error;
@@ -121,7 +121,7 @@ async function openRepository(checkoutPath: string, repositoryRoot: string): Pro
 export async function withPreviewRepository<T>(
   checkout: string,
   repositoryRoot: string,
-  read: (repository: Pick<PreviewRepository, "checkout" | "objects" | "head">) => Promise<T>,
+  read: (repository: Pick<PreviewRepository, "checkout" | "objects" | "head" | "branch">) => Promise<T>,
 ): Promise<T> {
   const first = await openRepository(checkout, repositoryRoot);
   try {
@@ -134,7 +134,7 @@ export async function withPreviewRepository<T>(
       })) {
         throw new SourceControlError("not_a_repository");
       }
-      if (current.head !== first.head) throw new SourceControlError("unavailable");
+      if (current.head !== first.head || current.branch !== first.branch) throw new SourceControlError("unavailable");
       return result;
     } finally {
       await current.close();

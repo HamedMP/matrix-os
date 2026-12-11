@@ -19,41 +19,56 @@ afterEach(() => { cleanup(); resetStudioPrFactsForTests(); });
 const NOW = Date.parse("2026-12-10T12:00:00Z");
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 const PR = (n: number, state: "open" | "merged" | "closed" = "open") => ({ state, number: n, title: `PR ${n}`, url: `https://github.com/acme/app/pull/${n}` });
+const CHECKOUT = { root: "worktrees/ux", repositoryRoot: "code/app", head: "1".repeat(40), githubRepository: "acme/app" };
 const MAIN: SidebarComputerSource = {
   id: "computer:main", label: "Main", kind: "matrix", connection: "connected",
   projects: [{ id: "app", name: "app", folder: "code/app" }, { id: "docs", name: "docs", folder: "code/docs" }],
   terminals: [
     // Launched in home, now in the app repo: the live folder wins.
-    { id: "w:t1", title: "ux-pass", status: "working", cwd: "", currentFolder: "code/app/web", updatedAt: ago(20) },
-    // No folder of its own: its project's root answers.
+    { id: "w:t1", title: "ux-pass", status: "working", cwd: "", currentFolder: "worktrees/ux/web", incarnation: "current", updatedAt: ago(20) },
+    // A project association alone does not identify a checkout.
     { id: "w:t2", title: "docs-fix", status: "done", projectId: "docs", updatedAt: ago(30) },
+    { id: "w:t3", title: "linked-no-pr", status: "idle", projectId: "app", currentFolder: "worktrees/no-pr", updatedAt: ago(15) },
   ],
 };
 const SOURCES: SidebarSources = {
   computers: [MAIN],
-  agents: [{ computerId: "computer:main", nodeId: "n1", title: "reviewer", status: "working", terminalId: "w:t1" }],
+  agents: [
+    { computerId: "computer:main", nodeId: "n1", title: "reviewer", status: "working", terminalId: "w:t1", incarnation: "current" },
+    { computerId: "computer:main", nodeId: "n2", title: "earlier reviewer", status: "idle", terminalId: "w:t1", incarnation: "retired" },
+  ],
   chats: [{ id: "c1", title: "Plan docs", status: "idle", computerId: "computer:main", projectId: "docs" }],
   now: NOW,
 };
 
 describe("PR facts on the sidebar sources", () => {
-  it("asks for each terminal's live-or-launch folder and each project root, never home", () => {
-    expect(sidebarPrFolders(MAIN)).toEqual(["code/app", "code/app/web", "code/docs"]);
+  it("asks for exact terminal folders, excluding project defaults and home", () => {
+    expect(sidebarPrFolders(MAIN)).toEqual(["worktrees/no-pr", "worktrees/ux/web"]);
   });
 
-  it("maps a folder's PR onto its terminals, their agents and the project's chats", () => {
-    const facts = new Map([["code/app/web", { ...PR(7), branch: "ux" }], ["code/docs", { ...PR(9, "merged"), branch: "fix" }], ["code/app", null]]);
+  it("keeps a different checkout's PR out of Review and excludes a terminal's retired agent", () => {
+    const facts = new Map([
+      ["worktrees/ux/web", { checkout: CHECKOUT, branch: "ux", pr: PR(7) }],
+      ["worktrees/no-pr", { checkout: { ...CHECKOUT, root: "worktrees/no-pr" }, branch: "no-pr", pr: null }],
+      ["code/docs", { checkout: { ...CHECKOUT, root: "code/docs" }, branch: "fix", pr: PR(9, "merged") }],
+      ["code/app", { checkout: { ...CHECKOUT, root: "code/app" }, branch: "main", pr: PR(11) }],
+    ]);
     const out = withSidebarPrFacts(SOURCES, "computer:main", facts);
     expect(out.computers[0]!.terminals.map((t) => t.pr)).toEqual([
-      { state: "open", url: "https://github.com/acme/app/pull/7" }, { state: "merged", url: "https://github.com/acme/app/pull/9" },
+      { state: "open", url: "https://github.com/acme/app/pull/7" }, undefined, null,
     ]);
+    expect(out.computers[0]!.terminals[2]).toMatchObject({ git: { branch: "no-pr", checkout: { root: "worktrees/no-pr" } } });
     expect(out.agents?.[0]?.pr).toEqual({ state: "open", url: "https://github.com/acme/app/pull/7" });
-    expect(out.chats?.[0]?.pr).toEqual({ state: "merged", url: "https://github.com/acme/app/pull/9" });
+    expect(out.agents?.[1]?.pr).toBeUndefined();
+    expect(out.chats?.[0]?.pr).toBeUndefined();
   });
 
   it("a Review row offers Open PR through the host's external-link opener; the folder list does not refetch per render", async () => {
     const loader = vi.fn(async (_computerId: string, folders: readonly string[]) => ({
-      facts: folders.map((folder) => ({ folder, branch: "ux", pr: folder === "code/app/web" ? PR(7) : null })),
+      facts: folders.map((folder) => ({
+        folder, checkout: folder === "worktrees/ux/web" ? CHECKOUT : { ...CHECKOUT, root: "worktrees/no-pr" },
+        branch: folder === "worktrees/ux/web" ? "ux" : "no-pr", pr: folder === "worktrees/ux/web" ? PR(7) : null,
+      })),
     }));
     setStudioPrFactsLoader(loader);
     const openExternal = vi.fn();

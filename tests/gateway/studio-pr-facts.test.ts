@@ -29,6 +29,7 @@ function setup() {
   git(repo, "add", "-A");
   git(repo, "commit", "-q", "-m", "seed");
   git(repo, "checkout", "-q", "-b", "fix-ci");
+  git(repo, "remote", "add", "origin", "git@github.com:o/r.git");
   return { home, repo, git };
 }
 
@@ -48,14 +49,45 @@ function fakeGh(home: string, answer: unknown, options: { stderr?: string } = {}
 const OPEN = { number: 7, title: "Wait for close before reconnecting", url: "https://github.com/o/r/pull/7", state: "OPEN" };
 const OLD_CLOSED = { number: 3, title: "First try", url: "https://github.com/o/r/pull/3", state: "CLOSED" };
 
+function ghForMain(s: ReturnType<typeof setup>, rows: typeof OPEN[]) {
+  const head = s.git(s.repo, "rev-parse", "HEAD").trim();
+  const bind = (values: typeof OPEN[]) => values.map((value) => ({
+    ...value, headRefName: "fix-ci", headRefOid: head, headRepository: { name: "r" }, headRepositoryOwner: { login: "o" },
+  }));
+  const gh = fakeGh(s.home, bind(rows));
+  return { ...gh, answer: (values: typeof OPEN[]) => gh.answer(bind(values)) };
+}
+
 describe("studio PR facts", () => {
+  it("binds a linked worktree's PR to its exact checkout, repository, branch and head", async () => {
+    const s = setup();
+    const linked = join(s.home, "worktrees", "fix-review");
+    mkdirSync(join(s.home, "worktrees"));
+    s.git(s.repo, "worktree", "add", "-qb", "fix-review", linked);
+    const head = s.git(linked, "rev-parse", "HEAD").trim();
+    const row = { ...OPEN, headRefName: "fix-review", headRefOid: head, headRepository: { name: "r" }, headRepositoryOwner: { login: "o" } };
+    const gh = fakeGh(s.home, [
+      { ...row, number: 31, url: "https://github.com/o/r/pull/31", headRepositoryOwner: { login: "fork" } },
+      { ...row, number: 32, url: "https://github.com/o/r/pull/32", headRefOid: "f".repeat(40) },
+      row,
+    ]);
+    const facts = createStudioPrFacts({ homePath: s.home, ghCommand: gh.script });
+    const [main, worktree] = await facts.lookup([s.repo, join(linked, "src")]);
+    expect(worktree).toMatchObject({
+      folder: join(linked, "src"), branch: "fix-review", pr: { number: 7, state: "open" },
+      checkout: { root: "worktrees/fix-review", repositoryRoot: "projects/site/repo", head, githubRepository: "o/r" },
+    });
+    expect(main).toMatchObject({ branch: "fix-ci", pr: null, checkout: { root: "projects/site/repo", repositoryRoot: "projects/site/repo" } });
+    expect(gh.calls().find((call) => call.includes("--head=fix-review"))).toContain("--repo github.com/o/r");
+  });
+
   it("gives the folder's branch and its PR, for the repo and a subfolder, with one gh call per repo and branch", async () => {
     const s = setup();
-    const gh = fakeGh(s.home, [OLD_CLOSED, OPEN]);
+    const gh = ghForMain(s, [OLD_CLOSED, OPEN]);
     const facts = createStudioPrFacts({ homePath: s.home, ghCommand: gh.script });
     const result = await facts.lookup([s.repo, join(s.repo, "src")]);
     const pr = { state: "open", number: 7, title: OPEN.title, url: OPEN.url };
-    expect(result).toEqual([
+    expect(result).toMatchObject([
       { folder: s.repo, branch: "fix-ci", pr },
       { folder: join(s.repo, "src"), branch: "fix-ci", pr },
     ]);
@@ -69,9 +101,9 @@ describe("studio PR facts", () => {
   // Items carry home-relative folders (herdr-parity, fid-shell): the renderer never knows the computer's home.
   it("resolves home-relative folders on the computer and answers with the folder as passed", async () => {
     const s = setup();
-    const gh = fakeGh(s.home, [OPEN]);
+    const gh = ghForMain(s, [OPEN]);
     const result = await createStudioPrFacts({ homePath: s.home, ghCommand: gh.script }).lookup(["projects/site/repo/src", "", "notes-missing"]);
-    expect(result).toEqual([
+    expect(result).toMatchObject([
       { folder: "projects/site/repo/src", branch: "fix-ci", pr: { state: "open", number: 7, title: OPEN.title, url: OPEN.url } },
       { folder: "", branch: null, pr: null },
       { folder: "notes-missing", branch: null, pr: null },
@@ -81,7 +113,7 @@ describe("studio PR facts", () => {
   it("reads a merged PR as merged, and asks again once the short cache expires", async () => {
     const s = setup();
     let now = 1_000_000;
-    const gh = fakeGh(s.home, [OPEN]);
+    const gh = ghForMain(s, [OPEN]);
     const facts = createStudioPrFacts({ homePath: s.home, ghCommand: gh.script, now: () => now });
     expect((await facts.lookup([s.repo]))[0]!.pr?.state).toBe("open");
     gh.answer([{ ...OPEN, state: "MERGED" }]);
@@ -131,9 +163,9 @@ describe("studio PR facts", () => {
   it("reads a signed-out gh, a missing gh and a PR link off github.com as no PR", async () => {
     const s = setup();
     const signedOut = fakeGh(s.home, [], { stderr: "To get started with GitHub CLI, please run:  gh auth login" });
-    expect(await createStudioPrFacts({ homePath: s.home, ghCommand: signedOut.script }).lookup([s.repo])).toEqual([{ folder: s.repo, branch: "fix-ci", pr: null }]);
-    expect(await createStudioPrFacts({ homePath: s.home, ghCommand: join(s.home, "no-such-gh") }).lookup([s.repo])).toEqual([{ folder: s.repo, branch: "fix-ci", pr: null }]);
-    const offSite = fakeGh(s.home, [{ ...OPEN, url: "https://evil.example/o/r/pull/7" }]);
+    expect(await createStudioPrFacts({ homePath: s.home, ghCommand: signedOut.script }).lookup([s.repo])).toMatchObject([{ folder: s.repo, branch: "fix-ci", pr: null }]);
+    expect(await createStudioPrFacts({ homePath: s.home, ghCommand: join(s.home, "no-such-gh") }).lookup([s.repo])).toMatchObject([{ folder: s.repo, branch: "fix-ci", pr: null }]);
+    const offSite = ghForMain(s, [{ ...OPEN, url: "https://evil.example/o/r/pull/7" }]);
     expect((await createStudioPrFacts({ homePath: s.home, ghCommand: offSite.script }).lookup([s.repo]))[0]!.pr).toBeNull();
   });
 
@@ -146,6 +178,7 @@ describe("studio PR facts", () => {
     writeFileSync(join(other, "x"), "x\n");
     s.git(other, "add", "-A");
     s.git(other, "commit", "-q", "-m", "x");
+    s.git(other, "remote", "add", "origin", "https://github.com/other/repo.git");
     const facts = createStudioPrFacts({ homePath: s.home, ghCommand: gh.script, maxEntries: 1 });
     await facts.lookup([s.repo]);
     await facts.lookup([other]);
@@ -175,7 +208,7 @@ describe("studio PR facts route", () => {
 
   it("gates on flag, sign-in and owner, and answers no-store facts that match the contract", async () => {
     const s = setup();
-    const gh = fakeGh(s.home, [OPEN]).script;
+    const gh = ghForMain(s, [OPEN]).script;
     expect((await post(app({ home: s.home, gh, flag: false }), { folders: [s.repo] })).status).toBe(503);
     expect((await post(app({ home: s.home, gh, principal: null }), { folders: [s.repo] })).status).toBe(401);
     expect((await post(app({ home: s.home, gh, owner: false }), { folders: [s.repo] })).status).toBe(403);
