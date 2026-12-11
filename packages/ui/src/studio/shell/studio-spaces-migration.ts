@@ -78,14 +78,15 @@ export function readLegacyStudioSpaces(storage: Pick<Storage, "getItem">): Pick<
   return { raw, pinnedIds };
 }
 
-export function legacyStudioInventory(sources: SidebarSources, facts: readonly SidebarSpaceItemFact[]): Pick<StudioLegacyMigrationInput, "computers" | "items" | "herdr"> {
+export function legacyStudioInventory(sources: SidebarSources, facts: readonly SidebarSpaceItemFact[], deviceId: string): Pick<StudioLegacyMigrationInput, "computers" | "items" | "herdr"> {
   const targets = sources.ownerSpaces?.computers ?? {};
   const computers = Object.values(targets).flatMap<{ key: string; computer: StudioSpaceComputer }>((computer) => {
     if (computer.kind === "runtime") return [{ key: computer.runtimeSlot, computer }];
-    return computer.sshHost === null ? [{ key: "local", computer }] : [];
+    return computer.sshHost === null && computer.deviceId === deviceId ? [{ key: "this-mac", computer }] : [];
   });
   const items = facts.flatMap<{ key: string; item: StudioSpaceItem }>(({ item }) => {
     if (item.kind === "chat") return [{ key: `chat:${item.chatId}`, item }];
+    // The prototype's native address keys carry no creation identity.
     if (item.computer.kind !== "runtime") return [];
     if (item.kind === "terminal") return [{ key: `${item.computer.runtimeSlot}|${item.workspaceId}:${item.tabId}`, item }];
     return item.kind === "agent" ? [{ key: `a:${item.computer.runtimeSlot}:${item.nodeId}`, item }] : [];

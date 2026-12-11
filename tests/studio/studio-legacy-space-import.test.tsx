@@ -11,17 +11,21 @@ afterEach(() => {
   localStorage.clear();
 });
 
-it("imports only confirmed previous Spaces for the bound owner and keeps unresolved data", async () => {
+it.each(["hosted", "this-mac", "other-device"])("imports previous %s Spaces only for the confirmed owner and exact device", async (host) => {
   const project = "us_42";
   const deviceId = "4844a161-accc-4fb9-86fd-cc1029af3d9d";
   const workspaceId = `tws_${"1".repeat(32)}`;
   const tabId = `tt_${"2".repeat(32)}`;
   const incarnation = `ti_${"3".repeat(32)}`;
   const computerId = "computer:main";
-  const computer = { kind: "runtime", runtimeSlot: "primary" } as const;
+  const native = host !== "hosted";
+  const computer = native
+    ? { kind: "native", deviceId: host === "this-mac" ? deviceId : "4844a161-accc-4fb9-86fd-cc1029af3d9e", sshHost: null } as const
+    : { kind: "runtime", runtimeSlot: "primary" } as const;
   const raw = JSON.stringify({
-    version: 1, spaces: [{ id: project, computer: "primary", name: "Release queue", color: "blue" }],
-    members: { [`primary|${workspaceId}:${tabId}`]: project, "primary|no-longer-listed": project },
+    version: 1, spaces: [{ id: project, computer: native ? "this-mac" : "primary", name: "Release queue", color: "blue" }],
+    members: native ? { "this-mac|local:t7": project, "this-mac|local:t8": project }
+      : { [`primary|${workspaceId}:${tabId}`]: project, "primary|no-longer-listed": project },
   });
   localStorage.setItem(studio.LEGACY_STUDIO_SPACES_STORAGE_KEY, raw);
   localStorage.setItem("studio-next:workspace.v1", JSON.stringify({
@@ -37,8 +41,9 @@ it("imports only confirmed previous Spaces for the bound owner and keeps unresol
     now: 0,
     ownerSpaces: { spaces: [], computers: { [computerId]: computer } },
     computers: [{
-      id: computerId, label: "Main", kind: "matrix", connection: "connected", projects: [],
-      terminals: [{ id: `${workspaceId}:${tabId}`, incarnation, title: "Test shell", status: "idle" }],
+      id: computerId, label: native ? "This Mac" : "Main", kind: native ? "local" : "matrix", connection: "connected", projects: [],
+      terminals: native ? [{ id: "t7", createdAtMs: 1_800_000_000_000, title: "A later shell", status: "idle" }]
+        : [{ id: `${workspaceId}:${tabId}`, incarnation, title: "Test shell", status: "idle" }],
     }],
   };
   const items = sidebarStudioSpaceFacts(sources, sources.ownerSpaces!.computers);
@@ -46,11 +51,16 @@ it("imports only confirmed previous Spaces for the bound owner and keeps unresol
   fireEvent.click(screen.getByRole("button", { name: "Import previous Spaces" }));
   expect(spacesImport).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Import to this account" }));
+  if (host === "other-device") {
+    await screen.findByText("1 saved item could not be matched. You can retry.");
+    expect(spacesImport).not.toHaveBeenCalled();
+    return;
+  }
   await waitFor(() => expect(spacesImport).toHaveBeenCalledExactlyOnceWith({
     source: { kind: "legacy", deviceId, legacyId: project }, name: "Release queue", color: "blue",
     placement: { kind: "computer", computer }, pinned: true,
-    items: [{ kind: "terminal", computer, workspaceId, tabId, incarnation }],
+    items: native ? [] : [{ kind: "terminal", computer, workspaceId, tabId, incarnation }],
   }, expect.anything()));
-  await screen.findByText("1 saved item could not be matched. You can retry.");
+  await screen.findByText(native ? "2 saved items could not be matched. You can retry." : "1 saved item could not be matched. You can retry.");
   expect(localStorage.getItem(studio.LEGACY_STUDIO_SPACES_STORAGE_KEY)).toBe(raw);
 });

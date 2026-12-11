@@ -34,7 +34,7 @@ export function StudioLegacySpacesImport({ controller, authorityKey, deviceId, s
     pending.current = true;
     setWorking(true);
     try {
-      const { unresolved } = await migrateLegacyStudioSpaces(controller, { ...previous, ...legacyStudioInventory(sources, items), authority, deviceId });
+      const { unresolved } = await migrateLegacyStudioSpaces(controller, { ...previous, ...legacyStudioInventory(sources, items, deviceId), authority, deviceId });
       if (controller.captureAuthority() !== authority) return;
       const message = unresolved.length === 0 ? "Previous Spaces imported."
         : unresolved.length === 1 ? "1 saved item could not be matched. You can retry."
