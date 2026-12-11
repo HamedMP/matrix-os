@@ -2,10 +2,17 @@ import { terminalTabLaunchFields, isTerminalAgentId } from "@matrix-os/ui/termin
 import { create } from "zustand";
 import { AppError, type AppErrorCategory } from "../../../shared/app-error";
 import type { ApiClient } from "../lib/api";
-import { terminalNameForFolder, type TerminalTabUiStatePatch } from "@matrix-os/contracts";
+import { terminalNameForFolder, type TerminalRef, type TerminalTabUiStatePatch } from "@matrix-os/contracts";
+import { matchingTerminalSidebarFacts } from "@matrix-os/ui/terminal-agents";
 import { TerminalCurrentFolderSchema, type TerminalCurrentFolder } from "@matrix-os/contracts/terminal-agent-status";
 import { TerminalThemeIdSchema } from "@matrix-os/contracts/terminal-themes";
 import { captureRuntimeGeneration, isCurrentRuntimeGeneration } from "./runtime-generation";
+import { useTerminalAgentEvents } from "./terminal-agent-events";
+
+export function shellSessionForeground(runtimeSlot: string, target: TerminalRef & { incarnation: string }) {
+  const state = useTerminalAgentEvents.getState();
+  return state.runtimeSlot === runtimeSlot ? matchingTerminalSidebarFacts(state, target)?.foreground : undefined;
+}
 
 export type ShellSessionPlacement = "active" | "background";
 export type ShellVisualStatus = "running" | "waiting" | "finished" | "idle";

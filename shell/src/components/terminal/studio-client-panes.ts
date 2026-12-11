@@ -137,7 +137,10 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
     const remaining = tabs.filter((tab) => tab.id !== tabId);
     if (remaining.length === 0 && current.launchTargetId) {
       const windows = useWindowManager.getState();
-      if (windows.windows.find((win) => win.id === current.launchTargetId)?.terminalPersistence === "ephemeral") current.tabsRef.current = [];
+      if (windows.windows.find((win) => win.id === current.launchTargetId)?.terminalPersistence === "ephemeral") {
+        current.tabsRef.current = [];
+        current.setTabs([]);
+      }
       windows.closeWindow(current.launchTargetId);
       return;
     }
@@ -236,10 +239,22 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
     if (!tab) return;
     const pane = tab.paneTree.type === "pane" ? tab.paneTree : focusedPaneId && findLeaf(tab.paneTree, focusedPaneId);
     if (!pane) return;
-    if (event.type === STUDIO_END_FOCUSED_PANE) {
-      if (pane.sessionId) chrome.requestCloseTerminal?.({
+    const endFinal = event.type === STUDIO_CLOSE_FOCUSED_PANE && chrome.endFinalPaneOnClose && tab.paneTree.type === "pane";
+    if (event.type === STUDIO_END_FOCUSED_PANE || (endFinal && pane.sessionId)) {
+      if (!pane.sessionId) return;
+      if (!chrome.requestCloseTerminal) {
+        if (endFinal) toast.error("Couldn't verify this terminal. Refresh and try again.");
+        return;
+      }
+      chrome.requestCloseTerminal({
         terminalRef: pane.sessionId, title: chrome.titleOf(pane.sessionId, pane.cwd) ?? pane.sessionId,
         paneId: pane.id, windowId: launchTargetId,
+        ...(endFinal ? { canEnd: () => {
+          const current = latest.current;
+          const root = current.tabsRef.current.find((entry) => entry.id === tab.id)?.paneTree;
+          return useWindowManager.getState().windows.some((window) => window.id === launchTargetId)
+            && current.activeTabId === tab.id && root?.type === "pane" && root.id === pane.id && root.sessionId === pane.sessionId;
+        } } : {}),
       });
     } else {
       run(pane.id, { type: "close" });

@@ -286,20 +286,45 @@ describe("Studio Terminal tab panes run on the client pane tree", () => {
 
   it.each([false, true])("closes only the focused split pane (program running = %s)", async (running) => {
     const targetId = "studio-terminal";
-    const chromeWithPresence = { ...chrome, presenceOf: () => ({ status: "idle" as const, activity: null, agent: null, program: running ? { name: "vim" } : null }) };
+    const requestCloseTerminal = vi.fn();
+    const chromeWithPresence = { ...chrome, endFinalPaneOnClose: true, requestCloseTerminal,
+      presenceOf: () => ({ status: "idle" as const, activity: null, agent: null, program: running ? { name: "vim" } : null }) };
     render(<StudioPaneChromeContext.Provider value={chromeWithPresence}><TerminalApp launchTargetId={targetId} embeddedChrome sessionList={false} /></StudioPaneChromeContext.Provider>);
     await settle();
     const first = (lastTree() as { id: string }).id;
     act(() => lastRun()!(first, { type: "split", direction: "right" }));
     await settle();
     const split = lastTree();
+    const survivor = document.querySelector(`[data-bound-ref="${REF_KEY}"]`);
+    expect(survivor).toBeInstanceOf(HTMLElement);
     const request = (id: string) => act(() => closeStudioFocusedPane(id));
     request("background-window");
     expect(lastTree()).toEqual(split);
     request(targetId);
     expect(lastTree()).toMatchObject({ type: "pane", id: first, sessionId: REF_KEY });
+    expect(document.querySelector(`[data-bound-ref="${REF_KEY}"]`)).toBe(survivor);
     expect(grid.props.at(-1)!.focusedPaneId).toBe(first);
+    expect(requestCloseTerminal).not.toHaveBeenCalled();
     expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "DELETE")).toEqual([]);
+  });
+
+  it("V1 focused Close requests guarded End for the final pane and waits for acknowledgment", async () => {
+    const requestCloseTerminal = vi.fn();
+    const id = "studio-terminal";
+    const previousWindows = useWindowManager.getState();
+    useWindowManager.setState({ windows: [{ id, title: "Terminal", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: id });
+    try {
+      const pane = await renderStudioTerminal({ ...chrome, windowId: id, endFinalPaneOnClose: true, requestCloseTerminal });
+      const attachment = document.querySelector(`[data-bound-ref="${REF_KEY}"]`);
+      expect(attachment).toBeInstanceOf(HTMLElement);
+      act(() => closeStudioFocusedPane(id));
+      expect(requestCloseTerminal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ terminalRef: REF_KEY, paneId: pane, windowId: id }));
+      expect(document.querySelector(`[data-bound-ref="${REF_KEY}"]`)).toBe(attachment);
+      const { canEnd } = requestCloseTerminal.mock.calls[0]![0];
+      expect(canEnd()).toBe(true);
+      act(() => useWindowManager.getState().closeWindow(id));
+      expect(canEnd()).toBe(false);
+    } finally { useWindowManager.setState(previousWindows); }
   });
 
   it("routes the pane close button, context menu and End shortcut to the exact terminal", async () => {

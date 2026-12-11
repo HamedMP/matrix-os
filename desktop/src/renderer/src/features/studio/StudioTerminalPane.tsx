@@ -4,6 +4,7 @@ import { useComputerBinding } from "@matrix-os/ui/computers";
 import type { MachineConnection } from "@matrix-os/ui/studio";
 import { StudioPaneActionsContext, StudioPaneControlsHostContext, StudioPaneDescribeContext, StudioPaneFindRequestContext, type StudioPaneDescription } from "./studio-pane-context";
 import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
+import { useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import { captureTerminalPaneClose, currentStudioTerminalTab, requestTerminalPaneClose, STUDIO_CAPTURE_TERMINAL_CLOSE, STUDIO_CLOSE_TERMINAL_PANE, type StudioCaptureTerminalClose, type StudioCloseRequest, type StudioPaneCloseOrigin } from "./close-focused-terminal";
 import { EndTerminalConfirm } from "./EndTerminalDialog";
 import { presenceActivity, presenceStale, type TerminalPresence } from "./terminal-presence";
@@ -40,6 +41,7 @@ export interface StudioTerminalPaneProps {
 export function StudioTerminalPane({ title, cwd, computer, onClose, onOpenFolder, children, onRename, renameRequest, findRequest = 0, tabId, closeOrigin, presence, describe, sharedChrome = false }: StudioTerminalPaneProps) {
   const [controlsHost, setControlsHost] = useState<HTMLElement | null>(null);
   const binding = useComputerBinding();
+  const flagOn = useDesktopFlagLookup();
   const closePane = (intent: StudioCloseRequest["intent"], terminal?: string) => {
     const tab = tabId ? currentStudioTerminalTab(tabId) : undefined;
     if (!tab) return false;
@@ -49,7 +51,8 @@ export function StudioTerminalPane({ title, cwd, computer, onClose, onOpenFolder
   const handleClose = useEffectEvent((event: Event) => {
     const request = (event as CustomEvent<StudioCloseRequest>).detail;
     if (!tabId || request?.tabId !== tabId) return;
-    if (closePane(request.intent, request.terminal)) event.preventDefault();
+    const intent = request.intent === "hide" && flagOn("studio_v2_terminals") ? "focused" : request.intent;
+    if (closePane(intent, request.terminal)) event.preventDefault();
   });
   const handleCapture = useEffectEvent((event: Event) => {
     const detail = (event as CustomEvent<StudioCaptureTerminalClose>).detail;

@@ -3,7 +3,7 @@ import { TerminalFolderSampleSchema } from "@matrix-os/contracts/terminal-agent-
 import type { ComputerBinding } from "@matrix-os/ui/computers";
 import { LOCAL_TERMINAL_SESSION_PREFIX, LocalTerminalAddressSchema } from "../../../../shared/local-terminals";
 import { useConnection } from "../../stores/connection";
-import { useShellSessions } from "../../stores/shell-sessions";
+import { shellSessionForeground, useShellSessions } from "../../stores/shell-sessions";
 import { invoke } from "../../lib/operator";
 
 /** Capture one verified owner, machine, runtime, and incarnation for the End intent. */
@@ -19,6 +19,10 @@ export function bindGuardedTerminalEnd(sessionName: string, binding?: ComputerBi
       }
     };
   }
+  return bindHostedTerminalEnd(sessionName, binding)?.end ?? null;
+}
+
+export function bindHostedTerminalEnd(sessionName: string, binding?: ComputerBinding, requireForeground = false) {
   if (binding?.kind !== "hosted") return null;
   const { authGeneration } = useConnection.getState();
   const bindingIsCurrent = () => {
@@ -33,9 +37,16 @@ export function bindGuardedTerminalEnd(sessionName: string, binding?: ComputerBi
   const incarnation = TerminalFolderSampleSchema.shape.incarnation.safeParse(session?.incarnation);
   if (!ref.success || !incarnation.success || sessionName !== `${ref.data.workspaceId}:${ref.data.tabId}`) return null;
   const path = `/api/terminal/workspaces/${ref.data.workspaceId}/tabs/${ref.data.tabId}/end?expectedIncarnation=${incarnation.data}`;
+  const foregroundNow = () => shellSessionForeground(binding.target.runtimeSlot, { ...ref.data, incarnation: incarnation.data });
+  const foreground = requireForeground ? foregroundNow() : undefined;
+  if (requireForeground && !foreground?.name) return null;
 
-  return async () => {
+  const end = async () => {
     if (!bindingIsCurrent() || listed()?.incarnation !== incarnation.data) return false;
+    if (requireForeground) {
+      const current = foregroundNow();
+      if (!current || !foreground || current.name !== foreground.name || current.agent !== foreground.agent) return false;
+    }
     try {
       const response = await binding.request(path, { method: "DELETE", timeoutMs: 10_000 });
       if (response.status !== 204 || !bindingIsCurrent()) return false;
@@ -53,4 +64,5 @@ export function bindGuardedTerminalEnd(sessionName: string, binding?: ComputerBi
       return false;
     }
   };
+  return { end, foreground };
 }

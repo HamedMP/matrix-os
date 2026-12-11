@@ -17,6 +17,7 @@ export interface WebTerminalCloseTarget {
   title: string;
   paneId?: string;
   windowId?: string;
+  canEnd?: () => boolean;
 }
 
 interface WebEndTerminalPending extends WebTerminalCloseTarget {
@@ -49,6 +50,7 @@ export async function requestWebTerminalClose(
   }
   const exact = { ...ref, incarnation };
   const foregroundNow = () => {
+    if (target.canEnd && !target.canEnd()) return undefined;
     const state = useTerminalAgentEvents.getState();
     return webTerminalEventsMatch(binding, state) ? matchingTerminalSidebarFacts(state, exact)?.foreground : undefined;
   };
