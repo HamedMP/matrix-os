@@ -5,6 +5,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod/v4";
 import { SPACE_GROUPS, type SpaceGroup } from "./spaces-filter";
 import type { TerminalSidebarView } from "@matrix-os/ui/terminal-status-sidebar";
+import { SpaceStyleSchema, type SpaceStyle } from "@matrix-os/ui/terminal-pane-layout";
+
+export { SPACE_COLORS, type SpaceStyle } from "@matrix-os/ui/terminal-pane-layout";
 
 const STORAGE_KEY = "matrix.terminal-window.sidebar.v1";
 /** Herdr shows the numbered rail below this width. */
@@ -15,15 +18,6 @@ const DEFAULT_WIDTH = 260;
 const MAX_FOLDS = 200;
 const MAX_PINNED = 50;
 const MAX_SPACES = 200;
-/** The colors a space's avatar can take. */
-export const SPACE_COLORS = ["#6366f1", "#0ea5e9", "#10b981", "#f59e0b", "#ef4444", "#ec4899", "#8b5cf6", "#64748b"] as const;
-const SpaceStyleSchema = z.strictObject({
-  name: z.string().trim().min(1).max(64).optional(),
-  color: z.enum(SPACE_COLORS).optional(),
-  // One emoji or a short symbol in place of the letter.
-  icon: z.string().min(1).max(8).optional(),
-});
-export type SpaceStyle = z.infer<typeof SpaceStyleSchema>;
 
 const PrefsSchema = z.object({
   folded: z.array(z.string().max(256)).max(MAX_FOLDS).catch([]),

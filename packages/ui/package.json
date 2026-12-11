@@ -39,6 +39,7 @@
     "./terminal-appearance.css": "./src/terminal-appearance/terminal-appearance.css",
     "./terminal-engine": "./src/terminal-engine/index.ts",
     "./terminal-pane-tree": "./src/terminal-pane-tree/index.ts",
+    "./terminal-pane-layout": "./src/terminal-pane-layout/index.ts",
     "./terminal-status-sidebar": "./src/terminal-status-sidebar/index.ts",
     "./herdr-sessions": "./src/herdr-sessions/index.ts",
     "./speech": "./src/speech/index.ts",
