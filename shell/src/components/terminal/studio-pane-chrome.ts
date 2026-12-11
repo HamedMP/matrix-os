@@ -12,6 +12,8 @@ import type { TerminalPaneAction } from "@matrix-os/contracts";
  */
 export interface StudioPaneChrome {
   windowId?: string;
+  /** Whether the Studio host leaves this pane available to keyboard commands. */
+  commandsEnabled?: boolean;
   computer: { name: string; kind: StudioComputerIconKind; connection: MachineConnection };
   /** Display title for the exact terminal, including the pane's working folder when inventory is incomplete. */
   titleOf: (sessionId: string | undefined, paneCwd?: string) => string | null;

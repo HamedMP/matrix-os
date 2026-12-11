@@ -4,16 +4,22 @@
 // Faults detected: Ctrl+Shift+D / Split right going to the retired server /pane-actions route (toast, no split);
 // a split pane with no terminal behind it; "New terminal" reattaching the last terminal instead of creating one.
 import React, { useContext, useEffect, useRef, useState } from "react";
-import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
-import { studioCommands, useStudioChordKeys } from "@matrix-os/ui/studio";
+import { registerStudioBuiltins, studioCommands, useStudioChordKeys } from "@matrix-os/ui/studio";
 import { ComputerBindingContext, createComputerBindingStore } from "@matrix-os/ui/computers";
 import { getGatewayUrl } from "../../shell/src/lib/gateway.js";
 import type { HostedWebTerminalBinding } from "../../shell/src/lib/web-terminal-binding.js";
 
 vi.mock("@clerk/nextjs", () => { const getToken = async () => null; return { useAuth: () => ({ getToken, userId: "fixture-owner", sessionId: "fixture-session" }) }; });
+
+// Keep the real WebStudio navigation, covered pane, and terminal surface. Stub expensive Settings contents.
+vi.mock("@/components/Settings", () => ({ Settings: ({ open }: { open: boolean }) => open ? <p>Settings content</p> : null }));
+vi.mock("@/components/studio/use-web-studio-startup", () => ({ useWebStudioStartup: () => undefined }));
+vi.mock("@/lib/posthog-client", () => ({ getShellFeatureFlagSource: () => undefined }));
 
 const grid = vi.hoisted(() => ({ props: [] as Array<{ paneTree: PaneTreeLike; focusedPaneId?: string | null; zoomedPaneId?: string | null }>, run: [] as Array<RunPaneAction | null> }));
 type RunPaneAction = (paneId: string, action: TerminalPaneAction) => void;
@@ -207,6 +213,69 @@ describe("Studio Terminal tab panes run on the client pane tree", () => {
       });
       expect(patch).toHaveBeenCalledTimes(1);
     } finally { useWindowManager.setState({ windows, focusedWindowId }); }
+  });
+  it.each(["covered", "returned"] as const)("retires a mounted Web F2 rename when Settings takes over (%s)", { timeout: 60_000 }, async (scenario) => {
+    vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", "studio_v2,studio_v2_shell,studio_v2_terminals,studio_v2_lifecycle");
+    const { WebStudio } = await import("../../shell/src/components/studio/WebStudio");
+    registerStudioBuiltins();
+    const previousWindows = useWindowManager.getState();
+    const id = "studio-settings-rename";
+    const documentGatewayUrl = getGatewayUrl();
+    const gatewayUrl = `${documentGatewayUrl}/vm/main/~runtime/main`;
+    const preflight = Promise.withResolvers<void>();
+    const patch = vi.fn(async (_url: string, _init: unknown) => json({}));
+    const requestWhen = vi.fn<HostedWebTerminalBinding["requestWhen"]>(async (path, init, current) => {
+      await preflight.promise;
+      return current() ? patch(`${gatewayUrl}${path}`, init) : null;
+    });
+    const request = vi.fn(async (path: string) => path.startsWith("/api/terminal/workspaces") ? json({ workspaces: [workspace] }) : json({}));
+    const binding: HostedWebTerminalBinding = {
+      computerId: "computer:main", kind: "hosted", generation: 1, signal: new AbortController().signal,
+      target: { ownerId: "fixture-owner", machineId: "fixture-machine", runtimeSlot: "main" },
+      gatewayUrl, documentGatewayUrl, request, requestWhen,
+    };
+    const bindingSource = createComputerBindingStore({ status: "bound", binding });
+    const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    useWindowManager.setState({ windows: [{ id, title: "Terminal", path: "__terminal__", x: 0, y: 0, width: 1, height: 1,
+      minimized: false, zIndex: 1 }], focusedWindowId: id });
+    try {
+      render(<QueryClientProvider client={query}><ComputerBindingContext.Provider value={bindingSource}>
+        <WebStudio onViewChange={vi.fn()} />
+      </ComputerBindingContext.Provider></QueryClientProvider>);
+      await waitFor(() => expect(studioCommands.get("terminal.rename")?.canRun?.()).toBe(true));
+      const pane = document.querySelector(`[data-terminal="${REF_KEY}"]`)! as HTMLElement;
+      const startRename = (name: string) => {
+        expect(fireEvent.keyDown(within(pane).getByRole("textbox"), { key: "F2" })).toBe(false);
+        const field = within(pane).getByRole("textbox", { name: "Rename terminal" });
+        fireEvent.change(field, { target: { value: name } });
+        fireEvent.submit(field.closest("form")!);
+      };
+      const settings = () => within(screen.getByRole("navigation", { name: "Studio" })).getByRole("button", { name: "Settings" });
+      startRename("Covered name");
+      expect(requestWhen).toHaveBeenCalledOnce();
+      fireEvent.click(settings());
+      expect(screen.getByText("Settings content")).toBeTruthy();
+      expect(pane.closest("[inert]")).not.toBeNull();
+      expect(useWindowManager.getState().focusedWindowId).toBe(id);
+      expect(bindingSource.current()).toEqual({ status: "bound", binding });
+      if (scenario === "returned") fireEvent.click(settings());
+      await act(async () => { preflight.resolve(); });
+      expect(patch).not.toHaveBeenCalled();
+      if (scenario === "covered") {
+        expect(studioCommands.get("terminal.rename")?.canRun?.() ?? false).toBe(false);
+        expect(fireEvent.keyDown(document.body, { key: "F2" })).toBe(true);
+        fireEvent.click(settings());
+      }
+      expect(pane.closest("[inert]")).toBeNull();
+      startRename("Fresh name");
+      await waitFor(() => expect(patch).toHaveBeenCalledExactlyOnceWith(`${gatewayUrl}/api/terminal/workspaces/${WORKSPACE_ID}/tabs/${TAB_ID}`,
+        expect.objectContaining({ method: "PATCH", body: { name: "Fresh name", baseRevision: 1 } })));
+    } finally {
+      cleanup();
+      query.clear();
+      useWindowManager.setState(previousWindows);
+      vi.unstubAllEnvs();
+    }
   });
   it.each(["binding", "pane", "herdr"] as const)("uses only the verified Web computer for registered pane commands (%s case)", async (scenario) => {
     const { windows, focusedWindowId } = useWindowManager.getState();
