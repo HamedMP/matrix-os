@@ -41,6 +41,7 @@ import {
 import { OwnerPersonalityError } from "../bots/owner-personality.js";
 import { writeOwnerSoulAtomic } from "../bots/owner-personality-write.js";
 import { listDirectory } from "../files-tree.js";
+import { registerStudioFolderListingRoute } from "../files/studio-folder-listing-route.js";
 import { getMissingFileFallback } from "../file-fallbacks.js";
 import { fileStat, fileMkdir, fileTouch, fileRename, fileCopy, fileDuplicate } from "../file-ops.js";
 import { withoutApprovals, type AppRemoval } from "../app-os/grant-store.js";
@@ -158,6 +159,7 @@ async function jsonPathFields(request: Request, maxBytes: number): Promise<strin
 }
 
 export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
+  registerStudioFolderListingRoute(app, deps.homePath);
   /** One sorted listing per paging client, by the snapshot id its cursors carry. Capped, and dropped 15 s after its last page. */
   const listingSnapshots = new Map<string, { at: number; path: string; ordered: NonNullable<Awaited<ReturnType<typeof listDirectory>>> }>();
   const { homePath } = deps;

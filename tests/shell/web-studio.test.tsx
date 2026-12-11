@@ -28,18 +28,18 @@ vi.mock("@/components/studio/WebTabSurfaces", async (load) => {
   const { useContext } = await import("react");
   const { WebProjectAgentContextNavigation } = await import("@/components/chat/WebProjectAgentContext");
   const { useStudioPageBack, StudioInboxSurface, StudioComputerPageSurface, StudioQueuePageSurface, StudioInboxContext, StudioScopePageContext, StudioSharedSurface, parseStudioSharedPath } = await import("@matrix-os/ui/studio");
-  const { webOwnerSpaceWindowRef, webWindowRef } = await import("@/components/studio/web-studio-model");
+  const { webHostedProjectWindowRef, webOwnerSpaceWindowRef, webWindowRef } = await import("@/components/studio/web-studio-model");
   const { WebTabSurface: RealWebTabSurface } = await load<typeof import("@/components/studio/WebTabSurfaces")>();
   function HostProbe() {
     hostProbe.inbox.push(useContext(StudioInboxContext));
     hostProbe.scope.push(useContext(StudioScopePageContext));
     return null;
   }
-  function WebTabSurface({ win, active }: React.ComponentProps<typeof RealWebTabSurface>) {
+  function WebTabSurface({ win, active, projectComputers }: React.ComponentProps<typeof RealWebTabSurface>) {
     const nav = useContext(WebProjectAgentContextNavigation);
     const back = useStudioPageBack();
-    if (win.path === "__folder__" || win.path === "__space__" || webOwnerSpaceWindowRef(win.path, "local")) {
-      return <RealWebTabSurface win={win} active={active} />;
+    if (win.path === "__folder__" || win.path === "__space__" || webOwnerSpaceWindowRef(win.path, "local") || webHostedProjectWindowRef(win.path)) {
+      return <RealWebTabSurface win={win} active={active} projectComputers={projectComputers} />;
     }
     return (
       <div data-testid="surface">
@@ -111,6 +111,8 @@ let useDesktopMode: typeof import("../../shell/src/stores/desktop-mode").useDesk
 let launch: typeof import("../../shell/src/lib/web-desktop-app-launch");
 
 beforeAll(async () => {
+  HTMLDialogElement.prototype.showModal ??= function () { this.open = true; };
+  HTMLDialogElement.prototype.close ??= function () { this.open = false; };
   vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", "studio_v2,studio_v2_shell,studio_v2_terminals");
   ({ WebViewHost } = await import("../../shell/src/components/studio/WebViewHost"));
   ({ useWebStudioShell } = await import("../../shell/src/stores/studio/studio-shell"));
@@ -156,6 +158,232 @@ const upperTerminalTab = (title: string) => {
 };
 
 describe("Web Studio", () => {
+  it.each(["Projects header", "Projects empty state", "Command palette", "Folder page", "New menu before inventory"] as const)("opens one in-app folder browser from the %s", async (entry) => {
+    const { openFolderPage } = await import("@matrix-os/ui/studio");
+    const root = window.location.origin;
+    const lifetime = new AbortController();
+    const binding: HostedWebTerminalBinding = {
+      kind: "hosted", computerId: "computer:staging", generation: 1,
+      documentGatewayUrl: root, gatewayUrl: `${root}/vm/owner/~runtime/staging`,
+      signal: lifetime.signal, target: { ownerId: "user_web", machineId: "staging-machine", runtimeSlot: "staging" },
+      request: vi.fn(async () => Response.json({ entries: [], truncated: false })), requestWhen: vi.fn(),
+    };
+    const source = createComputerBindingStore({ status: "bound", binding });
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(null, { status: 404 }));
+    useWebStudioShell.setState({ active: true });
+    const view = render(<ComputerBindingContext.Provider value={source}><WebViewHost /></ComputerBindingContext.Provider>);
+    try {
+      if (entry === "Command palette") {
+        fireEvent.keyDown(window, { code: "KeyK", key: "k", ctrlKey: true });
+        const palette = screen.getByRole("dialog", { name: "Command palette" });
+        fireEvent.click(within(palette).getByRole("option", { name: /^Open folder/ }));
+        expect(palette).not.toBeInTheDocument();
+      } else if (entry === "New menu before inventory") {
+        fireEvent.keyDown(screen.getByTestId("studio-new-menu"), { key: "Enter" });
+        const folders = screen.getByRole("menuitem", { name: "Open folder…", exact: true });
+        fireEvent.keyDown(folders, { key: "ArrowRight" });
+        fireEvent.click(await screen.findByRole("menuitem", { name: "Choose a folder…", exact: true }));
+      } else if (entry === "Folder page") {
+        act(() => openFolderPage({ computerId: "computer:primary", path: "projects/release" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Browse folders", exact: true }));
+      } else {
+        const projects = within(screen.getByRole("region", { name: "Projects" }));
+        const [header, empty] = projects.getAllByRole("button", { name: "Open folder…", exact: true });
+        const opener = entry === "Projects header" ? header : empty;
+        expect(opener).toBeEnabled();
+        fireEvent.click(opener!);
+      }
+      const dialog = await screen.findByRole("dialog", { name: "Open folder", exact: true });
+      expect(screen.getAllByRole("dialog")).toEqual([dialog]);
+    } finally {
+      view.unmount();
+      lifetime.abort();
+      fetcher.mockRestore();
+    }
+  });
+
+  it.each(["accepted", "dismissed", "retargeted", "replaced", "replaced after dispatch", "changed catalog"] as const)("keeps the chosen hosted computer for a %s folder registration", async (outcome) => {
+    const { WebComputerBindingProvider } = await import("../../shell/src/components/settings/sections/WebComputerBindingProvider");
+    const { MatrixComputerSchema, parseChatExpectedTargetHeader } = await import("@matrix-os/contracts");
+    const { getShellMatrixClient } = await import("../../shell/src/lib/matrix-client");
+    const { openFolderPage } = await import("@matrix-os/ui/studio");
+    const { webWindowRef } = await import("../../shell/src/components/studio/web-studio-model");
+    const root = window.location.origin;
+    const mainRoute = "/vm/owner/~runtime/primary";
+    const stageRoute = "/vm/owner/~runtime/staging";
+    const computers = [
+      { handle: "owner", runtimeSlot: "primary", gatewayPath: "/vm/owner", kind: "customer", label: "Main Computer", availability: "available", capabilities: [] },
+      { handle: "owner", runtimeSlot: "staging", gatewayPath: "/vm/owner?runtime=staging", kind: "owned", label: "Staging", availability: "available", capabilities: [] },
+    ].map((computer) => MatrixComputerSchema.parse(computer));
+    const inventory = vi.spyOn(getShellMatrixClient().computers, "list").mockResolvedValue({ items: computers, nextCursor: null });
+    const privateFolder = "synthetic-private-project-74";
+    const receipt = { path: privateFolder, projectId: "proj_release", projectSlug: "release" };
+    let mainMachine = "main-machine";
+    let releaseReadback: (() => void) | undefined;
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(String(input), root);
+      if (url.pathname === "/api/v1/computers.get") {
+        const request = JSON.parse(String(init?.body)) as { computer: string };
+        return Response.json({ ok: true, result: computers.find(({ runtimeSlot }) => runtimeSlot === request.computer) });
+      }
+      if (url.pathname === stageRoute + "/api/system/info") return Response.json({ runtime: { handle: "owner", runtimeSlot: "staging", machineId: "staging-machine" } });
+      if (url.pathname === mainRoute + "/api/system/info") return Response.json({ runtime: { handle: "owner", runtimeSlot: "primary", machineId: mainMachine } });
+      if (url.pathname === mainRoute + "/api/files/list" && url.searchParams.get("view") === "folders") {
+        const path = url.searchParams.get("path");
+        const name = mainMachine === "main-machine" ? privateFolder : "replacement-folder";
+        return Response.json({ status: "ok", computerId: "computer:primary", path, truncated: false,
+          entries: [{ name, isDir: true, isGitRepo: false }] });
+      }
+      if (url.pathname === mainRoute + "/api/projects/folder-open") return Response.json(receipt);
+      if (url.pathname === mainRoute + "/api/projects/proj_release/studio-checkout") {
+        const checkout = { projectId: receipt.projectId, computerId: "computer:primary", checkoutId: "checkout_release" };
+        return Response.json({ project: {
+          projectId: receipt.projectId, name: "Verified release", homeComputerId: null, homeState: "unset",
+          targets: [{ computerId: checkout.computerId, state: { status: "ready", checkouts: [checkout] } }],
+          checkouts: [{ ...checkout, path: outcome === "changed catalog" ? "replacement" : receipt.path, runtimeProjectId: receipt.projectId,
+            git: { branch: "release", ahead: null, behind: null, status: "clean" } }],
+        } });
+      }
+      if (url.pathname === mainRoute + "/api/projects/release/files-location") {
+        if (outcome === "accepted" || outcome === "changed catalog") return Response.json({ path: receipt.path });
+        return new Response(new ReadableStream({ start(controller) {
+          releaseReadback = () => {
+            controller.enqueue(new TextEncoder().encode(JSON.stringify({ path: receipt.path })));
+            controller.close();
+          };
+        } }), { headers: { "content-type": "application/json" } });
+      }
+      return new Response(null, { status: 404 });
+    });
+    const address = window.location.href;
+    window.history.replaceState(null, "", "/vm/owner?runtime=staging");
+    const session = { key: "web-owner-session", isCurrent: () => true, token: async () => "test-owner-token" };
+    useWebStudioShell.setState({ active: true });
+    const view = render(<WebComputerBindingProvider enabled ownerId="user_web" session={session} gatewayUrl={root + stageRoute}>
+      <WebViewHost sessionId="web-owner-session" />
+    </WebComputerBindingProvider>);
+    try {
+      if (outcome === "retargeted") act(() => openFolderPage({ computerId: "computer:primary", path: "projects/original" }));
+      const projects = within(screen.getByRole("region", { name: "Projects" }));
+      await waitFor(() => expect(inventory).toHaveBeenCalled());
+      fireEvent.click(projects.getAllByRole("button", { name: "Open folder…", exact: true })[0]!);
+      const dialog = within(screen.getByRole("dialog", { name: "Open folder", exact: true }));
+      expect(await dialog.findByRole("button", { name: /Staging.*Online/ })).toHaveAttribute("aria-pressed", "true");
+      fireEvent.click(dialog.getByRole("button", { name: /Main computer.*Online/ }));
+      fireEvent.click(dialog.getByRole("button", { name: "Browse Main computer", exact: true }));
+      const firstFolder = await dialog.findByRole("option", { name: privateFolder });
+      expect(firstFolder).toBeVisible();
+      fireEvent.click(firstFolder);
+      expect(fetcher.mock.calls.some(([url]) => String(url).endsWith("/api/projects/folder-open"))).toBe(false);
+      if (outcome === "replaced" || outcome === "replaced after dispatch") {
+        const path = dialog.getByRole("textbox", { name: "Folder path" });
+        fireEvent.change(path, { target: { value: `~/${privateFolder}` } });
+        fireEvent.click(dialog.getByRole("button", { name: "Go", exact: true }));
+        await waitFor(() => expect(fetcher.mock.calls.some(([url]) => new URL(String(url), root).searchParams.get("path") === privateFolder)).toBe(true));
+        await dialog.findByRole("option", { name: privateFolder });
+        if (outcome === "replaced") mainMachine = "replacement-machine";
+        fireEvent.click(dialog.getByRole("button", { name: "Open as project", exact: true }));
+        if (outcome === "replaced after dispatch") {
+          await waitFor(() => expect(releaseReadback).toBeTypeOf("function"));
+          mainMachine = "replacement-machine";
+          await act(async () => { releaseReadback?.(); });
+        }
+        expect(await dialog.findByRole("alert")).toHaveTextContent(/connection changed/i);
+        expect(dialog.queryByRole("option", { name: privateFolder })).toBeNull();
+        fireEvent.click(dialog.getByRole("button", { name: "Choose computer", exact: true }));
+        expect(dialog.getByRole("button", { name: /Main computer.*Online/ })).toHaveAttribute("aria-pressed", "true");
+        fireEvent.click(dialog.getByRole("button", { name: "Browse Main computer", exact: true }));
+        expect(await dialog.findByRole("option", { name: "replacement-folder", exact: true })).toBeVisible();
+        const lastList = fetcher.mock.calls.filter(([url]) => new URL(String(url), root).searchParams.get("view") === "folders").at(-1);
+        expect(new URL(String(lastList?.[0]), root).searchParams.get("path")).toBe("");
+        expect(parseChatExpectedTargetHeader(new Headers(lastList?.[1]?.headers).get("x-matrix-expected-target") ?? undefined)).toEqual({
+          status: "present", target: { ownerId: "user_web", machineId: "replacement-machine", runtimeSlot: "primary" },
+        });
+        const writes = fetcher.mock.calls.filter(([url]) => String(url).endsWith("/api/projects/folder-open"));
+        expect(writes).toHaveLength(outcome === "replaced" ? 0 : 1);
+        for (const [, init] of writes) {
+          expect(parseChatExpectedTargetHeader(new Headers(init?.headers).get("x-matrix-expected-target") ?? undefined)).toEqual({
+            status: "present", target: { ownerId: "user_web", machineId: "main-machine", runtimeSlot: "primary" },
+          });
+        }
+        expect(useWindowManager.getState().windows).toHaveLength(0);
+        return;
+      }
+      fireEvent.click(dialog.getByRole("button", { name: "Open as project", exact: true }));
+      if (outcome === "changed catalog") {
+        expect(await dialog.findByRole("alert")).toHaveTextContent(/connection changed/i);
+        expect(useWindowManager.getState().windows).toHaveLength(0);
+      } else if (outcome !== "accepted") {
+        await waitFor(() => expect(releaseReadback).toBeTypeOf("function"));
+        if (outcome === "dismissed") fireEvent.click(dialog.getByRole("button", { name: "Cancel", exact: true }));
+        else {
+          const original = useWindowManager.getState().focusedWindowId;
+          act(() => openFolderPage({ computerId: "computer:primary", path: "projects/replacement" }));
+          expect(useWindowManager.getState().focusedWindowId).toBe(original);
+        }
+        await act(async () => { releaseReadback?.(); });
+        expect(useWindowManager.getState().windows.some((win) => webWindowRef(win.path, "computer:staging")?.kind === "project")).toBe(false);
+      } else {
+        await waitFor(() => expect(useWindowManager.getState().windows.map((win) => webWindowRef(win.path, "computer:staging")))
+          .toContainEqual({ kind: "project", computerId: "computer:primary", projectId: receipt.projectId }));
+        expect(await screen.findByRole("heading", { name: "Verified release", exact: true })).toBeVisible();
+        expect(screen.getByRole("region", { name: "Main computer", exact: true })).toHaveTextContent("release");
+        const tab = screen.getByRole("tab", { name: privateFolder, exact: true });
+        const tooltip = screen.getByTitle(privateFolder);
+        const close = screen.getByRole("button", { name: `Close ${privateFolder}`, exact: true });
+        for (const element of [within(tab).getByText(privateFolder), tooltip, close]) {
+          expect(element.closest(".ph-no-capture")).toBe(tooltip);
+        }
+        const [opened] = useWindowManager.getState().windows;
+        act(() => { useWindowManager.getState().closeWindow(opened!.id); });
+        act(() => { useWindowManager.getState().openWindow(opened!.title, opened!.path, 0); });
+        expect(await screen.findByRole("heading", { name: "Verified release", exact: true })).toBeVisible();
+      }
+
+      const operations = fetcher.mock.calls.map(([url, init]) => ({ url: new URL(String(url), root), init })).filter(({ url }) =>
+        url.searchParams.get("view") === "folders" || /\/(folder-open|files-location|studio-checkout)$/.test(url.pathname));
+      expect(operations.map(({ url }) => url.pathname)).toEqual([
+        mainRoute + "/api/files/list", mainRoute + "/api/projects/folder-open", mainRoute + "/api/projects/release/files-location",
+        ...Array.from({ length: outcome === "accepted" ? 3 : outcome === "changed catalog" ? 1 : 0 },
+          () => mainRoute + "/api/projects/proj_release/studio-checkout"),
+      ]);
+      expect(operations[0]?.url.searchParams.get("computerId")).toBe("computer:primary");
+      expect(JSON.parse(String(operations[1]?.init?.body))).toEqual({ path: privateFolder });
+      if (outcome === "dismissed" || outcome === "retargeted") expect(operations[2]?.init?.signal?.aborted).toBe(true);
+      for (const { init } of operations) {
+        expect(init?.credentials).toBe("omit");
+        expect(parseChatExpectedTargetHeader(new Headers(init?.headers).get("x-matrix-expected-target") ?? undefined)).toEqual({
+          status: "present", target: { ownerId: "user_web", machineId: "main-machine", runtimeSlot: "primary" },
+        });
+      }
+      expect(window.location.search).toBe("?runtime=staging");
+      if (outcome !== "changed catalog") expect(screen.queryByRole("dialog", { name: "Open folder", exact: true })).not.toBeInTheDocument();
+    } finally {
+      view.unmount();
+      inventory.mockRestore();
+      fetcher.mockRestore();
+      window.history.replaceState(null, "", address);
+    }
+  });
+
+  it("retains separate Web Project windows for the same project ID on two hosted runtimes", async () => {
+    const { studioHost } = await import("@matrix-os/ui/studio");
+    const { webWindowRef } = await import("../../shell/src/components/studio/web-studio-model");
+    const first = { kind: "project", computerId: "computer:primary", projectId: "proj_release" } as const;
+    const second = { ...first, computerId: "computer:staging" };
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+
+    act(() => {
+      studioHost.host.openTab(first, { title: "Release" });
+      studioHost.host.openTab(second, { title: "Release" });
+      studioHost.host.openTab(first, { title: "Release" });
+    });
+    const state = useWindowManager.getState();
+    expect(state.windows.map((win) => webWindowRef(win.path, "computer:replacement"))).toEqual([first, second]);
+    expect(state.focusedWindowId).toBe(state.windows[0]?.id);
+  });
+
   it("starts with Computers and Projects expanded and gives the upper pane 45 percent", () => {
     const previousLayout = useWebStudioShell.getState().layout;
     try {
@@ -1525,9 +1753,8 @@ describe("Web Studio", () => {
 
   // Slice 1d (Hamed 14:4x: projects are folders; Figma 99.2): a computer row's "+" › New folder adds the inline create
   // row under that computer (Folder · Terminal; no Chat/Agent path takes a folder yet), not a New project dialog; Esc
-  // closes it. Clone from a Git URL… (Open folder… flattens to it while there is no folder picker, ui-review) opens the
-  // same row in git-url mode, with no picker.
-  it("a computer row's New… > New folder opens the inline row under that computer; Clone from a Git URL… its git-url mode", async () => {
+  // closes it. Open folder… > From a Git URL still opens the same row in git-url mode.
+  it("a computer row's New… > New folder opens the inline row under that computer; From a Git URL opens its git-url mode", async () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
     const openPlus = async () => {
@@ -1549,8 +1776,8 @@ describe("Web Studio", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "New in Main computer" })).toHaveFocus());
 
     const again = await openPlus();
-    expect(again.queryByRole("menuitem", { name: "Open folder…" })).toBeNull();
-    await act(async () => { fireEvent.click(again.getByRole("menuitem", { name: "Clone from a Git URL…" })); });
+    fireEvent.keyDown(again.getByRole("menuitem", { name: "Open folder…", exact: true }), { key: "ArrowRight" });
+    await act(async () => { fireEvent.click(await screen.findByRole("menuitem", { name: "From a Git URL", exact: true })); });
     const git = screen.getByRole("group", { name: "New in Main computer" });
     expect(within(git).queryByRole("radiogroup")).toBeNull();
     expect(within(git).getByRole("textbox", { name: "From a Git URL" })).toBeInTheDocument();

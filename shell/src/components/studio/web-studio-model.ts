@@ -1,5 +1,5 @@
 import { parseStudioSharedPath, relativeAge, tabSurfaceMeta, type TreeChat, type TreeComputer, type TreeSession, type TabView } from "@matrix-os/ui/studio";
-import { isStudioBuiltinPath, type StudioTabKind, type StudioTabRef } from "@matrix-os/contracts/studio";
+import { isStudioBuiltinPath, StudioComputerIdSchema, StudioProjectIdSchema, type StudioTabKind, type StudioTabRef } from "@matrix-os/contracts/studio";
 import type { AppWindow } from "@/hooks/useWindowManager";
 import { chatRowFailureReason, chatRowStudioStatus, type ChatNavigationRecord } from "@matrix-os/ui";
 import { useMemo } from "react";
@@ -16,7 +16,23 @@ export function rememberWebBuiltinRef(ref: StudioTabRef): void {
 }
 
 const SPACE_PATH = "__space__";
+export const WEB_HOSTED_PROJECT_WINDOW_PREFIX = "__project__:";
+type HostedProjectRef = Extract<StudioTabRef, { kind: "project" }>;
 const OWNER_SPACE_TOKEN = /^user-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-[0-9a-f]{16}$/;
+
+/** A durable locator. Restoring it does not authorize a read on either this runtime or the current document. */
+export function webHostedProjectWindowPath({ computerId, projectId }: HostedProjectRef): string | null {
+  return computerId.startsWith("computer:") && StudioComputerIdSchema.safeParse(computerId).success && StudioProjectIdSchema.safeParse(projectId).success
+    ? `${WEB_HOSTED_PROJECT_WINDOW_PREFIX}${computerId}:${projectId}` : null;
+}
+
+export function webHostedProjectWindowRef(path: string): HostedProjectRef | null {
+  if (!path.startsWith(WEB_HOSTED_PROJECT_WINDOW_PREFIX)) return null;
+  const locator = path.slice(WEB_HOSTED_PROJECT_WINDOW_PREFIX.length);
+  const end = locator.lastIndexOf(":");
+  const ref = { kind: "project" as const, computerId: locator.slice(0, end), projectId: locator.slice(end + 1) };
+  return webHostedProjectWindowPath(ref) === path ? ref : null;
+}
 
 export function webBuiltinWindowPath(ref: BuiltinRef): string {
   const token = ref.path === SPACE_PATH ? ref.params?.space : undefined;
@@ -35,6 +51,8 @@ export function webOwnerSpaceWindowRef(path: string, computerId: string): Builti
  * carries its whole ref (ENG-767, `__shared__:…`), so it survives a reload.
  */
 function resolveWebWindowRef(path: string, computerId: string, builtin?: BuiltinRef): StudioTabRef | null {
+  const project = webHostedProjectWindowRef(path);
+  if (project) return project;
   const ownerSpace = webOwnerSpaceWindowRef(path, computerId);
   if (ownerSpace) return ownerSpace;
   const shared = parseStudioSharedPath(path);
@@ -57,6 +75,7 @@ export function windowTabKind(path: string): StudioTabKind {
   if (path.startsWith("__terminal__")) return "terminal";
   if (path === "__chat__") return "chat";
   if (parseStudioSharedPath(path)) return "shared";
+  if (webHostedProjectWindowRef(path)) return "project";
   if (path.startsWith("__")) return "builtin";
   return "app";
 }

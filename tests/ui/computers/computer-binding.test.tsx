@@ -33,16 +33,18 @@ function bound(generation = 1, transport = recordingTransport().transport, compu
 
 describe("binding request", () => {
   // Fault: a write reaches a computer without naming the computer it was meant for.
-  it("adds the expected target to writes only, and JSON-encodes the body", async () => {
+  it("adds the binding's expected target to writes and opted-in reads, and JSON-encodes the body", async () => {
     const { calls, transport } = recordingTransport();
     const { binding } = bound(1, transport);
     await binding.request("/api/chats", { method: "POST", body: { title: "x" } });
     await binding.request("/api/chats");
+    await binding.request("/api/files/list?view=folders", { expectedTarget: true });
     expect(parseChatExpectedTargetHeader(calls[0]!.headers[CHAT_EXPECTED_TARGET_HEADER])).toEqual({ status: "present", target });
     expect(calls[0]!.headers["content-type"]).toBe("application/json");
     expect(calls[0]!.body).toBe(JSON.stringify({ title: "x" }));
     expect(calls[1]!.method).toBe("GET");
     expect(calls[1]!.headers[CHAT_EXPECTED_TARGET_HEADER]).toBeUndefined();
+    expect(parseChatExpectedTargetHeader(calls[2]!.headers[CHAT_EXPECTED_TARGET_HEADER])).toEqual({ status: "present", target });
   });
 
   // Fault: a caller could reach another origin or smuggle a path through the binding.

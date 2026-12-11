@@ -19,7 +19,7 @@ import {
   useSidebarCollapsed,
   createStudioSpaceInlineMode, createStudioSpacePageInlineActions, openStudioSpacePage, scopeNewMenu,
   useSidebarThenBy, terminalFolderNow, withEventFolders, type InlineCreateMode, type InlineCreateModeId, type InlineCreatePlace,
-  buildInboxModel, openStudioInbox, STUDIO_INBOX_PATH, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
+  buildInboxModel, openStudioInbox, STUDIO_INBOX_PATH, StudioInboxContext, StudioFolderBrowserDialog, StudioFolderPageContext, type StudioInboxHost,
   useStudioAttention, type AttentionNotify, type AttentionSdkClient,
   openFolderPage, scopePageToken, sidebarSelectedFolderKey, STUDIO_COMPUTER_PAGE_PATH, STUDIO_SPACE_PAGE_PATH, studioScopeOpener, StudioScopePageContext, type StudioScopePageHost,
   studioFolderShareOpener, studioScopeFolderTarget, type SidebarScope,
@@ -63,10 +63,11 @@ import { getShellMatrixClient } from "@/lib/matrix-client";
 import { createWebSpaceFolderAction, webInlineCreateModes } from "./web-inline-create-modes";
 import { consumeWebCreatedFolder } from "./web-folder-create-navigation";
 import { openWebStudioAgentRow } from "./web-studio-agent-row";
-import { useWebAccountComputers } from "./use-web-account-computers";
+import { useWebAccountComputerInventory, webAccountComputers } from "./use-web-account-computers";
 import { webInboxTerminalOps } from "./web-inbox-terminal-ops";
 import { createWebFolderPageHost } from "./web-folder-page-host";
-import { rememberWebBuiltinRef, useWebWindowRef, webBuiltinWindowPath, webChats, webOwnerSpaceWindowRef, webTabViews, webWindowRef } from "./web-studio-model";
+import { useWebStudioFolderBrowser } from "./use-web-studio-folder-browser";
+import { rememberWebBuiltinRef, useWebWindowRef, webBuiltinWindowPath, webChats, webHostedProjectWindowPath, webOwnerSpaceWindowRef, webTabViews, webWindowRef } from "./web-studio-model";
 import { webStudioComputer } from "./web-studio-terminals";
 import { openNewWebTerminal, openWebTerminalBeside, openWebTerminalInProject, openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
 import { webPanelComputer } from "./web-right-panel";
@@ -286,6 +287,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     config: sidebarConfig, sources: placedSources, collapsed, filter: search, patch: patchSidebarConfig,
     ownerSpacesController: spaceAuthorityKey ? spacesController : undefined, onError: attentionNotify.error,
   });
+  const selectedComputer = sidebarV1.selectedComputer;
   const rows = sidebarV1.model.rows;
   const chip = { name: "Main", kind: "matrix" as const, connection: connected ? "connected" as const : "offline" as const };
   // Figma 3b.1: Studio terminal panes carry the shared pane header with this computer and the terminal's name.
@@ -443,8 +445,11 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   useEffect(() => { panelComputerRef.current = panelComputerId; }, [panelComputerId]);
   const activePath = activeWindow?.path;
   const panelScope = useMemo(
-    () => (panelComputerId ? webPanelScope({ computerId: panelComputerId, activeWindow: activePath ? { path: activePath } : undefined, openedTerminal, sessions: terminals.sessions,
-      builtinProject: () => surfaceProjectFor(activeRef) }) : null),
+    () => {
+      if (!panelComputerId || (activeRef?.kind === "project" && activeRef.computerId !== panelComputerId)) return null;
+      return webPanelScope({ computerId: panelComputerId, activeWindow: activePath ? { path: activePath } : undefined, openedTerminal, sessions: terminals.sessions,
+        builtinProject: () => activeRef?.kind === "project" ? activeRef.projectId : surfaceProjectFor(activeRef) });
+    },
     [panelComputerId, activePath, activeRef, openedTerminal, terminals.sessions],
   );
   const projectPathOf = useMemo(() => projectPathsByComputer(panelComputerId ? [{ computerId: panelComputerId, projects: terminals.projects }] : []), [panelComputerId, terminals.projects]);
@@ -517,6 +522,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         open(options?.title ?? ref.path.replaceAll("_", ""), path, Boolean(options?.title));
       }
       else if (ref.kind === "app") open(options?.title ?? ref.path, ref.path);
+      else if (ref.kind === "project") {
+        const path = webHostedProjectWindowPath(ref);
+        if (path) open(options?.title ?? "Project", path, Boolean(options?.title));
+      }
       // ENG-767: one window per shared scope; its path carries the ref (a reload restores it), a newer generation updates it.
       else if (ref.kind === "shared") openWebSharedWindow(ref, options?.title ?? "Shared item", open);
       else if (ref.kind === "chat") { chat?.switchConversation(ref.chatId); open("Chat", "__chat__"); }
@@ -601,7 +610,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   useNextNeedingYouCommand(rows, selectedTerminalKey, openRow, toast);
   // Slice 1c (Figma 97.9): the Inbox tab reads the sidebar's sources and opens rows like a sidebar click.
   // The filter lists every Matrix computer on the account, not only the ones this sidebar lists.
-  const accountComputers = useWebAccountComputers(COMPUTER_ID);
+  const accountAuthority = JSON.stringify([startup.cacheScope?.userId, startup.sessionId]);
+  const accountInventory = useWebAccountComputerInventory(accountAuthority);
+  const documentSlot = terminalBinding?.target.runtimeSlot ?? webDocumentSlot();
+  const accountComputers = useMemo(() => webAccountComputers(accountInventory, documentSlot, COMPUTER_ID), [accountInventory, documentSlot]);
   // WS-1 Open logs and Restart reach the computer this document serves; a restarted tab opens like a sidebar click.
   const refreshTerminalsRef = useRef(refreshTerminals);
   useEffect(() => { refreshTerminalsRef.current = refreshTerminals; }, [refreshTerminals]);
@@ -633,12 +645,21 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     spaceAuthority?: string; restoreFocus?: () => void;
   } | null>(null);
   const inlineModes = useMemo(() => webInlineCreateModes(COMPUTER_ID, COMPUTER_LABEL), []);
+  const focusedComputer = activeRef && "computerId" in activeRef ? activeRef.computerId : undefined;
+  const folderBrowser = useWebStudioFolderBrowser({
+    account: accountInventory, sidebar: sidebarComputers, documentAlias: COMPUTER_ID, documentBinding: terminalBinding,
+    ownerId: startup.cacheScope?.userId ?? undefined, covered: settingsOpen,
+    scopeKey: JSON.stringify([accountAuthority, sidebarV1.selection, activeId, activeWindow?.path, activeRef]),
+    preferredComputerId: selectedComputer ?? focusedComputer ?? terminalBinding?.computerId,
+    preferredIsDocumentAlias: Boolean(selectedComputer || (focusedComputer && activeRef?.kind !== "project")),
+  });
   // Figma 99.1 folder page (fid-team): this computer's folder metadata, WS-9's Files tab, live terminals and actions.
   const folderHost = useMemo(() => createWebFolderPageHost({
     thisComputerId: COMPUTER_ID, thisComputerName: COMPUTER_LABEL, open,
     openNew: (computerId, path) => setInlineCreate({ place: { computerId, parentFolder: path }, initialMode: "folder" }),
     openChat: chat ? openChatRow : undefined,
-  }), [open, chat, openChatRow]);
+    browseFolders: folderBrowser.browseFolders,
+  }), [open, chat, openChatRow, folderBrowser.browseFolders]);
   // Slice 5 (Figma 97.3, 97.5): the space and computer pages read the sidebar's sources and open rows like a sidebar
   // click; a group header's ↗ opens them, and a project/folder header's ↗ opens the folder page (fid-team).
   const scopeOpener = useMemo(() => studioScopeOpener(placedSources, { openFolder: openFolderPage }), [placedSources]);
@@ -702,7 +723,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       spaceMode, spaceAuthority: spaceAuthorityKey, restoreFocus: options?.restoreFocus,
     });
   };
-  // Figma L7.1. Web binds ⌥⇧N/⌥⇧T (the browser keeps ⌘N/⌘T). No "Choose a folder…": Web has no folder picker yet.
+  // Figma L7.1. Web binds ⌥⇧N/⌥⇧T (the browser keeps ⌘N/⌘T).
   // Figma 25.1 (t1jb): New… › New terminal opens the chooser for this document's computer.
   const terminalChooser = useWebTerminalChooser({ onManage: openMatrixModelSettings, onPlainShell: newTerminal });
   // Item 7: the bound computer's row "+" opens the chooser; New chat / New folder / From a Git URL sit under it.
@@ -710,7 +731,11 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const newMenu = useNewMenuSections({
     isFlagOn: shellFlagLookup, newChat: { run: newChat, shortcut: "Alt+Shift+N" }, newTerminal: { run: newTerminal, shortcut: "Alt+Shift+T", chooser: terminalChooser },
     newSpace: spacesReady ? { run: () => openInlineSpace() } : undefined,
-    newFolder: { run: () => openInline(COMPUTER_ID, "folder") }, openFolder: { fromGitUrl: { run: () => openInline(COMPUTER_ID, "git-url") } },
+    newFolder: { run: () => openInline(COMPUTER_ID, "folder") },
+    openFolder: {
+      choose: { run: folderBrowser.openDefault },
+      fromGitUrl: { run: () => openInline(COMPUTER_ID, "git-url") },
+    },
   });
   const agentEnabled = useShellMatrixAgentEnabled();
 
@@ -718,9 +743,13 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // before a focused terminal (t14m). The hook prevents what it handles, so the shell's global handler (which skips
   // prevented events) never opens the Desktop palette here.
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const folderBrowserOpen = folderBrowser.controller.request !== null;
+  const togglePalette = useEffectEvent(() => {
+    if (!folderBrowserOpen) setPaletteOpen((current) => !current);
+  });
   useStudioChordKeys({
     isFlagOn: shellFlagLookup,
-    palette: () => setPaletteOpen((current) => !current),
+    palette: () => { if (!folderBrowserOpen) setPaletteOpen((current) => !current); },
     sidebar: () => setLayout({ sidebarCollapsed: !useWebStudioShell.getState().layout.sidebarCollapsed }),
     rightPanel: () => {
       const rp = useWebStudioShell.getState().layout.rightPanel;
@@ -740,7 +769,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       if (event.defaultPrevented || event.repeat || isMacPlatform() || !matchesShortcut(event, "Ctrl+K", false)) return;
       if (event.target instanceof Element && event.target.closest(".xterm, [data-terminal]")) return;
       event.preventDefault();
-      setPaletteOpen((current) => !current);
+      togglePalette();
     };
     window.addEventListener("keydown", onCapture, true);
     return () => window.removeEventListener("keydown", onCapture, true);
@@ -776,7 +805,6 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     context: COMPUTER_LABEL, run: () => activate(openWithoutRef.id),
   }] : [];
   const computerPage = scopePageToken(activeRef, STUDIO_COMPUTER_PAGE_PATH, "computer");
-  const selectedComputer = sidebarV1.selectedComputer;
   const fileSearchComputerId = selectedComputer === COMPUTER_ID ? panelComputerId : selectedComputer ?? panelScope?.computerId;
   const paletteFilesComputer = panelComputerId && fileSearchComputerId === panelComputerId
     && (!computerPage || computerPage === studioScopeToken(COMPUTER_ID) || computerPage === studioScopeToken(panelComputerId))
@@ -823,6 +851,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             signedIn search={search} onSearch={setSearch}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })}
             onOpen={openRow} onToggle={toggleCollapsed} onNew={newTerminal} onNewChat={newChat}
+            onAddProject={folderBrowser.openDefault}
             onNewSpace={spacesReady ? (restoreFocus) => openInlineSpace({ restoreFocus }) : undefined}
             // Hamed 2026-12-10: rename a terminal inline in the sidebar; the same server rename as the pane header.
             onRenameSession={(row, name) => paneChrome.rename?.(row.session.id, name)}
@@ -833,6 +862,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             })), {
               "new-space": () => openInlineSpace({ computerId, project }),
               "new-folder": () => openInline(computerId, "folder", project),
+              "open-folder-choose": () => folderBrowser.openOnComputer(computerId),
               "open-folder-git-url": () => openInline(computerId, "git-url", project),
               ...(project ? { "new-terminal": () => newTerminalInProject(project) } : {}),
             })}
@@ -874,7 +904,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
                 <div key={win.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${win.id}`} hidden={win.id !== activeId}>
                   <WebTabSurface win={win} chat={chat}
                     active={win.id === activeId && !(settingsTakeover && (win.path === STUDIO_SPACE_PAGE_PATH || webOwnerSpaceWindowRef(win.path, COMPUTER_ID)))}
-                    warm={warmTerminals.has(win.id)} computerLabel={COMPUTER_LABEL} />
+                    warm={warmTerminals.has(win.id)} computerLabel={COMPUTER_LABEL} projectComputers={folderBrowser.host.computers} />
                 </div>
               ))}
             </div>
@@ -900,10 +930,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             onClose={() => setLayout({ rightPanel: { ...layout.rightPanel, open: false } })}
           />
         ) : undefined}
-        statusBar={<StatusBar isFlagOn={shellFlagLookup} left={<FleetStatus health={health} branch={activeBranch} />} onOpenPalette={() => setPaletteOpen(true)} />}
+        statusBar={<StatusBar isFlagOn={shellFlagLookup} left={<FleetStatus health={health} branch={activeBranch} />} onOpenPalette={() => { if (!folderBrowserOpen) setPaletteOpen(true); }} />}
       />
       <StudioPalette
-        open={paletteOpen}
+        open={paletteOpen && !folderBrowserOpen}
         onOpenChange={setPaletteOpen}
         recent={[...paletteWindow, ...paletteInventory.recent].slice(0, 3)}
         searchItems={[...paletteWindow, ...paletteInventory.searchItems]}
@@ -916,6 +946,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         computerLabel={COMPUTER_LABEL}
         fallback={{ terminalContext: COMPUTER_LABEL, runInTerminal: newTerminal, askMatrix: newChat }}
       />
+      <StudioFolderBrowserDialog controller={folderBrowser.controller} host={folderBrowser.host} />
       <Settings
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
