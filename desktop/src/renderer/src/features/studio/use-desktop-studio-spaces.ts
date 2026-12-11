@@ -1,3 +1,5 @@
+import type { SidebarSpaceItemFact } from "@matrix-os/ui/studio/model";
+import type { LocalTerminalFact } from "../../../../shared/local-terminals";
 import { useMemo, useState } from "react";
 import { createStudioSpacesController, useStudioSpaces } from "@matrix-os/ui/studio";
 import { createSessionMatrixClient } from "../../lib/matrix-client";
@@ -18,4 +20,18 @@ export function useDesktopStudioSpaces() {
     : null, [api, authorityKey, authGeneration, runtimeSlot]);
   const snapshot = useStudioSpaces(controller, authorityKey, client);
   return { controller, snapshot, authorityKey };
+}
+
+/** Native launch evidence follows the exact core address and creation. */
+export function bindNativeSpaceLaunch(
+  items: readonly SidebarSpaceItemFact[], facts: ReadonlyMap<string, LocalTerminalFact>,
+): SidebarSpaceItemFact[] {
+  return items.map((record) => {
+    const { item } = record;
+    if (item.kind !== "native-terminal") return record;
+    const fact = facts.get(item.address);
+    if (!fact || fact.finished || fact.createdAtMs !== item.createdAtMs || !fact.launch) return record;
+    const { cwd, repoKey } = fact.launch;
+    return { ...record, launch: { item, folder: { computer: item.computer, path: cwd }, ...(repoKey ? { repoKey } : {}) } };
+  });
 }

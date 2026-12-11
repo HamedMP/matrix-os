@@ -1352,6 +1352,36 @@ describe("Electron Studio root", () => {
     } finally { view.unmount(); useConnection.setState(previous); }
   });
 
+  it("shows owner Spaces from the current session and ignores Main's late list after selecting Laptop", async () => {
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const previous = useConnection.getState();
+    const row = (name: string, id: string) => ({
+      id, name, revision: 1, color: null, placement: { kind: "all" }, linkedProject: null, pinned: true,
+      source: { kind: "created" }, updatedAt: new Date().toISOString(),
+    });
+    let finishMain!: (value: unknown) => void;
+    const main = vi.fn(() => new Promise<unknown>((resolve) => { finishMain = resolve; }));
+    const laptop = vi.fn(async () => ({ ok: true, result: { spaces: [row("Laptop persisted space", "3ca47c83-b717-440e-ad18-8b26a66b92c8")] } }));
+    const forSession = vi.fn(({ runtimeSlot }: { runtimeSlot: string }) => ({ post: runtimeSlot === "primary" ? main : laptop }));
+    const api = { baseUrl: "https://platform.example", get: vi.fn(async () => ({})), post: vi.fn(async () => ({})),
+      forRuntime: () => ({ get: vi.fn(async () => ({})), post: vi.fn(async () => ({})) }), forSession };
+    useConnection.setState({
+      status: "signed-in", userId: "owner", authGeneration: 7, runtimeSlot: "primary",
+      platformHost: api.baseUrl, api: api as never,
+    });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    try {
+      await waitFor(() => expect(main).toHaveBeenCalledOnce());
+      act(() => useConnection.setState({ authGeneration: 8, runtimeSlot: "owned-7" }));
+      expect(await screen.findAllByText("Laptop persisted space")).not.toHaveLength(0);
+      await act(async () => finishMain({ ok: true, result: { spaces: [row("Old Main space", "bf3948f5-cc16-4323-9ded-1621e0562ad5")] } }));
+      expect(screen.queryByText("Old Main space")).toBeNull();
+      expect(screen.getAllByText("Laptop persisted space")).not.toHaveLength(0);
+      await act(async () => useConnection.setState({ status: "signed-out", userId: null, api: null }));
+      expect(screen.queryByText("Laptop persisted space")).toBeNull();
+    } finally { view.unmount(); useConnection.setState(previous); }
+  });
+
   it("? opens the shortcut sheet outside inputs only", () => {
     render(<><input aria-label="field" /><DesktopStudioRoot onViewChange={vi.fn()} /></>);
     fireEvent.keyDown(screen.getByLabelText("field"), { key: "?" });

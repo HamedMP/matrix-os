@@ -1,4 +1,4 @@
-import { terminalDisplayName } from "@matrix-os/ui/studio/model";
+import { sidebarStudioSpaceFacts, terminalDisplayName, withSidebarOwnerSpaces, type SidebarOwnerSpaces } from "@matrix-os/ui/studio/model";
 import { STUDIO_ROW_END_CONFIRM_ID, useDesktopTerminalRowEnd } from "./use-desktop-terminal-row-end";
 import { EndTerminalConfirm } from "./EndTerminalDialog";
 import { StudioUpdateButton } from "../updates/StudioUpdateButton";
@@ -17,7 +17,7 @@ import {
   sidebarSelectedFolderKey, studioScopeOpener, StudioScopePageContext, type SidebarScope, type StudioScopePageHost,
   studioFolderShareOpener, studioScopeFolderTarget,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
-  useSidebarPrFacts,
+  useSidebarPrFacts, useStudioSpaceMemberships,
   studioTabPanel, useStudioPaneFocus,
 } from "@matrix-os/ui/studio";
 import { invoke } from "../../lib/operator";
@@ -44,7 +44,7 @@ import { useStudioTerminalKeys } from "./use-studio-terminal-keys";
 import { openStudioTerminalBeside, registerTerminalRowMenu, setTerminalRowMenuComputer, setTerminalRowMenuPresence } from "./terminal-row-menu";
 import { useDesktopPaletteNewTerminalKey, useDesktopStudioPaletteFiles } from "../../lib/studio-palette-files";
 import { useDesktopStudioChats } from "./desktop-studio-chats";
-import { useDesktopStudioSpaces } from "./use-desktop-studio-spaces";
+import { bindNativeSpaceLaunch, useDesktopStudioSpaces } from "./use-desktop-studio-spaces";
 import { presenceBadge, presenceStale, terminalPresence } from "./terminal-presence";
 import { useDesktopAgentsInbox, useDesktopHostedSidebar, useDesktopSidebarAgents, useDesktopSidebarHerdr, useDesktopSidebarSplits } from "./use-desktop-sidebar-sources";
 import { EMPTY_TERMINAL_EVENTS_STATE, mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
@@ -218,7 +218,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const hidden = useStudioTabsView((s) => s.hidden);
   const paneFocusRequest = useStudioTabsView((s) => s.paneFocusRequest);
   const status = useConnection((s) => s.status);
-  useDesktopStudioSpaces();
+  const { controller: spacesController, snapshot: spacesSnapshot, authorityKey: spacesAuthorityKey } = useDesktopStudioSpaces();
   const api = useConnection((s) => s.api);
   const authGeneration = useConnection((s) => s.authGeneration);
   useBrowserRunsBinding(); // WS-9 agent browser use: gateway-backed client
@@ -394,7 +394,23 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // Then by (Status · Folder · Nothing) persists in the sidebar ui-config; an unknown persisted value reads as Status.
   const [sidebarThenBy, setSidebarThenBy] = useSidebarThenBy(sidebarConfig.thenBy, patchSidebarConfig);
   // One set of sources feeds the sidebar and the Inbox (slice 1c), so they never disagree.
-  const unnamedSidebarSources = useMemo(() => ({ computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now() }), [sidebarComputers, chats, sidebarAgents]);
+  const baseSidebarSources = useMemo(() => ({ computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now() }), [sidebarComputers, chats, sidebarAgents]);
+  const ownerSpaces = useMemo<SidebarOwnerSpaces>(() => ({
+    spaces: spacesSnapshot.spaces,
+    computers: {
+      ...(spacesAuthorityKey ? { [computerId]: { kind: "runtime", runtimeSlot: data.runtimeSlot } } : {}),
+      ...(spacesAuthorityKey && deviceId ? {
+        [STUDIO_LOCAL_COMPUTER_ID]: { kind: "native", deviceId, sshHost: null },
+        ...Object.fromEntries(sshMachines.map(({ name }) => [`ssh:${name}`, { kind: "native" as const, deviceId, sshHost: name }])),
+      } : {}),
+    },
+  }), [spacesSnapshot.spaces, spacesAuthorityKey, computerId, data.runtimeSlot, deviceId, sshMachines]);
+  const spaceItems = useMemo(() => bindNativeSpaceLaunch(sidebarStudioSpaceFacts(baseSidebarSources, ownerSpaces.computers), localFactsById),
+    [baseSidebarSources, ownerSpaces.computers, localFactsById]);
+  const memberships = useStudioSpaceMemberships(spacesController, spacesSnapshot, spaceItems);
+  const unnamedSidebarSources = useMemo(() => spacesAuthorityKey
+    ? withSidebarOwnerSpaces(baseSidebarSources, ownerSpaces, spaceItems, memberships) : baseSidebarSources,
+    [spacesAuthorityKey, baseSidebarSources, ownerSpaces, spaceItems, memberships]);
   // fid-files-office PR facts: the connected Matrix computer's items carry their folder's PR (Review, Open PR). It is the
   // only computer with a PR loader here (This computer, SSH and other computers have none yet).
   const prSidebarSources = useSidebarPrFacts(unnamedSidebarSources, computerId);

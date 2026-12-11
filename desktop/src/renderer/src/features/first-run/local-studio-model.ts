@@ -76,6 +76,7 @@ export function localStudioSidebarComputers(
         parentTerminalId: fact.parent,
         agentSessionTitle: fact.agentSessionTitle,
         currentAction: fact.currentAction,
+        createdAtMs: fact.createdAtMs,
         workspaceTab: space || tab || terminalName ? {
           workspaceId: space?.id,
           workspaceName: space?.name,
