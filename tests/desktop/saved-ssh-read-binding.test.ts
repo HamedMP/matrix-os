@@ -3,6 +3,7 @@ import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLocalTerminalHost } from "@desktop/main/local-terminals/host";
+import { createSavedSshFolderLister } from "@desktop/main/local-terminals/saved-ssh-folder-list";
 import { LOCAL_TERMINAL_VERSION } from "@desktop/shared/local-terminals";
 import { fakeCore } from "./fixtures/fake-herdr-core";
 
@@ -44,10 +45,14 @@ describe("saved SSH folder read binding", () => {
     let local = { id: "0123456789abcdef", name: "desktop" };
     let profile = profileA;
     let beforeReply: (() => void) | undefined;
+    let beforeListReply: (() => void) | undefined;
     const executions: Call["params"][] = [];
     const h = start((core, call) => {
       if (call.method === "server.status") core.reply(call.id, { result: { core: local } });
-      if (call.method === "machine.list") core.reply(call.id, { result: { machines } });
+      if (call.method === "machine.list") {
+        beforeListReply?.();
+        core.reply(call.id, { result: { machines } });
+      }
       if (call.method === "machine.exec") {
         executions.push(call.params);
         beforeReply?.();
@@ -56,7 +61,8 @@ describe("saved SSH folder read binding", () => {
     }, async () => profile);
     return { ...h, executions, changeMachines: (next: typeof machines) => { machines = next; },
       changeLocal: (next: typeof local) => { local = next; }, changeProfile: (next: string) => { profile = next; },
-      onExec: (callback: () => void) => { beforeReply = callback; } };
+      onExec: (callback: () => void) => { beforeReply = callback; },
+      onList: (callback: () => void) => { beforeListReply = callback; } };
   }
 
   it("routes signed-out ci through the existing private core by verified core ID and keeps a stable binding for paging", async () => {
@@ -74,6 +80,80 @@ describe("saved SSH folder read binding", () => {
       ]);
       expect(cores).toHaveLength(1);
       expect(startCore).not.toHaveBeenCalled();
+    } finally { host.dispose(); }
+  });
+
+  it.each(["session", "route"] as const)("invalidates a selected inventory proof after an identical-display raw %s change", async (changed) => {
+    const { host, cores, changeMachines, executions } = savedMachine();
+    const route = `ssh ci ${"x".repeat(255)}`;
+    changeMachines([{ ...ci, target: `${route} original` }]);
+    try {
+      const displayed = await host.machines();
+      const startCallCount = cores[0]!.sent.calls.length;
+      const [selected] = await host.savedSshFolderBindings();
+      expect(selected).toEqual({ computerId: "ssh:ci", bindingId: expect.stringMatching(/^[\w-]{43}$/) });
+      expect(cores[0]!.sent.calls.slice(startCallCount).map(call => call.method)).toEqual(["server.status", "machine.list"]);
+      const liveBinding = () => host.withSavedSshRead("ssh:ci", async ({ bindingId }) => bindingId);
+      expect(await liveBinding()).toBe(selected!.bindingId);
+
+      changeMachines([{ ...ci, target: `${route} ${changed === "route" ? "replacement" : "original"}`,
+        session: changed === "session" ? "other" : ci.session }]);
+      expect(await host.machines()).toEqual(displayed);
+      const listFolders = createSavedSshFolderLister(host.withSavedSshRead);
+      await expect(listFolders({ computerId: "ssh:ci", path: "" }, undefined, selected!.bindingId))
+        .resolves.toEqual({ status: "error", code: "target_changed" });
+      expect(executions).toEqual([]);
+      const [current] = await host.savedSshFolderBindings();
+      expect(current?.bindingId).not.toBe(selected!.bindingId);
+      expect(await liveBinding()).toBe(current?.bindingId);
+    } finally { host.dispose(); }
+  });
+
+  it("issues only connected saved proofs without commands, including when another row shadows a core ID", async () => {
+    const { host, changeMachines, executions } = savedMachine();
+    try {
+      changeMachines([
+        ci,
+        { ...ci, name: "offline", id: "1111111111111111", state: "unreachable" },
+        { ...ci, name: "connecting", id: "2222222222222222", state: "connecting" },
+        { ...ci, name: "auth", id: "3333333333333333", state: "needs_login" },
+        { ...ci, name: "temporary", id: "4444444444444444", temporary: true },
+        { ...ci, name: "unknown", id: "invalid-core" },
+        { ...ci, name: "shadowed", id: "5555555555555555" },
+        { ...ci, name: "5555555555555555", id: "6666666666666666", state: "unreachable" },
+        { ...ci, name: "local-core", id: "0123456789abcdef" },
+      ]);
+      const bindingId = await host.withSavedSshRead("ssh:ci", async (session) => session.bindingId);
+      await expect(host.savedSshFolderBindings()).resolves.toEqual([{ computerId: "ssh:ci", bindingId }]);
+      expect(executions).toEqual([]);
+    } finally { host.dispose(); }
+  });
+
+  it("shares the current profile and connection namespace with the read after either one changes", async () => {
+    const { host, cores, changeProfile } = savedMachine();
+    try {
+      const [first] = await host.savedSshFolderBindings();
+      cores[0]!.socket.emit("close");
+      const [reconnected] = await host.savedSshFolderBindings();
+      expect(reconnected?.bindingId).not.toBe(first?.bindingId);
+      changeProfile(profileB);
+      const [changed] = await host.savedSshFolderBindings();
+      expect(changed?.bindingId).not.toBe(reconnected?.bindingId);
+      const bindingId = await host.withSavedSshRead("ssh:ci", async (session) => session.bindingId);
+      expect(changed).toEqual({ computerId: "ssh:ci", bindingId });
+      expect(cores).toHaveLength(2);
+    } finally { host.dispose(); }
+  });
+
+  it("refuses to publish inventory proofs when the installation changes during the raw snapshot", async () => {
+    const { host, cores, changeProfile, onList, executions } = savedMachine();
+    onList(() => changeProfile(profileB));
+    try {
+      await expect(host.savedSshFolderBindings()).rejects.toMatchObject({ code: "target_changed" });
+      expect(cores[0]!.sent.calls.map(call => call.method)).toEqual(["server.status", "machine.list"]);
+      const bindingId = await host.withSavedSshRead("ssh:ci", async (session) => session.bindingId);
+      await expect(host.savedSshFolderBindings()).resolves.toEqual([{ computerId: "ssh:ci", bindingId }]);
+      expect(executions).toEqual([]);
     } finally { host.dispose(); }
   });
 

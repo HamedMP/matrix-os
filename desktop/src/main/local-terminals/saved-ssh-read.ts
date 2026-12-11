@@ -21,6 +21,15 @@ const MachineList = z.object({ machines: z.array(z.object({
   name: LocalMachineNameSchema, id: z.string().max(64).optional(),
 }).passthrough()).max(LOCAL_MACHINES_MAX) });
 
+type SavedSshSnapshot = z.infer<typeof MachineList> & {
+  localCore: z.infer<typeof LocalCore>["core"];
+  profileId: string;
+  connectionId: string;
+};
+
+type SavedSshCall = (method: "server.status" | "machine.list" | "machine.exec", params?: Record<string, unknown>) => Promise<unknown>;
+type ReadSavedSshSnapshot = (options?: { recheckProfile: true }) => Promise<SavedSshSnapshot>;
+
 export class SavedSshReadError extends Error {
   constructor(readonly code: "invalid_request" | "offline" | "ssh_auth_required" | "timeout" | "target_changed" | "unavailable") {
     super("Saved SSH directory read unavailable");
@@ -43,6 +52,30 @@ function parseReply<T>(schema: z.ZodType<T>, value: unknown): T {
   return parsed.data;
 }
 
+function savedRouteBinding(snapshot: SavedSshSnapshot, name: string, expected?: string) {
+  const { machines, localCore, profileId, connectionId } = snapshot;
+  const candidates = machines.filter((machine) => machine.name === name);
+  if (candidates.length !== 1) throw new SavedSshReadError("target_changed");
+  const route = parseReply(Route, candidates[0]);
+  if (route.id === localCore.id || route.id === localCore.name
+    || machines.some((machine) => machine !== candidates[0] && (machine.name === route.id || machine.id === route.id))) {
+    throw new SavedSshReadError("target_changed");
+  }
+  const computerId = `ssh:${route.name}`;
+  const authorityId = createHash("sha256")
+    .update(JSON.stringify(["saved-ssh-authority-v1", profileId, computerId, route.id, route.target, route.via, route.session]))
+    .digest("base64url");
+  const bindingId = createHash("sha256")
+    .update(JSON.stringify([connectionId, authorityId]))
+    .digest("base64url");
+  if (expected !== undefined && bindingId !== expected) throw new SavedSshReadError("target_changed");
+  if (route.temporary) throw new SavedSshReadError("unavailable");
+  if (route.state === "needs_login") throw new SavedSshReadError("ssh_auth_required");
+  if (route.state === "unreachable") throw new SavedSshReadError("offline");
+  if (route.state !== "connected") throw new SavedSshReadError("unavailable");
+  return { computerId, authorityId, bindingId, coreId: route.id };
+}
+
 /** Use the private core's existing saved route. No renderer-supplied route or credentials enter this adapter. */
 export function createSavedSshRead(options: {
   ensure(): Promise<HcConnection>;
@@ -53,9 +86,7 @@ export function createSavedSshRead(options: {
   const connectionIds = new WeakMap<HcConnection, string>();
   let activeReads = 0;
 
-  return async function withSavedSshRead<T>(computerId: string, read: (session: SavedSshReadSession) => Promise<T>, signal?: AbortSignal): Promise<T> {
-    const alias = LocalMachineNameSchema.safeParse(computerId.startsWith("ssh:") ? computerId.slice(4) : undefined);
-    if (!alias.success) throw new SavedSshReadError("invalid_request");
+  async function withCoreScope<T>(work: (snapshot: ReadSavedSshSnapshot, call: SavedSshCall) => Promise<T>, signal?: AbortSignal): Promise<T> {
     const timeout = AbortSignal.timeout(READ_TIMEOUT_MS);
     const scope = signal ? AbortSignal.any([signal, timeout]) : timeout;
     const aborted = () => timeout.aborted ? new SavedSshReadError("timeout") : scope.reason;
@@ -72,7 +103,7 @@ export function createSavedSshRead(options: {
         assertActive();
         if (!options.isCurrent(core)) throw new SavedSshReadError("target_changed");
       };
-      const call = async (method: "server.status" | "machine.list" | "machine.exec", params: Record<string, unknown> = {}) => {
+      const call: SavedSshCall = async (method, params = {}) => {
         assertCurrent();
         try {
           const value = await core.call(method, params, READ_TIMEOUT_MS);
@@ -86,32 +117,41 @@ export function createSavedSshRead(options: {
       };
       const { core: localCore } = parseReply(LocalCore, await call("server.status"));
 
-      async function readBinding(expected?: string) {
+      async function readProfileId() {
         assertCurrent();
         // Standalone hosts use their private core ID as the installation scope.
-        const profileId = options.profileId ? parseReply(InstallationProfileId, await options.profileId()) : localCore.id;
-        const { machines } = parseReply(MachineList, await call("machine.list"));
-        const candidates = machines.filter((machine) => machine.name === alias.data);
-        if (candidates.length !== 1) throw new SavedSshReadError("target_changed");
-        const route = parseReply(Route, candidates[0]);
-        if (route.id === localCore.id || route.id === localCore.name
-          || machines.some((machine) => machine !== candidates[0] && (machine.name === route.id || machine.id === route.id))) {
-          throw new SavedSshReadError("target_changed");
-        }
-        const authorityId = createHash("sha256")
-          .update(JSON.stringify(["saved-ssh-authority-v1", profileId, computerId, route.id, route.target, route.via, route.session]))
-          .digest("base64url");
-        const bindingId = createHash("sha256")
-          .update(JSON.stringify([connectionId, authorityId]))
-          .digest("base64url");
-        if (expected !== undefined && bindingId !== expected) throw new SavedSshReadError("target_changed");
-        if (route.temporary) throw new SavedSshReadError("unavailable");
-        if (route.state === "needs_login") throw new SavedSshReadError("ssh_auth_required");
-        if (route.state === "unreachable") throw new SavedSshReadError("offline");
-        if (route.state !== "connected") throw new SavedSshReadError("unavailable");
-        return { authorityId, bindingId, coreId: route.id };
+        return options.profileId ? parseReply(InstallationProfileId, await options.profileId()) : localCore.id;
       }
 
+      const snapshot: ReadSavedSshSnapshot = async (request) => {
+        const profileId = await readProfileId();
+        const { machines } = parseReply(MachineList, await call("machine.list"));
+        if (request?.recheckProfile && await readProfileId() !== profileId) throw new SavedSshReadError("target_changed");
+        return { machines, localCore, profileId, connectionId };
+      };
+
+      const result = await work(snapshot, call);
+      assertCurrent();
+      return result;
+    })();
+
+    // Keep an admitted per-machine slot until work settles, even if the dialog has left.
+    return new Promise<T>((resolve, reject) => {
+      const abort = () => reject(aborted());
+      scope.addEventListener("abort", abort, { once: true });
+      request.then(resolve, reject).finally(() => {
+        activeReads -= 1;
+        scope.removeEventListener("abort", abort);
+      });
+      if (scope.aborted) abort();
+    });
+  }
+
+  async function withSavedSshRead<T>(computerId: string, read: (session: SavedSshReadSession) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const alias = LocalMachineNameSchema.safeParse(computerId.startsWith("ssh:") ? computerId.slice(4) : undefined);
+    if (!alias.success) throw new SavedSshReadError("invalid_request");
+    return withCoreScope(async (snapshot, call) => {
+      const readBinding = async (expected?: string) => savedRouteBinding(await snapshot(), alias.data, expected);
       // Capture the selected route before waiting behind remove/add for this alias.
       const { authorityId, bindingId, coreId } = await readBinding();
       return options.serialize(alias.data, async () => {
@@ -131,17 +171,23 @@ export function createSavedSshRead(options: {
           canRun = false;
         }
       });
-    })();
+    }, signal);
+  }
 
-    // Keep the per-machine slot until the bounded command settles, even if the dialog has left.
-    return new Promise<T>((resolve, reject) => {
-      const abort = () => reject(aborted());
-      scope.addEventListener("abort", abort, { once: true });
-      request.then(resolve, reject).finally(() => {
-        activeReads -= 1;
-        scope.removeEventListener("abort", abort);
+  function savedSshFolderBindings(): Promise<readonly { computerId: string; bindingId: string }[]> {
+    return withCoreScope(async (readSnapshot) => {
+      const snapshot = await readSnapshot({ recheckProfile: true });
+      return snapshot.machines.flatMap(({ name }) => {
+        try {
+          const { computerId, bindingId } = savedRouteBinding(snapshot, name);
+          return [{ computerId, bindingId }];
+        } catch (error: unknown) {
+          if (error instanceof SavedSshReadError) return [];
+          throw error;
+        }
       });
-      if (scope.aborted) abort();
     });
-  };
+  }
+
+  return Object.assign(withSavedSshRead, { savedSshFolderBindings });
 }

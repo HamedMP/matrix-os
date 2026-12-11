@@ -494,6 +494,7 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
     machines: shownMachines,
 
     withSavedSshRead,
+    savedSshFolderBindings: withSavedSshRead.savedSshFolderBindings,
 
     /** Open in terminal for an added machine, the way it was added. Null when the core does not know it. */
     async machineLogin(name: string, size: { cols: number; rows: number }): Promise<string | null> {
