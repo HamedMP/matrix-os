@@ -379,28 +379,41 @@ describe("Files workspace", () => {
       return { ok: true };
     });
 
+    // Every Files tab keeps its listing mounted. A role query over the whole
+    // document walks all of those hidden panes, and on a loaded runner one
+    // check takes about half a second. The paste refresh renders after the
+    // query starts, so two slow checks used up findBy's one-second window.
+    // Query only the active tab's pane, which is what the user can see.
+    const activeTab = () => {
+      const pane = screen.getByTestId("files-home-content")
+        .querySelector<HTMLElement>('[data-retained-pane][data-active="true"]');
+      if (!pane) throw new Error("No active Files tab");
+      return within(pane);
+    };
+    const findInActiveTab = (name: string) => waitFor(() => activeTab().getByRole("button", { name }));
+
     render(<Tooltip.Provider><FilesWorkspace /></Tooltip.Provider>);
-    await chooseFileAction(await screen.findByRole("button", { name: "Open workspaces" }), "Open in new tab");
-    await chooseFileAction(await screen.findByRole("button", { name: "Open matrix-os" }), "Open in new tab");
-    fireEvent.doubleClick(await screen.findByRole("button", { name: "Open packages" }));
-    await screen.findByRole("button", { name: "Open gateway" });
+    await chooseFileAction(await findInActiveTab("Open workspaces"), "Open in new tab");
+    await chooseFileAction(await findInActiveTab("Open matrix-os"), "Open in new tab");
+    fireEvent.doubleClick(await findInActiveTab("Open packages"));
+    await findInActiveTab("Open gateway");
 
     fireEvent.click(screen.getByRole("tab", { name: "workspaces" }));
-    await chooseFileAction(await screen.findByRole("button", { name: "Open matrix-os" }), "Cut");
+    await chooseFileAction(await findInActiveTab("Open matrix-os"), "Cut");
     fireEvent.click(screen.getByRole("tab", { name: "Matrix home" }));
-    await chooseFileAction(await screen.findByRole("button", { name: "Open empty" }), "Open in new tab");
-    const emptyFolder = await screen.findByText("This folder is empty.");
+    await chooseFileAction(await findInActiveTab("Open empty"), "Open in new tab");
+    const emptyFolder = await waitFor(() => activeTab().getByText("This folder is empty."));
     await chooseFileAction(emptyFolder, "Paste");
-    await screen.findByRole("button", { name: "Open matrix-os" });
+    await findInActiveTab("Open matrix-os");
 
     fireEvent.click(screen.getByRole("tab", { name: "packages" }));
-    expect(await screen.findByRole("button", { name: "Open gateway" })).toBeTruthy();
+    expect(await findInActiveTab("Open gateway")).toBeTruthy();
     expect(api.get).toHaveBeenCalledWith("/api/files/list?path=empty%2Fmatrix-os%2Fpackages");
-    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(activeTab().queryByRole("button", { name: "Try again" })).toBeNull();
 
     fireEvent.click(screen.getByRole("tab", { name: "workspaces" }));
-    expect(await screen.findByRole("button", { name: "Open app.ts" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Open matrix-os" })).toBeNull();
+    expect(await findInActiveTab("Open app.ts")).toBeTruthy();
+    expect(activeTab().queryByRole("button", { name: "Open matrix-os" })).toBeNull();
   });
 
   it("keeps managed items read-only and discards a personal clipboard after visiting Organization drives", async () => {
