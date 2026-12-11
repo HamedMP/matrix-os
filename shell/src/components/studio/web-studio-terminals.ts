@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
 import { TerminalThemeIdSchema } from "@matrix-os/contracts/terminal-themes";
-import { buildCurrentComputer, type ProjectLike, type SessionSummaryLike, type TreeComputer } from "@matrix-os/ui/studio/model";
+import { buildCurrentComputer, sidebarLiveFolder, terminalDisplayName, type ProjectLike, type SessionSummaryLike, type TreeComputer } from "@matrix-os/ui/studio/model";
 
 // Read leniently: a newer gateway may add fields; a malformed workspace or tab is skipped, never fatal.
 const TabSchema = z.object({
@@ -35,7 +35,7 @@ const WorkspaceSchema = z.object({
 const WorkspacesSchema = z.object({ workspaces: z.array(z.unknown()).max(1_000) });
 
 /** A sidebar terminal plus the revision a rename must name (`PATCH …/tabs/:tabId` `baseRevision`). */
-export type WebTerminalSession = SessionSummaryLike & { revision?: number; cwd?: string; themeOverrideId?: string };
+export type WebTerminalSession = SessionSummaryLike & { savedTabName?: string; revision?: number; cwd?: string; themeOverrideId?: string };
 
 /** `GET /api/terminal/workspaces` → one summary per terminal tab; `name` is the canonical `workspaceId:tabId`. */
 export function webTerminalSessions(body: unknown): WebTerminalSession[] {
@@ -50,9 +50,11 @@ export function webTerminalSessions(body: unknown): WebTerminalSession[] {
       // A Chat-owned tab opens through its Chat, not as a Studio terminal.
       if (!tab.success || tab.data.accessScope === "chat") continue;
       const status = tab.data.status === "exited" ? "exited" : tab.data.status === "failed" || tab.data.status === "unavailable" ? "degraded" : "active";
+      const cwd = sidebarLiveFolder(tab.data.incarnation, tab.data.currentFolder) ?? tab.data.cwd;
       sessions.push({
         name: `${workspace.data.id}:${tab.data.id}`,
-        title: tab.data.name,
+        title: terminalDisplayName({ tabName: tab.data.name, cwd, paneId: tab.data.id }),
+        savedTabName: tab.data.name,
         incarnation: tab.data.incarnation,
         ...(tab.data.uiState?.pinned !== undefined ? { pinned: tab.data.uiState.pinned } : {}),
         ...(tab.data.uiState?.themeOverrideId !== undefined ? { themeOverrideId: tab.data.uiState.themeOverrideId } : {}),

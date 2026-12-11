@@ -10,6 +10,7 @@ import { HerdrAgentMark } from "@matrix-os/ui/terminal/herdr-agent-mark";
 import type { TerminalSidebarRow } from "@matrix-os/ui/terminal-status-sidebar";
 import { Button } from "@matrix-os/ui";
 import { ContextMenu, Menu, Status, StudioInfoTip, isMacPlatform, presenceActivity, presencePaneAction, statusLabel, studioPaneThemeChoices, studioPaneXtermTheme, terminalPaneMenuSections, webTerminalPaneMenuKeys } from "@matrix-os/ui/studio";
+import { terminalDisplayName } from "@matrix-os/ui/studio/model";
 import { TerminalPaneSurface, type TerminalPaneSurfaceProps } from "./TerminalPaneSurface";
 import { PaneControlsHostContext, StudioPaneChromeContext, type StudioPaneChrome } from "./studio-pane-chrome";
 import { TERMINAL_INPUT_EVENT, type TerminalInputEventDetail } from "./terminal-input-event";
@@ -26,6 +27,11 @@ const BUTTON_ACTION: Record<PaneButton, TerminalPaneAction> = {
 
 function sendPaneInput(paneId: string, action: "clear" | "search") {
   window.dispatchEvent(new CustomEvent<TerminalInputEventDetail>(TERMINAL_INPUT_EVENT, { detail: { paneId, action } }));
+}
+
+function displayPaneTitle(chrome: StudioPaneChrome, terminal?: string, cwd?: string): string {
+  return terminalDisplayName({ tabName: chrome.titleOf(terminal), cwd: chrome.cwdOf?.(terminal) ?? cwd,
+    paneId: parseTerminalRefKey(terminal)?.tabId ?? terminal ?? "Starting shell" });
 }
 
 interface HeaderExtrasProps {
@@ -124,10 +130,10 @@ export function WebStudioTerminalLayout({ tab, tabs, focusedPaneId, zoomedPaneId
   if (!chrome) return null;
   const keys = webTerminalPaneMenuKeys(isMacPlatform());
   const focused = panes.get(view.focus);
-  const titleOf = (terminal?: string) => chrome.titleOf(terminal) ?? "Terminal";
+  const titleOf = (terminal?: string, cwd?: string) => displayPaneTitle(chrome, terminal, cwd);
   return <>
     <WebStudioTerminalTabs tabs={tabs} activeTabId={tab.id} focusedPaneId={view.focus} chrome={chrome} onSelect={onSelectTab} onClose={onCloseTab} />
-    {chrome.summarySlot ? createPortal(panes.size > 1 ? `${panes.size} panes · ${titleOf(focused?.sessionId)}` : titleOf(focused?.sessionId), chrome.summarySlot) : null}
+    {chrome.summarySlot ? createPortal(panes.size > 1 ? `${panes.size} panes · ${titleOf(focused?.sessionId, focused?.cwd)}` : titleOf(focused?.sessionId, focused?.cwd), chrome.summarySlot) : null}
     <TerminalPaneTree tab={view} embedded paneKey={(leaf) => leaf.id}
       shortcutHints={{ "split-right": keys.splitRight ?? undefined, "split-down": keys.splitDown ?? undefined }}
       onFocus={onFocusPane} onPaneButton={(paneId, action) => onAction(paneId, BUTTON_ACTION[action])}
@@ -136,7 +142,7 @@ export function WebStudioTerminalLayout({ tab, tabs, focusedPaneId, zoomedPaneId
       paneInfo={(leaf) => {
         const pane = panes.get(leaf.id);
         const terminal = pane?.sessionId;
-        const title = titleOf(terminal);
+        const title = titleOf(terminal, pane?.cwd);
         const presence = chrome.presenceOf?.(terminal);
         return {
           title, detail: [chrome.cwdOf?.(terminal) ?? pane?.cwd, presenceActivity(presence)].filter(Boolean).join(" · "),
@@ -185,7 +191,7 @@ function WebStudioTerminalTabs({ tabs, activeTabId, focusedPaneId, chrome, onSel
     if (workspaceId && !spaces.has(workspaceId)) spaces.set(workspaceId, { firstTab: tab.id, label: chrome.workspaceNameOf?.(workspaceId) ?? "Workspace" });
     for (const pane of panes) {
       const presence = chrome.presenceOf?.(pane.terminal);
-      rows.set(pane.id, { key: pane.id, name: chrome.titleOf(pane.terminal) ?? "Terminal", machine: { id: workspaceId ?? tab.id, name: chrome.computer.name, remote: true },
+      rows.set(pane.id, { key: pane.id, name: displayPaneTitle(chrome, pane.terminal), machine: { id: workspaceId ?? tab.id, name: chrome.computer.name, remote: true },
         ...(presence?.status === "working" ? { status: "working" } : {}), ...(presence?.agent ? { agent: presence.agent } : {}) });
     }
     return { id: tab.id, key: panes[0]!.id, terminals: panes.map(({ id }) => id), workspaceId };

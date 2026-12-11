@@ -131,6 +131,11 @@ async function renderStudioTerminal(paneChrome: React.ContextType<typeof StudioP
 }
 
 describe("Studio Terminal tab panes run on the client pane tree", () => {
+  it("replaces a generic pane header with the working folder name without changing the attach key", async () => {
+    await renderStudioTerminal({ ...chrome, titleOf: () => "Terminal", cwdOf: () => "projects/scratchpad" });
+    const pane = screen.getByRole("region", { name: "scratchpad" });
+    expect(pane.getAttribute("data-terminal")).toBe(REF_KEY);
+  });
   it("masks portalled terminal status explanations and children before and after the tooltip opens", async () => {
     await renderStudioTerminal({ ...chrome, presenceOf: () => ({
       agent: "codex", activity: null, status: "needs-you", explain: ["Synthetic approval detail"],
