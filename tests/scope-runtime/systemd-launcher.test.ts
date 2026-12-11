@@ -1,7 +1,10 @@
 import { createUnixSocketTempDir } from "../helpers/unix-socket-temp.js";
-import { chmod, lstat, mkdir, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, readdir, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { SCOPE_RUNTIME_MANAGED_PI_PROFILE_ID } from "../../packages/scope-runtime/src/bot-profile.js";
+import { createScopeRuntimeController } from "../../packages/scope-runtime/src/supervisor.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildFixedSystemdRunArgs,
@@ -83,6 +86,121 @@ async function writeProvenance(
     ...overrides,
   }));
 }
+
+describe("hosted bound Stop", () => {
+  const known = { runtimeHandle: RUNTIME_HANDLE, executionGeneration: "7" };
+  const unit = `matrix-scope-runtime-${RUNTIME_HANDLE.slice(8)}.service`;
+
+  it.each(["native Chat", "Matrix Bot group"] as const)(
+    "%s recovers a lost launch reply and terminal cleanup across restarts",
+    async (surface) => {
+      const bot = surface === "Matrix Bot group";
+      const scopeHandle = bot
+        ? `scope_${createHash("sha256").update("bot-group:user_stop_fixture:group_scope:chat_fixture:bot_fixture").digest("hex").slice(0, 32)}`
+        : SCOPE_HANDLE;
+      const binding = {
+        ownerType: "personal" as const, ownerId: "user_stop_fixture",
+        scopeHandle, chatId: "chat_fixture", runId: "run_fixture",
+      };
+      const paths = await fixture();
+      const botRuntimeDirectory = join(paths.root, "bot-runtime");
+      await mkdir(botRuntimeDirectory);
+      await writeFile(join(botRuntimeDirectory, "bot-worker.mjs"), "export {};\n");
+      const cgroupRoot = join(paths.root, "cgroup");
+      const cgroup = join(cgroupRoot, "system.slice", unit);
+      await mkdir(cgroup, { recursive: true });
+      await writeFile(join(cgroupRoot, "cgroup.controllers"), "cpu memory pids\n");
+      const workspace = join(paths.root, "projects", "bound");
+      await mkdir(workspace, { recursive: true });
+      const runtimeRoot = join(paths.stateRoot, "runtimes", RUNTIME_HANDLE.slice(8));
+
+      const submitted = Promise.withResolvers<void>();
+      const finishLaunch = Promise.withResolvers<void>();
+      let active = true;
+      const runCommand = vi.fn<ScopeRuntimeCommandRunner>(async (command, args) => {
+        if (command === "/usr/bin/systemd-run") {
+          submitted.resolve();
+          await finishLaunch.promise;
+          await writeFile(join(runtimeRoot, "ready"), `${RUNTIME_HANDLE}\n`, { mode: 0o600 });
+        } else if (args[0] === "show") {
+          return { stdout: [
+            `Id=${unit}`, "LoadState=loaded", `ActiveState=${active ? "deactivating" : "inactive"}`,
+            `SubState=${active ? "stop-sigterm" : "dead"}`, `MainPID=${active ? "91" : "0"}`,
+            "ControlPID=0", `TasksCurrent=${active ? "1" : "0"}`, `ControlGroup=/system.slice/${unit}`, "Job=",
+          ].join("\n") + "\n" };
+        }
+        return { stdout: args[0] === "is-active" ? "active\n" : "" };
+      });
+      const controller = (executionGeneration: string) => createScopeRuntimeController({
+        launcher: createSystemdScopeRuntimeLauncher({
+          ...paths, runCommand, sandboxRoots: [join(paths.root, "projects")],
+          botRuntimeDirectory, managedPiSandboxRoots: [join(paths.root, "projects")],
+          stopInspection: { cgroupRoot, timeoutMs: 200, pollMs: 2 },
+        }),
+        executionGeneration, createRuntimeHandle: () => RUNTIME_HANDLE,
+      });
+      const original = await controller("7");
+      const create = {
+        version: 1, type: "runtime.create", requestId: randomUUID(), scopeHandle,
+        profileId: bot ? SCOPE_RUNTIME_MANAGED_PI_PROFILE_ID : SCOPE_RUNTIME_PROFILE_ID,
+        workload: bot ? "bot_agent" : "chat_ai", adapterId: bot ? "matrix-bot" : launch.adapterId,
+        harnessVersion: bot ? "1.0.0" : launch.harnessVersion, binding,
+        sandbox: {
+          version: 1, scopeHandle, actorId: "user_stop_fixture",
+          worktree: { hostPath: workspace, mode: "ro", fingerprint: "a".repeat(64) },
+          network: bot ? "broker_only" : "none",
+        },
+      } as const;
+      const stop = { version: 1, type: "runtime.stop.bound", requestId: randomUUID(), binding } as const;
+      await expect(original.handle({ ...create, binding: { ...binding, scopeHandle: `scope_${"f".repeat(32)}` } }))
+        .resolves.toMatchObject({ ok: false, error: "invalid_request" });
+      const pending = original.handle(create);
+      try {
+        expect(await Promise.race([pending, submitted.promise.then(() => "submitted")])).toBe("submitted");
+        const receipts = join(paths.stateRoot, "bound-runs");
+        const [record, ...otherRecords] = await readdir(receipts);
+        expect(record).toBeDefined();
+        expect(otherRecords).toEqual([]);
+        expect(JSON.parse(await readFile(join(receipts, record!), "utf8")))
+          .toMatchObject({ binding, identity: known, state: "launching" });
+        await expect(original.handle(stop)).resolves.toMatchObject({ ok: false });
+        expect(runCommand.mock.calls.some(([, args]) => args[0] === "stop")).toBe(false);
+      } finally {
+        finishLaunch.resolve();
+      }
+      await expect(pending).resolves.toMatchObject({ ok: true, state: "running", ...known });
+      await expect(original.handle({ ...create, requestId: randomUUID() })).resolves.toMatchObject({ ok: false });
+
+      // Simulate process replacement without a graceful shutdown or persisted gateway handle.
+      const restarted = await controller("8");
+      expect(restarted.size()).toBe(0);
+      runCommand.mockClear();
+      await expect(restarted.handle({ ...stop, binding: { ...binding, runId: "run_other" }, known }))
+        .resolves.toMatchObject({ ok: false });
+      await expect(restarted.handle({ ...stop, known: { ...known, executionGeneration: "8" } }))
+        .resolves.toMatchObject({ ok: false });
+      expect(runCommand).not.toHaveBeenCalled();
+
+      await expect(restarted.handle(stop)).resolves.toMatchObject({ ok: false });
+      active = false;
+      await writeFile(join(cgroup, "cgroup.events"), "populated 1\n");
+      await writeFile(join(cgroup, "cgroup.procs"), "91\n");
+      await expect(restarted.handle(stop)).resolves.toMatchObject({ ok: false });
+      await writeFile(join(cgroup, "cgroup.events"), "populated 0\n");
+      await writeFile(join(cgroup, "cgroup.procs"), "");
+      await expect(restarted.handle(stop)).resolves.toMatchObject({ ok: true, state: "stopped", ...known });
+      await expect(lstat(runtimeRoot)).rejects.toMatchObject({ code: "ENOENT" });
+
+      const replay = await controller("9");
+      runCommand.mockClear();
+      await expect(replay.handle({ ...stop, requestId: randomUUID(), known }))
+        .resolves.toMatchObject({ ok: true, state: "stopped", ...known });
+      expect(runCommand).not.toHaveBeenCalled();
+      await expect(replay.handle({ ...create, requestId: randomUUID() })).resolves.toMatchObject({ ok: false });
+      expect(runCommand).not.toHaveBeenCalledWith("/usr/bin/systemd-run", expect.anything());
+    },
+  );
+});
 
 describe("scope runtime systemd launcher", () => {
   it("advertises the Chat profile before the gateway has opened its broker socket", async () => {

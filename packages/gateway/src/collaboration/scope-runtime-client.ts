@@ -5,6 +5,8 @@ import {
   ScopeRuntimeResponseSchema,
   type ScopeRuntimeBotCommand,
   type ScopeRuntimeCapabilityProfile,
+  type ScopeRuntimeIdentity,
+  type ScopeRuntimeLaunchBinding,
   type ScopeRuntimeRequest,
   type ScopeRuntimeResponse,
   type ScopeRuntimeSandboxManifest,
@@ -95,7 +97,7 @@ export function createScopeRuntimeClient(options: {
     if (closed) return Promise.reject(new ScopeRuntimeClientError("client_closed"));
     if (callerSignal?.aborted) return Promise.reject(new ScopeRuntimeClientError("runtime_unavailable"));
     const validated = ScopeRuntimeRequestSchema.parse(input);
-    const lane = validated.type === "runtime.stop" ? "stop"
+    const lane = (validated.type === "runtime.stop" || validated.type === "runtime.stop.bound") ? "stop"
       : validated.type === "runtime.bot" && validated.command.kind === "bot.cancel" ? "cancel"
         : validated.type === "runtime.renew" ? "renew" : "normal";
     if (inFlight[lane] >= MAX_REQUESTS_PER_LANE) {
@@ -266,6 +268,7 @@ export function createScopeRuntimeClient(options: {
       harnessVersion: string;
       /** S07: required for any run or terminal that acts for a collaborator, and for every bot. */
       sandbox?: ScopeRuntimeSandboxManifest;
+      binding?: ScopeRuntimeLaunchBinding;
     }) {
       if (closed) throw new ScopeRuntimeClientError("client_closed");
       const capability = input.profileId === undefined ? currentCapability : capabilityOfProfile(input.profileId);
@@ -292,6 +295,7 @@ export function createScopeRuntimeClient(options: {
         adapterId: input.adapterId,
         harnessVersion: input.harnessVersion,
         ...(input.sandbox ? { sandbox: input.sandbox } : {}),
+        ...(input.binding ? { binding: input.binding } : {}),
       });
       if (response.type !== "runtime.result" || !response.ok || response.state !== "running") {
         throw new ScopeRuntimeClientError("runtime_unavailable");
@@ -348,6 +352,29 @@ export function createScopeRuntimeClient(options: {
         throw new ScopeRuntimeClientError("runtime_not_found");
       }
       if (response.type !== "runtime.result" || !response.ok || response.state !== "stopped") {
+        throw new ScopeRuntimeClientError("runtime_unavailable");
+      }
+      return {
+        runtimeHandle: response.runtimeHandle,
+        executionGeneration: response.executionGeneration,
+        state: response.state,
+      };
+    },
+    /** A shared run is stopped only after exact supervisor proof, including after a lost create reply. */
+    async stopBoundRuntime(input: {
+      binding: ScopeRuntimeLaunchBinding;
+      known?: ScopeRuntimeIdentity;
+    }): Promise<ScopeRuntimeIdentity & { state: "stopped" }> {
+      const response = await request({
+        version: 1,
+        type: "runtime.stop.bound",
+        requestId: createRequestId(),
+        binding: input.binding,
+        known: input.known,
+      });
+      if (response.type !== "runtime.result" || !response.ok || response.state !== "stopped"
+        || (input.known && (response.runtimeHandle !== input.known.runtimeHandle
+          || response.executionGeneration !== input.known.executionGeneration))) {
         throw new ScopeRuntimeClientError("runtime_unavailable");
       }
       return {
