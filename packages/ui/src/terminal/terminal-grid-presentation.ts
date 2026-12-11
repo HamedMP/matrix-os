@@ -159,8 +159,9 @@ export function createTerminalGridPresentation(options: GridPresentationOptions)
     let appSteps: number | undefined;
     if (applicationWheel && plainWheel && event.deltaY && Number.isFinite(rows)) {
       const modeKey = `${terminal.buffer?.active.type}/${mouse}/${mode}`;
-      const recent = wheelGesture?.mode === modeKey && event.timeStamp - wheelGesture.at < 200;
-      const total = rows + (recent ? wheelGesture.fraction : 0);
+      const priorFraction = wheelGesture?.mode === modeKey && event.timeStamp - wheelGesture.at < 200
+        ? wheelGesture.fraction : 0;
+      const total = rows + priorFraction;
       appSteps = Math.trunc(total);
       wheelGesture = { mode: modeKey, at: event.timeStamp, fraction: total - appSteps };
       if (appSteps === 0) {
