@@ -9,6 +9,7 @@ import { ChatAgentsWorkspace, ChatAgentsContent, useChatAgentsNavigation } from 
 import { ChatSharingButton } from "../chat/ChatSharingButton";
 import { ChatFileNavigationProvider } from "./ChatFileNavigation";
 import { CanonicalChatClientProvider } from "../chat/CanonicalChatClientContext";
+import type { ApiClient } from "../../lib/api";
 import { ArrowLeft, FileText, PanelLeftCloseIcon, PanelRightCloseIcon, PanelRightOpen, SquareTerminal } from "@renderer/lib/hugeicons";
 import {
   useCallback,
@@ -162,6 +163,7 @@ function WorkTabContent({
   initialChatView,
   initialChatTitle,
   sharedScopeId,
+  boundApi,
 }: {
   tabId?: string;
   route: WorkRoute;
@@ -172,9 +174,11 @@ function WorkTabContent({
   initialChatView?: "index" | "draft" | "conversation";
   initialChatTitle?: string;
   sharedScopeId?: string;
+  boundApi?: ApiClient;
 }) {
   const archiveNavigation = useWorkArchiveNavigation();
-  const api = useConnection((state) => state.api);
+  const connectedApi = useConnection((state) => state.api);
+  const api = boundApi ?? connectedApi;
   const signedIn = useConnection((state) => state.status === "signed-in");
   const runtimeSlot = useConnection((state) => state.runtimeSlot);
   const authGeneration = useConnection((state) => state.authGeneration);
@@ -270,7 +274,7 @@ function WorkTabContent({
       void loadProjects(api);
     }
   }, [signedIn, presentationVisible, api, projectsStatus, loadProjects]);
-  const agentProviderCatalog = useWorkAgentProviderCatalog(projects.length > 0, presentationVisible);
+  const agentProviderCatalog = useWorkAgentProviderCatalog(projects.length > 0, presentationVisible, boundApi);
   const routeKey = `${presentationVisible}:${route}:${projectSlug ?? ""}:${initialChatView ?? ""}:${initialChatId ?? ""}`;
   const hasInspector = Boolean(!archiveNavigation?.open && presentationVisible && (route === "chat" || route === "project"));
   const narrowPane = effectiveNarrowPane(responsive, routeKey, hasInspector);

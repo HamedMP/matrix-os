@@ -376,7 +376,7 @@ export default function DesktopSurfaceFrame({
     </OSWindow>
     </SurfaceChromeContext.Provider>
   );
-  return isWorkSurface ? (
+  return isWorkSurface && !(tab.kind === "chat" && tab.studioRef?.kind === "chat") ? (
     <WorkSurfaceRuntimeProvider active={visible} tabId={tab.id}>{frame}</WorkSurfaceRuntimeProvider>
   ) : frame;
 }
