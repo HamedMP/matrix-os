@@ -67,3 +67,25 @@ it("lists and selects exact tab identities without adding standalone controls to
   expect(screen.queryByRole("button", { name: "New terminal tab" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Overview" })).toBeNull();
 });
+
+it("keeps a pending terminal mounted when its host binds the exact session ref", () => {
+  const pending = singlePaneTab("pending", vi.fn().mockReturnValueOnce("leaf-web").mockReturnValueOnce("tab-web"));
+  const props = {
+    embedded: true,
+    paneKey: (leaf: PaneLeaf) => leaf.id,
+    paneInfo: (leaf: PaneLeaf) => ({ title: leaf.terminal }),
+    renderPane: () => <textarea aria-label="Web terminal" />,
+    onFocus: vi.fn(), onResize: vi.fn(), onPaneButton: vi.fn(), onMove: vi.fn(),
+  };
+  const { rerender } = render(<TerminalPaneTree {...props} tab={pending} />);
+  const terminal = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Web terminal" });
+  fireEvent.change(terminal, { target: { value: "preserved terminal output" } });
+
+  const ref = "tws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:tt_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const bound = { ...pending, root: { type: "leaf" as const, id: pending.focus, terminal: ref } };
+  rerender(<TerminalPaneTree {...props} tab={bound} />);
+
+  expect(screen.getByRole("textbox", { name: "Web terminal" })).toBe(terminal);
+  expect(terminal.value).toBe("preserved terminal output");
+  expect(terminal.closest("[data-terminal]")?.getAttribute("data-terminal")).toBe(ref);
+});

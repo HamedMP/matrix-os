@@ -29,6 +29,8 @@ export interface TerminalPaneTreeProps {
   embedded?: boolean;
   shortcutHints?: Partial<Record<PaneButton, string>>;
   ControlButton?: TerminalLayoutButton;
+  /** Stable render identity for a host that mounts a pane before its session is bound. */
+  paneKey?(leaf: PaneLeaf): string;
   /** The terminal in a pane; `focused` is the one that takes input. */
   renderPane(leaf: PaneLeaf, focused: boolean): ReactNode;
   paneInfo(leaf: PaneLeaf): PaneInfo;
@@ -259,7 +261,7 @@ export function TerminalPaneTree(props: TerminalPaneTreeProps) {
       <div ref={area} className="relative min-h-0 min-w-0 flex-1">
         {leaves(props.tab.root).map((leaf) => (
           // Keyed by terminal, which a tab holds at most once: leaf ids change when a lone terminal first splits.
-          <Pane key={leaf.terminal === "pending" ? leaf.id : leaf.terminal} leaf={leaf} rect={rects.get(leaf.id) ?? FULL}
+          <Pane key={props.paneKey?.(leaf) ?? (leaf.terminal === "pending" ? leaf.id : leaf.terminal)} leaf={leaf} rect={rects.get(leaf.id) ?? FULL}
             props={props} drag={drag} setDrag={setDrag} />
         ))}
         {splitFrames(props.tab.root).map((frame) => (
