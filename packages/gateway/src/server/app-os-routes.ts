@@ -1,0 +1,70 @@
+/** Composes the App OS API: calls, owner approvals and the checks the stream socket shares. */
+import type { Hono } from "hono";
+import { APP_GRANTS_PATH, APP_OS_CALL_PATH, APP_OS_OPERATIONS, appOsFailure, type AppOsFailure } from "@matrix-os/contracts/app-os";
+import { appsWriteAllowed, authorizeAppOs, type AppOsAuthorization } from "../app-os/authorize.js";
+import { createAppOsDispatch, type AppOsDispatchDeps } from "../app-os/dispatch.js";
+import { createAppOsGrantRoutes } from "../app-os/grant-routes.js";
+import { createAppOsGrantStore, type AppOsGrantStore } from "../app-os/grant-store.js";
+import { createAppOsOwnerResolver, type AppOsOwnerResolver } from "../app-os/owner.js";
+import { createAppOsAdmission, createAppOsCallRoutes } from "../app-os/routes.js";
+import { describeInstalledApp } from "../app-os/trust.js";
+
+export interface AppOsDeps extends AppOsDispatchDeps {
+  homePath: string;
+  /** Shared with whatever removes apps. Created here when absent; closed here either way. */
+  grants?: AppOsGrantStore;
+  /** Defaults to `process.env`; read once at registration. */
+  env?: NodeJS.ProcessEnv;
+  /** True once the stream socket is registered. Until then `os.describe` reports streams as `unavailable`. */
+  streams?: boolean;
+  /** Defaults to `APP_OS_GATEWAY_TIMEOUT_MS`. */
+  callTimeoutMs?: number;
+}
+
+export interface AppOsHandle {
+  /**
+   * Fresh trust, installation, declaration and approval check, for opening a
+   * stream and while it stays open. See `authorizeAppOs`.
+   */
+  authorize(app: string, operation: string, input: unknown, installation: string): Promise<AppOsAuthorization | AppOsFailure>;
+  grants: AppOsGrantStore;
+  resolveOwner: AppOsOwnerResolver;
+  /** For the app file route: whether a window of this installation may change files under `apps/`. */
+  appsWriteAllowed(app: string, installation: string | undefined): Promise<boolean>;
+  /** Refuses new calls and settles pending approval writes. Call it before the terminal runtime closes. */
+  close(): Promise<void>;
+}
+
+export function registerAppOs(app: Hono, deps: AppOsDeps): AppOsHandle {
+  if (!deps.homePath) throw new Error("The App OS API needs the owner's home path");
+  const { homePath } = deps;
+  const grants = deps.grants ?? createAppOsGrantStore({ homePath });
+  const checks = { homePath, grants };
+  const resolveOwner = createAppOsOwnerResolver(deps.env);
+  const admission = createAppOsAdmission();
+  let closed = false;
+  // For apps removed while the gateway was not running.
+  void grants.recheck();
+  const authorize: AppOsHandle["authorize"] = async (appName, operation, input, installation) =>
+    closed ? appOsFailure("unavailable") : authorizeAppOs(checks, appName, operation, input, installation);
+
+  app.route(APP_OS_CALL_PATH, createAppOsCallRoutes({
+    identify: async name => (await describeInstalledApp(homePath, name))?.app.identity ?? null,
+    deps: checks, authorize, resolveOwner, admission,
+    dispatch: createAppOsDispatch(deps),
+    served: operation => (deps.terminal !== null || !operation.startsWith("terminal."))
+      && (APP_OS_OPERATIONS[operation].kind === "call" || deps.streams === true),
+    isClosed: () => closed,
+    ...(deps.callTimeoutMs === undefined ? {} : { timeoutMs: deps.callTimeoutMs }),
+  }));
+  app.route(APP_GRANTS_PATH, createAppOsGrantRoutes({ homePath, grants, resolveOwner, admission }));
+
+  return {
+    authorize, grants, resolveOwner,
+    appsWriteAllowed: (appName, installation) => appsWriteAllowed(checks, appName, installation),
+    async close() {
+      closed = true;
+      await grants.close();
+    },
+  };
+}

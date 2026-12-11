@@ -5,8 +5,9 @@ import {
   appFileBase64ByteLength, appFileErrorBody, type AppFileErrorCode, type AppFileInput,
 } from "@matrix-os/contracts/app-files";
 import type { LegacyProjectPathAdmission } from "../collaboration/project-path-admission.js";
-import { appFilesAllowed } from "./access.js";
+import { appFilesAllowed, appFilesInstallation } from "./access.js";
 import { APP_FILE_ADMISSION_DEFAULTS, createAppFileAdmission } from "./admission.js";
+import { createAppsWriteGuard, type AppFileTargetGuard, type AppsWriteCheck } from "./apps-write.js";
 import { AppFileError, appFileErrorCodeFor, logAppFileFailure } from "./errors.js";
 import { createProjectWriteGuard, unguardedProjectWrite, type ProjectWriteGuard } from "./project-write-fence.js";
 import { listAppFiles, readAppFile, statAppFile } from "./read-ops.js";
@@ -25,6 +26,8 @@ export interface AppFileRouteOptions {
    * (no collaboration database) every write is admitted.
    */
   projectPathAdmission?: LegacyProjectPathAdmission;
+  /** Without it, no app changes files under `apps/`. */
+  appsWriteAllowed?: AppsWriteCheck;
 }
 
 /** Per app identity, the same budget as the app capability route; a global ceiling bounds all apps. */
@@ -44,13 +47,13 @@ function oversizedWrite(body: unknown): boolean {
   return kind === "files.write" && typeof contentBase64 === "string" && appFileBase64ByteLength(contentBase64) > APP_FILE_MAX_BYTES;
 }
 
-async function runOperation(homePath: string, input: AppFileInput, guard: ProjectWriteGuard): Promise<unknown> {
+async function runOperation(homePath: string, input: AppFileInput, guard: ProjectWriteGuard, admitTarget: AppFileTargetGuard): Promise<unknown> {
   switch (input.kind) {
     case "files.list": return listAppFiles(homePath, input.dir, input.limit);
     case "files.stat": return statAppFile(homePath, input.path);
     case "files.read": return readAppFile(homePath, input.path);
-    case "files.write": return writeAppFile(homePath, input, guard);
-    case "files.mkdir": return mkdirAppFile(homePath, input.path, guard);
+    case "files.write": return writeAppFile(homePath, input, guard, admitTarget);
+    case "files.mkdir": return mkdirAppFile(homePath, input.path, guard, admitTarget);
   }
 }
 
@@ -58,7 +61,10 @@ async function runOperation(homePath: string, input: AppFileInput, guard: Projec
  * `POST /` of the app file bridge, mounted at `APP_FILES_BRIDGE_PATH`. Order:
  * configuration, owner, global in-flight limit, body limit, schema, the
  * app's own rate and in-flight budget plus the global rate ceiling, app
- * access, then path resolution inside the operation.
+ * access, then path resolution inside the operation. A write or mkdir at or
+ * under `apps/` also needs the app's `apps.write` approval and the installation
+ * its host loaded. An installation that is sent must match for every write and
+ * mkdir.
  */
 export function createAppFileRoutes(options: AppFileRouteOptions): Hono {
   const routes = new Hono();
@@ -104,12 +110,16 @@ export function createAppFileRoutes(options: AppFileRouteOptions): Hono {
       if (oversizedWrite(body)) return fail(context, "too_large");
       const parsed = AppFileRequestSchema.safeParse(body);
       if (!parsed.success) return fail(context, "invalid_request");
-      const { app, input } = parsed.data;
+      const { app, input, installation } = parsed.data;
       const releaseApp = budget.admitApp(app);
       if (!releaseApp) return fail(context, "unavailable");
       try {
         if (!await appFilesAllowed(homePath, app)) throw new AppFileError("forbidden");
-        return context.json(await runOperation(homePath, input, writeGuard), 200);
+        const admitTarget = createAppsWriteGuard({
+          allowed: async () => await options.appsWriteAllowed?.(app, installation) ?? false,
+          current: async () => installation === undefined || appFilesInstallation(homePath, app, installation),
+        });
+        return context.json(await runOperation(homePath, input, writeGuard, admitTarget), 200);
       } catch (error: unknown) {
         logAppFileFailure(input.kind, error);
         return fail(context, appFileErrorCodeFor(error));

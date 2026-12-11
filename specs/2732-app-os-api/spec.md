@@ -240,6 +240,15 @@ must not inherit it. Asking again after a restore is acceptable; inheriting is
 not. The mechanism is left to the builder. Editing or rebuilding the same app
 keeps its grant, because the decision was once per app.
 
+An installation is an app directory with its manifest. A grant ends when that
+directory or manifest is deleted, trashed, renamed or moved through Matrix, when
+a synced device deletes the manifest, or when the gateway finds it missing for
+two seconds. Replacing the manifest in place keeps the grant: editors, agents,
+git and sync updates do that. The gateway cannot tell it from a new app put into
+the same kept directory while the gateway is down, within the two seconds (or
+between two file-watcher polls), or by a device that syncs both as one update.
+When the app directories cannot be read completely, nothing is ended.
+
 ## Project 1: foundation
 
 ### Delivery
