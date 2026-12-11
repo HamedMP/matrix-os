@@ -115,6 +115,17 @@ it("keeps exact terminal tabs under their verified Space and rolls up the most u
   expect(ssh.tabs).toMatchObject([{ label: "Unassigned shell", rows: [{ session: { id: "ci/t3" } }] }]);
 });
 
+it("rolls up a member Chat on its exact computer and in the pinned owner Space", () => {
+  const idle = { ...server, terminals: [{ id: "ci/t1", title: "Shell", spaceId: workspace.id, status: "idle" as const }] };
+  const model = buildStudioSidebarV1(DEFAULT_SIDEBAR_CONFIG, {
+    computers: [idle], now: 0, ownerSpaces: { spaces: [{ ...workspace, pinned: true }] },
+    chats: [{ id: "blocked", title: "Approval", computerId: B, status: "needs-you", spaceIds: [workspace.id] }],
+  }, STUDIO_SIDEBAR_ALL);
+  expect(model.sections.find(({ id }) => id === "pinned")?.rows[0]?.status).toBe("needs-you");
+  const serverRow = model.sections.find(({ id }) => id === "computers")?.rows.find(({ scope }) => scope.id === B);
+  expect(serverRow?.children?.find(({ scope }) => scope.id === space.id)?.status).toBe("needs-you");
+});
+
 it("places owner Spaces from exact computer binding and memberships rather than legacy computer spaces", () => {
   const local = { kind: "native" as const, deviceId: "device", sshHost: null };
   const remote = { kind: "native" as const, deviceId: "device", sshHost: "build" };

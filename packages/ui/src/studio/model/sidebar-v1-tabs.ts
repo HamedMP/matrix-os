@@ -14,8 +14,8 @@ export interface StudioSidebarV1Tab {
 
 const urgency: Record<StudioStatusKind, number> = { "needs-you": 6, failed: 5, working: 4, idle: 3, done: 2, offline: 1, none: 0 };
 
-export const mostUrgentTabStatus = (statuses: readonly StudioStatusKind[]): StudioStatusKind | undefined =>
-  statuses.reduce<StudioStatusKind | undefined>((top, status) => !top || urgency[status] > urgency[top] ? status : top, undefined);
+export const mostUrgentTabStatus = (statuses: readonly (StudioStatusKind | undefined)[]): StudioStatusKind | undefined =>
+  statuses.reduce<StudioStatusKind | undefined>((top, status) => status && (!top || urgency[status] > urgency[top]) ? status : top, undefined);
 
 export function sidebarV1TerminalSpace(computerId: string, terminal: SidebarTerminalSource) {
   if (terminal.herdrSession && terminal.herdrSpaceId) {
