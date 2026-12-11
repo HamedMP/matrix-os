@@ -1,3 +1,4 @@
+import { studioKeyboardBindings, studioKeyboardDefinition, studioKeyboardShortcut, type StudioCommandArgument, type StudioKeyboardHost } from "./keyboard-commands.js";
 import { terminalDefaultBindings, terminalKeyboardPlatform, type TerminalCommand } from "@matrix-os/contracts";
 import type { StudioCommand } from "../registry/registries.js";
 import { isMacPlatform } from "../primitives/primitive-model.js";
@@ -110,7 +111,8 @@ export function matchesShortcut(event: ChordEvent, shortcut: string, mac = isMac
   // without a code (synthetic or IME) falls back to its character.
   if (/^[A-Za-z]$/.test(key)) return event.code ? event.code === `Key${key.toUpperCase()}` : event.key.toLowerCase() === key.toLowerCase();
   if (/^[0-9]$/.test(key)) return event.code ? event.code === `Digit${key}` : event.key === key;
-  return event.key === key;
+  const punctuation: Readonly<Record<string, string>> = { "[": "BracketLeft", "]": "BracketRight", "\\": "Backslash" };
+  return event.code && punctuation[key] ? event.code === punctuation[key] : event.key === key;
 }
 
 export type StudioChordAction =
@@ -144,13 +146,32 @@ export function studioCommandForEvent<T extends Pick<StudioCommand, "shortcut" |
   return commands.find((command) => command.shortcut && (!command.flag || isFlagOn(command.flag)) && matchesShortcut(event, platformShortcut(command.shortcut, mac), mac)) ?? null;
 }
 
+export function studioRegisteredKeyboardAction(
+  event: ChordEvent, commands: readonly StudioCommand[], host: StudioKeyboardHost,
+  isFlagOn: (flag: string) => boolean, mac: boolean,
+): { command: StudioCommand; argument?: StudioCommandArgument } | null {
+  for (const command of commands) {
+    const entry = studioKeyboardDefinition(command.id);
+    if (!entry || command.flag && !isFlagOn(command.flag)) continue;
+    const binding = studioKeyboardBindings(entry, host, mac).find(({ shortcut }) => matchesShortcut(event, shortcut, mac));
+    if (binding && command.canRun?.() !== false) return { command, argument: binding.argument };
+  }
+  return null;
+}
+
 /** Every command with a shortcut, core first; filtered by a case-insensitive query over title and group. */
-export function shortcutEntries(commands: readonly StudioCommand[], query = "", omit: readonly string[] = [], mac = isMacPlatform(), platform = nativePlatform()): ShortcutEntry[] {
+export function shortcutEntries(commands: readonly StudioCommand[], query = "", omit: readonly string[] = [], mac = isMacPlatform(), platform = nativePlatform(), host?: StudioKeyboardHost): ShortcutEntry[] {
   // A command that runs a core key from the palette (Toggle right panel) shares its id and is listed once, as core.
   const coreIds = new Set(STUDIO_CORE_SHORTCUTS.map((entry) => entry.id));
   const omitted = new Set(omit);
-  const registered = commands.filter((command) => command.shortcut && !coreIds.has(command.id) && !omitted.has(command.shortcut)).map((command) => ({ id: command.id, title: command.title, group: command.group, shortcut: platformShortcut(command.shortcut!, mac) }));
-  const core = STUDIO_CORE_SHORTCUTS.filter((entry) => !omitted.has(entry.shortcut)).map((entry) => ({ ...entry, shortcut: coreShortcut(entry, mac, platform) }));
+  const registered = commands.flatMap((command): ShortcutEntry[] => {
+    const keyboard = host ? studioKeyboardDefinition(command.id) : undefined;
+    if (keyboard && host) return [{ id: command.id, title: keyboard.title, group: keyboard.group, shortcut: studioKeyboardShortcut(keyboard, host, mac) }];
+    return command.shortcut && !coreIds.has(command.id) && !omitted.has(command.shortcut)
+      ? [{ id: command.id, title: command.title, group: command.group, shortcut: platformShortcut(command.shortcut, mac) }] : [];
+  });
+  const core = STUDIO_CORE_SHORTCUTS.filter((entry) => !omitted.has(entry.shortcut) && !(host && studioKeyboardDefinition(entry.id)))
+    .map((entry) => ({ ...entry, shortcut: coreShortcut(entry, mac, platform) }));
   const all = [...core, ...registered];
   const q = query.trim().toLowerCase();
   return q ? all.filter((entry) => entry.title.toLowerCase().includes(q) || entry.group.toLowerCase().includes(q)) : all;

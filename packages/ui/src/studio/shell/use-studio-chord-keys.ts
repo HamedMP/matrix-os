@@ -1,6 +1,7 @@
+import { studioKeyboardDefinition, type StudioKeyboardHost } from "../model/keyboard-commands.js";
 import { useEffect, useEffectEvent } from "react";
 import { PanelRight } from "lucide-react";
-import { studioChordAction, studioCommandForEvent, type StudioChordAction } from "../model/shortcuts.js";
+import { studioChordAction, studioCommandForEvent, studioRegisteredKeyboardAction, type StudioChordAction } from "../model/shortcuts.js";
 import { isMacPlatform } from "../primitives/primitive-model.js";
 import { useRegistry } from "../registry/create-registry.js";
 import { registerStudioCommand, studioCommands } from "../registry/registries.js";
@@ -8,6 +9,7 @@ import { registerStudioCommand, studioCommands } from "../registry/registries.js
 type Run = () => void;
 
 export interface StudioChordHandlers {
+  host?: StudioKeyboardHost;
   /** Omit when the host binds the palette elsewhere (Electron: the menu's catalog key). */
   palette?: Run;
   sidebar: Run;
@@ -29,13 +31,21 @@ export function useStudioChordKeys(handlers: StudioChordHandlers): void {
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented) return;
     const mac = isMacPlatform();
+    const available = handlers.boundElsewhere ? registered.filter((command) => !handlers.boundElsewhere!(command.id)) : registered;
+    const keyboard = handlers.host && studioRegisteredKeyboardAction(event, available, handlers.host, handlers.isFlagOn, mac);
+    if (keyboard) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) keyboard.command.run(keyboard.argument);
+      return;
+    }
     const chord = studioChordAction(event, mac);
     const run: Run | null | undefined = chord?.type === "palette" ? handlers.palette
       : chord?.type === "sidebar" ? handlers.sidebar
       : chord?.type === "right-panel" ? handlers.rightPanel
       : chord?.type === "view" ? () => handlers.view(chord.view)
       : chord?.type === "tab" ? handlers.tab?.(chord.index)
-      : studioCommandForEvent(event, handlers.boundElsewhere ? registered.filter((command) => !handlers.boundElsewhere!(command.id)) : registered, handlers.isFlagOn, mac)?.run;
+      : studioCommandForEvent(event, available.filter((command) => !handlers.host || !studioKeyboardDefinition(command.id)), handlers.isFlagOn, mac)?.run;
     if (!run) return;
     event.preventDefault();
     event.stopPropagation();
