@@ -74,11 +74,11 @@ import { drainTerminalLaunchQueue, enqueueTerminalLaunch } from "../../shell/src
 import { useWindowManager } from "../../shell/src/hooks/useWindowManager.js";
 import { openNewWebTerminal } from "../../shell/src/components/studio/use-web-studio-terminals.js";
 import { useWebEndTerminalRequest } from "../../shell/src/components/studio/web-end-terminal";
-import { useWebTerminalClose } from "../../shell/src/components/studio/use-web-terminal-close";
+import { WEB_TERMINAL_ENDED, useWebTerminalClose } from "../../shell/src/components/studio/use-web-terminal-close";
 import { getGatewayUrl } from "../../shell/src/lib/gateway";
 import { webTerminalInventoryKey, type HostedWebTerminalBinding } from "../../shell/src/lib/web-terminal-binding";
 import { useTerminalAgentEvents } from "../../shell/src/stores/terminal-agent-events";
-import { closeStudioFocusedPane, dispatchStudioOpenBeside } from "../../shell/src/components/terminal/studio-client-panes.js";
+import { closeStudioFocusedPane, dispatchStudioOpenBeside, MAX_STUDIO_PANES } from "../../shell/src/components/terminal/studio-client-panes.js";
 import { TerminalSearchBar } from "../../shell/src/components/terminal/TerminalSearchBar.js";
 import { useTerminalFocusRequest } from "../../shell/src/components/terminal/useTerminalFocusRequest.js";
 import { TERMINAL_INPUT_EVENT, type TerminalInputEventDetail } from "../../shell/src/components/terminal/terminal-input-event.js";
@@ -334,7 +334,7 @@ describe("Studio Terminal tab panes run on the client pane tree", () => {
     } finally { useWindowManager.setState(previousWindows); }
   });
 
-  it.each(["retry", "replacement", "missed", "missed-ended"] as const)("V1 final pane keeps its attachment while End is pending (%s)", async (scenario) => {
+  it.each(["retry", "replacement", "missed", "missed-ended", "unrelated-ends"] as const)("V1 final pane keeps its attachment while End is pending (%s)", async (scenario) => {
     const id = "studio-terminal";
     const ref = { workspaceId: WORKSPACE_ID, tabId: TAB_ID };
     const incarnation = `ti_${"1".repeat(32)}`;
@@ -384,12 +384,22 @@ describe("Studio Terminal tab panes run on the client pane tree", () => {
       } else {
         expect(transport).toHaveBeenCalledOnce();
         const replacement = `ti_${"2".repeat(32)}`;
-        if (scenario !== "missed-ended") act(() => observe(replacement));
-        if (scenario === "missed" || scenario === "missed-ended") {
+        if (scenario === "replacement" || scenario === "missed") act(() => observe(replacement));
+        if (scenario !== "replacement") {
           act(() => useTerminalAgentEvents.setState((current) => ({
             ...reduceTerminalEvents(current, { type: "missed", seq: 2 }), connectedBindingGeneration: null, connectedGatewayUrl: null,
           })));
           expect(useTerminalAgentEvents.getState().connected).toBe(false);
+        }
+        if (scenario === "unrelated-ends") {
+          act(() => {
+            for (let index = 0; index < MAX_STUDIO_PANES; index += 1) {
+              window.dispatchEvent(new CustomEvent(WEB_TERMINAL_ENDED, { detail: {
+                terminalRef: `${WORKSPACE_ID}:tt_${(100 + index).toString(16).padStart(32, "0")}`, incarnation,
+                generation: binding.generation, gatewayUrl: binding.gatewayUrl, documentGatewayUrl,
+              } }));
+            }
+          });
         }
         expect(client.getQueryData(listKey)).toEqual([{ name: REF_KEY, incarnation }]);
         await act(async () => { settleEnd(new Response(null, { status: 204 })); });
@@ -401,7 +411,7 @@ describe("Studio Terminal tab panes run on the client pane tree", () => {
           expect(useWindowManager.getState().windows.some((window) => window.id === id)).toBe(true);
           expect(document.querySelector(`[data-bound-ref="${REF_KEY}"]`)).toBe(attachment);
         }
-        if (scenario === "missed-ended") {
+        if (scenario === "missed-ended" || scenario === "unrelated-ends") {
           act(() => useTerminalAgentEvents.setState((current) => ({
             ...reduceTerminalEvents(current, { type: "snapshot", seq: 3, tabs: [] }), connectedBindingGeneration: binding.generation, connectedGatewayUrl: binding.gatewayUrl,
           })));

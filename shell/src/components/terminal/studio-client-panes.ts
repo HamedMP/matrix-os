@@ -264,16 +264,15 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
   const terminalEnded = useEffectEvent((detail: WebTerminalEndedDetail): boolean => {
     const { terminalRef, generation, gatewayUrl, documentGatewayUrl, incarnation } = detail;
     if (!chrome || chrome.terminalBindingGeneration !== generation || getGatewayUrl() !== documentGatewayUrl) return true;
+    const panes = latest.current.tabsRef.current.flatMap(({ paneTree }) =>
+      getAllPaneIds(paneTree).filter((id) => findLeaf(paneTree, id)?.sessionId === terminalRef));
+    if (panes.length === 0) return true;
     const events = useTerminalAgentEvents.getState();
     if (!events.connected || events.connectedBindingGeneration !== generation || events.connectedGatewayUrl !== gatewayUrl) return false;
     const observed = events.tabs[terminalRef];
     if (observed && !observed.sidebar?.incarnation) return false;
     if (observed?.sidebar?.incarnation && observed.sidebar.incarnation !== incarnation) return true;
-    for (const tab of latest.current.tabsRef.current) {
-      for (const id of getAllPaneIds(tab.paneTree)) {
-        if (findLeaf(tab.paneTree, id)?.sessionId === terminalRef) run(id, { type: "close" });
-      }
-    }
+    for (const id of panes) run(id, { type: "close" });
     return true;
   });
   const windowId = options.launchTargetId;
@@ -288,16 +287,17 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
       const pane = tab.paneTree.type === "pane" ? tab.paneTree : focusedPaneId && findLeaf(tab.paneTree, focusedPaneId);
       if (pane) run(pane.id, { type: "split", direction: "right" });
     };
-    const pendingEnds = new Set<WebTerminalEndedDetail>();
+    const pendingEnds = new Map<string, WebTerminalEndedDetail>();
     const ended = (event: Event) => {
       const { detail } = event as CustomEvent<WebTerminalEndedDetail>;
       if (terminalEnded(detail)) return;
       // An event gap clears the birth proof. Reconcile only once the same binding has a current snapshot.
-      if (pendingEnds.size >= MAX_STUDIO_PANES) return;
-      pendingEnds.add(detail);
+      const { documentGatewayUrl, gatewayUrl, generation, terminalRef, incarnation } = detail;
+      const key = JSON.stringify([documentGatewayUrl, gatewayUrl, generation, terminalRef, incarnation]);
+      if (pendingEnds.size < MAX_STUDIO_PANES || pendingEnds.has(key)) pendingEnds.set(key, detail);
     };
     const stopWatchingEnds = useTerminalAgentEvents.subscribe(() => {
-      for (const detail of pendingEnds) if (terminalEnded(detail)) pendingEnds.delete(detail);
+      for (const [key, detail] of pendingEnds) if (terminalEnded(detail)) pendingEnds.delete(key);
     });
     window.addEventListener(STUDIO_CLOSE_FOCUSED_PANE, listener);
     window.addEventListener(STUDIO_END_FOCUSED_PANE, listener);
