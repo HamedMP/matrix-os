@@ -52,12 +52,12 @@ export interface NativeCheckoutBinding {
 }
 
 type InventoryState = Exclude<StudioProjectTargetState, { status: "ready" }> | { status: "ready" };
-type InventoryRow = InventoryState & { computerId: string };
+export type NativeCheckoutInventoryRow = InventoryState & { computerId: string };
 
 export function createNativeProjectCheckoutPort(options: {
   store: Store;
   bind(computerId: string, signal?: AbortSignal): Promise<NativeCheckoutBinding | null>;
-  inventory(signal?: AbortSignal): Promise<readonly InventoryRow[]>;
+  inventory(signal?: AbortSignal): Promise<readonly NativeCheckoutInventoryRow[]>;
 }): StudioProjectCheckoutPort {
   const { store } = options;
 
@@ -89,7 +89,7 @@ export function createNativeProjectCheckoutPort(options: {
     return result;
   }
 
-  async function readTarget(row: InventoryRow, stored: StoredProject, output: StudioProject["checkouts"], signal: AbortSignal) {
+  async function readTarget(row: NativeCheckoutInventoryRow, stored: StoredProject, output: StudioProject["checkouts"], signal: AbortSignal) {
     const { computerId, ...fact } = row;
     if (fact.status !== "ready") return { computerId, state: fact, isHome: false };
     try {
@@ -179,9 +179,10 @@ export function createNativeProjectCheckoutPort(options: {
     async resolveProjectCheckout(input, signal) {
       const { computerId, path } = StudioResolveProjectCheckoutInputSchema.parse(input);
       const target = await bind(computerId, signal);
-      const { name, worktreeFamily, recipeKey } = await inspect(target, path, signal);
+      // The selected target alone canonicalizes a newly opened folder. Existing checkout and clone actions require an exact path.
+      const { path: canonicalPath, name, worktreeFamily, recipeKey } = await target.inspect(path, signal);
       await revalidate(target, signal);
-      return store.register({ computerId, authorityId: target.authorityId, path, name, worktreeFamily, recipeKey });
+      return store.register({ computerId, authorityId: target.authorityId, path: canonicalPath, name, worktreeFamily, recipeKey });
     },
 
     async recordCheckoutOpened(raw, signal) {

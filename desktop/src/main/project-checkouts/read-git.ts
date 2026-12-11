@@ -11,20 +11,37 @@ function isOutsideRepository(error: unknown): boolean {
     && error.stderr.startsWith("fatal: not a git repository");
 }
 
-/** Read the checkout selected by the host. The caller must verify its canonical directory and computer first. */
-export async function readNativeCheckoutGit(directory: string, signal?: AbortSignal): Promise<StudioCheckoutGit> {
+function gitEnvironment(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, LC_ALL: "C" };
   // An inherited shell or hook environment must not redirect this probe to another repository.
   delete env.GIT_DIR;
   delete env.GIT_WORK_TREE;
   delete env.GIT_COMMON_DIR;
   delete env.GIT_INDEX_FILE;
+  return env;
+}
+
+export async function readNativeCheckoutCommonDirectory(directory: string, signal?: AbortSignal): Promise<string | undefined> {
+  try {
+    const { stdout } = await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+      cwd: directory, timeout: 5000, maxBuffer: 8 * 1024, encoding: "utf8", signal, env: gitEnvironment(),
+    });
+    return stdout.trim() || undefined;
+  } catch (error: unknown) {
+    signal?.throwIfAborted();
+    console.warn("[studio-projects] Worktree family unavailable", error instanceof Error ? error.name : "UnknownError");
+    return undefined;
+  }
+}
+
+/** Read the checkout selected by the host. The caller must verify its canonical directory and computer first. */
+export async function readNativeCheckoutGit(directory: string, signal?: AbortSignal): Promise<StudioCheckoutGit> {
   let stdout: string;
   try {
     ({ stdout } = await exec("git", [
       "--no-optional-locks", "-c", "core.fsmonitor=false",
       "status", "--porcelain=v2", "--branch", "-z", "--ignore-submodules=all",
-    ], { cwd: directory, timeout: 5000, maxBuffer: 1024 * 1024, encoding: "utf8", signal, env }));
+    ], { cwd: directory, timeout: 5000, maxBuffer: 1024 * 1024, encoding: "utf8", signal, env: gitEnvironment() }));
   } catch (error: unknown) {
     signal?.throwIfAborted();
     return isOutsideRepository(error) ? notGit : unavailable;

@@ -22,6 +22,7 @@ import { NativeAppOpenEventSchema } from "./native-app-open";
 import { SettingsConnectServiceSchema } from "@matrix-os/contracts";
 import { SHARED_APP_DEEP_LINK_EVENTS, SHARED_APP_DEEP_LINK_INVOKE } from "./shared-app-deep-link-ipc";
 import { OPEN_FOLDER_DEEP_LINK_EVENTS, OPEN_FOLDER_DEEP_LINK_INVOKE } from "./open-folder-deep-link-ipc";
+import { STUDIO_PROJECT_CHECKOUT_INVOKE } from "./project-checkout-ipc";
 import { NativeAppChatCancellationSchema, NativeAppChatCompletionSchema, NativeAppOpenChatEventSchema } from "./native-app-chat";
 import {
   AppGenerateEventSchema,
@@ -182,6 +183,7 @@ export const INVOKE_CHANNELS = {
   ...TERMINAL_WINDOW_INVOKE,
   ...SHARED_APP_DEEP_LINK_INVOKE,
   ...OPEN_FOLDER_DEEP_LINK_INVOKE,
+  ...STUDIO_PROJECT_CHECKOUT_INVOKE,
   ...LOCAL_TERMINAL_INVOKE,
   ...CHATGPT_PLAN_INVOKE,
   ...NAVIGATION_CACHE_INVOKE,

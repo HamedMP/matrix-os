@@ -120,6 +120,7 @@ import { createComputerCredentialBroker } from "./terminal-window/credential-bro
 import { installTerminalWindowAuth } from "./terminal-window/gateway-auth";
 import { createLocalTerminalHost, type LocalTerminalHost } from "./local-terminals/host";
 import { registerLocalTerminalIpc } from "./local-terminals/ipc";
+import { registerLocalProjectCheckoutIpc } from "./project-checkouts/register";
 import { createLocalTerminalStreams, type LocalTerminalStreams } from "./local-terminals/streams";
 import { localLoginShell, resolveLocalTerminalRuntime, startLocalTerminalCore } from "./local-terminals/runtime";
 import { LOCAL_TERMINAL_VERSION } from "../shared/local-terminals";
@@ -841,6 +842,10 @@ if (!gotLock) {
       streams.bind(localTerminalHost);
       localTerminals = localTerminalHost;
       releaseWindowLocalTerminals = registerLocalTerminalIpc(ipcMain, localTerminalHost, authorizeSender, streams);
+      registerLocalProjectCheckoutIpc(ipcMain, {
+        directory: userData, home: homedir(), authorize: authorizeSender,
+        profileId: () => store.getStudioDeviceId(), listMachines: () => localTerminalHost.machines(),
+      });
       const macTerminalChecks = registerChatMacTerminal(ipcMain, {
         auth,
         transport: chatDeviceTransport,
