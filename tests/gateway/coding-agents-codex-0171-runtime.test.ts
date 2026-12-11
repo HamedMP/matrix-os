@@ -6,14 +6,15 @@ import { createAgentLauncher } from "../../packages/gateway/src/agent-launcher.j
 import { codexProviderEventPath } from "../../packages/gateway/src/coding-agents/codex-event-bridge.js";
 
 // Exercises the production app-server runner with the payload shapes that changed in
-// Codex 0.170.0 through 0.174.0. The fixture validates requests and notifications
+// Codex 0.170.0 through 0.175.0. The fixture validates requests and notifications
 // against each exact schema before asserting the projected Matrix events.
-describe("Codex 0.170-0.174 notification compatibility", () => {
+describe("Codex 0.170-0.175 notification compatibility", () => {
   it.each([
     { version: "0.171.0", qualification: "0171", status: "completed" },
     { version: "0.171.0", qualification: "0171", status: "failed" },
     { version: "0.172.0", qualification: "0172", status: "failed" },
     { version: "0.174.0", qualification: "0174", status: "completed" },
+    { version: "0.175.0", qualification: "0175", status: "completed" },
   ])("preserves the $version $status outcome and keeps private metadata out of events", async ({ version, qualification, status }) => {
     const home = await mkdtemp("/tmp/codex-0171-runtime-");
     const events = codexProviderEventPath(home, "sess_codex_0171_1");
@@ -57,7 +58,7 @@ exec "${process.execPath}" "${provider}" "$@"
       expect(raw).toContain("Safe provider answer.");
       expect(raw).toContain("Use fixture.lookup");
       expect(raw).not.toMatch(/trustedAccess|private-registration-scope|environmentId|private bio policy detail|private spend limit detail/);
-      if (qualification === "0174") {
+      if (qualification === "0174" || qualification === "0175") {
         expect(transcript).toContainEqual(expect.objectContaining({
           type: "matrix.codex.artifact.available", providerItemId: "native-image-0174", mimeType: "image/png",
         }));
@@ -87,4 +88,70 @@ it("rejects a structured Codex launch when the selected executable is unverified
     providerEventPath: "/tmp/unsupported-codex.jsonl",
     sandbox: { enabled: true, mode: "read-only" },
   })).rejects.toThrow("Codex provider version is not verified");
+});
+
+it.each([
+  { method: "thread/start", reviewer: "user", exit: 0 },
+  { method: "thread/resume", reviewer: "user", exit: 0 },
+  { method: "thread/resume", reviewer: "auto_review", exit: 1 },
+])("keeps 0.175.0 approvals in Matrix across $method when Codex reports $reviewer", async ({ method, reviewer, exit }) => {
+  const home = await mkdtemp("/tmp/codex-0175-reviewer-");
+  const executable = join(home, "codex");
+  const requestsPath = join(home, "requests.jsonl");
+  const eventPath = codexProviderEventPath(home, "sess_codex_0175_reviewer");
+  const runner = resolve("packages/gateway/src/coding-agents/codex-app-server-runner.mjs");
+  await writeFile(executable, [
+    `#!${process.execPath}`,
+    "import { appendFile } from 'node:fs/promises';",
+    "import { createInterface } from 'node:readline';",
+    "if (process.argv.includes('--version')) { console.log('codex-cli 0.175.0'); process.exit(0); }",
+    "const emit = message => console.log(JSON.stringify(message));",
+    `const reviewer = ${JSON.stringify(reviewer)};`,
+    `const requestsPath = ${JSON.stringify(requestsPath)};`,
+    "for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {",
+    "  const message = JSON.parse(line);",
+    "  if (message.method === 'initialize') emit({ id: message.id, result: {} });",
+    "  if (message.method === 'thread/start' || message.method === 'thread/resume') {",
+    "    await appendFile(requestsPath, JSON.stringify(message) + '\\n');",
+    "    emit({ id: message.id, result: { thread: { id: 'thread-fixture-0175' }, approvalsReviewer: reviewer } });",
+    "  }",
+    "  if (message.method === 'turn/start') {",
+    "    await appendFile(requestsPath, JSON.stringify(message) + '\\n');",
+    "    emit({ id: message.id, result: { turn: { id: 'turn-fixture-0175' } } });",
+    "    emit({ method: 'turn/completed', params: { turn: { id: 'turn-fixture-0175', status: 'completed', items: [] } } });",
+    "    process.exit(0);",
+    "  }",
+    "}",
+  ].join("\n"), { mode: 0o700 });
+  const config = Buffer.from(JSON.stringify({
+    prompt: "Check the workspace.",
+    ...(method === "thread/resume" ? { providerThreadId: "thread-fixture-0175" } : {}),
+    approvalPolicy: "on-request",
+    sandbox: "workspace-write",
+    writableRoots: [home],
+  })).toString("base64");
+  const child = spawn(process.execPath, [runner, eventPath, "0.175.0", executable, config], {
+    cwd: home, stdio: ["ignore", "pipe", "pipe"],
+  });
+  const deadline = setTimeout(() => child.kill("SIGTERM"), 8_000);
+  let stderr = "";
+  child.stderr.on("data", data => { stderr = (stderr + data).slice(-4_000); });
+  try {
+    const code = await new Promise<number | null>((resolveClose, reject) => {
+      child.once("error", reject);
+      child.once("close", resolveClose);
+    });
+    const requests = (await readFile(requestsPath, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+    expect(requests[0]).toMatchObject({ method, params: { approvalsReviewer: "user" } });
+    if (reviewer === "user") {
+      expect(requests[1]).toMatchObject({ method: "turn/start", params: { approvalsReviewer: "user" } });
+    } else {
+      expect(requests).toHaveLength(1);
+    }
+    expect(code, stderr).toBe(exit);
+  } finally {
+    clearTimeout(deadline);
+    child.kill("SIGTERM");
+    await rm(home, { recursive: true, force: true });
+  }
 });

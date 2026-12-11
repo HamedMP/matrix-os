@@ -9,7 +9,7 @@ import { gunzipSync } from "node:zlib";
 import { createInterface } from "node:readline";
 
 const requestedQualification = process.env.CODEX_FIXTURE_QUALIFICATION;
-const qualification = ["0172", "0174"].includes(requestedQualification) ? requestedQualification : "0171";
+const qualification = ["0172", "0174", "0175"].includes(requestedQualification) ? requestedQualification : "0171";
 const schema = JSON.parse(gunzipSync(readFileSync(new URL(
   `./codex-${qualification}/app-server-schema-${qualification}.json.gz`, import.meta.url,
 ))).toString("utf8"));
@@ -49,7 +49,7 @@ for await (const line of createInterface({ input: process.stdin, crlfDelay: Infi
     const answer = { id: "native-answer-0171", type: "agentMessage", phase: "final_answer", text: "Safe provider answer.",
       moderation: { moderated: true, display: { version: 1, mode: "block", reason: { kind: "cyber", trustedAccess: true } } } };
     const items = [tool, answer];
-    if (qualification === "0174") {
+    if (qualification === "0174" || qualification === "0175") {
       answer.moderation.promptWellbeingResults = [{ inputItemId: "private-scored-input", labels: ["private-wellbeing-label"], scores: { fixture: 0.5 } }];
       items.push({
         id: "native-image-0174", type: "imageGeneration", status: "completed",

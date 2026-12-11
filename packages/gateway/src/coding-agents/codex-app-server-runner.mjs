@@ -110,6 +110,10 @@ try {
   fail("Codex app-server runner configuration is invalid.");
 }
 
+// Codex 0.175.0 can default eligible OpenAI sessions to auto review.
+// Matrix owns approval decisions for its managed turns.
+const approvalsReviewer = expectedVersion === "0.175.0" ? "user" : undefined;
+
 // Overlap `codex --version` with the rest of startup (the private launch
 // handshake, proof setup, Browser lease wait). startNativeSession awaits it,
 // so no app-server is ever spawned before the version is verified.
@@ -1057,6 +1061,7 @@ function turnStartParams(threadId, turn) {
     model: turn.model,
     effort,
     serviceTier,
+    approvalsReviewer,
   };
 }
 
@@ -1233,6 +1238,7 @@ async function startNativeSession(lease) {
     ...(config.nativeSubscription ? { modelProvider: "openai" } : {}),
     developerInstructions: MATRIX_INTEGRATIONS_INSTRUCTIONS + (lease ? "\n\n" + CODEX_BROWSER_INSTRUCTIONS : ""),
     serviceTier: config.serviceTier, cwd: process.cwd(), approvalPolicy: config.approvalPolicy,
+    approvalsReviewer,
     sandbox: config.sandbox, runtimeWorkspaceRoots: config.writableRoots, experimentalRawEvents: false,
     config: codexBrowserThreadConfig(lease, { tokenFile: Boolean(browserTokenFile) }),
   };
@@ -1261,6 +1267,9 @@ async function startNativeSession(lease) {
   const threadResult = await threadOutcome;
   if (!threadResult.ok) throw threadResult.error;
   const started = threadResult.value;
+  if (approvalsReviewer && started?.approvalsReviewer !== approvalsReviewer) {
+    throw new Error("provider_approvals_reviewer_mismatch");
+  }
   if (config.nativeSubscription) assertNativeCodexThreadProvider(started);
   const identity = z.object({ thread: z.object({ id: NativeReferenceSchema }).passthrough() }).passthrough().parse(started).thread.id;
   if (resumeId && identity !== resumeId) throw new Error("provider_resume_identity_mismatch");
