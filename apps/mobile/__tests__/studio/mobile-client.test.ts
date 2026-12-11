@@ -20,6 +20,9 @@ function deps(over: Partial<MobileClientDeps> = {}): MobileClientDeps {
     hostedUrl: "https://app.matrix-os.com",
     listInventory: async () => inventory,
     listTerminals: async () => [],
+    renameTerminal: async () => undefined,
+    createTerminal: async () => "main:t1",
+    terminalConnector: () => ({ connect: async () => null }),
     now: () => 5_000,
     ...over,
   };
@@ -65,6 +68,15 @@ describe("mobile Matrix client adapter", () => {
     ]);
   });
 
+  it("renames a terminal tab with its revision on the right computer", async () => {
+    const renameTerminal = jest.fn(async () => undefined);
+    const client = createMobileMatrixClient(deps({ renameTerminal }));
+    await client.computers.list();
+    await client.computer("alice:mac").sessions.rename({ id: "w:7", revision: 4 }, "new name");
+    expect(renameTerminal).toHaveBeenCalledWith("https://app.matrix-os.com/vm/alice?runtime=mac", expect.any(Function), { workspaceId: "w", tabId: "7", revision: 4 }, "new name");
+    await expect(client.computer("alice:mac").sessions.rename({ id: "bad", revision: 1 }, "x")).rejects.toThrow();
+  });
+
   it("rejects a summary for a computer it does not know", async () => {
     const client = createMobileMatrixClient(deps());
     await expect(client.computer("nobody:primary").studio.computerSummary()).rejects.toThrow("Computer unavailable");
@@ -103,5 +115,30 @@ describe("self-hosted credential (Greptile #4130)", () => {
     const live = { id: "custom", url: "https://box.example.com", name: "Self-hosted Matrix OS", addedAt: 0, token: "Basic abc" };
     const deps = defaultMobileClientDeps(async () => null, () => live);
     await expect(deps.getConnection()).resolves.toEqual(live);
+  });
+});
+
+describe("computers known before the first list (Greptile #4131)", () => {
+  it("loads the inventory itself when a restored screen asks for a computer first", async () => {
+    const listTerminals = jest.fn(async () => []);
+    const client = createMobileMatrixClient(deps({ listTerminals }));
+    await expect(client.computer("alice:primary").studio.computerSummary()).resolves.toMatchObject({ computerId: "alice:primary" });
+    expect(listTerminals).toHaveBeenCalledTimes(1);
+  });
+
+  it("still rejects a computer the inventory does not have", async () => {
+    const client = createMobileMatrixClient(deps());
+    await expect(client.computer("bob:primary").studio.computerSummary()).rejects.toThrow("Computer unavailable.");
+  });
+});
+
+describe("invalid session names (Greptile #4131)", () => {
+  it("refuses a name the computer would reject, before any request", async () => {
+    const { SessionRefusedError } = require("../../lib/client");
+    const renameTerminal = jest.fn(async () => undefined);
+    const client = createMobileMatrixClient(deps({ renameTerminal }));
+    await client.computers.list();
+    await expect(client.computer("alice:primary").sessions.rename({ id: "w:t", revision: 1 }, "sk-build")).rejects.toBeInstanceOf(SessionRefusedError);
+    expect(renameTerminal).not.toHaveBeenCalled();
   });
 });

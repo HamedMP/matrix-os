@@ -6,8 +6,21 @@ import { useAuth } from "@clerk/clerk-expo";
 import { createContext, createElement, useContext, useEffect, useState, type ReactNode } from "react";
 import type { MatrixComputerList } from "@matrix-os/contracts";
 
+import { GatewayClient } from "@/lib/gateway-client";
 import { fetchComputers } from "@/lib/requests/computers";
-import { fetchTerminalSessions, type TerminalSession } from "@/lib/requests/terminals";
+import { AuthenticatedRequestError } from "@/lib/requests/http";
+import {
+  MobileTerminalClient,
+  type MobileTerminalConnectOptions,
+  type MobileTerminalConnection,
+} from "@/lib/terminal-client";
+import {
+  createTerminalSession,
+  fetchTerminalSessions,
+  isValidTerminalSessionName,
+  renameTerminalSession,
+  type TerminalSession,
+} from "@/lib/requests/terminals";
 import {
   HOSTED_GATEWAY_URL,
   getSelectedGatewayConnection,
@@ -23,6 +36,10 @@ import {
   type StudioSession,
 } from "@/lib/studio/model";
 
+export interface TerminalConnector {
+  connect(options: MobileTerminalConnectOptions): Promise<MobileTerminalConnection | null>;
+}
+
 export interface MobileClientDeps {
   getToken: () => Promise<string | null>;
   getConnection: () => Promise<GatewayConnection>;
@@ -30,11 +47,25 @@ export interface MobileClientDeps {
   hostedUrl: string;
   listInventory: (token: string) => Promise<MatrixComputerList>;
   listTerminals: (baseUrl: string, token: () => Promise<string | null>) => Promise<TerminalSession[]>;
+  renameTerminal: (baseUrl: string, token: () => Promise<string | null>, ref: { workspaceId: string; tabId: string; revision: number }, name: string) => Promise<void>;
+  createTerminal: (baseUrl: string, token: () => Promise<string | null>, name: string) => Promise<string>;
+  terminalConnector: (baseUrl: string, token: () => Promise<string | null>) => TerminalConnector;
   now: () => number;
 }
 
 export interface ComputerClient {
   studio: { computerSummary(): Promise<ComputerSummary> };
+  sessions: {
+    /** Revision-checked rename of a terminal tab. */
+    rename(session: Pick<StudioSession, "id" | "revision">, name: string): Promise<void>;
+  };
+  terminals: {
+    /** Creates a terminal tab in the computer's `main` workspace; returns its session id. */
+    create(name: string): Promise<string>;
+    // swarm-stub: WS-1 tab attach over JSON frames (`/ws/terminal/tab`) and the warm-attach manager.
+    /** Attaches to a tab; Studio v2 attaches as an observer first (MB-V1). */
+    connect(options: MobileTerminalConnectOptions): Promise<MobileTerminalConnection | null>;
+  };
 }
 
 export interface MobileMatrixClient {
@@ -43,6 +74,18 @@ export interface MobileMatrixClient {
 }
 
 const COMPUTER_UNAVAILABLE = "Computer unavailable.";
+
+/** The computer said a definite "no" to a session edit (stale revision, gone, invalid): retrying cannot help. */
+export class SessionRefusedError extends Error {
+  constructor() {
+    super("Session edit refused.");
+    this.name = "SessionRefusedError";
+  }
+}
+
+export function isPermanentRefusal(error: unknown): boolean {
+  return error instanceof AuthenticatedRequestError && error.status !== undefined && [400, 404, 409, 410, 422].includes(error.status);
+}
 
 /** A counting semaphore: at most `limit` tasks run at once. */
 function createLimiter(limit: number) {
@@ -77,6 +120,24 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
   const limit = createLimiter(SUMMARY_MAX_IN_FLIGHT);
   // Bounded by the inventory limit (20) plus one self-hosted entry.
   let known = new Map<string, { computer: StudioComputer; token: () => Promise<string | null> }>();
+  // One terminal connector per listed computer; cleared when the list changes.
+  const connectors = new Map<string, TerminalConnector>();
+
+  /**
+   * A screen restored from the launch cache can ask for a computer before this
+   * client listed any: list once, then look again (still unknown → rejected).
+   */
+  async function knownEntry(computerId: string) {
+    const entry = known.get(computerId);
+    if (entry) return entry;
+    try {
+      await list();
+    } catch (error: unknown) {
+      console.warn("[mobile-client] inventory unavailable", error instanceof Error ? error.name : typeof error);
+      return undefined;
+    }
+    return known.get(computerId);
+  }
 
   async function list(): Promise<StudioComputer[]> {
     const connection = await deps.getConnection();
@@ -109,6 +170,7 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
         next.set(computer.id, { computer, token: deps.getToken });
       }
     }
+    for (const id of connectors.keys()) if (!next.has(id)) connectors.delete(id);
     known = next;
     return [...next.values()].map((entry) => entry.computer);
   }
@@ -117,7 +179,7 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
     return {
       studio: {
         computerSummary: () => limit(async () => {
-          const entry = known.get(computerId);
+          const entry = await knownEntry(computerId);
           if (!entry) throw new Error(COMPUTER_UNAVAILABLE);
           const terminals = await deps.listTerminals(entry.computer.baseUrl, entry.token);
           const sessions = terminals.map((terminal) => toSession(computerId, terminal));
@@ -129,6 +191,38 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
             asOf: deps.now(),
           };
         }),
+      },
+      sessions: {
+        rename: async (session, name) => {
+          const entry = await knownEntry(computerId);
+          const [workspaceId, tabId] = session.id.split(":");
+          if (!entry || !workspaceId || !tabId || session.revision === undefined) throw new Error(COMPUTER_UNAVAILABLE);
+          // A name the computer would reject is refused here, before it can be queued or sent.
+          if (!isValidTerminalSessionName(name)) throw new SessionRefusedError();
+          try {
+            await deps.renameTerminal(entry.computer.baseUrl, entry.token, { workspaceId, tabId, revision: session.revision }, name);
+          } catch (error: unknown) {
+            if (isPermanentRefusal(error)) throw new SessionRefusedError();
+            throw error;
+          }
+        },
+      },
+      terminals: {
+        create: async (name) => {
+          const entry = await knownEntry(computerId);
+          if (!entry) throw new Error(COMPUTER_UNAVAILABLE);
+          return deps.createTerminal(entry.computer.baseUrl, entry.token, name);
+        },
+        connect: async (options) => {
+          const entry = await knownEntry(computerId);
+          if (!entry) throw new Error(COMPUTER_UNAVAILABLE);
+          let connector = connectors.get(computerId);
+          if (!connector) {
+            connector = deps.terminalConnector(entry.computer.baseUrl, entry.token);
+            connectors.set(computerId, connector);
+          }
+          return connector.connect(options);
+        },
       },
     };
   }
@@ -149,6 +243,9 @@ export function defaultMobileClientDeps(getToken: () => Promise<string | null>, 
     // fetchComputers asks for paired computers too (include=owned), so Studio lists every computer.
     listInventory: (token) => fetchComputers(token),
     listTerminals: (baseUrl, token) => fetchTerminalSessions(token, baseUrl),
+    renameTerminal: (baseUrl, token, ref, name) => renameTerminalSession(token, baseUrl, ref, name),
+    createTerminal: (baseUrl, token, name) => createTerminalSession(token, baseUrl, name),
+    terminalConnector: (baseUrl, token) => new MobileTerminalClient(new GatewayClient(baseUrl, token)),
     now: Date.now,
   };
 }
