@@ -1,12 +1,14 @@
-import { useId, useMemo, useState, type KeyboardEvent } from "react";
+import { useCallback, useId, useMemo, useState, type KeyboardEvent } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { MessageSquare, Search, Terminal, type LucideIcon } from "lucide-react";
+import { File, MessageSquare, Search, Terminal, type LucideIcon } from "lucide-react";
+import type { FilesComputer } from "../../files/files-provider.js";
 import { Kbd } from "../primitives/Kbd.js";
 import { paletteMatchScore } from "../model/palette-score.js";
 import { platformShortcut } from "../model/shortcuts.js";
 import { useRegistry } from "../registry/create-registry.js";
 import { studioCommands, visibleEntries } from "../registry/registries.js";
 import { PaletteRow } from "./PaletteRow.js";
+import { usePaletteFileSearch } from "./use-palette-file-search.js";
 
 /** The registered Studio commands whose owner flag is on, as palette Actions (the same list on both hosts). */
 export function useStudioCommandItems(isFlagOn: (flag: string) => boolean): StudioPaletteItem[] {
@@ -36,17 +38,18 @@ export interface StudioPaletteItem {
 
 export interface StudioPaletteFallback {
   runInTerminal: (text: string, options: { split: boolean }) => void;
-  searchOutput: (text: string) => void;
   askMatrix: (text: string) => void;
-  /** "matrix-os · Main computer" for the terminal row; "3 machines" for the search row. */
+  /** Project and computer context for the terminal row. */
   terminalContext?: string;
-  machinesLabel?: string;
 }
 
 export interface StudioPaletteProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   recent: readonly StudioPaletteItem[];
+  /** Searchable sessions and chats, including entries without an open tab. */
+  searchItems?: readonly StudioPaletteItem[];
+  files?: { computer: FilesComputer; scopeKey?: string | number; openFile(computerId: string, path: string): void } | null;
   actions: readonly StudioPaletteItem[];
   /** Footer, right: the computer the palette acts on. */
   computerLabel: string;
@@ -66,43 +69,57 @@ function rank(items: readonly StudioPaletteItem[], query: string): StudioPalette
 
 /**
  * Studio's ⌘K palette (Figma 3b.9 `3037:3696`, 3b.10 `3038:3303`, 3b.11 `3038:3492`): Recent terminals and
- * chats, then Actions; Enter opens the highlighted row and ⌘↵ opens it in a split. With no matches it offers to
- * run the text in a new terminal, search every machine's output, or ask Matrix. Both hosts render it while Studio
- * is shown; Desktop and Canvas keep their own palette.
+ * chats, then Actions. Enter opens the highlighted row and ⌘↵ opens a terminal result in a split. Both hosts
+ * render this palette while Studio is shown. Desktop and Canvas keep their own palette.
  */
-export function StudioPalette({ open, onOpenChange, recent, actions, computerLabel, fallback }: StudioPaletteProps) {
+export function StudioPalette({ open, onOpenChange, recent, searchItems = recent, files, actions, computerLabel, fallback }: StudioPaletteProps) {
   const [query, setQuery] = useState("");
-  const [cursor, setCursor] = useState(0);
+  const [selectedId, setSelectedId] = useState<string | null>();
   const listId = useId();
+  const text = query.trim();
+  const fileSearch = usePaletteFileSearch(open, text, files?.computer, files?.scopeKey);
+  const close = useCallback(() => {
+    onOpenChange(false);
+    setQuery("");
+    setSelectedId(undefined);
+  }, [onOpenChange]);
 
   const groups = useMemo<Group[]>(() => {
-    const matchedRecent = rank(recent, query);
-    const matchedActions = rank(actions, query);
-    if (matchedRecent.length > 0 || matchedActions.length > 0) {
-      return [
-        ...(matchedRecent.length > 0 ? [{ label: "Recent", items: matchedRecent }] : []),
-        ...(matchedActions.length > 0 ? [{ label: "Actions", items: matchedActions }] : []),
-      ];
+    const sessions = text ? rank(searchItems, text).slice(0, 20) : [...recent];
+    const matchedActions = rank(actions, text);
+    const result: Group[] = [];
+    if (sessions.length) result.push({ label: text ? "Terminals & chats" : "Recent", items: sessions });
+    if (files && fileSearch.hits.length) {
+      result.push({ label: "Files", items: fileSearch.hits.map((hit) => ({
+        id: `file:${files.computer.id}:${hit.path}`,
+        label: hit.name,
+        icon: File,
+        context: hit.path.slice(0, Math.max(0, hit.path.lastIndexOf("/"))),
+        run: () => files.openFile(files.computer.id, hit.path),
+      })) });
     }
-    const text = query.trim();
-    return [{ label: null, items: [
-      { id: "fallback-terminal", icon: Terminal, label: `Run “${text}” in a new terminal`, context: fallback.terminalContext, run: (o) => fallback.runInTerminal(text, o) },
-      { id: "fallback-search", icon: Search, label: "Search terminal output on all machines", context: fallback.machinesLabel, shortcut: "Mod+Shift+F", run: () => fallback.searchOutput(text) },
-      { id: "fallback-ask", icon: MessageSquare, label: "Ask Matrix in a new chat", shortcut: "Mod+N", run: () => fallback.askMatrix(text) },
-    ] }];
-  }, [recent, actions, query, fallback]);
+    if (matchedActions.length) {
+      result.push({ label: "Actions", items: matchedActions });
+    }
+    if (!result.length && text && !fileSearch.pending) {
+      result.push({ label: null, items: [
+        { id: "fallback-terminal", icon: Terminal, label: `Run “${text}” in a new terminal`, context: fallback.terminalContext, run: (o) => fallback.runInTerminal(text, o) },
+        { id: "fallback-ask", icon: MessageSquare, label: "Ask Matrix in a new chat", shortcut: "Mod+N", run: () => fallback.askMatrix(text) },
+      ] });
+    }
+    return result;
+  }, [recent, searchItems, files, fileSearch.hits, fileSearch.pending, actions, text, fallback]);
 
   const flat = groups.flatMap((group) => group.items);
   const noMatches = groups.length === 1 && groups[0]!.label === null;
-  const selected = Math.min(cursor, Math.max(flat.length - 1, 0));
+  // Select the first available row once for a query. After a scope change takes that row
+  // away, leave Enter unbound until the user moves the selection or changes the query.
+  const activeId = selectedId === undefined ? flat[0]?.id : selectedId;
+  const selected = flat.findIndex((entry) => entry.id === activeId);
+  if (open && selectedId === undefined && activeId !== undefined) setSelectedId(activeId);
+  if (open && typeof selectedId === "string" && selected === -1) setSelectedId(null);
 
-  const close = () => {
-    onOpenChange(false);
-    setQuery("");
-    setCursor(0);
-  };
-  const runAt = (index: number, split: boolean) => {
-    const target = flat[index];
+  const run = (target: StudioPaletteItem | undefined, split: boolean) => {
     if (!target) return;
     close();
     target.run({ split });
@@ -111,22 +128,24 @@ export function StudioPalette({ open, onOpenChange, recent, actions, computerLab
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       if (flat.length === 0) return;
-      setCursor((selected + (event.key === "ArrowDown" ? 1 : flat.length - 1)) % flat.length);
+      const direction = event.key === "ArrowDown" ? 1 : -1;
+      const nextIndex = selected < 0 ? (direction === 1 ? 0 : flat.length - 1) : (selected + direction + flat.length) % flat.length;
+      const next = flat[nextIndex];
+      if (next) setSelectedId(next.id);
     } else if (event.key === "Enter") {
       event.preventDefault();
-      runAt(selected, event.metaKey || event.ctrlKey);
+      run(flat[selected], event.metaKey || event.ctrlKey);
     } else if (event.key === "Escape") {
       event.preventDefault();
       close();
     }
   };
 
-  let offset = 0;
   return (
     <Dialog.Root open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
       <Dialog.Portal>
         <Dialog.Overlay className="st-palette-scrim" />
-        <Dialog.Content className="st-palette" aria-describedby={undefined} onEscapeKeyDown={(event) => { event.preventDefault(); close(); }}>
+        <Dialog.Content className="st-palette ph-no-capture" aria-describedby={undefined} onEscapeKeyDown={(event) => { event.preventDefault(); close(); }}>
           <Dialog.Title className="st-sr-only">Command palette</Dialog.Title>
           <div className="st-palette-query">
             <Search aria-hidden strokeWidth={1.75} />
@@ -139,41 +158,44 @@ export function StudioPalette({ open, onOpenChange, recent, actions, computerLab
               aria-activedescendant={flat[selected] ? `${listId}-${flat[selected]!.id}` : undefined}
               placeholder="Search terminals, chats, files and actions"
               value={query}
-              onChange={(event) => { setQuery(event.target.value); setCursor(0); }}
+              onChange={(event) => {
+                const next = event.target.value;
+                setQuery(next);
+                if (next.trim() !== text) setSelectedId(undefined);
+              }}
               onKeyDown={onKeyDown}
             />
             <Kbd shortcut="esc" raw />
           </div>
           <div id={listId} role="listbox" aria-label="Results" className="st-palette-results">
-            {noMatches ? (
+            {noMatches && !fileSearch.failed ? (
               <div className="st-palette-empty">
-                <p className="st-palette-empty-title">No matches for “{query.trim()}”</p>
+                <p className="st-palette-empty-title">No matches for “{text}”</p>
                 <p className="st-palette-empty-hint">No matches. Try:</p>
               </div>
             ) : null}
-            {groups.map((group) => {
-              const start = offset;
-              offset += group.items.length;
-              return (
-                <div key={group.label ?? "fallback"} role="group" aria-label={group.label ?? "Try"}>
-                  {group.label ? <div className="st-palette-group" aria-hidden>{group.label}</div> : null}
-                  {group.items.map((entry, index) => (
-                    <PaletteRow
-                      key={entry.id}
-                      id={`${listId}-${entry.id}`}
-                      icon={entry.icon}
-                      label={entry.label}
-                      context={entry.context}
-                      shortcut={entry.shortcut}
-                      selected={start + index === selected}
-                      onSelect={() => runAt(start + index, false)}
-                      onHover={() => setCursor(start + index)}
-                    />
-                  ))}
-                </div>
-              );
-            })}
+            {groups.map((group) => (
+              <div key={group.label ?? "fallback"} role="group" aria-label={group.label ?? "Try"}>
+                {group.label ? <div className="st-palette-group" aria-hidden>{group.label}</div> : null}
+                {group.items.map((entry) => (
+                  <PaletteRow
+                    key={entry.id}
+                    id={`${listId}-${entry.id}`}
+                    icon={entry.icon}
+                    label={entry.label}
+                    context={entry.context}
+                    shortcut={entry.shortcut}
+                    selected={entry.id === flat[selected]?.id}
+                    onSelect={() => run(entry, false)}
+                    onHover={() => setSelectedId(entry.id)}
+                  />
+                ))}
+              </div>
+            ))}
           </div>
+          {fileSearch.pending || fileSearch.failed ? (
+            <div className="st-palette-group" role="status">{fileSearch.failed ? "Couldn't search files." : "Searching files…"}</div>
+          ) : null}
           <div className="st-palette-footer">
             <span>↑↓ move</span>
             <span>↵ open</span>

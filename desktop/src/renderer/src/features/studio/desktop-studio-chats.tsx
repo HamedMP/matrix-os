@@ -160,7 +160,7 @@ export function useDesktopStudioChats({ computerId, api, runtimeSlot, authGenera
       deleting={deletion.dialog.deleting} error={deletion.dialog.error}
       onCancel={deletion.dialog.onCancel} onConfirm={deletion.dialog.onConfirm} />
   );
-  return { chats, dialog };
+  return { chats, dialog, records };
 }
 
 // Registered when Electron Studio loads this module, so the first right-click already has its items.

@@ -93,6 +93,18 @@ async function renderStudioTerminal() {
 }
 
 describe("Studio Terminal tab panes run on the client pane tree", () => {
+  it("splits the active local pane only for its Terminal window's palette request", async () => {
+    const paneId = await renderStudioTerminal();
+    const request = (windowId: string) => window.dispatchEvent(new CustomEvent("matrix:studio-split-focused-pane", { detail: windowId }));
+    act(() => request("another-window"));
+    await settle();
+    expect(tabPosts()).toHaveLength(0);
+    act(() => request("studio-terminal"));
+    await settle();
+    expect(tabPosts()).toHaveLength(1);
+    expect(lastTree()).toMatchObject({ type: "split", direction: "horizontal", children: [{ id: paneId }, { sessionId: NEW_REF_KEY }] });
+  });
+
   it("Split right starts a new terminal on the same computer and shows it beside the pane", async () => {
     const paneId = await renderStudioTerminal();
     act(() => lastRun()!(paneId, { type: "split", direction: "right" }));

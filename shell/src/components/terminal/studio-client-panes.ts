@@ -3,6 +3,7 @@
 import { useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { toast } from "sonner";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
+import { STUDIO_SPLIT_FOCUSED_PANE } from "@matrix-os/ui/studio";
 import { useWebEndTerminalRequest } from "../studio/web-end-terminal";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { getGatewayUrl } from "@/lib/gateway";
@@ -232,14 +233,24 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
     if (!inStudio || !windowId) return;
     mountedWindow.current = windowId;
     const listener = (event: Event) => requestClose(event);
+    const splitFocused = (event: Event) => {
+      if ((event as CustomEvent<unknown>).detail !== windowId) return;
+      const { activeTabId, focusedPaneId, tabsRef } = latest.current;
+      const tab = tabsRef.current.find(({ id }) => id === activeTabId);
+      if (!tab) return;
+      const pane = tab.paneTree.type === "pane" ? tab.paneTree : focusedPaneId && findLeaf(tab.paneTree, focusedPaneId);
+      if (pane) run(pane.id, { type: "split", direction: "right" });
+    };
     window.addEventListener(STUDIO_CLOSE_FOCUSED_PANE, listener);
+    window.addEventListener(STUDIO_SPLIT_FOCUSED_PANE, splitFocused);
     return () => {
       mountedWindow.current = null;
       window.removeEventListener(STUDIO_CLOSE_FOCUSED_PANE, listener);
+      window.removeEventListener(STUDIO_SPLIT_FOCUSED_PANE, splitFocused);
       const store = useWebEndTerminalRequest.getState();
       if (store.pending?.windowId === windowId) store.clear();
     };
-  }, [inStudio, windowId]);
+  }, [inStudio, windowId, run]);
 
   // L10.2 "Open to the side": the terminal joins the active tab beside the focused pane (or is focused if it is there).
   useEffect(() => {
