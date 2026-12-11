@@ -7,7 +7,7 @@ import { agentRowTerminalTarget, sidebarTerminalKey, tabSurfaceMeta, type Sideba
 import { openAgentTerminal } from "../agents/open-agent-terminal";
 import { localSessionName } from "../terminal-window/use-local-terminals";
 import { openExistingStudioTerminalTab, openLocalTerminalTab, openSingleTerminalTab } from "../terminal/open-single-terminal-tab";
-import { requestTerminalPaneClose, STUDIO_CLOSE_TERMINAL_PANE } from "./close-focused-terminal";
+import { requestTerminalPaneClose, STUDIO_CLOSE_TERMINAL_PANE, type StudioCloseRequest } from "./close-focused-terminal";
 import { activeStudioMainTerminal, copyMainTerminalLayout, showStudioMainTerminal, useStudioMainTerminal } from "./studio-main-terminal";
 
 const MAX_HIDDEN = 50;
@@ -251,20 +251,21 @@ export function runStudioShortcut(id: ShortcutActionId): boolean {
     if (active) activateStudioTab(active);
     return true;
   }
-  if (id === "tabs.close" || id === "app.close") {
+  if (id === "tabs.close" || id === "terminal.end" || id === "app.close") {
     const active = useTabs.getState().activeTabId;
-    if (activeStudioMainTerminal(useStudioMainTerminal.getState().selection, active)) { clearMainTerminal(); return true; }
-    const tab = useTabs.getState().tabs.find((candidate) => candidate.id === active);
-    if (id === "tabs.close" && (tab?.kind === "terminals" || (tab?.kind === "terminal" && tab.sessionName && !tab.sharedScopeId))) {
-      // The mounted pane supplies live facts, including those from This computer and SSH.
-      const request = new CustomEvent(STUDIO_CLOSE_TERMINAL_PANE, { detail: tab.id, cancelable: true });
-      if (window.dispatchEvent(request)) {
-        if (tab.kind === "terminal") requestTerminalPaneClose(tab, () => closeStudioTab(tab.id));
+    const main = activeStudioMainTerminal(useStudioMainTerminal.getState().selection, active);
+    const tab = main?.tab ?? useTabs.getState().tabs.find((candidate) => candidate.id === active);
+    if (id !== "app.close" && (tab?.kind === "terminals" || (tab?.kind === "terminal" && tab.sessionName && !tab.sharedScopeId))) {
+      const intent = id === "terminal.end" ? "end" : "hide";
+      // Only a mounted pane can supply the selected binding and exact focus needed by End.
+      const request = new CustomEvent<StudioCloseRequest>(STUDIO_CLOSE_TERMINAL_PANE, { detail: { tabId: tab.id, intent }, cancelable: true });
+      if (window.dispatchEvent(request) && intent === "hide") {
+        if (tab.kind === "terminal") requestTerminalPaneClose(tab, () => closeStudioTab(tab.id), intent);
         else closeStudioTab(tab.id);
       }
       return true;
     }
-    if (active) closeStudioTab(active);
+    if (id !== "terminal.end" && tab) closeStudioTab(tab.id);
     return true;
   }
   if (id === "app.show-desktop" || id.startsWith("app.tile-") || id === "app.minimize" || id === "app.toggle-full-size" || id === "app.restore-size") return true;

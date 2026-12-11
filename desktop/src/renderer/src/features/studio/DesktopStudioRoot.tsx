@@ -1,4 +1,6 @@
 import { terminalDisplayName } from "@matrix-os/ui/studio/model";
+import { STUDIO_ROW_END_CONFIRM_ID, useDesktopTerminalRowEnd } from "./use-desktop-terminal-row-end";
+import { EndTerminalConfirm } from "./EndTerminalDialog";
 import { StudioUpdateButton } from "../updates/StudioUpdateButton";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -62,7 +64,7 @@ import { StudioSettingsSidebar } from "./StudioSettingsSidebar";
 import { useHostedSettingsSection } from "../settings/use-hosted-settings-section";
 import { matrixClientFor } from "../../lib/matrix-client";
 import { useBrowserRunsBinding } from "../chat/use-browser-runs-binding";
-import { InStudioPaneContext } from "./studio-pane-context";
+import { InStudioPaneContext, StudioHostedTerminalFactsContext } from "./studio-pane-context";
 import { desktopRestoredPaletteItems, desktopTabScope, desktopTabViews } from "./desktop-tab-views";
 import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
 import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, ensureMasterChatTabFirst, isNativeEmbedTab, isStudioPageTab, openNewStudioTerminal, openStudioChatTab, openStudioRow, resolveNewTerminalTarget, selectStudioRow, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
@@ -451,6 +453,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     return (!sharedScope ? hosted?.titleOf(name) : null)
       ?? terminalDisplayName({ tabName: session?.title, cwd: session?.cwd, paneId: name });
   }, [localFactsById, data.namedSessions, hosted]);
+  useDesktopTerminalRowEnd(computerId, localFactsById, presenceOf, displayNameOf);
   const tabViews = useMemo(
     // A tab showing a master chat reads "Matrix · <scope>" with the globe (5.1).
     () => masterChatTabViews(desktopTabViews(panelTabs, { name: data.label, kind: data.kind, connection, identity: identities.get(computerId) }, localComputers, (id) => identities.get(id), (tab) => {
@@ -657,8 +660,10 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       <StudioFolderPageContext.Provider value={folderHost}>
       <StudioScopePageContext.Provider value={scopeHost}>
       <DesktopStudioSharedProvider close={closeStudioTab} renderInvitation={teamSharing.renderInvitation} offlinePresentation={teamSharing.offlinePresentation}>
+      <StudioHostedTerminalFactsContext.Provider value={{ titleOf: displayNameOf, presenceOf }}>
       <InStudioPaneContext.Provider value>
       <div className="st-tab-panels">
+        <EndTerminalConfirm tabId={STUDIO_ROW_END_CONFIRM_ID} />
         {connection === "offline" && panelTabs.length > 0 ? (
           <OfflineCard computer={data.label} retry={currentEntry?.retry} stopped={currentEntry?.retryStopped} onReconnect={() => desktopComputersStore.reconnect(computerId)} />
         ) : null}
@@ -718,6 +723,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         ))}
       </div>
       </InStudioPaneContext.Provider>
+      </StudioHostedTerminalFactsContext.Provider>
       </DesktopStudioSharedProvider>
       </StudioScopePageContext.Provider>
       </StudioFolderPageContext.Provider>

@@ -75,6 +75,64 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const studio = () => screen.findByTestId("signed-out-studio");
+it("ends a signed-out SSH shell from the mounted pane close button and drops its row on the native fact", async () => {
+  machines = [machine];
+  render(<FirstRunGate />);
+  await status(2);
+  const remote = { ...terminal("linux-fixture/t27", "Remote deploy shell"), foreground: { name: "bash" } };
+  act(() => terminalListener?.({ terminals: [existingTerminal, remote] }));
+  const baseInvoke = ipc.invoke.getMockImplementation()!;
+  ipc.invoke.mockImplementation(async (channel, args) => {
+    if (channel === "local-terminal:kill") {
+      terminalListener?.({ terminals: [existingTerminal, { ...remote, finished: true }] });
+      return { ok: true };
+    }
+    return baseInvoke(channel, args);
+  });
+  const remoteRow = screen.getByRole("treeitem", { name: /^Remote deploy shell, bash/ });
+  fireEvent.click(remoteRow);
+  expect(await screen.findByText("Terminal session local:linux-fixture/t27")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Close pane Remote deploy shell" }));
+  await waitFor(() => expect(remoteRow).not.toBeInTheDocument());
+  expect(ipc.invoke).toHaveBeenCalledWith("local-terminal:kill", { id: "linux-fixture/t27" });
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(screen.queryByText("Terminal session local:linux-fixture/t27")).toBeNull();
+});
+
+it("hides a signed-out view with Cmd+W and confirms a running program from the row menu", async () => {
+  render(<FirstRunGate />);
+  const root = within(await studio());
+  const busy = { ...existingTerminal, foreground: { name: "node" } };
+  act(() => terminalListener?.({ terminals: [busy] }));
+  const row = () => root.getByRole("treeitem", { name: /^Existing local terminal, node/ });
+  fireEvent.click(await root.findByRole("treeitem", { name: /^Existing local terminal, node/ }));
+  expect(root.getByText("Terminal session local:t7")).toBeVisible();
+  const shortcut = ipc.onEvent.mock.calls.find(([channel]) => channel === "shortcut:action")?.[1];
+  expect(shortcut).toBeTypeOf("function");
+  act(() => shortcut({ id: "tabs.close", phase: "down" }));
+  expect(root.queryByText("Terminal session local:t7")).toBeNull();
+  expect(row()).toBeVisible();
+  expect(ipc.invoke).not.toHaveBeenCalledWith("local-terminal:kill", expect.anything());
+
+  fireEvent.contextMenu(row());
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Close terminal" }));
+  const confirm = screen.getByRole("alertdialog", { name: "End Existing local terminal?" });
+  expect(confirm).toHaveTextContent("node is still running.");
+  expect(ipc.invoke).not.toHaveBeenCalledWith("local-terminal:kill", expect.anything());
+  const baseInvoke = ipc.invoke.getMockImplementation()!;
+  ipc.invoke.mockImplementation(async (channel, args) => {
+    if (channel === "local-terminal:kill") {
+      terminalListener?.({ terminals: [] });
+      return { ok: true };
+    }
+    return baseInvoke(channel, args);
+  });
+  fireEvent.click(within(confirm).getByRole("button", { name: "End" }));
+  await waitFor(() => expect(confirm).not.toBeInTheDocument());
+  expect(ipc.invoke).toHaveBeenCalledWith("local-terminal:kill", { id: "t7" });
+  expect(root.queryByRole("treeitem", { name: /^Existing local terminal/ })).toBeNull();
+});
+
 const dialog = () => screen.findByRole("dialog", { name: "Add machine" });
 const status = (count: number) => screen.findByLabelText(new RegExp(`^Computers: ${count} computers? · Not signed in$`));
 
@@ -360,7 +418,10 @@ it("keeps a signed-out SSH split in its verified space and reopens its existing 
 
 it("reattaches a hidden signed-out SSH origin in the same split tab", async () => {
   const { sessions, tabs, source, split } = await openSignedOutSshSplit();
-  fireEvent.click(screen.getByRole("button", { name: "Close pane Build shell" }));
+  fireEvent.click(screen.getByRole("button", { name: "Move Build shell" }));
+  const shortcut = ipc.onEvent.mock.calls.find(([channel]) => channel === "shortcut:action")?.[1];
+  expect(shortcut).toBeTypeOf("function");
+  act(() => shortcut({ id: "tabs.close", phase: "down" }));
   expect(source).not.toBeInTheDocument();
   expect(split).toBeVisible();
   fireEvent.click(sessions.getByRole("treeitem", { name: /^Build shell/ }));

@@ -24,7 +24,7 @@ export const SHORTCUT_ACTION_IDS = [
   "chat.new-thread", "chat.open",
   // Studio v2 (spec 2780 Q41/D9): the Matrix agent overlay, voice and Brain capture.
   "agent.toggle", "agent.side-panel", "brain.capture", "voice.talk", "voice.dictate",
-  "terminal.focus", "terminal.window",
+  "terminal.focus", "terminal.window", "terminal.end",
   // The Terminal window's own commands (spec 2706).
   "terminal-window.new", "terminal-window.close-pane", "terminal-window.hide-pane", "terminal-window.close-window",
   "terminal-window.rename", "terminal-window.find", "terminal-window.picker", "terminal-window.overview",
@@ -190,6 +190,7 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
   action("voice.dictate", "voice", "Dictate", "Type by voice into the focused field.", [], [], { keyUp: true, anywhere: true }),
   action("terminal.focus", "terminal", "Terminal", "Open or focus the Terminal.", ["Cmd+Alt+T"], ["Ctrl+Alt+T"]),
   action("terminal.window", "terminal", "Terminal window", "Open the Terminal in its own window.", ["Cmd+Alt+Shift+T"], ["Ctrl+Alt+Shift+T"]),
+  action("terminal.end", "terminal", "End Studio terminal", "End the focused terminal session in Studio.", ...mod("Alt+W")),
   ...TERMINAL_WINDOW_ACTIONS,
 ];
 

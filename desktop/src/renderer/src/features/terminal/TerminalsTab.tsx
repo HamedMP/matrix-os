@@ -1,6 +1,7 @@
+import { terminalDisplayName } from "@matrix-os/ui/studio/model";
 import { RefreshCw, SquareTerminal } from "@renderer/lib/hugeicons";
 import { systemTerminalLabel } from "@renderer/lib/platform-labels";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Dialog, EmptyState } from "../../design/primitives";
 import RetainedPane from "../../design/RetainedPane";
 import { categoryMessage } from "../../../../shared/app-error";
@@ -25,6 +26,7 @@ import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { DesktopHerdrSessions } from "./DesktopHerdrSessions";
 import { herdrDesktopSessionFromRefKey } from "./herdr-desktop-session";
+import { StudioHostedTerminalFactsContext } from "../studio/studio-pane-context";
 import { StudioTerminalPane } from "../studio/StudioTerminalPane";
 import { StudioTerminalPanes } from "../studio/StudioTerminalPanes";
 import { closeStudioTab } from "../studio/studio-actions";
@@ -103,6 +105,7 @@ export default function TerminalsTab({
   visualScale?: number;
   studioTabId?: string;
 }) {
+  const studioFacts = useContext(StudioHostedTerminalFactsContext);
   const api = useConnection((s) => s.api);
   const runtimeSlot = useConnection((s) => s.runtimeSlot);
   const shells = useShellSessions((s) => s.sessions);
@@ -429,10 +432,14 @@ export default function TerminalsTab({
     const computer = { name: runtimeSlot === "primary" ? "Main computer" : runtimeSlot, kind: "matrix" as const, connection: api ? "connected" as const : "offline" as const };
     const describe = (name: string) => {
       const shell = knownShells.find((candidate) => candidate.name === name);
-      return { title: shell ? displayName(shell) : "Terminal", cwd: shell?.cwd, computer };
+      return {
+        ...studioFacts?.presenceOf(name),
+        title: studioFacts?.titleOf(name) ?? terminalDisplayName({ tabName: shell?.subtitle, cwd: shell?.cwd, paneId: name }),
+        cwd: shell?.cwd, computer,
+      };
     };
     return (
-      <StudioTerminalPane sharedChrome tabId={studioTabId} title={displayName(headerSession)} computer={computer} describe={describe}
+      <StudioTerminalPane sharedChrome tabId={studioTabId} title={describe(headerSession.name).title} computer={computer} describe={describe}
         closeOrigin={{ current: () => selectedRef.current ?? undefined, replace: setSelectedName }}
         onClose={() => closeStudioTab(studioTabId)}>
         <StudioTerminalPanes tabId={studioTabId} sessionName={headerSession.name} active={active} visualScale={visualScale} followAppTheme />

@@ -9,6 +9,12 @@ import type { ActiveSpaceChip } from "@matrix-os/ui/terminal-pane-layout";
  */
 export const InStudioPaneContext = createContext(false);
 
+/** Studio's current-runtime terminal data also serves restored aggregate tabs. */
+export const StudioHostedTerminalFactsContext = createContext<{
+  titleOf(name: string): string;
+  presenceOf(name: string): StudioTerminalPresence | null;
+} | null>(null);
+
 /**
  * The Studio pane header's controls slot (Figma 3b.1): a Studio terminal renders its own pane controls (split
  * right, split below, maximize) there through TerminalView's `controlsHost`. Null until the header mounts.
@@ -21,6 +27,7 @@ export const StudioPaneFindRequestContext = createContext(0);
 export const StudioPaneActionsContext = createContext<{
   title: string;
   hideTab(): void;
+  endPane?: (terminal: string) => void;
   rename?: (name: string) => void;
   renameRequest?: number;
 } | null>(null);

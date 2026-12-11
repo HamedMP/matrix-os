@@ -251,6 +251,7 @@ const SHORTCUT_HANDLERS: Record<MainShortcutActionId, () => void> = {
   "voice.talk": announce("voice.talk"),
   "voice.dictate": announce("voice.dictate"),
   "terminal.focus": () => handleTerminalFocusShortcut(noEvent),
+  "terminal.end": () => undefined,
   "terminal.window": () => {
     void invoke("terminal-window:open", {}).catch((error: unknown) => {
       console.warn("[shortcuts] could not open the Terminal window:", error);

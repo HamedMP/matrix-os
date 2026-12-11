@@ -1,0 +1,56 @@
+import { TerminalRefSchema } from "@matrix-os/contracts";
+import { TerminalFolderSampleSchema } from "@matrix-os/contracts/terminal-agent-status";
+import type { ComputerBinding } from "@matrix-os/ui/computers";
+import { LOCAL_TERMINAL_SESSION_PREFIX, LocalTerminalAddressSchema } from "../../../../shared/local-terminals";
+import { useConnection } from "../../stores/connection";
+import { useShellSessions } from "../../stores/shell-sessions";
+import { invoke } from "../../lib/operator";
+
+/** Capture one verified owner, machine, runtime, and incarnation for the End intent. */
+export function bindGuardedTerminalEnd(sessionName: string, binding?: ComputerBinding): (() => Promise<boolean>) | null {
+  if (sessionName.startsWith(LOCAL_TERMINAL_SESSION_PREFIX)) {
+    const address = sessionName.slice(LOCAL_TERMINAL_SESSION_PREFIX.length);
+    if (!LocalTerminalAddressSchema.safeParse(address).success) return null;
+    return async () => {
+      try { return (await invoke("local-terminal:kill", { id: address })).ok; }
+      catch (error: unknown) {
+        console.warn("[studio] end local terminal failed:", error instanceof Error ? error.name : "UnknownError");
+        return false;
+      }
+    };
+  }
+  if (binding?.kind !== "hosted") return null;
+  const { authGeneration } = useConnection.getState();
+  const bindingIsCurrent = () => {
+    const connection = useConnection.getState();
+    return !binding.signal.aborted && connection.status === "signed-in" && connection.authGeneration === authGeneration
+      && connection.userId === binding.target.ownerId && connection.runtimeSlot === binding.target.runtimeSlot;
+  };
+  if (!bindingIsCurrent()) return null;
+  const listed = () => useShellSessions.getState().sessions.find((session) => session.name === sessionName);
+  const session = listed();
+  const ref = TerminalRefSchema.safeParse({ workspaceId: session?.workspaceId, tabId: session?.tabId });
+  const incarnation = TerminalFolderSampleSchema.shape.incarnation.safeParse(session?.incarnation);
+  if (!ref.success || !incarnation.success || sessionName !== `${ref.data.workspaceId}:${ref.data.tabId}`) return null;
+  const path = `/api/terminal/workspaces/${ref.data.workspaceId}/tabs/${ref.data.tabId}/end?expectedIncarnation=${incarnation.data}`;
+
+  return async () => {
+    if (!bindingIsCurrent() || listed()?.incarnation !== incarnation.data) return false;
+    try {
+      const response = await binding.request(path, { method: "DELETE", timeoutMs: 10_000 });
+      if (response.status !== 204 || !bindingIsCurrent()) return false;
+      const current = listed();
+      if (current && current.incarnation !== incarnation.data) return false;
+      useShellSessions.setState((state) => ({
+        sessions: state.sessions.filter((item) => item.name !== sessionName || item.incarnation !== incarnation.data),
+        loadSequence: state.loadSequence + 1,
+        authoritativeRevision: state.authoritativeRevision + 1,
+        loading: false,
+      }));
+      return true;
+    } catch (error: unknown) {
+      if (!binding.signal.aborted) console.warn("[studio] guarded terminal End failed:", error instanceof Error ? error.name : "UnknownError");
+      return false;
+    }
+  };
+}

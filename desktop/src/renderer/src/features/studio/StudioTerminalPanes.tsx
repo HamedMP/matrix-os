@@ -42,14 +42,14 @@ const NOTICE_TEXT: Record<Exclude<Notice, null>, string> = {
   "split-failed": "Couldn't start a terminal for the new pane. Try again.",
 };
 
-function paneShortcutHints(): Partial<Record<PaneButton, string>> {
+function paneShortcutHints(endsTerminal: boolean): Partial<Record<PaneButton, string>> {
   const mac = isMacPlatform();
   const bindings = terminalDefaultBindings("mac", terminalKeyboardPlatform(mac, navigator.platform));
   const keys: Record<PaneButton, keyof typeof bindings> = {
     "split-right": "split-right", "split-down": "split-down", zoom: "fullscreen", close: "close",
   };
   return Object.fromEntries(Object.entries(keys).flatMap(([button, key]) => {
-    const binding = bindings[key];
+    const binding = button === "close" && endsTerminal ? "Mod+Alt+W" : bindings[key];
     return binding ? [[button, formatShortcut(binding, mac)]] : [];
   }));
 }
@@ -260,6 +260,7 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
     const current = latest();
     const leaf = leaves(current.root).find(({ id }) => id === leafId);
     if (!leaf) return;
+    if (button === "close" && host?.endPane) { host.endPane(leaf.terminal); return; }
     if (button === "close" && current.root.type === "leaf") { host?.hideTab(); return; }
     switch (button) {
       case "split-right": onPaneAction(leaf.terminal, { type: "split", direction: "right" }); break;
@@ -306,13 +307,16 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
       <ContextMenu label="Pane" sections={terminalPaneMenuSections({
         splitRight: () => onPaneButton(leaf.id, "split-right"),
         splitDown: () => onPaneButton(leaf.id, "split-down"),
-        close: splitTab ? () => onPaneButton(leaf.id, "close") : undefined,
+        close: host?.endPane || splitTab ? () => onPaneButton(leaf.id, "close") : undefined,
         theme: incarnation && revision !== undefined ? {
           defaultName, choices: studioPaneThemeChoices, overrideId,
           onSelect: (id) => { if (id !== overrideId) void savePaneTheme(leaf.terminal, incarnation, revision, id); },
           onEdit: () => openSettings("appearance"),
         } : undefined,
-      })}>
+      }).map((section) => host?.endPane ? {
+        ...section,
+        items: section.items.map((item) => item.id === "close" ? { ...item, label: "Close terminal", shortcut: "Mod+Alt+W" } : item),
+      } : section)}>
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <StudioLeafTerminal sessionName={leaf.terminal} ownAttachment={ownAttachment || leaf.terminal !== sessionName}
             active={active} focused={acceptsFocus && active && focused} visualScale={visualScale} followAppTheme={followAppTheme}
@@ -327,7 +331,7 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-studio-panes={all.length}>
       {space ? <div className="flex shrink-0 px-2 pt-1"><SpaceChip space={space} /></div> : null}
-      <TerminalPaneTree embedded tab={tree} paneInfo={paneInfo} renderPane={renderTerminal} onPaneButton={onPaneButton} shortcutHints={paneShortcutHints()}
+      <TerminalPaneTree embedded tab={tree} paneInfo={paneInfo} renderPane={renderTerminal} onPaneButton={onPaneButton} shortcutHints={paneShortcutHints(Boolean(host?.endPane))}
         onFocus={focusLeaf} onResize={(id, ratio) => save(resizeSplit(latest(), id, ratio))}
         onMove={(source, target, edge) => save(movePane(latest(), source, target, edge, newId))} />
       {notice ? (
