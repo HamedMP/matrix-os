@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Check } from "lucide-react";
 import { Button } from "../../Button.js";
 import { Dialog } from "../../Dialog.js";
@@ -12,10 +12,17 @@ import type {
 } from "./folder-browser-host.js";
 import "./folder-browser.css";
 
-interface FolderChoice {
+interface FolderSelection {
   computerId: StudioComputerId;
-  binding: StudioFolderBrowserBinding;
+  source: StudioFolderBrowserBinding;
   path: string;
+}
+
+interface FolderChoice extends Omit<FolderSelection, "source"> {
+  source: Pick<StudioFolderBrowserBinding, "key" | "signal">;
+  binding: StudioFolderBrowserBinding;
+  retirement: AbortController;
+  signal: AbortSignal;
 }
 
 function computerStatus(computer: StudioFolderBrowserComputer) {
@@ -27,11 +34,26 @@ function computerStatus(computer: StudioFolderBrowserComputer) {
   }
 }
 
-function choiceFor(host: StudioFolderBrowserHost, id: StudioComputerId | null, path?: string): FolderChoice | null {
+function choiceFor(host: StudioFolderBrowserHost, id: StudioComputerId | null, path?: string): FolderSelection | null {
   if (!id || !host.computers.some(({ computerId, availability }) => computerId === id && availability === "ready")) return null;
-  const binding = host.bindingFor(id);
-  if (!binding || binding.signal.aborted) return null;
-  return { computerId: id, binding, path: isHomeRelativeFolderPath(path) ? path : "" };
+  const source = host.bindingFor(id);
+  if (!source || source.signal.aborted) return null;
+  return { computerId: id, source, path: isHomeRelativeFolderPath(path) ? path : "" };
+}
+
+function captureChoice(target: FolderSelection, request: AbortSignal): FolderChoice {
+  const { source: candidate, ...selection } = target;
+  const source = { key: candidate.key, signal: candidate.signal };
+  const retirement = new AbortController();
+  try {
+    const binding = candidate.onChoose?.() ?? candidate;
+    const signal = AbortSignal.any([request, source.signal, binding.signal, retirement.signal]);
+    return { ...selection, source, binding, retirement, signal };
+  } catch (error: unknown) {
+    console.warn("[studio] Folder computer choice failed:", error instanceof Error ? error.name : "UnknownError");
+    retirement.abort();
+    return { ...selection, source, binding: candidate, retirement, signal: retirement.signal };
+  }
 }
 
 type Request = NonNullable<StudioFolderBrowserController["request"]>;
@@ -45,14 +67,22 @@ function BrowserSession({ host, request, close }: {
   const [initialPath, setInitialPath] = useState(initial.path);
   const [manualSelection, setManualSelection] = useState<StudioComputerId | null>(null);
   const [choice, setChoice] = useState<FolderChoice | null>(null);
+  const captured = useRef(false);
   const selected = manualSelection ?? (choiceFor(host, initial.computerId ?? null)?.computerId
     ?? host.computers.find((computer) => choiceFor(host, computer.computerId))?.computerId ?? null);
   const only = host.computers.length === 1 ? host.computers[0] : undefined;
-  // Capture the first usable single-computer binding, including inventory that arrives after open.
-  if (!choice && !manualSelection && only && !request.signal.aborted) {
-    const target = choiceFor(host, only.computerId, initial.computerId === only.computerId ? initialPath : undefined);
-    if (target) setChoice(target);
-  }
+  const automatic = !choice && !manualSelection && only
+    ? choiceFor(host, only.computerId, initial.computerId === only.computerId ? initialPath : undefined) : null;
+  const choose = useCallback((target: FolderSelection) => {
+    if (captured.current || request.signal.aborted || target.source.signal.aborted) return;
+    captured.current = true;
+    setChoice(captureChoice(target, request.signal));
+  }, [request.signal]);
+
+  // Capture the sole ready choice after commit so availability checks and render replay never create an intent.
+  useLayoutEffect(() => {
+    if (automatic) choose(automatic);
+  }, [automatic, choose]);
 
   useLayoutEffect(() => {
     const lostScope = () => close(false);
@@ -61,7 +91,7 @@ function BrowserSession({ host, request, close }: {
     return () => request.signal.removeEventListener("abort", lostScope);
   }, [close, request.signal]);
 
-  const targetSignal = choice?.binding.signal;
+  const targetSignal = choice?.signal;
   const subscribeToTarget = useCallback((update: () => void) => {
     targetSignal?.addEventListener("abort", update, { once: true });
     return () => targetSignal?.removeEventListener("abort", update);
@@ -69,15 +99,24 @@ function BrowserSession({ host, request, close }: {
   const targetRetired = useSyncExternalStore(subscribeToTarget, () => targetSignal?.aborted === true, () => false);
   const selectedComputer = host.computers.find((row) => row.computerId === selected);
   const choiceComputer = host.computers.find((row) => row.computerId === choice?.computerId);
-  const latest = choice ? choiceFor(host, choice.computerId)?.binding : null;
-  const valid = Boolean(!targetRetired && choice && latest?.key === choice.binding.key && latest.signal === choice.binding.signal);
+  const latest = choice ? choiceFor(host, choice.computerId)?.source : null;
+  const valid = Boolean(!targetRetired && choice && latest?.key === choice.source.key && latest.signal === choice.source.signal);
+  useLayoutEffect(() => {
+    // A committed mismatch retires the captured choice, even if its old inventory record returns.
+    if (!valid) choice?.retirement.abort();
+  }, [choice, valid]);
+
   function chooseAgain() {
-    if (choice) setManualSelection(choice.computerId);
+    if (choice) {
+      choice.retirement.abort();
+      setManualSelection(choice.computerId);
+    }
+    captured.current = false;
     setInitialPath(undefined);
     setChoice(null);
   }
   if (choice && choiceComputer && valid) return <FolderBrowserDirectory
-    computer={choiceComputer} initialPath={choice.path} binding={choice.binding} request={request.signal}
+    computer={choiceComputer} initialPath={choice.path} binding={choice.binding} request={choice.signal}
     onChangeComputer={host.computers.length > 1 ? chooseAgain : undefined}
     onCancel={() => close()} onOpened={() => close(false)} />;
 
@@ -96,7 +135,7 @@ function BrowserSession({ host, request, close }: {
     event.preventDefault();
     if (request.signal.aborted) return;
     const target = choiceFor(host, selected, selected === initial.computerId ? initialPath : undefined);
-    if (target) setChoice(target);
+    if (target) choose(target);
   }}>
     <div className="st-folder-browser-body">
       <p className="st-dialog-desc">Choose the computer where the folder lives.</p>
