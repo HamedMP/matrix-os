@@ -36,13 +36,32 @@ describe("OpenAPI document", () => {
     expect(Object.keys(doc.paths).sort()).toEqual(expected);
   });
 
+  it("documents the strict sidebar-only v2 opt-in on the existing Studio UI calls", () => {
+    for (const verb of ["get", "patch", "undo", "reset"]) {
+      const post = doc.paths[`/api/v1/studio.ui.${verb}`]!.post;
+      const input = post.requestBody.content["application/json"].schema;
+      const [legacy, v2] = input.anyOf;
+      expect(input.anyOf).toHaveLength(2);
+      expect(legacy.properties).not.toHaveProperty("sidebarConfigVersion");
+      expect(v2.properties).toMatchObject({ surface: { const: "sidebar" }, sidebarConfigVersion: { const: 2 } });
+      expect(v2.required).toContain("sidebarConfigVersion");
+      const result = post.responses["200"].content["application/json"].schema.properties.result;
+      expect(result.anyOf).toEqual(expect.arrayContaining([
+        expect.objectContaining({ properties: expect.objectContaining({ version: expect.objectContaining({ const: 1 }), sections: expect.anything() }) }),
+        expect.objectContaining({ properties: expect.objectContaining({ version: expect.objectContaining({ const: 2 }), density: expect.anything(), layout: expect.anything() }) }),
+      ]));
+    }
+  });
+
   it("describes calls as POST with strict input and streams as server-sent events", () => {
     for (const name of Object.keys(PUBLIC_API_BINDINGS)) {
       const item = doc.paths[pathOf(name)]!;
       const operation = APP_OS_OPERATIONS[name as keyof typeof APP_OS_OPERATIONS] as AppOsOperation;
       if (operation.kind === "call") {
         const input = item.post.requestBody.content["application/json"].schema;
-        expect(input.additionalProperties, name).toBe(false);
+        const variants = input.anyOf ?? [input];
+        expect(variants.length, name).toBeGreaterThan(0);
+        for (const variant of variants) expect(variant.additionalProperties, name).toBe(false);
         expect(item.post.responses["200"], name).toBeDefined();
         expect(item.post.responses["503"], name).toBeDefined();
       } else if (isPublicSocketStreamName(name)) {
