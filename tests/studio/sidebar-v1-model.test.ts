@@ -105,4 +105,15 @@ it("places owner Spaces from exact computer binding and memberships rather than 
   expect(rows?.find((row) => row.scope.id === A)?.children?.map((row) => row.scope.id)).not.toContain("user:bound");
   expect(rows?.find((row) => row.scope.id === B)?.children?.map((row) => row.scope.id)).toEqual(expect.arrayContaining(["user:my-space", "user:bound"]));
   expect(rows?.find((row) => row.scope.id === "user:empty")?.scope).toEqual({ kind: "space", id: "user:empty" });
+  const missing = buildStudioSidebarV1(DEFAULT_SIDEBAR_CONFIG, {
+    ...ownerSources, computers: ownerSources.computers.filter((computer) => computer.id !== B),
+  }, { kind: "space", id: "user:bound" });
+  const bound = missing.sections.find(({ id }) => id === "computers")?.rows.find((row) => row.scope.id === "user:bound");
+  expect(bound).toMatchObject({
+    label: "Bound empty", unavailable: true,
+    scope: { kind: "space", id: "user:bound", boundComputer: remote },
+  });
+  const restored = rows?.find((row) => row.scope.id === B)?.children?.find((row) => row.scope.id === "user:bound");
+  expect(restored?.unavailable).toBeUndefined();
+  expect(studioSidebarV1ScopeKey(restored!.scope)).toBe(studioSidebarV1ScopeKey(bound!.scope));
 });

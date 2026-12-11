@@ -10,7 +10,8 @@ import { studioScopeToken } from "./scope-pages.js";
 
 export type StudioSidebarV1Scope =
   | { kind: "all"; id: "all" }
-  | (SidebarScope & { kind: "computer" | "space" | "project" });
+  | (SidebarScope & { kind: "computer" | "project" })
+  | (SidebarScope & { kind: "space"; boundComputer?: SpaceComputerIdentity });
 
 export const STUDIO_SIDEBAR_ALL: StudioSidebarV1Scope = { kind: "all", id: "all" };
 
@@ -35,6 +36,7 @@ export interface StudioSidebarV1ScopeRow {
   path?: string;
   count?: number;
   pinned?: boolean;
+  unavailable?: boolean;
   children?: StudioSidebarV1ScopeRow[];
 }
 
@@ -209,7 +211,7 @@ export function buildStudioSidebarV1(
       label: project.name, path: project.folder ?? undefined,
     }));
     projectRows.push(...projects.map((project) => occurrence(project, "projects")));
-    const knownUserSpaces = new Map<string, { id: string; name: string; color?: SpaceColor | null }>(
+    const knownUserSpaces = new Map<string, Pick<OwnerSpace, "id" | "name" | "color" | "placement">>(
       (computer.spaces ?? []).map((space) => [space.id, space]),
     );
     const memberships = memberSpaces.get(computer.id);
@@ -222,7 +224,9 @@ export function buildStudioSidebarV1(
       }
     }
     const userSpaces = [...knownUserSpaces.values()].map((space) => occurrence({
-      scope: { kind: "space", id: `user:${space.id}`, computerId: computer.id }, label: space.name, color: space.color ?? spaceColor(`user:${space.id}`),
+      scope: { kind: "space", id: `user:${space.id}`, computerId: computer.id,
+        ...(space.placement?.kind === "computer" ? { boundComputer: space.placement.computer } : {}) },
+      label: space.name, color: space.color ?? spaceColor(`user:${space.id}`),
     }, row.key));
     const nativeSpaces = [...(herdrSpaces.get(computer.id) ?? [])].map(([id, label]) => occurrence({
       scope: { kind: "space", id, computerId: computer.id }, label, color: spaceColor(id),
@@ -231,14 +235,19 @@ export function buildStudioSidebarV1(
     return row;
   });
 
-  const ownerSpaces = ownerRecords.map((space) => ({
-    row: occurrence({
-      scope: { kind: "space", id: `user:${space.id}` },
-      label: space.name, color: space.color ?? spaceColor(`user:${space.id}`),
-    }, "pinned"),
-    pinned: space.pinned,
-    empty: !representedOwners.has(space.id),
-  }));
+  const ownerSpaces = ownerRecords.map((space) => {
+    const boundComputer = space.placement?.kind === "computer" ? space.placement.computer : undefined;
+    const unavailable = boundComputer && !sources.computers.some(({ id }) => sameSpaceComputer(sources.ownerSpaces?.computers?.[id], boundComputer));
+    return {
+      row: occurrence({
+        scope: { kind: "space", id: `user:${space.id}`, ...(boundComputer ? { boundComputer } : {}) },
+        label: space.name, color: space.color ?? spaceColor(`user:${space.id}`),
+        ...(unavailable ? { unavailable: true } : {}),
+      }, "pinned"),
+      pinned: space.pinned,
+      empty: !representedOwners.has(space.id),
+    };
+  });
   const ownerIds = new Set(ownerSpaces.map(({ row }) => row.scope.id));
   const ownerRows = ownerSpaces.map(({ row }) => row);
   const unplaced = ownerSpaces.filter(({ empty }) => empty).map(({ row }) => occurrence(row, "computers"));
