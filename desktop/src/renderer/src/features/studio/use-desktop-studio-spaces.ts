@@ -1,10 +1,10 @@
-import { isHomeRelativeFolderPath, StudioSpaceRepoKeySchema, type StudioSpaceLinkedFolder } from "@matrix-os/contracts/studio";
+import { isHomeRelativeFolderPath, StudioSpaceRepoKeySchema } from "@matrix-os/contracts/studio";
 import { AppError } from "../../../../shared/app-error";
 import { z } from "zod/v4";
 import type { SidebarSpaceItemFact } from "@matrix-os/ui/studio/model";
 import type { LocalTerminalFact } from "../../../../shared/local-terminals";
 import { useMemo, useState } from "react";
-import { createStudioSpacesController, useStudioSpaces, type StudioScopeSpaceIdentity, type StudioSpacesController } from "@matrix-os/ui/studio";
+import { createStudioSpacesController, useStudioSpaces, type StudioScopeSpaceIdentity, type StudioSpaceLinkedFolder, type StudioSpacesController } from "@matrix-os/ui/studio";
 import { createSessionMatrixClient } from "../../lib/matrix-client";
 import { useConnection } from "../../stores/connection";
 

@@ -1498,6 +1498,57 @@ describe("Electron Studio root", () => {
     }
   });
 
+  it("joins the same launch repo on Laptop without using an unrelated checkout or stale incarnation", async () => {
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
+    const { useTerminalAgentEvents } = await import("@desktop/renderer/src/stores/terminal-agent-events");
+    const { EMPTY_TERMINAL_EVENTS_STATE, reduceTerminalEvents } = await import("@matrix-os/ui/terminal-agents");
+    const { studioScopeToken } = await import("@matrix-os/ui/studio");
+    const previous = useConnection.getState();
+    const previousSessions = useShellSessions.getState();
+    const previousEvents = useTerminalAgentEvents.getState();
+    const runtimeSlot = "owned-12345678";
+    const repoKey = "github.com/matrix-org/project";
+    const incarnation = `ti_${"a".repeat(32)}`;
+    const workspaceId = `tws_${"c".repeat(32)}`;
+    const rows = [
+      { name: "Laptop canonical checkout", launchRepoKey: repoKey, path: "work/laptop/project", eventIncarnation: incarnation },
+      { name: "Unrelated same-name checkout", launchRepoKey: "github.com/other-org/project", path: "scratch/project", eventIncarnation: incarnation },
+      { name: "Previously launched pane", launchRepoKey: repoKey, path: "work/old/project", eventIncarnation: `ti_${"b".repeat(32)}` },
+    ].map((row, i) => ({ ...row, ref: { workspaceId, tabId: `tt_${String(i + 1).repeat(32)}` } }));
+    const events = reduceTerminalEvents(EMPTY_TERMINAL_EVENTS_STATE, { type: "snapshot", seq: 1, tabs: rows.map((row) => ({
+      ref: row.ref, name: row.name, cwd: row.path, state: "live", sidebar: {
+        incarnation: row.eventIncarnation, workspaceTab: { ...row.ref, tabName: row.name }, launchRepoKey: row.launchRepoKey,
+      },
+    })) });
+    const linked = { id: "3ca47c83-b717-440e-ad18-8b26a66b92c8", name: "Cross-runtime checkout space", revision: 1, color: null,
+      placement: { kind: "all" }, linkedProject: { folder: { computer: { kind: "runtime", runtimeSlot: "primary" }, path: "projects/main/project" }, repoKey },
+      pinned: true, source: { kind: "created" }, updatedAt: new Date().toISOString() };
+    const get = vi.fn(async () => ({}));
+    const post = vi.fn(async (path: string) => path === "/api/v1/studio.spaces.list" ? { ok: true, result: { spaces: [linked] } }
+      : { ok: true, result: { memberships: [] } });
+    const api = { baseUrl: "https://platform.example", get, post, forRuntime: () => ({ get, post }), forSession: () => ({ get, post }) };
+    useConnection.setState({ status: "signed-in", userId: "owner", authGeneration: 7, runtimeSlot, platformHost: api.baseUrl, api: api as never });
+    expect(events.tabs[`${rows[0]!.ref.workspaceId}:${rows[0]!.ref.tabId}`]?.sidebar?.launchRepoKey).toBe(repoKey);
+    useShellSessions.setState({ authoritativeRevision: 1, load: vi.fn(async () => undefined), sessions: rows.map(({ ref, path: cwd, name: subtitle }) => ({
+      ...ref, name: `${ref.workspaceId}:${ref.tabId}`, cwd, subtitle, incarnation, revision: 1, workspaceRevision: 1, status: "active",
+    })) });
+    useTerminalAgentEvents.setState({ ...events, runtimeSlot: "primary" });
+    useTabs.getState().openTab({ kind: "studio", title: linked.name, studioRef: {
+      kind: "builtin", computerId: "local", path: "__space__", params: { space: studioScopeToken(`user:${linked.id}`) },
+    } });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    try {
+      await screen.findByRole("heading", { name: linked.name });
+      expect(screen.queryByRole("list", { name: `Items in ${linked.name}` })).toBeNull();
+      act(() => useTerminalAgentEvents.setState({ ...events, runtimeSlot }));
+      const items = await screen.findByRole("list", { name: `Items in ${linked.name}` });
+      expect(within(items).getByText(rows[0]!.name)).toBeVisible();
+      expect(within(items).queryByText(rows[1]!.name)).toBeNull();
+      expect(within(items).queryByText(rows[2]!.name)).toBeNull();
+    } finally { view.unmount(); useConnection.setState(previous); useShellSessions.setState(previousSessions); useTerminalAgentEvents.setState(previousEvents); }
+  });
+
   it("creates from the mounted Space page on the selected Electron runtime and cancels without a write", async () => {
     const { StudioSpaceSchema } = await import("@matrix-os/contracts/studio");
     const { openStudioSpacePage, registerStudioBuiltins, studioScopeToken } = await import("@matrix-os/ui/studio");
