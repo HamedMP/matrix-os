@@ -905,12 +905,22 @@ describe("Electron Studio root", () => {
     });
 
     it("an SSH machine selected: the shell starts on that machine", async () => {
-      const { vpsCreate, useStudioTarget, restore } = await setup({ status: "ready", id: "t3" });
+      const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+      const { vpsCreate, restore } = await setup({ status: "ready", id: "build-server/t3" });
+      const original = vi.mocked(invoke).getMockImplementation()!;
       vi.mocked(invoke).mockClear();
+      vi.mocked(invoke).mockImplementation(async (method, args) => method === "local-terminal:machines"
+        ? { status: "ready", machines: [{ name: "build-server", target: "owner@build-server", state: "connected" }] } as never
+        : original(method, args));
+      const api = { get: vi.fn(async () => ({})), forRuntime: () => api, forSession: () => api };
+      useConnection.setState({ api: api as never });
       try {
-        useStudioTarget.setState({ selection: "ssh:build-server" });
         render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-        await act(async () => { fireEvent.click(within(screen.getByRole("tree", { name: "Sessions" }).closest(".st-sidebar")!).getByRole("button", { name: "New terminal", exact: true })); });
+        fireEvent.click(await sidebarScopes().findByRole("button", { name: "build-server", exact: true }));
+        const newInComputer = sidebarScopes().getByRole("button", { name: "New in build-server" });
+        await act(async () => { fireEvent.pointerDown(newInComputer, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+        const newTerminal = await screen.findByRole("menuitem", { name: /^New terminal/ });
+        await act(async () => { fireEvent.click(newTerminal); });
         expect(localCalls().map(([, payload]) => payload)).toEqual([{ cols: 100, rows: 30, machine: "build-server" }]);
         expect(vpsCreate).not.toHaveBeenCalled();
       } finally { restore(); }
@@ -1084,32 +1094,107 @@ describe("Electron Studio root", () => {
   });
 
   // Fault: the sidebar never marked the row for what is on screen (selectedKey was always null).
-  it("the sidebar marks the active terminal's row as selected", async () => {
+  it("the sidebar marks the active agent's terminal row as selected", async () => {
+    const { useTerminalAgentEvents } = await import("@desktop/renderer/src/stores/terminal-agent-events");
     const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
-    useShellSessions.setState({ sessions: [{ name: "main:t1", subtitle: "api", workspaceId: "main", tabId: "t1", revision: 1, workspaceRevision: 1 }] as never });
-    useTabs.getState().openTab({ kind: "terminal", title: "api", sessionName: "main:t1" });
-    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-    expect(screen.getByRole("treeitem", { name: /api/ })).toHaveAttribute("aria-selected", "true");
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const { reduceTerminalEvents, EMPTY_TERMINAL_EVENTS_STATE } = await import("@matrix-os/ui/terminal-agents");
+    const previousEvents = useTerminalAgentEvents.getState();
+    const previousSessions = useShellSessions.getState().sessions;
+    const previousConnection = useConnection.getState();
+    const ref = { workspaceId: `tws_${"c".repeat(32)}`, tabId: `tt_${"1".repeat(32)}` };
+    const incarnation = `ti_${"2".repeat(32)}`;
+    const name = `${ref.workspaceId}:${ref.tabId}`;
+    useConnection.setState({ status: "signed-in", runtimeSlot: "primary" });
+    useShellSessions.setState({ sessions: [{ ...ref, name, subtitle: "api", incarnation, revision: 1, workspaceRevision: 1 }] });
+    const events = reduceTerminalEvents(EMPTY_TERMINAL_EVENTS_STATE, { type: "snapshot", seq: 1, tabs: [{
+      ref, name: "api", cwd: "api", state: "live", sidebar: {
+        incarnation, workspaceTab: { ...ref, tabName: "api" }, foreground: { name: "codex" },
+      },
+    }] });
+    useTerminalAgentEvents.setState({ ...events, runtimeSlot: "primary" });
+    useTabs.getState().openTab({ kind: "terminal", title: "api", sessionName: name });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    try {
+      expect(screen.getByRole("treeitem", { name: /api/ })).toHaveAttribute("aria-selected", "true");
+    } finally {
+      view.unmount();
+      useTerminalAgentEvents.setState(previousEvents);
+      useShellSessions.setState({ sessions: previousSessions });
+      useConnection.setState(previousConnection);
+    }
   });
 
   it("marks the exact V1 SSH row when the same bare terminal ID exists locally", async () => {
     const native = (id: string, title: string) => ({
-      id, title, terminalName: title, status: "idle", statusAt: null, turn: 0, seenTurn: null, finished: false,
+      id, title, terminalName: title, status: "idle", statusAt: null, turn: 0, seenTurn: null, finished: false, foreground: { name: "codex", agent: "codex" },
     });
     const restoreInvoke = vi.mocked(invoke).getMockImplementation()!;
     vi.mocked(invoke).mockImplementation(async (method, args) => {
-      if (method === "local-terminal:watch") return { status: "ready", terminals: [native("t7", "Local shell"), native("ci/t7", "SSH shell")] } as never;
+      if (method === "local-terminal:watch") return { status: "ready", terminals: [native("t7", "Local agent"), native("ci/t7", "SSH agent")] } as never;
       if (method === "local-terminal:machines") return { status: "ready", machines: [{ name: "ci", target: "owner@ci", state: "connected" }] } as never;
       return restoreInvoke(method, args);
     });
     const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     try {
-      const row = await screen.findByRole("treeitem", { name: /^SSH shell/ });
+      const row = await screen.findByRole("treeitem", { name: /^SSH agent/ });
       fireEvent.click(row);
       expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)?.sessionName).toBe("local:ci/t7");
       expect(row).toHaveAttribute("aria-selected", "true");
-      expect(screen.getByRole("treeitem", { name: /^Local shell/ })).toHaveAttribute("aria-selected", "false");
+      expect(screen.getByRole("treeitem", { name: /^Local agent/ })).toHaveAttribute("aria-selected", "false");
     } finally { view.unmount(); vi.mocked(invoke).mockImplementation(restoreInvoke); }
+  });
+
+  it("keeps plain native shells reachable through Space tabs and scoped Cmd-bracket navigation", async () => {
+    const { useStudioMainTerminal } = await import("@desktop/renderer/src/features/studio/studio-main-terminal");
+    const previousMain = useStudioMainTerminal.getState();
+    const platform = vi.spyOn(window.navigator, "platform", "get").mockReturnValue("MacIntel");
+    const restoreInvoke = vi.mocked(invoke).getMockImplementation()!;
+    const invocationStart = vi.mocked(invoke).mock.calls.length;
+    const make = (id: string, title: string, foreground?: { name: string; agent?: string }) => ({
+      id, title, terminalName: title, foreground, agent: "codex", status: "idle", statusAt: null, turn: 0,
+      seenTurn: null, finished: false, createdAtMs: 1712345678900,
+      space: { id: "ws_release", name: "Release Ops" }, tab: { id: `tab_${id.split("/").at(-1)}`, name: title },
+    });
+    const inventory = [
+      make("t7", "Mac shell", { name: "zsh" }),
+      make("ci/t7", "Deploy shell", { name: "bash" }),
+      make("ci/t8", "Review agent", { name: "codex", agent: "codex" }),
+      make("ci/t9", "Legacy label"),
+      make("ci/t10", "Unknown foreground", { name: "vim" }),
+    ];
+    vi.mocked(invoke).mockImplementation(async (method, args) => {
+      if (method === "local-terminal:watch") return { status: "ready", terminals: inventory } as never;
+      if (method === "local-terminal:machines") return { status: "ready", machines: [{ name: "ci", target: "owner@ci", state: "connected" }] } as never;
+      return restoreInvoke(method, args);
+    });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    try {
+      const scopes = sidebarScopes();
+      fireEvent.click(await scopes.findByRole("button", { name: "Expand ci" }));
+      fireEvent.click(scopes.getByRole("button", { name: "Release Ops", exact: true }));
+      fireEvent.click(scopes.getByRole("button", { name: "Expand Release Ops" }));
+      const agents = within(screen.getByRole("tree", { name: "Sessions" }));
+      const review = agents.getByRole("treeitem", { name: /^Review agent/ });
+      expect(agents.getAllByRole("treeitem")).toEqual([review]);
+      const shell = scopes.getByRole("button", { name: "Deploy shell", exact: true });
+      expect(shell).toHaveAttribute("title", "ci/t7");
+      fireEvent.click(shell);
+      expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)?.sessionName).toBe("local:ci/t7");
+      fireEvent.click(review);
+      expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)?.sessionName).toBe("local:ci/t8");
+      fireEvent.keyDown(window, { code: "BracketLeft", key: "[", metaKey: true });
+      expect(useStudioMainTerminal.getState().selection?.tab.sessionName).toBe("local:ci/t7");
+      fireEvent.keyDown(window, { code: "BracketRight", key: "]", metaKey: true });
+      expect(useStudioMainTerminal.getState().selection?.tab.sessionName).toBe("local:ci/t8");
+      expect(useTabs.getState().tabs.filter((tab) => tab.sessionName === "local:ci/t7")).toHaveLength(1);
+      expect(vi.mocked(invoke).mock.calls.slice(invocationStart).some(([channel]) => channel === "local-terminal:create")).toBe(false);
+    } finally {
+      view.unmount();
+      useStudioMainTerminal.setState(previousMain);
+      vi.mocked(invoke).mockImplementation(restoreInvoke);
+      platform.mockRestore();
+    }
   });
 
   it("uses the visible All scope for New terminal after leaving and returning to V1", async () => {
@@ -1494,13 +1579,32 @@ describe("Electron Studio root", () => {
   });
 
   it("the sidebar shows live agent status from terminal agent events", async () => {
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
     const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
     const { useTerminalAgentEvents } = await import("@desktop/renderer/src/stores/terminal-agent-events");
-    useShellSessions.setState({ sessions: [{ name: "main:t1", subtitle: "api", workspaceId: "main", tabId: "t1", revision: 1, workspaceRevision: 1 }] as never });
-    useTerminalAgentEvents.setState({ tabs: { "main:t1": { state: "live", agentStatus: "blocked" } } as never });
-    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-    const row = screen.getByRole("treeitem", { name: /api/ });
-    expect(row).toHaveAccessibleName("api, Needs you");
+    const { reduceTerminalEvents, EMPTY_TERMINAL_EVENTS_STATE } = await import("@matrix-os/ui/terminal-agents");
+    const previousEvents = useTerminalAgentEvents.getState();
+    const previousSessions = useShellSessions.getState().sessions;
+    const previousConnection = useConnection.getState();
+    const ref = { workspaceId: `tws_${"c".repeat(32)}`, tabId: `tt_${"1".repeat(32)}` };
+    const incarnation = `ti_${"2".repeat(32)}`;
+    useConnection.setState({ status: "signed-in", runtimeSlot: "primary" });
+    useShellSessions.setState({ sessions: [{ ...ref, name: `${ref.workspaceId}:${ref.tabId}`, subtitle: "api", incarnation, revision: 1, workspaceRevision: 1 }] });
+    const snapshot = reduceTerminalEvents(EMPTY_TERMINAL_EVENTS_STATE, { type: "snapshot", seq: 1, tabs: [{
+      ref, name: "api", cwd: "api", state: "live", agentStatus: "blocked", sidebar: {
+        incarnation, workspaceTab: { ...ref, tabName: "api" }, foreground: { name: "codex" },
+      },
+    }] });
+    useTerminalAgentEvents.setState({ ...snapshot, runtimeSlot: "primary" });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    try {
+      expect(screen.getByRole("treeitem", { name: /api.*Needs you/ })).toHaveAttribute("aria-selected", "false");
+    } finally {
+      view.unmount();
+      useTerminalAgentEvents.setState(previousEvents);
+      useShellSessions.setState({ sessions: previousSessions });
+      useConnection.setState(previousConnection);
+    }
   });
 
   it("uses hosted sidebar facts only for the current runtime and exact terminal incarnation", async () => {
@@ -1526,7 +1630,7 @@ describe("Electron Studio root", () => {
       }, {
         ref: childRef, name: "Worker prompt", cwd: child.cwd, state: "live", sidebar: {
           incarnation: child.incarnation, workspaceTab: { ...childRef, workspaceName: "Hosted workspace" },
-          agentSessionTitle: "Check tests", parent: { key: name, incarnation },
+          agentSessionTitle: "Check tests", foreground: { name: "claude", agent: "claude" }, parent: { key: name, incarnation },
         },
       }],
     });
@@ -1543,10 +1647,15 @@ describe("Electron Studio root", () => {
     };
     try {
       expect(screen.queryByText("Verified terminal")).toBeNull();
-      mark(/^current/, "shell");
+      expect(screen.queryByRole("treeitem", { name: /^current/ })).toBeNull();
+      const scopes = sidebarScopes();
+      const hosted = scopes.getByRole("button", { name: "Expand This computer" });
+      fireEvent.click(hosted);
+      const currentShell = () => scopes.getByRole("button", { name: "current", exact: true });
+      expect(currentShell()).toHaveAttribute("title", name);
       act(() => useTerminalAgentEvents.setState({ runtimeSlot: "owned-7" }));
       const terminal = mark(/^Verified terminal/, "codex");
-      const childRow = mark(/^Check tests/, "shell");
+      const childRow = mark(/^Check tests/, "claude");
       expect(Number(childRow.getAttribute("aria-level"))).toBe(Number(terminal.getAttribute("aria-level")) + 1);
       fireEvent.click(terminal);
       const tabId = useTabs.getState().activeTabId;
@@ -1558,39 +1667,40 @@ describe("Electron Studio root", () => {
 
       act(() => useShellSessions.setState({ sessions: [{ ...session, incarnation: `ti_${"d".repeat(32)}` }, child] }));
       expect(screen.queryByText("Verified terminal")).toBeNull();
-      const replacement = mark(/^current/, "shell");
-      expect(mark(/^Check tests/, "shell")).toHaveAttribute("aria-level", replacement.getAttribute("aria-level"));
+      expect(screen.queryByRole("treeitem", { name: /^current/ })).toBeNull();
+      expect(currentShell()).toHaveAttribute("title", name);
+      expect(mark(/^Check tests/, "claude")).toHaveAttribute("aria-level", terminal.getAttribute("aria-level"));
 
       act(() => {
         useShellSessions.setState({ sessions: [session, child] });
         useTerminalAgentEvents.setState(reduceTerminalEvents(verified, { type: "missed", seq: 2 }));
       });
       expect(screen.queryByText("Verified terminal")).toBeNull();
-      mark(/^current/, "shell");
+      expect(currentShell()).toHaveAttribute("title", name);
 
       const legacySnapshot = { type: "snapshot", seq: 4, tabs: [{
         ref, name: "Old gateway prompt", cwd: session.cwd, state: "live", agentStatus: "blocked", statusMessage: "Old activity",
       }] };
       const legacy = reduceTerminalEvents(EMPTY_TERMINAL_EVENTS_STATE, legacySnapshot);
       act(() => useTerminalAgentEvents.setState({ ...legacy, runtimeSlot: "primary" }));
-      expect(mark(/^current/, "shell")).not.toHaveAccessibleName(/Needs you/);
+      expect(currentShell()).not.toHaveAccessibleDescription("Needs you");
       act(() => useTerminalAgentEvents.setState({ ...legacy, runtimeSlot: "owned-7" }));
-      expect(mark(/^current/, "shell")).toHaveAccessibleName(/Needs you/);
+      expect(currentShell()).toHaveAccessibleDescription("Needs you");
       expect(within(screen.getByRole("tab", { name: /^current/ })).getByLabelText("Needs you")).toBeInTheDocument();
       expect(screen.queryByText("Old gateway prompt")).toBeNull();
       expect(screen.queryByText("Old activity")).toBeNull();
 
       const gap = reduceTerminalEvents(legacy, { type: "missed", seq: 5 });
       act(() => useTerminalAgentEvents.setState(gap));
-      expect(mark(/^current/, "shell")).not.toHaveAccessibleName(/Needs you/);
+      expect(currentShell()).not.toHaveAccessibleDescription("Needs you");
       const resumed = reduceTerminalEvents(gap, { ...legacySnapshot, seq: 6 });
       act(() => useTerminalAgentEvents.setState(resumed));
-      expect(mark(/^current/, "shell")).toHaveAccessibleName(/Needs you/);
+      expect(currentShell()).toHaveAccessibleDescription("Needs you");
 
       act(() => useTerminalAgentEvents.setState(reduceTerminalEvents(resumed, {
         type: "event", seq: 7, event: { kind: "sidebar", ref, facts: null },
       })));
-      expect(mark(/^current/, "shell")).not.toHaveAccessibleName(/Needs you/);
+      expect(currentShell()).not.toHaveAccessibleDescription("Needs you");
     } finally {
       view.unmount();
       useTerminalAgentEvents.setState(previousEvents);

@@ -542,7 +542,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   }, [selectSidebarScope, attention, computerId]);
   // Herdr Cmd+] / Cmd+[: next / previous terminal in sidebar order, also while a terminal has focus.
   const selectedTerminalKey = mainTerminal?.rowKey ?? sidebarKeyForTab(activeTabEntry, computerId);
-  useTerminalNavigationKeys(rows, selectedTerminalKey, openRow);
+  useTerminalNavigationKeys(sidebarV1.terminalRows, selectedTerminalKey, openRow);
   useNextNeedingYouCommand(sidebar.rows, selectedTerminalKey, openRow, toast);
   // Slice 1c (Figma 97.9): the Inbox tab reads the sidebar's sources and opens rows like a sidebar click.
   // The filter lists every computer on the account (runtime computers, This computer, SSH), not only the sidebar's.
