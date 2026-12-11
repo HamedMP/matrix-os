@@ -126,6 +126,22 @@ describe('Studio space persistence', () => {
     expect(rows).toEqual([{ settings: { linkedProject: { projectId } } }]);
   });
 
+  it('does not return a relinked automatic Space when opening its former Project', async () => {
+    const repository = repo();
+    const projectId = 'proj_factory';
+    const request = { ...linkedProject, projectId, name: 'Team' };
+    const created = await repository.ensureProjectSpace(alice, request);
+    if (created.status !== 'ok') throw new Error('Expected Space creation');
+    const { id, revision } = created.value;
+    expect(await repository.update(alice, { id, baseRevision: revision, linkedProject: { folder: {
+      ...linkedProject.folder, path: 'projects/unrelated',
+    } } })).toMatchObject({ status: 'ok', value: { revision: 2 } });
+    expect(await repository.ensureProjectSpace(alice, request)).toEqual({ status: 'not_found' });
+    expect(await repository.list(alice)).toEqual([expect.objectContaining({
+      id, revision: 2, linkedProject: { folder: { ...linkedProject.folder, path: 'projects/unrelated' } },
+    })]);
+  });
+
   it('suppresses automatic creation when multiple legacy links match the exact folder', async () => {
     const repository = repo();
     await repository.create(alice, { requestId: creation, name: 'First', linkedProject });

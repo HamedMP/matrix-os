@@ -154,12 +154,13 @@ export function createStudioSpacesRepository(db: Kysely<StudioSpacesDatabase>, n
         if (byProject.length > 1) return { status: 'ambiguous' };
         if (byProject[0]) return { status: 'ok', value: fromRow(byProject[0]) };
 
-        const deleted = await trx.selectFrom('studio_spaces').select('id').where('owner', '=', owner)
-          .where('deleted_at', 'is not', null)
+        // A missing active Project link can still have an earlier reservation or tombstone.
+        const prior = await trx.selectFrom('studio_spaces').select('id').where('owner', '=', owner)
           .where((eb) => eb.or([
-            eb('source_key', '=', `project:${projectId}`), sql<boolean>`settings->'linkedProject'->>'projectId' = ${projectId}`,
+            eb('source_key', '=', `project:${projectId}`),
+            eb.and([eb('deleted_at', 'is not', null), sql<boolean>`settings->'linkedProject'->>'projectId' = ${projectId}`]),
           ])).executeTakeFirst();
-        if (deleted) return { status: 'not_found' };
+        if (prior) return { status: 'not_found' };
 
         const legacy = spaces.flatMap((row) => {
           const link = row.settings.linkedProject;
