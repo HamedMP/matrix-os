@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -32,13 +32,16 @@ async function fixture() {
     await git(destination, "remote", "set-url", "origin", "https://github.com/owner/source.git");
   });
   const target = createLocalCheckoutBinding({ home, profileId, transfer });
-  const port = createNativeProjectCheckoutPort({
-    store: createNativeProjectCheckoutStore({ directory: join(root, "settings"), profileId }),
+  const openStore = () => createNativeProjectCheckoutStore({ directory: join(root, "settings"), profileId });
+  const makePort = (store = openStore()) => createNativeProjectCheckoutPort({
+    store,
     bind: async (computerId) => computerId === "local" ? target : null,
     inventory: async () => [{ computerId: "local", status: "ready" }],
   });
+  const store = openStore();
+  const port = makePort(store);
   const opened = await port.resolveProjectCheckout({ computerId: "local", path: source });
-  return { port, opened, transfer, parentFolder };
+  return { port, opened, transfer, parentFolder, store, makePort, target };
 }
 
 afterEach(async () => {
@@ -78,5 +81,55 @@ describe("This computer Clone here", () => {
     expect(transfer).not.toHaveBeenCalled();
     expect(await readFile(join(path, "keep.txt"), "utf8")).toBe("owner data");
     expect((await port.readProject(projectId)).checkouts).toHaveLength(1);
+  });
+
+  it("reconciles an exact checkout after filesystem commit and before the owner receipt was written", async () => {
+    const { port, opened, transfer, parentFolder, store, makePort } = await fixture();
+    const attempt = { projectId: opened.projectId, computerId: "local", clientRequestId: "req_lost_receipt" };
+    const input = { ...attempt, parentFolder, name: "source" };
+    const confirm = vi.spyOn(store, "confirmClone").mockRejectedValueOnce(new Error("fixture lost settings write"));
+    expect(await port.cloneHere(input)).toMatchObject({ status: "pending" });
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    const path = join(parentFolder, input.name);
+    expect(await readFile(join(path, "proof.txt"), "utf8")).toBe("reviewed checkout fixture");
+
+    const restarted = makePort();
+    expect(await restarted.getCloneHere(attempt)).toMatchObject({ ...attempt, status: "confirmed", checkout: { path } });
+    expect(await restarted.cloneHere(input)).toMatchObject({ status: "confirmed" });
+    expect((await restarted.readProject(attempt.projectId)).checkouts).toHaveLength(2);
+    expect(transfer).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["checkout", "Git metadata"])("does not confirm replaced %s containing the same repo after clone publication", async (replace) => {
+    const { port, opened, target, parentFolder, store } = await fixture();
+    const attempt = { projectId: opened.projectId, computerId: "local", clientRequestId: "req_replaced_clone" };
+    const path = join(parentFolder, "source");
+    const inspect = target.inspect;
+    vi.spyOn(target, "inspect").mockImplementationOnce(async (requested, signal) => {
+      expect(requested).toBe(path);
+      const selected = replace === "checkout" ? path : join(path, ".git");
+      const previous = `${selected}-old`;
+      await rename(selected, previous);
+      await cp(previous, selected, { recursive: true });
+      return inspect(requested, signal);
+    });
+    expect(await port.cloneHere({ ...attempt, parentFolder, name: "source" })).toMatchObject({ status: "pending" });
+    await vi.waitFor(async () => expect(await store.readClone(attempt, target)).toMatchObject({ status: "failed", code: "wrong_target" }));
+    expect((await port.readProject(opened.projectId)).checkouts).toHaveLength(1);
+  });
+
+  it("settles an interrupted earlier process when its exact destination was never published", async () => {
+    const { port, opened, parentFolder, store, makePort, target, transfer } = await fixture();
+    const attempt = { projectId: opened.projectId, computerId: "local", clientRequestId: "req_prepublication_loss" };
+    const input = { ...attempt, parentFolder, name: "source" };
+    const path = join(parentFolder, input.name);
+    await store.reserveClone(input, {
+      authorityId: target.authorityId, bindingId: target.bindingId, path, recipeKey: "https:owner/source",
+    }, "a-stopped-main-process");
+
+    expect(await makePort().getCloneHere(attempt)).toEqual({ ...attempt, status: "failed", code: "clone_failed" });
+    expect((await port.readProject(opened.projectId)).checkouts).toHaveLength(1);
+    await expect(lstat(path)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(transfer).not.toHaveBeenCalled();
   });
 });

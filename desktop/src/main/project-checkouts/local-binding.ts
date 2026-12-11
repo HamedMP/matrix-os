@@ -24,7 +24,7 @@ async function checkoutIdentity(directory: Awaited<ReturnType<typeof physicalDir
   const worktreeFamily = worktree.path === directory.path
     ? createHash("sha256").update(common.path).update("\0").update(common.identity).digest("hex")
     : undefined;
-  return { identity: key.digest("hex"), kind: git.status, worktreeFamily };
+  return { identity: key.digest("hex"), kind: git.status, worktreeFamily, gitDirectoryIdentity: metadata.identity };
 }
 
 export function createLocalCheckoutBinding({ home, profileId, transfer }: {
@@ -80,7 +80,9 @@ export function createLocalCheckoutBinding({ home, profileId, transfer }: {
       await assertCurrent();
       signal?.throwIfAborted();
       return {
-        path: directory.path, name: basename(directory.path), git, recipeKey, checkoutIdentity: verified.identity, assertCurrent,
+        path: directory.path, name: basename(directory.path), git, recipeKey,
+        directoryIdentity: directory.identity, gitDirectoryIdentity: verified.gitDirectoryIdentity,
+        checkoutIdentity: verified.identity, assertCurrent,
         ...(verified.worktreeFamily ? { worktreeFamily: verified.worktreeFamily } : {}),
       };
     },

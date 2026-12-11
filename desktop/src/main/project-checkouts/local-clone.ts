@@ -1,16 +1,31 @@
 import { execFile } from "node:child_process";
-import { lstat, mkdir, mkdtemp, realpath, rename, rm, rmdir, stat } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { constants } from "node:fs";
+import { lstat, mkdir, mkdtemp, open, realpath, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import { isHomeRelativeFolderPath } from "@matrix-os/contracts/studio";
+import { isHomeRelativeFolderPath, StudioCloneAttemptSchema } from "@matrix-os/contracts/studio";
+import { z } from "zod/v4";
 import { NativeProjectCloneError, type NativeCheckoutBinding } from "./port";
 
 const exec = promisify(execFile);
 const MAX_CLONE_MS = 5 * 60_000;
+// Electron's main-process single-instance lock makes a prior executor unable to publish.
+const executorId = randomUUID();
 const Repository = "[A-Za-z0-9][A-Za-z0-9_.-]{0,98}/[A-Za-z0-9][A-Za-z0-9_.-]{0,98}";
 const HttpsOrigin = new RegExp(`^https://github\\.com/(${Repository}?)(?:\\.git)?/?$`, "i");
 const SshOrigin = new RegExp(`^(?:git@github\\.com:|ssh://git@github\\.com/)(${Repository}?)(?:\\.git)?/?$`, "i");
 const RecipeKey = new RegExp(`^(https|ssh):(${Repository})$`);
+const ACKNOWLEDGMENT = "matrix-studio-checkout.json";
+const Acknowledgment = z.strictObject({
+  version: z.literal(1),
+  attempt: StudioCloneAttemptSchema,
+  profileId: z.uuid(),
+  recipeKey: z.string().regex(RecipeKey),
+  path: z.string().min(1).max(4096),
+  directoryIdentity: z.string().min(1).max(256),
+  gitDirectoryIdentity: z.string().min(1).max(256),
+});
 
 interface Recipe {
   protocol: "https" | "ssh";
@@ -116,10 +131,21 @@ async function hasIdentity(path: string, identity: string | null) {
   }
 }
 
+async function pathMissing(path: string) {
+  try {
+    await lstat(path);
+    return false;
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
+    throw error;
+  }
+}
+
 export function createLocalClonePort(
   home: string, profileId: string, runTransfer: LocalCloneTransfer = transfer,
 ): NonNullable<NativeCheckoutBinding["clone"]> {
   return {
+    executorId,
     async defaults(saved, signal) {
       signal?.throwIfAborted();
       const recipe = RecipeKey.exec(saved);
@@ -148,29 +174,46 @@ export function createLocalClonePort(
       const parent = await homeDirectory(home, dirname(path));
       if (parent !== dirname(path)) throw new NativeProjectCloneError("wrong_target");
       const parentIdentity = await directoryIdentity(parent);
-      signal.throwIfAborted();
-      try {
-        await mkdir(path, { mode: 0o700 });
-      } catch (error: unknown) {
-        if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new NativeProjectCloneError("folder_conflict");
-        throw error;
-      }
-      const claim = await directoryIdentity(path);
-      if (!claim) throw new NativeProjectCloneError("wrong_target");
+      if (!await pathMissing(path)) throw new NativeProjectCloneError("folder_conflict");
+      let claim: string | null = null;
       let staging: string | undefined;
       let stagingIdentity: string | null = null;
+      let published = false;
       try {
+        signal.throwIfAborted();
         staging = await mkdtemp(join(parent, ".matrix-studio-clone-"));
         stagingIdentity = await directoryIdentity(staging);
         const destination = join(staging, "checkout");
         await runTransfer({ recipe: { protocol: recipe[1], repository: recipe[2] }, destination, parent: staging, signal });
         if (await readLocalCloneRecipe(destination, signal) !== recipeKey) throw new NativeProjectCloneError("wrong_target");
-        if (!await hasIdentity(parent, parentIdentity) || !await hasIdentity(staging, stagingIdentity) || !await hasIdentity(path, claim)) {
+        const gitDirectory = join(destination, ".git");
+        const [identity, gitIdentity] = await Promise.all([directoryIdentity(destination), directoryIdentity(gitDirectory)]);
+        if (!identity || !gitIdentity) throw new NativeProjectCloneError("wrong_target");
+        const acknowledgment = Acknowledgment.parse({
+          version: 1, attempt, profileId, recipeKey, path, directoryIdentity: identity, gitDirectoryIdentity: gitIdentity,
+        });
+        await writeFile(join(gitDirectory, ACKNOWLEDGMENT), JSON.stringify(acknowledgment), { mode: 0o600, flag: "wx", flush: true });
+        if (!await hasIdentity(parent, parentIdentity) || !await hasIdentity(staging, stagingIdentity)
+          || !await hasIdentity(destination, identity) || !await hasIdentity(gitDirectory, gitIdentity)) {
+          throw new NativeProjectCloneError("wrong_target");
+        }
+        try {
+          await mkdir(path, { mode: 0o700 });
+        } catch (error: unknown) {
+          if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new NativeProjectCloneError("folder_conflict");
+          throw error;
+        }
+        claim = await directoryIdentity(path);
+        if (!claim || !await hasIdentity(parent, parentIdentity) || !await hasIdentity(path, claim)) {
           throw new NativeProjectCloneError("wrong_target");
         }
         signal.throwIfAborted();
         await rename(destination, path);
-        return { ...attempt, path, authorityId: profileId, bindingId: profileId };
+        published = true;
+        return { ...attempt, path, authorityId: profileId, bindingId: profileId, directoryIdentity: identity, gitDirectoryIdentity: gitIdentity };
+      } catch (error: unknown) {
+        if (signal.aborted && !published) throw new NativeProjectCloneError("clone_failed");
+        throw error;
       } finally {
         if (staging && await hasIdentity(staging, stagingIdentity)) await rm(staging, { recursive: true, force: true });
         if (await hasIdentity(path, claim)) {
@@ -179,6 +222,46 @@ export function createLocalClonePort(
             if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
           }
         }
+      }
+    },
+
+    async recover({ attempt, path, recipeKey, executorId: reservedBy }, signal) {
+      signal.throwIfAborted();
+      try {
+        // The target stays absent throughout transfer. A prior main process cannot finish its rename.
+        if (reservedBy && reservedBy !== executorId && await homeDirectory(home, dirname(path)) === dirname(path)
+          && await pathMissing(path)) return "not_published";
+        if (await homeDirectory(home, path) !== path || !await directoryIdentity(join(path, ".git"))) return null;
+        const file = await open(join(path, ".git", ACKNOWLEDGMENT), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        let contents: string;
+        try {
+          const info = await file.stat();
+          if (!info.isFile() || info.size > 8192) return null;
+          const data = Buffer.alloc(info.size + 1);
+          const { bytesRead } = await file.read(data, 0, data.length, 0);
+          if (bytesRead !== info.size) return null;
+          contents = data.toString("utf8", 0, bytesRead);
+        } finally {
+          await file.close();
+        }
+        const acknowledgment = Acknowledgment.safeParse(JSON.parse(contents));
+        if (!acknowledgment.success) return null;
+        const saved = acknowledgment.data;
+        if (saved.profileId !== profileId || saved.path !== path || saved.recipeKey !== recipeKey
+          || saved.attempt.projectId !== attempt.projectId || saved.attempt.computerId !== attempt.computerId
+          || saved.attempt.clientRequestId !== attempt.clientRequestId) return null;
+        if (!await hasIdentity(path, saved.directoryIdentity) || !await hasIdentity(join(path, ".git"), saved.gitDirectoryIdentity)) return null;
+        signal.throwIfAborted();
+        return {
+          ...attempt, authorityId: profileId, bindingId: profileId, path,
+          directoryIdentity: saved.directoryIdentity, gitDirectoryIdentity: saved.gitDirectoryIdentity,
+        };
+      } catch (error: unknown) {
+        signal.throwIfAborted();
+        if ((error instanceof NativeProjectCloneError && error.code === "invalid_destination")
+          || error instanceof SyntaxError
+          || ["ENOENT", "ENOTDIR", "ELOOP"].includes((error as NodeJS.ErrnoException).code ?? "")) return null;
+        throw error;
       }
     },
   };

@@ -20,7 +20,9 @@ import type { createNativeProjectCheckoutStore } from "./store";
 
 type Store = ReturnType<typeof createNativeProjectCheckoutStore>;
 type StoredProject = NonNullable<Awaited<ReturnType<Store["readProject"]>>>;
-type CloneAck = StudioCloneAttempt & { authorityId: string; bindingId: string; path: string };
+type CloneAck = StudioCloneAttempt & {
+  authorityId: string; bindingId: string; path: string; directoryIdentity?: string; gitDirectoryIdentity?: string;
+};
 const CLONE_TIMEOUT_MS = 5 * 60_000;
 const READ_TIMEOUT_MS = 10_000;
 const unavailable: StudioCheckoutGit = { branch: null, ahead: null, behind: null, status: "unavailable" };
@@ -43,13 +45,19 @@ export interface NativeCheckoutBinding {
     git: StudioCheckoutGit;
     worktreeFamily?: string;
     recipeKey?: string;
+    directoryIdentity?: string;
+    gitDirectoryIdentity?: string;
     checkoutIdentity?: string;
     assertCurrent?(): Promise<void>;
   }>;
   clone?: {
+    executorId?: string;
     defaults(recipeKey: string, signal?: AbortSignal): Promise<StudioCloneDestination | undefined>;
     destination(input: StudioCloneHereInput, signal?: AbortSignal): Promise<string>;
     run(input: { attempt: StudioCloneAttempt; path: string; recipeKey: string }, signal: AbortSignal): Promise<CloneAck>;
+    recover?(input: {
+      attempt: StudioCloneAttempt; path: string; recipeKey: string; executorId?: string;
+    }, signal: AbortSignal): Promise<CloneAck | "not_published" | null>;
   };
 }
 
@@ -127,6 +135,30 @@ export function createNativeProjectCheckoutPort(options: {
     }
   }
 
+  async function commitClone(
+    target: NativeCheckoutBinding,
+    attempt: StudioCloneAttempt,
+    verified: { authorityId: string; bindingId: string; path: string; recipeKey: string },
+    ack: CloneAck,
+    signal: AbortSignal,
+  ) {
+    if (ack.projectId !== attempt.projectId || ack.computerId !== attempt.computerId || ack.clientRequestId !== attempt.clientRequestId
+      || ack.authorityId !== verified.authorityId || ack.bindingId !== verified.bindingId || ack.path !== verified.path) {
+      throw new StudioProjectCheckoutError("wrong_target");
+    }
+    await revalidate(target, signal);
+    const observation = await inspect(target, ack.path, signal);
+    if (observation.recipeKey !== verified.recipeKey || observation.git.status === "not_git"
+      || (ack.directoryIdentity && observation.directoryIdentity !== ack.directoryIdentity)
+      || (ack.gitDirectoryIdentity && observation.gitDirectoryIdentity !== ack.gitDirectoryIdentity)) {
+      throw new StudioProjectCheckoutError("wrong_target");
+    }
+    return store.confirmClone(attempt, verified, observation.git, observation.checkoutIdentity, async () => {
+      await revalidate(target, signal);
+      await observation.assertCurrent?.();
+    });
+  }
+
   async function finishClone(
     target: NativeCheckoutBinding,
     runner: NonNullable<NativeCheckoutBinding["clone"]>,
@@ -137,23 +169,10 @@ export function createNativeProjectCheckoutPort(options: {
     try {
       await revalidate(target, signal);
       const ack = await runner.run({ attempt, path: verified.path, recipeKey: verified.recipeKey }, signal);
-      if (ack.projectId !== attempt.projectId || ack.computerId !== attempt.computerId || ack.clientRequestId !== attempt.clientRequestId
-        || ack.authorityId !== verified.authorityId || ack.bindingId !== verified.bindingId || ack.path !== verified.path) {
-        throw new StudioProjectCheckoutError("wrong_target");
-      }
-      await revalidate(target, signal);
-      const observation = await inspect(target, ack.path, signal);
-      if (observation.recipeKey !== verified.recipeKey || observation.git.status === "not_git") {
-        throw new StudioProjectCheckoutError("wrong_target");
-      }
-      await revalidate(target, signal);
-      await store.confirmClone(attempt, verified, observation.git, observation.checkoutIdentity, async () => {
-        await revalidate(target, signal);
-        await observation.assertCurrent?.();
-      });
+      await commitClone(target, attempt, verified, ack, signal);
     } catch (error: unknown) {
       // The timeout can follow a remote filesystem commit. Leave that receipt pending for exact recovery.
-      if (signal.aborted) return;
+      if (signal.aborted && !(error instanceof NativeProjectCloneError)) return;
       const code = error instanceof NativeProjectCloneError ? error.code
         : error instanceof StudioProjectCheckoutError && error.code === "wrong_target" ? "wrong_target"
         : error instanceof StudioProjectCheckoutError && error.code === "forbidden" ? "forbidden"
@@ -227,7 +246,7 @@ export function createNativeProjectCheckoutPort(options: {
       }
       await revalidate(target, signal);
       const verified = { authorityId: target.authorityId, bindingId: target.bindingId, path, recipeKey: stored.recipeKey };
-      const { dispatch, result } = await store.reserveClone(input, verified);
+      const { dispatch, result } = await store.reserveClone(input, verified, target.clone.executorId);
       if (dispatch) void finishClone(target, target.clone, attempt, verified).catch((error: unknown) => {
         console.warn("[studio-projects] Clone receipt unavailable", error instanceof Error ? error.name : "UnknownError");
       });
@@ -238,6 +257,21 @@ export function createNativeProjectCheckoutPort(options: {
       const attempt = StudioCloneAttemptSchema.parse(raw);
       const target = await bind(attempt.computerId, signal);
       const result = await store.readClone(attempt, target);
+      if (result.status === "pending" && target.clone?.recover) {
+        const verified = await store.pendingCloneDestination(attempt, target);
+        if (verified) {
+          const deadline = AbortSignal.timeout(READ_TIMEOUT_MS);
+          const scope = signal ? AbortSignal.any([deadline, signal]) : deadline;
+          await revalidate(target, scope);
+          const { executorId, ...destination } = verified;
+          const recovered = await target.clone.recover({ attempt, path: destination.path, recipeKey: destination.recipeKey, executorId }, scope);
+          if (recovered === "not_published") {
+            await revalidate(target, scope);
+            return store.failClone(attempt, destination, "clone_failed");
+          }
+          if (recovered) return commitClone(target, attempt, destination, recovered, scope);
+        }
+      }
       await revalidate(target, signal);
       return result;
     },

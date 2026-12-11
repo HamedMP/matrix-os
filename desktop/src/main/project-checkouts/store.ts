@@ -51,6 +51,7 @@ const StoredAttempt = z.strictObject({
   intent: StudioCloneHereInputSchema,
   destination: VerifiedDestination,
   result: StudioCloneResultSchema,
+  executorId: VerificationId.optional(),
 });
 const Settings = z.strictObject({
   version: z.literal(1),
@@ -163,6 +164,17 @@ export function createNativeProjectCheckoutStore({ directory, profileId }: { dir
     return result;
   }
 
+  async function lookupClone(key: StudioCloneAttempt, verified: Pick<VerifiedDestination, "authorityId" | "bindingId">) {
+    requireNativeComputer(key.computerId);
+    const state = await load();
+    const attempt = state.attempts.find((entry) => entry.intent.clientRequestId === key.clientRequestId);
+    if (attempt && (!sameAttempt(attempt.intent, key) || attempt.destination.authorityId !== verified.authorityId
+      || attempt.destination.bindingId !== verified.bindingId)) {
+      throw new StudioProjectCheckoutError("wrong_target");
+    }
+    return attempt;
+  }
+
   return {
     async readProject(projectId: string) {
       const state = await load();
@@ -222,7 +234,7 @@ export function createNativeProjectCheckoutStore({ directory, profileId }: { dir
       }, verify);
     },
 
-    reserveClone(raw: StudioCloneHereInput, verified: VerifiedDestination) {
+    reserveClone(raw: StudioCloneHereInput, verified: VerifiedDestination, executorId?: string) {
       const intent = StudioCloneHereInputSchema.parse(raw);
       requireNativeComputer(intent.computerId);
       const destination = VerifiedDestination.parse(verified);
@@ -239,22 +251,20 @@ export function createNativeProjectCheckoutStore({ directory, profileId }: { dir
         if (!project.recipeKey || project.recipeKey !== destination.recipeKey) throw new StudioProjectCheckoutError("wrong_target");
         if (state.attempts.length >= MAX_CLONES) throw new StudioProjectCheckoutError("capacity");
         const result = { projectId, computerId, clientRequestId, status: "pending" as const };
-        state.attempts.push({ intent, destination, result });
+        state.attempts.push({ intent, destination, result, executorId });
         return { dispatch: true, result };
       });
     },
 
     async readClone(raw: StudioCloneAttempt, verified: Pick<VerifiedDestination, "authorityId" | "bindingId">): Promise<StudioCloneReadResult> {
       const key = StudioCloneAttemptSchema.parse(raw);
-      requireNativeComputer(key.computerId);
-      const state = await load();
-      const attempt = state.attempts.find((entry) => entry.intent.clientRequestId === key.clientRequestId);
-      if (!attempt) return { ...key, status: "not_found" };
-      if (!sameAttempt(attempt.intent, key) || attempt.destination.authorityId !== verified.authorityId
-        || attempt.destination.bindingId !== verified.bindingId) {
-        throw new StudioProjectCheckoutError("wrong_target");
-      }
-      return attempt.result;
+      const attempt = await lookupClone(key, verified);
+      return attempt?.result ?? { ...key, status: "not_found" };
+    },
+
+    async pendingCloneDestination(key: StudioCloneAttempt, verified: Pick<VerifiedDestination, "authorityId" | "bindingId">) {
+      const attempt = await lookupClone(key, verified);
+      return attempt?.result.status === "pending" ? { ...attempt.destination, executorId: attempt.executorId } : null;
     },
 
     confirmClone(raw: StudioCloneAttempt, verified: VerifiedDestination, git: StudioCheckoutGit,
