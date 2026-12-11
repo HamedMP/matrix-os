@@ -7,7 +7,7 @@ import { bootstrapMobileDatabase, type MobileDatabase } from "../../../packages/
 import { sha256Hex } from "../../../packages/gateway/src/mobile/device-proof.js";
 import { createTestPGlite } from "../../helpers/pglite-test-helper.js";
 
-const approval = { approvalId: "apr_1", revision: 3, actionDigest: "d".repeat(64), sessionGeneration: 2 };
+const approval = { approvalId: "apr_1", revision: 3, actionDigest: "d".repeat(64), sessionGeneration: "2" };
 const DEVICE = "e".repeat(64);
 
 describe("mobile action tokens (spec 2794 §6)", () => {
