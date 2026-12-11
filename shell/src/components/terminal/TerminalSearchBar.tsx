@@ -141,6 +141,9 @@ export function TerminalSearchBar({ searchAddon, isOpen, onClose, theme }: Termi
   return (
     <div
       role="search"
+      data-terminal-search=""
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
       onKeyDown={handleKeyDown}
       style={{
         ...CONTAINER_BASE_STYLE,

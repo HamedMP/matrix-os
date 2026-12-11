@@ -34,39 +34,51 @@ interface HeaderExtrasProps {
   terminal?: string;
   title: string;
   focused: boolean;
+  menuRenameRequest: number;
   register(id: string, host: HTMLElement | null): void;
 }
 
-function HeaderExtras({ chrome, paneId, terminal, title, focused, register }: HeaderExtrasProps) {
+function RenamePane({ title, keyboardRequest, menuRequest, focused, onRename }: {
+  title: string; keyboardRequest: number; menuRequest: number; focused: boolean; onRename(name: string): void;
+}) {
   const [name, setName] = useState<string | null>(null);
-  const [seenRename, setSeenRename] = useState(chrome.renameRequest ?? 0);
-  const request = chrome.renameRequest ?? 0;
-  if (request !== seenRename) {
-    setSeenRename(request);
-    if (request > seenRename && focused && terminal && chrome.rename) setName(title);
+  const [seen, setSeen] = useState({ keyboardRequest, menuRequest });
+  const focusField = useCallback((field: HTMLInputElement | null) => { field?.focus(); }, []);
+  if (keyboardRequest !== seen.keyboardRequest || menuRequest !== seen.menuRequest) {
+    setSeen({ keyboardRequest, menuRequest });
+    if (menuRequest > seen.menuRequest || (keyboardRequest > seen.keyboardRequest && focused)) setName(title);
   }
-  const controls = useCallback((host: HTMLSpanElement | null) => register(paneId, host), [paneId, register]);
-  const presence = chrome.presenceOf?.(terminal);
-  const limit = presencePaneAction(presence);
+  if (name === null) return <Button variant="ghost" size="sm" aria-label="Rename terminal" onClick={() => setName(title)}><Pencil aria-hidden size={13} /></Button>;
+  return <form onSubmit={(event) => {
+    event.preventDefault();
+    if (name.trim()) onRename(name.trim());
+    setName(null);
+  }}><input aria-label="Rename terminal" ref={focusField} maxLength={120} value={name} onChange={(event) => setName(event.target.value)}
+    onKeyDown={(event) => { if (event.key === "Escape") setName(null); event.stopPropagation(); }} /></form>;
+}
+
+function PaneStatus({ presence }: { presence: ReturnType<NonNullable<StudioPaneChrome["presenceOf"]>> | undefined }) {
   const reason = typeof presence?.explain === "string" ? presence.explain : presence?.explain?.join(" ");
   const children = presence?.children ?? [];
   const indicator = presence && (presence.status !== "idle" || presence.agent || children.length > 0)
     ? <Status status={presence.status} stale={presence.stale} dot /> : null;
-  return <>
-    {indicator && (reason || children.length > 0) ? (
+  return indicator && (reason || children.length > 0) ? (
       <StudioInfoTip label="Terminal status details" trigger={indicator} position="bottom">
         {reason ? <p>{reason}</p> : null}
         {children.length > 0 ? <ul>{children.map((child) => <li key={child.id}>{child.title} · {statusLabel(child.status)}</li>)}</ul> : null}
       </StudioInfoTip>
-    ) : indicator}
+  ) : indicator;
+}
+
+function HeaderExtras({ chrome, paneId, terminal, title, focused, menuRenameRequest, register }: HeaderExtrasProps) {
+  const controls = useCallback((host: HTMLSpanElement | null) => register(paneId, host), [paneId, register]);
+  const presence = chrome.presenceOf?.(terminal);
+  const limit = presencePaneAction(presence);
+  return <>
+    <PaneStatus presence={presence} />
     {limit ? <Button variant="ghost" size="sm" onClick={limit.onClick}>{limit.label}</Button> : null}
-    {name !== null && terminal ? <form onSubmit={(event) => {
-      event.preventDefault();
-      if (name.trim()) chrome.rename?.(terminal, name.trim());
-      setName(null);
-    }}><input aria-label="Rename terminal" autoFocus maxLength={120} value={name} onChange={(event) => setName(event.target.value)}
-      onKeyDown={(event) => { if (event.key === "Escape") setName(null); event.stopPropagation(); }} /></form> : null}
-    {terminal && chrome.rename && name === null ? <Button variant="ghost" size="sm" aria-label="Rename terminal" onClick={() => setName(title)}><Pencil aria-hidden size={13} /></Button> : null}
+    {terminal && chrome.rename ? <RenamePane title={title} keyboardRequest={chrome.renameRequest ?? 0} menuRequest={menuRenameRequest}
+      focused={focused} onRename={(name) => chrome.rename?.(terminal, name)} /> : null}
     <Button variant="ghost" size="sm" aria-label="Find in terminal" onClick={() => sendPaneInput(paneId, "search")}><Search aria-hidden size={13} /></Button>
     {terminal ? chrome.shareControl?.(terminal) : null}
     <span ref={controls} className="st-pane-header-controls" />
@@ -90,6 +102,7 @@ interface StudioTerminalLayoutProps {
 export function WebStudioTerminalLayout({ tab, tabs, focusedPaneId, zoomedPaneId, onFocusPane, onSelectTab, onCloseTab, onAction, onEdit, surface, unavailableSessionIds }: StudioTerminalLayoutProps) {
   const chrome = useContext(StudioPaneChromeContext);
   const [controls, setControls] = useState<Record<string, HTMLElement>>({});
+  const [menuRename, setMenuRename] = useState<{ paneId: string; count: number } | null>(null);
   const register = useCallback((id: string, host: HTMLElement | null) => {
     setControls((current) => {
       if (host === current[id] || (!host && !current[id])) return current;
@@ -126,7 +139,8 @@ export function WebStudioTerminalLayout({ tab, tabs, focusedPaneId, zoomedPaneId
         return {
           title, detail: [chrome.cwdOf?.(terminal) ?? pane?.cwd, presenceActivity(presence)].filter(Boolean).join(" · "),
           icon: <HerdrAgentMark agent={presence?.agent} decorative size={14} />,
-          extra: <HeaderExtras chrome={chrome} paneId={leaf.id} terminal={terminal} title={title} focused={leaf.id === view.focus} register={register} />,
+          extra: <HeaderExtras chrome={chrome} paneId={leaf.id} terminal={terminal} title={title} focused={leaf.id === view.focus}
+            menuRenameRequest={menuRename?.paneId === leaf.id ? menuRename.count : 0} register={register} />,
         };
       }}
       renderPane={(leaf, isFocused) => {
@@ -138,6 +152,7 @@ export function WebStudioTerminalLayout({ tab, tabs, focusedPaneId, zoomedPaneId
           splitRight: () => onAction(leaf.id, BUTTON_ACTION["split-right"]),
           splitDown: () => onAction(leaf.id, BUTTON_ACTION["split-down"]),
           close: () => onAction(leaf.id, BUTTON_ACTION.close),
+          rename: sessionId && chrome.rename ? () => setMenuRename((current) => ({ paneId: leaf.id, count: (current?.count ?? 0) + 1 })) : undefined,
           clearScrollback: () => sendPaneInput(leaf.id, "clear"),
           theme: theme ? { ...theme, defaultName: "Terminal appearance", choices: studioPaneThemeChoices } : undefined,
         }, keys);

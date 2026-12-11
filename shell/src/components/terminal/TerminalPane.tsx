@@ -1832,7 +1832,7 @@ export function TerminalPane({
     theme,
   ]);
 
-  useTerminalFocusRequest(termRef, focusRequestId, isFocused, suppressNativeKeyboard);
+  useTerminalFocusRequest(termRef, focusRequestId, isFocused, suppressNativeKeyboard, containerRef);
 
   useEffect(() => {
     const becameFocused = isFocused && !wasFocusedRef.current;

@@ -226,8 +226,9 @@ function Pane({ leaf, rect, props, drag, setDrag }: {
       }}>
       <PaneHeader leaf={leaf} info={info} zoomed={zoomed} props={props} setDrag={setDrag} />
       {/* A click or keyboard focus (Tab, the find bar) inside a pane makes it the focused pane. */}
-      <div className="relative flex min-h-0 min-w-0 flex-1" onPointerDownCapture={() => { if (!focused) props.onFocus(leaf.id); }}
-        onFocusCapture={() => { if (!focused) props.onFocus(leaf.id); }}>
+      <div className="relative flex min-h-0 min-w-0 flex-1"
+        onPointerDownCapture={(event) => { if (!focused && event.currentTarget.contains(event.target as Node)) props.onFocus(leaf.id); }}
+        onFocusCapture={(event) => { if (!focused && event.currentTarget.contains(event.target)) props.onFocus(leaf.id); }}>
         {props.renderPane(leaf, focused)}
       </div>
       {dropEdge ? (
