@@ -119,7 +119,7 @@ export interface ScopeRuntimeReconciledRuntime {
 export interface ScopeRuntimeLauncher {
   /** Adapters the host can launch for a profile (the shared-chat profile when omitted); empty disables it. */
   supportedAdapters?(profileId?: string): Promise<ScopeRuntimeCapabilityProfile["adapters"]>;
-  list(): Promise<ScopeRuntimeReconciledRuntime[]>;
+  list(currentGeneration?: string): Promise<ScopeRuntimeReconciledRuntime[]>;
   /** Handles whose units are still running; read-only, unlike `list`, which also cleans up. */
   active?(): Promise<ReadonlySet<string>>;
   start(input: ScopeRuntimeLaunchRequest): Promise<void>;
@@ -137,7 +137,9 @@ export interface ScopeRuntimeLauncher {
   }): Promise<ScopeRuntimeBotWorkerReply>;
   stop(runtimeHandle: string, expectedGeneration?: string): Promise<void>;
   /** Hosted launchers must persist binding before starting a bound launch. */
-  stopBound?(binding: ScopeRuntimeLaunchBinding, known?: ScopeRuntimeIdentity): Promise<ScopeRuntimeIdentity>;
+  stopBound?(
+    binding: ScopeRuntimeLaunchBinding, known: ScopeRuntimeIdentity | undefined, currentGeneration: string,
+  ): Promise<ScopeRuntimeIdentity>;
 }
 
 function newRuntimeHandle(): string {
@@ -204,7 +206,7 @@ export async function createScopeRuntimeController(options: {
     if (profile === SCOPE_RUNTIME_PROFILE || adapters.length > 0) availableProfiles.push({ ...profile, adapters });
   }
   const availableProfile = availableProfiles[0]!;
-  const existing = await options.launcher.list();
+  const existing = await options.launcher.list(options.executionGeneration);
   if (existing.length > maxRuntimes) throw new Error("Scope runtime reconciliation exceeds capacity");
   const runtimes = new Map<string, LeasedRuntime>();
   for (const value of existing) {
@@ -373,7 +375,7 @@ export async function createScopeRuntimeController(options: {
     if (!launcher.stopBound || creatingBindings.has(JSON.stringify(request.binding))) {
       return runtimeFailure(request.requestId, "runtime_unavailable");
     }
-    const operation = launcher.stopBound(request.binding, request.known);
+    const operation = launcher.stopBound(request.binding, request.known, options.executionGeneration);
     operations.add(operation);
     try {
       const identity = await operation;

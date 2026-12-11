@@ -103,6 +103,8 @@ export async function stopSystemdRuntime(input: {
   runtimeHandle: string;
   expectedGeneration?: string;
   readProvenance(): Promise<ScopeRuntimeReconciledRuntime | undefined>;
+  /** An interrupted old launch first needs positive evidence the manager accepted its unit. */
+  recordObservedSubmission?(): Promise<void>;
   runCommand: ScopeRuntimeCommandRunner;
   inspection?: SystemdStopInspection;
 }): Promise<void> {
@@ -151,7 +153,12 @@ export async function stopSystemdRuntime(input: {
         return state;
       }
     };
-    await show();
+    const initial = await show();
+    if (input.recordObservedSubmission) {
+      if (initial.LoadState !== 'loaded') throw new StopUnavailable();
+      await assertIdentity();
+      await input.recordObservedSubmission();
+    }
     await assertIdentity();
     let stopFailed = false;
     try {
