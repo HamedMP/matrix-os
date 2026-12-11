@@ -357,6 +357,7 @@ describe('mounted platform session proof, Store and Rabbit draft writer', () => 
 
   it('keeps the Web import, exact draft read and revision write on the authenticated recipient after the browser cookie switches', async () => {
     const link = await publish('req_bound_browser_publish');
+    const profile = await runtimes[1]!.createAgent(recipient.clerkUserId, 'Recipient profile', 3);
     const before = await draftIds(recipient);
     const otherBefore = await draftIds(outside);
     const gatewayUrl = `https://app.matrix-os.com/vm/${recipient.handle}/~runtime/${recipient.runtimeSlot}`;
@@ -375,6 +376,8 @@ describe('mounted platform session proof, Store and Rabbit draft writer', () => 
       const result = await rabbits.drafts.update({ draftId: draft.draftId, patch });
       expect(result.draft).toMatchObject({ draftId: draft.draftId, step: 'personality', revision: draft.revision + 1 });
       await expect(rabbits.drafts.update({ draftId: draft.draftId, patch })).rejects.toMatchObject({ code: 'conflict' });
+      const { events } = await rabbits.life_events.list({ rabbitId: profile.id });
+      expect(events.map((event) => event.kind)).toEqual(["hatched"]);
       expect(await draftIds(recipient)).toHaveLength(before.length + 1);
       expect(await draftIds(outside)).toEqual(otherBefore);
     } finally {

@@ -5,7 +5,8 @@ import {
 } from './api-tokens/access-keys.js';
 import { recordProxyComputerDenial } from './public-api/external-action-log.js';
 import { CHAT_EXPECTED_TARGET_HEADER, isSharedAppOpenPath } from "@matrix-os/contracts";
-import { isRabbitTemplateBrowserBindingPath, isRabbitTemplateSessionPath } from '@matrix-os/contracts/rabbits';
+import { isRabbitTemplateBrowserBindingPath } from '@matrix-os/contracts/public-api';
+import { isRabbitTemplateSessionPath } from '@matrix-os/contracts/rabbits';
 import { isGmailOAuthCallback, isGmailPipedreamCallback } from './integration-public-path.js';
 import { loadPilotCohortPolicy, isPilotCohortMember } from '@matrix-os/contracts';
 import { isPilotAppCapabilityRequest } from './pilot-cohort-access.js';

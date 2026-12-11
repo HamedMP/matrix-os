@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { CHAT_EXPECTED_TARGET_HEADER, encodeChatExpectedTargetHeader } from "@matrix-os/contracts";
+import { isRabbitTemplateBrowserBindingPath } from "@matrix-os/contracts/public-api";
 import { afterEach, expect, it, vi } from "vitest";
 import { createShellRabbitTemplateTransferClient } from "../../shell/src/lib/rabbit-template-transfer";
 
@@ -92,4 +93,13 @@ it("refuses discovery that disagrees with the document's declared slot", async (
   })).rejects.toMatchObject({ code: "unavailable" });
   expect(fetchRequest).toHaveBeenCalledTimes(1);
   expect(session.token).not.toHaveBeenCalled();
+});
+
+it("limits the binding to registered Rabbit calls and the existing verification and transfer routes", () => {
+  expect(isRabbitTemplateBrowserBindingPath("POST", "/api/v1/rabbits.life_events.list")).toBe(true);
+  expect(isRabbitTemplateBrowserBindingPath("POST", "/api/v1/rabbits.unknown")).toBe(false);
+  expect(isRabbitTemplateBrowserBindingPath("POST", "/api/v1/rabbits.life_events.unknown")).toBe(false);
+  expect(isRabbitTemplateBrowserBindingPath("POST", "/api/v1/system.describe")).toBe(false);
+  expect(isRabbitTemplateBrowserBindingPath("GET", "/api/v1/rabbits.life_events.list")).toBe(false);
+  expect(isRabbitTemplateBrowserBindingPath("POST", "/api/v1/rabbits.life_events.list/extra")).toBe(false);
 });

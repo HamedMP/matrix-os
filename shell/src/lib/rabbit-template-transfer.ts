@@ -1,5 +1,5 @@
 import { CHAT_EXPECTED_TARGET_HEADER, encodeChatExpectedTargetHeader } from "@matrix-os/contracts";
-import { isRabbitTemplateBrowserBindingPath } from "@matrix-os/contracts/rabbits";
+import { isRabbitTemplateBrowserBindingPath } from "@matrix-os/contracts/public-api";
 import { createMatrixClient, createRabbitTemplateTransferClient, DEFAULT_CALL_TIMEOUT_MS, MatrixClientError } from "@matrix-os/client";
 import type { SettingsSession } from "../components/settings/sections/chat-defaults-session";
 import { resolveHostedSettingsComputer } from "../components/settings/sections/hosted-settings-gateway";

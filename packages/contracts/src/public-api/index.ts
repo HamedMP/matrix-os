@@ -5,3 +5,4 @@ export * from "#public-api/stream";
 export * from "#public-api/sse";
 export * from "#public-api/tokens";
 export * from "#public-api/core-mcp";
+export * from "#public-api/rabbit-template-binding";

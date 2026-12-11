@@ -167,7 +167,12 @@ describe('rabbit template session proof on the internal platform route', () => {
       cookie: 'matrix_app_session__another-computer=ambient-session',
     } });
     try {
-      for (const [path, method] of [[tuple.path, 'POST'], ['/api/v1/rabbits.drafts.update', 'POST'], ['/api/system/info', 'GET']]) {
+      for (const [path, method] of [
+        [tuple.path, 'POST'],
+        ['/api/v1/rabbits.drafts.update', 'POST'],
+        ['/api/v1/rabbits.life_events.list', 'POST'],
+        ['/api/system/info', 'GET'],
+      ]) {
         for (const wrong of [{ ...scope, ownerId: 'other_owner' }, { ...scope, machineId: sibling.machineId }, { ...scope, runtimeSlot: sibling.runtimeSlot }]) {
           expect((await send(path!, method!, encodeChatExpectedTargetHeader(wrong))).status).toBe(403);
         }

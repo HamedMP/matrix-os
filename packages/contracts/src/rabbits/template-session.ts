@@ -12,13 +12,6 @@ export function isRabbitTemplateSessionPath(method: string, path: string): boole
   return Boolean(source && RabbitIdSchema.safeParse(source[1]).success && method === (source[2] ? "POST" : "GET"));
 }
 
-/** Existing first-party routes that can use the Web gallery's exact computer binding. */
-export function isRabbitTemplateBrowserBindingPath(method: string, path: string): boolean {
-  return (method === "GET" && path === "/api/system/info")
-    || (method === "POST" && /^\/api\/v1\/rabbits(?:\.[a-z][A-Za-z0-9]*)+$/.test(path))
-    || isRabbitTemplateSessionPath(method, path);
-}
-
 export const RabbitTemplateSessionTupleSchema = z.strictObject({
   ownerId: z.string().regex(/^[A-Za-z0-9_-]{1,256}$/),
   machineId: z.uuid(),
