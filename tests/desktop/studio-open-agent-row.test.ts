@@ -3,7 +3,7 @@
 // tab by its ref (the pane reports a stale or missing terminal), on another runtime slot through the Agents opener that
 // switches to that computer first. Faults detected: an unlisted agent row doing nothing; another computer's terminal ids
 // opened on this computer; an inert row (no terminal ref) opening anything.
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const openAgentTerminal = vi.hoisted(() => vi.fn(async (
   _ref: { kind: string; workspaceId: string; tabId: string }, _slot: string, _open?: (name: string) => void,
@@ -21,7 +21,11 @@ const agentRow = (computerId: string, extra: Partial<Extract<SidebarRow, { type:
   ...extra,
 });
 
-afterEach(() => { openAgentTerminal.mockClear(); });
+beforeEach(() => { useStudioTabsView.getState().setMounted(true); });
+afterEach(() => {
+  useStudioTabsView.getState().setMounted(false);
+  openAgentTerminal.mockClear();
+});
 
 describe("openStudioRow › agent rows (WS-4, D63)", () => {
   it("another computer's agent row opens through the Agents opener on its runtime slot", () => {
