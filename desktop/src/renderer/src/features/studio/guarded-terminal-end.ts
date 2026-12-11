@@ -2,7 +2,7 @@ import { TerminalRefSchema } from "@matrix-os/contracts";
 import { TerminalFolderSampleSchema } from "@matrix-os/contracts/terminal-agent-status";
 import type { ComputerBinding } from "@matrix-os/ui/computers";
 import { claimTerminalEnd } from "@matrix-os/ui/terminal-agents";
-import { LOCAL_TERMINAL_SESSION_PREFIX, LocalTerminalAddressSchema, LocalTerminalIdSchema, type LocalTerminalEndProof } from "../../../../shared/local-terminals";
+import { LOCAL_TERMINAL_SESSION_PREFIX, LocalTerminalAddressSchema, type LocalTerminalEndProof } from "../../../../shared/local-terminals";
 import { useConnection } from "../../stores/connection";
 import { shellSessionForeground, useShellSessions } from "../../stores/shell-sessions";
 import { invoke } from "../../lib/operator";
@@ -24,10 +24,10 @@ export function bindGuardedTerminalEnd(sessionName: string, binding?: ComputerBi
   return hosted ? async () => (await hosted.end()) === true : null;
 }
 
-export function bindFocusedNativeTerminalEnd(sessionName: string, expected?: LocalTerminalEndProof) {
-  if (!expected || !sessionName.startsWith(LOCAL_TERMINAL_SESSION_PREFIX)) return null;
+export function bindFocusedNativeTerminalEnd(sessionName: string, expected: LocalTerminalEndProof = {}) {
+  if (!sessionName.startsWith(LOCAL_TERMINAL_SESSION_PREFIX)) return null;
   const id = sessionName.slice(LOCAL_TERMINAL_SESSION_PREFIX.length);
-  if (!LocalTerminalIdSchema.safeParse(id).success) return null;
+  if (!LocalTerminalAddressSchema.safeParse(id).success) return null;
   return {
     foreground: expected.foreground,
     end: async () => {

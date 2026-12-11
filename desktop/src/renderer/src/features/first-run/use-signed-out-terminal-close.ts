@@ -5,7 +5,7 @@ import { LOCAL_TERMINAL_SESSION_PREFIX, type LocalTerminalFact } from "../../../
 import { onEvent } from "../../lib/operator";
 import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
 import { useEndTerminalRequest } from "../studio/EndTerminalDialog";
-import { bindGuardedTerminalEnd } from "../studio/guarded-terminal-end";
+import { bindFocusedNativeTerminalEnd, bindGuardedTerminalEnd } from "../studio/guarded-terminal-end";
 import type { StudioPaneDescription } from "../studio/studio-pane-context";
 import type { useSignedOutTerminalTabs } from "./use-signed-out-terminal-tabs";
 
@@ -46,9 +46,12 @@ export function useSignedOutTerminalClose(
     return { currentTarget, closeView };
   }
 
-  const end = (name: string, ownerId?: string) => {
+  const end = (name: string, ownerId?: string, focused = false) => {
     const address = name.slice(LOCAL_TERMINAL_SESSION_PREFIX.length);
-    const endSession = bindGuardedTerminalEnd(name);
+    const fact = scope.current?.facts.get(address);
+    const endSession = focused
+      ? bindFocusedNativeTerminalEnd(name, { createdAtMs: fact?.createdAtMs, foreground: fact?.foreground ?? undefined })?.end
+      : bindGuardedTerminalEnd(name);
     if (!name.startsWith(LOCAL_TERMINAL_SESSION_PREFIX) || !endSession) return;
     const view = ownerId ? capture(ownerId, name) : null;
     if (ownerId && !view) return;
@@ -78,7 +81,8 @@ export function useSignedOutTerminalClose(
     const name = saved ? leaves(saved.root).find((pane) => pane.id === saved.focus)?.terminal : `${LOCAL_TERMINAL_SESSION_PREFIX}${tabs.activeId}`;
     if (!name) return;
     if (id === "terminal.end") end(name, tabs.activeId);
-    else capture(tabs.activeId, name)?.closeView();
+    else if (saved?.root.type === "split") capture(tabs.activeId, name)?.closeView();
+    else end(name, tabs.activeId, true);
   });
   useEffect(() => onEvent("shortcut:action", ({ id, phase }) => {
     if (phase !== "up") handleShortcut(id);

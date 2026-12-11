@@ -13,7 +13,7 @@ function setup(authorized = true) {
     list: vi.fn(async () => [{ id: "t1", title: "zsh", status: null }]),
     create: vi.fn(async (): Promise<string | null> => "t2"),
     kill: vi.fn(async () => undefined),
-    killLocalBirth: vi.fn(async (_id: string, _proof: unknown, canDispatch: () => boolean) => canDispatch()),
+    endFocused: vi.fn(async (_id: string, _proof: unknown, canDispatch: () => boolean) => canDispatch()),
     rename: vi.fn(async () => undefined),
     put: vi.fn(async () => "/tmp/hc/t1/shot.png"),
     attach: vi.fn(async (_id: string, _size: { cols: number; rows: number }, options?: { onReserved?: (attachId: number) => void }) => {
@@ -87,19 +87,21 @@ describe("local terminal IPC", () => {
     const { host, invoke } = setup();
     const expected = { createdAtMs: 1800, foreground: { name: "zsh" } };
     expect(await invoke("local-terminal:kill", { id: "t5", expected })).toEqual({ ok: true });
-    expect(host.killLocalBirth).toHaveBeenCalledWith("t5", expected, expect.any(Function));
+    expect(host.endFocused).toHaveBeenCalledWith("t5", expected, expect.any(Function));
     expect(host.kill).not.toHaveBeenCalled();
-    host.killLocalBirth.mockResolvedValueOnce(false);
+    host.endFocused.mockResolvedValueOnce(false);
     expect(await invoke("local-terminal:kill", { id: "t5", expected })).toEqual({ ok: false });
     expect(host.kill).not.toHaveBeenCalled();
     await expect(invoke("local-terminal:kill", { id: "t5", expected: { ...expected, createdAtMs: 0 } })).rejects.toThrow("invalid request");
-    expect(host.killLocalBirth).toHaveBeenCalledTimes(2);
+    expect(await invoke("local-terminal:kill", { id: "ci/t5", expected: {} })).toEqual({ ok: true });
+    expect(host.endFocused).toHaveBeenLastCalledWith("ci/t5", {}, expect.any(Function));
+    expect(host.endFocused).toHaveBeenCalledTimes(3);
   });
 
   it("retires a guarded End while the originating window is being reloaded", async () => {
     const { host, invoke, sender, releaseWindow } = setup();
     let finish!: () => void;
-    host.killLocalBirth.mockImplementationOnce(async (_id, _proof, canDispatch) => {
+    host.endFocused.mockImplementationOnce(async (_id, _proof, canDispatch) => {
       await new Promise<void>((ready) => { finish = ready; });
       return canDispatch();
     });

@@ -116,22 +116,46 @@ it("ends a signed-out SSH shell from the mounted pane close button and drops its
   expect(screen.queryByText("Terminal session local:linux-fixture/t27")).toBeNull();
 });
 
-it("hides a signed-out view with Cmd+W and confirms a running program from the row menu", async () => {
+it("ends a signed-out final pane on Cmd+W only after the running program is confirmed", async () => {
   render(<FirstRunGate />);
   const root = within(await studio());
   const busy = { ...existingTerminal, foreground: { name: "node" } };
   act(() => terminalListener?.({ terminals: [busy] }));
   const row = () => root.getByRole("treeitem", { name: /^Existing local terminal, node/ });
   fireEvent.click(await root.findByRole("treeitem", { name: /^Existing local terminal, node/ }));
-  expect(root.getByText("Terminal session local:t7")).toBeVisible();
+  const pane = root.getByText("Terminal session local:t7");
   const shortcut = ipc.onEvent.mock.calls.find(([channel]) => channel === "shortcut:action")?.[1];
   expect(shortcut).toBeTypeOf("function");
   act(() => shortcut({ id: "tabs.close", phase: "down" }));
-  expect(root.queryByText("Terminal session local:t7")).toBeNull();
+  const confirm = screen.getByRole("alertdialog", { name: "End Existing local terminal?" });
+  expect(confirm).toHaveTextContent("node is still running.");
+  fireEvent.click(within(confirm).getByRole("button", { name: "Keep" }));
+  expect(pane).toBeVisible();
   expect(row()).toBeVisible();
   expect(ipc.invoke).not.toHaveBeenCalledWith("local-terminal:kill", expect.anything());
 
-  fireEvent.contextMenu(row());
+  const baseInvoke = ipc.invoke.getMockImplementation()!;
+  let settle!: (result: { ok: boolean }) => void;
+  ipc.invoke.mockImplementation(async (channel, args) => {
+    if (channel === "local-terminal:kill") return new Promise((resolve) => { settle = resolve; });
+    return baseInvoke(channel, args);
+  });
+  act(() => shortcut({ id: "tabs.close", phase: "down" }));
+  fireEvent.click(screen.getByRole("button", { name: "End" }));
+  expect(ipc.invoke).toHaveBeenCalledWith("local-terminal:kill", { id: "t7", expected: { foreground: { name: "node" } } });
+  expect(pane).toBeVisible();
+  await act(async () => { settle({ ok: true }); });
+  expect(pane).not.toBeInTheDocument();
+  act(() => terminalListener?.({ terminals: [{ ...busy, finished: true }] }));
+  expect(root.queryByRole("treeitem", { name: /^Existing local terminal, node/ })).toBeNull();
+});
+
+it("ends a signed-out running program from the row menu", async () => {
+  render(<FirstRunGate />);
+  const root = within(await studio());
+  const busy = { ...existingTerminal, foreground: { name: "node" } };
+  act(() => terminalListener?.({ terminals: [busy] }));
+  fireEvent.contextMenu(await root.findByRole("treeitem", { name: /^Existing local terminal, node/ }));
   fireEvent.click(await screen.findByRole("menuitem", { name: "Close terminal" }));
   const confirm = screen.getByRole("alertdialog", { name: "End Existing local terminal?" });
   expect(confirm).toHaveTextContent("node is still running.");

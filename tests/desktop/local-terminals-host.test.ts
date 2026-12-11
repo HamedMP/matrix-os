@@ -177,39 +177,64 @@ describe("local terminal host against a scripted core", () => {
     return { host: createLocalTerminalHost(opts, sink), sink, opts, cores, root };
   }
 
-  it("kills only the exact live birth and foreground on one pinned direct core socket", async () => {
-    let count = 0;
-    let active = { address: "t7", state: "live", created_ms: 1234, foreground: { name: "zsh" } };
-    const { host, cores } = start((core, call) => {
-      if (call.method === "terminal.list") core.reply(call.id, { result: { terminals: [active] } });
-      if (call.method === "terminal.kill") { count += 1; core.reply(call.id, { result: {} }); }
-    });
+  it("ends exact local and SSH addresses and only acknowledges a matching finished observation", async () => {
     const proof = { createdAtMs: 1234, foreground: { name: "zsh" } };
+    type Observation = { address: string; state: "live" | "finished"; created_ms?: number; foreground?: { name: string } };
+    let live: Observation = { address: "t7", state: "live", created_ms: 1234, foreground: { name: "vim" } };
+    let result: Observation = { ...live, state: "finished" };
+    let readError = false;
+    let killError = false;
+    const killed: unknown[] = [];
+    const { host, cores } = start((core, call) => {
+      if (call.method === "terminal.list") core.reply(call.id, { result: { terminals: [live] } });
+      if (call.method === "terminal.get") core.reply(call.id, readError ? { error: { code: "not_found", message: "Terminal missing" } } : { result: live });
+      if (call.method === "terminal.kill") {
+        killed.push(call.params.terminal);
+        core.reply(call.id, killError ? { error: { code: "unavailable", message: "Offline" } } : { result });
+      }
+    });
     try {
       await host.list();
-      expect(await host.killLocalBirth("t7", proof)).toBe(true);
-      expect(count).toBe(1);
+      expect(await host.endFocused("t7", proof)).toBe(true);
+      expect(killed).toEqual(["t7"]);
       expect(cores).toHaveLength(1);
-      active = { ...active, created_ms: 1235 };
-      expect(await host.killLocalBirth("t7", proof)).toBe(false);
-      active = { ...active, created_ms: 1234, foreground: { name: "vim" } };
-      expect(await host.killLocalBirth("t7", proof)).toBe(false);
-      expect(await host.killLocalBirth("ci/t7", proof)).toBe(false);
-      expect(count).toBe(1);
+      live = { ...live, created_ms: 1235 };
+      expect(await host.endFocused("t7", proof)).toBe(false);
+      expect(killed).toEqual(["t7"]);
+
+      live = { address: "ci/t7", state: "live" };
+      result = { ...live };
+      expect(await host.endFocused("ci/t7", proof)).toBe(false);
+      result = { address: "t7", state: "finished" };
+      expect(await host.endFocused("ci/t7", proof)).toBe(false);
+      result = { address: "ci/t7", state: "finished", created_ms: 1244 };
+      expect(await host.endFocused("ci/t7", proof)).toBe(false);
+      result = { address: "ci/t7", state: "finished" };
+      killError = true;
+      await expect(host.endFocused("ci/t7", proof)).rejects.toThrow();
+      killError = false;
+      expect(await host.endFocused("ci/t7", proof)).toBe(true);
+      expect(await host.endFocused("ci/t7", {})).toBe(true);
+      expect(killed).toEqual(["t7", "ci/t7", "ci/t7", "ci/t7", "ci/t7", "ci/t7", "ci/t7"]);
+      readError = true;
+      await expect(host.endFocused("ci/t7", proof)).rejects.toThrow();
+      expect(killed).toHaveLength(7);
+      expect(cores).toHaveLength(1);
     } finally { host.dispose(); }
   });
 
   it("does not redial or kill a replacement core after guarded End preflight", async () => {
-    let interrupt = false;
+    const live = { address: "t7", state: "live", created_ms: 1234, foreground: { name: "zsh" } };
     const { host, cores } = start((core, call) => {
-      if (call.method !== "terminal.list") return;
-      core.reply(call.id, { result: { terminals: [{ address: "t7", state: "live", created_ms: 1234, foreground: { name: "zsh" } }] } });
-      if (interrupt) core.socket.emit("close");
+      if (call.method === "terminal.list") core.reply(call.id, { result: { terminals: [live] } });
+      if (call.method === "terminal.get") {
+        core.reply(call.id, { result: live });
+        core.socket.emit("close");
+      }
     });
     try {
       await host.list();
-      interrupt = true;
-      expect(await host.killLocalBirth("t7", { createdAtMs: 1234, foreground: { name: "zsh" } })).toBe(false);
+      expect(await host.endFocused("t7", { createdAtMs: 1234, foreground: { name: "zsh" } })).toBe(false);
       expect(cores).toHaveLength(1);
       expect(cores[0]?.sent.calls.some(({ method }) => method === "terminal.kill")).toBe(false);
     } finally { host.dispose(); }
@@ -899,8 +924,8 @@ if (process.env.MATRIX_DESKTOP_HC_REQUIRED === "1" && !binary) throw new Error(`
         if (!fact?.createdAtMs || !fact.foreground) throw new Error("waiting for exact foreground");
         return { createdAtMs: fact.createdAtMs, foreground: fact.foreground };
       }, { timeout: 10_000 });
-      expect(await host.killLocalBirth(victim!, { ...expected, createdAtMs: expected.createdAtMs + 1 })).toBe(false);
-      expect(await host.killLocalBirth(victim!, expected)).toBe(true);
+      expect(await host.endFocused(victim!, { ...expected, createdAtMs: expected.createdAtMs + 1 })).toBe(false);
+      expect(await host.endFocused(victim!, expected)).toBe(true);
       await vi.waitFor(async () => {
         const live = (await host.list()).map(({ id }) => id);
         expect(live).not.toContain(victim);

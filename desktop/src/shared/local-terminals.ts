@@ -126,8 +126,8 @@ const LocalTerminalForegroundSchema = z.strictObject({
   agent: z.string().min(1).max(32).optional(),
 });
 const LocalTerminalEndProofSchema = z.strictObject({
-  createdAtMs: LocalTerminalBirthTimeSchema,
-  foreground: LocalTerminalForegroundSchema,
+  createdAtMs: LocalTerminalBirthTimeSchema.optional(),
+  foreground: LocalTerminalForegroundSchema.optional(),
 });
 export type LocalTerminalEndProof = z.infer<typeof LocalTerminalEndProofSchema>;
 

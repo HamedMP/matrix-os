@@ -555,11 +555,16 @@ describe("Studio terminal panes", () => {
     }
   });
 
-  it.each(["zsh", "codex", "vim"])("ends the last native pane through the pinned birth, confirming only non-shell foreground (%s)", async (program) => {
+  it.each([
+    ["t91", "zsh", undefined], ["t91", "codex", 1712345678901],
+    ["ci/t91", "zsh", 1712345678902], ["ci/t91", "codex", undefined], ["ci/t91", "vim", 1712345678903],
+  ] as const)("ends the last native pane at %s, confirming only non-shell foreground (%s)", async (address, program, createdAtMs) => {
     flags.terminalLooks = true;
-    const active: Tab = { ...tab("local:t91"), id: "v1-native-final", closable: true };
+    const active: Tab = { ...tab(`local:${address}`), id: "v1-native-final", closable: true };
     const foreground = program === "codex" ? { name: program, agent: program } : { name: program };
-    const fact = { id: "t91", title: "Native release pane", terminalName: "Native release pane", createdAtMs: 1712345678901, foreground, status: null, statusAt: null, turn: 0, seenTurn: null, finished: false };
+    const fact = { id: address, title: "Native release pane", terminalName: "Native release pane", createdAtMs, foreground, status: null, statusAt: null, turn: 0, seenTurn: null, finished: false };
+    let settle!: (result: { ok: boolean }) => void;
+    const end = vi.fn(() => new Promise<{ ok: boolean }>((resolve) => { settle = resolve; }));
     const deletion = vi.fn(async () => new Response(null, { status: 204 }));
     const previousConnection = useConnection.getState();
     const fixtureApi = {
@@ -571,8 +576,8 @@ describe("Studio terminal panes", () => {
     };
     vi.mocked(invoke).mockImplementation(async (channel) => {
       if (channel === "local-terminal:watch") return { status: "ready", terminals: [fact] } as never;
-      if (channel === "local-terminal:kill") return { ok: true } as never;
-      if (channel === "local-terminal:machines") return { status: "ready", machines: [] } as never;
+      if (channel === "local-terminal:kill") return end() as never;
+      if (channel === "local-terminal:machines") return { status: "ready", machines: [{ name: "ci", target: "owner@ci", state: "connected" }] } as never;
       return { value: null } as never;
     });
     useTabs.setState({ tabs: [active], activeTabId: active.id });
@@ -588,20 +593,32 @@ describe("Studio terminal panes", () => {
         expect(vi.mocked(invoke).mock.calls.filter(([channel]) => channel === "local-terminal:kill")).toEqual([]);
         fireEvent.click(within(confirm).getByRole("button", { name: "Keep" }));
         expect(screen.getByTestId("terminal")).toBe(attachment);
+        expect(end).not.toHaveBeenCalled();
         act(() => { runStudioShortcut("tabs.close"); });
         fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "End" }));
+      } else {
+        expect(screen.queryByRole("alertdialog")).toBeNull();
       }
+      const args = { id: address, expected: { ...(createdAtMs ? { createdAtMs } : {}), foreground } };
+      expect(invoke).toHaveBeenCalledWith("local-terminal:kill", args);
+      expect(screen.getByTestId("terminal")).toBe(attachment);
+      await act(async () => { settle({ ok: false }); });
+      expect(screen.getByTestId("terminal")).toBe(attachment);
+      if (program === "zsh") act(() => { runStudioShortcut("tabs.close"); });
+      else fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "End" }));
+      expect(end).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(invoke).mock.calls.filter(([channel]) => channel === "local-terminal:kill")).toEqual([
+        ["local-terminal:kill", args], ["local-terminal:kill", args],
+      ]);
+      await act(async () => { settle({ ok: true }); });
       await waitFor(() => expect(screen.queryByTestId("terminal")).toBeNull());
       expect(screen.queryByRole("alertdialog")).toBeNull();
-      expect(vi.mocked(invoke).mock.calls.filter(([channel]) => channel === "local-terminal:kill")).toEqual([
-        ["local-terminal:kill", { id: fact.id, expected: { createdAtMs: fact.createdAtMs, foreground } }],
-      ]);
       expect(deletion).not.toHaveBeenCalled();
       expect(useConnection.getState().runtimeSlot).toBe("primary");
     } finally { view.unmount(); useConnection.setState(previousConnection); }
   });
 
-  it.each([[ORIGIN, session(2)], ["local:t1", "local:t2"]])("V1 focused Close keeps a split sibling mounted without ending either terminal (%s)", (origin, secondary) => {
+  it.each([[ORIGIN, session(2)], ["local:t1", "local:t2"], ["local:ci/t1", "local:ci/t2"]])("V1 focused Close keeps a split sibling mounted without ending either terminal (%s)", (origin, secondary) => {
     flags.terminalLooks = true;
     const active: Tab = { ...tab(origin), id: "v1-focused-split", closable: true };
     const deletion = vi.fn(async () => new Response(null, { status: 204 }));

@@ -91,7 +91,7 @@ export function registerLocalTerminalIpc(
           const sender = requestingWindow(event);
           if (!sender) return { ok: false };
           const startedIn = lifetime(sender);
-          return { ok: await host.killLocalBirth(id, expected, () =>
+          return { ok: await host.endFocused(id, expected, () =>
             windows.get(sender) === startedIn && !sender.isDestroyed?.()) };
         }
         await host.kill(id);

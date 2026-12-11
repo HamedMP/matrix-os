@@ -732,8 +732,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                       space: spaceName && view?.computer ? { label: spaceName, machine: view.computer.name, color: defaultSpaceColor(spaceName) } : undefined,
                       onOpenFolder: terminalFolderAction(terminal),
                       program: pane?.program, agent: pane?.agent, status: pane?.status, activity: pane?.activity, kind: pane?.kind,
-                      nativeEnd: native && !native.finished && native.createdAtMs && native.foreground
-                        ? { createdAtMs: native.createdAtMs, foreground: native.foreground } : undefined,
+                      nativeEnd: native ? { createdAtMs: native.createdAtMs, foreground: native.foreground ?? undefined } : undefined,
                       stale: presenceStale(pane), explain: pane?.explain, children: pane?.children,
                     };
                   }}
