@@ -20,7 +20,7 @@ function toSession(fact: LocalTerminalFact): TreeSession {
 
 function nativeAssignedTerminalName(fact?: LocalTerminalFact): string | undefined {
   const name = terminalDisplayLabel(fact?.terminalName);
-  return name && !/^home(?:-\d+)?$/i.test(name) ? name : undefined;
+  return fact?.terminalNameSource === "user" || (name && !/^home(?:-\d+)?$/i.test(name)) ? name : undefined;
 }
 
 function nativeTerminalTabName(fact?: LocalTerminalFact): string | undefined {

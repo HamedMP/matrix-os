@@ -401,6 +401,14 @@ it("keeps native Herdr names and folder names through the mounted V1 facts path"
     expect(scopes().queryByRole("button", { name: /^home$/i })).toBeNull();
     expect(terminalTab("Worker")).toHaveAttribute("title", "t7");
     expect(terminalTab("billing")).toHaveAttribute("title", "t8");
+
+    for (const name of ["Home", "Home-4"]) {
+      core.emit("data", Buffer.from(`${JSON.stringify({ method: "event", params: {
+        type: "labels", terminal: "t8", data: { labels: { "matrix.title": name, "matrix.title.source": "user" } },
+      } })}\n`));
+      await waitFor(() => expect(terminalTab(name)).toHaveAttribute("title", "t8"));
+    }
+    expect(scopes().queryByRole("button", { name: "billing", exact: true })).toBeNull();
   } finally { events.stop(); }
 });
 

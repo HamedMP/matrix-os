@@ -163,7 +163,8 @@ function factFrom(id: string, tracked: Tracked): LocalTerminalFact {
   const agent = labelled && AGENTS.has(labelled) ? labelled as LocalTerminalFact["agent"] : tracked.app && Object.hasOwn(AGENT_APPS, tracked.app) ? AGENT_APPS[tracked.app] : undefined;
   const { space, tab } = herdrTerminalLocationFromLabels(tracked.labels);
   const herdrTabLabel = tab ? null : herdrTerminalTabDisplayLabel(tracked.labels);
-  const named = tracked.labels[TERMINAL_TITLE_SOURCE_LABEL] === "folder" ? undefined : safeName(tracked.labels[TERMINAL_TITLE_LABEL]);
+  const titleSource = tracked.labels[TERMINAL_TITLE_SOURCE_LABEL];
+  const named = titleSource === "folder" ? undefined : safeName(tracked.labels[TERMINAL_TITLE_LABEL]);
   const terminalName = named ?? safeName(tracked.name);
   return {
     id,
@@ -171,6 +172,7 @@ function factFrom(id: string, tracked: Tracked): LocalTerminalFact {
     ...(tracked.launch && { launch: tracked.launch }),
     title: safeTerminalTitle(tracked.labels[TERMINAL_TITLE_LABEL], tracked.title, tracked.name),
     ...(terminalName ? { terminalName } : {}),
+    ...(named && titleSource === "user" ? { terminalNameSource: "user" } : {}),
     ...(space ? { space } : {}),
     ...(tab ? { tab } : {}),
     ...(herdrTabLabel ? { herdrTabLabel } : {}),
