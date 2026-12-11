@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
 import React, { useSyncExternalStore } from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { MatrixClientError } from "@matrix-os/client";
 import type { StudioSpace, StudioSpaceUpdateInput } from "@matrix-os/contracts/studio";
-import { createStudioSpacesController, type StudioSpacesSdk } from "@matrix-os/ui/studio";
+import {
+  createStudioSpacePageInlineActions, createStudioSpacesController, studioScopeToken, StudioScopePageContext,
+  StudioSpacePageSurface, type StudioSpacesSdk,
+} from "@matrix-os/ui/studio";
 import { StudioSpaceSettingsControls } from "../../packages/ui/src/studio/shell/StudioSpaceSettingsControls";
 
 afterEach(cleanup);
@@ -46,4 +50,46 @@ it("commits revision-scoped rename and pin and keeps Delete behind confirmation"
   fireEvent.click(screen.getByRole("button", { name: "Confirm delete space" }));
   await screen.findByText("Removed");
   expect(remove).toHaveBeenCalledExactlyOnceWith({ id, baseRevision: 3 }, expect.anything());
+});
+
+it("keeps a focused rename draft across Space revisions and a write conflict", async () => {
+  const id = "4844a161-accc-4fb9-86fd-cc1029af3d9d";
+  let space: StudioSpace = {
+    id, revision: 1, name: "Release queue", color: null, placement: { kind: "all" }, pinned: false, linkedProject: null,
+    source: { kind: "created" }, updatedAt: new Date().toISOString(),
+  };
+  const update = vi.fn(async () => { throw new MatrixClientError("conflict"); });
+  const client = { list: async () => ({ spaces: [space] }), update } as unknown as StudioSpacesSdk;
+  const controller = createStudioSpacesController();
+  controller.bind("owner", client);
+  await controller.refresh();
+  const createActionsForSpace = createStudioSpacePageInlineActions({
+    controller, authorityKey: "owner-session", folderAction: () => undefined, onCreated: vi.fn(),
+  });
+  function Page() {
+    const { spaces } = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+    return <StudioScopePageContext.Provider value={{
+      sources: { computers: [], now: 0, ownerSpaces: { spaces, computers: {} } },
+      onOpen: vi.fn(), createActionsForSpace, ownerSpacesController: controller,
+    }}>
+      <StudioSpacePageSurface tabRef={{ kind: "builtin", computerId: "local", path: "__space__", params: { space: studioScopeToken(`user:${id}`) } }} />
+    </StudioScopePageContext.Provider>;
+  }
+  render(<Page />);
+  fireEvent.click(screen.getByRole("button", { name: "Rename space" }));
+  const input = screen.getByRole("textbox", { name: "Space name" });
+  fireEvent.change(input, { target: { value: "Release review" } });
+  space = { ...space, revision: 2, pinned: true };
+  await act(() => controller.refresh());
+  expect(screen.getByRole("textbox", { name: "Space name" })).toBe(input);
+  expect(input).toHaveValue("Release review");
+  expect(input).toHaveFocus();
+  fireEvent.submit(input.closest("form")!);
+  await screen.findByRole("alert");
+  expect(input).toHaveValue("Release review");
+  expect(input).toHaveFocus();
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(screen.getByRole("button", { name: "Rename space" })).toHaveFocus();
+  expect(screen.queryByRole("textbox", { name: "Space name" })).toBeNull();
+  expect(update).toHaveBeenCalledOnce();
 });

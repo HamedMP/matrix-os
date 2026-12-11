@@ -62,6 +62,8 @@ export function StudioSpacePage({ model, settingsControls, onOpenFolder, onShare
   const [editor, setEditor] = useState<{ kind: SpacePageCreateKind; action: SpacePageCreateAction } | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const escape = useRef(false);
+  const editorRetired = editor && editor.action.bindingKey !== createActions?.[editor.kind]?.bindingKey;
+  if (editorRetired) setEditor(null);
   if (!model) {
     return (
       <div className="st-scope-page">
@@ -72,7 +74,7 @@ export function StudioSpacePage({ model, settingsControls, onOpenFolder, onShare
   }
   const project = model.linkedProject;
   const folder = project?.folder;
-  const activeEditor = editor?.action;
+  const activeEditor = editorRetired ? undefined : editor?.action;
   const openInline = (kind: SpacePageCreateKind, event: MouseEvent<HTMLButtonElement>) => {
     const action = createActions?.[kind];
     if (!action) return;
@@ -99,7 +101,7 @@ export function StudioSpacePage({ model, settingsControls, onOpenFolder, onShare
           <ScopeCard title="Items" count={model.facts.items} aside="Then by: status">
             {activeEditor ? (
               <div onKeyDownCapture={(event) => { if (event.key === "Escape") escape.current = true; }}>
-                <SidebarInlineCreate key={editor?.kind}
+                <SidebarInlineCreate key={activeEditor.bindingKey}
                   place={activeEditor.place} modes={[activeEditor.mode]} initialMode={activeEditor.mode.id} computerLabel={activeEditor.computerLabel}
                   onClose={() => {
                     if (escape.current) trigger.current?.focus();
