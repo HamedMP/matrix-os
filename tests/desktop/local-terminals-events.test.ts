@@ -57,7 +57,7 @@ describe("local terminal events", () => {
     ]);
     await vi.advanceTimersByTimeAsync(100);
     expect(h.latest()).toEqual([
-      { id: "t1", title: "Review", status: "done", statusAt: 2_000, turn: 3, seenTurn: 3, finished: false, agent: "claude", folder: "/Users/me" },
+      { id: "t1", title: "Review", terminalName: "Review", status: "done", statusAt: 2_000, turn: 3, seenTurn: 3, finished: false, agent: "claude", folder: "/Users/me" },
       { id: "t2", title: "helper", status: "working", statusAt: 3_000, turn: 0, seenTurn: null, finished: false, parent: "t1", folder: "/Users/me" },
       { id: "t3", title: "zsh", status: null, statusAt: 4_000, turn: 0, seenTurn: null, finished: true, finishedSeen: false, agent: "codex", folder: "/Users/me" },
     ]);
@@ -84,6 +84,44 @@ describe("local terminal events", () => {
     h.cores[0]!.event("foreground", "t1", { name: "node\u001b", cwd: "/Users/me/projects/app" });
     await vi.advanceTimersByTimeAsync(100);
     expect(h.latest()[0]).toMatchObject({ program: "node", folder: "…/projects/app" });
+  });
+
+  it("keeps native tab location, explicit terminal name and agent session title separate from OSC titles", async () => {
+    const h = harness();
+    h.events.start();
+    const core = h.cores[0]!;
+    core.hello();
+    core.snapshot([
+      terminal("t1", { title: "me@local:~", labels: { "matrix.title": "folder-2", "matrix.title.source": "folder" } }),
+      terminal("vps/t1", { title: "me@vps:~", name: "review", labels: { "herdr.space": "work", "herdr.tab": "work-tab", where: "Work / Terminal A" },
+        status: { state: "working", app: "claude-code", title: "Agent session" },
+        foreground: { name: "node", argv: ["node", "/tools/claude"] } }),
+    ]);
+    await vi.advanceTimersByTimeAsync(100);
+    const native = h.latest().find((fact) => fact.id === "t1");
+    const remote = () => h.latest().find((fact) => fact.id === "vps/t1");
+    expect(native).not.toHaveProperty("terminalName");
+    expect(native).not.toHaveProperty("tab");
+    expect(native).not.toHaveProperty("space");
+    expect(native).not.toHaveProperty("agentSessionTitle");
+    expect(remote()).toMatchObject({ terminalName: "review", space: { id: "work", name: "Work" },
+      tab: { id: "work-tab", name: "Terminal A" }, agentSessionTitle: "Agent session", foreground: { name: "node", agent: "claude" } });
+    expect(remote()?.foreground).not.toHaveProperty("argv");
+
+    core.event("title", "vps/t1", { title: "next@vps:/somewhere" });
+    core.event("labels", "vps/t1", { labels: { "matrix.title": "Renamed", "matrix.title.source": "user",
+      "herdr.space": "work", "herdr.tab": "work-tab", where: "Work / Renamed tab" } });
+    core.event("foreground", "vps/t1", { name: "bash" });
+    core.event("status", "vps/t1", { status: { state: "idle", app: "unknown", title: "Other prompt" } });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(remote()).toMatchObject({ terminalName: "Renamed", tab: { id: "work-tab", name: "Renamed tab" }, foreground: { name: "bash" } });
+    expect(remote()?.foreground).not.toHaveProperty("agent");
+    expect(remote()).not.toHaveProperty("agentSessionTitle");
+
+    core.event("lost", "vps/t1", {});
+    await vi.advanceTimersByTimeAsync(100);
+    expect(remote()).not.toHaveProperty("foreground");
+    expect(remote()?.tab?.id).toBe("work-tab");
   });
 
   it("reports the exact current local folder without applying this computer's home to SSH terminals", async () => {
