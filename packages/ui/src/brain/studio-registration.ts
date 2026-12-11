@@ -1,5 +1,5 @@
 import { Brain, NotebookPen } from "lucide-react";
-import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
+import { STUDIO_LOCAL_COMPUTER_ID, type StudioTabRef } from "@matrix-os/contracts/studio";
 import { registerRailItem, registerSidebarPane, registerStudioCommand } from "../studio/registry/registries.js";
 import type { StudioHost } from "../studio/registry/studio-host.js";
 import { registerSettingsPage, settingsPages, type SettingsPage } from "../settings/registry.js";
@@ -9,6 +9,14 @@ import { BRAIN_CAPTURE_SHORTCUT } from "./capture-request.js";
 /** Brain's own flag; the Studio host hides every entry whose flag resolves off (R7). */
 export const BRAIN_STUDIO_FLAG = "studio_v2_brain";
 export const BRAIN_BUILTIN_PATH = "__brain__";
+
+export function brainAskTabRef(computerId: string): StudioTabRef {
+  return { kind: "builtin", computerId, path: BRAIN_BUILTIN_PATH, params: { view: "ask" } };
+}
+
+export function isBrainAskTab(ref: StudioTabRef | null | undefined): boolean {
+  return ref?.kind === "builtin" && ref.path === BRAIN_BUILTIN_PATH && ref.params?.view === "ask";
+}
 
 export interface BrainStudioOptions {
   /** The computer whose `~/brain` opens; the local computer until the host passes the active one. */

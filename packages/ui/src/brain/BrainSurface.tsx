@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { formatShortcut } from "../studio/primitives/primitive-model.js";
 import { useRegistry } from "../studio/registry/create-registry.js";
@@ -26,6 +26,7 @@ import { PrivacyView } from "./PrivacyView.js";
 import { PausedBanner, PauseButton } from "./PauseControl.js";
 import { useBrainPause } from "./brain-pause.js";
 import { HerOnboarding } from "../brain-onboarding/HerOnboarding.js";
+import { useHerCompletionHost } from "../brain-onboarding/HerCompletionOverlayHost.js";
 import { useHerAvailable } from "./use-her-available.js";
 import { newNoteName, useWikiLinks } from "./use-wiki-links.js";
 import "./brain.css";
@@ -41,6 +42,8 @@ export interface BrainSurfaceProps {
   onOpenApp?: (slug: string, title: string) => void;
   /** Opens the capture overlay once whenever this key changes to a new non-null value (Studio `brain.capture`). */
   openCaptureKey?: string | null;
+  /** Open the Ask view when a host routes here from Her’s completion. */
+  startInAsk?: boolean;
   /** Provided by the Studio tab host. Only its active tab supplies the rail pane. */
   studioActive?: boolean;
   /** The host has enabled the Chat Memory surface. */
@@ -242,15 +245,29 @@ function BrainToasts({ store, state, children }: { store: BrainStore; state: Bra
   );
 }
 
-export function BrainSurfaceView({ store, computerName, captureStorage, openCaptureKey, onOpenApp, studioActive, memoryAvailable }: Omit<BrainSurfaceProps, "client"> & { store: BrainStore }) {
+export function BrainSurfaceView({ store, computerName, captureStorage, openCaptureKey, startInAsk, onOpenApp, studioActive, memoryAvailable }: Omit<BrainSurfaceProps, "client"> & { store: BrainStore }) {
   const state = useBrainState(store, (current) => current);
   const pause = useBrainPause(store.pause);
   const nowMs = useClock();
   const capture = useBrainCapture(store.client, state.connection, () => store.markChanged(), captureStorage);
   const [creating, setCreating] = useState(false);
-  const [meeting, setMeeting] = useState(false);
+  const ownerScope = useHerCompletionHost()?.scope;
+  const [meeting, setMeeting] = useState<{ store: BrainStore; ownerScope: object | undefined } | null>(null);
+  const currentMeeting = meeting?.store === store && meeting.ownerScope === ownerScope ? meeting : null;
   const her = useHerAvailable(store.client);
-  const onMeet = her.available ? () => setMeeting(true) : undefined;
+  const onMeet = her.available ? () => setMeeting({ store, ownerScope }) : undefined;
+  const mountedMeeting = useRef<typeof meeting>(null);
+  useLayoutEffect(() => {
+    mountedMeeting.current = currentMeeting;
+    return () => { mountedMeeting.current = null; };
+  }, [currentMeeting]);
+  const closeMeeting = () => {
+    if (!currentMeeting || mountedMeeting.current !== currentMeeting) return false;
+    mountedMeeting.current = null;
+    setMeeting((current) => current === currentMeeting ? null : current);
+    return true;
+  };
+  useEffect(() => { if (startInAsk) store.showAsk(); }, [startInAsk, store]);
   const name = state.status?.computerName || computerName;
   const className = rootClass(studioActive);
   const sidebarTarget = useBrainStudioSidebar(studioActive === true);
@@ -325,10 +342,14 @@ export function BrainSurfaceView({ store, computerName, captureStorage, openCapt
           onSubmit={(input) => void capture.controller.submit(input)}
           onAsk={(question) => store.showAsk(question)} />
       )}
-      {meeting && store.client.onboarding && (
+      {currentMeeting && store.client.onboarding && (
         <HerOnboarding client={store.client.onboarding}
-          onClose={() => { setMeeting(false); store.markChanged(); void store.refreshStatus().then(() => store.loadFolder("")); }}
-          onAsk={() => { setMeeting(false); store.showAsk(); }} />
+          onClose={() => {
+            if (!closeMeeting()) return;
+            store.markChanged();
+            void store.refreshStatus().then(() => store.loadFolder(""));
+          }}
+          onAsk={() => { if (closeMeeting()) store.showAsk(); }} />
       )}
       <BrainToasts store={store} state={state}>
         <CaptureToastView controller={capture.controller} state={capture.state} />

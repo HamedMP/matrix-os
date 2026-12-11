@@ -12,12 +12,12 @@ function openApp(slug: string, title: string): void {
 }
 
 /** `__brain__` in Web Studio, Desktop and Canvas. */
-export default function ShellBrain({ active }: { active?: boolean }) {
+export default function ShellBrain({ active, startInAsk }: { active?: boolean; startInAsk?: boolean }) {
   const client = useMemo(() => createShellBrainClient(), []);
   const captureKey = useBrainCaptureRequest();
   const isFlagOn = useShellFlagLookup();
   return (
-    <BrainSurface client={client} computerName="this computer" onOpenApp={openApp} openCaptureKey={captureKey}
+    <BrainSurface client={client} computerName="this computer" onOpenApp={openApp} openCaptureKey={captureKey} startInAsk={startInAsk}
       studioActive={active} memoryAvailable={active !== undefined && isFlagOn("studio_v2_chat")} />
   );
 }

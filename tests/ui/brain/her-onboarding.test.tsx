@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { BrainEntity, BrainOnboardingState, BrainSuggestion } from "@matrix-os/contracts/brain";
 import { HerOnboarding } from "../../../packages/ui/src/brain-onboarding/HerOnboarding";
 import { OnboardingRequestError, type OnboardingClient } from "../../../packages/ui/src/brain-onboarding/onboarding-client";
+import { HerCompletionOverlayHost } from "../../../packages/ui/src/brain-onboarding/HerCompletionOverlayHost";
 
 void React;
 const at = "2026-12-08T03:00:00.000Z";
@@ -55,6 +56,172 @@ function fakeClient(options: { notedBy?: BrainOnboardingState["notedBy"]; voiceB
   };
   return client;
 }
+
+describe("Her completion in the signed-in view host", () => {
+  beforeAll(() => {
+    HTMLDialogElement.prototype.showModal ??= function () { this.open = true; };
+    HTMLDialogElement.prototype.close ??= function () { this.open = false; };
+  });
+  afterEach(cleanup);
+
+  it("keeps Done above the view switch and calls the originating Desktop action only on Start", async () => {
+    const client = fakeClient();
+    await client.complete("s", 1);
+    const start = vi.fn(() => true);
+    const onClose = vi.fn();
+    const onAsk = vi.fn();
+    const replacement = vi.fn(() => true);
+    const host = (studio: boolean) => <HerCompletionOverlayHost ownerSessionKey="account-a:session-1:build" showDesktop={studio ? start : replacement}>
+      {studio ? <HerOnboarding client={client} onClose={onClose} onAsk={onAsk} /> : <main>Desktop view</main>}
+    </HerCompletionOverlayHost>;
+    const view = render(host(true));
+    const overlay = await screen.findByRole("dialog", { name: "Brain setup finished" });
+    expect(overlay.closest(".ph-no-capture") ?? overlay.querySelector(".ph-no-capture")).not.toBeNull();
+    expect(start).not.toHaveBeenCalled();
+    view.rerender(host(false));
+    expect(screen.getByText("Desktop view")).toBeInTheDocument();
+    fireEvent.click(within(overlay).getByRole("button", { name: "Start using Matrix" }));
+    expect(start).toHaveBeenCalledOnce();
+    expect(replacement).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onAsk).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "Brain setup finished" })).toBeNull();
+  });
+
+
+  it("opens visible Brain Ask across the view switch after the original Brain has unmounted", async () => {
+    const client = fakeClient();
+    await client.complete("s", 1);
+    const oldStore = vi.fn();
+    const fromCurrentProps = vi.fn(() => false);
+    const showDesktop = vi.fn(() => true);
+    const opened = vi.fn();
+    function Host({ leftStudio }: { leftStudio: boolean }) {
+      const [showAsk, setShowAsk] = React.useState(false);
+      const showBrainAsk = () => { opened(); setShowAsk(true); return true; };
+      return <HerCompletionOverlayHost ownerSessionKey="account-a:session-1:build" showDesktop={showDesktop}
+        showBrainAsk={leftStudio ? fromCurrentProps : showBrainAsk}>
+        {showAsk ? <main><h1>Ask your brain</h1></main> : leftStudio ? <main>Desktop view</main> : <main>
+          <span>Brain origin</span><HerOnboarding client={client} onClose={vi.fn()} onAsk={oldStore} />
+        </main>}
+      </HerCompletionOverlayHost>;
+    }
+    const view = render(<Host leftStudio={false} />);
+    const overlay = await screen.findByRole("dialog", { name: "Brain setup finished" });
+    view.rerender(<Host leftStudio />);
+    expect(screen.queryByText("Brain origin")).toBeNull();
+    expect(screen.getByText("Desktop view")).toBeInTheDocument();
+    fireEvent.click(within(overlay).getByRole("button", { name: "Ask your brain" }));
+    expect(await screen.findByRole("heading", { name: "Ask your brain" })).toBeVisible();
+    expect(screen.queryByRole("dialog", { name: "Brain setup finished" })).toBeNull();
+    expect(opened).toHaveBeenCalledOnce();
+    expect(fromCurrentProps).not.toHaveBeenCalled();
+    expect(showDesktop).not.toHaveBeenCalled();
+    expect(oldStore).not.toHaveBeenCalled();
+  });
+
+  it("cannot publish a delayed previous owner's summary to a new host, even after switching back", async () => {
+    const client = fakeClient();
+    await client.complete("s", 1);
+    const summary = await client.summary();
+    const deferred = Promise.withResolvers<Awaited<ReturnType<OnboardingClient["summary"]>>>();
+    const read = vi.spyOn(client, "summary").mockReturnValue(deferred.promise);
+    const first = vi.fn(() => true);
+    const next = vi.fn(() => true);
+    const onClose = vi.fn();
+    const host = (ownerSessionKey: string, showDesktop: () => boolean) => <HerCompletionOverlayHost ownerSessionKey={ownerSessionKey} showDesktop={showDesktop}>
+      <HerOnboarding client={client} onClose={onClose} onAsk={vi.fn()} />
+    </HerCompletionOverlayHost>;
+    const view = render(host("account-a:session-1:build", first));
+    await waitFor(() => expect(read).toHaveBeenCalledOnce());
+    view.rerender(host("account-b:session-2:primary", next));
+    view.rerender(host("account-a:session-1:build", next));
+    await act(async () => deferred.resolve(summary));
+    expect(screen.queryByRole("dialog", { name: "Brain setup finished" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Start using Matrix" })).toBeNull();
+    expect(first).not.toHaveBeenCalled();
+    expect(next).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+
+  it("keeps the empty preview open when completion fails and switches only after retry is saved", async () => {
+    const client = fakeClient();
+    const session = await client.advance("s", 1, "suggestions");
+    const completion = vi.mocked(client.complete);
+    completion.mockRejectedValueOnce(new OnboardingRequestError(503, "unavailable"));
+    const showDesktop = vi.fn(() => true);
+    const onClose = vi.fn();
+    render(<HerCompletionOverlayHost ownerSessionKey="account-a:session-1:build" showDesktop={showDesktop}>
+      <HerOnboarding client={client} onClose={onClose} onAsk={vi.fn()} />
+    </HerCompletionOverlayHost>);
+    const continueButton = await screen.findByRole("button", { name: "Continue" });
+    await waitFor(() => expect(continueButton).toBeEnabled());
+    fireEvent.click(continueButton);
+    const start = await screen.findByRole("button", { name: "Start using Matrix" });
+    await act(async () => { fireEvent.click(start); });
+    expect(completion).toHaveBeenCalledExactlyOnceWith(session.id, session.revision);
+    expect(start).toBeVisible();
+    expect(showDesktop).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(start); });
+    expect(completion).toHaveBeenCalledTimes(2);
+    expect(showDesktop).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("dismisses Done through Ask or Escape without switching views", async () => {
+    const client = fakeClient();
+    await client.complete("s", 1);
+    const showDesktop = vi.fn(() => true);
+    const onClose = vi.fn();
+    const onAsk = vi.fn();
+    const host = (key: string) => <HerCompletionOverlayHost ownerSessionKey={key} showDesktop={showDesktop}>
+      <HerOnboarding key={key} client={client} onClose={onClose} onAsk={onAsk} />
+    </HerCompletionOverlayHost>;
+    const view = render(host("account-a:session-1:build"));
+    fireEvent.click(await screen.findByRole("button", { name: "Ask your brain" }));
+    expect(onAsk).toHaveBeenCalledOnce();
+    expect(onClose).not.toHaveBeenCalled();
+    view.rerender(host("account-a:session-1:primary"));
+    const dialog = await screen.findByRole("dialog", { name: "Brain setup finished" });
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(showDesktop).not.toHaveBeenCalled();
+  });
+
+
+  it("retries a saved notes-only summary without repeating completion", async () => {
+    const client = fakeClient();
+    await client.complete("s", 1);
+    const summary = { apps: [], notes: 2, noted: 1, people: 1 };
+    vi.spyOn(client, "summary").mockRejectedValueOnce(new Error("unavailable")).mockResolvedValue(summary);
+    const showDesktop = vi.fn(() => true);
+    render(<HerCompletionOverlayHost ownerSessionKey="account-a:session-1:build" showDesktop={showDesktop}>
+      <HerOnboarding client={client} onClose={vi.fn()} onAsk={vi.fn()} />
+    </HerCompletionOverlayHost>);
+    expect(await screen.findByText("Couldn't load your setup summary.")).toBeVisible();
+    expect(showDesktop).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Brain: 2 notes, 1 person, 1 thing noted")).toBeVisible();
+    expect(client.complete).toHaveBeenCalledOnce();
+    expect(showDesktop).not.toHaveBeenCalled();
+  });
+
+  it("closes normally when the captured host refuses the Desktop transition", async () => {
+    const client = fakeClient();
+    await client.complete("s", 1);
+    const refused = vi.fn(() => false);
+    const onClose = vi.fn();
+    render(<HerCompletionOverlayHost ownerSessionKey="account-a:session-1:build" showDesktop={refused}>
+      <HerOnboarding client={client} onClose={onClose} onAsk={vi.fn()} />
+    </HerCompletionOverlayHost>);
+    fireEvent.click(await screen.findByRole("button", { name: "Start using Matrix" }));
+    expect(refused).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog", { name: "Brain setup finished" })).toBeNull();
+  });
+});
 
 describe("Her onboarding (typed path)", () => {
   afterEach(cleanup);

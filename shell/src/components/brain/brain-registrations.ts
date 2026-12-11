@@ -5,12 +5,12 @@
 import { createElement } from "react";
 import { Brain } from "lucide-react";
 import { registerTabSurface, type StudioHost, type TabSurfaceProps } from "@matrix-os/ui/studio";
-import { BRAIN_BUILTIN_PATH, BRAIN_STUDIO_FLAG, registerBrainSettingsPage, registerBrainStudio as registerBrainEntries } from "@matrix-os/ui/brain-studio";
+import { BRAIN_BUILTIN_PATH, BRAIN_STUDIO_FLAG, isBrainAskTab, registerBrainSettingsPage, registerBrainStudio as registerBrainEntries } from "@matrix-os/ui/brain-studio";
 import { LazyShellBrain } from "./LazyShellBrain";
 
 /** The tab surface takes TabSurfaceProps itself, so the registration doesn't depend on next/dynamic's prop typing. */
-function BrainTabSurface({ active }: TabSurfaceProps) {
-  return createElement(LazyShellBrain, { active });
+function BrainTabSurface({ active, tabRef }: TabSurfaceProps) {
+  return createElement(LazyShellBrain, { active, startInAsk: isBrainAskTab(tabRef) });
 }
 
 export function registerBrainStudio(host: StudioHost): () => void {

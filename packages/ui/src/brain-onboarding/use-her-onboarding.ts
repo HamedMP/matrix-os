@@ -1,12 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BrainOnboardingStateSchema, brainErrorCopy, type BrainNotedChip, type BrainOnboardingState, type BrainOnboardingSummary } from "@matrix-os/contracts/brain";
 import { OnboardingRequestError, type OnboardingClient } from "./onboarding-client.js";
+
+type CompletionPhase = { kind: "summary"; failed: boolean } | { kind: "done"; summary: BrainOnboardingSummary };
 
 export type HerPhase =
   | { kind: "loading" }
   | { kind: "error"; message: string }
   | { kind: "session"; session: BrainOnboardingState }
-  | { kind: "done"; summary: BrainOnboardingSummary };
+  | CompletionPhase;
+
+async function readSummary(client: OnboardingClient): Promise<CompletionPhase> {
+  try {
+    return { kind: "done", summary: await client.summary() };
+  } catch (failure: unknown) {
+    console.warn("[brain] onboarding summary unavailable:", failure instanceof Error ? failure.name : typeof failure);
+    return { kind: "summary", failed: true };
+  }
+}
 
 /**
  * Her onboarding state: resumes the active session at its stage (O-8), applies every write with the
@@ -17,6 +28,11 @@ export function useHerOnboarding(client: OnboardingClient) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const sessionRef = useRef<BrainOnboardingState | null>(null);
+  const lifetime = useRef<object | null>(null);
+  useLayoutEffect(() => {
+    lifetime.current = {};
+    return () => { lifetime.current = null; };
+  }, [client]);
 
   const adopt = useCallback((session: BrainOnboardingState) => {
     sessionRef.current = session;
@@ -37,7 +53,25 @@ export function useHerOnboarding(client: OnboardingClient) {
 
   useEffect(() => {
     let cancelled = false;
-    client.start().then((session) => { if (!cancelled) adopt(session); }).catch((error: unknown) => {
+    sessionRef.current = null;
+    setNotice(null);
+    setBusy(false);
+    setPhase({ kind: "loading" });
+    const resume = async () => {
+      const saved = await client.get();
+      if (cancelled) return;
+      if (saved?.stage === "done") {
+        const completion = await readSummary(client);
+        if (!cancelled) {
+          sessionRef.current = completion.kind === "done" ? null : saved;
+          setPhase(completion);
+        }
+        return;
+      }
+      const session = saved ?? await client.start();
+      if (!cancelled) adopt(session);
+    };
+    void resume().catch((error: unknown) => {
       if (!cancelled) setPhase({ kind: "error", message: brainErrorCopy(error instanceof OnboardingRequestError ? error.code : undefined) });
     });
     return () => { cancelled = true; };
@@ -45,16 +79,17 @@ export function useHerOnboarding(client: OnboardingClient) {
 
   const run = useCallback(async (action: (session: BrainOnboardingState) => Promise<BrainOnboardingState | void>) => {
     const session = sessionRef.current;
-    if (!session || busy) return;
+    const scope = lifetime.current;
+    if (!session || busy || !scope) return;
     setBusy(true);
     setNotice(null);
     try {
       const next = await action(session);
-      if (next) adopt(next);
+      if (next && lifetime.current === scope) adopt(next);
     } catch (error: unknown) {
-      fail(error);
+      if (lifetime.current === scope) fail(error);
     } finally {
-      setBusy(false);
+      if (lifetime.current === scope) setBusy(false);
     }
   }, [adopt, busy, fail]);
 
@@ -77,10 +112,21 @@ export function useHerOnboarding(client: OnboardingClient) {
         console.debug("[brain] onboarding refresh failed:", error instanceof Error ? error.name : typeof error);
       }
     },
-    finish: () => run(async (s) => {
-      await client.complete(s.id, s.revision);
-      sessionRef.current = null;
-      setPhase({ kind: "done", summary: await client.summary() });
-    }),
+    finish: async () => {
+      const scope = lifetime.current;
+      let completedWithSummary = false;
+      await run(async (s) => {
+        const completed = s.stage === "done" ? s : await client.complete(s.id, s.revision);
+        if (lifetime.current !== scope) return;
+        sessionRef.current = completed;
+        setPhase({ kind: "summary", failed: false });
+        const completion = await readSummary(client);
+        if (lifetime.current !== scope) return;
+        completedWithSummary = completion.kind === "done";
+        if (completedWithSummary) sessionRef.current = null;
+        setPhase(completion);
+      });
+      return completedWithSummary;
+    },
   };
 }

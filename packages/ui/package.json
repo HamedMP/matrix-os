@@ -118,6 +118,7 @@
     "./settings": "./src/settings/index.ts",
     "./ai-accounts": "./src/ai-accounts/index.ts",
     "./settings.css": "./src/settings/settings.css",
+    "./brain-onboarding": "./src/brain-onboarding/index.ts",
     "./brain-studio": "./src/brain/studio-registration.ts",
     "./owned-computers": "./src/owned-computers/index.ts"
   },
