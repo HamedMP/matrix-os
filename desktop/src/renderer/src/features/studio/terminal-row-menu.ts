@@ -44,10 +44,11 @@ function openRow(ctx: RowMenuContext): string | null {
 }
 
 /** L10.2 "Open to the side": beside the focused pane of the active Studio terminal tab, else in a tab of its own. */
-function openBeside(ctx: RowMenuContext): void {
+export function openStudioTerminalBeside(sessionName: string): boolean {
   const active = activeStudioTab();
-  if (active?.kind === "terminal" && active.sessionName) useStudioPaneTrees.getState().requestBeside(active.id, ctx.id);
-  else openRow(ctx);
+  if (active?.kind !== "terminal" || !active.sessionName) return false;
+  useStudioPaneTrees.getState().requestBeside(active.id, sessionName);
+  return true;
 }
 
 /**
@@ -56,7 +57,7 @@ function openBeside(ctx: RowMenuContext): void {
 export function registerTerminalRowMenu(): void {
   if (sidebarRowMenus.get("session.open")) return;
   registerSidebarRowMenu({ id: "session.open", rowKinds: ["session"], group: "open", order: 10, label: "Open in new tab", icon: PanelTopOpen, run: (ctx) => { openRow(ctx); } });
-  registerSidebarRowMenu({ id: "session.open-side", rowKinds: ["session"], group: "open", order: 20, label: "Open to the side", icon: Columns2, when: (ctx) => Boolean(sessionOf(ctx)), run: (ctx) => { openBeside(ctx); } });
+  registerSidebarRowMenu({ id: "session.open-side", rowKinds: ["session"], group: "open", order: 20, label: "Open to the side", icon: Columns2, when: (ctx) => Boolean(sessionOf(ctx)), run: (ctx) => { if (!openStudioTerminalBeside(ctx.id)) openRow(ctx); } });
   registerSidebarRowMenu({ id: "session.rename", rowKinds: ["session"], group: "open", order: 30, label: "Rename", icon: Pencil, when: (ctx) => Boolean(sessionOf(ctx)),
     // Hamed 2026-12-10: the sidebar row itself becomes the name field (Enter saves, Escape cancels).
     run: (ctx) => { requestSidebarRename(ctx.id); } });

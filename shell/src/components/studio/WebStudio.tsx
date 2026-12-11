@@ -13,7 +13,7 @@ import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingW
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, sidebarTerminalKey, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, surfaceProjectFor, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  activeTabBranch, isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, useStudioChordKeys, useTerminalNavigationKeys, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
+  activeTabBranch, isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, splitStudioFocusedPane, studioShortcut, useStudioChordKeys, useTerminalNavigationKeys, StudioPalette, STUDIO_KIND_ICONS, studioPaletteActions, studioPaletteInventory, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
   ComputerIdentityEditor, useComputerIdentitySync, type ComputerIdentityClient,
   masterChatTabViews, withoutMasterChats,
   useSidebarCollapsed,
@@ -21,7 +21,7 @@ import {
   useSidebarThenBy, terminalFolderNow, withEventFolders, type InlineCreateModeId, type InlineCreatePlace,
   buildInboxModel, openStudioInbox, STUDIO_INBOX_PATH, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
   useStudioAttention, type AttentionNotify, type AttentionSdkClient,
-  openFolderPage, sidebarSelectedFolderKey, studioScopeOpener, StudioScopePageContext, type StudioScopePageHost,
+  openFolderPage, scopePageToken, sidebarSelectedFolderKey, STUDIO_COMPUTER_PAGE_PATH, studioScopeOpener, StudioScopePageContext, type StudioScopePageHost,
   studioFolderShareOpener, studioScopeFolderTarget, type SidebarScope,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
   useSidebarPrFacts,
@@ -63,7 +63,8 @@ import { webInboxTerminalOps } from "./web-inbox-terminal-ops";
 import { createWebFolderPageHost } from "./web-folder-page-host";
 import { rememberWebBuiltinRef, useWebWindowRef, webChats, webTabViews, webWindowRef } from "./web-studio-model";
 import { webStudioComputer } from "./web-studio-terminals";
-import { openNewWebTerminal, openWebTerminalInProject, openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
+import { openNewWebTerminal, openWebTerminalBeside, openWebTerminalInProject, openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
+import { webPanelComputer } from "./web-right-panel";
 import { useWebAgentsInbox, useWebSidebarAgents, useWebSidebarHerdr, useWebSidebarSplits, webDocumentSlot } from "./use-web-sidebar-sources";
 import { useWebRuntimeComputerId } from "@/hooks/useWebRuntimeComputerId";
 import { webPanelScope } from "./web-panel-scope";
@@ -73,7 +74,7 @@ import { webStudioTerminalKey } from "./web-studio-terminal-keys";
 import { setWebTerminalRowMenuState, WEB_TERMINAL_RENAME_EVENT } from "./web-terminal-row-menu";
 import { useWebStudioChatRowMenu } from "./web-chat-row-menu";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
-import { gatewayTerminalPresence } from "@matrix-os/ui/studio/model";
+import { gatewayTerminalPresence, studioScopeToken } from "@matrix-os/ui/studio/model";
 import { toast } from "sonner";
 import { useWebRowTerminalChooser, useWebTerminalChooser } from "./use-web-terminal-chooser";
 import { StudioPaneChromeContext, type StudioPaneChrome } from "@/components/terminal/studio-pane-chrome";
@@ -613,17 +614,41 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     window.addEventListener("keydown", onCapture, true);
     return () => window.removeEventListener("keydown", onCapture, true);
   }, []);
-  const paletteActions = useStudioCommandItems(shellFlagLookup);
-  const paletteRecent = useMemo<StudioPaletteItem[]>(() => windows
-    .filter((win) => win.path.startsWith("__terminal__") || win.path === "__chat__")
-    .slice(-8).reverse()
-    .map((win) => ({
-      id: `window:${win.id}`,
-      label: win.title,
-      icon: win.path === "__chat__" ? STUDIO_KIND_ICONS.chat : STUDIO_KIND_ICONS.terminal,
-      context: COMPUTER_LABEL,
-      run: () => activate(win.id),
-    })), [windows]); // eslint-disable-line react-hooks/exhaustive-deps
+  const registeredPaletteActions = useStudioCommandItems(shellFlagLookup);
+  const activePaletteTerminal = activeWindow?.path === "__terminal__" && !activeWindow.sharedTerminalScopeId ? activeWindow.id : null;
+  const activePaletteProject = activeProject && panelScope?.computerId === panelComputerId
+    ? terminals.projects.find((project) => project.id === activeProject.id || project.slug === activeProject.slug) : null;
+  const paletteActions = studioPaletteActions(registeredPaletteActions, {
+    newTerminal: activePaletteProject
+      ? { run: () => newTerminalInProject({ id: activePaletteProject.id ?? activePaletteProject.slug, name: activePaletteProject.name }), context: `in ${activePaletteProject.name}` }
+      : { run: newTerminal, shortcut: "Alt+Shift+T" },
+    newChat: { run: newChat, shortcut: "Alt+Shift+N" },
+    splitRight: activePaletteTerminal ? { run: () => splitStudioFocusedPane(activePaletteTerminal), shortcut: studioShortcut("terminal.split-right") } : undefined,
+    switchComputer: { run: () => window.location.assign("/runtime"), context: COMPUTER_LABEL },
+    settings: { run: () => openSettings() },
+  });
+  const paletteInventory = useMemo(() => studioPaletteInventory(placedSources, COMPUTER_ID, {
+    canOpenTerminal: (id) => id === COMPUTER_ID,
+    openTerminal: (_id, terminal, split) => {
+      setSettingsOpen(false);
+      if (split) openWebTerminalBeside(terminal.id);
+      else { setOpenedTerminal(terminal.id); openWebTerminalRef(terminal.id); }
+    },
+    openChat: openChatRow,
+    chatProject: (id) => chat?.conversations.find((entry) => entry.id === id)?.canonicalRecord?.projectId,
+  }), [placedSources, chat?.conversations, openChatRow, setSettingsOpen]);
+  // An already open Terminal window may predate the sidebar inventory or have no retained session ref.
+  const openWithoutRef = windows.find((win) => win.path === "__terminal__" && !win.sharedTerminalScopeId
+    && win.terminalPersistence !== "ephemeral" && (!openedTerminal || !paletteInventory.searchItems.some(({ id }) => id === `terminal:${COMPUTER_ID}:${openedTerminal}`)));
+  const paletteWindow = openWithoutRef ? [{
+    id: `window:${openWithoutRef.id}`, label: openWithoutRef.title, icon: STUDIO_KIND_ICONS.terminal,
+    context: COMPUTER_LABEL, run: () => activate(openWithoutRef.id),
+  }] : [];
+  const computerPage = scopePageToken(activeRef, STUDIO_COMPUTER_PAGE_PATH, "computer");
+  const fileSearchComputerId = selection === "all" ? panelScope?.computerId : selection === COMPUTER_ID ? panelComputerId : selection;
+  const paletteFilesComputer = panelComputerId && fileSearchComputerId === panelComputerId
+    && (!computerPage || computerPage === studioScopeToken(COMPUTER_ID) || computerPage === studioScopeToken(panelComputerId))
+    ? webPanelComputer(panelComputerId) : null;
   const viewMenu = (
     <StudioViewMenu
       currentView="studio"
@@ -739,10 +764,16 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       <StudioPalette
         open={paletteOpen}
         onOpenChange={setPaletteOpen}
-        recent={paletteRecent}
+        recent={[...paletteWindow, ...paletteInventory.recent].slice(0, 3)}
+        searchItems={[...paletteWindow, ...paletteInventory.searchItems]}
+        files={paletteFilesComputer ? {
+          computer: paletteFilesComputer,
+          scopeKey: growthScope + "\u0000" + (startup.sessionId ?? ""),
+          openFile: (id, path) => studioHost.host.openFile?.(id, path),
+        } : null}
         actions={paletteActions}
         computerLabel={COMPUTER_LABEL}
-        fallback={{ terminalContext: COMPUTER_LABEL, runInTerminal: newTerminal, searchOutput: newTerminal, askMatrix: newChat }}
+        fallback={{ terminalContext: COMPUTER_LABEL, runInTerminal: newTerminal, askMatrix: newChat }}
       />
       <Settings
         open={settingsOpen}

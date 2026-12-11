@@ -192,6 +192,36 @@ describe("Electron Studio root", () => {
     } finally { undo(); }
   });
 
+  it("searches file names through the signed-in Electron runtime and drops a previous account's reply", async () => {
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const previous = useConnection.getState();
+    const path = "/api/files/search?q=anchor&limit=100";
+    const result = (name: string) => ({ query: "anchor", results: [{ path: `src/${name}`, name, type: "file",
+      matches: [{ text: name, type: "name" }] }], truncated: false });
+    let replyFromPreviousAccount: (response: ReturnType<typeof result>) => void = () => undefined;
+    const oldGet = vi.fn(async (url: string, _options?: { signal: AbortSignal }) => url === path
+      ? new Promise<ReturnType<typeof result>>((resolve) => { replyFromPreviousAccount = resolve; }) : {});
+    const nextGet = vi.fn(async (url: string) => url === path ? result("anchor-current.ts") : {});
+    const first = { forRuntime: vi.fn(() => ({ get: oldGet })), get: oldGet };
+    const second = { forRuntime: vi.fn(() => ({ get: nextGet })), get: nextGet };
+    const fileRequest = () => oldGet.mock.calls.find(([url]) => url === path);
+    try {
+      useConnection.setState({ api: first as never, runtimeSlot: "staging", authGeneration: 1 });
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      act(() => { runStudioShortcut("nav.palette"); });
+      const input = screen.getByRole("combobox", { name: "Search terminals, chats, files and actions" });
+      fireEvent.change(input, { target: { value: "  anchor  " } });
+      await waitFor(() => expect(fileRequest()?.[1]?.signal).toBeInstanceOf(AbortSignal));
+      expect(first.forRuntime).toHaveBeenCalledWith("staging");
+
+      act(() => { useConnection.setState({ api: second as never, authGeneration: 2 }); });
+      expect(fileRequest()?.[1]?.signal.aborted).toBe(true);
+      expect(await screen.findByRole("option", { name: /anchor-current.ts.*src/ })).toBeVisible();
+      await act(async () => { replyFromPreviousAccount(result("anchor-old.ts")); });
+      expect(screen.queryByText("anchor-old.ts")).toBeNull();
+    } finally { useConnection.setState(previous); }
+  });
+
   // Fault (D38): the Chat tab rendered WorkTab with no chrome host, so it showed the legacy Chat
   // navigation as a second sidebar and no Studio subheader.
   it("hosts a Chat tab in the Studio subheader; other tabs get no chrome host", () => {
