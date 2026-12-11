@@ -28,6 +28,7 @@ type SavedSshSnapshot = z.infer<typeof MachineList> & {
 };
 
 type SavedSshCall = (method: "server.status" | "machine.list" | "machine.exec", params?: Record<string, unknown>) => Promise<unknown>;
+type ReadSavedSshSnapshot = (options?: { recheckProfile: true }) => Promise<SavedSshSnapshot>;
 
 export class SavedSshReadError extends Error {
   constructor(readonly code: "invalid_request" | "offline" | "ssh_auth_required" | "timeout" | "target_changed" | "unavailable") {
@@ -85,7 +86,7 @@ export function createSavedSshRead(options: {
   const connectionIds = new WeakMap<HcConnection, string>();
   let activeReads = 0;
 
-  async function withCoreScope<T>(work: (snapshot: () => Promise<SavedSshSnapshot>, call: SavedSshCall) => Promise<T>, signal?: AbortSignal): Promise<T> {
+  async function withCoreScope<T>(work: (snapshot: ReadSavedSshSnapshot, call: SavedSshCall) => Promise<T>, signal?: AbortSignal): Promise<T> {
     const timeout = AbortSignal.timeout(READ_TIMEOUT_MS);
     const scope = signal ? AbortSignal.any([signal, timeout]) : timeout;
     const aborted = () => timeout.aborted ? new SavedSshReadError("timeout") : scope.reason;
@@ -116,13 +117,18 @@ export function createSavedSshRead(options: {
       };
       const { core: localCore } = parseReply(LocalCore, await call("server.status"));
 
-      async function snapshot(): Promise<SavedSshSnapshot> {
+      async function readProfileId() {
         assertCurrent();
         // Standalone hosts use their private core ID as the installation scope.
-        const profileId = options.profileId ? parseReply(InstallationProfileId, await options.profileId()) : localCore.id;
-        const { machines } = parseReply(MachineList, await call("machine.list"));
-        return { machines, localCore, profileId, connectionId };
+        return options.profileId ? parseReply(InstallationProfileId, await options.profileId()) : localCore.id;
       }
+
+      const snapshot: ReadSavedSshSnapshot = async (request) => {
+        const profileId = await readProfileId();
+        const { machines } = parseReply(MachineList, await call("machine.list"));
+        if (request?.recheckProfile && await readProfileId() !== profileId) throw new SavedSshReadError("target_changed");
+        return { machines, localCore, profileId, connectionId };
+      };
 
       const result = await work(snapshot, call);
       assertCurrent();
@@ -170,7 +176,7 @@ export function createSavedSshRead(options: {
 
   function savedSshFolderBindings(): Promise<readonly { computerId: string; bindingId: string }[]> {
     return withCoreScope(async (readSnapshot) => {
-      const snapshot = await readSnapshot();
+      const snapshot = await readSnapshot({ recheckProfile: true });
       return snapshot.machines.flatMap(({ name }) => {
         try {
           const { computerId, bindingId } = savedRouteBinding(snapshot, name);
