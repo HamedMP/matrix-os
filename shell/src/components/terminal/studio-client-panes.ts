@@ -261,19 +261,20 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
       run(pane.id, { type: "close" });
     }
   });
-  const terminalEnded = useEffectEvent((event: Event) => {
-    const { terminalRef, generation, gatewayUrl, incarnation } = (event as CustomEvent<WebTerminalEndedDetail>).detail;
-    if (!chrome || chrome.terminalBindingGeneration !== generation) return;
+  const terminalEnded = useEffectEvent((detail: WebTerminalEndedDetail): boolean => {
+    const { terminalRef, generation, gatewayUrl, documentGatewayUrl, incarnation } = detail;
+    if (!chrome || chrome.terminalBindingGeneration !== generation || getGatewayUrl() !== documentGatewayUrl) return true;
     const events = useTerminalAgentEvents.getState();
-    if (events.connected && events.connectedBindingGeneration === generation && events.connectedGatewayUrl === gatewayUrl) {
-      const live = events.tabs[terminalRef];
-      if (live?.state === "live" && live.sidebar?.incarnation && live.sidebar.incarnation !== incarnation) return;
-    }
+    if (!events.connected || events.connectedBindingGeneration !== generation || events.connectedGatewayUrl !== gatewayUrl) return false;
+    const observed = events.tabs[terminalRef];
+    if (observed && !observed.sidebar?.incarnation) return false;
+    if (observed?.sidebar?.incarnation && observed.sidebar.incarnation !== incarnation) return true;
     for (const tab of latest.current.tabsRef.current) {
       for (const id of getAllPaneIds(tab.paneTree)) {
         if (findLeaf(tab.paneTree, id)?.sessionId === terminalRef) run(id, { type: "close" });
       }
     }
+    return true;
   });
   const windowId = options.launchTargetId;
   useEffect(() => {
@@ -287,12 +288,24 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
       const pane = tab.paneTree.type === "pane" ? tab.paneTree : focusedPaneId && findLeaf(tab.paneTree, focusedPaneId);
       if (pane) run(pane.id, { type: "split", direction: "right" });
     };
-    const ended = (event: Event) => terminalEnded(event);
+    const pendingEnds = new Set<WebTerminalEndedDetail>();
+    const ended = (event: Event) => {
+      const { detail } = event as CustomEvent<WebTerminalEndedDetail>;
+      if (terminalEnded(detail)) return;
+      // An event gap clears the birth proof. Reconcile only once the same binding has a current snapshot.
+      if (pendingEnds.size >= MAX_STUDIO_PANES) return;
+      pendingEnds.add(detail);
+    };
+    const stopWatchingEnds = useTerminalAgentEvents.subscribe(() => {
+      for (const detail of pendingEnds) if (terminalEnded(detail)) pendingEnds.delete(detail);
+    });
     window.addEventListener(STUDIO_CLOSE_FOCUSED_PANE, listener);
     window.addEventListener(STUDIO_END_FOCUSED_PANE, listener);
     window.addEventListener(WEB_TERMINAL_ENDED, ended);
     window.addEventListener(STUDIO_SPLIT_FOCUSED_PANE, splitFocused);
     return () => {
+      stopWatchingEnds();
+      pendingEnds.clear();
       window.removeEventListener(STUDIO_CLOSE_FOCUSED_PANE, listener);
       window.removeEventListener(STUDIO_END_FOCUSED_PANE, listener);
       window.removeEventListener(WEB_TERMINAL_ENDED, ended);

@@ -12,6 +12,7 @@ export interface WebTerminalEndedDetail {
   incarnation: string;
   generation: number;
   gatewayUrl: string;
+  documentGatewayUrl: string;
 }
 
 export function useWebTerminalClose(binding: HostedWebTerminalBinding | null) {
@@ -37,7 +38,8 @@ export function useWebTerminalClose(binding: HostedWebTerminalBinding | null) {
         || imported?.terminals.some((item) => item.id === target.terminalRef && !matches(item.id, item.incarnation));
       if (replacement) return;
       window.dispatchEvent(new CustomEvent<WebTerminalEndedDetail>(WEB_TERMINAL_ENDED, {
-        detail: { terminalRef: target.terminalRef, incarnation: target.incarnation, generation: binding.generation, gatewayUrl: binding.gatewayUrl },
+        detail: { terminalRef: target.terminalRef, incarnation: target.incarnation, generation: binding.generation,
+          gatewayUrl: binding.gatewayUrl, documentGatewayUrl: binding.documentGatewayUrl },
       }));
     }, revealPane);
   }, [binding, cache]);

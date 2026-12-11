@@ -6,6 +6,7 @@
 import React, { useContext, useEffect, useRef, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createBindingRequest } from "@matrix-os/ui/computers";
+import { reduceTerminalEvents } from "@matrix-os/ui/terminal-agents";
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
@@ -333,7 +334,7 @@ describe("Studio Terminal tab panes run on the client pane tree", () => {
     } finally { useWindowManager.setState(previousWindows); }
   });
 
-  it.each(["retry", "replacement"] as const)("V1 final pane keeps its attachment while End is pending (%s)", async (scenario) => {
+  it.each(["retry", "replacement", "missed", "missed-ended"] as const)("V1 final pane keeps its attachment while End is pending (%s)", async (scenario) => {
     const id = "studio-terminal";
     const ref = { workspaceId: WORKSPACE_ID, tabId: TAB_ID };
     const incarnation = `ti_${"1".repeat(32)}`;
@@ -382,12 +383,30 @@ describe("Studio Terminal tab panes run on the client pane tree", () => {
         expect(useWindowManager.getState().windows.some((window) => window.id === id)).toBe(false);
       } else {
         expect(transport).toHaveBeenCalledOnce();
-        act(() => observe(`ti_${"2".repeat(32)}`));
+        const replacement = `ti_${"2".repeat(32)}`;
+        if (scenario !== "missed-ended") act(() => observe(replacement));
+        if (scenario === "missed" || scenario === "missed-ended") {
+          act(() => useTerminalAgentEvents.setState((current) => ({
+            ...reduceTerminalEvents(current, { type: "missed", seq: 2 }), connectedBindingGeneration: null, connectedGatewayUrl: null,
+          })));
+          expect(useTerminalAgentEvents.getState().connected).toBe(false);
+        }
         expect(client.getQueryData(listKey)).toEqual([{ name: REF_KEY, incarnation }]);
         await act(async () => { settleEnd(new Response(null, { status: 204 })); });
         expect(client.getQueryData(listKey)).toEqual([]);
         expect(useWindowManager.getState().windows.some((window) => window.id === id)).toBe(true);
         expect(document.querySelector(`[data-bound-ref="${REF_KEY}"]`)).toBe(attachment);
+        if (scenario === "missed") {
+          act(() => observe(replacement));
+          expect(useWindowManager.getState().windows.some((window) => window.id === id)).toBe(true);
+          expect(document.querySelector(`[data-bound-ref="${REF_KEY}"]`)).toBe(attachment);
+        }
+        if (scenario === "missed-ended") {
+          act(() => useTerminalAgentEvents.setState((current) => ({
+            ...reduceTerminalEvents(current, { type: "snapshot", seq: 3, tabs: [] }), connectedBindingGeneration: binding.generation, connectedGatewayUrl: binding.gatewayUrl,
+          })));
+          expect(useWindowManager.getState().windows.some((window) => window.id === id)).toBe(false);
+        }
       }
     } finally {
       useWindowManager.setState(previousWindows);
