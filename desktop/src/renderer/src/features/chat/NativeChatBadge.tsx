@@ -10,7 +10,7 @@ import { useConnection } from "../../stores/connection";
 interface NativeChatBinding {
   api: ApiClient;
   authGeneration: number;
-  runtimeSlot: string | null;
+  runtimeSlot: string;
   client: CanonicalChatClient;
   eventSource: CanonicalChatEventSource;
 }
@@ -25,7 +25,7 @@ export function NativeChatEventsProvider({ children }: PropsWithChildren) {
   const authGeneration = useConnection((state) => state.authGeneration);
   const status = useConnection((state) => state.status);
   const binding = useMemo<NativeChatBinding | null>(() => {
-    if (!api || status !== "signed-in" || !window.operator) return null;
+    if (!api || !runtimeSlot || status !== "signed-in" || !window.operator) return null;
     const scoped = api.forSession({ runtimeSlot, authGeneration });
     return { api, authGeneration, runtimeSlot, client: createCanonicalChatClient(scoped),
       eventSource: createCanonicalChatEventSource({
