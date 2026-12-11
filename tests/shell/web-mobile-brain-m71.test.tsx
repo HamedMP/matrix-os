@@ -148,7 +148,21 @@ describe("Web Mobile Brain Today card (M7.1, Figma 3226:7639)", () => {
     await waitFor(() => expect(daily.mock.calls.length).toBeGreaterThan(readsBeforeRetry));
   });
 
-  it.each([200, 503])("keeps a newer capture receipt when an earlier Undo settles with HTTP %s", async (status) => {
+  it("keeps the saved receipt and removes Undo after an HTTP 409 conflict", async () => {
+    const undo = vi.fn<(path: string) => Promise<Response>>().mockResolvedValueOnce(
+      json({ error: "Brain request failed", code: "conflict" }, 409),
+    );
+    renderBrainWithCaptures(undo);
+    const receipt = await submitCapture("Review the proposal", "Saved to today's note");
+    fireEvent.click(screen.getByRole("button", { name: "Undo", exact: true }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/undo is no longer available/i);
+    expect(receipt).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Undo", exact: true })).toBeNull();
+    expect(undo.mock.calls).toEqual([[firstUndoPath]]);
+  });
+
+  it.each([200, 409, 503])("keeps a newer capture receipt when an earlier Undo settles with HTTP %s", async (status) => {
     const pending = Promise.withResolvers<Response>();
     const undone = json({ ...firstCapture, status: "undone" });
     const undo = vi.fn<(path: string) => Promise<Response>>().mockReturnValueOnce(pending.promise);
@@ -163,7 +177,7 @@ describe("Web Mobile Brain Today card (M7.1, Figma 3226:7639)", () => {
       await act(async () => pending.resolve(undone));
       throw error;
     }
-    await act(async () => pending.resolve(status === 200 ? undone : json({}, 503)));
+    await act(async () => pending.resolve(status === 200 ? undone : json({}, status)));
     expect(receipt).toBeVisible();
     expect(screen.getByRole("button", { name: "Undo", exact: true })).toBeEnabled();
     expect(screen.queryByRole("alert")).toBeNull();

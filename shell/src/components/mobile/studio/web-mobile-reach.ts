@@ -60,6 +60,13 @@ import { WebFeatureUnsupportedError } from "./web-mobile-data";
 
 const TIMEOUT_MS = 10_000;
 
+export class WebMobileReachRequestError extends Error {
+  constructor(readonly status: number) {
+    super("Request failed");
+    this.name = "WebMobileReachRequestError";
+  }
+}
+
 function endpoint(baseUrl: string, path: string, query: Record<string, string> = {}): string {
   const url = new URL(baseUrl);
   url.pathname = `${url.pathname.replace(/\/+$/, "")}${path}`;
@@ -75,7 +82,7 @@ async function call(url: string, init: { method: "GET" | "POST"; body?: unknown 
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   if (response.status === 404) throw new WebFeatureUnsupportedError();
-  if (!response.ok) throw new Error("Request failed");
+  if (!response.ok) throw new WebMobileReachRequestError(response.status);
   return response.json();
 }
 

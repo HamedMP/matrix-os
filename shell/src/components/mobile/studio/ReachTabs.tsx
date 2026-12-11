@@ -7,14 +7,39 @@ import { askOutcome, captureFiledLabel, type StoreCard, type StudioComputer, typ
 import { Button } from "@/components/ui/button";
 import { WebBrainToday } from "./WebBrainToday";
 import { WebFeatureUnsupportedError } from "./web-mobile-data";
-import { askBrain, captureToBrain, homeComputer, readStoreHome, searchStore, undoBrainCapture } from "./web-mobile-reach";
+import { askBrain, captureToBrain, homeComputer, readStoreHome, searchStore, undoBrainCapture, WebMobileReachRequestError } from "./web-mobile-reach";
 
 type CaptureReceipt = {
   id: string;
   label: string;
   computer: StudioComputer;
-  undoFailed?: boolean;
+  undoError?: "retry" | "unavailable";
 };
+
+function BrainCaptureReceipt({ receipt, undoing, onUndo }: {
+  receipt: CaptureReceipt;
+  undoing: boolean;
+  onUndo: () => void;
+}) {
+  const unavailable = receipt.undoError === "unavailable";
+  return (
+    <>
+      <div role="status" className="mx-4 flex items-center justify-between rounded-md bg-secondary px-3 py-2 text-sm">
+        {receipt.label}
+        {!unavailable ? (
+          <Button type="button" variant="ghost" className="min-h-11 px-2" disabled={undoing} onClick={onUndo}>Undo</Button>
+        ) : null}
+      </div>
+      {receipt.undoError && !undoing ? (
+        <p role="alert" className="mx-4 text-sm">
+          {unavailable
+            ? "Undo is no longer available for this capture."
+            : "Couldn't confirm Undo. The capture still shows as saved. Try again."}
+        </p>
+      ) : null}
+    </>
+  );
+}
 
 function Header({ title, subtitle }: { title: string; subtitle?: string }) {
   return (
@@ -64,7 +89,7 @@ export function BrainTab({ computers }: { computers: readonly StudioComputer[] }
     }
   };
   const undo = async () => {
-    if (!filed || undoing) return;
+    if (!filed || undoing || filed.undoError === "unavailable") return;
     setUndoing(true);
     try {
       await undoBrainCapture(filed.computer, filed.id);
@@ -72,7 +97,8 @@ export function BrainTab({ computers }: { computers: readonly StudioComputer[] }
       refreshToday(filed.computer);
     } catch (error: unknown) {
       console.warn("[web-mobile] capture undo failed", error instanceof Error ? error.name : typeof error);
-      setFiled((current) => current === filed ? { ...filed, undoFailed: true } : current);
+      const undoError = error instanceof WebMobileReachRequestError && error.status === 409 ? "unavailable" : "retry";
+      setFiled((current) => current === filed ? { ...filed, undoError } : current);
     }
     setUndoing(false);
   };
@@ -96,15 +122,7 @@ export function BrainTab({ computers }: { computers: readonly StudioComputer[] }
         <textarea aria-label="Quick capture" value={text} onChange={(event) => setText(event.target.value)} maxLength={8_000} placeholder="Capture a thought, a todo, a person…" className="min-h-20 rounded-md border p-3" />
         <Button variant="secondary" className="min-h-11" disabled={!home || !text.trim()} onClick={() => void capture()}>Capture</Button>
       </div>
-      {filed ? (
-        <div role="status" className="mx-4 flex items-center justify-between rounded-md bg-secondary px-3 py-2 text-sm">
-          {filed.label}
-          <Button type="button" variant="ghost" className="min-h-11 px-2" disabled={undoing} onClick={() => void undo()}>Undo</Button>
-        </div>
-      ) : null}
-      {filed?.undoFailed && !undoing ? (
-        <p role="alert" className="mx-4 text-sm">Couldn&apos;t confirm Undo. The capture still shows as saved. Try again.</p>
-      ) : null}
+      {filed ? <BrainCaptureReceipt receipt={filed} undoing={undoing} onUndo={() => void undo()} /> : null}
       {notice ? <p role="alert" className="mx-4 text-sm">{notice}</p> : null}
     </div>
   );
