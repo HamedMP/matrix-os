@@ -41,19 +41,21 @@ function HostedComputer({ gatewayUrl, isCurrent, ownerId, sessionId, children }:
     const current = () => !lifetime.signal.aborted && isCurrent() && session.isCurrent();
     setComputer(null);
     setFailed(false);
+    function invalidate() {
+      if (lifetime.signal.aborted) return;
+      setFailed(true);
+      setComputer(null);
+      lifetime.abort();
+    }
     async function load() {
       const target = await resolveHostedSettingsComputer(gatewayUrl, lifetime.signal);
       if (!current()) return;
-      function invalidate() {
-        if (lifetime.signal.aborted) return;
-        setFailed(true);
-        setComputer(null);
-        lifetime.abort();
-      }
+      if (!target) { invalidate(); return; }
+      const { gatewayUrl: targetGateway, machineId } = target;
       async function verify() {
         if (!current()) throw new Error("Settings computer changed");
         const selected = await resolveHostedSettingsComputer(gatewayUrl, lifetime.signal);
-        if (!current() || selected.gatewayUrl !== target.gatewayUrl || selected.machineId !== target.machineId) {
+        if (!current() || !selected || selected.gatewayUrl !== targetGateway || selected.machineId !== machineId) {
           if (current()) invalidate();
           throw new Error("Settings computer changed");
         }

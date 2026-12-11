@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
 import type { PaneTab } from "@matrix-os/ui/terminal-pane-tree";
 import { STUDIO_SPLIT_FOCUSED_PANE } from "@matrix-os/ui/studio";
+import { WEB_TERMINAL_ENDED } from "../studio/use-web-terminal-close";
 import { useWebEndTerminalRequest } from "../studio/web-end-terminal";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { getGatewayUrl } from "@/lib/gateway";
@@ -100,9 +101,10 @@ export function announceStudioTerminalCreated(): void {
 export const STUDIO_OPEN_BESIDE_EVENT = "matrix:studio-terminal-open-beside";
 
 const STUDIO_CLOSE_FOCUSED_PANE = "matrix:studio-close-focused-pane";
+const STUDIO_END_FOCUSED_PANE = "matrix:studio-end-focused-pane";
 
-export function closeStudioFocusedPane(windowId: string): void {
-  window.dispatchEvent(new CustomEvent(STUDIO_CLOSE_FOCUSED_PANE, { detail: windowId }));
+export function closeStudioFocusedPane(windowId: string, end = false): void {
+  window.dispatchEvent(new CustomEvent(end ? STUDIO_END_FOCUSED_PANE : STUDIO_CLOSE_FOCUSED_PANE, { detail: windowId }));
 }
 
 export function dispatchStudioOpenBeside(terminalRef: string, targetId: string): void {
@@ -124,7 +126,6 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
   const inStudio = chrome !== null;
   const [zoomed, setZoomed] = useState<string | null>(null);
   const splitting = useRef(false);
-  const mountedWindow = useRef<string | null>(null);
   const latest = useRef(options);
   const latestChrome = useRef(chrome);
   useLayoutEffect(() => { latest.current = options; latestChrome.current = chrome; });
@@ -209,8 +210,10 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
         const next = closePaneInTree(tab.paneTree, paneId);
         if (!next) { closeTabView(tab.id); return; }
         commit(tab.id, next);
-        setZoomed(null);
-        requestPaneFocus(getFirstPaneId(next));
+        if (tab.id === latest.current.activeTabId) {
+          setZoomed(null);
+          requestPaneFocus(getFirstPaneId(next));
+        }
         return;
       }
       case "fullscreen":
@@ -233,33 +236,27 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
     if (!tab) return;
     const pane = tab.paneTree.type === "pane" ? tab.paneTree : focusedPaneId && findLeaf(tab.paneTree, focusedPaneId);
     if (!pane) return;
-    // End can finish after a focus change, split or rebind. Resolve the original pane again.
-    const closeView = () => {
-      const current = latest.current;
-      const tabs = current.tabsRef.current;
-      const target = tabs.find((entry) => entry.id === tab.id);
-      const leaf = target && findLeaf(target.paneTree, pane.id);
-      if (mountedWindow.current !== launchTargetId || !target || !leaf || leaf.sessionId !== pane.sessionId) return;
-      if (target.paneTree.type === "split") {
-        run(pane.id, { type: "close" });
-      } else {
-        closeTabView(tab.id);
-      }
-    };
-    const presence = chrome.presenceOf?.(pane.sessionId);
-    const busy = presence?.status === "working" || presence?.status === "needs-you";
-    if (pane.sessionId && (presence?.program || busy)) {
-      useWebEndTerminalRequest.getState().request({
-        terminalRef: pane.sessionId, title: chrome.titleOf(pane.sessionId) ?? "Terminal",
-        program: presence?.program?.name ?? presence?.agent ?? null,
-        paneId: pane.id, windowId: launchTargetId, onEnded: closeView,
+    if (event.type === STUDIO_END_FOCUSED_PANE) {
+      if (pane.sessionId) chrome.requestCloseTerminal?.({
+        terminalRef: pane.sessionId, title: chrome.titleOf(pane.sessionId, pane.cwd) ?? pane.sessionId,
+        paneId: pane.id, windowId: launchTargetId,
       });
-    } else closeView();
+    } else {
+      run(pane.id, { type: "close" });
+    }
+  });
+  const terminalEnded = useEffectEvent((event: Event) => {
+    const { terminalRef, generation } = (event as CustomEvent<{ terminalRef: string; generation: number }>).detail;
+    if (!chrome || chrome.terminalBindingGeneration !== generation) return;
+    for (const tab of latest.current.tabsRef.current) {
+      for (const id of getAllPaneIds(tab.paneTree)) {
+        if (findLeaf(tab.paneTree, id)?.sessionId === terminalRef) run(id, { type: "close" });
+      }
+    }
   });
   const windowId = options.launchTargetId;
   useEffect(() => {
     if (!inStudio || !windowId) return;
-    mountedWindow.current = windowId;
     const listener = (event: Event) => requestClose(event);
     const splitFocused = (event: Event) => {
       if ((event as CustomEvent<unknown>).detail !== windowId) return;
@@ -269,11 +266,15 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
       const pane = tab.paneTree.type === "pane" ? tab.paneTree : focusedPaneId && findLeaf(tab.paneTree, focusedPaneId);
       if (pane) run(pane.id, { type: "split", direction: "right" });
     };
+    const ended = (event: Event) => terminalEnded(event);
     window.addEventListener(STUDIO_CLOSE_FOCUSED_PANE, listener);
+    window.addEventListener(STUDIO_END_FOCUSED_PANE, listener);
+    window.addEventListener(WEB_TERMINAL_ENDED, ended);
     window.addEventListener(STUDIO_SPLIT_FOCUSED_PANE, splitFocused);
     return () => {
-      mountedWindow.current = null;
       window.removeEventListener(STUDIO_CLOSE_FOCUSED_PANE, listener);
+      window.removeEventListener(STUDIO_END_FOCUSED_PANE, listener);
+      window.removeEventListener(WEB_TERMINAL_ENDED, ended);
       window.removeEventListener(STUDIO_SPLIT_FOCUSED_PANE, splitFocused);
       const store = useWebEndTerminalRequest.getState();
       if (store.pending?.windowId === windowId) store.clear();
