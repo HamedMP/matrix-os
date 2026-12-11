@@ -42,6 +42,7 @@ function BrowserSession({ host, request, close }: {
   close: StudioFolderBrowserController["close"];
 }) {
   const { initial } = request;
+  const [initialPath, setInitialPath] = useState(initial.path);
   const [manualSelection, setManualSelection] = useState<StudioComputerId | null>(null);
   const [choice, setChoice] = useState<FolderChoice | null>(null);
   const selected = manualSelection ?? (choiceFor(host, initial.computerId ?? null)?.computerId
@@ -49,7 +50,7 @@ function BrowserSession({ host, request, close }: {
   const only = host.computers.length === 1 ? host.computers[0] : undefined;
   // Capture the first usable single-computer binding, including inventory that arrives after open.
   if (!choice && !manualSelection && only && !request.signal.aborted) {
-    const target = choiceFor(host, only.computerId, initial.computerId === only.computerId ? initial.path : undefined);
+    const target = choiceFor(host, only.computerId, initial.computerId === only.computerId ? initialPath : undefined);
     if (target) setChoice(target);
   }
 
@@ -72,6 +73,7 @@ function BrowserSession({ host, request, close }: {
   const valid = Boolean(!targetRetired && choice && latest?.key === choice.binding.key && latest.signal === choice.binding.signal);
   function chooseAgain() {
     if (choice) setManualSelection(choice.computerId);
+    setInitialPath(undefined);
     setChoice(null);
   }
   if (choice && choiceComputer && valid) return <FolderBrowserDirectory
@@ -93,7 +95,7 @@ function BrowserSession({ host, request, close }: {
   return <form onSubmit={(event) => {
     event.preventDefault();
     if (request.signal.aborted) return;
-    const target = choiceFor(host, selected, selected === initial.computerId ? initial.path : undefined);
+    const target = choiceFor(host, selected, selected === initial.computerId ? initialPath : undefined);
     if (target) setChoice(target);
   }}>
     <div className="st-folder-browser-body">
