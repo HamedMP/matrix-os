@@ -233,6 +233,18 @@ function PaneDivider({ container, split, onPreview, onCommit, label = "Resize co
   );
 }
 
+function SidebarAgentsEmpty({ search, onNew, onNewChat }: Pick<StudioSidebarProps, "search" | "onNew" | "onNewChat">) {
+  if (search.trim()) return <p className="st-v1-empty">No matching agents or chats.</p>;
+  const start = onNewChat ?? onNew;
+  return (
+    <EmptyState align="start" icon={STUDIO_RAIL_ICONS.agents} title="No agents here yet"
+      description={onNewChat ? "Start a chat or run an agent in a terminal." : "Run an agent in a terminal to see it here."}
+      actions={start ? <Button tone="studio" variant="outline" size="sm" onClick={start}>
+        {onNewChat ? "Start a chat" : "Open a terminal"}
+      </Button> : undefined} />
+  );
+}
+
 function StudioSidebarV1(props: StudioSidebarProps & { v1: StudioSidebarV1Props }) {
   const {
     v1, onAddProject, computers, signedIn, selection: _selection, onSelect: _onSelect, rows: _rows,
@@ -257,7 +269,7 @@ function StudioSidebarV1(props: StudioSidebarProps & { v1: StudioSidebarV1Props 
       <div className="st-v1-panes" ref={container}>
         <div className="st-sidebar-top" style={{ flexBasis: `${Math.round((preview ?? split) * 100)}%` }}>
           <SidebarScopePane {...v1} onOpenScope={tree.onOpenScope} canOpenScope={tree.canOpenScope} onAddComputer={onAddComputer} onAddProject={onAddProject}
-            onOpenTerminalInTab={tree.onOpenTerminalInTab ?? tree.onOpen}
+            onOpenTerminalInTab={tree.onOpenTerminalInTab ?? tree.onOpen} wrapRow={tree.wrapRow}
             rowActions={({ scope, label }) => {
               if (scope.kind === "all" || scope.kind === "space") return null;
               const computerId = scope.kind === "computer" ? scope.id : scope.computerId;
@@ -276,8 +288,7 @@ function StudioSidebarV1(props: StudioSidebarProps & { v1: StudioSidebarV1Props 
         </div>
         <PaneDivider container={container} split={preview ?? split} onPreview={setPreview} onCommit={onSplitChange} label="Resize scopes pane" />
         <div className="st-sidebar-bottom">
-          <SectionHeader label={`${v1.model.label} · ${v1.model.count}`} actions={<>
-            {onNew ? <IconButton icon={Terminal} label="New terminal" onClick={onNew} /> : null}
+          <SectionHeader label={`Agents${v1.selection.kind === "all" ? "" : ` · ${v1.model.label}`} · ${v1.model.count}`} actions={<>
             {onNewChat ? <IconButton icon={Pencil} label="New chat" onClick={onNewChat} /> : null}
           </>} />
           {notice}
@@ -289,9 +300,7 @@ function StudioSidebarV1(props: StudioSidebarProps & { v1: StudioSidebarV1Props 
               if (!result && trigger?.isConnected) requestAnimationFrame(() => { if (trigger.isConnected) trigger.focus(); });
             }}
           />
-          {v1.model.rows.length === 0 && !inlineCreate ? (
-            <p className="st-v1-empty">{search.trim() ? "No matching items." : onNewChat ? "Nothing here yet. Start a terminal or a chat." : "Nothing here yet. Start a terminal."}</p>
-          ) : null}
+          {v1.model.rows.length === 0 && !inlineCreate ? <SidebarAgentsEmpty search={search} onNew={onNew} onNewChat={onNewChat} /> : null}
           {!signedIn && onSignIn ? (
             <EmptyState align="start" icon={Server} title="Add a Matrix computer"
               description="Sign in to run agents on a cloud computer that stays on when your computer sleeps."

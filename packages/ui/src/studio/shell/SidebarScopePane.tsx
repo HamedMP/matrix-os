@@ -23,12 +23,13 @@ type ScopePaneProps = StudioSidebarV1Props & Pick<SidebarTreeProps, "onOpenScope
   onAddComputer?: () => void;
   onAddProject?: () => void;
   onOpenTerminalInTab?: SidebarTreeProps["onOpenTerminalInTab"];
+  wrapRow?: SidebarTreeProps["wrapRow"];
   rowActions?: (row: StudioSidebarV1ScopeRow) => ReactNode;
 };
 
 const SECTION_LABEL = { pinned: "Pinned", computers: "Computers", projects: "Projects" } as const;
 
-export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpenScope, canOpenScope, onAddComputer, onAddProject, onOpenTerminalInTab, rowActions }: ScopePaneProps) {
+export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpenScope, canOpenScope, onAddComputer, onAddProject, onOpenTerminalInTab, wrapRow, rowActions }: ScopePaneProps) {
   const [expansion, setExpansion] = useState<Readonly<Record<string, boolean>>>({});
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const region = useRef<HTMLDivElement>(null);
@@ -90,9 +91,8 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
     const [row] = tab.rows;
     const expandable = tab.rows.length > 1;
     const expanded = expandable && expansion[key] === true;
-    return (
-      <li key={key}>
-        <button type="button" className="st-row st-v1-scope" data-studio-nav="" data-scope-row={key} tabIndex={key === tabKey ? 0 : -1}
+    const button = (
+      <button type="button" className="st-row st-v1-scope" data-studio-nav="" data-scope-row={key} tabIndex={key === tabKey ? 0 : -1}
           aria-expanded={expandable ? expanded : undefined} aria-label={tab.label} aria-description={statusLabel(tab.status)} title={expandable ? tab.label : row?.session.id ?? tab.label}
           onFocus={() => setFocusKey(key)} onKeyDown={(event) => keyDown(event, key, expandable, expanded, parent)}
           onClick={() => { if (expandable) toggle(key, !expanded); else if (row) onOpenTerminalInTab?.(row); }}>
@@ -100,7 +100,11 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
           <span className="st-v1-scope-name">{tab.label}</span>
           <span className="st-v1-scope-spacer" />
           <Status status={tab.status} dot />
-        </button>
+      </button>
+    );
+    return (
+      <li key={key}>
+        {row && !expandable && wrapRow ? wrapRow(row, button) : button}
         {expanded ? <ul>{tab.rows.map((pane, index) => renderTab({ key: pane.key, label: `${pane.session.title} · ${index + 1}`,
           status: pane.session.status, rows: [pane],
         }, key))}</ul> : null}

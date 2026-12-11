@@ -146,6 +146,13 @@ const terminalSidebarRow = (ref: string) => {
   return entries[0]!;
 };
 
+const upperTerminalTab = (title: string) => {
+  const upper = within(screen.getByRole("region", { name: "Sidebar scopes" }));
+  const expand = upper.queryByRole("button", { name: "Expand Main computer" });
+  if (expand) fireEvent.click(expand);
+  return upper.getByRole("button", { name: title, exact: true });
+};
+
 describe("Web Studio", () => {
   it("reopens an unassigned terminal through the upper computer without selecting that computer", () => {
     openWebTerminalRef.mockClear();
@@ -199,7 +206,9 @@ describe("Web Studio", () => {
     const all = scope.getByRole("button", { name: "All" });
     fireEvent.click(scope.getByRole("button", { name: /^Main computer$/ }));
     expect(all).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByRole("tree", { name: "Sessions" })).toContainElement(terminalSidebarRow("tws_a:tt_api"));
+    expect(upperTerminalTab("api")).toBeVisible();
+    expect(within(screen.getByRole("tree", { name: "Sessions" })).queryByRole("treeitem", { name: /^api/ })).toBeNull();
+    expect(screen.getByText("Agents · Main computer · 0")).toBeVisible();
     expect(useWindowManager.getState().windows).toHaveLength(0);
     fireEvent.click(scope.getByRole("button", { name: "Open Main computer in tab" }));
     expect(useWindowManager.getState().windows).toHaveLength(1);
@@ -807,10 +816,11 @@ describe("Web Studio", () => {
     const old = new Date(Date.now() - 10 * 86_400_000).toISOString();
     const recent = new Date(Date.now() - 60_000).toISOString();
     const fixtures: WebTerminalSession[] = [
-      { name: ref("1"), title: "Older shell", savedTabName: "Older shell", status: "active", visualStatus: "idle", incarnation, updatedAt: old },
-      { name: ref("2"), title: "Recent shell", savedTabName: "Recent shell", status: "active", visualStatus: "idle", incarnation, updatedAt: recent },
+      { name: ref("1"), title: "Older agent", savedTabName: "Older agent", status: "active", visualStatus: "idle", incarnation, updatedAt: old },
+      { name: ref("2"), title: "Recent agent", savedTabName: "Recent agent", status: "active", visualStatus: "idle", incarnation, updatedAt: recent },
       { name: ref("3"), title: "Working build", savedTabName: "Working build", status: "active", visualStatus: "idle", incarnation, updatedAt: recent },
       { name: ref("4"), title: "Approval pending", savedTabName: "Approval pending", status: "active", visualStatus: "idle", incarnation, updatedAt: old },
+      { name: ref("5"), title: "Plain shell", savedTabName: "Plain shell", status: "active", visualStatus: "idle", incarnation, updatedAt: recent },
     ];
     terminalSessions.push(...fixtures);
     try {
@@ -822,21 +832,24 @@ describe("Web Studio", () => {
         const tabId = terminal.name.split(":")[1];
         return { ref: { workspaceId, tabId }, name: terminal.title, cwd: "projects", state: "live",
           ...(index === 2 ? { agentStatus: "working" } : index === 3 ? { agentStatus: "blocked" } : {}),
-          sidebar: { incarnation, workspaceTab: { workspaceId, tabId, tabName: terminal.savedTabName } },
+          sidebar: { incarnation, foreground: index === 4 ? { name: "zsh" } : { name: "claude", agent: "claude" },
+            workspaceTab: { workspaceId, tabId, tabName: terminal.savedTabName } },
         };
       }) }) }));
       expect(within(screen.getByRole("region", { name: "Sidebar scopes" })).getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
       const sidebar = screen.getByRole("tree", { name: "Sessions" });
       expect(sidebar.querySelector("[data-shelf-header]")).toBeNull();
       const names = within(sidebar).getAllByRole("treeitem").map((row) => row.getAttribute("aria-label") ?? "");
-      expect(names.filter((label) => /^(Approval pending|Working build|Recent shell)/.test(label)).map((label) => label.split(",")[0]))
-        .toEqual(["Approval pending", "Working build", "Recent shell"]);
+      expect(names.filter((label) => /^(Approval pending|Working build|Recent agent)/.test(label)).map((label) => label.split(",")[0]))
+        .toEqual(["Approval pending", "Working build", "Recent agent"]);
+      expect(within(sidebar).queryByRole("treeitem", { name: /^Plain shell/ })).toBeNull();
+      expect(upperTerminalTab("Plain shell")).toBeVisible();
       const older = within(sidebar).getByRole("treeitem", { name: /^Older · 1/ });
       expect(older).toHaveAttribute("aria-expanded", "false");
-      expect(within(sidebar).queryByRole("treeitem", { name: /^Older shell/ })).toBeNull();
+      expect(within(sidebar).queryByRole("treeitem", { name: /^Older agent/ })).toBeNull();
       fireEvent.click(older);
       const olderRow = terminalSidebarRow(ref("1"));
-      expect(olderRow).toHaveAccessibleName(/^Older shell, Idle/);
+      expect(olderRow).toHaveAccessibleName(/^Older agent, claude, Idle/);
       openWebTerminalRef.mockClear();
       fireEvent.click(olderRow);
       expect(openWebTerminalRef).toHaveBeenCalledExactlyOnceWith(ref("1"));
@@ -1132,7 +1145,7 @@ describe("Web Studio", () => {
     render(<WebViewHost />);
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
     expect(appsTab()).toHaveAttribute("aria-selected", "true");
-    fireEvent.click(terminalSidebarRow("tws_a:tt_api"));
+    fireEvent.click(upperTerminalTab("api"));
     // The row attaches its real terminal (workspaceId:tabId) in a Terminal tab.
     expect(openWebTerminalRef).toHaveBeenCalledWith("tws_a:tt_api");
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
@@ -1191,7 +1204,7 @@ describe("Web Studio", () => {
   it("right-clicking a terminal row opens its menu on the first try", async () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
-    const row = terminalSidebarRow("tws_a:tt_api");
+    const row = upperTerminalTab("api");
     fireEvent.contextMenu(row);
     const menu = await screen.findByRole("menu");
     expect(within(menu).getByRole("menuitem", { name: /Open in new tab/ })).toBeInTheDocument();
@@ -1205,7 +1218,7 @@ describe("Web Studio", () => {
     useWebStudioShell.setState({ active: true });
     const pane = (n: string, cwd: string) => ({ terminalRef: `tws_${"1".repeat(32)}:tt_${n.repeat(32)}`, cwd });
     render(<WebViewHost />);
-    fireEvent.click(terminalSidebarRow("tws_a:tt_web"));
+    fireEvent.click(upperTerminalTab("web"));
     expect(screen.getByRole("tab", { name: /^Window shared/ })).toBeVisible();
     expect(screen.getByRole("tab", { name: /^Window setup/ })).toBeVisible();
     act(() => {
@@ -1235,13 +1248,13 @@ describe("Web Studio", () => {
     useWebStudioShell.setState({ active: true });
     try {
       render(<WebViewHost />);
-      expect(terminalSidebarRow(id)).toHaveAccessibleName(/^current/);
+      expect(upperTerminalTab("current")).toBeVisible();
       act(() => useTerminalAgentEvents.setState({ tabs: {
         [id]: { ref, cwd: "", state: "live", name: "live", currentFolder: {
           cwd: "projects/stale", incarnation: `ti_${"4".repeat(32)}`, updatedAt,
         } },
       } }));
-      expect(terminalSidebarRow(id)).toHaveAccessibleName(/^current/);
+      expect(upperTerminalTab("current")).toBeVisible();
     } finally { terminalSessions.pop(); }
   });
 

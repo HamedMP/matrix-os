@@ -12,8 +12,8 @@ const laptop: SidebarComputerSource = {
   spaces: [workspace, { id: "other-space", name: "Factory" }],
   projects: [{ id: PROJECT, name: "Same project", folder: "same" }],
   terminals: [
-    { id: "parent", title: "Coordinator", status: "working", spaceId: "other-space", projectId: PROJECT },
-    { id: "worker", title: "Worker", status: "needs-you", parentTerminalId: "parent", spaceId: workspace.id },
+    { id: "parent", title: "Coordinator", status: "working", foregroundAgent: "claude", spaceId: "other-space", projectId: PROJECT },
+    { id: "worker", title: "Worker", status: "needs-you", foregroundAgent: "codex", parentTerminalId: "parent", spaceId: workspace.id },
     { id: "tab-a", title: "Native A", status: "idle", herdrSession: "core", herdrSpaceId: "space-a", herdrSpace: "Factory" },
   ],
 };
@@ -51,10 +51,9 @@ describe("V1 two-pane scope model", () => {
   it("promotes a matching child when its parent is outside the Space and keeps it nested in All", () => {
     const model = buildStudioSidebarV1(DEFAULT_SIDEBAR_CONFIG, sources, space);
     expect(model.label).toBe("Factory");
-    expect(model.count).toBe(2);
+    expect(model.count).toBe(1);
     expect(model.rows).toMatchObject([
       { type: "session", depth: 0, computerId: A, session: { id: "worker", title: "Worker" } },
-      { type: "session", depth: 0, computerId: B, session: { id: "shell", title: "Remote shell" } },
     ]);
     const all = buildStudioSidebarV1(DEFAULT_SIDEBAR_CONFIG, sources, STUDIO_SIDEBAR_ALL);
     expect(all.rows.filter((row) => row.type === "session" && row.session.id === "worker")).toMatchObject([{ depth: 1 }]);
@@ -66,8 +65,29 @@ describe("V1 two-pane scope model", () => {
     const projectRows = model.sections.find((section) => section.id === "projects")!.rows;
     expect(projectRows).toHaveLength(2);
     expect(new Set(projectRows.map((entry) => studioSidebarV1ScopeKey(entry.scope))).size).toBe(2);
-    expect(model.rows).toMatchObject([{ type: "chat", chat: { id: "canonical-chat" } }, { type: "session", computerId: B, session: { id: "shell" } }]);
+    expect(model.rows).toMatchObject([{ type: "chat", chat: { id: "canonical-chat" } }]);
   });
+});
+
+it("keeps detected agents and Chats in the selected lower pane and every terminal above it", () => {
+  const providers = ["claude", "codex", "antigravity", "opencode", "pi"];
+  const padding = [
+    { id: "t8", title: "Claude in a shell", foregroundAgent: null, agent: "claude", process: "zsh", status: "idle" as const },
+    { id: "t9", title: "Saved Codex launch", agent: "codex", agentSessionTitle: "Codex review", status: "working" as const },
+  ];
+  const computer = { ...laptop, terminals: [
+    ...providers.map((provider, i) => ({ id: `agent-${i}`, title: provider, status: "working" as const, foregroundAgent: provider, spaceId: workspace.id })),
+    ...padding.map((terminal) => ({ ...terminal, spaceId: workspace.id })),
+  ] };
+  const model = buildStudioSidebarV1(DEFAULT_SIDEBAR_CONFIG, {
+    computers: [computer], now: 0,
+    chats: [{ id: "chat-a", title: "Release Chat", status: "needs-you", computerId: A, spaceIds: [workspace.id] }],
+  }, space);
+  expect(model.count).toBe(6);
+  expect(model.rows.filter((row) => row.type === "session").map(({ session }) => session.agent)).toEqual(providers);
+  expect(model.rows[0]).toMatchObject({ type: "chat", chat: { id: "chat-a" } });
+  const upper = model.sections.find(({ id }) => id === "computers")!.rows.find(({ scope }) => scope.id === A)!;
+  expect(upper.children?.find(({ scope }) => scope.id === space.id)?.tabs).toHaveLength(7);
 });
 
 it("reads persisted owner pins, including an empty Space, and ignores a retired config pin", () => {

@@ -159,7 +159,8 @@ it("retains a separate sign-in entry and account-free terminal copy when Chat is
     v1={{ model, selection: STUDIO_SIDEBAR_ALL, onSelect: vi.fn() }}
     onSignIn={onSignIn} onAddComputer={onAddComputer} onNew={vi.fn()}
   />);
-  expect(screen.getByText("Nothing here yet. Start a terminal.")).toBeVisible();
+  expect(screen.getByText("Agents · 0")).toBeVisible();
+  expect(screen.getByText("No agents here yet")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Add a computer" }));
   expect(onAddComputer).toHaveBeenCalledOnce();
   expect(onSignIn).not.toHaveBeenCalled();
