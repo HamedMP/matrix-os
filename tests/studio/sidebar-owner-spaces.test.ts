@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import type { StudioSpace, StudioSpaceComputer, StudioSpaceMembership } from "@matrix-os/contracts/studio";
-import { studioSpaceComputerKey } from "@matrix-os/contracts/studio";
 import { DEFAULT_SIDEBAR_CONFIG, buildSidebarModel, buildSpacePageModel, type SidebarOwnerSpaces, type SidebarSources } from "@matrix-os/ui/studio/model";
 import { sidebarStudioSpaceFacts, withSidebarOwnerSpaces } from "../../packages/ui/src/studio/model/sidebar-owner-spaces";
 
@@ -39,9 +38,11 @@ const sources: SidebarSources = {
 
 describe("Owner space membership", () => {
   it("uses exact launch and manually added identities across computers, with no stale or cwd assignment", () => {
-    const facts = sidebarStudioSpaceFacts(sources, scopeIds, {
-      [studioSpaceComputerKey(laptop)]: { "worktrees/release": "github.com/owner/release" },
-    });
+    const facts = sidebarStudioSpaceFacts(sources, scopeIds).map((fact) =>
+      fact.item.kind === "terminal" && `${fact.item.workspaceId}:${fact.item.tabId}` === ref("3")
+        && fact.item.incarnation === incarnation && fact.launch
+        ? { ...fact, launch: { ...fact.launch, repoKey: "github.com/owner/release" } }
+        : fact);
     const mainFact = facts.find(({ item }) => item.kind === "terminal" && `${item.workspaceId}:${item.tabId}` === ref("1"))!;
     const chat = facts.find(({ item }) => item.kind === "chat")!.item;
     const native = facts.find(({ item }) => item.kind === "native-terminal")!.item;

@@ -1,5 +1,5 @@
 import {
-  MAX_STUDIO_SPACE_MEMBERS, StudioSpaceItemSchema, isHomeRelativeFolderPath, studioSpaceComputerKey, studioSpaceItemKey, studioSpaceMembershipProvenance,
+  MAX_STUDIO_SPACE_MEMBERS, StudioSpaceItemSchema, isHomeRelativeFolderPath, studioSpaceItemKey, studioSpaceMembershipProvenance,
   type StudioSpaceComputer, type StudioSpaceIntakeFacts, type StudioSpaceItem, type StudioSpaceMembership,
 } from "@matrix-os/contracts/studio";
 import { sidebarAgentKey } from "./sidebar-forest.js";
@@ -12,13 +12,9 @@ export interface SidebarSpaceItemFact {
   herdr?: StudioSpaceIntakeFacts["herdr"];
 }
 
-/** Verified repository keys looked up at the launch path, keyed by the exact computer. */
-export type SidebarSpaceLaunchRepositories = Readonly<Record<string, Readonly<Record<string, string>>>>;
-
 export function sidebarStudioSpaceFacts(
   sources: SidebarSources,
   computers: Readonly<Record<string, StudioSpaceComputer>>,
-  repositories: SidebarSpaceLaunchRepositories = {},
 ): SidebarSpaceItemFact[] {
   const facts: SidebarSpaceItemFact[] = [];
   for (const computer of sources.computers) {
@@ -34,9 +30,8 @@ export function sidebarStudioSpaceFacts(
       const item = parsed.data;
       const rowKey = sidebarTerminalKey(computer.id, terminal.id);
       const path = target.kind === "runtime" && terminal.cwd != null && isHomeRelativeFolderPath(terminal.cwd) ? terminal.cwd : null;
-      const repoKey = path != null ? repositories[studioSpaceComputerKey(target)]?.[path] : undefined;
       const fact: SidebarSpaceItemFact = { rowKey, item };
-      if (path != null) fact.launch = { item, folder: { computer: target, path }, ...(repoKey ? { repoKey } : {}) };
+      if (path != null) fact.launch = { item, folder: { computer: target, path } };
       if (terminal.herdrSession && terminal.herdrSpaceId) {
         fact.herdr = { item, source: { kind: "herdr", computer: target, session: terminal.herdrSession, spaceId: terminal.herdrSpaceId } };
       }
