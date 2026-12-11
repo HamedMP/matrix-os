@@ -24,7 +24,7 @@ import {
   openFolderPage, scopePageToken, sidebarSelectedFolderKey, STUDIO_COMPUTER_PAGE_PATH, STUDIO_SPACE_PAGE_PATH, studioScopeOpener, StudioScopePageContext, type StudioScopePageHost,
   studioFolderShareOpener, studioScopeFolderTarget, type SidebarScope,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
-  useSidebarPrFacts, useSidebarSpaceActions, useStudioSpaceMemberships,
+  useSidebarPrFacts, useSidebarSpaceActions, useStudioSpaceMembershipRead,
 } from "@matrix-os/ui/studio";
 import { StudioComputerIdSchema, isHomeRelativeFolderPath, type ClientViewMode, type StudioSpace } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
@@ -253,8 +253,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     return { spaces: spacesSnapshot.spaces, computers };
   }, [spacesSnapshot.spaces, terminalBinding]);
   const spaceItems = useMemo(() => sidebarStudioSpaceFacts(baseSidebarSources, ownerSpaces.computers), [baseSidebarSources, ownerSpaces.computers]);
-  const spaceMemberships = useStudioSpaceMemberships(spacesController, spacesSnapshot, spaceItems);
-  const spaceActions = useSidebarSpaceActions(spacesController, spacesSnapshot, spaceItems, spaceMemberships, attentionNotify.error);
+  const spaceRead = useStudioSpaceMembershipRead(spacesController, spacesSnapshot, spaceItems);
+  const spaceMemberships = spaceRead.memberships;
+  const spaceActions = useSidebarSpaceActions(spacesController, spacesSnapshot, spaceItems, spaceRead, attentionNotify.error);
   const unnamedSidebarSources = useMemo(() => withSidebarOwnerSpaces(baseSidebarSources, ownerSpaces, spaceItems, spaceMemberships),
     [baseSidebarSources, ownerSpaces, spaceItems, spaceMemberships]);
   // fid-files-office PR facts: this computer's terminals, agents and chats carry their folder's PR (Review, Open PR).

@@ -5,16 +5,23 @@ import type { StudioSpacesController, StudioSpacesSnapshot } from "./studio-spac
 
 const EMPTY: readonly StudioSpaceMembership[] = [];
 const BATCH_SIZE = 30;
+const revisions = (snapshot: StudioSpacesSnapshot) => snapshot.spaces.map(({ id, revision }) => `${id}:${revision}`).sort().join(",");
 
-export function useStudioSpaceMemberships(
+export interface StudioSpaceMembershipRead {
+  memberships: readonly StudioSpaceMembership[];
+  ready: boolean;
+  isCurrent(): boolean;
+}
+
+export function useStudioSpaceMembershipRead(
   controller: StudioSpacesController,
   snapshot: StudioSpacesSnapshot,
   items: readonly SidebarSpaceItemFact[],
-) {
+): StudioSpaceMembershipRead {
   const request = useMemo(() => JSON.stringify([...new Map(items.map(({ item }) => [studioSpaceItemKey(item), item])).values()]), [items]);
-  const revision = useMemo(() => snapshot.spaces.map(({ id, revision }) => `${id}:${revision}`).join(","), [snapshot.spaces]);
+  const revision = useMemo(() => revisions(snapshot), [snapshot]);
   const authority = controller.captureAuthority();
-  const [loaded, setLoaded] = useState<{ authority: symbol; request: string; memberships: readonly StudioSpaceMembership[] } | null>(null);
+  const [loaded, setLoaded] = useState<{ authority: symbol; request: string; revision: string; memberships: readonly StudioSpaceMembership[] } | null>(null);
 
   useEffect(() => {
     if (!authority || snapshot.status !== "ready" || !revision || request === "[]") return;
@@ -26,7 +33,7 @@ export function useStudioSpaceMemberships(
       for (let offset = 0; offset < items.length && current(); offset += BATCH_SIZE) {
         memberships.push(...await controller.members(items.slice(offset, offset + BATCH_SIZE)));
       }
-      if (current()) setLoaded({ authority: authority!, request, memberships });
+      if (current()) setLoaded({ authority: authority!, request, revision, memberships });
     }
     void read().catch((error: unknown) => {
       if (!current()) return;
@@ -35,5 +42,18 @@ export function useStudioSpaceMemberships(
     return () => { active = false; };
   }, [authority, controller, request, revision, snapshot.status]);
 
-  return loaded && loaded.authority === authority && loaded.request === request && snapshot.status === "ready" ? loaded.memberships : EMPTY;
+  const matched = loaded && loaded.authority === authority && loaded.request === request ? loaded : null;
+  const ready = !!authority && snapshot.status === "ready" && (!revision || request === "[]" || matched?.revision === revision);
+  return useMemo(() => ({
+    memberships: snapshot.status === "ready" ? matched?.memberships ?? EMPTY : EMPTY,
+    ready,
+    isCurrent() {
+      const current = controller.getSnapshot();
+      return ready && controller.captureAuthority() === authority && current.status === "ready" && revisions(current) === revision;
+    },
+  }), [snapshot.status, matched, ready, controller, authority, revision]);
+}
+
+export function useStudioSpaceMemberships(controller: StudioSpacesController, snapshot: StudioSpacesSnapshot, items: readonly SidebarSpaceItemFact[]) {
+  return useStudioSpaceMembershipRead(controller, snapshot, items).memberships;
 }

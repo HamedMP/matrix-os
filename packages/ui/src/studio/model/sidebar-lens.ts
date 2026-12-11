@@ -51,6 +51,7 @@ export interface GroupSpec {
   /** All of the scope's chats (recent or not), for "N chats · Show all". */
   chatTotal: number;
   extraSpaces?: Map<string, number>;
+  showEmpty?: boolean;
 }
 
 export interface LensGroups {
@@ -102,7 +103,7 @@ function persistedSpaceGroups(sources: SidebarSources): Map<string, GroupSpec> {
     const placement = space.placement.kind === "computer" ? studioSpaceComputerKey(space.placement.computer) : null;
     const computerId = placement ? computers.find(([, computer]) => studioSpaceComputerKey(computer) === placement)?.[0] : undefined;
     groups.set(id, spec(`g:space:${id}`, "space", space.name, { kind: "space", id, computerId }, {
-      color: space.color ?? spaceColor(id),
+      color: space.color ?? spaceColor(id), showEmpty: true,
     }));
   }
   return groups;
@@ -120,6 +121,7 @@ function spaceLens(sources: SidebarSources, live: readonly Item[], allChats: rea
   const herdr = new Map<string, { spec: GroupSpec; order: [number, number] }>();
   const projects = new Map<string, GroupSpec>();
   const unsorted = unsortedSpec();
+  unsorted.showEmpty = user.size > 0 && live.some((item) => itemSpaceIds(item).filter((id) => user.has(`user:${id}`)).length === 1);
   sources.computers.forEach((computer) => {
     for (const space of (computer.spaces ?? []).slice(0, 200)) {
       const id = `user:${space.id}`;
@@ -272,11 +274,13 @@ export function lensGroups(ctx: Ctx, sources: SidebarSources, live: readonly Ite
       const spaces = persistedSpaceGroups(sources);
       const assigned = new Set<string>();
       const extraSpaces = new Map<string, number>();
+      const unsorted = unsortedSpec();
       for (const item of live) {
         const ids = itemSpaceIds(item).map((id) => `user:${id}`).filter((id) => spaces.has(id));
         if (ids.length === 0) continue;
         place(spaces, ids[0]!, item, true);
         assigned.add(item.key);
+        if (ids.length === 1) unsorted.showEmpty = true;
         if (ids.length > 1) extraSpaces.set(item.key, ids.length - 1);
       }
       const layout = computerLens(sources, live.filter((item) => !assigned.has(item.key)), allChats.filter((item) => !assigned.has(item.key)), true);
@@ -284,7 +288,7 @@ export function lensGroups(ctx: Ctx, sources: SidebarSources, live: readonly Ite
         group.shelves = false;
         group.extraSpaces = extraSpaces;
       }
-      return { ...layout, groups: [...spaces.values(), ...layout.groups] };
+      return { ...layout, groups: [...spaces.values(), ...layout.groups], unsorted: unsorted.showEmpty ? unsorted : layout.unsorted };
     }
     case "project": return projectLens(sources, live, allChats);
     case "computer": return computerLens(sources, live, allChats);
@@ -355,8 +359,7 @@ export function pushGroup(ctx: Ctx, b: Builder, group: GroupSpec): boolean {
     : filterItem(ctx, item) ?? []);
   const herdrItems = group.herdrItems ?? [];
   const herdrShown = hit ? herdrItems : herdrItems.flatMap((item) => filterItem(ctx, item) ?? []);
-  const ownerSpace = group.scope.kind === "space" && group.scope.id.startsWith("user:");
-  if (items.length === 0 && herdrShown.length === 0 && !((group.computer || ownerSpace) && hit)) return true;
+  if (items.length === 0 && herdrShown.length === 0 && !((group.computer || group.showEmpty) && hit)) return true;
   const computers = new Set<string>();
   for (const item of items) itemComputers(item, computers);
   const chips = computers.size >= 2;
