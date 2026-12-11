@@ -1,4 +1,4 @@
-import { buildBridgeScript, withCredentialedAssets, type ThemeVars } from "@/lib/os-bridge";
+import { buildBridgeScript, withCredentialedAssets, type AppBridgeStudioTheme, type ThemeVars } from "@/lib/os-bridge";
 import { appRuntimeSlugFromIdentity, remoteBrowserSurfaceForPath, type CollaborationParticipant } from "@matrix-os/contracts";
 import { isAppDataChangeForIdentity } from "@matrix-os/contracts/app-data";
 
@@ -77,8 +77,9 @@ export function injectBridgeIntoAppHtml(
   baseHref: string,
   design?: string,
   participant?: CollaborationParticipant | null,
+  studio?: AppBridgeStudioTheme | null,
 ): string {
-  const bridgeScript = buildBridgeScript(appName, themeVars, design, participant)
+  const bridgeScript = buildBridgeScript(appName, themeVars, design, participant, undefined, studio)
     + `\n;if(window.MatrixOS&&window.MatrixOS.db){useDb=true;}if(typeof loadData==="function"){loadData();}\n`;
   const escapedBaseHref = baseHref.replace(/"/g, "&quot;");
   const injection = [

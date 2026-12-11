@@ -24,7 +24,6 @@ import {
   handleBridgeMessage,
   buildBridgeScript,
   type BridgeHandler,
-  type ThemeVars,
 } from "@/lib/os-bridge";
 import { getGatewayUrl } from "@/lib/gateway";
 import { openAppSession } from "@/lib/app-session";
@@ -72,17 +71,14 @@ interface AppViewerProps {
   visible?: boolean;
 }
 
-// D41/D47: the Appearance palette, or Studio tokens while a Studio view is active.
-// swarm-stub: buildBridgeScript's 7th `studio` argument from WS-2 (6bdcc04801); until it lands the
-// marker reaches the app through the os:theme-update posted on load and on every change.
-function readCurrentTheme(): ThemeVars {
-  if (typeof document === "undefined") return {};
-  return readAppViewerTheme(document.documentElement).vars;
+// Use the same host presentation at app bootstrap and on later changes.
+function readCurrentTheme() {
+  return typeof document === "undefined" ? { vars: {}, studio: null } : readAppViewerTheme(document.documentElement);
 }
 
 function postThemeUpdate(iframe: HTMLIFrameElement): void {
   try {
-    const { vars, studio } = readAppViewerTheme(document.documentElement);
+    const { vars, studio } = readCurrentTheme();
     iframe.contentWindow?.postMessage(
       { type: "os:theme-update", payload: vars, design: readCurrentDesign(), studio },
       "*",
@@ -300,8 +296,8 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
 
     const onLoad = () => {
       try {
-        const themeVars = readCurrentTheme();
-        const script = buildBridgeScript(appName, themeVars, readCurrentDesign(), ownerParticipant);
+        const { vars, studio } = readCurrentTheme();
+        const script = buildBridgeScript(appName, vars, readCurrentDesign(), ownerParticipant, undefined, studio);
         // Inject bridge directly into iframe DOM, then trigger reload.
         const doc = iframe.contentDocument;
         if (doc) {
@@ -512,8 +508,9 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
           console.warn("[app-viewer] owner collaboration context unavailable", error instanceof Error ? error.name : "UnknownError");
         }
         if (!cancelled) {
+          const { vars, studio } = readCurrentTheme();
           setIframeHtml(injectBridgeIntoAppHtml(
-            html, appName, readCurrentTheme(), baseHref, readCurrentDesign(), participant ?? ownerParticipant,
+            html, appName, vars, baseHref, readCurrentDesign(), participant ?? ownerParticipant, studio,
           ));
         }
       })
