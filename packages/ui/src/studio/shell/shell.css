@@ -231,22 +231,18 @@
   max-width: 220px; min-width: 0; flex: none; border: 0; background: transparent; color: var(--studio-text-muted); cursor: pointer;
   font: var(--studio-text-small); letter-spacing: var(--studio-text-small-tracking);
 }
-/* Tab · computer `3431:237266`: close shows on the active tab and on hover/focus only. */
-.st-tab:not([data-selected="true"]):not(:hover):not(:focus-within) .st-tab-close { display: none; }
+/* Inactive tabs keep the close slot in the layout while its control is hidden. */
+.st-tab:not([data-selected="true"]):not(:hover):not(:focus-within) .st-tab-close { visibility: hidden; }
 .st-tab:hover { background: var(--studio-surface-hover); color: var(--studio-text-primary); }
 .st-tab[data-selected="true"] { background: var(--studio-sidebar-hover); color: var(--studio-text-primary); }
 .st-tab svg { width: 14px; height: 14px; flex: none; }
 .st-tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-/* D68 scope chip ("Company") */
-.st-tab-scope {
-  flex: none; padding: 0 5px; border-radius: var(--studio-radius-full); border: 1px solid var(--studio-border-default);
-  font: var(--studio-text-caption-medium); color: var(--studio-text-muted); line-height: 14px; white-space: nowrap;
-}
-.st-tab-close { display: inline-flex; width: 16px; height: 16px; align-items: center; justify-content: center; border-radius: 4px; border: 0; background: transparent; color: var(--studio-text-muted); padding: 0; cursor: pointer; }
+.st-tab-close { display: inline-flex; flex: 0 0 16px; width: 16px; height: 16px; align-items: center; justify-content: center; border-radius: 4px; border: 0; background: transparent; color: var(--studio-text-muted); padding: 0; cursor: pointer; }
 .st-tab-close svg { width: 12px; height: 12px; }
 .st-tab-close:hover { background: var(--studio-sidebar-selected); color: var(--studio-text-primary); }
-.st-tab-badge { width: 6px; height: 6px; border-radius: var(--studio-radius-full); flex: none; }
+.st-tab-badge { width: 6px; height: 6px; border-radius: var(--studio-radius-full); flex: none; background: var(--studio-status-idle); }
 .st-tab-badge[data-badge="dirty"] { background: var(--studio-text-muted); }
+.st-tab-badge[data-badge="working"] { background: var(--studio-status-working); }
 .st-tab-badge[data-badge="needs-you"] { background: var(--studio-status-needs-you); }
 .st-tab-badge[data-badge="done"] { background: var(--studio-status-done); }
 .st-tab[data-pulse="true"] { animation: st-pulse 600ms var(--studio-motion-easing) 70ms 1; }

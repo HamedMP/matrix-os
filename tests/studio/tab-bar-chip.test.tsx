@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-// Hamed P0 (bugs/electron-studio-hosted-apps.md item 9): the full "Main Computer" chip ate every tab, so
-// titles truncated to "Term…". Titles come first: with one computer the chip is an icon only (name in the
-// tooltip and accessible name); the named chip shows only when tabs from different computers are open.
+// Studio tabs reserve the same close slot whether selected or hovered and
+// keep one leading mark even when the open tabs span computers.
 import React from "react";
+import { readFileSync } from "node:fs";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -17,40 +17,39 @@ function bar(tabs: TabView[]) {
   return render(<TabBar tabs={tabs} activeId={tabs[0]!.id} onActivate={vi.fn()} onClose={vi.fn()} />);
 }
 
-describe("tab computer chip", () => {
-  // Figma section 89 (Tab · computer, Show mark off): with one computer the tab carries no computer chip at all;
-  // the computer is named in the tab's tooltip.
-  it("shows no computer chip when every tab is on one computer", () => {
-    bar([
-      { id: "a", title: "Terminal", kind: "terminal", computer: main },
-      { id: "b", title: "Agents", kind: "app", computer: main },
-    ]);
-    const tab = screen.getByRole("tab", { name: /Terminal/ });
-    expect(tab).not.toHaveTextContent("Main Computer");
-    expect(tab.querySelector(".st-machine-chip")).toBeNull();
-    expect(tab.closest(".st-tab")).toHaveAttribute("title", "Terminal · Main Computer");
+describe("compact Studio tabs", () => {
+  it("reserves the inactive close button's space and keeps the active close visible", () => {
+    const sheet = document.createElement("style");
+    const shellCss = readFileSync("packages/ui/src/studio/shell/shell.css", "utf8");
+    sheet.textContent = shellCss.slice(shellCss.indexOf("/* Tab bar"), shellCss.indexOf("@keyframes st-pulse"));
+    document.head.append(sheet);
+    try {
+      bar([
+        { id: "a", title: "Build", kind: "terminal", computer: main },
+        { id: "b", title: "Review", kind: "terminal", computer: main },
+      ]);
+      const active = screen.getByRole("button", { name: "Close Build" });
+      const inactive = document.querySelector('[aria-label="Close Review"]')!;
+      expect(getComputedStyle(inactive).display).toBe("inline-flex");
+      expect(getComputedStyle(inactive).visibility).toBe("hidden");
+      expect(getComputedStyle(active).visibility).toBe("visible");
+    } finally {
+      sheet.remove();
+    }
   });
 
-  it("names the computer on every tab when tabs come from different computers", () => {
+  it("keeps one leading mark and title when two computers have named color identities", () => {
     bar([
-      { id: "a", title: "Terminal", kind: "terminal", computer: main },
-      { id: "b", title: "zsh", kind: "terminal", computer: mac },
+      { id: "a", title: "Rabbits", kind: "builtin", computer: { ...main, identity: { emoji: "🐇", color: "violet" } } },
+      { id: "b", title: "zsh", kind: "terminal", computer: { ...mac, identity: { emoji: "🍎", color: "lime" } } },
     ]);
-    expect(screen.getByRole("tab", { name: /Terminal/ })).toHaveTextContent("Main");
-    expect(screen.getByRole("tab", { name: /zsh/ })).toHaveTextContent("This Mac");
-  });
-
-  // Visual QA (bugs/visual-rabbits-studio-view.md, Figma 3154:115928): "Rabbits" read "Rab…" beside a long
-  // "Main Computer" chip. Figma's tab chip is short ("Main", "This Mac"); the full name stays in the tooltip.
-  it("keeps the tab chip short: 'Main Computer' shows as 'Main', the full name stays accessible", () => {
-    bar([
-      { id: "a", title: "Rabbits", kind: "builtin", computer: main },
-      { id: "b", title: "zsh", kind: "terminal", computer: mac },
-    ]);
-    const chip = screen.getByRole("tab", { name: /Rabbits/ }).querySelector(".st-machine-chip");
-    expect(chip).toHaveTextContent(/^Main$/);
-    expect(chip).toHaveAttribute("title", expect.stringContaining("Main Computer"));
-    expect(screen.getByRole("tab", { name: /Rabbits/ })).toHaveTextContent("Rabbits");
+    for (const name of ["Rabbits", "zsh"]) {
+      const tab = screen.getByRole("tab", { name });
+      expect(tab).toHaveTextContent(new RegExp(`^${name}$`));
+      expect(tab.closest(".st-tab")).not.toHaveAttribute("data-accent");
+      expect(tab.querySelectorAll(":scope > svg, :scope > [data-herdr-agent]")).toHaveLength(1);
+      expect(tab.lastElementChild).toHaveClass("st-tab-badge");
+    }
   });
 
   // Herdr / Figma 3b.1: a terminal tab running an agent shows the agent's mark instead of the terminal glyph.
@@ -58,7 +57,8 @@ describe("tab computer chip", () => {
     const computer = { name: "Main computer", kind: "matrix" as const, connection: "connected" as const };
     render(<TabBar tabs={[{ id: "t1", title: "fix-ci", kind: "terminal", computer, agent: "claude", badge: "working" }]} activeId="t1" onActivate={() => undefined} onClose={() => undefined} />);
     const tab = screen.getByRole("tab", { name: /fix-ci/ });
-    expect(tab.querySelector("[role='img'][aria-label='Claude']")).not.toBeNull();
-    expect(tab.querySelector("[role='img'][aria-label='Working']")).not.toBeNull();
+    expect(tab.firstElementChild).toHaveAttribute("data-herdr-agent", "claude");
+    expect(tab.lastElementChild).toHaveClass("st-tab-badge");
+    expect(tab.lastElementChild).toHaveAttribute("aria-label", "Working");
   });
 });

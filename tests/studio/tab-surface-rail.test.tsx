@@ -95,12 +95,14 @@ describe("a tab surface's home rail", () => {
   });
 });
 
-describe("scope chip", () => {
-  it("shows Company for an organization tab and nothing in personal context", () => {
+describe("tab scope", () => {
+  it("keeps Company in the organization tab description", () => {
     expect(tabSurfaceMeta(discover("org_1")).scope).toBe("Company");
     expect(tabSurfaceMeta(discover()).scope).toBeNull();
     const computer = { name: "Main computer", kind: "matrix" as const, connection: "connected" as const };
-    render(<Tab id="t1" title="Discover" kind="builtin" computer={computer} scope="Company" active onActivate={() => undefined} onClose={() => undefined} showComputerName={false} />);
-    expect(screen.getByRole("tab", { name: /Discover/ })).toHaveTextContent("Company");
+    render(<Tab id="t1" title="Discover" kind="builtin" computer={computer} scope="Company" active onActivate={() => undefined} onClose={() => undefined} />);
+    const tab = screen.getByRole("tab", { name: "Discover" });
+    expect(tab).toHaveAttribute("aria-description", "Company");
+    expect(tab).not.toHaveTextContent("Company");
   });
 });
