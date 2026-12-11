@@ -1,10 +1,10 @@
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 import { presencePaneAction, StudioPaneHeader, StudioPaneHints, type StudioComputerIconKind } from "@matrix-os/ui/studio";
+import { useComputerBinding } from "@matrix-os/ui/computers";
 import type { MachineConnection } from "@matrix-os/ui/studio";
 import { StudioPaneActionsContext, StudioPaneControlsHostContext, StudioPaneDescribeContext, StudioPaneFindRequestContext, type StudioPaneDescription } from "./studio-pane-context";
 import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
-import { useTabs } from "../../stores/tabs";
-import { requestTerminalPaneClose, STUDIO_CLOSE_TERMINAL_PANE, type StudioPaneCloseOrigin } from "./close-focused-terminal";
+import { currentStudioTerminalTab, requestTerminalPaneClose, STUDIO_CLOSE_TERMINAL_PANE, type StudioCloseRequest, type StudioPaneCloseOrigin } from "./close-focused-terminal";
 import { EndTerminalConfirm } from "./EndTerminalDialog";
 import { presenceActivity, presenceStale, type TerminalPresence } from "./terminal-presence";
 
@@ -39,12 +39,17 @@ export interface StudioTerminalPaneProps {
  */
 export function StudioTerminalPane({ title, cwd, computer, onClose, onOpenFolder, children, onRename, renameRequest, findRequest = 0, tabId, closeOrigin, presence, describe, sharedChrome = false }: StudioTerminalPaneProps) {
   const [controlsHost, setControlsHost] = useState<HTMLElement | null>(null);
+  const binding = useComputerBinding();
+  const closePane = (intent: StudioCloseRequest["intent"], terminal?: string) => {
+    const tab = tabId ? currentStudioTerminalTab(tabId) : undefined;
+    if (!tab) return false;
+    requestTerminalPaneClose(tab, onClose, intent, describe, closeOrigin, binding.status === "bound" ? binding.binding : undefined, terminal);
+    return true;
+  };
   const handleClose = useEffectEvent((event: Event) => {
-    if (!tabId || (event as CustomEvent<unknown>).detail !== tabId) return;
-    const tab = useTabs.getState().tabs.find((item) => item.id === tabId);
-    if (!tab) return;
-    event.preventDefault();
-    requestTerminalPaneClose(tab, onClose, describe, closeOrigin);
+    const request = (event as CustomEvent<StudioCloseRequest>).detail;
+    if (!tabId || request?.tabId !== tabId) return;
+    if (closePane(request.intent, request.terminal)) event.preventDefault();
   });
   useEffect(() => {
     const listener = (event: Event) => handleClose(event);
@@ -53,16 +58,17 @@ export function StudioTerminalPane({ title, cwd, computer, onClose, onOpenFolder
   }, []);
   // Split: the panes carry their own headers, so the tab-level one steps aside.
   const split = useStudioPaneTrees((state) => (tabId ? state.trees[tabId]?.tab.root.type === "split" : false)) && Boolean(describe);
+  const endPane = tabId ? (terminal: string) => { closePane("end", terminal); } : undefined;
   return (
     <div className="st-terminal-pane">
       {split || sharedChrome ? null : <StudioPaneHeader title={title} path={presence?.cwd ?? cwd} statusStale={presenceStale(presence)} statusExplain={presence?.explain} computer={computer} controlsRef={setControlsHost} onClose={onClose} onOpenFolder={onOpenFolder} onRename={onRename} renameRequest={renameRequest} agent={presence?.agent} status={presence?.agent || presence?.status !== "idle" ? presence?.status : undefined} activity={presenceActivity(presence)} children={presence?.children} action={presencePaneAction(presence)} />}
       <StudioPaneDescribeContext.Provider value={describe ?? null}>
       <StudioPaneControlsHostContext.Provider value={controlsHost}>
         <StudioPaneFindRequestContext.Provider value={findRequest}>
-          <StudioPaneActionsContext.Provider value={sharedChrome ? { title, hideTab: onClose, rename: onRename, renameRequest } : null}>
+          <StudioPaneActionsContext.Provider value={sharedChrome ? { title, hideTab: onClose, endPane, rename: onRename, renameRequest } : null}>
           <div className="st-terminal-pane-body">
             {children}
-            {tabId ? <EndTerminalConfirm tabId={tabId} rowOnly={split} onEnded={onClose} /> : null}
+            {tabId && !split ? <EndTerminalConfirm tabId={tabId} /> : null}
           </div>
           </StudioPaneActionsContext.Provider>
         </StudioPaneFindRequestContext.Provider>

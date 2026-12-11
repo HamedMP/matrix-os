@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// Herdr Cmd+W (spec 2706) in Electron Studio: ends the focused current-computer terminal, asking first only while
-// a program runs, in the pane (non-blocking, never a modal); an idle shell stays in the sidebar; Escape keeps it.
-// Faults detected: a modal/native confirm, asking for an idle shell, ending without confirmation while an agent works.
+// The explicit End intent asks in the focused pane while a program runs.
+// Hide keeps the terminal running, and a refused End keeps the view and tree.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -12,86 +11,98 @@ import { useTabs } from "@desktop/renderer/src/stores/tabs";
 import { useShellSessions } from "@desktop/renderer/src/stores/shell-sessions";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { runStudioShortcut, useStudioTabsView } from "@desktop/renderer/src/features/studio/studio-actions";
+import { requestTerminalPaneClose } from "@desktop/renderer/src/features/studio/close-focused-terminal";
 import { EndTerminalConfirm, useEndTerminalRequest } from "@desktop/renderer/src/features/studio/EndTerminalDialog";
 
-let deleteSession: ReturnType<typeof vi.fn>;
+const workspaceId = `tws_${"1".repeat(32)}`;
+const terminal = (digit: string) => `tt_${digit.repeat(32)}`;
+const origin = `${workspaceId}:${terminal("2")}`;
+const second = `${workspaceId}:${terminal("3")}`;
+const incarnation = `ti_${"4".repeat(32)}`;
+const endPath = (name: string) => `/api/terminal/workspaces/${workspaceId}/tabs/${name.split(":")[1]}/end?expectedIncarnation=${incarnation}`;
+const endRequest = vi.fn<(path: string) => Promise<Response>>();
 beforeEach(() => {
   useStudioTabsView.getState().setMounted(true);
   useEndTerminalRequest.getState().clear();
   useStudioPaneTrees.setState({ trees: {}, order: [] });
-  useConnection.setState({ api: {} as never });
-  deleteSession = vi.fn().mockResolvedValue(true);
-  useShellSessions.setState({ deleteSession } as never);
+  useConnection.setState({ status: "signed-in", userId: "owner", runtimeSlot: "primary" });
+  useTabs.setState({ tabs: [], activeTabId: null });
+  endRequest.mockReset().mockResolvedValue(new Response(null, { status: 204 }));
 });
 afterEach(() => { cleanup(); useStudioTabsView.getState().setMounted(false); });
 
 function openTerminal(session: Record<string, unknown>) {
-  useShellSessions.setState({ sessions: [{ name: "tws_a:tt_1", subtitle: "warm-tide", ...session } as never] });
-  useTabs.getState().openTab({ kind: "terminal", title: "Terminal", sessionName: "tws_a:tt_1" });
+  useShellSessions.setState({ sessions: [{ name: origin, workspaceId, tabId: terminal("2"), incarnation, subtitle: "warm-tide", ...session } as never] });
+  useTabs.getState().openTab({ kind: "terminal", title: "Terminal", sessionName: origin });
   return useTabs.getState().activeTabId!;
 }
 
-describe("Cmd+W on a Studio terminal", () => {
+function requestEnd(id: string) {
+  const tab = useTabs.getState().tabs.find((item) => item.id === id)!;
+  requestTerminalPaneClose(tab, () => useTabs.getState().closeTab(id), "end", undefined, undefined, {
+    kind: "hosted", computerId: "computer:primary", generation: 1, signal: new AbortController().signal,
+    target: { ownerId: "owner", machineId: "machine", runtimeSlot: "primary" }, request: endRequest,
+  });
+}
+
+describe("Studio terminal pane lifecycle", () => {
   it("asks in the pane while an agent works, and ends it only on End", async () => {
     const tabId = openTerminal({ agent: "claude", agentVisualStatus: "running" });
-    const onEnded = vi.fn();
-    render(<EndTerminalConfirm tabId={tabId} onEnded={onEnded} />);
-    act(() => { expect(runStudioShortcut("tabs.close")).toBe(true); });
-    expect(deleteSession).not.toHaveBeenCalled();
+    render(<EndTerminalConfirm tabId={tabId} />);
+    act(() => requestEnd(tabId));
+    expect(endRequest).not.toHaveBeenCalled();
     const card = screen.getByRole("alertdialog", { name: "End warm-tide?" });
     expect(card).toHaveTextContent("claude is still running.");
     expect(screen.getByRole("button", { name: "End" })).toHaveFocus();
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "End" })); });
-    expect(deleteSession).toHaveBeenCalledWith(expect.anything(), "tws_a:tt_1");
+    expect(endRequest).toHaveBeenCalledWith(endPath(origin), expect.objectContaining({ method: "DELETE" }));
     expect(useTabs.getState().tabs.some((tab) => tab.id === tabId)).toBe(false);
   });
 
   it("Escape keeps the terminal running", () => {
     const tabId = openTerminal({ agent: "codex", agentVisualStatus: "waiting" });
-    render(<EndTerminalConfirm tabId={tabId} onEnded={vi.fn()} />);
-    act(() => { runStudioShortcut("tabs.close"); });
+    render(<EndTerminalConfirm tabId={tabId} />);
+    act(() => requestEnd(tabId));
     fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(deleteSession).not.toHaveBeenCalled();
+    expect(endRequest).not.toHaveBeenCalled();
   });
 
   it("an idle shell closes only its view", async () => {
     const id = openTerminal({ visualStatus: "idle" });
     await act(async () => { runStudioShortcut("tabs.close"); });
     expect(useEndTerminalRequest.getState().pending).toBeNull();
-    expect(deleteSession).not.toHaveBeenCalled();
+    expect(endRequest).not.toHaveBeenCalled();
     expect(useTabs.getState().tabs.some((tab) => tab.id === id)).toBe(false);
   });
 
   it.each([false, true])("confirms the focused split terminal and preserves the other session (origin focused = %s)", async (originFocused) => {
-    const origin = "tws_a:tt_1";
-    const second = "tws_a:tt_2";
     const tabId = openTerminal({ program: { name: "vim" } });
-    useShellSessions.setState((s) => ({ sessions: [...s.sessions, { name: second, subtitle: "build", program: { name: "make" } } as never] }));
+    useShellSessions.setState((s) => ({ sessions: [...s.sessions, { name: second, workspaceId, tabId: terminal("3"), incarnation, subtitle: "build", program: { name: "make" } } as never] }));
     const solo = singlePaneTab(origin, () => crypto.randomUUID());
     const tree = splitPane(solo, solo.focus, "right", second, () => crypto.randomUUID())!;
     if (originFocused) tree.focus = solo.focus;
     const target = originFocused ? origin : second;
     const sibling = originFocused ? second : origin;
     useStudioPaneTrees.getState().save(tabId, { origin, tab: tree });
-    render(<EndTerminalConfirm tabId={tabId} onEnded={() => useTabs.getState().closeTab(tabId)} />);
-    act(() => { runStudioShortcut("tabs.close"); });
+    render(<EndTerminalConfirm tabId={tabId} />);
+    act(() => requestEnd(tabId));
     expect(screen.getByRole("alertdialog")).toHaveTextContent(originFocused ? "vim" : "make");
     fireEvent.click(screen.getByRole("button", { name: "Keep" }));
-    expect(deleteSession).not.toHaveBeenCalled();
+    expect(endRequest).not.toHaveBeenCalled();
     expect(useStudioPaneTrees.getState().trees[tabId]?.tab).toEqual(tree);
-    act(() => { runStudioShortcut("tabs.close"); });
-    deleteSession.mockResolvedValueOnce(false);
+    act(() => requestEnd(tabId));
+    endRequest.mockResolvedValueOnce(new Response(null, { status: 409 }));
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "End" })); });
     expect(screen.getByRole("alertdialog")).toHaveTextContent("It could not be ended.");
     expect(useStudioPaneTrees.getState().trees[tabId]?.tab).toEqual(tree);
     // A concurrent inventory refresh can see the successful deletion before End receives its response.
-    deleteSession.mockImplementationOnce(async () => {
+    endRequest.mockImplementationOnce(async () => {
       useTabs.getState().reconcileTerminalSessions([sibling]);
-      return true;
+      return new Response(null, { status: 204 });
     });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "End" })); });
-    for (const [, name] of deleteSession.mock.calls) expect(name).toBe(target);
+    for (const [path] of endRequest.mock.calls) expect(path).toBe(endPath(target));
     useTabs.getState().reconcileTerminalSessions([sibling]);
     expect(useTabs.getState().tabs.find((tab) => tab.id === tabId)?.sessionName).toBe(sibling);
     expect(useStudioPaneTrees.getState().trees[tabId]?.tab.root).toMatchObject({ type: "leaf", terminal: sibling });

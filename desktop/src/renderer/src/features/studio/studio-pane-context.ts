@@ -21,6 +21,7 @@ export const StudioPaneFindRequestContext = createContext(0);
 export const StudioPaneActionsContext = createContext<{
   title: string;
   hideTab(): void;
+  endPane?: (terminal: string) => void;
   rename?: (name: string) => void;
   renameRequest?: number;
 } | null>(null);

@@ -1,13 +1,13 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { localTerminalNoticeText } from "../terminal-window/local-terminal-notices";
-import { Plus, Terminal } from "lucide-react";
+import { Plus, Terminal, X } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import { defaultSpaceColor, TerminalTabBar } from "@matrix-os/ui/terminal-pane-layout";
 import { leaves } from "@matrix-os/ui/terminal-pane-tree";
 import { HerdrAgentMark } from "@matrix-os/ui/terminal/herdr-agent-mark";
 import type { TerminalSidebarRow } from "@matrix-os/ui/terminal-status-sidebar";
 import {
-  buildSidebarModel, DEFAULT_SIDEBAR_CONFIG, EmptyState, FirstAgentPrompt, SetupChecklist, fleetHealth, FleetStatus, RailButton,
+  buildSidebarModel, ContextMenu, DEFAULT_SIDEBAR_CONFIG, EmptyState, FirstAgentPrompt, SetupChecklist, fleetHealth, FleetStatus, RailButton,
   ShellLayout, sidebarTerminalKey, StatusBar, STUDIO_KIND_ICONS, STUDIO_RAIL_ICONS, StudioSidebar, Titlebar,
   useStudioActiveViewMarker, useStudioRootAttributes, withNativeFolders, type FirstAgentOption, type SidebarGroupBy, type SidebarRow,
 } from "@matrix-os/ui/studio";
@@ -16,6 +16,8 @@ import { localSessionName, useLocalTerminals } from "../terminal-window/use-loca
 import type { SshMachinesState } from "../terminal-window/use-ssh-machines";
 import { useStudioShell } from "../../stores/studio/studio-shell";
 import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
+import { EndTerminalConfirm } from "../studio/EndTerminalDialog";
+import { useSignedOutTerminalClose } from "./use-signed-out-terminal-close";
 import { StudioTerminalPanes } from "../studio/StudioTerminalPanes";
 import { StudioPaneActionsContext, StudioPaneDescribeContext } from "../studio/studio-pane-context";
 import { terminalPresence } from "../studio/terminal-presence";
@@ -164,6 +166,16 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
       computer: computer ? { name: computer.label, kind: computer.kind, connection: computer.connection } : undefined,
     };
   };
+  const closeConfirmId = `signed-out-end:${mountId}`;
+  const endTerminal = useSignedOutTerminalClose(closeConfirmId, terminalTabs, signedOutPaneTabId, byId, describe);
+  const endRow = (address: string) => {
+    const name = localSessionName(address);
+    const owner = openIds.find((id) => {
+      const tree = useStudioPaneTrees.getState().trees[signedOutPaneTabId(id)]?.tab;
+      return tree ? leaves(tree.root).some((pane) => pane.terminal === name) : id === address;
+    });
+    endTerminal(name, owner);
+  };
   const tabRow = (sessionName: string): TerminalSidebarRow | undefined => {
     const pane = describe(sessionName);
     if (!pane.computer) return undefined;
@@ -261,6 +273,11 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
             computers={computers} rows={rows} selection={activeSelection} onSelect={setSelection} selectedKey={selectedKey}
             signedIn={false} search={search} onSearch={setSearch} groupBy={visibleGroupBy} groupByOptions={hasVerifiedFolder ? SIGNED_OUT_FOLDER_LENSES : SIGNED_OUT_LENSES} onGroupByChange={setGroupBy} thenBy={SIGNED_OUT_THEN_BY}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })} onOpen={openRow}
+            wrapRow={(row, element) => row.type === "session" && byId.has(row.session.id) ? (
+              <ContextMenu label="Terminal actions" sections={[{ id: "terminal", items: [{
+                id: "end", label: "Close terminal", icon: X, onSelect: () => endRow(row.session.id),
+              }] }]}><div style={{ display: "contents" }}>{element}</div></ContextMenu>
+            ) : element}
             onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))}
             onAddComputer={onAddSsh} onSignIn={onSignIn} onNew={() => newTerminalInComputer(activeSelection)} onNewInComputer={newTerminalInComputer}
           />
@@ -272,6 +289,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
               onSelect={(key) => { const tab = paneTabs.find((item) => item.key === key); if (tab) setActiveId(tab.id); }} onClose={closeTab}
               onNew={tabs.length ? () => newTerminalInComputer(activeSelection) : undefined} />
             <div className="st-tab-panels">
+              <EndTerminalConfirm tabId={closeConfirmId} />
               {tabs.length === 0 ? (
                 <div className="st-empty-with-checklist">
                 <EmptyState
@@ -288,7 +306,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
               ) : tabs.map((tab) => (
                 <div key={tab.id} className="st-tab-panel" role="tabpanel" aria-label={tab.title} hidden={tab.id !== activeId}
                   inert={wantsLook || undefined} style={wantsLook ? { visibility: "hidden" } : undefined}>
-                  <StudioPaneActionsContext.Provider value={{ title: tab.title, hideTab: () => closeTab(tab.id) }}>
+                  <StudioPaneActionsContext.Provider value={{ title: tab.title, hideTab: () => closeTab(tab.id), endPane: (name) => endTerminal(name, tab.id) }}>
                     <StudioPaneDescribeContext.Provider value={describe}>
                       <StudioTerminalPanes tabId={signedOutPaneTabId(tab.id)} sessionName={localSessionName(tab.id)}
                         active={tab.id === activeId} ownAttachment followAppTheme acceptsFocus={!wantsLook} paneTheme={firstLook.theme} snapshotKeyFor={nativeAddress} />

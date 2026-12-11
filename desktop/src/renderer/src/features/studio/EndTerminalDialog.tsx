@@ -1,11 +1,8 @@
 import { PaneEndConfirm } from "@matrix-os/ui/studio";
 import { create } from "zustand";
-import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../../shared/local-terminals";
-import { invoke } from "../../lib/operator";
-import { useConnection } from "../../stores/connection";
-import { useShellSessions, type ShellSessionSummary } from "../../stores/shell-sessions";
+import type { ShellSessionSummary } from "../../stores/shell-sessions";
 
-interface PendingEnd { tabId: string; sessionName: string; title: string; program: string | null; shortcut?: { currentTarget(): boolean; closeView(): void } }
+interface PendingEnd { tabId: string; sessionName: string; title: string; program: string; shortcut: { currentTarget(): boolean; closeView(): void; end(): Promise<boolean> } }
 
 /**
  * Current-computer Delete and the focused pane shortcut share one pending confirmation.
@@ -26,34 +23,19 @@ export function runningProgram(session: Pick<ShellSessionSummary, "agent" | "age
   return state === "running" || state === "waiting" ? "a program" : null;
 }
 
-/** Ends a current-computer terminal; true once the computer confirms. */
-export async function endTerminal(sessionName: string): Promise<boolean> {
-  if (sessionName.startsWith(LOCAL_TERMINAL_SESSION_PREFIX)) {
-    try { return (await invoke("local-terminal:kill", { id: sessionName.slice(LOCAL_TERMINAL_SESSION_PREFIX.length) })).ok; }
-    catch (error: unknown) {
-      console.warn("[studio] end local terminal failed:", error instanceof Error ? error.name : "UnknownError");
-      return false;
-    }
-  }
-  const api = useConnection.getState().api;
-  if (!api) return false;
-  return useShellSessions.getState().deleteSession(api, sessionName);
-}
-
 /** The in-pane confirm (Figma toast/card language): Enter ends, Escape keeps it running, other tabs stay usable. */
-export function EndTerminalConfirm({ tabId, paneSession, rowOnly, onEnded }: { tabId: string; paneSession?: string; rowOnly?: boolean; onEnded?: () => void }) {
+export function EndTerminalConfirm({ tabId, paneSession }: { tabId: string; paneSession?: string }) {
   const pending = useEndTerminalRequest((s) => s.pending?.tabId === tabId ? s.pending : null);
-  if (!pending || (rowOnly && pending.shortcut) || (paneSession && (!pending.shortcut || paneSession !== pending.sessionName))) return null;
+  if (!pending || (paneSession && paneSession !== pending.sessionName)) return null;
   const clear = () => {
     const store = useEndTerminalRequest.getState();
     if (store.pending === pending) store.clear();
   };
   return <PaneEndConfirm key={pending.sessionName} title={pending.title} program={pending.program} onKeep={clear} onEnd={async () => {
-    if (pending.shortcut && !pending.shortcut.currentTarget()) { clear(); return false; }
-    if (!await endTerminal(pending.sessionName)) return false;
+    if (!pending.shortcut.currentTarget()) { clear(); return false; }
+    if (!await pending.shortcut.end()) return false;
     clear();
-    if (pending.shortcut) pending.shortcut.closeView();
-    else onEnded?.();
+    pending.shortcut.closeView();
     return true;
   }} />;
 }

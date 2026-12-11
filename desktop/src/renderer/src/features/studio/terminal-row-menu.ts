@@ -10,9 +10,9 @@ import {
   activeStudioTab, activeStudioTabId, findStudioSession, readStudioResumeCommand, interruptStudioTerminal, patchStudioSessionUiState, studioApi, useStudioPaneTrees, type ShellSessionSummary,
 } from "../../lib/studio-terminal-host";
 import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
-import { closeStudioTab, openStudioRow } from "./studio-actions";
+import { openStudioRow } from "./studio-actions";
 import { activeStudioMainTerminal, useStudioMainTerminal } from "./studio-main-terminal";
-import { endTerminal, runningProgram, useEndTerminalRequest } from "./EndTerminalDialog";
+import { runningProgram } from "./EndTerminalDialog";
 
 /** The computer whose sessions the menu can rename, stop and end (set by the Studio root). */
 let currentComputerId = "computer:primary";
@@ -77,14 +77,26 @@ export function registerTerminalRowMenu(): void {
   registerSidebarRowMenu({ id: "session.stop", rowKinds: ["session"], group: "destructive", order: 10, destructive: false, label: "Stop agent", icon: Square,
     when: (ctx) => { const session = sessionOf(ctx); return Boolean(session?.agent && runningProgram(session)); },
     run: (ctx) => { void interruptStudioTerminal(ctx.id); } });
-  registerSidebarRowMenu({ id: "session.delete", rowKinds: ["session"], group: "destructive", label: "Delete", icon: Trash2, when: (ctx) => Boolean(sessionOf(ctx)),
-    run: (ctx) => {
-      const session = sessionOf(ctx);
-      if (!session) return;
-      const tabId = openRow(ctx);
-      const program = runningProgram(session);
-      // Same rule as Cmd+W: ask in the pane only while a program runs; an idle shell ends at once.
-      if (program && tabId) useEndTerminalRequest.getState().request({ tabId, sessionName: session.name, title: session.subtitle || session.name, program });
-      else void endTerminal(session.name).then((ok) => { if (ok && tabId) closeStudioTab(tabId); });
-    } });
+  registerTerminalRowEndMenu();
+}
+
+interface TerminalRowEndHost {
+  canEnd(ctx: RowMenuContext): boolean;
+  end(ctx: RowMenuContext): void;
+}
+let rowEndHost: TerminalRowEndHost | null = null;
+
+export function bindTerminalRowEndMenu(host: TerminalRowEndHost): () => void {
+  rowEndHost = host;
+  registerTerminalRowEndMenu();
+  return () => { if (rowEndHost === host) rowEndHost = null; };
+}
+
+function registerTerminalRowEndMenu(): void {
+  if (sidebarRowMenus.get("session.delete")) return;
+  registerSidebarRowMenu({
+    id: "session.delete", rowKinds: ["session"], group: "destructive", label: "Close terminal", icon: Trash2,
+    when: (ctx) => rowEndHost?.canEnd(ctx) === true,
+    run: (ctx) => rowEndHost?.end(ctx),
+  });
 }
