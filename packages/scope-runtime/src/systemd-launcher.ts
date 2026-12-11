@@ -25,6 +25,8 @@ import {
   WorkspaceMountIdentitySchema,
   type ScopeRuntimeBotCommand,
   type ScopeRuntimeBotWorkerReply,
+  type ScopeRuntimeIdentity,
+  type ScopeRuntimeLaunchBinding,
 } from "./protocol.js";
 import {
   BOT_RUNTIME_ENTRY,
@@ -683,6 +685,79 @@ export function createSystemdScopeRuntimeLauncher(
       || await readinessPublished(join(runtimeRoot, "ready"), runtimeHandle);
   }
 
+  async function stopBound(
+    binding: ScopeRuntimeLaunchBinding,
+    known: ScopeRuntimeIdentity | undefined,
+    currentGeneration: string,
+    observeRejectedSubmission = false,
+  ): Promise<ScopeRuntimeIdentity> {
+    const saved = await bindings.read(binding);
+    const { runtimeHandle, executionGeneration } = saved.identity;
+    const interrupted = saved.state === "launching";
+    const generation = BigInt(executionGeneration);
+    const current = BigInt(currentGeneration);
+    if (generation > current || (known && !sameRuntimeIdentity(saved.identity, known))) {
+      throw new Error("Scope runtime Stop identity unavailable");
+    }
+    if (boundStops.has(runtimeHandle)) throw new Error("Scope runtime Stop already pending");
+    if (saved.state === "stopped") {
+      await bindings.advance(binding, saved.identity, "stopped");
+      return saved.identity;
+    }
+    if (boundStops.size >= 32) throw new Error("Scope runtime Stop capacity unavailable");
+    boundStops.add(runtimeHandle);
+    const runtimesRoot = join(paths.stateRoot, "runtimes");
+    const runtimeRoot = join(runtimesRoot, runtimeHandle.slice("runtime_".length));
+    const bindingKey = boundRunKey(binding);
+    try {
+      const provenance = interrupted ? await readRuntimeProvenance(runtimeRoot, runtimeHandle) : undefined;
+      const persistedWitness = provenance?.bindingKey === bindingKey
+        && sameRuntimeIdentity(provenance, saved.identity)
+        && (provenance.profileId ?? SCOPE_RUNTIME_PROFILE_ID) === saved.profileId
+        && await hasLaunchEvidence(runtimeRoot, runtimeHandle);
+      const needsManagerWitness = interrupted && !persistedWitness;
+      if (needsManagerWitness && generation === current && !observeRejectedSubmission) {
+        throw new Error("Scope runtime launch is unconfirmed");
+      }
+      if (!needsManagerWitness) await submission.persist(runtimeRoot, binding, saved.identity);
+      await stopSystemdRuntime({
+        runtimeHandle, expectedGeneration: executionGeneration, runCommand, inspection: input.stopInspection,
+        ...(needsManagerWitness ? {
+          recordObservedSubmission: () => submission.persist(runtimeRoot, binding, saved.identity),
+        } : {}),
+        async readProvenance() {
+          const current = await bindings.read(binding);
+          if ((current.state !== "launched" && !(interrupted && current.state === "launching"))
+            || !sameRuntimeIdentity(current.identity, saved.identity) || current.profileId !== saved.profileId) {
+            return undefined;
+          }
+          try {
+            await assertPrivateDirectory(runtimesRoot);
+            await assertPrivateDirectory(runtimeRoot);
+          } catch (error: unknown) {
+            if (error instanceof Error && (error as NodeJS.ErrnoException).code === "ENOENT") {
+              // Restart reconciliation or an earlier cleanup can remove the disposable root.
+              return { ...current.identity, profileId: current.profileId };
+            }
+            throw error;
+          }
+          const runtime = await readRuntimeProvenance(runtimeRoot, runtimeHandle);
+          if (runtime && sameRuntimeIdentity(runtime, current.identity)
+            && (runtime.bindingKey === bindingKey || (!runtime.bindingKey && !interrupted))
+            && (runtime.profileId ?? SCOPE_RUNTIME_PROFILE_ID) === current.profileId) {
+            return { ...current.identity, profileId: current.profileId };
+          }
+          return undefined;
+        },
+      });
+      await rm(runtimeRoot, { recursive: true, force: true });
+      await bindings.advance(binding, saved.identity, "stopped");
+      return saved.identity;
+    } finally {
+      boundStops.delete(runtimeHandle);
+    }
+  }
+
   return {
     async supportedAdapters(profileId?: string) {
       if (piProfileIdentity(profileId)) {
@@ -846,6 +921,17 @@ export function createSystemdScopeRuntimeLauncher(
         );
       } catch (error: unknown) {
         if (witnessPending) throw error;
+        if (binding && submitted) {
+          // A rejected command can have reached systemd. The same proof as
+          // explicit Stop must preserve or settle its identity before cleanup.
+          try {
+            await stopBound(binding, identity, request.executionGeneration, true);
+          } catch (stopError: unknown) {
+            console.warn("[scope-runtime] rejected bound submission remains unconfirmed:",
+              stopError instanceof Error ? stopError.name : "UnknownError");
+          }
+          throw error;
+        }
         const cleaned = !submitted
           || await cleanupSubmittedUnit(runCommand, unitName(request.runtimeHandle));
         if (cleaned) await rm(dirname(root), { recursive: true, force: true });
@@ -864,71 +950,7 @@ export function createSystemdScopeRuntimeLauncher(
       }
       return runWorkerBotCommand(commandSocketPath(input.runtimeHandle), input);
     },
-    async stopBound(binding, known, currentGeneration) {
-      const saved = await bindings.read(binding);
-      const { runtimeHandle, executionGeneration } = saved.identity;
-      const interrupted = saved.state === "launching";
-      const generation = BigInt(executionGeneration);
-      const current = BigInt(currentGeneration);
-      if (generation > current || (known && !sameRuntimeIdentity(saved.identity, known))) {
-        throw new Error("Scope runtime Stop identity unavailable");
-      }
-      if (boundStops.has(runtimeHandle)) throw new Error("Scope runtime Stop already pending");
-      if (saved.state === "stopped") {
-        await bindings.advance(binding, saved.identity, "stopped");
-        return saved.identity;
-      }
-      if (boundStops.size >= 32) throw new Error("Scope runtime Stop capacity unavailable");
-      boundStops.add(runtimeHandle);
-      const runtimesRoot = join(paths.stateRoot, "runtimes");
-      const runtimeRoot = join(runtimesRoot, runtimeHandle.slice("runtime_".length));
-      const bindingKey = boundRunKey(binding);
-      try {
-        const provenance = interrupted ? await readRuntimeProvenance(runtimeRoot, runtimeHandle) : undefined;
-        const persistedWitness = provenance?.bindingKey === bindingKey
-          && sameRuntimeIdentity(provenance, saved.identity)
-          && (provenance.profileId ?? SCOPE_RUNTIME_PROFILE_ID) === saved.profileId
-          && await hasLaunchEvidence(runtimeRoot, runtimeHandle);
-        const needsManagerWitness = interrupted && !persistedWitness;
-        if (needsManagerWitness && generation === current) throw new Error("Scope runtime launch is unconfirmed");
-        if (!needsManagerWitness) await submission.persist(runtimeRoot, binding, saved.identity);
-        await stopSystemdRuntime({
-          runtimeHandle, expectedGeneration: executionGeneration, runCommand, inspection: input.stopInspection,
-          ...(needsManagerWitness ? {
-            recordObservedSubmission: () => submission.persist(runtimeRoot, binding, saved.identity),
-          } : {}),
-          async readProvenance() {
-            const current = await bindings.read(binding);
-            if ((current.state !== "launched" && !(interrupted && current.state === "launching"))
-              || !sameRuntimeIdentity(current.identity, saved.identity) || current.profileId !== saved.profileId) {
-              return undefined;
-            }
-            try {
-              await assertPrivateDirectory(runtimesRoot);
-              await assertPrivateDirectory(runtimeRoot);
-            } catch (error: unknown) {
-              if (error instanceof Error && (error as NodeJS.ErrnoException).code === "ENOENT") {
-                // Restart reconciliation or an earlier cleanup can remove the disposable root.
-                return { ...current.identity, profileId: current.profileId };
-              }
-              throw error;
-            }
-            const runtime = await readRuntimeProvenance(runtimeRoot, runtimeHandle);
-            if (runtime && sameRuntimeIdentity(runtime, current.identity)
-              && (runtime.bindingKey === bindingKey || (!runtime.bindingKey && !interrupted))
-              && (runtime.profileId ?? SCOPE_RUNTIME_PROFILE_ID) === current.profileId) {
-              return { ...current.identity, profileId: current.profileId };
-            }
-            return undefined;
-          },
-        });
-        await rm(runtimeRoot, { recursive: true, force: true });
-        await bindings.advance(binding, saved.identity, "stopped");
-        return saved.identity;
-      } finally {
-        boundStops.delete(runtimeHandle);
-      }
-    },
+    stopBound,
     async stop(runtimeHandle: string, expectedGeneration?: string): Promise<void> {
       const handle = RuntimeHandleSchema.parse(runtimeHandle);
       const runtimeRoot = join(paths.stateRoot, "runtimes", handle.slice("runtime_".length));

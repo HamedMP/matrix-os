@@ -100,9 +100,10 @@ describe("hosted bound Stop", () => {
     ["startup unit journal write failure", true, true, false, "restart"],
     ["orphan readiness journal write failure", true, false, true, "restart"],
     ["native launch journal write failure", false, false, false, "launch"],
+    ["lost submission reply with successful cleanup", true, false, true, undefined, true],
   ] as const)(
     "%s recovers exact Stop proof across restarts",
-    async (surface, interrupted, observedAtStartup, orphanReady, failedWrite) => {
+    async (surface, interrupted, observedAtStartup, orphanReady, failedWrite, cleanupSucceeds) => {
       const bot = surface.startsWith("Matrix Bot");
       const scopeHandle = bot
         ? `scope_${createHash("sha256").update("bot-group:user_stop_fixture:group_scope:chat_fixture:bot_fixture").digest("hex").slice(0, 32)}`
@@ -119,6 +120,10 @@ describe("hosted bound Stop", () => {
       const cgroup = join(cgroupRoot, "system.slice", unit);
       await mkdir(cgroup, { recursive: true });
       await writeFile(join(cgroupRoot, "cgroup.controllers"), "cpu memory pids\n");
+      if (cleanupSucceeds) {
+        await writeFile(join(cgroup, "cgroup.events"), "populated 0\n");
+        await writeFile(join(cgroup, "cgroup.procs"), "");
+      }
       const workspace = join(paths.root, "projects", "bound");
       await mkdir(workspace, { recursive: true });
       const runtimeRoot = join(paths.stateRoot, "runtimes", RUNTIME_HANDLE.slice(8));
@@ -126,7 +131,8 @@ describe("hosted bound Stop", () => {
       const submitted = Promise.withResolvers<void>();
       const finishLaunch = Promise.withResolvers<void>();
       let active = true;
-      let managerHasUnit = !interrupted || observedAtStartup;
+      let managerHasUnit = !interrupted || observedAtStartup || cleanupSucceeds === true;
+      let oldProcessFinished = false;
       let lostSubmitReply = false;
       let reportStartupUnit = false;
       const runCommand = vi.fn<ScopeRuntimeCommandRunner>(async (command, args) => {
@@ -143,11 +149,18 @@ describe("hosted bound Stop", () => {
           await writeFile(join(runtimeRoot, "ready"), `${RUNTIME_HANDLE}\n`, { mode: 0o600 });
         } else if (args[0] === "list-units" && reportStartupUnit && managerHasUnit) {
           return { stdout: `${unit} loaded deactivating stop-sigterm\n` };
-        } else if (args[0] === "stop" && lostSubmitReply) {
-          // The old supervisor could not confirm submission or its cleanup.
-          lostSubmitReply = false;
-          throw Object.assign(new Error("Systemd cleanup reply was lost"), { code: "EIO" });
+        } else if (args[0] === "stop" && lostSubmitReply && !oldProcessFinished) {
+          if (cleanupSucceeds) {
+            managerHasUnit = false;
+            active = false;
+          } else {
+            // The old supervisor could not confirm submission or its cleanup.
+            throw Object.assign(new Error("Systemd cleanup reply was lost"), { code: "EIO" });
+          }
         } else if (args[0] === "show") {
+          if (lostSubmitReply && !oldProcessFinished && !cleanupSucceeds) {
+            throw Object.assign(new Error("Systemd observation was unavailable"), { code: "EIO" });
+          }
           const running = managerHasUnit && active;
           return { stdout: [
             `Id=${unit}`, `LoadState=${managerHasUnit ? "loaded" : "not-found"}`,
@@ -191,7 +204,7 @@ describe("hosted bound Stop", () => {
         expect(record).toBeDefined();
         expect(otherRecords).toEqual([]);
         scratchPath = join(receipts, `${record}.pending`);
-        if (failedWrite === "launch") await mkdir(scratchPath);
+        if (failedWrite === "launch" || (failedWrite === "restart" && orphanReady)) await mkdir(scratchPath);
         expect(JSON.parse(await readFile(join(receipts, record!), "utf8")))
           .toMatchObject({ binding, identity: known, state: "launching" });
         await expect(original.handle(stop)).resolves.toMatchObject({ ok: false });
@@ -201,13 +214,14 @@ describe("hosted bound Stop", () => {
       }
       await expect(pending).resolves.toMatchObject(interrupted || failedWrite === "launch"
         ? { ok: false } : { ok: true, state: "running", ...known });
+      oldProcessFinished = true;
       if (!interrupted && !failedWrite) {
         await expect(original.handle({ ...create, requestId: randomUUID() })).resolves.toMatchObject({ ok: false });
       }
 
       // Reconstruct from only durable state and the manager after the old
       // process has lost its response. The gateway has no persisted handle.
-      if (failedWrite === "restart") await mkdir(scratchPath!);
+      if (failedWrite === "restart" && !orphanReady) await mkdir(scratchPath!);
       reportStartupUnit = observedAtStartup;
       let restarted = failedWrite === "launch" ? original : await controller("8");
       reportStartupUnit = false;
@@ -232,6 +246,12 @@ describe("hosted bound Stop", () => {
         .resolves.toMatchObject({ ok: false });
       expect(runCommand).not.toHaveBeenCalled();
 
+      if (cleanupSucceeds) {
+        await expect(restarted.handle({ ...stop, known })).resolves.toMatchObject({ ok: true, state: "stopped", ...known });
+        expect(runCommand).not.toHaveBeenCalled();
+        await expect(lstat(runtimeRoot)).rejects.toMatchObject({ code: "ENOENT" });
+        return;
+      }
       if (interrupted && !observedAtStartup && !orphanReady) {
         await writeFile(join(cgroup, "cgroup.events"), "populated 0\n");
         await writeFile(join(cgroup, "cgroup.procs"), "");
