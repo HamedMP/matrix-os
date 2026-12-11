@@ -11,7 +11,7 @@ import { hostname } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { z } from "zod/v4";
-import { agentWireFactsFromHc, identifyAgent, type TerminalAgentWireFacts } from "@matrix-os/contracts/terminal-agent-status";
+import { agentWireFactsFromHc, herdrTerminalLocationFromLabels, identifyAgent, type TerminalAgentWireFacts } from "@matrix-os/contracts/terminal-agent-status";
 import { createAgentScreenFallback, type ScreenFallbackCandidate } from "./agent-detection/screen-fallback.js";
 import { createAgentLimitWatch, type AgentLimitCandidate } from "./agent-detection/limit-watch.js";
 
@@ -598,6 +598,7 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
         const wire = agentWireFactsFromHc(raw, { observedAtMs });
         const session = terminal.labels?.[HERDR_LABEL.workspace];
         const internalName = terminal.labels?.[HERDR_LABEL.tab];
+        const binding = session && internalName ? { session, internalName, location: herdrTerminalLocationFromLabels(terminal.labels) } : undefined;
         const attachment = this.streams.get(terminal.address);
         const reported = attachment?.verifiedOn === this.current && attachment?.binding === `${session} ${internalName}`
           ? attachment.currentCwd(observedAtMs)
@@ -606,7 +607,7 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
         // Preserve the path exactly; the wire display facts may collapse whitespace.
         const path = reported ?? terminal.foreground?.cwd;
         const directory = session && internalName && path ? { session, internalName, path } : undefined;
-        facts.set(paneId, { facts: wire, ...(parentPaneId ? { parentPaneId } : {}), ...(directory ? { directory } : {}) });
+        facts.set(paneId, { facts: wire, ...(parentPaneId ? { parentPaneId } : {}), ...(directory ? { directory } : {}), ...(binding ? { binding } : {}) });
         byAddress.set(terminal.address, wire);
         candidates.push({
           address: terminal.address,

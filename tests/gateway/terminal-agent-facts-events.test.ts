@@ -100,6 +100,69 @@ describe("terminal event hub children from the agent registry", () => {
 });
 
 describe("terminal event hub agent facts", () => {
+  it("streams refreshed adopted names from the matched native group without using a legacy prompt title", async () => {
+    const ref = { workspaceId, tabId };
+    const incarnation = `ti_${"a".repeat(32)}`;
+    let name: string | null = "Live tab";
+    const status = createTerminalAgentStatusSource({ runtime: { listAgentFacts: async () => [{
+      ref, facts: working, sidebarBinding: { incarnation, tab: { id: "native_tab", name }, space: { id: "native_space", name: "Live workspace" } },
+    }] }, ttlMs: 0 });
+    const hub = createTerminalEventHub({ runtime: { listWorkspaces: async () => [{
+      id: workspaceId, scope: "herdr", herdrSession: "local", herdrSpace: { id: "native_space", name: "Old workspace" },
+      canonicalSize: { cols: 80, rows: 24 }, status: "running", revision: 1,
+      createdAt: tab.createdAt, updatedAt: tab.updatedAt, tabs: [{ ...tab, name: "owner@box:~", incarnation,
+        herdrTab: { id: "native_tab", name: "Old tab" } }],
+    }] as never }, status, autoStart: false });
+    const frames: TerminalEventFrame[] = [];
+    hub.subscribe({ includeSidebar: true, send: (frame) => frames.push(frame), close() {} });
+    await hub.tick();
+    expect(frames[0]).toMatchObject({ type: "snapshot", tabs: [{ sidebar: { workspaceTab: {
+      workspaceId, workspaceName: "Live workspace", tabId: "native_tab", tabName: "Live tab",
+    } } }] });
+
+    name = null;
+    await hub.tick();
+    expect(frames.at(-1)).toMatchObject({ type: "event", event: { kind: "sidebar", ref, facts: { workspaceTab: {
+      workspaceId, workspaceName: "Live workspace", tabId: "native_tab",
+    } } } });
+    expect(JSON.stringify(frames.at(-1))).not.toContain('"tabName"');
+  });
+
+  it("publishes tab names and incarnation-fenced foreground facts only on the opted-in owner stream", async () => {
+    const ref = { workspaceId, tabId };
+    const incarnation = `ti_${"1".repeat(32)}`;
+    let shellIncarnation = incarnation;
+    const report = { ...working.report, title: "Agent session" };
+    const status = createTerminalAgentStatusSource({
+      runtime: { listAgentFacts: async () => [{ ref, facts: { ...working, report }, sidebarBinding: { incarnation } }] }, ttlMs: 0,
+    });
+    const hub = createTerminalEventHub({ runtime: { listWorkspaces: async () => [{
+      id: workspaceId, scope: "main", canonicalSize: { cols: 80, rows: 24 }, status: "running", revision: 1,
+      createdAt: tab.createdAt, updatedAt: tab.updatedAt, tabs: [{ ...tab, incarnation: shellIncarnation }],
+    }] as never }, status, autoStart: false });
+    const sidebar: TerminalEventFrame[] = [];
+    const legacy: TerminalEventFrame[] = [];
+    hub.subscribe({ includeSidebar: true, send: (frame) => sidebar.push(frame), close() {} });
+    hub.subscribe({ send: (frame) => legacy.push(frame), close() {} });
+    await hub.tick();
+    expect(sidebar[0]).toMatchObject({ type: "snapshot", tabs: [{ ref, sidebar: {
+      incarnation, workspaceTab: { workspaceId, tabId, tabName: "review" }, agentSessionTitle: "Agent session",
+      foreground: { name: "claude", agent: "claude" },
+    } }] });
+    expect(legacy[0]).toMatchObject({ type: "snapshot", tabs: [{ ref, name: "review" }] });
+    expect(JSON.stringify(legacy)).not.toContain('"sidebar"');
+
+    shellIncarnation = `ti_${"2".repeat(32)}`;
+    await hub.tick();
+    const event = sidebar.find((frame) => frame.type === "event" && frame.event.kind === "sidebar");
+    expect(event).toMatchObject({ type: "event", event: { kind: "sidebar", ref, facts: {
+      incarnation: shellIncarnation, workspaceTab: { workspaceId, tabId, tabName: "review" },
+    } } });
+    expect(JSON.stringify(event)).not.toContain("Agent session");
+    expect(JSON.stringify(event)).not.toContain("foreground");
+    expect(JSON.stringify(legacy)).not.toContain('"sidebar"');
+  });
+
   it("snapshots carry facts, fresh facts carry no observed time, changes send one agent event", async () => {
     const h = harness();
     await h.hub.tick();

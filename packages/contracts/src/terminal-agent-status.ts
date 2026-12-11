@@ -594,3 +594,34 @@ export const HerdrImportSessionSchema = z.strictObject({
 export const HerdrImportListSchema = z.array(HerdrImportSessionSchema).max(16);
 export type HerdrImportTerminal = z.infer<typeof HerdrImportTerminalSchema>;
 export type HerdrImportSession = z.infer<typeof HerdrImportSessionSchema>;
+
+const SidebarParentSchema = z.strictObject({
+  key: z.string().regex(/^tws_[a-f0-9]{32}:tt_[a-f0-9]{32}$/),
+  incarnation: TerminalFolderSampleSchema.shape.incarnation,
+});
+
+/** Private runtime observation, admitted against the current durable tab before projection. */
+export const TerminalSidebarBindingSchema = z.strictObject({
+  incarnation: TerminalFolderSampleSchema.shape.incarnation,
+  paneId: z.string().regex(/^terminal_[0-9]{1,16}$/).optional(),
+  parent: SidebarParentSchema.optional(),
+  space: HerdrGroupSchema.optional(),
+  tab: HerdrGroupSchema.optional(),
+});
+export type TerminalSidebarBinding = z.infer<typeof TerminalSidebarBindingSchema>;
+
+/** Sidebar projection for an explicitly opted-in owner event stream. */
+export const TerminalSidebarFactsSchema = z.strictObject({
+  incarnation: TerminalFolderSampleSchema.shape.incarnation,
+  paneId: TerminalSidebarBindingSchema.shape.paneId,
+  workspaceTab: z.strictObject({
+    workspaceId: HerdrGroupId,
+    workspaceName: Text(120).optional(),
+    tabId: HerdrGroupId,
+    tabName: Text(120).optional(),
+  }),
+  agentSessionTitle: Text(120).optional(),
+  foreground: z.strictObject({ name: Text(64), agent: Text(32).optional() }).optional(),
+  parent: SidebarParentSchema.optional(),
+});
+export type TerminalSidebarFacts = z.infer<typeof TerminalSidebarFactsSchema>;

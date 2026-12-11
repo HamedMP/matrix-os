@@ -90,7 +90,7 @@ export interface TerminalRuntimeSocketServerOptions {
   agentStatus?: {
     list(): Promise<unknown[]>;
     /** Herdr-style agent facts per live tab (spec 2772 agent-status S1). */
-    agentFacts?(options?: { includeCwd?: boolean }): Promise<unknown[]>;
+    agentFacts?(options?: { includeCwd?: boolean; includeSidebar?: boolean }): Promise<unknown[]>;
     resolvePane?(sessionName: string, paneId: string): Promise<unknown>;
   };
   /** Engine and herdr-core readiness (spec 2772 A1); absent means a Zellij-only runtime. */
