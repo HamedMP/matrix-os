@@ -3,6 +3,7 @@ export function createBotWorkerDrain(options: {
   release(): Promise<void>;
   onError(error: unknown): void;
   graceMs?: number;
+  cleanupDeadlineMs?: number;
 }) {
   const transport = new AbortController();
   let pending = false, stopping = false;
@@ -17,7 +18,7 @@ export function createBotWorkerDrain(options: {
     transport.abort();
     let cleanupTimer: ReturnType<typeof setTimeout>;
     releasing = new Promise<void>((resolve, reject) => {
-      cleanupTimer = setTimeout(() => reject(new DOMException("Runtime cleanup timed out", "TimeoutError")), 10_000);
+      cleanupTimer = setTimeout(() => reject(new DOMException("Runtime cleanup timed out", "TimeoutError")), options.cleanupDeadlineMs ?? 10_000);
       cleanupTimer.unref?.();
       Promise.resolve().then(options.release).then(resolve, reject);
     }).finally(() => clearTimeout(cleanupTimer));

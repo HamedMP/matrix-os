@@ -142,6 +142,7 @@ describe("SharedChatExecutionCoordinator", () => {
         instanceId: "claude_shared",
         adapter: activeAdapter,
         controller,
+        completion: Promise.resolve(),
       }),
       startDispatch: vi.fn(),
       now: () => new Date(now),

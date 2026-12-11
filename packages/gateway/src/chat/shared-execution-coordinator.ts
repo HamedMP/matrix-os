@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { boundedOperation } from "../bounded-operation.js";
 import type { CanonicalChatMessage, CanonicalChatRun } from "@matrix-os/contracts";
 import type { ConfirmSharedRuntimeStopped } from "./active-run-recovery.js";
 import { diagnoseChatRunFailure } from "./failure-diagnostic.js";
@@ -8,6 +9,7 @@ import type { ChatOwner } from "./records.js";
 
 const MAX_SHARED_QUEUE_CLAIMS = 32;
 const MAX_SHARED_DISPATCHES = 64;
+const SHARED_CANCEL_DRAIN_MS = 30_000;
 
 type SharedExecutionRepository = Pick<ChatRepository,
   "claimNextQueuedTurn" | "finishRun" | "getAdapterState"
@@ -15,6 +17,7 @@ type SharedExecutionRepository = Pick<ChatRepository,
 
 export interface SharedActiveRunHandle {
   controller: AbortController;
+  completion: Promise<void>;
   adapter: CanonicalChatProviderAdapter;
   owner: ChatOwner;
   chatId: string;
@@ -59,6 +62,16 @@ export class SharedChatRunPreparationError extends Error {
   constructor(readonly requestState: "unauthorized" | "unavailable") {
     super("Shared Chat execution preparation failed");
     this.name = "SharedChatRunPreparationError";
+  }
+}
+
+/** Pass the initiating decision to the dispatch that owns provider teardown. */
+export class SharedChatCancellation extends Error {
+  settled = false;
+
+  constructor(readonly requestState: "cancelled" | "interrupted") {
+    super("Shared Chat run cancelled");
+    this.name = "SharedChatCancellation";
   }
 }
 
@@ -195,7 +208,10 @@ export class SharedChatExecutionCoordinator {
       throw this.options.runUnavailableError?.() ?? new Error("Shared Run unavailable");
     }
 
-    active.controller.abort();
+    const reason = active.controller.signal.reason;
+    const cancellation = reason instanceof SharedChatCancellation ? reason
+      : new SharedChatCancellation(options.sharedRequestState ?? "cancelled");
+    active.controller.abort(cancellation);
     const state = await this.options.repository.getAdapterState(owner, {
       runId,
       driverKind: active.adapter.driverKind,
@@ -207,15 +223,19 @@ export class SharedChatExecutionCoordinator {
       runId,
       ...(state ? { state: active.adapter.parseState(state.state) } : {}),
     });
-    if (active.adapter.driverKind === "matrix_bot"
-      && !await this.options.confirmSharedRuntimeStopped?.(owner, scopeId, chatId, runId)) {
-      throw this.options.runUnavailableError?.() ?? new Error("Shared runtime Stop is unconfirmed");
+    if (active.adapter.driverKind === "matrix_bot") {
+      // Let the dispatch collect its bound receipt before trying recovery with the persisted identity.
+      await boundedOperation(() => active.completion, SHARED_CANCEL_DRAIN_MS);
+      if (cancellation.settled) return;
+      if (!await this.options.confirmSharedRuntimeStopped?.(owner, scopeId, chatId, runId)) {
+        throw this.options.runUnavailableError?.() ?? new Error("Shared runtime Stop is unconfirmed");
+      }
     }
     await this.options.repository.finishRun(owner, {
       chatId,
       runId,
       outcome: "aborted",
-      sharedRequestState: options.sharedRequestState ?? "cancelled",
+      sharedRequestState: cancellation.requestState,
       completedAt: (this.options.now ?? (() => new Date()))().toISOString(),
     });
     await this.notify(scopeId);

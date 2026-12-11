@@ -330,6 +330,11 @@ export function createPrivateBotAdmission(deps: {
         });
         runtime = { runtimeHandle, executionGeneration };
       } catch (error: unknown) {
+        // Both client rejections are issued before opening a request socket.
+        if (binding && error instanceof ScopeRuntimeClientError) {
+          if (error.code === "client_capacity") throw new BotAdmissionError("capacity_exceeded");
+          if (error.code === "client_closed") throw new BotAdmissionError("unavailable");
+        }
         if (binding) await stopBound(binding);
         if (error instanceof ScopeRuntimeClientError) throw new BotAdmissionError("unavailable");
         throw error;

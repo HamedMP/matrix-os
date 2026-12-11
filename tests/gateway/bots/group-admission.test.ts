@@ -404,6 +404,15 @@ describe("shared group Pi admission", () => {
     expect(client.createRuntime).not.toHaveBeenCalled();
   });
 
+  it("reports group launch capacity before requesting hosted Stop proof", async () => {
+    const { admission, client, registry } = setup(async () => context);
+    client.createRuntime.mockRejectedValueOnce(new ScopeRuntimeClientError("client_capacity"));
+    client.stopBoundRuntime.mockRejectedValue(new ScopeRuntimeClientError("runtime_unavailable"));
+    await expect(admission.admit(request)).rejects.toMatchObject({ code: "capacity_exceeded" });
+    expect(registry.size).toBe(0);
+    expect(client.stopBoundRuntime).not.toHaveBeenCalled();
+  });
+
   it("fences an ambiguous group launch whose cleanup cannot be confirmed", async () => {
     const { admission, client, registry } = setup(async () => context);
     const outage = new Error("supervisor transport failed");
@@ -454,6 +463,8 @@ describe("group Matrix Bot terminal projection", () => {
     { scenario: "cancelled", confirmed: false, taskStatus: "running" },
     { scenario: "lost launch reply", confirmed: false, taskStatus: "running" },
     { scenario: "completed", confirmed: true, taskStatus: "completed" },
+    { scenario: "slow Stop", confirmed: true, taskStatus: "completed" },
+    { scenario: "task write failed", confirmed: true, taskStatus: "running" },
     { scenario: "cancelled", confirmed: true, taskStatus: "cancelled" },
     { scenario: "lost launch reply", confirmed: true, taskStatus: "blocked" },
   ] as const)("applies terminal projection after $scenario only with Stop proof ($confirmed)", async ({ scenario, confirmed, taskStatus }) => {
@@ -461,10 +472,12 @@ describe("group Matrix Bot terminal projection", () => {
     const fixture = setup(authorizeGroup);
     const controller = new AbortController();
     const waitForWorker = Promise.withResolvers<void>();
+    const waitForStop = Promise.withResolvers<void>();
     const runBot = vi.fn(async ({ command, signal }: { command: { kind: string; runId: string }; signal?: AbortSignal }) => {
       if (command.kind !== "bot.run") return { ok: true as const, reply: {} };
       waitForWorker.resolve();
       if (scenario === "cancelled") await new Promise<void>(resolve => signal!.addEventListener("abort", () => resolve(), { once: true }));
+      if (scenario === "slow Stop") vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       return { ok: true as const, reply: { runId: command.runId, status: "completed", toolActions: 0, sessionRevision: 1 } };
     });
     if (scenario === "lost launch reply") fixture.client.createRuntime.mockRejectedValueOnce(new ScopeRuntimeClientError("runtime_unavailable"));
@@ -472,12 +485,21 @@ describe("group Matrix Bot terminal projection", () => {
       if (scenario === "lost launch reply") fixture.client.stopBoundRuntime.mockRejectedValue(new ScopeRuntimeClientError("runtime_unavailable"));
       else fixture.client.stopBoundRuntime.mockResolvedValue({ runtimeHandle: RUNTIME, executionGeneration: "9", state: "stopped" });
     }
+    if (scenario === "slow Stop") fixture.client.stopBoundRuntime.mockImplementationOnce(({ known }) => new Promise(resolve => {
+      setTimeout(() => resolve({ ...known!, state: "stopped" }), 12_000);
+      waitForStop.resolve();
+    }));
+    const transact = createBotStateTransactions(new ChatRepository(db as unknown as Kysely<ChatDatabase>));
+    let writes = 0;
     const orchestrator = createBotTaskOrchestrator({
       expectedOwnerId: OWNER,
       agents: { get: async () => ({ id: BOT, name: "Writing Bot", description: "", instructions: "Help the team write.", archived: false,
         selection: MATRIX_BOT_SELECTION, recipeRef: { recipeId: "writing-bot", version: "2026-09-27.1" }, revision: 1, createdAt: NOW, updatedAt: NOW }) },
       bindings: createBotBindingsRepository(db),
-      transact: createBotStateTransactions(new ChatRepository(db as unknown as Kysely<ChatDatabase>)),
+      transact: (ownerId, work) => {
+        if (++writes > 1 && scenario === "task write failed") return Promise.reject(new Error("Task store is temporarily unavailable"));
+        return transact(ownerId, work);
+      },
       recipes: createBotRecipeCatalog(),
       resolveRoute: async () => { throw new Error("Shared turn must not use a personal route"); },
       resolveGroupRun: async () => request.group!,
@@ -501,10 +523,20 @@ describe("group Matrix Bot terminal projection", () => {
       await Promise.race([waitForWorker.promise, events]);
       controller.abort();
     }
-    const observed = await events;
+    let observed: Awaited<typeof events>;
+    try {
+      if (scenario === "slow Stop") {
+        await Promise.race([waitForStop.promise, events]);
+        await vi.advanceTimersByTimeAsync(12_000);
+      }
+      observed = await events;
+    } finally {
+      if (scenario === "slow Stop") vi.useRealTimers();
+    }
+    const projected = confirmed && scenario !== "task write failed";
     expect(fixture.client.createRuntime).toHaveBeenCalledOnce();
-    expect(observed.some(event => event.type === "run.completed")).toBe(confirmed);
-    expect(onCleanupUnconfirmed).toHaveBeenCalledTimes(confirmed ? 0 : 1);
+    expect(observed.some(event => event.type === "run.completed")).toBe(projected);
+    expect(onCleanupUnconfirmed).toHaveBeenCalledTimes(projected ? 0 : 1);
     expect(await db.selectFrom("bot_tasks").select(["run_id", "status"]).execute()).toEqual([{ run_id: request.runId, status: taskStatus }]);
     const { binding } = fixture.client.createRuntime.mock.calls[0]![0] as { binding: ScopeRuntimeLaunchBinding };
     const known = scenario === "lost launch reply" ? undefined : { runtimeHandle: RUNTIME, executionGeneration: "1" };

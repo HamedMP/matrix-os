@@ -121,7 +121,8 @@ export async function finishRun(deps: AssistantDeltaDependencies, ownerInput: Ch
       const updated = await trx.updateTable("chat_runs").set({
         status: input.outcome,
         outcome: input.outcome,
-        started_at: current.started_at ?? completedAt,
+        // Shared Stop uses the actual dispatch timestamp as durable launch evidence.
+        started_at: current.started_at ?? (input.sharedRequestState ? null : completedAt),
         completed_at: completedAt,
         updated_at: completedAt,
       }).where("id", "=", input.runId).where("status", "in", [...ACTIVE_RUNS])

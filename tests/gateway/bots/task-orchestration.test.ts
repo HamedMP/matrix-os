@@ -78,11 +78,12 @@ function setup(options: {
   const lifecycle: string[] = [];
   let renewalFailure: ((error: unknown) => void) | undefined;
   const stopRenewal = fixtureMock(async () => { lifecycle.push("renewal.stop"); });
+  const stopGroup = fixtureMock(async () => { registry.release(RUNTIME); });
   const admission = {
     admit: fixtureMock(options.admit ?? (async (request: Parameters<typeof registry.bind>[0]) => {
       const { expectedRootFingerprint: _fingerprint, signal: _signal, ...runtimeRequest } = request as typeof request & { expectedRootFingerprint?: string; signal?: AbortSignal };
       registry.bind({ ...runtimeRequest, ...(request.group ? { group: { scopeId: "scope-company", actorId: "user_member", authEpoch: 4, authorityGeneration: 1, authorityRuntimeId: "owner-runtime" } } : {}), runtimeHandle: RUNTIME, executionGeneration: "3", rootFingerprint: "f".repeat(64) });
-      return { runtimeHandle: RUNTIME, executionGeneration: "3", rootFingerprint: "f".repeat(64) };
+      return { runtimeHandle: RUNTIME, executionGeneration: "3", rootFingerprint: "f".repeat(64), ...(request.group ? { stopGroup } : {}) };
     }) as never),
     release: fixtureMock(async (handle: string) => { lifecycle.push("runtime.release"); registry.release(handle); }),
     startRenewal: fixtureMock((binding: unknown, onFailure: (error: unknown) => void) => {
@@ -136,7 +137,7 @@ function setup(options: {
   const stopRuntime = fixtureMock(async () => undefined);
   const adapter = createMatrixBotChatProviderAdapter({ orchestrator, stopRuntime });
   return {
-    adapter, orchestrator, admission, registry, commands, stopRuntime, interactions, lifecycle, stopRenewal,
+    adapter, orchestrator, admission, registry, commands, stopRuntime, interactions, lifecycle, stopRenewal, stopGroup,
     failRenewal(error: unknown = new Error("lease unavailable")) {
       if (!renewalFailure) throw new Error("runtime renewal was not started");
       renewalFailure(error);
@@ -1053,6 +1054,8 @@ describe("group Pi run isolation", () => {
     orchestrator = service.orchestrator;
     const events = await collect(service.adapter.start({ ...turn(), chatId: "chat_company1" }));
     expect(events.at(-1)).toMatchObject({ type: "run.completed", outcome: "completed" });
+    expect(service.stopGroup).toHaveBeenCalledOnce();
+    expect(service.admission.release).not.toHaveBeenCalled();
     expect(admitted).not.toHaveBeenCalled();
     expect(executorReady).not.toHaveBeenCalled();
     expect(service.admission.admit).toHaveBeenCalledWith(expect.objectContaining({ chatId: "chat_company1", expectedRootFingerprint: "f".repeat(64), group: expect.objectContaining({ actorId: "user_member" }) }));

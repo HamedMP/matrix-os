@@ -246,6 +246,19 @@ describe("Stop sharing drains shared work that was already running", () => {
     await expect(harness.chatScope.assertPersonalExecutionAllowed(owner, chatId)).resolves.toBeUndefined();
   });
 
+  it("releases a never-started Chat Stop after canonical cancellation without hosted proof", async () => {
+    await setUp({ cancelSharedRun: vi.fn(async () => { throw new Error("Dispatch no longer registered"); }) });
+    await harness.fixture.db.updateTable("chat_runs").set({ status: "accepted", started_at: null }).where("id", "=", runId).execute();
+    expect((await stop()).status).toBe(200);
+    await harness.chatRepository.finishRun(owner, { chatId, runId, outcome: "aborted", sharedRequestState: "interrupted", completedAt: now.toISOString() });
+    const stopBoundRuntime = vi.fn(async () => { throw new Error("Never-started run has no runtime binding"); });
+    const confirmOrphanedRunStopped = createSharedChatStopRecovery({ db: harness.fixture.db, repository: harness.chatRepository, client: { stopBoundRuntime } });
+    restarted = new ChatScopeStopDrain({ db: harness.fixture.db, now: () => now, startTimer: false, confirmOrphanedRunStopped });
+    expect(await restarted.recoverPending()).toEqual({ completed: 1, pending: 0 });
+    expect(stopBoundRuntime).not.toHaveBeenCalled();
+    await expect(harness.chatScope.assertPersonalExecutionAllowed(owner, chatId)).resolves.toBeUndefined();
+  });
+
   it("holds the mounted Stop fence for a Matrix Bot with a lost launch acknowledgement until its hosted cgroup drains", async () => {
     await setUp({ cancelSharedRun: vi.fn(async () => { throw new Error("Dispatch no longer registered"); }) });
     const botDb = harness.fixture.db as unknown as Kysely<OwnerBotDatabase>;

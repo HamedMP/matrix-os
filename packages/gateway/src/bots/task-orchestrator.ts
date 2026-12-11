@@ -55,6 +55,8 @@ import { BotSetupStepError, runBotSetupStep } from "./setup-step.js";
 
 /** How long a worker that took the cancel has to end its run before its runtime is stopped. */
 const CANCEL_GRACE_MS = 10_000;
+/** Hosted systemd proof can poll for 15 seconds before returning its receipt. */
+const GROUP_CLEANUP_DEADLINE_MS = 20_000;
 const MAX_QUEUED_EVENTS = 1_000;
 /** Tools the broker serves today; the rest of a recipe's set arrives with later layers. */
 const SERVED_CAPABILITIES: readonly BotToolCapability[] = [
@@ -524,25 +526,26 @@ export function createBotTaskOrchestrator(deps: {
     run.stopGroup = runtime.stopGroup;
     const identity = { runtimeHandle: runtime.runtimeHandle, executionGeneration: runtime.executionGeneration };
     run.runtime = identity;
-    if (!binding || isManagedPiBinding(binding)) { await releaseRuntime(run, runtime.runtimeHandle); return settle(task, "failed"); }
-    run.queue.push({ kind: "state", state: { taskId: task.taskId, ...identity } });
-
     const finish = async (status: BotRunStatus, blockedReason?: BotBlockedReason): Promise<BotTurnResult> => {
-      if (group) {
-        await stopRenewal(run);
-        if (run.stopping && run.worker) {
-          run.worker.stop();
-          await run.worker.done;
-        }
-        try {
-          await (run.worker?.release() ?? releaseRuntime(run, runtime.runtimeHandle));
-        } catch (error: unknown) {
-          throw new GroupBotCleanupUnconfirmedError(error);
-        }
-        if (run.stopping) return settle(task, interruptedStatus());
+      if (!group) return settle(task, status, blockedReason);
+      await stopRenewal(run);
+      if (run.stopping && run.worker) {
+        run.worker.stop();
+        await run.worker.done;
       }
-      return settle(task, status, blockedReason);
+      try {
+        await (run.worker?.release() ?? releaseRuntime(run, runtime.runtimeHandle));
+        return await settle(task, run.stopping ? interruptedStatus() : status,
+          run.stopping ? undefined : blockedReason, { requireRecorded: true });
+      } catch (error: unknown) {
+        throw new GroupBotCleanupUnconfirmedError(error);
+      }
     };
+    if (!binding || isManagedPiBinding(binding)) {
+      if (!group) await releaseRuntime(run, runtime.runtimeHandle);
+      return finish("failed");
+    }
+    run.queue.push({ kind: "state", state: { taskId: task.taskId, ...identity } });
 
     let onStopped: () => void = () => undefined;
     const stopped = new Promise<null>((resolve) => {
@@ -576,6 +579,7 @@ export function createBotTaskOrchestrator(deps: {
       if (proposal) return proposal; // Its pending approval/task state committed atomically; never generic settle/inference.
       if (internalScheduleChat && routineProposalModel) return await finish("blocked", "policy_denied");
       run.worker = createBotWorkerDrain({ graceMs: cancelGraceMs,
+        ...(group ? { cleanupDeadlineMs: GROUP_CLEANUP_DEADLINE_MS } : {}),
         release: () => releaseRuntime(run, run.runtime!.runtimeHandle),
         onError: error => console.warn("[bots] bot runtime grace release failed:", error instanceof Error ? error.name : "UnknownError"),
       });

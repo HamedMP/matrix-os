@@ -377,6 +377,8 @@ export function toTurn(row: Selectable<ChatTurnsTable>): CanonicalChatTurn {
 }
 
 export function toRun(row: Selectable<ChatRunsTable>): CanonicalChatRun {
+  // Terminal wire records retain the historical timestamp fallback for clients.
+  const startedAt = row.started_at ?? (row.outcome === null ? null : row.completed_at);
   return CanonicalChatRunSchema.parse({
     id: row.id,
     chatId: row.chat_id,
@@ -393,7 +395,7 @@ export function toRun(row: Selectable<ChatRunsTable>): CanonicalChatRun {
       : { executionRootFingerprint: row.execution_root_fingerprint }),
     status: row.status,
     ...(row.outcome === null ? {} : { outcome: row.outcome }),
-    ...(row.started_at === null ? {} : { startedAt: asIso(row.started_at) }),
+    ...(startedAt === null ? {} : { startedAt: asIso(startedAt) }),
     ...(row.completed_at === null ? {} : { completedAt: asIso(row.completed_at) }),
     historyBoundarySeq: Number(row.history_boundary_seq),
     ...(row.context_snapshot == null ? {} : { context: parseJson(row.context_snapshot) }),

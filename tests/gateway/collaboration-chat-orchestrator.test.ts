@@ -185,7 +185,7 @@ describe("canonical shared Chat orchestration", () => {
     const coordinator = new SharedChatExecutionCoordinator({ repository, confirmSharedRuntimeStopped,
       isClosing: () => false, atCapacity: () => false, hasActiveRun: () => true,
       getActiveRun: () => ({ controller: new AbortController(), adapter: { ...adapter(async function* () {}), driverKind: "matrix_bot", cancel },
-        owner, chatId, runId, sharedScopeId: scopeId, instanceId: "matrix_bot_default" }),
+        owner, chatId, runId, sharedScopeId: scopeId, instanceId: "matrix_bot_default", completion: Promise.resolve() }),
       reserveDispatchSlot: () => undefined, releaseDispatchSlot: () => undefined, startDispatch: () => undefined,
     });
     await expect(coordinator.cancel(owner, scopeId, chatId, runId)).rejects.toThrow();
@@ -196,6 +196,50 @@ describe("canonical shared Chat orchestration", () => {
     expect(confirmSharedRuntimeStopped).toHaveBeenCalledWith(owner, scopeId, chatId, runId);
     expect(await fixture.db.selectFrom("chat_runs").select("outcome").where("id", "=", runId).executeTakeFirstOrThrow())
       .toEqual({ outcome: "aborted" });
+  });
+  it("settles a shared Bot cancellation with the dispatch that owns hosted Stop proof", async () => {
+    await enqueueSharedRequest("qturn_group_cancel_race");
+    const { chat: chatId, scope: scopeId } = collaborationIds;
+    const claimNext = repository.claimNextQueuedTurn.bind(repository);
+    vi.spyOn(repository, "claimNextQueuedTurn").mockImplementation(async (...args) => {
+      const claimed = await claimNext(...args);
+      if (!claimed) return null;
+      const driverKind = "matrix_bot" as const;
+      const instanceId = "matrix_bot_default";
+      const selection = { instanceId, model: "auto" };
+      await fixture.db.updateTable("chat_runs").set({ driver_kind: driverKind, instance_id: instanceId, selection: JSON.stringify(selection) })
+        .where("id", "=", claimed.run.id).execute();
+      return { ...claimed, run: { ...claimed.run, driverKind, instanceId, selection } };
+    });
+    const dispatch = Promise.withResolvers<{ runId: string; signal: AbortSignal }>();
+    const stopped = Promise.withResolvers<void>();
+    const cancelInvoked = Promise.withResolvers<void>();
+    let hasProof = false;
+    const confirmSharedRuntimeStopped = vi.fn(async () => hasProof);
+    const activeAdapter = { ...adapter(async function* (input) {
+      const stoppedByUser = new Promise<void>(resolve => input.signal.addEventListener("abort", () => resolve(), { once: true }));
+      dispatch.resolve({ runId: input.runId, signal: input.signal });
+      await stoppedByUser;
+      await stopped.promise;
+      yield { type: "run.completed", outcome: "aborted" };
+    }), driverKind: "matrix_bot" as const, cancel: vi.fn(async () => { cancelInvoked.resolve(); }) };
+    const orchestrator = new CanonicalChatOrchestrator({ repository, catalog: { getCatalog: async () => catalog() }, adapters: new CanonicalChatProviderRegistry([]), confirmSharedRuntimeStopped });
+    await orchestrator.dispatchNextSharedQueued(owner, chatId, scopeId, () => activeAdapter);
+    const { runId, signal } = await dispatch.promise;
+    const cancellation = orchestrator.cancelSharedRun(owner, scopeId, chatId, runId, { sharedRequestState: "interrupted" }).then(
+      () => "settled", (error: unknown) => error instanceof Error ? error.message : "failed");
+    try {
+      await cancelInvoked.promise;
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(signal.aborted).toBe(true);
+      expect(confirmSharedRuntimeStopped).not.toHaveBeenCalled();
+    } finally {
+      hasProof = true;
+      stopped.resolve();
+      await orchestrator.drain();
+    }
+    expect(await cancellation).toBe("settled");
+    expect(await repository.listSharedQueuedTurns(owner, chatId)).toMatchObject([{ runId, state: "interrupted" }]);
   });
   it("preserves an explicit unavailable request when the rollout fence changes after claim", async () => {
     await enqueueSharedRequest("qturn_policy_changed");

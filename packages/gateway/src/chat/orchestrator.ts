@@ -96,7 +96,7 @@ import {
   mapRepositoryError,
 } from "./orchestration-errors.js";
 import {
-  SharedChatExecutionCoordinator,
+  SharedChatCancellation, SharedChatExecutionCoordinator,
   type SharedChatExecutionCoordinatorOptions,
 } from "./shared-execution-coordinator.js";
 
@@ -730,6 +730,7 @@ export class CanonicalChatOrchestrator {
       const preparePrompt = (prompt: string) => contextPrompt(prompt, context, { deferIntegrationGuidance: run.driverKind === "claude_code" });
       const candidate = typeof promptOverride === "object" ? preparePrompt(promptOverride.text) : undefined;
       const followUpFiltering = candidate !== undefined && fitsCanonicalProviderPrompt(candidate, adapter.driverKind);
+      if (sharedScopeId) controller.signal.throwIfAborted();
       await this.options.repository.markRunRunning(owner, {
         chatId: run.chatId, runId: run.id, startedAt, ...(followUpFiltering ? { followUpFiltering: true } : {}),
       });
@@ -871,7 +872,7 @@ export class CanonicalChatOrchestrator {
         runId: run.id,
         outcome: terminal.outcome,
         ...(suggestion ? { followUpSuggestion: { messageId: assistantMessageId(run.id, suggestion.messageId), text: suggestion.text } } : {}),
-        ...(sharedScopeId && terminal.outcome === "failed"
+        ...(sharedScopeId && terminal.outcome !== "completed"
           ? { sharedRequestState: "interrupted" as const }
           : {}),
         completedAt,
@@ -955,16 +956,17 @@ export class CanonicalChatOrchestrator {
             activityError instanceof Error ? activityError.name : "UnknownError",
           );
         }
+        const reason = controller.signal.reason;
+        const cancellation = sharedScopeId && outcome === "aborted" && reason instanceof SharedChatCancellation ? reason : undefined;
         await this.options.repository.finishRun(owner, {
           chatId: run.chatId,
           runId: run.id,
           outcome,
-          ...(sharedScopeId && outcome === "failed"
-            ? { sharedRequestState: "interrupted" as const }
-            : {}),
+          ...(sharedScopeId ? { sharedRequestState: cancellation?.requestState ?? "interrupted" as const } : {}),
           completedAt,
           ...(outcome === "failed" ? { diagnostic: diagnoseChatRunFailure(error, failureStage) } : {}),
         });
+        if (cancellation) cancellation.settled = true;
         await this.sharedExecution.notify(sharedScopeId);
       } catch (finishError: unknown) {
         if (!(finishError instanceof ChatRunNotActiveError)) throw finishError;
