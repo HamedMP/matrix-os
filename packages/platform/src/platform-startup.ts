@@ -64,7 +64,7 @@ import { createPlatformSubstrateRegistry } from './substrates/platform-substrate
 import type { SubstrateRegistry } from './substrates/registry.js';
 import { createConfiguredMetalRuntime } from './substrates/metal-runtime.js';
 import { loadConfiguredFreeTier } from './free-tier/config.js';
-import { createServerFeatureFlags } from './feature-flags/server-flags.js';
+import { createServerFeatureFlags, type ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { createFreeTierRuntime, type FreeTierRuntime } from './free-tier/provision-free-runtime.js';
 import { createOwnerTelemetryRuntime } from './owner-telemetry-runtime.js';
 import { closeUpstreamDispatchers } from './substrates/upstream-transport.js';
@@ -76,6 +76,7 @@ import { resolvePlatformIntegrationConfig } from './integration-config.js';
 import { createInternalCustomMcpApprovalRouteOptions } from './custom-mcp-approval-route-options.js';
 import { createPreviewDriveIntegration } from './preview-drive-integration.js';
 import { createPreviewDriveStore } from './preview-drive-store.js';
+import { createManagedTerminalGrantClaims } from './managed-terminal-grant-claims.js';
 import type { PreviewDriveIntegration } from './preview-drive-routes.js';
 import { createCustomMcpProjection } from './custom-mcp-projection.js';
 import { createPlatformCoreMcp, type GatewayCoreConnectedAppsModule, type GatewayCoreToolsModule } from './mcp-usage/startup.js';
@@ -327,6 +328,7 @@ type CreatePlatformApp = (deps: {
   assertPrimaryStorageReady?: (options?: { force?: boolean }) => Promise<void>;
   assertSitesStorageReady?: (options?: { force?: boolean }) => Promise<void>;
   substrateRegistry?: SubstrateRegistry;
+  serverFlags?: ServerFeatureFlags;
   freeTier?: FreeTierRuntime;
   ownerPlanSync?: Pick<import('./owner-plan-identity.js').OwnerPlanSync, 'schedule'>;
   ownedMachineRoutes?: Hono;
@@ -691,7 +693,7 @@ async function startPlatformServerWithCleanup(
   let integrationShutdown: (() => Promise<void>) | undefined;
   let internalIntegrationRoutes: Hono | undefined;
   let previewDriveIntegration: PreviewDriveIntegration | undefined;
-  let previewDriveSweepInterval: NodeJS.Timeout | undefined;
+  let ownerGrantSweepInterval: NodeJS.Timeout | undefined;
   let customMcpRoutes: Hono | undefined;
   let internalCustomMcpRoutes: Hono | undefined;
   let internalCustomMcpApprovalRoutes: Hono | undefined;
@@ -825,12 +827,16 @@ async function startPlatformServerWithCleanup(
   // Authorizations are durable across Cloud Run instances; recurring cleanup
   // keeps the control-plane table bounded even after a Preview disappears.
   const previewDriveStore = createPreviewDriveStore(db);
-  previewDriveSweepInterval = setInterval(() => {
+  const terminalGrants = createManagedTerminalGrantClaims(db);
+  ownerGrantSweepInterval = setInterval(() => {
     void previewDriveStore.sweep().catch(error => {
       console.warn('[preview-drive] Grant cleanup failed', error instanceof Error ? error.name : typeof error);
     });
+    void terminalGrants.sweep().catch(error => {
+      console.warn('[terminal-control] Grant cleanup failed', error instanceof Error ? error.name : typeof error);
+    });
   }, 5 * 60_000);
-  previewDriveSweepInterval.unref();
+  ownerGrantSweepInterval.unref();
   const guardianPurgeInterval = backgroundWorkersEnabled ? startGuardianPurgeTimer(db) : undefined;
 
   if (process.env.CUSTOM_MCP_ENABLED === 'true') {
@@ -1439,6 +1445,7 @@ async function startPlatformServerWithCleanup(
     assertPrimaryStorageReady: primaryStorageGate?.assertReady,
     assertSitesStorageReady: sitesStorageGate?.assertReady,
     substrateRegistry,
+    serverFlags,
     freeTier,
     ownerPlanSync: ownerTelemetry.planSync,
     ownedMachineRoutes: ownedMachines?.routes,
@@ -1483,7 +1490,7 @@ async function startPlatformServerWithCleanup(
     metalRuntime?.stop();
     if (goldenSnapshotInterval) clearInterval(goldenSnapshotInterval);
     if (customMcpSweepInterval) clearInterval(customMcpSweepInterval);
-    if (previewDriveSweepInterval) clearInterval(previewDriveSweepInterval);
+    if (ownerGrantSweepInterval) clearInterval(ownerGrantSweepInterval);
     if (guardianPurgeInterval) clearInterval(guardianPurgeInterval);
     const shutdownTimer = setTimeout(() => {
       console.error('[platform] Graceful shutdown timed out');
