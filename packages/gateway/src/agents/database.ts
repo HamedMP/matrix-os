@@ -43,6 +43,30 @@ export interface AgentInboxItemsTable {
   resolved_at: Timestamp | null;
 }
 
+export interface AgentApprovalsTable {
+  id: string;
+  owner_id: string;
+  node_id: string;
+  workspace_id: string;
+  tab_id: string;
+  harness: string;
+  request_id: string;
+  session_generation: string;
+  action_summary: string;
+  action_digest: string;
+  options: ColumnType<unknown, string, string>;
+  state: string;
+  decision: string | null;
+  decided_via: string | null;
+  client_request_id: string | null;
+  revision: number;
+  hold_until: Timestamp;
+  expires_at: Timestamp;
+  created_at: Timestamp;
+  decided_at: Timestamp | null;
+  applied_at: Timestamp | null;
+}
+
 interface AgentsSchemaMigrationsTable {
   version: number;
   name: string;
@@ -52,6 +76,7 @@ interface AgentsSchemaMigrationsTable {
 export interface AgentsDatabase {
   agent_events: AgentEventsTable;
   agent_inbox_items: AgentInboxItemsTable;
+  agent_approvals: AgentApprovalsTable;
   agents_schema_migrations: AgentsSchemaMigrationsTable;
 }
 
@@ -104,9 +129,42 @@ async function createEventsAndInbox(trx: Transaction<AgentsDatabase>): Promise<v
     WHERE state IN ('resolved','dismissed','expired')`.execute(trx);
 }
 
+async function createApprovals(trx: Transaction<AgentsDatabase>): Promise<void> {
+  await sql`CREATE TABLE agent_approvals (
+    id uuid PRIMARY KEY,
+    owner_id text NOT NULL CHECK (char_length(owner_id) BETWEEN 1 AND 128),
+    node_id text NOT NULL CHECK (char_length(node_id) <= 400),
+    workspace_id text NOT NULL CHECK (char_length(workspace_id) <= 128),
+    tab_id text NOT NULL CHECK (char_length(tab_id) <= 128),
+    harness text NOT NULL CHECK (harness IN ('claude','codex','opencode')),
+    request_id text NOT NULL CHECK (char_length(request_id) <= 128),
+    session_generation text NOT NULL CHECK (char_length(session_generation) <= 64),
+    action_summary text NOT NULL CHECK (char_length(action_summary) BETWEEN 1 AND 240),
+    action_digest char(64) NOT NULL,
+    options jsonb NOT NULL CHECK (jsonb_array_length(options) BETWEEN 1 AND 3),
+    state text NOT NULL CHECK (state IN ('pending','decided','applied','resolved_elsewhere','stale','expired')),
+    decision text CHECK (decision IN ('allow_once','allow_session','allow_project','deny')),
+    decided_via text CHECK (char_length(decided_via) <= 64),
+    client_request_id text CHECK (char_length(client_request_id) <= 64),
+    revision integer NOT NULL CHECK (revision >= 1),
+    hold_until timestamptz NOT NULL,
+    expires_at timestamptz NOT NULL,
+    created_at timestamptz NOT NULL,
+    decided_at timestamptz,
+    applied_at timestamptz,
+    UNIQUE (owner_id, node_id, request_id),
+    UNIQUE (owner_id, client_request_id),
+    -- stale: a decision nobody applied before expires_at; it keeps the decision it had.
+    CHECK ((state IN ('pending','expired','resolved_elsewhere') AND decision IS NULL)
+      OR (state IN ('decided','applied') AND decision IS NOT NULL) OR state = 'stale')
+  )`.execute(trx);
+  await sql`CREATE INDEX agent_approvals_pending ON agent_approvals(owner_id, hold_until) WHERE state = 'pending'`.execute(trx);
+}
+
 /** Each version belongs to exactly one layer (A1 v1, A2 v2, A3 v3, A4 v4, A6 v5, B1 v6, C5 v7). */
 export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 1, name: "events_and_inbox", up: createEventsAndInbox },
+  { version: 2, name: "approvals", up: createApprovals },
 ];
 
 const SCHEMA_LOCK = "matrix-agents-schema";

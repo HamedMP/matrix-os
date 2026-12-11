@@ -22,6 +22,10 @@ const LOCAL_ROUTES: Array<{ methods: readonly string[]; path: RegExp }> = [
   { methods: ["PATCH"], path: new RegExp(`^/api/terminal/workspaces/${ID}/tabs/${ID}/labels$`) },
   { methods: ["POST"], path: /^\/api\/terminal\/agents\/(?:run|report|resolve|wait-children)$/ },
   { methods: ["GET"], path: /^\/api\/terminal\/templates$/ },
+  // Agent approvals (spec 2782 APR-1): the bridge in the tab that raised it registers, awaits and applies.
+  { methods: ["POST"], path: /^\/api\/agents\/approvals(?:\/pane-resolved)?$/ },
+  { methods: ["GET"], path: /^\/api\/agents\/approvals\/[0-9a-f-]{36}\/await$/ },
+  { methods: ["POST"], path: /^\/api\/agents\/approvals\/[0-9a-f-]{36}\/applied$/ },
 ];
 
 export function isLocalTerminalAgentRoute(method: string, path: string): boolean {

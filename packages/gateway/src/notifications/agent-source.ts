@@ -1,0 +1,91 @@
+import { sql, type Kysely } from "kysely";
+import type { NotificationDatabase } from "./schema.js";
+
+/**
+ * Agent inbox items as attention pushes (spec 2782 INB-10, program D24). WS-4 pushes
+ * only what no other source already pushes: structured approvals, decision gates,
+ * stalls and deadlocks. Coding-agent threads, chats and rabbits push themselves.
+ * Read straight from the owner database (WS-4's `agent_inbox_items`, guarded when
+ * the agents schema is not there), so the ledger stays the single push path.
+ * Pushes carry generic copy only: never command text or agent output.
+ */
+export interface AgentNotification {
+  ref: string;
+  source: "agents";
+  kind: "approval" | "question";
+  agentItemId: string;
+  approvalId?: string;
+  chatId: null;
+  runId: null;
+  threadId: null;
+  dedupeKey: string;
+  createdAt: Date;
+  expiresAt: Date;
+  preview?: undefined;
+}
+
+interface ItemRow {
+  id: string;
+  source: string;
+  source_ref: string;
+  kind: string;
+  state: string;
+  created_at: Date | string;
+  hold_until: Date | string | null;
+}
+
+const BATCH = 50;
+const DAY_MS = 24 * 60 * 60_000;
+/** Older items are in the inbox, not news: no push for them after a restart. */
+const RECENT_MS = 60 * 60_000;
+const QUALIFYING = sql`((i.source = 'approval' AND i.kind = 'approval') OR (i.source = 'watchdog' AND i.kind IN ('stalled','deadlock')) OR i.kind = 'decision')`;
+
+function toNotification(row: ItemRow): AgentNotification {
+  const createdAt = row.created_at instanceof Date ? row.created_at : new Date(row.created_at);
+  const hold = row.hold_until === null ? null : row.hold_until instanceof Date ? row.hold_until : new Date(row.hold_until);
+  return {
+    ref: row.id, source: "agents", kind: row.kind === "approval" ? "approval" : "question", agentItemId: row.id,
+    ...(row.source === "approval" ? { approvalId: row.source_ref } : {}),
+    chatId: null, runId: null, threadId: null, dedupeKey: `agents:${row.id}`, createdAt,
+    // An approval can only apply within its hold; other items expire after a day.
+    expiresAt: hold ?? new Date(createdAt.getTime() + DAY_MS),
+  };
+}
+
+function missingAgentsSchema(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "42P01";
+}
+
+export function createAgentNotificationSource(db: Kysely<NotificationDatabase>, ownerId: string) {
+  let unavailableUntil = 0;
+  async function query(now: number, extra: ReturnType<typeof sql>): Promise<ItemRow[]> {
+    if (now < unavailableUntil) return [];
+    try {
+      const result = await sql<ItemRow>`SELECT i.id, i.source, i.source_ref, i.kind, i.state, i.created_at, a.hold_until
+        FROM agent_inbox_items i
+        LEFT JOIN agent_approvals a ON i.source = 'approval' AND a.owner_id = i.owner_id AND a.id::text = i.source_ref
+        WHERE i.owner_id = ${ownerId} AND ${QUALIFYING} AND ${extra}
+        ORDER BY i.created_at ASC LIMIT ${BATCH}`.execute(db);
+      return result.rows;
+    } catch (error: unknown) {
+      // This computer has no agents schema yet (flag off): look again in a minute.
+      if (missingAgentsSchema(error)) { unavailableUntil = now + 60_000; return []; }
+      throw error;
+    }
+  }
+  return {
+    /** New open items with no ledger row yet, at most 50 per pass. */
+    async recover(now: number): Promise<AgentNotification[]> {
+      const rows = await query(now, sql`i.state = 'open' AND i.created_at > ${new Date(now - RECENT_MS)}
+        AND NOT EXISTS (SELECT 1 FROM notification_events e WHERE e.owner_id = i.owner_id AND e.dedupe_key = 'agents:' || i.id::text)`);
+      return rows.map(toNotification).filter((row) => row.expiresAt.getTime() > now);
+    },
+    /** The item behind a ledger row, while it still asks for the person. */
+    async pending(agentItemId: string | null, now: number): Promise<AgentNotification | null> {
+      if (!agentItemId) return null;
+      const rows = await query(now, sql`i.id = ${agentItemId}::uuid AND i.state = 'open'`);
+      const row = rows[0];
+      return row ? toNotification(row) : null;
+    },
+  };
+}
