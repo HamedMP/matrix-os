@@ -33,7 +33,12 @@ export function hostedSidebarProjection(terminals: readonly SidebarTerminalSourc
     const displayFolder = terminal.currentFolder ?? terminal.cwd;
     const title = workspaceTerminalTitle(tab ? tab.tabName : terminal.herdrTab, facts?.agentSessionTitle, displayFolder);
     titles.set(terminal.id, title);
-    const presence = facts && event ? presenceFromAgentStatus(tabAgentStatus(event, { nowMs })) : null;
+    // Older gateways never send `sidebar`. Keep their status within this verified runtime, without carrying names or
+    // foreground metadata. An explicit clear or a different incarnation cannot take the compatibility path.
+    const presence = facts && event ? presenceFromAgentStatus(tabAgentStatus(event, { nowMs }))
+      : events?.connected && event?.state === "live" && event.sidebar === undefined && terminalFactsKey(event.ref) === terminal.id
+        ? { status: tabAgentStatus(event, { nowMs }).status, agent: null, program: null, activity: null }
+        : null;
     if (presence) {
       const program = foreground ? resolveTerminalAgentStatus({ foreground }, { nowMs }).program : null;
       presences.set(terminal.id, { ...presence, agent, program });
@@ -41,7 +46,8 @@ export function hostedSidebarProjection(terminals: readonly SidebarTerminalSourc
     return {
       ...terminal, title, ...(tab ? { workspaceTab: tab } : {}), agentSessionTitle: facts?.agentSessionTitle ?? null,
       parentTerminalId, agent, foregroundAgent: agent, process: foreground?.name ?? null,
-      ...(presence ? { status: presence.status, lastReplyAt: presence.lastReplyAt } : {}),
+      ...(presence ? { status: presence.status } : {}),
+      ...(presence && "lastReplyAt" in presence ? { lastReplyAt: presence.lastReplyAt } : {}),
     };
   });
   for (const terminal of projected) {

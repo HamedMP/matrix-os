@@ -40,6 +40,19 @@ describe("hosted Studio presentation", () => {
     expect(projection.presenceOf(parentId)?.children).toMatchObject([{ id: childId, title: "Check tests", agent: null }]);
   });
 
+  it("keeps status only on a connected legacy owner stream, excluding discarded and mismatched facts", () => {
+    const legacy = reduceTerminalEvents(EMPTY_TERMINAL_EVENTS_STATE, { type: "snapshot", seq: 1, tabs: [{
+      ref: parentRef, name: "legacy shell title", cwd: "projects/repo", state: "live", agentStatus: "blocked", statusMessage: "Private status line",
+    }] });
+    const view = hostedSidebarProjection(listed, legacy, now);
+    expect(view.terminals[0]).toMatchObject({ status: "needs-you", title: "repo", agent: null, process: null, parentTerminalId: null });
+    expect(view.presenceOf(parentId)).toEqual({ status: "needs-you", agent: null, program: null, activity: null });
+    const discarded = reduceTerminalEvents(events(), { type: "event", seq: 2, event: { kind: "sidebar", ref: parentRef, facts: null } });
+    expect(hostedSidebarProjection(listed, discarded, now).presenceOf(parentId)).toBeNull();
+    expect(hostedSidebarProjection(listed, events(previous), now).presenceOf(parentId)).toBeNull();
+    expect(hostedSidebarProjection(listed, { ...legacy, connected: false }, now).presenceOf(parentId)).toBeNull();
+  });
+
   it("suppresses a stale parent and avoids accepting a stale child after ref reuse or loss of the runtime", () => {
     const stale = hostedSidebarProjection(listed, events(previous), now);
     expect(stale.terminals[0]).toMatchObject({ id: parentId, incarnation: first, foregroundAgent: null, agent: null, process: null });
