@@ -1,6 +1,9 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
+import { defaultFilesExclusions } from "@matrix-os/contracts";
 import { setFilesRootExclusions } from "./path-security.js";
+
+export { defaultFilesExclusions } from "@matrix-os/contracts";
 
 /**
  * D9 (spec 2800 §11; Hamed 15:1x): where Files reads on this gateway.
@@ -21,21 +24,6 @@ export interface FilesRootPolicy {
 
 const MAX_EXTRA_EXCLUSIONS = 64;
 const MAX_PATH_LENGTH = 4096;
-
-/** Home-relative folders Files never shows on This computer (the full list is in spec 2800 §11 D9). */
-export function defaultFilesExclusions(platform: NodeJS.Platform): readonly string[] {
-  const common = [
-    ".ssh", ".gnupg", ".password-store", ".netrc", ".aws", ".config/gcloud", ".kube", ".docker/config.json",
-    // matrix-node's config, state and data at their default places (the pairing key lives here).
-    ".config/matrix-node", ".local/state/matrix-node", ".local/share/matrix-node",
-  ];
-  if (platform === "darwin") return [...common, "Library"]; // keychains and browser profiles; all of it for v1
-  if (platform === "win32") {
-    return [...common, "AppData/Roaming/Microsoft/Credentials", "AppData/Roaming/Microsoft/Protect", "AppData/Local/Microsoft/Credentials",
-      "AppData/Local/Google/Chrome/User Data", "AppData/Local/Microsoft/Edge/User Data", "AppData/Roaming/Mozilla/Firefox/Profiles"];
-  }
-  return [...common, ".local/share/keyrings", ".mozilla", ".config/google-chrome", ".config/chromium", ".config/BraveSoftware", ".config/microsoft-edge"];
-}
 
 function usableDirectory(path: string | undefined): string | null {
   if (!path || path.length > MAX_PATH_LENGTH || /[\u0000-\u001f]/.test(path) || !isAbsolute(path)) return null;

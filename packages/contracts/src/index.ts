@@ -1562,6 +1562,7 @@ export * from "#terminal-keyboard";
 export * from "#file-download";
 export * from "#desktop-extras";
 export * from "#files-api";
+export { defaultFilesExclusions } from "./files-root-policy.js";
 export * from "#file-jobs";
 export * from "#settings-deep-link";
 export * from "#routed-browser";
