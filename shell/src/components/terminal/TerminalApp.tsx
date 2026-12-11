@@ -357,7 +357,7 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
   const [unavailableSessionIds, setUnavailableSessionIds] = useState<string[]>([]);
 
   // Sidebar option A slice 2: the Studio sidebar shows this window's split tabs with their panes (read-only copy).
-  usePublishPaneSnapshot(tabStripInstanceId, tabs);
+  usePublishPaneSnapshot(launchTargetId ?? tabStripInstanceId, tabs, activeTabId, focusedPaneId);
   const containerRef = useRef<HTMLDivElement>(null);
   const tabsRef = useRef<Tab[]>(tabs);
   // react-doctor-disable-next-line react-hooks-js/refs -- latest-value mirror of `tabs`, read synchronously inside stable callbacks/effects that must not re-subscribe when tabs change; writing in render keeps the mirror current
