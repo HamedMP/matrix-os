@@ -15,6 +15,7 @@ import { findTailscale, tailscalePeers, type TailscalePeersResult } from "./tail
 import { createMachineCore, type MachineCoreResult, type MachineCoreRunner } from "./machine-core";
 import type { WithUpdateConnection } from "./machine-update-connection";
 import { addMachine, listMachines, type AddMachineResult } from "./hc-machines";
+import { createSavedSshRead } from "./saved-ssh-read";
 import type { MacTerminalProbeAction } from "../../shared/mac-terminal-probe";
 import { installLocalStatusReporter } from "./status-reporter";
 import { describeError } from "./describe-error";
@@ -287,6 +288,7 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
     machineQueue.set(name, queued);
     return next;
   };
+  const withSavedSshRead = createSavedSshRead({ ensure, isCurrent: (core) => connection === core, serialize: forMachine });
   async function addMachineNow(input: { target: string; name?: string; ssh?: SshOptions }): Promise<AddMachineResult> {
     const via = sshVia(input.target, input.ssh, input.ssh?.tailscaleSsh ? findTailscale() : null);
     const result = await addMachine(await ensure(), { target: input.target, ...(input.name ? { name: input.name } : {}), ...(via ? { via } : {}) });
@@ -487,6 +489,8 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
 
     /** Machines this core reaches over ssh, with their line state now and how the app added them. */
     machines: shownMachines,
+
+    withSavedSshRead,
 
     /** Open in terminal for an added machine, the way it was added. Null when the core does not know it. */
     async machineLogin(name: string, size: { cols: number; rows: number }): Promise<string | null> {
