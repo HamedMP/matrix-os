@@ -1,0 +1,205 @@
+// @vitest-environment jsdom
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  StudioFolderBrowserDialog, useStudioFolderBrowser,
+  type StudioFolderBrowserBinding, type StudioFolderBrowserHost, type StudioFolderBrowserInitialContext,
+} from "@matrix-os/ui/studio";
+
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal ??= function () { this.open = true; };
+  HTMLDialogElement.prototype.close ??= function () { this.open = false; };
+});
+afterEach(cleanup);
+
+function binding(key: string) {
+  const lifetime = new AbortController();
+  const listFolders = vi.fn<StudioFolderBrowserBinding["listFolders"]>().mockImplementation(async ({ computerId, path }) => ({
+    status: "ok", computerId, path, truncated: false,
+    entries: path ? [] : [{ name: "repo", isDir: true, isGitRepo: true, branch: key }],
+  }));
+  const openProject = vi.fn<NonNullable<StudioFolderBrowserBinding["openProject"]>>().mockResolvedValue({ status: "opened" });
+  return { key, signal: lifetime.signal, listFolders, openProject, retire: () => lifetime.abort() };
+}
+
+const computers: StudioFolderBrowserHost["computers"] = [
+  { computerId: "local", name: "This computer", availability: "ready" },
+  { computerId: "ssh:ci", name: "ci", availability: "ready" },
+  { computerId: "computer:primary", name: "Main computer", availability: "offline" },
+];
+
+function mount(host: StudioFolderBrowserHost, initial?: StudioFolderBrowserInitialContext) {
+  function Root({ adapter }: { adapter: StudioFolderBrowserHost }) {
+    const controller = useStudioFolderBrowser();
+    return <>
+      <button onClick={() => controller.open(initial)}>Projects add</button>
+      <StudioFolderBrowserDialog controller={controller} host={adapter} />
+    </>;
+  }
+  const view = render(<Root adapter={host} />);
+  const trigger = screen.getByRole("button", { name: "Projects add" });
+  trigger.focus();
+  fireEvent.click(trigger);
+  return { trigger, replace: (adapter: StudioFolderBrowserHost) => view.rerender(<Root adapter={adapter} />) };
+}
+
+const modal = () => within(screen.getByRole("dialog", { name: "Open folder" }));
+const listing = () => modal().getByRole("listbox", { name: "Folders" });
+const open = () => modal().getByRole("button", { name: "Open as project" });
+const pathField = () => modal().getByRole("textbox", { name: "Folder path" });
+
+describe("shared Studio Open folder", () => {
+  it("uses the chosen computer for matching folder names and writes only on explicit Open", async () => {
+    const local = binding("local-main");
+    const remote = binding("ci-release");
+    mount({ computers, bindingFor: (id) => id === "local" ? local : remote }, { computerId: "local" });
+    expect(modal().getByRole("button", { name: /Main computer/ })).toBeDisabled();
+    fireEvent.click(modal().getByRole("button", { name: /ci/ }));
+    fireEvent.click(modal().getByRole("button", { name: "Browse ci" }));
+
+    expect(await modal().findByText("ci-release")).toBeVisible();
+    expect(remote.listFolders).toHaveBeenCalledWith({ computerId: "ssh:ci", path: "" }, expect.any(AbortSignal));
+    expect(local.listFolders).not.toHaveBeenCalled();
+    fireEvent.keyDown(listing(), { key: "ArrowDown" });
+    expect(modal().getByRole("option", { selected: true })).toHaveTextContent("repo");
+    expect(remote.openProject).not.toHaveBeenCalled();
+    fireEvent.click(open());
+    expect(remote.openProject).toHaveBeenCalledExactlyOnceWith("repo", expect.any(AbortSignal));
+    expect(local.openProject).not.toHaveBeenCalled();
+  });
+
+  it("retains normal text editing and lists only a bound canonical path after absolute normalization", async () => {
+    const local = binding("local-main");
+    const normal = Promise.withResolvers<string | null>();
+    const normalizeAbsolutePath = vi.fn(() => normal.promise);
+    mount({ computers: computers.slice(0, 1), bindingFor: () => ({ ...local, normalizeAbsolutePath }) });
+    await modal().findByText("local-main");
+    fireEvent.change(pathField(), { target: { value: "/Users/test/code" } });
+    fireEvent.keyDown(pathField(), { key: "Backspace" });
+    expect(local.listFolders).toHaveBeenCalledTimes(1);
+    fireEvent.submit(pathField().closest("form")!);
+    expect(normalizeAbsolutePath).toHaveBeenCalledWith("/Users/test/code", expect.any(AbortSignal));
+    expect(local.listFolders).toHaveBeenCalledTimes(1);
+    await act(async () => normal.resolve("code"));
+    expect(await modal().findByText("No folders here.")).toBeVisible();
+    expect(local.listFolders).toHaveBeenLastCalledWith({ computerId: "local", path: "code" }, expect.any(AbortSignal));
+    expect(local.openProject).not.toHaveBeenCalled();
+  });
+
+  it("retries the same canonical folder after a timeout and restores the trigger on Escape", async () => {
+    const local = binding("local-main");
+    local.listFolders.mockResolvedValueOnce({ status: "error", code: "timeout" });
+    const { trigger } = mount({ computers: computers.slice(0, 1), bindingFor: () => local }, { computerId: "local", path: "code" });
+    expect(await modal().findByRole("alert")).toHaveTextContent(/timed out/);
+    fireEvent.click(modal().getByRole("button", { name: "Retry" }));
+    expect(await modal().findByText("No folders here.")).toBeVisible();
+    expect(local.listFolders.mock.calls.map(([request]) => request.path)).toEqual(["code", "code"]);
+    fireEvent(screen.getByRole("dialog", { name: "Open folder" }), new Event("cancel", { cancelable: true }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await vi.waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it("does not apply an old listing after the same computer acquires a different binding", async () => {
+    const old = binding("old");
+    const current = binding("new");
+    const pending = Promise.withResolvers<Awaited<ReturnType<StudioFolderBrowserBinding["listFolders"]>>>();
+    old.listFolders.mockReturnValue(pending.promise);
+    const { replace } = mount({ computers: computers.slice(0, 1), bindingFor: () => old });
+    expect(await modal().findByText("Loading folders…")).toBeVisible();
+    const signal = old.listFolders.mock.calls[0]?.[1];
+    replace({ computers: computers.slice(0, 1), bindingFor: () => current });
+    await act(async () => pending.resolve({
+      status: "ok", computerId: "local", path: "", entries: [{ name: "stale", isDir: true, isGitRepo: false }], truncated: false,
+    }));
+    expect(signal?.aborted).toBe(true);
+    expect(modal().queryByText("stale")).toBeNull();
+    expect(modal().getByRole("alert")).toHaveTextContent(/connection changed/i);
+    expect(open()).toBeDisabled();
+    expect(current.listFolders).not.toHaveBeenCalled();
+  });
+
+  it("retires the directory immediately when the bound transport aborts", async () => {
+    const local = binding("local-main");
+    mount({ computers: computers.slice(0, 1), bindingFor: () => local });
+    await modal().findByText("local-main");
+    act(() => local.retire());
+    expect(modal().queryByText("local-main")).toBeNull();
+    expect(modal().getByRole("alert")).toHaveTextContent(/connection changed/i);
+    expect(open()).toBeDisabled();
+  });
+
+  it("ignores an older error for the same path after the hidden filter changes", async () => {
+    const local = binding("local-main");
+    const previous = Promise.withResolvers<Awaited<ReturnType<StudioFolderBrowserBinding["listFolders"]>>>();
+    local.listFolders.mockReturnValueOnce(previous.promise).mockResolvedValueOnce({
+      status: "ok", computerId: "local", path: "", truncated: true, nextCursor: "more",
+      entries: [{ name: ".archive", isDir: true, isGitRepo: false }],
+    });
+    mount({ computers: computers.slice(0, 1), bindingFor: () => local });
+    fireEvent.click(modal().getByRole("switch", { name: "Hidden folders" }));
+    expect(await modal().findByText(".archive")).toBeVisible();
+    await act(async () => previous.resolve({ status: "error", code: "permission_denied" }));
+    expect(modal().queryByRole("alert")).toBeNull();
+    expect(modal().getByText(/list is limited/)).toBeVisible();
+    fireEvent.click(modal().getByRole("button", { name: "More folders" }));
+    expect(local.listFolders).toHaveBeenLastCalledWith({
+      computerId: "local", path: "", includeHidden: true, cursor: "more",
+    }, expect.any(AbortSignal));
+  });
+
+  it("does not list a normalized absolute path that resolves after dismissal", async () => {
+    const local = binding("local-main");
+    const pending = Promise.withResolvers<string | null>();
+    const normalizeAbsolutePath = vi.fn<NonNullable<StudioFolderBrowserBinding["normalizeAbsolutePath"]>>()
+      .mockReturnValue(pending.promise);
+    const { trigger } = mount({ computers: computers.slice(0, 1), bindingFor: () => ({ ...local, normalizeAbsolutePath }) });
+    await modal().findByText("local-main");
+    fireEvent.change(pathField(), { target: { value: "/Users/test/code" } });
+    fireEvent.submit(pathField().closest("form")!);
+    fireEvent.click(modal().getByRole("button", { name: "Cancel" }));
+    await act(async () => pending.resolve("code"));
+    expect(normalizeAbsolutePath.mock.calls[0]?.[1].aborted).toBe(true);
+    expect(local.listFolders).toHaveBeenCalledOnce();
+    expect(trigger).toHaveFocus();
+  });
+
+  it("cannot close a new dialog instance with an earlier Open acknowledgement", async () => {
+    const local = binding("local-main");
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof local.openProject>>>();
+    local.openProject.mockReturnValue(pending.promise);
+    const { trigger } = mount({ computers: computers.slice(0, 1), bindingFor: () => local }, { computerId: "local", path: "work" });
+    await modal().findByText("No folders here.");
+    fireEvent.click(open());
+    expect(modal().getByRole("button", { name: "Opening…" })).toBeDisabled();
+    fireEvent.click(modal().getByRole("button", { name: "Cancel" }));
+    fireEvent.click(trigger);
+    await modal().findByText("No folders here.");
+    await act(async () => pending.resolve({ status: "opened" }));
+    expect(local.openProject.mock.calls[0]?.[1].aborted).toBe(true);
+    expect(open()).toBeEnabled();
+  });
+
+  it("creates only in the displayed parent and lists the created folder without opening it", async () => {
+    const local = binding("local-main");
+    const mkdir = vi.fn<NonNullable<ReturnType<NonNullable<StudioFolderBrowserBinding["createFolderFor"]>>>>()
+      .mockResolvedValue({ ok: true, folder: "work/new-folder" });
+    mount(
+      { computers: computers.slice(0, 1), bindingFor: () => ({ ...local, createFolderFor: (path) => path ? mkdir : null }) },
+      { computerId: "local", path: "work" },
+    );
+    await modal().findByText("No folders here.");
+    fireEvent.click(modal().getByRole("button", { name: "New folder" }));
+    const name = modal().getByRole("textbox", { name: "Folder name" });
+    fireEvent.change(name, { target: { value: "new-folder" } });
+    fireEvent.submit(name.closest("form")!);
+    expect(mkdir).toHaveBeenCalledWith(
+      { computerId: "local", parentFolder: "work", name: "new-folder", requestId: expect.stringMatching(/^req_folder_/) },
+      expect.any(AbortSignal),
+    );
+    await vi.waitFor(() => expect(pathField()).toHaveValue("~/work/new-folder"));
+    expect(local.listFolders).toHaveBeenLastCalledWith({ computerId: "local", path: "work/new-folder" }, expect.any(AbortSignal));
+    expect(local.openProject).not.toHaveBeenCalled();
+  });
+});
