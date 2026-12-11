@@ -140,3 +140,5 @@ export * from "./shell/use-studio-chord-keys.js";
 export * from "./shell/terminal-pane-menu.js";
 export * from "./shell/pane-theme-drafts.js";
 export * from "./shell/PaneEndConfirm.js";
+
+export * from "./shell/StudioChatList.js";

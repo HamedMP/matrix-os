@@ -94,3 +94,13 @@ button.st-inbox-item-title:hover { text-decoration: underline; }
   background: var(--studio-surface-sunken); font: 400 12px/18px var(--studio-font-mono); color: var(--studio-text-primary);
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
+
+.st-chat-list-filters, .st-chat-list-selection {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0;
+}
+.st-chat-list-filters > input { flex: 0 1 280px; min-width: 0; }
+.st-chat-list-selection {
+  padding: 6px 12px; border-radius: var(--studio-radius-md); background: var(--studio-sidebar-selected);
+  font: var(--studio-text-small);
+}
+.st-chat-list-selection > span { flex: 1; }
