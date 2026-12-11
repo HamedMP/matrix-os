@@ -8,6 +8,8 @@
 // Consumed as raw TS source by plain Node: import only from packages, never
 // from "./module.js" siblings.
 import { z } from "zod/v4";
+import { MAX_TERMINAL_ACTIVITY_CHARS as MAX_ACTIVITY } from "@matrix-os/contracts/terminal-program-status";
+export { encodeProgramStatus } from "@matrix-os/contracts/terminal-program-status";
 
 /** An observed folder on the terminal's own computer. Empty means owner home. */
 export const TerminalFolderPathSchema = z.string().max(1024)
@@ -126,7 +128,6 @@ export interface TerminalAgentStatus {
 
 export const TERMINAL_AGENT_STALE_MS = 10_000;
 export const TERMINAL_AGENT_MAX_RECORDS = 64;
-const MAX_ACTIVITY = 200;
 const MAX_EXPLAIN_LINE = 160;
 const MAX_TEXT = 120;
 
@@ -401,26 +402,6 @@ export function aggregateAgentStatus(statuses: Iterable<TerminalAgentStatusKind>
 /** The terminals `id` started (herdr-core `parent`), in list order. */
 export function childrenOf<T extends { id: string; parent?: string | null }>(id: string, terminals: readonly T[]): T[] {
   return terminals.filter((terminal) => terminal.parent === id);
-}
-
-const OSC_WORD = /^[a-z][a-z0-9._-]{0,31}$/;
-
-/**
- * One OSC 7501 report, encoded as herdr-core's `Status::encode` writes it
- * (`state`, `kind`, `app`, then base64 `title`/`msg`), for agent integrations
- * that cannot speak 7501 themselves. Words that could break the sequence throw.
- */
-export function encodeProgramStatus(report: { state: string; kind?: string; app?: string; title?: string; msg?: string }): string {
-  const fields = [`state=${report.state}`];
-  for (const [key, value] of [["state", report.state], ["kind", report.kind], ["app", report.app]] as const) {
-    if (value !== undefined && !OSC_WORD.test(value)) throw new Error(`invalid 7501 ${key}`);
-  }
-  if (report.kind) fields.push(`kind=${report.kind}`);
-  if (report.app) fields.push(`app=${report.app}`);
-  const base64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text.slice(0, MAX_ACTIVITY))));
-  if (report.title) fields.push(`title=${base64(report.title)}`);
-  if (report.msg) fields.push(`msg=${base64(report.msg)}`);
-  return `\u001b]7501;${fields.join(":")}\u001b\\`;
 }
 
 // ---------------------------------------------------------------------------
