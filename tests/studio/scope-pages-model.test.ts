@@ -75,6 +75,9 @@ describe("buildSpacePageModel", () => {
     expect(buildSidebarModel(CONFIG, sources).rows).toContainEqual(expect.objectContaining({
       type: "scope", scope: { kind: "space", id: `user:${id}` }, label: "Release queue",
     }));
+    expect(buildSidebarModel(CONFIG, sources).rows).toContainEqual(expect.objectContaining({
+      type: "group", scope: { kind: "space", id: `user:${id}` }, label: "Release queue",
+    }));
   });
 
   it("lists the space's items under the Then by Status shelves, with chips at 2+ computers", () => {
