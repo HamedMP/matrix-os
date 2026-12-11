@@ -660,9 +660,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     },
     openScope: scopeOpener.open,
     createActionsForSpace,
+    ownerSpacesController: spacesReady ? spacesController : undefined,
     // Page rows offer the Inbox's row actions (Approve, Open logs, Restart, Reply, Open PR) from the same adapters.
     rowActions: inboxHost,
-  }), [terminals.loaded, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, shellFlagLookup, rowFolderFor, shareFolder, folderHost, newTerminal, scopeOpener, inboxHost, createActionsForSpace]);
+  }), [terminals.loaded, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, shellFlagLookup, rowFolderFor, shareFolder, folderHost, newTerminal, scopeOpener, inboxHost, createActionsForSpace, spacesController, spacesReady]);
   const openInline = (computerId: string, initialMode: InlineCreateModeId, project?: { id: string }) => {
     const folder = project ? sidebarComputers.find((entry) => entry.id === computerId)?.projects.find((entry) => entry.id === project.id)?.folder : null;
     setInlineCreate({ place: { computerId, parentFolder: folder ?? "" }, initialMode });

@@ -1,3 +1,4 @@
+import type { StudioSpacesController } from "./studio-spaces.js";
 import { createContext, type ReactNode } from "react";
 import { isHomeRelativeFolderPath, StudioComputerIdSchema, type StudioTabRef } from "@matrix-os/contracts/studio";
 import { studioScopeToken } from "../model/scope-pages.js";
@@ -37,6 +38,7 @@ export const STUDIO_QUEUE_PAGE_PATH = "__queue__";
 
 /** What a host hands the scope pages: the sidebar's own (attention-placed) sources and its row actions. */
 export interface StudioScopePageHost {
+  ownerSpacesController?: StudioSpacesController;
   sources: SidebarSources;
   /**
    * False until the host's sources have loaded (a reload, a late remote snapshot): a missing scope then shows a loading

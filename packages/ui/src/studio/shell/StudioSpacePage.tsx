@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Bookmark, GitBranch, Layers, Monitor, Plus, SquarePlus, Terminal } from "lucide-react";
 import { useRef, useState, type MouseEvent } from "react";
 import { Button } from "../../Button.js";
@@ -16,6 +17,7 @@ import type { InlineCreateMode, InlineCreatePlace } from "./inline-create.js";
 
 export interface StudioSpacePageProps extends ScopeRowsActions {
   model: SpacePageModel | null;
+  settingsControls?: ReactNode;
   /** Opens the linked project's folder page; without it the project shows no Open (no dead button). */
   onOpenFolder?: (target: { computerId: string; path: string }) => void;
   /** ENG-767: Share… for the linked project's folder (never home); absent while team sharing or folder share is off. */
@@ -56,7 +58,7 @@ function linkedProjectActions(name: string, folder: FolderTarget | undefined, on
   return share || open ? <>{share}{open}</> : undefined;
 }
 
-export function StudioSpacePage({ model, onOpenFolder, onShareFolder, onNewTerminal, createActions, ...actions }: StudioSpacePageProps) {
+export function StudioSpacePage({ model, settingsControls, onOpenFolder, onShareFolder, onNewTerminal, createActions, ...actions }: StudioSpacePageProps) {
   const [editor, setEditor] = useState<{ kind: SpacePageCreateKind; action: SpacePageCreateAction } | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const escape = useRef(false);
@@ -135,9 +137,11 @@ export function StudioSpacePage({ model, onOpenFolder, onShareFolder, onNewTermi
           <ScopeCard title="Settings">
             <ul className="st-scope-facts">
               <ScopeFact icon={<SquarePlus strokeWidth={1.75} />} label="Kind" detail={model.settings.kind} />
+              {settingsControls ?? <>
               {model.settings.color ? <ScopeFact icon={<span className="st-space-square" data-color={model.settings.color} />} label="Color" detail={colorName(model.settings.color)} /> : null}
               <ScopeFact icon={<Monitor strokeWidth={1.75} />} label="Computers" detail={model.settings.computers} />
               <ScopeFact icon={<Bookmark strokeWidth={1.75} />} label="Pinned" detail={model.settings.pinned ? "In the sidebar" : "Not pinned"} />
+              </>}
             </ul>
           </ScopeCard>
         </aside>
