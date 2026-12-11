@@ -3,6 +3,7 @@ import type { AppOsOperation } from "#app-os/operations";
 import type { AppOsScopeDefinition } from "#app-os/scopes";
 import type { PublicApiBinding } from "#public-api/bindings";
 import { UiConfigPatchInputSchema, UiConfigSchemas, UiConfigSurfaceSchema } from "#studio/ui-config";
+import { SidebarUiConfigV2Schema } from "#studio/ui-config-sidebar-v2";
 
 /**
  * Composable UI (Hamed 14:0x): the signed-in owner's sidebar, rail, tabs and status bar config,
@@ -17,10 +18,27 @@ export const SCOPES = {
 } as const satisfies Record<string, AppOsScopeDefinition>;
 
 const Revision = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
-export const StudioUiGetInputSchema = z.strictObject({ surface: UiConfigSurfaceSchema });
-export const StudioUiPatchInputSchema = z.strictObject({ surface: UiConfigSurfaceSchema, ...UiConfigPatchInputSchema.shape });
-export const StudioUiRevisionInputSchema = z.strictObject({ surface: UiConfigSurfaceSchema, baseRevision: Revision });
-export const StudioUiConfigOutputSchema = z.union([UiConfigSchemas.sidebar, UiConfigSchemas.rail, UiConfigSchemas.tabs, UiConfigSchemas.statusbar]);
+const LegacySurface = { surface: UiConfigSurfaceSchema };
+const VersionedSidebar = { surface: z.literal("sidebar"), sidebarConfigVersion: z.literal(2) };
+export const StudioUiGetInputSchema = z.union([z.strictObject(LegacySurface), z.strictObject(VersionedSidebar)]);
+export const StudioUiPatchInputSchema = z.union([
+  z.strictObject({ ...LegacySurface, ...UiConfigPatchInputSchema.shape }),
+  z.strictObject({ ...VersionedSidebar, ...UiConfigPatchInputSchema.shape }),
+]);
+export const StudioUiRevisionInputSchema = z.union([
+  z.strictObject({ ...LegacySurface, baseRevision: Revision }),
+  z.strictObject({ ...VersionedSidebar, baseRevision: Revision }),
+]);
+export const StudioUiConfigOutputSchema = z.union([
+  UiConfigSchemas.sidebar, SidebarUiConfigV2Schema, UiConfigSchemas.rail, UiConfigSchemas.tabs, UiConfigSchemas.statusbar,
+]);
+
+export type StudioUiSelection = z.infer<typeof StudioUiGetInputSchema>;
+
+/** Use the request that passed the operation input schema to select one response schema. */
+export function studioUiResponseSchema(selection: StudioUiSelection) {
+  return "sidebarConfigVersion" in selection ? SidebarUiConfigV2Schema : UiConfigSchemas[selection.surface];
+}
 
 export const OPERATIONS = {
   "studio.ui.get": {
@@ -40,6 +58,12 @@ export const OPERATIONS = {
     input: StudioUiRevisionInputSchema, output: StudioUiConfigOutputSchema,
   },
 } as const satisfies Record<string, AppOsOperation & { scope: string }>;
+
+export type StudioUiOperationName = keyof typeof OPERATIONS;
+
+export function isStudioUiOperation(name: string): name is StudioUiOperationName {
+  return Object.hasOwn(OPERATIONS, name);
+}
 
 export const BINDINGS = {
   "studio.ui.get": { title: "Read your Studio layout config", stability: "beta", grantableTo: [], http: true },

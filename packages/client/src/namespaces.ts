@@ -1,7 +1,11 @@
 import {
   APP_OS_OPERATIONS, type AppOsCallName, type AppOsInput, type AppOsOperation, type AppOsOutput,
 } from "@matrix-os/contracts/app-os";
-import { PUBLIC_API_BINDINGS, type PublicApiOperationName } from "@matrix-os/contracts/public-api";
+import {
+  isStudioUiOperation, PUBLIC_API_BINDINGS, studioUiResponseSchema,
+  type PublicApiOperationName, type StudioUiOperationName, type StudioUiSelection,
+} from "@matrix-os/contracts/public-api";
+import type { SidebarUiConfigV2, UiConfig, UiConfigSurface } from "@matrix-os/contracts/studio";
 import { MatrixClientError } from "./errors.js";
 import type { CallOptions, ClientTransport } from "./transport.js";
 
@@ -9,9 +13,16 @@ import type { CallOptions, ClientTransport } from "./transport.js";
 export type GatewayCallName = Extract<PublicApiOperationName, AppOsCallName> extends infer N
   ? N extends AppOsCallName ? ((typeof APP_OS_OPERATIONS)[N]["target"] extends "gateway" ? N : never) : never : never;
 
-type CallFn<N extends AppOsCallName> = (
-  ...args: {} extends AppOsInput<N> ? [input?: AppOsInput<N>, options?: CallOptions] : [input: AppOsInput<N>, options?: CallOptions]
-) => Promise<AppOsOutput<N>>;
+type StudioUiResult<Input> = Input extends { surface: infer S extends UiConfigSurface }
+  ? S extends "sidebar"
+    ? Input extends { sidebarConfigVersion: 2 } ? SidebarUiConfigV2
+      : "sidebarConfigVersion" extends keyof Input ? UiConfig<"sidebar"> | SidebarUiConfigV2 : UiConfig<"sidebar">
+    : UiConfig<S>
+  : never;
+
+type CallFn<N extends AppOsCallName> = N extends StudioUiOperationName
+  ? <Input extends AppOsInput<N>>(input: Input, options?: CallOptions) => Promise<StudioUiResult<Input>>
+  : (...args: {} extends AppOsInput<N> ? [input?: AppOsInput<N>, options?: CallOptions] : [input: AppOsInput<N>, options?: CallOptions]) => Promise<AppOsOutput<N>>;
 
 type Children<Names extends string, P extends string> = Names extends `${P}${infer R}` ? R : never;
 type Node<Names extends string, P extends string> = {
@@ -50,7 +61,8 @@ export async function callOperation<N extends AppOsCallName>(
   const parsedInput = operation.input.safeParse(input ?? {});
   if (!parsedInput.success) throw new MatrixClientError("invalid_request");
   const result = await transport.call(name, parsedInput.data, options);
-  const projected = operation.output.safeParse(result);
+  const output = isStudioUiOperation(name) ? studioUiResponseSchema(parsedInput.data as StudioUiSelection) : operation.output;
+  const projected = output.safeParse(result);
   if (!projected.success) throw new MatrixClientError("unavailable");
   return projected.data as AppOsOutput<N>;
 }
