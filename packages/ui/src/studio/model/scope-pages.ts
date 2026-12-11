@@ -1,4 +1,4 @@
-import { studioSpaceComputerKey, studioSpaceIntakeRules, type StudioSpace } from "@matrix-os/contracts/studio";
+import { studioSpaceComputerKey, studioSpaceIntakeRules, type StudioSpace, type StudioSpaceMapHerdrInput } from "@matrix-os/contracts/studio";
 import type { AttentionItemRef } from "@matrix-os/contracts/studio";
 import type { StudioComputerIconKind } from "../icon-map.js";
 import type { MachineConnection } from "../primitives/primitive-model.js";
@@ -111,6 +111,7 @@ export interface SpacePageModel extends ScopePageRows {
   /** "Space · 7 items on 3 computers · bound to matrix-os". */
   facts: { items: number; computers: number; boundTo?: string };
   linkedProject: SpaceLinkedProject | null;
+  herdrMapping?: StudioSpaceMapHerdrInput;
   intake: SpaceIntakeRule[];
   /** What the space's settings are today; editing them arrives with WS-1 user spaces. */
   settings: { kind: string; color?: SidebarSpaceColor; computers: string; pinned: boolean };
@@ -206,6 +207,7 @@ export function buildSpacePageModel(config: SidebarModelConfig, sources: Sidebar
     facts: { items: group.items.length, computers: computersOf(group.items).size, ...(boundTo ? { boundTo } : {}) },
     ...groupRows(ctx, group),
     linkedProject: project,
+    ...(group.herdrMapping ? { herdrMapping: group.herdrMapping } : {}),
     intake: persisted ? persistedSpaceIntake(persisted) : spaceIntake(kind, group, sources, project, userSpace?.repo),
     settings: { kind: SPACE_KIND_LABEL[kind], ...(group.color ? { color: group.color } : {}), computers, pinned },
   };

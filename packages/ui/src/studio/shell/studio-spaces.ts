@@ -116,7 +116,12 @@ export function createStudioSpacesController() {
         return client.setMembership(input, callOptions);
       }, upsert);
     },
-    async mapHerdr(input: StudioSpaceMapHerdrInput) { return write((client, options) => client.mapHerdr(input, options), upsert); },
+    async mapHerdr(input: StudioSpaceMapHerdrInput, options: { canDispatch?: () => boolean } = {}) {
+      return write((client, callOptions) => {
+        if (options.canDispatch && !options.canDispatch()) throw new DOMException("Studio Space changed", "AbortError");
+        return client.mapHerdr(input, callOptions);
+      }, upsert);
+    },
     async importLegacy(input: StudioSpaceImportLegacyInput) { return write((client, options) => client.importLegacy(input, options), upsert); },
   };
 }

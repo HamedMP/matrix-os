@@ -18,6 +18,7 @@ import type { InlineCreateMode, InlineCreatePlace } from "./inline-create.js";
 export interface StudioSpacePageProps extends ScopeRowsActions {
   model: SpacePageModel | null;
   settingsControls?: ReactNode;
+  saveHerdrSpace?: ReactNode;
   /** Opens the linked project's folder page; without it the project shows no Open (no dead button). */
   onOpenFolder?: (target: { computerId: string; path: string }) => void;
   /** ENG-767: Share… for the linked project's folder (never home); absent while team sharing or folder share is off. */
@@ -58,7 +59,7 @@ function linkedProjectActions(name: string, folder: FolderTarget | undefined, on
   return share || open ? <>{share}{open}</> : undefined;
 }
 
-export function StudioSpacePage({ model, settingsControls, onOpenFolder, onShareFolder, onNewTerminal, createActions, ...actions }: StudioSpacePageProps) {
+export function StudioSpacePage({ model, settingsControls, saveHerdrSpace, onOpenFolder, onShareFolder, onNewTerminal, createActions, ...actions }: StudioSpacePageProps) {
   const [editor, setEditor] = useState<{ kind: SpacePageCreateKind; action: SpacePageCreateAction } | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const escape = useRef(false);
@@ -82,7 +83,7 @@ export function StudioSpacePage({ model, settingsControls, onOpenFolder, onShare
     escape.current = false;
     setEditor({ kind, action });
   };
-  const hasActions = createActions?.space || createActions?.folder || onNewTerminal;
+  const hasActions = createActions?.space || createActions?.folder || onNewTerminal || saveHerdrSpace;
   return (
     <div className="st-scope-page">
       <ScopeCrumbs trail={["Home", "Spaces", model.label]} />
@@ -91,6 +92,7 @@ export function StudioSpacePage({ model, settingsControls, onOpenFolder, onShare
         title={model.label}
         subline={spaceSubline(model)}
         actions={hasActions ? <>
+          {saveHerdrSpace}
           {createActions?.space ? <Button tone="studio" variant="outline" size="sm" onClick={(event) => openInline("space", event)}>New space</Button> : null}
           {createActions?.folder ? <Button tone="studio" variant="outline" size="sm" onClick={(event) => openInline("folder", event)}>New folder</Button> : null}
           {onNewTerminal ? <Button tone="studio" variant="primary" size="sm" onClick={onNewTerminal}><Plus aria-hidden strokeWidth={1.75} />New terminal</Button> : null}

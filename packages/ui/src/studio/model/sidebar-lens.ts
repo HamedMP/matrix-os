@@ -1,4 +1,4 @@
-import { studioSpaceComputerKey } from "@matrix-os/contracts/studio";
+import { studioSpaceComputerKey, StudioSpaceMapHerdrInputSchema, type StudioSpaceMapHerdrInput } from "@matrix-os/contracts/studio";
 import { COMPUTER_COLORS, type ComputerColor } from "../computers/computer-identity.js";
 import { relativeAge } from "./current-computer.js";
 import type { SidebarGroupKind, SidebarSpaceColor, SidebarRow, SidebarScope, TreeComputer } from "./session-tree.js";
@@ -43,6 +43,7 @@ export interface GroupSpec {
   meta?: string;
   /** Body is one Herdr space: native tabs, no shelves. */
   herdrTabs?: boolean;
+  herdrMapping?: StudioSpaceMapHerdrInput;
   /** Computer lens: render as the computer row, with Herdr groups inside; shown even when empty. */
   computer?: SidebarComputerSource;
   herdrItems?: Item[];
@@ -141,6 +142,12 @@ function spaceLens(sources: SidebarSources, live: readonly Item[], allChats: rea
       const label = where ? `${herdrSessionLabel(where.session)} › ${herdrSpaceLabel(where)}` : anchor!.herdrSpace!;
       const order: [number, number] = [computerIndex, where ? herdrRank(computer)(where.session, where.spaceId) : Number.MAX_SAFE_INTEGER];
       herdr.set(id, { spec: spec(`g:space:${id}`, "space", label, { kind: "space", id, computerId: computer.id }, { color: spaceColor(id), herdrTabs: true, shelves: false }), order });
+    }
+    const group = herdr.get(id)!.spec;
+    if (where && anchor?.incarnation && anchor.herdrSession === where.session && anchor.herdrSpaceId === where.spaceId && !group.herdrMapping) {
+      const source = { kind: "herdr", computer: sources.ownerSpaces?.computers[computer.id], session: where.session, spaceId: where.spaceId };
+      const mapping = StudioSpaceMapHerdrInputSchema.safeParse({ source, name: herdrSpaceLabel(where) });
+      if (mapping.success) group.herdrMapping = mapping.data;
     }
     return id;
   };

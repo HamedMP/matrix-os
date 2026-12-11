@@ -12,12 +12,12 @@ import React, { useLayoutEffect } from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { StudioTabRefSchema, type StudioTabRef } from "@matrix-os/contracts/studio";
+import { StudioTabRefSchema, type StudioSpace, type StudioSpaceMapHerdrInput, type StudioTabRef } from "@matrix-os/contracts/studio";
 import {
-  buildComputerPageModel, buildSpacePageModel, canOpenStudioScope, DEFAULT_SIDEBAR_CONFIG, openStudioComputerPage, openStudioScope, openStudioSpacePage,
+  buildComputerPageModel, buildSpacePageModel, canOpenStudioScope, createStudioSpacesController, DEFAULT_SIDEBAR_CONFIG, openStudioComputerPage, openStudioScope, openStudioSpacePage,
   registerStudioBuiltins, STUDIO_COMPUTER_PAGE_PATH, STUDIO_SPACE_PAGE_PATH, StudioComputerPage, StudioComputerPageSurface, StudioScopePageContext,
   SidebarTree, StudioSpacePage, StudioSpacePageSurface, studioHost, studioScopeOpener, studioScopeToken, tabSurfaces,
-  type SidebarComputerSource, type SidebarModelConfig, type SidebarRow, type SidebarSources, type StudioScopePageHost,
+  type SidebarComputerSource, type SidebarModelConfig, type SidebarRow, type SidebarSources, type StudioScopePageHost, type StudioSpacesSdk,
 } from "@matrix-os/ui/studio";
 
 beforeAll(() => {
@@ -49,6 +49,34 @@ const SOURCES: SidebarSources = { computers: [MAIN, BUILD], now: NOW };
 const spaceModel = (sources = SOURCES) => buildSpacePageModel(CONFIG, sources, "proj:matrix-os");
 
 describe("StudioSpacePage", () => {
+  it("saves an adopted Herdr Space using its verified computer, session and space ID", async () => {
+    const computer = { kind: "runtime", runtimeSlot: "primary" } as const;
+    const herdrSource = { kind: "herdr", computer, session: "work", spaceId: "s1" } as const;
+    const saved: StudioSpace = {
+      id: "c885cb0f-1aa1-46c8-b5d7-15f9b9fb527a", revision: 1, name: "Factory",
+      placement: { kind: "computer", computer }, source: herdrSource, linkedProject: null, color: null, pinned: false, updatedAt: new Date(NOW).toISOString(),
+    };
+    const mapHerdr = vi.fn(async (_input: StudioSpaceMapHerdrInput) => saved);
+    const controller = createStudioSpacesController();
+    controller.bind("owner", { list: async () => ({ spaces: [] }), mapHerdr } as unknown as StudioSpacesSdk);
+    await controller.refresh();
+    const herdr: SidebarSources = {
+      ...SOURCES, ownerSpaces: { spaces: [], computers: { [MAIN.id]: computer } },
+      computers: [{ ...MAIN, terminals: [{
+        id: `tws_${"1".repeat(32)}:tt_${"2".repeat(32)}`, incarnation: `ti_${"3".repeat(32)}`, title: "build", status: "working",
+        herdrSession: "work", herdrSpaceId: "s1", herdrSpace: "Factory", herdrTabId: "t1", herdrTab: "build",
+      }] }],
+    };
+    const onOpenScope = vi.fn();
+    render(<StudioScopePageContext.Provider value={{ sources: herdr, ownerSpacesController: controller, onOpen: vi.fn(), openScope: onOpenScope }}>
+      <StudioSpacePageSurface tabRef={{ kind: "builtin", computerId: "computer:main", path: STUDIO_SPACE_PAGE_PATH,
+        params: { space: studioScopeToken("herdr:computer:main:work:s1") } }} />
+    </StudioScopePageContext.Provider>);
+    fireEvent.click(screen.getByRole("button", { name: "Save to Spaces" }));
+    await waitFor(() => expect(mapHerdr).toHaveBeenCalledExactlyOnceWith({ source: herdrSource, name: "Factory" }, expect.anything()));
+    expect(onOpenScope).toHaveBeenCalledExactlyOnceWith({ kind: "space", id: `user:${saved.id}` });
+  });
+
   it("names the space in the breadcrumbs and header, and lists its items under shelves out of session replay", () => {
     render(<StudioSpacePage model={spaceModel()} onOpen={vi.fn()} />);
     const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
