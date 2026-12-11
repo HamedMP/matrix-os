@@ -34,6 +34,23 @@ async function readJson(c: Context): Promise<unknown> {
   }
 }
 
+export function refuseUnverifiedProjectFolderTarget(c: Context, ownerScope: OwnerScope, runtimeOwnerId?: string): Response | null {
+  const principal = getOptionalRequestPrincipal(c);
+  if (!principal || runtimeOwnerId !== principal.userId || ownerScope.type !== "user" ||
+      ownerScope.id !== principal.userId || !isInteractiveOwnerPrincipal(c, principal)) {
+    return error(c, 403, "forbidden", "Only the computer owner can access its folders");
+  }
+  const expected = parseChatExpectedTargetHeader(c.req.header(CHAT_EXPECTED_TARGET_HEADER));
+  if (expected.status !== "present") return error(c, 400, "invalid_request", "The computer target is required");
+  const actual = processRuntimeIdentity();
+  if (!actual.machineId) return error(c, 503, "unavailable", "The computer identity is unavailable");
+  const { ownerId, machineId, runtimeSlot } = expected.target;
+  if (ownerId !== ownerScope.id || machineId !== actual.machineId || runtimeSlot !== actual.runtimeSlot) {
+    return error(c, 409, "target_changed", "This computer changed. Reopen the folder and try again");
+  }
+  return null;
+}
+
 export function registerProjectFolderRoutes(app: Hono, options: {
   manager: ReturnType<typeof createProjectManager>;
   folders: ReturnType<typeof createProjectFolders>;
@@ -76,25 +93,8 @@ export function registerProjectFolderRoutes(app: Hono, options: {
     return c.json({ path: result.path, projectId: result.project.id, projectSlug: result.project.slug });
   }));
 
-  function expectedOwnerTarget(c: Context, ownerScope: OwnerScope): Response | null {
-    const principal = getOptionalRequestPrincipal(c);
-    if (!principal || options.runtimeOwnerId !== principal.userId || ownerScope.type !== "user" ||
-        ownerScope.id !== principal.userId || !isInteractiveOwnerPrincipal(c, principal)) {
-      return error(c, 403, "forbidden", "Only the computer owner can register its folders");
-    }
-    const expected = parseChatExpectedTargetHeader(c.req.header(CHAT_EXPECTED_TARGET_HEADER));
-    if (expected.status !== "present") return error(c, 400, "invalid_request", "The computer target is required");
-    const actual = processRuntimeIdentity();
-    if (!actual.machineId) return error(c, 503, "unavailable", "The computer identity is unavailable");
-    const { ownerId, machineId, runtimeSlot } = expected.target;
-    if (ownerId !== ownerScope.id || machineId !== actual.machineId || runtimeSlot !== actual.runtimeSlot) {
-      return error(c, 409, "target_changed", "This computer changed. Reopen the folder and try again");
-    }
-    return null;
-  }
-
   app.post("/api/projects/folder-open", limit, c => ownerRequest(c, async ownerScope => {
-    const refused = expectedOwnerTarget(c, ownerScope);
+    const refused = refuseUnverifiedProjectFolderTarget(c, ownerScope, options.runtimeOwnerId);
     if (refused) return refused;
     const parsed = Target.safeParse(await readJson(c));
     if (!parsed.success) return error(c, 400, "invalid_request", "Folder reference is invalid");
@@ -104,7 +104,7 @@ export function registerProjectFolderRoutes(app: Hono, options: {
   }));
 
   app.post("/api/projects/terminal-discovery", limit, c => ownerRequest(c, async ownerScope => {
-    const refused = expectedOwnerTarget(c, ownerScope);
+    const refused = refuseUnverifiedProjectFolderTarget(c, ownerScope, options.runtimeOwnerId);
     if (refused) return refused;
     const parsed = StudioProjectDiscoverySchema.safeParse(await readJson(c));
     if (!parsed.success) return error(c, 400, "invalid_request", "Terminal references are invalid");
