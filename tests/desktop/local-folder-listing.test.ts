@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,8 +7,19 @@ import { registerLocalFolderListingIpc } from "@desktop/main/local-folder-listin
 
 const CHANNEL = "studio:list-local-folders";
 const folders: string[] = [];
+const filesystem = vi.hoisted(() => ({ beforeOpen: vi.fn<(path: unknown) => Promise<void>>() }));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, async open(...args: Parameters<typeof actual.open>) {
+    await filesystem.beforeOpen(args[0]);
+    return actual.open(...args);
+  } };
+});
 
 afterEach(async () => {
+  filesystem.beforeOpen.mockReset();
+  vi.unstubAllGlobals();
   await Promise.all(folders.splice(0).map((folder) => rm(folder, { force: true, recursive: true })));
 });
 
@@ -92,6 +103,32 @@ describe("This computer folder browser listing", () => {
       { name: "other-root", isGitRepo: false }, { name: "protected", isGitRepo: false },
       { name: "worktree", isGitRepo: true, branch: "worktree" },
     ] });
+  });
+
+  it("discards a Git badge when its opened HEAD crosses a replaced metadata directory", async () => {
+    const { home, fixture, list } = await setup();
+    const repo = join(home, "workspace", "repo");
+    const metadata = join(repo, ".git");
+    const other = join(fixture, "other");
+    await mkdir(metadata, { recursive: true });
+    await mkdir(other);
+    await writeFile(join(metadata, "HEAD"), "ref: refs/heads/original\n");
+    await writeFile(join(other, "HEAD"), "ref: refs/heads/another-root\n");
+    filesystem.beforeOpen.mockImplementation(async (path) => {
+      if (path !== join(metadata, "HEAD")) return;
+      await rename(metadata, join(repo, ".git-before"));
+      await symlink(other, metadata, "dir");
+    });
+
+    await expect(list("workspace")).resolves.toMatchObject({ status: "ok", entries: [{ name: "repo", isGitRepo: false }] });
+    expect(filesystem.beforeOpen).toHaveBeenCalledWith(join(metadata, "HEAD"));
+  });
+
+  it("keeps Windows OS-home browsing unavailable before reading the installation profile", async () => {
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    const { list, profileId } = await setup();
+    await expect(list("")).resolves.toEqual({ status: "error", code: "unavailable" });
+    expect(profileId).not.toHaveBeenCalled();
   });
 
   it("caps the page and rejects cursors from a different directory, hidden filter, profile or revision", async () => {

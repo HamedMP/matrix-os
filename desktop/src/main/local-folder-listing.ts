@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, type BigIntStats } from "node:fs";
 import { lstat, open, opendir, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { defaultFilesExclusions } from "@matrix-os/contracts";
@@ -48,6 +48,10 @@ function pathExcluded(path: string, exclusions: readonly string[]): boolean {
   return path.toLowerCase().split("/").includes(".git") || matchesExclusion(path, exclusions);
 }
 
+function fileIdentity(info: BigIntStats): string {
+  return `${info.dev}:${info.ino}:${info.birthtimeNs}:${info.ctimeNs}:${info.mtimeNs}`;
+}
+
 /** Use kernel file identities to retire reads and cursors after replacement or changes to the listing. */
 async function observeDirectory(root: string, path: string, signal: AbortSignal) {
   let directory = root;
@@ -58,46 +62,57 @@ async function observeDirectory(root: string, path: string, signal: AbortSignal)
     const info = await lstat(directory, { bigint: true });
     if (info.isSymbolicLink()) throw new ListingError("invalid_path");
     if (!info.isDirectory()) throw new ListingError("not_directory");
-    identity.push(`${info.dev}:${info.ino}:${info.birthtimeNs}:${info.ctimeNs}:${info.mtimeNs}`);
+    identity.push(fileIdentity(info));
   }
   if (await realpath(directory) !== directory) throw new ListingError("invalid_path");
-  return { directory, identity: identity.join("/") };
+  return { directory, path, identity: identity.join("/") };
 }
 
-async function readGitMetadata(path: string): Promise<string | null> {
+async function readGitMetadata(root: string, parent: Awaited<ReturnType<typeof observeDirectory>>, name: string, signal: AbortSignal): Promise<string | null> {
+  const path = join(parent.directory, name);
+  const before = await lstat(path, { bigint: true });
+  if (!before.isFile() || before.size === 0n || before.size > BigInt(MAX_GIT_METADATA)) return null;
+  const identity = fileIdentity(before);
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    const info = await file.stat();
-    if (!info.isFile() || info.size === 0 || info.size > MAX_GIT_METADATA) return null;
-    const buffer = Buffer.alloc(info.size + 1);
+    const info = await file.stat({ bigint: true });
+    // O_NOFOLLOW checks only HEAD itself. Bind the open handle to the file and to the verified parent chain before reading.
+    const currentParent = await observeDirectory(root, parent.path, signal);
+    if (!info.isFile() || fileIdentity(info) !== identity || currentParent.identity !== parent.identity) return null;
+    const buffer = Buffer.alloc(Number(info.size) + 1);
     const { bytesRead } = await file.read(buffer);
-    return bytesRead === info.size ? buffer.toString("utf8", 0, bytesRead).trimEnd() : null;
+    const finalParent = await observeDirectory(root, parent.path, signal);
+    const finalFile = await lstat(path, { bigint: true });
+    return bytesRead === Number(info.size) && finalParent.identity === parent.identity && fileIdentity(finalFile) === identity
+      ? buffer.toString("utf8", 0, bytesRead).trimEnd() : null;
   } finally { await file.close(); }
 }
 
 /** Read the checkout's HEAD only. A gitfile may name a worktree Git directory inside the same home. */
-async function repositoryMarker(root: string, folder: string, exclusions: readonly string[]): Promise<Pick<StudioFolderEntry, "isGitRepo" | "branch">> {
+async function repositoryMarker(root: string, path: string, exclusions: readonly string[], signal: AbortSignal): Promise<Pick<StudioFolderEntry, "isGitRepo" | "branch">> {
   try {
-    if (await realpath(folder) !== folder) return { isGitRepo: false };
-    const marker = join(folder, ".git");
+    const checkout = await observeDirectory(root, path, signal);
+    const marker = join(checkout.directory, ".git");
     const info = await lstat(marker);
     if (info.isSymbolicLink()) return { isGitRepo: false };
     let gitDirectory = marker;
     if (info.isFile()) {
-      const contents = await readGitMetadata(marker);
+      const contents = await readGitMetadata(root, checkout, ".git", signal);
       const match = contents && /^gitdir: (.+)$/.exec(contents);
       if (!match) return { isGitRepo: false };
-      gitDirectory = resolve(folder, match[1]!);
-      const withinHome = homeRelative(root, gitDirectory);
-      // `.git` is reserved for browsing. For this read, only the bounded HEAD is used.
-      if (!withinHome || matchesExclusion(withinHome, exclusions)) return { isGitRepo: false };
+      gitDirectory = resolve(checkout.directory, match[1]!);
     } else if (!info.isDirectory()) return { isGitRepo: false };
-    if (await realpath(gitDirectory) !== gitDirectory) return { isGitRepo: false };
-    const head = await readGitMetadata(join(gitDirectory, "HEAD"));
+    const withinHome = homeRelative(root, gitDirectory);
+    // `.git` is reserved for browsing. For this read, only the bounded HEAD is used.
+    if (!withinHome || matchesExclusion(withinHome, exclusions)) return { isGitRepo: false };
+    const git = await observeDirectory(root, withinHome, signal);
+    const head = await readGitMetadata(root, git, "HEAD", signal);
+    if ((await observeDirectory(root, path, signal)).identity !== checkout.identity) return { isGitRepo: false };
     const branch = head && /^ref: refs\/heads\/([^\p{Cc}]{1,255})$/u.exec(head)?.[1];
     if (branch) return { isGitRepo: true, branch };
     return { isGitRepo: Boolean(head && /^(?:[\da-f]{40}|[\da-f]{64})$/.test(head)) };
   } catch (error: unknown) {
+    signal.throwIfAborted();
     const code = filesystemError(error);
     if (code === "unavailable" && (error as NodeJS.ErrnoException | undefined)?.code !== "EISDIR") {
       console.warn("[studio-folders] Git marker unavailable", error instanceof Error ? error.name : "UnknownError");
@@ -139,7 +154,7 @@ export function registerLocalFolderListingIpc(ipc: {
       const pathOnly = parsed.error.issues.every((issue) => issue.path[0] === "path");
       return { status: "error", code: pathOnly ? "invalid_path" : "invalid_request" };
     }
-    if (active >= MAX_ACTIVE_LISTS || !isAbsolute(options.home)) return { status: "error", code: "unavailable" };
+    if (active >= MAX_ACTIVE_LISTS || process.platform === "win32" || !isAbsolute(options.home)) return { status: "error", code: "unavailable" };
     const { computerId, path, includeHidden = false, cursor } = parsed.data;
     const signal = AbortSignal.timeout(LIST_TIMEOUT_MS);
     const assertSender = () => {
@@ -177,7 +192,7 @@ export function registerLocalFolderListingIpc(ipc: {
       const page: StudioFolderEntry[] = [];
       for (const entry of entries.slice(offset, end)) {
         assertSender();
-        const marker = entry.isDir ? await repositoryMarker(root, join(original.directory, entry.name), exclusions) : { isGitRepo: false };
+        const marker = entry.isDir ? await repositoryMarker(root, path ? `${path}/${entry.name}` : entry.name, exclusions, signal) : { isGitRepo: false };
         page.push({ ...entry, ...marker });
       }
       const current = await observeDirectory(root, path, signal);
