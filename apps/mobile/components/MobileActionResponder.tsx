@@ -5,7 +5,7 @@ import { useEffect } from "react";
 import { capture } from "@/lib/analytics";
 import { ACTION_IDS, answerPushAction, ensureMobileActionCategory, isActionResponse, postLocalNotice, registerMobileActionTask } from "@/lib/notifications/mobile-actions";
 import { LEGACY_SHELL_HREF } from "@/lib/studio/shell-href";
-import { resolveStudioV2Mobile, resolveWs17SubFlag } from "@/lib/ws17-flags";
+import { onWs17FlagIdentityChange, resolveStudioV2Mobile, resolveWs17SubFlag } from "@/lib/ws17-flags";
 
 const MAX_SEEN = 64;
 const ANSWER_IDS: readonly string[] = [ACTION_IDS.approve, ACTION_IDS.deny];
@@ -114,27 +114,36 @@ export function MobileActionResponder() {
       console.warn("[mobile] launch action unavailable", error instanceof Error ? error.name : typeof error);
     }
 
-    void resolveWs17SubFlag("ws17_push_actions")
-      .catch((error: unknown) => {
-        console.warn("[mobile] push-action flag unavailable", error instanceof Error ? error.name : typeof error);
-        return false;
-      })
-      .then(async (on) => {
-        if (!active) return;
-        if (on) {
-          try {
-            await ensureMobileActionCategory();
-            await registerMobileActionTask();
-          } catch (error: unknown) {
-            console.warn("[mobile] approval category unavailable", error instanceof Error ? error.name : typeof error);
+    // Read for the signed-in account, and again when it changes; taps wait meanwhile (Codex run 4 P1-1).
+    let generation = 0;
+    const readFlag = () => {
+      const mine = ++generation;
+      enabled = null;
+      void resolveWs17SubFlag("ws17_push_actions")
+        .catch((error: unknown) => {
+          console.warn("[mobile] push-action flag unavailable", error instanceof Error ? error.name : typeof error);
+          return false;
+        })
+        .then(async (on) => {
+          if (!active || mine !== generation) return;
+          if (on) {
+            try {
+              await ensureMobileActionCategory();
+              await registerMobileActionTask();
+            } catch (error: unknown) {
+              console.warn("[mobile] approval category unavailable", error instanceof Error ? error.name : typeof error);
+            }
           }
-        }
-        if (!active) return;
-        enabled = on;
-        for (const response of held.splice(0)) handle(response);
-      });
+          if (!active || mine !== generation) return;
+          enabled = on;
+          for (const response of held.splice(0)) handle(response);
+        });
+    };
+    readFlag();
+    const stopFollowingAccount = onWs17FlagIdentityChange(readFlag);
     return () => {
       active = false;
+      stopFollowingAccount();
       subscription.remove();
     };
   }, [router]);

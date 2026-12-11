@@ -30,6 +30,41 @@ function remaining(expiresAt: number, now: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+function inboxSubtitle(count: number, computers: number): string {
+  return `${count} need${count === 1 ? "s" : ""} you · across ${computers} ${computers === 1 ? "computer" : "computers"}`;
+}
+
+/** All caught up only when every computer answered; otherwise say what could not be checked, with Retry. */
+function InboxEmpty({ empty, onRetry }: { empty: { title: string; detail: string; caughtUp: boolean }; onRetry: () => void }) {
+  return (
+    <div data-testid={empty.caughtUp ? "web-inbox-caught-up" : "web-inbox-cant-confirm"} className="px-8 py-12 text-center">
+      <p className="font-semibold">{empty.title}</p>
+      <p className="text-sm text-muted-foreground">{empty.detail}</p>
+      {empty.caughtUp ? null : <Button variant="outline" className="mt-3 min-h-11" onClick={onRetry}>Retry</Button>}
+    </div>
+  );
+}
+
+/** Before the computer list answers: checking, or a failed list with Retry (Codex run 4 P1-8). */
+function InboxComputersPending({ loading, onRetry }: { loading: boolean; onRetry: () => void }) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <header className="px-4 pb-2 pt-[max(env(safe-area-inset-top),12px)]">
+        <h1 className="text-[30px] font-semibold leading-[41px]">Inbox</h1>
+      </header>
+      {loading ? (
+        <p data-testid="web-inbox-checking" className="px-4 py-2 text-sm text-muted-foreground">Checking your computers…</p>
+      ) : (
+        <div role="alert" className="px-8 py-12 text-center">
+          <p className="font-semibold">Couldn&apos;t load your computers</p>
+          <p className="text-sm text-muted-foreground">Try again to check their inboxes.</p>
+          <Button variant="outline" className="mt-3 min-h-11" onClick={onRetry}>Retry</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** M4 Inbox on Web Mobile (`3219:4018`), with the approval card (M4.4–M4.6). */
 export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMobileData; decisions: ReturnType<typeof useWebDecide>; now: number; onOpenSession: (computerId: string, sessionRef: string) => void }) {
   const openItem = useMobileShellStore((state) => state.openItem);
@@ -42,26 +77,23 @@ export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMob
   // After a decision the refresh may drop the row; keep it while Undo is possible.
   const open = openItem ? [...inbox.needsYou, ...inbox.earlier].find((item) => `${item.computerId}/${item.id}` === openItem) ?? decisions.decidedItem(openItem) : undefined;
 
+  // The computer list decides which inboxes exist: until it answers, never claim there are none.
+  if (data.computers.length === 0 && (data.loading || data.failed)) return <InboxComputersPending loading={data.loading} onRetry={() => void data.refresh()} />;
+
   if (openItem) return <InboxItemView item={open} view={open ? decisions.viewOf(open) : undefined} offline={open ? data.unreachable.includes(open.computerId) : false} now={now} onBack={() => openInboxItem(null)} decisions={decisions} onOpenSession={onOpenSession} />;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <header className="px-4 pb-2 pt-[max(env(safe-area-inset-top),12px)]">
         <h1 className="text-[30px] font-semibold leading-[41px]">Inbox</h1>
-        <p className="text-sm text-muted-foreground">{`${count} need${count === 1 ? "s" : ""} you · across ${data.computers.length} ${data.computers.length === 1 ? "computer" : "computers"}`}</p>
+        <p className="text-sm text-muted-foreground">{inboxSubtitle(count, data.computers.length)}</p>
       </header>
       <div className="flex gap-2 px-4 pb-2">
         <Pill selected={segment === "needs_you"} onClick={() => setSegment("needs_you")}>{count > 0 ? `Needs you · ${count}` : "Needs you"}</Pill>
         <Pill selected={segment === "earlier"} onClick={() => setSegment("earlier")}>Earlier</Pill>
       </div>
       {inbox.unsupported.length > 0 ? <p className="mx-4 rounded-md bg-secondary px-3 py-2 text-sm">{`Update Matrix on ${inbox.unsupported.join(", ")} to see its agents here.`}</p> : null}
-      {items.length === 0 && segment === "needs_you" && empty ? (
-        <div data-testid={empty.caughtUp ? "web-inbox-caught-up" : "web-inbox-cant-confirm"} className="px-8 py-12 text-center">
-          <p className="font-semibold">{empty.title}</p>
-          <p className="text-sm text-muted-foreground">{empty.detail}</p>
-          {empty.caughtUp ? null : <Button variant="outline" className="mt-3 min-h-11" onClick={() => void data.refresh()}>Retry</Button>}
-        </div>
-      ) : null}
+      {items.length === 0 && segment === "needs_you" && empty ? <InboxEmpty empty={empty} onRetry={() => void data.refresh()} /> : null}
       {items.map((item) => (
         <WebInboxRow
           key={`${item.computerId}/${item.id}`}

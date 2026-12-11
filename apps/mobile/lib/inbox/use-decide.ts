@@ -77,7 +77,9 @@ export function useDecide(onSettled?: () => void) {
       ]);
       const view = viewForResult(option, result);
       setViews((current) => withDecisionView(current, key, view));
-      if (view.phase === "applied" && view.undo === "available") {
+      // Kept while Undo is possible, and after a lost race so the detail still says what won once the
+      // refresh drops the row (Codex run 4 P1-3). A newer pending revision in the list replaces it.
+      if ((view.phase === "applied" && view.undo === "available") || view.phase === "elsewhere") {
         setDecided((current) => ({ ...keepNewest(current, MAX_DECIDED - 1), [key]: item }));
       }
       // A changed request is a new question: the next tap is a new decision with its own id.

@@ -146,7 +146,9 @@ export function registerMobileRoutes(app: Hono, deps: MobileRouteDeps): void {
         if (!stale.stale) throw error;
         // Another surface answered first: the token is used up and the phone hears what won.
         const won = stale.decision === null ? undefined : stale.decision === "deny" ? "deny" as const : "approve" as const;
-        result = stale.expired ? { result: "expired" } : won ? { result: "already_decided", decision: won } : { result: "already_decided" };
+        result = stale.expired ? { result: "expired" }
+          : stale.reopened ? { result: "changed" }
+          : won ? { result: "already_decided", decision: won } : { result: "already_decided" };
       }
       await deps.tokens.consume(tokenHash, result);
       return c.json(result);

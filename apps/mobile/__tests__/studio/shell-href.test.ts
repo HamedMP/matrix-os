@@ -30,6 +30,8 @@ describe("legacy route redirects under Studio v2", () => {
 
 describe("opening the shell after flags resolve (Greptile #4130)", () => {
   it("does not navigate when the launch was superseded while flags loaded", async () => {
+    // The root layout reports the signed-in account before flags are read.
+    require("../../lib/ws17-flags").setWs17FlagIdentity("user_1");
     const { openShell } = require("../../lib/studio/shell-href");
     const replace = jest.fn();
     await openShell({ replace }, () => false);

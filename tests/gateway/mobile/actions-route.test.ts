@@ -161,6 +161,21 @@ describe("POST /api/mobile/actions (spec 2794 §6)", () => {
     expect(fake.applies).toEqual(["deny"]);
   });
 
+  it("an approval answered and then reopened elsewhere reads changed, never already answered (Codex run 4 P1-4)", async () => {
+    await setup();
+    await registerDevice();
+    const token = (await pushToken()).mobileAction!.actionToken;
+    // Desktop answered and then undid it: WS-4 refuses the old revision and returns the newer pending approval.
+    const decide = vi.spyOn(fake.port, "decide").mockRejectedValue(Object.assign(new Error("stale_approval"), {
+      code: "stale_approval", detail: { approval: { state: "pending", decision: null, revision: 5 } },
+    }));
+    const first = MobileActionResultSchema.parse(await (await act(token, "approve")).json());
+    expect(first).toEqual({ result: "changed" });
+    // The old token is retired: a retry reads the same outcome without asking WS-4 again.
+    expect(await (await act(token, "approve")).json()).toEqual({ result: "changed" });
+    expect(decide).toHaveBeenCalledTimes(1);
+  });
+
   it("a crash between claim and decide retries with the same decision and applies once", async () => {
     await setup();
     await registerDevice();

@@ -59,6 +59,8 @@ describe("push actions on the phone (MB-I7)", () => {
     await expect(submitPushAction(data, "deny", { fetchImpl: failing as unknown as typeof fetch })).resolves.toEqual({ result: "failed" });
     expect(outcomeNotice({ result: "failed" })).toBe("Couldn't apply. Open Matrix.");
     expect(outcomeNotice({ result: "applied" })).toBeNull();
+    // A reopened approval is never reported as answered (Codex run 4 P1-4).
+    expect(outcomeNotice({ result: "changed" })).toBe("This request changed. Open the Inbox to look again.");
     expect(outcomeNotice({ result: "already_decided", decision: "deny" })).toBe("Already answered elsewhere · Denied");
     expect(mobileActionUrl("alice", "primary")).toBe("https://app.matrix-os.com/vm/alice/api/mobile/actions");
   });
@@ -224,6 +226,18 @@ describe("a push button that failed can be pressed again (Greptile #4133)", () =
     await expect(answerPushAction(response, { fetchImpl, os: "ios" })).resolves.toBe("submitted");
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     await expect(answerPushAction(response, { fetchImpl, os: "ios" })).resolves.toBe("skipped");
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it("opens the Inbox and stays retryable when a failed answer cannot even post its notice (Codex run 4 P1-2)", async () => {
+    const { answerPushAction } = require("../../lib/notifications/mobile-actions");
+    const notifications = jest.requireMock("expo-notifications");
+    notifications.scheduleNotificationAsync.mockRejectedValueOnce(new Error("unavailable"));
+    const action = { v: 1 as const, approvalId: "apr_n", revision: 2, actionToken: TOKEN, diffLines: 3 };
+    const response = { actionIdentifier: "deny", notification: { request: { identifier: "n-notice", content: { data: { v: 1, notificationId: "n", handle: "alice", runtimeSlot: "primary", mobileAction: action } } } } };
+    const fetchImpl = jest.fn(async () => new Response("{}", { status: 503 }));
+    await expect(answerPushAction(response, { fetchImpl, os: "ios" })).resolves.toBe("open");
+    await answerPushAction(response, { fetchImpl, os: "ios" });
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 });

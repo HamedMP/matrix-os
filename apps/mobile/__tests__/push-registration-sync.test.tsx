@@ -34,6 +34,8 @@ const refused = { granted: false, status: "denied", canAskAgain: false } as Noti
 
 beforeEach(() => {
   jest.clearAllMocks();
+  // The root layout reports the signed-in account before flags are read.
+  jest.requireActual("../lib/ws17-flags").resetStudioV2MobileForTests();
   mockIsPushOn.mockResolvedValue(true);
   mockRefreshPush.mockResolvedValue(true);
   mockDisablePush.mockResolvedValue();
