@@ -64,8 +64,8 @@ export function desktopTabViews(
   computer: StudioComputerChip,
   localComputers: readonly TreeComputer[] = [],
   identityFor: (computerId: string) => ComputerIdentity | undefined = () => undefined,
-  /** A terminal tab's agent and status (Herdr presence), for its mark and badge. */
-  presenceFor: (tab: Tab) => { agent: string | null; badge: TabView["badge"] } | null = () => null,
+  /** The hosted terminal's verified title and presence, for its label, mark and badge. */
+  presenceFor: (tab: Tab) => { agent: string | null; badge: TabView["badge"]; title?: string | null } | null = () => null,
 ): TabView[] {
   return tabs.map((tab) => {
     const machine = localTerminalComputerId(tab);
@@ -73,7 +73,7 @@ export function desktopTabViews(
     const presence = tab.kind === "terminal" ? presenceFor(tab) : null;
     return {
       id: tab.id,
-      title: tab.kind === "work" ? tab.chatTitle ?? tab.title : tab.title,
+      title: tab.kind === "work" ? tab.chatTitle ?? tab.title : presence?.title ?? tab.title,
       kind: tab.kind === "studio" && tab.studioRef ? tab.studioRef.kind : STUDIO_KIND[tab.kind],
       badge: presence?.badge ?? "none",
       agent: presence?.agent ?? null,
