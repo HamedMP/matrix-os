@@ -1,7 +1,8 @@
 import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { registerProjectFolderRoutes } from "./project-folder-routes.js";
+import { CHAT_EXPECTED_TARGET_HEADER } from "@matrix-os/contracts";
+import { refuseUnverifiedProjectFolderTarget, registerProjectFolderRoutes } from "./project-folder-routes.js";
 import type { OwnerScope } from "./state-ops.js";
 import { createProjectFilesLocationService, createProjectMetadataService, ProjectFilesLocationQuerySchema, ProjectMetadataPatchSchema, ProjectMetadataSlugSchema } from "./project-metadata.js";
 
@@ -18,6 +19,7 @@ export function registerProjectMetadataRoutes(app: Hono, options: {
   getOwnerScope(c: Context): OwnerScope;
   principalError(c: Context, error: unknown): Response;
   admit: Admission;
+  runtimeOwnerId?: string;
 }) {
   app.get("/api/projects/:slug/files-location", async c => {
     let ownerScope: OwnerScope;
@@ -25,10 +27,15 @@ export function registerProjectMetadataRoutes(app: Hono, options: {
     catch (error: unknown) { return options.principalError(c, error); }
     const slug = ProjectMetadataSlugSchema.safeParse(c.req.param("slug"));
     const query = ProjectFilesLocationQuerySchema.safeParse(c.req.query());
-    if (!slug.success || !query.success) {
+    const bound = c.req.header(CHAT_EXPECTED_TARGET_HEADER) !== undefined;
+    if (!slug.success || !query.success || (bound && !query.data.projectId)) {
       return c.json({ error: { code: "invalid_request", message: "Project file reference is invalid" } }, 400);
     }
     if (query.data.projectId) c.header("Cache-Control", "no-store");
+    if (bound) {
+      const refused = refuseUnverifiedProjectFolderTarget(c, ownerScope, options.runtimeOwnerId);
+      if (refused) return refused;
+    }
     const result = await options.filesLocation(slug.data, ownerScope, query.data);
     if (!result.ok) return c.json({ error: result.error }, result.status as ContentfulStatusCode);
     return c.json({ path: result.path });
@@ -70,5 +77,6 @@ export function registerWorkspaceProjectMetadataRoutes(
     filesLocation: createProjectFilesLocationService({ homePath: options.homePath, projectManager: options.manager }),
     update: createProjectMetadataService({ homePath: options.homePath, projectManager: options.manager }),
     getOwnerScope: options.getOwnerScope, principalError: options.principalError, admit: options.admit,
+    runtimeOwnerId: options.runtimeOwnerId,
   });
 }

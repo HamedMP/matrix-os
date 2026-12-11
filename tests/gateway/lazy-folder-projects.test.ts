@@ -215,6 +215,23 @@ describe("folder-first projects", () => {
     const inventory = await app.request("/api/workspace/projects", { headers: { "x-verified-owner": "yes" } });
     expect(inventory.status).toBe(200);
     expect(await inventory.json()).toMatchObject({ projects: [{ id: first.projectId, localPath: join(homePath, "work/sample") }] });
+
+    const location = (target: typeof here | null, verified = true, projectId = first.projectId) => app.request(
+      `/api/projects/${first.projectSlug}/files-location?${new URLSearchParams({ projectId })}`, {
+        headers: {
+          ...(verified ? { "x-verified-owner": "yes" } : {}),
+          ...(target ? { [CHAT_EXPECTED_TARGET_HEADER]: encodeChatExpectedTargetHeader(target) } : {}),
+        },
+      },
+    );
+    expect((await location({ ...here, runtimeSlot: "primary" })).status).toBe(409);
+    expect((await location({ ...here, machineId: "machine_replaced" })).status).toBe(409);
+    expect((await location(here, false)).status).toBe(403);
+    expect((await location(here, true, "proj_other")).status).toBe(404);
+    const boundLocation = await location(here);
+    expect(boundLocation.headers.get("cache-control")).toBe("no-store");
+    expect(await boundLocation.json()).toEqual({ path: "work/sample" });
+    expect(await (await location(null)).json()).toEqual({ path: "work/sample" });
   });
 
   it("binds first Chat, terminal and agent actions to their folder project IDs", async () => {
