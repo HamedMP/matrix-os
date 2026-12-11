@@ -51,7 +51,7 @@ export function localStudioSidebarComputers(
       return {
         ...terminal,
         projectId: null,
-        agent: presence.agent,
+        agent: presence.agent ?? fact.agent,
         process: presence.program?.name ?? fact.program,
         status: presence.status,
         meta: presence.status === "needs-you" ? "Needs you" : presence.status === "failed" ? "Failed" : undefined,

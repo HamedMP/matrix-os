@@ -34,6 +34,7 @@ const existingTerminal = terminal("t7", "Existing local terminal");
 const sshTerminal = terminal("t19", "SSH fixture login");
 let savedFirstRun: FirstRunStateV1;
 let machines: LocalMachine[];
+let createdTerminal: LocalTerminalFact;
 let terminalListener: ((value: { terminals: LocalTerminalFact[] }) => void) | undefined;
 let allowAdd: boolean;
 
@@ -43,6 +44,7 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close ??= function () { this.open = false; };
   savedFirstRun = { version: 1, completed: true, choice: "this-mac", facts: ["computer-connected"] };
   machines = [];
+  createdTerminal = existingTerminal;
   allowAdd = true;
   terminalListener = undefined;
   useFirstRun.setState({ hydrated: false, state: DEFAULT_FIRST_RUN_STATE });
@@ -52,7 +54,7 @@ beforeEach(() => {
       case "state:set": return {};
       case "local-terminal:watch": return { status: "ready", terminals: [existingTerminal] };
       case "local-terminal:agents": return { status: "unavailable" };
-      case "local-terminal:create": return { status: "ready", id: existingTerminal.id };
+      case "local-terminal:create": return { status: "ready", id: createdTerminal.id };
       case "local-terminal:machines": return { status: "ready", machines: [...machines] };
       case "local-terminal:tailscale-peers": return { status: "ready", peers: [peer] };
       case "local-terminal:machine-add":
@@ -147,7 +149,7 @@ it("groups local and SSH facts in the sidebar and reopens the exact prefixed chi
   const now = Date.now();
   act(() => terminalListener?.({ terminals: [
     { ...existingTerminal, program: "zsh" },
-    { ...terminal("t8", "Local worker"), parent: "t7" },
+    { ...terminal("t8", "Local worker"), parent: "t7", agent: "pi", status: null },
     { ...terminal("linux-fixture/t7", "SSH agent"), agent: "codex", status: "working", statusAt: now, turn: 1 },
     { ...terminal("linux-fixture/t8", "SSH worker"), parent: "linux-fixture/t7", program: "bun" },
     { ...terminal("linux-fixture/t9", "SSH shell"), parent: "t7", program: "bash" },
@@ -158,7 +160,9 @@ it("groups local and SSH facts in the sidebar and reopens the exact prefixed chi
   const sessions = within(screen.getByRole("tree", { name: "Sessions" }));
   const local = sessions.getByRole("treeitem", { name: "Existing local terminal, zsh" });
   expect(within(local).queryByRole("img", { name: "Codex" })).not.toBeInTheDocument();
-  expect(Number(sessions.getByRole("treeitem", { name: "Local worker" }).getAttribute("aria-level"))).toBe(Number(local.getAttribute("aria-level")) + 1);
+  const localWorker = sessions.getByRole("treeitem", { name: /^Local worker/ });
+  expect(Number(localWorker.getAttribute("aria-level"))).toBe(Number(local.getAttribute("aria-level")) + 1);
+  expect(within(localWorker).getByRole("img", { name: "Pi", exact: true })).toBeVisible();
   const computers = within(screen.getByRole("listbox", { name: "Computers" }));
   const ssh = computers.getByRole("option", { name: /linux-fixture/ });
   fireEvent.click(ssh);
@@ -187,6 +191,21 @@ it("groups local and SSH facts in the sidebar and reopens the exact prefixed chi
   expect(pane).toHaveAttribute("data-focused", "true");
   expect(screen.queryByText("Terminal session local:t8")).not.toBeInTheDocument();
   expect(ipc.invoke).not.toHaveBeenCalledWith("local-terminal:create", expect.anything());
+});
+
+it("creates a terminal on the selected SSH computer and attaches the address returned by the core", async () => {
+  machines = [machine];
+  createdTerminal = terminal("linux-fixture/t21", "New remote shell");
+  render(<FirstRunGate />);
+  await status(2);
+  const computers = within(screen.getByRole("listbox", { name: "Computers" }));
+  fireEvent.click(computers.getByRole("option", { name: /linux-fixture/ }));
+  const rail = within(screen.getByRole("navigation", { name: "Studio" }));
+  await act(async () => { fireEvent.click(rail.getByRole("button", { name: "Terminal", exact: true })); });
+  expect(ipc.invoke).toHaveBeenCalledWith("local-terminal:create", { cols: 100, rows: 30, machine: "linux-fixture" });
+  act(() => terminalListener?.({ terminals: [existingTerminal, createdTerminal] }));
+  expect(screen.getByRole("tab", { name: /New remote shell/ })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByText("Terminal session local:linux-fixture/t21")).toHaveAttribute("data-focused", "true");
 });
 
 it.each(["Studio", "Welcome"])("focuses the exact SSH login terminal after recovery from %s", async (entry) => {

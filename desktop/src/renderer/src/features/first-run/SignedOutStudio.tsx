@@ -140,7 +140,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
     const id = await local.create(machine ? { machine } : {});
     if (!id) return;
     if (!machine && showTerminalLooks && !checklistFacts.includes("terminal-opened")) setLookTerminalId(id);
-    openTerminal(machine ? `${machine}/${id}` : id);
+    openTerminal(id);
   };
   const newTerminalInComputer = (computerId: string) => void newTerminal(computerId.startsWith("ssh:") ? computerId.slice(4) : undefined);
   const focusTerminal = () => {
