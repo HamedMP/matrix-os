@@ -94,6 +94,22 @@ it("orders each group by attention and recency, then keeps only eligible quiet i
   expect(rowsOf(cfg, sources, { filter: "build older shell" }).some((row) => row.type === "session" && row.session.id === "same-age")).toBe(true);
 });
 
+it("keeps quiet trees current when a child is recent or unknown or the shelf age grows", () => {
+  const lifecycle = { settledAt: ago(DAY), settleReason: "idle" as const };
+  const sources: SidebarSources = { now: NOW, computers: [{ ...MAIN, terminals: [
+    { id: "parent-recent", title: "Parent with recent child", status: "done", updatedAt: ago(8 * DAY), lifecycle },
+    { id: "recent", title: "Recent child", status: "done", updatedAt: ago(DAY), parentTerminalId: "parent-recent" },
+    { id: "parent-unknown", title: "Parent with unknown child", status: "done", updatedAt: ago(8 * DAY) },
+    { id: "unknown-child", title: "Unknown child", status: "done", parentTerminalId: "parent-unknown" },
+    { id: "settled", title: "Quiet result", status: "done", updatedAt: ago(8 * DAY), lifecycle },
+    { id: "settled-manually", title: "Manual result", status: "done", updatedAt: ago(8 * DAY), lifecycle: { ...lifecycle, settleReason: "manual" } },
+  ] }] };
+  const currentIds = (idleShelfDays: number) => rowsOf(config({ groupBy: "computer", idleShelfDays }), sources)
+    .flatMap((row) => row.type === "session" ? [row.session.id] : []);
+  expect(currentIds(7)).toEqual(["parent-recent", "recent", "parent-unknown", "unknown-child"]);
+  expect(currentIds(10)).toEqual(["parent-recent", "recent", "parent-unknown", "unknown-child", "settled"]);
+});
+
 describe("sidebar lenses", () => {
   it("Space keeps project spaces and Unsorted in one list without status subheaders", () => {
     expect(lines(config())).toEqual([

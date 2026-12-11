@@ -403,11 +403,13 @@ export function SessionRow({
   // 95.14: an agent's logo while it runs; a shell or other command keeps >_ and its name in grey.
   const grey = sub ?? (!logo || variant === "pane" ? process ?? undefined : agent ?? undefined);
   const plus = extraSpaces && extraSpaces > 0 ? `+${extraSpaces}` : undefined;
+  const statusText = statusDot ? statusLabel(failed ? "failed" : status) : undefined;
+  const accessibleMeta = compact && !failed ? undefined : meta;
   const label = [
     title, compact ? process : grey, linkTo ? `part of ${linkTo}` : undefined, agentLink ? `linked to ${agentLink.name}` : undefined,
     plus ? `in ${extraSpaces} more ${extraSpaces === 1 ? "space" : "spaces"}` : undefined, computerChip ? `on ${computerChip}` : undefined,
-    !compact && failed ? "failed" : undefined, review ? "in review" : undefined,
-    compact && !(failed && meta) ? statusLabel(status) : meta, rollupName(base.expanded, rollup),
+    !statusDot && !compact && failed ? "failed" : undefined, review ? "in review" : undefined,
+    statusText, accessibleMeta !== statusText ? accessibleMeta : undefined, rollupName(base.expanded, rollup),
   ].filter(Boolean).join(", ");
   const hasChildren = base.expanded !== undefined;
   return (

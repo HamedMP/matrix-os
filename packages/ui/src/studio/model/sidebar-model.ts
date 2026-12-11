@@ -7,7 +7,7 @@ import { SIDEBAR_ROW_CAP, type SidebarRow, type TreeChat, type TreeComputer, typ
 import { sessionMeta, sessionStatus, sessionTitle, type CurrentComputerInput } from "./current-computer.js";
 import { computerForest, type ForestItem, type ForestTerminal, type SidebarAgentSource, type SidebarHerdrSource, type SidebarSplitSource } from "./sidebar-forest.js";
 import {
-  builder, filterItem, isHiddenFromSidebar, itemAttention, itemComputers, itemLifecycle, matches, pushHerdrGroups, pushItem, type Builder, type Ctx, type Item,
+  builder, filterItem, isHiddenFromSidebar, itemAttention, itemComputers, itemLifecycle, matches, pushHerdrGroups, pushItem, sidebarAttentionActivityAt, type Builder, type Ctx, type Item,
 } from "./sidebar-items.js";
 import { lensGroups, pushGroup, sidebarFolderLabel } from "./sidebar-lens.js";
 import { projectHomeFolders, sidebarLiveFolder } from "./sidebar-live-folder.js";
@@ -368,7 +368,8 @@ function derivedSettles(ctx: Ctx, items: readonly Item[]): SidebarSettleRequest[
     if (!ref) continue;
     const attention = itemAttention(ctx, item);
     if (!attention.settleUnstored || !attention.settledBy) continue;
-    out.push({ item: ref, reason: attention.settledBy, ...(item.updatedAt ? { activityAt: item.updatedAt } : {}) });
+    const activityAt = sidebarAttentionActivityAt(ctx, item);
+    out.push({ item: ref, reason: attention.settledBy, ...(activityAt ? { activityAt } : {}) });
   }
   return out;
 }

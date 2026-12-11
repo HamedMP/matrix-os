@@ -56,7 +56,7 @@ function renderSidebar(cfg: Partial<SidebarConfig> = {}, handlers: Partial<Recor
 
 /** The group header (not the terminal of the same name). */
 const groupRow = (name: string) => screen.getAllByRole("treeitem", { name }).find((el) => el.hasAttribute("data-group"))!;
-const itemRow = (name: string) => screen.getAllByRole("treeitem", { name }).find((el) => !el.hasAttribute("data-group"))!;
+const itemRow = (name: string) => screen.getByRole("treeitem", { name });
 
 /** Slice 3 (Figma 97.2): the square filter button at the lens switch's right opens the Group by / Then by menu. */
 function openOptions() {
@@ -211,7 +211,7 @@ describe("lens switch", () => {
     expect(Number(child.getAttribute("aria-level"))).toBe(Number(parent.getAttribute("aria-level")) + 1);
     expect(child).toHaveAttribute("aria-selected", "true");
     for (const name of ["Unmatched shell", "Cycle A", "Cycle B"]) {
-      const plain = screen.getByRole("treeitem", { name });
+      const plain = screen.getByRole("treeitem", { name: `${name}, Idle` });
       expect(plain).toHaveAttribute("aria-level", parent.getAttribute("aria-level"));
       expect(plain).not.toHaveAttribute("aria-expanded");
       expect(within(plain).queryByRole("img")).toBeNull();
@@ -257,7 +257,7 @@ describe("one list: zones, groups and shelves", () => {
     renderSidebar();
     expect(screen.queryByRole("tree", { name: "Spaces" })).toBeNull();
     const tree = screen.getByRole("tree", { name: "Sessions" });
-    expect(within(tree).getAllByRole("treeitem", { name: "factory" })).toHaveLength(2);
+    expect(within(tree).getAllByRole("treeitem", { name: /^factory(?:,|$)/ })).toHaveLength(2);
     expect(groupRow("factory")).toBeInTheDocument();
     expect(within(tree).getByRole("treeitem", { name: "deploy" })).toBeInTheDocument();
     expect(within(tree).getAllByRole("treeitem", { name: /^vercel-deploy/ })).toHaveLength(1);
@@ -275,7 +275,7 @@ describe("one list: zones, groups and shelves", () => {
     expect(group).toHaveAttribute("aria-expanded", "true");
     expect(group.querySelector(".st-group-count")).toBeNull();
     expect(within(screen.getByRole("tree")).queryByRole("treeitem", { name: /^Working/ })).toBeNull();
-    expect(itemRow("factory")).toHaveAttribute("aria-level", "2");
+    expect(itemRow("factory, Working")).toHaveAttribute("aria-level", "2");
   });
 
   // The shelf click went with the shelf chevron (slice 3): shelves are labels, not toggles.
@@ -305,15 +305,15 @@ describe("one list: zones, groups and shelves", () => {
         onOpen={onOpen} onToggle={(key) => setCollapsed((state) => ({ ...state, [key]: !state[key] }))} />;
     }
     render(<OlderSidebar />);
-    const live = screen.getByRole("treeitem", { name: /^Build/ });
+    const live = screen.getByRole("treeitem", { name: "Build, Working" });
     expect(live.querySelector('.st-row-status [data-status="working"] .st-status-dot')).not.toBeNull();
-    expect(screen.queryByRole("treeitem", { name: "Old build" })).toBeNull();
+    expect(screen.queryByRole("treeitem", { name: "Old build, Idle" })).toBeNull();
     const older = screen.getByRole("treeitem", { name: "Older · 1" });
     expect(older).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(older);
     expect(older).toHaveAttribute("aria-expanded", "true");
     fireEvent.keyDown(older, { key: "ArrowDown" });
-    const old = screen.getByRole("treeitem", { name: "Old build" });
+    const old = screen.getByRole("treeitem", { name: "Old build, Idle" });
     expect(old).toHaveFocus();
     fireEvent.keyDown(old, { key: "Enter" });
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ session: expect.objectContaining({ id: "local-old" }) }));
@@ -334,7 +334,7 @@ describe("one list: zones, groups and shelves", () => {
     const h = renderSidebar({ pins: [{ kind: "project", id: "deploy" }] });
     fireEvent.click(screen.getByRole("treeitem", { name: "deploy, project" }));
     expect(h.onOpenScope).toHaveBeenCalledWith({ kind: "project", id: "deploy" });
-    fireEvent.click(itemRow("factory"));
+    fireEvent.click(itemRow("factory, Working"));
     expect(h.onOpen).toHaveBeenCalledWith(expect.objectContaining({ type: "session", key: "t:computer:main:tws_f:t1" }));
   });
 
