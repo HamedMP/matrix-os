@@ -672,9 +672,25 @@ describe("Studio terminal panes", () => {
     try {
       render(<DesktopStudioRoot onViewChange={vi.fn()} />);
       const studio = within(screen.getByTestId("studio-root"));
-      await act(async () => { fireEvent.pointerDown(studio.getByRole("button", { name: "New…" }), { button: 0, ctrlKey: false, pointerType: "mouse" }); });
-      await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New terminal/ })); });
-      if (!machine) await act(async () => { fireEvent.click(await screen.findByRole("menuitem", { name: /^Shell/ })); });
+      const opener = studio.getByTestId("studio-new-menu");
+      await act(async () => { fireEvent.pointerDown(opener, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+      const menuId = opener.getAttribute("aria-controls");
+      expect(menuId).toBeTruthy();
+      const portal = document.getElementById(menuId!);
+      expect(portal).toBeVisible();
+      const newTerminal = within(portal!).getByTestId("studio-new-terminal");
+      expect(newTerminal).toHaveAttribute("role", "menuitem");
+      expect(newTerminal).not.toHaveAttribute("aria-disabled", "true");
+      await act(async () => { fireEvent.click(newTerminal); });
+      if (!machine) {
+        expect(creates).toBe(0);
+        const shell = await within(portal!).findByTestId("studio-terminal-shell");
+        expect(shell).toBeVisible();
+        expect(shell).not.toHaveAttribute("aria-disabled", "true");
+        await act(async () => { fireEvent.click(shell); });
+      } else {
+        expect(screen.queryByTestId("studio-terminal-shell")).toBeNull();
+      }
       await waitFor(() => expect(sessionsShown()).toEqual([`local:${origin}`]));
       const source = terminals()[0]!;
       expect(source).toHaveAttribute("data-focused", "true");
