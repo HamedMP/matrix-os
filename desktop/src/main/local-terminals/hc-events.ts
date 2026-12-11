@@ -157,7 +157,7 @@ function factFrom(id: string, tracked: Tracked): LocalTerminalFact {
     ...(space ? { space } : {}),
     ...(tab ? { tab } : {}),
     ...(tracked.agentSessionTitle ? { agentSessionTitle: tracked.agentSessionTitle } : {}),
-    ...(tracked.foreground ? { foreground: tracked.foreground } : {}),
+    ...(tracked.foreground !== undefined ? { foreground: tracked.foreground } : {}),
     status: tracked.status,
     ...(tracked.status && tracked.message ? { statusMessage: tracked.message } : {}),
     statusAt: tracked.statusAt,
@@ -219,8 +219,8 @@ export function createLocalTerminalEvents(options: LocalTerminalEventsOptions) {
     clearTimers();
     opened.destroy();
     for (const [id, tracked] of terminals) {
-      if (tracked.currentFolder || tracked.foreground || tracked.agentSessionTitle) {
-        terminals.set(id, { ...tracked, currentFolder: undefined, foreground: undefined, agentSessionTitle: undefined });
+      if (!tracked.finished) {
+        terminals.set(id, { ...tracked, currentFolder: undefined, foreground: null, agentSessionTitle: undefined });
       }
     }
     announce();
@@ -268,14 +268,14 @@ export function createLocalTerminalEvents(options: LocalTerminalEventsOptions) {
         terminals.set(id, {
           ...tracked,
           program: foreground.name?.replace(UNSAFE_CHARS, "").slice(0, 64) || tracked.program,
-          foreground: tracked.finished ? undefined : foregroundFact(foreground),
+          foreground: tracked.finished ? undefined : foregroundFact(foreground) ?? tracked.foreground,
           folder: shortFolder(foreground.cwd) ?? tracked.folder,
           currentFolder: tracked.finished ? undefined : localCurrentFolder(options.homePath, id, foreground.cwd, now(), tracked.currentFolder),
         });
         return;
       }
       case "lost":
-        terminals.set(id, { ...tracked, currentFolder: undefined, foreground: undefined, agentSessionTitle: undefined });
+        terminals.set(id, { ...tracked, currentFolder: undefined, foreground: null, agentSessionTitle: undefined });
         return;
       case "finished": {
         const at = Count.nullable().catch(null).parse(data.finished_ms);

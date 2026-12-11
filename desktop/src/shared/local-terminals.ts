@@ -132,8 +132,8 @@ export const LocalTerminalFactSchema = z.strictObject({
   space: HerdrImportTerminalSchema.shape.space.unwrap().optional(),
   tab: HerdrImportTerminalSchema.shape.tab.unwrap().optional(),
   agentSessionTitle: z.string().min(1).max(120).optional(),
-  /** Latest foreground observation. The producer reduces argv to an agent ID. */
-  foreground: z.strictObject({ name: z.string().min(1).max(64), agent: z.string().min(1).max(32).optional() }).optional(),
+  /** Latest observed foreground. Null clears any legacy agent or program fallback. */
+  foreground: z.strictObject({ name: z.string().min(1).max(64), agent: z.string().min(1).max(32).optional() }).nullable().optional(),
   status: LocalTerminalStatusSchema.nullable(),
   statusMessage: z.string().max(200).regex(/^[^\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]*$/).optional(),
   statusAt: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),
