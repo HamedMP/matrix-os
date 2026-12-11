@@ -44,8 +44,11 @@ export function createStudioProjectDiscovery(options: {
           signal.throwIfAborted();
           if (launchFolder(await readTerminals(), ref) !== cwd) return false;
           const current = await readHostedCheckoutProof(homePath, folder.directory, cwd);
+          if (current?.identity !== proof.identity) return false;
+          // The pane can retire while Git is running, even if its checkout has not changed.
+          const stillAtLaunch = launchFolder(await readTerminals(), ref) === cwd;
           signal.throwIfAborted();
-          return current?.identity === proof.identity;
+          return stillAtLaunch;
         },
       });
       if (!result.ok) {

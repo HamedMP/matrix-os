@@ -13,6 +13,19 @@ import { createWorkspaceRoutes } from "../../packages/gateway/src/workspace-rout
 import type { TerminalRuntimeSocketClient } from "@matrix-os/terminal-runtime";
 import { createTestPGlite } from "../helpers/pglite-test-helper.js";
 
+const proofBoundary = vi.hoisted(() => ({ afterRead: undefined as ((cwd: string) => void) | undefined }));
+vi.mock("@matrix-os/terminal-runtime", async (load) => {
+  const actual = await load<typeof import("@matrix-os/terminal-runtime")>();
+  return {
+    ...actual,
+    async readHostedCheckoutProof(...args: Parameters<typeof actual.readHostedCheckoutProof>) {
+      const proof = await actual.readHostedCheckoutProof(...args);
+      proofBoundary.afterRead?.(args[2]);
+      return proof;
+    },
+  };
+});
+
 const exec = promisify(execFile);
 const ownerId = "fixture-owner";
 const workspaceId = `tws_${"c".repeat(32)}`;
@@ -36,11 +49,11 @@ it("registers the physical Git root of verified terminal launches and leaves pla
   vi.stubEnv("MATRIX_RUNTIME_SLOT", "laptop");
   onTestFinished(() => vi.unstubAllEnvs());
 
-  await Promise.all(["repo/nested", "second", "plain", "chat", "replaced", "reused", "git-replaced"].map(path => mkdir(join(homePath, path), { recursive: true })));
-  for (const path of ["repo", "second", "chat", "replaced", "reused", "git-replaced"]) {
+  await Promise.all(["repo/nested", "second", "plain", "chat", "replaced", "reused", "git-replaced", "retired"].map(path => mkdir(join(homePath, path), { recursive: true })));
+  for (const path of ["repo", "second", "chat", "replaced", "reused", "git-replaced", "retired"]) {
     await exec("/usr/bin/git", ["init", "--quiet"], { cwd: join(homePath, path), timeout: 5_000 });
   }
-  const tabs = [tab("a", "repo/nested"), tab("b", "repo"), tab("c", "second"), tab("d", "plain"), tab("e", "chat", "chat"), tab("f", "replaced"), tab("7", "reused"), tab("8", "git-replaced")];
+  const tabs = [tab("a", "repo/nested"), tab("b", "repo"), tab("c", "second"), tab("d", "plain"), tab("e", "chat", "chat"), tab("f", "replaced"), tab("7", "reused"), tab("8", "git-replaced"), tab("9", "retired")];
   const workspaces = [{ id: workspaceId, scope: "main", tabs }] as TerminalWorkspace[];
   let onRecheck: (() => Promise<void>) | undefined;
   let reads = 0;
@@ -85,6 +98,14 @@ it("registers the physical Git root of verified terminal launches and leaves pla
     await exec("/usr/bin/git", ["init", "--quiet"], { cwd, timeout: 5_000 });
   };
   expect(await (await discover([ref(tabs[7]!)])).json()).toEqual({ projects: [] });
+  onRecheck = undefined;
+  let probes = 0;
+  onTestFinished(() => { proofBoundary.afterRead = undefined; });
+  proofBoundary.afterRead = cwd => {
+    if (cwd === "retired" && ++probes === 2) tabs[8] = { ...tabs[8]!, incarnation: `ti_${"0".repeat(32)}` };
+  };
+  expect(await (await discover([ref(tabs[8]!)])).json()).toEqual({ projects: [] });
+  expect(probes).toBe(2);
   const projects = await projectManager.listManagedProjects({ ownerScope: { type: "user", id: ownerId } });
   expect(projects.projects.map(({ localPath }) => localPath).sort()).toEqual([join(homePath, "repo"), join(homePath, "second")]);
 });
