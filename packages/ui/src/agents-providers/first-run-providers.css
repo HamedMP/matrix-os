@@ -82,6 +82,13 @@
 
 .st-first-run-provider-consent-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
+.st-first-run-provider-outcomes {
+  margin: 0;
+  padding-inline-start: 18px;
+  color: var(--studio-text-muted);
+  font: var(--studio-text-small);
+}
+
 .st-first-run-provider-choices {
   width: 100%;
   display: grid;

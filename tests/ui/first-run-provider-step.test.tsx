@@ -4,7 +4,8 @@ import React from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ComputerBindingContext, createComputerBindingStore, type ComputerBinding } from "../../packages/ui/src/computers/computer-binding";
-import { FirstRunProviderStep, type FirstRunProviderStatus } from "../../packages/ui/src/agents-providers/FirstRunProviderStep";
+import { FirstRunProviderStep, type FirstRunProviderPort, type FirstRunProviderStatus } from "../../packages/ui/src/agents-providers/FirstRunProviderStep";
+import { createFirstRunProviderConsentStore } from "../../packages/ui/src/agents-providers/first-run-provider-consent";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -19,6 +20,9 @@ const initial: FirstRunProviderStatus = {
   adoption: { id: "offer-laptop", expiresAt: "2099-01-01T00:00:00.000Z",
     logins: [{ id: "native-login-a", providerId: "claude", label: "Claude Code" }, { id: "native-login-b", providerId: "codex", label: "Codex" }] },
 };
+const mixedReceipt = { state: "settled", results: [
+  { loginId: "native-login-a", status: "adopted" }, { loginId: "native-login-b", status: "unavailable" },
+] } as const;
 
 function binding(computerId: string, runtimeSlot: string): ComputerBinding {
   return { computerId, kind: "hosted", target: { ownerId: "owner", machineId: `machine-${runtimeSlot}`, runtimeSlot },
@@ -30,19 +34,21 @@ function fixture(otherComputerLabel?: string) {
   const mainBinding = binding(main.id, "primary");
   const store = createComputerBindingStore({ status: "bound", binding: laptopBinding });
   const read = vi.fn(async (_binding: ComputerBinding, _signal: AbortSignal) => initial);
-  const adopt = vi.fn(async (_binding: ComputerBinding,
-    _input: { offerId: string; loginIds: readonly string[]; idempotencyKey: string }, _signal: AbortSignal) => ({ state: "settled" as const }));
+  const adopt = vi.fn<FirstRunProviderPort["adopt"]>().mockResolvedValue(mixedReceipt);
+  const reconcile = vi.fn<FirstRunProviderPort["reconcile"]>().mockResolvedValue(mixedReceipt);
   const onSkip = vi.fn();
   const onContinue = vi.fn();
   const onOpenSettings = vi.fn();
   const onOpenMatrixAi = vi.fn();
   const onUseFreeStarter = vi.fn();
-  const port = { read, adopt };
+  const port = { read, adopt, reconcile };
+  const consentStore = createFirstRunProviderConsentStore();
   const page = (computer = laptop) => <ComputerBindingContext.Provider value={store}>
-    <FirstRunProviderStep computer={computer} port={port} otherComputerLabel={otherComputerLabel} onSkip={onSkip}
+    <FirstRunProviderStep key={computer.id} computer={computer} port={port} consentStore={consentStore}
+      otherComputerLabel={otherComputerLabel} onSkip={onSkip}
       onContinue={onContinue} onOpenSettings={onOpenSettings} onOpenMatrixAi={onOpenMatrixAi} onUseFreeStarter={onUseFreeStarter} />
   </ComputerBindingContext.Provider>;
-  return { laptopBinding, mainBinding, store, read, adopt, onSkip, onContinue, onOpenSettings, onOpenMatrixAi, onUseFreeStarter, page };
+  return { laptopBinding, mainBinding, store, read, adopt, reconcile, onSkip, onContinue, onOpenSettings, onOpenMatrixAi, onUseFreeStarter, page };
 }
 
 it("shows only the reviewed logins as Found and adopts them with one explicit click", async () => {
@@ -59,9 +65,9 @@ it("shows only the reviewed logins as Found and adopts them with one explicit cl
   fireEvent.click(screen.getByRole("button", { name: "Skip setup" }));
   expect(f.onSkip).toHaveBeenCalledOnce();
   expect(f.adopt).not.toHaveBeenCalled();
-  f.read.mockResolvedValueOnce({ providers: [{ id: "claude", label: "Claude Code", status: "signed_in" }, initial.providers[1]!] });
+  f.read.mockResolvedValueOnce({ providers: [{ id: "claude", label: "Claude Code", status: "ready", modelLabel: "Ready Claude fixture" }, initial.providers[1]!] });
   fireEvent.click(screen.getByRole("button", { name: "Use existing logins" }));
-  expect(await screen.findByText("Signed in")).toBeTruthy();
+  expect(await screen.findByText("Ready Claude fixture")).toBeTruthy();
   expect(f.adopt).toHaveBeenCalledExactlyOnceWith(f.laptopBinding,
     { offerId: "offer-laptop", loginIds: ["native-login-a", "native-login-b"], idempotencyKey: expect.any(String) }, expect.any(AbortSignal));
   expect(f.read.mock.lastCall?.[0]).toBe(f.laptopBinding);
@@ -101,14 +107,76 @@ it("reconciles an unknown consent reply using the same offer, selection, and ide
   ] });
   fireEvent.click(screen.getByRole("button", { name: "Check result" }));
   expect(await screen.findByText("Signed in")).toBeTruthy();
-  expect(f.adopt).toHaveBeenCalledTimes(2);
-  expect(f.adopt.mock.calls[1]?.slice(0, 2)).toEqual(f.adopt.mock.calls[0]?.slice(0, 2));
+  expect(f.adopt).toHaveBeenCalledOnce();
+  expect(f.reconcile).toHaveBeenCalledExactlyOnceWith(f.laptopBinding, f.adopt.mock.calls[0]?.[1], expect.any(AbortSignal));
   expect(screen.getByText("Needs sign-in")).toBeTruthy();
+  const results = screen.getByRole("list", { name: "Confirmation results" });
+  expect(within(results).getByText(/Claude Code.*Login connected/)).toBeTruthy();
+  expect(within(results).getByText(/Codex.*Existing login unavailable/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+});
+
+it("reconciles an unresolved attempt after A → B → A using a read-only recovery on A's new generation", async () => {
+  const f = fixture();
+  f.adopt.mockRejectedValueOnce(new Error("Reply lost"));
+  const view = render(f.page());
+  fireEvent.click(await screen.findByRole("button", { name: "Use existing logins" }));
+  await screen.findByText("The confirmation result is unavailable.");
+  const original = f.adopt.mock.calls[0]?.[1];
+
+  f.read.mockResolvedValueOnce({ providers: [{ id: "pi", label: "Pi", status: "not_installed" }] });
+  act(() => f.store.set({ status: "bound", binding: f.mainBinding }));
+  view.rerender(f.page(main));
+  await screen.findByText("Not installed");
+  expect(screen.queryByRole("button", { name: "Check result" })).toBeNull();
+  expect(f.reconcile).not.toHaveBeenCalled();
+
+  const renewed = { ...binding(laptop.id, "laptop"), generation: 2 };
+  act(() => f.store.set({ status: "bound", binding: renewed }));
+  view.rerender(f.page());
+  const recovery = await screen.findByRole("button", { name: "Check result" });
+  expect(screen.queryByRole("button", { name: "Use existing logins" })).toBeNull();
+  fireEvent.click(recovery);
+  await screen.findByRole("list", { name: "Confirmation results" });
+  expect(f.reconcile).toHaveBeenCalledExactlyOnceWith(renewed, original, expect.any(AbortSignal));
+  expect(f.adopt).toHaveBeenCalledOnce();
+});
+
+it("does not recover an old attempt under a different owner for the same computer ID", async () => {
+  const f = fixture();
+  f.adopt.mockRejectedValueOnce(new Error("Reply lost"));
+  render(f.page());
+  fireEvent.click(await screen.findByRole("button", { name: "Use existing logins" }));
+  await screen.findByText("The confirmation result is unavailable.");
+  const replacement = { ...binding(laptop.id, "laptop"), generation: 2,
+    target: { ...f.laptopBinding.target, ownerId: "replacement-owner" } };
+  f.read.mockResolvedValueOnce({ providers: [{ id: "claude", label: "Claude Code", status: "unavailable" }] });
+  act(() => f.store.set({ status: "bound", binding: replacement }));
+  await screen.findByText("Unavailable");
+  expect(screen.queryByRole("button", { name: "Check result" })).toBeNull();
+  expect(f.reconcile).not.toHaveBeenCalled();
+  expect(f.adopt).toHaveBeenCalledOnce();
+});
+
+it("keeps an all-unavailable terminal receipt distinct from readiness", async () => {
+  const f = fixture();
+  f.adopt.mockResolvedValueOnce({ state: "settled", results: [
+    { loginId: "native-login-a", status: "unavailable" }, { loginId: "native-login-b", status: "unavailable" },
+  ] });
+  render(f.page());
+  const approve = await screen.findByRole("button", { name: "Use existing logins" });
+  f.read.mockResolvedValueOnce({ providers: initial.providers.map(row => ({ ...row, status: "unavailable" })) });
+  fireEvent.click(approve);
+  const results = await screen.findByRole("list", { name: "Confirmation results" });
+  expect(within(results).getAllByText(/Existing login unavailable/)).toHaveLength(2);
+  expect(await screen.findAllByText("Unavailable", { exact: true })).toHaveLength(3);
+  expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Skip setup" })).toBeTruthy();
 });
 
 it("ignores a retired confirmation result after switching computers", async () => {
   const f = fixture();
-  let settle!: (result: { state: "settled" }) => void;
+  let settle!: (result: typeof mixedReceipt) => void;
   f.adopt.mockImplementationOnce(() => new Promise(resolve => { settle = resolve; }));
   const view = render(f.page());
   fireEvent.click(await screen.findByRole("button", { name: "Use existing logins" }));
@@ -117,7 +185,7 @@ it("ignores a retired confirmation result after switching computers", async () =
   f.read.mockResolvedValueOnce({ providers: [{ id: "codex", label: "Codex", status: "not_installed" }] });
   act(() => f.store.set({ status: "bound", binding: f.mainBinding }));
   expect(await screen.findByText("Not installed")).toBeTruthy();
-  await act(async () => { settle({ state: "settled" }); });
+  await act(async () => { settle(mixedReceipt); });
   expect(retiredSignal?.aborted).toBe(true);
   expect(f.adopt).toHaveBeenCalledOnce();
   expect(f.read.mock.calls.map(([computer]) => computer)).toEqual([f.laptopBinding, f.mainBinding]);

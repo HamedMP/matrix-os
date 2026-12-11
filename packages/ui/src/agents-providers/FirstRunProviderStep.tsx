@@ -1,13 +1,15 @@
 "use client";
 
 import { Check, KeyRound, Sparkles } from "lucide-react";
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Button } from "../Button.js";
 import { ComputerBindingContext, computerBindingKey, useComputerBinding, type ComputerBinding, type ComputerBindingSource } from "../computers/computer-binding.js";
 import { randomUUID } from "../random-uuid.js";
 import { AgentMark } from "../studio/primitives/AgentMark.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import { isAgentMarkKind, type AgentMarkKind, type PillTone } from "../studio/primitives/primitive-model.js";
+import { consentForBinding, type FirstRunProviderConsentAttempt,
+  type FirstRunProviderConsentOutcome, type FirstRunProviderConsentResult, type FirstRunProviderConsentStore } from "./first-run-provider-consent.js";
 import "./first-run-providers.css";
 
 const labels = {
@@ -25,6 +27,7 @@ interface ProviderRow {
   label: string;
   harness?: AgentMarkKind;
   status: Exclude<keyof typeof labels, "found">;
+  /** The selected runtime's model label. A Ready row with a model has canonical picker readiness. */
   modelLabel?: string;
 }
 
@@ -41,23 +44,20 @@ export interface FirstRunProviderStatus {
   freeStarter?: { modelId: string; modelLabel: string };
 }
 
-export interface FirstRunProviderConsentAttempt {
-  offerId: string;
-  loginIds: readonly string[];
-  idempotencyKey: string;
-}
+type AdoptionOffer = NonNullable<FirstRunProviderStatus["adoption"]>;
 
 export interface FirstRunProviderPort {
   read(binding: ComputerBinding, signal: AbortSignal): Promise<FirstRunProviderStatus>;
-  adopt(binding: ComputerBinding, attempt: FirstRunProviderConsentAttempt, signal: AbortSignal): Promise<{
-    state: "pending" | "settled" | "review_required";
-  }>;
+  adopt(binding: ComputerBinding, attempt: FirstRunProviderConsentAttempt, signal: AbortSignal): Promise<FirstRunProviderConsentResult>;
+  /** Checks the original attempt on the same authority without admitting an adoption. */
+  reconcile(binding: ComputerBinding, attempt: FirstRunProviderConsentAttempt, signal: AbortSignal): Promise<FirstRunProviderConsentResult>;
 }
 
 export interface FirstRunProviderStepProps {
   computer: { id: string; label: string };
   otherComputerLabel?: string;
   port: FirstRunProviderPort;
+  consentStore: FirstRunProviderConsentStore;
   onOpenSettings(binding: ComputerBinding, providerId?: string): void;
   onOpenMatrixAi?(binding: ComputerBinding): void;
   onUseFreeStarter?(binding: ComputerBinding, modelId: string): void;
@@ -99,19 +99,16 @@ export function FirstRunProviderStep(props: FirstRunProviderStepProps) {
 }
 
 function BoundFirstRunProviders({
-  computer, otherComputerLabel, port, binding, source, onOpenSettings, onOpenMatrixAi,
+  computer, otherComputerLabel, port, binding, source, consentStore, onOpenSettings, onOpenMatrixAi,
   onUseFreeStarter, onInstallHarness, onSkip, onContinue,
 }: FirstRunProviderStepProps & { binding: ComputerBinding; source: ComputerBindingSource }) {
-  const consentTitle = useId();
-  const [dismissedOfferId, setDismissedOfferId] = useState<string | null>(null);
-  const { status, readFailed, attempt, notice, busy, settled, currentSignal, confirm, retryRead, checkResult } =
-    useFirstRunProviderSession(binding, source, port);
+  const { status, readFailed, attempt, notice, busy, outcomes, currentSignal, confirm, retryRead, checkResult } =
+    useFirstRunProviderSession(binding, source, port, consentStore);
   const offer = status?.adoption?.logins.length ? status.adoption : undefined;
-  const loginNames = offer && loginList.format(offer.logins.map(login => login.label));
   const showChoices = status?.loginDiscovery === "none" && !offer && !otherComputerLabel
     && !status.providers.some(row => row.status === "signed_in");
   const actionsBlocked = Boolean(attempt) || busy;
-  const canContinue = settled || status?.providers.some(row => row.status === "signed_in");
+  const canContinue = status?.providers.some(row => row.status === "ready" && Boolean(row.modelLabel));
 
   function openSettings(providerId?: string) {
     if (!currentSignal()) return;
@@ -143,20 +140,13 @@ function BoundFirstRunProviders({
     {otherComputerLabel && status?.loginDiscovery === "none" && <p className="st-first-run-provider-note">
       Existing logins found on {computer.label}: none. Matrix never copies logins between computers.
     </p>}
-    {offer && !actionsBlocked && (dismissedOfferId === offer.id
-      ? <Button tone="studio" size="sm" variant="secondary" onClick={() => {
-        if (currentSignal()) setDismissedOfferId(null);
-      }}>Review existing logins</Button>
-      : <section className="st-first-run-provider-consent" aria-labelledby={consentTitle}>
-        <h3 id={consentTitle}>Use your existing logins on {computer.label}?</h3>
-        <p>{loginNames} will run in Matrix with the existing logins on {computer.label}. Matrix does not copy or upload these logins. Skip setup leaves them untouched.</p>
-        <div className="st-first-run-provider-consent-actions">
-          <Button tone="studio" size="sm" onClick={() => confirm(offer)}>Use existing logins</Button>
-          <Button tone="studio" size="sm" variant="ghost" onClick={() => setDismissedOfferId(offer.id)}>Cancel</Button>
-        </div>
-      </section>)}
+    {offer && !actionsBlocked && <FirstRunConsentReview key={offer.id} offer={offer}
+      computerLabel={computer.label} onConfirm={() => confirm(offer)} />}
     {notice && <p role="status">{notice}</p>}
     {busy && <p role="status">Confirming provider connections…</p>}
+    {outcomes && <ul className="st-first-run-provider-outcomes" aria-label="Confirmation results">
+      {outcomes.map(({ loginId, label, state }) => <li key={loginId}>{label} · {outcomeLabels[state]}</li>)}
+    </ul>}
     {attempt && <Button tone="studio" size="sm" disabled={busy} onClick={checkResult}>Check result</Button>}
     {readFailed && <Button tone="studio" variant="outline" size="sm" disabled={actionsBlocked} onClick={retryRead}>Check again</Button>}
     {canContinue && status && <Button tone="studio" size="sm" disabled={actionsBlocked}
@@ -164,17 +154,45 @@ function BoundFirstRunProviders({
   </section>;
 }
 
+function FirstRunConsentReview({ computerLabel, offer, onConfirm }: {
+  computerLabel: string;
+  offer: AdoptionOffer;
+  onConfirm(): void;
+}) {
+  const consentTitle = useId();
+  const [dismissed, setDismissed] = useState(false);
+  if (dismissed) return <Button tone="studio" size="sm" variant="outline"
+    onClick={() => setDismissed(false)}>Review existing logins</Button>;
+  const loginNames = loginList.format(offer.logins.map(login => login.label));
+  return <section className="st-first-run-provider-consent" aria-labelledby={consentTitle}>
+    <h3 id={consentTitle}>Use your existing logins on {computerLabel}?</h3>
+    <p>{loginNames} will run in Matrix with the existing logins on {computerLabel}. Matrix does not copy or upload these logins. Skip setup leaves them untouched.</p>
+    <div className="st-first-run-provider-consent-actions">
+      <Button tone="studio" size="sm" onClick={onConfirm}>Use existing logins</Button>
+      <Button tone="studio" size="sm" variant="ghost" onClick={() => setDismissed(true)}>Cancel</Button>
+    </div>
+  </section>;
+}
 
-function useFirstRunProviderSession(binding: ComputerBinding, source: ComputerBindingSource, port: FirstRunProviderPort) {
+const outcomeLabels: Record<FirstRunProviderConsentOutcome, string> = {
+  adopted: "Login connected",
+  unavailable: "Existing login unavailable",
+  review_required: "Login needs review",
+};
+
+function useFirstRunProviderSession(
+  binding: ComputerBinding, source: ComputerBindingSource, port: FirstRunProviderPort, consents: FirstRunProviderConsentStore,
+) {
   const lifetime = useRef<AbortController | null>(null);
   const pendingRead = useRef<AbortController | null>(null);
   const confirming = useRef(false);
   const [status, setStatus] = useState<FirstRunProviderStatus | null>(null);
   const [readFailed, setReadFailed] = useState(false);
-  const [attempt, setAttempt] = useState<FirstRunProviderConsentAttempt | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [settled, setSettled] = useState(false);
+  const [outcomes, setOutcomes] = useState<readonly { loginId: string; label: string; state: FirstRunProviderConsentOutcome }[] | null>(null);
+  const pending = useSyncExternalStore(consents.subscribe, consents.current, consents.current);
+  const attempt = consentForBinding(pending, binding);
 
   const isCurrent = useCallback((signal: AbortSignal) => {
     const active = source.current();
@@ -217,22 +235,28 @@ function useFirstRunProviderSession(binding: ComputerBinding, source: ComputerBi
     return view && isCurrent(view.signal) ? AbortSignal.any([view.signal, binding.signal]) : null;
   }
 
-  async function submit(input: FirstRunProviderConsentAttempt, signal: AbortSignal) {
+  async function submit(action: "adopt" | "reconcile", consent: NonNullable<typeof attempt>, signal: AbortSignal) {
     if (confirming.current || !isCurrent(signal)) return;
     confirming.current = true;
     setBusy(true);
-    setAttempt(input);
     setNotice(null);
     try {
-      const result = await port.adopt(binding, input, signal);
+      const result = await port[action](binding, consent.input, signal);
       if (!isCurrent(signal)) return;
       if (result.state === "pending") {
         setNotice("The confirmation is still pending.");
         return;
       }
-      setAttempt(null);
-      setSettled(result.state === "settled");
-      if (result.state === "review_required") setNotice("Review the current logins before confirming again.");
+      if (result.state === "settled") {
+        setOutcomes(consent.providers.map(provider => ({
+          ...provider,
+          state: result.results.find(outcome => outcome.loginId === provider.loginId)?.status ?? "unavailable",
+        })));
+      } else {
+        setNotice("Review the current logins before confirming again.");
+      }
+      setStatus(null);
+      consents.finish(consent);
       await read(signal);
     } catch (error: unknown) {
       if (!isCurrent(signal)) return;
@@ -244,15 +268,25 @@ function useFirstRunProviderSession(binding: ComputerBinding, source: ComputerBi
     }
   }
 
-  function confirm(offer: NonNullable<FirstRunProviderStatus["adoption"]>) {
+  function confirm(offer: AdoptionOffer) {
     const signal = currentSignal();
-    if (!signal) return;
+    if (!signal || confirming.current) return;
     if (!(Date.parse(offer.expiresAt) > Date.now())) {
       setNotice("Review the current logins before confirming again.");
       void read(signal);
       return;
     }
-    void submit({ offerId: offer.id, loginIds: offer.logins.map(login => login.id), idempotencyKey: randomUUID() }, signal);
+    const consent = {
+      scope: { computerId: binding.computerId, kind: binding.kind, target: binding.target },
+      input: { offerId: offer.id, loginIds: offer.logins.map(login => login.id), idempotencyKey: randomUUID() },
+      providers: offer.logins.map(({ id: loginId, label }) => ({ loginId, label })),
+    };
+    if (!consents.begin(consent)) {
+      setNotice("Check earlier confirmation results before starting another.");
+      return;
+    }
+    setOutcomes(null);
+    void submit("adopt", consent, signal);
   }
 
   function retryRead() {
@@ -262,10 +296,10 @@ function useFirstRunProviderSession(binding: ComputerBinding, source: ComputerBi
 
   function checkResult() {
     const signal = currentSignal();
-    if (signal && attempt) void submit(attempt, signal);
+    if (signal && attempt) void submit("reconcile", attempt, signal);
   }
 
-  return { status, readFailed, attempt, notice, busy, settled, currentSignal, confirm, retryRead, checkResult };
+  return { status, readFailed, attempt, notice, busy, outcomes, currentSignal, confirm, retryRead, checkResult };
 }
 
 
@@ -277,14 +311,13 @@ function FirstRunProviderRows({ computerLabel, otherComputer, status, blocked, o
   onOpenSettings(id: string): void;
   onInstallHarness?(harness: AgentMarkKind): void;
 }) {
-  const foundProviders = new Set(status.adoption?.logins.map(login => login.providerId));
   const detailByStatus = {
     found: `Existing login on ${computerLabel}`,
     needs_sign_in: otherComputer ? `Installed · no login on ${computerLabel}` : "Sign-in required",
     not_installed: `Missing on ${computerLabel}`,
   } as Partial<Record<keyof typeof labels, string>>;
   return <ul className="st-first-run-provider-list" aria-label="Provider status">{status.providers.map(row => {
-    const state = foundProviders.has(row.id) ? "found" : row.status;
+    const state = status.adoption?.logins.some(login => login.providerId === row.id) ? "found" : row.status;
     const harness = row.harness ?? (isAgentMarkKind(row.id) ? row.id : undefined);
     const detail = row.modelLabel ?? detailByStatus[state];
     return <li key={row.id}>
