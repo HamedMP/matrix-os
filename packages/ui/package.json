@@ -31,6 +31,7 @@
     "./views/xp-classic": "./src/views/xp-classic/index.ts",
     "./views/win11": "./src/views/win11/index.ts",
     "./terminal-agents": "./src/terminal-agents/index.ts",
+    "./terminal/herdr-agent-mark": "./src/terminal/HerdrAgentMark.tsx",
     "./terminal-search": "./src/terminal-search/index.ts",
     "./terminal-search.css": "./src/terminal-search/terminal-search.css",
     "./agents": "./src/agents/index.ts",
