@@ -5,6 +5,9 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import { DEFAULT_SIDEBAR_CONFIG } from "../../packages/ui/src/studio/model/sidebar-config";
 import { buildStudioSidebarV1, STUDIO_SIDEBAR_ALL } from "../../packages/ui/src/studio/model/sidebar-v1";
+import { studioTabKey, type StudioTabRef } from "@matrix-os/contracts/studio";
+import { studioHost } from "../../packages/ui/src/studio/registry/studio-host";
+import { studioScopeOpener } from "../../packages/ui/src/studio/shell/scope-page-open";
 import { StudioSidebar } from "../../packages/ui/src/studio/shell/StudioSidebar";
 
 afterEach(cleanup);
@@ -35,6 +38,14 @@ it("uses separate scope actions and keeps keyboard focus through collapse and re
   expect(onPinScope).toHaveBeenCalledExactlyOnceWith({ kind: "computer", id: "local" }, true);
   expect(onOpenScope).toHaveBeenCalledExactlyOnceWith({ kind: "computer", id: "local" });
   expect(onSelect).not.toHaveBeenCalled();
+  const disclosure = scopes.getByRole("button", { name: "Collapse Laptop" });
+  fireEvent.click(disclosure);
+  expect(onSelect).not.toHaveBeenCalled();
+  expect(scopes.queryByRole("button", { name: "Factory" })).toBeNull();
+  fireEvent.click(laptop);
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith({ kind: "computer", id: "local" });
+  expect(scopes.queryByRole("button", { name: "Factory" })).toBeNull();
+  fireEvent.click(scopes.getByRole("button", { name: "Expand Laptop" }));
   const space = scopes.getByRole("button", { name: "Factory" });
   space.focus();
   fireEvent.keyDown(space, { key: "ArrowLeft" });
@@ -47,4 +58,51 @@ it("uses separate scope actions and keeps keyboard focus through collapse and re
   fireEvent.keyDown(separator, { key: "ArrowDown" });
   expect(onSplitChange).toHaveBeenLastCalledWith(0.8);
   expect(separator).toHaveFocus();
+});
+
+it("opens the same real Space tab from Pinned and both computers", () => {
+  const space = { id: "owner-space", name: "Release", pinned: true };
+  const makeComputer = (id: string, label: string) => ({
+    id, label, kind: "matrix" as const, connection: "connected" as const, projects: [], terminals: [], spaces: [space],
+  });
+  const computers = [makeComputer("computer:main", "Main"), makeComputer("computer:build", "Build")];
+  const sources = { ownerSpaces: { spaces: [space] }, computers, now: 0 };
+  const model = buildStudioSidebarV1(DEFAULT_SIDEBAR_CONFIG, sources, STUDIO_SIDEBAR_ALL);
+  const scopeOpener = studioScopeOpener(sources);
+  const tabs: StudioTabRef[] = [];
+  const unbind = studioHost.bind({ openTab: (ref) => { tabs.push(ref); }, openSettings: vi.fn() });
+  try {
+    render(<StudioSidebar
+      computers={computers} rows={model.rows} signedIn selection="all" onSelect={vi.fn()} onOpen={vi.fn()}
+      search="" onSearch={vi.fn()} onToggle={vi.fn()} split={0.5}
+      v1={{ model, selection: STUDIO_SIDEBAR_ALL, onSelect: vi.fn() }}
+      onOpenScope={scopeOpener.open} canOpenScope={scopeOpener.canOpen}
+    />);
+    const actions = screen.getAllByRole("button", { name: "Open Release in tab" });
+    expect(actions).toHaveLength(3);
+    actions.forEach((action) => fireEvent.click(action));
+    expect(tabs).toHaveLength(3);
+    expect(new Set(tabs.map(studioTabKey)).size).toBe(1);
+    expect(tabs[0]).toMatchObject({ kind: "builtin", computerId: "local", path: "__space__" });
+  } finally {
+    unbind();
+  }
+});
+
+it("retains a separate sign-in entry and account-free terminal copy when Chat is unavailable", () => {
+  const model = buildStudioSidebarV1(DEFAULT_SIDEBAR_CONFIG, { computers: [], now: 0 }, STUDIO_SIDEBAR_ALL);
+  const onSignIn = vi.fn();
+  const onAddComputer = vi.fn();
+  render(<StudioSidebar
+    computers={[]} rows={model.rows} signedIn={false} selection="all" onSelect={vi.fn()} onOpen={vi.fn()}
+    search="" onSearch={vi.fn()} onToggle={vi.fn()} split={0.5}
+    v1={{ model, selection: STUDIO_SIDEBAR_ALL, onSelect: vi.fn() }}
+    onSignIn={onSignIn} onAddComputer={onAddComputer} onNew={vi.fn()}
+  />);
+  expect(screen.getByText("Nothing here yet. Start a terminal.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Add a computer" }));
+  expect(onAddComputer).toHaveBeenCalledOnce();
+  expect(onSignIn).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  expect(onSignIn).toHaveBeenCalledOnce();
 });

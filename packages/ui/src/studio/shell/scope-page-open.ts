@@ -80,8 +80,9 @@ const spaceTitle = (spaceId: string) => spaceId.split(":").at(-1) || "Space";
 
 /** Opens (or focuses) a space's page through the bound Studio host. */
 export function openStudioSpacePage({ spaceId, computerId, title }: { spaceId: string; computerId?: string; title?: string }): void {
+  const pageComputerId = spaceId.startsWith("user:") ? "local" : tabComputerId(computerId);
   studioHost.host.openTab(
-    { kind: "builtin", computerId: tabComputerId(computerId), path: STUDIO_SPACE_PAGE_PATH, params: { space: studioScopeToken(spaceId) } },
+    { kind: "builtin", computerId: pageComputerId, path: STUDIO_SPACE_PAGE_PATH, params: { space: studioScopeToken(spaceId) } },
     { title: title ?? spaceTitle(spaceId) },
   );
 }

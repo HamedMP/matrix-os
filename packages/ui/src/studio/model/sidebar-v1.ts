@@ -24,12 +24,14 @@ export function studioSidebarV1Pin(scope: StudioSidebarV1Scope): SidebarPinnedSc
   return { kind: scope.kind, id };
 }
 
+type SpaceColor = ComputerColor | "blue" | "green" | "red" | "magenta";
+
 export interface StudioSidebarV1ScopeRow {
   key: string;
   scope: StudioSidebarV1Scope;
   label: string;
   computer?: Pick<SidebarComputerSource, "kind" | "connection" | "meta">;
-  color?: ComputerColor;
+  color?: SpaceColor;
   path?: string;
   count?: number;
   pinned?: boolean;
@@ -42,8 +44,20 @@ export interface StudioSidebarV1Section {
   collapsed?: boolean;
 }
 
+type SpaceComputerIdentity =
+  | { kind: "runtime"; runtimeSlot: string }
+  | { kind: "native"; deviceId: string; sshHost: string | null };
+
+interface OwnerSpace {
+  id: string;
+  name: string;
+  color?: SpaceColor | null;
+  pinned: boolean;
+  placement?: { kind: "all" } | { kind: "computer"; computer: SpaceComputerIdentity };
+}
+
 type StudioSidebarV1Sources = SidebarSources & {
-  ownerSpaces?: { spaces: readonly { id: string; name: string; color?: ComputerColor; pinned: boolean }[] };
+  ownerSpaces?: { spaces: readonly OwnerSpace[]; computers?: Readonly<Record<string, SpaceComputerIdentity>> };
 };
 
 export interface StudioSidebarV1Model {
@@ -75,6 +89,25 @@ function visit(nodes: readonly Item[], run: (node: ForestItem) => void): void {
   for (const item of nodes) if (item.kind === "node") walk(item.node);
 }
 
+function spaceMemberships(node: ForestItem): readonly string[] {
+  const terminal = node.anchor?.spaceIds ?? (node.anchor?.spaceId ? [node.anchor.spaceId] : []);
+  const agent = node.node && "spaceIds" in node.node && Array.isArray(node.node.spaceIds) ? node.node.spaceIds : [];
+  return [...new Set<string>([...terminal, ...agent])];
+}
+
+function chatSpaceMemberships(chat: Extract<Item, { kind: "chat" }>["chat"]): readonly string[] {
+  return "spaceIds" in chat && Array.isArray(chat.spaceIds) ? chat.spaceIds : [];
+}
+
+function chatComputerId(chat: Extract<Item, { kind: "chat" }>["chat"]): string | undefined {
+  return chat.computerId ?? (chat.ref && "computerId" in chat.ref ? chat.ref.computerId : undefined);
+}
+
+function sameSpaceComputer(a: SpaceComputerIdentity | undefined, b: SpaceComputerIdentity): boolean {
+  if (a?.kind === "runtime" && b.kind === "runtime") return a.runtimeSlot === b.runtimeSlot;
+  return a?.kind === "native" && b.kind === "native" && a.deviceId === b.deviceId && a.sshHost === b.sshHost;
+}
+
 function includesNode(scope: StudioSidebarV1Scope, node: ForestItem): boolean {
   if (scope.kind === "all") return true;
   if (scope.kind === "computer") return node.computerId === scope.id;
@@ -83,14 +116,14 @@ function includesNode(scope: StudioSidebarV1Scope, node: ForestItem): boolean {
       && node.anchor?.projectId === scope.id;
   }
   if (!scope.id.startsWith("user:")) return nativeHerdrSpace(node)?.id === scope.id;
-  const id = scope.id.slice("user:".length);
-  return node.anchor?.spaceIds?.includes(id) ?? node.anchor?.spaceId === id;
+  return spaceMemberships(node).includes(scope.id.slice("user:".length));
 }
 
 function includesChat(scope: StudioSidebarV1Scope, chat: Extract<Item, { kind: "chat" }>["chat"]): boolean {
-  const computerId = chat.computerId ?? (chat.ref && "computerId" in chat.ref ? chat.ref.computerId : undefined);
+  const computerId = chatComputerId(chat);
   if (scope.kind === "all") return true;
   if (scope.kind === "computer") return computerId === scope.id;
+  if (scope.kind === "space" && scope.id.startsWith("user:")) return chatSpaceMemberships(chat).includes(scope.id.slice("user:".length));
   return scope.kind === "project" && Boolean(computerId)
     && (!scope.computerId || computerId === scope.computerId) && chat.projectId === scope.id;
 }
@@ -123,16 +156,15 @@ function scopeCounts(items: readonly Item[]): ReadonlyMap<string, number> {
   visit(items, (node) => {
     if (node.kind === "split") return;
     makeScopes(node.computerId, node.anchor?.projectId);
-    const memberships = node.anchor?.spaceIds ?? (node.anchor?.spaceId ? [node.anchor.spaceId] : []);
-    for (const id of new Set(memberships)) add({ kind: "space", id: `user:${id}` });
+    for (const id of spaceMemberships(node)) add({ kind: "space", id: `user:${id}` });
     const native = nativeHerdrSpace(node);
     if (native) add({ kind: "space", id: native.id });
   });
   for (const item of items) {
     if (item.kind !== "chat") continue;
     const chat = item.chat;
-    const computerId = chat.computerId ?? (chat.ref && "computerId" in chat.ref ? chat.ref.computerId : undefined);
-    makeScopes(computerId, chat.projectId);
+    makeScopes(chatComputerId(chat), chat.projectId);
+    for (const id of chatSpaceMemberships(chat)) add({ kind: "space", id: `user:${id}` });
   }
   return counts;
 }
@@ -146,13 +178,28 @@ export function buildStudioSidebarV1(
   const { ctx, nodes, chats } = sidebarItems({ ...config, groupBy: "space", thenBy: "none" }, sources, state);
   const computers = new Map(sources.computers.map((computer) => [computer.id, computer]));
   const herdrSpaces = new Map<string, Map<string, string>>();
+  const memberSpaces = new Map<string, Set<string>>();
+  const addMemberships = (computerId: string, ids: readonly string[]) => {
+    if (!ids.length) return;
+    let known = memberSpaces.get(computerId);
+    if (!known) { known = new Set(); memberSpaces.set(computerId, known); }
+    ids.forEach((id) => known.add(id));
+  };
   visit(nodes, (node) => {
+    addMemberships(node.computerId, spaceMemberships(node));
     const space = nativeHerdrSpace(node);
     if (!space) return;
     let labels = herdrSpaces.get(node.computerId);
     if (!labels) { labels = new Map(); herdrSpaces.set(node.computerId, labels); }
     labels.set(space.id, space.label);
   });
+  for (const item of chats) {
+    if (item.kind !== "chat") continue;
+    const id = chatComputerId(item.chat);
+    if (id) addMemberships(id, chatSpaceMemberships(item.chat));
+  }
+  const ownerRecords = sources.ownerSpaces?.spaces ?? [];
+  const representedOwners = new Set<string>();
   const all = occurrence({ scope: STUDIO_SIDEBAR_ALL, label: "All" }, "computers");
   const projectRows: StudioSidebarV1ScopeRow[] = [];
   const computerRows = sources.computers.map((computer) => {
@@ -162,7 +209,19 @@ export function buildStudioSidebarV1(
       label: project.name, path: project.folder ?? undefined,
     }));
     projectRows.push(...projects.map((project) => occurrence(project, "projects")));
-    const userSpaces = (computer.spaces ?? []).map((space) => occurrence({
+    const knownUserSpaces = new Map<string, { id: string; name: string; color?: SpaceColor | null }>(
+      (computer.spaces ?? []).map((space) => [space.id, space]),
+    );
+    const memberships = memberSpaces.get(computer.id);
+    const identity = sources.ownerSpaces?.computers?.[computer.id];
+    for (const space of ownerRecords) {
+      const bound = space.placement?.kind === "computer" && sameSpaceComputer(identity, space.placement.computer);
+      if (bound || memberships?.has(space.id) || knownUserSpaces.has(space.id)) {
+        knownUserSpaces.set(space.id, space);
+        representedOwners.add(space.id);
+      }
+    }
+    const userSpaces = [...knownUserSpaces.values()].map((space) => occurrence({
       scope: { kind: "space", id: `user:${space.id}`, computerId: computer.id }, label: space.name, color: space.color ?? spaceColor(`user:${space.id}`),
     }, row.key));
     const nativeSpaces = [...(herdrSpaces.get(computer.id) ?? [])].map(([id, label]) => occurrence({
@@ -172,16 +231,18 @@ export function buildStudioSidebarV1(
     return row;
   });
 
-  const ownerSpaces = (sources.ownerSpaces?.spaces ?? []).map((space) => ({
+  const ownerSpaces = ownerRecords.map((space) => ({
     row: occurrence({
       scope: { kind: "space", id: `user:${space.id}` },
       label: space.name, color: space.color ?? spaceColor(`user:${space.id}`),
     }, "pinned"),
     pinned: space.pinned,
+    empty: !representedOwners.has(space.id),
   }));
   const ownerIds = new Set(ownerSpaces.map(({ row }) => row.scope.id));
   const ownerRows = ownerSpaces.map(({ row }) => row);
-  const scopes = [all, ...computerRows, ...computerRows.flatMap((row) => row.children ?? [])];
+  const unplaced = ownerSpaces.filter(({ empty }) => empty).map(({ row }) => occurrence(row, "computers"));
+  const scopes = [all, ...unplaced, ...computerRows, ...computerRows.flatMap((row) => row.children ?? [])];
   const pinnedRows = ownerSpaces.filter(({ pinned }) => pinned).map(({ row }) => row);
   const pinnedKeys = new Set(pinnedRows.map(({ scope }) => studioSidebarV1ScopeKey(scope)));
   for (const pin of sidebarPinnedScopes(config)) {
@@ -216,7 +277,7 @@ export function buildStudioSidebarV1(
   return {
     sections: [
       { id: "pinned", rows: pinnedRows, collapsed: config.sections.find(({ kind }) => kind === "pinned")?.collapsed },
-      { id: "computers", rows: [all, ...computerRows] },
+      { id: "computers", rows: [all, ...unplaced, ...computerRows] },
       { id: "projects", rows: projectRows },
     ],
     rows: b.rows, label, count,

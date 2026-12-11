@@ -83,3 +83,26 @@ it("reads persisted owner pins, including an empty Space, and ignores a retired 
   const occurrences = model.sections.find(({ id }) => id === "computers")?.rows.flatMap((row) => row.children ?? []);
   expect(occurrences?.filter((row) => row.scope.id === space.id).map((row) => row.pinned)).toEqual([false, false]);
 });
+
+it("places owner Spaces from exact computer binding and memberships rather than legacy computer spaces", () => {
+  const local = { kind: "native" as const, deviceId: "device", sshHost: null };
+  const remote = { kind: "native" as const, deviceId: "device", sshHost: "build" };
+  const ownerSources = {
+    ...sources,
+    computers: [laptop, server].map((computer) => ({ ...computer, spaces: undefined })),
+    ownerSpaces: {
+      computers: { [A]: local, [B]: remote },
+      spaces: [
+        { ...workspace, pinned: false, placement: { kind: "all" as const } },
+        { id: "bound", name: "Bound empty", pinned: false, placement: { kind: "computer" as const, computer: remote } },
+        { id: "empty", name: "Ready to organize", pinned: false, placement: { kind: "all" as const } },
+      ],
+    },
+  };
+  const model = buildStudioSidebarV1(DEFAULT_SIDEBAR_CONFIG, ownerSources, space);
+  const rows = model.sections.find(({ id }) => id === "computers")?.rows;
+  expect(rows?.find((row) => row.scope.id === A)?.children?.map((row) => row.scope.id)).toContain("user:my-space");
+  expect(rows?.find((row) => row.scope.id === A)?.children?.map((row) => row.scope.id)).not.toContain("user:bound");
+  expect(rows?.find((row) => row.scope.id === B)?.children?.map((row) => row.scope.id)).toEqual(expect.arrayContaining(["user:my-space", "user:bound"]));
+  expect(rows?.find((row) => row.scope.id === "user:empty")?.scope).toEqual({ kind: "space", id: "user:empty" });
+});

@@ -233,9 +233,9 @@ function PaneDivider({ container, split, onPreview, onCommit, label = "Resize co
 
 function StudioSidebarV1(props: StudioSidebarProps & { v1: StudioSidebarV1Props }) {
   const {
-    v1, onAddProject, computers, signedIn: _signedIn, selection: _selection, onSelect: _onSelect, rows: _rows,
+    v1, onAddProject, computers, signedIn, selection: _selection, onSelect: _onSelect, rows: _rows,
     groupBy: _groupBy, onGroupByChange: _onGroupByChange, groupByOptions: _groupByOptions,
-    thenBy: _thenBy, onThenByChange: _onThenByChange, onSignIn: _onSignIn, onUseThisMac: _onUseThisMac,
+    thenBy: _thenBy, onThenByChange: _onThenByChange, onSignIn, onUseThisMac: _onUseThisMac,
     search, onSearch, split, onSplitChange, onAddComputer, onNew, onNewChat, notice, inlineCreate, inbox, ...tree
   } = props;
   const container = useRef<HTMLDivElement | null>(null);
@@ -283,7 +283,12 @@ function StudioSidebarV1(props: StudioSidebarProps & { v1: StudioSidebarV1Props 
             }}
           />
           {v1.model.rows.length === 0 && !inlineCreate ? (
-            <p className="st-v1-empty">{search.trim() ? "No matching items." : "Nothing here yet. Start a terminal or a chat."}</p>
+            <p className="st-v1-empty">{search.trim() ? "No matching items." : onNewChat ? "Nothing here yet. Start a terminal or a chat." : "Nothing here yet. Start a terminal."}</p>
+          ) : null}
+          {!signedIn && onSignIn ? (
+            <EmptyState align="start" icon={Server} title="Add a Matrix computer"
+              description="Sign in to run agents on a cloud computer that stays on when your computer sleeps."
+              actions={<Button tone="studio" variant="outline" size="sm" onClick={onSignIn}>Sign in</Button>} />
           ) : null}
         </div>
       </div>
