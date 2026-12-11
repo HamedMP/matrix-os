@@ -67,8 +67,8 @@ describe("GraphView", () => {
     expect(await screen.findByText(/No notes to show yet/)).toBeTruthy();
   });
 
-  it("keeps nearby default graph labels readable without losing the selected note's label", async () => {
-    const layout = vi.spyOn(graphLayout, "useGraphLayout").mockReturnValue({ positions: new Float32Array([0, 0, 8, 1]), settled: true });
+  it.each([{ scenario: "overlap", mayaX: 8 }, { scenario: "lateral edge", mayaX: 391 }])("keeps the selected graph title in view at the $scenario", async ({ scenario, mayaX }) => {
+    const layout = vi.spyOn(graphLayout, "useGraphLayout").mockReturnValue({ positions: new Float32Array([0, 0, mayaX, 1]), settled: true });
     const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
     const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
     const context = {
@@ -80,10 +80,15 @@ describe("GraphView", () => {
     try {
       render(<GraphView loadGraph={vi.fn().mockResolvedValue(graph())} currentPath="People/Maya.md" onOpenNote={vi.fn()} />);
       await waitFor(() => expect(context.fillText).toHaveBeenCalledTimes(2));
-      expect(context.fillText.mock.calls.map(([label]) => label)).toContain("Maya");
-      const [, , firstY] = context.fillText.mock.calls[0]!;
-      const [, , secondY] = context.fillText.mock.calls[1]!;
-      expect(Math.abs(firstY - secondY)).toBeGreaterThan(12);
+      const maya = context.fillText.mock.calls.find(([label]) => label === "Maya");
+      expect(maya).toBeDefined();
+      const [, x, y] = maya!;
+      expect(x - 30).toBeGreaterThanOrEqual(0);
+      expect(x + 30).toBeLessThanOrEqual(800);
+      if (scenario === "overlap") {
+        const trip = context.fillText.mock.calls.find(([label]) => label === "Trip")!;
+        expect(Math.abs(trip[2] - y)).toBeGreaterThan(12);
+      }
     } finally {
       cleanup();
       getContext.mockRestore();
