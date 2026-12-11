@@ -52,3 +52,40 @@ it("aborts both features on switch and rejects a retained write after disconnect
     enabled: true, expectedRevision: 1, idempotencyKey: "test-after-disconnect" })).rejects.toThrow();
   expect(seen).toHaveLength(calls);
 });
+
+it("retires a mounted Laptop binding before a provider write when identity resolves to Main", async () => {
+  const laptopSlot = "owned-9a7e0001";
+  const base = `${window.location.origin}/vm/design/~runtime/${laptopSlot}`;
+  let runtimeSlot = laptopSlot;
+  const fetcher = vi.fn(async (url: string) => url.endsWith("/api/system/info")
+    ? Response.json({ runtime: { handle: "design", runtimeSlot, machineId: `machine-${runtimeSlot}` } })
+    : Response.json(disconnectedSnapshot()));
+  vi.stubGlobal("fetch", fetcher);
+  type Settings = ReturnType<typeof createBoundWebProviderSettingsTransport>;
+  let settings: Settings | null = null;
+  function Consumer() {
+    settings = useComputerClient("provider-settings-v3", createBoundWebProviderSettingsTransport);
+    return null;
+  }
+  const session = { key: "session-a", isCurrent: () => true, token: async () => "fixture-token" };
+  render(<WebComputerBindingProvider gatewayUrl={base} ownerId="owner-a" session={session}><Consumer /></WebComputerBindingProvider>);
+  await waitFor(() => expect(settings).not.toBeNull());
+  const laptop = settings! as Settings;
+
+  runtimeSlot = "primary";
+  await act(async () => {
+    await expect(laptop.mutate({ type: "set_harness_enabled", harnessInstanceId: "harness_pi",
+      enabled: true, expectedRevision: 1, idempotencyKey: "test-retired-laptop" })).rejects.toThrow();
+  });
+  expect(settings).toBeNull();
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual([`${base}/api/system/info`, `${base}/api/system/info`]);
+
+  runtimeSlot = laptopSlot;
+  act(() => window.dispatchEvent(new Event("online")));
+  await waitFor(() => expect(settings).not.toBeNull());
+  await expect(laptop.getSnapshot()).rejects.toThrow();
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  const recovered = settings! as Settings;
+  await expect(recovered.getSnapshot()).resolves.toMatchObject({ revision: 1 });
+  expect(fetcher.mock.lastCall?.[0]).toContain(`${base}/api/ai/provider-settings?`);
+});

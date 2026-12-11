@@ -161,13 +161,16 @@ describe("Canvas settings sections", () => {
     await screen.findByRole("button", { name: "Retry" });
   });
 
-  it("keeps providers unavailable when a Laptop identity read answers for Main", async () => {
+  it.each([
+    ["Main", "design", "primary"],
+    ["another handle on the same slot", "other", "owned-9a7e0001"],
+  ])("keeps providers unavailable when a Laptop identity read answers for %s", async (_label, handle, slot) => {
     const laptopSlot = "owned-9a7e0001";
     const gatewayUrl = `${window.location.origin}/vm/design/~runtime/${laptopSlot}`;
     providerControllerState.chat = { gatewayUrl, authorityKey: "laptop", isCurrentAuthority: () => true };
-    let responseSlot = "primary";
+    let responseRuntime = { handle, runtimeSlot: slot, machineId: "machine-mismatch" };
     const fetcher = vi.fn<typeof fetch>(async input => String(input).endsWith("/api/system/info")
-      ? Response.json({ runtime: { handle: "design", runtimeSlot: responseSlot, machineId: `machine-${responseSlot}` } })
+      ? Response.json({ runtime: responseRuntime })
       : new Response(null, { status: 503 }));
     vi.stubGlobal("fetch", fetcher);
     ensureShellSettingsPages();
@@ -181,11 +184,41 @@ describe("Canvas settings sections", () => {
     expect(providerControllerState.transport).toBeNull();
     expect(fetcher.mock.calls.map(([url]) => url)).toEqual([`${gatewayUrl}/api/system/info`]);
 
-    responseSlot = laptopSlot;
+    responseRuntime = { handle: "design", runtimeSlot: laptopSlot, machineId: "machine-laptop" };
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("heading", { name: "Agents & providers" })).toBeVisible();
     await expect(providerControllerState.transport!.getSnapshot()).rejects.toThrow();
     expect(String(fetcher.mock.lastCall?.[0])).toMatch(`${gatewayUrl}/api/ai/provider-settings?`);
+  });
+
+  it("retires an open Laptop Settings scope when a later identity read answers for Main", async () => {
+    const laptopSlot = "owned-9a7e0001";
+    const gatewayUrl = `${window.location.origin}/vm/design/~runtime/${laptopSlot}`;
+    providerControllerState.chat = { gatewayUrl, authorityKey: "laptop", isCurrentAuthority: () => true };
+    let runtimeSlot = laptopSlot;
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json({
+      runtime: { handle: "design", runtimeSlot, machineId: `machine-${runtimeSlot}` },
+    }));
+    vi.stubGlobal("fetch", fetcher);
+    ensureShellSettingsPages();
+    const Page = await settingsPages.get("agents-providers")!.load();
+    render(<HostedChatDefaultsSession userId="owner" sessionId="session"><Page context={{ open: true }} /></HostedChatDefaultsSession>);
+    await screen.findByRole("button", { name: "Remove test account" });
+    const addCredit = providerControllerState.addCredit!;
+
+    runtimeSlot = "primary";
+    await expect(addCredit("matrix", "usd_5", crypto.randomUUID())).rejects.toThrow("Checkout is unavailable");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Reload Settings to check the selected computer");
+    expect(screen.queryByRole("button", { name: "Remove test account" })).toBeNull();
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+      `${gatewayUrl}/api/system/info`, `${gatewayUrl}/api/system/info`,
+    ]);
+
+    runtimeSlot = laptopSlot;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByRole("button", { name: "Remove test account" });
+    await expect(addCredit("matrix", "usd_5", crypto.randomUUID())).rejects.toThrow();
+    expect(fetcher).toHaveBeenCalledTimes(3);
   });
 
   it("uses Chat's mounted computer for the Studio route table and sign-in after shared navigation", async () => {

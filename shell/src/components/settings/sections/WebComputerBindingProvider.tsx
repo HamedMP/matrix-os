@@ -31,13 +31,13 @@ export function WebComputerBindingProvider({ gatewayUrl, ownerId, session, child
       try {
         const selected = await resolveHostedSettingsComputer(gatewayUrl, lifetime.signal);
         if (!current()) return;
-        if (!selected.machineId) { disconnect(); return; }
+        if (!selected?.machineId) { disconnect(); return; }
         const target = { ownerId, machineId: selected.machineId, runtimeSlot: selected.runtimeSlot };
         const request = createBindingRequest({ target, signal: lifetime.signal, transport: async (path, init) => {
           if (!current() || init.signal.aborted) throw new Error("Computer connection changed");
           if (init.method !== "GET") {
             const latest = await resolveHostedSettingsComputer(gatewayUrl, init.signal);
-            if (latest.gatewayUrl !== selected.gatewayUrl || latest.machineId !== target.machineId) {
+            if (!latest || latest.gatewayUrl !== selected.gatewayUrl || latest.machineId !== target.machineId) {
               if (current()) disconnect();
               throw new Error("Computer connection changed");
             }
@@ -51,8 +51,9 @@ export function WebComputerBindingProvider({ gatewayUrl, ownerId, session, child
           if (!current() || init.signal.aborted) throw new Error("Computer connection changed");
           return response;
         } });
+        generation += 1;
         store.set({ status: "bound", binding: { kind: "hosted", computerId: `computer:${selected.runtimeSlot}`,
-          generation: ++generation, target, request, signal: lifetime.signal } });
+          generation, target, request, signal: lifetime.signal } });
       } catch (error) {
         if (lifetime.signal.aborted) return;
         console.warn("[computer-binding] Runtime identity unavailable", error instanceof Error ? error.name : "UnknownError");
