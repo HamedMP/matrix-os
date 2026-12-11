@@ -6,14 +6,16 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/gateway", () => ({ getGatewayUrl: () => "http://gw" }));
+const route = vi.hoisted(() => ({ document: "http://gw" }));
+vi.mock("@/lib/gateway", () => ({ getGatewayUrl: () => route.document }));
 import { requestWebTerminalClose, useWebEndTerminalRequest, WebEndTerminalConfirm } from "../../shell/src/components/studio/web-end-terminal";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createBindingRequest } from "@matrix-os/ui/computers";
+import { createBindingRequest, useComputerBinding } from "@matrix-os/ui/computers";
 import { useTerminalAgentEvents } from "../../shell/src/stores/terminal-agent-events";
 import { webTerminalInventoryKey, type HostedWebTerminalBinding } from "../../shell/src/lib/web-terminal-binding";
 
+import { WebComputerBindingProvider } from "../../shell/src/components/settings/sections/WebComputerBindingProvider";
 import { useWebTerminalClose } from "../../shell/src/components/studio/use-web-terminal-close";
 
 const ref = { workspaceId: `tws_${"1".repeat(32)}`, tabId: `tt_${"2".repeat(32)}` };
@@ -33,12 +35,13 @@ function bindingFixture(status = 204) {
   const target = { ownerId: "owner", machineId: "laptop", runtimeSlot: "owned-laptop" };
   const signal = new AbortController().signal;
   const transport = vi.fn(async () => new Response(null, { status }));
+  const request = createBindingRequest({ signal, target, transport });
   const binding: HostedWebTerminalBinding = { kind: "hosted", computerId: "computer:owned-laptop", signal, target,
-    gatewayUrl, documentGatewayUrl: "http://gw", generation: 9, request: createBindingRequest({ signal, target, transport }) };
+    gatewayUrl, documentGatewayUrl: "http://gw", generation: 9, request, requestWhen: async (path, init, canDispatch) => canDispatch() ? request(path, init) : null };
   return { binding, transport };
 }
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); useWebEndTerminalRequest.getState().clear(); });
+afterEach(() => { cleanup(); route.document = "http://gw"; vi.restoreAllMocks(); useWebEndTerminalRequest.getState().clear(); });
 
 describe("Guarded Web Close terminal", () => {
   it("ends a verified idle shell without prompting, using the expected target and incarnation", async () => {
@@ -117,4 +120,48 @@ it("asks in the requested pane and sends the exact guarded End only after confir
   await waitFor(() => expect(onEnded).toHaveBeenCalledOnce());
   expect(transport).toHaveBeenCalledOnce();
   expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
+it("rechecks the foreground after the real hosted write preflight and asks before sending End", async () => {
+  route.document = `${window.location.origin}/vm/design`;
+  const selected = `${route.document}/~runtime/primary`;
+  const identity = { runtime: { handle: "design", runtimeSlot: "primary", machineId: "main-machine" } };
+  let preflight!: (response: Response) => void;
+  let hold = false;
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    if (String(input).endsWith("/api/system/info")) {
+      if (hold) return new Promise<Response>((resolve) => { preflight = resolve; });
+      return Response.json(identity);
+    }
+    if (init?.method === "DELETE") return new Response(null, { status: 204 });
+    throw new Error("Unexpected request");
+  });
+  const session = { key: "session-a", isCurrent: () => true, token: async () => "fixture-token" };
+  const ended = vi.fn();
+  function Terminal() {
+    const current = useComputerBinding();
+    if (current.status !== "bound") return null;
+    const binding = current.binding as HostedWebTerminalBinding;
+    return <><button onClick={() => {
+      observation("bash", binding.generation);
+      useTerminalAgentEvents.setState({ connectedGatewayUrl: selected });
+      void requestWebTerminalClose(binding, { terminalRef, incarnation, title: "fixture" }, ended);
+    }}>Close terminal</button><WebEndTerminalConfirm terminalRef={terminalRef} /></>;
+  }
+  render(<WebComputerBindingProvider gatewayUrl={route.document} ownerId="owner" session={session}><Terminal /></WebComputerBindingProvider>);
+  const close = await screen.findByRole("button", { name: "Close terminal" });
+  hold = true;
+  fireEvent.click(close);
+  await waitFor(() => expect(preflight).toBeTypeOf("function"));
+  const generation = useTerminalAgentEvents.getState().connectedBindingGeneration!;
+  observation("codex", generation);
+  useTerminalAgentEvents.setState({ connectedGatewayUrl: selected });
+  hold = false;
+  await act(async () => preflight(Response.json(identity)));
+  expect(fetcher.mock.calls.filter(([, init]) => init?.method === "DELETE")).toHaveLength(0);
+  expect(ended).not.toHaveBeenCalled();
+  expect(screen.getByRole("alertdialog")).toHaveTextContent("codex is still running.");
+  fireEvent.click(screen.getByRole("button", { name: "End" }));
+  await waitFor(() => expect(ended).toHaveBeenCalledOnce());
+  expect(fetcher.mock.calls.filter(([, init]) => init?.method === "DELETE")).toHaveLength(1);
 });

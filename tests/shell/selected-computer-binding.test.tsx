@@ -3,6 +3,12 @@ import React from "react";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useComputerClient, type ComputerBinding } from "@matrix-os/ui/computers";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useComputerBinding } from "@matrix-os/ui/computers";
+import { useWebTerminalBinding, useWebTerminalBindingRequired } from "../../shell/src/lib/web-terminal-binding";
+import { useWebStudioTerminals } from "../../shell/src/components/studio/use-web-studio-terminals";
+import { useWebSidebarHerdr } from "../../shell/src/components/studio/use-web-sidebar-sources";
+import { useWebTerminalEvents } from "../../shell/src/components/studio/use-web-terminal-events";
 import { WebComputerBindingProvider } from "../../shell/src/components/settings/sections/WebComputerBindingProvider";
 import { createBoundWebProviderSettingsTransport } from "../../shell/src/lib/provider-settings-transport";
 import { disconnectedSnapshot } from "../ui/chat-provider-settings-fixture";
@@ -55,4 +61,35 @@ it("aborts both features on switch and rejects a retained write after disconnect
   await expect(second.mutate({ type: "set_harness_enabled", harnessInstanceId: "harness_pi",
     enabled: true, expectedRevision: 1, idempotencyKey: "test-after-disconnect" })).rejects.toThrow();
   expect(seen).toHaveLength(calls);
+});
+
+it("keeps an explicit Studio document's terminal reads and Close unavailable after a mismatched handle", async () => {
+  const prior = window.location.href;
+  window.history.replaceState(null, "", "/vm/design");
+  const base = `${window.location.origin}/vm/design`;
+  const events = vi.fn();
+  vi.stubGlobal("WebSocket", events);
+  const transport = vi.fn(async (url: string) => {
+    if (url.endsWith("/api/system/info")) return Response.json({ runtime: { handle: "unrelated", runtimeSlot: "primary", machineId: "other-machine" } });
+    return new Response(null, { status: 404 });
+  });
+  vi.stubGlobal("fetch", transport);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  function StudioTerminals() {
+    const status = useComputerBinding().status;
+    const binding = useWebTerminalBinding();
+    const required = useWebTerminalBindingRequired();
+    const terminals = useWebStudioTerminals(binding, required);
+    const adopted = useWebSidebarHerdr(binding, required);
+    const tabs = useWebTerminalEvents(binding, required);
+    return <span data-testid="studio-authority">{status}/{terminals.sessions.length + adopted.terminals.length + Object.keys(tabs).length}/{binding ? "close" : "read-only"}</span>;
+  }
+  const session = { key: "session-a", isCurrent: () => true, token: async () => "fixture-token" };
+  try {
+    const view = render(<QueryClientProvider client={client}><WebComputerBindingProvider gatewayUrl={base} ownerId="owner-a"
+      session={session}><StudioTerminals /></WebComputerBindingProvider></QueryClientProvider>);
+    await waitFor(() => expect(view.getByTestId("studio-authority").textContent).toBe("unbound/0/read-only"));
+    expect(transport.mock.calls.map(([url]) => url)).toEqual([`${base}/api/system/info`]);
+    expect(events).not.toHaveBeenCalled();
+  } finally { window.history.replaceState(null, "", prior); }
 });

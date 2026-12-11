@@ -9,6 +9,8 @@ import { resolveHostedSettingsComputer } from "./hosted-settings-gateway";
 // The in-memory Settings snapshot cache outlives individual provider mounts.
 let generation = 0;
 
+class DispatchBlocked extends Error {}
+
 export function WebComputerBindingProvider({ gatewayUrl, ownerId, session, children, enabled = true }: {
   gatewayUrl: string; ownerId: string | null | undefined; session: SettingsSession; children: ReactNode; enabled?: boolean;
 }) {
@@ -32,13 +34,13 @@ export function WebComputerBindingProvider({ gatewayUrl, ownerId, session, child
       try {
         const selected = await resolveHostedSettingsComputer(gatewayUrl, lifetime.signal);
         if (!current()) return;
-        if (!selected.machineId) { disconnect(); return; }
+        if (!selected?.machineId) { disconnect(); return; }
         const target = { ownerId, machineId: selected.machineId, runtimeSlot: selected.runtimeSlot };
-        const request = createBindingRequest({ target, signal: lifetime.signal, transport: async (path, init) => {
+        const requestFor = (canDispatch?: () => boolean) => createBindingRequest({ target, signal: lifetime.signal, transport: async (path, init) => {
           if (!current() || init.signal.aborted) throw new Error("Computer connection changed");
           if (init.method !== "GET") {
             const latest = await resolveHostedSettingsComputer(gatewayUrl, init.signal);
-            if (latest.gatewayUrl !== selected.gatewayUrl || latest.machineId !== target.machineId) {
+            if (!latest || latest.gatewayUrl !== selected.gatewayUrl || latest.machineId !== target.machineId) {
               if (current()) disconnect();
               throw new Error("Computer connection changed");
             }
@@ -47,14 +49,23 @@ export function WebComputerBindingProvider({ gatewayUrl, ownerId, session, child
           if (!current() || init.signal.aborted) throw new Error("Computer connection changed");
           const headers = new Headers(init.headers);
           headers.set("Authorization", "Bearer " + token);
+          if (canDispatch && !canDispatch()) throw new DispatchBlocked();
           const response = await fetch(selected.gatewayUrl + path, { ...init, headers,
             credentials: "same-origin", redirect: "error", cache: "no-store", signal: init.signal });
           if (!current() || init.signal.aborted) throw new Error("Computer connection changed");
           return response;
         } });
         const binding: HostedWebTerminalBinding = { kind: "hosted", computerId: `computer:${selected.runtimeSlot}`,
-          generation: ++generation, target, request, signal: lifetime.signal,
-          documentGatewayUrl: gatewayUrl, gatewayUrl: selected.gatewayUrl };
+          generation: ++generation, target, request: requestFor(), signal: lifetime.signal,
+          documentGatewayUrl: gatewayUrl, gatewayUrl: selected.gatewayUrl,
+          async requestWhen(path, init, canDispatch) {
+            try {
+              return await requestFor(canDispatch)(path, init);
+            } catch (error) {
+              if (error instanceof DispatchBlocked) return null;
+              throw error;
+            }
+          } };
         store.set({ status: "bound", binding });
       } catch (error) {
         if (lifetime.signal.aborted) return;
