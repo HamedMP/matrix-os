@@ -1,5 +1,6 @@
 import { admittedOwnerHttpInput, type OwnerHttpInputProvenance } from "./owner-http-input.js";
 import { SLACK_SUMMARY_DISPATCH } from "./slack-summary-admission.js";
+import { withOwnerHerdrAdmission } from "./codex-mcp-run-scope.js";
 import { ROUTINE_DIRECT_DISPATCH, type RoutineDirectDispatch } from "./routine-direct-admission.js";
 import { routineCreationContext } from "./routine-creation-policy.js";
 import { chatFollowUpPromptOverride, type ChatProviderPromptOverride } from "./chat-follow-up-prompt.js";
@@ -65,6 +66,7 @@ export interface CanonicalTurnProvenance extends OwnerHttpInputProvenance {
   };
   [SLACK_SUMMARY_DISPATCH]?: true;
   [ROUTINE_DIRECT_DISPATCH]?: RoutineDirectDispatch;
+  directOwnerTurn?: true;
   routineCreationProof?: string;
   previewTurnProof?: string;
   routineFullAccessProof?: string;
@@ -429,7 +431,7 @@ async function admitTimedTurn(
         const completion = deps.startDispatch(
           owner,
           admitted.message,
-          admitted.run,
+          withOwnerHerdrAdmission(admitted.run, admitted.message, owner, provenance?.directOwnerTurn),
           adapter,
           resolvedRoot,
           resumeState,
