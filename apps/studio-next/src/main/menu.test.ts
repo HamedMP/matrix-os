@@ -49,6 +49,15 @@ describe("buildMenuTemplate", () => {
     expect(command).toHaveBeenCalledWith({ id: "terminal.new", label: "New Terminal", keys: "mod+t" });
   });
 
+  it("lets the packaged Studio Next File menu export the current profile on click", () => {
+    const command = vi.fn();
+    const file = (buildMenuTemplate({ ...actions(command), isPackaged: true }) as Item[]).find((item) => item.label === "File");
+    const exportSpaces = file?.submenu?.find((item) => item.label === "Export Studio Spaces…");
+    expect(exportSpaces?.accelerator).toBeUndefined();
+    exportSpaces?.click?.({}, undefined, { triggeredByAccelerator: false });
+    expect(command).toHaveBeenCalledExactlyOnceWith({ id: "studio.export-spaces", label: "Export Studio Spaces…" });
+  });
+
   it("displays but does not register accelerators off macOS", () => {
     const all = flatten(buildMenuTemplate({ ...actions(), isMac: false }) as Item[]);
     expect(all.find((item) => item.label === "New Terminal")?.registerAccelerator).toBe(false);

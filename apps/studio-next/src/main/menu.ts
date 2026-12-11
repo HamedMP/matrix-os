@@ -27,6 +27,7 @@ export function menuCommands(isMac: boolean): Record<string, MenuCommand[]> {
       { id: "terminal.new", label: "New Terminal", keys: "mod+t" },
       { id: "browser.new", label: "New Browser Tab", keys: "mod+shift+b" },
       { id: "files.open", label: "Open Files", keys: "mod+shift+e" },
+      { id: "studio.export-spaces", label: "Export Studio Spaces…" },
     ],
     close: [
       { id: "tab.reopen", label: "Reopen Closed Tab", keys: "mod+shift+t" },

@@ -11,6 +11,7 @@ import { AddProjectDialog, openAddProject } from "./AddProject";
 import { OptionASidebar } from "./sidebar/SidebarA";
 import { ScopeSurface, ScopeTabLead } from "./sidebar/ScopeSurface";
 import { SCOPE_KIND } from "./sidebar/actions";
+import { downloadStudioSpacesExport } from "./sidebar/export-spaces";
 import { useSidebarConfig } from "./sidebar/config";
 import { countStatuses } from "./tree";
 import { useAllSessionRows } from "./use-sessions";
@@ -38,6 +39,12 @@ export default defineFeature({
   overlays: [AddProjectDialog],
   surfaces: { [SCOPE_KIND]: { icon: Layers, component: ScopeSurface, tabLead: ScopeTabLead } },
   commands: [
+    {
+      id: "studio.export-spaces", title: "Export Studio Spaces…", group: "Studio",
+      run: (ctx) => {
+        if (!downloadStudioSpacesExport()) ctx.notify({ tone: "info", title: "No saved Spaces available to export" });
+      },
+    },
     ...(["space", "computer", "project", "folder"] as const).map((groupBy) => ({
       id: `sidebar.group-by-${groupBy}`, title: `Group sidebar by ${groupBy}`, group: "View",
       run: () => { useSidebarConfig.getState().patch({ groupBy }); },
