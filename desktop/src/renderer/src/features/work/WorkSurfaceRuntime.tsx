@@ -14,6 +14,7 @@ import {
   type CanonicalChatEventSource,
 } from "../../lib/canonical-chat-client";
 import { useConnection } from "../../stores/connection";
+import type { ApiClient } from "../../lib/api";
 import type { CanonicalChatRecord } from "@matrix-os/contracts";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
@@ -39,8 +40,9 @@ const EMPTY_CHAT_TITLE_PROJECTIONS: CanonicalChatTitleProjection[] = [];
 
 const WorkSurfaceRuntimeContext = createContext<WorkSurfaceRuntime | null>(null);
 
-export function WorkSurfaceRuntimeProvider({ active, tabId, children }: { active: boolean; tabId?: string; children: ReactNode }) {
-  const api = useConnection((state) => state.api);
+export function WorkSurfaceRuntimeProvider({ active, tabId, boundApi, children }: { active: boolean; tabId?: string; boundApi?: ApiClient; children: ReactNode }) {
+  const connectedApi = useConnection((state) => state.api);
+  const api = boundApi ?? connectedApi;
   const userId = useConnection(state => state.userId);
   const runtimeSlot = useConnection((state) => state.runtimeSlot);
   const authGeneration = useConnection((state) => state.authGeneration);
