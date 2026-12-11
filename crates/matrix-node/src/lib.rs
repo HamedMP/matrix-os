@@ -6,12 +6,19 @@
 
 pub mod cli;
 pub mod config;
+pub mod enroll;
 pub mod env;
 pub mod error;
 pub mod fsutil;
+pub mod hostinfo;
+pub mod http;
+pub mod identity;
 pub mod log;
+pub mod node;
+pub mod pairing;
 pub mod paths;
 pub mod privilege;
+pub mod validate;
 
 /// The Rust target this binary was built for, set by `build.rs`.
 pub const TARGET: &str = env!("MATRIX_NODE_TARGET");
