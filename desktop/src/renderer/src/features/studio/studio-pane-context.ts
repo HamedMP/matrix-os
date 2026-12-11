@@ -17,6 +17,13 @@ export const StudioPaneControlsHostContext = createContext<HTMLElement | null>(n
 /** Herdr Cmd+F in a Studio terminal: bumped per request; TerminalView opens its find bar when it grows. */
 export const StudioPaneFindRequestContext = createContext(0);
 
+export const StudioPaneActionsContext = createContext<{
+  title: string;
+  hideTab(): void;
+  rename?: (name: string) => void;
+  renameRequest?: number;
+} | null>(null);
+
 /** What a pane header shows for a terminal in a split Studio tab (title, folder, computer, Herdr presence). */
 export interface StudioPaneDescription extends Pick<StudioTerminalPresence, "stale" | "explain" | "children"> {
   title: string;
