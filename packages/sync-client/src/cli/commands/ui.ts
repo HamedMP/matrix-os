@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { defineCommand } from "citty";
+import { defineCommand, type ArgsDef } from "citty";
 import { MatrixClientError } from "@matrix-os/client";
 import { studioUiResponseSchema, type StudioUiSelection } from "@matrix-os/contracts/public-api";
 import {
@@ -158,10 +158,10 @@ function editOptions(args: Record<string, unknown>): UiEditOptions {
 
 const sessionClient = (args: Record<string, unknown>): Promise<UiClient> => cliApiClient(args, { session: true });
 
-const action = (name: string, description: string, args: Record<string, unknown>, run: (client: UiClient, args: Record<string, unknown>) => Promise<unknown>) =>
-  defineCommand({
+const action = (name: string, description: string, args: ArgsDef, run: (client: UiClient, args: Record<string, unknown>) => Promise<unknown>) =>
+  defineCommand<ArgsDef>({
     meta: { name, description },
-    args: { ...profileArgs, ...surfaceArg, "sidebar-config-version": { type: "string", description: "Request sidebar config version 2" }, ...args } as never,
+    args: { ...profileArgs, ...surfaceArg, "sidebar-config-version": { type: "string", description: "Request sidebar config version 2" }, ...args },
     run: async ({ args }) => {
       try {
         console.log(JSON.stringify(await run(await sessionClient(args), args), null, 2));

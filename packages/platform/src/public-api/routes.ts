@@ -6,8 +6,9 @@ import {
   APP_OS_OPERATIONS, appOsFailure, type AppOsCallName, type AppOsCallReply, type AppOsErrorCode, type AppOsOperation,
 } from '@matrix-os/contracts/app-os';
 import {
-  API_TOKEN_AUDIENCE, API_TOKEN_ISSUER, ApiAccessClaimsSchema, PUBLIC_API_BINDINGS, isPublicApiOperationName, isTokenGrantableScope,
-  type PublicApiOperationName, type StudioV2Flag,
+  API_TOKEN_AUDIENCE, API_TOKEN_ISSUER, ApiAccessClaimsSchema, PUBLIC_API_BINDINGS, isPublicApiOperationName,
+  isStudioUiOperation, isTokenGrantableScope, studioUiResponseSchema,
+  type PublicApiOperationName, type StudioUiSelection, type StudioV2Flag,
 } from '@matrix-os/contracts/public-api';
 import { appOsScopeSatisfied, type AppOsScope } from '@matrix-os/contracts/app-os';
 import {
@@ -181,7 +182,8 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
 
     const reply = await handler(owner, input.data, flags, computers);
     if (!reply.ok) return reply;
-    const projected = operation.output.safeParse(reply.result);
+    const output = isStudioUiOperation(name) ? studioUiResponseSchema(input.data as StudioUiSelection) : operation.output;
+    const projected = output.safeParse(reply.result);
     if (projected.success) return { ok: true, result: projected.data };
     deps.logRouteError(`/api/v1/${name} projection`, new Error('result does not match its contract'));
     return appOsFailure('unavailable');

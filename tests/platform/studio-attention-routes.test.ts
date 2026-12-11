@@ -2,6 +2,8 @@
 // app-origin gate as computer management, so another site can't change them with the owner's cookie; the owner's
 // Desktop session bearer and a same-origin cookie still work, and reads stay as they were.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createMatrixClient } from "../../packages/client/src/client.js";
+import { defaultUiConfig } from "../../packages/contracts/src/studio/ui-config.js";
 import { createClerkAuth } from "../../packages/platform/src/clerk-auth.js";
 import type { PlatformDB } from "../../packages/platform/src/db.js";
 import { createApp } from "../../packages/platform/src/main.js";
@@ -80,5 +82,58 @@ describe("Studio owner writes on the mounted platform route", () => {
     expect(patched.status).toBe(200);
     expect((await post("studio.ui.reset", { authorization: "Bearer clerk-session" }, { surface: "tabs", baseRevision: 1 })).status).toBe(200);
     expect((await post("studio.ui.get", { cookie: "__session=test" }, { surface: "tabs" })).status).toBe(200);
+  });
+
+  it("routes sidebar v2 through the same owner API and keeps strict v1 reads at its committed revision", async () => {
+    const { registerStudioUiOperations } = await import("../../packages/platform/src/studio-ui/operations.js");
+    const { createStudioUiRepository } = await import("../../packages/platform/src/studio-ui/repository.js");
+    const { studioRailRepository } = await import("../../packages/platform/src/studio-rail/startup.js");
+    let allowPersistence = false;
+    registerStudioUiOperations(createStudioUiRepository(db.kysely as never, {
+      rail: studioRailRepository(db), enableSidebarV2Persistence: () => allowPersistence,
+    }));
+    const target = app();
+    const mountedFetch: typeof fetch = (input, init) => {
+      const headers = new Headers(init?.headers);
+      headers.set("host", "app.matrix-os.com");
+      return Promise.resolve(target.request(new Request(input, { ...init, headers })));
+    };
+    const client = createMatrixClient({
+      platformUrl: "https://app.matrix-os.com", auth: { kind: "bearer", token: "clerk-session" }, fetch: mountedFetch,
+    });
+    try {
+      const v1 = { surface: "sidebar" } as const;
+      const v2 = { ...v1, sidebarConfigVersion: 2 } as const;
+      const sections = [
+        { kind: "pinned" },
+        { kind: "custom", id: "deploys", title: "Deploys", filter: { titleContains: "deploy" } },
+      ];
+      const edit = { ...v2, baseRevision: 0, patch: { sections, density: "compact" } };
+      const ui = client.studio.ui;
+      await expect(ui.get(v2)).resolves.toMatchObject({ version: 2, revision: 0, density: "comfortable" });
+      await expect(ui.patch(edit)).rejects.toMatchObject({ code: "unavailable" });
+      await expect(ui.get(v1)).resolves.toEqual(defaultUiConfig("sidebar"));
+
+      allowPersistence = true;
+      await expect(ui.patch(edit)).resolves.toMatchObject({ version: 2, revision: 1, sections, density: "compact" });
+      await expect(ui.get(v1)).resolves.toEqual({ ...defaultUiConfig("sidebar"), revision: 1, sections: [{ kind: "pinned" }] });
+      await expect(ui.reset({ ...v1, baseRevision: 0 })).rejects.toMatchObject({ code: "conflict" });
+      await expect(ui.reset({ ...v1, baseRevision: 1 })).rejects.toMatchObject({ code: "invalid_request" });
+      await expect(ui.undo({ ...v2, baseRevision: 1 })).resolves.toMatchObject({ version: 2, revision: 2, density: "comfortable" });
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("fails closed when the owner handler returns a different valid config version", async () => {
+    const { registerPlatformOperationHandler } = await import("../../packages/platform/src/public-api/operation-handlers.js");
+    registerPlatformOperationHandler("studio.ui.get", async () => ({ ok: true, result: defaultUiConfig("sidebar") }));
+    const response = await app().request("/api/v1/studio.ui.get", {
+      method: "POST",
+      headers: { host: "app.matrix-os.com", authorization: "Bearer clerk-session", "content-type": "application/json" },
+      body: JSON.stringify({ surface: "sidebar", sidebarConfigVersion: 2 }),
+    });
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toMatchObject({ ok: false, error: { code: "unavailable" } });
   });
 });
