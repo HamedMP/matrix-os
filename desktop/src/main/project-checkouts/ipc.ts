@@ -1,16 +1,17 @@
 import type { z } from "zod/v4";
-import { StudioProjectCheckoutError, type StudioProjectCheckoutPort } from "@matrix-os/contracts/studio";
+import { StudioProjectCheckoutError } from "@matrix-os/contracts/studio";
 import { STUDIO_PROJECT_CHECKOUT_INVOKE as contract } from "../../shared/project-checkout-ipc";
 import type { SenderAuthorizer } from "../ipc/sender-policy";
+import type { NativeProjectCheckoutPort } from "./port";
 
 export function registerNativeProjectCheckoutIpc(
   ipc: { handle(channel: string, handler: (event: unknown, payload: unknown) => Promise<unknown>): void },
-  options: { authorize: SenderAuthorizer; getPort: () => Promise<StudioProjectCheckoutPort> },
+  options: { authorize: SenderAuthorizer; getPort: () => Promise<NativeProjectCheckoutPort> },
 ) {
   function register<Request>(
     channel: keyof typeof contract,
     schema: { request: z.ZodType<Request>; response: z.ZodType },
-    run: (port: StudioProjectCheckoutPort, request: Request) => Promise<unknown>,
+    run: (port: NativeProjectCheckoutPort, request: Request) => Promise<unknown>,
   ) {
     ipc.handle(channel, async (event, payload) => {
       if (!options.authorize(event, channel, payload)) return { status: "error", code: "forbidden" };
@@ -26,6 +27,7 @@ export function registerNativeProjectCheckoutIpc(
       }
     });
   }
+  register("studio:project-checkout-list", contract["studio:project-checkout-list"], (port) => port.listProjects());
   register("studio:project-checkout-read", contract["studio:project-checkout-read"], (port, { projectId }) => port.readProject(projectId));
   register("studio:project-checkout-resolve", contract["studio:project-checkout-resolve"], (port, request) => port.resolveProjectCheckout(request));
   register("studio:project-checkout-opened", contract["studio:project-checkout-opened"], (port, request) => port.recordCheckoutOpened(request));

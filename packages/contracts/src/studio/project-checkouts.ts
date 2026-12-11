@@ -72,6 +72,14 @@ export const StudioProjectHomeSchema = z.strictObject({
 });
 export type StudioProjectHome = z.infer<typeof StudioProjectHomeSchema>;
 
+export const StudioProjectCatalogSchema = z.strictObject({
+  projects: z.array(StudioProjectHomeSchema.extend({
+    name: z.string().min(1).max(200).regex(/^[^\p{Cc}]+$/u),
+    homeComputerId: StudioComputerIdSchema.nullable(),
+  })).max(1000),
+});
+export type StudioProjectCatalog = z.infer<typeof StudioProjectCatalogSchema>;
+
 export const StudioProjectSchema = StudioProjectHomeSchema.extend({
   name: z.string().min(1).max(200).regex(/^[^\p{Cc}]+$/u),
   homeComputerId: StudioComputerIdSchema.nullable(),

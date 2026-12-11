@@ -5,6 +5,7 @@ import {
   StudioCloneHereInputSchema,
   StudioCloneReadResultSchema,
   StudioCloneResultSchema,
+  StudioProjectCatalogSchema,
   StudioProjectCheckoutErrorCodeSchema,
   StudioProjectHomeSchema,
   StudioProjectIdSchema,
@@ -24,6 +25,7 @@ function operation<Request extends z.ZodType, Result extends z.ZodType>(request:
 }
 
 export const STUDIO_PROJECT_CHECKOUT_INVOKE = {
+  "studio:project-checkout-list": operation(z.strictObject({}), StudioProjectCatalogSchema),
   "studio:project-checkout-read": operation(z.strictObject({ projectId: StudioProjectIdSchema }), StudioProjectSchema),
   "studio:project-checkout-resolve": operation(StudioResolveProjectCheckoutInputSchema, StudioResolvedProjectCheckoutSchema),
   "studio:project-checkout-opened": operation(StudioCheckoutRefSchema, StudioProjectHomeSchema),

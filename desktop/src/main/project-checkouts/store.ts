@@ -176,6 +176,12 @@ export function createNativeProjectCheckoutStore({ directory, profileId }: { dir
   }
 
   return {
+    async listOpenedProjects() {
+      const state = await load();
+      return { projects: state.projects.flatMap(({ projectId, name, home }) =>
+        home ? [{ projectId, name, homeComputerId: home.computerId }] : []) };
+    },
+
     async readProject(projectId: string) {
       const state = await load();
       return state.projects.find((project) => project.projectId === projectId) ?? null;

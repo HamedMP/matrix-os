@@ -13,6 +13,7 @@ import {
   type StudioCloneFailureCode,
   type StudioCloneHereInput,
   type StudioProject,
+  type StudioProjectCatalog,
   type StudioProjectCheckoutPort,
   type StudioProjectTargetState,
 } from "@matrix-os/contracts/studio";
@@ -63,12 +64,13 @@ export interface NativeCheckoutBinding {
 
 type InventoryState = Exclude<StudioProjectTargetState, { status: "ready" }> | { status: "ready" };
 export type NativeCheckoutInventoryRow = InventoryState & { computerId: string };
+export type NativeProjectCheckoutPort = StudioProjectCheckoutPort & { listProjects(): Promise<StudioProjectCatalog> };
 
 export function createNativeProjectCheckoutPort(options: {
   store: Store;
   bind(computerId: string, signal?: AbortSignal): Promise<NativeCheckoutBinding | null>;
   inventory(signal?: AbortSignal): Promise<readonly NativeCheckoutInventoryRow[]>;
-}): StudioProjectCheckoutPort {
+}): NativeProjectCheckoutPort {
   const { store } = options;
 
   async function project(projectId: string) {
@@ -183,6 +185,8 @@ export function createNativeProjectCheckoutPort(options: {
   }
 
   return {
+    listProjects: store.listOpenedProjects,
+
     async readProject(projectId, signal) {
       const deadline = AbortSignal.timeout(READ_TIMEOUT_MS);
       const scope = signal ? AbortSignal.any([deadline, signal]) : deadline;

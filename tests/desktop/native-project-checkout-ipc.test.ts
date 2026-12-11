@@ -81,6 +81,23 @@ async function replaceDuringGitRead<T>(checkout: string, start: () => Promise<T>
 }
 
 describe("mounted account-free checkout IPC", () => {
+  it("lists only a real Project after its checkout is accepted by the owner window", async () => {
+    const { invoke, terminal } = await fixture();
+    const list = () => invoke("studio:project-checkout-list", {});
+    expect(await list()).toEqual({ status: "ok", result: { projects: [] } });
+    const resolved = await invoke("studio:project-checkout-resolve", { computerId: "local", path: "work" }) as {
+      result: { projectId: string; checkoutId: string };
+    };
+    const { projectId, checkoutId } = resolved.result;
+    expect(await list()).toEqual({ status: "ok", result: { projects: [] } });
+    expect(await invoke("studio:project-checkout-list", {}, terminal)).toEqual({ status: "error", code: "forbidden" });
+    expect(await invoke("studio:project-checkout-opened", { projectId, checkoutId, computerId: "ssh:ci" }))
+      .toEqual({ status: "error", code: "wrong_target" });
+    expect(await list()).toEqual({ status: "ok", result: { projects: [] } });
+    await invoke("studio:project-checkout-opened", { projectId, checkoutId, computerId: "local" });
+    expect(await list()).toEqual({ status: "ok", result: { projects: [{ projectId, name: "work", homeComputerId: "local" }] } });
+  });
+
   it("uses the verified local folder for one checkout and sets home only after accepted open", async () => {
     const { invoke, checkout } = await fixture();
     const resolved = await invoke("studio:project-checkout-resolve", { computerId: "local", path: "work" });

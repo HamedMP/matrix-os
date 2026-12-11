@@ -1,9 +1,9 @@
-import { StudioComputerIdSchema, type StudioProjectCheckoutPort } from "@matrix-os/contracts/studio";
+import { StudioComputerIdSchema } from "@matrix-os/contracts/studio";
 import type { LocalMachine } from "../../shared/local-terminals";
 import type { SenderAuthorizer } from "../ipc/sender-policy";
 import { registerNativeProjectCheckoutIpc } from "./ipc";
 import { createLocalCheckoutBinding } from "./local-binding";
-import { createNativeProjectCheckoutPort, type NativeCheckoutInventoryRow } from "./port";
+import { createNativeProjectCheckoutPort, type NativeCheckoutInventoryRow, type NativeProjectCheckoutPort } from "./port";
 import { createNativeProjectCheckoutStore } from "./store";
 
 export function registerLocalProjectCheckoutIpc(
@@ -16,7 +16,7 @@ export function registerLocalProjectCheckoutIpc(
     listMachines(): Promise<readonly LocalMachine[]>;
   },
 ) {
-  let port: StudioProjectCheckoutPort | undefined;
+  let port: NativeProjectCheckoutPort | undefined;
   registerNativeProjectCheckoutIpc(ipc, {
     authorize: options.authorize,
     async getPort() {
