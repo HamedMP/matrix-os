@@ -69,7 +69,7 @@ function openOptions() {
 // Slice 3 replaced the "Group by Space ▾" dropdown with a segmented lens switch plus a filter menu (Figma 97.2
 // `3617:2`), so these tests now drive the radiogroup and the filter button instead of the old trigger.
 describe("the default workspace sidebar", () => {
-  it("uses compact rows, shows a right status dot, and places alternate lenses in Group by", () => {
+  it("keeps compact Space rows and all four visible lenses in the default view", () => {
     const config = DEFAULT_SIDEBAR_CONFIG;
     const rows = buildSidebarModel(config, { computers: SOURCES.slice(0, 1), now: NOW }).rows;
     const onGroupByChange = vi.fn();
@@ -82,10 +82,10 @@ describe("the default workspace sidebar", () => {
     const working = screen.getByRole("treeitem", { name: /Terminal, Working/i });
     expect(working.querySelector('[data-herdr-agent="shell"]')).not.toBeNull();
     expect(working.querySelector('.st-row-status [data-status="working"] .st-status-dot')).not.toBeNull();
-    expect(screen.queryByRole("radiogroup", { name: "Group by" })).toBeNull();
-    const options = within(openOptions()).getByRole("group", { name: "Group by" });
-    expect(within(options).getByRole("menuitemradio", { name: "Workspace" })).toHaveAttribute("aria-checked", "true");
-    fireEvent.click(within(options).getByRole("menuitemradio", { name: "Computer" }));
+    const lenses = screen.getByRole("radiogroup", { name: "Group by" });
+    expect(within(lenses).getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["Space", "Project", "Computer", "Status"]);
+    expect(within(lenses).getByRole("radio", { name: "Space" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(within(lenses).getByRole("radio", { name: "Computer" }));
     expect(onGroupByChange).toHaveBeenLastCalledWith("computer");
   });
 });
@@ -96,11 +96,11 @@ describe("lens switch", () => {
     const h = renderSidebar();
     const lenses = screen.getByRole("radiogroup", { name: "Group by" });
     const radios = within(lenses).getAllByRole("radio");
-    expect(radios.map((radio) => radio.textContent)).toEqual(["Workspace", "Space", "Project", "Computer", "Status"]);
+    expect(radios.map((radio) => radio.textContent)).toEqual(["Space", "Project", "Computer", "Status"]);
     expect(within(lenses).getByRole("radio", { name: "Space" })).toHaveAttribute("aria-checked", "true");
     expect(radios.filter((radio) => radio.getAttribute("aria-checked") === "true")).toHaveLength(1);
     // Roving tabindex: only the checked lens is in the tab order.
-    expect(radios.map((radio) => radio.tabIndex)).toEqual([-1, 0, -1, -1, -1]);
+    expect(radios.map((radio) => radio.tabIndex)).toEqual([0, -1, -1, -1]);
     fireEvent.click(within(lenses).getByRole("radio", { name: "Status" }));
     expect(h.onGroupByChange).toHaveBeenCalledWith("status");
   });
@@ -123,23 +123,21 @@ describe("lens switch", () => {
     expect(wrap.onGroupByChange).toHaveBeenLastCalledWith("workspace");
   });
 
-  it.each(["Home", "ArrowRight", "click"])("keeps focus on the persistent Group by trigger when %s selects Workspace", (gesture) => {
+  it.each(["Home", "ArrowRight", "click"])("keeps Space visible when selected by %s", (gesture) => {
     function ControlledLenses() {
       const [lens, setLens] = useState<SidebarGroupBy>(gesture === "ArrowRight" ? "status" : "computer");
       return <GroupBySwitcher value={lens} onChange={setLens} />;
     }
     render(<ControlledLenses />);
-    const trigger = screen.getByRole("button", { name: "Group by and Then by" });
+    const space = screen.getByRole("radio", { name: "Space" });
     const selected = screen.getByRole("radio", { name: gesture === "ArrowRight" ? "Status" : "Computer" });
     selected.focus();
-    if (gesture === "click") fireEvent.click(screen.getByRole("radio", { name: "Workspace" }));
+    if (gesture === "click") fireEvent.click(space);
     else fireEvent.keyDown(selected, { key: gesture });
-    expect(screen.queryByRole("radiogroup", { name: "Group by" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Group by and Then by" })).toBe(trigger);
-    expect(trigger).toHaveFocus();
-    const options = within(openOptions()).getByRole("group", { name: "Group by" });
-    expect(within(options).getByRole("menuitemradio", { name: "Workspace" })).toHaveAttribute("aria-checked", "true");
-    fireEvent.click(within(options).getByRole("menuitemradio", { name: "Computer" }));
+    expect(screen.getByRole("radio", { name: "Space" })).toBe(space);
+    expect(space).toHaveAttribute("aria-checked", "true");
+    if (gesture !== "click") expect(space).toHaveFocus();
+    fireEvent.click(screen.getByRole("radio", { name: "Computer" }));
     expect(screen.getByRole("radio", { name: "Computer" })).toHaveAttribute("aria-checked", "true");
   });
 
@@ -164,8 +162,7 @@ describe("lens switch", () => {
     fireEvent.keyDown(within(lenses).getByRole("radio", { name: "Computer" }), { key: "ArrowLeft" });
     expect(onGroupByChange).toHaveBeenLastCalledWith("status");
     expect(within(lenses).getByRole("radio", { name: "Status" })).toHaveFocus();
-    const menuLenses = within(openOptions()).getByRole("group", { name: "Group by" });
-    expect(within(menuLenses).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["Computer", "Status"]);
+    expect(within(openOptions()).queryByRole("group", { name: "Group by" })).toBeNull();
 
     rerender(<StudioSidebar {...props} signedIn />);
     expect(screen.queryByRole("listbox", { name: "Computers" })).toBeNull();
@@ -211,18 +208,18 @@ describe("lens switch", () => {
   it("a persisted `folder` lens reads as Project, checked, without crashing", () => {
     renderSidebar({ groupBy: "folder" });
     expect(screen.getByRole("radio", { name: "Project" })).toHaveAttribute("aria-checked", "true");
-    expect(within(openOptions()).getByRole("menuitemradio", { name: "Project" })).toHaveAttribute("aria-checked", "true");
+    expect(within(openOptions()).queryByRole("menuitemradio", { name: "Project" })).toBeNull();
   });
 
-  it("the filter menu has Group by (named by its text) and reports a change", () => {
+  it("the filter menu contains extra grouping options without repeating lenses", () => {
     const h = renderSidebar();
-    const lenses = within(openOptions()).getByRole("group", { name: "Group by" });
-    const items = within(lenses).getAllByRole("menuitemradio");
-    expect(items.map((item) => item.textContent)).toEqual(["Workspace", "Space", "Project", "Computer", "Status"]);
-    expect(items.every((item) => !item.hasAttribute("aria-label"))).toBe(true);
-    expect(within(lenses).getByRole("menuitemradio", { name: "Space" })).toHaveAttribute("aria-checked", "true");
-    fireEvent.click(within(lenses).getByRole("menuitemradio", { name: "Status" }));
-    expect(h.onGroupByChange).toHaveBeenCalledWith("status");
+    const menu = openOptions();
+    expect(within(menu).queryByRole("group", { name: "Group by" })).toBeNull();
+    expect(within(menu).getByRole("group", { name: "Then by" })).toBeInTheDocument();
+    const layout = within(menu).getByRole("group", { name: "Layout" });
+    expect(within(layout).getByRole("menuitemradio", { name: "Spaces and projects" })).toBeChecked();
+    fireEvent.click(within(layout).getByRole("menuitemradio", { name: "Terminal workspaces" }));
+    expect(h.onGroupByChange).toHaveBeenCalledWith("workspace");
   });
 
   // Figma 97.2: Then by is a choice of Status (subtitled with its shelves) · Folder · Nothing; off in the Status lens.
