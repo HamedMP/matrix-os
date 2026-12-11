@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import { access, copyFile, mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { access, copyFile, mkdir, mkdtemp, rename, rm, rmdir, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Kysely } from "kysely";
@@ -19,6 +19,7 @@ import { ProjectTaskRepository } from "../../packages/gateway/src/project-tasks/
 import { createProjectTaskRoutes } from "../../packages/gateway/src/project-tasks/routes.js";
 import { ProjectTaskService } from "../../packages/gateway/src/project-tasks/service.js";
 import { markAuthContextReady, markDelegatedRunPrincipal, setPlatformVerifiedPrincipal } from "../../packages/gateway/src/request-principal.js";
+import { PinnedDirectory } from "../../packages/gateway/src/app-gallery/pinned-directory.js";
 import { createProjectRegistry } from "../../packages/gateway/src/project-registry.js";
 import { createProjectManager } from "../../packages/gateway/src/project-manager.js";
 import { createWorkspaceRoutes } from "../../packages/gateway/src/workspace-routes.js";
@@ -353,6 +354,43 @@ describe("folder-first projects", () => {
     expect(retired.status).toBe(409);
     expect(retired.headers.get("cache-control")).toBe("no-store");
     await writeFile(join(gitDir, "gitdir"), `${join(linked, ".git")}\n`);
+    async function afterFinalHead(replace: () => Promise<void>) {
+      const readFile = PinnedDirectory.prototype.readFile;
+      let heads = 0;
+      const spy = vi.spyOn(PinnedDirectory.prototype, "readFile").mockImplementation(async function (
+        this: PinnedDirectory, ...args: Parameters<PinnedDirectory["readFile"]>
+      ) {
+        const bytes = await readFile.call(this, ...args);
+        if (args[0] === "HEAD" && ++heads === 2) await replace();
+        return bytes;
+      });
+      try {
+        const response = await catalogLinked();
+        expect(heads).toBe(2);
+        return response;
+      } finally { spy.mockRestore(); }
+    }
+
+    expect((await afterFinalHead(async () => { await access(linked); })).status).toBe(200);
+    const originalMarker = join(linked, "original-marker");
+    const marker = join(linked, ".git");
+    const movedMarker = await afterFinalHead(async () => {
+      await rename(marker, originalMarker);
+      await copyFile(originalMarker, marker);
+    });
+    expect.soft(movedMarker.status).toBe(409);
+    expect(movedMarker.headers.get("cache-control")).toBe("no-store");
+    await rename(originalMarker, marker);
+
+    const previousCheckout = join(homePath, "previous-linked");
+    const movedCheckout = await afterFinalHead(async () => {
+      await rename(linked, previousCheckout);
+      await mkdir(linked);
+    });
+    expect.soft(movedCheckout.status).toBe(409);
+    expect(movedCheckout.headers.get("cache-control")).toBe("no-store");
+    await rmdir(linked);
+    await rename(previousCheckout, linked);
     await writeFile(join(gitDir, "HEAD"), "a".repeat(8192));
     const unknown = await catalogLinked();
     expect(unknown.status).toBe(200);

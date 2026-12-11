@@ -1,3 +1,4 @@
+import type { BigIntStats } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { defaultFilesExclusions } from "@matrix-os/contracts";
@@ -30,6 +31,26 @@ async function entry(directory: PinnedDirectory, name: string) {
     if (isFsError(error, "ENOENT")) return null;
     throw error;
   }
+}
+
+function physicalIdentity(stat: BigIntStats): string {
+  return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
+}
+
+function markerVersion(stat: BigIntStats | null): string | null {
+  if (!stat) return null;
+  const identity = physicalIdentity(stat);
+  return stat.isFile() ? `${identity}:${stat.ctimeNs}` : identity;
+}
+
+async function namesDirectory(path: string, identity: string, marker?: BigIntStats | null): Promise<boolean> {
+  const named = await pinDirectory(path);
+  try {
+    if (await named.physicalIdentity() !== identity) return false;
+    if (marker !== undefined && markerVersion(await entry(named, ".git")) !== markerVersion(marker)) return false;
+    const current = await lstat(path, { bigint: true });
+    return current.isDirectory() && physicalIdentity(current) === identity;
+  } finally { await named.close(); }
 }
 
 async function readPointer(directory: PinnedDirectory, name: string): Promise<string | null> {
@@ -70,7 +91,10 @@ export async function observeHostedCheckoutMetadata(home: string, path: string, 
   try {
     const checkoutId = await checkout.physicalIdentity();
     const marker = await entry(checkout, ".git");
-    if (!marker) return { identity: checkoutId, markerIdentity: null, git: gitFacts(null, "not_git") };
+    if (!marker) {
+      if (!await namesDirectory(path, checkoutId, null)) return null;
+      return { identity: checkoutId, markerIdentity: null, git: gitFacts(null, "not_git") };
+    }
     const markerPath = join(path, ".git");
     const locator = marker.isFile() ? await readPointer(checkout, ".git") : null;
     const prefix = "gitdir: ";
@@ -83,11 +107,13 @@ export async function observeHostedCheckoutMetadata(home: string, path: string, 
     directories.push(gitDir);
     let commonPath = gitPath;
     let common = gitDir;
+    let commonPointer: string | null = null;
+    let backlink: string | null = null;
     const commonMarker = await entry(gitDir, "commondir");
     if (marker.isFile()) {
       if (!commonMarker) return null;
-      const pointer = await readPointer(gitDir, "commondir");
-      const target = pointer && metadataPath(home, gitPath, pointer);
+      commonPointer = await readPointer(gitDir, "commondir");
+      const target = commonPointer && metadataPath(home, gitPath, commonPointer);
       if (!target || dirname(gitPath) !== join(target, "worktrees")) return null;
       commonPath = target;
       common = await pinDirectory(commonPath);
@@ -98,22 +124,27 @@ export async function observeHostedCheckoutMetadata(home: string, path: string, 
     directories.push(await common.child("objects"));
 
     if (marker.isFile()) {
-      const backlink = await readPointer(gitDir, "gitdir");
+      backlink = await readPointer(gitDir, "gitdir");
       if (!backlink || metadataPath(home, gitPath, backlink) !== markerPath) return null;
-      const current = await entry(checkout, ".git");
-      if (!current?.isFile() || current.dev !== marker.dev || current.ino !== marker.ino
-        || current.birthtimeNs !== marker.birthtimeNs || await readPointer(checkout, ".git") !== locator) return null;
+      if (markerVersion(await entry(checkout, ".git")) !== markerVersion(marker)
+        || await readPointer(checkout, ".git") !== locator) return null;
     }
 
     const git = gitFacts(readBranch(await readPointer(gitDir, "HEAD")), "unavailable");
     signal.throwIfAborted();
-    const proof = JSON.stringify([
-      [path, checkoutId],
-      [gitPath, await gitDir.physicalIdentity()],
-      [commonPath, await common.physicalIdentity()],
-    ]);
+    const gitId = await gitDir.physicalIdentity();
+    const commonId = await common.physicalIdentity();
+    if (marker.isFile()) {
+      if (await readPointer(gitDir, "gitdir") !== backlink || await readPointer(gitDir, "commondir") !== commonPointer
+        || !await namesDirectory(gitPath, gitId) || !await namesDirectory(commonPath, commonId)) return null;
+    } else if (gitId !== physicalIdentity(marker) || await entry(gitDir, "commondir")) {
+      return null;
+    }
+    // A held descriptor survives rename. Compare the public name after all metadata reads.
+    if (!await namesDirectory(path, checkoutId, marker)) return null;
+    const proof = JSON.stringify([[path, checkoutId], [gitPath, gitId], [commonPath, commonId]]);
     // Keep the existing checkout ID formula. The marker identity fences publication only.
-    const markerIdentity = marker.isFile() ? `${marker.dev}:${marker.ino}:${marker.birthtimeNs}` : null;
+    const markerIdentity = marker.isFile() ? markerVersion(marker) : null;
     return { identity: JSON.stringify([checkoutId, proof]), markerIdentity, git };
   } catch (error) {
     if (["ENOENT", "ENOTDIR", "ELOOP", "EACCES"].some(code => isFsError(error, code))) return null;
