@@ -125,6 +125,7 @@ export * from "./shell/sidebar-computer-rename.js";
 export * from "./model/computer-names.js";
 export * from "./shell/SidebarInlineCreate.js";
 export * from "./shell/inline-create-modes.js";
+export * from "./shell/studio-space-inline-create.js";
 export * from "./shell/git-url.js";
 export * from "./folder-page/FolderPage.js";
 export { FolderAgentTaskAction, type FolderAgentTaskActionProps } from "./folder-page/FolderAgentTaskAction.js";

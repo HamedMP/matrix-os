@@ -1,9 +1,12 @@
 import { Bookmark, GitBranch, Layers, Monitor, Plus, SquarePlus, Terminal } from "lucide-react";
+import { useRef, useState, type MouseEvent } from "react";
 import { Button } from "../../Button.js";
 import { scopePlural as plural, type SpacePageModel, type SpaceIntakeRule } from "../model/scope-pages.js";
 import { EmptyState } from "./EmptyState.js";
 import { ScopeCard, ScopeCrumbs, ScopeFact, ScopeHeader } from "./ScopePageChrome.js";
 import { ScopePageRows, type ScopeRowsActions } from "./ScopePageRows.js";
+import { SidebarInlineCreate } from "./SidebarInlineCreate.js";
+import type { InlineCreateMode, InlineCreatePlace } from "./inline-create.js";
 
 /**
  * Figma 97.3 Space page (`3603:280788`): a space's items across computers under the Then by Status shelves (computer
@@ -19,7 +22,20 @@ export interface StudioSpacePageProps extends ScopeRowsActions {
   onShareFolder?: (target: { computerId: string; path: string }) => void;
   /** New terminal in this space (its project's folder); hidden when the host can't start one here. */
   onNewTerminal?: () => void;
+  createActions?: SpacePageCreateActions;
 }
+
+type SpacePageCreateKind = "space" | "folder";
+
+export interface SpacePageCreateAction {
+  /** Changes whenever the target, owner, or connection authority changes. */
+  bindingKey: string;
+  place: InlineCreatePlace;
+  computerLabel: string;
+  mode: InlineCreateMode;
+}
+
+export type SpacePageCreateActions = Partial<Record<SpacePageCreateKind, SpacePageCreateAction>>;
 
 const INTAKE_ICONS: Record<SpaceIntakeRule["id"], typeof GitBranch> = { "repo-rule": GitBranch, herdr: Layers, "by-hand": Plus };
 
@@ -40,7 +56,10 @@ function linkedProjectActions(name: string, folder: FolderTarget | undefined, on
   return share || open ? <>{share}{open}</> : undefined;
 }
 
-export function StudioSpacePage({ model, onOpenFolder, onShareFolder, onNewTerminal, ...actions }: StudioSpacePageProps) {
+export function StudioSpacePage({ model, onOpenFolder, onShareFolder, onNewTerminal, createActions, ...actions }: StudioSpacePageProps) {
+  const [editor, setEditor] = useState<{ kind: SpacePageCreateKind; action: SpacePageCreateAction } | null>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const escape = useRef(false);
   if (!model) {
     return (
       <div className="st-scope-page">
@@ -51,6 +70,15 @@ export function StudioSpacePage({ model, onOpenFolder, onShareFolder, onNewTermi
   }
   const project = model.linkedProject;
   const folder = project?.folder;
+  const activeEditor = editor?.action;
+  const openInline = (kind: SpacePageCreateKind, event: MouseEvent<HTMLButtonElement>) => {
+    const action = createActions?.[kind];
+    if (!action) return;
+    trigger.current = event.currentTarget;
+    escape.current = false;
+    setEditor({ kind, action });
+  };
+  const hasActions = createActions?.space || createActions?.folder || onNewTerminal;
   return (
     <div className="st-scope-page">
       <ScopeCrumbs trail={["Home", "Spaces", model.label]} />
@@ -58,11 +86,25 @@ export function StudioSpacePage({ model, onOpenFolder, onShareFolder, onNewTermi
         lead={<span className="st-space-square st-scope-square" data-color={model.color} aria-hidden />}
         title={model.label}
         subline={spaceSubline(model)}
-        actions={onNewTerminal ? <Button tone="studio" variant="primary" size="sm" onClick={onNewTerminal}><Plus aria-hidden strokeWidth={1.75} />New terminal</Button> : undefined}
+        actions={hasActions ? <>
+          {createActions?.space ? <Button tone="studio" variant="outline" size="sm" onClick={(event) => openInline("space", event)}>New space</Button> : null}
+          {createActions?.folder ? <Button tone="studio" variant="outline" size="sm" onClick={(event) => openInline("folder", event)}>New folder</Button> : null}
+          {onNewTerminal ? <Button tone="studio" variant="primary" size="sm" onClick={onNewTerminal}><Plus aria-hidden strokeWidth={1.75} />New terminal</Button> : null}
+        </> : undefined}
       />
       <div className="st-scope-grid">
         <div className="st-scope-main">
           <ScopeCard title="Items" count={model.facts.items} aside="Then by: status">
+            {activeEditor ? (
+              <div onKeyDownCapture={(event) => { if (event.key === "Escape") escape.current = true; }}>
+                <SidebarInlineCreate key={editor?.kind}
+                  place={activeEditor.place} modes={[activeEditor.mode]} initialMode={activeEditor.mode.id} computerLabel={activeEditor.computerLabel}
+                  onClose={() => {
+                    if (escape.current) trigger.current?.focus();
+                    setEditor(null);
+                  }} />
+              </div>
+            ) : null}
             {model.rows.length === 0 ? (
               <EmptyState icon={Terminal} title={`Nothing live in ${model.label}`} description="Terminals, agents and chats in this space show here, from every computer." />
             ) : (

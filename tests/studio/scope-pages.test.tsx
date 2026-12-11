@@ -8,9 +8,9 @@
 // session replay; stats or ports showing numbers no source reports; the computer page's space links not opening the
 // space page; openers building refs the tab contract rejects or that two spaces share; the surfaces not registered; the
 // ↗ predicate offering kinds no page exists for.
-import React from "react";
+import React, { useLayoutEffect } from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { StudioTabRefSchema, type StudioTabRef } from "@matrix-os/contracts/studio";
 import {
@@ -243,6 +243,94 @@ describe("scope page surfaces and openers", () => {
     rerender(<StudioScopePageContext.Provider value={host({ newTerminal, canStartTerminal: (id) => id === "computer:main" })}><StudioComputerPageSurface tabRef={buildRef} /></StudioScopePageContext.Provider>);
     expect(screen.getByRole("heading", { level: 1, name: "build-server" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "New terminal" })).toBeNull();
+  });
+
+  it("creates a folder inline through the space's bound computer and parent, with no row left after success", async () => {
+    const submit = vi.fn(async () => ({ ok: true as const, folder: "projects/customer/onboarding" }));
+    const place = { computerId: "computer:build", parentFolder: "projects/customer" };
+    const createActionsForSpace = vi.fn(() => ({
+      folder: {
+        bindingKey: "build-5", place, computerLabel: "build-server",
+        mode: { id: "folder" as const, label: "Folder", placeholder: () => "new-folder", busyLabel: "Creating…", submit },
+      },
+    }));
+    render(<StudioScopePageContext.Provider value={host({ createActionsForSpace })}><StudioSpacePageSurface tabRef={spaceRef} /></StudioScopePageContext.Provider>);
+    fireEvent.click(screen.getByRole("button", { name: "New folder" }));
+    const input = screen.getByRole("textbox", { name: "Folder name" });
+    expect(input).toHaveFocus();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(submit).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "onboarding" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(input).not.toBeInTheDocument());
+    expect(createActionsForSpace).toHaveBeenCalledWith("proj:matrix-os");
+    expect(submit).toHaveBeenCalledExactlyOnceWith("onboarding", place, expect.any(AbortSignal));
+  });
+
+  it("cancels the inline space name without a write and restores the trigger's focus", () => {
+    const submit = vi.fn();
+    const place = { computerId: "computer:main", parentFolder: "" };
+    const createActionsForSpace = () => ({
+      space: {
+        bindingKey: "main-7", place, computerLabel: "Main computer",
+        mode: { id: "space" as const, label: "Space", placeholder: () => "space name", busyLabel: "Creating…", submit },
+      },
+    });
+    render(<StudioScopePageContext.Provider value={host({ createActionsForSpace })}><StudioSpacePageSurface tabRef={spaceRef} /></StudioScopePageContext.Provider>);
+    const trigger = screen.getByRole("button", { name: "New space" });
+    fireEvent.click(trigger);
+    const input = screen.getByRole("textbox", { name: "Space name" });
+    expect(input).toHaveFocus();
+    fireEvent.change(input, { target: { value: "Discard this" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(input).not.toBeInTheDocument();
+    expect(submit).not.toHaveBeenCalled();
+    expect(trigger).toHaveFocus();
+  });
+
+  it("discards the inline draft when the same space page leaves the foreground", () => {
+    const submit = vi.fn();
+    const createActionsForSpace = () => ({
+      space: {
+        bindingKey: "main-7", place: { computerId: "computer:main", parentFolder: "" }, computerLabel: "Main computer",
+        mode: { id: "space" as const, label: "Space", placeholder: () => "space name", busyLabel: "Creating…", submit },
+      },
+    });
+    const tree = (active: boolean) => <StudioScopePageContext.Provider value={host({ createActionsForSpace })}><StudioSpacePageSurface tabRef={spaceRef} active={active} /></StudioScopePageContext.Provider>;
+    const { rerender } = render(tree(true));
+    fireEvent.click(screen.getByRole("button", { name: "New space" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Space name" }), { target: { value: "Unexpected draft" } });
+    rerender(tree(false));
+    rerender(tree(true));
+    expect(screen.queryByRole("textbox", { name: "Space name" })).toBeNull();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("aborts an in-flight create before the inactive page's layout effects run", () => {
+    let signal: AbortSignal | undefined;
+    let abortedInLayout: boolean | undefined;
+    const submit = vi.fn((_name: string, _place: unknown, pending: AbortSignal) => {
+      signal = pending;
+      return new Promise<never>(() => undefined);
+    });
+    const createActionsForSpace = () => ({
+      folder: {
+        bindingKey: "main-7", place: { computerId: "computer:main", parentFolder: "code/matrix-os" }, computerLabel: "Main computer",
+        mode: { id: "folder" as const, label: "Folder", placeholder: () => "new-folder", busyLabel: "Creating…", submit },
+      },
+    });
+    function Tab({ active }: { active: boolean }) {
+      useLayoutEffect(() => {
+        if (!active) abortedInLayout = signal?.aborted;
+      }, [active]);
+      return <StudioScopePageContext.Provider value={host({ createActionsForSpace })}><StudioSpacePageSurface tabRef={spaceRef} active={active} /></StudioScopePageContext.Provider>;
+    }
+    const { rerender } = render(<Tab active />);
+    fireEvent.click(screen.getByRole("button", { name: "New folder" }));
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Folder name" }), { key: "Enter" });
+    expect(submit).toHaveBeenCalledOnce();
+    rerender(<Tab active={false} />);
+    expect(abortedInLayout).toBe(true);
   });
 
   it("render the host's pages from its sources, Show more in place, and say where they live without a host", () => {

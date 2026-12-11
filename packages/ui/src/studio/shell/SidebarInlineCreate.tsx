@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import type { InlineCreateModeId, InlineCreateModes, InlineCreatePlace, InlineCreateResult } from "./inline-create.js";
 
 /** Rows of sidebar pitch the inline row takes: picker, input, hint (Figma 99.2). */
@@ -44,7 +44,7 @@ export function SidebarInlineCreate({ place, modes, initialMode, computerLabel, 
 
   // The field takes focus when the row opens. A click on a mode returns focus to it; arrow keys keep focus on the picker.
   useEffect(() => { input.current?.focus(); }, []);
-  useEffect(() => () => { controller.current?.abort(); }, []);
+  useLayoutEffect(() => () => { controller.current?.abort(); }, []);
 
   const close = (result?: Extract<InlineCreateResult, { ok: true }>) => {
     if (closed.current) return;
@@ -54,7 +54,7 @@ export function SidebarInlineCreate({ place, modes, initialMode, computerLabel, 
   };
 
   const submit = async () => {
-    if (!mode || busy) return;
+    if (!mode || controller.current || closed.current) return;
     const invalid = mode.validate?.(value, place) ?? null;
     if (invalid) { setError(safeError(invalid)); setFailedOnce(true); return; }
     const abort = new AbortController();

@@ -1,5 +1,6 @@
-import { createFolderInlineMode, createTerminalInlineMode, openFolderPage, type InlineCreateModes } from "@matrix-os/ui/studio";
-import { activeStudioTabId, createStudioTerminalInFolder, mkdirStudioFolder, openStudioTerminalTab } from "../../lib/studio-terminal-host";
+import { isHomeRelativeFolderPath, studioComputerIdForSlot } from "@matrix-os/contracts/studio";
+import { createFolderInlineMode, createTerminalInlineMode, openFolderPage, type InlineCreateModes, type SpacePageCreateAction, type StudioSpaceLinkedFolder } from "@matrix-os/ui/studio";
+import { activeStudioTabId, bindStudioFolderWrites, createStudioTerminalInFolder, mkdirStudioFolder, openStudioTerminalTab } from "../../lib/studio-terminal-host";
 import { createDesktopGitUrlMode } from "../board/clone-folder";
 import { activateStudioTab } from "./studio-actions";
 
@@ -38,4 +39,28 @@ export function desktopInlineCreateModes(): InlineCreateModes {
     }),
     createDesktopGitUrlMode(),
   ];
+}
+
+/** Create only on the active, authenticated runtime named by the persisted Space link. */
+export function createDesktopSpaceFolderAction(folder: StudioSpaceLinkedFolder, computerLabel: string, isScopeCurrent: () => boolean): SpacePageCreateAction | undefined {
+  if (folder.computer.kind !== "runtime" || !folder.path || !isHomeRelativeFolderPath(folder.path)) return;
+  const computerId = studioComputerIdForSlot(folder.computer.runtimeSlot);
+  const binding = bindStudioFolderWrites(computerId);
+  if (!binding) return;
+  return {
+    bindingKey: JSON.stringify([binding.bindingKey, folder.path]),
+    place: { computerId, parentFolder: folder.path },
+    computerLabel,
+    mode: createFolderInlineMode({
+      mkdir: async (input, signal) => {
+        if (!isScopeCurrent() || input.computerId !== computerId || input.parentFolder !== folder.path) return { ok: false, code: "other_computer" };
+        return binding.mkdir({ name: input.name, parent: folder.path, requestId: input.requestId }, signal);
+      },
+      onCreated: ({ folder: path }) => {
+        if (!isScopeCurrent() || !binding.isCurrent()) return;
+        openFolderPage({ computerId, path });
+        showTab(activeStudioTabId());
+      },
+    }),
+  };
 }
