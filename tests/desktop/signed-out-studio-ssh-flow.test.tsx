@@ -266,7 +266,7 @@ it("keeps the palette-opened SSH folder browser pinned until an explicit fresh s
   const requests = () => ipc.invoke.mock.calls.filter(([method]) => method === "studio:list-folders").map(([, request]) => request);
   expect(requests()).toEqual([expect.objectContaining({ computerId: `ssh:${machine.name}`, path: "", bindingId: "a".repeat(43) }),
     expect.objectContaining({ computerId: `ssh:${machine.name}`, path: "", bindingId: "a".repeat(43) })]);
-  expect(dialog.getByRole("button", { name: "Open as project" })).toBeDisabled();
+  expect(dialog.getByRole("button", { name: "Open as project" })).toBeEnabled();
   expect(dialog.getByRole("button", { name: "New folder" })).toBeDisabled();
 
   // Main has a replacement while the mounted machine inventory still shows the old enrollment.
@@ -287,6 +287,68 @@ it("keeps the palette-opened SSH folder browser pinned until an explicit fresh s
   expect(ipc.invoke).not.toHaveBeenCalledWith("studio:list-folders", expect.objectContaining({ computerId: "local" }));
   expect(ipc.invoke).not.toHaveBeenCalledWith("studio:pick-local-project-folder", expect.anything());
   expect(ipc.invoke).not.toHaveBeenCalledWith("studio:project-checkout-resolve", expect.anything());
+});
+
+it.each([false, true])("carries the exact selected SSH proof through Project admission (retired: %s)", async (retired) => {
+  machines = [machine];
+  const before = ipc.invoke.getMockImplementation()!;
+  const computerId = `ssh:${machine.name}`;
+  const expectedBinding = { computerId, bindingId: "a".repeat(43) };
+  const ref = { projectId: "proj_ssh_browse", checkoutId: "checkout_ssh_browse", computerId };
+  const title = "Saved SSH repository";
+  const path = "/home/operator/repo";
+  let home = false;
+  const checkout = Promise.withResolvers<unknown>();
+  ipc.invoke.mockImplementation(async (method, args) => {
+    switch (method) {
+      case "studio:ssh-folder-inventory": return { status: "ok", bindings: [expectedBinding] };
+      case "studio:list-folders": {
+        expect(args).toMatchObject({ computerId, bindingId: expectedBinding.bindingId });
+        return { status: "ok", computerId, path: "", truncated: false, entries: [{ name: "repo", isDir: true, isGitRepo: true, branch: "ssh-release" }] };
+      }
+      case "studio:project-checkout-resolve":
+        expect(args).toEqual({ computerId, path: "repo", expectedBinding });
+        return checkout.promise;
+      case "studio:project-checkout-read": return { status: "ok", result: { projectId: ref.projectId, name: title,
+        homeComputerId: home ? computerId : null, homeState: home ? "ready" : "unset",
+        checkouts: [{ ...ref, path, git: { branch: "ssh-release", ahead: null, behind: null, status: "unavailable" } }],
+        targets: [{ computerId, state: { status: "ready", checkouts: [ref] } }],
+      } };
+      case "studio:project-checkout-opened":
+        expect(args).toEqual({ ...ref, expectedBinding });
+        home = true;
+        return { status: "ok", result: { projectId: ref.projectId, homeComputerId: computerId } };
+      case "studio:project-checkout-list": return { status: "ok", result: { projects: home ? [{ projectId: ref.projectId, name: title, homeComputerId: computerId }] : [] } };
+      default: return before(method, args);
+    }
+  });
+  render(<FirstRunGate />);
+  const app = within(await studio());
+  fireEvent.click(await app.findByRole("button", { name: machine.name, exact: true }));
+  const projects = within(app.getByRole("region", { name: "Projects" }));
+  fireEvent.click(projects.getAllByRole("button", { name: "Open folder…" })[0]!);
+  const dialog = within(await screen.findByRole("dialog", { name: "Open folder" }));
+  const browse = await dialog.findByRole("button", { name: `Browse ${machine.name}` });
+  fireEvent.submit(browse.closest("form")!);
+  fireEvent.click(await dialog.findByRole("option", { name: /repo/ }));
+  const open = dialog.getByRole("button", { name: "Open as project" });
+  expect(open).toBeEnabled();
+  fireEvent.click(open);
+  await waitFor(() => expect(ipc.invoke).toHaveBeenCalledWith("studio:project-checkout-resolve", { computerId, path: "repo", expectedBinding }));
+  if (retired) fireEvent.click(scopes().getByRole("button", { name: "All", exact: true }));
+  await act(async () => { checkout.resolve({ status: "ok", result: { ...ref, path } }); });
+  if (retired) {
+    expect(app.queryByRole("heading", { name: title })).toBeNull();
+    expect(ipc.invoke).not.toHaveBeenCalledWith("studio:project-checkout-read", expect.anything());
+    expect(ipc.invoke).not.toHaveBeenCalledWith("studio:project-checkout-opened", expect.anything());
+  } else {
+    expect(ipc.invoke).toHaveBeenCalledWith("studio:project-checkout-read", { projectId: ref.projectId, expectedBinding });
+    expect(ipc.invoke).toHaveBeenCalledWith("studio:project-checkout-opened", { ...ref, expectedBinding });
+    expect(await app.findByRole("heading", { name: title })).toBeVisible();
+    expect(await projects.findByRole("button", { name: title, exact: true })).toBeVisible();
+    expect(app.getByText(`Home: ${machine.name}`)).toBeVisible();
+    expect(app.getByText(path)).toBeVisible();
+  }
 });
 
 it("ends a signed-out SSH shell from the mounted pane close button and drops its row on the native fact", async () => {
