@@ -10,10 +10,7 @@ import { machineConnectionLabel, type MachineConnection } from "../primitives/pr
 import { ComputerMark } from "../primitives/ComputerMark.js";
 import { ComputerHoverCard } from "./ComputerHoverCard.js";
 import { Menu, type MenuSection } from "./Menu.js";
-import { PaneAgentMark } from "./StudioPaneHeader.js";
-import { isAgentLogoKind } from "../../agent-logo-kind.js";
-
-const isAgentTab = (agent: string) => isAgentLogoKind(agent === "claude-code" ? "claude" : agent);
+import { HerdrAgentMark } from "../../terminal/HerdrAgentMark.js";
 import type { ComputerIdentity } from "../computers/computer-identity.js";
 import type { StudioComputerIconKind } from "../icon-map.js";
 
@@ -128,7 +125,7 @@ export function Tab({ id, title, kind, badge = "none", computer, pulse, scope, a
         {...hoverCard.focus}
       >
         {mark ? <ComputerMark identity={mark} label={computerLabel} /> : null}
-        {agent && isAgentTab(agent) ? <PaneAgentMark agent={agent} size={14} /> : <Icon aria-hidden strokeWidth={1.75} />}
+        {kind === "terminal" && !icon ? <HerdrAgentMark agent={agent} size={14} decorative={!agent} /> : <Icon aria-hidden strokeWidth={1.75} />}
         <span className="st-tab-label">{title}</span>
         {badge === "working" ? <Status status="working" /> : null}
         {scope ? <span className="st-tab-scope">{scope}</span> : null}

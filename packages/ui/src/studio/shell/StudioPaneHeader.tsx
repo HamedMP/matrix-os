@@ -1,7 +1,8 @@
 import { useState, type KeyboardEvent } from "react";
-import { Folder, SquareTerminal, X } from "lucide-react";
+import { Folder, X } from "lucide-react";
 import { terminalDefaultBindings, terminalKeyboardPlatform } from "@matrix-os/contracts";
 import { AgentLogo } from "../../agent-logo.js";
+import { HerdrAgentMark } from "../../terminal/HerdrAgentMark.js";
 import { Button } from "../../Button.js";
 import { presenceLimitAction } from "../model/terminal-presence.js";
 import { openAccountPool } from "../registry/studio-host.js";
@@ -135,8 +136,8 @@ export function StudioPaneChildren({ children }: Pick<StudioPaneHeaderProps, "ch
 export function StudioPaneHeader({ title, path, status, computer, controlsRef, focused, onClose, onOpenFolder, onRename, renameRequest, agent, activity, children, statusStale, statusExplain, action }: StudioPaneHeaderProps) {
   return (
     <div className="st-pane-header" role="group" aria-label={`${title} pane`} data-focused={focused ? "true" : undefined}>
-      {status ? <StudioPaneStatus status={status} statusStale={statusStale} statusExplain={statusExplain} /> : agentKind(agent) ? null : <SquareTerminal className="st-pane-header-glyph" aria-hidden strokeWidth={1.75} />}
-      <PaneAgentMark agent={agent} />
+      {status ? <StudioPaneStatus status={status} statusStale={statusStale} statusExplain={statusExplain} /> : null}
+      <HerdrAgentMark agent={agent} decorative={!agent} />
       <StudioPaneTitle title={title} onRename={onRename} renameRequest={renameRequest} />
       {path || activity ? <span className="st-pane-header-context">{[path, activity].filter(Boolean).join(" · ")}</span> : null}
       {action ? <Button tone="studio" variant="outline" size="sm" onClick={action.onClick}>{action.label}</Button> : null}
