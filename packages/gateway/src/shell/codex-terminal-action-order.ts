@@ -95,8 +95,7 @@ function observeTurn(ledger: Ledger, event: OrderedCodexHookEvent, turn: Turn, n
     const previousStart = current ? current.startedAtMs : ledger.updatedAt;
     const elapsed = previousStart !== undefined && turn.startedAtMs !== undefined ? turn.startedAtMs - previousStart : 0;
     if (elapsed < 0) return false;
-    const afterOpaqueEnd = current?.ended && current.startedAtMs === undefined && turn.startedAtMs === undefined;
-    if (event !== "UserPromptSubmit" && elapsed === 0 && !afterOpaqueEnd) return false;
+    if (event !== "UserPromptSubmit" && elapsed === 0) return false;
     rememberCompletion(ledger, previous, now);
     delete ledger.active;
     delete ledger.pendingApproval;

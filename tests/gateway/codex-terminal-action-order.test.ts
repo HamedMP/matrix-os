@@ -62,8 +62,9 @@ describe.runIf(process.platform === "linux")("Codex asynchronous action ordering
       await fixture.write("PreToolUse", "pending", "stale|");
       await fixture.write("Stop", "", "done|");
       await fixture.write("PreToolUse", "after-stop", "stale|");
+      await fixture.write("UserPromptSubmit", "", "prompt:next|", "next-turn", "");
       await fixture.write("PreToolUse", "after-stop", "fresh|", "next-turn");
-      expect(await fixture.terminalOutput()).toBe("blocked|done|fresh|");
+      expect(await fixture.terminalOutput()).toBe("blocked|done|prompt:next|fresh|");
     });
   });
 
@@ -109,8 +110,9 @@ describe.runIf(process.platform === "linux")("Codex asynchronous action ordering
 
         await fixture.write("Stop", "", "done:pending|");
         await fixture.write("PreToolUse", "second", "stale:second|", "same-turn", "second-command");
+        await fixture.write("UserPromptSubmit", "", "prompt:next|", "next-turn", "");
         await fixture.write("PreToolUse", "first", "working:next|", "next-turn", "first-command");
-        expect(await fixture.terminalOutput()).toBe("blocked:second|done:pending|working:next|");
+        expect(await fixture.terminalOutput()).toBe("blocked:second|done:pending|prompt:next|working:next|");
       } finally {
         clock.mockRestore();
       }
@@ -127,8 +129,9 @@ describe.runIf(process.platform === "linux")("Codex asynchronous action ordering
       await fixture.write("PreToolUse", "late", "stale|");
       await fixture.write("PostToolUse", "late", "stale-clear|");
       await fixture.write("PermissionRequest", "", "stale-block|");
+      await fixture.write("UserPromptSubmit", "", "prompt:next|", "next-turn", "");
       await fixture.write("PreToolUse", "next", "working:next|", "next-turn");
-      expect(await fixture.terminalOutput()).toBe("blocked|idle:matching|working:next|");
+      expect(await fixture.terminalOutput()).toBe("blocked|idle:matching|prompt:next|working:next|");
     });
   });
 
@@ -140,6 +143,14 @@ describe.runIf(process.platform === "linux")("Codex asynchronous action ordering
       await fixture.write("PostToolUse", "old", "stale-clear|");
       await fixture.write("PreToolUse", "new", "working:next|", "next-turn");
       expect(await fixture.terminalOutput()).toBe("blocked|prompt:next|working:next|");
+    });
+  });
+
+  it("does not use an opaque tool event to reopen a finished session turn", async () => {
+    await withWriter(async fixture => {
+      await fixture.write("Stop", "", "done|");
+      await fixture.write("PreToolUse", "unknown", "unproven|", "different-opaque-turn");
+      expect(await fixture.terminalOutput()).toBe("done|");
     });
   });
 
