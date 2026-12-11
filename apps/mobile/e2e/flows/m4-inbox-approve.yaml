@@ -1,0 +1,15 @@
+# Studio v2 M4 (spec 2794): approve from the Inbox against a gateway with the
+# WS-4 agents inbox and the fake harness holding one approval.
+appId: com.matrixos.mobile
+---
+- launchApp
+- tapOn: "Inbox"
+- assertVisible:
+    id: "inbox-list"
+- tapOn: "Review"
+- assertVisible:
+    id: "approval-card"
+- tapOn:
+    id: "approval-approve"
+- assertVisible:
+    id: "inbox-item-applied"

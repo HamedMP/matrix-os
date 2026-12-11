@@ -22,6 +22,8 @@ describe("Studio launch cache (MB-S5)", () => {
       renameTerminal: async () => undefined,
       createTerminal: async () => "w:2",
       terminalConnector: () => ({ connect: async () => null }),
+    inboxList: async () => ({ items: [], nextCursor: null }),
+    decideApproval: async () => ({ outcome: "applied" as const }),
       now: () => 1_000,
     });
     const computers = await client.computers.list();

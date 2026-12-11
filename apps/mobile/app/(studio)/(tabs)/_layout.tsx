@@ -3,16 +3,17 @@ import { useUnistyles } from "react-native-unistyles";
 
 import { MTabBar } from "@/components/m/TabBar";
 import { STUDIO_TABS } from "@/components/m/tabs";
-import { useStudioComputers } from "@/lib/studio/use-studio-computers";
+import { useInboxContext } from "@/lib/inbox/inbox-context";
+import { needsYouCount } from "@/lib/inbox/model";
 import { useReduceMotion } from "@/lib/use-reduce-motion";
 
 function StudioTabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
-  const { totals } = useStudioComputers();
+  const { inbox } = useInboxContext();
   const focused = state.routes[state.index];
   return (
     <MTabBar
       activeRoute={focused?.name ?? "studio"}
-      inboxBadgeCount={totals.needsYou}
+      inboxBadgeCount={needsYouCount(inbox.merged)}
       onTabPress={(name) => {
         const route = state.routes.find((candidate) => candidate.name === name);
         if (!route) return;

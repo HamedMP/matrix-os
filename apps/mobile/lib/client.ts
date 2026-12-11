@@ -7,8 +7,17 @@ import { createContext, createElement, useContext, useEffect, useState, type Rea
 import type { MatrixComputerList } from "@matrix-os/contracts";
 
 import { GatewayClient } from "@/lib/gateway-client";
+import {
+  ApprovalDecisionRequestSchema,
+  ApprovalDecisionResultSchema,
+  InboxListResponseSchema,
+  type ApprovalDecisionRequest,
+  type ApprovalDecisionResult,
+  type InboxListResponse,
+} from "@/lib/inbox/contract";
+import { MAX_INBOX_ITEMS_PER_COMPUTER } from "@/lib/inbox/model";
 import { fetchComputers } from "@/lib/requests/computers";
-import { AuthenticatedRequestError } from "@/lib/requests/http";
+import { AuthenticatedRequestError, buildGatewayRequestUrl, fetchAuthenticatedResponse } from "@/lib/requests/http";
 import {
   MobileTerminalClient,
   type MobileTerminalConnectOptions,
@@ -50,10 +59,26 @@ export interface MobileClientDeps {
   renameTerminal: (baseUrl: string, token: () => Promise<string | null>, ref: { workspaceId: string; tabId: string; revision: number }, name: string) => Promise<void>;
   createTerminal: (baseUrl: string, token: () => Promise<string | null>, name: string) => Promise<string>;
   terminalConnector: (baseUrl: string, token: () => Promise<string | null>) => TerminalConnector;
+  /** `run` schedules each HTTP read on the client's shared limit (SUMMARY_MAX_IN_FLIGHT). */
+  inboxList: (baseUrl: string, token: () => Promise<string | null>, cursor: string | null, run: RequestRunner) => Promise<InboxListResponse>;
+  decideApproval: (baseUrl: string, token: () => Promise<string | null>, approvalId: string, request: ApprovalDecisionRequest) => Promise<ApprovalDecisionResult>;
   now: () => number;
 }
 
+/** The computer runs a Matrix without this API yet (older host bundle). */
+export class FeatureUnsupportedError extends Error {
+  constructor() {
+    super("Not available on this computer yet.");
+    this.name = "FeatureUnsupportedError";
+  }
+}
+
 export interface ComputerClient {
+  // swarm-stub: agents.inbox.list and agents.approvals.decide from WS-4 (spec 2782 INB-1, APR-2/3)
+  agents: {
+    inbox: { list(): Promise<InboxListResponse> };
+    approvals: { decide(approvalId: string, request: ApprovalDecisionRequest): Promise<ApprovalDecisionResult> };
+  };
   studio: { computerSummary(): Promise<ComputerSummary> };
   sessions: {
     /** Revision-checked rename of a terminal tab. */
@@ -74,6 +99,9 @@ export interface MobileMatrixClient {
 }
 
 const COMPUTER_UNAVAILABLE = "Computer unavailable.";
+const UNSUPPORTED = Symbol("unsupported");
+const INBOX_UNAVAILABLE = "Inbox unavailable. Try again.";
+const DECISION_UNAVAILABLE = "Couldn't send your answer. Try again.";
 
 /** The computer said a definite "no" to a session edit (stale revision, gone, invalid): retrying cannot help. */
 export class SessionRefusedError extends Error {
@@ -87,8 +115,11 @@ export function isPermanentRefusal(error: unknown): boolean {
   return error instanceof AuthenticatedRequestError && error.status !== undefined && [400, 404, 409, 410, 422].includes(error.status);
 }
 
+/** Runs one HTTP read on the client's shared request limit. */
+export type RequestRunner = <T>(task: () => Promise<T>) => Promise<T>;
+
 /** A counting semaphore: at most `limit` tasks run at once. */
-function createLimiter(limit: number) {
+function createLimiter(limit: number): RequestRunner {
   let active = 0;
   const queue: (() => void)[] = [];
   return async function run<T>(task: () => Promise<T>): Promise<T> {
@@ -114,6 +145,10 @@ function toSession(computerId: string, terminal: TerminalSession): StudioSession
     status: sessionStatusFromTerminal(terminal),
     revision: terminal.revision,
   };
+}
+
+function connectorKey(computer: Pick<StudioComputer, "id" | "baseUrl">): string {
+  return `${computer.id}@${computer.baseUrl}`;
 }
 
 export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixClient {
@@ -170,13 +205,42 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
         next.set(computer.id, { computer, token: deps.getToken });
       }
     }
-    for (const id of connectors.keys()) if (!next.has(id)) connectors.delete(id);
+    // Connectors are keyed by computer and address: a new self-hosted gateway (also self:primary) never reuses the old one.
+    const live = new Set([...next.values()].map((entry) => connectorKey(entry.computer)));
+    for (const key of connectors.keys()) if (!live.has(key)) connectors.delete(key);
     known = next;
     return [...next.values()].map((entry) => entry.computer);
   }
 
   function computer(computerId: string): ComputerClient {
+    const entryOf = async () => {
+      const entry = await knownEntry(computerId);
+      if (!entry) throw new Error(COMPUTER_UNAVAILABLE);
+      return entry;
+    };
     return {
+      agents: {
+        inbox: {
+          // Follows the cursor up to the memory cap; a non-null nextCursor means the list was cut there.
+          // Each HTTP read takes its own slot (`limit` is handed in), so no slot is held around nested reads.
+          list: async () => {
+            const entry = await entryOf();
+            let page = await deps.inboxList(entry.computer.baseUrl, entry.token, null, limit);
+            const items = [...page.items];
+            while (page.nextCursor !== null && items.length < MAX_INBOX_ITEMS_PER_COMPUTER) {
+              page = await deps.inboxList(entry.computer.baseUrl, entry.token, page.nextCursor, limit);
+              items.push(...page.items);
+            }
+            return { items: items.slice(0, MAX_INBOX_ITEMS_PER_COMPUTER), nextCursor: page.nextCursor };
+          },
+        },
+        approvals: {
+          decide: async (approvalId, request) => {
+            const entry = await entryOf();
+            return deps.decideApproval(entry.computer.baseUrl, entry.token, approvalId, ApprovalDecisionRequestSchema.parse(request));
+          },
+        },
+      },
       studio: {
         computerSummary: () => limit(async () => {
           const entry = await knownEntry(computerId);
@@ -216,10 +280,11 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
         connect: async (options) => {
           const entry = await knownEntry(computerId);
           if (!entry) throw new Error(COMPUTER_UNAVAILABLE);
-          let connector = connectors.get(computerId);
+          const key = connectorKey(entry.computer);
+          let connector = connectors.get(key);
           if (!connector) {
             connector = deps.terminalConnector(entry.computer.baseUrl, entry.token);
-            connectors.set(computerId, connector);
+            connectors.set(key, connector);
           }
           return connector.connect(options);
         },
@@ -246,6 +311,46 @@ export function defaultMobileClientDeps(getToken: () => Promise<string | null>, 
     renameTerminal: (baseUrl, token, ref, name) => renameTerminalSession(token, baseUrl, ref, name),
     createTerminal: (baseUrl, token, name) => createTerminalSession(token, baseUrl, name),
     terminalConnector: (baseUrl, token) => new MobileTerminalClient(new GatewayClient(baseUrl, token)),
+    inboxList: async (baseUrl, token, cursor, run) => {
+      // The request helper wraps errors thrown while reading, so "unsupported" travels as a value.
+      const result = await run(() => fetchAuthenticatedResponse(
+        { url: buildGatewayRequestUrl(baseUrl, "/api/agents/inbox", cursor ? { limit: "100", cursor } : { limit: "100" }), token, errorMessage: INBOX_UNAVAILABLE, timeoutMs: 10_000, expectedStatuses: [404] },
+        async (response) => (response.status === 404 ? UNSUPPORTED : InboxListResponseSchema.parse(await response.json())),
+      ));
+      if (result === UNSUPPORTED) throw new FeatureUnsupportedError();
+      return result;
+    },
+    decideApproval: async (baseUrl, token, approvalId, request) => {
+      const result = await fetchAuthenticatedResponse(
+      {
+        url: buildGatewayRequestUrl(baseUrl, `/api/agents/approvals/${encodeURIComponent(approvalId)}/decision`),
+        token,
+        errorMessage: DECISION_UNAVAILABLE,
+        timeoutMs: 10_000,
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request),
+        expectedStatuses: [404, 409],
+      },
+      async (response): Promise<ApprovalDecisionResult | typeof UNSUPPORTED> => {
+        if (response.status === 404) return UNSUPPORTED;
+        if (response.status === 409) {
+          // A stale_approval reply carries the outcome that won, when the gateway knows it.
+          let body: unknown = null;
+          try {
+            body = await response.json();
+          } catch (error: unknown) {
+            console.warn("[mobile-client] stale decision body unreadable", error instanceof Error ? error.name : typeof error);
+          }
+          const parsed = ApprovalDecisionResultSchema.safeParse(body);
+          return parsed.success ? parsed.data : { outcome: "stale" as const };
+        }
+        return ApprovalDecisionResultSchema.parse(await response.json());
+      },
+      );
+      if (result === UNSUPPORTED) throw new FeatureUnsupportedError();
+      return result;
+    },
     now: Date.now,
   };
 }

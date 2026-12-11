@@ -1,12 +1,7 @@
-import { ComingSoonTab } from "@/components/studio/ComingSoonTab";
+import { InboxScreen } from "@/components/inbox/InboxScreen";
+import { useInboxContext } from "@/lib/inbox/inbox-context";
 
 export default function InboxTab() {
-  return (
-    <ComingSoonTab
-      title="Inbox"
-      description="Approvals, questions and failed runs from every computer will collect here. Until then, agents waiting on you are in Agents."
-      fallbackLabel="Open Agents"
-      fallbackHref="/agents"
-    />
-  );
+  const { inbox, computerCount, viewOf } = useInboxContext();
+  return <InboxScreen inbox={inbox} computerCount={computerCount} viewOf={viewOf} />;
 }
