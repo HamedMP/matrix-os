@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { PushApprovalPayloadSchema } from "@matrix-os/contracts/mobile";
 import {
   CanonicalChatIdSchema, NotificationDismissDataSchema, NotificationRuntimeIdentitySchema, ThreadIdSchema,
 } from "@matrix-os/contracts";
@@ -13,6 +14,8 @@ const NotificationAlertDataSchema = NotificationRuntimeIdentitySchema.extend({
   v: z.literal(1),
   notificationId: z.uuid(),
   target: NotificationTargetSchema,
+  /** Approval action block for actions_v1 devices (spec 2794); read by lib/notifications/mobile-actions.ts. */
+  mobileAction: PushApprovalPayloadSchema.optional(),
 });
 
 export function parseNotificationAlert(data: unknown) {

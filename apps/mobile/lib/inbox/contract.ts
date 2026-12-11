@@ -60,8 +60,17 @@ export const ApprovalDecisionResultSchema = z.object({
   decidedAt: z.number().int().optional(),
   /** A retry with the same clientRequestId got the stored result; nothing applied again. */
   replayed: z.boolean().optional(),
+  /** Names the applied decision for Undo (`agents.approvals.revoke`, D16). */
+  decisionId: z.string().min(1).max(128).optional(),
   /** The decision that won, when another surface answered first. */
   decision: z.enum(APPROVAL_OPTIONS).optional(),
   decidedVia: z.string().max(40).optional(),
 });
 export type ApprovalDecisionResult = z.infer<typeof ApprovalDecisionResultSchema>;
+
+// swarm-stub: agents.approvals.revoke from WS-4 (coordinator D16). Undo until the agent resumes.
+export const ApprovalRevokeRequestSchema = z.object({ decisionId: z.string().min(1).max(128) }).strict();
+export type ApprovalRevokeRequest = z.infer<typeof ApprovalRevokeRequestSchema>;
+/** `conflict`: the agent already acted on it, so it cannot be undone ("Already applied"). */
+export const ApprovalRevokeResultSchema = z.object({ outcome: z.enum(["revoked", "conflict"]) });
+export type ApprovalRevokeResult = z.infer<typeof ApprovalRevokeResultSchema>;

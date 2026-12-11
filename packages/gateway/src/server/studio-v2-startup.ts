@@ -125,6 +125,7 @@ export interface StudioV2Module {
  */
 export const STUDIO_V2_MODULES: readonly StudioV2Module[] = [
   // ws<N>: { id: "ws<N>-<area>", start: start<Area>Studio },
+  { id: "ws17-mobile", start: (ctx) => import("../mobile/studio.js").then((m) => m.startMobileStudio(ctx)) },
 ];
 
 export interface StudioV2Started {
