@@ -64,6 +64,21 @@ describe("canonical shell Chat client", () => {
     expect(fetchFn).toHaveBeenCalledOnce();
   });
 
+  it("searches the selected computer with the project and its own continuation cursor", async () => {
+    const fetchFn = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ items: [record], nextCursor: "chatcur_next" }))
+      .mockResolvedValueOnce(Response.json({ items: [] }));
+    const client = createCanonicalShellChatClient({ binding: bind(fetchFn, new AbortController().signal) });
+    const first = await client.search("  reconnect  ", { projectId: "project_checkout_a" });
+    await client.search("reconnect", { projectId: "project_checkout_a", cursor: first.nextCursor });
+
+    const [initial, continued] = fetchFn.mock.calls.map(([url]) => new URL(String(url)));
+    expect(initial?.pathname).toBe("/vm/owner-shell/~runtime/owned-02c10001/api/chats/search");
+    expect(initial?.searchParams.get("query")).toBe("reconnect");
+    expect(initial?.searchParams.get("projectId")).toBe("project_checkout_a");
+    expect(continued?.searchParams.get("projectId")).toBe("project_checkout_a");
+    expect(continued?.searchParams.get("cursor")).toBe("chatcur_next");
+  });
+
   it("negotiates Schedule origin metadata without changing the legacy URL or retrying errors", async () => {
     const fetchFn = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ items: [], pending: [], nextCursor: null }))
       .mockResolvedValueOnce(Response.json({ code: "invalid_request" }, { status: 400 }));

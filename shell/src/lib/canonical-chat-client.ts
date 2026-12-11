@@ -76,7 +76,7 @@ export interface CanonicalShellChatClient {
   navigation?():Promise<CanonicalChatNavigationResponse>;
   navigationPage(input: CanonicalChatNavigationPageQuery): Promise<CanonicalChatNavigationPageResponse>;
   list(input?: { unreadOnly?: boolean; cursor?: string; projectId?: string; lifecycle?: "active" | "archived"; limit?: number }): Promise<CanonicalChatListResponse>;
-  search(query: string, input?: { lifecycle?: "active" | "archived"; limit?: number; cursor?: string }): Promise<CanonicalChatListResponse>;
+  search(query: string, input?: { projectId?: string | null; lifecycle?: "active" | "archived"; limit?: number; cursor?: string }): Promise<CanonicalChatListResponse>;
   openEventStream(input: { cursor?: number; signal: AbortSignal }): Promise<Response>;
   create(input: CanonicalCreateChatRequest): Promise<CanonicalChatRecord>;
   /** The newest page, or the older page `cursor` names. */
@@ -306,6 +306,9 @@ export function createCanonicalShellChatClient(options: {
     async search(query, input = {}) {
       const normalized = z.string().trim().min(1).max(200).parse(query);
       const params = new URLSearchParams({ query: normalized, limit: String(input.limit ?? 50), lifecycle: input.lifecycle ?? "active" });
+      const projectId = CanonicalCreateChatRequestSchema.shape.projectId.nullable().parse(input.projectId);
+      if (projectId === null) params.set("scope", "global");
+      else if (projectId !== undefined) params.set("projectId", projectId);
       if (input.cursor) params.set("cursor", CanonicalChatApiCursorSchema.parse(input.cursor));
       return CanonicalChatListResponseSchema.parse(await request(`/api/chats/search?${params}`));
     },
