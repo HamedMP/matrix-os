@@ -2,7 +2,7 @@ import { z } from "zod/v4";
 import { ChatDefaultsWriteTargetSchema, ProjectIdSchema, type ChatDefaultsWriteTarget } from "@matrix-os/contracts";
 import {
   StudioComputerIdSchema, StudioCreateFolderRequestSchema, StudioFolderBrowserErrorCodeSchema, StudioFolderPathSchema,
-  StudioListFoldersRequestSchema, parseStudioCreateFolderResult, parseStudioListFoldersResult, studioComputerKind,
+  StudioListFoldersRequestSchema, parseStudioCreateFolderResult, parseStudioListFoldersResult,
   type StudioCreateFolderRequest, type StudioCreateFolderResult, type StudioFolderBrowserErrorCode, type StudioFolderListPort,
   type StudioListFoldersRequest, type StudioListFoldersResult,
 } from "@matrix-os/contracts/studio";
@@ -78,7 +78,9 @@ export function createGatewayFolderBrowser(options: {
   timeoutMs?: number;
 }): GatewayFolderBrowser {
   const { computerId, ...identity } = options.target;
-  const admitted = studioComputerKind(computerId) === "matrix" && ChatDefaultsWriteTargetSchema.safeParse(identity).success;
+  const admitted = computerId === `computer:${identity.runtimeSlot}`
+    && StudioComputerIdSchema.safeParse(computerId).success
+    && ChatDefaultsWriteTargetSchema.safeParse(identity).success;
   const current = (desired: string) => admitted && desired === computerId && options.isCurrent();
 
   async function send(path: string, body: unknown, signal: AbortSignal) {
