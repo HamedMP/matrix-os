@@ -2,8 +2,9 @@ import { terminalDisplayName } from "@matrix-os/ui/studio/model";
 // Herdr panes in a Studio terminal tab (spec 2706 "Panes", Figma 3b.1): ⌘D / ⌘⇧D split the focused
 // terminal with a new one on the same computer, laid out as client-side panes (Matrix splits are views, not
 // Zellij panes). Closing a pane hides it; its terminal keeps running and stays in the sidebar.
-import { useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@matrix-os/ui";
+import { ComputerBindingContext } from "@matrix-os/ui/computers";
 import { Folder, Search } from "lucide-react";
 import { HerdrAgentMark } from "@matrix-os/ui/terminal/herdr-agent-mark";
 import { SpaceChip, TerminalPaneTree, type PaneButton } from "@matrix-os/ui/terminal-pane-layout";
@@ -14,7 +15,7 @@ import {
 } from "@matrix-os/ui/terminal-pane-tree";
 import { terminalDefaultBindings, terminalKeyboardPlatform, type TerminalPaneAction } from "@matrix-os/contracts";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
-import { ContextMenu, formatShortcut, IconButton, isMacPlatform, openSettings, presencePaneAction, STUDIO_SPLIT_FOCUSED_PANE, StudioPaneChildren, StudioPaneStatus, StudioPaneTitle, studioPaneThemeChoices, studioPaneXtermTheme, terminalPaneMenuSections } from "@matrix-os/ui/studio";
+import { ContextMenu, formatShortcut, IconButton, isMacPlatform, openSettings, presencePaneAction, registerStudioCommand, studioKeyboardDefinition, STUDIO_SPLIT_FOCUSED_PANE, StudioPaneChildren, StudioPaneStatus, StudioPaneTitle, studioPaneThemeChoices, studioPaneXtermTheme, terminalPaneMenuSections } from "@matrix-os/ui/studio";
 import { EndTerminalConfirm } from "./EndTerminalDialog";
 import { StudioPaneActionsContext, StudioPaneDescribeContext } from "./studio-pane-context";
 import { useDesktopFlagLookup } from "./use-desktop-studio-flags";
@@ -24,8 +25,9 @@ import { createPaneAttachManager } from "../terminal/terminal-runtime";
 import type { AttachManager } from "../terminal/attach-manager";
 import { createComputerTab } from "../terminal-window/computer-terminals";
 import { localSessionName } from "../terminal-window/use-local-terminals";
-import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../../shared/local-terminals";
+import { LOCAL_TERMINAL_ADDRESS_PATTERN, LOCAL_TERMINAL_SESSION_PREFIX } from "../../../../shared/local-terminals";
 import { invoke } from "../../lib/operator";
+import { useConnection } from "../../stores/connection";
 import {
   adoptStudioSession, captureRuntimeGeneration, createStudioSession, findStudioSession, isCurrentRuntimeGeneration, studioApi,
   studioTerminalNames, useStudioPaneThemeInputs, useStudioPaneTrees,
@@ -229,6 +231,53 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
     window.addEventListener(STUDIO_SPLIT_FOCUSED_PANE, handleSplitRequest);
     return () => window.removeEventListener(STUDIO_SPLIT_FOCUSED_PANE, handleSplitRequest);
   }, [active, tabId]);
+
+  const binding = useContext(ComputerBindingContext);
+  const describeRef = useRef(describe);
+  useLayoutEffect(() => { describeRef.current = describe; }, [describe]);
+  useEffect(() => {
+    if (!active || !acceptsFocus) return;
+    const split = studioKeyboardDefinition("terminal.split-right");
+    const focus = studioKeyboardDefinition("terminal.focus");
+    if (!split || !focus) return;
+    let registered = true;
+
+    function commandTerminal(): string | null {
+      if (!registered) return null;
+      const current = latest();
+      const terminal = leaves(current.root).find(({ id }) => id === current.focus)?.terminal;
+      if (!terminal) return null;
+      if (terminal.startsWith(LOCAL_TERMINAL_SESSION_PREFIX)) {
+        const address = terminal.slice(LOCAL_TERMINAL_SESSION_PREFIX.length);
+        const facts = describeRef.current?.(terminal);
+        return LOCAL_TERMINAL_ADDRESS_PATTERN.test(address) && facts?.computer?.connection === "connected"
+          && facts.status !== undefined ? terminal : null;
+      }
+      const target = binding?.current();
+      const { api, runtimeSlot } = useConnection.getState();
+      if (!api || target?.status !== "bound" || target.binding.kind !== "hosted"
+        || target.binding.signal.aborted || target.binding.target.runtimeSlot !== runtimeSlot) return null;
+      const session = findStudioSession(terminal);
+      return session?.status === "active" && session.incarnation ? terminal : null;
+    }
+
+    const canRun = () => commandTerminal() !== null;
+    const unregisterSplit = registerStudioCommand({
+      id: split.id, title: split.title, group: split.group, canRun,
+      run() {
+        const terminal = commandTerminal();
+        if (terminal) onPaneAction(terminal, { type: "split", direction: "right" });
+      },
+    });
+    const unregisterFocus = registerStudioCommand({
+      id: focus.id, title: focus.title, group: focus.group, canRun,
+      run(direction) {
+        const terminal = commandTerminal();
+        if (terminal && typeof direction === "string") onPaneAction(terminal, { type: "focus", direction });
+      },
+    });
+    return () => { registered = false; unregisterFocus(); unregisterSplit(); };
+  }, [active, acceptsFocus, latest, onPaneAction, binding]);
 
   // The host and the header can request find independently. Each request reaches only its intended terminal.
   const [finds, setFinds] = useState(() => ({ seen: findRequest, sequence: findRequest, byTerminal: { [sessionName]: findRequest } }));

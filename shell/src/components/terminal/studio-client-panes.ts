@@ -3,12 +3,14 @@
 import { useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { toast } from "sonner";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
+import { ComputerBindingContext } from "@matrix-os/ui/computers";
 import type { PaneTab } from "@matrix-os/ui/terminal-pane-tree";
-import { STUDIO_SPLIT_FOCUSED_PANE } from "@matrix-os/ui/studio";
+import { registerStudioCommand, studioKeyboardDefinition, STUDIO_SPLIT_FOCUSED_PANE } from "@matrix-os/ui/studio";
 import { WEB_TERMINAL_ENDED } from "../studio/use-web-terminal-close";
 import { useWebEndTerminalRequest } from "../studio/web-end-terminal";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { getGatewayUrl } from "@/lib/gateway";
+import { useWebTerminalBinding } from "@/lib/web-terminal-binding";
 import { getAllPaneIds, type PaneNode } from "@/stores/terminal-store";
 import { isHerdrRefKey } from "./herdr-shell-session";
 import { paneRects } from "./pane-grid-layout";
@@ -137,7 +139,11 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
     const remaining = tabs.filter((tab) => tab.id !== tabId);
     if (remaining.length === 0 && current.launchTargetId) {
       const windows = useWindowManager.getState();
-      if (windows.windows.find((win) => win.id === current.launchTargetId)?.terminalPersistence === "ephemeral") current.tabsRef.current = [];
+      if (windows.windows.find((win) => win.id === current.launchTargetId)?.terminalPersistence === "ephemeral") {
+        // A focus change can render before unmount. Keep the tree and its cleanup ref in sync.
+        current.tabsRef.current = [];
+        current.setTabs([]);
+      }
       windows.closeWindow(current.launchTargetId);
       return;
     }
@@ -280,6 +286,55 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
       if (store.pending?.windowId === windowId) store.clear();
     };
   }, [inStudio, windowId, run]);
+
+  const bindingSource = useContext(ComputerBindingContext);
+  const binding = useWebTerminalBinding();
+  const surfaceFocused = useWindowManager((state) => Boolean(windowId && state.focusedWindowId === windowId));
+  useEffect(() => {
+    if (!inStudio || !windowId || !surfaceFocused || !binding) return;
+    const split = studioKeyboardDefinition("terminal.split-right");
+    const focus = studioKeyboardDefinition("terminal.focus");
+    if (!split || !focus) return;
+    let registered = true;
+
+    function commandPane(): Leaf | null {
+      const current = latest.current;
+      const chrome = latestChrome.current;
+      const { windows, focusedWindowId } = useWindowManager.getState();
+      const target = bindingSource?.current();
+      if (!registered || target?.status !== "bound" || target.binding !== binding || binding.signal.aborted
+        || binding.documentGatewayUrl !== getGatewayUrl() || current.launchTargetId !== windowId || focusedWindowId !== windowId
+        || !chrome || chrome.windowId !== windowId || chrome.computer.connection !== "connected"
+        || chrome.terminalBindingGeneration !== binding.generation) return null;
+      const surface = windows.find((entry) => entry.id === windowId);
+      if (!surface || surface.minimized || surface.sharedTerminalScopeId) return null;
+      const tab = current.tabsRef.current.find(({ id }) => id === current.activeTabId);
+      if (!tab) return null;
+      const pane = tab.paneTree.type === "pane" ? tab.paneTree
+        : current.focusedPaneId ? findLeaf(tab.paneTree, current.focusedPaneId) : null;
+      const ref = pane?.sessionId;
+      if (!ref || (!parseTerminalRefKey(ref) && !isHerdrRefKey(ref))) return null;
+      const presence = chrome.presenceOf?.(ref);
+      return presence && presence.status !== "offline" && presence.status !== "failed" ? pane : null;
+    }
+
+    const canRun = () => commandPane() !== null;
+    const unregisterSplit = registerStudioCommand({
+      id: split.id, title: split.title, group: split.group, canRun,
+      run() {
+        const pane = commandPane();
+        if (pane) run(pane.id, { type: "split", direction: "right" });
+      },
+    });
+    const unregisterFocus = registerStudioCommand({
+      id: focus.id, title: focus.title, group: focus.group, canRun,
+      run(direction) {
+        const pane = commandPane();
+        if (pane && typeof direction === "string") run(pane.id, { type: "focus", direction });
+      },
+    });
+    return () => { registered = false; unregisterFocus(); unregisterSplit(); };
+  }, [inStudio, windowId, surfaceFocused, run, binding, bindingSource]);
 
   // L10.2 "Open to the side": the terminal joins the active tab beside the focused pane (or is focused if it is there).
   useEffect(() => {
