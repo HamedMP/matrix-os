@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { cp, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -8,10 +8,29 @@ import { createLocalCheckoutBinding } from "../../desktop/src/main/project-check
 import { createNativeProjectCheckoutPort } from "../../desktop/src/main/project-checkouts/port";
 import { createNativeProjectCheckoutStore } from "../../desktop/src/main/project-checkouts/store";
 
+const interrupted = vi.hoisted(() => ({ path: null as string | null, reached: false }));
+vi.mock("node:fs/promises", async (load) => {
+  const actual = await load<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    async rename(from: Parameters<typeof actual.rename>[0], to: Parameters<typeof actual.rename>[1]) {
+      if (interrupted.path && to === interrupted.path) {
+        interrupted.reached = true;
+        throw new Error("fixture process ended before checkout publication");
+      }
+      return actual.rename(from, to);
+    },
+    async rmdir(path: Parameters<typeof actual.rmdir>[0]) {
+      if (interrupted.path && path === interrupted.path) throw new Error("fixture bypasses stopped process cleanup");
+      return actual.rmdir(path);
+    },
+  };
+});
+
 const exec = promisify(execFile);
 const roots: string[] = [];
 
-async function fixture() {
+async function fixture(retiredExecutor?: string) {
   const root = await mkdtemp(join(tmpdir(), "studio-local-project-clone-"));
   roots.push(root);
   const home = join(root, "home");
@@ -33,18 +52,20 @@ async function fixture() {
   });
   const target = createLocalCheckoutBinding({ home, profileId, transfer });
   const openStore = () => createNativeProjectCheckoutStore({ directory: join(root, "settings"), profileId });
-  const makePort = (store = openStore()) => createNativeProjectCheckoutPort({
+  const makePort = (store = openStore(), binding = target) => createNativeProjectCheckoutPort({
     store,
-    bind: async (computerId) => computerId === "local" ? target : null,
+    bind: async (computerId) => computerId === "local" ? binding : null,
     inventory: async () => [{ computerId: "local", status: "ready" }],
   });
   const store = openStore();
-  const port = makePort(store);
+  const port = makePort(store, retiredExecutor && target.clone ? { ...target, clone: { ...target.clone, executorId: retiredExecutor } } : target);
   const opened = await port.resolveProjectCheckout({ computerId: "local", path: source });
   return { port, opened, transfer, parentFolder, store, makePort, target };
 }
 
 afterEach(async () => {
+  interrupted.path = null;
+  interrupted.reached = false;
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
@@ -131,5 +152,24 @@ describe("This computer Clone here", () => {
     expect((await port.readProject(opened.projectId)).checkouts).toHaveLength(1);
     await expect(lstat(path)).rejects.toMatchObject({ code: "ENOENT" });
     expect(transfer).not.toHaveBeenCalled();
+  });
+
+  it("settles a restarted clone after the actual reservation without deleting the unproven directory", async () => {
+    const { port, opened, transfer, parentFolder, store, makePort, target } = await fixture("stopped-after-reservation");
+    const attempt = { projectId: opened.projectId, computerId: "local", clientRequestId: "req_lost_rename" };
+    const input = { ...attempt, parentFolder, name: "source" };
+    const path = join(parentFolder, input.name);
+    interrupted.path = path;
+    expect(await port.cloneHere(input)).toMatchObject({ status: "pending" });
+    await vi.waitFor(() => expect(interrupted.reached).toBe(true));
+    expect(await readdir(path)).toEqual([]);
+    expect(await store.readClone(attempt, target)).toEqual({ ...attempt, status: "pending" });
+
+    const restarted = makePort();
+    expect(await restarted.getCloneHere(attempt)).toEqual({ ...attempt, status: "failed", code: "folder_conflict" });
+    expect(await restarted.cloneHere(input)).toMatchObject({ status: "failed", code: "folder_conflict" });
+    expect(await readdir(path)).toEqual([]);
+    expect((await restarted.readProject(opened.projectId)).checkouts).toHaveLength(1);
+    expect(transfer).toHaveBeenCalledTimes(1);
   });
 });

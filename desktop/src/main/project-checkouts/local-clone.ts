@@ -227,30 +227,35 @@ export function createLocalClonePort(
 
     async recover({ attempt, path, recipeKey, executorId: reservedBy }, signal) {
       signal.throwIfAborted();
+      let occupiedWithoutProof: { code: "folder_conflict" } | null = null;
       try {
-        // The target stays absent throughout transfer. A prior main process cannot finish its rename.
-        if (reservedBy && reservedBy !== executorId && await homeDirectory(home, dirname(path)) === dirname(path)
-          && await pathMissing(path)) return "not_published";
-        if (await homeDirectory(home, path) !== path || !await directoryIdentity(join(path, ".git"))) return null;
+        // A prior main process cannot finish its rename. A directory without proof stays untouched.
+        if (reservedBy && reservedBy !== executorId && await homeDirectory(home, dirname(path)) === dirname(path)) {
+          if (await pathMissing(path)) return { code: "clone_failed" };
+          occupiedWithoutProof = { code: "folder_conflict" };
+        }
+        if (await homeDirectory(home, path) !== path || !await directoryIdentity(join(path, ".git"))) return occupiedWithoutProof;
         const file = await open(join(path, ".git", ACKNOWLEDGMENT), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
         let contents: string;
         try {
           const info = await file.stat();
-          if (!info.isFile() || info.size > 8192) return null;
+          if (!info.isFile() || info.size > 8192) return occupiedWithoutProof;
           const data = Buffer.alloc(info.size + 1);
           const { bytesRead } = await file.read(data, 0, data.length, 0);
-          if (bytesRead !== info.size) return null;
+          if (bytesRead !== info.size) return occupiedWithoutProof;
           contents = data.toString("utf8", 0, bytesRead);
         } finally {
           await file.close();
         }
         const acknowledgment = Acknowledgment.safeParse(JSON.parse(contents));
-        if (!acknowledgment.success) return null;
+        if (!acknowledgment.success) return occupiedWithoutProof;
         const saved = acknowledgment.data;
         if (saved.profileId !== profileId || saved.path !== path || saved.recipeKey !== recipeKey
           || saved.attempt.projectId !== attempt.projectId || saved.attempt.computerId !== attempt.computerId
-          || saved.attempt.clientRequestId !== attempt.clientRequestId) return null;
-        if (!await hasIdentity(path, saved.directoryIdentity) || !await hasIdentity(join(path, ".git"), saved.gitDirectoryIdentity)) return null;
+          || saved.attempt.clientRequestId !== attempt.clientRequestId) return occupiedWithoutProof;
+        if (!await hasIdentity(path, saved.directoryIdentity) || !await hasIdentity(join(path, ".git"), saved.gitDirectoryIdentity)) {
+          return occupiedWithoutProof;
+        }
         signal.throwIfAborted();
         return {
           ...attempt, authorityId: profileId, bindingId: profileId, path,
@@ -260,7 +265,7 @@ export function createLocalClonePort(
         signal.throwIfAborted();
         if ((error instanceof NativeProjectCloneError && error.code === "invalid_destination")
           || error instanceof SyntaxError
-          || ["ENOENT", "ENOTDIR", "ELOOP"].includes((error as NodeJS.ErrnoException).code ?? "")) return null;
+          || ["ENOENT", "ENOTDIR", "ELOOP"].includes((error as NodeJS.ErrnoException).code ?? "")) return occupiedWithoutProof;
         throw error;
       }
     },

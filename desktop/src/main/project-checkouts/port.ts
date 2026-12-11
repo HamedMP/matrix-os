@@ -57,7 +57,7 @@ export interface NativeCheckoutBinding {
     run(input: { attempt: StudioCloneAttempt; path: string; recipeKey: string }, signal: AbortSignal): Promise<CloneAck>;
     recover?(input: {
       attempt: StudioCloneAttempt; path: string; recipeKey: string; executorId?: string;
-    }, signal: AbortSignal): Promise<CloneAck | "not_published" | null>;
+    }, signal: AbortSignal): Promise<CloneAck | { code: "clone_failed" | "folder_conflict" } | null>;
   };
 }
 
@@ -265,9 +265,9 @@ export function createNativeProjectCheckoutPort(options: {
           await revalidate(target, scope);
           const { executorId, ...destination } = verified;
           const recovered = await target.clone.recover({ attempt, path: destination.path, recipeKey: destination.recipeKey, executorId }, scope);
-          if (recovered === "not_published") {
+          if (recovered && "code" in recovered) {
             await revalidate(target, scope);
-            return store.failClone(attempt, destination, "clone_failed");
+            return store.failClone(attempt, destination, recovered.code);
           }
           if (recovered) return commitClone(target, attempt, destination, recovered, scope);
         }
