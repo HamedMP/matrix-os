@@ -1839,6 +1839,7 @@ describe("Electron Studio root", () => {
       const scopes = sidebarScopes();
       const hosted = scopes.getByRole("button", { name: "Expand This computer" });
       fireEvent.click(hosted);
+      fireEvent.click(scopes.getByRole("button", { name: "Expand Unsorted", exact: true }));
       const currentShell = () => scopes.getByRole("button", { name: "current", exact: true });
       expect(currentShell()).toHaveAttribute("title", name);
       act(() => useTerminalAgentEvents.setState({ runtimeSlot: "owned-7" }));
