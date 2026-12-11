@@ -83,6 +83,7 @@ class ControlledClaudeChild extends EventEmitter {
 
 export async function createClaudeSteerStreamHarness(options: {
   orchestrator?: Partial<ConstructorParameters<typeof CanonicalChatOrchestrator>[0]>;
+  approvalClient?: Parameters<typeof createClaudeChatProviderAdapter>[0]["customMcpApprovalClient"];
 } = {}) {
   const owner = { type: "personal" as const, ownerId: "owner_claude_stream" };
   const principal = { userId: owner.ownerId, source: "jwt" as const };
@@ -113,6 +114,7 @@ export async function createClaudeSteerStreamHarness(options: {
   });
   const adapter = createClaudeChatProviderAdapter({
     homePath: "/safe/home", spawnFn: spawn, resolveCredentialEnv: async () => ({}),
+    ...(options.approvalClient ? { customMcpApprovalClient: options.approvalClient } : {}),
   });
   const root = { ref: { kind: "project" as const, projectId: "project_stream" },
     fingerprint: "a".repeat(64), primaryWorkspaceRoot: "/safe/project", projectSlug: "stream" };

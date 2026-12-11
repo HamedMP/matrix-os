@@ -47,17 +47,20 @@ export function projectChatLastFailure<T extends { items: readonly object[] }>(v
   return version === "1" ? value : omitNavigationItemField(value, "lastFailure");
 }
 
-export type ChatNavigationWireVersions = { lastReply: "0" | "1"; lastFailure: "0" | "1" };
+export type ChatNavigationWireVersions = { lastReply: "0" | "1"; lastFailure: "0" | "1"; currentAction: "0" | "1" };
 
 /** The navigation routes' item opt-ins; undefined when a header has a value other than "0" or "1". */
 export function chatNavigationWireVersions(header: (name: string) => string | undefined): ChatNavigationWireVersions | undefined {
   const lastReply = ChatLastReplyVersionSchema.safeParse(header("x-matrix-chat-last-reply"));
   const lastFailure = ChatLastFailureVersionSchema.safeParse(header("x-matrix-chat-failure"));
-  return lastReply.success && lastFailure.success ? { lastReply: lastReply.data, lastFailure: lastFailure.data } : undefined;
+  const currentAction = ChatLastReplyVersionSchema.safeParse(header("x-matrix-chat-current-action"));
+  return lastReply.success && lastFailure.success && currentAction.success
+    ? { lastReply: lastReply.data, lastFailure: lastFailure.data, currentAction: currentAction.data } : undefined;
 }
 
 export function projectChatNavigationWire<T extends { items: readonly object[] }>(value: T, versions: ChatNavigationWireVersions): T {
-  return projectChatLastFailure(projectChatLastReply(value, versions.lastReply), versions.lastFailure);
+  const snapshot = projectChatLastFailure(projectChatLastReply(value, versions.lastReply), versions.lastFailure);
+  return versions.currentAction === "1" ? snapshot : omitNavigationItemField(snapshot, "currentAction");
 }
 
 export const ChatImportSourceVersionSchema = z.enum(["0", "1"]).default("0");

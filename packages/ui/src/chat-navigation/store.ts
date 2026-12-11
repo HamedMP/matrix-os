@@ -16,6 +16,12 @@ export interface ChatNavigationState {
 }
 export const EMPTY_CHAT_NAVIGATION: ChatNavigationState = { items: [], status: "idle", fresh: false, truncated: false, updatedAt: 0, error: null };
 export const CHAT_NAVIGATION_STALE_MS = 60000;
+
+function withoutCurrentAction(item: CanonicalChatNavigationItem): CanonicalChatNavigationItem {
+  if (item.currentAction === undefined) return item;
+  const { currentAction: _currentAction, ...stable } = item;
+  return stable;
+}
 export class ChatNavigationAuthorityRevoked extends Error {
   constructor() {
     super("Chat navigation authority revoked");
@@ -65,6 +71,7 @@ export function createChatNavigationStore(options: {
   let hydratePromise: Promise<void> | undefined;
   let inFlight: Promise<void> | undefined;
   let dirty = false;
+  let currentActionConnected = true;
   let writeTimer: ReturnType<typeof setTimeout> | undefined;
   // A failed read retries on its own (gateway restart, flaky link) instead of waiting for a Chat event or focus.
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -118,7 +125,7 @@ export function createChatNavigationStore(options: {
         return;
       }
       // Membership-sensitive rows are never reconstructed from a local file.
-      const personal = { ...value, items: value.items.filter(item => item.persistence === "personal") };
+      const personal = { ...value, items: value.items.filter(item => item.persistence === "personal").map(withoutCurrentAction) };
       void cacheClear.then(async () => {
         if (disposed || generation !== fence || revision !== version || patchVersion !== liveVersion) return;
         await persistence?.save(personal);
@@ -145,7 +152,7 @@ export function createChatNavigationStore(options: {
           return;
         }
         markChatNavigation("cache-ready", value.items.length);
-        publish({ ...state, items: value.items, status: state.status === "error" ? "error" : "ready", fresh: false, truncated: false });
+        publish({ ...state, items: value.items.map(withoutCurrentAction), status: state.status === "error" ? "error" : "ready", fresh: false, truncated: false });
       }
       catch (error: unknown) {
         warn("Cache unavailable", error);
@@ -178,7 +185,8 @@ export function createChatNavigationStore(options: {
           }
           revoked = false;
           markChatNavigation("snapshot-ready", value.items.length);
-          const items = value.items.map(item => {
+          const items = value.items.map(serverItem => {
+            const item = currentActionConnected ? serverItem : withoutCurrentAction(serverItem);
             const patch = patches.get(item.chat.id);
             if (!patch) return item;
             const merged = CanonicalChatNavigationItemSchema.parse(mergeStreamPatch(item, patch));
@@ -203,7 +211,7 @@ export function createChatNavigationStore(options: {
             revoke();
             return;
           }
-          publish({ ...state, status: "error", fresh: false, error: "Chats could not be loaded. Try again." });
+          publish({ ...state, items: state.items.map(withoutCurrentAction), status: "error", fresh: false, error: "Chats could not be loaded. Try again." });
           // No tight error loop: one backed-off retry is pending at a time (2 s, 5 s, 10 s, then every 30 s).
           dirty = false;
           if (retryTimer === undefined) {
@@ -225,6 +233,15 @@ export function createChatNavigationStore(options: {
   return {
     getSnapshot: () => state,
     getAuthorityEpoch: () => generation,
+    setCurrentActionConnected(connected: boolean) {
+      if (disposed || currentActionConnected === connected) return false;
+      currentActionConnected = connected;
+      revision++;
+      if (!connected && state.items.some(item => item.currentAction)) {
+        publish({ ...state, items: state.items.map(withoutCurrentAction) });
+      }
+      return true;
+    },
     patch(record: ChatNavigationRecord) {
       if (disposed || revoked) return;
       const current = state.items.find(item => item.chat.id === record.chat.id);
@@ -265,7 +282,8 @@ export function createChatNavigationStore(options: {
         return;
       }
       const previous = new Map(state.items.map(item => [item.chat.id, item]));
-      const items = (updated.length > 1000 ? updated.slice(0, 1000) : updated).map(item => {
+      const items = (updated.length > 1000 ? updated.slice(0, 1000) : updated).map(updatedItem => {
+        const item = currentActionConnected ? updatedItem : withoutCurrentAction(updatedItem);
         const patch = patches.get(item.chat.id);
         if (!patch || previous.get(item.chat.id) === item) return item;
         // The mutation supersedes the old overlay. Retain only stream clocks

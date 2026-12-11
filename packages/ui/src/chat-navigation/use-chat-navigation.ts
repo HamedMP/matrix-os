@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { CanonicalChatNavigationResponse } from "@matrix-os/contracts";
-import type { CanonicalChatEventSource } from "../canonical-chat-event-source.js";
+import type { CanonicalChatEventConsumer } from "../canonical-chat-event-source.js";
 import { createChatNavigationStore, EMPTY_CHAT_NAVIGATION, type ChatNavigationPersistence, type ChatNavigationStore } from "./store.js";
-type Source = Pick<CanonicalChatEventSource, "subscribe">;
+type Source = CanonicalChatEventConsumer;
 type Entry = {
   store: ChatNavigationStore;
   generation: string;
@@ -26,6 +26,7 @@ function connect(entry: Entry) {
   if (source === entry.source) {
     return;
   }
+  const previous = entry.source;
   entry.subscription?.dispose();
   entry.source = source;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -58,6 +59,15 @@ function connect(entry: Entry) {
       void entry.store.refresh();
     }, CHAT_NAVIGATION_EVENT_COALESCE_MS);
   });
+  const synchronizeConnection = () => {
+    const connection = source?.connectionState?.();
+    if (connection === undefined) return;
+    const connected = connection === "open";
+    if (entry.store.setCurrentActionConnected(connected) && connected) void entry.store.refresh();
+  };
+  const connectionSubscription = source?.subscribeConnectionState?.(synchronizeConnection);
+  synchronizeConnection();
+  if (!source && previous?.connectionState) entry.store.setCurrentActionConnected(false);
   entry.subscription = subscription ? {
     dispose() {
       // Keep the burst's read owed: the replacement subscription does not
@@ -65,6 +75,7 @@ function connect(entry: Entry) {
       if (timer !== undefined) entry.refreshPending = true;
       cancel();
       subscription.dispose();
+      connectionSubscription?.dispose();
     },
   } : undefined;
   if (subscription && entry.refreshPending) {
@@ -122,7 +133,7 @@ export function useChatNavigation({ scope, generation = "0", load, persistence, 
   generation?: string;
   load: () => Promise<CanonicalChatNavigationResponse>;
   persistence?: ChatNavigationPersistence;
-  eventSource?: Pick<CanonicalChatEventSource, "subscribe"> | null;
+  eventSource?: Source | null;
   active?: boolean;
 }) {
   const entry = useMemo(() => scope ? scopedStore(scope, generation, load, persistence) : null, [scope, generation]);

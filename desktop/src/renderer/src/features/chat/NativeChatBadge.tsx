@@ -5,6 +5,7 @@ import { createCanonicalChatClient, createCanonicalChatEventSource } from "../..
 import { wireCanonicalChatBadge } from "../../lib/canonical-chat-badge";
 import { invoke } from "../../lib/operator";
 import { useConnection } from "../../stores/connection";
+import { attachNativeChatEvents } from "./native-chat-events";
 
 /** One native badge owner, independent of open/minimized Chat windows. */
 export function NativeChatBadge() {
@@ -26,8 +27,9 @@ export function NativeChatBadge() {
       client: createCanonicalChatClient(api), eventSource,
       setBadge: async (count) => { await invoke("badge:set", { count, session: { runtimeSlot, authGeneration } }); },
     });
+    const detachEvents = attachNativeChatEvents({ api, authGeneration, runtimeSlot, source: eventSource });
     void eventSource.start();
-    return () => { disposeBadge(); eventSource.dispose(); };
+    return () => { detachEvents(); disposeBadge(); eventSource.dispose(); };
   }, [api, runtimeSlot, authGeneration, status]);
   return null;
 }

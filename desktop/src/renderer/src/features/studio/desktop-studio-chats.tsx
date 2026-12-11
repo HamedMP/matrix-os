@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type Dispatch, type SetStateAction } from "react";
 import { toast } from "sonner";
 import {
-  chatRowFailureReason, chatRowStudioStatus, mergeChatNavigationRecord, registerStudioChatRowMenu, requestChatAction,
+  chatRowCurrentAction, chatRowFailureReason, chatRowStudioStatus, mergeChatNavigationRecord, registerStudioChatRowMenu, requestChatAction,
   setStudioChatRowHost, useChatDeleteConfirmation, type ChatNavigationRecord, type StudioChatRowHandlers,
 } from "@matrix-os/ui";
 import { relativeAge, type SidebarChatSource } from "@matrix-os/ui/studio";
@@ -12,6 +12,7 @@ import { DeleteConversationDialog } from "../chat/DeleteConversationDialog";
 import { useDesktopRowFork } from "../chat/use-desktop-row-fork";
 import { useWorkNavigation } from "../work/use-work-navigation";
 import { useWorkRailMoves } from "../work/work-rail/use-work-rail-moves";
+import { useNativeChatEvents } from "../chat/native-chat-events";
 
 /** The sidebar reads at most this many chats (as Web Studio). */
 const STUDIO_CHAT_LIMIT = 50;
@@ -23,6 +24,7 @@ export function sidebarChat(record: ChatNavigationRecord, computerId: string, no
   const updatedAt = record.chat.updatedAt;
   const meta = relativeAge(updatedAt, now);
   const failureReason = chatRowFailureReason(record);
+  const currentAction = chatRowCurrentAction(record);
   return {
     id: record.chat.id, title: record.chat.title || "New chat", status: chatRowStudioStatus(record, record.readState),
     ...(meta ? { meta } : {}), ...(updatedAt ? { updatedAt } : {}), ref: { kind: "chat", computerId, chatId: record.chat.id },
@@ -30,6 +32,7 @@ export function sidebarChat(record: ChatNavigationRecord, computerId: string, no
     ...(record.lastReplyAt !== undefined ? { lastReplyAt: record.lastReplyAt } : {}),
     // Figma 97.9: the Inbox's red subline for a failed chat, reviewed copy from the latest run's failure, as on Web.
     ...(failureReason ? { failureReason } : {}),
+    ...(currentAction ? { currentAction } : {}),
   };
 }
 
@@ -54,7 +57,8 @@ type StudioChatInputs = {
 export function useDesktopStudioChats({ computerId, api, runtimeSlot, authGeneration, projects, openChat, closeChatTabs, masterChatIds = NO_MASTERS }: StudioChatInputs) {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- a new runtime or sign-in is a new chat authority
   const client = useMemo(() => (api ? createCanonicalChatClient(api) : null), [api, runtimeSlot, authGeneration]);
-  const navigation = useWorkNavigation(client, undefined, true);
+  const eventSource = useNativeChatEvents(api, authGeneration, runtimeSlot);
+  const navigation = useWorkNavigation(client, eventSource, true);
   const store = navigation.store;
   const records = navigation.items;
   // As the Chat rail: a committed action updates or drops known items, never adds one.

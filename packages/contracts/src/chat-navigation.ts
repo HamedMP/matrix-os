@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { CanonicalChatSchema } from "#canonical-chat";
+import { CanonicalChatRunIdSchema, CanonicalChatSchema } from "#canonical-chat";
 import { ChatAgentIdSchema } from "#chat-agent-context";
 import { canonicalReferenceId } from "#canonical-chat-primitives";
 import { CanonicalChatActiveRunProjectionSchema, CanonicalChatProviderBindingSchema } from "#canonical-chat-surface";
@@ -10,6 +10,15 @@ import { canonicalChatSafeFailureReason } from "#canonical-chat-content";
 
 export const CHAT_NAVIGATION_MAX_ITEMS = 1000;
 export const CHAT_NAVIGATION_MAX_BYTES = 2 * 1024 * 1024;
+export const CHAT_CURRENT_ACTION_HEADER = "X-Matrix-Chat-Current-Action";
+
+/** Navigation carries a run-scoped category and a verified count only. */
+export const CanonicalChatNavigationActionSchema = z.object({
+  runId: CanonicalChatRunIdSchema,
+  kind: z.enum(["starting", "running", "command", "file_change", "web_search", "approval", "input"]),
+  fileCount: z.number().int().min(1).max(10_000).optional(),
+}).strict().refine(action => action.fileCount === undefined || action.kind === "approval");
+export type CanonicalChatNavigationAction = z.infer<typeof CanonicalChatNavigationActionSchema>;
 
 /** A failure line fits one list subline (Inbox, Figma 97.9). */
 export const CHAT_NAVIGATION_FAILURE_SUMMARY_MAX = 80;
@@ -49,6 +58,7 @@ export const CanonicalChatNavigationItemSchema = z.object({
   projectId: canonicalReferenceId(160).optional(),
   providerBinding: CanonicalChatProviderBindingSchema.pick({ driverKind: true }).optional(),
   activeRun: CanonicalChatActiveRunProjectionSchema.optional(),
+  currentAction: CanonicalChatNavigationActionSchema.optional(),
   latestSuccessfulCompletion: CanonicalChatLatestSuccessfulCompletionSchema.optional(),
   /**
    * When the agent last replied (attention "until the agent replies"): the time of its last turn outcome, a turn end,

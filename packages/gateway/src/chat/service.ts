@@ -193,7 +193,7 @@ export function createCanonicalChatService(
   };
   return {
     navigation: createChatNavigationService({ navigation: options.navigation }),
-    ...(options.navigation ? { navigationPage: (owner, input) => options.navigation!.page(owner, input) } : {}),
+    ...(options.navigation ? { navigationPage: (owner, input, includeCurrentAction) => options.navigation!.page(owner, input, includeCurrentAction) } : {}),
     /** `server` carries gateway-only settings that no client request can supply. */
     async create(owner: ChatOwner, input: CanonicalCreateChatRequest, server?: { defaultWorktreeId?: string; ticket?: unknown }): Promise<CanonicalChatRecord> {
       const request = CanonicalCreateChatRequestSchema.parse(input);

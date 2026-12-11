@@ -11,6 +11,7 @@ import { z } from "zod/v4";
 import type { ChatDatabase, ChatsTable } from "./database.js";
 import { asIso, parseJson, projectSuccessfulCompletion, type ChatOwner } from "./records.js";
 import { projectReadState } from "./read-state-repository.js";
+import { navigationCurrentActionJoins, projectNavigationCurrentAction, type PendingApprovalFileCount } from "./navigation-current-action.js";
 
 type NavigationRow = Pick<Selectable<ChatsTable>, "id" | "title" | "title_version" | "activity_at" | "archived_at" | "lifecycle" | "attention"
   | "revision" | "message_count" | "user_state" | "project_id" | "bound_driver_kind" | "bound_instance_id"
@@ -22,6 +23,8 @@ type NavigationRow = Pick<Selectable<ChatsTable>, "id" | "title" | "title_versio
   completion_run_id: string | null; completed_at: Date | string | null; last_reply_at: Date | string | null;
   failed: boolean; failure_code: string | null; failure_detail: string | null;
   bot_id: string | null; truncated: boolean;
+  live_activity_kind?: "command" | "file_change" | "web_search" | null;
+  pending_approval_event?: unknown;
 };
 
 /** A stored run error as fixed app copy: unknown codes are generic, and the stored message is only ever matched. */
@@ -31,8 +34,8 @@ function navigationFailure(storedCode: string | null, storedDetail: string | nul
 }
 
 export interface ChatNavigationReader {
-  list(owner: ChatOwner, input: CanonicalChatNavigationQuery, ids?: readonly string[]): Promise<CanonicalChatNavigationResponse>;
-  page(owner: ChatOwner, input: CanonicalChatNavigationPageQuery): Promise<CanonicalChatNavigationPageResponse>;
+  list(owner: ChatOwner, input: CanonicalChatNavigationQuery, ids?: readonly string[], includeCurrentAction?: boolean): Promise<CanonicalChatNavigationResponse>;
+  page(owner: ChatOwner, input: CanonicalChatNavigationPageQuery, includeCurrentAction?: boolean): Promise<CanonicalChatNavigationPageResponse>;
 }
 
 const NavigationCursorSchema = z.object({
@@ -52,8 +55,8 @@ function encodeNavigationCursor(activityAt: string, chatId: string) {
 }
 
 /** One statement gives every projection the same MVCC snapshot, with no per-row round trips. */
-export function createChatNavigationRepository(db: Kysely<ChatDatabase>): ChatNavigationReader {
-  return { async list(ownerInput, queryInput, ids) {
+export function createChatNavigationRepository(db: Kysely<ChatDatabase>, options: { approvalFileCount?: PendingApprovalFileCount } = {}): ChatNavigationReader {
+  return { async list(ownerInput, queryInput, ids, includeCurrentAction) {
     const owner = CanonicalOwnerScopeSchema.parse(ownerInput);
     if (owner.type !== "personal") throw new Error("Navigation requires a personal scope");
     const input = CanonicalChatNavigationQuerySchema.parse(queryInput);
@@ -117,9 +120,11 @@ export function createChatNavigationRepository(db: Kysely<ChatDatabase>): ChatNa
         completed.id AS completion_run_id,completed.completed_at,replied.at AS last_reply_at,
         failure.chat_id IS NOT NULL AS failed,failure.code AS failure_code,failure.detail AS failure_detail,bindings.bot_id,
         (SELECT COUNT(*) FROM selected) > ${input.limit} AS truncated
+        ${includeCurrentAction ? sql`, pending_approval.event AS pending_approval_event, live_activity.kind AS live_activity_kind` : sql``}
       FROM page p LEFT JOIN chat_user_state s ON s.chat_id=p.id AND s.principal_id=${owner.ownerId}
       LEFT JOIN active ON active.chat_id=p.id LEFT JOIN completed ON completed.chat_id=p.id
       LEFT JOIN replied ON replied.chat_id=p.id LEFT JOIN failure ON failure.chat_id=p.id LEFT JOIN incoming ON incoming.chat_id=p.id LEFT JOIN bindings ON bindings.chat_id=p.id
+      ${includeCurrentAction ? navigationCurrentActionJoins : sql``}
       ORDER BY p.activity_at DESC,p.id ASC
     `.execute(db);
     const items = result.rows.map(row => {
@@ -133,6 +138,7 @@ export function createChatNavigationRepository(db: Kysely<ChatDatabase>): ChatNa
       const completion = projectSuccessfulCompletion(row.completion_run_id ? {
         id: row.completion_run_id, completed_at: row.completed_at,
       } : undefined, row.attention_acknowledged_at);
+      const currentAction = includeCurrentAction ? projectNavigationCurrentAction(row, owner, options.approvalFileCount) : undefined;
       return CanonicalChatNavigationItemSchema.parse({
         ...(row.import_harness ? { importSource: chatImportSource(row.import_harness) } : {}),
         chat: { id: row.id, title: row.title, titleVersion: Number(row.title_version),
@@ -145,6 +151,7 @@ export function createChatNavigationRepository(db: Kysely<ChatDatabase>): ChatNa
         ...(row.bound_driver_kind && row.bound_instance_id && row.bound_at_turn_id
           ? { providerBinding: { driverKind: row.bound_driver_kind } } : {}),
         ...(row.run_id ? { activeRun: { runId: row.run_id, turnId: row.turn_id, status: row.run_status } } : {}),
+        ...(currentAction ? { currentAction } : {}),
         ...(completion ? { latestSuccessfulCompletion: completion } : {}),
         lastReplyAt: asIso(row.last_reply_at) ?? null,
         lastFailure: row.failed ? navigationFailure(row.failure_code, row.failure_detail) : null,
@@ -154,7 +161,7 @@ export function createChatNavigationRepository(db: Kysely<ChatDatabase>): ChatNa
     });
     return CanonicalChatNavigationResponseSchema.parse({ version: 1, items,
       truncated: result.rows[0]?.truncated ?? false });
-  }, async page(ownerInput, queryInput) {
+  }, async page(ownerInput, queryInput, includeCurrentAction) {
     const owner = CanonicalOwnerScopeSchema.parse(ownerInput);
     if (owner.type !== "personal") throw new Error("Navigation requires a personal scope");
     const input = CanonicalChatNavigationPageQuerySchema.parse(queryInput);
@@ -189,7 +196,7 @@ export function createChatNavigationRepository(db: Kysely<ChatDatabase>): ChatNa
         ORDER BY chats.activity_at DESC,chats.id ASC LIMIT ${input.limit + 1}`.execute(db),
     ]);
     const rows = pageResult.rows.slice(0, input.limit);
-    const snapshot = rows.length ? await this.list(owner, { version: 1, limit: rows.length }, rows.map(row => row.id))
+    const snapshot = rows.length ? await this.list(owner, { version: 1, limit: rows.length }, rows.map(row => row.id), includeCurrentAction)
       : { version: 1 as const, items: [], truncated: false };
     const last = pageResult.rows.length > input.limit ? rows.at(-1) : undefined;
     return CanonicalChatNavigationPageResponseSchema.parse({

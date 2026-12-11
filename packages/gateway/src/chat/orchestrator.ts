@@ -1,4 +1,4 @@
-import { readPendingApprovalFileTarget } from "./pending-approval-file.js";
+import { countActiveApprovalFile, readPendingApprovalFileTarget } from "./pending-approval-file.js";
 import { createChatFollowUpEventFilter } from "./chat-follow-up-events.js";
 import type { ChatProviderPromptOverride } from "./chat-follow-up-prompt.js";
 import { assertRoutineDirectAdmission, ROUTINE_DIRECT_DISPATCH } from "./routine-direct-admission.js";
@@ -1061,6 +1061,10 @@ export class CanonicalChatOrchestrator {
   async readApprovalFileTarget(owner: ChatOwner, refs: { chatId: string; runId: string; approvalId: string }) {
     await this.assertPersonalExecutionAllowed(owner, refs.chatId);
     return readPendingApprovalFileTarget({ owner, refs, activeRun: () => this.active.get(refs.runId), repository: this.options.repository });
+  }
+
+  pendingApprovalFileCount(owner: ChatOwner, refs: { chatId: string; runId: string; approvalId: string }) {
+    return countActiveApprovalFile(this.active.get(refs.runId), owner, refs);
   }
 
   async cancelSharedRun(

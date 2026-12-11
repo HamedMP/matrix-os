@@ -1,7 +1,7 @@
-import { parseStudioSharedPath, relativeAge, tabSurfaceMeta, type TreeChat, type TreeComputer, type TreeSession, type TabView } from "@matrix-os/ui/studio";
+import { parseStudioSharedPath, relativeAge, tabSurfaceMeta, type SidebarChatSource, type TreeComputer, type TreeSession, type TabView } from "@matrix-os/ui/studio";
 import { isStudioBuiltinPath, type StudioTabKind, type StudioTabRef } from "@matrix-os/contracts/studio";
 import type { AppWindow } from "@/hooks/useWindowManager";
-import { chatRowFailureReason, chatRowStudioStatus, type ChatNavigationRecord } from "@matrix-os/ui";
+import { chatRowCurrentAction, chatRowFailureReason, chatRowStudioStatus, type ChatNavigationRecord } from "@matrix-os/ui";
 import { useMemo } from "react";
 import { createStore, useStore } from "zustand";
 
@@ -74,7 +74,7 @@ export function webCurrentComputer(input: WebComputerInput): TreeComputer {
  * Sidebar slice 1b: `updatedAt` lets the sidebar drop Idle/Done chats older than 7 days and shelve old ones as idle.
  * With `computerId`, each row names the computer that owns it, so its row menu (L10.1) acts on that computer only.
  */
-export function webChats(conversations: ReadonlyArray<{ id: string; preview: string; updatedAt: number; canonicalRecord?: ChatNavigationRecord }>, limit = 50, now = Date.now(), computerId?: string): Array<TreeChat & { updatedAt?: string; lastReplyAt?: string | null; failureReason?: string }> {
+export function webChats(conversations: ReadonlyArray<{ id: string; preview: string; updatedAt: number; canonicalRecord?: ChatNavigationRecord }>, limit = 50, now = Date.now(), computerId?: string): SidebarChatSource[] {
   return [...conversations].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit)
     .map((c) => {
       const updatedAt = Number.isFinite(c.updatedAt) && Math.abs(c.updatedAt) <= 8.64e15 ? new Date(c.updatedAt).toISOString() : undefined;
@@ -86,9 +86,11 @@ export function webChats(conversations: ReadonlyArray<{ id: string; preview: str
       const lastReplyAt = c.canonicalRecord?.lastReplyAt;
       // Figma 97.9: the Inbox's red subline for a failed chat, reviewed copy from the latest run's failure (WS-5).
       const failureReason = c.canonicalRecord ? chatRowFailureReason(c.canonicalRecord) : undefined;
+      const currentAction = c.canonicalRecord ? chatRowCurrentAction(c.canonicalRecord) : undefined;
       return {
         id: c.id, title: c.preview.trim().slice(0, 80) || "New chat", status, ...(meta ? { meta } : {}), ...(updatedAt ? { updatedAt } : {}),
         ...(lastReplyAt !== undefined ? { lastReplyAt } : {}), ...(failureReason ? { failureReason } : {}),
+        ...(currentAction ? { currentAction } : {}),
         ...(computerId ? { ref: { kind: "chat" as const, computerId, chatId: c.id } } : {}),
       };
     });

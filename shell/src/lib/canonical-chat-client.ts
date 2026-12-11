@@ -4,7 +4,7 @@ import { randomUUID } from "@matrix-os/ui/random-uuid";
 import { isRoutineOriginPath, createBrowserPermissionClient, recoverCanonicalChatAdmission, type CanonicalChatClientAdmission, type BrowserPermissionClient } from "@matrix-os/ui";
 import type { CanonicalSubmitChatApprovalRequest } from "@matrix-os/contracts";
 import { markChatNavigation, chatImportSourceVersionUrl } from "@matrix-os/ui";
-import { MAX_AGENT_ATTACHMENT_BYTES, CanonicalChatNavigationResponseSchema, CanonicalChatNavigationPageQuerySchema, CanonicalChatNavigationPageResponseSchema, CanonicalSideChatSnapshotSchema, CanonicalSideChatTurnRequestSchema, canonicalAssistantOutputMessages, type CanonicalChatNavigationResponse, type CanonicalChatNavigationPageQuery, type CanonicalChatNavigationPageResponse, type CanonicalSideChatSnapshot, type CanonicalSideChatTurnRequest } from "@matrix-os/contracts";
+import { CHAT_CURRENT_ACTION_HEADER, MAX_AGENT_ATTACHMENT_BYTES, CanonicalChatNavigationResponseSchema, CanonicalChatNavigationPageQuerySchema, CanonicalChatNavigationPageResponseSchema, CanonicalSideChatSnapshotSchema, CanonicalSideChatTurnRequestSchema, canonicalAssistantOutputMessages, type CanonicalChatNavigationResponse, type CanonicalChatNavigationPageQuery, type CanonicalChatNavigationPageResponse, type CanonicalSideChatSnapshot, type CanonicalSideChatTurnRequest } from "@matrix-os/contracts";
 import { CanonicalUpdateChatReadStateRequestSchema, type CanonicalUpdateChatReadStateRequest } from "@matrix-os/contracts";
 import { createChatAgentClient, filePreviewContentUrl, type ChatAgentClient } from "@matrix-os/ui";
 import { BOT_SLACK_REVIEW_POLICY_ACCEPT, botRoutineOriginReadAccept, botSlackReviewPolicyAgentAccept, chatBotCreationVersionUrl, chatFollowUpSuggestionsUrl, chatEventVersionUrl, chatFundingVersionUrl, chatMessageVersionUrl, chatReadStateVersionUrl } from "@matrix-os/contracts";
@@ -220,7 +220,7 @@ export async function readShellChatNavigation(request: (path: string, init: Requ
   markChatNavigation("request");
   const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   const response = await request("/api/chat-navigation?version=1&limit=100", {
-    headers: { "X-Matrix-Chat-Import-Source": "1", "X-Matrix-Chat-Last-Reply": "1", "X-Matrix-Chat-Failure": "1" }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    headers: { "X-Matrix-Chat-Import-Source": "1", "X-Matrix-Chat-Last-Reply": "1", "X-Matrix-Chat-Failure": "1", [CHAT_CURRENT_ACTION_HEADER]: "1" }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
   if (!response.ok) throw new CanonicalShellChatRequestError(response.status);
   const raw = await response.text();
@@ -283,7 +283,7 @@ export function createCanonicalShellChatClient(options: {
       const query = new URLSearchParams({ group: parsed.group, limit: String(parsed.limit) });
       if (parsed.projectId) query.set("projectId", parsed.projectId);
       if (parsed.cursor) query.set("cursor", parsed.cursor);
-      return CanonicalChatNavigationPageResponseSchema.parse(await request(`/api/chat-navigation/page?${query}`));
+      return CanonicalChatNavigationPageResponseSchema.parse(await request(`/api/chat-navigation/page?${query}`, { headers: { [CHAT_CURRENT_ACTION_HEADER]: "1" } }));
     },
     async list(input = {}) {
       markChatNavigation("legacy-request");

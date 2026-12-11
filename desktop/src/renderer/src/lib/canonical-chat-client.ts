@@ -1,5 +1,5 @@
 import { readChatApprovalDiff } from "@matrix-os/client";
-import { CanonicalDeleteArchivedChatRequestSchema } from "@matrix-os/contracts";
+import { CHAT_CURRENT_ACTION_HEADER, CanonicalDeleteArchivedChatRequestSchema } from "@matrix-os/contracts";
 import { createBrowserPermissionClient, recoverCanonicalChatAdmission, type CanonicalChatClientAdmission, type BrowserPermissionClient } from "@matrix-os/ui";
 import { markChatNavigation, chatImportSourceVersionUrl } from "@matrix-os/ui";
 import { AgentThreadChatSchema, AgentThreadIdSchema, type AgentThreadChat, CanonicalChatNavigationResponseSchema, CanonicalChatNavigationPageQuerySchema, CanonicalChatNavigationPageResponseSchema, CanonicalSideChatSnapshotSchema, CanonicalSideChatTurnRequestSchema, type CanonicalChatNavigationResponse, type CanonicalChatNavigationPageQuery, type CanonicalChatNavigationPageResponse, type CanonicalSideChatSnapshot, type CanonicalSideChatTurnRequest } from "@matrix-os/contracts";
@@ -238,7 +238,7 @@ function withQuery(path: string, values: Record<string, string | number | undefi
 export async function readDesktopChatNavigation(api: Pick<ApiClient, "get">, signal?: AbortSignal): Promise<CanonicalChatNavigationResponse> {
   markChatNavigation("request");
   return CanonicalChatNavigationResponseSchema.parse(await api.get("/api/chat-navigation?version=1&limit=100", {
-    maxBytes: 2 * 1024 * 1024, headers: { "X-Matrix-Chat-Import-Source": "1", "X-Matrix-Chat-Last-Reply": "1", "X-Matrix-Chat-Failure": "1" }, ...(signal ? { signal } : {}),
+    maxBytes: 2 * 1024 * 1024, headers: { "X-Matrix-Chat-Import-Source": "1", "X-Matrix-Chat-Last-Reply": "1", "X-Matrix-Chat-Failure": "1", [CHAT_CURRENT_ACTION_HEADER]: "1" }, ...(signal ? { signal } : {}),
   }));
 }
 
@@ -286,7 +286,7 @@ export function createCanonicalChatClient(
       const query = CanonicalChatNavigationPageQuerySchema.parse(input);
       return CanonicalChatNavigationPageResponseSchema.parse(await transport.get(withQuery("/api/chat-navigation/page", {
         group: query.group, projectId: query.projectId, limit: query.limit, cursor: query.cursor,
-      })));
+      }), { headers: { [CHAT_CURRENT_ACTION_HEADER]: "1" } }));
     },
     async chatForAgentThread(threadId) {
       const id = AgentThreadIdSchema.parse(threadId);

@@ -1,7 +1,7 @@
 import type { CanonicalChatNavigationItem, CanonicalChatRecord } from "@matrix-os/contracts";
 import { mergeChatReadState } from "../chat/read-state.js";
 /** Both detail records and list summaries satisfy this display-only projection. */
-export type ChatNavigationRecord = Pick<CanonicalChatNavigationItem, "chat" | "importSource" | "projectId" | "providerBinding" | "activeRun" | "latestSuccessfulCompletion" | "lastReplyAt" | "lastFailure"> & {
+export type ChatNavigationRecord = Pick<CanonicalChatNavigationItem, "chat" | "importSource" | "projectId" | "providerBinding" | "activeRun" | "currentAction" | "latestSuccessfulCompletion" | "lastReplyAt" | "lastFailure"> & {
   readState?: CanonicalChatNavigationItem["readState"];
 };
 export function mergeChatNavigationRecord<T extends ChatNavigationRecord>(current: T, incoming: ChatNavigationRecord): T {
@@ -9,6 +9,8 @@ export function mergeChatNavigationRecord<T extends ChatNavigationRecord>(curren
   const snapshot = incoming.chat.revision >= current.chat.revision ? { ...current, importSource: incoming.importSource ?? current.importSource, projectId: incoming.projectId,
     providerBinding: incoming.providerBinding ? { ...current.providerBinding, driverKind: incoming.providerBinding.driverKind } : undefined,
     activeRun: incoming.activeRun, latestSuccessfulCompletion: incoming.latestSuccessfulCompletion,
+    currentAction: incoming.currentAction ?? (incoming.activeRun?.runId === current.activeRun?.runId
+      && incoming.activeRun?.status === current.activeRun?.status ? current.currentAction : undefined),
     // Only navigation reads carry the agent's last reply time; a detail record or stream patch leaves the list's.
     ...(incoming.lastReplyAt !== undefined ? { lastReplyAt: incoming.lastReplyAt } : {}),
     // Likewise the latest run's failure; a newer run in progress means the latest run has not failed.

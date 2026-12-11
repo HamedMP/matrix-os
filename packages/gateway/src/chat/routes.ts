@@ -139,8 +139,8 @@ const ChatDetailQuerySchema = z.object({
 }).strict();
 
 export interface CanonicalChatRouteService {
-  navigation?(owner: ChatOwner, input: CanonicalChatNavigationQuery): Promise<CanonicalChatNavigationResponse>;
-  navigationPage?(owner: ChatOwner, input: CanonicalChatNavigationPageQuery): Promise<CanonicalChatNavigationPageResponse>;
+  navigation?(owner: ChatOwner, input: CanonicalChatNavigationQuery, includeCurrentAction?: boolean): Promise<CanonicalChatNavigationResponse>;
+  navigationPage?(owner: ChatOwner, input: CanonicalChatNavigationPageQuery, includeCurrentAction?: boolean): Promise<CanonicalChatNavigationPageResponse>;
   /** `server` is gateway-only (the board's task worktree); the HTTP route never passes it. */
   create(owner: ChatOwner, input: CanonicalCreateChatRequest, server?: { defaultWorktreeId?: string; ticket?: unknown }): Promise<CanonicalChatRecord>;
   updateProject(
@@ -486,7 +486,7 @@ export function createCanonicalChatRoutes(options: {
       }
       const owner = ownerFromPrincipal(options.getPrincipal(context));
       if (!options.service.navigation) throw new Error("Navigation is unavailable");
-      const result = await options.service.navigation(owner, parsed.data);
+      const result = await options.service.navigation(owner, parsed.data, wireVersions.currentAction === "1");
       const snapshot = CanonicalChatNavigationResponseSchema.safeParse(result);
       if (!snapshot.success) throw new Error("Navigation is unavailable");
       return context.json(projectChatNavigationWire(projectChatImportSource(snapshot.data, ChatImportSourceVersionSchema.parse(importSourceVersion)), wireVersions));
@@ -505,7 +505,7 @@ export function createCanonicalChatRoutes(options: {
       const wireVersions = chatNavigationWireVersions(name => context.req.header(name));
       if (!wireVersions) return validationError(context);
       if (!options.service.navigationPage) throw new Error("Navigation is unavailable");
-      const result = await options.service.navigationPage(ownerFromPrincipal(options.getPrincipal(context)), parsed.data);
+      const result = await options.service.navigationPage(ownerFromPrincipal(options.getPrincipal(context)), parsed.data, wireVersions.currentAction === "1");
       return context.json(projectChatNavigationWire(CanonicalChatNavigationPageResponseSchema.parse(result), wireVersions));
     } catch (error: unknown) {
       return handleError(context, error);

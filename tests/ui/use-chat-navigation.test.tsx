@@ -4,8 +4,40 @@ import { act, cleanup, render, renderHook, waitFor } from '@testing-library/reac
 import { afterEach, expect, it, vi } from 'vitest';
 import { CHAT_NAVIGATION_EVENT_COALESCE_MS, clearChatNavigationScopes, useChatNavigation } from '../../packages/ui/src/chat-navigation/use-chat-navigation.js';
 import { clearMatrixAppSession } from '../../shell/src/lib/sign-out.js';
+import type { CanonicalChatNavigationResponse } from '@matrix-os/contracts';
+import type { CanonicalChatEventConnectionState } from '../../packages/ui/src/canonical-chat-event-source.js';
 afterEach(() => { cleanup(); clearChatNavigationScopes(); vi.unstubAllGlobals(); });
 const empty = { version: 1 as const, items: [], truncated: false };
+
+it('clears a live Chat topic when the event stream drops and refreshes it when the stream reopens', async () => {
+  const at = '2026-12-11T13:45:00.000Z';
+  const live: CanonicalChatNavigationResponse = { ...empty, items: [{
+    chat: { id: 'chat_live_topic', title: 'Topic', revision: 1, lifecycle: 'active', attention: 'none',
+      messageCount: 0, createdAt: at, updatedAt: at },
+    activeRun: { runId: 'run_topic', turnId: 'cturn_topic', status: 'running' },
+    currentAction: { runId: 'run_topic', kind: 'command' },
+    readState: { version: 0, unread: false, markedUnread: false, latestIncomingSeq: 0, readThroughSeq: 0 },
+    classification: { kind: 'ordinary' }, persistence: 'personal',
+  }] };
+  const load = vi.fn(async () => live);
+  let state: CanonicalChatEventConnectionState = 'open';
+  let notify!: () => void;
+  const eventSource = {
+    subscribe: () => ({ dispose() {} }),
+    connectionState: () => state,
+    subscribeConnectionState(listener: () => void) { notify = listener; return { dispose() {} }; },
+  };
+  const hook = renderHook(() => useChatNavigation({ scope: 'live-topic', load, eventSource }));
+  await waitFor(() => expect(hook.result.current.items[0]?.currentAction?.kind).toBe('command'));
+  state = 'reconnecting';
+  act(() => notify());
+  expect(hook.result.current.items[0]).not.toHaveProperty('currentAction');
+  await act(async () => hook.result.current.store!.refresh());
+  expect(hook.result.current.items[0]).not.toHaveProperty('currentAction');
+  state = 'open';
+  act(() => notify());
+  await waitFor(() => expect(hook.result.current.items[0]?.currentAction?.kind).toBe('command'));
+});
 it('keeps a mounted chat store live when platform sign-out fails', async () => {
   const load=vi.fn(async()=>empty);
   let emit!: (event: unknown) => void;

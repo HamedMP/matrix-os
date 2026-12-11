@@ -6,14 +6,14 @@ import type { ChatNavigationReader } from "./navigation-repository.js";
 /** Fast persisted projection; authenticated event replay owns lifecycle recovery. */
 export function createChatNavigationService(options: {
   navigation?: ChatNavigationReader;
-}): (owner: ChatOwner, input: CanonicalChatNavigationQuery) => Promise<CanonicalChatNavigationResponse> {
-  return async (owner, input) => {
+}): (owner: ChatOwner, input: CanonicalChatNavigationQuery, includeCurrentAction?: boolean) => Promise<CanonicalChatNavigationResponse> {
+  return async (owner, input, includeCurrentAction) => {
     const query = CanonicalChatNavigationQuerySchema.parse(input);
     if (!options.navigation) throw new Error("Navigation is unavailable");
     const started = performance.now();
     let snapshot: CanonicalChatNavigationResponse;
     try {
-      snapshot = await options.navigation.list(owner, query);
+      snapshot = await options.navigation.list(owner, query, undefined, includeCurrentAction);
     } catch (error: unknown) {
       console.error("[chat/navigation] Projection failed:", error instanceof Error ? error.name : "UnknownError");
       // Invalid stored projections/oversize output are service failures, not invalid client queries.

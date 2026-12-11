@@ -12,6 +12,18 @@ interface ApprovalRun {
   adapter: CanonicalChatProviderAdapter;
 }
 
+function ownsActiveApprovalRun(active: ApprovalRun | undefined, owner: ChatOwner, chatId: string): active is ApprovalRun {
+  return Boolean(active && !active.controller.signal.aborted && !active.sharedScopeId && active.chatId === chatId
+    && owner.type === "personal" && active.owner.type === owner.type && active.owner.ownerId === owner.ownerId);
+}
+
+/** Navigation has already verified the pending approval in the current owner-scoped snapshot. */
+export function countActiveApprovalFile(active: ApprovalRun | undefined, owner: ChatOwner,
+  refs: { chatId: string; runId: string; approvalId: string }): 1 | undefined {
+  if (!ownsActiveApprovalRun(active, owner, refs.chatId)) return undefined;
+  return active.adapter.readPendingApprovalFile?.({ owner, ...refs }) ? 1 : undefined;
+}
+
 export async function readPendingApprovalFileTarget(options: {
   owner: ChatOwner;
   refs: { chatId: string; runId: string; approvalId: string };
@@ -20,8 +32,7 @@ export async function readPendingApprovalFileTarget(options: {
 }): Promise<PendingApprovalFileTarget | null> {
   const { owner, refs, repository } = options;
   const active = options.activeRun();
-  if (!active || active.controller.signal.aborted || active.sharedScopeId || active.chatId !== refs.chatId || owner.type !== "personal"
-    || active.owner.type !== owner.type || active.owner.ownerId !== owner.ownerId) return null;
+  if (!ownsActiveApprovalRun(active, owner, refs.chatId)) return null;
   const [context, pending] = await Promise.all([
     repository.getTurnRunContext(owner, refs.chatId, active.turnId),
     repository.getPendingApproval(owner, refs),

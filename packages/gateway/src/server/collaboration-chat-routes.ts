@@ -162,7 +162,8 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
     getPrincipal: c => requireRequestPrincipal(c), getRuntime: () => options.chatUsage }));
   const chatService = chatRepository
         ? createCanonicalChatService(chatRepository, {
-          ...(botServices ? { navigation: createChatNavigationRepository(chatRepository.kysely) } : {}),
+          ...(botServices ? { navigation: createChatNavigationRepository(chatRepository.kysely, canonicalChatOrchestrator
+            ? { approvalFileCount: (owner, refs) => canonicalChatOrchestrator.pendingApprovalFileCount(owner, refs) } : {}) } : {}),
           projectOwnerToolOutput,
           ...(canonicalChatOrchestrator ? { orchestrator: canonicalChatOrchestrator } : {}),
           ...(canonicalChatExecutionRoots ? { executionRoots: canonicalChatExecutionRoots } : {}),
