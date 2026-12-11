@@ -616,6 +616,7 @@ export function SharedChatComposer({
         autoFocus={autoFocus}
         focusRequestId={focusRequestId}
         layout={layout}
+        sendTestId={studioChat && !setupAnswer && !busy ? "studio-chat-send" : undefined}
         sendInline={dictation?.active}
         maxLength={maxLength}
         placeholder={composerPlaceholder}
@@ -635,6 +636,7 @@ export function SharedChatComposer({
               onKeyDown={onSuggestionKeyDown}
               placeholder={suggestion ? "" : composerPlaceholder}
               ariaLabel={ariaLabel}
+              testId={studioChat && !setupAnswer ? "studio-chat-composer" : undefined}
               disabled={disabled}
               maxLength={maxLength}
               autoFocus={autoFocus}

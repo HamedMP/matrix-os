@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 
 import React, { useState } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { SharedChatComposer } from "../../desktop/src/renderer/src/features/chat/SharedChatComposer";
+import { setSharedComposerText } from "./shared-chat-composer-test-utils";
 
 vi.mock("../../desktop/src/renderer/src/features/chat/use-desktop-studio-v2-chat", () => ({
   useDesktopStudioV2Chat: () => true,
@@ -11,14 +13,37 @@ vi.mock("../../desktop/src/renderer/src/features/chat/use-desktop-studio-v2-chat
 
 afterEach(cleanup);
 
-function StudioDraft() {
+function StudioDraft({ onSubmit = vi.fn(), onAbort, busy = false }: Partial<Pick<React.ComponentProps<typeof SharedChatComposer>, "onSubmit" | "onAbort" | "busy">> = {}) {
   const [value, setValue] = useState("");
-  return <SharedChatComposer value={value} onChange={setValue} onSubmit={vi.fn()} busy={false}
+  return <SharedChatComposer value={value} onChange={setValue} onSubmit={onSubmit} busy={busy} onAbort={onAbort}
     catalog={{ revision: "test", drivers: [], instances: [] }} selection={null} onSelectionChange={vi.fn()}
     instanceLocked={false} onAttach={vi.fn()} attachmentsEnabled={false}
     resources={[{ kind: "project", id: "matrix-os", label: "Matrix OS" }]}
     leadingControls={<button type="button">Choose project</button>} />;
 }
+
+it("exposes smoke targets on the visible Studio contenteditable and Send action", async () => {
+  const onSubmit = vi.fn();
+  const onAbort = vi.fn();
+  const { container, rerender } = render(<StudioDraft onSubmit={onSubmit} onAbort={onAbort} />);
+  const composer = within(container.querySelector<HTMLElement>("[data-studio-chat]")!);
+  const editor = composer.getByTestId("studio-chat-composer");
+  const send = composer.getByTestId("studio-chat-send");
+  expect(editor).toBe(composer.getByRole("textbox", { name: "Message chat" }));
+  expect(editor).toHaveAttribute("contenteditable", "true");
+  expect(editor).toBeVisible();
+  expect(send).toBe(composer.getByRole("button", { name: "Send" }));
+  expect(send).toBeVisible();
+  expect(send).toBeDisabled();
+  await setSharedComposerText(editor, "A scoped smoke draft");
+  expect(send).toBeEnabled();
+  fireEvent.click(send);
+  expect(onSubmit).toHaveBeenCalledOnce();
+
+  rerender(<StudioDraft onSubmit={onSubmit} onAbort={onAbort} busy />);
+  expect(composer.getByRole("button", { name: "Stop" })).toBeVisible();
+  expect(composer.queryByTestId("studio-chat-send")).toBeNull();
+});
 
 // Fault: empty Studio chat renders the legacy prompt card before a model is chosen.
 it("keeps Studio’s draft controls and context visible while model selection is unresolved", async () => {
