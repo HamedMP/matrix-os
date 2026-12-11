@@ -15,6 +15,7 @@ const MAX_RESPONSE_BYTES: u64 = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Method {
+    Get,
     Post,
     Delete,
 }
@@ -22,6 +23,7 @@ pub enum Method {
 impl Method {
     pub fn as_str(self) -> &'static str {
         match self {
+            Method::Get => "GET",
             Method::Post => "POST",
             Method::Delete => "DELETE",
         }
@@ -120,6 +122,17 @@ impl PlatformClient {
             .read_to_vec()
             .map_err(|err| self.unreachable(&err))?;
         Ok(Reply { status, body })
+    }
+
+    /// True when the server sends back an HTTP response to `GET path`,
+    /// whatever its status and without reading its body: a huge or stalled
+    /// body is still an answer. False only when no response arrives.
+    pub fn answers(&self, path: &str) -> bool {
+        ureq::http::Request::builder()
+            .method("GET")
+            .uri(format!("{}{path}", self.base))
+            .body(&[][..])
+            .is_ok_and(|request| self.agent.run(request).is_ok())
     }
 
     pub fn post_json(
