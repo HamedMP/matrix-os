@@ -53,7 +53,7 @@ describe("StudioSpacePage", () => {
     const computer = { kind: "runtime", runtimeSlot: "primary" } as const;
     const herdrSource = { kind: "herdr", computer, session: "work", spaceId: "s1" } as const;
     const saved: StudioSpace = {
-      id: "c885cb0f-1aa1-46c8-b5d7-15f9b9fb527a", revision: 1, name: "Factory",
+      id: "c885cb0f-1aa1-46c8-b5d7-15f9b9fb527a", revision: 2, name: "Saved Factory",
       placement: { kind: "computer", computer }, source: herdrSource, linkedProject: null, color: null, pinned: false, updatedAt: new Date(NOW).toISOString(),
     };
     const mapHerdr = vi.fn(async (_input: StudioSpaceMapHerdrInput) => saved);
@@ -67,14 +67,19 @@ describe("StudioSpacePage", () => {
         herdrSession: "work", herdrSpaceId: "s1", herdrSpace: "Factory", herdrTabId: "t1", herdrTab: "build",
       }] }],
     };
-    const onOpenScope = vi.fn();
-    render(<StudioScopePageContext.Provider value={{ sources: herdr, ownerSpacesController: controller, onOpen: vi.fn(), openScope: onOpenScope }}>
-      <StudioSpacePageSurface tabRef={{ kind: "builtin", computerId: "computer:main", path: STUDIO_SPACE_PAGE_PATH,
-        params: { space: studioScopeToken("herdr:computer:main:work:s1") } }} />
-    </StudioScopePageContext.Provider>);
-    fireEvent.click(screen.getByRole("button", { name: "Save to Spaces" }));
-    await waitFor(() => expect(mapHerdr).toHaveBeenCalledExactlyOnceWith({ source: herdrSource, name: "Factory" }, expect.anything()));
-    expect(onOpenScope).toHaveBeenCalledExactlyOnceWith({ kind: "space", id: `user:${saved.id}` });
+    const openTab = vi.fn();
+    const release = studioHost.bind({ openTab, openSettings: vi.fn() });
+    try {
+      render(<StudioScopePageContext.Provider value={{ sources: herdr, ownerSpacesController: controller, onOpen: vi.fn(), openScope: vi.fn() }}>
+        <StudioSpacePageSurface tabRef={{ kind: "builtin", computerId: "computer:main", path: STUDIO_SPACE_PAGE_PATH,
+          params: { space: studioScopeToken("herdr:computer:main:work:s1") } }} />
+      </StudioScopePageContext.Provider>);
+      fireEvent.click(screen.getByRole("button", { name: "Save to Spaces" }));
+      await waitFor(() => expect(mapHerdr).toHaveBeenCalledExactlyOnceWith({ source: herdrSource, name: "Factory" }, expect.anything()));
+      expect(openTab).toHaveBeenCalledExactlyOnceWith({
+        kind: "builtin", computerId: "computer:main", path: STUDIO_SPACE_PAGE_PATH, params: { space: studioScopeToken(`user:${saved.id}`) },
+      }, { title: "Saved Factory" });
+    } finally { release(); }
   });
 
   it("names the space in the breadcrumbs and header, and lists its items under shelves out of session replay", () => {
