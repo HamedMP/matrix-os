@@ -5,7 +5,7 @@ import { useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, us
 import { Button } from "@matrix-os/ui";
 import { Folder, Search } from "lucide-react";
 import { HerdrAgentMark } from "@matrix-os/ui/terminal/herdr-agent-mark";
-import { TerminalPaneTree, type PaneButton } from "@matrix-os/ui/terminal-pane-layout";
+import { SpaceChip, TerminalPaneTree, type PaneButton } from "@matrix-os/ui/terminal-pane-layout";
 import type { XtermThemeOptions } from "@matrix-os/terminal-themes";
 import {
   closePane, focusPane, leaves, MAX_PANES_PER_TAB, movePane, resizeFocusedPane, resizeSplit, singlePaneTab, splitPane, toggleZoom,
@@ -119,9 +119,12 @@ export interface StudioTerminalPanesProps {
   findRequest?: number;
   ownAttachment?: boolean;
   paneTheme?: XtermThemeOptions;
+  /** The first-run appearance picker can keep a live attachment without giving it keyboard focus. */
+  acceptsFocus?: boolean;
+  snapshotKeyFor?: (sessionName: string) => string;
 }
 
-export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 1, followAppTheme, controlsHost, findRequest = 0, ownAttachment = false, paneTheme }: StudioTerminalPanesProps) {
+export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 1, followAppTheme, controlsHost, findRequest = 0, ownAttachment = false, paneTheme, acceptsFocus = true, snapshotKeyFor }: StudioTerminalPanesProps) {
   const flagOn = useDesktopFlagLookup();
   const terminalThemes = flagOn("studio_v2_terminals");
   const teamSharing = flagOn("studio_v2_team_org") && flagOn("studio_v2_team_sharing");
@@ -215,6 +218,7 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
   const all = leaves(tree.root);
   const splitTab = tree.root.type === "split";
   const focusedTerminal = all.find((leaf) => leaf.id === tree.focus)?.terminal ?? sessionName;
+  const space = describe?.(focusedTerminal).space;
   const splitFocused = useEffectEvent(() => onPaneAction(focusedTerminal, { type: "split", direction: "right" }));
   useEffect(() => {
     if (!active) return;
@@ -306,7 +310,8 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
       })}>
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <StudioLeafTerminal sessionName={leaf.terminal} ownAttachment={ownAttachment || leaf.terminal !== sessionName}
-            active={active} focused={active && focused} visualScale={visualScale} followAppTheme={followAppTheme}
+            active={active} focused={acceptsFocus && active && focused} visualScale={visualScale} followAppTheme={followAppTheme}
+            snapshotKey={snapshotKeyFor?.(leaf.terminal)}
             paneTheme={studioPaneXtermTheme(overrideId) ?? paneTheme} controlsHost={controlSlot} showPrimaryPaneActions={false}
             findRequest={finds.byTerminal[leaf.terminal] ?? 0} onPaneAction={(action) => onPaneAction(leaf.terminal, action)} />
         </div>
@@ -315,7 +320,8 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
   };
 
   return (
-    <div className="relative flex min-h-0 min-w-0 flex-1" data-studio-panes={all.length}>
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-studio-panes={all.length}>
+      {space ? <div className="flex shrink-0 px-2 pt-1"><SpaceChip space={space} /></div> : null}
       <TerminalPaneTree embedded tab={tree} paneInfo={paneInfo} renderPane={renderTerminal} onPaneButton={onPaneButton} shortcutHints={paneShortcutHints()}
         onFocus={focusLeaf} onResize={(id, ratio) => save(resizeSplit(latest(), id, ratio))}
         onMove={(source, target, edge) => save(movePane(latest(), source, target, edge, newId))} />

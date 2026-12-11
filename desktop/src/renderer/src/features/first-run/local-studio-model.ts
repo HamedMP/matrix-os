@@ -2,9 +2,8 @@ import {
   localComputerLabel, localMachineConnection, localMachineMeta, presenceFromAgentStatus, sidebarComputerFromTree,
   type SidebarComputerSource, type StudioStatusKind, type TreeComputer, type TreeSession,
 } from "@matrix-os/ui/studio";
-import { identifyAgent } from "@matrix-os/contracts/terminal-agent-status";
 import type { LocalMachine, LocalTerminalFact } from "../../../../shared/local-terminals";
-import { localFactAgentStatus } from "../studio/terminal-agent-facts";
+import { localFactAgentStatus, localForegroundAgent } from "../studio/terminal-agent-facts";
 
 const STATUS: Record<string, StudioStatusKind> = { idle: "idle", working: "working", done: "done", blocked: "needs-you", error: "failed" };
 
@@ -62,8 +61,8 @@ export function localStudioSidebarComputers(
         title: nativeTerminalDisplayName(fact),
         projectId: null,
         agent: presence.agent ?? fact.agent,
-        process: foreground?.name ?? presence.program?.name ?? fact.program,
-        foregroundAgent: foreground ? identifyAgent(foreground.agent) ?? identifyAgent(foreground.name) : undefined,
+        process: foreground === null ? undefined : foreground?.name ?? presence.program?.name ?? fact.program,
+        foregroundAgent: localForegroundAgent(fact),
         status: presence.status,
         meta: presence.status === "needs-you" ? "Needs you" : presence.status === "failed" ? "Failed" : undefined,
         lastReplyAt: presence.lastReplyAt,

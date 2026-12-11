@@ -123,9 +123,13 @@ describe("Studio terminal panes", () => {
     useStudioTarget.setState({ selection });
     useTabs.setState({ tabs: [], activeTabId: null });
     let creates = 0;
+    const facts = [origin, split].map((id, index) => ({
+      id, title: "fixture@host:~", terminalName: index ? "Fixture helper" : "Fixture shell",
+      space: { id: "fixture-space", name: "Fixture workspace" }, status: "idle", statusAt: null, turn: 0, seenTurn: null, finished: false,
+    }));
     vi.mocked(invoke).mockImplementation(async (channel) => {
       switch (channel) {
-        case "local-terminal:watch": return { status: "ready", terminals: [] };
+        case "local-terminal:watch": return { status: "ready", terminals: facts };
         case "local-terminal:machines": return { status: "ready", machines: machine ? [{ name: machine, target: "operator@fixture.test", state: "connected", temporary: false }] : [] };
         case "local-terminal:agents": return { status: "unavailable" };
         case "local-terminal:create": return { status: "ready", id: creates++ === 0 ? origin : split };
@@ -143,6 +147,8 @@ describe("Studio terminal panes", () => {
       expect(source).toHaveAttribute("data-focused", "true");
       expect(invoke).toHaveBeenCalledWith("local-terminal:create", { cols: 100, rows: 30, ...(machine ? { machine } : {}) });
       expect(source.closest("[data-terminal-pane-layout]")).not.toBeNull();
+      expect(studio.getByRole("status", { name: /^Space Fixture workspace on / })).toBeVisible();
+      expect(studio.getByRole("region", { name: "Fixture shell" })).toContainElement(source);
 
       fireEvent.click(studio.getByRole("button", { name: /^Split right pane / }));
       await waitFor(() => expect(sessionsShown()).toEqual([`local:${origin}`, `local:${split}`]));
