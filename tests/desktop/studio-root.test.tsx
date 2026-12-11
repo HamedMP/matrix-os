@@ -1190,6 +1190,38 @@ describe("Electron Studio root", () => {
     expect(row).toHaveAccessibleName("api, Needs you");
   });
 
+  it("scopes PR facts to the accepted account, auth generation and selected gateway slot", async () => {
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
+    const { resetStudioPrFactsForTests, setStudioPrFactsLoader } = await import("../../packages/ui/src/source-control/pr-facts");
+    const previous = useConnection.getState();
+    const previousSessions = useShellSessions.getState().sessions;
+    const loader = vi.fn(async () => ({ facts: [] }));
+    setStudioPrFactsLoader(loader);
+    useShellSessions.setState({ sessions: [{ name: "main:t1", workspaceId: "main", tabId: "t1",
+      cwd: "projects/current", revision: 1, workspaceRevision: 1 }] });
+    useConnection.setState({ status: "signed-in", userId: "first", authGeneration: 1, platformHost: "https://first.example", runtimeSlot: "primary", api: null });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    try {
+      await waitFor(() => expect(loader).toHaveBeenCalledTimes(1));
+      act(() => useConnection.setState({ authGeneration: 2 }));
+      await waitFor(() => expect(loader).toHaveBeenCalledTimes(2));
+      act(() => useConnection.setState({ userId: "second" }));
+      await waitFor(() => expect(loader).toHaveBeenCalledTimes(3));
+      act(() => useConnection.setState({ platformHost: "https://second.example" }));
+      await waitFor(() => expect(loader).toHaveBeenCalledTimes(4));
+      act(() => useConnection.setState({ runtimeSlot: "owned-7" }));
+      await waitFor(() => expect(loader).toHaveBeenLastCalledWith("computer:owned-7", ["projects/current"]));
+      await act(async () => useConnection.setState({ status: "signed-out", userId: null, authGeneration: 3 }));
+      expect(loader).toHaveBeenCalledTimes(5);
+    } finally {
+      view.unmount();
+      useConnection.setState(previous);
+      useShellSessions.setState({ sessions: previousSessions });
+      resetStudioPrFactsForTests();
+    }
+  });
+
   it("? opens the shortcut sheet outside inputs only", () => {
     render(<><input aria-label="field" /><DesktopStudioRoot onViewChange={vi.fn()} /></>);
     fireEvent.keyDown(screen.getByLabelText("field"), { key: "?" });

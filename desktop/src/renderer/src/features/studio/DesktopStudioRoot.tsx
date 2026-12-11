@@ -398,7 +398,10 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const unnamedSidebarSources = useMemo(() => ({ computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now() }), [sidebarComputers, chats, sidebarAgents]);
   // fid-files-office PR facts: the connected Matrix computer's items carry their folder's PR (Review, Open PR). It is the
   // only computer with a PR loader here (This computer, SSH and other computers have none yet).
-  const prSidebarSources = useSidebarPrFacts(unnamedSidebarSources, computerId);
+  const prCacheScope = useConnection((state) => state.status === "signed-in" && state.userId && state.platformHost && state.runtimeSlot
+    ? JSON.stringify([state.userId, state.authGeneration, state.platformHost, state.runtimeSlot])
+    : null);
+  const prSidebarSources = useSidebarPrFacts(unnamedSidebarSources, prCacheScope ? computerId : null, prCacheScope ?? undefined);
   // Hamed 15:3x: the owner's computer names (identity store) for every sidebar row and the Inbox.
   const sidebarSources = useNamedSidebarSources(prSidebarSources);
   // The owner's theme for the rename chips (Settings › Computers picks it; plants until then).
