@@ -65,7 +65,7 @@ import { openWebStudioAgentRow } from "./web-studio-agent-row";
 import { useWebAccountComputers } from "./use-web-account-computers";
 import { webInboxTerminalOps } from "./web-inbox-terminal-ops";
 import { createWebFolderPageHost } from "./web-folder-page-host";
-import { rememberWebBuiltinRef, useWebWindowRef, webChats, webTabViews, webWindowRef } from "./web-studio-model";
+import { rememberWebBuiltinRef, useWebWindowRef, webBuiltinWindowPath, webChats, webOwnerSpaceWindowRef, webTabViews, webWindowRef } from "./web-studio-model";
 import { webStudioComputer } from "./web-studio-terminals";
 import { openNewWebTerminal, openWebTerminalBeside, openWebTerminalInProject, openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
 import { webPanelComputer } from "./web-right-panel";
@@ -373,15 +373,21 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const tabs = useMemo(() => webTabViews(windows, chip, COMPUTER_ID), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
   const focusedTerminalPanes = useWebPaneSnapshots((state) => state.focusedPanes);
   const studioTabs = useMemo(() => masterChatTabViews(tabs.map((tab) => {
-    if (tab.kind !== "terminal") return tab;
     const window = windows.find(({ id }) => id === tab.id);
+    if (!window) return tab;
+    const spaceRef = webOwnerSpaceWindowRef(window.path, COMPUTER_ID);
+    if (spaceRef) {
+      const space = spacesSnapshot.spaces.find(({ id }) => studioScopeToken(`user:${id}`) === spaceRef.params?.space);
+      return space ? { ...tab, title: space.name, scope: space.pinned ? [tab.scope, "Pinned"].filter(Boolean).join(" · ") : tab.scope } : { ...tab, title: "Space" };
+    }
+    if (tab.kind !== "terminal") return tab;
     const pane = focusedTerminalPanes[tab.id];
-    if (!window || !pane || window.path !== "__terminal__" || window.sharedTerminalScopeId || window.terminalPersistence === "ephemeral") return tab;
+    if (!pane || window.path !== "__terminal__" || window.sharedTerminalScopeId || window.terminalPersistence === "ephemeral") return tab;
     const presence = paneChrome.presenceOf?.(pane.terminalRef) ?? null;
     const badge = presence?.status === "working" ? "working" as const : presence?.status === "needs-you" ? "needs-you" as const : presence?.status === "done" ? "done" as const : tab.badge;
     return { ...tab, title: paneChrome.titleOf(pane.terminalRef, pane.cwd) ?? tab.title, agent: presence?.agent ?? null, badge };
   // The Chat tab shows the open conversation; a master chat reads "Matrix · <scope>".
-  }), (id) => (windows.find((win) => win.id === id)?.path === "__chat__" ? chat?.sessionId : undefined), masters), [tabs, focusedTerminalPanes, paneChrome, windows, chat?.sessionId, masters]);
+  }), (id) => (windows.find((win) => win.id === id)?.path === "__chat__" ? chat?.sessionId : undefined), masters), [tabs, focusedTerminalPanes, paneChrome, windows, chat?.sessionId, masters, spacesSnapshot.spaces]);
   // Every window minimized (e.g. after Web Desktop's "show desktop") still shows a tab: the first one.
   const activeId = focusedWindowId ?? windows.find((w) => !w.minimized)?.id ?? windows[0]?.id ?? null;
   useFocusActivePane(activeId);
@@ -497,9 +503,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   useEffect(() => studioHost.bind({
     openTab(ref, options) {
       if (ref.kind === "builtin") {
-        rememberWebBuiltinRef(ref);
-        // One window per built-in path on Web: an explicit title (the next file's diff, the next folder) retitles it.
-        open(options?.title ?? ref.path.replaceAll("_", ""), ref.path, Boolean(options?.title));
+        const path = webBuiltinWindowPath(ref);
+        if (path === ref.path) rememberWebBuiltinRef(ref);
+        open(options?.title ?? ref.path.replaceAll("_", ""), path, Boolean(options?.title));
       }
       else if (ref.kind === "app") open(options?.title ?? ref.path, ref.path);
       // ENG-767: one window per shared scope; its path carries the ref (a reload restores it), a newer generation updates it.
