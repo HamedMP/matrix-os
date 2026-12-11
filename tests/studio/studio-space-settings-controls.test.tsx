@@ -93,3 +93,40 @@ it("keeps a focused rename draft across Space revisions and a write conflict", a
   expect(screen.queryByRole("textbox", { name: "Space name" })).toBeNull();
   expect(update).toHaveBeenCalledOnce();
 });
+
+it.each([
+  { repoKey: "github.com/owner/release", current: true },
+  { repoKey: null, current: true },
+  { repoKey: "github.com/owner/release", current: false },
+])("links the selected folder using current proof $repoKey, current $current", async ({ repoKey, current }) => {
+  const id = "4844a161-accc-4fb9-86fd-cc1029af3d9d";
+  const computerId = "computer:main";
+  const computer = { kind: "runtime", runtimeSlot: "primary" } as const;
+  const space: StudioSpace = {
+    id, revision: 1, name: "Release queue", color: null, placement: { kind: "all" }, pinned: false, linkedProject: null,
+    source: { kind: "created" }, updatedAt: new Date().toISOString(),
+  };
+  const update = vi.fn(async (input: StudioSpaceUpdateInput) => ({ ...space, ...input, revision: 2 }));
+  const resolveProjectRepo = vi.fn(async () => ({ repoKey, isCurrent: () => current }));
+  const client = { list: async () => ({ spaces: [space] }), update } as unknown as StudioSpacesSdk;
+  const controller = createStudioSpacesController();
+  controller.bind("owner", client);
+  await controller.refresh();
+  render(<ul><StudioSpaceSettingsControls space={space} controller={controller} resolveProjectRepo={resolveProjectRepo} sources={{
+    computers: [{
+      id: computerId, label: "Main", kind: "matrix", connection: "connected",
+      terminals: [], projects: [{ id: "release", name: "Release", folder: "projects/release", repo: "unverified/ignored" }],
+    }], now: 0, ownerSpaces: { spaces: [space], computers: { [computerId]: computer } },
+  }} /></ul>);
+  fireEvent.keyDown(screen.getByRole("button", { name: "Link project" }), { key: "ArrowDown" });
+  const project = await screen.findByRole("menuitem", { name: "Release · Main" });
+  await act(async () => fireEvent.click(project));
+
+  const folder = { computer, path: "projects/release" };
+  expect(resolveProjectRepo).toHaveBeenCalledExactlyOnceWith(folder, expect.any(AbortSignal));
+  if (current) {
+    expect(update).toHaveBeenCalledExactlyOnceWith({
+      id, baseRevision: 1, linkedProject: { folder, ...(repoKey ? { repoKey } : {}) },
+    }, expect.anything());
+  } else expect(update).not.toHaveBeenCalled();
+});

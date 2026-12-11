@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Bookmark, GitBranch, Monitor, Palette, Pencil, Trash2 } from "lucide-react";
 import { isMatrixClientError } from "@matrix-os/client";
 import {
@@ -10,37 +10,48 @@ import type { SidebarSources } from "../model/sidebar-model.js";
 import { Menu } from "./Menu.js";
 import { ScopeFact } from "./ScopePageChrome.js";
 import type { StudioSpacesController } from "./studio-spaces.js";
+import type { StudioSpaceLinkedFolder } from "./studio-space-inline-create.js";
 
 const COLORS = [...new Set([...COMPUTER_IDENTITY_COLORS, ...STUDIO_LEGACY_SPACE_COLORS])];
 const colorName = (color: string) => color.slice(0, 1).toUpperCase() + color.slice(1);
 type SettingsPatch = Omit<StudioSpaceUpdateInput, "id" | "baseRevision">;
+export type StudioSpaceProjectRepoResolver = (folder: StudioSpaceLinkedFolder, signal: AbortSignal) =>
+  Promise<{ repoKey: string | null; isCurrent(): boolean }>;
 
-export function StudioSpaceSettingsControls({ space, controller, sources }: {
+export function StudioSpaceSettingsControls({ space, controller, sources, resolveProjectRepo }: {
   space: StudioSpace;
   controller: StudioSpacesController;
   sources: SidebarSources;
+  resolveProjectRepo?: StudioSpaceProjectRepoResolver;
 }) {
   const [name, setName] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pending = useRef(false);
+  const activeLink = useRef<AbortController | null>(null);
   const renameForm = useRef<HTMLFormElement | null>(null);
   const restoreRenameFocus = useRef(false);
+  useLayoutEffect(() => () => activeLink.current?.abort(), [resolveProjectRepo]);
 
   const run = async (send: () => Promise<unknown>) => {
     if (pending.current) return false;
     const authority = controller.captureAuthority();
-    const snapshot = controller.getSnapshot();
-    if (!authority || snapshot.status !== "ready" || !snapshot.spaces.some((entry) => entry.id === space.id && entry.revision === space.revision)) return false;
+    if (!authority) return false;
     pending.current = true;
     setBusy(true);
     setError(null);
     try {
+      if (controller.getSnapshot().status !== "ready") await controller.refresh();
+      const snapshot = controller.getSnapshot();
+      if (controller.captureAuthority() !== authority) return false;
+      if (snapshot.status !== "ready" || !snapshot.spaces.some((entry) => entry.id === space.id && entry.revision === space.revision)) {
+        throw new DOMException("Studio Space changed", "InvalidStateError");
+      }
       await send();
       return controller.captureAuthority() === authority;
     } catch (issue) {
-      if (controller.captureAuthority() === authority) {
+      if (controller.captureAuthority() === authority && !(issue instanceof DOMException && issue.name === "AbortError")) {
         console.warn("[studio-spaces] settings update failed", issue instanceof Error ? issue.name : "UnknownError");
         if (isMatrixClientError(issue) && issue.code === "conflict") {
           setError("This Space changed. Review its settings and try again.");
@@ -56,6 +67,20 @@ export function StudioSpaceSettingsControls({ space, controller, sources }: {
     }
   };
   const change = (patch: SettingsPatch) => run(() => controller.update({ id: space.id, baseRevision: space.revision, ...patch }));
+  const linkProject = (folder: StudioSpaceLinkedFolder) => run(async () => {
+    const lifetime = new AbortController();
+    activeLink.current = lifetime;
+    try {
+      const authority = controller.captureAuthority();
+      const proof = await resolveProjectRepo?.(folder, lifetime.signal);
+      const current = () => !lifetime.signal.aborted && controller.captureAuthority() === authority
+        && controller.getSnapshot().spaces.some((entry) => entry.id === space.id && entry.revision === space.revision)
+        && (proof?.isCurrent() ?? true);
+      if (!current()) return;
+      const linkedProject = StudioSpaceLinkedProjectSchema.parse({ folder, ...(proof?.repoKey ? { repoKey: proof.repoKey } : {}) });
+      await controller.update({ id: space.id, baseRevision: space.revision, linkedProject }, { signal: lifetime.signal, canDispatch: current });
+    } finally { activeLink.current = null; }
+  });
   const closeRename = () => {
     restoreRenameFocus.current = renameForm.current?.contains(document.activeElement) ?? false;
     setName(null);
@@ -105,7 +130,7 @@ export function StudioSpaceSettingsControls({ space, controller, sources }: {
     {projects.length > 0 || space.linkedProject ? <ScopeFact icon={<GitBranch strokeWidth={1.75} />} label="Project link"
       action={<Menu label="Link a project" trigger={<Button tone="studio" variant="ghost" size="sm" disabled={busy}>Link project</Button>}
         sections={[{ id: "projects", items: [
-          ...projects.map(({ id, label, linkedProject }) => ({ id, label, onSelect: () => { void change({ linkedProject }); } })),
+          ...projects.map(({ id, label, linkedProject }) => ({ id, label, onSelect: () => { void linkProject(linkedProject.folder); } })),
           ...(space.linkedProject ? [{ id: "unlink", label: "Remove project link", onSelect: () => { void change({ linkedProject: null }); } }] : []),
         ] }]} />} /> : null}
     <ScopeFact icon={<Bookmark strokeWidth={1.75} />} label="Pinned" detail={space.pinned ? "In the sidebar" : "Not pinned"}

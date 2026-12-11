@@ -48,7 +48,7 @@ import { useMobileViewport } from "@/hooks/useMobileViewport";
 import { useStudioLifecycleEnabled } from "@/lib/billing";
 import { getGatewayUrl } from "@/lib/gateway";
 import { useWebTerminalBinding, useWebTerminalBindingRequired } from "@/lib/web-terminal-binding";
-import { useWebStudioSpaces } from "./use-web-studio-spaces";
+import { createWebSpaceProjectRepoResolver, useWebStudioSpaces } from "./use-web-studio-spaces";
 import { useWebTerminalEvents } from "./use-web-terminal-events";
 import { createGatewayGrowthClient, registerGrowthStudioSurfaces } from "@matrix-os/ui/growth";
 import { useWebStudioStartup, type WebStudioStartupProps } from "./use-web-studio-startup";
@@ -638,6 +638,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     openStudioSpacePage({ spaceId: `user:${space.id}`, computerId: COMPUTER_ID, title: space.name });
   }, []);
   const spacesReady = !!spaceAuthorityKey && spacesSnapshot.status === "ready";
+  const resolveSpaceProjectRepo = useMemo(() => createWebSpaceProjectRepoResolver(terminalBinding, spaceOwnerId), [terminalBinding, spaceOwnerId]);
   const createActionsForSpace = useMemo(() => spacesReady && spaceAuthorityKey ? createStudioSpacePageInlineActions({
     controller: spacesController, authorityKey: spaceAuthorityKey,
     folderAction: (folder, isScopeCurrent) => createWebSpaceFolderAction(folder, {
@@ -660,10 +661,11 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     },
     openScope: scopeOpener.open,
     createActionsForSpace,
-    ownerSpacesController: spacesReady ? spacesController : undefined,
+    ownerSpacesController: spaceAuthorityKey ? spacesController : undefined,
+    resolveSpaceProjectRepo,
     // Page rows offer the Inbox's row actions (Approve, Open logs, Restart, Reply, Open PR) from the same adapters.
     rowActions: inboxHost,
-  }), [terminals.loaded, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, shellFlagLookup, rowFolderFor, shareFolder, folderHost, newTerminal, scopeOpener, inboxHost, createActionsForSpace, spacesController, spacesReady]);
+  }), [terminals.loaded, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, shellFlagLookup, rowFolderFor, shareFolder, folderHost, newTerminal, scopeOpener, inboxHost, createActionsForSpace, spacesController, spaceAuthorityKey, resolveSpaceProjectRepo]);
   const openInline = (computerId: string, initialMode: InlineCreateModeId, project?: { id: string }) => {
     const folder = project ? sidebarComputers.find((entry) => entry.id === computerId)?.projects.find((entry) => entry.id === project.id)?.folder : null;
     setInlineCreate({ place: { computerId, parentFolder: folder ?? "" }, initialMode });
