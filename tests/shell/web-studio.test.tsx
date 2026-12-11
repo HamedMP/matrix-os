@@ -59,7 +59,14 @@ vi.mock("@/components/studio/WebTabSurfaces", async (load) => {
   return { WebTabSurface };
 });
 vi.mock("@/components/Settings", () => ({ Settings: ({ open, defaultSection, studioSlots }: { open: boolean; defaultSection?: string; studioSlots?: { sidebar: HTMLElement | null; main: HTMLElement | null } }) => (open ? <div><span>settings open</span><span>section:{defaultSection}</span><span>{studioSlots?.sidebar && studioSlots.main ? "studio slots" : "window"}</span></div> : null) }));
-vi.mock("@/components/studio/use-web-studio-startup", () => ({ useWebStudioStartup: () => undefined }));
+const startup = vi.hoisted(() => ({ settled: false }));
+vi.mock("@/components/studio/use-web-studio-startup", () => ({ useWebStudioStartup: () => startup.settled }));
+const navigateCreatedFolder = vi.hoisted(() => vi.fn<(url: string) => void>());
+vi.mock("@/components/studio/web-folder-create-navigation", async (load) => {
+  const actual = await load<typeof import("../../shell/src/components/studio/web-folder-create-navigation")>();
+  return { ...actual, openWebCreatedFolder: (input: Parameters<typeof actual.openWebCreatedFolder>[0]) =>
+    actual.openWebCreatedFolder({ ...input, navigate: navigateCreatedFolder }) };
+});
 // The sidebar lists this computer's real terminal tabs (GET /api/terminal/workspaces); one fixed tab here.
 const terminalSessions: WebTerminalSession[] = [
   { name: "tws_a:tt_api", title: "api", status: "active" as const, visualStatus: "idle" as const },
@@ -710,7 +717,10 @@ describe("Web Studio", () => {
     { cover: "another Space", phase: "preflight" },
     { cover: "Settings", phase: "preflight" },
     { cover: "Settings", phase: "response" },
-  ])("retires a Space folder draft when $cover takes over during $phase", async ({ cover, phase }) => {
+    { cover: "the default computer changes", phase: "response" },
+    { cover: "the verified destination document", phase: "handoff" },
+    { cover: "a different verified machine", phase: "handoff" },
+  ])("keeps a Space folder result scoped to its computer with $cover during $phase", async ({ cover, phase }) => {
     const { WebComputerBindingProvider } = await import("../../shell/src/components/settings/sections/WebComputerBindingProvider");
     const { getShellMatrixClient } = await import("../../shell/src/lib/matrix-client");
     const { webWindowRef } = await import("../../shell/src/components/studio/web-studio-model");
@@ -720,9 +730,14 @@ describe("Web Studio", () => {
     const priorUrl = window.location.href;
     const priorFetch = globalThis.fetch;
     const priorFlags = process.env.NEXT_PUBLIC_MATRIX_FLAGS;
-    const gatewayPath = "/vm/space-check/~runtime/owned-12345678";
+    const handoff = phase === "handoff";
+    const wrongMachine = cover === "a different verified machine";
+    const rootDocument = cover === "the default computer changes" || handoff;
+    const runtimeSlot = rootDocument ? "primary" : "owned-12345678";
+    const gatewayPath = `/vm/space-check/~runtime/${runtimeSlot}`;
+    const documentGatewayPath = rootDocument ? "" : gatewayPath;
     const ownerId = "user_web";
-    const runtime = { kind: "runtime", runtimeSlot: "owned-12345678" };
+    const runtime = { kind: "runtime", runtimeSlot };
     const folder = "projects/linked";
     const first = StudioSpaceSchema.parse({
       id: "c885cb0f-1aa1-46c8-b5d7-15f9b9fb527a", revision: 1, name: "Release planning",
@@ -736,23 +751,28 @@ describe("Web Studio", () => {
     const preflight = Promise.withResolvers<Response>();
     const postResponse = Promise.withResolvers<void>();
     let holdPreflight = false;
-    let holdResult = phase === "response";
+    let holdResult = phase === "response" || handoff;
     let preflightSignal: AbortSignal | undefined;
-    const runtimeInfo = () => Response.json({
-      runtime: { handle: "space-check", runtimeSlot: runtime.runtimeSlot, machineId: "space-check-machine" },
+    const rootHandle = () => document.cookie.includes("step12_route=other") ? "space-other" : "space-check";
+    const runtimeInfo = (handle = "space-check", machineId = `${handle}-machine`) => Response.json({
+      runtime: { handle, runtimeSlot: runtime.runtimeSlot, machineId },
     });
     const writes: Array<{ path: string; body: { name: string; parent: string } }> = [];
     const metadata: Array<{ path: string; folder: string | null }> = [];
+    const fileReads: Array<{ path: string; folder: string | null }> = [];
     const fetchBoundary = async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(new URL(String(input), window.location.origin), init);
       const { pathname, searchParams } = new URL(request.url);
-      if (pathname === gatewayPath + "/api/system/info" && request.method === "GET") {
+      if (pathname === documentGatewayPath + "/api/system/info" && request.method === "GET") {
         if (holdPreflight) {
           holdPreflight = false;
           preflightSignal = init?.signal ?? undefined;
           return preflight.promise;
         }
-        return runtimeInfo();
+        return runtimeInfo(rootDocument ? rootHandle() : undefined);
+      }
+      if (pathname === gatewayPath + "/api/system/info" && request.method === "GET") {
+        return wrongMachine ? runtimeInfo("space-check", "replacement-machine") : runtimeInfo();
       }
       if (pathname.endsWith("/api/projects/mkdir") && request.method === "POST") {
         const body = await request.json() as { name: string; parent: string };
@@ -767,17 +787,24 @@ describe("Web Studio", () => {
         metadata.push({ path: pathname, folder: searchParams.get("path") });
         return Response.json({ path: searchParams.get("path"), hasMetadata: false, tabs: [] });
       }
+      if (pathname.endsWith("/api/files/list")) {
+        fileReads.push({ path: pathname, folder: searchParams.get("path") });
+        return Response.json({ path: searchParams.get("path"), entries: [], nextCursor: null });
+      }
       return new Response(null, { status: 404 });
     };
     const session = { key: "sess_web", isCurrent: () => true, token: async () => "fixture-token" };
-    window.history.replaceState(null, "", `/vm/space-check?runtime=${runtime.runtimeSlot}`);
+    window.history.replaceState(null, "", rootDocument ? "/" : `/vm/space-check?runtime=${runtime.runtimeSlot}`);
+    if (rootDocument) document.cookie = "step12_route=main; path=/";
     vi.stubGlobal("fetch", fetchBoundary);
     vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", (priorFlags ?? "") + ",studio_v2_lifecycle");
+    navigateCreatedFolder.mockClear();
     createWebFolder.mockImplementationOnce(realCreateWebFolder).mockImplementationOnce(realCreateWebFolder);
     useWebStudioShell.setState({ active: true });
-    const view = render(<WebComputerBindingProvider gatewayUrl={window.location.origin + gatewayPath} ownerId={ownerId} session={session}>
-      <WebViewHost cacheScope={{ userId: ownerId, runtimeScope: gatewayPath, storageKey: "step12-web" }} sessionId={session.key} />
-    </WebComputerBindingProvider>);
+    const presenter = (route: string) => <WebComputerBindingProvider gatewayUrl={window.location.origin + route} ownerId={ownerId} session={session}>
+      <WebViewHost cacheScope={{ userId: ownerId, runtimeScope: route, storageKey: "step12-web" }} sessionId={session.key} />
+    </WebComputerBindingProvider>;
+    let view = render(presenter(documentGatewayPath));
     const openSpace = (space: typeof first) => act(() => openStudioSpacePage({ spaceId: `user:${space.id}`, title: space.name }));
     const submitFolder = async (name: string) => {
       fireEvent.click(await screen.findByRole("button", { name: "New folder" }));
@@ -790,22 +817,70 @@ describe("Web Studio", () => {
       openSpace(first);
       await screen.findByRole("heading", { name: first.name, level: 1 });
       holdPreflight = phase === "preflight";
-      const editor = await submitFolder("stale-folder");
+      const requestedName = handoff ? "bound-folder" : "stale-folder";
+      const editor = await submitFolder(requestedName);
       if (phase === "preflight") await waitFor(() => expect(preflightSignal).toBeInstanceOf(AbortSignal));
       else await waitFor(() => expect(writes).toHaveLength(1));
       if (cover === "Settings") {
         fireEvent.click(screen.getByRole("button", { name: "Settings" }));
         expect(screen.getByText("studio slots")).toBeInTheDocument();
         expect(document.querySelector(".st-page-covered")).toHaveAttribute("inert");
+      } else if (rootDocument) {
+        expect(window.location.pathname).toBe("/");
+        if (!handoff) document.cookie = "step12_route=other; path=/";
       } else {
         openSpace(second);
         await screen.findByRole("heading", { name: second.name, level: 1 });
       }
       await act(async () => { preflight.resolve(runtimeInfo()); postResponse.resolve(); });
       const staleWrites = phase === "preflight" ? [] : [{ path: gatewayPath + "/api/projects/mkdir",
-        body: expect.objectContaining({ name: "stale-folder", parent: folder }) }];
+        body: expect.objectContaining({ name: requestedName, parent: folder }) }];
       expect(writes).toEqual(staleWrites);
       expect(useWindowManager.getState().windows.some(({ path }) => path === "__folder__")).toBe(false);
+      if (handoff) {
+        await waitFor(() => expect(navigateCreatedFolder).toHaveBeenCalledOnce());
+        const [destination] = navigateCreatedFolder.mock.calls[0]!;
+        const address = new URL(destination, window.location.origin);
+        expect(address.pathname).toBe("/vm/space-check");
+        expect(address.searchParams.get("runtime")).toBe("primary");
+        expect(address.searchParams.get("openCreatedFolder")).toMatch(/^[a-f0-9-]{36}$/);
+        expect(destination).not.toContain(requestedName);
+
+        view.unmount();
+        useWindowManager.setState({ windows: [], focusedWindowId: null });
+        document.cookie = "step12_route=other; path=/";
+        window.history.replaceState(null, "", destination);
+        startup.settled = true;
+        view = render(presenter(gatewayPath));
+        await waitFor(() => expect(window.location.search).toBe("?runtime=primary"));
+        expect(window.sessionStorage.getItem("matrix:studio:created-folder")).toBeNull();
+        if (wrongMachine) {
+          expect(metadata).toEqual([]);
+          expect(useWindowManager.getState().windows.some(({ path }) => path === "__folder__")).toBe(false);
+          return;
+        }
+        await screen.findByRole("heading", { name: requestedName, level: 1 });
+        expect(webWindowRef("__folder__", "local")).toMatchObject({
+          computerId: "computer:primary", params: { path: `${folder}/${requestedName}` },
+        });
+        expect(metadata).toEqual([{ path: gatewayPath + "/api/projects/folder-metadata", folder: `${folder}/${requestedName}` }]);
+        await waitFor(() => expect(fileReads).toContainEqual({ path: gatewayPath + "/api/files/list", folder: `${folder}/${requestedName}` }));
+        fireEvent.click(screen.getByRole("button", { name: "New", exact: true }));
+        const child = screen.getByRole("textbox", { name: "Folder name" });
+        fireEvent.change(child, { target: { value: "child-folder" } });
+        fireEvent.keyDown(child, { key: "Enter" });
+        await screen.findByRole("heading", { name: "child-folder", level: 1 });
+        expect(writes).toEqual([...staleWrites, { path: gatewayPath + "/api/projects/mkdir",
+          body: expect.objectContaining({ name: "child-folder", parent: `${folder}/${requestedName}` }) }]);
+        expect(navigateCreatedFolder).toHaveBeenCalledOnce();
+        return;
+      }
+      expect(navigateCreatedFolder).not.toHaveBeenCalled();
+      if (rootDocument) {
+        expect(metadata).toEqual([]);
+        expect(screen.getByRole("heading", { name: first.name, level: 1 })).toBeVisible();
+        return;
+      }
       expect(editor).not.toBeInTheDocument();
       if (phase === "preflight") expect(preflightSignal?.aborted).toBe(true);
 
@@ -823,11 +898,14 @@ describe("Web Studio", () => {
       preflight.resolve(runtimeInfo());
       postResponse.resolve();
       view.unmount();
+      startup.settled = false;
       createWebFolder.mockReset();
       list.mockRestore();
       members.mockRestore();
       vi.stubGlobal("fetch", priorFetch);
       vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", priorFlags);
+      if (rootDocument) document.cookie = "step12_route=; path=/; max-age=0";
+      window.sessionStorage.removeItem("matrix:studio:created-folder");
       window.history.replaceState(null, "", priorUrl);
     }
   });

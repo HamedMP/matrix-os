@@ -5,6 +5,7 @@ import { getGatewayUrl } from "@/lib/gateway";
 import { createStudioFolder } from "@/lib/studio-terminal-host";
 import { createWebGitUrlMode } from "@/lib/web-clone-folder";
 import type { HostedWebTerminalBinding } from "@/lib/web-terminal-binding";
+import { openWebCreatedFolder } from "./web-folder-create-navigation";
 import { openWebTerminalInFolder } from "./use-web-studio-terminals";
 
 /**
@@ -48,11 +49,12 @@ export function createWebSpaceFolderAction(folder: StudioSpaceLinkedFolder, { bi
     mode: createFolderInlineMode({
       mkdir: async (input, signal) => {
         if (!current() || input.computerId !== computerId || input.parentFolder !== folder.path) return { ok: false, code: "other_computer" };
-        return createStudioFolder({ name: input.name, parent: folder.path, requestId: input.requestId }, signal, {
+        const result = await createStudioFolder({ name: input.name, parent: folder.path, requestId: input.requestId }, signal, {
           request: (path, init) => binding.requestWhen(path, init, current),
         });
+        if (result.ok) await openWebCreatedFolder({ binding, computerId, path: result.folder, signal, isScopeCurrent });
+        return result;
       },
-      onCreated: ({ folder: path }) => { if (current()) openFolderPage({ computerId, path }); },
     }),
   };
 }
