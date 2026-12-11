@@ -1,63 +1,19 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { STUDIO_SOURCE_CONTROL_MAX_LINE, type StudioSourceControlDiff } from "@matrix-os/contracts/studio";
 import { diffIndices } from "node-diff3";
-import { GalleryFileTooLargeError, isSupportedGalleryComponent, type PinnedDirectory } from "../app-gallery/pinned-directory.js";
+import { GalleryFileTooLargeError, isSupportedGalleryComponent } from "../app-gallery/pinned-directory.js";
 import { SourceControlError } from "./errors.js";
+import { readHeadBlob } from "./preview-objects.js";
 import { readPreviewFile, withPreviewRepository } from "./preview-repository.js";
-import { runBounded } from "./run-bounded.js";
 
 const FILE_BYTES = 32 * 1024;
 const FILE_LINES = 400;
-const BLOB_ROW = /^100(?:644|755) blob ([a-f0-9]{40}|[a-f0-9]{64})\t([^\0]+)\0$/;
 const EMPTY = Buffer.alloc(0);
 
 export interface RawPreviewOptions {
   /** The revalidated registered project root. Required for a linked worktree. */
   repositoryRoot?: string;
   signal?: AbortSignal;
-}
-
-async function readHeadBlob(
-  gitCommand: string, objects: PinnedDirectory, head: string, path: string, signal?: AbortSignal,
-): Promise<Buffer | null> {
-  // Give the object reader its own metadata and configuration. The only data
-  // shared with the source repository is its pinned, local object directory.
-  const scratch = await mkdtemp(join(tmpdir(), "studio-git-preview-"));
-  try {
-    await mkdir(join(scratch, "refs"));
-    await writeFile(join(scratch, "HEAD"), `${head}\n`);
-    if (head.length === 64) {
-      await writeFile(join(scratch, "config"), "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectFormat = sha256\n");
-    }
-    const env: NodeJS.ProcessEnv = {
-      PATH: process.env.PATH,
-      LC_ALL: "C",
-      GIT_CONFIG_GLOBAL: "/dev/null",
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_OBJECT_DIRECTORY: objects.path.replace("/self/", `/${process.pid}/`),
-      GIT_ALLOW_PROTOCOL: "",
-      GIT_NO_LAZY_FETCH: "1",
-      GIT_TERMINAL_PROMPT: "0",
-      GIT_OPTIONAL_LOCKS: "0",
-    };
-    const git = (args: string[], maxBytes: number) => runBounded(
-      gitCommand, ["--no-replace-objects", "--literal-pathspecs", `--git-dir=${scratch}`, ...args], scratch, env,
-      { rawStdout: true, signal, maxBytes, timeoutMs: 3_000 },
-    );
-    const tree = await git(["ls-tree", "-z", "HEAD", "--", path], 4 * 1024);
-    if (tree.code !== 0 || tree.truncated) throw new SourceControlError("unavailable");
-    if (tree.stdout.length === 0) return null;
-    const entry = BLOB_ROW.exec(tree.stdout.toString("utf8"));
-    if (!entry || entry[2] !== path) throw new SourceControlError("unavailable");
-    const blob = await git(["cat-file", "blob", entry[1]!], FILE_BYTES);
-    if (blob.truncated) throw new SourceControlError("too_large");
-    if (blob.code !== 0) throw new SourceControlError("unavailable");
-    return blob.stdout;
-  } finally {
-    await rm(scratch, { recursive: true, force: true });
-  }
 }
 
 function splitText(bytes: Buffer): string[] | null {
@@ -115,7 +71,7 @@ export async function readRawPreview(gitCommand: string, checkout: string, path:
         throw error;
       });
       signal.throwIfAborted();
-      const baseline = head ? await readHeadBlob(gitCommand, objects, head, path, signal) : null;
+      const baseline = head ? await readHeadBlob(gitCommand, objects, head, segments, FILE_BYTES, signal) : null;
       if ((!baseline && !current) || (baseline && current && baseline.equals(current))) {
         throw new SourceControlError("invalid_request");
       }

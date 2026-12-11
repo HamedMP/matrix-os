@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -36,8 +36,8 @@ function setup(options: { identity?: boolean } = {}) {
   return { home, project, git, env };
 }
 
-function seedRepo(s: ReturnType<typeof setup>) {
-  s.git(s.project, "init", "-q", "-b", "main");
+function seedRepo(s: ReturnType<typeof setup>, objectFormat: "sha1" | "sha256" = "sha1") {
+  s.git(s.project, "init", "-q", "-b", "main", `--object-format=${objectFormat}`);
   writeFileSync(join(s.project, "a.ts"), "one\ntwo\nthree\n");
   writeFileSync(join(s.project, "gone.ts"), "bye\n");
   s.git(s.project, "add", "-A");
@@ -132,6 +132,7 @@ describe("studio source control: diff", () => {
 
   it("previews raw bytes without invoking Git clean or process filters", async () => {
     const s = setup(); seedRepo(s);
+    s.git(s.project, "gc", "--prune=now");
     s.git(s.project, "config", "filter.preview.clean", "false");
     s.git(s.project, "config", "filter.preview.process", "false");
     s.git(s.project, "config", "filter.preview.required", "true");
@@ -142,7 +143,7 @@ describe("studio source control: diff", () => {
       // Stop any regression before launching a Git command that can run filters.
       expect(args).not.toContain("status");
       expect(args).not.toContain("diff");
-      expect(["ls-tree", "cat-file"]).toContain(args.find((arg) => !arg.startsWith("--")));
+      expect(args.find((arg) => !arg.startsWith("--"))).toBe("cat-file");
       return runBounded(command, args, cwd, env, limits);
     });
     try {
@@ -151,7 +152,7 @@ describe("studio source control: diff", () => {
         { kind: "del", oldLine: 2, newLine: null, text: "two" },
         { kind: "add", oldLine: null, newLine: 2, text: "2" },
       ]);
-      expect(run.mock.calls.flatMap(([, args]) => args)).toEqual(expect.arrayContaining(["ls-tree", "cat-file"]));
+      expect(run).toHaveBeenCalled();
       for (const [, args, cwd, env] of run.mock.calls) {
         expect(args).toContain(`--git-dir=${cwd}`);
         expect(cwd).not.toBe(s.project);
@@ -182,6 +183,101 @@ describe("studio source control: diff", () => {
     rmSync(join(s.project, ".git", "objects", blob.slice(0, 2), blob.slice(2)));
     writeFileSync(join(s.project, "a.ts"), "changed\n");
     await expect(sc(s).diff(s.project, "a.ts", { readOnlyPreview: true })).rejects.toMatchObject({ code: "unavailable" });
+  });
+
+  it.each(["sha1", "sha256"] as const)("uses a private Git object store for a packed %s baseline", async (format) => {
+    const s = setup(); seedRepo(s, format);
+    const path = "nested/[a].ts";
+    mkdirSync(join(s.project, "nested"));
+    writeFileSync(join(s.project, path), "baseline\n");
+    s.git(s.project, "add", "--", path);
+    s.git(s.project, "commit", "-qm", "nested file");
+    s.git(s.project, "gc", "--prune=now");
+    writeFileSync(join(s.project, path), "edited\n");
+    const objects = join(s.project, ".git", "objects");
+    let replaced = false;
+    const runBounded = gitRunner.runBounded;
+    const run = vi.spyOn(gitRunner, "runBounded").mockImplementation((command, args, cwd, env, limits) => {
+      // Check the actual subprocess boundary before executing Git.
+      expect(args).toContain(`--git-dir=${cwd}`);
+      expect(env.GIT_OBJECT_DIRECTORY ?? join(cwd, "objects")).toBe(join(cwd, "objects"));
+      if (!replaced) {
+        expect(readdirSync(join(cwd, "objects"))).toEqual(["pack"]);
+        const pack = join(cwd, "objects", "pack");
+        const names = readdirSync(pack);
+        expect(names.map((name) => name.split(".").at(-1)).sort()).toEqual(["idx", "pack"]);
+        for (const name of names) {
+          expect(readlinkSync(join(pack, name))).toMatch(new RegExp(`^/proc/${process.pid}/fd/\\d+$`));
+        }
+        renameSync(join(objects, "pack"), join(s.project, "previous-pack"));
+        mkdirSync(join(objects, "pack"));
+        writeFileSync(join(objects, "info", "alternates"), "missing-alternate\n");
+        replaced = true;
+      }
+      return runBounded(command, args, cwd, env, limits);
+    });
+    try {
+      await expect(sc(s).diff(s.project, path, { readOnlyPreview: true })).resolves.toMatchObject({
+        path,
+        hunks: [{ lines: [
+          { kind: "del", oldLine: 1, newLine: null, text: "baseline" },
+          { kind: "add", oldLine: null, newLine: 1, text: "edited" },
+        ] }],
+      });
+      expect(replaced).toBe(true);
+    } finally {
+      run.mockRestore();
+    }
+  });
+
+  it.each(["loose object", "loose directory", "pack", "pack index"])("refuses a symlinked %s before starting Git", async (type) => {
+    const s = setup(); seedRepo(s);
+    const objects = join(s.project, ".git", "objects");
+    let candidate: string;
+    if (type.startsWith("loose")) {
+      const head = s.git(s.project, "rev-parse", "HEAD").trim();
+      const directory = join(objects, head.slice(0, 2));
+      candidate = type === "loose directory" ? directory : join(directory, head.slice(2));
+    } else {
+      s.git(s.project, "gc", "--prune=now");
+      const pack = join(objects, "pack");
+      const suffix = type === "pack" ? ".pack" : ".idx";
+      candidate = join(pack, readdirSync(pack).find((name) => name.endsWith(suffix))!);
+    }
+    renameSync(candidate, join(s.project, "original-object"));
+    symlinkSync(join(s.project, "missing-object"), candidate);
+    writeFileSync(join(s.project, "a.ts"), "edited\n");
+    const run = vi.spyOn(gitRunner, "runBounded");
+    try {
+      await expect(sc(s).diff(s.project, "a.ts", { readOnlyPreview: true })).rejects.toMatchObject({ code: "unavailable" });
+      expect(run).not.toHaveBeenCalled();
+    } finally {
+      run.mockRestore();
+    }
+  });
+
+  it("uses a packed blob reached through a loose commit and trees", async () => {
+    const s = setup(); seedRepo(s);
+    s.git(s.project, "gc", "--prune=now");
+    const path = "nested/[copy].ts";
+    mkdirSync(join(s.project, "nested"));
+    writeFileSync(join(s.project, path), readFileSync(join(s.project, "gone.ts")));
+    s.git(s.project, "add", "--", path);
+    s.git(s.project, "commit", "-qm", "reference packed content");
+    writeFileSync(join(s.project, path), "changed\n");
+    const run = vi.spyOn(gitRunner, "runBounded");
+    try {
+      await expect(sc(s).diff(s.project, path, { readOnlyPreview: true })).resolves.toMatchObject({
+        path,
+        hunks: [{ lines: [
+          { kind: "del", oldLine: 1, newLine: null, text: "bye" },
+          { kind: "add", oldLine: null, newLine: 1, text: "changed" },
+        ] }],
+      });
+      expect(run.mock.calls.map(([, args]) => args.at(-2))).toEqual(["-s", "blob"]);
+    } finally {
+      run.mockRestore();
+    }
   });
 
   it("bounds a raw preview and honors a cancelled request before launching Git", async () => {
@@ -234,12 +330,15 @@ describe("studio source control: diff", () => {
 
   it("discards a preview when the checkout is replaced during an object read", async () => {
     const s = setup(); seedRepo(s);
+    s.git(s.project, "gc", "--prune=now");
     writeFileSync(join(s.project, "a.ts"), "changed\n");
+    let replaced = false;
     const runBounded = gitRunner.runBounded;
     const run = vi.spyOn(gitRunner, "runBounded").mockImplementation((command, args, cwd, env, limits) => {
-      if (args.includes("cat-file")) {
+      if (args.includes("cat-file") && !replaced) {
         renameSync(s.project, join(s.home, "moved-checkout"));
         mkdirSync(s.project);
+        replaced = true;
       }
       return runBounded(command, args, cwd, env, limits);
     });
