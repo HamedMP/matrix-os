@@ -1,8 +1,8 @@
 @import "../../_shared/app-foundation.css";
 
 /* Brain personal apps: a header, a main column and a quiet side panel. OS bridge tokens win. */
+:root:root { color-scheme: var(--matrix-color-scheme, light dark); }
 :root {
-  color-scheme: var(--matrix-color-scheme, light);
   --app-bg: var(--matrix-bg, #ffffff); --app-fg: var(--matrix-fg, #1c2737); --app-card: var(--matrix-card, #ffffff);
   --app-muted: var(--matrix-muted, #f3f5f8); --app-muted-fg: var(--matrix-muted-fg, #6b7686); --app-border: var(--matrix-border, #e3e7ee);
   --app-accent: var(--matrix-accent, #2f6fdf); --app-primary: var(--matrix-primary, #17202c); --app-primary-fg: var(--matrix-primary-fg, #ffffff);
