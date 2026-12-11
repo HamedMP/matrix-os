@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import type { ComputerBinding } from "@matrix-os/ui/computers";
+import type { ComputerRequestInit } from "@matrix-os/ui/computers";
 import { safeHomeRelativeFolder } from "@matrix-os/ui/studio";
 import { getGatewayUrl } from "./gateway";
 
@@ -33,14 +33,14 @@ const FolderSchema = z.object({ path: z.string().min(1).max(4096) });
 export async function createWebFolder(
   input: { name: string; parent: string; requestId: string },
   signal: AbortSignal,
-  options: { gatewayUrl?: string; fetchImpl?: typeof fetch; binding?: ComputerBinding } = {},
+  options: { gatewayUrl?: string; fetchImpl?: typeof fetch; request?: (path: string, init: ComputerRequestInit) => Promise<Response | null> } = {},
 ): Promise<{ ok: true; folder: string } | { ok: false; code: string | null }> {
   const path = "/api/projects/mkdir";
   const body = { name: input.name, ...(input.parent ? { parent: input.parent } : {}), clientRequestId: input.requestId };
-  let response: Response;
+  let response: Response | null;
   try {
-    response = options.binding
-      ? await options.binding.request(path, { method: "POST", body, signal, timeoutMs: CREATE_TIMEOUT_MS })
+    response = options.request
+      ? await options.request(path, { method: "POST", body, signal, timeoutMs: CREATE_TIMEOUT_MS })
       : await (options.fetchImpl ?? fetch)(`${options.gatewayUrl ?? getGatewayUrl()}${path}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -51,6 +51,7 @@ export async function createWebFolder(
     console.warn("[studio] new folder request failed", error instanceof Error ? error.name : "UnknownError");
     return { ok: false, code: "offline" };
   }
+  if (!response) return { ok: false, code: "other_computer" };
   if (!response.ok) {
     const code = await errorCode(response);
     console.warn("[studio] new folder refused", response.status, code ?? "unknown");
