@@ -68,6 +68,7 @@ import { rememberWebBuiltinRef, useWebWindowRef, webChats, webTabViews, webWindo
 import { webStudioComputer } from "./web-studio-terminals";
 import { openNewWebTerminal, openWebTerminalBeside, openWebTerminalInProject, openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
 import { webPanelComputer } from "./web-right-panel";
+import { useWebSidebarV1 } from "./use-web-sidebar-v1";
 import { useWebAgentsInbox, useWebSidebarAgents, useWebSidebarHerdr, useWebSidebarSplits, webDocumentSlot } from "./use-web-sidebar-sources";
 import { useWebRuntimeComputerId } from "@/hooks/useWebRuntimeComputerId";
 import { webPanelScope } from "./web-panel-scope";
@@ -77,7 +78,7 @@ import { webStudioTerminalKey } from "./web-studio-terminal-keys";
 import { setWebTerminalRowMenuState, WEB_TERMINAL_RENAME_EVENT } from "./web-terminal-row-menu";
 import { useWebStudioChatRowMenu } from "./web-chat-row-menu";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
-import { gatewayTerminalPresence, hostedSidebarProjection, studioScopeToken } from "@matrix-os/ui/studio/model";
+import { gatewayTerminalPresence, hostedSidebarProjection, STUDIO_SIDEBAR_ALL, studioScopeToken } from "@matrix-os/ui/studio/model";
 import { webTerminalPaneName, webTerminalTitleOf } from "./web-studio-terminals";
 import { toast } from "sonner";
 import { useWebRowTerminalChooser, useWebTerminalChooser } from "./use-web-terminal-chooser";
@@ -121,7 +122,6 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const focusedWindowId = useWindowManager((s) => s.focusedWindowId);
   const layout = useWebStudioShell((s) => s.layout);
   const setLayout = useWebStudioShell((s) => s.setLayout);
-  const [selection, setSelection] = useState<"all" | string>("all");
   // Collapsed groups are shared with the other host and kept across reloads (Hamed 2026-12-09).
   const [collapsed, toggleCollapsed] = useSidebarCollapsed();
   const [search, setSearch] = useState("");
@@ -238,7 +238,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         () => openWebTerminalRef(row.id));
     } : undefined), [liveSessions, terminals.refresh, eventTabs, terminalBinding, sidebarHerdr, closeTerminal, hostedProjection, projectedById]);
   // Then by (Status · Folder · Nothing) persists in the sidebar ui-config; an unknown persisted value reads as Status.
-  const [sidebarThenBy, setSidebarThenBy] = useSidebarThenBy(sidebarConfig.thenBy, patchSidebarConfig);
+  const [sidebarThenBy] = useSidebarThenBy(sidebarConfig.thenBy, patchSidebarConfig);
   // One set of sources feeds the sidebar and the Inbox (slice 1c), so they never disagree.
   const unnamedSidebarSources = useMemo(() => ({ computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now() }), [sidebarComputers, chats, sidebarAgents]);
   // fid-files-office PR facts: this computer's terminals, agents and chats carry their folder's PR (Review, Open PR).
@@ -263,7 +263,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // Automatic settles (idle days, merged PR) reach the Settled history once per item and activity.
   const settleDerived = attention.settleDerived;
   useEffect(() => { settleDerived(sidebar.settles); }, [settleDerived, sidebar.settles]);
-  const rows = sidebar.rows;
+  const sidebarV1 = useWebSidebarV1({ config: sidebarConfig, sources: placedSources, collapsed, filter: search, patch: patchSidebarConfig });
+  const rows = sidebarV1.model.rows;
   const chip = { name: "Main", kind: "matrix" as const, connection: connected ? "connected" as const : "offline" as const };
   // Figma 3b.1: Studio terminal panes carry the shared pane header with this computer and the terminal's name.
   const [renameRequest, setRenameRequest] = useState(0);
@@ -703,7 +704,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     context: COMPUTER_LABEL, run: () => activate(openWithoutRef.id),
   }] : [];
   const computerPage = scopePageToken(activeRef, STUDIO_COMPUTER_PAGE_PATH, "computer");
-  const fileSearchComputerId = selection === "all" ? panelScope?.computerId : selection === COMPUTER_ID ? panelComputerId : selection;
+  const selectedComputer = sidebarV1.selectedComputer;
+  const fileSearchComputerId = selectedComputer === COMPUTER_ID ? panelComputerId : selectedComputer ?? panelScope?.computerId;
   const paletteFilesComputer = panelComputerId && fileSearchComputerId === panelComputerId
     && (!computerPage || computerPage === studioScopeToken(COMPUTER_ID) || computerPage === studioScopeToken(panelComputerId))
     ? webPanelComputer(panelComputerId) : null;
@@ -743,9 +745,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
           // Chat titles and session names can carry prompt text: keep them out of session replay.
           <div className="ph-no-capture" style={{ display: "contents" }}>
           {settingsTakeover ? <div ref={setSettingsSidebarSlot} className="st-settings-slot" /> : railPane.pane ? <RailPaneHost pane={railPane.pane} /> : <StudioSidebar
-            computers={sidebarTreeComputers} rows={rows} selection={selection} onSelect={setSelection} signedIn search={search} onSearch={setSearch}
-            groupBy={sidebarConfig.groupBy} onGroupByChange={(groupBy) => patchSidebarConfig({ groupBy })}
-            thenBy={sidebarThenBy} onThenByChange={setSidebarThenBy}
+            computers={sidebarTreeComputers} rows={rows} selection={selectedComputer ?? "all"}
+            onSelect={(id) => sidebarV1.onSelect(id === "all" ? STUDIO_SIDEBAR_ALL : { kind: "computer", id })}
+            v1={sidebarV1}
+            signedIn search={search} onSearch={setSearch}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })}
             onOpen={openRow} onToggle={toggleCollapsed} onNew={newTerminal} onNewChat={newChat}
             // Hamed 2026-12-10: rename a terminal inline in the sidebar; the same server rename as the pane header.
@@ -762,6 +765,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             // The new folder or terminal shows up through the normal refresh.
             onInlineCreateClose={(result) => { setInlineCreate(null); if (result) refreshTerminals(); }}
             onAddComputer={() => open("Computers", "__computers__")}
+            onAddProject={() => openInline(COMPUTER_ID, "folder")}
             inbox={{ count: inboxCount, selected: activeWindow?.path === STUDIO_INBOX_PATH, onOpen: () => openStudioInbox() }}
             archivedCount={attention.counts?.archivedTotal} onOpenArchive={() => openStudioInbox("archive")}
             selectedKey={selectedSidebarKey}
