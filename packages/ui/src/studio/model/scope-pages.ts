@@ -47,7 +47,7 @@ const matchesScope =(id: string, match: string) => id === match || studioScopeTo
 
 /** The rows a page shows for one lens group, and the attention item behind each top row. */
 export interface ScopePageRows {
-  /** The group's body, exactly as the sidebar renders it open: shelf subheaders, items (nested), "Show more". */
+  /** The scoped page's section headings, nested rows and "Show more". */
   rows: SidebarRow[];
   /** Top item row key → its owner-scoped attention item (snooze, archive); absent without an attention store. */
   attention: Readonly<Record<string, AttentionItemRef>>;
@@ -60,7 +60,8 @@ export interface ScopePageState {
 }
 
 function pageLens(config: SidebarModelConfig, sources: SidebarSources, groupBy: SidebarGroupBy, state: ScopePageState) {
-  const { ctx, nodes, chats } = sidebarItems({ ...config, groupBy, thenBy: "status" }, sources, { collapsed: state.collapsed ?? {} });
+  const { ctx: shared, nodes, chats } = sidebarItems({ ...config, groupBy, thenBy: "status" }, sources, { collapsed: state.collapsed ?? {} });
+  const ctx: Ctx = { ...shared, scopePage: true };
   const live = [...nodes, ...chats].filter((item) => !isStaleChat(ctx, item) && !isShelved(ctx, item));
   return { ctx, lens: lensGroups(ctx, sources, live, chats) };
 }
