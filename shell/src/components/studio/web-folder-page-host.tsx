@@ -143,6 +143,7 @@ export function createWebFolderPageHost(options: {
   /** The sidebar's inline New row at this folder. */
   openNew(computerId: string, path: string): void;
   openChat?(chatId: string): void;
+  browseFolders?(computerId: string, path: string): void;
 }): StudioFolderPageHost {
   const { thisComputerId, thisComputerName, openChat } = options;
   function useWebFolderLive(computerId: string, path: string): readonly FolderLiveItem[] {
@@ -164,6 +165,7 @@ export function createWebFolderPageHost(options: {
       if (computerId === thisComputerId) void openWebTerminalInFolder(path, folderName(path));
     },
     openNew: options.openNew,
+    browseFolders: options.browseFolders,
     ...(openChat ? { openChat: (computerId, chatId) => { if (computerId === thisComputerId) openChat(chatId); } } : {}),
     showInFiles: (computerId, path) => {
       requestFilesLocation({ computerId, path });

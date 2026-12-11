@@ -3,7 +3,7 @@
 import { useCallback, useContext, useMemo, useState } from "react";
 import { StudioPaneChromeContext } from "@/components/terminal/studio-pane-chrome";
 import { Button } from "@matrix-os/ui";
-import { EmptyState, isMacPlatform, PaneErrorBoundary, parseStudioSharedPath, resolveTabSurface, StudioPaneHints, tabSurfaces, useRegistry, useStudioPageBack } from "@matrix-os/ui/studio";
+import { EmptyState, isMacPlatform, PaneErrorBoundary, parseStudioSharedPath, resolveTabSurface, StudioPaneHints, tabSurfaces, useRegistry, useStudioPageBack, type StudioFolderBrowserComputer } from "@matrix-os/ui/studio";
 import { webStudioTerminalHints } from "./web-studio-terminal-keys";
 import { isStudioBuiltinPath } from "@matrix-os/contracts/studio";
 import { LayoutGrid } from "lucide-react";
@@ -21,15 +21,24 @@ import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { WebChatSurface } from "./WebChatSurface";
 import { useShellFlagLookup } from "./use-shell-studio-flags";
 import { useWebWindowRef, WEB_HOSTED_PROJECT_WINDOW_PREFIX, webOwnerSpaceWindowRef } from "./web-studio-model";
+import { WebHostedProjectSurface } from "./WebHostedProjectSurface";
 import { remoteBrowserSurfaceForPath } from "@matrix-os/contracts";
 import { RegisteredBuiltinSurface } from "@/components/desktop/ws9-builtins";
 
-function RegisteredSurface({ win, active }: { win: AppWindow; active: boolean }) {
+function RegisteredSurface({ win, active, projectComputers }: {
+  win: AppWindow; active: boolean; projectComputers?: readonly StudioFolderBrowserComputer[];
+}) {
   const surfaces = useRegistry(tabSurfaces);
   const isFlagOn = useShellFlagLookup();
   const back = useStudioPageBack();
   // The ref this window was opened with keeps its params (Factory run ticketId, Team organizationId).
   const ref = useWebWindowRef(win.path, "local") ?? { kind: "builtin" as const, computerId: "local", path: win.path };
+  if (ref.kind === "project") {
+    const computerName = projectComputers?.find(({ computerId }) => computerId === ref.computerId)?.name ?? ref.computerId;
+    return <PaneErrorBoundary name="tab:hosted-project">
+      <WebHostedProjectSurface projectRef={ref} computerName={computerName} active={active} tabId={win.id} />
+    </PaneErrorBoundary>;
+  }
   const surface = resolveTabSurface(ref, surfaces);
   if (!surface || (surface.flag && !isFlagOn(surface.flag))) {
     return <EmptyState icon={LayoutGrid} title="This page isn't available" description="It may be turned off for your account, or not installed in this version."
@@ -44,13 +53,14 @@ function RegisteredSurface({ win, active }: { win: AppWindow; active: boolean })
  * any other `__name__` through the registry), never `AppViewer` (R25).
  */
 /** `warm`: a recent Terminal tab that stays attached while inactive, so switching back is instant (6.5). */
-export function WebTabSurface({ win, chat, active, warm = false, computerLabel }: {
+export function WebTabSurface({ win, chat, active, warm = false, computerLabel, projectComputers }: {
   win: AppWindow;
   chat?: ChatState;
   active: boolean;
   warm?: boolean;
   /** The computer this Studio runs on, for the Chat's context row and approval caption. */
   computerLabel?: string;
+  projectComputers?: readonly StudioFolderBrowserComputer[];
 }) {
   const openWindow = useWindowManager((s) => s.openWindow);
   // Figma 3b.1 hint row summary ("2 panes · fix-ci"): the panes fill it once they know their count.
@@ -101,7 +111,9 @@ export function WebTabSurface({ win, chat, active, warm = false, computerLabel }
     );
   }
   // A shared item's window (`__shared__:<ref>`, ENG-767) renders through the registered `{ kind: "shared" }` surface.
-  if (isStudioBuiltinPath(win.path) || parseStudioSharedPath(win.path) || webOwnerSpaceWindowRef(win.path, "local")
-    || win.path.startsWith(WEB_HOSTED_PROJECT_WINDOW_PREFIX)) return <RegisteredSurface win={win} active={active} />;
+  if (win.path.startsWith(WEB_HOSTED_PROJECT_WINDOW_PREFIX) || isStudioBuiltinPath(win.path)
+    || parseStudioSharedPath(win.path) || webOwnerSpaceWindowRef(win.path, "local")) {
+    return <RegisteredSurface win={win} active={active} projectComputers={projectComputers} />;
+  }
   return <AppViewer path={win.path} active={active} sharedAppTarget={win.sharedAppTarget} onOpenApp={onOpenApp} visible={active} />;
 }

@@ -1,0 +1,165 @@
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { FolderOpen } from "lucide-react";
+import { createGatewayFolderBrowser, type GatewayFolderOpenResult } from "@matrix-os/client";
+import type { MatrixComputer } from "@matrix-os/contracts";
+import { displayComputerName, isHomeRelativeFolderPath, StudioComputerIdSchema, type StudioComputerId } from "@matrix-os/contracts/studio";
+import type { ComputerBinding } from "@matrix-os/ui/computers";
+import { registerStudioCommand, studioHost, useStudioFolderBrowser, type StudioFolderBrowserBinding, type StudioFolderBrowserComputer,
+  type StudioFolderBrowserHost, type TreeComputer } from "@matrix-os/ui/studio";
+import { useWebHostedComputerBindingFactory } from "@/components/settings/sections/WebComputerBindingProvider";
+import type { HostedWebTerminalBinding } from "@/lib/web-terminal-binding";
+
+type HostedBindingFactory = NonNullable<ReturnType<typeof useWebHostedComputerBindingFactory>>;
+type ComputerCandidate = Pick<TreeComputer, "id" | "label" | "connection">;
+type OpenProject = (project: Extract<GatewayFolderOpenResult, { status: "ok" }>, binding: ComputerBinding) => void;
+
+function webFolderBrowserComputers(
+  account: readonly MatrixComputer[], sidebar: readonly ComputerCandidate[], documentAlias: string,
+  document: HostedWebTerminalBinding | null, canBindHosted: boolean,
+): StudioFolderBrowserComputer[] {
+  const computers = new Map<StudioComputerId, StudioFolderBrowserComputer>();
+  for (const computer of account) {
+    const computerId = StudioComputerIdSchema.safeParse(`computer:${computer.runtimeSlot}`).data;
+    if (!computerId) continue;
+    computers.set(computerId, {
+      computerId, name: displayComputerName(computer.label),
+      availability: computer.availability === "unavailable" ? "offline"
+        : canBindHosted && computer.kind !== "preview" && computer.availability === "available" ? "ready" : "unavailable",
+    });
+  }
+  for (const computer of sidebar) {
+    const representsDocument = computer.id === documentAlias;
+    const parsed = StudioComputerIdSchema.safeParse(representsDocument && document ? document.computerId : computer.id);
+    if (!parsed.success || computers.has(parsed.data)) continue;
+    computers.set(parsed.data, {
+      computerId: parsed.data, name: computer.label,
+      availability: computer.connection === "offline" ? "offline" : "unavailable",
+    });
+  }
+  return [...computers.values()];
+}
+
+function lazyFolderBinding({ computerId, ownerId, factory, signal, key, onProjectOpened }: {
+  computerId: StudioComputerId; ownerId: string; factory: HostedBindingFactory; signal: AbortSignal; key: string; onProjectOpened: OpenProject;
+}): StudioFolderBrowserBinding {
+  const slot = computerId.slice("computer:".length);
+  let bound: ComputerBinding | null = null;
+  let connecting: Promise<ComputerBinding | null> | null = null;
+
+  async function connect(lifetime: AbortSignal): Promise<ComputerBinding | null> {
+    if (signal.aborted || lifetime.aborted) return null;
+    if (!bound) {
+      connecting ??= factory(slot, signal).then((verified) => {
+        if (!signal.aborted && verified?.computerId === computerId && verified.target.ownerId === ownerId
+          && verified.target.runtimeSlot === slot && !verified.signal.aborted) bound = verified;
+        return bound;
+      }).finally(() => { connecting = null; });
+      await connecting;
+    }
+    return !signal.aborted && !lifetime.aborted && bound && !bound.signal.aborted ? bound : null;
+  }
+
+  async function gateway(lifetime: AbortSignal) {
+    const binding = await connect(lifetime);
+    if (!binding) return null;
+    const isCurrent = () => !signal.aborted && !lifetime.aborted && !binding.signal.aborted;
+    const client = createGatewayFolderBrowser({
+      target: { ...binding.target, computerId: `computer:${binding.target.runtimeSlot}` },
+      isCurrent,
+      request: (path, init) => binding.request(path, init),
+    });
+    return { binding, client, isCurrent };
+  }
+
+  const unavailable = (lifetime: AbortSignal) => signal.aborted || lifetime.aborted || bound?.signal.aborted ? "target_changed" : "unavailable";
+
+  return {
+    key, signal,
+    async listFolders(input, lifetime = signal) {
+      const target = await gateway(lifetime);
+      if (!target) return { status: "error", code: unavailable(lifetime) };
+      const result = await target.client.listFolders(input, lifetime);
+      return target.isCurrent() ? result : { status: "error", code: "target_changed" };
+    },
+    createFolderFor: (parent) => parent === "" ? null : async ({ computerId: requestedComputer, parentFolder, name, requestId }, lifetime) => {
+      if (requestedComputer !== computerId || parentFolder !== parent) return { ok: false, code: "target_changed" };
+      const target = await gateway(lifetime);
+      if (!target) return { ok: false, code: unavailable(lifetime) };
+      const result = await target.client.mkdir({ computerId, path: parent, name, requestId }, lifetime);
+      if (!target.isCurrent()) return { ok: false, code: "target_changed" };
+      return result.status === "ok" ? { ok: true, folder: result.path } : { ok: false, code: result.code };
+    },
+    async openProject(path, lifetime) {
+      const target = await gateway(lifetime);
+      if (!target) return { status: "error", code: unavailable(lifetime) };
+      const result = await target.client.openFolder({ computerId, path }, lifetime);
+      if (!target.isCurrent()) return { status: "error", code: "target_changed" };
+      if (result.status === "error") return result;
+      onProjectOpened(result, target.binding);
+      return { status: "opened" };
+    },
+  };
+}
+
+export function useWebStudioFolderBrowser({ account, sidebar, documentAlias, documentBinding, ownerId, scopeKey,
+  preferredComputerId, preferredIsDocumentAlias, covered }: {
+  account: readonly MatrixComputer[]; sidebar: readonly ComputerCandidate[]; documentAlias: string;
+  documentBinding: HostedWebTerminalBinding | null; ownerId?: string; scopeKey: string;
+  preferredComputerId?: string; preferredIsDocumentAlias: boolean; covered: boolean;
+}) {
+  const controller = useStudioFolderBrowser();
+  const { open, request } = controller;
+  const factory = useWebHostedComputerBindingFactory();
+  const queryClient = useQueryClient();
+  const authenticatedOwner = ownerId ?? documentBinding?.target.ownerId;
+  const scope = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    const lifetime = new AbortController();
+    scope.current = lifetime;
+    return () => { scope.current = null; lifetime.abort(); };
+  }, [scopeKey, authenticatedOwner, factory, documentBinding, covered]);
+
+  const openFor = useCallback((computerId: string | undefined, path?: string, documentAliasForId = false) => {
+    const signal = scope.current?.signal;
+    if (!signal || signal.aborted || covered) return;
+    const exactId = documentAliasForId && computerId === documentAlias ? documentBinding?.computerId : computerId;
+    const parsed = StudioComputerIdSchema.safeParse(exactId);
+    open(parsed.success ? { computerId: parsed.data, ...(isHomeRelativeFolderPath(path) ? { path } : {}), signal } : { signal });
+  }, [covered, documentAlias, documentBinding, open]);
+
+  const browseFolders = useCallback((computerId: string, path: string) => openFor(computerId, path, true), [openFor]);
+  const openOnComputer = useCallback((computerId: string) => openFor(computerId, undefined, true), [openFor]);
+  const openDefault = useCallback(() => openFor(preferredComputerId ?? documentBinding?.computerId, undefined, preferredIsDocumentAlias),
+    [documentBinding, openFor, preferredComputerId, preferredIsDocumentAlias]);
+  const runOpenFolder = useEffectEvent(openDefault);
+  useEffect(() => {
+    if (covered) return;
+    return registerStudioCommand({ id: "studio.open-folder", title: "Open folder…", group: "Files", icon: FolderOpen,
+      keywords: ["folder", "project", "directory"], run: () => runOpenFolder() });
+  }, [covered]);
+
+  const computers = useMemo(() => webFolderBrowserComputers(account, sidebar, documentAlias, documentBinding, !!factory && !!authenticatedOwner),
+    [account, sidebar, documentAlias, documentBinding, factory, authenticatedOwner]);
+  const onProjectOpened = useCallback<OpenProject>((project, binding) => {
+    const title = project.path.split("/").at(-1) || project.projectSlug;
+    studioHost.host.openTab({ kind: "project", computerId: project.computerId, projectId: project.projectId }, { title });
+    if (documentBinding && !documentBinding.signal.aborted && documentBinding.target.ownerId === binding.target.ownerId
+      && documentBinding.target.machineId === binding.target.machineId && documentBinding.target.runtimeSlot === binding.target.runtimeSlot) {
+      void queryClient.invalidateQueries({ queryKey: ["web-studio-projects", documentBinding.gatewayUrl, documentBinding.generation], exact: true });
+    }
+  }, [documentBinding, queryClient]);
+  const host = useMemo<StudioFolderBrowserHost>(() => {
+    const bindings = new Map<StudioComputerId, StudioFolderBrowserBinding>();
+    if (request && factory && authenticatedOwner) {
+      for (const { computerId, availability } of computers) {
+        if (availability !== "ready" || !computerId.startsWith("computer:")) continue;
+        bindings.set(computerId, lazyFolderBinding({ computerId, ownerId: authenticatedOwner, factory, signal: request.signal,
+          key: `${request.id}:${computerId}`, onProjectOpened }));
+      }
+    }
+    return { computers, bindingFor: (computerId) => bindings.get(computerId) ?? null };
+  }, [authenticatedOwner, computers, factory, request, onProjectOpened]);
+
+  return { controller, host, openDefault, openOnComputer, browseFolders };
+}
