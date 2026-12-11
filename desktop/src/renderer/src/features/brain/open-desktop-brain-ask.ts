@@ -14,6 +14,14 @@ export function desktopBrainAskRequest(ref?: StudioTabRef): StudioTabRef | undef
   return request.ref;
 }
 
+/** Apply to the mounted Brain, then retire only the request that performed navigation. */
+export function applyDesktopBrainAskRequest(ref: object, navigate: () => void): void {
+  const request = latestAsk;
+  if (!request || request.ref !== ref || !isCurrentRuntimeGeneration(request.generation)) return;
+  navigate();
+  if (latestAsk === request) latestAsk = null;
+}
+
 /** Called by the current authenticated view host after validating its captured owner. */
 export function openDesktopBrainAsk(): boolean {
   const ref = { kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: BRAIN_BUILTIN_PATH } as const;
