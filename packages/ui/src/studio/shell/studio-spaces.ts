@@ -123,6 +123,11 @@ export function createStudioSpacesController() {
 
 export type StudioSpacesController = ReturnType<typeof createStudioSpacesController>;
 
+const noAuthority = () => null;
+export function useStudioSpaceAuthority(controller: StudioSpacesController) {
+  return useSyncExternalStore(controller.subscribe, controller.captureAuthority, noAuthority);
+}
+
 export function useStudioSpaces(controller: StudioSpacesController, owner: string | null, client: StudioSpacesSdk | null) {
   useEffect(() => {
     controller.bind(owner, client);

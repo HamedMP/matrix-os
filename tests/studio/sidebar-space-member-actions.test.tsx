@@ -44,8 +44,6 @@ it.each(["menu", "drag", "pending-read"])("keeps an exact terminal membership th
     setMembership,
   } as unknown as studio.StudioSpacesSdk;
   const controller = studio.createStudioSpacesController();
-  controller.bind("owner", client);
-  await controller.refresh();
   const computers = { [computerId]: computer };
   const facts = sidebarStudioSpaceFacts(sources, computers);
   const reportFailure = vi.fn();
@@ -61,6 +59,10 @@ it.each(["menu", "drag", "pending-read"])("keeps an exact terminal membership th
       wrapRow={(row, element) => <studio.RegistryRowMenu row={row} spaceActions={spaceActions} isFlagOn={() => true}>{element}</studio.RegistryRowMenu>} />;
   }
   render(<Sidebar />);
+  await act(async () => {
+    controller.bind("owner", client);
+    await controller.refresh();
+  });
   const terminal = () => screen.getByRole("treeitem", { name: /^Test shell/ });
   const transfer = {
     types: [] as string[],
