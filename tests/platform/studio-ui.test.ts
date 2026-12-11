@@ -75,6 +75,47 @@ describe("studio ui config", () => {
     expect(await r.historySize(alice, "sidebar")).toBe(STUDIO_UI_HISTORY_LIMIT);
   });
 
+  it("rolls back the sidebar revision and suppresses notification when history cannot be recorded", async () => {
+    const notify = vi.fn();
+    const r = repo(notify);
+    const { createStudioUiHandlers } = await import("../../packages/platform/src/studio-ui/operations.js");
+    const handlers = createStudioUiHandlers(r);
+    await r.patch(alice, "sidebar", { baseRevision: 0, patch: { groupBy: "project" } });
+    await sql`CREATE FUNCTION refuse_sidebar_history() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'history unavailable'; END $$`.execute(db.kysely);
+    await sql`CREATE TRIGGER refuse_sidebar_history BEFORE INSERT ON studio_ui_config_history
+      FOR EACH ROW WHEN (NEW.surface = 'sidebar' AND NEW.revision = 2)
+      EXECUTE FUNCTION refuse_sidebar_history()`.execute(db.kysely);
+
+    expect(await handlers.patch(alice, { surface: "sidebar", baseRevision: 1, patch: { groupBy: "folder" } }))
+      .toMatchObject({ ok: false, error: { code: "unavailable" } });
+    expect(await r.get(alice, "sidebar")).toMatchObject({ revision: 1, groupBy: "project" });
+    expect(await r.historySize(alice, "sidebar")).toBe(2);
+    expect(notify.mock.calls).toEqual([[alice, "sidebar", 1]]);
+  });
+
+  it.each(["missing", "unreadable"])("refuses sidebar undo with a %s prior revision", async (fault) => {
+    const notify = vi.fn();
+    const r = repo(notify);
+    const { createStudioUiHandlers } = await import("../../packages/platform/src/studio-ui/operations.js");
+    const handlers = createStudioUiHandlers(r);
+    await r.patch(alice, "sidebar", { baseRevision: 0, patch: { groupBy: "project" } });
+    await r.patch(alice, "sidebar", { baseRevision: 1, patch: { groupBy: "folder" } });
+    if (fault === "missing") {
+      await sql`DELETE FROM studio_ui_config_history WHERE owner = ${alice} AND surface = 'sidebar' AND revision = 1`.execute(db.kysely);
+    } else {
+      await sql`UPDATE studio_ui_config_history SET config = '{"version": 1}'::jsonb
+        WHERE owner = ${alice} AND surface = 'sidebar' AND revision = 1`.execute(db.kysely);
+    }
+
+    expect(await handlers.undo(alice, { surface: "sidebar", baseRevision: 1 }))
+      .toMatchObject({ ok: false, error: { code: "conflict" } });
+    expect(await handlers.undo(alice, { surface: "sidebar", baseRevision: 2 }))
+      .toMatchObject({ ok: false, error: { code: "unavailable" } });
+    expect(await r.get(alice, "sidebar")).toMatchObject({ revision: 2, groupBy: "folder" });
+    expect(notify.mock.calls).toEqual([[alice, "sidebar", 1], [alice, "sidebar", 2]]);
+  });
+
   it("serves the rail from the D66 record, so Customize the rail and agents agree", async () => {
     const r = repo();
     await rail().set(alice, { order: ["apps"], hidden: ["brain"], baseRevision: 0 });
