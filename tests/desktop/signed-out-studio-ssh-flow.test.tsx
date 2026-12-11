@@ -4,10 +4,11 @@ import { EventEmitter } from "node:events";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { DEFAULT_FIRST_RUN_STATE, type FirstRunStateV1 } from "@matrix-os/contracts/studio";
+import { DEFAULT_FIRST_RUN_STATE, DEFAULT_STUDIO_LAYOUT_PREFS, type FirstRunStateV1 } from "@matrix-os/contracts/studio";
 import type { LocalMachine, LocalTerminalFact } from "../../desktop/src/shared/local-terminals";
 import { createLocalTerminalEvents } from "@desktop/main/local-terminals/hc-events";
 import { LOCAL_TERMINAL_VERSION } from "@desktop/shared/local-terminals";
+import { useStudioShell } from "@desktop/renderer/src/stores/studio/studio-shell";
 
 const ipc = vi.hoisted(() => ({ invoke: vi.fn(), onEvent: vi.fn() }));
 vi.mock("@desktop/renderer/src/lib/operator", () => ipc);
@@ -80,6 +81,55 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const studio = () => screen.findByTestId("signed-out-studio");
+it.each([
+  { name: "fresh", saved: null, split: 45 },
+  { name: "saved 35%", saved: 0.35, split: 35 },
+  { name: "saved 62%", saved: 0.62, split: 62 },
+])("loads the $name signed-out sidebar split without an initial write", async ({ saved, split }) => {
+  const previous = useStudioShell.getState();
+  previous.flush();
+  useStudioShell.setState({ hydrated: false, layout: DEFAULT_STUDIO_LAYOUT_PREFS });
+  const before = ipc.invoke.getMockImplementation()!;
+  ipc.invoke.mockImplementation(async (method, args) => {
+    if (method === "state:get" && args.key === "studioShell") return { value: saved === null ? null : {
+      version: 1, active: false, lastNonStudioView: "desktop", layout: { ...DEFAULT_STUDIO_LAYOUT_PREFS, paneSplit: saved },
+    } };
+    return before(method, args);
+  });
+  const view = render(<FirstRunGate />);
+  try {
+    const app = within(await studio());
+    const divider = app.getByRole("separator", { name: "Resize scopes pane" });
+    await waitFor(() => expect(useStudioShell.getState().hydrated).toBe(true));
+    expect(divider).toHaveAttribute("aria-valuenow", String(split));
+    expect(app.getByRole("button", { name: "Computers", exact: true })).toHaveAttribute("aria-expanded", "true");
+    expect(app.getByRole("button", { name: "Projects", exact: true })).toHaveAttribute("aria-expanded", "true");
+    const writes = () => ipc.invoke.mock.calls.filter(([method, args]) => method === "state:set" && args.key === "studioShell");
+    fireEvent.click(app.getByRole("button", { name: "Expand This computer" }));
+    Object.defineProperty(divider, "setPointerCapture", { configurable: true, value: vi.fn() });
+    Object.defineProperty(divider, "hasPointerCapture", { configurable: true, value: () => true });
+    const panes = divider.parentElement!;
+    const bounds = vi.spyOn(panes, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 300, 500));
+    const pointer = (kind: string, clientY: number) => fireEvent(divider, Object.assign(
+      new MouseEvent(kind, { bubbles: true, button: 0, clientY }), { pointerId: 1, isPrimary: true },
+    ));
+    pointer("pointerdown", 160);
+    pointer("pointermove", 161);
+    pointer("pointerup", 161);
+    act(() => useStudioShell.getState().flush());
+    expect(writes()).toHaveLength(0);
+    expect(divider).toHaveAttribute("aria-valuenow", String(split));
+    if (saved === 0.62) {
+      fireEvent.keyDown(divider, { key: "ArrowDown" });
+      act(() => useStudioShell.getState().flush());
+      expect(divider).toHaveAttribute("aria-valuenow", "67");
+      expect(writes()).toHaveLength(1);
+      expect(writes()[0]![1].value.layout.paneSplit).toBeCloseTo(0.67);
+    }
+    bounds.mockRestore();
+  } finally { view.unmount(); useStudioShell.setState(previous); }
+});
+
 it("shows accepted installation Projects without a platform session", async () => {
   const project = { projectId: "proj_native_fixture", name: "Accepted local folder", homeComputerId: "local" };
   const before = ipc.invoke.getMockImplementation()!;

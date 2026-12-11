@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { useEffect } from "react";
 import {
   DEFAULT_STUDIO_LAYOUT_PREFS, DEFAULT_STUDIO_SHELL_PREFS, resolveStudioViewLaunch, StudioShellPrefsV1Schema,
   type ClientViewMode, type StudioLayoutPrefsV1, type StudioShellPrefsV1,
@@ -98,6 +99,21 @@ export const useStudioShell = create<StudioShellState>()((set, get) => {
     },
   };
 });
+
+/** Load the same installation layout in the signed-in and account-free Studio hosts. */
+export function useStudioShellPreferences(enabled = true): void {
+  useEffect(() => {
+    if (!enabled) return;
+    if (!useStudioShell.getState().hydrated) void useStudioShell.getState().load();
+    const flush = () => useStudioShell.getState().flush();
+    window.addEventListener("beforeunload", flush);
+    document.addEventListener("visibilitychange", flush);
+    return () => {
+      window.removeEventListener("beforeunload", flush);
+      document.removeEventListener("visibilitychange", flush);
+    };
+  }, [enabled]);
+}
 
 /** The visible view, including the fallback while Studio preferences are loading. */
 export function useClientViewMode(studioAvailable: boolean): ClientViewMode {
