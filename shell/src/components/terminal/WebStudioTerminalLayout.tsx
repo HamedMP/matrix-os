@@ -63,10 +63,12 @@ function PaneStatus({ presence }: { presence: ReturnType<NonNullable<StudioPaneC
   const indicator = presence && (presence.status !== "idle" || presence.agent || children.length > 0)
     ? <Status status={presence.status} stale={presence.stale} dot /> : null;
   return indicator && (reason || children.length > 0) ? (
-      <StudioInfoTip label="Terminal status details" trigger={indicator} position="bottom">
+    <StudioInfoTip label="Terminal status details" trigger={indicator} position="bottom">
+      <div className="ph-no-capture">
         {reason ? <p>{reason}</p> : null}
         {children.length > 0 ? <ul>{children.map((child) => <li key={child.id}>{child.title} · {statusLabel(child.status)}</li>)}</ul> : null}
-      </StudioInfoTip>
+      </div>
+    </StudioInfoTip>
   ) : indicator;
 }
 

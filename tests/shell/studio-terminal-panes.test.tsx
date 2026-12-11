@@ -131,6 +131,25 @@ async function renderStudioTerminal(paneChrome: React.ContextType<typeof StudioP
 }
 
 describe("Studio Terminal tab panes run on the client pane tree", () => {
+  it("masks portalled terminal status explanations and children before and after the tooltip opens", async () => {
+    await renderStudioTerminal({ ...chrome, presenceOf: () => ({
+      agent: "codex", activity: null, status: "needs-you", explain: ["Synthetic approval detail"],
+      children: [{ id: "child-fixture", title: "Synthetic child topic", status: "working" }],
+    }) });
+    const trigger = screen.getByRole("button", { name: "Terminal status details" });
+    const tooltip = document.getElementById(trigger.getAttribute("aria-describedby")!)!;
+    expect(tooltip.parentElement).toBe(document.body);
+    expect(tooltip.hidden).toBe(true);
+    for (const label of [/Synthetic approval detail/, /Synthetic child topic/]) {
+      expect(within(tooltip).getByText(label).closest(".ph-no-capture")).not.toBeNull();
+    }
+    fireEvent.focus(trigger);
+    expect(screen.getByRole("tooltip")).toBe(tooltip);
+    for (const label of [/Synthetic approval detail/, /Synthetic child topic/]) {
+      expect(within(tooltip).getByText(label).closest(".ph-no-capture")).not.toBeNull();
+    }
+  });
+
   it("keeps typing in Find when opening it on an unselected split", async () => {
     const paneId = await renderStudioTerminal();
     act(() => lastRun()!(paneId, { type: "split", direction: "right" }));
