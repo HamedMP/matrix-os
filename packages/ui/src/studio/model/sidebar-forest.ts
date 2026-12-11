@@ -104,6 +104,7 @@ export interface ForestTerminal {
   exitCode?: number | null;
   agent?: string | null;
   process?: string | null;
+  parentTerminalId?: string | null;
   herdrSession?: string | null;
   herdrSpaceId?: string | null;
   herdrSpace?: string | null;
@@ -167,6 +168,31 @@ export function forestSize(item: ForestItem): number {
 
 function terminalItem(computerId: string, terminal: ForestTerminal, children: ForestItem[] = []): ForestItem {
   return { kind: "terminal", key: sidebarTerminalKey(computerId, terminal.id), computerId, title: terminal.title, status: terminal.status, updatedAt: terminal.updatedAt, terminal, anchor: terminal, children };
+}
+
+/** Native terminal relations fill in the rows that splits and agent inventory have not already claimed. */
+function nestNativeTerminals(items: ForestItem[]): ForestItem[] {
+  if (!items.some((item) => item.kind === "terminal" && item.terminal?.parentTerminalId)) return items;
+  const byId = new Map<string, ForestItem>();
+  for (const item of items) {
+    if (item.kind === "terminal" && item.terminal) byId.set(item.terminal.id, item);
+  }
+  const parentOf = (item: ForestItem) => {
+    const id = item.terminal?.parentTerminalId;
+    return id ? byId.get(id) : undefined;
+  };
+  return items.filter((item) => {
+    if (item.kind !== "terminal") return true;
+    const parent = parentOf(item);
+    if (!parent) return true;
+    let depth = 1;
+    for (let ancestor: ForestItem | undefined = parent; ancestor; ancestor = parentOf(ancestor)) {
+      if (ancestor === item || depth > SIDEBAR_MAX_NESTING) return true;
+      depth += 1;
+    }
+    parent.children.push(item);
+    return false;
+  });
 }
 
 export function computerForest(computer: ForestComputer, agents: readonly SidebarAgentSource[] = []): ForestItem[] {
@@ -321,7 +347,7 @@ export function computerForest(computer: ForestComputer, agents: readonly Sideba
       });
     }
   }
-  return out;
+  return nestNativeTerminals(out);
 }
 
 /** The project name an agent row reads after its name ("factory · matrix-os"). */
