@@ -13,7 +13,7 @@ function isOutsideRepository(error: unknown): boolean {
 
 /** Read the checkout selected by the host. The caller must verify its canonical directory and computer first. */
 export async function readNativeCheckoutGit(directory: string, signal?: AbortSignal): Promise<StudioCheckoutGit> {
-  const env = { ...process.env, LC_ALL: "C" };
+  const env: NodeJS.ProcessEnv = { ...process.env, LC_ALL: "C" };
   // An inherited shell or hook environment must not redirect this probe to another repository.
   delete env.GIT_DIR;
   delete env.GIT_WORK_TREE;
