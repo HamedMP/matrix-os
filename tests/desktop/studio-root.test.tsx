@@ -170,7 +170,7 @@ describe("Electron Studio root", () => {
     const ref = { projectId: "proj_picked", checkoutId: "checkout_picked", computerId: target };
     const expectedBinding = { computerId: "ssh:ci", bindingId: "b".repeat(43) };
     const lease = target === "ssh:ci" ? { expectedBinding } : {};
-    const path = "/home/fixture/projects/picked";
+    const path = target === "ssh:ci" ? "projects/picked" : "/home/fixture/projects/picked";
     let home = false;
     const firstList = Promise.withResolvers<unknown>();
     let delayList = true;

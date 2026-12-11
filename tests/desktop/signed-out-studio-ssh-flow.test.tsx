@@ -296,7 +296,7 @@ it.each([false, true])("carries the exact selected SSH proof through Project adm
   const expectedBinding = { computerId, bindingId: "a".repeat(43) };
   const ref = { projectId: "proj_ssh_browse", checkoutId: "checkout_ssh_browse", computerId };
   const title = "Saved SSH repository";
-  const path = "/home/operator/repo";
+  const path = "repo";
   let home = false;
   const checkout = Promise.withResolvers<unknown>();
   ipc.invoke.mockImplementation(async (method, args) => {
@@ -347,7 +347,7 @@ it.each([false, true])("carries the exact selected SSH proof through Project adm
     expect(await app.findByRole("heading", { name: title })).toBeVisible();
     expect(await projects.findByRole("button", { name: title, exact: true })).toBeVisible();
     expect(app.getByText(`Home: ${machine.name}`)).toBeVisible();
-    expect(app.getByText(path)).toBeVisible();
+    expect(app.getByText(path, { selector: ".st-project-checkout-path" })).toBeVisible();
     expect(app.getByText("ssh-release")).toBeVisible();
     expect(app.getByText("Git status unavailable")).toBeVisible();
   }
