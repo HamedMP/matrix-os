@@ -142,6 +142,33 @@ it("shows a successfully added SSH machine without a window refocus", async () =
   expect(within(screen.getByRole("listbox", { name: "Computers" })).getByRole("option", { name: /linux-fixture/ })).toBeVisible();
 });
 
+it("defaults to Workspace with no fabricated space or status subheaders for ungrouped native shells", async () => {
+  machines = [machine];
+  render(<FirstRunGate />);
+  await status(2);
+  const updatedAt = new Date().toISOString();
+  act(() => terminalListener?.({ terminals: [
+    { ...existingTerminal, title: "operator@local:~", program: "zsh", currentFolder: { cwd: "projects/tools", updatedAt } },
+    { ...terminal("linux-fixture/t7", "operator@remote:~"), program: "bash", status: "working", statusAt: Date.now(), turn: 1 },
+  ] }));
+
+  const lenses = within(screen.getByRole("radiogroup", { name: "Group by" }));
+  expect(lenses.getByRole("radio", { name: "Workspace", exact: true })).toBeChecked();
+  expect(lenses.getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["Workspace", "Computer", "Status"]);
+  const sessions = within(screen.getByRole("tree", { name: "Sessions" }));
+  expect(sessions.queryByText(/operator@|^Home$|^Workspace$|^Working$|^Idle$/)).not.toBeInTheDocument();
+  const computer = sessions.getByRole("treeitem", { name: /^This computer/ });
+  const localShell = sessions.getByRole("treeitem", { name: /^tools, zsh/ });
+  expect(Number(localShell.getAttribute("aria-level"))).toBe(Number(computer.getAttribute("aria-level")) + 1);
+  const sshComputer = sessions.getByRole("treeitem", { name: /^linux-fixture/ });
+  const remoteShell = sessions.getByRole("treeitem", { name: /^Terminal, bash/ });
+  expect(Number(remoteShell.getAttribute("aria-level"))).toBe(Number(sshComputer.getAttribute("aria-level")) + 1);
+  expect(remoteShell.querySelector('[data-status="working"]')).not.toBeNull();
+  fireEvent.click(remoteShell);
+  expect(await screen.findByText("Terminal session local:linux-fixture/t7")).toHaveAttribute("data-focused", "true");
+  expect(ipc.invoke).not.toHaveBeenCalledWith("local-terminal:create", expect.anything());
+});
+
 it("groups local and SSH facts in the sidebar and reopens the exact prefixed child", async () => {
   machines = [machine];
   render(<FirstRunGate />);
@@ -155,6 +182,7 @@ it("groups local and SSH facts in the sidebar and reopens the exact prefixed chi
     { ...terminal("linux-fixture/t9", "SSH shell"), parent: "t7", program: "bash" },
   ] }));
 
+  fireEvent.click(screen.getByRole("radio", { name: "Computer" }));
   expect(screen.getByRole("radio", { name: "Computer" })).toBeChecked();
   expect(screen.queryByRole("radio", { name: /Space|Project/ })).not.toBeInTheDocument();
   const sessions = within(screen.getByRole("tree", { name: "Sessions" }));

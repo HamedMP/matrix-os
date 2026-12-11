@@ -6,7 +6,7 @@ import type { XtermThemeOptions } from "@matrix-os/terminal-themes";
 import {
   buildSidebarModel, DEFAULT_SIDEBAR_CONFIG, EmptyState, FirstAgentPrompt, SetupChecklist, fleetHealth, FleetStatus, RailButton,
   ShellLayout, sidebarTerminalKey, StatusBar, STUDIO_KIND_ICONS, STUDIO_RAIL_ICONS, StudioSidebar, TabBar, Titlebar,
-  useStudioActiveViewMarker, useStudioRootAttributes, type FirstAgentOption, type SidebarGroupBy, type SidebarRow, type TabView,
+  useStudioActiveViewMarker, useStudioRootAttributes, withNativeFolders, type FirstAgentOption, type SidebarGroupBy, type SidebarRow, type TabView,
 } from "@matrix-os/ui/studio";
 import { invoke } from "../../lib/operator";
 import TerminalView from "../terminal/TerminalView";
@@ -25,7 +25,8 @@ import { localStudioComputers, localStudioSidebarComputers } from "./local-studi
 import type { LocalMachine, LocalTerminalAgent, LocalTerminalFact } from "../../../../shared/local-terminals";
 
 const NO_FACTS: readonly LocalTerminalFact[] = [];
-const SIGNED_OUT_LENSES = ["computer", "status"] as const;
+const SIGNED_OUT_LENSES = ["workspace", "computer", "status"] as const;
+const SIGNED_OUT_THEN_BY = "none";
 const NO_MACHINES: readonly LocalMachine[] = [];
 const FIRST_AGENTS: ReadonlyArray<{ id: LocalTerminalAgent; label: string }> = [
   { id: "claude", label: "Claude Code" }, { id: "codex", label: "Codex" }, { id: "opencode", label: "OpenCode" }, { id: "pi", label: "Pi" },
@@ -99,7 +100,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
   const checklistFacts = useFirstRun((s) => s.state.facts);
   const { openIds, activeId, openTerminal, closeTab, setActiveId } = terminalTabs;
   const [selection, setSelection] = useState<"all" | string>("all");
-  const [groupBy, setGroupBy] = useState<SidebarGroupBy>("computer");
+  const [groupBy, setGroupBy] = useState<SidebarGroupBy>("workspace");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState("");
   const [agentPromptDismissed, setAgentPromptDismissed] = useState(false);
@@ -114,11 +115,12 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
   const byId = useMemo(() => new Map(facts.map((fact) => [fact.id, fact])), [facts]);
   const sidebar = useMemo(() => {
     const now = Date.now();
-    return { computers: localStudioSidebarComputers(computers, byId, now), now };
-  }, [computers, byId]);
+    const sources = localStudioSidebarComputers(computers, byId, now);
+    return { computers: sources.map((computer) => withNativeFolders(computer, facts)), now };
+  }, [computers, byId, facts]);
   const activeSelection = computers.some((computer) => computer.id === selection) ? selection : "all";
   const visibleComputers = useMemo(() => activeSelection === "all" ? sidebar.computers : sidebar.computers.filter((computer) => computer.id === activeSelection), [sidebar, activeSelection]);
-  const rows = useMemo(() => buildSidebarModel({ ...DEFAULT_SIDEBAR_CONFIG, groupBy }, { ...sidebar, computers: visibleComputers }, { collapsed, filter: search }).rows,
+  const rows = useMemo(() => buildSidebarModel({ ...DEFAULT_SIDEBAR_CONFIG, groupBy, thenBy: SIGNED_OUT_THEN_BY }, { ...sidebar, computers: visibleComputers }, { collapsed, filter: search }).rows,
     [groupBy, sidebar, visibleComputers, collapsed, search]);
   const activeComputer = activeId ? visibleComputers.find((computer) => computer.terminals.some((terminal) => terminal.id === activeId)) : undefined;
   const selectedKey = activeId && activeComputer ? sidebarTerminalKey(activeComputer.id, activeId) : null;
@@ -201,7 +203,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
         sidebar={(
           <StudioSidebar
             computers={computers} rows={rows} selection={activeSelection} onSelect={setSelection} selectedKey={selectedKey}
-            signedIn={false} search={search} onSearch={setSearch} groupBy={groupBy} groupByOptions={SIGNED_OUT_LENSES} onGroupByChange={setGroupBy}
+            signedIn={false} search={search} onSearch={setSearch} groupBy={groupBy} groupByOptions={SIGNED_OUT_LENSES} onGroupByChange={setGroupBy} thenBy={SIGNED_OUT_THEN_BY}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })} onOpen={openRow}
             onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))}
             onAddComputer={onAddSsh} onSignIn={onSignIn} onNew={() => newTerminalInComputer(activeSelection)} onNewInComputer={newTerminalInComputer}
