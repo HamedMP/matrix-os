@@ -91,9 +91,10 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
     const [row] = tab.rows;
     const expandable = tab.rows.length > 1;
     const expanded = expandable && expansion[key] === true;
+    const accessibleName = tab.label || `${expandable ? "Expand tab" : "Open terminal"} ${row?.session.id ?? ""}`;
     const button = (
       <button type="button" className="st-row st-v1-scope" data-studio-nav="" data-scope-row={key} tabIndex={key === tabKey ? 0 : -1}
-          aria-expanded={expandable ? expanded : undefined} aria-label={tab.label} aria-description={statusLabel(tab.status)} title={expandable ? tab.label : row?.session.id ?? tab.label}
+          aria-expanded={expandable ? expanded : undefined} aria-label={accessibleName} aria-description={statusLabel(tab.status)} title={expandable && tab.label ? tab.label : row?.session.id ?? tab.label}
           onFocus={() => setFocusKey(key)} onKeyDown={(event) => keyDown(event, key, expandable, expanded, parent)}
           onClick={() => { if (expandable) toggle(key, !expanded); else if (row) onOpenTerminalInTab?.(row); }}>
           {expandable ? <ChevronDown className="st-v1-chevron" data-expanded={expanded} aria-hidden /> : <Terminal aria-hidden />}
@@ -105,7 +106,7 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
     return (
       <li key={key}>
         {row && !expandable && wrapRow ? wrapRow(row, button) : button}
-        {expanded ? <ul>{tab.rows.map((pane, index) => renderTab({ key: pane.key, label: `${pane.session.title} · ${index + 1}`,
+        {expanded ? <ul>{tab.rows.map((pane, index) => renderTab({ key: pane.key, label: pane.session.title === pane.session.id ? "" : `${pane.session.title} · ${index + 1}`,
           status: pane.session.status, rows: [pane],
         }, key))}</ul> : null}
       </li>
@@ -144,7 +145,7 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
           </button>
           {scope.kind !== "all" ? (
             <div className="st-v1-scope-actions">
-              {onOpenScope && !(scope.kind === "space" && scope.id.startsWith("workspace:")) && (canOpenScope?.(scope) ?? true)
+              {onOpenScope && !(scope.kind === "space" && /^(workspace|unsorted):/.test(scope.id)) && (canOpenScope?.(scope) ?? true)
                 ? <IconButton icon={ArrowUpRight} label={`Open ${row.label} in tab`} onClick={() => onOpenScope(scope)} /> : null}
               {rowActions?.(row)}
               {onPinScope ? <button type="button" className="st-icon-btn" data-size="sm" aria-pressed={Boolean(row.pinned)}
