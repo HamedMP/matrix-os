@@ -15,6 +15,7 @@
     "./collaboration-direct-client": "./src/collaboration/direct-client.ts",
     "./collaborative-app-sharing": "./src/collaboration/collaborative-app-sharing.ts",
     "./share": "./src/share/index.ts",
+    "./growth": "./src/growth/index.ts",
     "./default-organization": "./src/collaboration/default-organization.ts",
     "./feature-flags": "./src/feature-flags.ts",
     "./terminal-agents": "./src/terminal-agents/index.ts",

@@ -6,7 +6,7 @@ import { createHetznerClient } from '../customer-vps-hetzner.js';
 import { loadCustomerVpsConfig } from '../customer-vps-config.js';
 import { createAccountDeletionAdapters, type AccountDeletionAdapterOptions } from './adapters.js';
 import { createAccountDeletionObjectStore, type AccountDeletionObjectStore } from './storage.js';
-import { listAccountExportFiles, exportOwnerPlatformData } from './export.js';
+import { listAccountExportFiles, exportOwnerPlatformData, exportOwnerWaitlistPage } from './export.js';
 import { createAccountDeletionService } from './service.js';
 import { wrapPlatformDb } from '../database/transaction-scope.js';
 import { recordSiteRecipientLifecycle } from '../sites/account-lifecycle.js';
@@ -20,7 +20,7 @@ import type { AccountDeletionExport } from './routes.js';
 export interface AccountDeletionRuntime {
  service:AccountDeletionService;
  exportData(owner:string,cursor?:string):Promise<AccountDeletionExport>;
- exportPlatformData(owner:string):Promise<unknown>;
+ exportPlatformData(owner:string, waitlistCursor?:string):Promise<unknown>;
  registerAppleAuthorization(owner:string,code:string):Promise<void>;
  stop():void;
  drain():Promise<void>;
@@ -66,7 +66,9 @@ export async function createConfiguredAccountDeletionRuntime(input:{
  async exportData(owner,cursor){const result=await listAccountExportFiles(store,owner,root,cursor,sitesStore);return {
  downloads:result.files.map(file=>({name:file.path,url:file.downloadUrl})),migrationUrl:'/runtime',
  instructions:[result.migrationInstructions],nextCursor:result.nextCursor};},
- exportPlatformData:owner=>exportOwnerPlatformData(input.db,owner),
+ exportPlatformData:(owner, cursor)=>cursor
+   ? exportOwnerWaitlistPage(input.db,owner,cursor)
+   : exportOwnerPlatformData(input.db,owner),
  async registerAppleAuthorization(owner,code){
    if(!appleValues.every(Boolean))throw Error('Apple authorization unavailable');
    await withAccountDeletionAdmission(input.db,owner,async()=>registerNativeAppleAuthorization({clerkSecretKey,credentialSecret:secret,

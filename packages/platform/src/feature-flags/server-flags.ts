@@ -31,6 +31,17 @@ export const PLATFORM_FEATURE_FLAGS = {
   freeTierInviteRequired: 'free-tier-invite-required',
   /** Gates new owned-computer enrollments and approvals; connected computers keep working (spec 2707). */
   ownedMachinesEnrollment: 'owned-machines-enrollment',
+  /** Studio v2 WS-16 kill switches (spec 2793 §9); each fails closed when unknown. */
+  growthWaitlist: 'growth-waitlist',
+  growthStarterCampaigns: 'growth-starter-campaigns',
+  growthAbuseAutopause: 'growth-abuse-autopause',
+  growthFirstAgent: 'growth-first-agent',
+  growthActivation: 'growth-activation',
+  growthRunShares: 'growth-run-shares',
+  growthReferrals: 'growth-referrals',
+  growthExportImports: 'growth-export-imports',
+  growthImportInsights: 'growth-import-insights',
+  gmailPublicAccess: 'gmail-public-access',
 } as const;
 
 export type PlatformFeatureFlag = (typeof PLATFORM_FEATURE_FLAGS)[keyof typeof PLATFORM_FEATURE_FLAGS];

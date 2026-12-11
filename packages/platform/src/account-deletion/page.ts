@@ -54,7 +54,18 @@ export function getAccountDeletionPage(options:{nonce:string;publishableKey?:str
  el('export').addEventListener('click',()=>action(()=>files(null)));
  el('more').addEventListener('click',()=>action(()=>files(cursor)));
  el('platform-export').addEventListener('click',()=>action(async()=>{
-   const data=await api('/api/account/delete/export/platform');const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+   const path='/api/account/delete/export/platform';
+   const data=await api(path);
+   if(data.growth){
+     let next=data.growth.waitlistNextCursor;
+     while(next){
+       const page=await api(path+'?cursor='+encodeURIComponent(next));
+       data.growth.waitlist.push(...page.waitlist);
+       next=page.waitlistNextCursor;
+     }
+     delete data.growth.waitlistNextCursor;
+   }
+   const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
    try{const a=document.createElement('a');a.href=url;a.download='matrix-account.json';a.click();}finally{URL.revokeObjectURL(url);}
  }));
  el('signin').addEventListener('click',()=>location.assign('/sign-in?redirect_url='+encodeURIComponent('/account/delete')));
