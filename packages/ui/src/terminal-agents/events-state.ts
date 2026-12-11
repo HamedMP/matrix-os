@@ -139,7 +139,8 @@ export function reduceTerminalEvents(state: TerminalEventsState, input: unknown)
     return { ...rest, connected: true, seq: frame.seq, tabs };
   }
   if (frame.type === "missed" || frame.type === "shutdown") {
-    return clearTerminalLiveFacts(state.team ? { ...state, team: undefined } : state);
+    // The transport can stay open while observations wait for a complete snapshot.
+    return clearTerminalLiveFacts({ ...state, connected: false, team: undefined });
   }
   if (frame.type === "attention") return { ...state, seq: frame.seq, attention: frame.tabs };
   if (frame.type === "team") return { ...state, seq: frame.seq, team: frame.tabs };
