@@ -2,6 +2,7 @@ import { isGmailOAuthCallback, isGmailPipedreamCallback } from './integration-pu
 import { loadPilotCohortPolicy } from '@matrix-os/contracts';
 import { createPilotCohortAccessGuard, restrictClerkAuthToPilot } from './pilot-cohort-access.js';
 import { registerFundedHostConfigRoutes } from "./funded-host-config-registration.js";
+import { pushDevicesView, registerPushDeviceRoutes } from "./push-devices/index.js";
 import { registerBrowserChatApprovalRoutes } from "./browser-chat-approval-registration.js";
 import type { BrowserApprovalMachineLookup } from "./browser-approval-machine-lookup.js";
 import { createPreviewDriveRoutes, type PreviewDriveIntegration } from './preview-drive-routes.js';
@@ -708,6 +709,8 @@ export function createApp(deps: {
   if (deps.coreRepoRoutes) app.route('/', deps.coreRepoRoutes);
 
   registerFundedHostConfigRoutes(app, { db, platformSecret, env: appEnv });
+  // Spec 652 C1: phone push registrations belong to the platform and never reach a computer.
+  registerPushDeviceRoutes(app, { db: pushDevicesView(db), clerk: clerkAuth });
   const browserApprovals = registerBrowserChatApprovalRoutes(app, { platformSecret, env: appEnv, lookup: deps.browserApprovalMachineLookup });
   app.shutdownBrowserApprovals = browserApprovals.close;
 
