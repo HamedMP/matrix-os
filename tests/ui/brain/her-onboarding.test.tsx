@@ -144,6 +144,36 @@ describe("Her completion in the signed-in view host", () => {
     expect(screen.queryByRole("dialog", { name: "Brain setup finished" })).toBeNull();
   });
 
+
+  it("only opens the Rabbit command from a still-current completion card", async () => {
+    const { studioCommands } = await import("../../../packages/ui/src/studio/registry/registries.js");
+    const client = fakeClient();
+    await client.complete("s", 1);
+    let ownerCurrent = true;
+    const run = vi.fn();
+    const close = vi.fn();
+    const remove = studioCommands.register({ id: "rabbits.new", title: "New rabbit", group: "Rabbits", run });
+    const completion = (key: string) => <HerCompletionOverlayHost ownerSessionKey={key} isOwnerCurrent={() => ownerCurrent}>
+      <HerOnboarding key={key} client={client} onClose={close} onAsk={vi.fn()} />
+    </HerCompletionOverlayHost>;
+    try {
+      const view = render(completion("account-a:session-1:build"));
+      const stale = await screen.findByRole("button", { name: "Hatch your first rabbit" });
+      ownerCurrent = false;
+      fireEvent.click(stale);
+      expect(run).not.toHaveBeenCalled();
+      expect(close).not.toHaveBeenCalled();
+
+      ownerCurrent = true;
+      view.rerender(completion("account-a:session-2:build"));
+      fireEvent.click(await screen.findByRole("button", { name: "Hatch your first rabbit" }));
+      expect(run).toHaveBeenCalledOnce();
+      expect(close).toHaveBeenCalledOnce();
+    } finally {
+      remove();
+    }
+  });
+
   it("cannot publish a delayed previous owner's summary to a new host, even after switching back", async () => {
     const client = fakeClient();
     await client.complete("s", 1);

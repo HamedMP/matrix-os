@@ -8,7 +8,8 @@ import type { BrainOnboardingSummary } from "@matrix-os/contracts/brain";
 /** C8: only what was actually created, from the database. Never an empty "Set up for you" list. */
 export function DoneView({ summary, onClose, onAsk, onSeeSuggestions, onStartUsingMatrix = onClose }: {
   summary: BrainOnboardingSummary;
-  onClose(): void;
+  /** False means the originating owner can no longer act on this card. */
+  onClose(): boolean | void;
   onAsk(): void;
   onSeeSuggestions(): void;
   onStartUsingMatrix?(): void;
@@ -41,7 +42,7 @@ export function DoneView({ summary, onClose, onAsk, onSeeSuggestions, onStartUsi
         <div className="her-done__actions">
           <button type="button" className="her-button her-button--primary" onClick={onStartUsingMatrix}>Start using Matrix</button>
           <button type="button" className="her-button" onClick={onAsk}>Ask your brain</button>
-          {newRabbit ? <button type="button" className="her-button" onClick={() => { onClose(); newRabbit.run(); }}>Hatch your first rabbit</button> : null}
+          {newRabbit ? <button type="button" className="her-button" onClick={() => { if (onClose() !== false) newRabbit.run(); }}>Hatch your first rabbit</button> : null}
           {!hasApps ? <button type="button" className="her-button her-button--ghost" onClick={onSeeSuggestions}>See suggestions again</button> : null}
         </div>
       </section>

@@ -53,16 +53,17 @@ export function HerCompletionOverlayHost({ ownerSessionKey, isOwnerCurrent, show
   }, [scope, isOwnerCurrent, showDesktop, showBrainAsk]);
   const current = presented?.binding.scope === scope ? presented : null;
 
-  const dismiss = (action: "close" | "start" | "ask") => {
-    if (!current) return;
+  const dismiss = (action: "close" | "start" | "ask"): boolean => {
+    if (!current) return false;
     setPresented(null);
     const { binding, offer } = current;
-    if (!binding.isCurrent()) return;
+    if (!binding.isCurrent()) return false;
     if (action === "start") binding.showDesktop();
     const askLocally = action === "ask" && !binding.showBrainAsk();
-    if (!binding.isCurrent()) return;
+    if (!binding.isCurrent()) return false;
     if (askLocally) offer.ask();
     else offer.close();
+    return binding.isCurrent();
   };
 
   return (
