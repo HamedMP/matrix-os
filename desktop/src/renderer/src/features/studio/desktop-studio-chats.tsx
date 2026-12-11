@@ -58,7 +58,9 @@ export function useDesktopStudioChats({ computerId, api, runtimeSlot, authGenera
     ? binding : null;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- a new runtime or sign-in is a new chat authority
   const client = useMemo(() => currentBinding?.client ?? (api ? createCanonicalChatClient(api) : null), [api, runtimeSlot, authGeneration, currentBinding]);
-  const navigation = useWorkNavigation(client, currentBinding?.eventSource, true);
+  // The badge can consume events while Studio is unmounted. Refresh the list
+  // once when subscribing again because the existing stream does not replay them.
+  const navigation = useWorkNavigation(client, currentBinding?.eventSource, true, { revalidateOnActivate: Boolean(currentBinding) });
   const store = navigation.store;
   const records = navigation.items;
   // As the Chat rail: a committed action updates or drops known items, never adds one.

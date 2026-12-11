@@ -244,7 +244,7 @@ export function createChatNavigationStore(options: {
         listeners.delete(listener);
       };
     },
-    ensure() {
+    ensure({ revalidate = false }: { revalidate?: boolean } = {}) {
       if (disposed) {
         return Promise.resolve();
       }
@@ -252,7 +252,7 @@ export function createChatNavigationStore(options: {
       if (inFlight) {
         return inFlight;
       }
-      return state.fresh && now() - state.updatedAt < CHAT_NAVIGATION_STALE_MS ? Promise.resolve() : refresh();
+      return !revalidate && state.fresh && now() - state.updatedAt < CHAT_NAVIGATION_STALE_MS ? Promise.resolve() : refresh();
     },
     refresh,
     revoke,

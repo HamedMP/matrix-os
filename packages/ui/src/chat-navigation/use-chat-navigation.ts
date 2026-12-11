@@ -117,13 +117,14 @@ function scopedStore(scope: string, generation: string, load: () => Promise<Cano
   }
   return entry;
 }
-export function useChatNavigation({ scope, generation = "0", load, persistence, eventSource, active = true }: {
+export function useChatNavigation({ scope, generation = "0", load, persistence, eventSource, active = true, revalidateOnActivate = false }: {
   scope: string | null;
   generation?: string;
   load: () => Promise<CanonicalChatNavigationResponse>;
   persistence?: ChatNavigationPersistence;
   eventSource?: Pick<CanonicalChatEventSource, "subscribe"> | null;
   active?: boolean;
+  revalidateOnActivate?: boolean;
 }) {
   const entry = useMemo(() => scope ? scopedStore(scope, generation, load, persistence) : null, [scope, generation]);
   // Lifetime includes hidden mounted consumers: they still hold this store.
@@ -174,7 +175,7 @@ export function useChatNavigation({ scope, generation = "0", load, persistence, 
       stores.delete(scope);
       stores.set(scope, entry);
     }
-    void entry.store.ensure();
+    void entry.store.ensure({ revalidate: revalidateOnActivate });
     const registeredSource = eventSource && (entry.sources.has(eventSource) || entry.sources.size < 16);
     if (registeredSource && eventSource) {
       entry.sources.set(eventSource, (entry.sources.get(eventSource) ?? 0) + 1);
@@ -203,6 +204,6 @@ export function useChatNavigation({ scope, generation = "0", load, persistence, 
       window.clearInterval(timer);
       window.removeEventListener("focus", focus);
     };
-  }, [entry, scope, active, eventSource]);
+  }, [entry, scope, active, eventSource, revalidateOnActivate]);
   return { ...state, store: entry?.store ?? null };
 }
