@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
 import { HerdrImportTerminalSchema } from "@matrix-os/contracts/terminal-agent-status";
-import { HcTerminalIdSchema } from "@matrix-os/herdr-core-client/terminal";
+import { HC_TERMINAL_ADDRESS_PATTERN, HcTerminalIdSchema } from "@matrix-os/herdr-core-client/terminal";
 import { MachineCoreIdSchema } from "./local-terminals";
 
 export const STUDIO_HERDR_MAX_SESSIONS = 16;
@@ -14,9 +14,18 @@ export const StudioHerdrDiscoveryTerminalSchema = HerdrImportTerminalSchema.pick
   agent: z.string().min(1).max(32).optional(),
 });
 
+export const StudioHerdrAdoptionOmissionSchema = z.strictObject({
+  address: z.string().regex(HC_TERMINAL_ADDRESS_PATTERN),
+  reason: z.enum(["remote-source", "not-live", "missing-birth", "unlabelled", "missing-membership", "missing-name"]),
+});
+export type StudioHerdrAdoptionOmission = z.infer<typeof StudioHerdrAdoptionOmissionSchema>;
+
 export const StudioHerdrDiscoverySessionSchema = z.discriminatedUnion("status", [
   z.strictObject({ session: StudioHerdrSessionNameSchema, status: z.literal("ready"), coreId: MachineCoreIdSchema,
-    terminals: z.array(StudioHerdrDiscoveryTerminalSchema).max(STUDIO_HERDR_MAX_TERMINALS), truncated: z.literal(true).optional() }),
+    terminals: z.array(StudioHerdrDiscoveryTerminalSchema).max(STUDIO_HERDR_MAX_TERMINALS),
+    omissions: z.array(StudioHerdrAdoptionOmissionSchema).max(STUDIO_HERDR_MAX_TERMINALS).optional(),
+    unidentified: z.number().int().min(1).max(STUDIO_HERDR_MAX_TERMINALS).optional(),
+    truncated: z.literal(true).optional() }),
   z.strictObject({ session: StudioHerdrSessionNameSchema, status: z.literal("unavailable") }),
 ]);
 

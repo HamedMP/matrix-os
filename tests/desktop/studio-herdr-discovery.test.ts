@@ -35,6 +35,13 @@ it("only lists verified local Herdr cores for the main Studio window and keeps e
         { address: "ci/t7", state: "live", created_ms: 123, name: "Mirrored" },
         { address: "t8", state: "finished", created_ms: 125, name: "Ended" },
         { address: "t9", state: "live", created_ms: 0, name: "Unverifiable" },
+        { address: "t10", state: "live", created_ms: 126, title: "user@machine:~", foreground: { name: "zsh" } },
+        { address: "t11", state: "live", created_ms: 127, name: "Shell",
+          labels: { "herdr.space": "sp_2", "herdr.tab": "tb_6", where: "Factory / Shell" }, foreground: { name: "zsh" } },
+        { address: "t12", state: "live", created_ms: 128, labels: { "herdr.space": "sp_2", where: "Factory" } },
+        { address: "t13", state: "live", created_ms: 129, name: "Prompt", title: "Home",
+          labels: { "herdr.space": "sp_2", "herdr.tab": "tb_7", where: "Factory / ambiguous / label" } },
+        { address: "machine/../t7", state: "live", created_ms: 130, name: "Malformed address" },
       ] } });
     });
     const opened: string[] = [];
@@ -59,7 +66,18 @@ it("only lists verified local Herdr cores for the main Studio window and keeps e
       { session: "offline", status: "unavailable" },
       { session: "personal", status: "ready", coreId: "67b2ae55", terminals: [
         { address: "t7", createdAtMs: 123, name: "Builder", parentAddress: "t1", space: { id: "sp_2", name: "Factory" }, tab: { id: "tb_4", name: "Build" }, agent: "codex" },
-      ] },
+        { address: "t10", createdAtMs: 126, name: "user@machine:~", space: null, tab: null },
+        { address: "t11", createdAtMs: 127, name: "Shell", space: { id: "sp_2", name: "Factory" }, tab: { id: "tb_6", name: "Shell" } },
+        { address: "t12", createdAtMs: 128, name: "t12", space: { id: "sp_2", name: "Factory" }, tab: null },
+        { address: "t13", createdAtMs: 129, name: "Prompt", space: { id: "sp_2", name: null }, tab: { id: "tb_7", name: null } },
+      ], omissions: [
+        { address: "ci/t7", reason: "remote-source" },
+        { address: "t8", reason: "not-live" },
+        { address: "t9", reason: "missing-birth" },
+        { address: "t10", reason: "unlabelled" },
+        { address: "t12", reason: "missing-membership" },
+        { address: "t13", reason: "missing-name" },
+      ], unidentified: 1 },
     ] });
     expect(opened.sort()).toEqual([offline, personal]);
     expect(core.sent.calls.map(({ method }) => method)).toEqual(["server.status", "terminal.list"]);
