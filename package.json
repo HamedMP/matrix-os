@@ -240,7 +240,7 @@
     "drizzle-orm": "^0.45.2",
     "fast-check": "^4.11.0",
     "fflate": "0.8.3",
-    "hono": "^4.13.11",
+    "hono": "^4.13.16",
     "lexical": "0.41.0",
     "lucide-react": "^0.563.0",
     "react": "^19.2.6",
