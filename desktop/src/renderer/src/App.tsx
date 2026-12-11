@@ -3,7 +3,7 @@ import { PreviewPairBanner } from "./features/preview/PreviewPairBanner";
 import { DevRunBanner } from "./features/preview/DevRunBanner";
 import { NativeWindowAppearance } from "./features/window/use-native-window-appearance";
 import { startDesktopProviderCatalogCoordinator } from "./features/chat/provider-catalog-coordinator";
-import { NativeChatBadge } from "./features/chat/NativeChatBadge";
+import { NativeChatEventsProvider } from "./features/chat/NativeChatBadge";
 import RuntimeCompatibilityGate from "./features/updates/RuntimeCompatibilityGate";
 import { MatrixBootScreen } from "@matrix-os/brand";
 import { GetStartedAnswersProvider, GettingStartedVisibilityProvider, OnboardingChatSlot } from "@matrix-os/ui";
@@ -63,6 +63,7 @@ export default function App() {
     <GettingStartedVisibilityProvider scope={scope}>
     <GetStartedAnswersProvider scope={scope}>
     <Tooltip.Provider delayDuration={400} skipDelayDuration={200}>
+      <NativeChatEventsProvider>
       <div className="flex h-full flex-col" style={{ background: "var(--bg-app)" }}>
         <DevRunBanner />
         <PreviewPairBanner />
@@ -80,7 +81,7 @@ export default function App() {
           </>
         )}
       </div>
-      <NativeChatBadge />
+      </NativeChatEventsProvider>
       <GetStartedHost>
         <OnboardingWidgetHost />
       </GetStartedHost>

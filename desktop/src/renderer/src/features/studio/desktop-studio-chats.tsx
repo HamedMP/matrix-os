@@ -1,3 +1,4 @@
+import { useNativeChatBinding } from "../chat/NativeChatBadge";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type Dispatch, type SetStateAction } from "react";
 import { toast } from "sonner";
 import {
@@ -52,9 +53,12 @@ type StudioChatInputs = {
  * which the Studio root renders.
  */
 export function useDesktopStudioChats({ computerId, api, runtimeSlot, authGeneration, projects, openChat, closeChatTabs, masterChatIds = NO_MASTERS }: StudioChatInputs) {
+  const binding = useNativeChatBinding();
+  const currentBinding = binding?.api === api && binding.authGeneration === authGeneration && binding.runtimeSlot === runtimeSlot
+    ? binding : null;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- a new runtime or sign-in is a new chat authority
-  const client = useMemo(() => (api ? createCanonicalChatClient(api) : null), [api, runtimeSlot, authGeneration]);
-  const navigation = useWorkNavigation(client, undefined, true);
+  const client = useMemo(() => currentBinding?.client ?? (api ? createCanonicalChatClient(api) : null), [api, runtimeSlot, authGeneration, currentBinding]);
+  const navigation = useWorkNavigation(client, currentBinding?.eventSource, true);
   const store = navigation.store;
   const records = navigation.items;
   // As the Chat rail: a committed action updates or drops known items, never adds one.
