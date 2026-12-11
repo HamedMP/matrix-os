@@ -21,6 +21,7 @@ interface FolderSelection {
 interface FolderChoice extends Omit<FolderSelection, "source"> {
   source: Pick<StudioFolderBrowserBinding, "key" | "signal">;
   binding: StudioFolderBrowserBinding;
+  retirement: AbortController;
   signal: AbortSignal;
 }
 
@@ -43,12 +44,15 @@ function choiceFor(host: StudioFolderBrowserHost, id: StudioComputerId | null, p
 function captureChoice(target: FolderSelection, request: AbortSignal): FolderChoice {
   const { source: candidate, ...selection } = target;
   const source = { key: candidate.key, signal: candidate.signal };
+  const retirement = new AbortController();
   try {
     const binding = candidate.onChoose?.() ?? candidate;
-    return { ...selection, source, binding, signal: AbortSignal.any([request, source.signal, binding.signal]) };
+    const signal = AbortSignal.any([request, source.signal, binding.signal, retirement.signal]);
+    return { ...selection, source, binding, retirement, signal };
   } catch (error: unknown) {
     console.warn("[studio] Folder computer choice failed:", error instanceof Error ? error.name : "UnknownError");
-    return { ...selection, source, binding: candidate, signal: AbortSignal.abort() };
+    retirement.abort();
+    return { ...selection, source, binding: candidate, retirement, signal: retirement.signal };
   }
 }
 
@@ -97,8 +101,16 @@ function BrowserSession({ host, request, close }: {
   const choiceComputer = host.computers.find((row) => row.computerId === choice?.computerId);
   const latest = choice ? choiceFor(host, choice.computerId)?.source : null;
   const valid = Boolean(!targetRetired && choice && latest?.key === choice.source.key && latest.signal === choice.source.signal);
+  useLayoutEffect(() => {
+    // A committed mismatch retires the captured choice, even if its old inventory record returns.
+    if (!valid) choice?.retirement.abort();
+  }, [choice, valid]);
+
   function chooseAgain() {
-    if (choice) setManualSelection(choice.computerId);
+    if (choice) {
+      choice.retirement.abort();
+      setManualSelection(choice.computerId);
+    }
     captured.current = false;
     setInitialPath(undefined);
     setChoice(null);
