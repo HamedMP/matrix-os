@@ -15,5 +15,7 @@ export async function resolveHostedSettingsComputer(gatewayUrl: string, signal: 
   });
   if (!response.ok) throw new Error("Settings computer unavailable");
   const { handle, runtimeSlot, machineId } = SystemInfo.parse(await response.json()).runtime;
+  const requestedSlot = url.pathname.match(/\/~runtime\/([^/]+)$/)?.[1];
+  if (requestedSlot && requestedSlot !== runtimeSlot) throw new Error("Settings computer unavailable");
   return { gatewayUrl: url.origin + "/vm/" + handle + "/~runtime/" + runtimeSlot, runtimeSlot, machineId: machineId ?? null };
 }

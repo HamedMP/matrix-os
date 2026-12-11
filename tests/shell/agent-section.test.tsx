@@ -104,6 +104,7 @@ afterEach(() => {
   providerControllerState.addCredit = null;
   providerControllerState.speechClient = null;
   providerControllerState.chat = null;
+  providerControllerState.transport = null;
   window.history.replaceState({}, "", "/");
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -159,6 +160,34 @@ describe("Canvas settings sections", () => {
     expect(navigate).toHaveBeenCalledOnce();
     await screen.findByRole("button", { name: "Retry" });
   });
+
+  it("keeps providers unavailable when a Laptop identity read answers for Main", async () => {
+    const laptopSlot = "owned-9a7e0001";
+    const gatewayUrl = `${window.location.origin}/vm/design/~runtime/${laptopSlot}`;
+    providerControllerState.chat = { gatewayUrl, authorityKey: "laptop", isCurrentAuthority: () => true };
+    let responseSlot = "primary";
+    const fetcher = vi.fn<typeof fetch>(async input => String(input).endsWith("/api/system/info")
+      ? Response.json({ runtime: { handle: "design", runtimeSlot: responseSlot, machineId: `machine-${responseSlot}` } })
+      : new Response(null, { status: 503 }));
+    vi.stubGlobal("fetch", fetcher);
+    ensureShellSettingsPages();
+    const Page = await settingsPages.get("agents-providers")!.load();
+    render(<HostedChatDefaultsSession userId="owner" sessionId="session"><Page context={{ open: true }} /></HostedChatDefaultsSession>);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Reload Settings to check the selected computer");
+    expect(screen.queryByRole("heading", { name: "Agents & providers" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove test account" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+    expect(providerControllerState.transport).toBeNull();
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([`${gatewayUrl}/api/system/info`]);
+
+    responseSlot = laptopSlot;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("heading", { name: "Agents & providers" })).toBeVisible();
+    await expect(providerControllerState.transport!.getSnapshot()).rejects.toThrow();
+    expect(String(fetcher.mock.lastCall?.[0])).toMatch(`${gatewayUrl}/api/ai/provider-settings?`);
+  });
+
   it("uses Chat's mounted computer for the Studio route table and sign-in after shared navigation", async () => {
     const base = window.location.origin + "/vm/design/~runtime/review";
     providerControllerState.chat = { gatewayUrl: base, authorityKey: "owner-a", isCurrentAuthority: () => true };
