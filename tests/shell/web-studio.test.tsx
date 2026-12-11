@@ -15,6 +15,7 @@ function render(ui: React.ReactElement) {
   return rtlRender(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
 }
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { WebTerminalSession } from "../../shell/src/components/studio/web-studio-terminals";
 
 vi.mock("@/components/Desktop", () => ({ Desktop: () => <div data-testid="web-desktop" /> }));
 // The Inbox and scope page context values each render of the Inbox tab saw (WS-3 react-doctor: stable host objects).
@@ -57,9 +58,9 @@ vi.mock("@/components/studio/WebTabSurfaces", async (load) => {
 vi.mock("@/components/Settings", () => ({ Settings: ({ open, defaultSection, studioSlots }: { open: boolean; defaultSection?: string; studioSlots?: { sidebar: HTMLElement | null; main: HTMLElement | null } }) => (open ? <div><span>settings open</span><span>section:{defaultSection}</span><span>{studioSlots?.sidebar && studioSlots.main ? "studio slots" : "window"}</span></div> : null) }));
 vi.mock("@/components/studio/use-web-studio-startup", () => ({ useWebStudioStartup: () => undefined }));
 // The sidebar lists this computer's real terminal tabs (GET /api/terminal/workspaces); one fixed tab here.
-const terminalSessions = [
-  { name: "tws_a:tt_api", title: "api", status: "active" as const, visualStatus: "idle" as const },
-  { name: "tws_a:tt_web", title: "web", status: "active" as const, visualStatus: "idle" as const },
+const terminalSessions: WebTerminalSession[] = [
+  { name: "tws_a:tt_api", title: "api", workspaceTab: { workspaceId: "tws_a", tabId: "tt_api", tabName: "api" }, status: "active" as const, visualStatus: "idle" as const },
+  { name: "tws_a:tt_web", title: "web", workspaceTab: { workspaceId: "tws_a", tabId: "tt_web", tabName: "web" }, status: "active" as const, visualStatus: "idle" as const },
 ];
 // This computer's projects (empty unless a test adds some).
 const terminalProjects = vi.hoisted(() => ({ list: [] as Array<Record<string, unknown>> }));
@@ -830,6 +831,64 @@ describe("Web Studio", () => {
     render(<WebViewHost />);
     fireEvent.click(terminalSidebarRow("tws_a:tt_web"));
     expect(screen.getByRole("tab", { name: /web/ })).toBeInTheDocument();
+  });
+
+  it("uses hosted names and the foreground mark only from this gateway and the current incarnation", async () => {
+    const { useTerminalAgentEvents } = await import("../../shell/src/stores/terminal-agent-events");
+    const { getGatewayUrl } = await import("../../shell/src/lib/gateway");
+    const { ComputerBindingContext, createBindingRequest, createComputerBindingStore } = await import("@matrix-os/ui/computers");
+    const { reduceTerminalEvents, EMPTY_TERMINAL_EVENTS_STATE } = await import("@matrix-os/ui/terminal-agents");
+    const workspaceId = `tws_${"c".repeat(32)}`;
+    const ref = { workspaceId, tabId: `tt_${"d".repeat(32)}` };
+    const refKey = `${workspaceId}:${ref.tabId}`;
+    const incarnation = `ti_${"e".repeat(32)}`;
+    const fixture = { name: refKey, title: "Raw shell title", status: "active" as const, visualStatus: "idle" as const, incarnation };
+    const prior = terminalSessions.splice(0, terminalSessions.length, fixture);
+    const lifetime = new AbortController();
+    const target = { ownerId: "user_web", machineId: "test-machine", runtimeSlot: "primary" };
+    const binding = createComputerBindingStore({ status: "bound", binding: { kind: "hosted", computerId: "computer:primary", generation: 7, target, signal: lifetime.signal,
+      request: createBindingRequest({ target, signal: lifetime.signal, transport: async () => Response.json({}) }),
+    } });
+    const publish = (connectedGatewayUrl: string, version: string, foreground?: { name: string; agent: string }, connectedBindingGeneration = 7) => {
+      const state = reduceTerminalEvents(EMPTY_TERMINAL_EVENTS_STATE, { type: "snapshot", seq: 1, tabs: [{
+        ref, name: "Raw shell title", state: "live", cwd: "projects/repo", agentFacts: { foreground: { name: "claude" }, observedAtMs: Date.now() },
+        sidebar: { incarnation: version, workspaceTab: { workspaceId, workspaceName: "Factory", tabId: ref.tabId, tabName: "Verify launch" }, foreground },
+      }] });
+      act(() => useTerminalAgentEvents.setState({ ...state, connectedGatewayUrl, connectedBindingGeneration }));
+    };
+    try {
+      useWindowManager.setState({ windows: [{ id: "live-terminal", title: "Terminal", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "live-terminal" });
+      useWebStudioShell.setState({ active: true });
+      render(<ComputerBindingContext.Provider value={binding}><WebViewHost /></ComputerBindingContext.Provider>);
+      publish("https://other.invalid/vm/preview", incarnation, { name: "node", agent: "codex" });
+      expect(screen.queryByText("Verify launch")).toBeNull();
+      publish(getGatewayUrl(), `ti_${"f".repeat(32)}`, { name: "node", agent: "codex" });
+      expect(screen.queryByText("Verify launch")).toBeNull();
+      publish(getGatewayUrl(), incarnation, { name: "node", agent: "codex" }, 6);
+      expect(screen.queryByText("Verify launch")).toBeNull();
+      publish(getGatewayUrl(), incarnation, { name: "node", agent: "codex" });
+      const row = terminalSidebarRow(refKey);
+      expect(row).toHaveTextContent("Verify launch");
+      expect(row.querySelector('[data-herdr-agent="codex"]')).not.toBeNull();
+      fireEvent.click(row);
+      expect(openWebTerminalRef).toHaveBeenLastCalledWith(refKey);
+      expect(screen.getByRole("tab", { name: /Verify launch/ }).querySelector('[data-herdr-agent="codex"]')).not.toBeNull();
+      publish(getGatewayUrl(), incarnation);
+      expect(terminalSidebarRow(refKey).querySelector('[data-herdr-agent="shell"]')).not.toBeNull();
+      expect(screen.getByRole("tab", { name: /Verify launch/ }).querySelector('[data-herdr-agent="shell"]')).not.toBeNull();
+      const legacy = reduceTerminalEvents(EMPTY_TERMINAL_EVENTS_STATE, { type: "snapshot", seq: 1, tabs: [{
+        ref, name: "Stale terminal title", state: "live", cwd: "projects/repo", agentStatus: "blocked", statusMessage: "Old process detail",
+      }] });
+      act(() => useTerminalAgentEvents.setState({ ...legacy, connectedGatewayUrl: getGatewayUrl(), connectedBindingGeneration: 7 }));
+      const legacyRow = terminalSidebarRow(refKey);
+      expect(legacyRow.querySelector('.st-row-status [data-status="needs-you"]')).not.toBeNull();
+      expect(legacyRow.querySelector('[data-herdr-agent="shell"]')).not.toBeNull();
+      expect(legacyRow).not.toHaveTextContent("Stale terminal title");
+      expect(screen.getByRole("tab", { name: /Terminal.*Needs you/i })).toBeVisible();
+    } finally {
+      lifetime.abort();
+      terminalSessions.splice(0, terminalSessions.length, ...prior);
+    }
   });
 
   // Herdr keymap (spec 2706): Cmd+] opens the next terminal in sidebar order (Ctrl+Shift+] off macOS), even from a terminal.

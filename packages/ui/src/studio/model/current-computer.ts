@@ -2,6 +2,7 @@ import type { StudioStatusKind } from "../icon-map.js";
 import type { MachineConnection } from "../primitives/primitive-model.js";
 import type { StudioComputerIconKind } from "../icon-map.js";
 import type { TreeComputer, TreeProject, TreeSession } from "./session-tree.js";
+import type { SidebarWorkspaceTab } from "./sidebar-forest.js";
 
 /** The fields both hosts' terminal-session summaries share (Electron `ShellSessionSummary`, Web shell). */
 export interface SessionSummaryLike {
@@ -10,6 +11,8 @@ export interface SessionSummaryLike {
   incarnation?: string;
   /** What the user calls it (Electron: `subtitle`); falls back to `name`. */
   title?: string;
+  /** Verified workspace identity and saved name, separate from a raw terminal title. */
+  workspaceTab?: SidebarWorkspaceTab;
   revision?: number;
   pinned?: boolean;
   projectId?: string;

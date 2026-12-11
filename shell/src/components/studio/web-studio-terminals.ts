@@ -53,6 +53,7 @@ export function webTerminalSessions(body: unknown): WebTerminalSession[] {
       sessions.push({
         name: `${workspace.data.id}:${tab.data.id}`,
         title: tab.data.name,
+        workspaceTab: { workspaceId: workspace.data.id, tabId: tab.data.id, tabName: tab.data.name },
         incarnation: tab.data.incarnation,
         ...(tab.data.uiState?.pinned !== undefined ? { pinned: tab.data.uiState.pinned } : {}),
         ...(tab.data.uiState?.themeOverrideId !== undefined ? { themeOverrideId: tab.data.uiState.themeOverrideId } : {}),

@@ -400,6 +400,7 @@ export function sidebarComputerSource(input: Omit<CurrentComputerInput, "looseLa
     return {
       id: session.name, title: sessionTitle(session), status, projectId,
       cwd: session.cwd ?? null, updatedAt: session.updatedAt ?? null, agent,
+      ...(session.workspaceTab ? { workspaceTab: session.workspaceTab } : {}),
       ...(presence && presence.lastReplyAt !== undefined ? { lastReplyAt: presence.lastReplyAt } : {}),
       ...(session.exitCode !== undefined ? { exitCode: session.exitCode } : {}),
       ...(program ? { process: program } : {}), ...(currentFolder !== null ? { currentFolder } : {}),

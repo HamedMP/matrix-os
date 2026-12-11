@@ -22,7 +22,9 @@ describe("Web Studio terminals (sidebar shows the computer's real terminal tabs)
     const sessions = webTerminalSessions(workspaces);
     expect(sessions.map((s) => s.name)).toEqual(["tws_main:tt_a", "tws_main:tt_b", "tws_proj:tt_c"]);
     expect(sessions[0]).toMatchObject({ title: "Terminal", status: "active", visualStatus: "idle", updatedAt: "2026-12-09T13:00:00.000Z" });
-    expect(sessions[1]).toMatchObject({ status: "exited", agent: "claude" });
+    expect(sessions[1]).toMatchObject({ status: "exited", agent: "claude",
+      workspaceTab: { workspaceId: "tws_main", tabId: "tt_b", tabName: "fix-ci" },
+    });
     expect(sessions[2]).toMatchObject({ status: "degraded", projectId: "matrix-os" });
   });
 
