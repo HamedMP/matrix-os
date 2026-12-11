@@ -10,6 +10,8 @@ import { createStoreInstallReports, createStorePlatformClient, type StorePlatfor
 import { isStoreEnabled, isStoreFlagEnabled } from "./feature-gate.js";
 import { createStoreInstallPlans } from "./install-plan.js";
 import { createStoreInstalled } from "./installed.js";
+import type { StoreDrafts } from "./drafts.js";
+import { registerStorePublishRoutes } from "./publish-routes.js";
 import { keyringFromEnv } from "./artifact-verify.js";
 import { createStoreAppMutationGuard, createStoreUpdates } from "./updates.js";
 import { createStoreInstallJobs, type StoreInstallJobs, type StoreInstallJobTiming } from "./install-jobs.js";
@@ -39,9 +41,9 @@ export interface StoreRouteOptions {
 /**
  * `ready` resolves once the start-up recovery of interrupted installs has run (it never rejects).
  * `close()` is called from the gateway's shutdown: it stops the staging sweeper, and the job
- * runner accepts nothing new.
+ * runner and drafts accept nothing new.
  */
-export interface StoreRuntime { catalog: StoreCatalogService; gallery: AppGalleryService; jobs: StoreInstallJobs; ready: Promise<void>; close(): Promise<void> }
+export interface StoreRuntime { catalog: StoreCatalogService; gallery: AppGalleryService; jobs: StoreInstallJobs; drafts: StoreDrafts; ready: Promise<void>; close(): Promise<void> }
 
 function platformFromEnv(env: NodeJS.ProcessEnv): StorePlatformClient | null {
   const url = env.PLATFORM_INTERNAL_URL;
@@ -286,13 +288,14 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     } catch (error) { return mapStoreError(c, error); }
   });
 
-  // Publishing routes ship in the publishing stack layer.
+  // Publishing (S-B1..S-B6): drafts, privacy check, findings, submit; see publish-routes.ts.
+  const drafts = registerStorePublishRoutes(app, { homePath: options.homePath, env, platform, readBody, smallBody, mapStoreError });
 
   // Install staging a crash or restart left behind (a failed install removes its own).
   const stagingSweeper = createStoreStagingSweeper({ homePath: options.homePath });
   stagingSweeper.start();
 
-  return { catalog, gallery, jobs, ready, close: async () => { stagingSweeper.close(); try { await jobs.close(); } finally { await reports?.close(); } } };
+  return { catalog, gallery, jobs, drafts, ready, close: async () => { stagingSweeper.close(); drafts.close(); try { await jobs.close(); } finally { await reports?.close(); } } };
 }
 
 export const StoreFlagsResponseSchema = z.strictObject({ enabled: z.boolean() });
