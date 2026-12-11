@@ -60,6 +60,7 @@ export async function copyTerminalId(sessionId: string): Promise<boolean> {
 export interface SidebarTreeProps {
   rows: readonly SidebarRow[];
   compact?: boolean;
+  statusDot?: boolean;
   selectedKey?: string | null;
   label?: string;
   onOpen: (row: SidebarRow) => void;
@@ -229,7 +230,7 @@ function nearestFocusable(rows: readonly TreeRow[], from: number, direction: 1 |
   return -1;
 }
 
-export function SidebarTree({ rows: sourceRows, compact, selectedKey, label = "Computers and chats", onOpen, onOpenTerminalInTab, onToggle, onHover, onNewInComputer, newMenuFor, terminalChooserFor, onRenameSession, onRenameComputer, computerNameChips, wrapRow, sectionActions, initialHeight, onOpenScope, canOpenScope, onShowAllChats, inlineCreate, onInlineCreateClose, archivedCount, onOpenArchive }: SidebarTreeProps) {
+export function SidebarTree({ rows: sourceRows, compact, statusDot, selectedKey, label = "Computers and chats", onOpen, onOpenTerminalInTab, onToggle, onHover, onNewInComputer, newMenuFor, terminalChooserFor, onRenameSession, onRenameComputer, computerNameChips, wrapRow, sectionActions, initialHeight, onOpenScope, canOpenScope, onShowAllChats, inlineCreate, onInlineCreateClose, archivedCount, onOpenArchive }: SidebarTreeProps) {
   const rowHeight = compact ? COMPACT_ROW_HEIGHT : SIDEBAR_ROW_HEIGHT;
   // The row whose "+" was pressed last: the inline create row opens under it and focus returns to its "+".
   const plusKey = useRef<string | null>(null);
@@ -412,7 +413,7 @@ export function SidebarTree({ rows: sourceRows, compact, selectedKey, label = "C
         const sessionRow = row;
         const renamable = Boolean(onRenameSession) && !row.inert;
         const editing = editingKey === row.key && renamable;
-        element = <SessionRow {...common} level={level} title={row.session.title} kind={row.session.kind} status={row.session.status} meta={row.session.meta} compact={compact} indent={(row.depth - 1) * 14} dim={row.session.status === "offline" || row.offline === true}
+        element = <SessionRow {...common} level={level} title={row.session.title} kind={row.session.kind} status={row.session.status} meta={row.session.meta} compact={compact} statusDot={statusDot} indent={(row.depth - 1) * 14} dim={row.session.status === "offline" || row.offline === true}
           computerChip={row.computerChip} extraSpaces={row.extraSpaces} linkTo={row.linkTo?.label} failed={row.failed === true} review={row.review === true} rollup={row.rollup}
           // The terminal's ID, quietly: hover shows it; the row menu copies it.
           tooltip={row.inert ? undefined : `ID ${row.session.id.split(":").pop() ?? row.session.id}`}
@@ -433,7 +434,7 @@ export function SidebarTree({ rows: sourceRows, compact, selectedKey, label = "C
       }
       case "chat":
         // Figma 3b.2: a chat row reads like a session row (status, chat glyph, title, meta in the status tint).
-        element = <SessionRow {...common} level={level} title={row.chat.title} kind="chat" status={row.chat.status} meta={row.chat.meta} compact={compact} indent={(row.depth - 1) * 14} icon={row.pinned ? Globe : undefined} computerChip={row.computerChip} failed={row.failed === true} review={row.review === true} />;
+        element = <SessionRow {...common} level={level} title={row.chat.title} kind="chat" status={row.chat.status} meta={row.chat.meta} compact={compact} statusDot={statusDot} indent={(row.depth - 1) * 14} icon={row.pinned ? Globe : undefined} computerChip={row.computerChip} failed={row.failed === true} review={row.review === true} />;
         break;
       case "group": {
         // Slice 3 (Figma 97.2): a shelf is a quiet label one level under its group, never a tree item.

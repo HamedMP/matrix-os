@@ -4,7 +4,7 @@ import type { SidebarModelConfig, SidebarThenBy } from "./sidebar-config.js";
 import type { SidebarChatScope, SidebarRow, SidebarSpanDecoration } from "./session-tree.js";
 import { filterForest, pushForest, type ForestItem, type ForestRowContext } from "./sidebar-forest.js";
 import {
-  attentionStatusOf, lifecycleAttention, SIDEBAR_STATUS_SHELVES, sidebarRollup, sidebarStatusShelf, urgentShelf, type SidebarLifecycleFacts, type SidebarStatusShelf,
+  attentionStatusOf, lifecycleAttention, sidebarRollup, sidebarStatusShelf, urgentShelf, type SidebarLifecycleFacts, type SidebarStatusShelf,
 } from "./sidebar-shelves.js";
 import type { SidebarChatSource, SidebarComputerSource } from "./sidebar-model.js";
 
@@ -149,6 +149,45 @@ export function isShelved(ctx: Ctx, item: Item): boolean {
   return attention.archived || attention.snoozed || attention.settled;
 }
 
+/** Older keeps idle-settled items available without restoring other attention shelves. */
+export function isHiddenFromSidebar(ctx: Ctx, item: Item): boolean {
+  const attention = itemAttention(ctx, item);
+  if (attention.archived || attention.snoozed) return true;
+  if (!attention.settled) return false;
+  return attention.settledBy !== "idle" || !belongsUnderOlder(ctx, item, itemActivity(item));
+}
+
+function itemActivity(item: Item): { latest: number; allKnown: boolean } {
+  let latest = Number.NEGATIVE_INFINITY;
+  let allKnown = true;
+  const add = (value: string | null | undefined) => {
+    const time = value ? Date.parse(value) : NaN;
+    if (Number.isFinite(time)) latest = Math.max(latest, time);
+    else allKnown = false;
+  };
+  const visit = (node: ForestItem) => {
+    if (node.kind !== "split" && node.kind !== "tab") add(node.updatedAt);
+    node.children.forEach(visit);
+  };
+  if (item.kind === "node") visit(item.node);
+  else add(item.updatedAt);
+  return { latest, allKnown };
+}
+
+function belongsUnderOlder(ctx: Ctx, item: Item, activity: ReturnType<typeof itemActivity>): boolean {
+  return (item.status === "idle" || item.status === "done") && settled(itemShelf(ctx, item)) && activity.allKnown
+    && Number.isFinite(activity.latest) && ctx.now - activity.latest >= ctx.config.idleShelfDays * DAY_MS;
+}
+
+function rankItems(ctx: Ctx, items: readonly Item[]) {
+  return items.map((item) => {
+    const shelf = itemShelf(ctx, item);
+    const priority = shelf === "needs-you" ? 0 : shelf === "working" || item.status === "working" ? 1 : 2;
+    const activity = itemActivity(item);
+    return { item, priority, latest: activity.latest, older: belongsUnderOlder(ctx, item, activity) };
+  }).sort((a, b) => a.priority - b.priority || b.latest - a.latest);
+}
+
 /** A collapsed group's roll-up: one entry per item, at the item's shelf (a swarm counts once, at its most urgent). */
 export function itemsRollup(ctx: Ctx, items: readonly Item[]): string | undefined {
   return sidebarRollup(items.map((item) => {
@@ -231,7 +270,7 @@ export function pushItem(ctx: Ctx, b: Builder, item: Item, depth: number, option
  * A list of items at `depth`. Needs-you and running chats always show; Idle/Done chats preview 6, then "Show more"
  * (in place, up to 50), then "N chats · Show all" when the list has a scope.
  */
-export function pushList(ctx: Ctx, b: Builder, items: readonly Item[], depth: number, listKey: string, options: PushOptions): boolean {
+function pushCurrentList(ctx: Ctx, b: Builder, items: readonly Item[], depth: number, listKey: string, options: PushOptions): boolean {
   const capped = (item: Item) => item.kind === "chat" && settled(itemShelf(ctx, item));
   const cappedCount = items.filter(capped).length;
   const moreKey = `more:${listKey}`;
@@ -251,6 +290,18 @@ export function pushList(ctx: Ctx, b: Builder, items: readonly Item[], depth: nu
     return b.push({ type: "show-all", key: `all:${listKey}`, depth, total: Math.max(options.chatTotal ?? 0, cappedCount), scope: options.chatScope });
   }
   return true;
+}
+
+export function pushList(ctx: Ctx, b: Builder, items: readonly Item[], depth: number, listKey: string, options: PushOptions): boolean {
+  const current: Item[] = [];
+  const older: Item[] = [];
+  for (const entry of rankItems(ctx, items)) (entry.older ? older : current).push(entry.item);
+  if (!pushCurrentList(ctx, b, current, depth, listKey, options)) return false;
+  if (older.length === 0) return true;
+  const key = `older:${listKey}`;
+  const expanded = expandedFor(ctx, key, true);
+  if (!b.push({ type: "group", group: "older", key, depth, label: `Older · ${older.length}`, collapsible: true, expanded })) return false;
+  return !expanded || older.every((item) => pushItem(ctx, b, item, depth + 1, options));
 }
 
 /** Then by: Folder: one sub-group per folder (first-seen order); items with no folder follow directly. */
@@ -283,19 +334,10 @@ export function sidebarFolderLabel(cwd: string | null | undefined): string {
   return `~/${trimmed.replace(/^\.\//, "")}`;
 }
 
-/** A group's items: under status shelves (Then by: Status; empty shelves skipped), folders (Then by: Folder), or one list. */
+/** A group's items, optionally grouped by folder. Legacy status grouping keeps one ordered list. */
 export function pushBody(ctx: Ctx, b: Builder, items: readonly Item[], depth: number, groupKey: string, options: PushOptions & { then: SidebarThenBy }): boolean {
   if (options.then === "folder") return pushFolders(ctx, b, items, depth, groupKey, options);
-  if (options.then !== "status") return pushList(ctx, b, items, depth, groupKey, options);
-  // Figma 97.2 (slice 3): shelf subheaders are quiet labels, never collapsible; a stale collapse key is ignored.
-  for (const { id, label } of SIDEBAR_STATUS_SHELVES) {
-    const on = items.filter((item) => itemShelf(ctx, item) === id);
-    if (on.length === 0) continue;
-    const key = `${groupKey}|${id}`;
-    if (!b.push({ type: "group", key, depth, group: "shelf", shelf: id, label, count: on.length, collapsible: false, expanded: true })) return false;
-    if (!pushList(ctx, b, on, depth + 1, key, options)) return false;
-  }
-  return true;
+  return pushList(ctx, b, items, depth, groupKey, options);
 }
 
 // ── Herdr (read-only; slice 2) ─────────────────────────────────────────────────────────────────────────────────

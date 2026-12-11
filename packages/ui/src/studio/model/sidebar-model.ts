@@ -7,7 +7,7 @@ import { SIDEBAR_ROW_CAP, type SidebarRow, type TreeChat, type TreeComputer, typ
 import { sessionMeta, sessionStatus, sessionTitle, type CurrentComputerInput } from "./current-computer.js";
 import { computerForest, type ForestItem, type ForestTerminal, type SidebarAgentSource, type SidebarHerdrSource, type SidebarSplitSource } from "./sidebar-forest.js";
 import {
-  builder, filterItem, isShelved, isStaleChat, itemAttention, itemComputers, itemLifecycle, matches, pushHerdrGroups, pushItem, type Builder, type Ctx, type Item,
+  builder, filterItem, isHiddenFromSidebar, itemAttention, itemComputers, itemLifecycle, matches, pushHerdrGroups, pushItem, type Builder, type Ctx, type Item,
 } from "./sidebar-items.js";
 import { lensGroups, pushGroup, sidebarFolderLabel } from "./sidebar-lens.js";
 import { projectHomeFolders, sidebarLiveFolder } from "./sidebar-live-folder.js";
@@ -310,8 +310,7 @@ export function buildSidebarModel(config: SidebarModelConfig, sources: SidebarSo
   const byKey = new Map(everything.map((item) => [item.key, item]));
   const pinKeys = [...new Set(sidebarPinnedItemKeys(config))].filter((key) => byKey.has(key));
   const pinned = new Set(pinKeys);
-  // Archived, snoozed and settled items (visit, idleShelfDays, merged PR) leave Live; idle items stay on their Idle shelf.
-  const live = everything.filter((item) => !pinned.has(item.key) && !isStaleChat(ctx, item) && !isShelved(ctx, item));
+  const live = everything.filter((item) => !pinned.has(item.key) && !isHiddenFromSidebar(ctx, item));
   const settles = derivedSettles(ctx, everything);
 
   const b = builder(cap);
