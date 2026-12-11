@@ -99,7 +99,7 @@ function GroupedSidebar(props: OptionAProps) {
       <GroupBySwitcher value={groupBy} onChange={onGroupByChange} groupByOptions={groupByOptions} thenBy={thenBy} onThenByChange={onThenByChange} />
       <div className="st-sidebar-bottom">
         {notice}
-        <SidebarTree rows={rows} {...tree} compact={compact} label="Sessions" onNewInComputer={onNewInComputer} inlineCreate={inlineSpec(computers, inlineCreate)} />
+        <SidebarTree rows={rows} {...tree} compact={compact} statusDot label="Sessions" onNewInComputer={onNewInComputer} inlineCreate={inlineSpec(computers, inlineCreate)} />
         {signedIn ? null : (
           <EmptyState align="start" icon={Server} title="Add a Matrix computer" description="Sign in to run agents on a cloud computer that stays on when your Mac sleeps." actions={<Button tone="studio" variant="outline" size="sm" onClick={onSignIn}>Sign in</Button>} />
         )}
