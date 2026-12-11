@@ -111,7 +111,8 @@ describe('rabbit template session proof on the internal platform route', () => {
     vi.stubEnv('NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', 'pk_test_rabbit_fixture');
     const app = createApp({ db, orchestrator: stubOrchestrator(), platformSecret: secret,
       clerkAuth: createClerkAuth({ verifyToken: async () => { throw new Error('Expired test session'); } }) });
-    const upstream = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ upstream: 'fixture' }));
+    const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response('<p>Sign in</p>', { headers: { 'content-type': 'text/html' } }));
     const prefix = `/vm/${machine.handle}/~runtime/primary`;
     const exportPath = '/api/rabbits/bot_matrixrabbit/template';
     const routes = [
@@ -132,6 +133,7 @@ describe('rabbit template session proof on the internal platform route', () => {
           }
         }
       }
+      expect(upstream).not.toHaveBeenCalled();
 
       for (const [method, path] of [
         ['GET', '/'],
@@ -142,7 +144,6 @@ describe('rabbit template session proof on the internal platform route', () => {
         expect(response.status).toBe(200);
         expect(response.headers.get('content-type')).toContain('text/html');
       }
-      expect(upstream).not.toHaveBeenCalled();
     } finally {
       upstream.mockRestore();
       await app.shutdownPostHog();
