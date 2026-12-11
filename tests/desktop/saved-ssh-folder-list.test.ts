@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -101,6 +101,24 @@ it("rejects continuation on a replaced remote directory even when the binding an
   await mkdir(home);
   await Promise.all(names.map((name) => mkdir(join(home, name))));
   await expect(listFolders({ ...request, cursor: first.nextCursor })).resolves.toEqual({ status: "error", code: "target_changed" });
+});
+
+it("rejects a same-second folder addition with the original continuation entry intact", async () => {
+  const { listFolders } = fixture();
+  await Promise.all(Array.from({ length: 501 }, (_, i) => mkdir(join(home, `dir-${i}`))));
+  const request = { computerId: "ssh:ci", path: "" };
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    await mkdir(join(home, `control-${attempt}`));
+    const before = await stat(home);
+    const first = await listFolders(request);
+    if (first.status !== "ok" || !first.nextCursor) throw new Error("Missing continuation");
+    await mkdir(join(home, `added-${attempt}`));
+    const after = await stat(home);
+    if (Math.floor(before.ctimeMs / 1000) !== Math.floor(after.ctimeMs / 1000)) continue;
+    await expect(listFolders({ ...request, cursor: first.nextCursor })).resolves.toEqual({ status: "error", code: "target_changed" });
+    return;
+  }
+  throw new Error("Fixture did not observe a same-second directory change");
 });
 
 it.each(["offline", "ssh_auth_required", "timeout", "target_changed"] as const)("keeps the transport's typed %s failure", async (code) => {

@@ -40,7 +40,7 @@ function parsePage(encoded: string) {
   const fields = new TextDecoder("utf-8", { fatal: true }).decode(buffer).split("\0");
   if (fields.shift() !== "mx-folders-v1" || fields.pop() !== "") return null;
   const identity = fields.shift();
-  if (!identity || !/^\d{1,20}:\d{1,20}:-?\d{1,20}:-?\d{1,20}$/.test(identity)) return null;
+  if (!identity || !/^\d{1,20}:\d{1,20}:-?\d{1,20}:-?\d{1,20}:[0-9a-f]{64}$/.test(identity)) return null;
   const done = fields.pop();
   if ((done !== "complete" && done !== "more" && done !== "scan-limit") || fields.pop() !== "" || fields.length % 3 !== 0
     || fields.length > MAX_ENTRIES * 3 || (done === "more" && fields.length !== MAX_ENTRIES * 3)) return null;
