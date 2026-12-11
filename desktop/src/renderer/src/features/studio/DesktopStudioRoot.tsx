@@ -9,7 +9,7 @@ import {
   computerIdentityStore, ComputerIdentityEditor, useComputerIdentityState, useComputerIdentitySync, type ComputerIdentityClient,
   useSidebarCollapsed,
   scopeNewMenu,
-  useSidebarThenBy, terminalFolderNow, withEventFolders, withNativeFolders, type InlineCreateModeId, type InlineCreatePlace,
+  useSidebarThenBy, terminalFolderNow, withNativeFolders, type InlineCreateModeId, type InlineCreatePlace,
   buildInboxModel, isStudioInboxRef, openStudioInbox, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
   useStudioAttention, type AttentionNotify, type AttentionSdkClient, type InboxTabId,
   sidebarSelectedFolderKey, studioScopeOpener, StudioScopePageContext, type SidebarScope, type StudioScopePageHost,
@@ -686,11 +686,11 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                     const view = tabViews.find((candidate) => candidate.id === tab.id);
                     const native = isLocalSessionName(terminal) ? localFacts.find((fact) => fact.id === terminal.slice(LOCAL_TERMINAL_SESSION_PREFIX.length)) : undefined;
                     const spaceName = native?.space?.name;
-                    // Where it is NOW: WS-1's live folder from the events stream for this incarnation, else its start folder.
-                    const [live] = session ? withEventFolders([session], eventTabs) : [];
+                    const projected = tab.sharedScopeId ? undefined : hosted?.terminals.find(({ id }) => id === terminal);
+                    const cwd = projected ? projected.currentFolder ?? projected.cwd : terminalFolderNow(session);
                     return {
                       title: displayNameOf(terminal, tab.sharedScopeId),
-                      cwd: native?.currentFolder?.cwd ?? terminalFolderNow(live) ?? undefined,
+                      cwd: native?.currentFolder?.cwd ?? cwd ?? undefined,
                       computer: view?.computer,
                       space: spaceName && view?.computer ? { label: spaceName, machine: view.computer.name, color: defaultSpaceColor(spaceName) } : undefined,
                       onOpenFolder: terminalFolderAction(terminal),

@@ -145,7 +145,8 @@ describe("Studio terminal panes", () => {
   it("renames a hosted row, its mounted pane and explicit tab when the exact live cwd changes", async () => {
     const ref = { workspaceId: WS, tabId: ORIGIN.split(":")[1]! };
     const incarnation = `ti_${hex(11)}`;
-    const listed = { ...ref, name: ORIGIN, cwd: "projects/start", incarnation, revision: 1, workspaceRevision: 1, subtitle: "Terminal" };
+    const listed = { ...ref, name: ORIGIN, cwd: "projects/start", incarnation, revision: 1, workspaceRevision: 1, subtitle: "Terminal",
+      currentFolder: { cwd: "projects/current-listed", incarnation, updatedAt: new Date().toISOString() } };
     const previousConnection = useConnection.getState();
     const previousEvents = useTerminalAgentEvents.getState();
     useConnection.setState({ status: "signed-in", userId: "owner", runtimeSlot: "primary", api: null });
@@ -164,7 +165,7 @@ describe("Studio terminal panes", () => {
       })));
     };
     try {
-      fireEvent.click(row("start"));
+      fireEvent.click(row("current-listed"));
       const attach = screen.getByTestId("terminal");
       cwd(2, "projects/scratchpad", incarnation);
       expect(row("scratchpad")).toHaveAttribute("aria-selected", "true");
@@ -173,9 +174,10 @@ describe("Studio terminal panes", () => {
       fireEvent.click(within(row("scratchpad")).getByRole("button", { name: "Open scratchpad in a tab" }));
       expect(screen.getByRole("tab", { name: /scratchpad/ })).toHaveAttribute("aria-selected", "true");
       cwd(3, "projects/foreign", `ti_${hex(12)}`);
-      expect(row("start")).toBeVisible();
-      expect(screen.getByRole("button", { name: "Find in start" })).toBeVisible();
-      expect(screen.getByRole("tab", { name: /start/ })).toHaveAttribute("aria-selected", "true");
+      expect(row("current-listed")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Find in current-listed" })).toBeVisible();
+      expect(screen.getByRole("tab", { name: /current-listed/ })).toHaveAttribute("aria-selected", "true");
+      expect(paneOf(ORIGIN)).toHaveTextContent("projects/current-listed");
       expect(screen.queryByText("foreign")).toBeNull();
     } finally { view.unmount(); useConnection.setState(previousConnection); useTerminalAgentEvents.setState(previousEvents); }
   });

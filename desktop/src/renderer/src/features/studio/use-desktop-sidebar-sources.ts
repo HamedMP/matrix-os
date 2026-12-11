@@ -49,7 +49,9 @@ export function useDesktopHostedSidebar(runtimeSlot: string | null, terminals: r
     const listed = [...terminals, ...adopted].map((terminal) => {
       const event = tabs?.[terminal.id];
       if (event?.state !== "live" || terminalFactsKey(event.ref) !== terminal.id || event.currentFolder === undefined) return terminal;
-      return { ...terminal, currentFolder: sidebarLiveFolder(terminal.incarnation, event.currentFolder) };
+      if (event.currentFolder === null) return { ...terminal, currentFolder: null };
+      const cwd = sidebarLiveFolder(terminal.incarnation, event.currentFolder);
+      return cwd === null ? terminal : { ...terminal, currentFolder: cwd };
     });
     return hostedSidebarProjection(listed, tabs ? { tabs, connected: true } : null, Date.now());
   }, [runtimeSlot, terminals, adopted, tabs]);
