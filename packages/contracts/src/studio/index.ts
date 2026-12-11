@@ -12,3 +12,4 @@ export * from "#studio/ports";
 export * from "#studio/source-control";
 export * from "#studio/ui-config";
 export * from "#studio/attention";
+export * from "#studio/project-checkouts";
