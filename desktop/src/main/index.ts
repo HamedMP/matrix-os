@@ -122,6 +122,7 @@ import { createLocalTerminalHost, type LocalTerminalHost } from "./local-termina
 import { registerLocalTerminalIpc } from "./local-terminals/ipc";
 import { createStudioHerdrDiscovery, registerStudioHerdrDiscoveryIpc } from "./local-terminals/studio-herdr-discovery";
 import { registerLocalProjectCheckoutIpc } from "./project-checkouts/register";
+import { registerLocalFolderListingIpc } from "./local-folder-listing";
 import { createLocalTerminalStreams, type LocalTerminalStreams } from "./local-terminals/streams";
 import { localLoginShell, resolveLocalTerminalRuntime, startLocalTerminalCore } from "./local-terminals/runtime";
 import { LOCAL_TERMINAL_VERSION } from "../shared/local-terminals";
@@ -853,6 +854,10 @@ if (!gotLock) {
       registerLocalProjectCheckoutIpc(ipcMain, {
         directory: userData, home: homedir(), authorize: authorizeSender,
         profileId: () => store.getStudioDeviceId(), listMachines: () => localTerminalHost.machines(),
+      });
+      registerLocalFolderListingIpc(ipcMain, {
+        home: homedir(), profileId: () => store.getStudioDeviceId(), protectedPaths: [userData],
+        isMainWindowSender: (event) => senderRole(windowSenders, event) === "main",
       });
       const macTerminalChecks = registerChatMacTerminal(ipcMain, {
         auth,
