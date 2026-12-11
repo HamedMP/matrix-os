@@ -171,7 +171,7 @@ export interface SidebarModel {
 }
 
 function nodeItems(computer: SidebarComputerSource, agents: readonly SidebarAgentSource[], workspace: boolean): Item[] {
-  const forest = computerForest(computer, agents);
+  const forest = computerForest(computer, agents, workspace);
   return (workspace ? forest.map(workspacePresentation) : forest).map((node) => ({ kind: "node", key: node.key, computer, node, title: node.title, status: node.status, updatedAt: node.updatedAt }));
 }
 

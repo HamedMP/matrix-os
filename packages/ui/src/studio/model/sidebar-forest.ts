@@ -183,14 +183,14 @@ function terminalItem(computerId: string, terminal: ForestTerminal, children: Fo
 }
 
 /** Native terminal relations fill in the rows that splits and agent inventory have not already claimed. */
-function nestNativeTerminals(items: ForestItem[]): ForestItem[] {
+function nestNativeTerminals(items: ForestItem[], includeSplitParents: boolean): ForestItem[] {
   if (!items.some((item) => item.kind === "terminal" && item.terminal?.parentTerminalId)) return items;
   const byId = new Map<string, ForestItem>();
   for (const item of items) {
     if (item.kind === "terminal" && item.terminal) byId.set(item.terminal.id, item);
-    if (item.kind === "split") {
+    if (includeSplitParents && item.kind === "split") {
       for (const pane of item.children) {
-        if (pane.terminal) byId.set(pane.terminal.id, pane);
+        if (pane.anchor) byId.set(pane.anchor.id, pane);
       }
     }
   }
@@ -213,7 +213,7 @@ function nestNativeTerminals(items: ForestItem[]): ForestItem[] {
   });
 }
 
-export function computerForest(computer: ForestComputer, agents: readonly SidebarAgentSource[] = []): ForestItem[] {
+export function computerForest(computer: ForestComputer, agents: readonly SidebarAgentSource[] = [], includeSplitParents = false): ForestItem[] {
   const terminals = computer.terminals;
   const byId = new Map(terminals.map((terminal) => [terminal.id, terminal]));
 
@@ -365,7 +365,7 @@ export function computerForest(computer: ForestComputer, agents: readonly Sideba
       });
     }
   }
-  return nestNativeTerminals(out);
+  return nestNativeTerminals(out, includeSplitParents);
 }
 
 /** The project name an agent row reads after its name ("factory · matrix-os"). */
