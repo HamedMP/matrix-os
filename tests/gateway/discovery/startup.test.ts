@@ -33,9 +33,12 @@ describe("startDiscovery", () => {
   });
 
   it("reads the MATRIX_FLAGS dev override, failing closed when unset", async () => {
-    expect(await createEnvDiscoveryFeatureGate({}).enabled("studio_v2")).toBe(false);
-    expect(await createEnvDiscoveryFeatureGate({ MATRIX_FLAGS: "*" }).enabled("discover_voice")).toBe(true);
-    expect(await createEnvDiscoveryFeatureGate({ MATRIX_FLAGS: "*,-discover_voice" }).enabled("discover_voice")).toBe(false);
-    expect(await createEnvDiscoveryFeatureGate({ MATRIX_FLAGS: "studio_v2, studio_v2_discover" }).enabled("studio_v2_discover")).toBe(true);
+    expect(await createEnvDiscoveryFeatureGate({}).isEnabled("studio_v2")).toBe(false);
+    expect(await createEnvDiscoveryFeatureGate({ MATRIX_FLAGS: "all" }).isEnabled("discover_voice")).toBe(true);
+    expect(await createEnvDiscoveryFeatureGate({ MATRIX_FLAGS: "all,-discover_voice" }).isEnabled("discover_voice")).toBe(false);
+    expect(await createEnvDiscoveryFeatureGate({ MATRIX_FLAGS: "studio_v2, studio_v2_discover" }).isEnabled("studio_v2_discover")).toBe(true);
+    // A flag is on only when its parents are.
+    expect(await createEnvDiscoveryFeatureGate({ MATRIX_FLAGS: "studio_v2_discover,discover_voice" }).isEnabled("discover_voice")).toBe(false);
+    expect(await createEnvDiscoveryFeatureGate({ MATRIX_FLAGS: "all,-studio_v2_discover" }).isEnabled("discover_capture")).toBe(false);
   });
 });
