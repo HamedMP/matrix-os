@@ -4,7 +4,7 @@
 import React from "react";
 import { readFileSync } from "node:fs";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TabBar, type TabView } from "@matrix-os/ui/studio";
 
@@ -18,6 +18,26 @@ function bar(tabs: TabView[]) {
 }
 
 describe("compact Studio tabs", () => {
+  it("keeps one keyboard entry when the main area owns selection", () => {
+    const activate = vi.fn();
+    render(<TabBar tabs={[
+      { id: "a", title: "Build", kind: "terminal", computer: main },
+      { id: "b", title: "Review", kind: "terminal", computer: main },
+      { id: "c", title: "Logs", kind: "terminal", computer: main },
+    ]} activeId={null} onActivate={activate} onClose={vi.fn()} />);
+
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1]);
+    expect(screen.queryByRole("tab", { selected: true })).toBeNull();
+    tabs[0]!.focus();
+    expect(activate).not.toHaveBeenCalled();
+    fireEvent.keyDown(tabs[0]!, { key: "ArrowLeft" });
+    expect(activate).toHaveBeenLastCalledWith("c");
+    expect(tabs[2]).toHaveFocus();
+    fireEvent.keyDown(tabs[2]!, { key: "Enter" });
+    expect(activate.mock.calls).toEqual([["c"], ["c"]]);
+  });
+
   it("reserves the inactive close button's space and keeps the active close visible", () => {
     const sheet = document.createElement("style");
     const shellCss = readFileSync("packages/ui/src/studio/shell/shell.css", "utf8");
