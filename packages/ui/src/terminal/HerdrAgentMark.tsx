@@ -25,10 +25,15 @@ export interface HerdrAgentMarkProps {
   decorative?: boolean;
 }
 
+/** Resolves the pinned mark, allowing a host to supply a program fallback first. */
+export function herdrAgentMarkKind(agent?: string | null): HerdrAgentMarkKind {
+  const resolved = identifyAgent(agent);
+  return resolved && Object.hasOwn(HERDR_AGENT_SVGS, resolved) ? resolved as HerdrAgentMarkKind : "shell";
+}
+
 /** Herdr's terminal marks with the shell as the fallback for an unknown agent. */
 export function HerdrAgentMark({ agent, size = 16, label, decorative = false }: HerdrAgentMarkProps) {
-  const resolved = identifyAgent(agent);
-  const kind = resolved && Object.hasOwn(HERDR_AGENT_SVGS, resolved) ? resolved as HerdrAgentMarkKind : "shell";
+  const kind = herdrAgentMarkKind(agent);
   const source = SOURCES[kind];
   return (
     <span

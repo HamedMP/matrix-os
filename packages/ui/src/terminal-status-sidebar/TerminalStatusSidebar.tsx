@@ -2,7 +2,7 @@
 
 import { useMemo, type CSSProperties } from "react";
 import { ArrowUpRight, ChevronDown, ChevronRight, LoaderCircle, Pin, PinOff, X } from "lucide-react";
-import { HerdrAgentMark } from "../terminal/HerdrAgentMark.js";
+import { HerdrAgentMark, herdrAgentMarkKind } from "../terminal/HerdrAgentMark.js";
 import type { TerminalAgentWord } from "../terminal-agents/attention.js";
 import {
   terminalSidebarOrder,
@@ -91,7 +91,8 @@ const PROGRAM_BADGE: Record<string, { text: string; background: string; color: s
 };
 
 function RowIcon({ entry }: { entry: TerminalSidebarEntry }) {
-  if (entry.agent) return <HerdrAgentMark agent={entry.agent} size={16} decorative />;
+  const mark = herdrAgentMarkKind(entry.agent);
+  if (mark !== "shell") return <HerdrAgentMark agent={mark} size={16} decorative />;
   const badge = entry.program ? PROGRAM_BADGE[entry.program.toLowerCase()] : undefined;
   if (badge) {
     return <span role="img" aria-label={entry.program} title={entry.program}

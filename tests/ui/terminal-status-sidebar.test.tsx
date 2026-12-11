@@ -170,10 +170,13 @@ describe("terminal status sidebar child terminals", () => {
       { key: "b", name: "bun dev", machine: mac, parentKey: "a", program: "bun" },
       { key: "c", name: "next dev", machine: mac, parentKey: "a", program: "next-server" },
       { key: "d", name: "bash", machine: mac, parentKey: "a", program: "bash" },
+      { key: "e", name: "Gemini helper", machine: mac, parentKey: "a", program: "node", agent: "gemini" },
     ];
     render(<TerminalStatusSidebar rows={family} now={NOW} onSelect={onSelect} folded={[]} onToggleFold={vi.fn()} />);
     expect(screen.getByRole("img", { name: "bun" }).textContent).toBe("Bun");
     expect(screen.getByRole("img", { name: "next-server" }).textContent).toBe("N");
+    const gemini = screen.getByRole("button", { name: /Gemini helper/ });
+    expect(within(gemini).getByRole("img", { name: "node" }).textContent).toBe("N");
     expect(screen.queryByRole("img", { name: "bash" })).toBeNull();
     const parentItem = screen.getByRole("button", { name: /^Matrix desktop and web/ }).closest("li")!;
     expect(within(parentItem).getAllByRole("button").filter((button) => button.hasAttribute("aria-current") || /dev|bash/.test(button.textContent ?? "")).length).toBeGreaterThan(1);
