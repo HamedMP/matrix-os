@@ -3,8 +3,8 @@
 import { useEffect } from "react";
 import type { SidebarSplitSource } from "@matrix-os/ui/studio/model";
 import type { PaneNode } from "@/stores/terminal-store";
-import { useWebPaneSnapshots } from "@/stores/studio/web-pane-snapshots";
-import type { Tab } from "./terminal-layout";
+import { useWebPaneSnapshots, type WebFocusedPane } from "@/stores/studio/web-pane-snapshots";
+import { getFirstPaneId, getPaneCwd, getPaneSessionId, hasPaneId, type Tab } from "./terminal-layout";
 import { isCanonicalShellSessionId } from "./terminal-session-id";
 
 /** Herdr caps a tab at 16 panes; deeper trees are malformed. */
@@ -32,10 +32,19 @@ export function webPaneSplits(instance: string, tabs: readonly Tab[]): SidebarSp
   return splits;
 }
 
-/** Publishes this Terminal window's split tabs for the Studio sidebar (read-only), and clears them on unmount. */
-export function usePublishPaneSnapshot(instance: string, tabs: readonly Tab[]): void {
+/** Publishes a window's split tabs and its focused terminal for the Studio sidebar and tab bar. */
+export function usePublishPaneSnapshot(instance: string, tabs: readonly Tab[], activeTabId: string, focusedPaneId: string | null): void {
   useEffect(() => {
-    useWebPaneSnapshots.getState().publish(instance, webPaneSplits(instance, tabs));
-  }, [instance, tabs]);
+    const active = tabs.find((tab) => tab.id === activeTabId);
+    let focused: WebFocusedPane | null = null;
+    if (active) {
+      const tree = active.paneTree;
+      const paneId = focusedPaneId && hasPaneId(tree, focusedPaneId) ? focusedPaneId : getFirstPaneId(tree);
+      const terminalRef = getPaneSessionId(tree, paneId);
+      const cwd = getPaneCwd(tree, paneId);
+      if (terminalRef && cwd !== null && isCanonicalShellSessionId(terminalRef)) focused = { terminalRef, cwd };
+    }
+    useWebPaneSnapshots.getState().publish(instance, webPaneSplits(instance, tabs), focused);
+  }, [instance, tabs, activeTabId, focusedPaneId]);
   useEffect(() => () => useWebPaneSnapshots.getState().clear(instance), [instance]);
 }

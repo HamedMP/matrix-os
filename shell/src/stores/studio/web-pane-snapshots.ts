@@ -5,11 +5,17 @@ import type { SidebarSplitSource } from "@matrix-os/ui/studio/model";
 export const MAX_PANE_SNAPSHOT_WINDOWS = 32;
 export const MAX_PANE_SNAPSHOT_SPLITS = 64;
 
+export interface WebFocusedPane {
+  terminalRef: string;
+  cwd: string;
+}
+
 interface WebPaneSnapshotsState {
   /** Per Terminal window instance: its tabs that the user split (two or more panes with a terminal). */
   windows: Record<string, readonly SidebarSplitSource[]>;
   order: string[];
-  publish(instance: string, splits: readonly SidebarSplitSource[]): void;
+  focusedPanes: Record<string, WebFocusedPane | null>;
+  publish(instance: string, splits: readonly SidebarSplitSource[], focused?: WebFocusedPane | null): void;
   clear(instance: string): void;
 }
 
@@ -23,18 +29,30 @@ const sameSplits = (a: readonly SidebarSplitSource[] | undefined, b: readonly Si
 export const useWebPaneSnapshots = create<WebPaneSnapshotsState>()((set) => ({
   windows: {},
   order: [],
-  publish: (instance, splits) => set((state) => {
-    if (sameSplits(state.windows[instance], splits)) return state;
+  focusedPanes: {},
+  publish: (instance, splits, focused = null) => set((state) => {
+    const previous = state.focusedPanes[instance];
+    const sameFocus = previous?.terminalRef === focused?.terminalRef && previous?.cwd === focused?.cwd;
+    const sameLayout = sameSplits(state.windows[instance], splits);
+    if (sameLayout && sameFocus) return state;
+    const focusedPanes = { ...state.focusedPanes, [instance]: focused };
+    if (sameLayout) return { focusedPanes };
     const order = [...state.order.filter((id) => id !== instance), instance];
     const windows = { ...state.windows, [instance]: splits.slice(0, MAX_PANE_SNAPSHOT_SPLITS) };
-    while (order.length > MAX_PANE_SNAPSHOT_WINDOWS) delete windows[order.shift()!];
-    return { windows, order };
+    while (order.length > MAX_PANE_SNAPSHOT_WINDOWS) {
+      const oldest = order.shift()!;
+      delete windows[oldest];
+      delete focusedPanes[oldest];
+    }
+    return { windows, order, focusedPanes };
   }),
   clear: (instance) => set((state) => {
     if (!(instance in state.windows)) return state;
     const windows = { ...state.windows };
+    const focusedPanes = { ...state.focusedPanes };
     delete windows[instance];
-    return { windows, order: state.order.filter((id) => id !== instance) };
+    delete focusedPanes[instance];
+    return { windows, focusedPanes, order: state.order.filter((id) => id !== instance) };
   }),
 }));
 

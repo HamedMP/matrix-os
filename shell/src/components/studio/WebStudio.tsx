@@ -29,7 +29,7 @@ import {
 import { StudioComputerIdSchema, type ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
 import { useWindowManager } from "@/hooks/useWindowManager";
-import { useTerminalAgentEvents, useWebFirstRun, useWebStudioShell } from "@/lib/studio-host-stores";
+import { useWebFirstRun, useWebPaneSnapshots, useWebStudioShell } from "@/lib/studio-host-stores";
 import { WebStudioSharedProvider } from "@/lib/studio-shared-host";
 import { useWebStudioTeamSharing } from "@/lib/studio-team-sharing";
 import { openWebSharedWindow } from "./web-shared-window";
@@ -39,6 +39,7 @@ import { closeStudioFocusedPane } from "@/components/terminal/studio-client-pane
 import { StudioWebTerminalSharing } from "@/components/terminal/TerminalSharing";
 import { useWebCollaborationRuntimeId } from "@/lib/collaboration-runtime-id";
 import { WebEndTerminalConfirm } from "./web-end-terminal";
+import { useWebTerminalClose } from "./use-web-terminal-close";
 import { WEB_APPS_PATH, WEB_APPS_TITLE, WebAppsActionsContext, type WebAppsActions } from "./WebAppsTab";
 import { Settings } from "@/components/Settings";
 import { isSettingsSectionId, settingsSectionForPage } from "@/components/settings/settings-page-ids";
@@ -46,6 +47,8 @@ import { useSettingsNavigation } from "@/hooks/useSettingsNavigation";
 import { useMobileViewport } from "@/hooks/useMobileViewport";
 import { useStudioLifecycleEnabled } from "@/lib/billing";
 import { getGatewayUrl } from "@/lib/gateway";
+import { useWebTerminalBinding, useWebTerminalBindingRequired } from "@/lib/web-terminal-binding";
+import { useWebTerminalEvents } from "./use-web-terminal-events";
 import { createGatewayGrowthClient, registerGrowthStudioSurfaces } from "@matrix-os/ui/growth";
 import { useWebStudioStartup, type WebStudioStartupProps } from "./use-web-studio-startup";
 import { useWebStudioIntegration } from "./use-web-studio-integration";
@@ -74,7 +77,8 @@ import { webStudioTerminalKey } from "./web-studio-terminal-keys";
 import { setWebTerminalRowMenuState, WEB_TERMINAL_RENAME_EVENT } from "./web-terminal-row-menu";
 import { useWebStudioChatRowMenu } from "./web-chat-row-menu";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
-import { gatewayTerminalPresence, studioScopeToken } from "@matrix-os/ui/studio/model";
+import { gatewayTerminalPresence, hostedSidebarProjection, studioScopeToken } from "@matrix-os/ui/studio/model";
+import { webTerminalPaneName, webTerminalTitleOf } from "./web-studio-terminals";
 import { toast } from "sonner";
 import { useWebRowTerminalChooser, useWebTerminalChooser } from "./use-web-terminal-chooser";
 import { StudioPaneChromeContext, type StudioPaneChrome } from "@/components/terminal/studio-pane-chrome";
@@ -146,19 +150,16 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const checklistFacts = useWebFirstRun((s) => s.facts);
   useWebChecklistObservation(connected, windows);
   // Figma 3b.13: the sidebar lists this computer's real terminal tabs, grouped by project (as Electron does).
-  const terminals = useWebStudioTerminals();
-  // Live agent status per terminal from /ws/terminal/events (herdr-parity facts): sidebar rows and pane headers.
-  const eventTabs = useTerminalAgentEvents((state) => state.tabs);
-  const retainEvents = useTerminalAgentEvents((state) => state.retain);
-  useEffect(() => retainEvents(), [retainEvents]);
+  const terminalBinding = useWebTerminalBinding();
+  const bindingRequired = useWebTerminalBindingRequired();
+  const terminals = useWebStudioTerminals(terminalBinding, bindingRequired);
+  const eventTabs = useWebTerminalEvents(terminalBinding, bindingRequired);
+  const closeTerminal = useWebTerminalClose(terminalBinding);
   // WS-1 live cwd: a tab's current folder from the list, overlaid by the events stream once it carries `cwd` events.
-  const liveSessions = useMemo(() => mergeTerminalAgentStatus(withEventFolders(terminals.sessions, eventTabs), eventTabs), [terminals.sessions, eventTabs]);
-  // Figma L10.2: right-click a terminal row (Open, Rename, Stop agent, Delete), with live status.
-  // Handed over before the sidebar renders: the menu's items read it while building, and polling returns equal data
-  // (no re-render), so an effect would leave the first open with an empty menu.
-  useMemo(() => setWebTerminalRowMenuState(COMPUTER_ID, liveSessions, terminals.refresh,
-    (name) => gatewayTerminalPresence(name, eventTabs, Date.now())?.agent ?? null,
-    (name) => gatewayTerminalPresence(name, eventTabs, Date.now())), [liveSessions, terminals.refresh, eventTabs]);
+  const liveSessions = useMemo(() => {
+    const folders = withEventFolders(terminals.sessions, eventTabs);
+    return terminalBinding ? folders : mergeTerminalAgentStatus(folders, eventTabs);
+  }, [terminals.sessions, eventTabs, terminalBinding]);
   const computer = useMemo(() => webStudioComputer({ id: COMPUTER_ID, label: COMPUTER_LABEL, connected, sessions: liveSessions, projects: terminals.projects, now: Date.now() }), [connected, liveSessions, terminals.projects]);
   // Paired matrix-node machines (spec 2798, Figma 87.x) follow this computer.
   const nodeComputers = useComputeNodeComputers({ enabled: shellFlagLookup(COMPUTE_NODES_FLAG) });
@@ -198,22 +199,52 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   }, [patchSidebar]);
   // Slice 2: split Terminal tabs with their panes, the read-only Herdr group, and each row's live process (presence).
   const sidebarSplits = useWebSidebarSplits();
-  const sidebarHerdr = useWebSidebarHerdr();
-  const sidebarComputers = useMemo(() => {
+  const sidebarHerdr = useWebSidebarHerdr(terminalBinding, bindingRequired);
+  const { sidebarComputers, hostedProjection, projectedById } = useMemo(() => {
     const current = sidebarComputerSource({ id: COMPUTER_ID, label: COMPUTER_LABEL, kind: "matrix", connection: connected ? "connected" : "offline", projects: terminals.projects, sessions: liveSessions, now: Date.now() },
-      (name) => gatewayTerminalPresence(name, eventTabs, Date.now()));
-    // Hamed 16:2x: device names feed default names: "Main computer" for the primary, the platform name for paired nodes.
-    return [
-      { ...current, deviceName: COMPUTER_LABEL, machineId: COMPUTER_ID, terminals: [...current.terminals, ...sidebarHerdr.terminals], splits: sidebarSplits, herdr: sidebarHerdr.herdr },
-      ...nodeComputers.map((tree) => ({ ...sidebarComputerFromTree(tree), deviceName: tree.label, machineId: tree.id })),
-    ];
-  }, [connected, terminals.projects, liveSessions, eventTabs, sidebarSplits, sidebarHerdr, nodeComputers]);
+      terminalBinding ? undefined : (name) => gatewayTerminalPresence(name, eventTabs, Date.now()));
+    const listed = new Map(terminals.sessions.map((session) => [session.name, session]));
+    const named = current.terminals.map((terminal) => {
+      const session = listed.get(terminal.id);
+      const ref = parseTerminalRefKey(terminal.id);
+      const tabName = session?.savedTabName ?? session?.title;
+      return {
+        ...terminal,
+        title: webTerminalPaneName(terminal.id, { tabName, cwd: terminal.currentFolder ?? terminal.cwd }),
+        ...(ref ? { workspaceTab: { ...ref, tabName } } : {}),
+      };
+    });
+    const listedTerminals = [...named, ...sidebarHerdr.terminals];
+    const hostedProjection = terminalBinding
+      ? hostedSidebarProjection(listedTerminals, { connected: true, tabs: eventTabs }, Date.now()) : null;
+    const projectedById = new Map(hostedProjection?.terminals.map((terminal) => [terminal.id, terminal]));
+    return {
+      hostedProjection, projectedById,
+      sidebarComputers: [
+        { ...current, deviceName: COMPUTER_LABEL, machineId: COMPUTER_ID, terminals: hostedProjection?.terminals ?? listedTerminals, splits: sidebarSplits, herdr: sidebarHerdr.herdr },
+        ...nodeComputers.map((tree) => ({ ...sidebarComputerFromTree(tree), deviceName: tree.label, machineId: tree.id })),
+      ],
+    };
+  }, [connected, terminals.projects, terminals.sessions, liveSessions, eventTabs, sidebarSplits, sidebarHerdr, nodeComputers, terminalBinding]);
+  // The synchronous row registry builds its menu from the same inventory as the sidebar.
+  useMemo(() => setWebTerminalRowMenuState(COMPUTER_ID, liveSessions, terminals.refresh,
+    (name) => (hostedProjection ? hostedProjection.presenceOf(name) : gatewayTerminalPresence(name, eventTabs, Date.now()))?.agent ?? null,
+    (name) => hostedProjection ? hostedProjection.presenceOf(name) : gatewayTerminalPresence(name, eventTabs, Date.now()),
+    terminalBinding ? (row) => {
+      const session = liveSessions.find((item) => item.name === row.id && item.incarnation === row.incarnation);
+      const adopted = sidebarHerdr.terminals.find((item) => item.id === row.id && item.incarnation === row.incarnation);
+      if (!session && !adopted) return;
+      void closeTerminal({ terminalRef: row.id, incarnation: row.incarnation, title: projectedById.get(row.id)?.title ?? session?.title ?? adopted?.title ?? row.id },
+        () => openWebTerminalRef(row.id));
+    } : undefined), [liveSessions, terminals.refresh, eventTabs, terminalBinding, sidebarHerdr, closeTerminal, hostedProjection, projectedById]);
   // Then by (Status · Folder · Nothing) persists in the sidebar ui-config; an unknown persisted value reads as Status.
   const [sidebarThenBy, setSidebarThenBy] = useSidebarThenBy(sidebarConfig.thenBy, patchSidebarConfig);
   // One set of sources feeds the sidebar and the Inbox (slice 1c), so they never disagree.
   const unnamedSidebarSources = useMemo(() => ({ computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now() }), [sidebarComputers, chats, sidebarAgents]);
   // fid-files-office PR facts: this computer's terminals, agents and chats carry their folder's PR (Review, Open PR).
-  const prSidebarSources = useSidebarPrFacts(unnamedSidebarSources, COMPUTER_ID);
+  const prCacheScope = JSON.stringify([startup.cacheScope?.userId ?? null, startup.sessionId ?? null, getGatewayUrl(),
+    terminalBinding?.gatewayUrl ?? null, terminalBinding?.generation ?? null]);
+  const prSidebarSources = useSidebarPrFacts(unnamedSidebarSources, bindingRequired && !terminalBinding ? null : COMPUTER_ID, prCacheScope);
   // Hamed 15:3x: the owner's computer names (identity store) for every sidebar row and the Inbox.
   const sidebarSources = useNamedSidebarSources(prSidebarSources);
   // The owner's theme for the rename chips (Settings › Computers picks it; plants until then).
@@ -260,6 +291,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       if (project.id) projectNames.set(project.id, project.name);
     }
     const workspaceNames = new Map<string, string>();
+    const importedById = new Map(importedTerminals.map((terminal) => [terminal.id, terminal]));
     for (const session of listedSessions) {
       if (!session.projectId) continue;
       const workspaceId = parseTerminalRefKey(session.name)?.workspaceId;
@@ -272,7 +304,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     }
     return {
       computer: { name: COMPUTER_LABEL, kind: "matrix", connection: paneConnection },
-      titleOf: (sessionId) => (sessionId ? byName.get(sessionId)?.title ?? null : null),
+      titleOf: webTerminalTitleOf(byName, liveByName, importedById, projectedById),
       workspaceNameOf: (workspaceId) => workspaceNames.get(workspaceId) ?? null,
       // A split's new terminal is named after its folder, numbered past the names the sidebar lists.
       terminalNames: () => listedSessions.flatMap((session) => (session.title ? [session.title] : [])),
@@ -281,15 +313,19 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       cwdOf: (sessionId) => (sessionId ? terminalFolderNow(liveByName.get(sessionId) ?? byName.get(sessionId)) : null),
       presenceOf: (sessionId) => {
         if (!sessionId) return null;
-        const live = gatewayTerminalPresence(sessionId, eventTabs, Date.now());
+        const live = hostedProjection ? hostedProjection.presenceOf(sessionId) : gatewayTerminalPresence(sessionId, eventTabs, Date.now());
         if (live) return live;
         const session = byName.get(sessionId);
-        return session ? { agent: session.agent ?? null, status: sessionStatus(session), activity: null } : null;
+        return session ? { agent: hostedProjection ? null : session.agent ?? null, status: sessionStatus(session), activity: null } : null;
       },
       renameRequest,
       findRequest,
-      // L10.2 Delete on a running terminal asks "End X?" in its own pane.
-      paneOverlay: (sessionId, paneId, windowId) => <WebEndTerminalConfirm terminalRef={sessionId} paneId={paneId} windowId={windowId} onEnded={refreshTerminals} />,
+      terminalBindingGeneration: terminalBinding?.generation,
+      requestCloseTerminal: terminalBinding ? (target) => {
+        const incarnation = byName.get(target.terminalRef)?.incarnation ?? importedById.get(target.terminalRef)?.incarnation;
+        void closeTerminal({ ...target, incarnation });
+      } : undefined,
+      paneOverlay: (sessionId, paneId, windowId) => <WebEndTerminalConfirm terminalRef={sessionId} paneId={paneId} windowId={windowId} />,
       shareControl: shareRuntimeId ? (sessionId) => {
         const session = byName.get(sessionId);
         return session?.incarnation && session.status === "active" ? <StudioWebTerminalSharing terminalId={sessionId}
@@ -320,16 +356,19 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         });
       },
     };
-  }, [listedSessions, listedProjects, liveSessions, importedTerminals, eventTabs, paneConnection, renameRequest, findRequest, refreshTerminals, paneThemesEnabled, shareRuntimeId, savePaneTheme, openSettings]);
+  }, [listedSessions, listedProjects, liveSessions, importedTerminals, eventTabs, hostedProjection, projectedById, paneConnection, renameRequest, findRequest, terminalBinding, closeTerminal, refreshTerminals, paneThemesEnabled, shareRuntimeId, savePaneTheme, openSettings]);
   const tabs = useMemo(() => webTabViews(windows, chip, COMPUTER_ID), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Figma 3b.1 / Herdr: the Terminal tab names the terminal it shows, with its agent's mark and status badge.
+  const focusedTerminalPanes = useWebPaneSnapshots((state) => state.focusedPanes);
   const studioTabs = useMemo(() => masterChatTabViews(tabs.map((tab) => {
-    if (tab.kind !== "terminal" || !openedTerminal) return tab;
-    const presence = paneChrome.presenceOf?.(openedTerminal) ?? null;
+    if (tab.kind !== "terminal") return tab;
+    const window = windows.find(({ id }) => id === tab.id);
+    const pane = focusedTerminalPanes[tab.id];
+    if (!window || !pane || window.path !== "__terminal__" || window.sharedTerminalScopeId || window.terminalPersistence === "ephemeral") return tab;
+    const presence = paneChrome.presenceOf?.(pane.terminalRef) ?? null;
     const badge = presence?.status === "working" ? "working" as const : presence?.status === "needs-you" ? "needs-you" as const : presence?.status === "done" ? "done" as const : tab.badge;
-    return { ...tab, title: paneChrome.titleOf(openedTerminal) ?? tab.title, agent: presence?.agent ?? null, badge };
-  // The Chat tab shows the open conversation; when that is a master chat it reads "Matrix · <scope>" with the globe (5.1).
-  }), (id) => (windows.find((win) => win.id === id)?.path === "__chat__" ? chat?.sessionId : undefined), masters), [tabs, openedTerminal, paneChrome, windows, chat?.sessionId, masters]);
+    return { ...tab, title: paneChrome.titleOf(pane.terminalRef, pane.cwd) ?? tab.title, agent: presence?.agent ?? null, badge };
+  // The Chat tab shows the open conversation; a master chat reads "Matrix · <scope>".
+  }), (id) => (windows.find((win) => win.id === id)?.path === "__chat__" ? chat?.sessionId : undefined), masters), [tabs, focusedTerminalPanes, paneChrome, windows, chat?.sessionId, masters]);
   // Every window minimized (e.g. after Web Desktop's "show desktop") still shows a tab: the first one.
   const activeId = focusedWindowId ?? windows.find((w) => !w.minimized)?.id ?? windows[0]?.id ?? null;
   useFocusActivePane(activeId);
@@ -492,14 +531,14 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     const action = webStudioTerminalKey(event, isMacPlatform());
     if (!action) return;
     const inTerminal = activeWindow?.path === "__terminal__";
-    if ((action === "rename" || action === "find" || action === "close") && !inTerminal) return;
+    if ((action === "rename" || action === "find" || action === "close" || action === "end-terminal") && !inTerminal) return;
     event.preventDefault();
     event.stopPropagation();
     if (action === "rename") setRenameRequest((n) => n + 1);
     else if (action === "find") setFindRequest((n) => n + 1);
     else if (action === "new-terminal") newTerminal();
     else if (action === "new-chat") newChat();
-    else if (action === "close" && activeWindow && !event.repeat) closeStudioFocusedPane(activeWindow.id);
+    else if ((action === "close" || action === "end-terminal") && activeWindow && !event.repeat) closeStudioFocusedPane(activeWindow.id, action === "end-terminal");
   });
   useEffect(() => {
     const listener = (event: KeyboardEvent) => onTerminalKey(event);

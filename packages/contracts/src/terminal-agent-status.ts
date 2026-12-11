@@ -610,6 +610,25 @@ export const TerminalSidebarBindingSchema = z.strictObject({
 });
 export type TerminalSidebarBinding = z.infer<typeof TerminalSidebarBindingSchema>;
 
+/** Display text from an active program report, scoped by the caller to a live pane. */
+export const TerminalCurrentActionSchema = z.strictObject({
+  text: Text(MAX_ACTIVITY).min(1),
+  state: z.enum(["working", "blocked"]),
+  source: z.literal("program-report"),
+});
+export type TerminalCurrentAction = z.infer<typeof TerminalCurrentActionSchema>;
+
+export function terminalCurrentAction(
+  report: Pick<ProgramStatusReport, "state" | "app" | "msg"> | null | undefined,
+  foregroundAgent: string | null | undefined,
+): TerminalCurrentAction | undefined {
+  const agent = identifyAgent(report?.app);
+  const state = report?.state;
+  if (!agent || agent !== foregroundAgent || (state !== "working" && state !== "blocked")) return undefined;
+  const text = clean(report?.msg, MAX_ACTIVITY);
+  return text ? { text, state, source: "program-report" } : undefined;
+}
+
 /** Sidebar projection for an explicitly opted-in owner event stream. */
 export const TerminalSidebarFactsSchema = z.strictObject({
   incarnation: TerminalFolderSampleSchema.shape.incarnation,
@@ -621,6 +640,7 @@ export const TerminalSidebarFactsSchema = z.strictObject({
     tabName: Text(120).optional(),
   }),
   agentSessionTitle: Text(120).optional(),
+  currentAction: TerminalCurrentActionSchema.optional(),
   foreground: z.strictObject({ name: Text(64), agent: Text(32).optional() }).optional(),
   parent: SidebarParentSchema.optional(),
 });

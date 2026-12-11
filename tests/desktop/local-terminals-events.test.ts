@@ -86,6 +86,54 @@ describe("local terminal events", () => {
     expect(h.latest()[0]).toMatchObject({ program: "node", folder: "…/projects/app" });
   });
 
+  it("projects an active report for the matching native and SSH foreground, then drops it on loss or settle", async () => {
+    const h = harness();
+    h.events.start();
+    const core = h.cores[0]!;
+    core.hello();
+    const report = { state: "blocked", app: "claude-code", title: "Review changes", msg: "Wants to edit 3 files" };
+    core.snapshot([
+      terminal("t1", { status: report, foreground: { name: "claude" } }),
+      terminal("ci/t1", { status: report, foreground: { name: "claude" } }),
+      terminal("ci/t2", { status: report, foreground: { name: "zsh" } }),
+    ]);
+    await vi.advanceTimersByTimeAsync(100);
+    const fact = (id: string) => h.latest().find((item) => item.id === id);
+    const expected = { text: "Wants to edit 3 files", source: "program-report", state: "blocked" };
+    expect(fact("t1")).toHaveProperty("currentAction", expected);
+    expect(fact("ci/t1")).toHaveProperty("currentAction", expected);
+    expect(fact("ci/t2")).not.toHaveProperty("currentAction");
+
+    core.event("lost", "ci/t1", {}, 11);
+    core.event("status", "t1", { status: { ...report, state: "done" } }, 12);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(fact("ci/t1")).not.toHaveProperty("currentAction");
+    expect(fact("t1")).not.toHaveProperty("currentAction");
+  });
+
+  it("requires a fresh foreground before restoring action after an unknown observation", async () => {
+    const h = harness();
+    h.events.start();
+    const core = h.cores[0]!;
+    core.hello();
+    const report = { state: "working", app: "codex", msg: "Running tests" };
+    core.snapshot([terminal("ci/t1", { status: report, foreground: { name: "codex" } })]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest()[0]?.currentAction?.text).toBe("Running tests");
+
+    core.event("foreground", "ci/t1", { cwd: "/tmp" }, 11);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest()[0]?.currentAction).toBeUndefined();
+    core.event("status", "ci/t1", { status: report }, 12);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest()[0]?.currentAction).toBeUndefined();
+
+    core.event("foreground", "ci/t1", { name: "codex" }, 13);
+    core.event("status", "ci/t1", { status: { ...report, msg: "Checking results" } }, 14);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.latest()[0]?.currentAction?.text).toBe("Checking results");
+  });
+
   it("keeps native tab location, explicit terminal name and agent session title separate from OSC titles", async () => {
     const h = harness();
     h.events.start();

@@ -2,6 +2,7 @@
 
 import { createContext, type ReactNode } from "react";
 import type { MachineConnection, StudioComputerIconKind, StudioTerminalPresence } from "@matrix-os/ui/studio";
+import type { WebTerminalCloseTarget } from "../studio/web-end-terminal";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
 
 /**
@@ -12,8 +13,8 @@ import type { TerminalPaneAction } from "@matrix-os/contracts";
 export interface StudioPaneChrome {
   windowId?: string;
   computer: { name: string; kind: StudioComputerIconKind; connection: MachineConnection };
-  /** The user's name for a pane's terminal (`workspaceId:tabId`), when known. */
-  titleOf: (sessionId: string | undefined) => string | null;
+  /** Display title for the exact terminal, including the pane's working folder when inventory is incomplete. */
+  titleOf: (sessionId: string | undefined, paneCwd?: string) => string | null;
   workspaceNameOf?: (workspaceId: string) => string | null;
   /** Names of this computer's terminals the host already lists: a split's new terminal is numbered past them. */
   terminalNames?: () => readonly string[];
@@ -35,7 +36,9 @@ export interface StudioPaneChrome {
   findRequest?: number;
   /** The hint row's right slot: "2 panes · <focused name>" (Figma 3b.1 Pane hints). */
   summarySlot?: HTMLElement | null;
-  /** Shown in that terminal's pane under its header (Web's in-pane "End X?" for L10.2 Delete). */
+  terminalBindingGeneration?: number;
+  requestCloseTerminal?: (target: Omit<WebTerminalCloseTarget, "incarnation">) => void;
+  /** Confirmation for a program running in this pane. */
   paneOverlay?: (sessionId: string, paneId: string, windowId?: string) => ReactNode;
 }
 

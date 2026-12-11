@@ -8,6 +8,9 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, within, cleanup, fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useWebPaneSnapshots } from "../../shell/src/stores/studio/web-pane-snapshots";
+import { useTerminalAgentEvents } from "../../shell/src/stores/terminal-agent-events";
+import type { WebTerminalSession } from "../../shell/src/components/studio/web-studio-terminals";
 import { CommandPalette } from "../../shell/src/components/CommandPalette";
 
 function render(ui: React.ReactElement) {
@@ -57,7 +60,7 @@ vi.mock("@/components/studio/WebTabSurfaces", async (load) => {
 vi.mock("@/components/Settings", () => ({ Settings: ({ open, defaultSection, studioSlots }: { open: boolean; defaultSection?: string; studioSlots?: { sidebar: HTMLElement | null; main: HTMLElement | null } }) => (open ? <div><span>settings open</span><span>section:{defaultSection}</span><span>{studioSlots?.sidebar && studioSlots.main ? "studio slots" : "window"}</span></div> : null) }));
 vi.mock("@/components/studio/use-web-studio-startup", () => ({ useWebStudioStartup: () => undefined }));
 // The sidebar lists this computer's real terminal tabs (GET /api/terminal/workspaces); one fixed tab here.
-const terminalSessions = [
+const terminalSessions: WebTerminalSession[] = [
   { name: "tws_a:tt_api", title: "api", status: "active" as const, visualStatus: "idle" as const },
   { name: "tws_a:tt_web", title: "web", status: "active" as const, visualStatus: "idle" as const },
 ];
@@ -818,13 +821,52 @@ describe("Web Studio", () => {
     expect(within(menu).getByRole("menuitem", { name: /Open in new tab/ })).toBeInTheDocument();
   });
 
-  // Figma 3b.1: once a terminal is opened from the sidebar, its Terminal tab carries that terminal's name.
-  it("names the Terminal tab after the terminal it shows", () => {
-    useWindowManager.setState({ windows: [{ id: "t1", title: "Terminal", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "t1" });
+  it("uses each window's attached pane for its tab and preserves shared and setup labels", () => {
+    const ids = ["one", "two", "shared", "setup"];
+    const windows = ids.map((id) => ({ id, title: `Window ${id}`, path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }));
+    useWindowManager.setState({ windows: windows.map((win) => win.id === "shared" ? { ...win, sharedTerminalScopeId: "shared-room" }
+      : win.id === "setup" ? { ...win, terminalPersistence: "ephemeral" } : win), focusedWindowId: "one" });
     useWebStudioShell.setState({ active: true });
+    const pane = (n: string, cwd: string) => ({ terminalRef: `tws_${"1".repeat(32)}:tt_${n.repeat(32)}`, cwd });
     render(<WebViewHost />);
     fireEvent.click(terminalSidebarRow("tws_a:tt_web"));
-    expect(screen.getByRole("tab", { name: /web/ })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /^Window shared/ })).toBeVisible();
+    expect(screen.getByRole("tab", { name: /^Window setup/ })).toBeVisible();
+    act(() => {
+      const snapshots = useWebPaneSnapshots.getState();
+      snapshots.publish("one", [], pane("1", "projects/alpha"));
+      snapshots.publish("two", [], pane("2", "projects/beta"));
+      snapshots.publish("shared", [], pane("1", "projects/private"));
+      snapshots.publish("setup", [], pane("1", "projects/private"));
+    });
+    expect(screen.getByRole("tab", { name: /^alpha/ })).toBeVisible();
+    const untouched = screen.getByRole("tab", { name: /^beta/ });
+    act(() => useWebPaneSnapshots.getState().publish("one", [], pane("3", "projects/split-child")));
+    expect(screen.getByRole("tab", { name: /^split-child/ })).toBeVisible();
+    expect(screen.getByRole("tab", { name: /^beta/ })).toBe(untouched);
+    expect(screen.getByRole("tab", { name: /^Window shared/ })).toBeVisible();
+    expect(screen.getByRole("tab", { name: /^Window setup/ })).toBeVisible();
+    act(() => { for (const id of ids) useWebPaneSnapshots.getState().clear(id); });
+  });
+
+  it("keeps the mounted listed folder after a cwd event from a replaced incarnation", () => {
+    const ref = { workspaceId: `tws_${"1".repeat(32)}`, tabId: `tt_${"2".repeat(32)}` };
+    const id = `${ref.workspaceId}:${ref.tabId}`;
+    const incarnation = `ti_${"3".repeat(32)}`;
+    const updatedAt = new Date().toISOString();
+    terminalSessions.push({ name: id, title: "Terminal", savedTabName: "Terminal", status: "active", incarnation, cwd: "projects/start",
+      currentFolder: { cwd: "projects/current", incarnation, updatedAt } });
+    useWebStudioShell.setState({ active: true });
+    try {
+      render(<WebViewHost />);
+      expect(terminalSidebarRow(id)).toHaveAccessibleName(/^current/);
+      act(() => useTerminalAgentEvents.setState({ tabs: {
+        [id]: { ref, cwd: "", state: "live", name: "live", currentFolder: {
+          cwd: "projects/stale", incarnation: `ti_${"4".repeat(32)}`, updatedAt,
+        } },
+      } }));
+      expect(terminalSidebarRow(id)).toHaveAccessibleName(/^current/);
+    } finally { terminalSessions.pop(); }
   });
 
   // Herdr keymap (spec 2706): Cmd+] opens the next terminal in sidebar order (Ctrl+Shift+] off macOS), even from a terminal.

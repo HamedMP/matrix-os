@@ -161,6 +161,50 @@ describe("WS /ws/terminal/events", () => {
     }
   });
 
+  it("only sends the active action to opted-in owners and clears it when its pane proof changes", async () => {
+    const ref = { workspaceId: matrixWorkspace, tabId: matrixTab };
+    const incarnation = `ti_${"a".repeat(32)}`;
+    let report: NonNullable<TerminalAgentFactsEntry["facts"]["report"]> = {
+      state: "working", app: "codex", title: "Repair event replay", msg: "Running tests", atMs: 1,
+    };
+    let paneIncarnation = incarnation;
+    const { connect, tick } = await gateway({
+      agentFacts: () => [{
+        ref,
+        facts: { report, foreground: { name: "codex", agent: "codex" }, observedAtMs: 2 },
+        sidebarBinding: { incarnation: paneIncarnation, paneId: "terminal_1" },
+      }],
+    });
+    const owner = await connect(`user=${OWNER}&sidebar=herdr&rowAction=live`, "snapshot");
+    const legacy = await connect(`user=${OWNER}&sidebar=herdr`, "snapshot");
+    const preview = await connect(`user=user_collaborator&previewOwner=${OWNER}&sidebar=herdr&rowAction=live`, "snapshot");
+    expect(owner.frame.tabs).toContainEqual(expect.objectContaining({
+      ref, sidebar: expect.objectContaining({
+        incarnation,
+        agentSessionTitle: "Repair event replay",
+        currentAction: { text: "Running tests", state: "working", source: "program-report" },
+      }),
+    }));
+    expect(JSON.stringify(legacy.frame)).not.toContain('"currentAction"');
+    expect(JSON.stringify(preview.frame)).not.toContain('"currentAction"');
+    report = { state: "working", app: "codex", title: "Repair event replay", atMs: 2 };
+    await tick();
+    const latestSidebar = (frames: Array<Record<string, unknown>>) => frames
+      .map((frame) => frame.event as { kind?: string; ref?: typeof ref; facts?: unknown } | undefined)
+      .findLast((event) => event?.kind === "sidebar" && event.ref?.tabId === ref.tabId)?.facts;
+    await expect.poll(() => latestSidebar(owner.frames)).toMatchObject({ agentSessionTitle: "Repair event replay" });
+    expect(latestSidebar(owner.frames)).not.toHaveProperty("currentAction");
+    report = { ...report, msg: "Running tests", atMs: 3 };
+    paneIncarnation = `ti_${"b".repeat(32)}`;
+    await tick();
+    await expect.poll(() => latestSidebar(owner.frames)).toMatchObject({ incarnation });
+    expect(latestSidebar(owner.frames)).not.toHaveProperty("currentAction");
+    await expect.poll(() => latestSidebar(owner.frames)).not.toHaveProperty("agentSessionTitle");
+    expect(latestSidebar(owner.frames)).not.toHaveProperty("currentAction");
+    expect(JSON.stringify(legacy.frames)).not.toContain('"currentAction"');
+    expect(JSON.stringify(preview.frames)).not.toContain('"currentAction"');
+  });
+
   it("resolves its current proof after 32 earlier rows with no topic proof", async () => {
     const ref = { workspaceId: matrixWorkspace, tabId: matrixTab };
     const nativeTopic = vi.fn(async (requested: typeof ref) => requested.tabId === matrixTab ? "Verified topic" : null);

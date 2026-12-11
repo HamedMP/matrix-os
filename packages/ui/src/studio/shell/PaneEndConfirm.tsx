@@ -24,7 +24,7 @@ export function PaneEndConfirm({ title, program, onKeep, onEnd }: {
     if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); keep(); }
   };
   return (
-    <div className="st-pane-confirm" role="alertdialog" aria-label={`End ${title}?`} onKeyDown={onKeyDown}>
+    <div className="st-pane-confirm ph-no-capture" role="alertdialog" aria-label={`End ${title}?`} onKeyDown={onKeyDown}>
       <div className="st-pane-confirm-text">
         <span className="st-pane-confirm-title">{`End ${title}?`}</span>
         <span className="st-pane-confirm-desc">{failed ? "It could not be ended. Try again." : `${program ?? "A program"} is still running.`}</span>
