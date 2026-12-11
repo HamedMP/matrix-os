@@ -158,8 +158,11 @@ export function NewAppBadge() {
   return (
     <span
       data-new-app-badge
-      className="pointer-events-none absolute -right-1 -top-1 rounded-full px-1.5 text-[10px] font-semibold leading-4 text-white shadow"
-      style={{ background: "var(--accent, #2563eb)" }}
+      className="pointer-events-none absolute -right-1 -top-1 rounded-full px-1.5 text-[10px] font-semibold leading-4 shadow"
+      style={{
+        background: "var(--accent, #2563eb)",
+        color: "var(--text-on-accent, var(--accent-foreground, #fff))",
+      }}
     >
       New
     </span>
