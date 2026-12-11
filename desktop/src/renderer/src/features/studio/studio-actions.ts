@@ -18,6 +18,19 @@ function clearMainTerminal() {
   if (useStudioMainTerminal.getState().selection) useStudioMainTerminal.setState({ selection: null });
 }
 
+function bindStudioRowIntent(open: (sessionName: string) => void): (sessionName: string) => void {
+  const sequence = ++pendingRowSelection;
+  const initialTabId = useTabs.getState().activeTabId;
+  return (sessionName) => {
+    if (sequence !== pendingRowSelection || !useStudioTabsView.getState().mounted) return;
+    const activeTabId = useTabs.getState().activeTabId;
+    // A verified runtime switch can clear the old runtime's tabs before the callback.
+    if (activeTabId !== null && activeTabId !== initialTabId) return;
+    pendingRowSelection += 1;
+    open(sessionName);
+  };
+}
+
 interface StudioTabsView {
   /** Tabs that cannot be closed (Chat, Files) hide from the Studio strip instead; focusing one shows it again. */
   hidden: string[];
@@ -38,7 +51,10 @@ export const useStudioTabsView = create<StudioTabsView>()((set) => ({
   paneFocusRequest: 0,
   requestPaneFocus: () => set((state) => ({ paneFocusRequest: state.paneFocusRequest + 1 })),
   paletteOpen: false,
-  setMounted: (mounted) => set({ mounted }),
+  setMounted: (mounted) => {
+    if (!mounted) clearMainTerminal();
+    set({ mounted });
+  },
   setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
   hide: (id) => set((state) => (state.hidden.includes(id) ? state : { hidden: [...state.hidden, id].slice(-MAX_HIDDEN) })),
   show: (id) => set((state) => (state.hidden.includes(id) ? { hidden: state.hidden.filter((h) => h !== id) } : state)),
@@ -56,7 +72,8 @@ export function isStudioPageTab(tab: Pick<Tab, "kind" | "studioRef">): boolean {
 
 /** ⌘W in Studio: closes into the shared closed-app history, so ⌘⇧T reopens it in any view. */
 export function closeStudioTab(id: string): void {
-  if (useStudioMainTerminal.getState().selection?.tab.id === id) { clearMainTerminal(); return; }
+  const main = activeStudioMainTerminal(useStudioMainTerminal.getState().selection, useTabs.getState().activeTabId);
+  if (main?.tab.id === id) { clearMainTerminal(); return; }
   const tab = useTabs.getState().tabs.find((candidate) => candidate.id === id);
   if (!tab) return;
   if (!tab.closable) useStudioTabsView.getState().hide(id);
@@ -68,6 +85,9 @@ export function closeStudioTab(id: string): void {
     if (next) focusApp(next.id);
     // The last visible tab closed: nothing is selected, so Studio shows Nothing open.
     else if (active) useTabs.getState().clearActiveTab(active);
+  }
+  if (main && useStudioMainTerminal.getState().selection === main) {
+    useStudioMainTerminal.setState({ selection: { ...main, anchorTabId: useTabs.getState().activeTabId } });
   }
 }
 
@@ -252,9 +272,10 @@ export function openStudioRow(row: SidebarRow, currentComputerId: string): void 
   } else if (row.type === "session" && row.computerId !== currentComputerId && agentRowTerminalTarget(row)) {
     // WS-4/D63: another computer's agent opens on that computer (the Agents opener switches first), listed or not.
     const target = agentRowTerminalTarget(row)!;
-    void openAgentTerminal({ kind: "terminal", workspaceId: target.workspaceId, tabId: target.tabId }, target.runtimeSlot, (sessionName) => {
+    const open = bindStudioRowIntent((sessionName) => {
       openStudioRowTerminal(sessionName, row.session.title);
     });
+    void openAgentTerminal({ kind: "terminal", workspaceId: target.workspaceId, tabId: target.tabId }, target.runtimeSlot, open);
     return;
   } else if (row.type === "session" && row.computerId === currentComputerId) {
     openStudioRowTerminal(row.session.id, row.session.title);
@@ -282,14 +303,7 @@ function openStudioRowTerminal(sessionName: string, title: string): void {
 export function selectStudioRow(row: SidebarRow, currentComputerId: string): void {
   if (row.type !== "session") { openStudioRow(row, currentComputerId); return; }
   if (row.inert) return;
-  const sequence = ++pendingRowSelection;
-  const initialTabId = useTabs.getState().activeTabId;
-  const select = (sessionName: string) => {
-    if (sequence !== pendingRowSelection || !useStudioTabsView.getState().mounted) return;
-    const activeTabId = useTabs.getState().activeTabId;
-    if (activeTabId !== null && activeTabId !== initialTabId) return;
-    showStudioMainTerminal(sessionName, row.session.title, row.key);
-  };
+  const select = bindStudioRowIntent((sessionName) => showStudioMainTerminal(sessionName, row.session.title, row.key));
   if (row.computerId === "local" || row.computerId.startsWith("ssh:")) select(localSessionName(row.session.id));
   else if (row.computerId === currentComputerId) select(row.session.id);
   else {
