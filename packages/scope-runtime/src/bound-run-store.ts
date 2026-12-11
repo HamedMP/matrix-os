@@ -20,7 +20,7 @@ const RecordSchema = z.object({
 type BoundRunRecord = z.infer<typeof RecordSchema>;
 const MAX_RECORD_BYTES = 2048;
 
-function key(binding: ScopeRuntimeLaunchBinding): string {
+export function boundRunKey(binding: ScopeRuntimeLaunchBinding): string {
   return createHash("sha256").update(JSON.stringify(ScopeRuntimeLaunchBindingSchema.parse(binding))).digest("hex");
 }
 
@@ -48,10 +48,10 @@ async function syncDirectory(path: string): Promise<void> {
 export function createBoundRunStore(stateRoot: string) {
   const directory = join(stateRoot, "bound-runs");
 
-  async function read(binding: ScopeRuntimeLaunchBinding): Promise<BoundRunRecord> {
+  async function readByKey(digest: string): Promise<BoundRunRecord> {
+    if (!/^[a-f0-9]{64}$/.test(digest)) throw new Error("Invalid scope runtime binding key");
     await requirePrivateDirectory(stateRoot);
     await requirePrivateDirectory(directory);
-    const digest = key(binding);
     const fd = await open(join(directory, digest), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const stat = await fd.stat();
@@ -61,11 +61,15 @@ export function createBoundRunStore(stateRoot: string) {
       const { bytesRead } = await fd.read(data);
       if (bytesRead !== stat.size) throw new Error("Incomplete scope runtime binding");
       const record = RecordSchema.parse(JSON.parse(data.toString("utf8", 0, bytesRead)));
-      if (key(record.binding) !== digest) throw new Error("Scope runtime binding mismatch");
+      if (boundRunKey(record.binding) !== digest) throw new Error("Scope runtime binding mismatch");
       return record;
     } finally {
       await fd.close();
     }
+  }
+
+  function read(binding: ScopeRuntimeLaunchBinding): Promise<BoundRunRecord> {
+    return readByKey(boundRunKey(binding));
   }
 
   async function writeRecord(path: string, record: BoundRunRecord): Promise<void> {
@@ -79,7 +83,7 @@ export function createBoundRunStore(stateRoot: string) {
   }
 
   async function replace(record: BoundRunRecord): Promise<void> {
-    const target = join(directory, key(record.binding));
+    const target = join(directory, boundRunKey(record.binding));
     const temp = `${target}.pending`;
     // A restart may leave this run's one scratch file. It carries no authority.
     await rm(temp, { force: true });
@@ -94,6 +98,7 @@ export function createBoundRunStore(stateRoot: string) {
 
   return {
     read,
+    readByKey,
     async reserve(binding: ScopeRuntimeLaunchBinding, identity: ScopeRuntimeIdentity, profileId: string): Promise<void> {
       await mkdir(stateRoot, { recursive: true, mode: 0o700 });
       await requirePrivateDirectory(stateRoot);
@@ -103,7 +108,7 @@ export function createBoundRunStore(stateRoot: string) {
       const record = RecordSchema.parse({ version: 1, binding, identity, profileId, state: "launching" });
       // An interrupted record is deliberately retained. Without a committed
       // complete record no workload starts, and no retry can take its place.
-      await writeRecord(join(directory, key(binding)), record);
+      await writeRecord(join(directory, boundRunKey(binding)), record);
       await syncDirectory(directory);
     },
     async advance(binding: ScopeRuntimeLaunchBinding, identity: ScopeRuntimeIdentity, state: "launched" | "stopped"): Promise<void> {

@@ -91,10 +91,16 @@ describe("hosted bound Stop", () => {
   const known = { runtimeHandle: RUNTIME_HANDLE, executionGeneration: "7" };
   const unit = `matrix-scope-runtime-${RUNTIME_HANDLE.slice(8)}.service`;
 
-  it.each(["native Chat", "Matrix Bot group"] as const)(
-    "%s recovers a lost launch reply and terminal cleanup across restarts",
-    async (surface) => {
-      const bot = surface === "Matrix Bot group";
+  it.each([
+    { surface: "native Chat", interrupted: false, observedAtStartup: false, orphanReady: false },
+    { surface: "Matrix Bot group", interrupted: false, observedAtStartup: false, orphanReady: false },
+    { surface: "native Chat interrupted during submission", interrupted: true, observedAtStartup: true, orphanReady: false },
+    { surface: "Matrix Bot group with late manager visibility", interrupted: true, observedAtStartup: false, orphanReady: false },
+    { surface: "native Chat worker exited before restart", interrupted: true, observedAtStartup: false, orphanReady: true },
+  ] as const)(
+    "$surface recovers exact Stop proof across restarts",
+    async ({ surface, interrupted, observedAtStartup, orphanReady }) => {
+      const bot = surface.startsWith("Matrix Bot");
       const scopeHandle = bot
         ? `scope_${createHash("sha256").update("bot-group:user_stop_fixture:group_scope:chat_fixture:bot_fixture").digest("hex").slice(0, 32)}`
         : SCOPE_HANDLE;
@@ -117,16 +123,35 @@ describe("hosted bound Stop", () => {
       const submitted = Promise.withResolvers<void>();
       const finishLaunch = Promise.withResolvers<void>();
       let active = true;
+      let managerHasUnit = !interrupted || observedAtStartup;
+      let lostSubmitReply = false;
+      let reportStartupUnit = false;
       const runCommand = vi.fn<ScopeRuntimeCommandRunner>(async (command, args) => {
         if (command === "/usr/bin/systemd-run") {
           submitted.resolve();
           await finishLaunch.promise;
+          if (interrupted) {
+            if (orphanReady) {
+              await writeFile(join(runtimeRoot, "ready"), `${RUNTIME_HANDLE}\n`, { mode: 0o600 });
+            }
+            lostSubmitReply = true;
+            throw new Error("Systemd submission reply was lost");
+          }
           await writeFile(join(runtimeRoot, "ready"), `${RUNTIME_HANDLE}\n`, { mode: 0o600 });
+        } else if (args[0] === "list-units" && reportStartupUnit && managerHasUnit) {
+          return { stdout: `${unit} loaded deactivating stop-sigterm\n` };
+        } else if (args[0] === "stop" && lostSubmitReply) {
+          // The old supervisor could not confirm submission or its cleanup.
+          lostSubmitReply = false;
+          throw Object.assign(new Error("Systemd cleanup reply was lost"), { code: "EIO" });
         } else if (args[0] === "show") {
+          const running = managerHasUnit && active;
           return { stdout: [
-            `Id=${unit}`, "LoadState=loaded", `ActiveState=${active ? "deactivating" : "inactive"}`,
-            `SubState=${active ? "stop-sigterm" : "dead"}`, `MainPID=${active ? "91" : "0"}`,
-            "ControlPID=0", `TasksCurrent=${active ? "1" : "0"}`, `ControlGroup=/system.slice/${unit}`, "Job=",
+            `Id=${unit}`, `LoadState=${managerHasUnit ? "loaded" : "not-found"}`,
+            `ActiveState=${running ? "deactivating" : "inactive"}`,
+            `SubState=${running ? "stop-sigterm" : "dead"}`, `MainPID=${running ? "91" : "0"}`,
+            "ControlPID=0", `TasksCurrent=${running ? "1" : "0"}`,
+            `ControlGroup=${managerHasUnit ? `/system.slice/${unit}` : ""}`, "Job=",
           ].join("\n") + "\n" };
         }
         return { stdout: args[0] === "is-active" ? "active\n" : "" };
@@ -168,11 +193,18 @@ describe("hosted bound Stop", () => {
       } finally {
         finishLaunch.resolve();
       }
-      await expect(pending).resolves.toMatchObject({ ok: true, state: "running", ...known });
-      await expect(original.handle({ ...create, requestId: randomUUID() })).resolves.toMatchObject({ ok: false });
+      await expect(pending).resolves.toMatchObject(interrupted
+        ? { ok: false } : { ok: true, state: "running", ...known });
+      if (!interrupted) {
+        await expect(original.handle({ ...create, requestId: randomUUID() })).resolves.toMatchObject({ ok: false });
+      }
 
-      // Simulate process replacement without a graceful shutdown or persisted gateway handle.
+      // Reconstruct from only durable state and the manager after the old
+      // process has lost its response. The gateway has no persisted handle.
+      reportStartupUnit = observedAtStartup;
       const restarted = await controller("8");
+      reportStartupUnit = false;
+      if (observedAtStartup) managerHasUnit = false;
       expect(restarted.size()).toBe(0);
       runCommand.mockClear();
       await expect(restarted.handle({ ...stop, binding: { ...binding, runId: "run_other" }, known }))
@@ -181,7 +213,14 @@ describe("hosted bound Stop", () => {
         .resolves.toMatchObject({ ok: false });
       expect(runCommand).not.toHaveBeenCalled();
 
-      await expect(restarted.handle(stop)).resolves.toMatchObject({ ok: false });
+      if (interrupted && !observedAtStartup && !orphanReady) {
+        await writeFile(join(cgroup, "cgroup.events"), "populated 0\n");
+        await writeFile(join(cgroup, "cgroup.procs"), "");
+        await expect(restarted.handle(stop)).resolves.toMatchObject({ ok: false });
+        expect(runCommand.mock.calls.some(([, args]) => args[0] === "stop")).toBe(false);
+        managerHasUnit = true;
+      }
+      if (managerHasUnit) await expect(restarted.handle(stop)).resolves.toMatchObject({ ok: false });
       active = false;
       await writeFile(join(cgroup, "cgroup.events"), "populated 1\n");
       await writeFile(join(cgroup, "cgroup.procs"), "91\n");

@@ -62,7 +62,7 @@ import {
 
 import { resolveManagedPiMountSources } from "./registered-project-preflight.js";
 import { stopSystemdRuntime, type SystemdStopInspection } from "./systemd-stop.js";
-import { createBoundRunStore, sameRuntimeIdentity } from "./bound-run-store.js";
+import { boundRunKey, createBoundRunStore, sameRuntimeIdentity } from "./bound-run-store.js";
 
 const execFileAsync = promisify(execFile);
 const COMMAND_TIMEOUT_MS = 10_000;
@@ -298,6 +298,7 @@ async function prepareRuntimeRoot(
     adapterId: request.adapterId,
     harnessVersion: request.harnessVersion,
     executionGeneration: request.executionGeneration,
+    ...(request.binding ? { bindingKey: boundRunKey(request.binding) } : {}),
   })}\n`;
   if (Buffer.byteLength(provenance) > MAX_PROVENANCE_BYTES
     || !EXECUTION_GENERATION.test(request.executionGeneration)) {
@@ -372,10 +373,14 @@ async function runWorkerChat(
   });
 }
 
+interface HostRuntimeProvenance extends ScopeRuntimeReconciledRuntime {
+  bindingKey?: string;
+}
+
 async function readRuntimeProvenance(
   runtimeRoot: string,
   runtimeHandle: string,
-): Promise<ScopeRuntimeReconciledRuntime | undefined> {
+): Promise<HostRuntimeProvenance | undefined> {
   let handle;
   try {
     handle = await open(join(runtimeRoot, PROVENANCE_FILE), constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -393,7 +398,9 @@ async function readRuntimeProvenance(
     const value = parsed as Record<string, unknown>;
     const pi = typeof value.profileId === "string" ? piProfileIdentity(value.profileId) : undefined;
     const bot = pi !== undefined;
-    if (Object.keys(value).length !== 9
+    const bindingKey = Object.hasOwn(value, "bindingKey") ? value.bindingKey : undefined;
+    if (Object.keys(value).length !== (bindingKey === undefined ? 9 : 10)
+      || (bindingKey !== undefined && (typeof bindingKey !== "string" || !/^[a-f0-9]{64}$/.test(bindingKey)))
       || value.version !== 1
       || value.runtimeHandle !== runtimeHandle
       || value.profileId !== (pi?.profileId ?? SCOPE_RUNTIME_PROFILE_ID)
@@ -409,6 +416,7 @@ async function readRuntimeProvenance(
       runtimeHandle,
       executionGeneration: value.executionGeneration,
       ...(pi ? { profileId: pi.profileId } : {}),
+      ...(typeof bindingKey === "string" ? { bindingKey } : {}),
     };
   } catch (error: unknown) {
     if (error instanceof SyntaxError) return undefined;
@@ -614,6 +622,7 @@ async function cleanupSubmittedUnit(
 async function cleanupOrphanedRuntimeRoots(
   stateRoot: string,
   retainedSuffixes: ReadonlySet<string>,
+  beforeRemove?: (runtimeRoot: string, runtimeHandle: string) => Promise<void>,
 ): Promise<void> {
   const runtimesRoot = join(stateRoot, "runtimes");
   let directory;
@@ -631,7 +640,9 @@ async function cleanupOrphanedRuntimeRoots(
       throw new Error("Unsafe reconciled scope runtime root");
     }
     if (!retainedSuffixes.has(entry.name)) {
-      await rm(join(runtimesRoot, entry.name), { recursive: true, force: true });
+      const runtimeRoot = join(runtimesRoot, entry.name);
+      await beforeRemove?.(runtimeRoot, `runtime_${entry.name}`);
+      await rm(runtimeRoot, { recursive: true, force: true });
     }
   }
 }
@@ -663,6 +674,20 @@ export function createSystemdScopeRuntimeLauncher(
   const bindings = createBoundRunStore(paths.stateRoot);
   // A bounded supervisor handles one receipt write per runtime; release on every outcome.
   const boundStops = new Set<string>();
+
+  async function rememberObservedSubmission(provenance: HostRuntimeProvenance, currentGeneration: string) {
+    if (!provenance.bindingKey || BigInt(provenance.executionGeneration) >= BigInt(currentGeneration)) return;
+    try {
+      const bound = await bindings.readByKey(provenance.bindingKey);
+      if (bound.state === "launching" && sameRuntimeIdentity(bound.identity, provenance)
+        && bound.profileId === (provenance.profileId ?? SCOPE_RUNTIME_PROFILE_ID)) {
+        await bindings.advance(bound.binding, bound.identity, "launched");
+      }
+    } catch (error: unknown) {
+      console.warn("[scope-runtime] prior launch witness unavailable:",
+        error instanceof Error ? error.name : "UnknownError");
+    }
+  }
 
   return {
     async supportedAdapters(profileId?: string) {
@@ -720,7 +745,7 @@ export function createSystemdScopeRuntimeLauncher(
       }
       return running;
     },
-    async list(): Promise<ScopeRuntimeReconciledRuntime[]> {
+    async list(currentGeneration): Promise<ScopeRuntimeReconciledRuntime[]> {
       const { stdout } = await runCommand("/usr/bin/systemctl", [
         "list-units",
         "--type=service",
@@ -733,7 +758,7 @@ export function createSystemdScopeRuntimeLauncher(
       const retainedSuffixes = new Set<string>();
       let entries = 0;
       for (const line of stdout.split("\n")) {
-        const [name, , activeState] = line.trim().split(/\s+/, 4);
+        const [name, loadState, activeState] = line.trim().split(/\s+/, 4);
         if (!name) continue;
         entries += 1;
         if (entries > MAX_RECONCILED_ENTRIES) throw new Error("Scope runtime reconciliation exceeds capacity");
@@ -741,25 +766,42 @@ export function createSystemdScopeRuntimeLauncher(
         if (!match) throw new Error("Invalid reconciled scope runtime unit");
         const suffix = match[1]!;
         const runtimeHandle = RuntimeHandleSchema.parse(`runtime_${suffix}`);
-        const ready = activeState === "active" && await readinessPublished(
-          join(paths.stateRoot, "runtimes", suffix, "ready"),
-          runtimeHandle,
-        );
-        const provenance = ready
-          ? await readRuntimeProvenance(join(paths.stateRoot, "runtimes", suffix), runtimeHandle)
-          : undefined;
-        if (!provenance) {
+        const runtimeRoot = join(paths.stateRoot, "runtimes", suffix);
+        const readinessFile = join(runtimeRoot, "ready");
+        const ready = activeState === "active" && await readinessPublished(readinessFile, runtimeHandle);
+        // Preserve the manager's positive observation before ordinary startup
+        // cleanup can remove a deactivating unit and its disposable provenance.
+        const observed = currentGeneration !== undefined
+          && (loadState === "loaded" || ready || await readinessPublished(readinessFile, runtimeHandle));
+        const provenance = ready || observed ? await readRuntimeProvenance(runtimeRoot, runtimeHandle) : undefined;
+        if (provenance && currentGeneration && observed) {
+          await rememberObservedSubmission(provenance, currentGeneration);
+        }
+        if (!ready || !provenance) {
           if (!await cleanupSubmittedUnit(runCommand, name)) {
             throw new Error("Scope runtime reconciliation cleanup unavailable");
           }
-          await rm(join(paths.stateRoot, "runtimes", suffix), { recursive: true, force: true });
+          await rm(runtimeRoot, { recursive: true, force: true });
           continue;
         }
         retainedSuffixes.add(suffix);
-        handles.push(provenance);
+        handles.push({
+          runtimeHandle: provenance.runtimeHandle,
+          executionGeneration: provenance.executionGeneration,
+          ...(provenance.profileId ? { profileId: provenance.profileId } : {}),
+        });
         if (handles.length > 32) throw new Error("Scope runtime reconciliation exceeds capacity");
       }
-      await cleanupOrphanedRuntimeRoots(paths.stateRoot, retainedSuffixes);
+      await cleanupOrphanedRuntimeRoots(paths.stateRoot, retainedSuffixes, currentGeneration === undefined
+        ? undefined
+        : async (runtimeRoot, runtimeHandle) => {
+          // A worker can finish and disappear from systemd before the restart.
+          // Its exact, private readiness marker still witnesses submission.
+          const provenance = await readRuntimeProvenance(runtimeRoot, runtimeHandle);
+          if (provenance?.bindingKey && await readinessPublished(join(runtimeRoot, "ready"), runtimeHandle)) {
+            await rememberObservedSubmission(provenance, currentGeneration);
+          }
+        });
       return handles;
     },
     async start(request: ScopeRuntimeLaunchRequest): Promise<void> {
@@ -793,13 +835,13 @@ export function createSystemdScopeRuntimeLauncher(
           : buildFixedSystemdRunArgs(request, { ...common, ...chatSources! }, sandboxProperties ? { sandboxProperties } : {});
         submitted = true;
         await runCommand("/usr/bin/systemd-run", args);
+        if (binding) await bindings.advance(binding, identity, "launched");
         await waitUntilReady(
           runCommand,
           unitName(request.runtimeHandle),
           readinessFile,
           request.runtimeHandle,
         );
-        if (binding) await bindings.advance(binding, identity, "launched");
       } catch (error: unknown) {
         const cleaned = !submitted
           || await cleanupSubmittedUnit(runCommand, unitName(request.runtimeHandle));
@@ -819,25 +861,35 @@ export function createSystemdScopeRuntimeLauncher(
       }
       return runWorkerBotCommand(commandSocketPath(input.runtimeHandle), input);
     },
-    async stopBound(binding, known) {
+    async stopBound(binding, known, currentGeneration) {
       const saved = await bindings.read(binding);
-      if (saved.state === "launching" || (known && !sameRuntimeIdentity(saved.identity, known))) {
+      const { runtimeHandle, executionGeneration } = saved.identity;
+      const interrupted = saved.state === "launching";
+      const generation = BigInt(executionGeneration);
+      const current = BigInt(currentGeneration);
+      if (generation > current || (interrupted && generation === current)
+        || (known && !sameRuntimeIdentity(saved.identity, known))) {
         throw new Error("Scope runtime Stop identity unavailable");
       }
-      const { runtimeHandle, executionGeneration } = saved.identity;
       if (boundStops.has(runtimeHandle)) throw new Error("Scope runtime Stop already pending");
       if (saved.state === "stopped") return saved.identity;
       if (boundStops.size >= 32) throw new Error("Scope runtime Stop capacity unavailable");
       boundStops.add(runtimeHandle);
       const runtimesRoot = join(paths.stateRoot, "runtimes");
       const runtimeRoot = join(runtimesRoot, runtimeHandle.slice("runtime_".length));
+      const bindingKey = boundRunKey(binding);
       try {
         await stopSystemdRuntime({
           runtimeHandle, expectedGeneration: executionGeneration, runCommand, inspection: input.stopInspection,
+          ...(interrupted ? {
+            recordObservedSubmission: () => bindings.advance(binding, saved.identity, "launched"),
+          } : {}),
           async readProvenance() {
             const current = await bindings.read(binding);
-            if (current.state !== "launched" || !sameRuntimeIdentity(current.identity, saved.identity)
-              || current.profileId !== saved.profileId) return undefined;
+            if ((current.state !== "launched" && !(interrupted && current.state === "launching"))
+              || !sameRuntimeIdentity(current.identity, saved.identity) || current.profileId !== saved.profileId) {
+              return undefined;
+            }
             try {
               await assertPrivateDirectory(runtimesRoot);
               await assertPrivateDirectory(runtimeRoot);
@@ -850,6 +902,7 @@ export function createSystemdScopeRuntimeLauncher(
             }
             const runtime = await readRuntimeProvenance(runtimeRoot, runtimeHandle);
             if (runtime && sameRuntimeIdentity(runtime, current.identity)
+              && (runtime.bindingKey === bindingKey || (!runtime.bindingKey && !interrupted))
               && (runtime.profileId ?? SCOPE_RUNTIME_PROFILE_ID) === current.profileId) {
               return { ...current.identity, profileId: current.profileId };
             }
