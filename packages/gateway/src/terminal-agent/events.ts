@@ -1,6 +1,6 @@
 import type { TeamTerminalOwnerEntry, TerminalRef, TerminalWorkspace } from "@matrix-os/contracts";
 import { currentTerminalFolder, terminalRefKey, type AgentFactsRead, type TerminalAgentStatusSource } from "./status-source.js";
-import { nativeSidebarTopics, terminalSidebarFacts, type NativeSidebarTopicReader } from "./sidebar-facts.js";
+import { createNativeSidebarTopicCache, terminalSidebarFacts, type NativeSidebarTopicReader, type NativeSidebarTopicRef } from "./sidebar-facts.js";
 import type { TerminalSidebarFacts } from "@matrix-os/contracts/terminal-agent-status";
 import type { TerminalSeenStore } from "./seen-store.js";
 import type { TerminalAgentStatus } from "./verbs.js";
@@ -307,8 +307,10 @@ export function createTerminalEventHub(options: {
   /** Child tab key → parent tab key from the agent registry, for children herdr-core has no parent for. */
   parents?: () => Promise<ReadonlyMap<string, string>>;
   nativeTopic?: NativeSidebarTopicReader;
+  nativeTopicCandidates?: () => readonly NativeSidebarTopicRef[];
 }): TerminalEventHub {
   const now = options.now ?? Date.now;
+  const nativeTopics = createNativeSidebarTopicCache({ read: options.nativeTopic, candidates: options.nativeTopicCandidates, now });
   const staleMs = options.staleMs ?? DEFAULT_STALE_MS;
   const subscribers = new Set<SubscriberState>();
   let facts: Map<string, TerminalTabFacts> | null = null;
@@ -418,7 +420,7 @@ export function createTerminalEventHub(options: {
     herdrWorkspaces = new Set([...listedHerdr, ...previousHerdr]);
     previousHerdr = new Set(listedHerdr);
     const includeSidebar = [...subscribers].some(subscriber => subscriber.includeSidebar);
-    const topics = await nativeSidebarTopics(workspaces, includeSidebar ? options.nativeTopic : undefined);
+    const topics = nativeTopics.lookup(workspaces, includeSidebar);
     const listed = factsFrom(workspaces, statuses, agentFacts, parents, includeSidebar, topics);
     const next = listed.facts;
     const events = facts ? diff(facts, next) : [];
@@ -507,7 +509,12 @@ export function createTerminalEventHub(options: {
       void tick();
       return {
         touch: () => { state.lastTouched = now(); },
-        close: () => { if (subscribers.delete(state) && subscribers.size === 0) stopTimers(); },
+        close: () => {
+          if (subscribers.delete(state) && subscribers.size === 0) {
+            nativeTopics.clear();
+            stopTimers();
+          }
+        },
         markSeen: (ref) => {
           const key = terminalRefKey(ref);
           if (!options.seen || !facts?.has(key) || (state.visible && !state.visible(ref))) return false;
@@ -546,6 +553,7 @@ export function createTerminalEventHub(options: {
     size: () => subscribers.size,
     shutdown() {
       stopped = true;
+      nativeTopics.clear();
       for (const subscriber of [...subscribers]) {
         deliver(subscriber, { type: "shutdown", seq: ++seq });
         evict(subscriber);

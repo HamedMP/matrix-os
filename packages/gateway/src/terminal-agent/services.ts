@@ -11,7 +11,7 @@ import { TerminalAgentVerbError } from "./verbs.js";
 import type { TerminalRef, TerminalTab } from "@matrix-os/contracts";
 import { createTerminalAgents, type TerminalAgents, type TerminalRunInput, type TerminalRunResult } from "./agents.js";
 import { createTerminalEventHub, type TerminalEventHub } from "./events.js";
-import type { NativeSidebarTopicReader } from "./sidebar-facts.js";
+import type { NativeSidebarTopicReader, NativeSidebarTopicRef } from "./sidebar-facts.js";
 import { createTerminalSeenStore } from "./seen-store.js";
 import { createTerminalInputActivity, type TerminalInputActivity } from "./input-activity.js";
 import { createTerminalAgentRegistry, MAX_TERMINAL_LABELS } from "./registry.js";
@@ -89,6 +89,7 @@ export function createTerminalAgentServices(options: {
   /** The terminal owner; the kernel acts as this owner and only when there is exactly one. */
   terminalOwnerIds: readonly string[];
   nativeTopic?: NativeSidebarTopicReader;
+  nativeTopicCandidates?: () => readonly NativeSidebarTopicRef[];
   projectAdmission: TerminalWorkspaceProjectAdmission;
   /** The owner's Herdr terminals (spec 2701): reachable by verbs, waits, events and attention, never by agents. */
   herdr?: HerdrTerminalSource;
@@ -163,7 +164,8 @@ export function createTerminalAgentServices(options: {
     parentsCache = { at: Date.now(), value };
     return value;
   };
-  const events = createTerminalEventHub({ runtime: pipelineRuntime, status, seen, parents, nativeTopic: options.nativeTopic });
+  const events = createTerminalEventHub({ runtime: pipelineRuntime, status, seen, parents,
+    nativeTopic: options.nativeTopic, nativeTopicCandidates: options.nativeTopicCandidates });
   const templates = createTerminalTemplates({ homePath });
   const agents = createTerminalAgents({
     runtime,
