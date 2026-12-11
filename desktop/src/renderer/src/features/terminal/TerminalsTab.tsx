@@ -25,6 +25,9 @@ import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { DesktopHerdrSessions } from "./DesktopHerdrSessions";
 import { herdrDesktopSessionFromRefKey } from "./herdr-desktop-session";
+import { StudioTerminalPane } from "../studio/StudioTerminalPane";
+import { StudioTerminalPanes } from "../studio/StudioTerminalPanes";
+import { closeStudioTab } from "../studio/studio-actions";
 import {
   parseTerminalAgentStatuses,
   terminalAgentCreateOptions,
@@ -93,10 +96,12 @@ export default function TerminalsTab({
   active = true,
   visible = active,
   visualScale = 1,
+  studioTabId,
 }: {
   active?: boolean;
   visible?: boolean;
   visualScale?: number;
+  studioTabId?: string;
 }) {
   const api = useConnection((s) => s.api);
   const runtimeSlot = useConnection((s) => s.runtimeSlot);
@@ -390,6 +395,43 @@ export default function TerminalsTab({
 
   const overviewSelected = selected === null;
   const headerSession = knownShells.find((shell) => shell.name === selected);
+  const overview = (
+    <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+      <div data-terminal-overview className="flex w-full max-w-md flex-col">
+        {loading && shells.length === 0 ? (
+          <div role="status" aria-label="Loading terminal sessions" className="flex flex-1 items-center justify-center gap-2 py-16" style={{ color: "var(--text-secondary)" }}>
+            <RefreshCw className="status-pulse" size={16} aria-hidden="true" />
+            <span className="text-sm">Loading terminal sessions…</span>
+          </div>
+        ) : error && shells.length === 0 ? (
+          <EmptyState
+            icon={<SquareTerminal size={26} />}
+            headline="Terminal sessions unavailable"
+            description={categoryMessage(error)}
+            action={(
+              <Button variant="subtle" aria-label="Retry terminal sessions" disabled={!api} onClick={() => api && void syncShellSessions(api)}>
+                <RefreshCw size={13} />
+                Retry
+              </Button>
+            )}
+          />
+        ) : shells.length === 0 ? <ShellListEmpty /> : null}
+      </div>
+    </div>
+  );
+  if (studioTabId) {
+    if (!headerSession) return overview;
+    const computer = { name: runtimeSlot === "primary" ? "Main computer" : runtimeSlot, kind: "matrix" as const, connection: api ? "connected" as const : "offline" as const };
+    const describe = (name: string) => {
+      const shell = knownShells.find((candidate) => candidate.name === name);
+      return { title: shell ? displayName(shell) : "Terminal", cwd: shell?.cwd, computer };
+    };
+    return (
+      <StudioTerminalPane sharedChrome title={displayName(headerSession)} computer={computer} describe={describe} onClose={() => closeStudioTab(studioTabId)}>
+        <StudioTerminalPanes tabId={studioTabId} sessionName={headerSession.name} active={active} visualScale={visualScale} followAppTheme />
+      </StudioTerminalPane>
+    );
+  }
 
   return (
     <TerminalSidebarLayout header={(controls) => (<>
@@ -447,37 +489,7 @@ export default function TerminalsTab({
           background="var(--bg-surface)"
           style={{ borderRadius: 8 }}
         >
-        <div className="flex min-h-0 flex-1 items-center justify-center p-6">
-          <div data-terminal-overview className="flex w-full max-w-md flex-col">
-              {loading && shells.length === 0 ? (
-                <div role="status" aria-label="Loading terminal sessions" className="flex flex-1 items-center justify-center gap-2 py-16" style={{ color: "var(--text-secondary)" }}>
-                  <RefreshCw className="status-pulse" size={16} aria-hidden="true" />
-                  <span className="text-sm">Loading terminal sessions…</span>
-                </div>
-              ) : error && shells.length === 0 ? (
-                <EmptyState
-                  icon={<SquareTerminal size={26} />}
-                  headline="Terminal sessions unavailable"
-                  description={categoryMessage(error)}
-                  action={
-                    <Button
-                      variant="subtle"
-                      aria-label="Retry terminal sessions"
-                      disabled={!api}
-                      onClick={() => api && void syncShellSessions(api)}
-                    >
-                      <RefreshCw size={13} />
-                      Retry
-                    </Button>
-                  }
-                />
-              ) : shells.length === 0 ? (
-                <ShellListEmpty />
-              ) : (
-                null
-              )}
-          </div>
-        </div>
+        {overview}
         </RetainedPane>
 
         {visibleSessionNames.map((sessionName) => {

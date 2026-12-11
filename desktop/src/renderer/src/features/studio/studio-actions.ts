@@ -6,7 +6,7 @@ import { closeApp, focusApp } from "../desktop-shell/app-switching";
 import { agentRowTerminalTarget, sidebarTerminalKey, tabSurfaceMeta, type SidebarRow } from "@matrix-os/ui/studio";
 import { openAgentTerminal } from "../agents/open-agent-terminal";
 import { localSessionName } from "../terminal-window/use-local-terminals";
-import { openLocalTerminalTab, openSingleTerminalTab } from "../terminal/open-single-terminal-tab";
+import { openExistingStudioTerminalTab, openLocalTerminalTab, openSingleTerminalTab } from "../terminal/open-single-terminal-tab";
 import { requestTerminalPaneClose, STUDIO_CLOSE_TERMINAL_PANE } from "./close-focused-terminal";
 
 const MAX_HIDDEN = 50;
@@ -231,7 +231,11 @@ export function openStudioRow(row: SidebarRow, currentComputerId: string): void 
   } else if (row.type === "session" && row.computerId !== currentComputerId && agentRowTerminalTarget(row)) {
     // WS-4/D63: another computer's agent opens on that computer (the Agents opener switches first), listed or not.
     const target = agentRowTerminalTarget(row)!;
-    void openAgentTerminal({ kind: "terminal", workspaceId: target.workspaceId, tabId: target.tabId }, target.runtimeSlot);
+    void openAgentTerminal({ kind: "terminal", workspaceId: target.workspaceId, tabId: target.tabId }, target.runtimeSlot, (sessionName) => {
+      openExistingStudioTerminalTab(sessionName, row.session.title);
+      const active = useTabs.getState().activeTabId;
+      if (active) activateStudioTab(active);
+    });
     return;
   } else if (row.type === "session" && row.computerId === currentComputerId) {
     open({ kind: "terminal", title: row.session.title, sessionName: row.session.id });

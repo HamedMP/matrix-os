@@ -110,6 +110,21 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const tab = (sessionName = ORIGIN, id = "tab-1") => ({ id, kind: "terminal", title: "main", sessionName }) as Tab;
 
 describe("Studio terminal panes", () => {
+  it("uses the Herdr tree for a restored aggregate Terminal tab only when Studio hosts it", async () => {
+    const restored: Tab = { id: "restored-terminals", kind: "terminals", title: "Terminal", closable: true };
+    const listed = { name: ORIGIN, workspaceId: WS, tabId: ORIGIN.split(":")[1]!, revision: 1, workspaceRevision: 1, cwd: "projects/current", subtitle: "Restored shell" };
+    useConnection.setState({ api: null });
+    useShellSessions.setState({ sessions: [listed] });
+    const studio = render(<InStudioPaneContext.Provider value><TabPane tab={restored} active /></InStudioPaneContext.Provider>);
+    await screen.findByTestId("terminal");
+    expect(studio.container.querySelector("[data-terminal-pane-layout]")).toBeInTheDocument();
+    expect(sessionsShown()).toEqual([ORIGIN]);
+    studio.unmount();
+    const classic = render(<TabPane tab={restored} active />);
+    await screen.findByTestId("terminal");
+    expect(classic.container.querySelector("[data-terminal-pane-layout]")).toBeNull();
+    expect(classic.container.querySelector("[data-terminal-detail]")).toBeInTheDocument();
+  });
   it.each([
     { selection: "local", machine: undefined, origin: "t1", split: "t2" },
     { selection: "ssh:fixture-box", machine: "fixture-box", origin: "fixture-box/t1", split: "fixture-box/t2" },
