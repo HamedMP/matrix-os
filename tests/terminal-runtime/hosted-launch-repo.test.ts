@@ -3,8 +3,13 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { setTimeout as sleep } from "node:timers/promises";
+import { TerminalRuntime } from "../../packages/terminal-runtime/src/runtime.js";
+import { TerminalRuntimeSocketClient } from "../../packages/terminal-runtime/src/socket-client.js";
+import { TerminalRuntimeSocketServer } from "../../packages/terminal-runtime/src/socket-server.js";
+import { TerminalWorkspaceStore } from "../../packages/terminal-runtime/src/workspace-store.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { createHostedLaunchRepoWriter, readHostedLaunchRepoFacts } from "../../packages/terminal-runtime/src/hosted-launch-repo-facts.js";
+import { createHostedLaunchRepoWriter, readHostedLaunchRepoFacts, type HostedLaunchRepoRecorder } from "../../packages/terminal-runtime/src/hosted-launch-repo-facts.js";
 import { readHostedLaunchRepo } from "../../packages/terminal-runtime/src/hosted-launch-repo.js";
 
 const exec = promisify(execFile);
@@ -106,4 +111,54 @@ describe("hosted terminal launch facts", () => {
     await expect(readHostedLaunchRepoFacts({ ...scope, runtimeSlot: "other", machineId: "fixture-other" })).resolves.toEqual(new Map());
     await expect(readHostedLaunchRepoFacts({ ...scope, ownerId: "other-owner" })).resolves.toEqual(new Map());
   });
+});
+
+
+it("acknowledges and attaches the exact running terminal while its advisory record is pending", async () => {
+  const homePath = await tempHome();
+  const started = Promise.withResolvers<Parameters<HostedLaunchRepoRecorder["record"]>[0]>();
+  const pending = Promise.withResolvers<void>();
+  const runtime = new TerminalRuntime({
+    store: new TerminalWorkspaceStore({ homePath }),
+    launchRepo: {
+      capture: async () => "github.com/owner/project",
+      async record(tab) { started.resolve(tab); await pending.promise; },
+    },
+    zellij: {
+      async ensureSession() {},
+      async createTab(_session, _input, options) {
+        await options?.observeLaunchCwd?.(homePath);
+        return { tabId: 1, paneId: "terminal_1" };
+      },
+      async subscribeWorkspace() { return { close: async () => undefined }; },
+      async openAttachment() {
+        return { write: async () => undefined, resize: async () => undefined, close: async () => undefined };
+      },
+    },
+  });
+  const socketPath = join(homePath, "runtime.sock");
+  const server = new TerminalRuntimeSocketServer({ socketPath, runtime });
+  await server.start();
+  try {
+    const client = new TerminalRuntimeSocketClient({ socketPath, timeoutMs: 3_000 });
+    const workspace = await client.ensureWorkspace();
+    const creating = client.createTab(workspace.id, { name: "worktree", cwd: "" });
+    const recording = await started.promise;
+    expect(recording).toHaveProperty("status", "running");
+    const ref = { workspaceId: workspace.id, tabId: recording.id };
+    const attached = Promise.withResolvers<boolean>();
+    const stream = client.attach({
+      ref, expectedIncarnation: recording.incarnation, viewerId: "launch-fact-test", mode: "hard",
+      size: { cols: 80, rows: 24 },
+      onFrame: frame => { if (frame.type === "attached") attached.resolve(true); },
+      onClose: () => undefined, onError: error => attached.reject(error),
+    });
+    try {
+      const [ack, ready] = await Promise.all([
+        Promise.race([creating, sleep(750, null, { ref: false })]),
+        Promise.race([attached.promise, sleep(750, false, { ref: false })]),
+      ]);
+      expect({ ack, ready }).toMatchObject({ ack: { id: ref.tabId, incarnation: recording.incarnation, status: "running" }, ready: true });
+    } finally { pending.resolve(); stream.close(); await creating; }
+  } finally { pending.resolve(); await server.close(); await runtime.shutdown(); }
 });
