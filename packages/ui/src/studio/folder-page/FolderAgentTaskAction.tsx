@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Bot } from "lucide-react";
 import { Button } from "../../Button.js";
 import type { FolderRegistration } from "./FolderShareButton.js";
@@ -19,16 +19,17 @@ export function FolderAgentTaskAction({ computerId, path, active, ready, runtime
   openTask(target: { runtimeSlot: string; folderPath: string; projectId: string }): boolean;
 }) {
   const pending = useRef<AbortController | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [loadingOperation, setLoadingOperation] = useState<AbortController | null>(null);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => () => pending.current?.abort(), [active, ready, runtimeSlot, computerId, path]);
+  // A folder-target reply can settle before passive effects run after the tab loses the foreground.
+  useLayoutEffect(() => () => pending.current?.abort(), [active, ready, runtimeSlot, computerId, path]);
   if (!runtimeSlot || !ready || !active || path === "") return null;
 
   const start = async () => {
     if (pending.current && !pending.current.signal.aborted) return;
     const operation = new AbortController();
     pending.current = operation;
-    setBusy(true);
+    setLoadingOperation(operation);
     setError(null);
     try {
       const result = await register(computerId, runtimeSlot, path, operation.signal);
@@ -46,12 +47,11 @@ export function FolderAgentTaskAction({ computerId, path, active, ready, runtime
         setError("Couldn’t open an agent task in this folder. Try again.");
       }
     } finally {
-      if (pending.current === operation) {
-        pending.current = null;
-        setBusy(false);
-      }
+      if (pending.current === operation) pending.current = null;
+      setLoadingOperation((current) => current === operation ? null : current);
     }
   };
+  const busy = loadingOperation !== null;
   return <>
     <Button tone="studio" variant="outline" size="sm" disabled={busy} aria-busy={busy || undefined} onClick={start}><Bot aria-hidden />Start an agent</Button>
     {error ? <p className="st-folder-empty-desc st-folder-start-error" role="alert">{error}</p> : null}

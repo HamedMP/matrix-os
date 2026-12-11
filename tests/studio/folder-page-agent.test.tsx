@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Figma 99.3: an empty folder's agent dialog opens only after exact registration on the same live runtime.
-import React from "react";
+import React, { startTransition, useLayoutEffect, useState } from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -69,5 +69,42 @@ describe("Start an agent in an empty folder", () => {
     expect(register.mock.calls[0]?.[3].aborted).toBe(true);
     await act(async () => { reply({ ok: true, path: folderPath, projectId }); });
     expect(openTask).not.toHaveBeenCalled();
+  });
+
+  it("discards a reply during the commit that sends the folder tab to the background", async () => {
+    let reply: (response: FolderRegistration) => void = () => undefined;
+    const register = vi.fn<Register>(() => new Promise<FolderRegistration>(resolve => { reply = resolve; }));
+    const openTask = vi.fn(() => true);
+    const onRegistered = vi.fn();
+    let background = () => {};
+    let finishCommit: () => void = () => {};
+    const committed = new Promise<void>(resolve => { finishCommit = resolve; });
+
+    function FolderTab() {
+      const [active, setActive] = useState(true);
+      useLayoutEffect(() => {
+        background = () => startTransition(() => setActive(false));
+        if (!active) {
+          reply({ ok: true, path: folderPath, projectId });
+          queueMicrotask(finishCommit);
+        }
+      }, [active]);
+      return <FolderAgentTaskAction computerId={computerId} path={folderPath} active={active} runtimeSlot="primary"
+        ready register={register} onRegistered={onRegistered} openTask={openTask} />;
+    }
+
+    render(<FolderTab />);
+    fireEvent.click(screen.getByRole("button", { name: "Start an agent" }));
+    // Let React commit the transition without act flushing passive cleanup ahead of the reply.
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+    try {
+      background();
+      await committed;
+      expect(openTask).not.toHaveBeenCalled();
+      expect(onRegistered).not.toHaveBeenCalled();
+      expect(register.mock.calls[0]?.[3].aborted).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

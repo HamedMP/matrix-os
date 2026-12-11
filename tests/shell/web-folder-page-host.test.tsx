@@ -5,6 +5,7 @@
 // Faults detected: the metadata read sent to the wrong route or path, git state not derived from the source-control
 // tab, another computer's folder read through this gateway, a malformed reply accepted, actions sent to the wrong place.
 import React from "react";
+import { renderToString } from "react-dom/server";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -86,6 +87,7 @@ describe("createWebFolderPageHost", () => {
     const host = createWebFolderPageHost({ thisComputerId: "computer:primary", thisComputerName: "Preview", open: vi.fn(), openNew: vi.fn() });
     const StartAgentAction = host.StartAgentAction!;
     const props = { computerId: "computer:primary", path: folderPath, active: true, onRegistered: vi.fn() };
+    expect(renderToString(<StartAgentAction {...props} />)).not.toContain("Start an agent");
     render(<StartAgentAction {...props} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Start an agent" }));

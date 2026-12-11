@@ -67,7 +67,7 @@ export async function registerWebShareFolder(
 }
 
 function webFolderAgentSlot(computerId: string, thisComputerId: string, gatewayUrl: string): string | null {
-  if (typeof window === "undefined" || computerId !== thisComputerId) return null;
+  if (computerId !== thisComputerId) return null;
   const slot = currentDocumentSlot();
   return slot === "primary" || gatewayUrl.endsWith(`/~runtime/${slot}`) ? slot : null;
 }
@@ -84,7 +84,8 @@ export async function registerWebAgentFolder(
 }
 
 function WebFolderAgentTask({ thisComputerId, ...props }: FolderAgentTaskActionProps & { thisComputerId: string }) {
-  const runtimeSlot = webFolderAgentSlot(props.computerId, thisComputerId, getGatewayUrl());
+  const browserOrigin = useBrowserOrigin();
+  const runtimeSlot = browserOrigin ? webFolderAgentSlot(props.computerId, thisComputerId, getGatewayUrl()) : null;
   const ready = useWebFolderAgentTaskReady(runtimeSlot);
   return <FolderAgentTaskAction {...props} runtimeSlot={runtimeSlot} ready={ready} openTask={openWebFolderAgentTask}
     register={(computerId, slot, path, signal) => registerWebAgentFolder(computerId, slot, path, signal, { thisComputerId })} />;
