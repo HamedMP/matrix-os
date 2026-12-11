@@ -643,6 +643,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                 </StudioSurfaceChrome>
               ) : tab.kind === "terminal" && tab.sessionName ? (
                 <StudioTerminalPane
+                  sharedChrome={!tab.sharedScopeId}
                   tabId={tab.id}
                   presence={presenceOf(tab.sessionName)}
                   onOpenFolder={terminalFolderAction(tab.sessionName)}

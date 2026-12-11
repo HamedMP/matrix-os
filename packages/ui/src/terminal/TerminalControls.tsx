@@ -40,8 +40,11 @@ export function TerminalControls({
   placement = "surface",
   layers,
   attachment,
+  showPrimaryPaneActions = true,
 }: {
   placement?: "surface" | "header";
+  /** The Herdr pane header already renders the split and zoom buttons. */
+  showPrimaryPaneActions?: boolean;
   layers?: { popover: number; dialog: number };
   attachment?: TerminalAttachmentAction;
   controls: TerminalControlsState;
@@ -98,7 +101,7 @@ export function TerminalControls({
             Pane controls <kbd>⌃ G</kbd>
           </span>
         )}
-        <div className="matrix-terminal-primary">
+        {showPrimaryPaneActions ? <div className="matrix-terminal-primary">
           {PRIMARY_ACTIONS.map(({ label, icon, action }) => (
             <button
               type="button"
@@ -112,7 +115,7 @@ export function TerminalControls({
               <TerminalControlIcon name={icon} />
             </button>
           ))}
-        </div>
+        </div> : null}
         <span className="matrix-terminal-divider" aria-hidden="true" />
         <Dialog.Root open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
           <Dialog.Trigger asChild>
