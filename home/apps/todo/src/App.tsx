@@ -17,6 +17,7 @@ import {
   Repeat,
   Trash2,
 } from "lucide-react";
+import todoIcon from "../../../system/icons/v3-todo.png";
 import "./styles.css";
 import {
   countByView,
@@ -27,13 +28,14 @@ import {
   sortTasks,
   type Recurrence,
   type Task,
+  type SmartView,
   type View,
 } from "./todo-model";
 
+import { TaskContext, taskSourceLabel } from "./TaskContext";
+
 const TASKS_TABLE = "tasks";
 const NOTES_SAVE_DELAY_MS = 500;
-
-type SmartViewId = "inbox" | "today" | "upcoming";
 
 const PRIORITY_LABELS = ["No flag", "Low", "Medium", "High"] as const;
 const RECUR_OPTIONS: { value: Recurrence | ""; label: string }[] = [
@@ -44,14 +46,14 @@ const RECUR_OPTIONS: { value: Recurrence | ""; label: string }[] = [
 ];
 
 interface SmartViewMeta {
-  id: SmartViewId;
+  id: SmartView;
   label: string;
   icon: typeof Inbox;
   empty: { title: string; body: string };
 }
 
-const SMART_VIEWS: SmartViewMeta[] = [
-  {
+const SMART_VIEWS: Record<SmartView, SmartViewMeta> = {
+  inbox: {
     id: "inbox",
     label: "Inbox",
     icon: Inbox,
@@ -60,7 +62,7 @@ const SMART_VIEWS: SmartViewMeta[] = [
       body: "Capture anything on your mind. Type a task above and press Enter.",
     },
   },
-  {
+  today: {
     id: "today",
     label: "Today",
     icon: CalendarDays,
@@ -69,7 +71,7 @@ const SMART_VIEWS: SmartViewMeta[] = [
       body: "Tasks scheduled for today or overdue show up here. Enjoy the calm.",
     },
   },
-  {
+  upcoming: {
     id: "upcoming",
     label: "Upcoming",
     icon: CalendarClock,
@@ -78,7 +80,15 @@ const SMART_VIEWS: SmartViewMeta[] = [
       body: "Give a task a future due date and it will land here.",
     },
   },
-];
+  done: {
+    id: "done",
+    label: "Done",
+    icon: Check,
+    empty: { title: "No completed tasks", body: "Tasks you complete will appear here." },
+  },
+};
+const STUDIO_VIEWS: readonly SmartView[] = ["today", "upcoming", "inbox", "done"];
+const CLASSIC_VIEWS: readonly SmartView[] = ["inbox", "today", "upcoming"];
 
 // --- DB helpers (guarded, typed try/catch by caller) -----------------------
 
@@ -151,6 +161,7 @@ function formatDue(iso: string | null, now: Date): { label: string; tone: "overd
 // --- component --------------------------------------------------------------
 
 export default function App() {
+  const studio = window.MatrixOS?.features?.studio_v2 === true;
   const [tasks, setTasks] = useState<Task[]>([]);
   const [view, setView] = useState<View>("inbox");
   const [draft, setDraft] = useState("");
@@ -161,6 +172,7 @@ export default function App() {
   const [now, setNow] = useState(() => new Date());
   const inFlightComplete = useRef<Set<string>>(new Set());
   const listRef = useRef<HTMLDivElement>(null);
+  const captureRef = useRef<HTMLInputElement>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -206,7 +218,7 @@ export default function App() {
   }, [selectedId, tasks]);
 
   const activeSmart: SmartViewMeta | null =
-    typeof view === "string" ? SMART_VIEWS.find((v) => v.id === view) ?? null : null;
+    typeof view === "string" ? SMART_VIEWS[view] : null;
   const headerTitle = typeof view === "string" ? activeSmart?.label ?? "Tasks" : view.project;
 
   // --- mutations ------------------------------------------------------------
@@ -227,6 +239,7 @@ export default function App() {
       created_at: new Date().toISOString(),
     };
     setTasks((cur) => [optimistic, ...cur]);
+    if (view === "done") setView("inbox");
     setDraft("");
     const db = getDb();
     if (!db) return;
@@ -273,7 +286,7 @@ export default function App() {
 
   const completeTask = useCallback(
     async (task: Task) => {
-      if (inFlightComplete.current.has(task.id)) return;
+      if (task.status === "done" || inFlightComplete.current.has(task.id)) return;
       if (task.recur && !task.due) {
         setError("Add a due date before completing a repeating task.");
         setSelectedId(task.id);
@@ -369,7 +382,7 @@ export default function App() {
 
   const onListKeyDown = useCallback(
     (e: KeyboardEvent<HTMLDivElement>) => {
-      if (editingId) return;
+      if (editingId || e.target !== e.currentTarget) return;
       if (visible.length === 0) return;
       const idx = visible.findIndex((t) => t.id === selectedId);
       if (e.key === "ArrowDown") {
@@ -408,19 +421,32 @@ export default function App() {
   );
 
   const isProjectView = typeof view === "object";
+  const inspector = selectedId && (
+    <Inspector
+      key={selectedTask?.id}
+      task={selectedTask}
+      studio={studio}
+      onClose={() => setSelectedId(null)}
+      onPatch={patchSelectedTask}
+    />
+  );
+  const brand = <span className="brand-mark" aria-hidden="true"><Check size={16} strokeWidth={3} /></span>;
 
   return (
-    <div className="todo-app">
+    <div className={`todo-app${studio ? " todo-app--studio" : ""}${studio && selectedTask ? " todo-app--studio-details" : ""}`}>
+      {studio && <header className="todo-toolbar">
+        <div className="brand"><img src={todoIcon} width={22} height={22} alt="" /><h1>Todo</h1></div>
+        <button type="button" className="todo-new-task" onClick={() => {
+          if (view === "done") setView("inbox");
+          captureRef.current?.focus();
+        }}>New task</button>
+      </header>}
       <aside className="sidebar" aria-label="Views">
-        <div className="brand">
-          <span className="brand-mark" aria-hidden="true">
-            <Check size={16} strokeWidth={3} />
-          </span>
-          <span>Tasks</span>
-        </div>
+        {!studio && <div className="brand">{brand}<span>Tasks</span></div>}
 
         <nav className="nav-group" aria-label="Smart lists">
-          {SMART_VIEWS.map((v) => {
+          {(studio ? STUDIO_VIEWS : CLASSIC_VIEWS).map((id) => {
+            const v = SMART_VIEWS[id];
             const ViewIcon = v.icon;
             const active = view === v.id;
             const count = counts[v.id];
@@ -471,7 +497,7 @@ export default function App() {
 
       <main className="content">
         <header className="content-head">
-          <h1>{headerTitle}</h1>
+          {studio ? <h2>{headerTitle}</h2> : <h1>{headerTitle}</h1>}
           <p className="content-sub">
             {visible.length} {visible.length === 1 ? "task" : "tasks"}
           </p>
@@ -480,6 +506,7 @@ export default function App() {
         <div className="capture">
           <Plus size={18} className="capture-icon" aria-hidden="true" />
           <input
+            ref={captureRef}
             className="capture-input"
             placeholder={
               isProjectView ? `Add a task to ${headerTitle}` : "Add a task, press Enter"
@@ -512,14 +539,15 @@ export default function App() {
               const due = formatDue(task.due, now);
               const selected = task.id === selectedId;
               const editing = task.id === editingId;
+              const source = studio ? taskSourceLabel(task.source_kind) : null;
               return (
                 <div
                   key={task.id}
                   role="listitem"
-                  className={selected ? "task-row task-row--selected" : "task-row"}
+                  className={`task-row${selected ? " task-row--selected" : ""}${task.status === "done" ? " task-row--done" : ""}`}
                   onClick={() => setSelectedId(task.id)}
                 >
-                  <button
+                  {task.status === "done" ? <span className="check check--complete" role="img" aria-label="Completed"><Check size={14} strokeWidth={3} /></span> : <button
                     type="button"
                     className={`check check--p${task.priority}`}
                     aria-label={`Complete ${task.title}`}
@@ -530,7 +558,7 @@ export default function App() {
                     }}
                   >
                     <Check size={14} strokeWidth={3} className="check-mark" />
-                  </button>
+                  </button>}
 
                   <div className="task-main">
                     {editing ? (
@@ -558,6 +586,7 @@ export default function App() {
                         onClick={(e) => {
                           e.stopPropagation();
                           setSelectedId(task.id);
+                          if (studio && !selected) return;
                           setEditingId(task.id);
                           setEditTitle(task.title);
                         }}
@@ -582,6 +611,7 @@ export default function App() {
                     )}
                   </div>
 
+                  {source && <span className="task-source">{source}</span>}
                   <button
                     type="button"
                     className={task.priority > 0 ? `flag flag--p${task.priority}` : "flag"}
@@ -612,15 +642,9 @@ export default function App() {
           )}
         </div>
 
-        {selectedId && (
-          <Inspector
-            key={selectedTask?.id}
-            task={selectedTask}
-            onClose={() => setSelectedId(null)}
-            onPatch={patchSelectedTask}
-          />
-        )}
+        {!studio && inspector}
       </main>
+      {studio && inspector}
     </div>
   );
 }
@@ -644,10 +668,12 @@ function EmptyState({ view, smart }: { view: View; smart: SmartViewMeta | null }
 
 function Inspector({
   task,
+  studio,
   onClose,
   onPatch,
 }: {
   task: Task | null;
+  studio: boolean;
   onClose: () => void;
   onPatch: (patch: Partial<Task>) => void;
 }) {
@@ -702,10 +728,11 @@ function Inspector({
   }, [onPatch, projectDraft, task?.id, task?.project]);
 
   if (!task) return null;
+  const Panel = studio ? "aside" : "div";
   return (
-    <div className="inspector" role="dialog" aria-label={`Details for ${task.title}`}>
+    <Panel className="inspector" role={studio ? "complementary" : "dialog"} aria-label={`Details for ${task.title}`}>
       <div className="inspector-head">
-        <strong>Details</strong>
+        <strong>{studio ? task.title : "Details"}</strong>
         <button
           type="button"
           className="inspector-close"
@@ -716,6 +743,7 @@ function Inspector({
         </button>
       </div>
 
+      {studio && <TaskContext task={task} />}
       <label className="field">
         <span>Notes</span>
         <textarea
@@ -762,6 +790,6 @@ function Inspector({
         </select>
         {!task.due && <span className="field-hint">Add a due date to repeat this task.</span>}
       </label>
-    </div>
+    </Panel>
   );
 }

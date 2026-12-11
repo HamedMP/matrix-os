@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,7 +14,7 @@ function isoDaysFromNow(days: number): string {
   return d.toISOString();
 }
 
-function installMatrixDb(rows: DbRow[] = []) {
+function installMatrixDb(rows: DbRow[] = [], studio = false) {
   const store = [...rows];
   const db = {
     find: vi.fn(async () => [...store]),
@@ -38,7 +39,7 @@ function installMatrixDb(rows: DbRow[] = []) {
   };
   Object.defineProperty(window, "MatrixOS", {
     configurable: true,
-    value: { db },
+    value: { db, features: { studio_v2: studio } },
   });
   return db;
 }
@@ -68,6 +69,34 @@ describe("Todo app", () => {
     render(<App />);
     expect(await screen.findByText("Write the spec")).toBeTruthy();
     expect(screen.getByText("Review PR")).toBeTruthy();
+  });
+
+  it("shows saved Brain capture and linked note context in Studio", async () => {
+    installMatrixDb([
+      { id: "passport", title: "Renew passport", status: "open", source_kind: "brain_capture", source_ref: "capture-id",
+        linked_note_path: "Projects/Trip to Lisbon.md", notes: "- [x] Book an appointment\n- [ ] Get one photo" },
+    ], true);
+    render(<App />);
+    const title = await screen.findByText("Renew passport");
+    expect(within(title.closest("[role='listitem']") as HTMLElement).getByText("Brain capture")).toBeTruthy();
+    fireEvent.click(title.closest("[role='listitem']")!);
+    const details = screen.getByRole("complementary", { name: "Details for Renew passport" });
+    expect(within(details).getByText("Trip to Lisbon")).toBeTruthy();
+    expect(within(details).getByRole("list", { name: "Steps" })).toHaveTextContent("Book an appointment");
+    expect(within(details).getByRole("list", { name: "Steps" })).toHaveTextContent("Get one photo");
+  });
+
+  it("shows completed Studio tasks without a control that can complete them again", async () => {
+    const db = installMatrixDb([{ id: "done", title: "Pay the water bill", status: "done", due: isoDaysFromNow(0) }], true);
+    render(<App />);
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: /^Done/ })); });
+    expect(await screen.findByRole("button", { name: "Pay the water bill", exact: true })).toBeTruthy();
+    const list = screen.getByRole("list");
+    expect(within(list).queryByRole("button", { name: "Complete Pay the water bill" })).toBeNull();
+    fireEvent.keyDown(list, { key: "Home" });
+    fireEvent.keyDown(list, { key: "ArrowDown" });
+    fireEvent.keyDown(list, { key: "Enter" });
+    expect(db.update).not.toHaveBeenCalled();
   });
 
   it("loads tasks without a silent result ceiling", async () => {

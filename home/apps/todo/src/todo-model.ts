@@ -13,9 +13,11 @@ export interface Task {
   status: TaskStatus;
   recur: Recurrence | null;
   created_at: string;
+  source_kind?: string;
+  linked_note_path?: string;
 }
 
-export type SmartView = "inbox" | "today" | "upcoming";
+export type SmartView = "inbox" | "today" | "upcoming" | "done";
 export type ProjectView = { kind: "project"; project: string };
 export type View = SmartView | ProjectView;
 
@@ -51,6 +53,8 @@ export function normalizeTask(row: unknown): Task | null {
   if (title.length === 0) return null;
   const recurRaw = toStringOrNull(data.recur);
   const recur = recurRaw && RECURRENCES.has(recurRaw) ? (recurRaw as Recurrence) : null;
+  const sourceKind = toStringOrNull(data.source_kind);
+  const linkedNote = toStringOrNull(data.linked_note_path);
   const status: TaskStatus =
     data.status === "done" || data.done === true ? "done" : "open";
   return {
@@ -63,6 +67,8 @@ export function normalizeTask(row: unknown): Task | null {
     status,
     recur,
     created_at: typeof data.created_at === "string" ? data.created_at : new Date().toISOString(),
+    ...(sourceKind ? { source_kind: sourceKind } : {}),
+    ...(linkedNote ? { linked_note_path: linkedNote } : {}),
   };
 }
 
@@ -118,6 +124,8 @@ export function filterTasks(tasks: Task[], view: View, now: Date): Task[] {
       return tasks.filter((t) => isToday(t, now));
     case "upcoming":
       return tasks.filter((t) => isUpcoming(t, now));
+    case "done":
+      return tasks.filter((t) => t.status === "done");
     default:
       return tasks.filter(isOpen);
   }
@@ -127,6 +135,7 @@ export interface ViewCounts {
   inbox: number;
   today: number;
   upcoming: number;
+  done: number;
 }
 
 export function countByView(tasks: Task[], now: Date): ViewCounts {
@@ -134,6 +143,7 @@ export function countByView(tasks: Task[], now: Date): ViewCounts {
     inbox: tasks.filter(isInbox).length,
     today: tasks.filter((t) => isToday(t, now)).length,
     upcoming: tasks.filter((t) => isUpcoming(t, now)).length,
+    done: tasks.filter((t) => t.status === "done").length,
   };
 }
 
