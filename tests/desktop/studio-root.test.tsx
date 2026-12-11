@@ -1251,6 +1251,22 @@ describe("Electron Studio root", () => {
       });
       expect(screen.queryByText("Hosted workspace")).toBeNull();
       mark(/^current/, "shell");
+
+      const legacy = reduceTerminalEvents(EMPTY_TERMINAL_EVENTS_STATE, { type: "snapshot", seq: 4, tabs: [{
+        ref, name: "Old gateway prompt", cwd: session.cwd, state: "live", agentStatus: "blocked", statusMessage: "Old activity",
+      }] });
+      act(() => useTerminalAgentEvents.setState({ ...legacy, runtimeSlot: "primary" }));
+      expect(mark(/^current/, "shell")).not.toHaveAccessibleName(/Needs you/);
+      act(() => useTerminalAgentEvents.setState({ ...legacy, runtimeSlot: "owned-7" }));
+      expect(mark(/^current/, "shell")).toHaveAccessibleName(/Needs you/);
+      expect(within(screen.getByRole("tab", { name: /^current/ })).getByLabelText("Needs you")).toBeInTheDocument();
+      expect(screen.queryByText("Old gateway prompt")).toBeNull();
+      expect(screen.queryByText("Old activity")).toBeNull();
+
+      act(() => useTerminalAgentEvents.setState(reduceTerminalEvents(legacy, {
+        type: "event", seq: 5, event: { kind: "sidebar", ref, facts: null },
+      })));
+      expect(mark(/^current/, "shell")).not.toHaveAccessibleName(/Needs you/);
     } finally {
       view.unmount();
       useTerminalAgentEvents.setState(previousEvents);
