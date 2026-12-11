@@ -8,6 +8,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { waitingChats } from "../studio/fixtures/waiting-chats";
+import legacySpacesExport from "../studio/fixtures/legacy-spaces-export.json";
 
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(async () => ({ value: null })), onEvent: vi.fn(() => () => {}) }));
 // The Inbox and scope page context values each render of the Inbox tab saw (WS-3 react-doctor: stable host objects).
@@ -1620,7 +1621,7 @@ describe("Electron Studio root", () => {
     } finally { view.unmount(); useConnection.setState(previous); useShellSessions.setState(previousSessions); useTerminalAgentEvents.setState(previousEvents); }
   });
 
-  it("imports previous This Mac Space metadata only after confirming the bound Electron account", async () => {
+  it("imports a Studio Next export into an empty Electron profile after confirming the current account", async () => {
     const { LEGACY_STUDIO_SPACES_STORAGE_KEY } = await import("@matrix-os/ui/studio");
     const { useConnection } = await import("@desktop/renderer/src/stores/connection");
     const previous = useConnection.getState();
@@ -1630,11 +1631,9 @@ describe("Electron Studio root", () => {
     const oldWorkspace = localStorage.getItem(workspaceKey);
     const name = "Previous release queue";
     const deviceId = "a292d9bf-0963-4803-9520-c1946df6ec64";
-    const document = JSON.stringify({ version: 1, spaces: [{ id: legacyId, computer: "this-mac", name, color: "blue" }],
-      members: { "this-mac|local:t7": legacyId } });
-    const workspace = JSON.stringify({ tabs: [{ kind: "studio-scope", params: { scope: "space", scopeId: legacyId, pinned: true } }] });
-    localStorage.setItem(LEGACY_STUDIO_SPACES_STORAGE_KEY, document);
-    localStorage.setItem(workspaceKey, workspace);
+    const contents = JSON.stringify(legacySpacesExport);
+    localStorage.removeItem(LEGACY_STUDIO_SPACES_STORAGE_KEY);
+    localStorage.removeItem(workspaceKey);
     vi.mocked(invoke).mockImplementation(async (method) => {
       if (method === "studio:device-id") return { deviceId } as never;
       if (method === "local-terminal:watch") return { status: "ready", terminals: [{ id: "t7", title: "A newer local shell",
@@ -1661,17 +1660,40 @@ describe("Electron Studio root", () => {
     const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     try {
       expect(await screen.findByRole("treeitem", { name: /^A newer local shell/ })).toBeVisible();
-      const opener = await screen.findByRole("button", { name: "Import previous Spaces" });
-      fireEvent.click(opener);
-      expect(post.mock.calls.filter(([path]) => path === importPath)).toEqual([]);
+      const chooseExport = async (file: File) => {
+        const opener = await screen.findByRole("button", { name: "Import previous Spaces" });
+        fireEvent.click(opener);
+        fireEvent.change(screen.getByLabelText("Studio Next Spaces export"), { target: { files: [file] } });
+      };
+      const writes = () => post.mock.calls.filter(([path]) => path === importPath);
+      await chooseExport(new File(["{}"], "invalid.json", { type: "application/json" }));
+      expect(await screen.findByText("Choose a valid Studio Next Spaces export.")).toBeVisible();
+      expect(writes()).toEqual([]);
+      const oversized = new File([" ".repeat(1024 * 1024 + 1)], "oversized.json", { type: "application/json" });
+      const oversizedRead = vi.spyOn(oversized, "text");
+      await chooseExport(oversized);
+      expect(await screen.findByText("Choose a valid Studio Next Spaces export.")).toBeVisible();
+      expect(oversizedRead).not.toHaveBeenCalled();
+      const file = new File([contents], "studio-next-spaces.json", { type: "application/json" });
+      const delayed = new File([contents], "delayed.json", { type: "application/json" });
+      const read = Promise.withResolvers<string>();
+      vi.spyOn(delayed, "text").mockReturnValue(read.promise);
+      await chooseExport(delayed);
+      await act(async () => useConnection.setState({ status: "signed-out", userId: null }));
+      await act(async () => { read.resolve(contents); });
+      await act(async () => useConnection.setState({ status: "signed-in", userId: "owner" }));
+      expect(screen.queryByRole("button", { name: "Import to this account" })).toBeNull();
+      await chooseExport(file);
+      await screen.findByRole("button", { name: "Import to this account" });
+      expect(writes()).toEqual([]);
       fireEvent.click(screen.getByRole("button", { name: "Import to this account" }));
       expect(await screen.findByText("1 saved item could not be matched. You can retry.")).toBeVisible();
       expect(post.mock.calls.filter(([path]) => path === importPath)).toEqual([[importPath, {
         source, name, color: "blue", placement, pinned: true, items: [],
       }, expect.objectContaining({ signal: expect.any(AbortSignal) })]]);
       expect(forSession).toHaveBeenCalledWith(auth);
-      expect(localStorage.getItem(LEGACY_STUDIO_SPACES_STORAGE_KEY)).toBe(document);
-      expect(localStorage.getItem(workspaceKey)).toBe(workspace);
+      expect(localStorage.getItem(LEGACY_STUDIO_SPACES_STORAGE_KEY)).toBeNull();
+      expect(localStorage.getItem(workspaceKey)).toBeNull();
     } finally {
       view.unmount();
       useConnection.setState(previous);

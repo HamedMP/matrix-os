@@ -873,7 +873,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onSelect={setSelection}
             signedIn={status === "signed-in"}
             notice={status === "signed-in" && deviceId ? <StudioLegacySpacesImport controller={spacesController}
-              authorityKey={spacesAuthorityKey} deviceId={deviceId} sources={sidebarSources} items={spaceItems} /> : null}
+              authorityKey={spacesAuthorityKey} deviceId={deviceId} sources={sidebarSources} items={spaceItems} documentSource="export" /> : null}
             search={search}
             onSearch={setSearch}
             split={layout.paneSplit}

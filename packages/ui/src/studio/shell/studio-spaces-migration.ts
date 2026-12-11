@@ -12,6 +12,7 @@ import type { SidebarSources } from "../model/sidebar-model.js";
 export const LEGACY_STUDIO_SPACES_STORAGE_KEY = "studio-next:sidebar.spaces.v1";
 const LEGACY_WORKSPACE_STORAGE_KEY = "studio-next:workspace.v1";
 const MAX_SAVED_LENGTH = 256 * 1024;
+const MAX_EXPORT_BYTES = 1024 * 1024;
 const LegacyId = z.string().regex(/^us_[A-Za-z0-9]{1,40}$/);
 const OldColor = z.enum(STUDIO_LEGACY_SPACE_COLORS);
 const OldName = z.string().trim().min(1).max(60);
@@ -22,6 +23,10 @@ const Document = z.object({
 });
 const OldKey = /^[\w|:.-]{1,200}$/;
 const LegacyWorkspace = z.object({ tabs: z.array(z.unknown()).max(400) });
+const LegacyExport = z.strictObject({
+  format: z.literal("matrix-studio-next-spaces"), version: z.literal(1), spaces: Document, workspace: LegacyWorkspace,
+});
+type PreviousSpaces = Pick<StudioLegacyMigrationInput, "raw" | "pinnedIds">;
 const PinnedSpaceTab = z.object({
   kind: z.literal("studio-scope"),
   params: z.object({ scope: z.literal("space"), scopeId: z.string().regex(OldKey), pinned: z.literal(true) }),
@@ -56,7 +61,7 @@ export interface StudioLegacyMigrationInput {
   herdr: readonly { key: string; binding: StudioSpaceMapHerdrInput }[];
 }
 
-export function readLegacyStudioSpaces(storage: Pick<Storage, "getItem">): Pick<StudioLegacyMigrationInput, "raw" | "pinnedIds"> | null {
+export function readLegacyStudioSpaces(storage: Pick<Storage, "getItem">): PreviousSpaces | null {
   function read(key: string): unknown {
     try {
       const value = storage.getItem(key);
@@ -69,11 +74,27 @@ export function readLegacyStudioSpaces(storage: Pick<Storage, "getItem">): Pick<
   const parsed = Document.safeParse(read(LEGACY_STUDIO_SPACES_STORAGE_KEY));
   if (!parsed.success) return null;
   const workspace = LegacyWorkspace.safeParse(read(LEGACY_WORKSPACE_STORAGE_KEY));
-  const pinnedIds = workspace.success ? workspace.data.tabs.flatMap((tab) => {
+  return previousSpaces(parsed.data, workspace.data?.tabs ?? []);
+}
+
+/** Read only the explicitly selected, bounded export. The current profile is never seeded. */
+export async function readLegacyStudioSpacesExport(file: File): Promise<PreviousSpaces | null> {
+  if (file.size === 0 || file.size > MAX_EXPORT_BYTES) return null;
+  try {
+    const parsed = LegacyExport.safeParse(JSON.parse(await file.text()));
+    if (!parsed.success) return null;
+    return previousSpaces(parsed.data.spaces, parsed.data.workspace.tabs);
+  } catch (error: unknown) {
+    console.warn("[studio-spaces] export unavailable", error instanceof Error ? error.name : "UnknownError");
+    return null;
+  }
+}
+
+function previousSpaces(raw: z.infer<typeof Document>, tabs: readonly unknown[]): PreviousSpaces | null {
+  const pinnedIds = tabs.flatMap((tab) => {
     const pinned = PinnedSpaceTab.safeParse(tab);
     return pinned.success ? [pinned.data.params.scopeId] : [];
-  }) : [];
-  const raw = parsed.data;
+  });
   if (!raw.spaces.length && !entries(raw.names, 1).length && !entries(raw.colors, 1).length && !pinnedIds.length) return null;
   return { raw, pinnedIds };
 }
