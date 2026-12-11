@@ -17,20 +17,31 @@ export interface ActiveSpaceChip {
   icon?: string;
 }
 
+export interface TerminalTabBarShortcutHints {
+  allSpaces?: string;
+  clearSpace?: string;
+  overview?: string;
+  newTerminal?: string;
+}
+
+function shortcutTitle(label: string, keys?: string): string {
+  return keys ? `${label} (${keys})` : label;
+}
+
 /** How the chip reads: All, a machine (a space itself), or a project on a machine. */
-function chipText(space: ActiveSpaceChip | null) {
-  if (!space) return { label: "All", aria: "All spaces", title: "All spaces (Ctrl+1…9 picks one)", badge: "∗" };
+function chipText(space: ActiveSpaceChip | null, shortcutHints?: TerminalTabBarShortcutHints) {
+  if (!space) return { label: "All", aria: "All spaces", title: shortcutTitle("All spaces", shortcutHints?.allSpaces), badge: "∗" };
   const named = space.label === space.machine ? space.label : `${space.label} · ${space.machine}`;
   return {
     label: space.label,
     aria: space.label === space.machine ? `Space ${space.label}` : `Space ${space.label} on ${space.machine}`,
-    title: `${named} (Ctrl+0 shows all)`,
+    title: shortcutTitle(named, shortcutHints?.clearSpace),
     badge: space.icon ?? (space.label.trim()[0] ?? "?").toUpperCase(),
   };
 }
 
-export function SpaceChip({ space }: { space: ActiveSpaceChip | null }) {
-  const text = chipText(space);
+export function SpaceChip({ space, shortcutHints }: { space: ActiveSpaceChip | null; shortcutHints?: TerminalTabBarShortcutHints }) {
+  const text = chipText(space, shortcutHints);
   const frame = space
     ? { borderColor: space.color, background: `color-mix(in srgb, ${space.color} 14%, transparent)` }
     : { borderColor: "var(--border-default)" };
@@ -61,15 +72,17 @@ export interface TerminalTabBarProps {
   onSelect(key: string): void;
   onClose(id: string): void;
   onNew?(): void;
+  shortcutHints?: TerminalTabBarShortcutHints;
   ControlButton?: TerminalLayoutButton;
 }
 
-export function TerminalTabBar({ space, overview, tabs, selectedKey, row, icon, onSelect, onClose, onNew, ControlButton = Button }: TerminalTabBarProps) {
+export function TerminalTabBar({ space, overview, tabs, selectedKey, row, icon, onSelect, onClose, onNew, shortcutHints, ControlButton = Button }: TerminalTabBarProps) {
   return (
     <div className="flex h-9 shrink-0 items-end gap-1 overflow-x-auto border-b px-1.5 pt-1.5"
       style={{ borderColor: "var(--border-subtle)", background: "var(--bg-sunken)" }}>
-      <SpaceChip space={space} />
-      {overview ? <ControlButton variant="ghost" aria-pressed={overview.open} aria-label="Overview" title="Overview of every terminal here (⌘⇧O)" onClick={overview.onToggle}
+      <SpaceChip space={space} shortcutHints={shortcutHints} />
+      {overview ? <ControlButton variant="ghost" aria-pressed={overview.open} aria-label="Overview"
+        title={shortcutTitle("Overview of every terminal here", shortcutHints?.overview)} onClick={overview.onToggle}
         className={`mb-1 shrink-0 ${COMPACT_ICON_BUTTON_CLASS}`}
         style={{ ...COMPACT_ICON_BUTTON, ...(overview.open ? { background: "var(--bg-surface)", color: "var(--text-primary)" } : {}) }}>
         <LayoutGrid size={13} aria-hidden="true" />
@@ -103,7 +116,7 @@ export function TerminalTabBar({ space, overview, tabs, selectedKey, row, icon, 
           );
         })}
       </div>
-      {onNew ? <ControlButton variant="ghost" aria-label="New terminal tab" title="New terminal (⌘N)" onClick={onNew}
+      {onNew ? <ControlButton variant="ghost" aria-label="New terminal tab" title={shortcutTitle("New terminal", shortcutHints?.newTerminal)} onClick={onNew}
         className={`mb-1 shrink-0 ${COMPACT_ICON_BUTTON_CLASS}`} style={COMPACT_ICON_BUTTON}>
         <Plus size={13} aria-hidden="true" />
       </ControlButton> : null}
