@@ -27,3 +27,4 @@ export { sidebarAgentKey, sidebarPaneKey, sidebarHerdrKey, type SidebarHerdrDisc
 export * from "./sidebar-sources.js";
 export * from "./sidebar-pr-facts.js";
 export { terminalDisplayLabel, terminalDisplayName, type TerminalDisplayNameFacts } from "./terminal-display-name.js";
+export * from "./sidebar-v1-placement.js";
