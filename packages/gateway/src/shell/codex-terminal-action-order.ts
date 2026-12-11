@@ -14,7 +14,14 @@ const READ_LEDGER = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONB
 
 type HookEvent = "PreToolUse" | "PostToolUse" | "PermissionRequest" | "Stop";
 type Completion = [key: string, expiresAt: number];
-type Ledger = { scope: string; updatedAt: number; entries: Completion[]; overflowUntil?: number; active?: { tool: string; turn: string } };
+type Ledger = {
+  scope: string;
+  updatedAt: number;
+  entries: Completion[];
+  overflowUntil?: number;
+  active?: { tool: string; turn: string };
+  pendingApproval?: { turn: string; fingerprint?: string };
+};
 
 function digest(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -43,10 +50,13 @@ async function readLedger(path: string): Promise<Ledger | undefined> {
     const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
     if (bytesRead > MAX_LEDGER_BYTES) throw new Error("Invalid Codex status ledger");
     const raw = JSON.parse(bytes.toString("utf8", 0, bytesRead)) as Ledger;
+    const pending = raw.pendingApproval;
     if (!HASH.test(raw.scope) || !Number.isSafeInteger(raw.updatedAt) || !Array.isArray(raw.entries) || raw.entries.length > MAX_COMPLETIONS ||
       raw.entries.some(entry => !Array.isArray(entry) || !HASH.test(entry[0]) || !Number.isSafeInteger(entry[1])) ||
       (raw.overflowUntil !== undefined && !Number.isSafeInteger(raw.overflowUntil)) ||
-      (raw.active && (!HASH.test(raw.active.tool) || !HASH.test(raw.active.turn)))) throw new Error("Invalid Codex status ledger");
+      (raw.active && (!HASH.test(raw.active.tool) || !HASH.test(raw.active.turn))) ||
+      (pending !== undefined && (!pending || !HASH.test(pending.turn) ||
+        (pending.fingerprint !== undefined && !HASH.test(pending.fingerprint))))) throw new Error("Invalid Codex status ledger");
     return raw;
   } finally { await file.close(); }
 }
@@ -96,24 +106,28 @@ export async function writeOrderedCodexAction(event: HookEvent, payload: Record<
     const ledger: Ledger = previous?.scope === scope ? previous : { scope, updatedAt: now, entries: [] };
     ledger.updatedAt = now;
     ledger.entries = ledger.entries.filter(([, expiresAt]) => expiresAt > now);
+    let publish = true;
     if (event === "PreToolUse") {
-      if ((ledger.overflowUntil ?? 0) > now || ledger.entries.some(([key]) => key === tool || key === turn || key === approval)) return;
+      if (ledger.pendingApproval || (ledger.overflowUntil ?? 0) > now ||
+        ledger.entries.some(([key]) => key === tool || key === turn || key === approval)) return;
       ledger.active = { tool, turn };
+    } else if (event === "PermissionRequest") {
+      ledger.pendingApproval = { turn, ...(approval ? { fingerprint: approval } : {}) };
     } else {
-      const key = event === "PermissionRequest" ? approval : event === "Stop" ? turn : tool;
-      if (key) {
-        ledger.entries = ledger.entries.filter(([known]) => known !== key && (event !== "PostToolUse" || known !== approval));
-        if (ledger.entries.length >= MAX_COMPLETIONS) ledger.overflowUntil = now + RECENT_MS;
-        else ledger.entries.push([key, now + RECENT_MS]);
-      }
+      const key = event === "Stop" ? turn : tool;
+      ledger.entries = ledger.entries.filter(([known]) => known !== key && (event !== "PostToolUse" || known !== approval));
+      if (ledger.entries.length >= MAX_COMPLETIONS) ledger.overflowUntil = now + RECENT_MS;
+      else ledger.entries.push([key, now + RECENT_MS]);
+
       const active = ledger.active;
-      if (active && (event === "PostToolUse" ? active.tool !== tool : active.turn !== turn)) {
-        await saveLedger(path, ledger);
-        return;
-      }
-      delete ledger.active;
+      const pending = ledger.pendingApproval;
+      const endsActive = active && (event === "Stop" ? active.turn === turn : active.tool === tool);
+      const endsApproval = pending?.turn === turn && (event === "Stop" || (approval !== undefined && pending.fingerprint === approval));
+      publish = pending ? endsApproval : !active || !!endsActive;
+      if (endsApproval) delete ledger.pendingApproval;
+      if (endsActive || endsApproval) delete ledger.active;
     }
     await saveLedger(path, ledger);
-    await tty.write(sequence);
+    if (publish) await tty.write(sequence);
   });
 }

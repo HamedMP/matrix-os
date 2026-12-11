@@ -80,4 +80,40 @@ describe.runIf(process.platform === "linux")("Codex asynchronous action ordering
       expect(await fixture.ledgerContents()).not.toMatch(/private-command|private-patch/);
     });
   });
+
+  it("keeps the blocked report when an unrelated working tool finishes", async () => {
+    await withWriter(async fixture => {
+      await fixture.write("PreToolUse", "first", "working:first|", "same-turn", "first-command");
+      await fixture.write("PermissionRequest", "", "blocked:second|", "same-turn", "second-command");
+      await fixture.write("PostToolUse", "first", "clear:first|", "same-turn", "first-command");
+      expect(await fixture.terminalOutput()).toBe("working:first|blocked:second|");
+
+      await fixture.write("PostToolUse", "second", "clear:second|", "same-turn", "second-command");
+      await fixture.write("PreToolUse", "first", "stale:first|", "same-turn", "first-command");
+      await fixture.write("PreToolUse", "third", "working:third|", "same-turn", "second-command");
+      expect(await fixture.terminalOutput()).toBe("working:first|blocked:second|clear:second|working:third|");
+    });
+  });
+
+  it("keeps the blocked report through an unrelated start until the approval's turn ends", async () => {
+    await withWriter(async fixture => {
+      await fixture.write("PermissionRequest", "", "blocked:second|", "same-turn", "second-command");
+      await fixture.write("PreToolUse", "first", "working:first|", "same-turn", "first-command");
+      await fixture.write("Stop", "", "done:other|", "other-turn");
+      expect(await fixture.terminalOutput()).toBe("blocked:second|");
+
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 30_000);
+      try {
+        await fixture.write("PreToolUse", "first", "working:after-expiry|", "same-turn", "first-command");
+        expect(await fixture.terminalOutput()).toBe("blocked:second|");
+
+        await fixture.write("Stop", "", "done:pending|");
+        await fixture.write("PreToolUse", "second", "stale:second|", "same-turn", "second-command");
+        await fixture.write("PreToolUse", "first", "working:next|", "next-turn", "first-command");
+        expect(await fixture.terminalOutput()).toBe("blocked:second|done:pending|working:next|");
+      } finally {
+        clock.mockRestore();
+      }
+    });
+  });
 });
