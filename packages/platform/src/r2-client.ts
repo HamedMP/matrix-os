@@ -51,6 +51,11 @@ export interface R2Client {
     options?: { signal?: AbortSignal },
   ): Promise<{ exists: boolean; etag?: string }>;
   deleteObject(key: string, options?: { signal?: AbortSignal }): Promise<void>;
+  /** One page (at most 500 keys) under a prefix, with each object's last write time. */
+  listObjects(
+    prefix: string,
+    options?: { cursor?: string; signal?: AbortSignal },
+  ): Promise<{ objects: { key: string; lastModified: Date | null }[]; nextCursor: string | null }>;
   destroy(): void;
 }
 
@@ -82,6 +87,7 @@ export async function createR2Client(config: R2ClientConfig): Promise<R2Client> 
     PutObjectCommand,
     HeadObjectCommand,
     DeleteObjectCommand,
+    ListObjectsV2Command,
     CreateMultipartUploadCommand,
     ListMultipartUploadsCommand,
     UploadPartCommand,
@@ -282,6 +288,31 @@ export async function createR2Client(config: R2ClientConfig): Promise<R2Client> 
       await s3.send(command, {
         abortSignal: options?.signal ?? AbortSignal.timeout(R2_WRITE_TIMEOUT_MS),
       });
+    },
+
+    async listObjects(
+      prefix: string,
+      options?: { cursor?: string; signal?: AbortSignal },
+    ): Promise<{ objects: { key: string; lastModified: Date | null }[]; nextCursor: string | null }> {
+      const command = new ListObjectsV2Command({
+        Bucket: bucket,
+        Prefix: prefix,
+        MaxKeys: 500,
+        ...(options?.cursor ? { ContinuationToken: options.cursor } : {}),
+      });
+      const response = await s3.send(command, {
+        abortSignal: options?.signal ?? AbortSignal.timeout(R2_READ_TIMEOUT_MS),
+      });
+      // A truncated page without a continuation token cannot be resumed: say so instead of
+      // reporting a complete listing.
+      if (response.IsTruncated && !response.NextContinuationToken) {
+        throw new Error("R2 listing incomplete");
+      }
+      const objects: { key: string; lastModified: Date | null }[] = [];
+      for (const entry of response.Contents ?? []) {
+        if (entry.Key) objects.push({ key: entry.Key, lastModified: entry.LastModified ?? null });
+      }
+      return { objects, nextCursor: response.IsTruncated ? response.NextContinuationToken ?? null : null };
     },
 
     destroy(): void {

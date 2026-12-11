@@ -31,6 +31,8 @@ export const PLATFORM_FEATURE_FLAGS = {
   freeTierInviteRequired: 'free-tier-invite-required',
   /** Gates new owned-computer enrollments and approvals; connected computers keep working (spec 2707). */
   ownedMachinesEnrollment: 'owned-machines-enrollment',
+  /** Matrix Store rollout and kill switch: public catalog, machine routes, checks worker (spec 2786). */
+  matrixStore: 'matrix-store',
 } as const;
 
 export type PlatformFeatureFlag = (typeof PLATFORM_FEATURE_FLAGS)[keyof typeof PLATFORM_FEATURE_FLAGS];
