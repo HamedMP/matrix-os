@@ -472,7 +472,7 @@ describe("T133: Auth token middleware", () => {
     const mw = authMiddleware("secret-token");
     let nextCalled = false;
     await mw(
-      mockContext("/ws/voice", undefined, "secret-token"),
+      mockContext("/ws/onboarding", undefined, "secret-token"),
       async () => { nextCalled = true; },
     );
     expect(nextCalled).toBe(true);
@@ -482,9 +482,20 @@ describe("T133: Auth token middleware", () => {
     const mw = authMiddleware("secret-token");
     let nextCalled = false;
     const result = await mw(
-      mockContext("/ws/voice", undefined, "wrong-token"),
+      mockContext("/ws/onboarding", undefined, "wrong-token"),
       async () => { nextCalled = true; },
     );
+    expect(nextCalled).toBe(false);
+    expect(result?.status).toBe(401);
+  });
+
+  // Spec 2791 B6: Aoede vocal mode and the telephony socket are gone; their paths must not
+  // keep a query-token bypass.
+  it.each(["/ws/vocal", "/ws/voice"])("rejects query-token auth on the retired %s route", async (path) => {
+    const mw = authMiddleware("secret-token");
+    let nextCalled = false;
+    // Own client IP: rejected attempts count toward the per-IP auth limiter shared by this file.
+    const result = await mw(mockContext(path, undefined, "secret-token", path === "/ws/vocal" ? "198.51.100.10" : "198.51.100.11"), async () => { nextCalled = true; });
     expect(nextCalled).toBe(false);
     expect(result?.status).toBe(401);
   });
