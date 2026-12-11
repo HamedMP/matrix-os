@@ -14,6 +14,7 @@ import {
 } from "@matrix-os/contracts/setup-import";
 import { resolveWithinHome } from "../path-security.js";
 import { MAX_FILE_BYTES, readHistoryFile } from "./history-file.js";
+import { openOpenCodeHistory } from "./opencode-history.js";
 import { isImportCredentialFile, redactImportTranscript } from "./redaction.js";
 import { scanHome, type ScannedTool } from "./scanner.js";
 import { SetupImportStore, SetupImportStoreError } from "./store.js";
@@ -103,14 +104,14 @@ export function createSetupImportService(deps: {
     return tools;
   };
 
-  async function copyOne(ownerId: string, run: ImportRun, item: ImportRunItem, path: string): Promise<"imported" | "duplicate" | "skipped"> {
-    if (isImportCredentialFile(basename(path))) return "skipped";
-    const bytes = await readHistoryFile(path, MAX_FILE_BYTES);
+  async function copyOne(ownerId: string, run: ImportRun, item: ImportRunItem, path: string, read: (path: string) => Promise<Buffer | null>): Promise<"imported" | "duplicate" | "skipped"> {
+    if (item.source !== "opencode" && isImportCredentialFile(basename(path))) return "skipped";
+    const bytes = await read(path);
     if (!bytes) return "skipped";
     // Keep the source digest stable across redactor versions and legacy imports.
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     if (await deps.store.isImported(ownerId, item.source, sha256)) return "duplicate";
-    const sanitized = redactImportTranscript(path, bytes);
+    const sanitized = redactImportTranscript(item.source === "opencode" ? "opencode.jsonl" : path, bytes);
     if (sanitized.length > MAX_FILE_BYTES) return "skipped";
     const target = resolveWithinHome(deps.matrixHome, `history/${item.source}/${sha256}.jsonl`);
     if (!target) return "skipped";
@@ -126,28 +127,38 @@ export function createSetupImportService(deps: {
     const tools = await freshScan(ownerId);
     for (const item of run.items) {
       if (item.kind !== "transcript_batch" || item.status !== "running") continue;
-      const files = (tools.find((tool) => tool.source === item.source)?.transcriptFiles ?? []).slice(0, MAX_FILES_PER_RUN);
+      const tool = tools.find((candidate) => candidate.source === item.source);
+      const selected = item.source === "opencode" ? await deps.store.getOpenCodeSessionIds(ownerId, runId) : tool?.transcriptFiles ?? [];
+      const files = selected.slice(0, MAX_FILES_PER_RUN);
+      const history = item.source === "opencode" ? await openOpenCodeHistory(deps.scanHome) : null;
+      const read = item.source === "opencode"
+        ? (id: string) => history?.read(id) ?? Promise.resolve(null)
+        : (path: string) => readHistoryFile(path, MAX_FILE_BYTES);
       const startDone = run.progress.done;
       let imported = 0;
       let duplicates = 0;
       let failed = 0;
-      for (let index = 0; index < files.length; index += 1) {
-        try {
-          const outcome = await copyOne(ownerId, run, item, files[index]!);
-          if (outcome === "imported") imported += 1; else if (outcome === "duplicate") duplicates += 1; else failed += 1;
-        } catch (error: unknown) {
-          failed += 1;
-          console.warn("[setup-import] file skipped:", (error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.name : "unknown"));
+      try {
+        for (let index = 0; index < files.length; index += 1) {
+          try {
+            const outcome = await copyOne(ownerId, run, item, files[index]!, read);
+            if (outcome === "imported") imported += 1; else if (outcome === "duplicate") duplicates += 1; else failed += 1;
+          } catch (error: unknown) {
+            failed += 1;
+            console.warn("[setup-import] file skipped:", (error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.name : "unknown"));
+          }
+          if ((index + 1) % BATCH === 0 || index === files.length - 1) {
+            const latest = await deps.store.getRun(ownerId, runId);
+            if (latest.status !== "running" || closing) return;
+            const progress = { done: Math.min(latest.progress.total, startDone + index + 1), total: latest.progress.total };
+            run = await deps.store.saveRun(ownerId, latest.revision, {
+              ...latest, progress, checkpointAt: now().toISOString(), corruptLines: latest.corruptLines + (index === files.length - 1 ? failed : 0),
+              items: latest.items.map((entry) => (entry.id === item.id ? { ...entry, progress: { done: index + 1, total: files.length, unit: "items", ratePerSec: null } } : entry)),
+            });
+          }
         }
-        if ((index + 1) % BATCH === 0 || index === files.length - 1) {
-          const latest = await deps.store.getRun(ownerId, runId);
-          if (latest.status !== "running" || closing) return;
-          const progress = { done: Math.min(latest.progress.total, startDone + index + 1), total: latest.progress.total };
-          run = await deps.store.saveRun(ownerId, latest.revision, {
-            ...latest, progress, checkpointAt: now().toISOString(), corruptLines: latest.corruptLines + (index === files.length - 1 ? failed : 0),
-            items: latest.items.map((entry) => (entry.id === item.id ? { ...entry, progress: { done: index + 1, total: files.length, unit: "items", ratePerSec: null } } : entry)),
-          });
-        }
+      } finally {
+        await history?.close();
       }
       const latest = await deps.store.getRun(ownerId, runId);
       run = await deps.store.saveRun(ownerId, latest.revision, {
@@ -164,8 +175,9 @@ export function createSetupImportService(deps: {
     if (latest.status !== "running") return;
     const failedItems = latest.items.filter((entry) => entry.status === "failed").length;
     const importedItems = latest.items.filter((entry) => entry.status === "imported").length;
+    const hasFailures = failedItems > 0 || latest.corruptLines > 0;
     await deps.store.saveRun(ownerId, latest.revision, {
-      ...latest, status: failedItems > 0 ? (importedItems > 0 ? "partial" : "failed") : "completed",
+      ...latest, status: hasFailures ? (importedItems > 0 ? "partial" : "failed") : "completed",
       progress: { done: latest.progress.total, total: latest.progress.total },
       counts: { imported: importedItems, skipped: latest.counts.skipped + latest.items.filter((entry) => entry.status === "skipped").length, failed: failedItems, total: latest.items.length },
       insights: latest.insights === "skipped" ? "skipped" : "done",
@@ -208,7 +220,7 @@ export function createSetupImportService(deps: {
       cacheScan(ownerId, tools);
       return {
         computerId, computerName: deps.computerName ?? "Main computer", scannedAt: now().toISOString(),
-        tools: tools.map(({ transcriptFiles: _files, ...tool }) => tool),
+        tools: tools.map(({ transcriptFiles: _files, openCodeSessions: _sessions, ...tool }) => tool),
       };
     },
     async createRun(ownerId, computerId, sources) {
@@ -235,11 +247,13 @@ export function createSetupImportService(deps: {
       }
       if (items.length === 0) throw new SetupImportError("invalid_request");
       const total = items.reduce((sum, item) => sum + item.count, 0);
+      const openCodeSessions = items.some(({ source }) => source === "opencode")
+        ? tools.find(({ source }) => source === "opencode")?.openCodeSessions ?? null : null;
       return deps.store.insertRun(ownerId, {
         id: randomUUID(), computerId, status: "preview", sources: [...picked], items, counts: { imported: 0, skipped: 0, failed: 0, total: items.length },
         progress: { done: 0, total }, checkpointAt: null, historyBytes, recentDays: 30, corruptLines: 0, pausedReason: null, insights: "queued",
         keychainKeys: 0, revision: 0, createdAt: now().toISOString(),
-      });
+      }, openCodeSessions);
     },
     getRun: (ownerId, runId) => mapStore(() => deps.store.getRun(ownerId, runId)),
     async apply(ownerId, input) {

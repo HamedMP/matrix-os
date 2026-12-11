@@ -6,6 +6,7 @@
 import { lstat, opendir, readFile } from "node:fs/promises";
 import type { DetectedTool, ImportSource } from "@matrix-os/contracts/setup-import";
 import { resolveWithinHome } from "../path-security.js";
+import { listOpenCodeHistory } from "./opencode-history.js";
 import { isImportCredentialFile } from "./redaction.js";
 
 export const SCAN_MAX_DEPTH = 8;
@@ -109,6 +110,8 @@ const n = (value: number) => value.toLocaleString("en-US");
 export interface ScannedTool extends DetectedTool {
   /** Absolute transcript files, kept server-side for the import; never returned to clients. */
   transcriptFiles: string[];
+  /** Source IDs in the owner-local OpenCode store. Preview responses expose only the count. */
+  openCodeSessions?: string[];
 }
 
 /** Scan one home folder. Paths in the result are shown as `~/…`. */
@@ -130,6 +133,8 @@ export async function scanHome(home: string, options: { deadlineMs?: number } = 
       } else if (root.count === "skills") counts.skills += await countSkills(path, budget);
       else if (root.count === "mcpJson" || root.count === "mcpToml") counts.mcps += countMcp(await readSmallConfig(path), root.count);
     }
+    const openCodeSessions = spec.source === "opencode" && found ? await listOpenCodeHistory(home, budget.deadline) : undefined;
+    if (openCodeSessions) counts.sessions = openCodeSessions.length;
     const highlights = [
       counts.sessions > 0 ? `${n(counts.sessions)} ${spec.noun}` : null,
       counts.skills > 0 ? `${counts.skills} ${counts.skills === 1 ? "skill" : "skills"}` : null,
@@ -138,6 +143,7 @@ export async function scanHome(home: string, options: { deadlineMs?: number } = 
     tools.push({
       source: spec.source, label: spec.label, found, counts, highlights: found && highlights.length === 0 ? ["config found"] : highlights,
       paths: spec.roots.slice(0, 4).map((root) => `~/${root.rel}`), transcriptFiles,
+      ...(openCodeSessions ? { openCodeSessions } : {}),
     });
   }
   tools.push({ source: "generic", label: "Generic / any agent", found: false, counts: { sessions: 0, skills: 0, mcps: 0, livePanes: 0 }, highlights: [], paths: ["Any agent on disk"], transcriptFiles: [] });

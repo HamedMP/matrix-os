@@ -85,6 +85,9 @@ function InsightsRow({ insights, busy, onReport, onSkip }: { insights: ImportRun
 /** Figma 87.7: overall progress with checkpoints, one row per kind, per-row Undo / Detach. */
 /** After a cancel, or a failure that imported nothing, the page still has a way on (UI re-review N1). */
 function NextStep({ run, busy, onStartAgain, onRetry }: { run: ImportRun; busy: boolean; onStartAgain: () => void; onRetry: () => void }) {
+  if (run.status === "partial") {
+    return <Button tone="studio" variant="secondary" size="sm" disabled={busy} onClick={onRetry}>Retry</Button>;
+  }
   const stopped = run.status === "cancelled" || (run.status === "failed" && run.counts.imported === 0);
   if (!stopped) return null;
   return (

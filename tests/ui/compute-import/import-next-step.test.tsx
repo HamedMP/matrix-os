@@ -42,4 +42,21 @@ describe("Bring your setup next step (UI re-review N1)", () => {
     expect(create.mock.calls[1]![0]).toEqual(create.mock.calls[0]![0]);
     expect(await screen.findByText("Review import")).toBeTruthy();
   });
+
+  it("retries a partially imported selection through a fresh preview without applying it again", async () => {
+    const client = createSetupImportFixtureClient();
+    const originalApply = client.runs.apply;
+    const apply = vi.spyOn(client.runs, "apply").mockImplementation(async (input, options) => {
+      const run = await originalApply(input, options);
+      return { ...run, status: "partial", counts: { ...run.counts, imported: 1, failed: 1 } };
+    });
+    const create = vi.spyOn(client.runs, "create");
+    await toImport(client);
+    expect(await screen.findByRole("progressbar", { name: "Import progress" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+    expect(create.mock.calls[1]![0]).toEqual(create.mock.calls[0]![0]);
+    expect(await screen.findByText("Review import")).toBeTruthy();
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
 });

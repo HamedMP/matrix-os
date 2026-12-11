@@ -13,6 +13,7 @@ export interface SetupImportRunsTable {
   owner_id: string;
   status: string;
   doc: ColumnType<unknown, string, string>;
+  opencode_session_ids: ColumnType<string[] | null, string | null, never>;
   revision: number;
   created_at: Timestamp;
   updated_at: Timestamp;
@@ -56,6 +57,7 @@ export async function bootstrapSetupImportDatabase(db: Kysely<SetupImportDatabas
         updated_at TIMESTAMPTZ NOT NULL
       )
     `.execute(trx);
+    await sql`ALTER TABLE setup_import_runs ADD COLUMN IF NOT EXISTS opencode_session_ids JSONB`.execute(trx);
     await sql`CREATE INDEX IF NOT EXISTS setup_import_runs_owner ON setup_import_runs (owner_id, created_at DESC)`.execute(trx);
     await sql`
       CREATE TABLE IF NOT EXISTS setup_import_files (
@@ -78,10 +80,21 @@ export async function bootstrapSetupImportDatabase(db: Kysely<SetupImportDatabas
 export class SetupImportStore {
   constructor(private readonly db: Kysely<SetupImportDatabase>, private readonly now: () => Date = () => new Date()) {}
 
-  async insertRun(ownerId: string, run: ImportRun): Promise<ImportRun> {
+  async insertRun(ownerId: string, run: ImportRun, openCodeSessions: readonly string[] | null = null): Promise<ImportRun> {
     const at = this.now();
-    await this.db.insertInto("setup_import_runs").values({ id: run.id, owner_id: ownerId, status: run.status, doc: JSON.stringify(run), revision: run.revision, created_at: at, updated_at: at }).execute();
+    await this.db.insertInto("setup_import_runs").values({
+      id: run.id, owner_id: ownerId, status: run.status, doc: JSON.stringify(run),
+      opencode_session_ids: openCodeSessions === null ? null : JSON.stringify(openCodeSessions),
+      revision: run.revision, created_at: at, updated_at: at,
+    }).execute();
     return run;
+  }
+
+  async getOpenCodeSessionIds(ownerId: string, runId: string): Promise<string[]> {
+    const row = await this.db.selectFrom("setup_import_runs").select("opencode_session_ids")
+      .where("id", "=", runId).where("owner_id", "=", ownerId).executeTakeFirst();
+    if (!row) throw new SetupImportStoreError("not_found");
+    return row.opencode_session_ids ?? [];
   }
 
   async getRun(ownerId: string, runId: string): Promise<ImportRun> {
