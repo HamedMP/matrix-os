@@ -4,16 +4,15 @@ import type { ChatRepository } from "../chat/repository.js";
 import { BotChatStateSchema } from "../bots/chat-adapter.js";
 import { groupBotScopeHandle } from "../bots/group-scope-handle.js";
 import type { OwnerCollaborationDatabase } from "./database.js";
-import type { ScopeRuntimeChatClient } from "./scope-runtime-chat-adapter.js";
 import {
-  assertSharedRuntimeStopped, SharedRuntimeIdentitySchema, sharedChatScopeHandle, type SharedRuntimeIdentity,
+  assertSharedRuntimeStopped, SharedRuntimeIdentitySchema, sharedChatScopeHandle, type SharedRuntimeIdentity, type SharedRuntimeStopClient,
 } from "./shared-runtime-binding.js";
 
 /** Recover a stopped run's sandbox through its exact persisted identity, even after the run is terminal. */
 export function createSharedChatStopRecovery(options: {
   db: Kysely<OwnerCollaborationDatabase>;
   repository: Pick<ChatRepository, "getAdapterState">;
-  client: Partial<Pick<ScopeRuntimeChatClient, "stopRuntime" | "stopBoundRuntime">>;
+  client: SharedRuntimeStopClient;
 }) {
   return async (owner: ChatOwner, scopeId: string, chatId: string, runId: string): Promise<boolean> => {
     const run = await options.db.selectFrom("chat_queued_turns as queued")
@@ -27,8 +26,6 @@ export function createSharedChatStopRecovery(options: {
     if (!run) return false;
     // A provider launch is sequenced after markRunRunning. Only a run that never started needs no physical cleanup.
     if (!run.started_at) return true;
-    const stopBoundRuntime = options.client.stopBoundRuntime?.bind(options.client);
-    if (!stopBoundRuntime) return false;
     const matrixBot = run.driver_kind === "matrix_bot" && owner.type === "personal";
     if (!matrixBot && run.driver_kind !== "claude_code" && run.driver_kind !== "codex") return false;
     const stored = await options.repository.getAdapterState(owner, {
@@ -58,7 +55,7 @@ export function createSharedChatStopRecovery(options: {
       scopeHandle = sharedChatScopeHandle(scopeId);
       if (stored) known = SharedRuntimeIdentitySchema.parse(stored.state);
     }
-    await assertSharedRuntimeStopped({ stopBoundRuntime }, { ownerType: owner.type, ownerId: owner.ownerId, scopeHandle, chatId, runId }, known);
+    await assertSharedRuntimeStopped(options.client, { ownerType: owner.type, ownerId: owner.ownerId, scopeHandle, chatId, runId }, known);
     return true;
   };
 }
