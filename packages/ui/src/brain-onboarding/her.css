@@ -50,6 +50,9 @@
 .her-review-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 208px), 1fr)); }
 .her-review-grid > [role="status"] { grid-column: 1 / -1; }
 .her-suggestion-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+.her-suggestion-board { width: 100%; }
+.her-suggestion-board--grouped { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); align-items: start; gap: 20px; }
+.her-suggestion-board--grouped .her-suggestion-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .her-suggestion-group { width: 100%; text-align: left; }
 .her-suggestion-group .her-suggestion { min-height: 122px; margin-bottom: 0; }
 .her-stage--suggestions .her-footer { margin-top: auto; padding-top: 20px; flex-wrap: wrap; }
@@ -113,6 +116,8 @@
 .her-suggestion--accepted { border-color: var(--her-ok); }
 .her-suggestion--declined .her-suggestion__head { color: var(--her-muted); }
 .her-suggestion__head { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.her-suggestion__subtitle { display: block; color: var(--her-muted); font-size: 12px; font-weight: 400; }
+.her-suggestion__head img { width: 100%; height: 100%; object-fit: contain; }
 .her-suggestion__why { color: var(--her-muted); margin: 6px 0 10px; }
 .her-suggestion__actions { display: flex; align-items: center; gap: 8px; }
 .her-badge { padding: 1px 6px; border-radius: 4px; background: var(--her-sunken); color: var(--her-muted); font-size: 11px; }
