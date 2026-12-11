@@ -842,3 +842,5 @@ export function hasFreshCodexLocalSignIn(source: ProviderAccessSource | undefine
     && source.accountId === "owner_codex" && observation?.state === "present_unverified"
     && Date.parse(observation.checkedAt ?? "") <= now && Date.parse(observation.staleAfter ?? "") > now;
 }
+
+export * from "#native-login-adoption";

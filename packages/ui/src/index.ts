@@ -97,6 +97,7 @@ export {
   deriveCanonicalProviderChoices,
   orderCanonicalProviderInstancesForDefault,
 } from "./canonical-provider-choice.js";
+export { firstRunProviderPort } from "./agents-providers/first-run-provider-authority.js";
 export { readProviderSettingsStream } from "./agents-providers/provider-settings-stream.js";
 export { canonicalChatProviderCatalogPath, providerSettingsSnapshotPath, providerSettingsActionsPath, providerSettingsManagedCreditPath, managedCreditReadPath } from "./provider-projection-paths.js";
 export type { CanonicalProviderChoice } from "./canonical-provider-choice.js";

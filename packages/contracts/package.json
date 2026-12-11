@@ -188,6 +188,7 @@
     "#legacy-contract-primitives": "./src/legacy-contract-primitives.ts",
     "#kernel-conversations": "./src/kernel-conversations.ts",
     "#provider-settings": "./src/provider-settings.ts",
+    "#native-login-adoption": "./src/native-login-adoption.ts",
     "#provider-harness-discovery": "./src/provider-harness-discovery.ts",
     "#provider-managed-credit": "./src/provider-managed-credit.ts",
     "#provider-usage-lines": "./src/provider-usage-lines.ts",

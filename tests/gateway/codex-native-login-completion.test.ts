@@ -1,3 +1,9 @@
+import { Hono } from "hono";
+import { readFirstRunNativeModels } from "../../packages/gateway/src/ai-providers/first-run-provider-choices.js";
+import { createNativeLoginAdoptionRoutes } from "../../packages/gateway/src/ai-providers/native-login-adoption-routes.js";
+import { createProviderTerminalLoginHandoff } from "../../packages/gateway/src/ai-providers/provider-terminal-login-handoff.js";
+import { createBindingRequest, type ComputerBinding } from "../../packages/ui/src/computers/computer-binding.js";
+import { firstRunProviderPort } from "../../packages/ui/src/agents-providers/first-run-provider-authority.js";
 import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -447,4 +453,127 @@ it('still requires explicit consent when a different account signs in to Codex',
   f.setPrincipal('other@example.invalid'); f.refreshTokens();
   expect(codexState(await f.store.getSnapshot({ includeNativeAccountMetadata: true, recoverNativeConnection: true }), id))
     .toEqual({ account: 'authenticated', readiness: 'auth_required', harness: false });
+});
+
+it("reviews existing native logins without writes, then adopts the selected logins in one revision", async () => {
+  const f = await fixture(false, true);
+  const claude = f.before.harnesses.find(row => row.harness === "claude")!;
+  const off = await f.store.mutate({ type: "set_harness_enabled", harnessInstanceId: claude.id, enabled: false, expectedRevision: f.before.revision, idempotencyKey: "fixture-claude-off" });
+  const before = await readFile(f.store.configurationPath, "utf8");
+  const review = await f.store.prepareNativeLoginAdoption(new AbortController().signal);
+  expect(review.revision).toBe(off.snapshot.revision);
+  expect(review.candidates.map(row => row.harness)).toEqual(["claude", "codex"]);
+  expect(await readFile(f.store.configurationPath, "utf8")).toBe(before);
+  const input = {
+    key: "onboarding-native-fixture", payloadHash: "a".repeat(64),
+    loginIds: ["a3bc84b3-1c3e-4966-8a64-56a92ac59683", "2ba82b44-5b64-44e1-9c2a-c698fe3c877f"],
+    offer: { ...review, isCurrent: () => true },
+  };
+  const expected = { status: "settled", revision: review.revision + 1,
+    results: input.loginIds.map(loginId => ({ loginId, status: "adopted" })) };
+  expect(await f.store.applyNativeLoginAdoption(input)).toEqual(expected);
+  const settled = await f.store.prepareNativeLoginAdoption(new AbortController().signal);
+  expect(settled.rows).toEqual(expect.arrayContaining([
+    expect.objectContaining({ harness: "claude", state: "signed_in" }),
+    expect.objectContaining({ harness: "codex", state: "signed_in" }),
+  ]));
+  expect(settled.candidates).toEqual([]);
+  const snapshot = await f.store.getSnapshot({ includeNativeAccountMetadata: true });
+  expect(snapshot.harnesses.find(row => row.harness === "codex")).toMatchObject({ enabled: true, selectedAccountId: "owner_codex" });
+  expect(snapshot.harnesses.find(row => row.harness === "claude")).toMatchObject({ enabled: true, selectedAccountId: "owner_claude_profile" });
+  const laterOff = await f.store.mutate({ type: "set_harness_enabled", harnessInstanceId: claude.id, enabled: false, expectedRevision: snapshot.revision, idempotencyKey: "fixture-later-off" });
+  const afterOff = await readFile(f.store.configurationPath, "utf8");
+  expect(await f.store.applyNativeLoginAdoption({ ...input, offer: undefined })).toEqual(expected);
+  await expect(f.store.applyNativeLoginAdoption({ ...input, payloadHash: "b".repeat(64), offer: undefined })).rejects.toMatchObject({ code: "idempotency_conflict" });
+  expect(laterOff.snapshot.revision).toBeGreaterThan(review.revision + 1);
+  expect(await readFile(f.store.configurationPath, "utf8")).toBe(afterOff);
+  expect(f.systemRead).not.toHaveBeenCalled();
+  expect(f.systemUpdate).not.toHaveBeenCalled();
+});
+
+it.each(["before-apply", "during-apply", "target-retired"] as const)("preserves both routes when consent proof changes %s", async change => {
+  const f = await fixture(false, true);
+  const claude = f.before.harnesses.find(row => row.harness === "claude")!;
+  await f.store.mutate({ type: "set_harness_enabled", harnessInstanceId: claude.id, enabled: false, expectedRevision: f.before.revision, idempotencyKey: "fixture-claude-off" });
+  const saved = await readFile(f.store.configurationPath, "utf8");
+  const review = await f.store.prepareNativeLoginAdoption(new AbortController().signal);
+  expect(review.candidates).toHaveLength(2);
+  let current = true;
+  if (change === "before-apply") f.setPrincipal("replacement@example.invalid");
+  else {
+    const apply = f.runtime.applyConfiguration;
+    f.runtime.applyConfiguration = async request => {
+      await apply(request);
+      if (request.codexNativeCompletion) {
+        if (change === "during-apply") f.setPrincipal("replacement@example.invalid");
+        else current = false;
+      }
+    };
+  }
+  expect(await f.store.applyNativeLoginAdoption({
+    key: "onboarding-native-fixture", payloadHash: "a".repeat(64), loginIds: ["claude", "codex"],
+    offer: { ...review, isCurrent: () => current },
+  })).toEqual({ status: "review_required" });
+  expect(await readFile(f.store.configurationPath, "utf8")).toBe(saved);
+});
+
+it("uses the bound UI adapter through the published Settings facade and keeps a second computer independent", async () => {
+  const laptop = await fixture();
+  const main = await fixture();
+  main.setLoggedIn(false);
+  const ownerId = "fixture-owner";
+  const laptopTarget = { ownerId, machineId: "fixture-laptop", runtimeSlot: "owned-02c10001" };
+  const mainTarget = { ownerId, machineId: "fixture-main", runtimeSlot: "primary" };
+  const laptopBefore = await readFile(laptop.store.configurationPath, "utf8");
+  const mainBefore = await readFile(main.store.configurationPath, "utf8");
+  const active = new AbortController();
+  const bind = (store: ProviderSettingsStore, target: typeof laptopTarget, generation: number): ComputerBinding => {
+    const facade = createProviderTerminalLoginHandoff(store, async () => { throw new Error("Cannot start a login"); });
+    const model = "gpt-fixture";
+    const canonical = createChatProviderCatalogService({
+      canRecoverNativeConnection: () => true,
+      harnessSettingsSource: store,
+      executableDriverKinds: ["codex"],
+      codingProviders: {
+        invalidate() {},
+        listProviders: async () => [{ id: "codex", kind: "codex", displayName: "Codex", availability: "available",
+          installStatus: "installed", authStatus: "unknown", supportedModes: ["default"], defaultMode: "default",
+          defaultModel: model, setupActions: [] }],
+      },
+      codingModelCatalogSource: async () => ({ defaultModel: model,
+        models: [{ id: model, displayName: "GPT fixture", capabilities: [], supportsVision: false, supportsToolUse: false }],
+        options: [], codexSpeedTiersByModel: [{ modelId: model, tiers: [] }],
+      }),
+      agentRuntimeSource: async () => { throw new Error("No system runtime in fixture"); },
+    });
+    const app = new Hono().route("/api/ai", createNativeLoginAdoptionRoutes({
+      runtimeOwnerId: ownerId, runtimeIdentity: () => target, enabled: () => true,
+      getPrincipal: () => ({ source: "jwt", userId: ownerId }),
+      store: { prepareNativeLoginAdoption: facade.prepareNativeLoginAdoption!,
+        applyNativeLoginAdoption: facade.applyNativeLoginAdoption!, reconcileNativeLoginAdoption: facade.reconcileNativeLoginAdoption! },
+      readChoices: async () => ({ matrixAi: "credit_required" }),
+      readNativeModels: (principal, rows, signal) => readFirstRunNativeModels(canonical.getCatalog, principal, rows, signal),
+    }));
+    return { kind: "hosted", computerId: target.machineId, target, signal: active.signal, generation,
+      request: createBindingRequest({ target, signal: active.signal, transport: async (path, init) => app.request(path, init) }) };
+  };
+  const connection = bind(laptop.store, laptopTarget, 1);
+  const review = await firstRunProviderPort.read(connection, active.signal);
+  expect(review.providers).toContainEqual({ id: "matrix-ai", label: "Matrix AI", status: "credit_required" });
+  expect(review.adoption?.logins).toEqual([{ id: expect.any(String), providerId: "codex", label: "Codex" }]);
+  expect(await readFile(laptop.store.configurationPath, "utf8")).toBe(laptopBefore);
+  const input = { offerId: review.adoption!.id, loginIds: review.adoption!.logins.map(login => login.id), idempotencyKey: "confirm-from-laptop" };
+  const settled = await firstRunProviderPort.adopt(connection, input, active.signal);
+  expect(settled.state).toBe("settled");
+  const second = bind(main.store, mainTarget, 2);
+  const secondRead = await firstRunProviderPort.read(second, active.signal);
+  expect(secondRead.adoption).toBeUndefined();
+  expect(secondRead.loginDiscovery).toBeUndefined(); // Missing proof is unavailable.
+  expect(await firstRunProviderPort.reconcile(second, input, active.signal)).toEqual({ state: "review_required" });
+  expect(await readFile(main.store.configurationPath, "utf8")).toBe(mainBefore);
+  const reopened = bind(laptop.store, laptopTarget, 3);
+  expect(await firstRunProviderPort.reconcile(reopened, input, active.signal)).toEqual(settled);
+  const readback = await firstRunProviderPort.read(reopened, active.signal);
+  expect(readback.providers).toContainEqual(expect.objectContaining({ id: "codex", status: "ready", modelLabel: "GPT fixture" }));
+  expect(readback.adoption).toBeUndefined();
 });

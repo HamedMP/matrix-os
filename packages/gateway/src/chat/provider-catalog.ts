@@ -89,6 +89,9 @@ export interface CodingModelCatalogProjection {
 
 export interface ChatProviderCatalogReadOptions {
   includeSettingsSetupActions?: boolean;
+  /** Internal onboarding requests use only existing readiness and never recover consent. */
+  firstRunReadOnly?: boolean;
+  signal?: AbortSignal;
 }
 
 export interface ChatProviderCatalogService {
@@ -98,6 +101,7 @@ export interface ChatProviderCatalogService {
 }
 
 export interface HarnessSettingsSnapshotReader {
+  getFirstRunCatalogSettings?(options: ProviderSnapshotReadOptions): Promise<ProviderSettingsSnapshot>;
   getSnapshot(options?: ProviderSnapshotReadOptions): Promise<ProviderSettingsSnapshot>;
 }
 
@@ -540,6 +544,7 @@ export function createChatProviderCatalogService(options: {
   codingModelCatalogSource?: (
     provider: AgentProviderSummary,
     principal: RequestPrincipal,
+    options?: { firstRunReadOnly: boolean },
   ) => Promise<CodingModelCatalogProjection | null>;
   invalidateCodingModelCatalog?: (principal: RequestPrincipal) => void;
 }): ChatProviderCatalogService {
@@ -550,12 +555,16 @@ export function createChatProviderCatalogService(options: {
     refreshAiProvider = false, selection?: CanonicalChatModelSelection): Promise<CanonicalProviderCatalog> {
     const observationScope = options.observationScope?.(principal);
     const scope = chatCatalogDiscoveryScope(selection, observationScope);
-    const nativeCodexIdentityRequired = scope.coding.includes("codex");
+    const firstRun = readOptions?.firstRunReadOnly === true;
+    const selectedCodingProvider = scope.coding[0] === "claude_code" ? "claude" : scope.coding[0];
+    const nativeCodexIdentityRequired = !firstRun && scope.coding.includes("codex");
+    const snapshotOptions = firstRun ? { ...scope.snapshotOptions, signal: readOptions?.signal, suppressOwnerProbes: true,
+      ...(scope.managedMatrix ? {} : { suppressFundedProbes: true }) } : scope.snapshotOptions;
     // Coding CLI discovery can outlast the five-second native receipt. Finish
     // it before observing runtime/Settings authority; never retimestamp a
     // receipt or project it against an earlier clock to extend admission.
     const [codingResult] = await Promise.allSettled([
-      scope.readCoding ? timeChatSendStage("catalog_coding_inventory", () => options.codingProviders.listProviders(principal)) : Promise.resolve([]),
+      scope.readCoding ? timeChatSendStage("catalog_coding_inventory", () => options.codingProviders.listProviders(principal, ...(firstRun && selectedCodingProvider ? [selectedCodingProvider] as const : []))) : Promise.resolve([]),
     ]);
     if (codingResult.status === "rejected") {
       console.warn("[chat-providers] Coding Provider inventory unavailable");
@@ -573,11 +582,13 @@ export function createChatProviderCatalogService(options: {
       let projectedCatalog: CodingModelCatalogProjection | null = null;
       if (options.codingModelCatalogSource) {
         try {
-          projectedCatalog = await options.codingModelCatalogSource(provider, principal);
+          projectedCatalog = await options.codingModelCatalogSource(provider, principal, ...(firstRun ? [{ firstRunReadOnly: true }] : []));
         } catch (_error) {
           console.warn("[chat-providers] Coding model catalog unavailable");
         }
       }
+      if (firstRun && (selectedCodingProvider === "claude" && !projectedCatalog?.executionModels
+        || selectedCodingProvider === "codex" && !projectedCatalog?.codexSpeedTiersByModel)) return null;
       return codingInstance(provider, skills, projectedCatalog, selection?.model);
     }));
     for (const instance of projectedInstances) {
@@ -599,19 +610,23 @@ export function createChatProviderCatalogService(options: {
         return [kind, null] as const;
       }
     }));
-    const [runtimeResult, aiProviderResult, settingsResult, systemRuntimeResult] = await Promise.allSettled([
-      scope.readRuntime ? readRuntimeSnapshot(options.agentRuntimeSource, options.runtimeTimeoutMs) : Promise.resolve(undefined),
-      scope.readAi ? options.aiProviderSource?.getSnapshot({ ...scope.snapshotOptions, refresh: refreshAiProvider }) ?? Promise.resolve(undefined) : Promise.resolve(undefined),
-      timeChatSendStage("catalog_settings_snapshot", async () => options.harnessSettingsSource?.getSnapshot({
-        ...(selection || observationScope ? scope.snapshotOptions : {}),
+    const readSettings = () => firstRun
+      ? scope.managedMatrix ? undefined : options.harnessSettingsSource?.getFirstRunCatalogSettings?.({
+        ...snapshotOptions, nativeAccountHarnesses: scope.coding.filter(driver => driver === "claude_code" || driver === "codex"),
+      })
+      : options.harnessSettingsSource?.getSnapshot({
+        ...(selection || observationScope ? snapshotOptions : {}),
         ...(nativeCodexIdentityRequired ? {
           includeNativeAccountMetadata: true,
           includeNativeAccountUsage: false,
-          // A Codex send needs no Claude/Hermes identity probes.
           ...(selection && scope.coding.length === 1 && scope.systems.length === 0 ? { nativeAccountHarnesses: ["codex"] as const } : {}),
           ...(options.canRecoverNativeConnection?.(principal) === true ? { recoverNativeConnection: true } : {}),
         } : {}),
-      })),
+      });
+    const [runtimeResult, aiProviderResult, settingsResult, systemRuntimeResult] = await Promise.allSettled([
+      scope.readRuntime ? readRuntimeSnapshot(options.agentRuntimeSource, options.runtimeTimeoutMs) : Promise.resolve(undefined),
+      scope.readAi ? options.aiProviderSource?.getSnapshot({ ...snapshotOptions, refresh: refreshAiProvider }) ?? Promise.resolve(undefined) : Promise.resolve(undefined),
+      timeChatSendStage("catalog_settings_snapshot", async () => readSettings()),
       systemRuntimeReads,
     ]);
     if (runtimeResult.status === "rejected") {
@@ -672,7 +687,7 @@ export function createChatProviderCatalogService(options: {
       ],
       settings: settingsResult.status === "fulfilled" ? settingsResult.value ?? null : null,
       settingsRequired: options.harnessSettingsSource !== undefined,
-      settingsAvailable: settingsResult.status === "fulfilled",
+      settingsAvailable: settingsResult.status === "fulfilled" && (!firstRun || scope.managedMatrix || settingsResult.value !== undefined),
       includeSettingsSetupActions: readOptions?.includeSettingsSetupActions,
       executableDriverKinds,
       credentialedDriverKinds: options.credentialedDriverKinds,

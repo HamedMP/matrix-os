@@ -24,6 +24,8 @@ import { createAiProviderRoutes } from "../ai-providers/routes.js";
 import type { ProviderSettingsStoreWriter } from "../ai-providers/provider-settings-store.js";
 import type { GmailAccountRow } from "../chat/jev-recipe-authority.js";
 import { createManagedCreditOwnerAuthorization } from "../ai-providers/provider-managed-credit-authorization.js";
+import { readFirstRunNativeModels, readFirstRunProviderChoices } from "../ai-providers/first-run-provider-choices.js";
+import { createNativeLoginAdoptionRoutes } from "../ai-providers/native-login-adoption-routes.js";
 import { createProviderSettingsRoutes } from "../ai-providers/provider-settings-routes.js";
 import { createHarnessDiscoveryRuntime } from "../ai-providers/harness-discovery-runtime.js";
 import { createChatAgentRoutes } from "../chat/agent-routes.js";
@@ -52,7 +54,7 @@ import type { OwnerToolOutputProjection } from "../chat/owner-tool-output.js";
 import type { ChatRepository } from "../chat/repository.js";
 import { createDiscussionOnlyChatExecutionGuard } from "../collaboration/chat-scope.js";
 import type { GatewayCollaborationConfigurationFailure, GatewayCollaborationRuntime } from "../collaboration/wiring.js";
-import { isInteractiveOwnerPrincipal, requireRequestPrincipal } from "../request-principal.js";
+import { getOptionalRequestPrincipal, isInteractiveOwnerPrincipal, requireRequestPrincipal } from "../request-principal.js";
 import { createSideChatRoutes } from "../chat/side-chat-routes.js";
 import { SideChatRepository } from "../chat/side-chat-repository.js";
 import { generateSideChatText } from "../chat/side-chat-generation.js";
@@ -84,6 +86,9 @@ export interface CollaborationChatRouteOptions {
   providerSettingsStore: ProviderSettingsStoreWriter;
   ownerDb?: Kysely<any> | null;
   harnessDiscoveryEnabled?: () => Promise<boolean>;
+  firstRunProviderCatalog?: ReturnType<typeof createGatewayChatProviderCatalog>["catalog"];
+  firstRunProviderAdoptionEnabled?: () => Promise<boolean>;
+  invalidateNativeLoginCatalog?: (ownerId: string, harness: "claude" | "codex") => void;
   syncR2?: R2Client | null;
   runtimeOwnerId?: string;
   resolveFolderProject?: ResolveFolderProject;
@@ -252,6 +257,23 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
     canAccessUpstreamPreference: (c) => Boolean(options.runtimeOwnerId) && requireRequestPrincipal(c).userId === options.runtimeOwnerId,
     getPrincipal: (c) => requireRequestPrincipal(c),
   }));
+  const prepareNativeLoginAdoption = providerSettingsStore.prepareNativeLoginAdoption?.bind(providerSettingsStore);
+  const applyNativeLoginAdoption = providerSettingsStore.applyNativeLoginAdoption?.bind(providerSettingsStore);
+  const reconcileNativeLoginAdoption = providerSettingsStore.reconcileNativeLoginAdoption?.bind(providerSettingsStore);
+  const firstRunCatalog = options.firstRunProviderCatalog?.getCatalog.bind(options.firstRunProviderCatalog);
+  if (prepareNativeLoginAdoption && applyNativeLoginAdoption && reconcileNativeLoginAdoption) {
+    app.route("/api/ai", createNativeLoginAdoptionRoutes({
+      runtimeOwnerId: options.runtimeOwnerId ?? null, runtimeIdentity,
+      getPrincipal: getOptionalRequestPrincipal,
+      enabled: async () => process.getuid?.() !== 0 && await options.firstRunProviderAdoptionEnabled?.() === true,
+      invalidate: options.invalidateNativeLoginCatalog,
+      ...(firstRunCatalog ? {
+        readChoices: (principal, signal) => readFirstRunProviderChoices(firstRunCatalog, principal, signal),
+        readNativeModels: (principal, rows, signal) => readFirstRunNativeModels(firstRunCatalog, principal, rows, signal),
+      } : {}),
+      store: { prepareNativeLoginAdoption, applyNativeLoginAdoption, reconcileNativeLoginAdoption },
+    }));
+  }
   // Registered after the public API binds (server.ts order), which clears handlers when it unbinds.
   const unregisterResumeFacts = registerResumeFactsOperation({
     homePath, ownerIds: options.runtimeOwnerIds, terminal: options.terminal ?? null, executionRoots: canonicalChatExecutionRoots,

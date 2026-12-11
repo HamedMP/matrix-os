@@ -37,7 +37,7 @@ type CredentialReadResult =
   | { state: "failed"; agents: [] };
 
 export interface CodingAgentProviderRegistry {
-  listProviders(principal: RequestPrincipal): Promise<AgentProviderSummary[]>;
+  listProviders(principal: RequestPrincipal, providerId?: string): Promise<AgentProviderSummary[]>;
   invalidate(ownerId?: string, providerId?: string): void;
 }
 
@@ -377,14 +377,15 @@ export function createCodingAgentProviderRegistry(
   }
 
   return {
-    async listProviders(principal) {
+    async listProviders(principal, providerId) {
       const credentials = await readCredentials(principal);
       const summaries = await Promise.all(
-        providers.map((provider) => summaryForProvider(provider, principal, credentials)),
+        providers.filter(provider => providerId === undefined || provider.providerId === providerId)
+          .map(provider => summaryForProvider(provider, principal, credentials)),
       );
       if (credentials.state === "available") {
         for (const credential of credentials.agents) {
-          if (credential.agent === "hermes") continue;
+          if (credential.agent === "hermes" || providerId !== undefined && credential.agent !== providerId) continue;
           if (summaries.some((summary) => summary.id === credential.agent)) continue;
           summaries.push(summaryFromCredential(credential));
         }

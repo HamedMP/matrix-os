@@ -409,6 +409,7 @@ export class AiProviderService implements AiProviderSnapshotReader {
     options.signal?.throwIfAborted();
     const canonicalOnly = this.#observationScope?.() === "canonical_matrix" || options.admissionScope === "canonical_matrix";
     const managedMatrixOnly = canonicalOnly || options.admissionScope === "managed_matrix";
+    const probeOwner = !managedMatrixOnly && !options.suppressOwnerProbes;
     const snapshotTime = this.#now();
     const now = snapshotTime.toISOString();
     // Aggregate funding can outlive native evidence. Renew within the outer
@@ -428,10 +429,10 @@ export class AiProviderService implements AiProviderSnapshotReader {
       !options.suppressFundedProbes && credentials.matrixIncluded.state === "ready" && this.#fundedReadiness
         ? timeSettingsStage("managed_funding", () => this.#fundedReadiness!.read())
         : undefined,
-      managedMatrixOnly ? readinessForObservation(credentials.ownerApiKey.state, "api_key", now) : timeSettingsStage("owner_key_probe", () => this.#resolveOwnerReadiness(
+      !probeOwner ? readinessForObservation(credentials.ownerApiKey.state, "api_key", now) : timeSettingsStage("owner_key_probe", () => this.#resolveOwnerReadiness(
         "owner_anthropic_key", credentials.ownerApiKey.state, "api_key", now, options.refresh === true, options.ownerKeyPreflight, options.signal,
       )),
-      managedMatrixOnly ? readinessForObservation(credentials.ownerProfile.state, "profile", now) : timeSettingsStage("owner_profile_probe", () => this.#resolveOwnerReadiness(
+      !probeOwner ? readinessForObservation(credentials.ownerProfile.state, "profile", now) : timeSettingsStage("owner_profile_probe", () => this.#resolveOwnerReadiness(
         "owner_anthropic_profile", credentials.ownerProfile.state, "profile", now, options.refresh === true,
       )),
       !managedMatrixOnly && this.#nativeHarnessCatalogReader ? timeSettingsStage("native_catalog", () => this.#nativeHarnessCatalogReader!(options.refresh === true, nativeScope)) : undefined,
@@ -440,8 +441,8 @@ export class AiProviderService implements AiProviderSnapshotReader {
     // Native discovery can consume more than the local credential probe's
     // five-second TTL. Collect the bounded observation after metadata settles;
     // preserve its original timestamps rather than extending stale evidence.
-    const codexNativeKey = managedMatrixOnly ? undefined : await timeSettingsStage("codex_key_probe", async () => this.#codexNativeKeyReadiness?.());
-    let codexLocalObservation = managedMatrixOnly ? undefined : await timeSettingsStage("codex_local_identity", () => this.#readCodexLocalObservation(undefined, options.signal));
+    const codexNativeKey = !probeOwner ? undefined : await timeSettingsStage("codex_key_probe", async () => this.#codexNativeKeyReadiness?.());
+    let codexLocalObservation = !probeOwner ? undefined : await timeSettingsStage("codex_local_identity", () => this.#readCodexLocalObservation(undefined, options.signal));
     options.signal?.throwIfAborted();
     const nativeHarnessCatalog = observedNativeCatalog && this.#nativeHarnessCatalogReader
       ? await timeSettingsStage("catalog_renewal", () => this.#nativeHarnessCatalogReader!.renewStale(observedNativeCatalog, nativeScope)) : observedNativeCatalog;

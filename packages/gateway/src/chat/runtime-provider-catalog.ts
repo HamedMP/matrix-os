@@ -25,18 +25,22 @@ export function createGatewayChatProviderCatalog(options: RuntimeCatalogOptions)
     })
     : undefined;
   const nativeCodingModelCatalogSource = createNativeCodingModelCatalogSource({ homePath });
-  const resolveClaudeCredentialLaunch = async (context?: { runId: string; instanceId?: string }) => {
+  const resolveClaudeCredentialLaunch = async (context?: { runId: string; instanceId?: string }, firstRunReadOnly = false) => {
     // Retired funded selections must never acquire a lease or fall back to a
     // different billing source. Existing transcripts and profiles stay intact.
     if (context?.instanceId === "claude_code_matrix_included") {
       throw new Error("Selected AI access is unavailable");
     }
-    const settings = await catalogOptions.harnessSettingsSource?.getSnapshot({ suppressFundedProbes: true });
+    const settings = firstRunReadOnly
+      ? await catalogOptions.harnessSettingsSource?.getFirstRunCatalogSettings?.({ nativeAccountHarnesses: ["claude_code"] })
+      : await catalogOptions.harnessSettingsSource?.getSnapshot({ suppressFundedProbes: true });
+    if (firstRunReadOnly && !settings) throw new Error("Selected AI access is unavailable");
     const claude = settings?.harnesses.filter(row => row.harness === "claude" && row.id !== "harness_kernel") ?? [];
     const native = claude.filter(row => row.configuredAccessSourceId === "owner_claude_profile"
       || row.accessSourceId === "owner_claude_profile" || row.selectedAccountId === "owner_claude_profile");
     const ownerKey = claude.filter(row => row.configuredAccessSourceId === "owner_anthropic_key"
       || row.accessSourceId === "owner_anthropic_key");
+    if (firstRunReadOnly && !native.some(row => row.enabled && row.authState === "authenticated")) throw new Error("Selected AI access is unavailable");
     if (native.length === 0 && ownerKey.length > 0) {
       // The owner's explicitly selected Anthropic key; never a funded or ambient credential.
       const enabled = claude.filter(row => row.configuredEnabled ?? row.enabled);
@@ -88,15 +92,20 @@ export function createGatewayChatProviderCatalog(options: RuntimeCatalogOptions)
   const claudeModelCatalogSource = createRuntimeClaudeModelCatalogSource({
     homePath, resolveCredentialLaunch: resolveClaudeCredentialLaunch,
   });
+  const firstRunClaudeModels = createRuntimeClaudeModelCatalogSource({
+    homePath, resolveCredentialLaunch: () => resolveClaudeCredentialLaunch(undefined, true),
+  });
   const catalog = createChatProviderCatalogService({
     ...catalogOptions,
     skillsSource: () => loadSkills(homePath),
     invalidateCodingModelCatalog: principal => {
       claudeModelCatalogSource.invalidate(principal);
+      firstRunClaudeModels.invalidate(principal);
       codexModelCatalogSource?.invalidate(principal);
     },
-    codingModelCatalogSource: async (provider, principal) => {
-      const claudeModels = await claudeModelCatalogSource(provider, principal);
+    codingModelCatalogSource: async (provider, principal, discovery) => {
+      const claudeSource = discovery?.firstRunReadOnly ? firstRunClaudeModels : claudeModelCatalogSource;
+      const claudeModels = await claudeSource(provider, principal);
       if (claudeModels) return claudeModels;
       const codexModels = await codexModelCatalogSource?.(provider, principal);
       return codexModels ?? nativeCodingModelCatalogSource(provider);
@@ -106,7 +115,10 @@ export function createGatewayChatProviderCatalog(options: RuntimeCatalogOptions)
   const invalidateNativeLoginCatalog = (ownerId: string, harness: "claude" | "codex") => {
     const principal = { userId: ownerId, source: "configured-container" as const };
     if (harness === "codex") codexModelCatalogSource?.invalidate(principal);
-    else claudeModelCatalogSource.invalidate(principal);
+    else {
+      claudeModelCatalogSource.invalidate(principal);
+      firstRunClaudeModels.invalidate(principal);
+    }
     catalogOptions.codingProviders.invalidate(ownerId, harness);
   };
   return { catalog, resolveClaudeCredentialLaunch, invalidateNativeLoginCatalog };

@@ -33,4 +33,6 @@ export interface ProviderSnapshotReadOptions {
   ownerKeyPreflight?: { modelId: string; credentialFingerprint: string };
   /** Recipe preflight must not pay generic funded probes before identity/catalog gates. */
   suppressFundedProbes?: boolean;
+  /** Identity-only onboarding reads skip remote verification of unrelated owner routes. */
+  suppressOwnerProbes?: boolean;
 }

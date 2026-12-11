@@ -1,3 +1,7 @@
+import {
+  nativeLoginProofsCurrent, nativeLoginSettled, planNativeLoginAdoption, previewNativeLoginAdoption,
+  type NativeLoginAdoptionReceiptRequest, type NativeLoginAdoptionStore, type NativeLoginObservation,
+} from "./native-login-adoption.js";
 import { settingsDiscoveryPreview } from "./settings-discovery-preview.js";
 import { shouldDiscoverOpenCodeForMutation } from "./opencode-discovery-policy.js";
 import { timeSettingsStage } from "./settings-timing.js";
@@ -97,7 +101,7 @@ export type {
   ProviderLoginCoordinator,
   ProviderSettingsRuntimeCoordinator,
 } from "./provider-settings-coordinators.js";
-export interface ProviderSettingsStoreWriter {
+export interface ProviderSettingsStoreWriter extends Partial<NativeLoginAdoptionStore> {
   getDiscoveryPreview?(): Promise<ProviderSettingsSnapshot>;
   getSnapshot(options?: ProviderSnapshotReadOptions): Promise<ProviderSettingsSnapshot>;
   getManagedCreditObservation?(options?: { signal?: AbortSignal; includeDailyCreditSpend?: boolean }): Promise<ProviderManagedCreditObservation>;
@@ -606,7 +610,7 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
 
   async #coordinate(
     operation: () => Promise<void>,
-    code: "lifecycle_unavailable" | "dependency_unavailable",
+    code: "lifecycle_unavailable" | "dependency_unavailable" | "runtime_unavailable",
   ): Promise<void> {
     try {
       await operation();
@@ -693,7 +697,7 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
 
   async #persist(
     config: ProviderSettingsConfiguration,
-    mutation: ProviderSettingsMutation,
+    mutation: Pick<ProviderSettingsMutation, "idempotencyKey">,
     payloadHash: string,
     attempt?: ProviderConnectionAttempt,
   ) {
@@ -718,6 +722,118 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
     }
     return validated;
   }
+
+  #readNativeLoginAdoptionObservations(
+    canonical: AiProviderSnapshotV3, intent: "review" | "confirm",
+    selected = new Set(["claude", "codex"]),
+  ) {
+    const installed = (driverId: string) => canonical.drivers.some(row => row.id === driverId && row.installState === "installed");
+    const claude = async (): Promise<NativeLoginObservation & { metadata: ClaudeNativeAccountMetadata | null }> => {
+      if (!selected.has("claude") || !installed("claude_code")) return { metadata: null, signedOut: false };
+      const metadata = await verifyNativeAccountMetadata(await this.#claudeAccountMetadata?.(false));
+      const signedOut = !metadata && intent === "review"
+        && Boolean(await readVerifiedClaudeNativeSignedOut(this.#claudeAccountMetadata?.readSignedOut));
+      return { metadata, signedOut };
+    };
+    const codex = async (): Promise<NativeLoginObservation> => {
+      if (!selected.has("codex") || !installed("codex")) return { metadata: null, signedOut: false };
+      const observation = intent === "review" ? await this.#nativeAccountMetadata?.observeIdentity?.() : undefined;
+      const metadata = observation ? observation.metadata : await this.#nativeAccountMetadata?.({
+        includeUsage: false, ...(intent === "confirm" ? { purpose: "native_completion" } : {}),
+      });
+      return { metadata: await verifyNativeAccountMetadata(metadata), signedOut: observation?.state === "signed_out" };
+    };
+    return Promise.all([claude(), codex()]).then(([claude, codex]) => ({ claude, codex }));
+  }
+
+  async getFirstRunCatalogSettings(options: ProviderSnapshotReadOptions): Promise<ProviderSettingsSnapshot> {
+    const generation = await this.#serialize(async () => this.#mutationGeneration);
+    const canonical = await this.#canonical({ ...options, suppressFundedProbes: true, suppressOwnerProbes: true });
+    const [enrichment, native] = await Promise.all([
+      readProviderSettingsEnrichment({ canonical, refresh: false, catalogFailureHarnesses: [] }),
+      this.#readNativeLoginAdoptionObservations(canonical, "review", new Set(
+        options.nativeAccountHarnesses?.map(harness => harness === "claude_code" ? "claude" : harness) ?? [],
+      )),
+    ]);
+    options.signal?.throwIfAborted();
+    return this.#serialize(async () => {
+      if (generation !== this.#mutationGeneration) throw new ProviderSettingsStoreError("configuration_unavailable", 503);
+      const config = await readSavedProviderSettingsConfiguration(this.configurationPath)
+        ?? initialProviderSettingsConfiguration(canonical, enrichment.genericModelCatalog);
+      return this.#project(canonical, config, false, enrichment, native.codex.metadata, null, native.claude.metadata);
+    });
+  }
+
+  readonly prepareNativeLoginAdoption: NativeLoginAdoptionStore["prepareNativeLoginAdoption"] = async signal => {
+    const generation = await this.#serialize(async () => this.#mutationGeneration);
+    const canonical = await this.#canonical({ suppressFundedProbes: true, suppressOwnerProbes: true, signal });
+    const observations = await this.#readNativeLoginAdoptionObservations(canonical, "review");
+    signal.throwIfAborted();
+    return this.#serialize(async () => {
+      signal.throwIfAborted();
+      if (generation !== this.#mutationGeneration) throw new ProviderSettingsStoreError("configuration_unavailable", 503);
+      const config = await readSavedProviderSettingsConfiguration(this.configurationPath)
+        ?? initialProviderSettingsConfiguration(canonical);
+      const snapshot = await this.#project(canonical, config, false, { genericModelCatalog: undefined },
+        observations.codex.metadata, null, observations.claude.metadata);
+      return previewNativeLoginAdoption({ config, snapshot, observations, canAdopt: this.#runtime?.isRecoveryReady() === true });
+    });
+  };
+
+  #nativeLoginReceipt(config: ProviderSettingsConfiguration | null, input: NativeLoginAdoptionReceiptRequest) {
+    const previous = config?.receipts.find(receipt => receipt.key === input.key);
+    if (!previous) return null;
+    if (previous.payloadHash !== input.payloadHash) throw new ProviderSettingsStoreError("idempotency_conflict", 409);
+    return nativeLoginSettled(input, previous.appliedRevision);
+  }
+
+  readonly reconcileNativeLoginAdoption: NativeLoginAdoptionStore["reconcileNativeLoginAdoption"] = async input => {
+    return this.#serialize(async () => this.#nativeLoginReceipt(await readSavedProviderSettingsConfiguration(this.configurationPath), input)
+      ?? { status: "review_required" });
+  };
+
+  readonly applyNativeLoginAdoption: NativeLoginAdoptionStore["applyNativeLoginAdoption"] = async input => {
+    return this.#serialize(async () => {
+      const review = { status: "review_required" } as const;
+      const saved = await readSavedProviderSettingsConfiguration(this.configurationPath);
+      const previous = this.#nativeLoginReceipt(saved, input);
+      if (previous) return previous;
+      const { offer } = input;
+      if (!offer || !await offer.isCurrent() || (saved?.revision ?? 0) !== offer.revision) return review;
+      await this.#readRuntimeRecovery(false);
+      const runtime = this.#runtime;
+      if (!runtime) throw new ProviderSettingsStoreError("runtime_unavailable", 503);
+      const canonical = await this.#canonical({ suppressFundedProbes: true, suppressOwnerProbes: true });
+      const config = saved ?? initialProviderSettingsConfiguration(canonical);
+      this.#assertSupported("set_harness_enabled", config, canonical);
+      const observations = await this.#readNativeLoginAdoptionObservations(canonical, "confirm",
+        new Set(offer.candidates.map(candidate => candidate.harness)));
+      const proofsCurrent = () => nativeLoginProofsCurrent(offer.candidates, observations);
+      if (!await proofsCurrent() || !await offer.isCurrent()) return review;
+      const snapshot = await this.#project(canonical, config, false, { genericModelCatalog: undefined },
+        observations.codex.metadata, null, observations.claude.metadata);
+      const planned = planNativeLoginAdoption({ attempt: input, candidates: offer.candidates, config, canonical,
+        snapshot, observations, id: this.#id, now: this.#now() });
+      if (!planned) return review;
+      this.#mutationGeneration += 1;
+      await this.#coordinate(async () => { await this.#prepareSharedAiRouteChange?.(); }, "runtime_unavailable");
+      if (!await proofsCurrent() || !await offer.isCurrent()) return review;
+      const applied: ProviderSettingsRuntimeMutationInput[] = [];
+      let committed = false;
+      try {
+        for (const mutation of planned) {
+          applied.push(mutation);
+          await runtime.applyConfiguration(mutation);
+        }
+        if (!await proofsCurrent() || !await offer.isCurrent()) return review;
+        const persisted = await this.#persist(config, { idempotencyKey: input.key }, input.payloadHash);
+        committed = true;
+        return nativeLoginSettled(input, persisted.revision);
+      } finally {
+        if (!committed) for (const mutation of applied.reverse()) await this.#rollbackRuntime(mutation);
+      }
+    });
+  };
 
   async captureExistingCodexLoginProof(): Promise<NativeAccountCompletionProof | null> {
     const account = await verifyNativeAccountMetadata(await this.#nativeAccountMetadata?.({ includeUsage: false }));
