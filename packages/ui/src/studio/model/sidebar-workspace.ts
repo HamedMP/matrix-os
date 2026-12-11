@@ -4,21 +4,12 @@ import type { StudioStatusKind } from "../icon-map.js";
 import type { SidebarThenBy } from "./sidebar-config.js";
 import type { ForestItem, SidebarWorkspaceTab } from "./sidebar-forest.js";
 import { expandedFor, pushBody, type Builder, type Ctx, type Item } from "./sidebar-items.js";
+import { terminalDisplayLabel, terminalDisplayName } from "./terminal-display-name.js";
 
 export type WorkspaceItem = Extract<Item, { kind: "node" }>;
 
 function name(value?: string | null): string | undefined {
   return value?.trim() || undefined;
-}
-
-function folderName(value?: string | null): string | undefined {
-  if (value === "" || value === "~") return "Home";
-  return name(value)?.split("/").filter(Boolean).at(-1);
-}
-
-/** The trusted display-name chain. Raw terminal and prompt titles are intentionally absent. */
-export function workspaceTerminalTitle(tabName?: string | null, agentSessionTitle?: string | null, folder?: string | null): string {
-  return name(tabName) ?? name(agentSessionTitle) ?? folderName(folder) ?? "Terminal";
 }
 
 function canonicalLocation(id: string | undefined): SidebarWorkspaceTab | undefined {
@@ -31,7 +22,6 @@ function canonicalLocation(id: string | undefined): SidebarWorkspaceTab | undefi
 
 function location(node: ForestItem): SidebarWorkspaceTab {
   const terminal = node.anchor;
-  if (terminal?.workspaceTab) return terminal.workspaceTab;
   const herdr = node.herdr;
   const session = herdr?.session ?? terminal?.herdrSession;
   if (session) {
@@ -44,7 +34,7 @@ function location(node: ForestItem): SidebarWorkspaceTab {
       tabName: herdr?.tabName ?? terminal?.herdrTab,
     };
   }
-  return canonicalLocation(terminal?.id ?? node.node?.terminalId ?? undefined) ?? {};
+  return terminal?.workspaceTab ?? canonicalLocation(terminal?.id ?? node.node?.terminalId ?? undefined) ?? {};
 }
 
 export function workspaceLabel(item: WorkspaceItem): string {
@@ -64,8 +54,12 @@ function tabStatus(nodes: readonly ForestItem[], own: StudioStatusKind): StudioS
 export function workspacePresentation(node: ForestItem): ForestItem {
   const terminal = node.terminal;
   const tab = location(node);
-  const title = workspaceTerminalTitle(tab.tabName, name(terminal?.agentSessionTitle) ?? node.node?.title,
-    terminal?.currentFolder ?? terminal?.cwd ?? node.herdr?.cwd);
+  const title = terminal || node.herdr ? terminalDisplayName({
+    tabName: terminalDisplayLabel(tab.tabName) ?? terminal?.workspaceTab?.tabName,
+    agentSessionTitle: terminalDisplayLabel(terminal?.agentSessionTitle) ?? node.node?.title,
+    cwd: terminal?.currentFolder ?? terminal?.cwd ?? node.herdr?.cwd,
+    paneId: node.herdr?.address ?? terminal?.id ?? node.key,
+  }) : node.title;
   const process = terminal?.process ?? node.herdr?.process;
   const labelAgent = terminal?.agent ?? node.herdr?.agent ?? node.node?.harness;
   const agent = terminal?.foregroundAgent !== undefined ? identifyAgent(terminal.foregroundAgent)
@@ -97,7 +91,7 @@ function tabItems(items: readonly WorkspaceItem[], parentKey: string): Workspace
     if (tab[0] !== item) return [];
     const key = `tab:${JSON.stringify([parentKey, id])}`;
     const children = tab.map(({ node }) => node);
-    const named = tab.find(({ node }) => name(location(node).tabName));
+    const named = tab.find(({ node }) => terminalDisplayLabel(location(node).tabName));
     const title = named?.title ?? item.title;
     const status = tabStatus(children, item.status);
     const terminal = { id: key, title, status, agent: item.node.terminal?.agent ?? item.node.herdr?.agent };
