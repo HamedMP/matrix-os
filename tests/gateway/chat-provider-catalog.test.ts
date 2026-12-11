@@ -698,7 +698,9 @@ describe("canonical Chat Provider catalog", () => {
     },
   );
 
-  it("publishes native Pi and OpenCode model discovery instead of a synthetic default", async () => {
+  it("publishes native Pi and OpenCode model discovery instead of a synthetic default", async ({ onTestFinished }) => {
+    const homePath = mkdtempSync(join(tmpdir(), "chat-native-model-catalog-"));
+    onTestFinished(() => rmSync(homePath, { recursive: true, force: true }));
     const runCommand = vi.fn(async (command: string) => ({
       stdout: command.endsWith("/pi") || command === "pi"
         ? [
@@ -724,7 +726,8 @@ describe("canonical Chat Provider catalog", () => {
       executableDriverKinds: ["pi", "opencode"],
       credentialedDriverKinds: ["pi", "opencode"],
       codingModelCatalogSource: createNativeCodingModelCatalogSource({
-        homePath: "/home/matrix/home",
+        homePath,
+        env: { MATRIX_NODE_PREFIX: "/opt/matrix/runtime/node" },
         runCommand,
       }),
     });
