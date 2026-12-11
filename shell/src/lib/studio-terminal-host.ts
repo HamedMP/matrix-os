@@ -79,14 +79,6 @@ export async function renameStudioTerminalTab(workspaceId: string, tabId: string
   if (!response.ok) throw new Error(`Rename failed (${response.status})`);
 }
 
-/** `DELETE …/tabs/:tab`: true once the gateway confirms; a network failure throws (the caller logs it). */
-export async function deleteStudioTerminalTab(workspaceId: string, tabId: string): Promise<boolean> {
-  const response = await fetch(tabUrl(workspaceId, tabId), {
-    method: "DELETE", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(API_TIMEOUT_MS),
-  });
-  return response.ok;
-}
-
 /**
  * WS-1 Open logs: `GET …/tabs/:tab/logs?incarnation=…&lines=200` for an ended tab's exact incarnation; the raw JSON
  * (the Inbox validates it). Throws on a failed request.

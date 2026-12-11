@@ -39,6 +39,7 @@ import { closeStudioFocusedPane } from "@/components/terminal/studio-client-pane
 import { StudioWebTerminalSharing } from "@/components/terminal/TerminalSharing";
 import { useWebCollaborationRuntimeId } from "@/lib/collaboration-runtime-id";
 import { WebEndTerminalConfirm } from "./web-end-terminal";
+import { useWebTerminalClose } from "./use-web-terminal-close";
 import { WEB_APPS_PATH, WEB_APPS_TITLE, WebAppsActionsContext, type WebAppsActions } from "./WebAppsTab";
 import { Settings } from "@/components/Settings";
 import { isSettingsSectionId, settingsSectionForPage } from "@/components/settings/settings-page-ids";
@@ -152,14 +153,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const terminalBinding = useWebTerminalBinding();
   const terminals = useWebStudioTerminals(terminalBinding);
   const eventTabs = useWebTerminalEvents(terminalBinding);
+  const closeTerminal = useWebTerminalClose(terminalBinding);
   // WS-1 live cwd: a tab's current folder from the list, overlaid by the events stream once it carries `cwd` events.
   const liveSessions = useMemo(() => mergeTerminalAgentStatus(withEventFolders(terminals.sessions, eventTabs), eventTabs), [terminals.sessions, eventTabs]);
-  // Figma L10.2: right-click a terminal row (Open, Rename, Stop agent, Delete), with live status.
-  // Handed over before the sidebar renders: the menu's items read it while building, and polling returns equal data
-  // (no re-render), so an effect would leave the first open with an empty menu.
-  useMemo(() => setWebTerminalRowMenuState(COMPUTER_ID, liveSessions, terminals.refresh,
-    (name) => gatewayTerminalPresence(name, eventTabs, Date.now())?.agent ?? null,
-    (name) => gatewayTerminalPresence(name, eventTabs, Date.now())), [liveSessions, terminals.refresh, eventTabs]);
   const computer = useMemo(() => webStudioComputer({ id: COMPUTER_ID, label: COMPUTER_LABEL, connected, sessions: liveSessions, projects: terminals.projects, now: Date.now() }), [connected, liveSessions, terminals.projects]);
   // Paired matrix-node machines (spec 2798, Figma 87.x) follow this computer.
   const nodeComputers = useComputeNodeComputers({ enabled: shellFlagLookup(COMPUTE_NODES_FLAG) });
@@ -200,6 +196,17 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // Slice 2: split Terminal tabs with their panes, the read-only Herdr group, and each row's live process (presence).
   const sidebarSplits = useWebSidebarSplits();
   const sidebarHerdr = useWebSidebarHerdr(terminalBinding);
+  // The synchronous row registry builds its menu from the same inventory as the sidebar.
+  useMemo(() => setWebTerminalRowMenuState(COMPUTER_ID, liveSessions, terminals.refresh,
+    (name) => gatewayTerminalPresence(name, eventTabs, Date.now())?.agent ?? null,
+    (name) => gatewayTerminalPresence(name, eventTabs, Date.now()),
+    terminalBinding ? (row) => {
+      const session = liveSessions.find((item) => item.name === row.id && item.incarnation === row.incarnation);
+      const adopted = sidebarHerdr.terminals.find((item) => item.id === row.id && item.incarnation === row.incarnation);
+      if (!session && !adopted) return;
+      void closeTerminal({ terminalRef: row.id, incarnation: row.incarnation, title: session?.title ?? adopted?.title ?? row.id },
+        () => openWebTerminalRef(row.id));
+    } : undefined), [liveSessions, terminals.refresh, eventTabs, terminalBinding, sidebarHerdr, closeTerminal]);
   const sidebarComputers = useMemo(() => {
     const current = sidebarComputerSource({ id: COMPUTER_ID, label: COMPUTER_LABEL, kind: "matrix", connection: connected ? "connected" : "offline", projects: terminals.projects, sessions: liveSessions, now: Date.now() },
       (name) => gatewayTerminalPresence(name, eventTabs, Date.now()));
@@ -301,8 +308,12 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       },
       renameRequest,
       findRequest,
-      // L10.2 Delete on a running terminal asks "End X?" in its own pane.
-      paneOverlay: (sessionId, paneId, windowId) => <WebEndTerminalConfirm terminalRef={sessionId} paneId={paneId} windowId={windowId} onEnded={refreshTerminals} />,
+      terminalBindingGeneration: terminalBinding?.generation,
+      requestCloseTerminal: terminalBinding ? (target) => {
+        const incarnation = byName.get(target.terminalRef)?.incarnation ?? importedById.get(target.terminalRef)?.incarnation;
+        void closeTerminal({ ...target, incarnation });
+      } : undefined,
+      paneOverlay: (sessionId, paneId, windowId) => <WebEndTerminalConfirm terminalRef={sessionId} paneId={paneId} windowId={windowId} />,
       shareControl: shareRuntimeId ? (sessionId) => {
         const session = byName.get(sessionId);
         return session?.incarnation && session.status === "active" ? <StudioWebTerminalSharing terminalId={sessionId}
@@ -333,7 +344,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         });
       },
     };
-  }, [listedSessions, listedProjects, liveSessions, importedTerminals, eventTabs, paneConnection, renameRequest, findRequest, refreshTerminals, paneThemesEnabled, shareRuntimeId, savePaneTheme, openSettings]);
+  }, [listedSessions, listedProjects, liveSessions, importedTerminals, eventTabs, paneConnection, renameRequest, findRequest, terminalBinding, closeTerminal, refreshTerminals, paneThemesEnabled, shareRuntimeId, savePaneTheme, openSettings]);
   const tabs = useMemo(() => webTabViews(windows, chip, COMPUTER_ID), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
   // Figma 3b.1 / Herdr: the Terminal tab names the terminal it shows, with its agent's mark and status badge.
   const studioTabs = useMemo(() => masterChatTabViews(tabs.map((tab) => {
@@ -505,14 +516,14 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     const action = webStudioTerminalKey(event, isMacPlatform());
     if (!action) return;
     const inTerminal = activeWindow?.path === "__terminal__";
-    if ((action === "rename" || action === "find" || action === "close") && !inTerminal) return;
+    if ((action === "rename" || action === "find" || action === "close" || action === "end-terminal") && !inTerminal) return;
     event.preventDefault();
     event.stopPropagation();
     if (action === "rename") setRenameRequest((n) => n + 1);
     else if (action === "find") setFindRequest((n) => n + 1);
     else if (action === "new-terminal") newTerminal();
     else if (action === "new-chat") newChat();
-    else if (action === "close" && activeWindow && !event.repeat) closeStudioFocusedPane(activeWindow.id);
+    else if ((action === "close" || action === "end-terminal") && activeWindow && !event.repeat) closeStudioFocusedPane(activeWindow.id, action === "end-terminal");
   });
   useEffect(() => {
     const listener = (event: KeyboardEvent) => onTerminalKey(event);

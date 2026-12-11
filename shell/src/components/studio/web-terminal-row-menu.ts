@@ -1,17 +1,16 @@
 "use client";
 
-import { Columns2, Pencil, PanelTopOpen, Square, Trash2, Hash, UserRoundCog } from "lucide-react";
+import { Columns2, Pencil, PanelTopOpen, X, Hash, UserRoundCog } from "lucide-react";
 import { toast } from "sonner";
 import { StudioComputerIdSchema } from "@matrix-os/contracts/studio";
 import { registerSidebarResumeMenu } from "@matrix-os/ui/agents";
 import { getShellMatrixClient, SHELL_DOCUMENT_SLOT } from "@/lib/matrix-client";
 import {
-  registerTerminalPinMenu, registerSidebarRowMenu, sidebarRowMenus, sessionStatus, type RowMenuContext, type SessionSummaryLike, copyTerminalId, requestSidebarRename,
+  registerTerminalPinMenu, registerSidebarRowMenu, sidebarRowMenus, type RowMenuContext, type SessionSummaryLike, copyTerminalId, requestSidebarRename,
   openAccountPool, presenceLimitAction, type StudioTerminalPresence,
 } from "@matrix-os/ui/studio";
 import { studioTerminalTabRequest as tabRequest } from "@/lib/studio-terminal-host";
 import { openWebTerminalBeside, openWebTerminalRef } from "./use-web-studio-terminals";
-import { deleteWebTerminal, useWebEndTerminalRequest } from "./web-end-terminal";
 
 /** Raised by the row menu's Rename; Web Studio opens the terminal's header field (same path as F2). */
 export const WEB_TERMINAL_RENAME_EVENT = "matrix:studio-terminal-rename";
@@ -19,10 +18,12 @@ export const WEB_TERMINAL_RENAME_EVENT = "matrix:studio-terminal-rename";
 let sessions: readonly SessionSummaryLike[] = [];
 let currentComputerId = "computer:primary";
 let onChanged: () => void = () => undefined;
+let closeTerminal: ((context: RowMenuContext) => void) | undefined;
 
 /** Web Studio hands the menu its live terminals (with event status), computer and refresh, before it renders. */
-export function setWebTerminalRowMenuState(computerId: string, live: readonly SessionSummaryLike[], refresh?: () => void, agentOf?: (name: string) => string | null, presenceOf?: (name: string) => StudioTerminalPresence | null): void {
+export function setWebTerminalRowMenuState(computerId: string, live: readonly SessionSummaryLike[], refresh?: () => void, agentOf?: (name: string) => string | null, presenceOf?: (name: string) => StudioTerminalPresence | null, onClose?: (context: RowMenuContext) => void): void {
   currentComputerId = computerId;
+  closeTerminal = onClose;
   sessions = live;
   if (refresh) onChanged = refresh;
   if (agentOf) liveAgentOf = agentOf;
@@ -41,12 +42,6 @@ export function readWebReportedAgentTitle(context: RowMenuContext): string | und
   if (!session || session.status !== "active" || session.incarnation !== context.incarnation || !liveAgentOf(context.id)) return;
   return session.title || "Agent session";
 }
-const running = (session: SessionSummaryLike | undefined) => Boolean(session && ["working", "needs-you"].includes(sessionStatus(session)));
-
-/**
- * Figma L10.2 on Web: Open in new tab, Open to the side (a split beside the focused pane), Rename, Stop agent (while an agent works or waits), Delete (a running
- * terminal asks "End X?" in its own pane first). No dead items.
- */
 export function registerWebTerminalRowMenu(): void {
   if (sidebarRowMenus.get("web.session.open")) return;
   registerSidebarRowMenu({ id: "web.session.open", rowKinds: ["session"], group: "open", order: 10, label: "Open in new tab", icon: PanelTopOpen, when: (ctx) => Boolean(sessionOf(ctx)), run: (ctx) => openWebTerminalRef(ctx.id) });
@@ -73,20 +68,9 @@ export function registerWebTerminalRowMenu(): void {
       onChanged();
     });
   });
-  registerSidebarRowMenu({ id: "web.session.stop", rowKinds: ["session"], group: "destructive", order: 10, destructive: false, label: "Stop agent", icon: Square, when: (ctx) => running(sessionOf(ctx)),
-    run: (ctx) => { void tabRequest(ctx.id, "/interrupt", "POST").then(() => onChanged()); } });
-  // A running terminal opens and asks "End X?" in its own pane (parity with Electron); an idle one goes at once.
-  registerSidebarRowMenu({ id: "web.session.delete", rowKinds: ["session"], group: "destructive", label: "Delete", icon: Trash2, when: (ctx) => Boolean(sessionOf(ctx)),
-    run: (ctx) => {
-      const session = sessionOf(ctx);
-      if (!session) return;
-      if (running(session)) {
-        openWebTerminalRef(ctx.id);
-        useWebEndTerminalRequest.getState().request({ terminalRef: ctx.id, title: session.title || session.name, program: session.agent ?? liveAgentOf(ctx.id) ?? null });
-        return;
-      }
-      void deleteWebTerminal(ctx.id).then(() => onChanged());
-    } });
+  registerSidebarRowMenu({ id: "web.session.close", rowKinds: ["session"], group: "destructive", label: "Close terminal", icon: X,
+    when: (ctx) => !!closeTerminal && ctx.computerId === currentComputerId && !!ctx.incarnation,
+    run: (ctx) => closeTerminal?.(ctx) });
 }
 
 // Registered when Web Studio loads this module, so the first right-click already has its items.

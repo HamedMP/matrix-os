@@ -9,7 +9,7 @@ import { leaves, movePane, resizeSplit, type PaneTab } from "@matrix-os/ui/termi
 import { HerdrAgentMark } from "@matrix-os/ui/terminal/herdr-agent-mark";
 import type { TerminalSidebarRow } from "@matrix-os/ui/terminal-status-sidebar";
 import { Button } from "@matrix-os/ui";
-import { ContextMenu, Menu, Status, StudioInfoTip, isMacPlatform, presenceActivity, presencePaneAction, statusLabel, studioPaneThemeChoices, studioPaneXtermTheme, terminalPaneMenuSections, webTerminalPaneMenuKeys } from "@matrix-os/ui/studio";
+import { ContextMenu, Menu, Status, StudioInfoTip, formatShortcut, isMacPlatform, presenceActivity, presencePaneAction, statusLabel, studioPaneThemeChoices, studioPaneXtermTheme, terminalPaneMenuSections, webTerminalPaneMenuKeys } from "@matrix-os/ui/studio";
 import { terminalDisplayName } from "@matrix-os/ui/studio/model";
 import { TerminalPaneSurface, type TerminalPaneSurfaceProps } from "./TerminalPaneSurface";
 import { PaneControlsHostContext, StudioPaneChromeContext, type StudioPaneChrome } from "./studio-pane-chrome";
@@ -128,15 +128,27 @@ export function WebStudioTerminalLayout({ tab, tabs, focusedPaneId, zoomedPaneId
     seenFind.current = findRequest;
   }, [findRequest, view.focus]);
   if (!chrome) return null;
-  const keys = webTerminalPaneMenuKeys(isMacPlatform());
+  const mac = isMacPlatform();
+  const keys = webTerminalPaneMenuKeys(mac);
   const focused = panes.get(view.focus);
   const titleOf = (terminal?: string, cwd?: string) => displayPaneTitle(chrome, terminal, cwd);
+  const end = (paneId: string) => {
+    const pane = panes.get(paneId);
+    if (!pane?.sessionId || !chrome.requestCloseTerminal) return false;
+    chrome.requestCloseTerminal({
+      terminalRef: pane.sessionId, title: titleOf(pane.sessionId, pane.cwd), paneId, windowId: chrome.windowId,
+    });
+    return true;
+  };
   return <>
     <WebStudioTerminalTabs tabs={tabs} activeTabId={tab.id} focusedPaneId={view.focus} chrome={chrome} onSelect={onSelectTab} onClose={onCloseTab} />
     {chrome.summarySlot ? createPortal(panes.size > 1 ? `${panes.size} panes · ${titleOf(focused?.sessionId, focused?.cwd)}` : titleOf(focused?.sessionId, focused?.cwd), chrome.summarySlot) : null}
     <TerminalPaneTree tab={view} embedded paneKey={(leaf) => leaf.id}
-      shortcutHints={{ "split-right": keys.splitRight ?? undefined, "split-down": keys.splitDown ?? undefined }}
-      onFocus={onFocusPane} onPaneButton={(paneId, action) => onAction(paneId, BUTTON_ACTION[action])}
+      shortcutHints={{ "split-right": keys.splitRight ?? undefined, "split-down": keys.splitDown ?? undefined,
+        close: chrome.requestCloseTerminal ? formatShortcut("Mod+Alt+W", mac) : undefined }}
+      onFocus={onFocusPane} onPaneButton={(paneId, action) => {
+        if (action !== "close" || !end(paneId)) onAction(paneId, BUTTON_ACTION[action]);
+      }}
       onResize={(id, ratio) => onEdit(tab.id, (current) => resizeSplit(current, id, ratio))}
       onMove={(source, target, edge) => onEdit(tab.id, (current) => movePane(current, source, target, edge, genId))}
       paneInfo={(leaf) => {
@@ -145,7 +157,8 @@ export function WebStudioTerminalLayout({ tab, tabs, focusedPaneId, zoomedPaneId
         const title = titleOf(terminal, pane?.cwd);
         const presence = chrome.presenceOf?.(terminal);
         return {
-          title, detail: [chrome.cwdOf?.(terminal) ?? pane?.cwd, presenceActivity(presence)].filter(Boolean).join(" · "),
+          title, closeLabel: terminal && chrome.requestCloseTerminal ? "Close terminal" : undefined,
+          detail: [chrome.cwdOf?.(terminal) ?? pane?.cwd, presenceActivity(presence)].filter(Boolean).join(" · "),
           icon: <HerdrAgentMark agent={presence?.agent} decorative size={14} />,
           extra: <HeaderExtras chrome={chrome} paneId={leaf.id} terminal={terminal} title={title} focused={leaf.id === view.focus}
             menuRenameRequest={menuRename?.paneId === leaf.id ? menuRename.count : 0} register={register} />,
@@ -160,6 +173,7 @@ export function WebStudioTerminalLayout({ tab, tabs, focusedPaneId, zoomedPaneId
           splitRight: () => onAction(leaf.id, BUTTON_ACTION["split-right"]),
           splitDown: () => onAction(leaf.id, BUTTON_ACTION["split-down"]),
           close: () => onAction(leaf.id, BUTTON_ACTION.close),
+          end: sessionId && chrome.requestCloseTerminal ? () => end(leaf.id) : undefined,
           rename: sessionId && chrome.rename ? () => setMenuRename((current) => ({ paneId: leaf.id, count: (current?.count ?? 0) + 1 })) : undefined,
           clearScrollback: () => sendPaneInput(leaf.id, "clear"),
           theme: theme ? { ...theme, defaultName: "Terminal appearance", choices: studioPaneThemeChoices } : undefined,
