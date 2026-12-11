@@ -5,6 +5,7 @@ import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useStat
 import { getAllPaneIds, type TerminalCompatMode } from "@/stores/terminal-store";
 import { dispatchTerminalPaneAction } from "./terminal-pane-actions";
 import { PaneGrid } from "./PaneGrid";
+import { WebStudioTerminalLayout } from "./WebStudioTerminalLayout";
 import { useTheme } from "@/hooks/useTheme";
 import { useThemeStyle } from "../window/useThemeStyle";
 import { applyTerminalDesignTheme, resolveTerminalDesign } from "./terminal-design";
@@ -1310,7 +1311,7 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
         {mobile ? null : <TerminalQuickSearch containerRef={containerRef} />}
         <TerminalAccountAppearanceSync />
         {mobile ? (embeddedChrome ? <TerminalEmbeddedToolbar /> : <TerminalWorkspaceChrome />) : null}
-        {terminalDesign && !mobile ? <TerminalDesignTabStrip design={terminalDesign} instanceId={tabStripInstanceId} /> : null}
+        {terminalDesign && !mobile && !studioPanes.run ? <TerminalDesignTabStrip design={terminalDesign} instanceId={tabStripInstanceId} /> : null}
         <div
           className={mobile ? "relative flex flex-1 min-h-0 flex-col" : "relative flex flex-1 min-h-0"}
           style={{ background: "var(--terminal-app-body-bg)" }}
@@ -1348,7 +1349,7 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
                 // Tab linkage only exists while the design tab strip renders
                 // (OS designs, desktop); ids are per-instance so multiple
                 // terminal windows never cross-wire ARIA associations.
-                {...(terminalDesign && !mobile
+                {...(terminalDesign && !mobile && !studioPanes.run
                   ? {
                       role: "tabpanel",
                       id: `terminal-tabpanel-${tabStripInstanceId}`,
@@ -1359,7 +1360,15 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
                 {desktopParity ? (
                   <DesktopTerminalSessionHeader title={activeTab.label} terminalId={getFocusedSessionId(activeTab.paneTree, focusedPaneId)} sessionState={desktopSessionState} />
                 ) : null}
-                {!suspended ? (
+                {!suspended && studioPanes.run ? (
+                  <WebStudioTerminalLayout tab={activeTab} tabs={tabs} focusedPaneId={focusedPaneId} zoomedPaneId={studioPanes.zoomedIn(activeTab.paneTree)}
+                    onFocusPane={requestPaneFocus} onAction={studioPanes.run} onEdit={studioPanes.editLayout}
+                    onSelectTab={storeApi.setActiveTab} onCloseTab={studioPanes.closeTabView}
+                    unavailableSessionIds={unavailableSessionIds}
+                    surface={{ theme: designTheme, focusRequestId, onSessionAttached: handleSessionAttached, onSessionEnded: markHerdrSessionEnded,
+                      shouldCacheOnUnmount: shouldCachePane, shouldDestroyOnUnmount: shouldDestroyPane, onRecoverSession: recoverShellSession,
+                      allowRemoteResize: !mobile, suppressNativeKeyboard: mobile, ownership, canvasZoom }} />
+                ) : !suspended ? (
                   <PaneGrid
                     paneTree={activeTab.paneTree}
                     zoomedPaneId={studioPanes.zoomedIn(activeTab.paneTree)}
