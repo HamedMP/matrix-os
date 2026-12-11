@@ -90,9 +90,7 @@ export function StudioSpacePageSurface({ tabRef, active = true }: Partial<TabSur
   const createActions = active && model ? host.createActionsForSpace?.(model.id) : undefined;
   const saveHerdrSpace = active && model?.herdrMapping && host.ownerSpacesController
     ? <SaveHerdrSpace key={JSON.stringify([model.id, model.herdrMapping.source])} controller={host.ownerSpacesController} mapping={model.herdrMapping} onSaved={(space) => {
-      const id = `user:${space.id}`;
-      if (host.openScope) host.openScope({ kind: "space", id });
-      else openStudioSpacePage({ spaceId: id, title: space.name });
+      openStudioSpacePage({ spaceId: `user:${space.id}`, title: space.name, computerId: tabRef?.kind === "builtin" ? tabRef.computerId : undefined });
     }} /> : undefined;
   return (
     <>
