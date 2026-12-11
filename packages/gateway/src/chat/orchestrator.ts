@@ -212,6 +212,7 @@ export class CanonicalChatOrchestrator {
       | "acceptQueuedTurnSteer"
       | "failQueuedTurnSteer"
       | "markRunRunning"
+      | "recordSharedBotHostedLaunch"
       | "appendRunActivities"
       | "appendAssistantDelta"
       | "appendAssistantAttachment"
@@ -731,8 +732,10 @@ export class CanonicalChatOrchestrator {
       const candidate = typeof promptOverride === "object" ? preparePrompt(promptOverride.text) : undefined;
       const followUpFiltering = candidate !== undefined && fitsCanonicalProviderPrompt(candidate, adapter.driverKind);
       if (sharedScopeId) controller.signal.throwIfAborted();
+      const groupBotScopeId = adapter.driverKind === "matrix_bot" ? sharedScopeId : undefined;
       await this.options.repository.markRunRunning(owner, {
         chatId: run.chatId, runId: run.id, startedAt, ...(followUpFiltering ? { followUpFiltering: true } : {}),
+        ...(groupBotScopeId ? { trackSharedBotLaunch: true } : {}),
       });
       await this.persistActivities(owner, run, [{ type: "run.status", status: "running" }, {
         type: "turn.status",
@@ -755,6 +758,8 @@ export class CanonicalChatOrchestrator {
         interactionMode: run.interactionMode,
         permissionMode: run.permissionMode,
         ...(sharedScopeId ? { sharedScopeId } : {}),
+        ...(groupBotScopeId ? { recordSharedBotHostedLaunch: observation => this.options.repository.recordSharedBotHostedLaunch(
+          { owner, scopeId: groupBotScopeId, chatId: run.chatId, runId: run.id }, observation) } : {}),
         ...(resolvedRoot ? { executionRoot: resolvedRoot.primaryWorkspaceRoot } : {}),
         ...(resolvedRoot?.projectSlug ? { projectSlug: resolvedRoot.projectSlug } : {}),
         ...(resolvedRoot?.ref.kind === "worktree" ? { worktreeId: resolvedRoot.ref.worktreeId } : {}),

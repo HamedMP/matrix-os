@@ -1600,6 +1600,7 @@ export async function createGateway(config: GatewayConfig) {
     ownerDb: kyselyInstance, harnessDiscoveryEnabled: () => publicApiGate.isEnabled("studio_v2_lifecycle"),
     teamChatSharesEnabled: () => publicApiGate.isEnabled("team_chat_shares"),
     app, upgradeWebSocket, canonicalChatEventStream, chatRepository, gatewayCollaboration,
+    chatStopRuntime: scopeRuntimeHost?.client,
     syncR2, runtimeOwnerId: terminalRuntimeOwnerId, runtimeSlot: process.env.MATRIX_RUNTIME_SLOT,
     resolveFolderProject: codingAgentProjectManager.ensureFolderProject,
     credentialKey: toolOutputKey, runtimeOwnerIds: terminalRuntimeOwnerIds, ...terminalLaunchRuntime.resumeBindings,

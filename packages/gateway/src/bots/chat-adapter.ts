@@ -135,6 +135,7 @@ export function createMatrixBotChatProviderAdapter(options: {
         ownerId: input.owner.ownerId, chatId: input.chatId, runId: input.runId,
         selection: scheduled?.selection??input.selection, text: scheduled?.text??messageText(input.parts), parts: scheduled ? [{type:"text",text:scheduled.text}] : input.parts, signal: input.signal,
         ...(scheduled ? {backgroundTaskId:scheduled.backgroundTaskId} : {}),
+        ...(input.sharedScopeId ? { sharedScopeId: input.sharedScopeId, recordHostedLaunch: input.recordSharedBotHostedLaunch } : {}),
         });
       } catch (error: unknown) {
         let finalized: BotTurnResult | void;

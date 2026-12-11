@@ -84,6 +84,11 @@ export interface BotTurnResult {
   retryableBeforeDispatch?: true;
 }
 
+interface SharedBotLaunchContext {
+  sharedScopeId?: string;
+  recordHostedLaunch?: PrivateBotRunRequest["recordHostedLaunch"];
+}
+
 export interface BotTurnHandle {
   events: AsyncIterable<BotTurnEvent>;
   result: Promise<BotTurnResult>;
@@ -285,7 +290,7 @@ export function createBotTaskOrchestrator(deps: {
     return { status: "failed" };
   }
 
-  async function execute(input: { ownerId: string; chatId: string; runId: string; text: string; parts?: readonly import("@matrix-os/contracts").CanonicalChatMessagePart[]; selection?: import("@matrix-os/contracts").CanonicalChatModelSelection; signal: AbortSignal; backgroundTaskId?: string }, run: ActiveRun): Promise<BotTurnResult> {
+  async function execute(input: { ownerId: string; chatId: string; runId: string; text: string; parts?: readonly import("@matrix-os/contracts").CanonicalChatMessagePart[]; selection?: import("@matrix-os/contracts").CanonicalChatModelSelection; signal: AbortSignal; backgroundTaskId?: string } & SharedBotLaunchContext, run: ActiveRun): Promise<BotTurnResult> {
     const owner = { type: "personal" as const, ownerId: input.ownerId };
     const setup = <T>(operation: () => Promise<T>, onLateSuccess?: (value: T) => void | Promise<void>) =>
       runBotSetupStep(operation, run.setupAbort.signal, onLateSuccess);
@@ -304,6 +309,7 @@ export function createBotTaskOrchestrator(deps: {
     // Ambiguous direct/group bindings never get an authority fallback.
     if (bindings.length !== 1) return { status: "failed" };
     const chatBinding = bindings[0]!;
+    if (input.sharedScopeId && chatBinding.kind !== "group") return { status: "failed" };
     // Personal routines cannot borrow shared authority or mutate a group task.
     if (input.backgroundTaskId && chatBinding.kind !== "direct") return { status: "failed" };
     let group: GroupBotRunRequest | undefined;
@@ -314,7 +320,7 @@ export function createBotTaskOrchestrator(deps: {
         console.warn("[bots] group run context unavailable:", error instanceof Error ? error.name : "UnknownError");
         return groupFailure(run, error);
       }
-      if (!group) return { status: "failed" };
+      if (!group || (input.sharedScopeId && (group.scopeId !== input.sharedScopeId || !input.recordHostedLaunch))) return { status: "failed" };
       try { await groupWait(run, () => requireGroupBotAuthority({ ownerId: input.ownerId, chatId: input.chatId, runId: input.runId, group: group! }, deps.authorizeGroup)); } catch (error: unknown) {
         console.warn("[bots] group turn denied:", error instanceof Error ? error.name : "UnknownError");
         return groupFailure(run, error);
@@ -501,6 +507,14 @@ export function createBotTaskOrchestrator(deps: {
       return settle(task, "blocked", "policy_denied");
     }
 
+    const settleAdmittedTask = async (status: BotRunStatus, reason?: BotBlockedReason): Promise<BotTurnResult> => {
+      if (!group) return settle(task, status, reason);
+      try {
+        return await settle(task, status, reason, { requireRecorded: true });
+      } catch (error: unknown) {
+        throw new GroupBotCleanupUnconfirmedError(error);
+      }
+    };
     let runtime;
     try {
       await setup(() => run.inputs!.revalidate());
@@ -509,16 +523,17 @@ export function createBotTaskOrchestrator(deps: {
         ...(isolatedModel ? { recipeRef: agent.recipeRef } : {}),
         ...(isManagedCustomBot(agent) ? { managedDefinitionRevision: agent.revision } : {}),
         route: resolved.route, accessSourceId: resolved.accessSourceId, ...(resolved.subscription ? { subscription: resolved.subscription } : {}), ...(resolved.anthropicApi ? { anthropicApi: resolved.anthropicApi } : {}), ...(resolved.openaiApi ? { openaiApi: resolved.openaiApi } : {}), capabilities, requestClass: input.backgroundTaskId ? "background" : "interactive",
-        ...(group ? { group, expectedRootFingerprint: group.executionRootFingerprint, signal: run.signal } : {}),
+        ...(group ? { group, expectedRootFingerprint: group.executionRootFingerprint, signal: run.signal,
+          ...(input.recordHostedLaunch ? { recordHostedLaunch: input.recordHostedLaunch } : {}) } : {}),
       };
       // Group admission has bounded host calls. Await its cleanup proof even if the run aborts during launch.
       runtime = group ? await deps.admission.admit(admissionRequest)
         : await setup(() => deps.admission.admit(admissionRequest), (lateRuntime) => deps.admission.release(lateRuntime.runtimeHandle));
     } catch (error: unknown) {
-      if (interrupted(error)) return settle(task, interruptedStatus());
+      if (interrupted(error)) return settleAdmittedTask(interruptedStatus());
       if (!(error instanceof BotAdmissionError)) throw error;
-      if (group && run.signal.aborted) return settle(task, "cancelled");
-      const result = await settle(task, "blocked", error.code === "capacity_exceeded" ? "capacity_unavailable" : "root_unavailable");
+      if (group && run.signal.aborted) return settleAdmittedTask("cancelled");
+      const result = await settleAdmittedTask("blocked", error.code === "capacity_exceeded" ? "capacity_unavailable" : "root_unavailable");
       return !group && error.code === "capacity_exceeded" ? { ...result, retryableBeforeDispatch: true } : result;
     }
     const binding = deps.registry.lookupRun({ runtimeHandle: runtime.runtimeHandle, executionGeneration: runtime.executionGeneration, runId: input.runId });
@@ -535,11 +550,10 @@ export function createBotTaskOrchestrator(deps: {
       }
       try {
         await (run.worker?.release() ?? releaseRuntime(run, runtime.runtimeHandle));
-        return await settle(task, run.stopping ? interruptedStatus() : status,
-          run.stopping ? undefined : blockedReason, { requireRecorded: true });
       } catch (error: unknown) {
         throw new GroupBotCleanupUnconfirmedError(error);
       }
+      return settleAdmittedTask(run.stopping ? interruptedStatus() : status, run.stopping ? undefined : blockedReason);
     };
     if (!binding || isManagedPiBinding(binding)) {
       if (!group) await releaseRuntime(run, runtime.runtimeHandle);
@@ -677,7 +691,7 @@ export function createBotTaskOrchestrator(deps: {
       return result;
     },
     /** Starts one turn. Events stream until the run's outcome is known. */
-    start(input: { ownerId: string; chatId: string; runId: string; text: string; parts?: readonly import("@matrix-os/contracts").CanonicalChatMessagePart[]; selection?: import("@matrix-os/contracts").CanonicalChatModelSelection; signal: AbortSignal; backgroundTaskId?: string }): BotTurnHandle {
+    start(input: { ownerId: string; chatId: string; runId: string; text: string; parts?: readonly import("@matrix-os/contracts").CanonicalChatMessagePart[]; selection?: import("@matrix-os/contracts").CanonicalChatModelSelection; signal: AbortSignal; backgroundTaskId?: string } & SharedBotLaunchContext): BotTurnHandle {
       if (!input.text.trim() && !input.parts?.some(part => part.type === "attachment_reference")) throw new BotTurnError("invalid_request");
       if (active.has(input.runId) || active.size >= BOT_RUNTIME_REGISTRY_CAPACITY) throw new BotTurnError("capacity_exceeded");
       const prelaunch = new AbortController();

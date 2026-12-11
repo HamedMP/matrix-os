@@ -1,6 +1,7 @@
 import { CanonicalChatMemoryRememberedPayloadSchema, CanonicalDeleteArchivedChatRequestSchema } from "@matrix-os/contracts";
 import { appendProjectSetupTranscript, type SetupTranscriptMessage } from "./project-setup-transcript.js";
 import { lockRunCollaborationScope } from "./run-scope-lock.js";
+import { recordSharedBotHostedLaunch, type SharedBotHostedLaunchIdentity, type SharedBotHostedLaunchObservation } from "../collaboration/shared-bot-hosted-launch.js";
 import { projectChatChanged, projectChatSnapshot, type ProjectChatHook } from "./project-chat-hook.js";
 import { assertPrivateRoutineTurn } from "./private-routine-authority.js";
 import { inheritResumedSessionPrivacy } from "../memory/chat-sharing.js";
@@ -1669,8 +1670,13 @@ export class ChatRepository {
     runId: string;
     startedAt: string;
     followUpFiltering?: true;
+    trackSharedBotLaunch?: true;
   }): Promise<CanonicalChatRun> {
     return this.runLifecycle.markRunRunning(ownerInput, input);
+  }
+
+  async recordSharedBotHostedLaunch(identity: SharedBotHostedLaunchIdentity, observation: SharedBotHostedLaunchObservation): Promise<void> {
+    await recordSharedBotHostedLaunch(this.kysely, identity, observation);
   }
 
   async updateAdapterState(ownerInput: ChatOwner, input: {

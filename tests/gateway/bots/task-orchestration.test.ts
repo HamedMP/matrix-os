@@ -1060,6 +1060,14 @@ describe("group Pi run isolation", () => {
     expect(executorReady).not.toHaveBeenCalled();
     expect(service.admission.admit).toHaveBeenCalledWith(expect.objectContaining({ chatId: "chat_company1", expectedRootFingerprint: "f".repeat(64), group: expect.objectContaining({ actorId: "user_member" }) }));
   });
+  it("never admits a private Bot for a scoped shared Chat dispatch", async () => {
+    const service = setup();
+    const recordSharedBotHostedLaunch = vi.fn(async () => undefined);
+    const events = await collect(service.adapter.start({ ...turn(), sharedScopeId: "scope-company", recordSharedBotHostedLaunch }));
+    expect(events.at(-1)).toMatchObject({ type: "run.completed", outcome: "failed" });
+    expect(service.admission.admit).not.toHaveBeenCalled();
+    expect(recordSharedBotHostedLaunch).not.toHaveBeenCalled();
+  });
   it("refuses a group Chat when no explicit resolver is wired, without private fallback", async () => {
     await insertChat(db, "chat_company1");
     await db.insertInto("bot_chat_bindings").values({ owner_id: OWNER, bot_id: BOT, chat_id: "chat_company1", kind: "group", created_at: "2026-09-27T12:00:00.000Z", removed_at: null }).execute();

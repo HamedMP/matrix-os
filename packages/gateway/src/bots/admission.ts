@@ -86,6 +86,7 @@ export interface PrivateBotRunRequest {
   /** The fingerprint stored with the task; a drift blocks the run as `root_changed`. */
   expectedRootFingerprint?: string;
   group?: GroupBotRunRequest;
+  recordHostedLaunch?: import("../chat/provider-adapter.js").CanonicalProviderRunInput["recordSharedBotHostedLaunch"];
   /** Internal lifecycle fence; never supplied by a client payload. */
   signal?: AbortSignal;
 }
@@ -209,6 +210,13 @@ export function createPrivateBotAdmission(deps: {
     }
   }
 
+  function groupProfileSupportsLaunch(): boolean {
+    const capability = deps.host.client.profileCapability(SCOPE_RUNTIME_MANAGED_PI_PROFILE_ID);
+    return capability.available && capability.sandbox?.workloads.includes("bot_agent") === true
+      && capability.supportedAdapters.some(adapter => adapter.adapterId === SCOPE_RUNTIME_BOT_ADAPTER_ID
+        && adapter.harnessVersion === SCOPE_RUNTIME_BOT_HARNESS_VERSION && adapter.workloads.includes("bot_agent"));
+  }
+
   async function stopBound(binding: SharedRuntimeBinding, known?: SharedRuntimeIdentity): Promise<void> {
     try {
       await assertSharedRuntimeStopped(deps.host.client, binding, known);
@@ -315,6 +323,15 @@ export function createPrivateBotAdmission(deps: {
         network: "broker_only",
       };
       if (input.group && input.signal?.aborted) throw new BotAdmissionError("unavailable");
+      if (binding && input.recordHostedLaunch) {
+        if (!groupProfileSupportsLaunch()) throw new BotAdmissionError("unavailable");
+        await input.recordHostedLaunch("possibly_submitted");
+        // Recheck synchronously before createRuntime: its local preflight uses the same cached profile.
+        if (input.signal?.aborted || !groupProfileSupportsLaunch()) {
+          await input.recordHostedLaunch("not_submitted");
+          throw new BotAdmissionError("unavailable");
+        }
+      }
       let runtime: SharedRuntimeIdentity;
       try {
         const { runtimeHandle, executionGeneration } = await deps.host.client.createRuntime({
@@ -331,9 +348,9 @@ export function createPrivateBotAdmission(deps: {
         runtime = { runtimeHandle, executionGeneration };
       } catch (error: unknown) {
         // Both client rejections are issued before opening a request socket.
-        if (binding && error instanceof ScopeRuntimeClientError) {
-          if (error.code === "client_capacity") throw new BotAdmissionError("capacity_exceeded");
-          if (error.code === "client_closed") throw new BotAdmissionError("unavailable");
+        if (binding && error instanceof ScopeRuntimeClientError && (error.code === "client_capacity" || error.code === "client_closed")) {
+          await input.recordHostedLaunch?.("not_submitted");
+          throw new BotAdmissionError(error.code === "client_capacity" ? "capacity_exceeded" : "unavailable");
         }
         if (binding) await stopBound(binding);
         if (error instanceof ScopeRuntimeClientError) throw new BotAdmissionError("unavailable");

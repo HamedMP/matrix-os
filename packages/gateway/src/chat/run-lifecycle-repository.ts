@@ -279,6 +279,7 @@ export class ChatRunLifecycleRepository {
     runId: string;
     startedAt: string;
     followUpFiltering?: true;
+    trackSharedBotLaunch?: true;
   }): Promise<CanonicalChatRun> {
     const owner = validateOwner(ownerInput);
     const startedAt = new Date(input.startedAt).toISOString();
@@ -300,6 +301,8 @@ export class ChatRunLifecycleRepository {
         status: "running",
         started_at: startedAt,
         updated_at: startedAt,
+        ...(input.trackSharedBotLaunch && current.driver_kind === "matrix_bot" && current.shared_bot_hosted_launch !== "prevented"
+          ? { shared_bot_hosted_launch: "not_submitted" as const } : {}),
         // Recovery must use the same projection as the initial dispatch.
         ...(input.followUpFiltering ? { follow_up_filtering: true } : {}),
       }).where("id", "=", input.runId)

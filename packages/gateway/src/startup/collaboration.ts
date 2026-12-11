@@ -107,13 +107,15 @@ export interface OwnerCollaborationRouteOptions {
   collaborationFailClosedReason: GatewayCollaborationConfigurationFailure | null;
   /** The `team_chat_shares` feature-gate reader (spec 2789 §19); absent reads as off. */
   teamChatSharesEnabled?: () => Promise<boolean>;
+  chatStopRuntime?: Parameters<GatewayCollaborationRuntime["register"]>[0]["chatStopRuntime"];
 }
 
 /** Preserve registration order and make the owner-database fallback explicit. */
 export function registerOwnerCollaborationRoutes(options: OwnerCollaborationRouteOptions): void {
-  const { app, upgradeWebSocket, gatewayCollaboration, collaborationFailClosedReason, teamChatSharesEnabled } = options;
+  const { app, upgradeWebSocket, gatewayCollaboration, collaborationFailClosedReason, teamChatSharesEnabled, chatStopRuntime } = options;
   if (gatewayCollaboration) {
-    gatewayCollaboration.register({ app, upgradeWebSocket, ...(teamChatSharesEnabled ? { teamChatSharesEnabled } : {}) });
+    gatewayCollaboration.register({ app, upgradeWebSocket, ...(teamChatSharesEnabled ? { teamChatSharesEnabled } : {}),
+      ...(chatStopRuntime ? { chatStopRuntime } : {}) });
   } else {
     registerFailClosedCollaborationRoutes({
       app,

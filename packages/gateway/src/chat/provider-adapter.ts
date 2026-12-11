@@ -172,6 +172,8 @@ export interface CanonicalProviderRunInput<State = unknown> {
   executionRoot?: string;
   /** Persisted collaboration admission, never inferred from model text. */
   sharedScopeId?: string;
+  /** Persisted before a grouped Bot can send a hosted launch request. */
+  recordSharedBotHostedLaunch?: (observation: import("../collaboration/shared-bot-hosted-launch.js").SharedBotHostedLaunchObservation) => Promise<void>;
   projectSlug?: string;
   worktreeId?: string;
   resumeState?: State;

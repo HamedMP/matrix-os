@@ -114,6 +114,8 @@ import type { CollaborativeAppReadinessRepository } from "./collaborative-app-re
 import type { CollaborativeAppReadinessRouteDependencies } from "./collaborative-app-readiness-routes.js";
 import { CollaborativeAppShareService } from "./collaborative-app-share-service.js";
 import { ChatScopeStopDrain } from "./chat-scope-stop-drain.js";
+import { createSharedChatStopRecovery } from "./shared-chat-stop-recovery.js";
+import type { SharedRuntimeStopClient } from "./shared-runtime-binding.js";
 import type { CollaborativeAppShareRepository } from "./collaborative-app-share-repository.js";
 import {
   CollaborationProjectScopeService,
@@ -381,8 +383,15 @@ async function createPreparedGatewayCollaboration(options: {
   let projectChatBackfill: Promise<void> | undefined;
   let chatExecutionAdapter: CollaborationChatExecutionAdapter | undefined;
   let sharedAiRuntime: Awaited<ReturnType<typeof createSharedAiRuntime>> | undefined;
-  const confirmSharedRuntimeStopped: import("../chat/active-run-recovery.js").ConfirmSharedRuntimeStopped = async (...args) =>
-    sharedAiRuntime?.available === true && await sharedAiRuntime.confirmOrphanedRunStopped(...args);
+  let hostedStopClient: SharedRuntimeStopClient | undefined;
+  const recoverWithoutSharedAi = createSharedChatStopRecovery({ db: options.db, repository: options.chatRepository, client: {
+    async stopBoundRuntime(input) {
+      if (!hostedStopClient) throw new Error("Hosted runtime Stop is unavailable");
+      return hostedStopClient.stopBoundRuntime(input);
+    },
+  } });
+  const confirmSharedRuntimeStopped: import("../chat/active-run-recovery.js").ConfirmSharedRuntimeStopped = (...args) =>
+    sharedAiRuntime?.available === true ? sharedAiRuntime.confirmOrphanedRunStopped(...args) : recoverWithoutSharedAi(...args);
   let sharedAiOrchestrator: CanonicalChatOrchestrator | undefined;
   let controlLossWatchdog: ReturnType<typeof startControlLossWatchdog> | undefined;
   let terminalAdapter: CollaborationTerminalAdapter | undefined;
@@ -653,6 +662,8 @@ async function createPreparedGatewayCollaboration(options: {
       if (registered || closing || sharedAiRuntime) {
         throw new Error("Shared AI must be initialized exactly once before route registration");
       }
+      hostedStopClient = input.host?.client;
+      sharedAiOrchestrator = input.orchestrator;
       if (!ownerSource || !executionPolicies) {
         // Fail closed: without the owner's Provider V3 reader there is no execution
         // policy, and no shared run may execute on a default credential.
@@ -689,7 +700,6 @@ async function createPreparedGatewayCollaboration(options: {
         ...(input.sandboxManifests ? { sandboxManifests: input.sandboxManifests } : {}),
         ...(input.executionRoots ? { executionRoots: input.executionRoots } : {}),
       });
-      sharedAiOrchestrator = input.orchestrator;
       if (sharedAiRuntime.available) chatExecutionAdapter = sharedAiRuntime.chatExecutionAdapter;
       // S09 / T048: losing the control stream past its lease loses every active
       // shared run. The watchdog fires once per outage episode and never extends authority.
@@ -894,9 +904,11 @@ async function createPreparedGatewayCollaboration(options: {
       });
       return { available: true };
     },
-    register(input: { app: Hono; upgradeWebSocket: UpgradeWebSocket; teamChatSharesEnabled?: () => Promise<boolean> }): void {
+    register(input: { app: Hono; upgradeWebSocket: UpgradeWebSocket; teamChatSharesEnabled?: () => Promise<boolean>;
+      chatStopRuntime?: SharedRuntimeStopClient }): void {
       if (registered || closing) throw new Error("Collaboration routes are already registered or shutting down");
       registered = true;
+      hostedStopClient = input.chatStopRuntime ?? hostedStopClient;
       chatScopeStopDrain = new ChatScopeStopDrain({
         db: options.db,
         cancelSharedRun: async (...args) => {
@@ -904,6 +916,11 @@ async function createPreparedGatewayCollaboration(options: {
           await sharedAiOrchestrator.cancelSharedRun(...args);
         },
         confirmOrphanedRunStopped: confirmSharedRuntimeStopped,
+        settleConfirmedRun: async (owner, work) => {
+          // With no shared dispatcher, the mounted drain also owns canonical settlement.
+          if (sharedAiOrchestrator) return;
+          await options.chatRepository.finishRun(owner, { ...work, outcome: "aborted", sharedRequestState: "interrupted", completedAt: new Date().toISOString() });
+        },
         reconcileOwnerRuns: async (owner) => sharedAiOrchestrator?.reconcileActiveRuns(owner),
         startTimer: options.startTimers !== false,
       });

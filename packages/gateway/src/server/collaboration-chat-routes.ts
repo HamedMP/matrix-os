@@ -72,6 +72,7 @@ export interface CollaborationChatRouteOptions {
   canonicalChatEventStream: ReturnType<typeof createGatewayChatEventStream> | null;
   chatRepository: ChatRepository | null;
   gatewayCollaboration: GatewayCollaborationRuntime | null;
+  chatStopRuntime?: import("../collaboration/shared-runtime-binding.js").SharedRuntimeStopClient;
   collaborationFailClosedReason: GatewayCollaborationConfigurationFailure | null;
   canonicalChatOrchestrator: CanonicalChatOrchestrator | null;
   canonicalChatExecutionRoots: ChatExecutionRootResolver | null;
@@ -130,7 +131,7 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
       options.credentialKey, options.runtimeOwnerIds) : null,
     getPrincipal: (c) => requireRequestPrincipal(c),
   }));
-  registerOwnerCollaborationRoutes({ app, upgradeWebSocket, gatewayCollaboration, collaborationFailClosedReason,
+  registerOwnerCollaborationRoutes({ app, upgradeWebSocket, gatewayCollaboration, collaborationFailClosedReason, chatStopRuntime: options.chatStopRuntime,
     ...(options.teamChatSharesEnabled ? { teamChatSharesEnabled: options.teamChatSharesEnabled } : {}) });
   const localImports = registerLocalChatImports({ app, repository: chatRepository, storage: options.syncR2,
     runtimeOwnerId: options.runtimeOwnerId, runtimeSlot: options.runtimeSlot, getPrincipal: c => requireRequestPrincipal(c),

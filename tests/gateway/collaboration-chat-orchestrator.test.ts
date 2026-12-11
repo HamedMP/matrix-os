@@ -217,6 +217,7 @@ describe("canonical shared Chat orchestration", () => {
     let hasProof = false;
     const confirmSharedRuntimeStopped = vi.fn(async () => hasProof);
     const activeAdapter = { ...adapter(async function* (input) {
+      await input.recordSharedBotHostedLaunch!("possibly_submitted");
       const stoppedByUser = new Promise<void>(resolve => input.signal.addEventListener("abort", () => resolve(), { once: true }));
       dispatch.resolve({ runId: input.runId, signal: input.signal });
       await stoppedByUser;
@@ -240,6 +241,8 @@ describe("canonical shared Chat orchestration", () => {
     }
     expect(await cancellation).toBe("settled");
     expect(await repository.listSharedQueuedTurns(owner, chatId)).toMatchObject([{ runId, state: "interrupted" }]);
+    expect(await fixture.db.selectFrom("chat_runs").select("shared_bot_hosted_launch").where("id", "=", runId).executeTakeFirstOrThrow())
+      .toEqual({ shared_bot_hosted_launch: "possibly_submitted" });
   });
   it("preserves an explicit unavailable request when the rollout fence changes after claim", async () => {
     await enqueueSharedRequest("qturn_policy_changed");

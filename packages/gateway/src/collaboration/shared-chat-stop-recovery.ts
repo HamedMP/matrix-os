@@ -5,6 +5,7 @@ import { createBotStateTransactions } from "../bots/events.js";
 import { createBotTasksRepository } from "../bots/repositories/tasks.js";
 import { BotChatStateSchema } from "../bots/chat-adapter.js";
 import { groupBotScopeHandle } from "../bots/group-scope-handle.js";
+import { preventUnsubmittedSharedBotLaunch } from "./shared-bot-hosted-launch.js";
 import type { OwnerCollaborationDatabase } from "./database.js";
 import {
   assertSharedRuntimeStopped, SharedRuntimeIdentitySchema, sharedChatScopeHandle, type SharedRuntimeIdentity, type SharedRuntimeStopClient,
@@ -13,7 +14,7 @@ import {
 /** Recover a stopped run's sandbox through its exact persisted identity, even after the run is terminal. */
 export function createSharedChatStopRecovery(options: {
   db: Kysely<OwnerCollaborationDatabase>;
-  repository: Pick<ChatRepository, "getAdapterState" | "withTransaction">;
+  repository: Pick<ChatRepository, "getAdapterState" | "withTransaction" | "kysely">;
   client: SharedRuntimeStopClient;
 }) {
   const transactBot = createBotStateTransactions(options.repository);
@@ -27,9 +28,10 @@ export function createSharedChatStopRecovery(options: {
       .where("chat.owner_type", "=", owner.type).where("chat.owner_id", "=", owner.ownerId)
       .executeTakeFirst();
     if (!run) return false;
-    // A provider launch is sequenced after markRunRunning. Only a run that never started needs no physical cleanup.
-    if (!run.started_at) return true;
     const matrixBot = run.driver_kind === "matrix_bot" && owner.type === "personal";
+    const launchPrevented = matrixBot && await preventUnsubmittedSharedBotLaunch(options.repository.kysely, { owner, scopeId, chatId, runId });
+    // Native adapters sequence provider launch after markRunRunning.
+    if (!matrixBot && !run.started_at) return true;
     if (!matrixBot && run.driver_kind !== "claude_code" && run.driver_kind !== "codex") return false;
     const stored = await options.repository.getAdapterState(owner, {
       runId, driverKind: run.driver_kind, instanceId: run.instance_id,
@@ -45,7 +47,7 @@ export function createSharedChatStopRecovery(options: {
         SELECT bot_id, task_id FROM bot_tasks
         WHERE owner_id = ${owner.ownerId} AND chat_id = ${chatId} AND run_id = ${runId} LIMIT 2
       `.execute(options.db);
-      if (rows.length !== 1) return false;
+      if (rows.length !== 1) return launchPrevented && rows.length === 0;
       const task = rows[0]!;
       botTaskId = task.task_id;
       scopeHandle = groupBotScopeHandle(owner.ownerId, scopeId, chatId, task.bot_id);
@@ -60,7 +62,9 @@ export function createSharedChatStopRecovery(options: {
       scopeHandle = sharedChatScopeHandle(scopeId);
       if (stored) known = SharedRuntimeIdentitySchema.parse(stored.state);
     }
-    await assertSharedRuntimeStopped(options.client, { ownerType: owner.type, ownerId: owner.ownerId, scopeHandle, chatId, runId }, known);
+    if (!launchPrevented) {
+      await assertSharedRuntimeStopped(options.client, { ownerType: owner.type, ownerId: owner.ownerId, scopeHandle, chatId, runId }, known);
+    }
     // The durable receipt can be replayed if this independent Bot task write fails.
     if (botTaskId) {
       const taskId = botTaskId;

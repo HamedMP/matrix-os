@@ -7,12 +7,17 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
+import { Hono } from "hono";
+import type { UpgradeWebSocket } from "hono/ws";
 import type { Kysely } from "kysely";
 import { bootstrapBotDatabase, type OwnerBotDatabase } from "../../packages/gateway/src/bots/database.js";
 import { createBotTasksRepository } from "../../packages/gateway/src/bots/repositories/tasks.js";
 import type { ChatOwner } from "../../packages/gateway/src/chat/records.js";
 import { ChatScopeStopDrain } from "../../packages/gateway/src/collaboration/chat-scope-stop-drain.js";
 import { ScopeRuntimeClientError } from "../../packages/gateway/src/collaboration/scope-runtime-client.js";
+import { recordSharedBotHostedLaunch } from "../../packages/gateway/src/collaboration/shared-bot-hosted-launch.js";
+import { createGatewayCollaboration } from "../../packages/gateway/src/collaboration/wiring.js";
+import { jsonb } from "../../packages/gateway/src/collaboration/repository-shared.js";
 import { createSharedChatStopRecovery } from "../../packages/gateway/src/collaboration/shared-chat-stop-recovery.js";
 import { mountGroupBotHostedStop } from "./collaboration-chat-hosted-stop-fixture.js";
 import {
@@ -30,7 +35,7 @@ import {
   stopPath,
   type StopHarness,
 } from "./collaboration-chat-scope-stop-support.js";
-import type { CollaborationTestDatabase } from "./collaboration-test-support.js";
+import { allowAllOrganizationPrecondition, type CollaborationTestDatabase } from "./collaboration-test-support.js";
 
 const runId = "run_shared_running";
 
@@ -259,6 +264,126 @@ describe("Stop sharing drains shared work that was already running", () => {
     await expect(harness.chatScope.assertPersonalExecutionAllowed(owner, chatId)).resolves.toBeUndefined();
   });
 
+  it.each(["accepted", "preparing"] as const)("recovers Stop for a grouped Bot whose durable dispatch is %s and has not reached the host", async (phase) => {
+    await setUp({ cancelSharedRun: vi.fn(async () => { throw new Error("Gateway restarted before provider admission"); }) });
+    const botDb = harness.fixture.db as unknown as Kysely<OwnerBotDatabase>;
+    await bootstrapBotDatabase(botDb);
+    const selection = { instanceId: "matrix_bot_default", model: "auto" };
+    await harness.fixture.db.updateTable("chat_runs").set({ status: "accepted", started_at: null, driver_kind: "matrix_bot",
+      instance_id: selection.instanceId, selection: JSON.stringify(selection) }).where("id", "=", runId).execute();
+    const start = { chatId, runId, startedAt: now.toISOString(), trackSharedBotLaunch: true as const };
+    if (phase === "preparing") await harness.chatRepository.markRunRunning(owner, start);
+    expect((await stop()).status).toBe(200);
+    const stopBoundRuntime = vi.fn(async () => { throw new Error("A launch could not have reached the host"); });
+    const confirmOrphanedRunStopped = createSharedChatStopRecovery({ db: harness.fixture.db, repository: harness.chatRepository, client: { stopBoundRuntime } });
+    await expect(confirmOrphanedRunStopped(owner, scopeId, chatId, runId)).resolves.toBe(true);
+    if (phase === "accepted") await harness.chatRepository.markRunRunning(owner, start);
+    await expect(recordSharedBotHostedLaunch(harness.chatRepository.kysely, { owner, scopeId, chatId, runId }, "possibly_submitted"))
+      .rejects.toThrow("Shared Bot launch is fenced");
+    const reconcileOwnerRuns = async () => {
+      await harness.chatRepository.finishRun(owner, { chatId, runId, outcome: "aborted", sharedRequestState: "interrupted", completedAt: now.toISOString() });
+    };
+    restarted = new ChatScopeStopDrain({ db: harness.fixture.db, now: () => now, startTimer: false, confirmOrphanedRunStopped, reconcileOwnerRuns });
+    expect(await restarted.recoverPending()).toEqual({ completed: 1, pending: 0 });
+    expect(stopBoundRuntime).not.toHaveBeenCalled();
+    await expect(harness.chatScope.assertPersonalExecutionAllowed(owner, chatId)).resolves.toBeUndefined();
+  });
+
+  it.each(["retained", "removed"] as const)("recovers a %s run ID on mounted startup without Shared AI", async (marker) => {
+    await setUp({ cancelSharedRun: vi.fn(async () => { throw new Error("Gateway restarted before provider admission"); }) });
+    const botDb = harness.fixture.db as unknown as Kysely<OwnerBotDatabase>;
+    await bootstrapBotDatabase(botDb);
+    const selection = { instanceId: "matrix_bot_default", model: "auto" };
+    await harness.fixture.db.updateTable("chat_runs").set({ status: "accepted", started_at: null, driver_kind: "matrix_bot",
+      instance_id: selection.instanceId, selection: JSON.stringify(selection) }).where("id", "=", runId).execute();
+    await harness.chatRepository.markRunRunning(owner, { chatId, runId, startedAt: now.toISOString(), trackSharedBotLaunch: true });
+    expect((await stop()).status).toBe(200);
+    if (marker === "removed") {
+      const confirmOrphanedRunStopped = createSharedChatStopRecovery({ db: harness.fixture.db, repository: harness.chatRepository, client: {
+        stopBoundRuntime: async () => { throw new Error("An unsubmitted run must use database proof"); },
+      } });
+      // A previous gateway confirmed Stop and exited before reconciling its canonical run.
+      expect(await confirmOrphanedRunStopped(owner, scopeId, chatId, runId)).toBe(true);
+      await simulateEarlierGatewayClearedRunIds();
+      const active = await harness.fixture.db.selectFrom("chat_runs").select("status").where("id", "=", runId).executeTakeFirstOrThrow();
+      expect(active.status).toBe("running");
+    }
+    const gateway = await createGatewayCollaboration({
+      db: harness.fixture.db,
+      chatRepository: harness.chatRepository,
+      organizationPrecondition: allowAllOrganizationPrecondition,
+      config: { runtimeId, activeKeyId: "key-1", proofKeys: { "key-1": "a".repeat(32) },
+        platformBaseUrl: "https://platform.invalid", serviceToken: "t".repeat(32) },
+      resolveParticipant: async (actorId) => ({ actorId, displayName: actorId }),
+      outboxFetch: async () => new Response(null, { status: 204 }),
+      startTimers: false,
+    });
+    try {
+      expect(gateway.sharedAiCapability).toBeUndefined();
+      gateway.register({ app: new Hono(), upgradeWebSocket: (() => () => new Response(null, { status: 501 })) as unknown as UpgradeWebSocket });
+      await vi.waitFor(async () => {
+        expect(await harness.fixture.db.selectFrom("chat_runs").select("outcome").where("id", "=", runId).executeTakeFirstOrThrow())
+          .toEqual({ outcome: "aborted" });
+        await expect(harness.chatScope.assertPersonalExecutionAllowed(owner, chatId)).resolves.toBeUndefined();
+      }, { timeout: 2_000 });
+    } finally {
+      await gateway.shutdown();
+    }
+  });
+
+  async function simulateEarlierGatewayClearedRunIds() {
+    const operation = harness.fixture.db.selectFrom("collaboration_operations").select("result_ref")
+      .where("scope_id", "=", scopeId).where("operation_kind", "=", "scope.stop");
+    const { result_ref: ref } = await operation.executeTakeFirstOrThrow();
+    expect(ref).toMatchObject({ pendingRuns: [{ chatId, runId }] });
+    await harness.fixture.db.updateTable("collaboration_operations").set({ result_ref: jsonb({ ...ref as object, pendingRuns: [] }) })
+      .where("scope_id", "=", scopeId).where("operation_kind", "=", "scope.stop").executeTakeFirstOrThrow();
+    expect((await operation.executeTakeFirstOrThrow()).result_ref).toMatchObject({ pendingRuns: [] });
+  }
+
+  it("replays a persisted hosted Stop after restart with an empty marker and no Shared AI", async () => {
+    await setUp({ cancelSharedRun: vi.fn(async () => { throw new Error("Gateway restarted after dispatch"); }) });
+    const botDb = harness.fixture.db as unknown as Kysely<OwnerBotDatabase>;
+    await bootstrapBotDatabase(botDb);
+    const selection = { instanceId: "matrix_bot_default", model: "auto" };
+    await harness.fixture.db.updateTable("chat_runs").set({ driver_kind: "matrix_bot", instance_id: selection.instanceId,
+      selection: JSON.stringify(selection), shared_bot_hosted_launch: "possibly_submitted" }).where("id", "=", runId).execute();
+    const botId = "bot_0123456789abcdef";
+    const tasks = createBotTasksRepository(botDb);
+    const task = await tasks.create({ ownerId: owner.ownerId, chatId, botId, now: now.toISOString() });
+    await tasks.transition({ ownerId: owner.ownerId, taskId: task.taskId, baseRevision: task.revision, to: "running", runId, now: now.toISOString() });
+    const binding = { ownerType: owner.type, ownerId: owner.ownerId, chatId, runId,
+      scopeHandle: `scope_${createHash("sha256").update(`bot-group:${owner.ownerId}:${scopeId}:${chatId}:${botId}`).digest("hex").slice(0, 32)}` };
+    hosted = await mountGroupBotHostedStop(binding);
+    expect((await stop()).status).toBe(200);
+    await hosted.exit();
+    await expect(hosted.client.stopBoundRuntime({ binding })).resolves.toMatchObject({ state: "stopped", executionGeneration: "7" });
+    await simulateEarlierGatewayClearedRunIds();
+    await expect(harness.chatScope.assertPersonalExecutionAllowed(owner, chatId)).rejects.toMatchObject({ status: 503 });
+
+    const gateway = await createGatewayCollaboration({
+      db: harness.fixture.db, chatRepository: harness.chatRepository, organizationPrecondition: allowAllOrganizationPrecondition,
+      config: { runtimeId, activeKeyId: "key-1", proofKeys: { "key-1": "a".repeat(32) }, platformBaseUrl: "https://platform.invalid", serviceToken: "t".repeat(32) },
+      resolveParticipant: async (actorId) => ({ actorId, displayName: actorId }), outboxFetch: async () => new Response(null, { status: 204 }), startTimers: false,
+    });
+    try {
+      expect(gateway.sharedAiCapability).toBeUndefined();
+      gateway.register({ app: new Hono(), chatStopRuntime: hosted.client,
+        upgradeWebSocket: (() => () => new Response(null, { status: 501 })) as unknown as UpgradeWebSocket });
+      await vi.waitFor(async () => {
+        const run = await harness.fixture.db.selectFrom("chat_runs").select("outcome").where("id", "=", runId).executeTakeFirstOrThrow();
+        expect(run.outcome).toBe("aborted");
+        await expect(harness.chatScope.assertPersonalExecutionAllowed(owner, chatId)).resolves.toBeUndefined();
+      }, { timeout: 2_000 });
+      expect((await harness.fixture.db.selectFrom("chat_queued_turns").select("status").where("claimed_run_id", "=", runId)
+        .executeTakeFirstOrThrow()).status).toBe("interrupted");
+      expect((await tasks.get({ ownerId: owner.ownerId, taskId: task.taskId }))?.status).toBe("failed");
+      expect(hosted.stopCommands()).toBe(1);
+    } finally {
+      await gateway.shutdown();
+    }
+  });
+
   it("holds the mounted Stop fence for a Matrix Bot with a lost launch acknowledgement until its hosted cgroup drains", async () => {
     await setUp({ cancelSharedRun: vi.fn(async () => { throw new Error("Dispatch no longer registered"); }) });
     const botDb = harness.fixture.db as unknown as Kysely<OwnerBotDatabase>;
@@ -281,6 +406,8 @@ describe("Stop sharing drains shared work that was already running", () => {
     expect(stopBoundRuntime).not.toHaveBeenCalled();
 
     const tasks = createBotTasksRepository(botDb);
+    await harness.fixture.db.updateTable("chat_runs").set({ shared_bot_hosted_launch: "not_submitted" }).where("id", "=", runId).execute();
+    await recordSharedBotHostedLaunch(harness.chatRepository.kysely, { owner, scopeId, chatId, runId }, "possibly_submitted");
     const task = await tasks.create({ ownerId: owner.ownerId, chatId, botId, now: now.toISOString() });
     await tasks.transition({ ownerId: owner.ownerId, taskId: task.taskId, baseRevision: task.revision,
       to: "running", runId, now: now.toISOString() });
@@ -306,8 +433,10 @@ describe("Stop sharing drains shared work that was already running", () => {
   it("does not finalize while a run is still active even if the cancel call returned", async () => {
     await setUp({ cancelSharedRun: vi.fn(async () => undefined) });
     expect((await stop()).status).toBe(200);
-    expect((await harness.fixture.db.selectFrom("collaboration_operations").select("status")
-      .where("operation_kind", "=", "scope.stop").executeTakeFirstOrThrow()).status).toBe("accepted");
+    const operation = await harness.fixture.db.selectFrom("collaboration_operations").select(["status", "result_ref"])
+      .where("operation_kind", "=", "scope.stop").executeTakeFirstOrThrow();
+    expect(operation.status).toBe("accepted");
+    expect(operation.result_ref).toMatchObject({ pendingRuns: [{ chatId, runId }] });
     await finishRun(harness.fixture, "aborted");
     expect(await drain.recoverPending()).toEqual({ completed: 1, pending: 0 });
   });

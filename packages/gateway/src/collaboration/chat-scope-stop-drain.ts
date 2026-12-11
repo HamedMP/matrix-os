@@ -37,6 +37,8 @@ export interface ChatScopeStopDrainOptions {
     options: { sharedRequestState: "interrupted" }): Promise<void>;
   /** Stops the persisted runtime after the in-process dispatch is gone. */
   confirmOrphanedRunStopped?(owner: ChatOwner, scopeId: string, chatId: string, runId: string): Promise<boolean>;
+  /** Persist terminal state after exact proof, including during startup without Shared AI. */
+  settleConfirmedRun?(owner: ChatOwner, work: { chatId: string; runId: string }): Promise<void>;
   /** Settle the owner's runs no process is executing any more; never touches a live in-process run. */
   reconcileOwnerRuns?(owner: ChatOwner): Promise<unknown>;
   now?: () => Date;
@@ -117,18 +119,23 @@ export class ChatScopeStopDrain {
     if (!stored.pendingRuns) return "pending";
     // A terminal database state does not establish that the independently supervised worker stopped.
     // The operation retains the original run IDs until cancellation is confirmed.
-    const remaining = [];
-    for (const work of stored.pendingRuns) {
-      if (!await this.confirmRunStopped(key.scopeId, owner, work)) remaining.push(work);
-    }
-    if (remaining.length !== stored.pendingRuns.length) {
+    // A previous pass can record the proof and exit before it reconciles the active run. Reprove
+    // any still-active claims before settlement, including after a restart without Shared AI.
+    const pending = stored.pendingRuns.length > 0 ? stored.pendingRuns
+      : (await findRunningSharedWork(this.options.db, key.scopeId))
+        .flatMap(({ chatId, runId }) => runId ? [{ chatId, runId }] : []);
+    if (pending.length !== stored.pendingRuns.length) {
       await this.options.db.updateTable("collaboration_operations")
-        .set({ result_ref: jsonb({ ...stored, pendingRuns: remaining }) })
+        .set({ result_ref: jsonb({ ...stored, pendingRuns: pending }) })
         .where("scope_id", "=", key.scopeId).where("actor_id", "=", key.actorId)
         .where("client_request_id", "=", key.clientRequestId).where("operation_kind", "=", STOP_OPERATION_KIND)
         .where("status", "=", "accepted").execute();
     }
-    if (remaining.length) return "pending";
+    let unconfirmed = false;
+    for (const work of pending) {
+      if (!await this.confirmRunStopped(key.scopeId, owner, work)) unconfirmed = true;
+    }
+    if (unconfirmed) return "pending";
     if (this.options.reconcileOwnerRuns && (await findRunningSharedWork(this.options.db, key.scopeId)).length > 0) {
       try {
         await this.options.reconcileOwnerRuns(owner);
@@ -136,7 +143,7 @@ export class ChatScopeStopDrain {
         console.warn("[collaboration-stop] orphaned shared run settlement deferred", error instanceof Error ? error.name : "UnknownError");
       }
     }
-    return this.finalize(key);
+    return this.finalize(key, stored);
   }
 
   private async confirmRunStopped(scopeId: string, owner: ChatOwner, work: { chatId: string; runId: string }): Promise<boolean> {
@@ -150,7 +157,9 @@ export class ChatScopeStopDrain {
       console.warn("[collaboration-stop] shared run cancel deferred", error instanceof Error ? error.name : "UnknownError");
     }
     try {
-      return await this.options.confirmOrphanedRunStopped?.(owner, scopeId, work.chatId, work.runId) ?? false;
+      const confirmed = await this.options.confirmOrphanedRunStopped?.(owner, scopeId, work.chatId, work.runId) ?? false;
+      if (confirmed) await this.options.settleConfirmedRun?.(owner, work);
+      return confirmed;
     } catch (error: unknown) {
       console.warn("[collaboration-stop] shared runtime stop unconfirmed", error instanceof Error ? error.name : "UnknownError");
       return false;
@@ -158,12 +167,13 @@ export class ChatScopeStopDrain {
   }
 
   /** Short transaction, scope row first; completing the marker is what lifts the private-run fence. */
-  private async finalize(key: ChatScopeStopDrainKey): Promise<ChatScopeStopDrainOutcome> {
+  private async finalize(key: ChatScopeStopDrainKey, stored: ReturnType<typeof StoredStopSchema.parse>): Promise<ChatScopeStopDrainOutcome> {
     return this.options.db.transaction().execute(async (trx) => {
       await trx.selectFrom("collaboration_scopes").select("id").where("id", "=", key.scopeId).forUpdate().executeTakeFirst();
       if ((await findRunningSharedWork(trx, key.scopeId)).length > 0) return "pending" as const;
       await trx.updateTable("collaboration_operations").set({
         status: "completed",
+        result_ref: jsonb({ ...stored, pendingRuns: [] }),
         expires_at: new Date(this.now().getTime() + OPERATION_RETENTION_MS).toISOString(),
       }).where("scope_id", "=", key.scopeId)
         .where("actor_id", "=", key.actorId)
