@@ -11,7 +11,8 @@ const openAgentTerminal = vi.hoisted(() => vi.fn(async (
 vi.mock("@desktop/renderer/src/features/agents/open-agent-terminal", () => ({ openAgentTerminal }));
 
 import type { SidebarRow } from "@matrix-os/ui/studio";
-import { openStudioRow } from "@desktop/renderer/src/features/studio/studio-actions";
+import { openStudioRow, selectStudioRow, useStudioTabsView } from "@desktop/renderer/src/features/studio/studio-actions";
+import { useStudioMainTerminal } from "@desktop/renderer/src/features/studio/studio-main-terminal";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
 
 const agentRow = (computerId: string, extra: Partial<Extract<SidebarRow, { type: "session" }>> = {}): SidebarRow => ({
@@ -40,5 +41,25 @@ describe("openStudioRow › agent rows (WS-4, D63)", () => {
   it("an inert agent row opens nothing", () => {
     openStudioRow(agentRow("computer:qa", { inert: true }), "computer:primary");
     expect(openAgentTerminal).not.toHaveBeenCalled();
+  });
+
+  it("uses the verified remote callback for primary selection without adding a tab or taking over a newer selection", () => {
+    useTabs.setState({ tabs: [], activeTabId: null });
+    useStudioTabsView.getState().setMounted(true);
+    try {
+      selectStudioRow(agentRow("computer:qa"), "computer:primary");
+      const verifiedOpen = openAgentTerminal.mock.lastCall?.[2];
+      expect(openAgentTerminal.mock.lastCall?.[1]).toBe("qa");
+      verifiedOpen?.("tws_x:tt_y");
+      expect(useStudioMainTerminal.getState().selection?.tab.sessionName).toBe("tws_x:tt_y");
+      expect(useTabs.getState().tabs).toEqual([]);
+      selectStudioRow(agentRow("computer:primary", { session: { id: "tws_x:tt_new", title: "Newer", kind: "terminal", status: "idle" } }), "computer:primary");
+      verifiedOpen?.("tws_x:tt_y");
+      expect(useStudioMainTerminal.getState().selection?.tab.sessionName).toBe("tws_x:tt_new");
+      expect(useTabs.getState().tabs).toEqual([]);
+    } finally {
+      useStudioTabsView.getState().setMounted(false);
+      useStudioMainTerminal.setState({ selection: null });
+    }
   });
 });
