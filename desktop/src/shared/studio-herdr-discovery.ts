@@ -5,6 +5,8 @@ import { MachineCoreIdSchema } from "./local-terminals";
 
 export const STUDIO_HERDR_MAX_SESSIONS = 16;
 export const STUDIO_HERDR_MAX_TERMINALS = 512;
+export const STUDIO_HERDR_MAX_FINISHED = 512;
+const MAX_INVENTORY_ROWS = STUDIO_HERDR_MAX_TERMINALS + STUDIO_HERDR_MAX_FINISHED;
 export const StudioHerdrSessionNameSchema = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/);
 export const StudioHerdrDiscoveryTerminalSchema = HerdrImportTerminalSchema.pick({ space: true, tab: true }).extend({
   address: HcTerminalIdSchema,
@@ -23,8 +25,8 @@ export type StudioHerdrAdoptionOmission = z.infer<typeof StudioHerdrAdoptionOmis
 export const StudioHerdrDiscoverySessionSchema = z.discriminatedUnion("status", [
   z.strictObject({ session: StudioHerdrSessionNameSchema, status: z.literal("ready"), coreId: MachineCoreIdSchema,
     terminals: z.array(StudioHerdrDiscoveryTerminalSchema).max(STUDIO_HERDR_MAX_TERMINALS),
-    omissions: z.array(StudioHerdrAdoptionOmissionSchema).max(STUDIO_HERDR_MAX_TERMINALS).optional(),
-    unidentified: z.number().int().min(1).max(STUDIO_HERDR_MAX_TERMINALS).optional(),
+    omissions: z.array(StudioHerdrAdoptionOmissionSchema).max(MAX_INVENTORY_ROWS).optional(),
+    unidentified: z.number().int().min(1).max(MAX_INVENTORY_ROWS).optional(),
     truncated: z.literal(true).optional() }),
   z.strictObject({ session: StudioHerdrSessionNameSchema, status: z.literal("unavailable") }),
 ]);

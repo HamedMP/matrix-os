@@ -28,12 +28,14 @@ it("only lists verified local Herdr cores for the main Studio window and keeps e
     await symlink(personal, join(paths, "alias.sock"));
     await writeFile(join(paths, "config.sock"), "not a socket");
     const core = fakeCore();
-    core.onCall(({ id, method }) => {
+    core.onCall(({ id, method, params }) => {
       if (method === "server.status") core.reply(id, { result: { core: { id: "67b2ae55" } } });
-      if (method === "terminal.list") core.reply(id, { result: { terminals: [
+      if (method !== "terminal.list") return;
+      const terminals = [
         { address: "t7", state: "live", created_ms: 123, name: "Builder", title: "shell", parent: "t1", labels: { "herdr.space": "sp_2", "herdr.tab": "tb_4", where: "Factory / Build" }, foreground: { name: "codex" } },
         { address: "ci/t7", state: "live", created_ms: 123, name: "Mirrored" },
         { address: "t8", state: "finished", created_ms: 125, name: "Ended" },
+        { address: "ci/t8", state: "finished", created_ms: 125, name: "Ended mirror" },
         { address: "t9", state: "live", created_ms: 0, name: "Unverifiable" },
         { address: "t10", state: "live", created_ms: 126, title: "user@machine:~", foreground: { name: "zsh" } },
         { address: "t11", state: "live", created_ms: 127, name: "Shell",
@@ -42,7 +44,9 @@ it("only lists verified local Herdr cores for the main Studio window and keeps e
         { address: "t13", state: "live", created_ms: 129, name: "Prompt", title: "Home",
           labels: { "herdr.space": "sp_2", "herdr.tab": "tb_7", where: "Factory / ambiguous / label" } },
         { address: "machine/../t7", state: "live", created_ms: 130, name: "Malformed address" },
-      ] } });
+      ];
+      const visible = params.all === true ? terminals : terminals.filter(({ state }) => state === "live");
+      core.reply(id, { result: { terminals: visible, hidden_finished: terminals.length - visible.length } });
     });
     const opened: string[] = [];
     const discover = createStudioHerdrDiscovery({
@@ -73,6 +77,7 @@ it("only lists verified local Herdr cores for the main Studio window and keeps e
       ], omissions: [
         { address: "ci/t7", reason: "remote-source" },
         { address: "t8", reason: "not-live" },
+        { address: "ci/t8", reason: "not-live" },
         { address: "t9", reason: "missing-birth" },
         { address: "t10", reason: "unlabelled" },
         { address: "t12", reason: "missing-membership" },
@@ -80,10 +85,36 @@ it("only lists verified local Herdr cores for the main Studio window and keeps e
       ], unidentified: 1 },
     ] });
     expect(opened.sort()).toEqual([offline, personal]);
-    expect(core.sent.calls.map(({ method }) => method)).toEqual(["server.status", "terminal.list"]);
+    expect(core.sent.calls.map(({ method, params }) => ({ method, params }))).toEqual([
+      { method: "server.status", params: {} }, { method: "terminal.list", params: { all: true } },
+    ]);
     expect(core.socket.destroyed).toBe(true);
   } finally {
     await Promise.all(servers.map(server => new Promise<void>((done) => server.close(() => done()))));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("keeps live pane discovery available when finished omissions reach their limit", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mx-v1-herdr-"));
+  const path = join(root, "personal.sock");
+  const server = await socketAt(path);
+  try {
+    const finished = Array.from({ length: 513 }, (_, i) => ({ address: `t${i + 1}`, state: "finished" }));
+    const live = { address: "t900", state: "live", created_ms: 123, name: "Shell",
+      labels: { "herdr.space": "sp_2", "herdr.tab": "tb_4", where: "Factory / Shell" } };
+    const core = fakeCore();
+    core.onCall(({ id, method, params }) => core.reply(id, { result: method === "server.status"
+      ? { core: { id: "67b2ae55" } }
+      : { terminals: params.all === true ? [...finished, live] : [live], hidden_finished: params.all === true ? 0 : finished.length } }));
+    const discover = createStudioHerdrDiscovery({ home: root, uid, env: { HC_SOCKET: path }, openSocket: () => core.socket });
+    expect(await discover()).toEqual({ status: "ready", sessions: [{
+      session: "default", status: "ready", coreId: "67b2ae55", truncated: true,
+      terminals: [{ address: "t900", createdAtMs: 123, name: "Shell", space: { id: "sp_2", name: "Factory" }, tab: { id: "tb_4", name: "Shell" } }],
+      omissions: finished.slice(0, 512).map(({ address }) => ({ address, reason: "not-live" })),
+    }] });
+  } finally {
+    await new Promise<void>((done) => server.close(() => done()));
     await rm(root, { recursive: true, force: true });
   }
 });
