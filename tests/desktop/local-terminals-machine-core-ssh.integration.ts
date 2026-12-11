@@ -2,13 +2,16 @@
 // stand for an alias before and after a repoint; the CLI fixture still writes
 // through real OpenSSH/SCP. This is not a Windows runtime qualification.
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir, userInfo } from "node:os";
-import { createServer } from "node:net";
+import { createConnection, createServer } from "node:net";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createMachineCore, runCoreCli } from "../../desktop/src/main/local-terminals/machine-core";
+import { connectHc } from "../../desktop/src/main/local-terminals/hc-client";
+import { createSavedSshRead } from "../../desktop/src/main/local-terminals/saved-ssh-read";
+import { createSavedSshFolderLister } from "../../desktop/src/main/local-terminals/saved-ssh-folder-list";
 
 const exec = promisify(execFile);
 const expected = "a".repeat(32);
@@ -81,6 +84,79 @@ afterAll(async () => {
   await Promise.all(servers.map((server) => new Promise<void>((resolve) => { server.once("close", () => resolve()); server.kill(); })));
   if (root) await rm(root, { recursive: true, force: true });
 });
+
+it("lists the bound saved SSH computer and rejects a cursor when the alias is enrolled to another core", async () => {
+  const binary = process.env.MATRIX_DESKTOP_HC_PATH;
+  if (!binary) throw new Error("MATRIX_DESKTOP_HC_PATH must name the pinned herdr-core binary");
+  const homeA = join(root, "folders-a");
+  const homeB = join(root, "folders-b");
+  const local = join(root, "folders-local");
+  for (const [home, branch] of [[homeA, "computer-a"], [homeB, "computer-b"]] as const) {
+    await mkdir(join(home, ".local", "bin"), { recursive: true });
+    await mkdir(join(home, "run"), { mode: 0o700 });
+    await copyFile(binary, join(home, ".local", "bin", "herdr-core"));
+    await chmod(join(home, ".local", "bin", "herdr-core"), 0o700);
+    await mkdir(join(home, "checkouts"));
+    await exec("git", ["init", `--initial-branch=${branch}`, join(home, "checkouts", "same-name")]);
+  }
+  await Promise.all(Array.from({ length: 500 }, (_, i) => mkdir(join(homeA, "checkouts", `extra-${i}`))));
+  await symlink(root, join(homeA, "escape"));
+  const remoteShell = join(root, "folder-remote-shell");
+  await writeFile(remoteShell, `#!/bin/sh
+case "$SSH_CONNECTION" in *' ${first}') HOME='${homeA}';; *' ${second}') HOME='${homeB}';; *) exit 1;; esac
+export HOME PATH="$HOME/.local/bin:/usr/bin:/bin" XDG_STATE_HOME="$HOME/state" XDG_CONFIG_HOME="$HOME/config" XDG_RUNTIME_DIR="$HOME/run"
+unset HC_SOCKET HC_SESSION
+exec /bin/sh -c "$SSH_ORIGINAL_COMMAND"
+`, { mode: 0o700 });
+  await writeFile(join(root, "client_key.pub"), `command="${remoteShell}" ${clientPublicKey}\n`);
+  const run = join(local, "run");
+  await mkdir(run, { recursive: true, mode: 0o700 });
+  const socket = join(run, "herdr-core", "folders.sock");
+  const env = { ...process.env, HC_SESSION: "folders", HC_SOCKET: socket,
+    XDG_RUNTIME_DIR: run, XDG_STATE_HOME: join(local, "state"), XDG_CONFIG_HOME: join(local, "config") };
+  const cli = (...args: string[]) => exec(binary, args, { env, timeout: 15_000 });
+  const via = `ssh -F '${config}' -- box`;
+  let core: Awaited<ReturnType<typeof connectHc>> | undefined;
+  try {
+    await cli("server", "start");
+    core = await connectHc({ open: () => createConnection(socket), expectedVersion: "0.1.23" });
+    const connection = core;
+    const withSavedSshRead = createSavedSshRead({
+      ensure: async () => connection, isCurrent: (candidate) => candidate === core, serialize: async (_name, work) => work(),
+    });
+    const list = createSavedSshFolderLister(withSavedSshRead);
+    const request = { computerId: "ssh:box", path: "checkouts" };
+    await pointAt(first);
+    const assignedA = JSON.parse((await cli("machine", "add", "--json", "--name", "box", "--via", via)).stdout);
+    await expect.poll(async () => (await connection.call("machine.list", {}) as { machines: { name: string; state: string }[] })
+      .machines.find(({ name }) => name === "box")?.state).toBe("connected");
+    const firstPage = await list(request);
+    if (firstPage.status !== "ok") throw new Error(`Saved SSH listing refused: ${firstPage.code}`);
+    expect(firstPage).toMatchObject({ status: "ok", computerId: "ssh:box", path: "checkouts", truncated: true });
+    if (firstPage.status !== "ok" || !firstPage.nextCursor) throw new Error("First page lacks its bound continuation");
+    const continuation = await list({ ...request, cursor: firstPage.nextCursor });
+    if (continuation.status !== "ok") throw new Error("Bound continuation failed");
+    expect([...firstPage.entries, ...continuation.entries]).toContainEqual({ name: "same-name", isDir: true, isGitRepo: true, branch: "computer-a" });
+    await expect(list({ ...request, path: "escape" })).resolves.toEqual({ status: "error", code: "forbidden" });
+
+    await cli("machine", "rm", "box");
+    await pointAt(second);
+    const assignedB = JSON.parse((await cli("machine", "add", "--json", "--name", "box", "--via", via)).stdout);
+    expect(assignedB.id).not.toEqual(assignedA.id);
+    await expect.poll(async () => (await connection.call("machine.list", {}) as { machines: { name: string; state: string }[] })
+      .machines.find(({ name }) => name === "box")?.state).toBe("connected");
+    await expect(list({ ...request, cursor: firstPage.nextCursor })).resolves.toEqual({ status: "error", code: "target_changed" });
+    await expect(list(request)).resolves.toEqual({ status: "ok", computerId: "ssh:box", path: "checkouts", truncated: false,
+      entries: [{ name: "same-name", isDir: true, isGitRepo: true, branch: "computer-b" }] });
+  } finally {
+    core?.close();
+    await cli("server", "stop");
+    for (const port of [first, second]) {
+      await pointAt(port);
+      await exec("/usr/bin/ssh", ["-F", config, "--", "box", "herdr-core server stop"], { timeout: 10_000 });
+    }
+  }
+}, 60_000);
 
 async function fixture(id: string | null = expected, layout: "local-bin" | "path" | "windows" = "local-bin") {
   await pointAt(first);
