@@ -87,6 +87,50 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe("Electron Studio root", () => {
+  it("keeps the exact listed Chat treeitem selected only while its conversation is active, including after refresh", async () => {
+    const { createApiClient } = await import("@desktop/renderer/src/lib/api");
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const previous = useConnection.getState();
+    const now = vi.spyOn(Date, "now");
+    const updatedAt = new Date().toISOString();
+    const record = (id: string, title: string, revision = 1) => ({
+      chat: { id, title, titleVersion: revision, revision, lifecycle: "active", attention: "input_required", messageCount: 0, createdAt: updatedAt, updatedAt },
+      classification: { kind: "ordinary" }, persistence: "personal",
+      readState: { unread: false, markedUnread: false, version: 0, readThroughSeq: 0, latestIncomingSeq: 0 },
+    });
+    let items = [record("chat_smoke_exact", "Approve release"), record("chat_smoke_sibling", "Review queue")];
+    const reads = vi.fn(() => Response.json({ version: 1, truncated: false, items }));
+    const api = createApiClient({
+      baseUrl: "https://fixture.invalid",
+      getRuntimeSlot: () => "primary",
+      fetchFn: async (url) => new URL(url).pathname === "/api/chat-navigation" ? reads() : new Response(null, { status: 404 }),
+    });
+    useConnection.setState({ status: "signed-in", userId: "owner_chat_fixture", platformHost: api.baseUrl, runtimeSlot: "primary", authGeneration: 7, api });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    try {
+      const tree = within(screen.getByRole("tree", { name: "Sessions" }));
+      const row = await tree.findByRole("treeitem", { name: /^Approve release/ });
+      expect(row).toHaveAttribute("id", "st-row-chat:chat_smoke_exact");
+      expect(row).toHaveAttribute("aria-selected", "false");
+      fireEvent.click(row);
+      expect(useTabs.getState().tabs.find(({ id }) => id === useTabs.getState().activeTabId)).toMatchObject({
+        kind: "work", workRoute: "chat", chatView: "conversation", chatId: "chat_smoke_exact",
+      });
+      expect(row).toHaveAttribute("aria-selected", "true");
+      expect(tree.getByRole("treeitem", { name: /^Review queue/ })).toHaveAttribute("aria-selected", "false");
+
+      items = [items[1]!, record("chat_smoke_exact", "Approve refreshed release", 2)];
+      now.mockReturnValue(Date.parse(updatedAt) + 61_000);
+      fireEvent.focus(window);
+      const refreshedRow = await tree.findByRole("treeitem", { name: /^Approve refreshed release/ });
+      expect(reads).toHaveBeenCalledTimes(2);
+      expect(refreshedRow).toHaveAttribute("id", "st-row-chat:chat_smoke_exact");
+      expect(refreshedRow).toHaveAttribute("aria-selected", "true");
+      act(() => { useTabs.getState().openTab({ kind: "notes", title: "Notes" }); });
+      expect(refreshedRow).toHaveAttribute("aria-selected", "false");
+    } finally { view.unmount(); useConnection.setState(previous); now.mockRestore(); }
+  });
+
   // WS-16 (requests/ws16-ws3-growth-banner-host.md): growth surfaces bind to the signed-in platform host and reach the
   // selected computer; a new owner or selected computer registers them again. Faults: the side-effect registration's
   // same-origin client (no platform host), a previous computer's client reused after a switch.

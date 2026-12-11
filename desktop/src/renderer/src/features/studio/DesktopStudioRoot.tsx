@@ -9,7 +9,7 @@ import {
   activeTabBranch, safeHomeRelativeFolder, splitStudioFocusedPane, studioShortcut, StudioPageBackContext, StudioPalette, studioPaletteActions, studioPaletteInventory, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
   masterChatTabViews,
   computerIdentityStore, ComputerIdentityEditor, useComputerIdentityState, useComputerIdentitySync, type ComputerIdentityClient,
-  useSidebarCollapsed, useStudioSpaceMemberships,
+  useSidebarCollapsed, useStudioSpaceMemberships, sidebarChatKey,
   scopeNewMenu,
   useSidebarThenBy, terminalFolderNow, withNativeFolders, type InlineCreateModeId, type InlineCreatePlace,
   buildInboxModel, isStudioInboxRef, openStudioInbox, StudioInboxContext, StudioFolderPageContext, type StudioInboxHost,
@@ -594,9 +594,11 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // Slice 5 (Figma 97.3, 97.5): the space and computer pages read the sidebar's sources and open rows like a sidebar
   // click; a group header's ↗ opens them (shown, like the Inbox), and a project/folder header's ↗ the folder page.
   const scopeOpener = useMemo(() => studioScopeOpener(placedSources, { openFolder: openFolderTab }), [placedSources]);
-  // A folder page tab selects its project or folder group, as a terminal tab selects its row.
   const activeTab = activeTabEntry;
-  const selectedSidebarKey = selectedTerminalKey ?? sidebarSelectedFolderKey(rows, activeTab?.studioRef, placedSources);
+  const activeChatView = activeTab?.kind === "chat" || (activeTab?.kind === "work" && (activeTab.workRoute ?? "chat") === "chat");
+  const selectedChatKey = activeChatView && !activeTab?.sharedScopeId && activeTab?.chatId
+    && (activeTab.chatView ?? "conversation") === "conversation" ? sidebarChatKey(activeTab.chatId) : null;
+  const selectedSidebarKey = selectedTerminalKey ?? selectedChatKey ?? sidebarSelectedFolderKey(rows, activeTab?.studioRef, placedSources);
   const openScope = useCallback((scope: SidebarScope) => { scopeOpener.open(scope); showActiveTab(); }, [scopeOpener]);
   // ENG-767: a project or folder group header's folder, for its row menu's Share… (both flags; never home).
   const rowFolderFor = useCallback((scope: SidebarScope) => studioScopeFolderTarget(scope, placedSources), [placedSources]);
