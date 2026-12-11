@@ -225,7 +225,7 @@ describe("buildInboxModel", () => {
     expect(inboxItemSubline(by("reasoned")).text).toBe("3 of 1200 requests timed out");
     expect(inboxItemSubline(by("bare")).text).toBe("Exited with code 2");
     const rows = buildSidebarModel(DEFAULT_SIDEBAR_CONFIG, { computers: [main], now: NOW }).rows;
-    const crashed = rows.find((row) => row.type === "session" && row.session.title === "crashed");
+    const crashed = rows.find((row) => row.type === "session" && row.session.id === "w:x1");
     expect(crashed?.type === "session" ? crashed.session.meta : null).toBe("Exited with code 137");
   });
 });

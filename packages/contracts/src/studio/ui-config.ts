@@ -52,7 +52,7 @@ export type UiConfig<S extends UiConfigSurface = UiConfigSurface> = z.infer<(typ
 
 const DEFAULTS: { [S in UiConfigSurface]: UiConfig<S> } = {
   sidebar: {
-    version: 1, revision: 0, groupBy: "space", thenBy: "status",
+    version: 1, revision: 0, groupBy: "workspace", thenBy: "none",
     sections: [{ kind: "pinned" }, { kind: "live" }, { kind: "idle" }],
     decorations: { agentIcon: true, status: true, meta: true, badges: true, treeLines: true },
     pins: [], favourites: [], idleShelfDays: SIDEBAR_IDLE_SHELF_DEFAULT_DAYS,

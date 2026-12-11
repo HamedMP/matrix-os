@@ -52,8 +52,8 @@ function useSidebar(accountId: string | null, getClient: () => UiConfigSdkClient
 
 describe("sidebar config through the ui-config source", () => {
   // fid-shell retired the Idle zone (t14m): the contract default still lists an `idle` section, which shows nothing.
-  it("defaults are the contract's: Space, Then by Status, zones Pinned/Live (no Idle zone), settle after 7 idle days", () => {
-    expect(DEFAULT_SIDEBAR_CONFIG).toMatchObject({ groupBy: "space", thenBy: "status", idleShelfDays: 7, pins: [] });
+  it("defaults are the contract's: Workspace, no status shelves by default, zones Pinned/Live (no Idle zone), settle after 7 idle days", () => {
+    expect(DEFAULT_SIDEBAR_CONFIG).toMatchObject({ groupBy: "workspace", thenBy: "none", idleShelfDays: 7, pins: [] });
     expect(sidebarZones(DEFAULT_SIDEBAR_CONFIG)).toEqual([{ zone: "pinned", collapsed: false }, { zone: "live", collapsed: false }]);
   });
 
@@ -61,14 +61,14 @@ describe("sidebar config through the ui-config source", () => {
     const getClient = vi.fn(() => null);
     const { result, unmount } = renderHook(() => useSidebar(null, getClient));
     expect(result.current.ui.config).toEqual(defaultUiConfig("sidebar"));
-    expect(result.current.rows.map((row) => row.type === "group" ? row.label : row.type)).toContain("factory");
+    expect(result.current.rows.find((row) => row.type === "computer")).toMatchObject({ key: "c:computer:main" });
     await act(async () => { await expect(result.current.ui.patch({ groupBy: "project" })).resolves.toEqual({ ok: true }); });
     expect(result.current.ui.config.groupBy).toBe("project");
     await act(async () => { await expect(result.current.ui.patch({ groupBy: "bogus" })).resolves.toEqual({ ok: false, reason: "invalid" }); });
     expect(result.current.ui.config.groupBy).toBe("project");
     expect(getClient).not.toHaveBeenCalled();
     unmount();
-    expect(renderHook(() => useSidebar(null, getClient)).result.current.ui.config.groupBy).toBe("space");
+    expect(renderHook(() => useSidebar(null, getClient)).result.current.ui.config.groupBy).toBe("workspace");
   });
 
   it("a gallery with no source at all renders the defaults", () => {
@@ -95,14 +95,14 @@ describe("sidebar config through the ui-config source", () => {
     let outcome: unknown;
     await act(async () => { outcome = await result.current.ui.patch({ groupBy: "status" }); });
     expect(outcome).toEqual({ ok: false, reason: "failed" });
-    expect(result.current.ui.config.groupBy).toBe("space");
+    expect(result.current.ui.config.groupBy).toBe("workspace");
     warn.mockRestore();
   });
 
   it("the slice 1 localStorage key is no longer read", () => {
     localStorage.setItem("matrix.studio.sidebar.config.v1:owner_c", JSON.stringify({ groupBy: "folder" }));
     const { result } = renderHook(() => useSidebar(null, () => null));
-    expect(result.current.ui.config.groupBy).toBe("space");
+    expect(result.current.ui.config.groupBy).toBe("workspace");
   });
 
   it("splits pins into item keys and scopes; slice 1 section ids map to Live", () => {

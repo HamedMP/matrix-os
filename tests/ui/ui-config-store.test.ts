@@ -40,7 +40,7 @@ describe("ui-config store", () => {
     const store = createUiConfigStore(createSdkUiConfigSource(server.client, { events: server.events, target: server.target }), "sidebar");
     const stop = store.start();
     await settle();
-    expect(store.getSnapshot()).toMatchObject({ ready: true, config: { groupBy: "space", revision: 0 } });
+    expect(store.getSnapshot()).toMatchObject({ ready: true, config: { groupBy: "workspace", revision: 0 } });
     server.elsewhere({ groupBy: "project" });
     await settle();
     expect(store.getSnapshot().config).toMatchObject({ groupBy: "project", revision: 1 });

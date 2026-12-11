@@ -15,6 +15,7 @@ import { sidebarFolderLabel } from "../model/sidebar-items.js";
 
 /** Row pitch: Figma sidebar rows are 28 px tall with a 1 px gap (`3088:43881`: rows at y 29, 58, 87…). */
 export const SIDEBAR_ROW_HEIGHT = 29;
+const COMPACT_ROW_HEIGHT = 24;
 
 /** Trees listening for the row menu's Rename (a module emitter, not a window event). */
 const renameListeners = new Set<(sessionId: string) => void>();
@@ -58,6 +59,7 @@ export async function copyTerminalId(sessionId: string): Promise<boolean> {
 
 export interface SidebarTreeProps {
   rows: readonly SidebarRow[];
+  compact?: boolean;
   selectedKey?: string | null;
   label?: string;
   onOpen: (row: SidebarRow) => void;
@@ -225,7 +227,8 @@ function nearestFocusable(rows: readonly TreeRow[], from: number, direction: 1 |
   return -1;
 }
 
-export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers and chats", onOpen, onToggle, onHover, onNewInComputer, newMenuFor, terminalChooserFor, onRenameSession, onRenameComputer, computerNameChips, wrapRow, sectionActions, initialHeight, onOpenScope, canOpenScope, onShowAllChats, inlineCreate, onInlineCreateClose, archivedCount, onOpenArchive }: SidebarTreeProps) {
+export function SidebarTree({ rows: sourceRows, compact, selectedKey, label = "Computers and chats", onOpen, onToggle, onHover, onNewInComputer, newMenuFor, terminalChooserFor, onRenameSession, onRenameComputer, computerNameChips, wrapRow, sectionActions, initialHeight, onOpenScope, canOpenScope, onShowAllChats, inlineCreate, onInlineCreateClose, archivedCount, onOpenArchive }: SidebarTreeProps) {
+  const rowHeight = compact ? COMPACT_ROW_HEIGHT : SIDEBAR_ROW_HEIGHT;
   // The row whose "+" was pressed last: the inline create row opens under it and focus returns to its "+".
   const plusKey = useRef<string | null>(null);
   const [editingKey, setEditingKey] = useState<string | null>(null);
@@ -336,7 +339,7 @@ export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers 
     if (row.type === "inline-create") {
       if (row.slot > 0 || !inlineCreate) return <div key={row.key} style={style} role="none" />;
       return (
-        <div key={row.key} style={{ ...style, height: INLINE_CREATE_ROWS * SIDEBAR_ROW_HEIGHT, zIndex: 1 }} role="none">
+        <div key={row.key} style={{ ...style, height: INLINE_CREATE_ROWS * rowHeight, zIndex: 1 }} role="none">
           <SidebarInlineCreate place={inlineCreate.place} modes={inlineCreate.modes} initialMode={inlineCreate.initialMode}
             computerLabel={inlineCreate.computerLabel ?? inlineCreate.place.computerId} indent={(row.depth - 1) * 14} onClose={closeInline} />
         </div>
@@ -375,7 +378,7 @@ export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers 
         const computerRow = row;
         const editing = editingKey === row.key && Boolean(onRenameComputer);
         const chips = editing && renameChips.length > 0 ? renameChips : undefined;
-        if (chips) rowStyle = { ...style, height: RENAME_CHIPS_ROWS * SIDEBAR_ROW_HEIGHT, zIndex: 1 };
+        if (chips) rowStyle = { ...style, height: RENAME_CHIPS_ROWS * rowHeight, zIndex: 1 };
         element = <ComputerRow {...common} tree level={1} expanded={row.expanded} label={row.computer.label} kind={row.computer.kind} connection={row.computer.connection} meta={row.meta} stale={row.computer.stale} onNew={onNewInComputer ? () => onNewInComputer(row.computer.id) : undefined} newMenu={newMenuFor?.(row.computer.id)} onOpenScope={openScope(row.scope)}
           chooser={terminalChooserFor?.(row.computer.id) ?? undefined}
           editing={editing} renameChips={chips} rollup={row.rollup}
@@ -406,7 +409,7 @@ export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers 
         const sessionRow = row;
         const renamable = Boolean(onRenameSession) && !row.inert;
         const editing = editingKey === row.key && renamable;
-        element = <SessionRow {...common} level={level} title={row.session.title} kind={row.session.kind} status={row.session.status} meta={row.session.meta} indent={(row.depth - 1) * 14} dim={row.session.status === "offline" || row.offline === true}
+        element = <SessionRow {...common} level={level} title={row.session.title} kind={row.session.kind} status={row.session.status} meta={row.session.meta} compact={compact} indent={(row.depth - 1) * 14} dim={row.session.status === "offline" || row.offline === true}
           computerChip={row.computerChip} extraSpaces={row.extraSpaces} linkTo={row.linkTo?.label} failed={row.failed === true} review={row.review === true} rollup={row.rollup}
           // The terminal's ID, quietly: hover shows it; the row menu copies it.
           tooltip={row.inert ? undefined : `ID ${row.session.id.split(":").pop() ?? row.session.id}`}
@@ -426,7 +429,7 @@ export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers 
       }
       case "chat":
         // Figma 3b.2: a chat row reads like a session row (status, chat glyph, title, meta in the status tint).
-        element = <SessionRow {...common} level={level} title={row.chat.title} kind="chat" status={row.chat.status} meta={row.chat.meta} indent={(row.depth - 1) * 14} icon={row.pinned ? Globe : undefined} computerChip={row.computerChip} failed={row.failed === true} review={row.review === true} />;
+        element = <SessionRow {...common} level={level} title={row.chat.title} kind="chat" status={row.chat.status} meta={row.chat.meta} compact={compact} indent={(row.depth - 1) * 14} icon={row.pinned ? Globe : undefined} computerChip={row.computerChip} failed={row.failed === true} review={row.review === true} />;
         break;
       case "group": {
         // Slice 3 (Figma 97.2): a shelf is a quiet label one level under its group, never a tree item.
@@ -457,7 +460,7 @@ export function SidebarTree({ rows: sourceRows, selectedKey, label = "Computers 
   return (
     <VirtualList
       count={rows.length}
-      rowHeight={SIDEBAR_ROW_HEIGHT}
+      rowHeight={rowHeight}
       renderRow={renderRow}
       label={label}
       onKeyDown={onKeyDown}

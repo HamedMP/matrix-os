@@ -43,7 +43,7 @@ const TREE: TreeComputer[] = SOURCES.map(({ id, label, kind, connection }) => ({
 
 type Handler = ReturnType<typeof vi.fn>;
 function renderSidebar(cfg: Partial<SidebarConfig> = {}, handlers: Partial<Record<"onOpen" | "onToggle" | "onSelect" | "onGroupByChange" | "onThenByChange" | "onOpenScope" | "onShowAllChats", Handler | undefined>> = {}, chats: SidebarChatSource[] = [{ id: "c1", title: "Plan launch week", status: "idle" }], collapsed: Record<string, boolean> = {}) {
-  const config = { ...DEFAULT_SIDEBAR_CONFIG, ...cfg };
+  const config = { ...DEFAULT_SIDEBAR_CONFIG, groupBy: "space" as const, thenBy: "status" as const, ...cfg };
   const model = buildSidebarModel(config, { computers: SOURCES, chats, now: NOW }, { collapsed });
   const h = { onOpen: vi.fn(), onToggle: vi.fn(), onSelect: vi.fn(), onGroupByChange: vi.fn(), onThenByChange: vi.fn(), onOpenScope: vi.fn(), onShowAllChats: vi.fn(), ...handlers };
   render(
@@ -68,6 +68,27 @@ function openOptions() {
 
 // Slice 3 replaced the "Group by Space ▾" dropdown with a segmented lens switch plus a filter menu (Figma 97.2
 // `3617:2`), so these tests now drive the radiogroup and the filter button instead of the old trigger.
+describe("the default workspace sidebar", () => {
+  it("uses compact rows, shows a right status dot, and places alternate lenses in Group by", () => {
+    const config = DEFAULT_SIDEBAR_CONFIG;
+    const rows = buildSidebarModel(config, { computers: SOURCES.slice(0, 1), now: NOW }).rows;
+    const onGroupByChange = vi.fn();
+    const { container } = render(<StudioSidebar computers={TREE.slice(0, 1)} rows={rows} groupBy={config.groupBy} thenBy={config.thenBy}
+      selection="all" signedIn search="" onSearch={vi.fn()} split={0.4} onOpen={vi.fn()} onToggle={vi.fn()}
+      onSelect={vi.fn()} onGroupByChange={onGroupByChange} />);
+    expect(config).toMatchObject({ groupBy: "workspace", thenBy: "none" });
+    expect(container.querySelector('[data-sidebar-density="compact"]')).not.toBeNull();
+    expect(container.querySelector('[data-shelf-header]')).toBeNull();
+    const working = screen.getByRole("treeitem", { name: /Terminal, Working/i });
+    expect(working.querySelector('.st-row-status [data-status="working"] .st-status-dot')).not.toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "Group by" })).toBeNull();
+    const options = within(openOptions()).getByRole("group", { name: "Group by" });
+    expect(within(options).getByRole("menuitemradio", { name: "Workspace" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(within(options).getByRole("menuitemradio", { name: "Computer" }));
+    expect(onGroupByChange).toHaveBeenLastCalledWith("computer");
+  });
+});
+
 describe("lens switch", () => {
   // Hamed 14:4x: projects are folders, so Folder leaves the switcher (the config keeps it as Project's alias).
   it("is a radiogroup with the current lens checked; a click chooses", () => {

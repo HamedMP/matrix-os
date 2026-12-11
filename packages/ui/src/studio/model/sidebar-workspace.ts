@@ -83,7 +83,7 @@ function tabItems(items: readonly WorkspaceItem[], parentKey: string): Workspace
     tab.push(item);
     tabs.set(id, tab);
   }
-  return items.flatMap((item) => {
+  return items.flatMap<WorkspaceItem>((item) => {
     const id = location(item.node).tabId;
     const tab = id ? tabs.get(id) : undefined;
     if (!tab || tab.length < 2) return [item];

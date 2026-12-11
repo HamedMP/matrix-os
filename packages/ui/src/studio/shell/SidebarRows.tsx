@@ -8,7 +8,7 @@ import { ComputerMark } from "../primitives/ComputerMark.js";
 import type { ComputerColor, ComputerIdentity } from "../computers/computer-identity.js";
 import type { SidebarGroupKind } from "../model/session-tree.js";
 import type { SidebarStatusShelf } from "../model/sidebar-shelves.js";
-import type { MachineConnection } from "../primitives/primitive-model.js";
+import { statusLabel, type MachineConnection } from "../primitives/primitive-model.js";
 import { Menu, type MenuSection } from "./Menu.js";
 import { newMenuExtras } from "./NewMenu.js";
 import { SourcedTerminalChooserMenu, type ComputerTerminalChooser } from "./SourcedTerminalChooser.js";
@@ -276,6 +276,7 @@ export interface SessionRowProps extends RowBase {
   meta?: string;
   indent?: number;
   dim?: boolean;
+  compact?: boolean;
   /** Replaces the kind glyph (a pinned master chat shows the globe, Figma 5.1). */
   icon?: LucideIcon;
   /** Inline rename: the label becomes a field while editing. */
@@ -390,18 +391,20 @@ function TreeGuides({ lines, indent }: { lines: readonly boolean[]; indent: numb
  * left status dot and no age: `meta` ("Needs you", "Failed", "2m") stays in the accessible name only.
  */
 export function SessionRow({
-  title, kind, status, meta, indent = 14, dim, icon, editing, onRenameCommit, onRenameCancel,
+  title, kind, status, meta, indent = 14, dim, compact, icon, editing, onRenameCommit, onRenameCancel,
   agent, process, sub, variant, agentLink, lines, onToggleChildren, computerChip, extraSpaces, linkTo, failed, review, rollup, ...base
 }: SessionRowProps) {
   const logo = logoAgent(agent);
-  const Icon = icon ?? (variant === "split" ? Columns2 : variant === "pane" ? Square : kind === "chat" ? STUDIO_KIND_ICONS.chat : kind === "agent" ? STUDIO_KIND_ICONS.bot : STUDIO_KIND_ICONS.terminal);
+  const Icon = icon ?? (kind === "chat" ? STUDIO_KIND_ICONS.chat : compact ? STUDIO_KIND_ICONS.terminal
+    : variant === "split" ? Columns2 : variant === "pane" ? Square : kind === "agent" ? STUDIO_KIND_ICONS.bot : STUDIO_KIND_ICONS.terminal);
   // 95.14: an agent's logo while it runs; a shell or other command keeps >_ and its name in grey.
   const grey = sub ?? (!logo || variant === "pane" ? process ?? undefined : agent ?? undefined);
   const plus = extraSpaces && extraSpaces > 0 ? `+${extraSpaces}` : undefined;
   const label = [
-    title, grey, linkTo ? `part of ${linkTo}` : undefined, agentLink ? `linked to ${agentLink.name}` : undefined,
+    title, compact ? process : grey, linkTo ? `part of ${linkTo}` : undefined, agentLink ? `linked to ${agentLink.name}` : undefined,
     plus ? `in ${extraSpaces} more ${extraSpaces === 1 ? "space" : "spaces"}` : undefined, computerChip ? `on ${computerChip}` : undefined,
-    failed ? "failed" : undefined, review ? "in review" : undefined, meta, rollupName(base.expanded, rollup),
+    !compact && failed ? "failed" : undefined, review ? "in review" : undefined,
+    compact && !(failed && meta) ? statusLabel(status) : meta, rollupName(base.expanded, rollup),
   ].filter(Boolean).join(", ");
   const hasChildren = base.expanded !== undefined;
   return (
@@ -415,16 +418,16 @@ export function SessionRow({
           onClick={onToggleChildren ? (event: MouseEvent<SVGSVGElement>) => { event.stopPropagation(); onToggleChildren(); } : undefined}
         />
       ) : null}
-      {logo && !icon && variant !== "split" && variant !== "pane" ? <PaneAgentMark agent={logo} size={14} /> : <Icon aria-hidden strokeWidth={1.75} />}
+      {logo && !icon && (compact || (variant !== "split" && variant !== "pane")) ? <PaneAgentMark agent={logo} size={14} /> : <Icon aria-hidden strokeWidth={1.75} />}
       {editing && onRenameCommit && onRenameCancel
         ? <RenameField title={title} onCommit={onRenameCommit} onCancel={onRenameCancel} />
-        : <span className="st-row-label">{title}{grey ? <span className="st-row-sub">{` ${grey}`}</span> : null}{linkTo ? <span className="st-row-sub">{` ↳ ${linkTo}`}</span> : null}</span>}
+        : <span className="st-row-label">{title}{grey && !compact ? <span className="st-row-sub">{` ${grey}`}</span> : null}{linkTo && !compact ? <span className="st-row-sub">{` ↳ ${linkTo}`}</span> : null}</span>}
       {plus && !editing ? <span className="st-row-plus" aria-hidden>{plus}</span> : null}
       {computerChip && !editing ? <span className="st-row-chip" aria-hidden>{computerChip}</span> : null}
-      {agentLink && !editing ? <span className="st-row-link" title={`Agent ${agentLink.name}`} aria-hidden>{logoAgent(agentLink.agent) ? <PaneAgentMark agent={logoAgent(agentLink.agent)} size={12} /> : <STUDIO_KIND_ICONS.bot strokeWidth={1.75} />}</span> : null}
+      {agentLink && !editing && !compact ? <span className="st-row-link" title={`Agent ${agentLink.name}`} aria-hidden>{logoAgent(agentLink.agent) ? <PaneAgentMark agent={logoAgent(agentLink.agent)} size={12} /> : <STUDIO_KIND_ICONS.bot strokeWidth={1.75} />}</span> : null}
       {editing ? null : (
         <span className="st-row-status" aria-hidden>
-          {review && !failed ? <GitPullRequest className="st-shelf-review" strokeWidth={1.75} /> : <Status status={failed ? "failed" : status} />}
+          {review && !failed && !compact ? <GitPullRequest className="st-shelf-review" strokeWidth={1.75} /> : <Status status={failed ? "failed" : status} dot={compact} />}
         </span>
       )}
       {base.hoverAction}
@@ -454,6 +457,7 @@ export function SpaceRow({ name, color, meta, indent = 0, ...base }: SpaceRowPro
 }
 
 const GROUP_ICONS: Partial<Record<SidebarGroupKind, LucideIcon>> = {
+  workspace: Folder,
   project: GitBranch,
   worktree: GitBranch,
   folder: Folder,

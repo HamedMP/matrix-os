@@ -85,8 +85,9 @@ function GroupedSidebar(props: OptionAProps) {
     split: _split, onSplitChange: _onSplitChange, onAddComputer, onSelect, computers, selection, identities,
     onUseThisMac: _onUseThisMac, onNewChat: _onNewChat, ...tree } = props;
   const onNewInComputer = tree.onNewInComputer ?? (onNew ? () => onNew() : undefined);
+  const compact = groupBy === "workspace";
   return (
-    <div className="st-sidebar ph-no-capture" data-group-by={groupBy}>
+    <div className="st-sidebar ph-no-capture" data-group-by={groupBy} data-sidebar-density={compact ? "compact" : undefined}>
       <SidebarSearch value={search} onChange={onSearch} />
       {inbox ? <InboxRow {...inbox} /> : null}
       {!signedIn && onAddComputer ? (
@@ -98,7 +99,7 @@ function GroupedSidebar(props: OptionAProps) {
       <GroupBySwitcher value={groupBy} onChange={onGroupByChange} groupByOptions={groupByOptions} thenBy={thenBy} onThenByChange={onThenByChange} />
       <div className="st-sidebar-bottom">
         {notice}
-        <SidebarTree rows={rows} {...tree} label="Sessions" onNewInComputer={onNewInComputer} inlineCreate={inlineSpec(computers, inlineCreate)} />
+        <SidebarTree rows={rows} {...tree} compact={compact} label="Sessions" onNewInComputer={onNewInComputer} inlineCreate={inlineSpec(computers, inlineCreate)} />
         {signedIn ? null : (
           <EmptyState align="start" icon={Server} title="Add a Matrix computer" description="Sign in to run agents on a cloud computer that stays on when your Mac sleeps." actions={<Button tone="studio" variant="outline" size="sm" onClick={onSignIn}>Sign in</Button>} />
         )}

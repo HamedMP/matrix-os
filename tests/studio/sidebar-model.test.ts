@@ -49,7 +49,7 @@ const CHATS: SidebarChatSource[] = [
 const SOURCES: SidebarSources = { computers: [MAIN, BUILD], chats: CHATS, now: NOW };
 
 // The defaults (idleShelfDays 7): fid-shell retired the Idle 3d+ zone (t14m), so no pin is needed any more.
-const config = (patch: Partial<SidebarModelConfig> = {}): SidebarConfig => ({ ...DEFAULT_SIDEBAR_CONFIG, ...patch } as SidebarConfig);
+const config = (patch: Partial<SidebarModelConfig> = {}): SidebarConfig => ({ ...DEFAULT_SIDEBAR_CONFIG, groupBy: "space", thenBy: "status", ...patch } as SidebarConfig);
 const describeRow = (row: SidebarRow): string => {
   const pad = "  ".repeat(row.depth);
   switch (row.type) {
