@@ -137,10 +137,12 @@ describe("V1 registered Project Checkouts and Clone here", () => {
 
     expect(await computerCard("ci").findByText("Clone failed")).toBeVisible();
     expect(computerCard("ci").getByText(/repository authentication/i)).toBeVisible();
-    expect(computerCard("ci").queryByText(remoteCheckout.path)).toBeNull();
+    expect(computerCard("ci").getByText(`${destination.parentFolder}/${destination.name}`)).toBeVisible();
+    expect(computerCard("ci").queryByRole("button", { name: "Open folder" })).toBeNull();
     expect(port.onCheckoutConfirmed).not.toHaveBeenCalled();
     fireEvent.click(computerCard("ci").getByRole("button", { name: "Retry" }));
-    expect(await computerCard("ci").findByText(remoteCheckout.path)).toBeVisible();
+    expect(await computerCard("ci").findByText("Clean")).toBeVisible();
+    expect(computerCard("ci").getByText(remoteCheckout.path)).toBeVisible();
     expect(port.cloneHere.mock.calls[1]?.[0]).toEqual({
       ...port.cloneHere.mock.calls[0]?.[0], clientRequestId: expect.any(String),
     });
@@ -196,18 +198,33 @@ describe("V1 registered Project Checkouts and Clone here", () => {
     expect(port.cloneHere).toHaveBeenCalledOnce();
   });
 
-  it("replays the original request after the exact receipt is authoritatively absent", async () => {
+  it("replays the original location and request ID after an absent receipt and catalog refresh", async () => {
     const port = fixture();
     port.cloneHere.mockRejectedValueOnce(new StudioProjectCheckoutError("unavailable"))
       .mockImplementationOnce(async ({ projectId, computerId, clientRequestId }) => (
         { projectId, computerId, clientRequestId, status: "confirmed", checkout: remoteCheckout }
       ));
     port.getCloneHere.mockImplementation(async (attempt) => ({ ...attempt, status: "not_found" }));
-    mount(port.host);
+    const page = mount(port.host);
     await findProject();
     fireEvent.click(computerCard("ci").getByRole("button", { name: "Clone here" }));
-    fireEvent.click(await computerCard("ci").findByRole("button", { name: "Retry" }));
-    expect(await computerCard("ci").findByText(remoteCheckout.path)).toBeVisible();
+    await computerCard("ci").findByRole("button", { name: "Retry" });
+
+    const updatedDestination = { ...destination, parentFolder: "/home/ci/elsewhere", name: "renamed" };
+    port.readProject.mockResolvedValue({
+      ...initial, name: "matrix-os refreshed",
+      targets: initial.targets.map((target) => target.computerId === ci && target.state.status === "ready"
+        ? { ...target, state: { ...target.state, cloneDestination: updatedDestination } } : target),
+    });
+    page.replaceHost({ ...port.host, catalog: { ...port.host.catalog! } });
+    expect(await screen.findByRole("heading", { name: "matrix-os refreshed" })).toBeVisible();
+    expect(computerCard("ci").getByText(`${destination.parentFolder}/${destination.name}`)).toBeVisible();
+    expect(computerCard("ci").queryByText(`${updatedDestination.parentFolder}/${updatedDestination.name}`)).toBeNull();
+    expect(port.cloneHere).toHaveBeenCalledOnce();
+
+    fireEvent.click(computerCard("ci").getByRole("button", { name: "Retry" }));
+    expect(await computerCard("ci").findByText("Clean")).toBeVisible();
+    expect(computerCard("ci").getByText(remoteCheckout.path)).toBeVisible();
     expect(port.cloneHere.mock.calls[1]?.[0]).toEqual(port.cloneHere.mock.calls[0]?.[0]);
   });
 

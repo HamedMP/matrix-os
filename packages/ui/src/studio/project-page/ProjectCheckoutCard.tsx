@@ -51,13 +51,13 @@ function CheckoutFacts({ checkout, open }: { checkout: StudioCheckout; open?: ()
   );
 }
 
-function destinationPath(destination: StudioCloneDestination) {
+function destinationPath(destination: Pick<StudioCloneDestination, "parentFolder" | "name">) {
   return destination.parentFolder ? `${destination.parentFolder}/${destination.name}` : destination.name;
 }
 
-function CloneLocation({ destination }: { destination: StudioCloneDestination }) {
+function CloneLocation({ destination }: { destination: Omit<StudioCloneDestination, "recipeLabel"> & { recipeLabel?: string } }) {
   return <dl className="st-project-clone-location">
-    <div><dt>From</dt><dd>{destination.recipeLabel}</dd></div>
+    {destination.recipeLabel ? <div><dt>From</dt><dd>{destination.recipeLabel}</dd></div> : null}
     <div><dt>Into</dt><dd><code>{destinationPath(destination)}</code></dd></div>
   </dl>;
 }
@@ -74,11 +74,11 @@ function targetStatus(state: StudioProjectTargetState, name: string) {
   return "Computer unavailable";
 }
 
-function CloneFeedback({ state, active, canRetry, start, recheck, reload }: {
+function CloneFeedback({ state, active, canRetry, retry, recheck, reload }: {
   state: ReturnType<typeof useProjectClone>["state"];
   active: boolean;
   canRetry: boolean;
-  start(): void;
+  retry(): void;
   recheck(): void;
   reload(): void;
 }) {
@@ -98,7 +98,7 @@ function CloneFeedback({ state, active, canRetry, start, recheck, reload }: {
   return <>
     {state.status === "failed" ? <p className="st-project-checkout-note">{FAILURE[state.code]} No checkout was added.</p> : null}
     {canRetry ? <div className="st-project-checkout-actions">
-      <Button size="sm" tone="studio" variant="primary" onClick={start}><RotateCw aria-hidden />Retry</Button>
+      <Button size="sm" tone="studio" variant="primary" onClick={retry}><RotateCw aria-hidden />Retry</Button>
     </div> : null}
   </>;
 }
@@ -121,6 +121,7 @@ export function ProjectCheckoutCard({ projectId, computerId, name, identity, isH
   onReload(): void;
 }) {
   const clone = useProjectClone({ active, binding, catalogSignal, onConfirmed });
+  const { state } = clone;
   const destination = target.status === "ready" ? target.cloneDestination : undefined;
   const canClone = active && !!destination && !!binding && !binding.signal.aborted && !catalogSignal.aborted
     && target.status === "ready" && target.checkouts.length === 0 && checkouts.length === 0;
@@ -128,10 +129,12 @@ export function ProjectCheckoutCard({ projectId, computerId, name, identity, isH
     if (canClone) clone.start({ projectId, computerId, parentFolder: destination.parentFolder, name: destination.name });
   };
   const mark = identity ?? DEFAULT_MARKS[computerId === "local" ? "local" : computerId.startsWith("ssh:") ? "ssh" : "hosted"];
-  const pending = clone.state.status === "pending";
-  const failed = clone.state.status === "failed";
-  const recheck = clone.state.status === "recheck";
-  const retired = clone.state.status === "retired" && checkouts.length === 0;
+  const pending = state.status === "pending";
+  const failed = state.status === "failed";
+  const replay = state.status === "retry";
+  const reviewDestination = replay ? state.destination : state.status === "idle" || failed ? destination : undefined;
+  const recheck = state.status === "recheck";
+  const retired = state.status === "retired" && checkouts.length === 0;
   const needsSshAuth = target.status === "auth_required" && target.kind === "computer_ssh";
   const status = pending ? "Cloning…" : failed ? "Clone failed" : recheck || retired ? "Clone status unavailable"
     : target.status !== "ready" || checkouts.length === 0 ? targetStatus(target, name) : null;
@@ -148,7 +151,7 @@ export function ProjectCheckoutCard({ projectId, computerId, name, identity, isH
           </div>
           {pending ? <LoaderCircle aria-hidden className="st-project-clone-spinner" /> : null}
           {failed || needsSshAuth ? <AlertTriangle className="st-project-clone-error" aria-hidden /> : null}
-          {canClone && clone.state.status === "idle" ? (
+          {canClone && state.status === "idle" ? (
             <Button size="sm" tone="studio" variant="primary" onClick={start}><Plus aria-hidden />Clone here</Button>
           ) : null}
         </header>
@@ -157,9 +160,9 @@ export function ProjectCheckoutCard({ projectId, computerId, name, identity, isH
           open={onOpen && active && target.status === "ready" && target.checkouts.some(({ checkoutId }) => checkoutId === checkout.checkoutId)
             ? () => onOpen(checkout) : undefined} />)}
         {target.status === "offline" && checkouts.length === 0 ? <p className="st-project-checkout-note">Checkout unknown until it reconnects.</p> : null}
-        {canClone && destination && clone.state.status === "idle" ? <CloneLocation destination={destination} /> : null}
-        <CloneFeedback state={checkouts.length ? { status: "idle" } : clone.state} active={active} canRetry={canClone}
-          start={start} recheck={clone.recheck} reload={onReload} />
+        {canClone && reviewDestination ? <CloneLocation destination={reviewDestination} /> : null}
+        <CloneFeedback state={checkouts.length ? { status: "idle" } : state} active={active} canRetry={canClone}
+          retry={replay ? clone.replay : start} recheck={clone.recheck} reload={onReload} />
         {needsSshAuth ? <>
           <p className="st-project-checkout-note">Connect to this computer with an approved SSH key to use it here.</p>
           <div className="st-project-checkout-actions">

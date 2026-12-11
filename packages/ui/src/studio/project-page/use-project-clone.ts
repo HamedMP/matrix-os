@@ -8,7 +8,8 @@ import type { StudioProjectCloneBinding } from "./project-page-host.js";
 type CloneState =
   | { status: "idle" }
   | { status: "pending"; progressPercent?: number }
-  | { status: "retired" | "recheck" | "retry" }
+  | { status: "retired" | "recheck" }
+  | { status: "retry"; destination: Pick<StudioCloneHereInput, "parentFolder" | "name"> }
   | { status: "failed"; code: StudioCloneFailureCode };
 
 interface CloneOperation {
@@ -101,7 +102,7 @@ export function useProjectClone({ active, binding, catalogSignal, onConfirmed }:
         } else if (reply.status === "failed") {
           operationRef.current = null;
           setState({ status: "failed", code: reply.code });
-        } else setState({ status: "retry" });
+        } else setState({ status: "retry", destination: { parentFolder: input.parentFolder, name: input.name } });
         return;
       }
     }
@@ -125,17 +126,16 @@ export function useProjectClone({ active, binding, catalogSignal, onConfirmed }:
   return {
     state,
     start(destination: Omit<StudioCloneHereInput, "clientRequestId">) {
-      if (!active || !view.current || !binding || running.current || needsReadback.current) return;
-      const previous = operationRef.current;
-      if (previous && !matchesScope(previous, binding, catalogSignal)) return;
-      const unchanged = previous?.input.projectId === destination.projectId && previous.input.computerId === destination.computerId
-        && previous.input.parentFolder === destination.parentFolder && previous.input.name === destination.name;
+      if (!active || !view.current || !binding || running.current || operationRef.current) return;
       const input = StudioCloneHereInputSchema.safeParse({ ...destination,
-        clientRequestId: unchanged ? previous.input.clientRequestId : `req_${crypto.randomUUID()}` });
+        clientRequestId: `req_${crypto.randomUUID()}` });
       if (!input.success) return;
-      const operation = unchanged ? previous : { input: input.data, binding, catalogSignal };
+      const operation = { input: input.data, binding, catalogSignal };
       operationRef.current = operation;
       run(operation, true);
+    },
+    replay() {
+      if (state.status === "retry" && operationRef.current && !needsReadback.current) run(operationRef.current, true);
     },
     recheck() { if (operationRef.current) run(operationRef.current, false); },
   };
