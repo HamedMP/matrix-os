@@ -3,17 +3,18 @@ import { constants } from "node:fs";
 import { lstat, mkdir, open, rename, unlink, type FileHandle } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { withBackgroundRuntimeLock } from "../background-runtime-lock.js";
-import { codexTerminalToolInput } from "./codex-terminal-hook-action.js";
+import { codexTerminalToolInput, type OrderedCodexHookEvent } from "./codex-terminal-hook-action.js";
 
 const RECENT_MS = 15_000; // Longer than the installed hook timeout.
 const MAX_COMPLETIONS = 128;
 const MAX_LEDGER_BYTES = 16_384;
 const IDENTIFIER = /^[A-Za-z0-9._:-]{1,128}$/;
 const HASH = /^[a-f0-9]{64}$/;
+const UUID_V7 = /^([a-f0-9]{8})-([a-f0-9]{4})-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const READ_LEDGER = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 
-type HookEvent = "PreToolUse" | "PostToolUse" | "PermissionRequest" | "Stop";
 type Completion = [key: string, expiresAt: number];
+type Turn = { key: string; startedAtMs?: number; ended?: true };
 type Ledger = {
   scope: string;
   updatedAt: number;
@@ -21,6 +22,7 @@ type Ledger = {
   overflowUntil?: number;
   active?: { tool: string; turn: string };
   pendingApproval?: { turn: string; fingerprint?: string };
+  currentTurn?: Turn;
 };
 
 function digest(value: unknown): string {
@@ -51,12 +53,16 @@ async function readLedger(path: string): Promise<Ledger | undefined> {
     if (bytesRead > MAX_LEDGER_BYTES) throw new Error("Invalid Codex status ledger");
     const raw = JSON.parse(bytes.toString("utf8", 0, bytesRead)) as Ledger;
     const pending = raw.pendingApproval;
+    const current = raw.currentTurn;
     if (!HASH.test(raw.scope) || !Number.isSafeInteger(raw.updatedAt) || !Array.isArray(raw.entries) || raw.entries.length > MAX_COMPLETIONS ||
       raw.entries.some(entry => !Array.isArray(entry) || !HASH.test(entry[0]) || !Number.isSafeInteger(entry[1])) ||
       (raw.overflowUntil !== undefined && !Number.isSafeInteger(raw.overflowUntil)) ||
       (raw.active && (!HASH.test(raw.active.tool) || !HASH.test(raw.active.turn))) ||
       (pending !== undefined && (!pending || !HASH.test(pending.turn) ||
-        (pending.fingerprint !== undefined && !HASH.test(pending.fingerprint))))) throw new Error("Invalid Codex status ledger");
+        (pending.fingerprint !== undefined && !HASH.test(pending.fingerprint)))) ||
+      (current !== undefined && (!current || !HASH.test(current.key) ||
+        (current.startedAtMs !== undefined && !Number.isSafeInteger(current.startedAtMs)) ||
+        (current.ended !== undefined && current.ended !== true)))) throw new Error("Invalid Codex status ledger");
     return raw;
   } finally { await file.close(); }
 }
@@ -71,16 +77,47 @@ async function saveLedger(path: string, value: Ledger): Promise<void> {
   await rename(temp, path);
 }
 
+function rememberCompletion(ledger: Ledger, key: string, now: number): void {
+  ledger.entries = ledger.entries.filter(([known]) => known !== key);
+  if (ledger.entries.length >= MAX_COMPLETIONS) ledger.overflowUntil = now + RECENT_MS;
+  else ledger.entries.push([key, now + RECENT_MS]);
+}
+
+/** Codex 0.171.0 uses UUIDv7 submission IDs for native turns. Only their timestamps are ordered. */
+function observeTurn(ledger: Ledger, event: OrderedCodexHookEvent, turn: Turn, now: number): boolean {
+  const current = ledger.currentTurn;
+  if (current?.key === turn.key) return !current.ended;
+  if (ledger.entries.some(([key]) => key === turn.key)) return false;
+  const previous = current?.key ?? ledger.pendingApproval?.turn ?? ledger.active?.turn;
+  if (previous && previous !== turn.key) {
+    // A foreign Stop or Interrupt never proves a new turn is active.
+    if (event === "Stop" || event === "Interrupt") return false;
+    const previousStart = current ? current.startedAtMs : ledger.updatedAt;
+    const elapsed = previousStart !== undefined && turn.startedAtMs !== undefined ? turn.startedAtMs - previousStart : 0;
+    if (elapsed < 0) return false;
+    const afterOpaqueEnd = current?.ended && current.startedAtMs === undefined && turn.startedAtMs === undefined;
+    if (event !== "UserPromptSubmit" && elapsed === 0 && !afterOpaqueEnd) return false;
+    rememberCompletion(ledger, previous, now);
+    delete ledger.active;
+    delete ledger.pendingApproval;
+  }
+  ledger.currentTurn = turn;
+  return true;
+}
+
 /** Async Codex starts may finish after their synchronous completion hook. Retire the exact tool first. */
-export async function writeOrderedCodexAction(event: HookEvent, payload: Record<string, unknown>, tty: FileHandle, sequence: string): Promise<void> {
+export async function writeOrderedCodexAction(event: OrderedCodexHookEvent, payload: Record<string, unknown>, tty: FileHandle, sequence: string): Promise<void> {
   const sessionId = identity(payload.session_id);
   const turnId = identity(payload.turn_id);
   const useId = identity(payload.tool_use_id);
   const runtime = process.env.XDG_RUNTIME_DIR;
   const uid = process.getuid?.();
-  if (process.platform !== "linux" || payload.hook_event_name !== event || !sessionId || !turnId ||
-    ((event === "PreToolUse" || event === "PostToolUse") && !useId) || !runtime || !isAbsolute(runtime) || uid === undefined) {
-    if (event !== "PreToolUse") await tty.write(sequence);
+  if (process.platform !== "linux" || !runtime || !isAbsolute(runtime) || uid === undefined) {
+    if (event !== "PreToolUse" && event !== "Interrupt") await tty.write(sequence);
+    return;
+  }
+  if (payload.hook_event_name !== event || !sessionId || !turnId ||
+    ((event === "PreToolUse" || event === "PostToolUse") && !useId)) {
     return;
   }
   if (!await privateDirectory(runtime, uid)) return;
@@ -90,7 +127,10 @@ export async function writeOrderedCodexAction(event: HookEvent, payload: Record<
   const stat = await tty.stat({ bigint: true });
   const scope = digest([sessionId, String(stat.dev), String(stat.ino)]);
   const turn = digest(["turn", turnId]);
+  const uuid = UUID_V7.exec(turnId);
+  const observedTurn: Turn = { key: turn, ...(uuid ? { startedAtMs: Number.parseInt(`${uuid[1]}${uuid[2]}`, 16) } : {}) };
   const tool = digest(["tool", turnId, useId]);
+  const endsTurn = event === "Stop" || event === "Interrupt";
   // PermissionRequest carries the native tool input and turn, but has no tool_use_id.
   const input = codexTerminalToolInput(payload);
   const approval = input ? digest(["approval", scope, turnId, input.name, input.command]) : undefined;
@@ -100,29 +140,38 @@ export async function writeOrderedCodexAction(event: HookEvent, payload: Record<
     const now = Date.now();
     const previous = await readLedger(path);
     if (previous && previous.scope !== scope && now - previous.updatedAt < RECENT_MS) {
-      if (event !== "PreToolUse") await tty.write(sequence);
+      if (event !== "PreToolUse" && event !== "Interrupt") await tty.write(sequence);
       return;
     }
     const ledger: Ledger = previous?.scope === scope ? previous : { scope, updatedAt: now, entries: [] };
-    ledger.updatedAt = now;
     ledger.entries = ledger.entries.filter(([, expiresAt]) => expiresAt > now);
+    const observed = observeTurn(ledger, event, observedTurn, now);
+    ledger.updatedAt = now;
+    if (!observed) {
+      if (ledger.currentTurn?.key !== turn && (endsTurn || event === "PostToolUse")) {
+        rememberCompletion(ledger, endsTurn ? turn : tool, now);
+        await saveLedger(path, ledger);
+      }
+      return;
+    }
     let publish = true;
     if (event === "PreToolUse") {
       if (ledger.pendingApproval || (ledger.overflowUntil ?? 0) > now ||
-        ledger.entries.some(([key]) => key === tool || key === turn || key === approval)) return;
+        ledger.entries.some(([key]) => key === tool || key === approval)) return;
       ledger.active = { tool, turn };
     } else if (event === "PermissionRequest") {
       ledger.pendingApproval = { turn, ...(approval ? { fingerprint: approval } : {}) };
+    } else if (event === "UserPromptSubmit") {
+      if (ledger.pendingApproval || ledger.active) return;
     } else {
-      const key = event === "Stop" ? turn : tool;
-      ledger.entries = ledger.entries.filter(([known]) => known !== key && (event !== "PostToolUse" || known !== approval));
-      if (ledger.entries.length >= MAX_COMPLETIONS) ledger.overflowUntil = now + RECENT_MS;
-      else ledger.entries.push([key, now + RECENT_MS]);
+      if (event === "PostToolUse") ledger.entries = ledger.entries.filter(([known]) => known !== approval);
+      rememberCompletion(ledger, endsTurn ? turn : tool, now);
+      if (endsTurn) ledger.currentTurn = { ...observedTurn, ended: true };
 
       const active = ledger.active;
       const pending = ledger.pendingApproval;
-      const endsActive = active && (event === "Stop" ? active.turn === turn : active.tool === tool);
-      const endsApproval = pending?.turn === turn && (event === "Stop" || (approval !== undefined && pending.fingerprint === approval));
+      const endsActive = active && (endsTurn ? active.turn === turn : active.tool === tool);
+      const endsApproval = pending?.turn === turn && (endsTurn || (approval !== undefined && pending.fingerprint === approval));
       publish = pending ? endsApproval : !active || !!endsActive;
       if (endsApproval) delete ledger.pendingApproval;
       if (endsActive || endsApproval) delete ledger.active;

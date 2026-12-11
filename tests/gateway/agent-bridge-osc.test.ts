@@ -44,6 +44,12 @@ describe("programStatusForHook", () => {
     await expect(programStatusForHook("codex", "Stop", {}, herdr)).resolves.toBe("\u001b]7501;state=done:app=codex\u001b\\");
   });
 
+  it("reports idle for Codex's own Interrupt event", async () => {
+    await expect(programStatusForHook("codex", "Interrupt", { hook_event_name: "Interrupt" }, herdr))
+      .resolves.toBe(encodeProgramStatus({ state: "idle", app: "codex" }));
+    await expect(programStatusForHook("codex", "Interrupt", { hook_event_name: "Stop" }, herdr)).resolves.toBeNull();
+  });
+
   it("marks a permission request as blocked with its kind", async () => {
     await expect(programStatusForHook("codex", "PermissionRequest", {}, herdr)).resolves.toContain("state=blocked:kind=permission:app=codex");
   });

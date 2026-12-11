@@ -116,4 +116,59 @@ describe.runIf(process.platform === "linux")("Codex asynchronous action ordering
       }
     });
   });
+
+  it("retires an approval only for the exact interrupted turn", async () => {
+    await withWriter(async fixture => {
+      await fixture.write("PermissionRequest", "", "blocked|");
+      await fixture.write("Interrupt", "", "idle:other|", "other-turn", "");
+      expect(await fixture.terminalOutput()).toBe("blocked|");
+
+      await fixture.write("Interrupt", "", "idle:matching|", "same-turn", "");
+      await fixture.write("PreToolUse", "late", "stale|");
+      await fixture.write("PostToolUse", "late", "stale-clear|");
+      await fixture.write("PermissionRequest", "", "stale-block|");
+      await fixture.write("PreToolUse", "next", "working:next|", "next-turn");
+      expect(await fixture.terminalOutput()).toBe("blocked|idle:matching|working:next|");
+    });
+  });
+
+  it("lets a verified prompt supersede an approval whose completion hook never ran", async () => {
+    await withWriter(async fixture => {
+      await fixture.write("PermissionRequest", "", "blocked|");
+      await fixture.write("UserPromptSubmit", "", "prompt:next|", "next-turn", "");
+      await fixture.write("PermissionRequest", "", "stale-block|");
+      await fixture.write("PostToolUse", "old", "stale-clear|");
+      await fixture.write("PreToolUse", "new", "working:next|", "next-turn");
+      expect(await fixture.terminalOutput()).toBe("blocked|prompt:next|working:next|");
+    });
+  });
+
+  it("recovers on a proven newer native turn even when no lifecycle hook fires for the approval", async () => {
+    const older = "0198abcd-1233-7000-8000-000000000001";
+    const pending = "0198abcd-1234-7000-8000-000000000002";
+    const newer = "0198abcd-1235-7000-8000-000000000003";
+    const next = "0198abcd-1236-7000-8000-000000000004";
+    const final = "0198abcd-1237-7000-8000-000000000005";
+    await withWriter(async fixture => {
+      await fixture.write("PermissionRequest", "", "blocked|", pending);
+      await fixture.write("PreToolUse", "old", "stale|", older);
+      await fixture.write("Stop", "", "done:unrelated|", newer);
+      expect(await fixture.terminalOutput()).toBe("blocked|");
+
+      // The next tool uses a separate turn whose start time is provably later.
+      await fixture.write("PreToolUse", "new", "working:new|", next);
+      await fixture.write("PostToolUse", "new", "clear:new|", next);
+      await fixture.write("PreToolUse", "old", "stale:pending|", pending);
+      await fixture.write("Stop", "", "done:new|", next);
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 30_000);
+      try {
+        await fixture.write("PreToolUse", "old", "stale:old|", older);
+        await fixture.write("PreToolUse", "new", "stale:ended|", next);
+        await fixture.write("PreToolUse", "final", "working:final|", final);
+        expect(await fixture.terminalOutput()).toBe("blocked|working:new|clear:new|done:new|working:final|");
+      } finally {
+        clock.mockRestore();
+      }
+    });
+  });
 });

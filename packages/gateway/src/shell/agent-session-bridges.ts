@@ -302,6 +302,7 @@ export async function registerAgentBridges(
         "PermissionRequest",
         "PostToolUse",
         "Stop",
+        "Interrupt",
       ], false),
     },
     {

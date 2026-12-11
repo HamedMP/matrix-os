@@ -2,7 +2,7 @@ import { lstat, open, mkdir, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { AgentSessionStateStore, AgentKind } from "./agent-session-state.js";
-import { codexTerminalHookAction } from "./codex-terminal-hook-action.js";
+import { codexTerminalHookAction, isOrderedCodexHookEvent } from "./codex-terminal-hook-action.js";
 import { withAgentBridgeTty } from "./agent-bridge-tty.js";
 import { encodeProgramStatus } from "@matrix-os/contracts/terminal-program-status";
 
@@ -103,6 +103,9 @@ async function readBoundedStdin(): Promise<Record<string, unknown>> {
  */
 export async function programStatusForHook(agent: AgentKind, eventName: string, payload: Record<string, unknown>, env: NodeJS.ProcessEnv): Promise<string | null> {
   if (agent === "claude" || !env.HC_TERMINAL_ID) return null;
+  if (eventName === "Interrupt") {
+    return agent === "codex" && payload.hook_event_name === eventName ? encodeProgramStatus({ state: "idle", app: agent }) : null;
+  }
   const msg = agent === "codex" ? codexTerminalHookAction(eventName, payload) : undefined;
   if (eventName === "PreToolUse") return msg ? encodeProgramStatus({ state: "working", app: agent, msg }) : null;
   const { normalizeAgentBridgeEvents } = await import("./agent-session-bridges.js");
@@ -144,12 +147,12 @@ async function main(): Promise<void> {
     const eventName = process.argv[3];
     const sessionName = process.env.ZELLIJ_SESSION_NAME;
     const agent = process.argv[2] === "codex" ? "codex" : (await import("./agent-session-state.js")).AgentKindSchema.parse(process.argv[2]);
-    if (agent === "codex" && eventName === "PreToolUse" && (sessionName || !process.env.HC_TERMINAL_ID)) return;
+    if (agent === "codex" && (eventName === "PreToolUse" || eventName === "Interrupt") && (sessionName || !process.env.HC_TERMINAL_ID)) return;
     if (eventName && !sessionName && process.argv[4] !== "approval") {
       const payload = await readBoundedStdin();
       const sequence = await programStatusForHook(agent, eventName, payload, process.env);
       if (sequence) await withAgentBridgeTty(agent === "codex", async tty => {
-        if (agent === "codex" && (eventName === "PreToolUse" || eventName === "PostToolUse" || eventName === "PermissionRequest" || eventName === "Stop")) {
+        if (agent === "codex" && isOrderedCodexHookEvent(eventName)) {
           const { writeOrderedCodexAction } = await import("./codex-terminal-action-order.js");
           await writeOrderedCodexAction(eventName, payload, tty, sequence);
         } else {

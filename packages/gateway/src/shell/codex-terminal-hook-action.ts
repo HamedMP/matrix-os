@@ -1,6 +1,13 @@
 const CODEX_TEST_COMMAND = /^(?:(?:pnpm|npm|bun)[ \t]+(?:run[ \t]+)?test|(?:pnpm[ \t]+exec[ \t]+|bun[ \t]+x[ \t]+|npx[ \t]+)?vitest[ \t]+run)(?:[ \t]|$)/;
 const CODEX_PATCH_FILE_LIMIT = 64;
 
+export type OrderedCodexHookEvent = "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "PermissionRequest" | "Stop" | "Interrupt";
+
+export function isOrderedCodexHookEvent(eventName: string): eventName is OrderedCodexHookEvent {
+  return eventName === "UserPromptSubmit" || eventName === "PreToolUse" || eventName === "PostToolUse" ||
+    eventName === "PermissionRequest" || eventName === "Stop" || eventName === "Interrupt";
+}
+
 export function codexTerminalToolInput(payload: Record<string, unknown>): { name: "Bash" | "apply_patch"; command: string } | undefined {
   const name = payload.tool_name;
   if (name !== "Bash" && name !== "apply_patch") return;

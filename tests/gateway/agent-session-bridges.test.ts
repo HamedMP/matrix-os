@@ -262,6 +262,7 @@ describe("agent session bridge registration", () => {
       command: expect.stringContaining(`${command} codex PreToolUse`),
     }] }]);
     expect(codex.hooks.Stop.filter((entry: unknown) => JSON.stringify(entry).includes(command))).toHaveLength(1);
+    expect(codex.hooks.Interrupt).toEqual([{ hooks: [{ type: "command", timeout: 5, command: `${command} codex Interrupt` }] }]);
     expect(codex.hooks.SessionStart.filter((entry: unknown) => JSON.stringify(entry).includes(command))).toHaveLength(1);
     const codexBridgeConfig = JSON.stringify(Object.entries(codex.hooks).filter(([event]) => event !== "PreToolUse"));
     expect(codexBridgeConfig).not.toContain('"async":true');
