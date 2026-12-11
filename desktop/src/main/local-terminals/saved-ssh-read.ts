@@ -46,6 +46,7 @@ export function createSavedSshRead(options: {
   serialize<T>(name: string, work: () => Promise<T>): Promise<T>;
 }) {
   const connectionIds = new WeakMap<HcConnection, string>();
+  let activeReads = 0;
 
   return async function withSavedSshRead<T>(computerId: string, read: (session: SavedSshReadSession) => Promise<T>, signal?: AbortSignal): Promise<T> {
     const alias = LocalMachineNameSchema.safeParse(computerId.startsWith("ssh:") ? computerId.slice(4) : undefined);
@@ -55,9 +56,10 @@ export function createSavedSshRead(options: {
     const aborted = () => timeout.aborted ? new SavedSshReadError("timeout") : scope.reason;
     const assertActive = () => { if (scope.aborted) throw aborted(); };
     assertActive();
+    if (activeReads >= LOCAL_MACHINES_MAX) throw new SavedSshReadError("unavailable");
+    activeReads += 1;
 
-    const queued = options.serialize(alias.data, async () => {
-      assertActive();
+    const request = (async () => {
       const core = await options.ensure();
       const connectionId = connectionIds.get(core) ?? randomUUID();
       connectionIds.set(core, connectionId);
@@ -99,28 +101,35 @@ export function createSavedSshRead(options: {
         return { bindingId, coreId: route.id };
       }
 
+      // Capture the selected route before waiting behind remove/add for this alias.
       const { bindingId, coreId } = await readBinding();
-      let canRun = true;
-      try {
-        const result = await read({ bindingId, async run(argv, input) {
-          if (!canRun) throw new SavedSshReadError("unavailable");
-          canRun = false;
-          await readBinding(bindingId);
-          // Herdr looks up `on` by permanent core ID and verifies it on a new SSH line.
-          return call("machine.exec", { on: coreId, argv, ...(input === undefined ? {} : { input }), timeout: COMMAND_TIMEOUT_SECONDS });
-        } });
+      return options.serialize(alias.data, async () => {
         await readBinding(bindingId);
-        return result;
-      } finally {
-        canRun = false;
-      }
-    });
+        let canRun = true;
+        try {
+          const result = await read({ bindingId, async run(argv, input) {
+            if (!canRun) throw new SavedSshReadError("unavailable");
+            canRun = false;
+            await readBinding(bindingId);
+            // Herdr looks up `on` by permanent core ID and verifies it on a new SSH line.
+            return call("machine.exec", { on: coreId, argv, ...(input === undefined ? {} : { input }), timeout: COMMAND_TIMEOUT_SECONDS });
+          } });
+          await readBinding(bindingId);
+          return result;
+        } finally {
+          canRun = false;
+        }
+      });
+    })();
 
     // Keep the per-machine slot until the bounded command settles, even if the dialog has left.
     return new Promise<T>((resolve, reject) => {
       const abort = () => reject(aborted());
       scope.addEventListener("abort", abort, { once: true });
-      queued.then(resolve, reject).finally(() => scope.removeEventListener("abort", abort));
+      request.then(resolve, reject).finally(() => {
+        activeReads -= 1;
+        scope.removeEventListener("abort", abort);
+      });
       if (scope.aborted) abort();
     });
   };
