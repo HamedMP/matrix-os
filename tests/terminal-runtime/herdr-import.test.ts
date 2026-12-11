@@ -8,7 +8,7 @@ import {
   herdrImportTerminal,
   listHerdrImport,
 } from "../../packages/terminal-runtime/src/herdr-import.js";
-import { HerdrImportListSchema } from "../../packages/contracts/src/terminal-agent-status.js";
+import { herdrTerminalLocationFromLabels, HerdrImportListSchema } from "../../packages/contracts/src/terminal-agent-status.js";
 
 const HOME = "/home/u";
 const NOW = 1_796_900_000_000;
@@ -39,6 +39,29 @@ describe("discoverHerdrSessions", () => {
 });
 
 describe("herdrImportTerminal", () => {
+  it("keeps grouping names separate from the prompt title and leaves ambiguous names unknown", () => {
+    const labels = { "herdr.space": "space", "herdr.tab": "tab", where: "work / tools / status" };
+    expect(herdrTerminalLocationFromLabels(labels)).toEqual({
+      space: { id: "space", name: null }, tab: { id: "tab", name: null },
+    });
+    expect(herdrImportTerminal({ ...herdrTerminal, labels, title: "owner@host:~" }, { homePath: HOME, observedAtMs: NOW }))
+      .toMatchObject({ title: "owner@host:~", space: { id: "space", name: null }, tab: { id: "tab", name: null } });
+  });
+
+  it("carries the exact same-core parent and typed subagent records without argv", () => {
+    const terminal = herdrImportTerminal({
+      ...herdrTerminal, parent: "t12", records: { "worker/1": { state: "blocked", kind: "permission", app: "codex" } },
+    }, { homePath: HOME, observedAtMs: NOW });
+    expect(terminal).toMatchObject({
+      parentAddress: "t12", facts: { records: { "worker/1": { state: "blocked", kind: "permission", app: "codex", atMs: null } } },
+    });
+    expect(terminal?.facts).not.toHaveProperty("parentKey");
+    expect(JSON.stringify(terminal)).not.toContain("secret-session");
+    for (const parent of ["ssh/t12", herdrTerminal.address, "../t12", null]) {
+      expect(herdrImportTerminal({ ...herdrTerminal, parent }, { homePath: HOME, observedAtMs: NOW })).not.toHaveProperty("parentAddress");
+    }
+  });
+
   it("groups by Herdr's space and tab, with their names, and never carries argv", () => {
     const terminal = herdrImportTerminal(herdrTerminal, { homePath: HOME, observedAtMs: NOW });
     expect(terminal).toMatchObject({
