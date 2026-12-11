@@ -1,14 +1,19 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
+import { Kysely } from "kysely";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as contracts from "@matrix-os/contracts";
 import { registerFileRoutes } from "../../packages/gateway/src/server/file-routes.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../packages/gateway/src/request-principal.js";
 import { PinnedDirectory } from "../../packages/gateway/src/app-gallery/pinned-directory.js";
 import * as gitRunner from "../../packages/gateway/src/studio-source-control/run-bounded.js";
+import { createProjectManager } from "../../packages/gateway/src/project-manager.js";
+import { createWorkspaceRoutes } from "../../packages/gateway/src/workspace-routes.js";
+import { createGatewayFolderBrowser } from "../../packages/client/src/studio/folder-browser-gateway.js";
+import { createTestPGlite } from "../helpers/pglite-test-helper.js";
 
 const OWNER = "user_folder_test";
 const MACHINE = "machine_folder_test";
@@ -130,5 +135,43 @@ describe("Matrix folder browser's mounted Files route", () => {
       .toEqual({ status: "error", code: "invalid_cursor" });
     expect(await (await f.list({ path: "browse", cursor: first.nextCursor })).json())
       .toEqual({ status: "ok", computerId: COMPUTER, path: "browse", entries: [{ name: "folder-500", isDir: true, isGitRepo: false }], truncated: false });
+  });
+
+  it("uses the bound client across mounted list, guarded mkdir, open and exact catalog readback", async () => {
+    const f = fixture();
+    mkdirSync(join(f.home, "repo"));
+    const engine = await createTestPGlite();
+    const db = new Kysely({ dialect: engine.dialect });
+    try {
+      const ownerScope = { type: "user", id: OWNER } as const;
+      const projects = createProjectManager({ homePath: f.home, runtimeSlot: SLOT, ownerDatabase: () => db });
+      f.app.route("/", createWorkspaceRoutes({ homePath: f.home, projectManager: projects, folderRuntimeOwnerId: OWNER }));
+      const target = { computerId: COMPUTER, ownerId: OWNER, machineId: MACHINE, runtimeSlot: SLOT };
+      const browser = createGatewayFolderBrowser({
+        target,
+        isCurrent: () => true,
+        request: (path, init) => f.app.request(path, {
+          method: init.method, signal: init.signal, body: init.body === undefined ? undefined : JSON.stringify(init.body),
+          headers: { "content-type": "application/json", [contracts.CHAT_EXPECTED_TARGET_HEADER]: contracts.encodeChatExpectedTargetHeader({
+            ownerId: target.ownerId, machineId: target.machineId, runtimeSlot: target.runtimeSlot,
+          }) },
+        }),
+      });
+      expect(await browser.listFolders({ computerId: COMPUTER, path: "" })).toMatchObject({
+        status: "ok", entries: [{ name: "repo", isDir: true }],
+      });
+      const create = { computerId: COMPUTER, path: "repo", name: "child", requestId: "req_fixture_mkdir" };
+      vi.stubEnv("MATRIX_MACHINE_ID", "same_slot_replacement");
+      expect(await browser.mkdir(create)).toEqual({ status: "error", code: "target_changed" });
+      expect(existsSync(join(f.home, "repo", "child"))).toBe(false);
+      vi.stubEnv("MATRIX_MACHINE_ID", MACHINE);
+      expect(await browser.mkdir(create)).toEqual({ status: "ok", computerId: COMPUTER, path: "repo/child" });
+      expect(await projects.listManagedProjects({ ownerScope })).toMatchObject({ projects: [] });
+      const opened = await browser.openFolder({ computerId: COMPUTER, path: "repo/child" });
+      expect(opened).toMatchObject({ status: "ok", computerId: COMPUTER, path: "repo/child", projectId: expect.stringMatching(/^proj_/) });
+      expect(await browser.openFolder({ computerId: COMPUTER, path: "repo/child" })).toEqual(opened);
+      expect(await projects.listManagedProjects({ ownerScope })).toMatchObject({ projects: [{ localPath: join(f.home, "repo", "child") }] });
+      expect(existsSync(join(f.home, "projects", "child"))).toBe(false);
+    } finally { await db.destroy(); }
   });
 });
