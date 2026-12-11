@@ -10,7 +10,7 @@ import { WEB_TERMINAL_ENDED } from "../studio/use-web-terminal-close";
 import { useWebEndTerminalRequest } from "../studio/web-end-terminal";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { getGatewayUrl } from "@/lib/gateway";
-import { useWebTerminalBinding } from "@/lib/web-terminal-binding";
+import { useWebTerminalBinding, type HostedWebTerminalBinding } from "@/lib/web-terminal-binding";
 import { getAllPaneIds, type PaneNode } from "@/stores/terminal-store";
 import { isHerdrRefKey } from "./herdr-shell-session";
 import { paneRects } from "./pane-grid-layout";
@@ -48,21 +48,28 @@ export function paneInDirection(tree: PaneNode, paneId: string, direction: Direc
   return best?.id ?? null;
 }
 
+interface VerifiedPaneSplit {
+  binding: HostedWebTerminalBinding;
+  isCurrent(): boolean;
+}
+
 /**
  * Starts a terminal for a new pane: in the split pane's workspace, or the computer's main one for a Herdr pane.
  * It is named after the split pane's folder, numbered past `takenNames` (the terminals already known here).
  */
-async function startPaneTerminal(beside: Leaf, takenNames: readonly string[]): Promise<string | null> {
+async function startPaneTerminal(beside: Leaf, takenNames: readonly string[], target?: VerifiedPaneSplit): Promise<string | null> {
   const ref = beside.sessionId && !isHerdrRefKey(beside.sessionId) ? parseTerminalRefKey(beside.sessionId) : null;
-  const post = (path: string, body: unknown) => fetch(`${getGatewayUrl()}${path}`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000),
-  });
+  const post = (path: string, body: unknown) => target
+    ? target.binding.requestWhen(path, { method: "POST", body, timeoutMs: 10_000 }, target.isCurrent)
+    : fetch(`${getGatewayUrl()}${path}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000),
+    });
   try {
     let workspaceId = ref?.workspaceId;
     const taken = [...takenNames];
     if (!workspaceId) {
       const ensured = await post("/api/terminal/workspaces/ensure", {});
-      const payload = ensured.ok ? await ensured.json() as { workspace?: { id?: unknown; tabs?: unknown } } : null;
+      const payload = ensured?.ok ? await ensured.json() as { workspace?: { id?: unknown; tabs?: unknown } } : null;
       if (typeof payload?.workspace?.id !== "string") return null;
       workspaceId = payload.workspace.id;
       if (Array.isArray(payload.workspace.tabs)) {
@@ -71,10 +78,11 @@ async function startPaneTerminal(beside: Leaf, takenNames: readonly string[]): P
     }
     const cwd = beside.cwd === "~" ? "" : beside.cwd;
     const res = await post(`/api/terminal/workspaces/${encodeURIComponent(workspaceId)}/tabs`, { name: terminalSessionName("", cwd, taken), cwd });
-    if (!res.ok) return null;
+    if (!res?.ok) return null;
     const data = await res.json() as { tab?: { id?: unknown } };
     return typeof data.tab?.id === "string" ? terminalRefKey({ workspaceId, tabId: data.tab.id }) : null;
   } catch (err: unknown) {
+    if (target && !target.isCurrent()) return null;
     console.warn("[terminal] split pane terminal failed:", err instanceof Error ? err.name : "UnknownError");
     return null;
   }
@@ -174,7 +182,7 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
     setZoomed(next.zoom);
   };
 
-  const run = useCallback((paneId: string, action: TerminalPaneAction) => {
+  const run = useCallback((paneId: string, action: TerminalPaneAction, target?: VerifiedPaneSplit) => {
     const { tabsRef, setTabs, requestPaneFocus, markDirty } = latest.current;
     const tabOf = () => tabsRef.current.find((tab) => hasPaneId(tab.paneTree, paneId));
     const commit = (tabId: string, paneTree: PaneNode) => {
@@ -188,7 +196,7 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
     if (!tab || !leaf) return;
     switch (action.type) {
       case "split": {
-        if (splitting.current) return;
+        if (splitting.current || (target && !target.isCurrent())) return;
         if (getAllPaneIds(tab.paneTree).length >= MAX_STUDIO_PANES) {
           toast.error(`This tab has ${MAX_STUDIO_PANES} panes, the most it can hold. Close one to split again.`);
           return;
@@ -198,8 +206,9 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
           ...(latestChrome.current?.terminalNames?.() ?? []),
           ...tabsRef.current.map((entry) => entry.label),
         ];
-        void startPaneTerminal(leaf, takenNames).then((sessionId) => {
+        void startPaneTerminal(leaf, takenNames, target).then((sessionId) => {
           splitting.current = false;
+          if (target && !target.isCurrent()) return;
           if (!sessionId) { toast.error("Couldn't start a terminal for the new pane. Try again."); return; }
           announceStudioTerminalCreated();
           // Other pane changes may have landed while the terminal started: split the tree as it is now.
@@ -297,24 +306,33 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
     if (!split || !focus) return;
     let registered = true;
 
-    function commandPane(): Leaf | null {
-      const current = latest.current;
+    function viewCurrent(): boolean {
       const chrome = latestChrome.current;
       const { windows, focusedWindowId } = useWindowManager.getState();
       const target = bindingSource?.current();
       if (!registered || target?.status !== "bound" || target.binding !== binding || binding.signal.aborted
-        || binding.documentGatewayUrl !== getGatewayUrl() || current.launchTargetId !== windowId || focusedWindowId !== windowId
-        || !chrome || chrome.windowId !== windowId || chrome.computer.connection !== "connected"
-        || chrome.terminalBindingGeneration !== binding.generation) return null;
+        || binding.documentGatewayUrl !== getGatewayUrl() || latest.current.launchTargetId !== windowId
+        || focusedWindowId !== windowId || !chrome || chrome.windowId !== windowId
+        || chrome.computer.connection !== "connected" || chrome.terminalBindingGeneration !== binding.generation) return false;
       const surface = windows.find((entry) => entry.id === windowId);
-      if (!surface || surface.minimized || surface.sharedTerminalScopeId) return null;
-      const tab = current.tabsRef.current.find(({ id }) => id === current.activeTabId);
+      return !!surface && !surface.minimized && !surface.sharedTerminalScopeId;
+    }
+
+    function activeTab(): Tab | undefined {
+      const { tabsRef, activeTabId } = latest.current;
+      return tabsRef.current.find(({ id }) => id === activeTabId);
+    }
+
+    function commandPane(): Leaf | null {
+      if (!viewCurrent()) return null;
+      const tab = activeTab();
       if (!tab) return null;
+      const { focusedPaneId } = latest.current;
       const pane = tab.paneTree.type === "pane" ? tab.paneTree
-        : current.focusedPaneId ? findLeaf(tab.paneTree, current.focusedPaneId) : null;
+        : focusedPaneId ? findLeaf(tab.paneTree, focusedPaneId) : null;
       const ref = pane?.sessionId;
       if (!ref || (!parseTerminalRefKey(ref) && !isHerdrRefKey(ref))) return null;
-      const presence = chrome.presenceOf?.(ref);
+      const presence = latestChrome.current?.presenceOf?.(ref);
       return presence && presence.status !== "offline" && presence.status !== "failed" ? pane : null;
     }
 
@@ -323,7 +341,16 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
       id: split.id, title: split.title, group: split.group, canRun,
       run() {
         const pane = commandPane();
-        if (pane) run(pane.id, { type: "split", direction: "right" });
+        if (!pane) return;
+        const tabId = activeTab()?.id;
+        run(pane.id, { type: "split", direction: "right" }, {
+          binding,
+          isCurrent() {
+            if (!viewCurrent()) return false;
+            const tab = activeTab();
+            return !!tab && tab.id === tabId && findLeaf(tab.paneTree, pane.id)?.sessionId === pane.sessionId;
+          },
+        });
       },
     });
     const unregisterFocus = registerStudioCommand({

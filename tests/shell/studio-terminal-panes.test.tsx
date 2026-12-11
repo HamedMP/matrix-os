@@ -7,6 +7,7 @@ import React, { useContext, useEffect, useRef, useState } from "react";
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
+import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
 import { studioCommands } from "@matrix-os/ui/studio";
 import { ComputerBindingContext, createComputerBindingStore } from "@matrix-os/ui/computers";
 import { getGatewayUrl } from "../../shell/src/lib/gateway.js";
@@ -147,14 +148,22 @@ describe("Studio Terminal tab panes run on the client pane tree", () => {
     const pane = document.querySelector(`[data-terminal="${REF_KEY}"]`)!;
     expect(pane.getAttribute("aria-label")).toBe("projects");
   });
-  it("uses only the focused Web terminal for registered split and directional focus", async () => {
+  it.each(["binding", "pane", "herdr"] as const)("uses only the verified Web computer for registered pane commands (%s case)", async (scenario) => {
     const { windows, focusedWindowId } = useWindowManager.getState();
     const id = "studio-terminal";
-    const gatewayUrl = getGatewayUrl();
+    const sourceRef = scenario === "herdr" ? `${HERDR_TERMINAL_WORKSPACE_ID}:${TAB_ID}` : REF_KEY;
+    const documentGatewayUrl = getGatewayUrl();
+    const gatewayUrl = `${documentGatewayUrl}/vm/main/~runtime/main`;
+    let releaseCreate: ((response: Response) => void) | undefined;
+    const request = vi.fn(async (url: string, _init: unknown) => url.endsWith("/ensure")
+      ? json({ workspace }) : json({ tab: tab(NEW_TAB_ID) }, 201));
+    const requestWhen = vi.fn<HostedWebTerminalBinding["requestWhen"]>(
+      async (path, init, canDispatch) => canDispatch() ? request(`${gatewayUrl}${path}`, init) : null,
+    );
     const binding: HostedWebTerminalBinding = {
       computerId: "computer:main", kind: "hosted", generation: 1, signal: new AbortController().signal,
       target: { ownerId: "fixture-owner", machineId: "fixture-machine", runtimeSlot: "main" },
-      gatewayUrl, documentGatewayUrl: gatewayUrl, request: vi.fn(), requestWhen: vi.fn(),
+      gatewayUrl, documentGatewayUrl, request: vi.fn(), requestWhen,
     };
     const bindingSource = createComputerBindingStore({ status: "bound", binding });
     useWindowManager.setState({
@@ -165,19 +174,32 @@ describe("Studio Terminal tab panes run on the client pane tree", () => {
       render(<ComputerBindingContext.Provider value={bindingSource}>
         <StudioPaneChromeContext.Provider value={{ ...chrome, windowId: id, terminalBindingGeneration: binding.generation,
           presenceOf: () => ({ status: "idle", agent: null, activity: null }) }}>
-          <TerminalApp launchTargetId={id} embeddedChrome sessionList={false} />
+          <TerminalApp launchTargetId={id} initialSessionId={scenario === "herdr" ? sourceRef : undefined} embeddedChrome sessionList={false} />
         </StudioPaneChromeContext.Provider>
       </ComputerBindingContext.Provider>);
       await settle();
-      expect(lastTree()).toMatchObject({ type: "pane", sessionId: REF_KEY });
+      expect(lastTree()).toMatchObject({ type: "pane", sessionId: sourceRef });
       const firstPane = (lastTree() as { id: string }).id;
       const split = studioCommands.get("terminal.split-right");
       expect(split?.canRun?.()).toBe(true);
+      document.cookie = "matrix_shell_route=other-computer; Path=/";
+      expect(getGatewayUrl()).toBe(documentGatewayUrl);
       await act(async () => split?.run());
+      expect(request).toHaveBeenCalledWith(
+        `${gatewayUrl}/api/terminal/workspaces/${WORKSPACE_ID}/tabs`,
+        expect.objectContaining({ method: "POST" }),
+      );
+      expect(tabPosts()).toHaveLength(0);
       await settle();
       expect(lastTree()).toMatchObject({ type: "split", children: [
-        { sessionId: REF_KEY }, { sessionId: NEW_REF_KEY },
+        { sessionId: sourceRef }, { sessionId: NEW_REF_KEY },
       ] });
+      if (scenario === "herdr") {
+        expect(request).toHaveBeenNthCalledWith(1, `${gatewayUrl}/api/terminal/workspaces/ensure`,
+          expect.objectContaining({ method: "POST" }));
+        expect(request).toHaveBeenCalledTimes(2);
+        return;
+      }
       const focus = studioCommands.get("terminal.focus");
       expect(focus?.canRun?.()).toBe(true);
       act(() => focus?.run("left"));
@@ -186,17 +208,28 @@ describe("Studio Terminal tab panes run on the client pane tree", () => {
       act(() => useWindowManager.setState({ focusedWindowId: "another-tab" }));
       expect(split?.canRun?.()).toBe(false);
       await act(async () => split?.run());
-      expect(tabPosts()).toHaveLength(1);
+      expect(request).toHaveBeenCalledTimes(1);
       expect(studioCommands.get("terminal.focus")).toBeUndefined();
 
       act(() => useWindowManager.setState({ focusedWindowId: id }));
       const rebound = studioCommands.get("terminal.split-right");
       expect(rebound?.canRun?.()).toBe(true);
-      act(() => bindingSource.set({ status: "connecting", computerId: "computer:other" }));
-      expect(rebound?.canRun?.()).toBe(false);
-      await act(async () => rebound?.run());
-      expect(tabPosts()).toHaveLength(1);
+      request.mockImplementationOnce(() => new Promise((resolve) => { releaseCreate = resolve; }));
+      act(() => rebound?.run());
+      expect(request).toHaveBeenCalledTimes(2);
+      if (scenario === "binding") {
+        act(() => bindingSource.set({ status: "connecting", computerId: "computer:other" }));
+        expect(rebound?.canRun?.()).toBe(false);
+        await act(async () => rebound?.run());
+      } else {
+        act(() => lastRun()!(firstPane, { type: "close" }));
+        expect(lastTree()).toMatchObject({ type: "pane", sessionId: NEW_REF_KEY });
+      }
+      await act(async () => releaseCreate?.(json({ tab: tab(OTHER_REF_KEY.split(":")[1]!) }, 201)));
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(document.querySelector(`[data-bound-ref="${OTHER_REF_KEY}"]`)).toBeNull();
     } finally {
+      document.cookie = "matrix_shell_route=; Max-Age=0; Path=/";
       cleanup();
       useWindowManager.setState({ windows, focusedWindowId });
     }

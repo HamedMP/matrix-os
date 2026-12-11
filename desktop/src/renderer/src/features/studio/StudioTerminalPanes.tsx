@@ -29,6 +29,8 @@ import { LOCAL_TERMINAL_ADDRESS_PATTERN, LOCAL_TERMINAL_SESSION_PREFIX } from ".
 import { currentStudioTerminalView } from "./studio-actions";
 import { invoke } from "../../lib/operator";
 import { useConnection } from "../../stores/connection";
+import { useTabs } from "../../stores/tabs";
+import { activeStudioMainTerminal, useStudioMainTerminal } from "./studio-main-terminal";
 import {
   adoptStudioSession, captureRuntimeGeneration, createStudioSession, findStudioSession, isCurrentRuntimeGeneration, studioApi,
   studioTerminalNames, useStudioPaneThemeInputs, useStudioPaneTrees,
@@ -253,7 +255,7 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
   const binding = useContext(ComputerBindingContext);
   const describeRef = useRef(describe);
   useLayoutEffect(() => { describeRef.current = describe; }, [describe]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!active || !acceptsFocus) return;
     const split = studioKeyboardDefinition("terminal.split-right");
     const focus = studioKeyboardDefinition("terminal.focus");
@@ -262,6 +264,11 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
 
     function commandTerminal(): string | null {
       if (!registered) return null;
+      if (!ownAttachment) {
+        const { activeTabId } = useTabs.getState();
+        const main = activeStudioMainTerminal(useStudioMainTerminal.getState().selection, activeTabId);
+        if ((main?.tab.id ?? activeTabId) !== tabId) return null;
+      }
       const current = latest();
       const terminal = leaves(current.root).find(({ id }) => id === current.focus)?.terminal;
       if (!terminal) return null;
@@ -295,7 +302,7 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
       },
     });
     return () => { registered = false; unregisterFocus(); unregisterSplit(); };
-  }, [active, acceptsFocus, latest, onPaneAction, binding]);
+  }, [active, acceptsFocus, latest, onPaneAction, binding, ownAttachment, tabId]);
 
   // The host and the header can request find independently. Each request reaches only its intended terminal.
   const [finds, setFinds] = useState(() => ({ seen: findRequest, sequence: findRequest, byTerminal: { [sessionName]: findRequest } }));
