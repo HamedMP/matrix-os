@@ -4,7 +4,8 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { DEFAULT_SIDEBAR_CONFIG } from "../../packages/ui/src/studio/model/sidebar-config";
-import { buildStudioSidebarV1, STUDIO_SIDEBAR_ALL } from "../../packages/ui/src/studio/model/sidebar-v1";
+import { buildStudioSidebarV1, STUDIO_SIDEBAR_ALL, type StudioSidebarV1Scope } from "../../packages/ui/src/studio/model/sidebar-v1";
+import type { SidebarComputerSource, SidebarSources } from "../../packages/ui/src/studio/model/sidebar-model";
 import { studioTabKey, type StudioTabRef } from "@matrix-os/contracts/studio";
 import { studioHost } from "../../packages/ui/src/studio/registry/studio-host";
 import { studioScopeOpener } from "../../packages/ui/src/studio/shell/scope-page-open";
@@ -55,6 +56,38 @@ it("keeps direct computer children as Spaces, with Projects and exact terminal a
   expect(projects.queryByRole("button", { name: "Release project", exact: true })).toBeNull();
   fireEvent.click(projects.getByRole("button", { name: "Open folder…" }));
   expect(addProject).toHaveBeenCalledOnce();
+});
+
+it.each([false, true])("rolls up eligible unassigned Chat in its computer's Unsorted Space (idle shell: %s)", (withShell) => {
+  const now = Date.parse("2026-12-11T12:00:00Z");
+  const computer: SidebarComputerSource = {
+    id: "local", label: "Mac", kind: "local", connection: "connected", projects: [],
+    terminals: withShell ? [{ id: "t7", title: "Idle shell", status: "idle" }] : [],
+    spaces: [{ id: "assigned", name: "Assigned" }],
+  };
+  const other: SidebarComputerSource = { ...computer, id: "ssh:ci", label: "CI", kind: "ssh", terminals: [] };
+  const sources: SidebarSources = { computers: [computer, other], now, chats: [
+    { id: "waiting", computerId: computer.id, title: "Waiting for approval", status: "needs-you" },
+    { id: "assigned", computerId: computer.id, title: "Assigned Chat", status: "needs-you", spaceIds: ["assigned"] },
+    { id: "archived", computerId: computer.id, title: "Archived Chat", status: "needs-you", lifecycle: { archivedAt: "2026-12-10T12:00:00Z" } },
+    { id: "stale", computerId: other.id, title: "Stale Chat", status: "idle", updatedAt: "2025-01-01T12:00:00Z" },
+  ] };
+  function Host() {
+    const [selection, onSelect] = React.useState<StudioSidebarV1Scope>(STUDIO_SIDEBAR_ALL);
+    const model = buildStudioSidebarV1(DEFAULT_SIDEBAR_CONFIG, sources, selection);
+    return <StudioSidebar computers={[{ ...computer, projects: [] }, { ...other, projects: [] }]} rows={model.rows} signedIn selection="all" onSelect={vi.fn()} onOpen={vi.fn()}
+      search="" onSearch={vi.fn()} onToggle={vi.fn()} split={0.45} v1={{ model, selection, onSelect }} />;
+  }
+  render(<Host />);
+
+  const computers = within(screen.getByRole("region", { name: "Computers" }));
+  fireEvent.click(computers.getByRole("button", { name: "Expand Mac" }));
+  fireEvent.click(computers.getByRole("button", { name: "Expand CI" }));
+  const unsorted = computers.getByRole("button", { name: "Unsorted", exact: true });
+  expect(unsorted).toHaveAttribute("aria-description", "Needs you");
+  fireEvent.click(unsorted);
+  const agents = within(screen.getByRole("tree", { name: "Sessions" }));
+  expect(agents.getAllByRole("treeitem")).toEqual([agents.getByRole("treeitem", { name: /^Waiting for approval/ })]);
 });
 
 it("discloses a Space's named tab and opens its exact terminal without changing the scope", () => {

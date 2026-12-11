@@ -154,6 +154,10 @@ function chatInUnsorted(space: UnsortedSpace, chat: Extract<Item, { kind: "chat"
   return chatComputerId(chat) === space.scope.computerId && !chatSpaceMemberships(chat).some((spaceId) => space.knownUserSpaces.has(spaceId));
 }
 
+function eligibleChat(ctx: Ctx, item: Extract<Item, { kind: "chat" }>): boolean {
+  return !isStaleChat(ctx, item) && !isHiddenFromSidebar(ctx, item);
+}
+
 function scopedItems(ctx: Ctx, items: readonly Item[], scope: StudioSidebarV1Scope, computers: ReadonlyMap<string, SidebarComputerSource>,
   { agentsOnly = false, unsorted }: { agentsOnly?: boolean; unsorted?: UnsortedSpace } = {},
 ): Item[] {
@@ -173,7 +177,7 @@ function scopedItems(ctx: Ctx, items: readonly Item[], scope: StudioSidebarV1Sco
   return items.flatMap((item) => {
     if (item.kind === "node") return walk(item.node);
     const matches = unsorted ? chatInUnsorted(unsorted, item.chat) : includesChat(scope, item.chat);
-    return matches && !isStaleChat(ctx, item) && !isHiddenFromSidebar(ctx, item) ? [item] : [];
+    return matches && eligibleChat(ctx, item) ? [item] : [];
   });
 }
 
@@ -220,6 +224,7 @@ export function buildStudioSidebarV1(
   const computers = new Map(sources.computers.map((computer) => [computer.id, computer]));
   const discoveredSpaces = new Map<string, Map<string, string>>();
   const memberSpaces = new Map<string, Set<string>>();
+  const liveChatsByComputer = new Map<string, Extract<Item, { kind: "chat" }>["chat"][]>();
   const chatStatus = new Map<string, StudioStatusKind>();
   const chatStatusKey = (id: string, computerId?: string) => JSON.stringify([id, computerId ?? null]);
   const addMemberships = (computerId: string, ids: readonly string[]) => {
@@ -242,7 +247,12 @@ export function buildStudioSidebarV1(
     const id = chatComputerId(item.chat);
     const memberships = chatSpaceMemberships(item.chat);
     if (id) addMemberships(id, memberships);
-    if (isHiddenFromSidebar(ctx, item) || isStaleChat(ctx, item)) continue;
+    if (!eligibleChat(ctx, item)) continue;
+    if (id) {
+      const live = liveChatsByComputer.get(id) ?? [];
+      live.push(item.chat);
+      liveChatsByComputer.set(id, live);
+    }
     for (const spaceId of memberships) {
       const key = chatStatusKey(spaceId, id);
       chatStatus.set(key, mostUrgentTabStatus([chatStatus.get(key), item.status]) ?? item.status);
@@ -290,12 +300,16 @@ export function buildStudioSidebarV1(
     }, row.key));
     row.children = [...userSpaces, ...nativeSpaces];
     const unsortedScope = { kind: "space", id: `unsorted:${computer.id}`, computerId: computer.id } as const;
-    if (tabGroups.loose.size || (selection.kind === "space" && selection.id === unsortedScope.id)) {
-      const { tabs, status } = tabProps(tabGroups.loose);
-      unsortedByComputer.set(computer.id, {
-        scope: unsortedScope, knownUserSpaces,
-        tabIds: new Set(tabs.flatMap((tab) => tab.rows.map((pane) => pane.session.id))),
-      });
+    const unsorted: UnsortedSpace = {
+      scope: unsortedScope, knownUserSpaces,
+      tabIds: new Set([...tabGroups.loose.values()].flatMap((tab) => tab.rows.map((pane) => pane.session.id))),
+    };
+    const chatUrgency = mostUrgentTabStatus(liveChatsByComputer.get(computer.id)?.flatMap((chat) =>
+      chatInUnsorted(unsorted, chat) ? [chat.status] : [],
+    ) ?? []);
+    if (tabGroups.loose.size || chatUrgency || (selection.kind === "space" && selection.id === unsortedScope.id)) {
+      const { tabs, status } = tabProps(tabGroups.loose, chatUrgency);
+      unsortedByComputer.set(computer.id, unsorted);
       row.children.push(occurrence({ scope: unsortedScope, label: "Unsorted", tabs, status }, row.key));
     }
     return row;
