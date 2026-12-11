@@ -22,7 +22,7 @@ export function registerFactoryPreviews(host: StudioHost, flag: string) {
   return [
     registerTabSurface({ id: "builtin:" + linkedPath, kind: "builtin", path: linkedPath, title: "Triggered run", icon: Zap, flag,
       component: ({ tabRef }) => <FactoryTriggeredRun triggerId={tabRef.kind === "builtin" ? String(tabRef.params?.triggerId ?? "") : ""} /> }),
-    registerTabSurface({ id: "builtin:" + triggersPath, kind: "builtin", path: triggersPath, title: "Triggers", icon: CalendarClock, flag, component: () => <FactoryTriggers onOpenRun={openTriggeredRun} /> }),
+    registerTabSurface({ id: "builtin:" + triggersPath, kind: "builtin", path: triggersPath, title: "Triggers", icon: Zap, flag, component: () => <FactoryTriggers onOpenRun={openTriggeredRun} /> }),
     registerStudioCommand({ id: "team.triggers.preview", group: "Team", title: "Preview Triggers", keywords: ["tickets", "schedule"], icon: CalendarClock, flag,
       run: () => host.openTab({ kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: triggersPath }, { title: "Triggers" }) }),
     registerTabSurface({ id: "builtin:" + runPath, kind: "builtin", path: runPath, title: "Factory run", icon: Zap, flag,
