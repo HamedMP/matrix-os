@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { lstat, mkdir, open, rename, unlink, type FileHandle } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { withBackgroundRuntimeLock } from "../background-runtime-lock.js";
+import { codexTerminalToolInput } from "./codex-terminal-hook-action.js";
 
 const RECENT_MS = 15_000; // Longer than the installed hook timeout.
 const MAX_COMPLETIONS = 128;
@@ -80,6 +81,9 @@ export async function writeOrderedCodexAction(event: HookEvent, payload: Record<
   const scope = digest([sessionId, String(stat.dev), String(stat.ino)]);
   const turn = digest(["turn", turnId]);
   const tool = digest(["tool", turnId, useId]);
+  // PermissionRequest carries the native tool input and turn, but has no tool_use_id.
+  const input = codexTerminalToolInput(payload);
+  const approval = input ? digest(["approval", scope, turnId, input.name, input.command]) : undefined;
   // Three fixed files per one of 4096 slots. A busy collision suppresses the advisory start.
   const path = join(directory, scope.slice(0, 3));
   await withBackgroundRuntimeLock(`${path}.lock`, async () => {
@@ -93,16 +97,17 @@ export async function writeOrderedCodexAction(event: HookEvent, payload: Record<
     ledger.updatedAt = now;
     ledger.entries = ledger.entries.filter(([, expiresAt]) => expiresAt > now);
     if (event === "PreToolUse") {
-      if ((ledger.overflowUntil ?? 0) > now || ledger.entries.some(([key]) => key === tool || key === turn)) return;
+      if ((ledger.overflowUntil ?? 0) > now || ledger.entries.some(([key]) => key === tool || key === turn || key === approval)) return;
       ledger.active = { tool, turn };
     } else {
-      const byTurn = event === "Stop" || event === "PermissionRequest";
-      const key = byTurn ? turn : tool;
-      ledger.entries = ledger.entries.filter(([known]) => known !== key);
-      if (ledger.entries.length >= MAX_COMPLETIONS) ledger.overflowUntil = now + RECENT_MS;
-      else ledger.entries.push([key, now + RECENT_MS]);
+      const key = event === "PermissionRequest" ? approval : event === "Stop" ? turn : tool;
+      if (key) {
+        ledger.entries = ledger.entries.filter(([known]) => known !== key && (event !== "PostToolUse" || known !== approval));
+        if (ledger.entries.length >= MAX_COMPLETIONS) ledger.overflowUntil = now + RECENT_MS;
+        else ledger.entries.push([key, now + RECENT_MS]);
+      }
       const active = ledger.active;
-      if (active && (byTurn ? active.turn !== turn : active.tool !== tool)) {
+      if (active && (event === "PostToolUse" ? active.tool !== tool : active.turn !== turn)) {
         await saveLedger(path, ledger);
         return;
       }

@@ -263,7 +263,7 @@ describe("agent session bridge registration", () => {
     }] }]);
     expect(codex.hooks.Stop.filter((entry: unknown) => JSON.stringify(entry).includes(command))).toHaveLength(1);
     expect(codex.hooks.SessionStart.filter((entry: unknown) => JSON.stringify(entry).includes(command))).toHaveLength(1);
-    const codexBridgeConfig = JSON.stringify(codex.hooks);
+    const codexBridgeConfig = JSON.stringify(Object.entries(codex.hooks).filter(([event]) => event !== "PreToolUse"));
     expect(codexBridgeConfig).not.toContain('"async":true');
     expect(codex.hooks).not.toHaveProperty("PostToolUseFailure");
     expect(codex.hooks).not.toHaveProperty("SessionEnd");

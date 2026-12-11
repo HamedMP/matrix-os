@@ -7,7 +7,7 @@ import { writeOrderedCodexAction } from "../../packages/gateway/src/shell/codex-
 type Event = Parameters<typeof writeOrderedCodexAction>[0];
 
 async function withWriter(test: (fixture: {
-  write(event: Event, tool: string, text: string, turn?: string): Promise<void>;
+  write(event: Event, tool: string, text: string, turn?: string, command?: string, name?: string): Promise<void>;
   terminalOutput(): Promise<string>;
   ledgerContents(): Promise<string>;
 }) => Promise<void>): Promise<void> {
@@ -17,8 +17,9 @@ async function withWriter(test: (fixture: {
   vi.stubEnv("XDG_RUNTIME_DIR", runtime);
   try {
     await test({
-      write: (event, tool, text, turn = "same-turn") => writeOrderedCodexAction(event, {
+      write: (event, tool, text, turn = "same-turn", command = "private-command", name = "Bash") => writeOrderedCodexAction(event, {
         hook_event_name: event, session_id: "private-session", turn_id: turn, tool_use_id: tool,
+        tool_name: name, tool_input: { command },
       }, fd, text),
       terminalOutput: () => readFile(path, "utf8"),
       async ledgerContents() {
@@ -63,6 +64,20 @@ describe.runIf(process.platform === "linux")("Codex asynchronous action ordering
       await fixture.write("PreToolUse", "after-stop", "stale|");
       await fixture.write("PreToolUse", "after-stop", "fresh|", "next-turn");
       expect(await fixture.terminalOutput()).toBe("blocked|done|fresh|");
+    });
+  });
+
+  it("reports a distinct later tool in the same turn after the approved tool completes", async () => {
+    await withWriter(async fixture => {
+      await fixture.write("PermissionRequest", "", "blocked|");
+      await fixture.write("PreToolUse", "approved", "stale|");
+      await fixture.write("PostToolUse", "approved", "clear|");
+      await fixture.write("PreToolUse", "approved", "stale|");
+      await fixture.write("PreToolUse", "later", "later|");
+      await fixture.write("PostToolUse", "later", "clear|");
+      await fixture.write("PreToolUse", "patch", "patch|", "same-turn", "private-patch", "apply_patch");
+      expect(await fixture.terminalOutput()).toBe("blocked|clear|later|clear|patch|");
+      expect(await fixture.ledgerContents()).not.toMatch(/private-command|private-patch/);
     });
   });
 });
