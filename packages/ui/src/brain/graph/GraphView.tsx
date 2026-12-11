@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Maximize2, Plus } from "lucide-react";
 import { brainErrorCopy, type BrainGraph, type BrainGraphNodeType } from "@matrix-os/contracts/brain";
 import { GraphFilters, type GraphFilterState } from "./GraphFilters.js";
 import { GraphHoverCard } from "./GraphHoverCard.js";
 import { GRAPH_TYPE_VARS, GRAPH_TYPES, layoutInputFor, nodeRadius, type Viewport } from "./graph-model.js";
+import { placeGraphLabels, type GraphLabelPoint } from "./graph-labels.js";
 import { useGraphLayout } from "./use-graph-layout.js";
 import { useGraphPointer, type GraphHover } from "./use-graph-pointer.js";
 import "./graph.css";
@@ -18,6 +20,7 @@ export interface GraphViewProps {
   loadGraph(query: GraphQueryInput, signal: AbortSignal): Promise<BrainGraph>;
   /** The note open in the editor; "Local graph" centres on it. */
   currentPath: string | null;
+  toolbarActions?: ReactNode;
   onOpenNote(path: string): void;
 }
 
@@ -51,8 +54,7 @@ function drawGraph(canvas: HTMLCanvasElement, wrap: HTMLElement, graph: BrainGra
     context.lineTo(positions[b * 2]!, positions[b * 2 + 1]!);
   }
   context.stroke();
-  context.font = `${11 / viewport.scale}px var(--font-sans, system-ui)`;
-  context.textAlign = "center";
+  const labels: GraphLabelPoint[] = [];
   graph.nodes.forEach((node, i) => {
     const x = positions[i * 2]!;
     const y = positions[i * 2 + 1]!;
@@ -68,11 +70,19 @@ function drawGraph(canvas: HTMLCanvasElement, wrap: HTMLElement, graph: BrainGra
       context.arc(x, y, radius + 3, 0, Math.PI * 2);
       context.stroke();
     }
-    if (node.linkCount >= 2 || viewport.scale > 1.4 || i === selectedIndex) {
-      context.fillStyle = colors.label;
-      context.fillText(node.title.slice(0, 40), x, y + radius + 13 / viewport.scale);
-    }
+    const selected = i === selectedIndex;
+    if (node.linkCount < 2 && viewport.scale <= 1.4 && !selected) return;
+    labels.push({ title: node.title.slice(0, 40), x: viewport.x + x * viewport.scale, y: viewport.y + y * viewport.scale,
+      radius: radius * viewport.scale, priority: selected ? Number.MAX_SAFE_INTEGER : node.linkCount });
   });
+  context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  const font = getComputedStyle(wrap).fontFamily || "system-ui";
+  context.font = `11px ${font}`;
+  context.textAlign = "center";
+  context.fillStyle = colors.label;
+  for (const label of placeGraphLabels(labels, width, height, (text) => context.measureText(text).width)) {
+    context.fillText(label.title, label.x, label.y);
+  }
 }
 
 function readColors(element: HTMLElement): Record<BrainGraphNodeType | "edge" | "label" | "ring", string> {
@@ -115,24 +125,27 @@ interface GraphHeaderProps {
   local: boolean;
   canLocal: boolean;
   openPath: string | null;
+  toolbarActions?: ReactNode;
   onToggleLocal(): void;
   onOpen(path: string): void;
 }
 
-function GraphHeader({ graph, settled, local, canLocal, openPath, onToggleLocal, onOpen }: GraphHeaderProps) {
+function GraphHeader({ graph, settled, local, canLocal, openPath, toolbarActions, onToggleLocal, onOpen }: GraphHeaderProps) {
   const nodeCount = graph?.nodes.length ?? 0;
+  const linkCount = graph?.edges.length ?? 0;
   return (
     <header className="mxb-graph__header">
       <span className="mxb-graph__title">Graph</span>
       {graph ? (
         <span className="mxb-graph__meta">
-          {nodeCount.toLocaleString()} {nodeCount === 1 ? "note" : "notes"} · {graph.edges.length.toLocaleString()} links
+          {nodeCount.toLocaleString()} {nodeCount === 1 ? "note" : "notes"} · {linkCount.toLocaleString()} {linkCount === 1 ? "link" : "links"}
           {graph.hiddenCount > 0 ? ` · ${graph.hiddenCount.toLocaleString()} more hidden` : ""}
           {graph.linksTruncated ? " · some links not shown" : ""}
           {!settled ? " · arranging…" : ""}
         </span>
       ) : null}
       <span className="mxb-graph__spacer" />
+      {toolbarActions}
       <button type="button" className="mxb-button" aria-pressed={local} disabled={!canLocal} onClick={onToggleLocal}>
         {local ? "Whole graph" : "Local graph"}
       </button>
@@ -142,14 +155,15 @@ function GraphHeader({ graph, settled, local, canLocal, openPath, onToggleLocal,
 }
 
 /** Graph (Figma A2/A7): canvas-drawn, laid out in a worker, pan and zoom, hover details, ring on selection. */
-export function GraphView({ loadGraph, currentPath, onOpenNote }: GraphViewProps) {
+export function GraphView({ loadGraph, currentPath, toolbarActions, onOpenNote }: GraphViewProps) {
   const [filters, setFilters] = useState<GraphFilterState>({ types: GRAPH_TYPES, depth: 2, orphans: true });
   const [local, setLocal] = useState(false);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(currentPath);
   const [hover, setHover] = useState<GraphHover | null>(null);
   const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, scale: 1 });
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const stageSize = useRef({ width: 0, height: 0 });
 
   const load = useGraphLoad(loadGraph, local && currentPath ? currentPath : undefined, filters);
 
@@ -158,12 +172,32 @@ export function GraphView({ loadGraph, currentPath, onOpenNote }: GraphViewProps
   const { positions, settled } = useGraphLayout(input);
   const selectedIndex = graph && selected ? graph.nodes.findIndex((node) => node.path === selected) : -1;
 
-  // Centre the layout once per graph.
+  const centerViewport = useCallback(() => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const width = wrap.clientWidth;
+    const height = wrap.clientHeight;
+    stageSize.current = { width, height };
+    setViewport({ x: width / 2, y: height / 2, scale: 1 });
+  }, []);
+
   useEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap || !graph) return;
-    setViewport({ x: wrap.clientWidth / 2, y: wrap.clientHeight / 2, scale: 1 });
-  }, [graph]);
+    centerViewport();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      const { width, height } = stageSize.current;
+      const next = { width: wrap.clientWidth, height: wrap.clientHeight };
+      if (next.width === width && next.height === height) return;
+      stageSize.current = next;
+      // Keep the same world point at the centre, preserving the user's pan and zoom.
+      setViewport((current) => ({ ...current, x: current.x + (next.width - width) / 2, y: current.y + (next.height - height) / 2 }));
+      setHover(null);
+    });
+    observer.observe(wrap);
+    return () => observer.disconnect();
+  }, [centerViewport, graph]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -188,12 +222,32 @@ export function GraphView({ loadGraph, currentPath, onOpenNote }: GraphViewProps
 
   const pointer = useGraphPointer({ canvasRef, graph, positions, viewport, setViewport, setHover, setSelected });
 
-  const openPath = selected ?? (local ? currentPath : null);
   const hovered = hover && graph ? graph.nodes[hover.index] : null;
   const nodeCount = graph?.nodes.length ?? 0;
+  const selectedNode = graph?.nodes[selectedIndex];
+  const openPath = selectedNode?.path ?? (local ? currentPath : null);
+  const selectByKey = (event: KeyboardEvent<HTMLCanvasElement>) => {
+    if (!graph || nodeCount === 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    let index: number;
+    switch (event.key) {
+      case "Home": index = 0; break;
+      case "End": index = nodeCount - 1; break;
+      case "ArrowRight":
+      case "ArrowDown": index = (selectedIndex + 1) % nodeCount; break;
+      case "ArrowLeft":
+      case "ArrowUp": index = selectedIndex <= 0 ? nodeCount - 1 : selectedIndex - 1; break;
+      case "Enter":
+        event.preventDefault();
+        if (openPath) onOpenNote(openPath);
+        return;
+      default: return;
+    }
+    event.preventDefault();
+    setSelected(graph.nodes[index]!.path);
+  };
   return (
     <section className="mxb-graph" aria-label="Graph">
-      <GraphHeader graph={graph} settled={settled} local={local} canLocal={Boolean(currentPath)} openPath={openPath}
+      <GraphHeader graph={graph} settled={settled} local={local} canLocal={Boolean(currentPath)} openPath={openPath} toolbarActions={toolbarActions}
         onToggleLocal={() => setLocal((value) => !value)} onOpen={(path) => onOpenNote(path)} />
       <div className="mxb-graph__stage" ref={wrapRef}>
         <GraphStageState load={load} />
@@ -201,20 +255,24 @@ export function GraphView({ loadGraph, currentPath, onOpenNote }: GraphViewProps
           ref={canvasRef}
           className="mxb-graph__canvas"
           aria-label={`Graph of ${nodeCount} notes`}
+          aria-description="Use arrow keys to select a note, then Enter to open it."
+          tabIndex={nodeCount > 0 ? 0 : undefined}
+          onKeyDown={selectByKey}
           onPointerDown={pointer.onPointerDown}
           onPointerMove={pointer.onPointerMove}
           onPointerUp={pointer.onPointerUp}
           onPointerCancel={pointer.onPointerCancel}
           onLostPointerCapture={pointer.onPointerCancel}
           onPointerLeave={() => setHover(null)}
-          onDoubleClick={() => selected && onOpenNote(selected)}
+          onDoubleClick={() => selectedNode && onOpenNote(selectedNode.path)}
         />
+        <div className="mxb-graph__accessibility" role="status">{selectedNode ? `${selectedNode.title} selected` : ""}</div>
         {hovered && hover ? <GraphHoverCard node={hovered} x={hover.x} y={hover.y} /> : null}
-        <GraphFilters value={filters} counts={graph?.typeCounts ?? {}} local={local} onChange={setFilters} />
+        <GraphFilters value={filters} counts={graph?.typeCounts ?? {}} local={local} studio={Boolean(toolbarActions)} onChange={setFilters} />
         <div className="mxb-graph__zoom">
-          <button type="button" aria-label="Zoom in" onClick={() => setViewport((v) => ({ ...v, scale: Math.min(4, v.scale * 1.25) }))}>+</button>
+          <button type="button" aria-label="Zoom in" onClick={() => setViewport((v) => ({ ...v, scale: Math.min(4, v.scale * 1.25) }))}><Plus size={14} aria-hidden="true" /></button>
           <span>{Math.round(viewport.scale * 100)}%</span>
-          <button type="button" aria-label="Fit" onClick={() => { const wrap = wrapRef.current; if (wrap) setViewport({ x: wrap.clientWidth / 2, y: wrap.clientHeight / 2, scale: 1 }); }}>⤢</button>
+          <button type="button" aria-label="Fit" onClick={centerViewport}><Maximize2 size={12} aria-hidden="true" /></button>
         </div>
       </div>
     </section>

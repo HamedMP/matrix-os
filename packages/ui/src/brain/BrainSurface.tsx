@@ -153,13 +153,14 @@ interface MainPaneProps {
   creating: boolean;
   onNewNote(): void;
   onCapture(): void;
+  toolbarActions?: ReactNode;
 }
 
 /** Graph, privacy, search and Ask: views that don't depend on the open note's editor state. */
-function SecondaryView({ store, state, nowMs, onOpenApp }: { store: BrainStore; state: BrainState; nowMs: number; onOpenApp?: (slug: string, title: string) => void }) {
+function SecondaryView({ store, state, nowMs, onOpenApp, toolbarActions }: Pick<MainPaneProps, "store" | "state" | "nowMs" | "onOpenApp" | "toolbarActions">) {
   const open = (path: string) => void store.openNote(path);
   switch (state.view) {
-    case "graph": return <GraphView loadGraph={loadGraph(store)} currentPath={state.openPath} onOpenNote={open} />;
+    case "graph": return <GraphView loadGraph={loadGraph(store)} currentPath={state.openPath} onOpenNote={open} toolbarActions={toolbarActions} />;
     case "privacy": return <PrivacyView loadFacts={loadFacts(store)} />;
     case "search": return <SearchView client={store.client} nowMs={nowMs} onOpenNote={open} onOpenApp={onOpenApp} onAsk={(question) => store.showAsk(question)} />;
     case "ask":
@@ -171,9 +172,9 @@ function SecondaryView({ store, state, nowMs, onOpenApp }: { store: BrainStore; 
   }
 }
 
-function BrainMainPane({ store, state, nowMs, creating, onNewNote, onCapture, onMeet, onOpenApp }: MainPaneProps) {
+function BrainMainPane({ store, state, nowMs, creating, onNewNote, onCapture, onMeet, onOpenApp, toolbarActions }: MainPaneProps) {
   const showSkeleton = useDelayedFlag(state.noteLoading);
-  if (state.view !== "note" && state.view !== "daily") return <SecondaryView store={store} state={state} nowMs={nowMs} onOpenApp={onOpenApp} />;
+  if (state.view !== "note" && state.view !== "daily") return <SecondaryView store={store} state={state} nowMs={nowMs} onOpenApp={onOpenApp} toolbarActions={toolbarActions} />;
   if (state.view === "daily" && state.dailyDate) {
     const date = state.dailyDate;
     const editor = state.openPath === `Daily/${date}.md` ? <EditorFor store={store} state={state} nowMs={nowMs} /> : null;
@@ -299,25 +300,34 @@ export function BrainSurfaceView({ store, computerName, captureStorage, openCapt
       onRetry={(dir) => void store.loadFolder(dir)}
     />
   );
+  const showActionsInView = sidebarTarget !== null && state.view === "graph";
+  const brainActions = (
+    <>
+      {capture.state.queued > 0 && <span className="mxb-header__where" role="status">{capture.state.queued} waiting to send</span>}
+      <PauseButton state={pause} onToggle={() => void store.pause.toggle()} />
+      <button type="button" className="mxb-button mxb-header__action" onClick={() => capture.setOpen(true)} title={`Capture to Brain (${captureShortcut})`}>
+        <NotebookPen size={14} aria-hidden="true" /> Capture <kbd className="mxb-nav__kbd">{captureShortcut}</kbd>
+      </button>
+    </>
+  );
   return (
     <div className={className} onKeyDown={onKeyDown}>
-      <header className="mxb-header">
-        {!sidebarTarget && <>
-          <span className="mxb-header__title">Brain</span>
-          <span className="mxb-header__where">~/brain on {name}</span>
-        </>}
-        <span className="mxb-note__spacer" />
-        {capture.state.queued > 0 && <span className="mxb-header__where" role="status">{capture.state.queued} waiting to send</span>}
-        <PauseButton state={pause} onToggle={() => void store.pause.toggle()} />
-        <button type="button" className="mxb-button mxb-header__action" onClick={() => capture.setOpen(true)} title={`Capture to Brain (${captureShortcut})`}>
-          <NotebookPen size={14} aria-hidden="true" /> Capture <kbd className="mxb-nav__kbd">{captureShortcut}</kbd>
-        </button>
-      </header>
+      {!showActionsInView && (
+        <header className="mxb-header">
+          {!sidebarTarget && <>
+            <span className="mxb-header__title">Brain</span>
+            <span className="mxb-header__where">~/brain on {name}</span>
+          </>}
+          <span className="mxb-note__spacer" />
+          {brainActions}
+        </header>
+      )}
       <PausedBanner state={pause} onResume={() => void store.pause.toggle()} onDismissError={() => store.pause.dismissError()} />
       <div className="mxb-body">
         {sidebarTarget ? createPortal(sidebar, sidebarTarget) : sidebar}
         <main className="mxb-main">
-          <BrainMainPane store={store} state={state} nowMs={nowMs} creating={creating} onNewNote={newNote} onCapture={() => capture.setOpen(true)} onMeet={onMeet} onOpenApp={onOpenApp} />
+          <BrainMainPane store={store} state={state} nowMs={nowMs} creating={creating} onNewNote={newNote}
+            onCapture={() => capture.setOpen(true)} onMeet={onMeet} onOpenApp={onOpenApp} toolbarActions={showActionsInView ? brainActions : undefined} />
         </main>
       </div>
       {capture.open && (

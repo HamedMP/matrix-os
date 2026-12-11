@@ -19,6 +19,17 @@ describe("graph model", () => {
     expect(hitTest(nodes, positions, { x: 50, y: 50, scale: 1 }, 100, 100)).toBe(-1);
   });
 
+  it("gives connected note labels room around a pinned focus", () => {
+    const ids = Array.from({ length: 13 }, (_, index) => String(index));
+    const edges = ids.slice(1).map((_, index) => [0, index + 1] as const);
+    const frames = [...layoutFrames({ ids, edges, focusIndex: 0 })];
+    const positions = frames.at(-1)!.positions;
+    const distances = edges.map(([, index]) => Math.hypot(positions[index * 2]!, positions[index * 2 + 1]!));
+    distances.sort((a, b) => a - b);
+    expect(positions.slice(0, 2)).toEqual(new Float32Array([0, 0]));
+    expect(distances[6]).toBeGreaterThan(85);
+  });
+
   it("lays out 2,000 nodes in bounded slices that each stay short", () => {
     const count = 2_000;
     const ids = Array.from({ length: count }, (_, i) => String(i));

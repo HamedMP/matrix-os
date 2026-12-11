@@ -1,4 +1,5 @@
 import type { BrainGraphNodeType } from "@matrix-os/contracts/brain";
+import { Switch } from "../../studio/primitives/Switch.js";
 import { GRAPH_TYPE_LABELS, GRAPH_TYPE_VARS, GRAPH_TYPES } from "./graph-model.js";
 
 export interface GraphFilterState {
@@ -12,11 +13,12 @@ interface GraphFiltersProps {
   counts: Partial<Record<BrainGraphNodeType, number>>;
   /** Depth applies to the local graph only. */
   local: boolean;
+  studio?: boolean;
   onChange(next: GraphFilterState): void;
 }
 
 /** The "Show" panel (Figma A2): type toggles with true counts, depth 1–3, orphans. */
-export function GraphFilters({ value, counts, local, onChange }: GraphFiltersProps) {
+export function GraphFilters({ value, counts, local, studio, onChange }: GraphFiltersProps) {
   const toggleType = (type: BrainGraphNodeType) => {
     const on = value.types.includes(type);
     const types = on ? value.types.filter((entry) => entry !== type) : [...value.types, type];
@@ -33,6 +35,13 @@ export function GraphFilters({ value, counts, local, onChange }: GraphFiltersPro
           <span className="mxb-graph-filters__count">{counts[type] ?? 0}</span>
         </label>
       ))}
+      {studio && ["Mail", "Chats"].map((label) => (
+        <div key={label} className="mxb-graph-filters__row mxb-graph-filters__row--static">
+          <span className="mxb-graph-filters__dot mxb-graph-filters__dot--off" aria-hidden="true" />
+          <span className="mxb-graph-filters__name">{label}</span>
+          <span className="mxb-graph-filters__count">Unavailable</span>
+        </div>
+      ))}
       <div className="mxb-graph-filters__row mxb-graph-filters__row--static">
         <span className="mxb-graph-filters__name">Depth</span>
         <span className="mxb-graph-filters__stepper">
@@ -41,10 +50,17 @@ export function GraphFilters({ value, counts, local, onChange }: GraphFiltersPro
           <button type="button" aria-label="More depth" disabled={!local || value.depth >= 3} onClick={() => onChange({ ...value, depth: value.depth + 1 })}>+</button>
         </span>
       </div>
-      <label className="mxb-graph-filters__row">
-        <span className="mxb-graph-filters__name">Show orphans</span>
-        <input type="checkbox" role="switch" checked={value.orphans} onChange={() => onChange({ ...value, orphans: !value.orphans })} />
-      </label>
+      {studio ? (
+        <div className="mxb-graph-filters__row mxb-graph-filters__row--static">
+          <span className="mxb-graph-filters__name" aria-hidden="true">Show orphans</span>
+          <Switch label="Show orphans" checked={value.orphans} onCheckedChange={(orphans) => onChange({ ...value, orphans })} />
+        </div>
+      ) : (
+        <label className="mxb-graph-filters__row">
+          <span className="mxb-graph-filters__name">Show orphans</span>
+          <input type="checkbox" role="switch" checked={value.orphans} onChange={() => onChange({ ...value, orphans: !value.orphans })} />
+        </label>
+      )}
     </div>
   );
 }
