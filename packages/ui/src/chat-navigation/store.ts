@@ -249,10 +249,12 @@ export function createChatNavigationStore(options: {
         return Promise.resolve();
       }
       void hydrate();
+      // An earlier snapshot may have missed changes while this view was away.
+      if (revalidate) return refresh();
       if (inFlight) {
         return inFlight;
       }
-      return !revalidate && state.fresh && now() - state.updatedAt < CHAT_NAVIGATION_STALE_MS ? Promise.resolve() : refresh();
+      return state.fresh && now() - state.updatedAt < CHAT_NAVIGATION_STALE_MS ? Promise.resolve() : refresh();
     },
     refresh,
     revoke,

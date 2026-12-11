@@ -157,7 +157,7 @@ describe("Electron Studio root", () => {
     }
   });
 
-  it("adds a newly published canonical Chat from the existing Electron event stream with only Studio open", async () => {
+  it.each([false, true])("adds a newly published canonical Chat from the existing Electron event stream (pending old read: %s)", async (pendingOldRead) => {
     const { NativeChatEventsProvider } = await import("@desktop/renderer/src/features/chat/NativeChatBadge");
     const { createApiClient } = await import("@desktop/renderer/src/lib/api");
     const { useConnection } = await import("@desktop/renderer/src/stores/connection");
@@ -179,7 +179,7 @@ describe("Electron Studio root", () => {
     let incoming!: ReadableStreamDefaultController<Uint8Array>;
     const stream = new ReadableStream<Uint8Array>({ start(controller) { incoming = controller; } });
     const openStream = vi.fn(() => new Response(stream, { headers: { "content-type": "text/event-stream" } }));
-    const navigation = vi.fn(() => Response.json({ version: 1, truncated: false, items }));
+    const navigation = vi.fn<() => Response | Promise<Response>>(() => Response.json({ version: 1, truncated: false, items }));
     const badgeReads = vi.fn(() => Response.json({ items: [] }));
     const api = createApiClient({
       baseUrl: "https://fixture.invalid",
@@ -195,7 +195,7 @@ describe("Electron Studio root", () => {
     });
     vi.stubGlobal("operator", {});
     vi.mocked(invoke).mockImplementation(async (channel, payload) => {
-      if (channel === "navigation-cache:context") return { scope: "desktop-qa-chat-events", authGeneration: 45 } as never;
+      if (channel === "navigation-cache:context") return { scope: `desktop-qa-chat-events:${pendingOldRead}`, authGeneration: 45 } as never;
       if (channel === "navigation-cache:load") return { snapshot: null } as never;
       if (channel === "navigation-cache:save" || channel === "badge:set") return {} as never;
       return beforeInvoke(channel, payload);
@@ -221,20 +221,32 @@ describe("Electron Studio root", () => {
       expect(navigation).toHaveBeenCalledTimes(2);
       expect(openStream).toHaveBeenCalledOnce();
 
+      const emit = (event: { cursor: number; chatId: string; revision: number; eventType: "chat.created" }) => {
+        incoming.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type: "chat.event", event: { ...event, createdAt } })}\n\n`));
+      };
+      let releaseRead: (() => void) | undefined;
+      if (pendingOldRead) {
+        const staleResponse = Response.json({ version: 1, truncated: false, items });
+        navigation.mockImplementationOnce(() => new Promise<Response>((resolve) => { releaseRead = () => resolve(staleResponse); }));
+        emit({ cursor: 3, chatId: id, revision: 2, eventType: "chat.created" });
+        await waitFor(() => expect(releaseRead).toBeTypeOf("function"));
+      }
       act(() => useStudioShell.getState().setView("desktop"));
       expect(screen.queryByRole("region", { name: "Sidebar scopes" })).toBeNull();
       const lastBadgeRead = badgeReads.mock.calls.length;
       const nextId = "chat_published_while_away";
       items = [{ ...row, chat: { ...row.chat, id: nextId, title: "Published while in Desktop" } }];
-      incoming.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({
-        type: "chat.event", event: { cursor: 3, chatId: nextId, revision: 1, eventType: "chat.created", createdAt },
-      })}\n\n`));
+      emit({ cursor: 4, chatId: nextId, revision: 1, eventType: "chat.created" });
       await waitFor(() => expect(badgeReads.mock.calls.length).toBeGreaterThan(lastBadgeRead));
-      act(() => useStudioShell.getState().setView("studio"));
+      await act(async () => { useStudioShell.getState().setView("studio"); });
+      if (pendingOldRead) {
+        expect(navigation).toHaveBeenCalledTimes(3);
+        await act(async () => { releaseRead?.(); });
+      }
       const returned = await screen.findByRole("treeitem", { name: /^Published while in Desktop/ });
       expect(returned).toHaveAttribute("id", `st-row-chat:${nextId}`);
       expect(screen.queryByRole("treeitem", { name: new RegExp(title) })).toBeNull();
-      expect(navigation).toHaveBeenCalledTimes(3);
+      expect(navigation).toHaveBeenCalledTimes(pendingOldRead ? 4 : 3);
       expect(openStream).toHaveBeenCalledOnce();
     } finally {
       view.unmount();
