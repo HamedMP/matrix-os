@@ -268,14 +268,15 @@ it("uses verified native space, tab and name facts without merging a matching SS
   const sessions = within(screen.getByRole("tree", { name: "Sessions" }));
   const space = sessions.getByRole("treeitem", { name: "Build workspace" });
   if (space.getAttribute("aria-expanded") === "false") fireEvent.click(space);
-  const localRow = sessions.getByRole("treeitem", { name: /^Owner build terminal, bash/ });
+  const localRow = sessions.getByRole("treeitem", { name: /^Owner build terminal, Previous build, bash/ });
   expect(Number(localRow.getAttribute("aria-level"))).toBe(Number(space.getAttribute("aria-level")) + 1);
   expect(within(localRow).queryByRole("img", { name: "Codex" })).not.toBeInTheDocument();
   const sshComputer = sessions.getByRole("treeitem", { name: /^linux-fixture/ });
   const remoteRow = sessions.getByRole("treeitem", { name: /^Remote build turn, node/ });
   expect(Number(remoteRow.getAttribute("aria-level"))).toBe(Number(sshComputer.getAttribute("aria-level")) + 1);
   expect(within(remoteRow).getByRole("img", { name: "Claude Code" })).toBeVisible();
-  expect(sessions.queryByText(/operator@|Previous build/)).not.toBeInTheDocument();
+  expect(sessions.queryByText(/operator@/)).not.toBeInTheDocument();
+  expect(within(localRow).getByText("Previous build")).toBeVisible();
   fireEvent.click(remoteRow);
   expect(await screen.findByText("Terminal session local:linux-fixture/t7")).toHaveAttribute("data-focused", "true");
   expect(screen.getByRole("tab", { name: /Remote build turn/ })).toHaveAttribute("aria-selected", "true");
@@ -291,6 +292,27 @@ it("uses the same meaningful Herdr tab name in Workspace and the pane when the t
   fireEvent.click(row);
   expect(screen.getByRole("button", { name: "Find in Release prep" })).toBeVisible();
   expect(screen.queryByRole("treeitem", { name: /^Old release topic/ })).toBeNull();
+});
+
+it("shows only the scoped current action of a live signed-out SSH terminal", async () => {
+  machines = [machine];
+  render(<FirstRunGate />);
+  await status(2);
+  const remote: LocalTerminalFact = {
+    ...terminal("linux-fixture/t27", "Review checkout"),
+    status: "working", statusAt: Date.now(), turn: 1, agent: "codex",
+    foreground: { name: "codex", agent: "codex" }, statusMessage: "Previous status line",
+    currentAction: { text: "Running license checks", state: "working", source: "program-report" },
+  };
+  act(() => terminalListener?.({ terminals: [remote] }));
+  const row = () => screen.getByRole("treeitem", { name: /^Review checkout/ });
+  expect(within(row()).getByText("Running license checks")).toBeVisible();
+  expect(within(row()).queryByText("Previous status line")).toBeNull();
+  act(() => terminalListener?.({ terminals: [{ ...remote, foreground: null, currentAction: undefined }] }));
+  expect(within(row()).queryByText("Running license checks")).toBeNull();
+  expect(within(row()).queryByText("Previous status line")).toBeNull();
+  fireEvent.click(row());
+  expect(await screen.findByText("Terminal session local:linux-fixture/t27")).toBeVisible();
 });
 
 it("keeps a disconnected SSH terminal on shell until a fresh foreground observation", async () => {
