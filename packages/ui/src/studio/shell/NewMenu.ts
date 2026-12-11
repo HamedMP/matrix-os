@@ -59,7 +59,7 @@ export function useNewMenuSections({ isFlagOn, newChat, newTerminal, newFolder, 
     const visible = visibleEntries(registered, isFlagOn).filter((action) => !(newFolder && action.id === FILES_NEW_FOLDER_ID));
     const sections: MenuSection[] = [
       { id: "start", items: [
-        ...hostEntry("new-chat", "New chat", MessageSquare, newChat),
+        ...hostEntry("new-chat", "New chat", MessageSquare, newChat).map((entry) => ({ ...entry, testId: "studio-new-chat" })),
         ...hostEntry("new-terminal", "New terminal", Terminal, newTerminal).map((entry) => ({
           ...entry, testId: "studio-new-terminal", ...(newTerminal?.chooser ? { panel: newTerminal.chooser } : {}),
         })),
