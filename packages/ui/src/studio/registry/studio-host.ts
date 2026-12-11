@@ -22,6 +22,8 @@ export interface StudioHost {
    */
   openTab(ref: StudioTabRef, options?: { title?: string; placement?: TabPlacement; focus?: boolean; composerFocus?: boolean }): void;
   openSettings(pageId: string, options?: StudioSettingsOptions): void;
+  /** The foreground Studio shell owns New folder when it returns true. */
+  openInlineFolder?(): boolean;
   /** Opens a file on a computer (right panel, search results; program D22). */
   openFile?(computerId: string, path: string, at?: { line: number; column?: number }): void;
   /** Opens the right panel on a registered right-panel tab (`registerRightPanelTab`), e.g. WS-14's voice dock. */
@@ -67,6 +69,7 @@ export function createStudioHost(): StudioHostHandle {
       if (impl?.openFile) impl.openFile(computerId, path, at);
       else if (!impl) enqueue({ kind: "file", args: [computerId, path, at] });
     },
+    openInlineFolder: () => impl?.openInlineFolder?.() ?? false,
     openSettings: (pageId, options) => {
       if (!SETTINGS_PAGE.test(pageId)) {
         console.warn("[studio] openSettings ignored an invalid page id");
