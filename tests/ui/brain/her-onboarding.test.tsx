@@ -120,6 +120,30 @@ describe("Her completion in the signed-in view host", () => {
     expect(oldStore).not.toHaveBeenCalled();
   });
 
+
+  it("refuses an old overlay action as soon as the authenticated owner changes", async () => {
+    const client = fakeClient();
+    await client.complete("s", 1);
+    let ownerCurrent = true;
+    const showBrainAsk = vi.fn(() => false);
+    const showDesktop = vi.fn(() => true);
+    const onClose = vi.fn();
+    const onAsk = vi.fn();
+    render(<HerCompletionOverlayHost ownerSessionKey="account-a:session-1:build" isOwnerCurrent={() => ownerCurrent}
+      showBrainAsk={showBrainAsk} showDesktop={showDesktop}>
+      <HerOnboarding client={client} onClose={onClose} onAsk={onAsk} />
+    </HerCompletionOverlayHost>);
+    const overlay = await screen.findByRole("dialog", { name: "Brain setup finished" });
+    // The host's synchronous authority changed before React rendered its new key.
+    ownerCurrent = false;
+    fireEvent.click(within(overlay).getByRole("button", { name: "Ask your brain" }));
+    expect(showBrainAsk).not.toHaveBeenCalled();
+    expect(showDesktop).not.toHaveBeenCalled();
+    expect(onAsk).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "Brain setup finished" })).toBeNull();
+  });
+
   it("cannot publish a delayed previous owner's summary to a new host, even after switching back", async () => {
     const client = fakeClient();
     await client.complete("s", 1);

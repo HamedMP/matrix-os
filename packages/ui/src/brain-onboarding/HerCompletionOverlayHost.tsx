@@ -23,8 +23,10 @@ const CompletionContext = createContext<CompletionBinding | null>(null);
 export const useHerCompletionHost = () => useContext(CompletionContext);
 
 /** Mount outside the shell's view switch. The key must change with the authenticated runtime. */
-export function HerCompletionOverlayHost({ ownerSessionKey, showDesktop, showBrainAsk, children }: {
+export function HerCompletionOverlayHost({ ownerSessionKey, isOwnerCurrent, showDesktop, showBrainAsk, children }: {
   ownerSessionKey: string | null;
+  /** Synchronously rechecks the owner before React has rendered a replacement key. */
+  isOwnerCurrent?: () => boolean;
   showDesktop?: () => boolean;
   showBrainAsk?: () => boolean;
   children: ReactNode;
@@ -38,7 +40,7 @@ export function HerCompletionOverlayHost({ ownerSessionKey, showDesktop, showBra
   }, [scope]);
   const binding = useMemo<CompletionBinding | null>(() => {
     if (!scope) return null;
-    const isCurrent = () => active.current === scope;
+    const isCurrent = () => active.current === scope && (isOwnerCurrent?.() ?? true);
     const mounted: CompletionBinding = {
       scope, isCurrent,
       showDesktop: () => isCurrent() && (showDesktop?.() ?? false),
@@ -48,15 +50,19 @@ export function HerCompletionOverlayHost({ ownerSessionKey, showDesktop, showBra
       },
     };
     return mounted;
-  }, [scope, showDesktop, showBrainAsk]);
+  }, [scope, isOwnerCurrent, showDesktop, showBrainAsk]);
   const current = presented?.binding.scope === scope ? presented : null;
 
   const dismiss = (action: "close" | "start" | "ask") => {
-    if (!current?.binding.isCurrent()) return;
+    if (!current) return;
     setPresented(null);
-    if (action === "start") current.binding.showDesktop();
-    if (action === "ask" && !current.binding.showBrainAsk()) current.offer.ask();
-    else current.offer.close();
+    const { binding, offer } = current;
+    if (!binding.isCurrent()) return;
+    if (action === "start") binding.showDesktop();
+    const askLocally = action === "ask" && !binding.showBrainAsk();
+    if (!binding.isCurrent()) return;
+    if (askLocally) offer.ask();
+    else offer.close();
   };
 
   return (
