@@ -13,6 +13,8 @@ import {
 } from "@matrix-os/ui/studio";
 import { buildStudioSidebarV1, STUDIO_SIDEBAR_ALL, type StudioSidebarV1Scope } from "@matrix-os/ui/studio/model";
 import { sidebarScopeComputer, writeDesktopSidebarScopePin } from "../studio/desktop-studio-sidebar-v1";
+import { useNativeStudioProjects, withAcceptedNativeProjects } from "../studio/use-native-studio-projects";
+import { useStudioDeviceId } from "../studio/use-studio-device-id";
 import { invoke } from "../../lib/operator";
 import { localSessionName, useLocalTerminals } from "../terminal-window/use-local-terminals";
 import type { SshMachinesState } from "../terminal-window/use-ssh-machines";
@@ -96,6 +98,8 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
   const layout = useStudioShell((s) => s.layout);
   const setLayout = useStudioShell((s) => s.setLayout);
   const local = useLocalTerminals();
+  const deviceId = useStudioDeviceId();
+  const nativeProjects = useNativeStudioProjects(deviceId);
   const observe = useFirstRun((s) => s.observe);
   const checklistFacts = useFirstRun((s) => s.state.facts);
   const { openIds, activeId, openTerminal, closeTab, setActiveId } = terminalTabs;
@@ -120,8 +124,8 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
   const sidebar = useMemo(() => {
     const now = Date.now();
     const sources = localStudioSidebarComputers(computers, byId, now);
-    return { computers: sources.map((computer) => withNativeFolders(computer, facts)), now };
-  }, [computers, byId, facts]);
+    return { computers: sources.map((computer) => withAcceptedNativeProjects(withNativeFolders(computer, facts), nativeProjects.projects)), now };
+  }, [computers, byId, facts, nativeProjects.projects]);
   const selectedComputer = sidebarScopeComputer(sidebarScope);
   const activeScope = selectedComputer !== "all" && !computers.some((computer) => computer.id === selectedComputer)
     ? STUDIO_SIDEBAR_ALL : sidebarScope;

@@ -53,6 +53,8 @@ beforeEach(() => {
     switch (channel) {
       case "state:get": return { value: args.key === "firstRun" ? savedFirstRun : null };
       case "state:set": return {};
+      case "studio:device-id": return { deviceId: "00000000-0000-4000-8000-000000000001" };
+      case "studio:project-checkout-list": return { status: "ok", result: { projects: [] } };
       case "local-terminal:watch": return { status: "ready", terminals: [existingTerminal] };
       case "local-terminal:agents": return { status: "unavailable" };
       case "local-terminal:create": return { status: "ready", id: createdTerminal.id };
@@ -75,6 +77,21 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const studio = () => screen.findByTestId("signed-out-studio");
+it("shows accepted installation Projects without a platform session", async () => {
+  const project = { projectId: "proj_native_fixture", name: "Accepted local folder", homeComputerId: "local" };
+  const before = ipc.invoke.getMockImplementation()!;
+  ipc.invoke.mockImplementation(async (channel, args) => {
+    if (channel === "studio:device-id") return { deviceId: "00000000-0000-4000-8000-000000000001" };
+    if (channel === "studio:project-checkout-list") return { status: "ok", result: { projects: [project] } };
+    return before(channel, args);
+  });
+  render(<FirstRunGate />);
+  const projects = within(within(await studio()).getByRole("region", { name: "Projects" }));
+  const row = await projects.findByRole("button", { name: project.name, exact: true });
+  expect(row).toHaveAttribute("data-scope-identity", JSON.stringify(["project", project.projectId, "local"]));
+  expect(ipc.invoke).toHaveBeenCalledWith("studio:project-checkout-list", {});
+});
+
 it("ends a signed-out SSH shell from the mounted pane close button and drops its row on the native fact", async () => {
   machines = [machine];
   render(<FirstRunGate />);

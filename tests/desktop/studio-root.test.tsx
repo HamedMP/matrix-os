@@ -131,6 +131,32 @@ describe("Electron Studio root", () => {
     } finally { view.unmount(); useConnection.setState(previous); now.mockRestore(); }
   });
 
+  it("shows accepted installation Projects in the signed-in Projects section", async () => {
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const previousStatus = useConnection.getState().status;
+    const operator = vi.mocked(invoke);
+    const before = operator.getMockImplementation()!;
+    const deviceId = "00000000-0000-4000-8000-000000000001";
+    const project = { projectId: "proj_native_fixture", name: "Accepted local folder", homeComputerId: "local" };
+    operator.mockImplementation(async (channel, payload) => {
+      if (channel === "studio:device-id") return { deviceId } as never;
+      if (channel === "studio:project-checkout-list") return { status: "ok", result: { projects: [project] } } as never;
+      return before(channel, payload);
+    });
+    try {
+      useConnection.setState({ status: "signed-in" });
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      const projects = within(sidebarScopes().getByRole("region", { name: "Projects" }));
+      const row = await projects.findByRole("button", { name: project.name, exact: true });
+      expect(row).toHaveAttribute("data-scope-identity", JSON.stringify(["project", project.projectId, "local"]));
+      expect(operator).toHaveBeenCalledWith("studio:project-checkout-list", {});
+    } finally {
+      cleanup();
+      useConnection.setState({ status: previousStatus });
+      operator.mockImplementation(before);
+    }
+  });
+
   // WS-16 (requests/ws16-ws3-growth-banner-host.md): growth surfaces bind to the signed-in platform host and reach the
   // selected computer; a new owner or selected computer registers them again. Faults: the side-effect registration's
   // same-origin client (no platform host), a previous computer's client reused after a switch.
