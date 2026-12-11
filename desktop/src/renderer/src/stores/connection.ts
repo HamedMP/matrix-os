@@ -1,7 +1,7 @@
 import { desktopProviderIdentityKey } from "../lib/provider-settings-identity";
 // Connection/auth status store. Holds NO credential — only status snapshots
 // from the trusted core (FR-002).
-import { create } from "zustand";
+import { create, type StateCreator } from "zustand";
 import { pickDefaultOrganizationId } from "@matrix-os/ui/default-organization";
 import { invoke, onEvent } from "../lib/operator";
 import { createApiClient, type ApiClient } from "../lib/api";
@@ -12,6 +12,7 @@ import { reconcileDesktopRuntimeChange } from "./runtime-transition";
 import { clearPreloadedAppIcons } from "../features/apps/app-icons";
 import { flushActiveNotesBeforeIdentityChange } from "../features/notes/notes-controller";
 import { clearDesktopQueryCache } from "../lib/query-client";
+import type { InvokeResponse } from "../../../shared/ipc-contract";
 
 export type ConnectionStatus = "loading" | "signed-out" | "signed-in";
 export type OrganizationMembershipStatus = "loading" | "none" | "member" | "unavailable";
@@ -63,7 +64,14 @@ interface ConnectionState {
   signOut: () => Promise<void>;
 }
 
-export const useConnection = create<ConnectionState>()((set, get) => ({
+function invalidateConnectionRuntime(): void {
+  clearDesktopQueryCache();
+  advanceRuntimeGeneration();
+  clearDraftChats();
+  clearPreloadedAppIcons();
+}
+
+const connectionState: StateCreator<ConnectionState> = (set, get) => ({
   status: "loading",
   handle: null,
   userId: null,
@@ -87,70 +95,56 @@ export const useConnection = create<ConnectionState>()((set, get) => ({
   },
 
   refresh: async () => {
+    let status: InvokeResponse<"auth:status">;
     try {
-      const status = await invoke("auth:status", {});
-      const previous = get();
-      // selectRuntime is not the only way the runtime identity changes: signing
-      // out and back in as another account also replaces the ApiClient, and
-      // every per-runtime cache is scoped by this identity. Advance the shared
-      // generation whenever it actually moves, so in-flight requests belonging
-      // to the computer/account the user just left are dropped instead of
-      // writing into the newly selected one.
-      const identityChanged =
-        previous.status !== (status.signedIn ? "signed-in" : "signed-out")
-        || previous.handle !== (status.handle ?? null)
-        || previous.userId !== (status.userId ?? null)
-        || previous.platformHost !== status.platformHost
-        || previous.runtimeSlot !== status.runtimeSlot
-        || previous.authGeneration !== status.authGeneration;
-      // Advance BEFORE publishing the new identity so a response settling in
-      // between is already considered stale.
-      if (identityChanged) {
-        clearDesktopQueryCache();
-        advanceRuntimeGeneration();
-        clearDraftChats();
-        clearPreloadedAppIcons();
-      }
-      const api = status.signedIn
-        ? createApiClient({
-            baseUrl: status.platformHost,
-            getRuntimeSlot: () => get().runtimeSlot,
-            // A 401 means the session token expired/was revoked. Drop it in the
-            // trusted core (which emits auth:changed → refresh → sign-in screen).
-            onUnauthorized: () => {
-              void invoke("auth:session-expired", {});
-            },
-          })
-        : null;
-      const assertedOrganizationId = readOrganizationId(status);
-      const organizationId = assertedOrganizationId ?? readSelectedOrganization(status.userId ?? null);
-      set({
-        status: status.signedIn ? "signed-in" : "signed-out",
-        handle: status.handle ?? null,
-        userId: status.userId ?? null,
-        organizationId,
-        organizationStatus: status.signedIn
-          ? assertedOrganizationId ? "member" : identityChanged ? "loading" : previous.organizationStatus
-          : "none",
-        displayName: status.displayName ?? null,
-        imageUrl: status.imageUrl ?? null,
-        email: status.email ?? null,
-        platformHost: status.platformHost,
-        runtimeSlot: status.runtimeSlot,
-        authGeneration: status.authGeneration,
-        api,
-      });
-    } catch (err: unknown) {
-      console.warn("[connection] failed to refresh auth status:", err instanceof Error ? err.message : String(err));
+      status = await invoke("auth:status", {});
+    } catch (error: unknown) {
+      console.warn("[connection] failed to refresh auth status:", error instanceof Error ? error.message : String(error));
       // Dropping to signed-out is an identity change too.
-      if (get().status !== "signed-out") {
-        clearDesktopQueryCache();
-        advanceRuntimeGeneration();
-        clearDraftChats();
-        clearPreloadedAppIcons();
-      }
+      if (get().status !== "signed-out") invalidateConnectionRuntime();
       set({ status: "signed-out", handle: null, userId: null, organizationId: null, organizationStatus: "none", displayName: null, imageUrl: null, email: null, api: null });
+      return;
     }
+
+    const previous = get();
+    const identityChanged =
+      previous.status !== (status.signedIn ? "signed-in" : "signed-out")
+      || previous.handle !== (status.handle ?? null)
+      || previous.userId !== (status.userId ?? null)
+      || previous.platformHost !== status.platformHost
+      || previous.runtimeSlot !== status.runtimeSlot
+      || previous.authGeneration !== status.authGeneration;
+    // Fence in-flight requests before publishing the replacement identity.
+    if (identityChanged) invalidateConnectionRuntime();
+    const api = status.signedIn
+      ? createApiClient({
+          baseUrl: status.platformHost,
+          getRuntimeSlot: () => get().runtimeSlot,
+          // A 401 means the session token expired/was revoked. Drop it in the
+          // trusted core (which emits auth:changed → refresh → sign-in screen).
+          onUnauthorized: () => {
+            void invoke("auth:session-expired", {});
+          },
+        })
+      : null;
+    const assertedOrganizationId = readOrganizationId(status);
+    const organizationId = assertedOrganizationId ?? readSelectedOrganization(status.userId ?? null);
+    set({
+      status: status.signedIn ? "signed-in" : "signed-out",
+      handle: status.handle ?? null,
+      userId: status.userId ?? null,
+      organizationId,
+      organizationStatus: status.signedIn
+        ? assertedOrganizationId ? "member" : identityChanged ? "loading" : previous.organizationStatus
+        : "none",
+      displayName: status.displayName ?? null,
+      imageUrl: status.imageUrl ?? null,
+      email: status.email ?? null,
+      platformHost: status.platformHost,
+      runtimeSlot: status.runtimeSlot,
+      authGeneration: status.authGeneration,
+      api,
+    });
   },
 
   selectOrganization: (organizationId) => {
@@ -255,7 +249,20 @@ export const useConnection = create<ConnectionState>()((set, get) => ({
     reconcileDesktopRuntimeChange();
     set({ status: "signed-out", handle: null, userId: null, organizationId: null, organizationStatus: "none", displayName: null, imageUrl: null, email: null, api: null });
   },
-}));
+});
+
+export const useConnection = create<ConnectionState>()((set, get, store) => {
+  const subscribe = store.subscribe;
+  // Every observer, including the mounted shell, must receive the core's published state.
+  store.subscribe = (listener) => subscribe((next, previous) => {
+    try {
+      listener(next, previous);
+    } catch (error: unknown) {
+      console.warn("[connection] subscriber failed:", error instanceof Error ? error.name : "UnknownError");
+    }
+  });
+  return connectionState(set, get, store);
+});
 
 let wired = false;
 let connectionEventCleanups: Array<() => void> = [];

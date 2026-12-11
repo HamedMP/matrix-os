@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 
+import { createElement } from "react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { computerIdentityStore, useComputerIdentityDetails, type ComputerIdentityClient } from "@matrix-os/ui/studio";
 import {
   unwireConnectionEvents,
   useConnection,
@@ -11,6 +14,8 @@ import { useBoard } from "@desktop/renderer/src/stores/board";
 import { clearDraftChats, useDraftChat } from "@desktop/renderer/src/stores/draft-chat";
 import { desktopQueryClient } from "@desktop/renderer/src/lib/query-client";
 import { registerActiveNotesController } from "@desktop/renderer/src/features/notes/notes-controller";
+import { captureRuntimeGeneration } from "@desktop/renderer/src/stores/runtime-generation";
+import type { InvokeResponse } from "../../desktop/src/shared/ipc-contract";
 import { seedDesktopApps } from "./apps-query-test-utils";
 
 type Listener = (payload: unknown) => void;
@@ -28,8 +33,86 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
+  computerIdentityStore.setKnown([]);
+  computerIdentityStore.reset();
   unwireConnectionEvents();
   vi.restoreAllMocks();
+});
+
+describe("auth refresh with computer identity observers", () => {
+  const computerId = "computer:primary";
+  const fallbackName = "Fixture workstation";
+  const coreSession = { signedIn: true, handle: "operator", userId: "user_fixture", platformHost: "https://platform.test", runtimeSlot: "primary", authGeneration: 7 } as const;
+
+  function showShell() {
+    function ShellState() {
+      const status = useConnection((state) => state.status);
+      const computer = useComputerIdentityDetails(computerId, fallbackName);
+      return createElement("p", {}, status === "signed-in" ? `${computer.name}${computer.editable ? " (editable)" : ""}` : status);
+    }
+    render(createElement(ShellState));
+  }
+
+  it("publishes authoritative sign-in to later subscribers even when an earlier subscriber throws", async () => {
+    let status: InvokeResponse<"auth:status"> = coreSession;
+    window.operator = { invoke: vi.fn(async () => status), on: vi.fn() };
+    const unsubscribe = useConnection.subscribe((next) => {
+      if (next.status === "signed-in") throw new Error("fixture subscriber failure");
+    });
+    const startGeneration = captureRuntimeGeneration();
+    try {
+      showShell();
+      await act(() => useConnection.getState().refresh());
+      expect(screen.getByText(fallbackName)).toBeTruthy();
+      expect(useConnection.getState()).toMatchObject({ status: "signed-in", userId: coreSession.userId, runtimeSlot: "primary", authGeneration: 7, api: expect.any(Object) });
+      expect(captureRuntimeGeneration()).toBe(startGeneration + 1);
+
+      status = { signedIn: false, platformHost: coreSession.platformHost, runtimeSlot: "primary", authGeneration: 8 };
+      await act(() => useConnection.getState().refresh());
+      expect(screen.getByText("signed-out")).toBeTruthy();
+      expect(useConnection.getState()).toMatchObject({ status: "signed-out", userId: null, authGeneration: 8, api: null });
+      expect(captureRuntimeGeneration()).toBe(startGeneration + 2);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("delivers an identity update to the shell after another identity observer throws", async () => {
+    window.operator = { invoke: vi.fn(async () => coreSession), on: vi.fn() };
+    const stopBroken = computerIdentityStore.subscribe(() => { throw new Error("fixture identity observer failure"); });
+    try {
+      showShell();
+      await act(() => useConnection.getState().refresh());
+      act(() => computerIdentityStore.setKnown([{ id: computerId, name: "Updated workstation" }]));
+      expect(screen.getByText("Updated workstation")).toBeTruthy();
+      expect(useConnection.getState().status).toBe("signed-in");
+    } finally {
+      stopBroken();
+    }
+  });
+
+  it("keeps defaults and disables identity edits when the authenticated SDK lacks computers", async () => {
+    window.operator = { invoke: vi.fn(async () => coreSession), on: vi.fn() };
+    // Simulate an older renderer dependency whose SDK object predates the namespace.
+    const legacyClient = {} as ComputerIdentityClient;
+    const unsubscribe = useConnection.subscribe((next) => {
+      if (next.status === "signed-in") computerIdentityStore.bind(() => legacyClient, {});
+    });
+    try {
+      showShell();
+      await act(async () => {
+        await useConnection.getState().refresh();
+        await computerIdentityStore.refresh();
+      });
+      expect(useConnection.getState().status).toBe("signed-in");
+      await expect(computerIdentityStore.setName(computerId, "New name")).resolves.toMatchObject({ ok: false });
+      await expect(computerIdentityStore.setTheme("plants")).resolves.toMatchObject({ ok: false });
+      expect(screen.getByText(fallbackName, { exact: true })).toBeTruthy();
+    } finally {
+      unsubscribe();
+    }
+  });
 });
 
 describe("connection event wiring", () => {
