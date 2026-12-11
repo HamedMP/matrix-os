@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { Brain } from "lucide-react";
 import type { BrainOnboardingSummary, BrainPrivacyFacts } from "@matrix-os/contracts/brain";
 import type { BrainFetch } from "../brain/brain-client.js";
@@ -7,6 +7,7 @@ import { createSourcesClient, type BrainSourcesClient } from "../brain/sources/s
 import { SourcesPanel } from "../brain/sources/SourcesPanel.js";
 import { PickSources, SourceAnalysis } from "./SourceStages.js";
 import { DoneView } from "./DoneView.js";
+import { useHerCompletionHost } from "./HerCompletionOverlayHost.js";
 import { LifeInterview } from "./LifeInterview.js";
 import { LearnedView } from "./LearnedView.js";
 import { createOnboardingClient, type OnboardingClient } from "./onboarding-client.js";
@@ -49,6 +50,9 @@ export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose,
   const client = useMemo(() => injected ?? createOnboardingClient(fetch!), [injected, fetch]);
   const sources = useMemo(() => sourcesClient ?? (fetch ? createSourcesClient(fetch) : undefined), [sourcesClient, fetch]);
   const her = useHerOnboarding(client);
+  const completionHost = useHerCompletionHost();
+  const [origin] = useState(() => ({ client, completionHost }));
+  const ownsFlow = origin.client === client && origin.completionHost?.scope === completionHost?.scope;
   const voice = useHerVoice(client, her.refresh);
   const extraSteps = useSyncExternalStore(onboardingSteps.subscribe, onboardingSteps.list, onboardingSteps.list);
   const [extraIndex, setExtraIndex] = useState<number | null>(null);
@@ -74,6 +78,13 @@ export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose,
   };
 
   const phase = her.phase;
+  const persistedSummary = phase.kind === "done" ? phase.summary : null;
+  const presentCompletion = useEffectEvent((summary: BrainOnboardingSummary) => {
+    origin.completionHost?.present({ summary, close: onClose, ask: onAsk });
+  });
+  useEffect(() => {
+    if (persistedSummary && ownsFlow) presentCompletion(persistedSummary);
+  }, [persistedSummary, ownsFlow]);
   const session = phase.kind === "session" ? phase.session : null;
   const stage = phase.kind === "done" || phase.kind === "summary" || emptyDone ? "done" : session?.stage ?? "hello";
   const sourceStage = stage === "sources" || stage === "analysing";
@@ -98,9 +109,19 @@ export function HerOnboarding({ fetch, client: injected, sourcesClient, onClose,
   const showPrivacy = loadPrivacy ? () => navigatePrivacy({ kind: "facts" }, "heading") : onPrivacy;
   const paused = sourceStage && sourcesPaused === true;
 
+  const finishEmpty = async () => {
+    if (!(await her.finish())) return;
+    if (origin.completionHost && !origin.completionHost.isCurrent()) return;
+    origin.completionHost?.showDesktop();
+    onClose();
+  };
+
+  if (origin.completionHost && (!ownsFlow || persistedSummary)) return null;
+
   const onboarding = (
     <HerBody phase={phase} emptyDone={emptyDone} extraStep={ExtraStep} her={her} client={client} sources={sources} voice={voice}
       onClose={onClose} onAsk={onAsk} onAfterSuggestions={afterSuggestions}
+      onFinishEmpty={() => { void finishEmpty(); }}
       onExtraDone={() => (extraIndex! + 1 < extraSteps.length ? setExtraIndex(extraIndex! + 1) : her.finish())}
       onSeeSuggestionsAgain={() => setEmptyDone(null)} />
   );
@@ -193,12 +214,13 @@ interface HerBodyProps {
   onClose(): void;
   onAsk(): void;
   onAfterSuggestions(): Promise<void>;
+  onFinishEmpty(): void;
   onExtraDone(): void;
   onSeeSuggestionsAgain(): void;
 }
 
 /** One view per state, in priority order. */
-function HerBody({ phase, emptyDone, extraStep: ExtraStep, her, client, sources, voice, onClose, onAsk, onAfterSuggestions, onExtraDone, onSeeSuggestionsAgain }: HerBodyProps) {
+function HerBody({ phase, emptyDone, extraStep: ExtraStep, her, client, sources, voice, onClose, onAsk, onAfterSuggestions, onFinishEmpty, onExtraDone, onSeeSuggestionsAgain }: HerBodyProps) {
   if (phase.kind === "loading") return <p className="her-subtitle" aria-busy="true">Waking up your Brain…</p>;
   if (phase.kind === "error") return <p className="her-error" role="alert">{phase.message}</p>;
   if (phase.kind === "summary") return (
@@ -210,7 +232,7 @@ function HerBody({ phase, emptyDone, extraStep: ExtraStep, her, client, sources,
     </section>
   );
   if (phase.kind === "done") return <DoneView summary={phase.summary} onClose={onClose} onAsk={onAsk} onSeeSuggestions={onClose} />;
-  if (emptyDone) return <DoneView summary={emptyDone} onClose={() => { void her.finish().then(onClose); }} onAsk={onAsk} onSeeSuggestions={onSeeSuggestionsAgain} />;
+  if (emptyDone) return <DoneView summary={emptyDone} onClose={onClose} onStartUsingMatrix={onFinishEmpty} onAsk={onAsk} onSeeSuggestions={onSeeSuggestionsAgain} />;
   if (ExtraStep) return <ExtraStep onDone={onExtraDone} />;
   const session = phase.session;
   if (session.stage === "hello") return <HelloView busy={her.busy} onStart={her.begin} voice={voice} />;

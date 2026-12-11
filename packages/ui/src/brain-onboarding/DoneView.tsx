@@ -6,11 +6,12 @@ const NEW_RABBIT_COMMAND = "rabbits.new";
 import type { BrainOnboardingSummary } from "@matrix-os/contracts/brain";
 
 /** C8: only what was actually created, from the database. Never an empty "Set up for you" list. */
-export function DoneView({ summary, onClose, onAsk, onSeeSuggestions }: {
+export function DoneView({ summary, onClose, onAsk, onSeeSuggestions, onStartUsingMatrix = onClose }: {
   summary: BrainOnboardingSummary;
   onClose(): void;
   onAsk(): void;
   onSeeSuggestions(): void;
+  onStartUsingMatrix?(): void;
 }) {
   const hasApps = summary.apps.length > 0;
   const hasBrainDetails = summary.notes > 0 || summary.people > 0 || summary.noted > 0;
@@ -38,7 +39,7 @@ export function DoneView({ summary, onClose, onAsk, onSeeSuggestions }: {
         )}
         <p className="her-done__privacy"><ShieldCheck size={14} aria-hidden="true" /> Your notes stay on your computer. Change it in Settings → Brain.</p>
         <div className="her-done__actions">
-          <button type="button" className="her-button her-button--primary" onClick={onClose}>Start using Matrix</button>
+          <button type="button" className="her-button her-button--primary" onClick={onStartUsingMatrix}>Start using Matrix</button>
           <button type="button" className="her-button" onClick={onAsk}>Ask your brain</button>
           {newRabbit ? <button type="button" className="her-button" onClick={() => { onClose(); newRabbit.run(); }}>Hatch your first rabbit</button> : null}
           {!hasApps ? <button type="button" className="her-button her-button--ghost" onClick={onSeeSuggestions}>See suggestions again</button> : null}

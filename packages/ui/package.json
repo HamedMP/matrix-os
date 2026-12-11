@@ -66,6 +66,7 @@
     "./studio/model": "./src/studio/model/index.ts",
     "./studio.css": "./src/studio/studio.css",
     "./brain": "./src/brain/index.ts",
+    "./brain-onboarding": "./src/brain-onboarding/index.ts",
     "./brain-studio": "./src/brain/studio-registration.ts",
     "./desktop": "./src/desktop/index.ts",
     "./owned-computers": "./src/owned-computers/index.ts"

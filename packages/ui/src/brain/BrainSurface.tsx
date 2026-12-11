@@ -26,6 +26,7 @@ import { PrivacyView } from "./PrivacyView.js";
 import { PausedBanner, PauseButton } from "./PauseControl.js";
 import { useBrainPause } from "./brain-pause.js";
 import { HerOnboarding } from "../brain-onboarding/HerOnboarding.js";
+import { useHerCompletionHost } from "../brain-onboarding/HerCompletionOverlayHost.js";
 import { useHerAvailable } from "./use-her-available.js";
 import { newNoteName, useWikiLinks } from "./use-wiki-links.js";
 import "./brain.css";
@@ -249,9 +250,12 @@ export function BrainSurfaceView({ store, computerName, captureStorage, openCapt
   const nowMs = useClock();
   const capture = useBrainCapture(store.client, state.connection, () => store.markChanged(), captureStorage);
   const [creating, setCreating] = useState(false);
-  const [meeting, setMeeting] = useState(false);
+  const ownerScope = useHerCompletionHost()?.scope;
+  const [meeting, setMeeting] = useState<{ store: BrainStore; ownerScope: object | undefined } | null>(null);
+  const currentMeeting = meeting?.store === store && meeting.ownerScope === ownerScope ? meeting : null;
   const her = useHerAvailable(store.client);
-  const onMeet = her.available ? () => setMeeting(true) : undefined;
+  const onMeet = her.available ? () => setMeeting({ store, ownerScope }) : undefined;
+  const closeMeeting = () => setMeeting((current) => current === currentMeeting ? null : current);
   const name = state.status?.computerName || computerName;
   const className = rootClass(studioActive);
   const sidebarTarget = useBrainStudioSidebar(studioActive === true);
@@ -326,14 +330,14 @@ export function BrainSurfaceView({ store, computerName, captureStorage, openCapt
           onSubmit={(input) => void capture.controller.submit(input)}
           onAsk={(question) => store.showAsk(question)} />
       )}
-      {meeting && store.client.onboarding && (
+      {currentMeeting && store.client.onboarding && (
         <HerOnboarding client={store.client.onboarding} sourcesClient={store.client.sources}
           pauseControl={<PauseButton state={pause} onToggle={() => void store.pause.toggle()} />}
           loadPrivacy={loadFacts(store)} sourcesPaused={pause.settings?.paused} changingPause={pause.pending}
           onPause={pause.settings && !pause.settings.paused ? () => void store.pause.toggle() : undefined}
           onResume={pause.settings?.paused ? () => void store.pause.toggle() : undefined}
-          onClose={() => { setMeeting(false); store.markChanged(); void store.refreshStatus().then(() => store.loadFolder("")); }}
-          onAsk={() => { setMeeting(false); store.showAsk(); }} />
+          onClose={() => { closeMeeting(); store.markChanged(); void store.refreshStatus().then(() => store.loadFolder("")); }}
+          onAsk={() => { closeMeeting(); store.showAsk(); }} />
       )}
       <BrainToasts store={store} state={state}>
         <CaptureToastView controller={capture.controller} state={capture.state} />
