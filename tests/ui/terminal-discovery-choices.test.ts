@@ -147,6 +147,26 @@ describe("current owner-authorized terminal discovery", () => {
     expect(terminalSelectionReply("Use matrix:Build_DEV/t2 and run tests", page, "web")?.address).toBeUndefined();
   });
 
+  it("lets an explicit choice use a freshly discovered replacement without carrying over its recommendation", () => {
+    const recommendation = { address: "matrix:Build_DEV/t2", title: "Review", revision: "b".repeat(64) };
+    const replacement = { ...recommendation, revision: "c".repeat(64) };
+    const detail = inventoryDetail({ recommendation }, RECOMMEND);
+    appendInventory(detail, { ...studio, terminals: [replacement] });
+
+    const page = terminalDiscoveryChoices(detail, "web");
+    expect(terminalSelectionReply("Use matrix:Build_DEV/t2 and run tests", page, "web")?.choice?.revision).toBe(replacement.revision);
+    expect(terminalSelectionReply("Use the recommended terminal", page, "web")).toEqual({ selectionOnly: true });
+  });
+
+  it("keeps the recommendation when discovery confirms the same revision", () => {
+    const recommendation = { address: "matrix:Build_DEV/t2", title: "Review", revision: "b".repeat(64) };
+    const detail = inventoryDetail({ recommendation }, RECOMMEND);
+    appendInventory(detail, { ...studio, terminals: [recommendation] });
+
+    const page = terminalDiscoveryChoices(detail, "web");
+    expect(terminalSelectionReply("Use the recommended terminal", page, "web")?.choice).toEqual(recommendation);
+  });
+
   it("still checks withheld inventory between a full choice list and its recommendation", () => {
     const detail = inventoryDetail({ recommendation: { address: "matrix:Older/t1", title: "Older", revision: "b".repeat(64) } }, RECOMMEND);
     appendInventory(detail, {});
