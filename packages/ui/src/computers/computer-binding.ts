@@ -9,7 +9,7 @@ import { CHAT_EXPECTED_TARGET_HEADER, encodeChatExpectedTargetHeader, type ChatD
 export interface ComputerBinding {
   readonly computerId: string;
   readonly kind: "hosted" | "local-node";
-  /** Sent as `x-matrix-expected-target` on writes; the runtime refuses a mismatch with 409. */
+  /** Sent as `x-matrix-expected-target` on writes and opted-in reads. */
   readonly target: ChatDefaultsWriteTarget;
   readonly generation: number;
   readonly signal: AbortSignal;
@@ -18,6 +18,8 @@ export interface ComputerBinding {
 
 export interface ComputerRequestInit {
   method?: ComputerRequestMethod;
+  /** Include this binding's target on a read whose producer requires it. */
+  expectedTarget?: true;
   /** JSON-encoded by the binding. Callers cannot pass headers: authority comes from the host only. */
   body?: unknown;
   /** Per-call cancellation (view unmount), combined with the binding's own signal. */
@@ -93,7 +95,7 @@ function combinedSignal(signals: Array<AbortSignal | undefined>, timeoutMs: numb
   return controller.signal;
 }
 
-/** Builds `ComputerBinding.request` for a host transport: path check, JSON body, expected target on writes, signals. */
+/** Builds `ComputerBinding.request` with a checked path, JSON body, binding-owned target and cancellation. */
 export function createBindingRequest({ target, signal, transport }: {
   target: ChatDefaultsWriteTarget;
   signal: AbortSignal;
@@ -107,7 +109,7 @@ export function createBindingRequest({ target, signal, transport }: {
     if (signal.aborted || init.signal?.aborted) throw abortError();
     const timeoutMs = Math.min(Math.max(1, init.timeoutMs ?? COMPUTER_REQUEST_DEFAULT_TIMEOUT_MS), COMPUTER_REQUEST_MAX_TIMEOUT_MS);
     const headers: Record<string, string> = { accept: "application/json" };
-    if (WRITES.has(method)) headers[CHAT_EXPECTED_TARGET_HEADER] = targetHeader;
+    if (WRITES.has(method) || init.expectedTarget === true) headers[CHAT_EXPECTED_TARGET_HEADER] = targetHeader;
     let body: string | undefined;
     if (init.body !== undefined) {
       headers["content-type"] = "application/json";
