@@ -557,17 +557,28 @@ const HerdrGroupId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const HerdrGroupSchema = z.strictObject({ id: HerdrGroupId, name: Text(120).nullable() });
 export const HerdrImportAddressSchema = z.string().regex(/^t[0-9a-z]{1,10}$/);
 
+function herdrLocationNames(where: unknown) {
+  const parts = typeof where === "string" && where.length <= 1_024 ? where.split(" / ") : [];
+  // The display label has no escaping. Keep the IDs when it can't name the groups unambiguously.
+  const [spaceName, tabName] = parts.length <= 2 ? parts : [];
+  return { spaceName: clean(spaceName, 120), tabName: clean(tabName, 120) };
+}
+
+/** A complete legacy display label can name a tab without proving membership or identity. */
+export function herdrTerminalTabDisplayLabel(value: unknown): string | null {
+  const { spaceName, tabName } = herdrLocationNames(record(value)?.where);
+  return spaceName ? tabName : null;
+}
+
 /** Herdr publishes grouping IDs and a display label. OSC titles are independent. */
 export function herdrTerminalLocationFromLabels(value: unknown): Pick<HerdrImportTerminal, "space" | "tab"> {
   const labels = record(value);
   const spaceId = HerdrGroupId.safeParse(labels?.["herdr.space"]).data;
   const tabId = HerdrGroupId.safeParse(labels?.["herdr.tab"]).data;
-  const parts = typeof labels?.where === "string" && labels.where.length <= 1_024 ? labels.where.split(" / ") : [];
-  // The display label has no escaping. Keep the IDs when it can't name the groups unambiguously.
-  const [spaceName, tabName] = parts.length <= 2 ? parts : [];
+  const { spaceName, tabName } = herdrLocationNames(labels?.where);
   return {
-    space: spaceId ? { id: spaceId, name: clean(spaceName, 120) } : null,
-    tab: tabId ? { id: tabId, name: clean(tabName, 120) } : null,
+    space: spaceId ? { id: spaceId, name: spaceName } : null,
+    tab: tabId ? { id: tabId, name: tabName } : null,
   };
 }
 

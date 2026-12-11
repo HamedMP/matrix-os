@@ -145,8 +145,11 @@ export const LocalTerminalFactSchema = z.strictObject({
   title: z.string().max(256),
   /** The owner/core assigned name, independent of the program's legacy title. */
   terminalName: z.string().min(1).max(120).optional(),
+  terminalNameSource: z.literal("user").optional(),
   space: HerdrImportTerminalSchema.shape.space.unwrap().optional(),
   tab: HerdrImportTerminalSchema.shape.tab.unwrap().optional(),
+  /** Display-only tab text from a complete Herdr location label without a typed tab ID. */
+  herdrTabLabel: z.string().min(1).max(120).optional(),
   agentSessionTitle: z.string().min(1).max(120).optional(),
   currentAction: TerminalCurrentActionSchema.optional(),
   /** Latest observed foreground. Null clears any legacy agent or program fallback. */

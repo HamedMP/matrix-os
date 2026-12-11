@@ -43,6 +43,8 @@ it("only lists verified local Herdr cores for the main Studio window and keeps e
         { address: "t12", state: "live", created_ms: 128, labels: { "herdr.space": "sp_2", where: "Factory" } },
         { address: "t13", state: "live", created_ms: 129, name: "Prompt", title: "Home",
           labels: { "herdr.space": "sp_2", "herdr.tab": "tb_7", where: "Factory / ambiguous / label" } },
+        { address: "t14", state: "live", created_ms: 130, name: "Worker",
+          labels: { where: "Factory / Legacy worker" } },
         { address: "machine/../t7", state: "live", created_ms: 130, name: "Malformed address" },
       ];
       const visible = params.all === true ? terminals : terminals.filter(({ state }) => state === "live");
@@ -74,6 +76,7 @@ it("only lists verified local Herdr cores for the main Studio window and keeps e
         { address: "t11", createdAtMs: 127, name: "Shell", space: { id: "sp_2", name: "Factory" }, tab: { id: "tb_6", name: "Shell" } },
         { address: "t12", createdAtMs: 128, name: "t12", space: { id: "sp_2", name: "Factory" }, tab: null },
         { address: "t13", createdAtMs: 129, name: "Prompt", space: { id: "sp_2", name: null }, tab: { id: "tb_7", name: null } },
+        { address: "t14", createdAtMs: 130, name: "Worker", space: null, tab: null },
       ], omissions: [
         { address: "ci/t7", reason: "remote-source" },
         { address: "t8", reason: "not-live" },
@@ -82,6 +85,7 @@ it("only lists verified local Herdr cores for the main Studio window and keeps e
         { address: "t10", reason: "unlabelled" },
         { address: "t12", reason: "missing-membership" },
         { address: "t13", reason: "missing-name" },
+        { address: "t14", reason: "missing-membership" },
       ], unidentified: 1 },
     ] });
     expect(opened.sort()).toEqual([offline, personal]);

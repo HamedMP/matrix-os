@@ -3,7 +3,7 @@ import { createConnection } from "node:net";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { z } from "zod/v4";
 import { StudioNativeTerminalLaunchSchema } from "@matrix-os/contracts/studio";
-import { agentWireFactsFromHc, herdrTerminalLocationFromLabels } from "@matrix-os/contracts/terminal-agent-status";
+import { agentWireFactsFromHc, herdrTerminalLocationFromLabels, herdrTerminalTabDisplayLabel } from "@matrix-os/contracts/terminal-agent-status";
 import { LOCAL_TERMINAL_VERSION, MachineCoreIdSchema } from "../../shared/local-terminals";
 import {
   STUDIO_HERDR_DISCOVERY_INVOKE, STUDIO_HERDR_MAX_FINISHED, STUDIO_HERDR_MAX_SESSIONS, STUDIO_HERDR_MAX_TERMINALS,
@@ -115,7 +115,7 @@ function terminal(raw: unknown): { pane?: Terminal; omitted?: StudioHerdrAdoptio
   if (!created_ms) return { omitted: { address, reason: "missing-birth" } };
   const { space, tab } = herdrTerminalLocationFromLabels(labels);
   let omitted: StudioHerdrAdoptionOmission | undefined;
-  if (!space && !tab) omitted = { address, reason: "unlabelled" };
+  if (!space && !tab && !herdrTerminalTabDisplayLabel(labels)) omitted = { address, reason: "unlabelled" };
   else if (!space || !tab) omitted = { address, reason: "missing-membership" };
   else if (!space.name || !tab.name) omitted = { address, reason: "missing-name" };
   const { foreground } = agentWireFactsFromHc(raw, { observedAtMs: null });
