@@ -34,7 +34,7 @@ vi.mock("@desktop/renderer/src/features/terminal-window/use-local-terminals", ()
   localSessionName: (id: string) => `local:${id}`,
   useLocalTerminals: () => ({
     state: local.status === "ready"
-      ? { status: "ready", terminals: [], facts: [{ id: "t9", title: "zsh", status: "idle", statusAt: null, turn: 0, seenTurn: null, finished: false }] }
+      ? { status: "ready", terminals: [], facts: [{ id: "t9", title: "zsh", terminalName: "zsh", status: "idle", statusAt: null, turn: 0, seenTurn: null, finished: false }] }
       : { status: "unavailable" },
     creating: false,
     create: local.create,

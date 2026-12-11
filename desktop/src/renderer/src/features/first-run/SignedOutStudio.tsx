@@ -21,7 +21,7 @@ import { useFirstRun } from "./first-run-store";
 import type { useSignedOutTerminalTabs } from "./use-signed-out-terminal-tabs";
 import { useFirstTerminalLook } from "./use-first-terminal-look";
 import { FirstTerminalLookStep } from "./FirstTerminalLookStep";
-import { localStudioComputers, localStudioSidebarComputers } from "./local-studio-model";
+import { localStudioComputers, localStudioSidebarComputers, nativeTerminalDisplayName } from "./local-studio-model";
 import type { LocalMachine, LocalTerminalAgent, LocalTerminalFact } from "../../../../shared/local-terminals";
 
 const NO_FACTS: readonly LocalTerminalFact[] = [];
@@ -127,7 +127,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
   const tabs: TabView[] = openIds.filter((id) => byId.has(id)).map((id) => {
     const machine = id.includes("/") ? id.slice(0, id.indexOf("/")) : null;
     return {
-      id, title: byId.get(id)?.title || "Terminal", kind: "terminal", badge: byId.get(id)?.status === "working" ? "working" : "none",
+      id, title: nativeTerminalDisplayName(byId.get(id)), kind: "terminal", badge: byId.get(id)?.status === "working" ? "working" : "none",
       computer: { name: machine ?? computers[0]!.label, kind: machine ? "ssh" : "local", connection: "connected" },
     };
   });

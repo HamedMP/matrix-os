@@ -28,7 +28,7 @@ const sshUserTarget = `operator@${dns}`;
 const peer = { name: "Linux fixture", dnsName: dns, os: "linux", online: true, tailscaleSsh: true };
 const machine = { name: "linux-fixture", target: sshUserTarget, state: "connected", temporary: false } satisfies LocalMachine;
 const terminal = (id: string, title: string): LocalTerminalFact => ({
-  id, title, status: "idle", statusAt: null, turn: 0, seenTurn: null, finished: false,
+  id, title, terminalName: title, status: "idle", statusAt: null, turn: 0, seenTurn: null, finished: false,
 });
 const existingTerminal = terminal("t7", "Existing local terminal");
 const sshTerminal = terminal("t19", "SSH fixture login");
@@ -76,6 +76,13 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const studio = () => screen.findByTestId("signed-out-studio");
 const dialog = () => screen.findByRole("dialog", { name: "Add machine" });
 const status = (count: number) => screen.findByLabelText(new RegExp(`^Computers: ${count} computers? · Not signed in$`));
+
+function openLenses() {
+  const trigger = screen.getByRole("button", { name: "Group by and Then by" });
+  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" });
+  fireEvent.click(trigger);
+  return within(within(screen.getByRole("menu")).getByRole("group", { name: "Group by" }));
+}
 
 it("keeps the local terminal service idle until a Welcome choice needs it", async () => {
   savedFirstRun = DEFAULT_FIRST_RUN_STATE;
@@ -148,13 +155,14 @@ it("defaults to Workspace with no fabricated space or status subheaders for ungr
   await status(2);
   const updatedAt = new Date().toISOString();
   act(() => terminalListener?.({ terminals: [
-    { ...existingTerminal, title: "operator@local:~", program: "zsh", currentFolder: { cwd: "projects/tools", updatedAt } },
-    { ...terminal("linux-fixture/t7", "operator@remote:~"), program: "bash", status: "working", statusAt: Date.now(), turn: 1 },
+    { ...existingTerminal, title: "operator@local:~", terminalName: undefined, program: "zsh", currentFolder: { cwd: "projects/tools", updatedAt } },
+    { ...terminal("linux-fixture/t7", "operator@remote:~"), terminalName: undefined, program: "bash", status: "working", statusAt: Date.now(), turn: 1 },
   ] }));
 
-  const lenses = within(screen.getByRole("radiogroup", { name: "Group by" }));
-  expect(lenses.getByRole("radio", { name: "Workspace", exact: true })).toBeChecked();
-  expect(lenses.getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["Workspace", "Computer", "Status"]);
+  const lenses = openLenses();
+  expect(lenses.getByRole("menuitemradio", { name: "Workspace", exact: true })).toBeChecked();
+  expect(lenses.getAllByRole("menuitemradio").map((radio) => radio.textContent)).toEqual(["Workspace", "Computer", "Status"]);
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
   const sessions = within(screen.getByRole("tree", { name: "Sessions" }));
   expect(sessions.queryByText(/operator@|^Home$|^Workspace$|^Working$|^Idle$/)).not.toBeInTheDocument();
   const computer = sessions.getByRole("treeitem", { name: /^This computer/ });
@@ -167,6 +175,34 @@ it("defaults to Workspace with no fabricated space or status subheaders for ungr
   fireEvent.click(remoteShell);
   expect(await screen.findByText("Terminal session local:linux-fixture/t7")).toHaveAttribute("data-focused", "true");
   expect(ipc.invoke).not.toHaveBeenCalledWith("local-terminal:create", expect.anything());
+});
+
+it("uses verified native space, tab and name facts without merging a matching SSH tab", async () => {
+  machines = [machine];
+  render(<FirstRunGate />);
+  await status(2);
+  const nativeTab = { id: "build-tab", name: "Imported build tab" };
+  act(() => terminalListener?.({ terminals: [
+    { ...terminal("t7", "operator@local:~"), terminalName: "Owner build terminal", space: { id: "build-space", name: "Build workspace" }, tab: nativeTab,
+      agentSessionTitle: "Previous build", agent: "codex", foreground: { name: "bash" } },
+    { ...terminal("linux-fixture/t7", "operator@remote:~"), terminalName: undefined, tab: { ...nativeTab, name: null },
+      agentSessionTitle: "Remote build turn", foreground: { name: "node", agent: "claude" } },
+  ] }));
+
+  const sessions = within(screen.getByRole("tree", { name: "Sessions" }));
+  const space = sessions.getByRole("treeitem", { name: "Build workspace" });
+  if (space.getAttribute("aria-expanded") === "false") fireEvent.click(space);
+  const localRow = sessions.getByRole("treeitem", { name: /^Owner build terminal, bash/ });
+  expect(Number(localRow.getAttribute("aria-level"))).toBe(Number(space.getAttribute("aria-level")) + 1);
+  expect(within(localRow).queryByRole("img", { name: "Codex" })).not.toBeInTheDocument();
+  const sshComputer = sessions.getByRole("treeitem", { name: /^linux-fixture/ });
+  const remoteRow = sessions.getByRole("treeitem", { name: /^Remote build turn, node/ });
+  expect(Number(remoteRow.getAttribute("aria-level"))).toBe(Number(sshComputer.getAttribute("aria-level")) + 1);
+  expect(within(remoteRow).getByRole("img", { name: "Claude" })).toBeVisible();
+  expect(sessions.queryByText(/operator@|Previous build/)).not.toBeInTheDocument();
+  fireEvent.click(remoteRow);
+  expect(await screen.findByText("Terminal session local:linux-fixture/t7")).toHaveAttribute("data-focused", "true");
+  expect(screen.getByRole("tab", { name: /Remote build turn/ })).toHaveAttribute("aria-selected", "true");
 });
 
 it("groups local and SSH facts in the sidebar and reopens the exact prefixed child", async () => {
@@ -182,7 +218,7 @@ it("groups local and SSH facts in the sidebar and reopens the exact prefixed chi
     { ...terminal("linux-fixture/t9", "SSH shell"), parent: "t7", program: "bash" },
   ] }));
 
-  fireEvent.click(screen.getByRole("radio", { name: "Computer" }));
+  fireEvent.click(openLenses().getByRole("menuitemradio", { name: "Computer", exact: true }));
   expect(screen.getByRole("radio", { name: "Computer" })).toBeChecked();
   expect(screen.queryByRole("radio", { name: /Space|Project/ })).not.toBeInTheDocument();
   const sessions = within(screen.getByRole("tree", { name: "Sessions" }));
