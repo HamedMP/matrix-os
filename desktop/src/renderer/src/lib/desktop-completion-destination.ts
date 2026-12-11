@@ -24,9 +24,10 @@ export function useDesktopCompletionDestination() {
     return true;
   }, [isSameSession]);
   const { showDesktop, isCurrentOwner } = useStudioDesktopDestination(ownerSessionKey, enterDesktop);
+  const isOwnerCurrent = useCallback(() => isCurrentOwner() && isSameSession(), [isCurrentOwner, isSameSession]);
   const showBrainAsk = useCallback(() => {
-    if (!isCurrentOwner() || !isSameSession() || useDesktopStudioGate.getState().shell !== true) return false;
+    if (!isOwnerCurrent() || useDesktopStudioGate.getState().shell !== true) return false;
     return desktopRegistryFlagLookup().isFlagOn(BRAIN_STUDIO_FLAG) && openDesktopBrainAsk();
-  }, [isCurrentOwner, isSameSession]);
-  return { ownerSessionKey, showDesktop, showBrainAsk };
+  }, [isOwnerCurrent]);
+  return { ownerSessionKey, isOwnerCurrent, showDesktop, showBrainAsk };
 }

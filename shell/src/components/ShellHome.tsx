@@ -76,6 +76,13 @@ type ShellHomeProps = {
   nativeCollaborationActorId?: string | null;
 };
 
+type ShellHomeIdentity = {
+  userId: string | null | undefined;
+  sessionId: string | null | undefined;
+  ownerIdentity: string;
+  isOwnerSessionCurrent?: () => boolean;
+};
+
 const localAuthBypass = process.env.NEXT_PUBLIC_E2E_TEST_BYPASS === "1";
 
 export function ShellHome(props: ShellHomeProps = {}) {
@@ -119,7 +126,7 @@ function ClerkShellHome(props: ShellHomeProps) {
   const ownerIdentity = user?.primaryEmailAddress?.emailAddress ?? userId ?? "signed-in-user";
   return <HostedChatDefaultsSession userId={userId} sessionId={sessionId}>
     <WebComputerBindingProvider enabled={studioLifecycle || studioChat === true} gatewayUrl={gatewayUrl} ownerId={userId} session={session}>
-      <ShellHomeContent {...props} userId={userId} sessionId={sessionId} ownerIdentity={ownerIdentity} />
+      <ShellHomeContent {...props} userId={userId} sessionId={sessionId} ownerIdentity={ownerIdentity} isOwnerSessionCurrent={session.isCurrent} />
     </WebComputerBindingProvider>
   </HostedChatDefaultsSession>;
 }
@@ -130,12 +137,14 @@ function ShellHomeContent({
   userId,
   sessionId,
   ownerIdentity,
-}: ShellHomeProps & { userId: string | null | undefined; sessionId: string | null | undefined; ownerIdentity: string }) {
+  isOwnerSessionCurrent,
+}: ShellHomeProps & ShellHomeIdentity) {
   return (
     <ShellHomeBody
       userId={userId}
       sessionId={sessionId}
       ownerIdentity={ownerIdentity}
+      isOwnerSessionCurrent={isOwnerSessionCurrent}
       initialCollaborationView={initialCollaborationView}
       nativeCollaborationActorId={nativeCollaborationActorId}
     />
@@ -148,7 +157,8 @@ function ShellHomeBody({
   ownerIdentity,
   initialCollaborationView,
   nativeCollaborationActorId,
-}: ShellHomeProps & { userId: string | null | undefined; sessionId: string | null | undefined; ownerIdentity: string }) {
+  isOwnerSessionCurrent,
+}: ShellHomeProps & ShellHomeIdentity) {
   const isMobile = useMobileViewport();
   const [notificationPresence] = useState(createNotificationChatPresence);
   // Canonical Chat captures this transport on mount. Shared navigation rewrites
@@ -259,6 +269,7 @@ function ShellHomeBody({
                 chat={chat}
                 sessionId={sessionId}
                 cacheScope={cacheScope}
+                isOwnerSessionCurrent={isOwnerSessionCurrent}
               />
             )}
           </div>

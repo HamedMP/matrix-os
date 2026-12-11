@@ -139,17 +139,18 @@ describe("Web Studio", () => {
   it("shows Desktop for the current Her owner and refuses a previous session on Web", async () => {
     const { studioHost } = await import("@matrix-os/ui/studio");
     const scope = { userId: "user_web", runtimeScope: "runtime:main", storageKey: "scope-main" };
+    const isOwnerSessionCurrent = () => true;
     useWebStudioShell.setState({ active: true, lastNonStudioView: "canvas" });
     useDesktopMode.getState().setMode("canvas");
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const view = rtlRender(<WebViewHost sessionId="session-original" cacheScope={scope} />, {
+    const view = rtlRender(<WebViewHost sessionId="session-original" cacheScope={scope} isOwnerSessionCurrent={isOwnerSessionCurrent} />, {
       wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
     });
     expect(screen.getByTestId("web-studio")).toBeVisible();
     const oldDestination = studioHost.host.showDesktop;
 
     const nextScope = { ...scope, userId: "user_next", storageKey: "scope-next" };
-    view.rerender(<WebViewHost sessionId="session-current" cacheScope={nextScope} />);
+    view.rerender(<WebViewHost sessionId="session-current" cacheScope={nextScope} isOwnerSessionCurrent={isOwnerSessionCurrent} />);
     expect(oldDestination?.()).toBe(false);
     expect(screen.getByTestId("web-studio")).toBeVisible();
     const currentDestination = studioHost.host.showDesktop;

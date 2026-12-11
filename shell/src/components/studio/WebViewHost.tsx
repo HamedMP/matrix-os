@@ -18,27 +18,31 @@ import { openWebBrainAsk } from "../brain/open-web-brain-ask";
 
 const openStudio = () => useWebStudioShell.getState().setView("studio");
 
+type WebViewHostProps = ComponentProps<typeof Desktop> & { isOwnerSessionCurrent?: () => boolean };
+
 /**
  * Web Desktop / Web Canvas or Studio (R14). `Desktop.tsx` is not edited: when Studio is active this host
  * renders `WebStudio` instead. Flags off (or flipped off mid-session) → Desktop, prefs kept.
  */
-export function WebViewHost(props: ComponentProps<typeof Desktop>) {
+export function WebViewHost({ isOwnerSessionCurrent, ...props }: WebViewHostProps) {
   const gateway = getGatewayUrl();
-  const ownerSessionKey = props.sessionId && props.cacheScope?.userId
+  const ownerSessionKey = isOwnerSessionCurrent && props.sessionId && props.cacheScope?.userId
     ? JSON.stringify([props.cacheScope.userId, props.sessionId, gateway]) : null;
+  const isSameSession = useCallback(() => isOwnerSessionCurrent?.() === true && getGatewayUrl() === gateway, [isOwnerSessionCurrent, gateway]);
   const enterDesktop = useCallback(() => {
-    if (getGatewayUrl() !== gateway) return false;
+    if (!isSameSession()) return false;
     useWebStudioShell.getState().setView("desktop");
     return true;
-  }, [gateway]);
+  }, [isSameSession]);
   const { isCurrentOwner, showDesktop } = useStudioDesktopDestination(ownerSessionKey, enterDesktop);
+  const isOwnerCurrent = useCallback(() => isCurrentOwner() && isSameSession(), [isCurrentOwner, isSameSession]);
   const showBrainAsk = useCallback(() => {
-    if (!isCurrentOwner() || getGatewayUrl() !== gateway || !useWebStudioShell.getState().available) return false;
+    if (!isOwnerCurrent() || !useWebStudioShell.getState().available) return false;
     const flags = shellRegistryFlagLookup();
     return flags.isFlagOn("studio_v2_shell") && flags.isFlagOn(BRAIN_STUDIO_FLAG) && openWebBrainAsk();
-  }, [gateway, isCurrentOwner]);
+  }, [isOwnerCurrent]);
   return (
-    <HerCompletionOverlayHost ownerSessionKey={ownerSessionKey} showDesktop={showDesktop} showBrainAsk={showBrainAsk}>
+    <HerCompletionOverlayHost ownerSessionKey={ownerSessionKey} isOwnerCurrent={isOwnerCurrent} showDesktop={showDesktop} showBrainAsk={showBrainAsk}>
       <AgentChatProvider chat={props.chat}><WebViewHostBody {...props} /></AgentChatProvider>
     </HerCompletionOverlayHost>
   );
