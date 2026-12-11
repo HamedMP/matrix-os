@@ -20,6 +20,13 @@ Used in Matrix OS:
 - Agent-detection manifests (herdr distribution/agent-detection/*.toml), where
   vendored, converted to JSON with their rule ids and priorities unchanged.
 - Credit-based terminal stream flow control (herdr-core schema/README.md).
+- The six terminal program marks from Herdr App commit
+  68723d07aba8ce0413e67e716d6a81e73c5e4e39, defaults/icons:
+  Claude, Codex, Antigravity, OpenCode, Pi, and Shell. Matrix bundles the
+  original SVG bytes. Herdr App credits LobeHub (MIT) and the agents' own
+  marks for agent artwork, and Lucide / Feather (ISC / MIT) for glyphs.
+  The original notices are in
+  packages/ui/src/terminal/herdr-agent-mark-LICENSES.txt.
 
 Agent names and logos are trademarks of their owners; the Apache License does
 not grant rights to them.
