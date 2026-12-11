@@ -79,6 +79,39 @@ describe("Owner space membership", () => {
     expect(afterSnooze.rows.filter((row) => row.type === "session").map((row) => row.node?.nodeId)).toEqual(["worker"]);
   });
 
+  it("keeps both assigned workers visible when pruning a separate Space makes their coordinator settled", () => {
+    const computerId = "computer:main";
+    const updatedAt = new Date(now - 60_000).toISOString();
+    const managedRows = [
+      { nodeId: "coordinator", terminalId: ref("1"), title: "Coordinator", status: "done" as const,
+        lifecycle: { settledAt: new Date(now - 1_000).toISOString(), settleReason: "manual" as const } },
+      { nodeId: "idle-worker", terminalId: ref("2"), title: "Idle worker", status: "idle" as const, parentNodeId: "coordinator" },
+      { nodeId: "working-worker", terminalId: ref("4"), title: "Working worker", status: "working" as const, parentNodeId: "coordinator" },
+    ];
+    const managed: SidebarSources = {
+      now,
+      computers: [{ ...sources.computers[0]!, terminals: managedRows.map(({ terminalId: id, title, status }) => ({
+        id, incarnation, title, status, updatedAt, workspaceTab: { tabName: title },
+      })) }],
+      agents: managedRows.map((row) => ({ ...row, computerId, runtimeSlot: "primary", incarnation, updatedAt, live: true })),
+    };
+    const facts = sidebarStudioSpaceFacts(managed, scopeIds);
+    const memberships = facts.flatMap(({ item }) => item.kind === "agent" ? [{
+      item, present: true, spaceId: item.nodeId === "working-worker" ? linkedId : manualId,
+    }] : []);
+    const input = withSidebarOwnerSpaces(managed, ownerSpaces, facts, memberships);
+    const config = { ...DEFAULT_SIDEBAR_CONFIG, groupBy: "workspace" as const, thenBy: "none" as const };
+    const sidebar = buildSidebarModel(config, input);
+    const title = (rows: typeof sidebar.rows) => rows.flatMap((row) => row.type === "session" ? [row.session.title] : []);
+    expect.soft(title(sidebar.rows)).toEqual(["Working worker", "Idle worker"]);
+    for (const [id, expected] of [[manualId, "Idle worker"], [linkedId, "Working worker"]] as const) {
+      const group = sidebar.rows.findIndex((row) => row.type === "group" && row.scope?.id === `user:${id}`);
+      expect.soft(sidebar.rows[group + 1]).toMatchObject({ type: "session", session: { title: expected } });
+      expect.soft(title(buildSpacePageModel(config, input, `user:${id}`)!.rows)).toEqual([expected]);
+    }
+    expect(sidebar.settles).toHaveLength(0);
+  });
+
   it("uses exact launch and manually added identities across computers, with no stale or cwd assignment", () => {
     const laptopSource = sources.computers[1]!;
     const projectLaptop = (observed: string) => {

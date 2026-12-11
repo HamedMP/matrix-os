@@ -23,6 +23,24 @@ function itemFor(node: ForestItem, root: NodeItem, computers: ReadonlyMap<string
     updatedAt: node.updatedAt, computer: computers.get(node.computerId) ?? root.computer };
 }
 
+function withChildren(node: ForestItem, children: ForestItem[]): ForestItem {
+  return children.length === node.children.length && children.every((child, index) => child === node.children[index])
+    ? node : { ...node, children };
+}
+
+function splitAssignedBranches(children: ForestItem[], assigned: (node: ForestItem) => boolean) {
+  const separate: ForestItem[] = [];
+  function retain(node: ForestItem): ForestItem[] {
+    if (assigned(node)) {
+      separate.push(node);
+      return [];
+    }
+    return [withChildren(node, node.children.flatMap(retain))];
+  }
+  const remaining = children.flatMap(retain);
+  return { remaining, separate };
+}
+
 /** Partition before zones or lifecycle hide a parent with independently assigned children. */
 export function primarySpaceItems(sources: SidebarSources, items: readonly Item[], isVisible: (item: Item) => boolean): readonly Item[] {
   const ids = new Set(sources.ownerSpaces?.spaces.map(({ id }) => id));
@@ -32,19 +50,22 @@ export function primarySpaceItems(sources: SidebarSources, items: readonly Item[
     if (item.kind !== "node") return [item];
     const top = item;
     const detached: NodeItem[] = [];
-    function partition(node: ForestItem, inherited: string | undefined, parentVisible: boolean): ForestItem | null {
+    function partition(node: ForestItem, inherited: string | undefined): ForestItem | null {
       const assigned = forestSpaceIds(node).find((id) => ids.has(id));
       const ownerSpace = assigned ?? (inherited && !excludesSpace(node, inherited) ? inherited : undefined);
-      const root = node === top.node;
-      const separate = !root && (ownerSpace !== inherited || (!!assigned && !parentVisible));
-      const visible = (root || separate || parentVisible) && (node.children.length === 0 || isVisible(root ? top : itemFor(node, top, computers)));
-      const children = node.children.flatMap((child) => partition(child, ownerSpace, visible) ?? []);
-      const current = children.length === node.children.length && children.every((child, index) => child === node.children[index]) ? node : { ...node, children };
-      if (!separate) return current;
+      const children = node.children.flatMap((child) => partition(child, ownerSpace) ?? []);
+      let current = withChildren(node, children);
+      // Another Space's working child cannot keep this coordinator visible after that child moves.
+      if (children.length && !isVisible(itemFor(current, top, computers))) {
+        const { remaining, separate } = splitAssignedBranches(children, (child) => forestSpaceIds(child).some((id) => ids.has(id)));
+        current = withChildren(current, remaining);
+        detached.push(...separate.map((child) => itemFor(child, top, computers)));
+      }
+      if (node === top.node || ownerSpace === inherited) return current;
       detached.push(itemFor(current, top, computers));
       return null;
     }
-    const root = partition(item.node, undefined, true)!;
+    const root = partition(item.node, undefined)!;
     return [root === item.node ? item : itemFor(root, item, computers), ...detached];
   });
 }
@@ -59,9 +80,11 @@ export function scopedSpaceNodes(sources: SidebarSources, items: readonly Item[]
     function project(node: ForestItem, inherited: boolean): ForestItem[] {
       const own = forestSpaceIds(node).filter((id) => ids.has(id));
       const member = own.includes(scopeId) || (own.length === 0 && inherited && !excludesSpace(node, scopeId));
-      const here = member && isVisible(itemFor(node, top, computers));
-      const children = node.children.flatMap((child) => project(child, here));
-      return here ? [{ ...node, children }] : children;
+      const children = node.children.flatMap((child) => project(child, member));
+      if (!member) return children;
+      const current = withChildren(node, children);
+      if (isVisible(itemFor(current, top, computers))) return [current];
+      return splitAssignedBranches(children, (child) => forestSpaceIds(child).includes(scopeId)).separate;
     }
     return project(item.node, false).map((node) => itemFor(node, item, computers));
   });
