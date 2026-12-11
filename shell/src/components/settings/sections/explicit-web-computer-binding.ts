@@ -1,0 +1,84 @@
+import { createMatrixClient } from "@matrix-os/client";
+import { MatrixComputerRuntimeSlotSchema } from "@matrix-os/contracts";
+import { createBindingRequest, type ComputerBinding } from "@matrix-os/ui/computers";
+import type { SettingsSession } from "./chat-defaults-session";
+import { resolveHostedSettingsComputer } from "./hosted-settings-gateway";
+
+export type WebHostedComputerBindingFactory = (slot: string, signal: AbortSignal) => Promise<ComputerBinding | null>;
+
+/** Separate from the document binding, so a picker target never changes the default runtime. */
+export function createExplicitWebComputerScope(ownerId: string, session: SettingsSession, nextGeneration: () => number) {
+  let active: AbortController | undefined;
+  function stop() {
+    active?.abort();
+    active = undefined;
+  }
+  const bind: WebHostedComputerBindingFactory = async (slot, caller) => {
+    if (!active || caller.aborted || !MatrixComputerRuntimeSlotSchema.safeParse(slot).success) return null;
+    const retired = new AbortController();
+    const signal = AbortSignal.any([active.signal, caller, retired.signal]);
+    function connectionChanged() {
+      return new Error("Computer connection changed");
+    }
+    function assertCurrent(requestSignal: AbortSignal) {
+      if (!session.isCurrent() || !navigator.onLine) retired.abort();
+      if (requestSignal.aborted || signal.aborted) throw connectionChanged();
+    }
+    async function bearerFor(requestSignal: AbortSignal) {
+      assertCurrent(requestSignal);
+      const ownerBearer = await session.token();
+      assertCurrent(requestSignal);
+      return ownerBearer;
+    }
+
+    try {
+      const token = await bearerFor(signal);
+      const client = createMatrixClient({ platformUrl: "", auth: { kind: "bearer", token },
+        fetch: (input, init) => fetch(input, { ...init, redirect: "error", cache: "no-store", signal: init?.signal ?? signal }) });
+      const computer = await client.computers.get(slot, { signal }).finally(() => client.dispose());
+      assertCurrent(signal);
+      if (computer.kind === "preview" || computer.availability !== "available") return null;
+
+      const gatewayUrl = `${window.location.origin}/vm/${computer.handle}/~runtime/${computer.runtimeSlot}`;
+      const selected = await resolveHostedSettingsComputer(gatewayUrl, signal, token);
+      assertCurrent(signal);
+      if (!selected?.machineId || selected.gatewayUrl !== gatewayUrl) return null;
+      const target = { ownerId, machineId: selected.machineId, runtimeSlot: selected.runtimeSlot };
+      return {
+        kind: "hosted", computerId: `computer:${target.runtimeSlot}`, generation: nextGeneration(), target, signal,
+        request: createBindingRequest({ target, signal, transport: async (path, init) => {
+          const ownerBearer = await bearerFor(init.signal);
+          let latest: Awaited<ReturnType<typeof resolveHostedSettingsComputer>>;
+          try {
+            latest = await resolveHostedSettingsComputer(gatewayUrl, init.signal, ownerBearer);
+          } catch (error: unknown) {
+            if (!init.signal.aborted) {
+              retired.abort();
+              console.warn("[computer-binding] Runtime identity unavailable", error instanceof Error ? error.name : "UnknownError");
+            }
+            throw connectionChanged();
+          }
+          assertCurrent(init.signal);
+          if (latest?.gatewayUrl !== gatewayUrl || latest.machineId !== target.machineId) {
+            retired.abort();
+            throw connectionChanged();
+          }
+          const headers = new Headers(init.headers);
+          headers.set("Authorization", "Bearer " + ownerBearer);
+          // Explicit proxy responses may set the global route cookie. Omit cookies even on same-origin requests.
+          const response = await fetch(gatewayUrl + path, { ...init, headers,
+            credentials: "omit", redirect: "error", cache: "no-store", signal: init.signal });
+          assertCurrent(init.signal);
+          return response;
+        } }),
+      };
+    } catch (error: unknown) {
+      if (!signal.aborted) console.warn("[computer-binding] Explicit runtime unavailable", error instanceof Error ? error.name : "UnknownError");
+      return null;
+    }
+  };
+  return {
+    bind, stop,
+    start() { stop(); active = new AbortController(); },
+  };
+}

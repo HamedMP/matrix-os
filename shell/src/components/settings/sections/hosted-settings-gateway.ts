@@ -7,11 +7,14 @@ const SystemInfo = z.object({
 });
 
 /** Match cookie-routed Chat first, then address that exact computer when sending the managed session bearer. */
-export async function resolveHostedSettingsComputer(gatewayUrl: string, signal: AbortSignal) {
+export async function resolveHostedSettingsComputer(gatewayUrl: string, signal: AbortSignal, ownerBearer?: string) {
   const url = new URL(gatewayUrl);
   if (url.origin !== window.location.origin) throw new Error("Settings gateway unavailable");
   const response = await fetch(gatewayUrl + "/api/system/info", {
-    credentials: "same-origin", cache: "no-store", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+    ...(ownerBearer === undefined
+      ? { credentials: "same-origin" as const }
+      : { credentials: "omit" as const, headers: { Authorization: "Bearer " + ownerBearer } }),
+    cache: "no-store", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
   });
   if (!response.ok) throw new Error("Settings computer unavailable");
   const { handle, runtimeSlot, machineId } = SystemInfo.parse(await response.json()).runtime;

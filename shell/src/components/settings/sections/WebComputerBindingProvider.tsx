@@ -1,21 +1,45 @@
 "use client";
 
-import { useEffect, useMemo, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, type ReactNode } from "react";
 import { ComputerBindingContext, createBindingRequest, createComputerBindingStore } from "@matrix-os/ui/computers";
 import type { HostedWebTerminalBinding } from "@/lib/web-terminal-binding";
 import type { SettingsSession } from "./chat-defaults-session";
 import { resolveHostedSettingsComputer } from "./hosted-settings-gateway";
+import { createExplicitWebComputerScope, type WebHostedComputerBindingFactory } from "./explicit-web-computer-binding";
+
+export type { WebHostedComputerBindingFactory } from "./explicit-web-computer-binding";
 
 // The in-memory Settings snapshot cache outlives individual provider mounts.
 let generation = 0;
+const nextWebBindingGeneration = () => ++generation;
 
 class DispatchBlocked extends Error {}
+
+const WebHostedComputerBindingFactoryContext = createContext<WebHostedComputerBindingFactory | null>(null);
+
+/** Binds an owner-inventory runtime for the caller's lifetime, without selecting it in the document. */
+export function useWebHostedComputerBindingFactory() {
+  return useContext(WebHostedComputerBindingFactoryContext);
+}
 
 export function WebComputerBindingProvider({ gatewayUrl, ownerId, session, children, enabled = true }: {
   gatewayUrl: string; ownerId: string | null | undefined; session: SettingsSession; children: ReactNode; enabled?: boolean;
 }) {
   const store = useMemo(() => createComputerBindingStore(ownerId ? { status: "connecting", computerId: gatewayUrl }
     : { status: "unbound", computerId: gatewayUrl, reason: "signed_out" }), [ownerId, gatewayUrl, session]);
+  const explicitScope = useMemo(() => enabled && ownerId
+    ? createExplicitWebComputerScope(ownerId, session, nextWebBindingGeneration) : null, [ownerId, session, enabled]);
+  useLayoutEffect(() => {
+    if (!explicitScope) return;
+    explicitScope.start();
+    window.addEventListener("offline", explicitScope.stop);
+    window.addEventListener("online", explicitScope.start);
+    return () => {
+      explicitScope.stop();
+      window.removeEventListener("offline", explicitScope.stop);
+      window.removeEventListener("online", explicitScope.start);
+    };
+  }, [explicitScope]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -56,7 +80,7 @@ export function WebComputerBindingProvider({ gatewayUrl, ownerId, session, child
           return response;
         } });
         const binding: HostedWebTerminalBinding = { kind: "hosted", computerId: `computer:${selected.runtimeSlot}`,
-          generation: ++generation, target, request: requestFor(), signal: lifetime.signal,
+          generation: nextWebBindingGeneration(), target, request: requestFor(), signal: lifetime.signal,
           documentGatewayUrl: gatewayUrl, gatewayUrl: selected.gatewayUrl,
           async requestWhen(path, init, canDispatch) {
             try {
@@ -83,5 +107,7 @@ export function WebComputerBindingProvider({ gatewayUrl, ownerId, session, child
       window.removeEventListener("online", reconnect);
     };
   }, [store, ownerId, session, gatewayUrl, enabled]);
-  return <ComputerBindingContext.Provider value={enabled ? store : null}>{children}</ComputerBindingContext.Provider>;
+  return <ComputerBindingContext.Provider value={enabled ? store : null}>
+    <WebHostedComputerBindingFactoryContext.Provider value={explicitScope?.bind ?? null}>{children}</WebHostedComputerBindingFactoryContext.Provider>
+  </ComputerBindingContext.Provider>;
 }
