@@ -35,8 +35,12 @@ function write(value: StudioShellPrefsV1): void {
 }
 
 export const useStudioShell = create<StudioShellState>()((set, get) => {
-  let revision = 0;
+  type ViewPreference = Pick<StudioShellPrefsV1, "active" | "lastNonStudioView">;
+  let loading: Promise<void> | null = null;
+  let pendingView: Partial<ViewPreference> | null = null;
+  let pendingLayout: Partial<StudioLayoutPrefsV1> | null = null;
   const schedule = () => {
+    if (!get().hydrated) return;
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
@@ -49,33 +53,35 @@ export const useStudioShell = create<StudioShellState>()((set, get) => {
     lastNonStudioView: DEFAULT_STUDIO_SHELL_PREFS.lastNonStudioView,
     layout: DEFAULT_STUDIO_LAYOUT_PREFS,
 
-    load: async () => {
-      const started = revision;
-      // A view or layout chosen before the prefs loaded (sign-in from signed-out Studio opens Studio) is newer
-      // than the saved value: keep it and save it instead of reading the old one over it.
-      if (started > 0) {
-        set({ hydrated: true });
-        schedule();
-        return;
-      }
-      try {
-        const result = await invoke("state:get", { key: "studioShell" });
-        const parsed = StudioShellPrefsV1Schema.safeParse(result.value);
-        if (revision !== started) { set({ hydrated: true }); return; }
-        set(parsed.success
-          ? { hydrated: true, active: parsed.data.active, lastNonStudioView: parsed.data.lastNonStudioView, layout: parsed.data.layout ?? DEFAULT_STUDIO_LAYOUT_PREFS }
-          : { hydrated: true });
-      } catch (error: unknown) {
-        console.warn("[studio] prefs load failed:", error instanceof Error ? error.name : "UnknownError");
-        set({ hydrated: true });
-      }
+    load: () => {
+      if (get().hydrated) return Promise.resolve();
+      if (loading) return loading;
+      loading = (async () => {
+        let saved = DEFAULT_STUDIO_SHELL_PREFS;
+        try {
+          const result = await invoke("state:get", { key: "studioShell" });
+          const parsed = StudioShellPrefsV1Schema.safeParse(result.value);
+          if (parsed.success) saved = parsed.data;
+        } catch (error: unknown) {
+          console.warn("[studio] prefs load failed:", error instanceof Error ? error.name : "UnknownError");
+        }
+        // A view choice during hydration does not replace the saved layout, and a resize changes only its fields.
+        const view = pendingView;
+        const layout = pendingLayout;
+        pendingView = null;
+        pendingLayout = null;
+        set({ hydrated: true, active: saved.active, lastNonStudioView: saved.lastNonStudioView, ...view,
+          layout: { ...(saved.layout ?? DEFAULT_STUDIO_LAYOUT_PREFS), ...layout } });
+        if (view || layout) schedule();
+      })().finally(() => { loading = null; });
+      return loading;
     },
 
     setView: (requested) => {
       // Every launch passes the view gate: an unregistered or not-allowed id falls back to Studio.
       const { id: mode, refused } = resolveStudioViewLaunch(null, requested);
       if (refused) console.warn("[studio] view launch refused:", refused);
-      revision += 1;
+      if (!get().hydrated) pendingView = mode === "studio" ? { ...pendingView, active: true } : { active: false, lastNonStudioView: mode };
       if (mode === "studio") {
         if (!get().active) set({ active: true });
       } else {
@@ -86,7 +92,7 @@ export const useStudioShell = create<StudioShellState>()((set, get) => {
     },
 
     setLayout: (patch) => {
-      revision += 1;
+      if (!get().hydrated) pendingLayout = { ...pendingLayout, ...patch };
       set((state) => ({ layout: { ...state.layout, ...patch } }));
       schedule();
     },
