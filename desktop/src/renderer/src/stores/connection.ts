@@ -71,6 +71,10 @@ function invalidateConnectionRuntime(): void {
   clearPreloadedAppIcons();
 }
 
+let authRefreshRequest = 0;
+let lastAppliedAuthRefresh = 0;
+let authTransition = 0;
+
 const connectionState: StateCreator<ConnectionState> = (set, get) => ({
   status: "loading",
   handle: null,
@@ -95,18 +99,25 @@ const connectionState: StateCreator<ConnectionState> = (set, get) => ({
   },
 
   refresh: async () => {
+    const request = ++authRefreshRequest;
+    const transition = authTransition;
     let status: InvokeResponse<"auth:status">;
     try {
       status = await invoke("auth:status", {});
     } catch (error: unknown) {
       console.warn("[connection] failed to refresh auth status:", error instanceof Error ? error.message : String(error));
-      // Dropping to signed-out is an identity change too.
-      if (get().status !== "signed-out") invalidateConnectionRuntime();
-      set({ status: "signed-out", handle: null, userId: null, organizationId: null, organizationStatus: "none", displayName: null, imageUrl: null, email: null, api: null });
+      // Boot still fails closed. A transport failure provides no information about a known session.
+      if (transition === authTransition && get().status === "loading") {
+        invalidateConnectionRuntime();
+        set({ status: "signed-out", handle: null, userId: null, organizationId: null, organizationStatus: "none", displayName: null, imageUrl: null, email: null, api: null });
+      }
       return;
     }
 
     const previous = get();
+    if (transition !== authTransition || status.authGeneration < previous.authGeneration
+        || (status.authGeneration === previous.authGeneration && request < lastAppliedAuthRefresh)) return;
+    lastAppliedAuthRefresh = request;
     const identityChanged =
       previous.status !== (status.signedIn ? "signed-in" : "signed-out")
       || previous.handle !== (status.handle ?? null)
@@ -123,7 +134,12 @@ const connectionState: StateCreator<ConnectionState> = (set, get) => ({
           // A 401 means the session token expired/was revoked. Drop it in the
           // trusted core (which emits auth:changed → refresh → sign-in screen).
           onUnauthorized: () => {
-            void invoke("auth:session-expired", {});
+            const current = get();
+            if (transition !== authTransition || current.status !== "signed-in" || current.authGeneration !== status.authGeneration
+                || current.userId !== status.userId || current.runtimeSlot !== status.runtimeSlot) return;
+            void invoke("auth:session-expired", {}).catch((error: unknown) => {
+              console.warn("[connection] failed to confirm session expiry:", error instanceof Error ? error.name : "UnknownError");
+            });
           },
         })
       : null;
@@ -222,6 +238,7 @@ const connectionState: StateCreator<ConnectionState> = (set, get) => ({
       // trusted auth snapshot below may settle on a later turn; keeping the old
       // client observable in that gap lets a newly opened action issue a write
       // while the UI already identifies itself as the replacement computer.
+      authTransition += 1;
       set({ runtimeSlot: slot, api: null });
     } catch (err: unknown) {
       if (signal?.aborted) return;
@@ -241,6 +258,7 @@ const connectionState: StateCreator<ConnectionState> = (set, get) => ({
   signOut: async () => {
     await flushActiveNotesBeforeIdentityChange();
     await invoke("auth:sign-out", {});
+    authTransition += 1;
     // Signing out is a runtime identity boundary just like switching
     // computers. Advance the shared generation and synchronously remove every
     // previous-owner cache before publishing signed-out state, so an in-flight

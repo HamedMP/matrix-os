@@ -78,6 +78,76 @@ describe("auth refresh with computer identity observers", () => {
     }
   });
 
+  it("keeps an accepted session mounted when a later auth status IPC call rejects", async () => {
+    const invoke = vi.fn().mockResolvedValueOnce(coreSession).mockRejectedValueOnce(new Error("fixture transport interruption"));
+    window.operator = { invoke, on: vi.fn() };
+    showShell();
+    await act(() => useConnection.getState().refresh());
+    const generation = captureRuntimeGeneration();
+    const api = useConnection.getState().api;
+    await act(() => useConnection.getState().refresh());
+    expect(screen.getByText(fallbackName)).toBeTruthy();
+    expect(useConnection.getState()).toMatchObject({ status: "signed-in", userId: coreSession.userId, authGeneration: 7, api });
+    expect(captureRuntimeGeneration()).toBe(generation);
+  });
+
+  it("ignores an older signed-in snapshot that resolves after authoritative sign-out", async () => {
+    let finish!: (value: InvokeResponse<"auth:status">) => void;
+    const stopped = { signedIn: false, platformHost: coreSession.platformHost, runtimeSlot: "primary", authGeneration: 8 };
+    const invoke = vi.fn()
+      .mockResolvedValueOnce(coreSession)
+      .mockImplementationOnce(() => new Promise<InvokeResponse<"auth:status">>((resolve) => { finish = resolve; }))
+      .mockResolvedValueOnce(stopped);
+    window.operator = { invoke, on: vi.fn() };
+    showShell();
+    await act(() => useConnection.getState().refresh());
+    const stale = useConnection.getState().refresh();
+    await act(() => useConnection.getState().refresh());
+    expect(screen.getByText("signed-out")).toBeTruthy();
+    const generation = captureRuntimeGeneration();
+    await act(async () => { finish(coreSession); await stale; });
+    expect(screen.getByText("signed-out")).toBeTruthy();
+    expect(useConnection.getState()).toMatchObject({ status: "signed-out", userId: null, authGeneration: 8, api: null });
+    expect(captureRuntimeGeneration()).toBe(generation);
+  });
+
+  it("discards auth status already in flight when explicit sign-out completes", async () => {
+    let finish!: (value: InvokeResponse<"auth:status">) => void;
+    const invoke = vi.fn().mockResolvedValueOnce(coreSession)
+      .mockImplementationOnce(() => new Promise<InvokeResponse<"auth:status">>((resolve) => { finish = resolve; }))
+      .mockResolvedValueOnce({ ok: true });
+    window.operator = { invoke, on: vi.fn() };
+    showShell();
+    await act(() => useConnection.getState().refresh());
+    const stale = useConnection.getState().refresh();
+    await act(() => useConnection.getState().signOut());
+    await act(async () => { finish(coreSession); await stale; });
+    expect(screen.getByText("signed-out")).toBeTruthy();
+    expect(useConnection.getState()).toMatchObject({ status: "signed-out", userId: null, api: null });
+  });
+
+  it("reports denial for the current API but ignores a delayed denial from the previous runtime", async () => {
+    let finish!: (response: Response) => void;
+    const invoke = vi.fn().mockResolvedValueOnce(coreSession)
+      .mockResolvedValueOnce({ ...coreSession, runtimeSlot: "owned-7", authGeneration: 8 })
+      .mockResolvedValue({ ok: true });
+    window.operator = { invoke, on: vi.fn() };
+    const fetch = vi.fn()
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve; }))
+      .mockResolvedValueOnce(new Response(null, { status: 401 }));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      await useConnection.getState().refresh();
+      const stale = useConnection.getState().api!.get("/api/projects", { omitErrorBody: true }).catch((error: unknown) => error);
+      await useConnection.getState().refresh();
+      finish(new Response(null, { status: 401 }));
+      await stale;
+      expect(invoke).not.toHaveBeenCalledWith("auth:session-expired", {});
+      await expect(useConnection.getState().api!.get("/api/projects", { omitErrorBody: true })).rejects.toBeDefined();
+      expect(invoke).toHaveBeenCalledWith("auth:session-expired", {});
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("delivers an identity update to the shell after another identity observer throws", async () => {
     window.operator = { invoke: vi.fn(async () => coreSession), on: vi.fn() };
     const stopBroken = computerIdentityStore.subscribe(() => { throw new Error("fixture identity observer failure"); });
@@ -421,11 +491,11 @@ describe("connection event wiring", () => {
     expect(warn).toHaveBeenCalledWith("[connection] failed to refresh auth status:", "ipc unavailable");
   });
 
-  it("clears app catalog state when auth status lookup fails", async () => {
+  it("clears app catalog state when the core confirms sign-out", async () => {
     useConnection.setState({ status: "signed-in", handle: "old-owner" });
     seedDesktopApps([{ slug: "private-app", name: "Private app" }]);
     window.operator = {
-      invoke: vi.fn().mockRejectedValue(new Error("ipc unavailable")),
+      invoke: vi.fn().mockResolvedValue({ signedIn: false, runtimeSlot: "primary", platformHost: "https://platform.test", authGeneration: 1 }),
       on: vi.fn(),
     };
 
