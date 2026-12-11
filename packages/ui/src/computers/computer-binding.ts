@@ -52,7 +52,7 @@ const METHODS: ReadonlySet<string> = new Set(["GET", "POST", "PUT", "PATCH", "DE
 const WRITES: ReadonlySet<string> = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const SAFE_PATH = /^\/(?!\/)[\x21-\x7e]{0,2047}$/;
 
-function assertRelativePath(path: string): void {
+export function assertRelativeComputerPath(path: string): void {
   if (!SAFE_PATH.test(path)) throw new TypeError("Computer requests take a same-origin path");
   const pathname = path.split(/[?#]/, 1)[0]!;
   for (const segment of pathname.split("/")) {
@@ -101,7 +101,7 @@ export function createBindingRequest({ target, signal, transport }: {
 }): ComputerBinding["request"] {
   const targetHeader = encodeChatExpectedTargetHeader(target);
   return async (path, init = {}) => {
-    assertRelativePath(path);
+    assertRelativeComputerPath(path);
     const method = init.method ?? "GET";
     if (!METHODS.has(method)) throw new TypeError("Unsupported computer request method");
     if (signal.aborted || init.signal?.aborted) throw abortError();

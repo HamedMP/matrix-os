@@ -6,9 +6,10 @@ import type { DesktopHostedComputerBinding } from "../settings/DesktopComputerBi
 import WorkTab from "../work/WorkTab";
 import { WorkSurfaceRuntimeProvider } from "../work/WorkSurfaceRuntime";
 import type { StudioChatRef } from "./studio-chat-ref";
+import { BoundChatCatalogContext } from "./chat-provider-catalog";
 
 function hasChatApi(binding: ComputerBinding): binding is DesktopHostedComputerBinding {
-  return binding.kind === "hosted" && "chatApi" in binding && "authGeneration" in binding;
+  return binding.kind === "hosted" && "chatApi" in binding && "chatCatalog" in binding && "authGeneration" in binding;
 }
 
 export function StudioBoundChatTab({ chat, tabId, title, active, visible }: {
@@ -28,9 +29,11 @@ export function StudioBoundChatTab({ chat, tabId, title, active, visible }: {
     return <EmptyState icon={<MessageSquare aria-hidden />} headline="Chat unavailable" description="Connect to the computer that owns this conversation to reopen it." />;
   }
   return (
-    <WorkSurfaceRuntimeProvider key={binding.generation} active={visible} tabId={tabId} boundApi={binding.chatApi}>
-      <WorkTab tabId={tabId} route="chat" active={active} visible={visible} initialChatId={chat.chatId}
-        initialChatView="conversation" initialChatTitle={title} boundApi={binding.chatApi} />
-    </WorkSurfaceRuntimeProvider>
+    <BoundChatCatalogContext.Provider value={binding}>
+      <WorkSurfaceRuntimeProvider key={binding.generation} active={visible} tabId={tabId} boundApi={binding.chatApi}>
+        <WorkTab tabId={tabId} route="chat" active={active} visible={visible} initialChatId={chat.chatId}
+          initialChatView="conversation" initialChatTitle={title} boundApi={binding.chatApi} />
+      </WorkSurfaceRuntimeProvider>
+    </BoundChatCatalogContext.Provider>
   );
 }

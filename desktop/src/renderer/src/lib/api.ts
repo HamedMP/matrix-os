@@ -274,7 +274,13 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       getRuntimeSlot: () => runtimeSlot,
       session: sessionScope ? { ...sessionScope, runtimeSlot } : undefined,
     }),
-    forSession: (session, binding) => createApiClient({ ...options, computer, session, chatBinding: binding ?? chatBinding }),
+    forSession: (session, binding) => {
+      if (chatBinding && (
+        session.runtimeSlot !== sessionScope?.runtimeSlot || session.authGeneration !== sessionScope?.authGeneration ||
+        (binding !== undefined && binding !== chatBinding)
+      )) throw new TypeError("Chat binding requires its original desktop session");
+      return createApiClient({ ...options, computer, session, chatBinding: binding ?? chatBinding });
+    },
     get: (path, requestOptions) => request(path, { method: "GET", ...(requestOptions?.cache ? { cache: requestOptions.cache } : {}) }, requestOptions),
     getText: (path, boundedOptions) => requestText(path, { method: "GET", ...(boundedOptions?.headers ? { headers: boundedOptions.headers } : {}) }, boundedOptions),
     getBlob: (path, boundedOptions) => requestBlob(path, { method: "GET", ...(boundedOptions?.headers ? { headers: boundedOptions.headers } : {}) }, boundedOptions),
