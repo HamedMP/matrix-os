@@ -305,6 +305,24 @@ describe("PR size rule", () => {
     expect(result.stdout).not.toContain("[pr-size]");
   });
 
+  it("ignores a Cargo.lock the same way, at any depth", () => {
+    const result = scanChange({}, { ...manyFiles(50, 60), "crates/Cargo.lock": "lock\n".repeat(9000) }, {
+      args: ["--diff", "origin/main", "--pr"],
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).not.toContain("[pr-size]");
+  });
+
+  it("still counts a file that only looks like a lockfile", () => {
+    const result = scanChange({}, { "docs/NotCargo.lock": "x\n".repeat(3001) }, {
+      args: ["--diff", "origin/main", "--pr"],
+    });
+
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("this change touches 1 files with 3001 additions");
+  });
+
   it("counts a rename once and its unchanged lines not at all", () => {
     const result = scanChange(manyFiles(1, 4000), {}, {
       args: ["--diff", "origin/main", "--pr"],

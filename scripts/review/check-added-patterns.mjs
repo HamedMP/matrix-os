@@ -211,7 +211,8 @@ export function changedFileStats(range) {
 }
 
 export const PR_LIMITS = { files: 50, additions: 3000 };
-const PR_SIZE_IGNORED = /(?:^|\/)pnpm-lock\.yaml$/;
+// Generated lockfiles: pnpm for the workspace, Cargo for the Rust crates.
+const PR_SIZE_IGNORED = /(?:^|\/)(?:pnpm-lock\.yaml|Cargo\.lock)$/;
 
 function checkPrSize(stats, report) {
   const counted = stats.filter((s) => !PR_SIZE_IGNORED.test(s.path));
@@ -220,7 +221,7 @@ function checkPrSize(stats, report) {
   report.violation(
     "pr-size",
     `this change touches ${counted.length} files with ${additions} additions ` +
-      `(limit ${PR_LIMITS.files} files / ${PR_LIMITS.additions} additions, pnpm-lock.yaml excluded). ` +
+      `(limit ${PR_LIMITS.files} files / ${PR_LIMITS.additions} additions, lockfiles excluded). ` +
       "Split it into GitHub native stack layers with gh stack init / gh stack add (docs/dev/stacked-prs.md); " +
       "for a stack layer, check it with --diff <parent-branch>.",
   );

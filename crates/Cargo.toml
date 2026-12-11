@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = ["matrix-node"]
+
+# One static binary per target (spec 2798 §3.4, CI-D6).
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
