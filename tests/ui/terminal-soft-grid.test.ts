@@ -325,15 +325,41 @@ describe("shared terminal grid presentation", () => {
     });
     const wheel = new WheelEvent("wheel", { bubbles: true, cancelable: true,
       clientX: 40, clientY: 60, deltaX: 3, deltaY: -100, deltaMode: 1, shiftKey: true });
+    Object.defineProperties(wheel, { wheelDeltaX: { value: -7.2 }, wheelDeltaY: { value: 120 } });
     root.dispatchEvent(wheel);
     expect(received).toHaveLength(1);
-    expect(received[0]).toMatchObject({ clientX: 80, clientY: 120, deltaX: 3, deltaY: -100, deltaMode: 1, shiftKey: true });
+    expect(received[0]).toMatchObject({ clientX: 80, clientY: 120, deltaX: 3, deltaY: -100, deltaMode: 1,
+      shiftKey: true, wheelDeltaX: -7.2, wheelDeltaY: 120 });
     expect(wheel.defaultPrevented).toBe(consumed);
     presentation.dispose();
     received.length = 0;
     root.dispatchEvent(new WheelEvent("wheel", { clientX: 40, bubbles: true }));
     expect(received[0].clientX).toBe(40);
   });
+
+  it.each([ ["alternate", "none"], ["normal", "vt200"], ["alternate", "drag"] ])(
+    "gives the complete wheel once to xterm for the %s buffer with %s mouse tracking",
+    (type, mouseTrackingMode) => {
+      const { host, root, terminal, layout } = setup(0.5);
+      Object.assign(terminal, { modes: { mouseTrackingMode } });
+      Object.defineProperty(terminal, "buffer", { value: { active: { type, baseY: 0, viewportY: 0, cursorX: 0, cursorY: 0 } } });
+      layout(1_600, 300);
+      Object.defineProperty(host, "scrollHeight", { get: () => Number.parseFloat(root.parentElement!.style.height) });
+      host.scrollTop = host.scrollHeight - host.clientHeight;
+      expect(host.scrollTop).toBeGreaterThan(50);
+      const prior = host.scrollTop;
+      const delivered: WheelEvent[] = [];
+      root.addEventListener("wheel", (event) => { delivered.push(event); event.preventDefault(); });
+
+      const wheel = new WheelEvent("wheel", { deltaY: -50, clientX: 40, clientY: 50, bubbles: true, cancelable: true });
+      root.dispatchEvent(wheel);
+
+      expect(delivered).toHaveLength(1);
+      expect(delivered[0]).toMatchObject({ deltaY: -50, clientX: 80, clientY: 100 });
+      expect(host.scrollTop).toBe(prior);
+      expect(wheel.defaultPrevented).toBe(true);
+    },
+  );
 
   it("lets pixel wheel gestures reach both outer edges before scrolling the terminal", () => {
     const { host, root, layout } = setup();

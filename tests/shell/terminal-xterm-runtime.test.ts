@@ -30,6 +30,7 @@ describe("terminal xterm runtime", () => {
       scrollback: 10_000,
       scrollSensitivity: 1,
       fastScrollSensitivity: 5,
+      smoothScrollDuration: 125,
       scrollOnUserInput: true,
       rightClickSelectsWord: false,
     });

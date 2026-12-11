@@ -61,6 +61,10 @@ const { createdFitAddons, createdTerminals, resizeObserverCallbacks } = vi.hoist
   }>,
   resizeObserverCallbacks: [] as ResizeObserverCallback[],
 }));
+const webglFixture = vi.hoisted(() => ({
+  failLoad: false,
+  addons: [] as Array<{ dispose: ReturnType<typeof vi.fn>; onContextLoss: ReturnType<typeof vi.fn> }>,
+}));
 
 vi.mock("@xterm/xterm", () => ({
   Terminal: class FakeTerminal {
@@ -110,7 +114,11 @@ vi.mock("@xterm/xterm", () => ({
       createdTerminals.push(this);
     }
 
-    loadAddon(): void {}
+    loadAddon(addon: unknown): void {
+      if (webglFixture.failLoad && webglFixture.addons.some((candidate) => candidate === addon)) {
+        throw new Error("GPU activation failed");
+      }
+    }
     open(host: HTMLElement): void {
       const root = document.createElement("div");
       root.className = "xterm";
@@ -179,7 +187,11 @@ vi.mock("@xterm/addon-serialize", () => ({
 }));
 
 vi.mock("@xterm/addon-webgl", () => ({
-  WebglAddon: class FakeWebglAddon {},
+  WebglAddon: class FakeWebglAddon {
+    dispose = vi.fn();
+    onContextLoss = vi.fn(() => ({ dispose: vi.fn() }));
+    constructor() { webglFixture.addons.push(this); }
+  },
 }));
 
 vi.mock("@desktop/renderer/src/features/terminal/terminal-runtime", () => ({
@@ -200,6 +212,8 @@ describe("TerminalView session switching", () => {
     });
     createdFitAddons.length = 0;
     createdTerminals.length = 0;
+    webglFixture.addons.length = 0;
+    webglFixture.failLoad = false;
     resizeObserverCallbacks.length = 0;
     attachMock.mockReset();
     attachMock.mockImplementation((_sessionName: string, _events: ShellSocketEvents) => ({
@@ -305,6 +319,42 @@ describe("TerminalView session switching", () => {
     font: { family: "Fira Code", size: 15, lineHeight: 1.5, ligatures: false },
     cursor: { style: "underline" as const, blink: false }, scrollback: 20_000, optionAsMeta: true,
   };
+
+  it("starts with the shared Web wheel sensitivity and smoothing defaults", () => {
+    render(<TerminalView sessionName="local:alpha" active />);
+    expect(createdTerminals.at(-1)?.initialOptions).toMatchObject({
+      scrollSensitivity: 1, fastScrollSensitivity: 5, scrollOnUserInput: true, smoothScrollDuration: 125,
+    });
+  });
+
+  it("releases a failed WebGL activation and keeps the attached terminal on DOM", async () => {
+    webglFixture.failLoad = true;
+    render(<TerminalView sessionName="local:alpha" active />);
+
+    await waitFor(() => expect(webglFixture.addons).toHaveLength(1));
+    const addon = webglFixture.addons[0]!;
+    const terminal = createdTerminals[0]!;
+    expect(addon.dispose).toHaveBeenCalledOnce();
+    expect(terminal.element?.dataset).toMatchObject({ terminalRenderer: "dom", terminalRendererReason: "unavailable" });
+    expect(attachMock).toHaveBeenCalledTimes(1);
+    expect(createdTerminals).toEqual([terminal]);
+  });
+
+  it("falls back after WebGL context loss without replacing the attached terminal", async () => {
+    render(<TerminalView sessionName="local:alpha" active />);
+    await waitFor(() => expect(webglFixture.addons[0]?.onContextLoss).toHaveBeenCalledOnce());
+    const addon = webglFixture.addons[0]!;
+    const terminal = createdTerminals[0]!;
+    const element = terminal.element;
+    expect(element?.dataset.terminalRenderer).toBe("webgl");
+
+    act(() => addon.onContextLoss.mock.calls[0]![0]());
+    expect(addon.dispose).toHaveBeenCalledOnce();
+    expect(element?.dataset).toMatchObject({ terminalRenderer: "dom", terminalRendererReason: "context-lost" });
+    expect(attachMock).toHaveBeenCalledTimes(1);
+    expect(createdTerminals).toEqual([terminal]);
+    expect(terminal.element).toBe(element);
+  });
 
   it("repaints a Studio terminal with the app mode until an account look is available", () => {
     const light = BUILTIN_TERMINAL_THEMES.find((theme) => theme.id === "matrix-light")!;

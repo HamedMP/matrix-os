@@ -80,6 +80,7 @@ const createdWebglAddons = vi.hoisted(() => [] as Array<{
   dispose: ReturnType<typeof vi.fn>;
   onContextLoss: ReturnType<typeof vi.fn>;
 }>);
+const webglLoad = vi.hoisted(() => ({ fail: false }));
 
 const stubWs = vi.hoisted(() => ({
   readyState: 1,
@@ -189,7 +190,11 @@ vi.mock("@xterm/xterm", () => ({
       screen.style.height = `${this.rows * 20 * fontScale}px`;
     }
 
-    loadAddon = vi.fn();
+    loadAddon = vi.fn((addon: unknown) => {
+      if (webglLoad.fail && createdWebglAddons.some((candidate) => candidate === addon)) {
+        throw new Error("GPU activation failed");
+      }
+    });
     onWriteParsed = vi.fn(() => ({ dispose: vi.fn() }));
     focus = vi.fn();
     refresh = vi.fn();
@@ -513,6 +518,7 @@ describe("TerminalPane scrolling", () => {
     createdTerminals.length = 0;
     createdFitAddons.length = 0;
     createdWebglAddons.length = 0;
+    webglLoad.fail = false;
     restorePlan.current = {
       cached: null,
       reuseTerminal: false,
@@ -1468,6 +1474,32 @@ describe("TerminalPane scrolling", () => {
       webglAddon: null,
       ws: WebSocketMock.instances[0],
     }));
+  });
+
+  it("keeps the existing xterm and socket when a WebGL context cannot recover", async () => {
+    const { unmount } = render(<TerminalPane paneId="pane-lost-context" cwd="" theme={theme} isFocused={false} isClosing={false}
+      sessionId={TERMINAL_REF_KEY} onFocus={() => {}} />);
+
+    await waitFor(() => expect(createdWebglAddons[0]?.onContextLoss).toHaveBeenCalledOnce());
+    await waitFor(() => expect(WebSocketMock.instances).toHaveLength(1));
+    const addon = createdWebglAddons[0]!;
+    const terminal = createdTerminals[0]!;
+    const socket = WebSocketMock.instances[0]!;
+    const element = terminal.element;
+    webglLoad.fail = true;
+    act(() => addon.onContextLoss.mock.calls[0]![0]());
+
+    await waitFor(() => expect(createdWebglAddons).toHaveLength(2));
+    const replacement = createdWebglAddons[1]!;
+    expect(addon.dispose).toHaveBeenCalledOnce();
+    expect(replacement.dispose).toHaveBeenCalledOnce();
+    expect(element?.dataset).toMatchObject({ terminalRenderer: "dom", terminalRendererReason: "unavailable" });
+    expect(WebSocketMock.instances).toEqual([socket]);
+    expect(createdTerminals).toEqual([terminal]);
+    expect(terminal.element).toBe(element);
+    unmount();
+    expect(addon.dispose).toHaveBeenCalledOnce();
+    expect(replacement.dispose).toHaveBeenCalledOnce();
   });
 
   it("reattaches and refreshes a DOM cached terminal before re-enabling WebGL", async () => {
