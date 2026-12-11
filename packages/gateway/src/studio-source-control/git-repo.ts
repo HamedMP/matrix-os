@@ -5,21 +5,16 @@ import {
   STUDIO_SOURCE_CONTROL_MAX_FILES,
   STUDIO_SOURCE_CONTROL_MAX_LINE,
   type StudioSourceControlDiff,
-  type StudioSourceControlErrorCode,
   type StudioSourceControlFile,
   type StudioSourceControlPullRequest,
   type StudioSourceControlStatus,
 } from "@matrix-os/contracts/studio";
 import { githubOwnerEnvironment } from "../github-owner-environment.js";
+import { SourceControlError } from "./errors.js";
+import { readRawPreview, type RawPreviewOptions } from "./raw-preview.js";
 import { runBounded, type BoundedLimits } from "./run-bounded.js";
 
-/** A failure the client may show by code; details stay in the gateway log. */
-export class SourceControlError extends Error {
-  constructor(readonly code: StudioSourceControlErrorCode) {
-    super(code);
-    this.name = "SourceControlError";
-  }
-}
+export { SourceControlError } from "./errors.js";
 
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const LOCAL_TIMEOUT_MS = 15_000;
@@ -108,12 +103,10 @@ export function parseUnifiedDiff(path: string, text: string, maxLines = STUDIO_S
 
 interface LockState { tail: Promise<void>; depth: number }
 
-interface StudioSourceControlDiffOptions {
-  /** Automatic previews skip fsmonitor and textconv and use a literal file path. Other Git conversion rules still apply. */
+interface StudioSourceControlDiffOptions extends RawPreviewOptions {
+  /** Automatic previews compare bounded worktree bytes to the locally stored HEAD blob. */
   readOnlyPreview?: boolean;
 }
-
-type GitOptions = BoundedLimits & StudioSourceControlDiffOptions;
 
 export interface StudioSourceControl {
   status(projectDir: string): Promise<StudioSourceControlStatus>;
@@ -142,16 +135,15 @@ export function createStudioSourceControl(options: { homePath: string; gitComman
   const ghCommand = options.ghCommand ?? "gh";
   const locks = new Map<string, LockState>();
 
-  function git(cwd: string, args: readonly string[], options?: GitOptions): Promise<GitResult> {
-    const preview = options?.readOnlyPreview ? ["-c", "core.fsmonitor=false", "--literal-pathspecs"] : [];
-    return exec(gitCommand, ["-c", "core.quotepath=off", "-c", "color.ui=false", ...preview, ...args], cwd, options);
+  function git(cwd: string, args: readonly string[], options?: BoundedLimits): Promise<GitResult> {
+    return exec(gitCommand, ["-c", "core.quotepath=off", "-c", "color.ui=false", ...args], cwd, options);
   }
 
   function exec(command: string, args: readonly string[], cwd: string, limits: BoundedLimits = {}): Promise<GitResult> {
     return runBounded(command, args, cwd, env, { timeoutMs: limits.timeoutMs ?? LOCAL_TIMEOUT_MS, maxBytes: limits.maxBytes ?? SMALL_BYTES });
   }
 
-  async function must(cwd: string, args: readonly string[], options?: GitOptions): Promise<GitResult> {
+  async function must(cwd: string, args: readonly string[], options?: BoundedLimits): Promise<GitResult> {
     const result = await git(cwd, args, options);
     if (result.code !== 0) {
       console.warn("[studio-source-control] git failed", args[0], result.code);
@@ -161,12 +153,12 @@ export function createStudioSourceControl(options: { homePath: string; gitComman
   }
 
   /** The project folder must be the top of its own work tree (a folder inside the home repo is not). */
-  async function repoRoot(projectDir: string, options?: StudioSourceControlDiffOptions): Promise<string> {
+  async function repoRoot(projectDir: string): Promise<string> {
     const real = await realpath(projectDir).catch((error: unknown) => {
       console.warn("[studio-source-control] project folder unreadable", error instanceof Error ? error.name : typeof error);
       throw new SourceControlError("not_a_project");
     });
-    const top = await git(real, ["rev-parse", "--show-toplevel"], options);
+    const top = await git(real, ["rev-parse", "--show-toplevel"]);
     if (top.code !== 0) throw new SourceControlError("not_a_repository");
     const topReal = await realpath(top.stdout.trim()).catch((error: unknown) => {
       console.warn("[studio-source-control] work tree unreadable", error instanceof Error ? error.name : typeof error);
@@ -196,8 +188,8 @@ export function createStudioSourceControl(options: { homePath: string; gitComman
     }
   }
 
-  async function readStatus(root: string, options?: StudioSourceControlDiffOptions): Promise<ParsedStatus> {
-    const result = await must(root, ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"], { ...options, maxBytes: STATUS_BYTES });
+  async function readStatus(root: string): Promise<ParsedStatus> {
+    const result = await must(root, ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"], { maxBytes: STATUS_BYTES });
     return parsePorcelainV2(result.stdout);
   }
 
@@ -257,15 +249,15 @@ export function createStudioSourceControl(options: { homePath: string; gitComman
   }
 
   async function diff(projectDir: string, path: string, options?: StudioSourceControlDiffOptions): Promise<StudioSourceControlDiff> {
-    const root = await repoRoot(projectDir, options);
-    const parsed = await readStatus(root, options);
+    if (options?.readOnlyPreview) return readRawPreview(gitCommand, projectDir, path, options);
+    const root = await repoRoot(projectDir);
+    const parsed = await readStatus(root);
     const entry = parsed.entries.find((candidate) => candidate.path === path);
     if (!entry) throw new SourceControlError("invalid_request");
-    const diffFlags = ["--no-ext-diff", ...(options?.readOnlyPreview ? ["--no-textconv"] : [])];
     const args = entry.status === "U"
-      ? ["diff", "--no-index", ...diffFlags, "-U3", "--", "/dev/null", entry.path]
-      : ["diff", ...diffFlags, "--no-renames", "-U3", parsed.hasHead ? "HEAD" : EMPTY_TREE, "--", entry.path];
-    const result = await git(root, args, { ...options, maxBytes: DIFF_BYTES });
+      ? ["diff", "--no-index", "--no-ext-diff", "-U3", "--", "/dev/null", entry.path]
+      : ["diff", "--no-ext-diff", "--no-renames", "-U3", parsed.hasHead ? "HEAD" : EMPTY_TREE, "--", entry.path];
+    const result = await git(root, args, { maxBytes: DIFF_BYTES });
     // `--no-index` exits 1 when the files differ, which they always do here.
     if (result.code !== 0 && !(entry.status === "U" && result.code === 1)) {
       console.warn("[studio-source-control] diff failed", result.code);
