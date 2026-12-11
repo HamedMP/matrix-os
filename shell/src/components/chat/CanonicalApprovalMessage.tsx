@@ -101,6 +101,8 @@ export function CanonicalApprovalMessage({
       <SupervisedToolApprovalCard
         approval={tool}
         anchorId={`tool-approval-${approval.approvalId}`}
+        runId={approval.runId}
+        approvalId={approval.approvalId}
         submitting={submitting}
         permissionMode={permissionMode}
         onPermissionMode={onPermissionMode}

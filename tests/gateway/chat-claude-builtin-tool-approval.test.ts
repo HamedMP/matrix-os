@@ -130,6 +130,37 @@ describe("Claude Supervised built-in tool approval", () => {
     expect(responses).toEqual([{ behavior: "deny", message: "The owner declined this tool request." }]);
   });
 
+  it.each([
+    ["Edit", "file_path"],
+    ["MultiEdit", "file_path"],
+    ["NotebookEdit", "notebook_path"],
+  ])("reads the exact pending %s target for the owning Chat without changing the decision", async (tool, pathField) => {
+    const responses: unknown[] = [];
+    const filePath = "/home/matrix/home/worktrees/review/src/settings.ts";
+    const adapter = createClaudeChatProviderAdapter({
+      homePath: "/home/matrix/home", spawnFn: spawnTool(tool, { [pathField]: filePath }, responses),
+      customMcpApprovalClient: approvalClient(async () => true), resolveCredentialEnv: async () => ({}),
+    });
+    let target: string | undefined;
+    let wrongOwner: string | undefined;
+    let id: string | undefined;
+    for await (const event of adapter.start(input)) {
+      if (event.type !== "approval.requested") continue;
+      expect(event.title).toMatch(/^Update a file/);
+      id = event.approvalId;
+      const identity = { owner: input.owner, chatId: input.chatId, runId: input.runId, approvalId: id };
+      target = await adapter.readPendingApprovalFile?.(identity);
+      wrongOwner = await adapter.readPendingApprovalFile?.({ ...identity, owner: { type: "personal", ownerId: "user_other" } });
+      expect(responses).toEqual([]);
+      await adapter.submitApproval?.({ ...identity, decision: "decline", clientRequestId: "req_edit_decline", platformApprovalProof: "signed-decline" });
+    }
+    expect(target).toBe(filePath);
+    expect(wrongOwner).toBeUndefined();
+    expect(id).toBeDefined();
+    expect(await adapter.readPendingApprovalFile?.({ owner: input.owner, chatId: input.chatId, runId: input.runId, approvalId: id! })).toBeUndefined();
+    expect(responses).toEqual([{ behavior: "deny", message: "The owner declined this tool request." }]);
+  });
+
   it("asks the owner before a web search in Auto Accept Edits", async () => {
     const responses: unknown[] = [];
     const verify = vi.fn(async () => true);

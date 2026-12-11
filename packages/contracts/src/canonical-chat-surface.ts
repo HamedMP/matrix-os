@@ -30,6 +30,9 @@ export {
 } from "#canonical-chat";
 export { CanonicalChatExecutionRootRefSchema, canonicalExecutionRootProjectId } from "#canonical-chat-primitives";
 
+/** Maximum serialized JSON size of a pending approval preview on every host. */
+export const CANONICAL_CHAT_APPROVAL_DIFF_MAX_BYTES = 512 * 1_024;
+
 export const CanonicalChatProjectProjectionSchema = z.object({
   projectId: canonicalReferenceId(160),
   name: canonicalSafeLabel(160, 640),

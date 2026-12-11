@@ -144,6 +144,10 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
   registerWs5ChatRoutes({
     app, chatRepository, orchestrator: canonicalChatOrchestrator, getPrincipal: requireRequestPrincipal,
     recordMemoryUsage: canonicalChatRuntime?.recordMemoryUsage, providerCatalog: canonicalChatProviderCatalog,
+    ...(options.homePath && options.runtimeOwnerId && canonicalChatExecutionRoots && canonicalChatOrchestrator ? { approvalDiff: {
+      homePath: options.homePath, ownerId: options.runtimeOwnerId, roots: canonicalChatExecutionRoots,
+      readTarget: (owner, refs) => canonicalChatOrchestrator.readApprovalFileTarget(owner, refs),
+    } } : {}),
   });
   const homePath = options.homePath;
   app.route("/", createProjectSetupRoutes({

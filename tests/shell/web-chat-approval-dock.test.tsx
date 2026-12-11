@@ -17,6 +17,7 @@ vi.mock("../../shell/src/components/chat/web-projects", async (original) => ({
 }));
 const { WebChatTabSurface } = await import("../../shell/src/components/chat/WebChatTabSurface");
 const { WebTabSurface } = await import("../../shell/src/components/studio/WebTabSurfaces");
+const { createCanonicalShellChatClient } = await import("../../shell/src/lib/canonical-chat-client");
 
 function approvalMessage() {
   return { id: "msg_approval", role: "system" as const, content: "Run a command", timestamp: 2000, metadata: {
@@ -41,6 +42,39 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.localStorage.clear(); });
 
 describe("Web Studio Chat docked approval (Figma 4.2)", () => {
+  it("loads a file approval preview through the Chat's selected computer", async () => {
+    const fetchFn = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ path: "src/settings.ts", truncated: false, hunks: [
+      { header: "@@ -0,0 +1 @@", lines: [{ kind: "add", oldLine: null, newLine: 1, text: "studio setting" }] },
+    ] }));
+    const client = createCanonicalShellChatClient({ gatewayUrl: "https://computer.invalid", fetchFn });
+    const submitApproval = vi.fn(async () => true);
+    const chat = chatState(submitApproval);
+    const message = approvalMessage();
+    const pending = message.metadata.canonicalApproval;
+    chat.messages = [chat.messages[0]!, { ...message, metadata: { canonicalApproval: {
+      ...pending, title: "Update a file · “src/settings.ts”", description: "src/settings.ts",
+    } } }];
+    chat.readApprovalDiff = client.readApprovalDiff;
+    const { container, rerender } = render(<WebChatTabSurface chat={chat} active visible computerLabel="Work computer" />);
+
+    const diff = await screen.findByRole("group", { name: "Changes to src/settings.ts" });
+    expect(container.querySelector("[data-chat-approval-dock]")).toContainElement(diff);
+    expect(within(diff).getByText("studio setting")).toBeInTheDocument();
+    const [url, options] = fetchFn.mock.calls[0]!;
+    expect(new URL(String(url)).origin).toBe("https://computer.invalid");
+    expect(new URL(String(url)).pathname).toBe("/api/chats/chat_demo/runs/run_test/approvals/approval_cmd/diff");
+    expect(options).toMatchObject({ method: "GET", signal: expect.any(AbortSignal) });
+    expect(fetchFn).toHaveBeenCalledOnce();
+    const dock = container.querySelector<HTMLElement>("[data-chat-approval-dock]")!;
+    fireEvent.click(within(dock).getByRole("button", { name: "Deny" }));
+    await waitFor(() => expect(submitApproval).toHaveBeenCalledWith("run_test", "approval_cmd", "decline", undefined));
+    rerender(<WebChatTabSurface chat={chat} active={false} visible={false} computerLabel="Work computer" />);
+    expect(screen.queryByRole("group", { name: "Changes to src/settings.ts" })).toBeNull();
+    rerender(<WebChatTabSurface chat={{ ...chat, messages: [chat.messages[0]!, approvalMessage()] }} active visible computerLabel="Work computer" />);
+    expect(await screen.findByText("claude wants to run a command")).toBeInTheDocument();
+    expect(fetchFn).toHaveBeenCalledOnce();
+  });
+
   // Fault: the card stayed in the transcript, lost the run context, or the dock sat away from the composer.
   it("docks the waiting approval above the composer with the project and computer caption", async () => {
     const { container } = render(<WebChatTabSurface chat={chatState()} active visible computerLabel="Main computer" />);

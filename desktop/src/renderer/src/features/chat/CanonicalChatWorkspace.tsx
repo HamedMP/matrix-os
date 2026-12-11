@@ -1355,7 +1355,8 @@ function CanonicalChatWorkspaceContent({
               client={client.agents} directBotId={directBotId} detailsContainer={frameDetailsContainer ?? botDetailsContainer} headerContainer={botHeaderContainer}
               headerActions={chatSharingAction}
               onModelChanged={() => setBotEventRevision(value => value + 1)} onSetup={openChatProviderSettings} onRefreshCatalog={liveCatalog.refresh} catalog={providerCatalog} catalogLoading={providerCatalogLoading} refreshKey={botEventRevision}>
-            <DesktopChatApprovalScope projectId={controller.detail.record.projectId} driverKind={controller.detail.record.providerBinding?.driverKind}>
+            <DesktopChatApprovalScope projectId={controller.detail.record.projectId} driverKind={controller.detail.record.providerBinding?.driverKind}
+              chatId={controller.detail.record.chat.id} readApprovalDiff={live && !inspectorExclusive ? client.readApprovalDiff : undefined}>
             <ChatContextMenu chatId={controller.detail.record.chat.id}>
             <div className="contents">
             <DesktopForkProvenance api={api} chatId={controller.detail.record.chat.id} onOpenChat={selectChat} />

@@ -71,6 +71,8 @@ export function CanonicalChatRoute({
       if (!latestApi.current) throw new Error("ChatApiUnavailable");
       return latestApi.current;
     };
+    const requestSession = { authGeneration, runtimeSlot };
+    const sessionApi = api?.forSession?.(requestSession);
     return createCanonicalChatClient({
       get<T>(path: string, options?: JsonRequestOptions) {
         return options ? currentApi().get<T>(path, options) : currentApi().get<T>(path);
@@ -84,8 +86,9 @@ export function CanonicalChatRoute({
       delete<T>(path: string, body?: unknown, options?: JsonRequestOptions) {
         return options ? currentApi().delete<T>(path, body, options) : currentApi().delete<T>(path, body);
       },
-    }, { followUpSuggestions: true });
-  }, [clientIdentity]);
+      ...(sessionApi ? { forSession: () => sessionApi } : {}),
+    }, { sideChatSession: requestSession, followUpSuggestions: true });
+  }, [api, authGeneration, clientIdentity, runtimeSlot]);
   const client = scopedClient ?? localClient;
   const canonicalProjectId = useBoard((state) => {
     if (projectId === null) return null;

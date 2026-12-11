@@ -1,4 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import type { ReadChatApprovalDiff } from "@matrix-os/client";
 import { isMacPlatform } from "../studio/primitives/primitive-model.js";
 
 /**
@@ -91,14 +92,16 @@ interface DockContextValue {
   context?: string;
   /** The Chat's agent for the Studio title ("claude wants to run a command"); the cards say "Matrix" without it. */
   agent?: string;
+  chatId?: string;
+  readApprovalDiff?: ReadChatApprovalDiff;
 }
 
 const DockContext = createContext<DockContextValue | null>(null);
 
 /** Docking and the ⌘↵ shortcut are Studio-only: with `studio` off the cards keep the classic inline layout. */
-export function ChatApprovalDockProvider({ studio, context, agent, children }: { studio: boolean; context?: string; agent?: string; children: ReactNode }) {
+export function ChatApprovalDockProvider({ studio, children, ...context }: Omit<DockContextValue, "store"> & { studio: boolean; children: ReactNode }) {
   const [store] = useState(createChatApprovalDockStore);
-  return <DockContext.Provider value={studio ? { store, context, agent } : null}>{children}</DockContext.Provider>;
+  return <DockContext.Provider value={studio ? { store, ...context } : null}>{children}</DockContext.Provider>;
 }
 
 export function useChatApprovalDock(): DockContextValue | null {
@@ -153,7 +156,7 @@ export function ChatApprovalDock() {
     return () => ownerDocument.removeEventListener("keydown", onKeyDown, true);
   }, [store, element]);
   if (!dock) return null;
-  return <div ref={setElement} className="st-approval-dock" data-chat-approval-dock="" />;
+  return <div ref={setElement} className="st-approval-dock ph-no-capture" data-chat-approval-dock="" />;
 }
 
 /** Where the reader was, so a card swapping for its marker above the viewport does not move the transcript. */

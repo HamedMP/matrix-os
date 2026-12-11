@@ -90,6 +90,7 @@ const BY_NAME: Record<string, ToolCopy> = {
   Shell: COMMAND,
   Read: READ_FILE,
   Edit: UPDATE_FILE,
+  MultiEdit: UPDATE_FILE,
   Write: UPDATE_FILE,
   NotebookEdit: UPDATE_FILE,
   Grep: SEARCH_FILES,

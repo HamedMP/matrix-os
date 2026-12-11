@@ -1,3 +1,4 @@
+import { readChatApprovalDiff } from "@matrix-os/client";
 import { CanonicalDeleteArchivedChatRequestSchema } from "@matrix-os/contracts";
 import { randomUUID } from "@matrix-os/ui/random-uuid";
 import { isRoutineOriginPath, createBrowserPermissionClient, recoverCanonicalChatAdmission, type CanonicalChatClientAdmission, type BrowserPermissionClient } from "@matrix-os/ui";
@@ -67,6 +68,7 @@ const CanonicalShellChatDeletionSchema = z.object({
 export type CanonicalShellChatDeletion = z.infer<typeof CanonicalShellChatDeletionSchema>;
 
 export interface CanonicalShellChatClient {
+  readApprovalDiff?: import("@matrix-os/client").ReadChatApprovalDiff;
   agents?: ChatAgentClient;
   browserPermissions?: BrowserPermissionClient;
   navigation?():Promise<CanonicalChatNavigationResponse>;
@@ -246,6 +248,7 @@ export function createCanonicalShellChatClient(options: {
   };
   const createId = options.createId ?? (() => randomUUID().replaceAll("-", ""));
   const client: CanonicalShellChatClient = {
+    readApprovalDiff: (ref, signal) => readChatApprovalDiff((path, active) => request(path, { method: "GET" }, { signal: active }), ref, signal),
     browserPermissions: createBrowserPermissionClient((path, method, body) => request(path, { method, ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) })),
     agents: createChatAgentClient((path, method, body, requestOptions) => {
       const accept = botRoutineOriginReadAccept(path, method) ?? botSlackReviewPolicyAgentAccept(path, method);

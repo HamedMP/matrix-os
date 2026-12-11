@@ -4,6 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CanonicalChatDetailResponse } from "@matrix-os/contracts";
+import type { ReadChatApprovalDiff } from "@matrix-os/client";
 import { createCanonicalChatFixture } from "../contracts/fixtures/canonical-chat";
 
 // Figma 4.2 Studio/Approval in the Electron Studio Chat: the waiting approval docks above the real composer with the
@@ -16,23 +17,32 @@ const { DesktopChatApprovalScope } = await import("../../desktop/src/renderer/sr
 const { ConversationTranscript } = await import("../../desktop/src/renderer/src/components/conversation/transcript");
 const { SharedChatComposer } = await import("../../desktop/src/renderer/src/features/chat/SharedChatComposer");
 const { canonicalChatPresentation } = await import("../../desktop/src/renderer/src/features/chat/canonical-chat-presentation");
+const { createCanonicalChatClient } = await import("../../desktop/src/renderer/src/lib/canonical-chat-client");
 const { useBoard } = await import("../../desktop/src/renderer/src/stores/board");
 const { useConnection } = await import("../../desktop/src/renderer/src/stores/connection");
 const { useRuntimeComputers } = await import("../../desktop/src/renderer/src/stores/runtime-computers");
 
-function detail(): CanonicalChatDetailResponse {
+function detail(file = false): CanonicalChatDetailResponse {
   const { snapshot } = createCanonicalChatFixture("approval_required");
   const run = snapshot.runs[0]!;
   return { ...snapshot, activities: [{ id: "evt_request", chatId: run.chatId, runId: run.id, occurredAt: run.updatedAt,
-    type: "approval.requested", approvalId: "approval_cmd", title: "Run a command · “bun run test”", safeDescription: "bun run test",
+    type: "approval.requested", approvalId: "approval_cmd", title: file ? "Update a file · “src/settings.ts”" : "Run a command · “bun run test”",
+    safeDescription: file ? "src/settings.ts" : "bun run test",
     actionDigest: "a".repeat(64), risk: "high", allowedDecisions: ["approve", "approve_for_session", "decline", "cancel"] }] } as CanonicalChatDetailResponse;
 }
 
-function Chat({ performAction, onSubmit }: { performAction: (...args: unknown[]) => Promise<void>; onSubmit: () => void }) {
+function Chat({ performAction, onSubmit, readApprovalDiff, fileApproval = Boolean(readApprovalDiff) }: {
+  performAction: (...args: unknown[]) => Promise<void>;
+  onSubmit: () => void;
+  readApprovalDiff?: ReadChatApprovalDiff;
+  fileApproval?: boolean;
+}) {
   const [value, setValue] = useState("Ship it");
+  const snapshot = detail(fileApproval);
   return (
-    <DesktopChatApprovalScope projectId="proj_demo" driverKind="codex">
-      <ConversationTranscript turns={canonicalChatPresentation(detail())} callbacks={{ copyText: vi.fn(), performAction }} />
+    <DesktopChatApprovalScope projectId="proj_demo" driverKind={fileApproval ? "claude_code" : "codex"}
+      chatId={snapshot.runs[0]!.chatId} readApprovalDiff={readApprovalDiff}>
+      <ConversationTranscript turns={canonicalChatPresentation(snapshot)} callbacks={{ copyText: vi.fn(), performAction }} />
       <div data-testid="composer-area">
         <ChatApprovalDock />
         <SharedChatComposer value={value} onChange={setValue} onSubmit={onSubmit} busy={false}
@@ -55,6 +65,32 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("Electron Studio Chat docked approval (Figma 4.2)", () => {
+  it("reads the activity's exact Run and approval over the Electron Chat transport", async () => {
+    const get = vi.fn().mockResolvedValue({ path: "src/settings.ts", truncated: false, hunks: [
+      { header: "@@ -0,0 +1 @@", lines: [{ kind: "add", oldLine: null, newLine: 1, text: "desktop setting" }] },
+    ] });
+    const transport = { get, post: vi.fn(), patch: vi.fn(), delete: vi.fn() };
+    const client = createCanonicalChatClient({ ...transport, forSession: vi.fn().mockReturnValue(transport) },
+      { sideChatSession: { authGeneration: 1, runtimeSlot: "primary" } });
+    const performAction = vi.fn(async () => undefined);
+    const onSubmit = vi.fn();
+    const { container, rerender } = render(<Chat performAction={performAction} onSubmit={onSubmit} readApprovalDiff={client.readApprovalDiff} />);
+
+    const diff = await screen.findByRole("group", { name: "Changes to src/settings.ts" });
+    expect(dockOf(container)).toContainElement(diff);
+    expect(within(diff).getByText("desktop setting")).toBeInTheDocument();
+    const run = detail(true).runs[0]!;
+    expect(get).toHaveBeenCalledWith(`/api/chats/${run.chatId}/runs/${run.id}/approvals/approval_cmd/diff`, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(get).toHaveBeenCalledOnce();
+    fireEvent.click(within(dockOf(container)!).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(performAction).toHaveBeenCalledWith(expect.objectContaining({ requestId: "approval_cmd", decision: "approve" }), undefined));
+    expect(onSubmit).not.toHaveBeenCalled();
+    rerender(<Chat performAction={performAction} onSubmit={onSubmit} readApprovalDiff={client.readApprovalDiff} fileApproval={false} />);
+    expect(await screen.findByText("codex wants to run a command")).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Changes to src/settings.ts" })).toBeNull();
+    expect(get).toHaveBeenCalledOnce();
+  });
+
   // Fault: the card stayed inline, lost the run context, or offered no session grant the request allows.
   it("docks the waiting approval above the composer with the caption and Approve for this chat", async () => {
     const performAction = vi.fn(async () => undefined);

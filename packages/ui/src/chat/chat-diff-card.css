@@ -27,6 +27,7 @@
 }
 .st-diff-open svg { width: 14px; height: 14px; }
 .st-diff-body { display: flex; flex-direction: column; padding: 6px 0; overflow-x: auto; }
+.st-approval-file-preview .st-diff-body { max-height: min(36vh, 18rem); overflow-y: auto; }
 .st-diff-hunk[data-gap="true"] { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--studio-border-default, var(--border-default)); }
 .st-diff-line {
   display: flex; align-items: center; height: 20px; padding-right: 12px; min-width: 0;

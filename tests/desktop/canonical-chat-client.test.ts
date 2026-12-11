@@ -39,6 +39,33 @@ function api(overrides: Partial<ApiClient> = {}): ApiClient {
 }
 
 describe("canonical Chat client", () => {
+  it.each(["account", "runtime"] as const)("keeps approval previews on their original session when switching %s", async change => {
+    const original = { authGeneration: 3, runtimeSlot: "computer-a" };
+    let current = { ...original };
+    let listener!: (details: { url: string; requestHeaders: Record<string, string> }, callback: (decision: { requestHeaders: Record<string, string>; cancel?: boolean }) => void) => void;
+    installHeaderInjection({ webRequest: { onBeforeSendHeaders: value => { listener = value; }, onHeadersReceived: () => {} } },
+      () => `fixture-owner-${current.authGeneration}`, () => "https://matrix.test", "null", () => current);
+    const diff = { path: "settings.ts", truncated: false, hunks: [] };
+    const delivered = vi.fn();
+    const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
+      let decision!: { requestHeaders: Record<string, string>; cancel?: boolean };
+      listener({ url, requestHeaders: Object.fromEntries(new Headers(init?.headers)) }, result => { decision = result; });
+      if (decision.cancel) throw new DOMException("Canceled", "AbortError");
+      delivered(url, decision.requestHeaders);
+      return Response.json(diff);
+    });
+    const transport = createApiClient({ baseUrl: "https://matrix.test", getRuntimeSlot: () => current.runtimeSlot, fetchFn });
+    const client = createCanonicalChatClient(transport, { sideChatSession: original });
+    const refs = { chatId: "chat_private", runId: "run_preview", approvalId: "approval_edit" };
+    const signal = new AbortController().signal;
+    await expect(client.readApprovalDiff!(refs, signal)).resolves.toEqual(diff);
+    current = change === "account" ? { ...current, authGeneration: 4 } : { ...current, runtimeSlot: "computer-b" };
+
+    await expect(client.readApprovalDiff!(refs, signal)).rejects.toBeInstanceOf(Error);
+    expect(delivered).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("runtime=computer-a"),
+      expect.objectContaining({ Authorization: "Bearer fixture-owner-3" }));
+  });
+
   it.each(["same", "account", "runtime"])("keeps a Side chat follow-up on its original session while %s changes during creation", async change => {
     const original = { authGeneration: 3, runtimeSlot: "computer-a" };
     let current = { ...original };

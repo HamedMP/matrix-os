@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { ReadChatApprovalDiff } from "@matrix-os/client";
 import { supervisedToolApprovalContext, supervisedToolHarnessName, type CanonicalProviderDriverKind } from "@matrix-os/contracts";
 import { ChatApprovalDockProvider } from "@matrix-os/ui";
 import { useBoard } from "../../stores/board";
@@ -11,8 +12,10 @@ import { useDesktopStudioV2Chat } from "./use-desktop-studio-v2-chat";
  * and a "<harness> wants to …" title from the harness the Chat is bound to.
  * Wrap the transcript and the composer area; the classic Chat keeps its inline cards.
  */
-export function DesktopChatApprovalScope({ projectId, driverKind, children }: {
+export function DesktopChatApprovalScope({ projectId, driverKind, chatId, readApprovalDiff, children }: {
   projectId?: string | null;
+  chatId?: string;
+  readApprovalDiff?: ReadChatApprovalDiff;
   /** The Chat's bound harness (its provider binding); unknown says "Matrix". */
   driverKind?: CanonicalProviderDriverKind;
   children: ReactNode;
@@ -25,7 +28,7 @@ export function DesktopChatApprovalScope({ projectId, driverKind, children }: {
   const computerLabel = useConnectedComputerLabel(studio);
   return (
     <ChatApprovalDockProvider studio={studio} context={studio ? supervisedToolApprovalContext(projectName, computerLabel) : undefined}
-      agent={studio ? supervisedToolHarnessName(driverKind) : undefined}>
+      agent={studio ? supervisedToolHarnessName(driverKind) : undefined} chatId={chatId} readApprovalDiff={readApprovalDiff}>
       {children}
     </ChatApprovalDockProvider>
   );

@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { SupervisedToolApprovalBar, SupervisedToolApprovalCard } from "../../packages/ui/src/chat/SupervisedToolApprovalCard";
 import { ChatApprovalDock, ChatApprovalDockProvider, isApproveShortcut } from "../../packages/ui/src/chat/chat-approval-dock";
+import type { ReadChatApprovalDiff } from "@matrix-os/client";
 import type { SupervisedToolApproval } from "../../packages/contracts/src/supervised-tool-approval";
 
 // Figma 4.2 Studio/Approval `3064:23226`: the oldest waiting approval docks above the composer, ⌘↵ approves it.
@@ -13,20 +14,22 @@ const waiting: Extract<SupervisedToolApproval, { kind: "waiting" }> = {
   bar: "Run a command", ask: "run a command", subject: "bun run test -- terminal/reconnect", allowOnce: true, allowForChat: false, decline: true,
 };
 
-type Item = { id: string; approval: SupervisedToolApproval; submitting?: boolean };
+type Item = { id: string; runId?: string; approval: SupervisedToolApproval; submitting?: boolean };
 
-function Chat({ items, onDecision, studio = true, composerKey = vi.fn() }: {
+function Chat({ items, onDecision, studio = true, composerKey = vi.fn(), chatId = "chat_a", readApprovalDiff }: {
   items: Item[];
   onDecision: (id: string, decision: string) => void;
   studio?: boolean;
   composerKey?: (event: React.KeyboardEvent) => void;
+  chatId?: string;
+  readApprovalDiff?: ReadChatApprovalDiff;
 }) {
   return (
-    <ChatApprovalDockProvider studio={studio} context="in matrix-os · Main computer" agent="claude">
+    <ChatApprovalDockProvider studio={studio} chatId={chatId} readApprovalDiff={readApprovalDiff} context="in matrix-os · Main computer" agent="claude">
       <div data-testid="transcript" style={{ overflowY: "auto" }}>
         {items.map((item) => (
           <SupervisedToolApprovalCard key={item.id} approval={item.approval} anchorId={`tool-approval-${item.id}`}
-            submitting={item.submitting} onDecision={(decision) => onDecision(item.id, decision)} />
+            runId={item.runId} approvalId={item.id} submitting={item.submitting} onDecision={(decision) => onDecision(item.id, decision)} />
         ))}
       </div>
       <div data-testid="composer-area">
@@ -175,7 +178,49 @@ describe("Studio approval copy (Figma 4.2 `3064:23226`)", () => {
   });
 });
 
+const fileRequest = { ...waiting, ask: "update a file", subject: "src/settings.ts" } as const;
+const fileDiff: Awaited<ReturnType<ReadChatApprovalDiff>> = {
+  path: "src/settings.ts", truncated: false, hunks: [{ header: "@@ -1 +1 @@", lines: [
+    { kind: "del", oldLine: 1, newLine: null, text: "old value" },
+    { kind: "add", oldLine: null, newLine: 1, text: "new value" },
+  ] }],
+};
+
 describe("Docked approval", () => {
+  it("shows the exact working-tree diff before the docked file approval and retains both actions", async () => {
+    const readApprovalDiff = vi.fn<ReadChatApprovalDiff>().mockResolvedValue(fileDiff);
+    const onDecision = vi.fn();
+    const view = render(<Chat items={[{ id: "edit_1", runId: "run_first", approval: fileRequest }]}
+      readApprovalDiff={readApprovalDiff} onDecision={onDecision} />);
+    const dock = view.container.querySelector<HTMLElement>("[data-chat-approval-dock]")!;
+    const diff = await within(dock).findByRole("group", { name: "Changes to src/settings.ts" });
+    expect(readApprovalDiff).toHaveBeenCalledWith({ chatId: "chat_a", runId: "run_first", approvalId: "edit_1" }, expect.any(AbortSignal));
+    expect(diff.compareDocumentPosition(document.getElementById("tool-approval-edit_1")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(diff).getByText("new value")).toBeInTheDocument();
+    expect(within(dock).getByText("src/settings.ts", { selector: "code" }).closest(".ph-no-capture")).toContainElement(diff);
+    fireEvent.click(within(dock).getByRole("button", { name: "Approve" }));
+    fireEvent.click(within(dock).getByRole("button", { name: "Deny" }));
+    expect(onDecision.mock.calls).toEqual([["edit_1", "approve"], ["edit_1", "decline"]]);
+  });
+
+  it("aborts a file read when the dock changes Chats and skips the command now at the dock", async () => {
+    let resolveOld!: (result: typeof fileDiff) => void;
+    const pending = new Promise<typeof fileDiff>((resolve) => { resolveOld = resolve; });
+    const readApprovalDiff = vi.fn<ReadChatApprovalDiff>().mockReturnValue(pending);
+    const onDecision = vi.fn();
+    const view = render(<Chat items={[{ id: "edit_1", runId: "run_first", approval: fileRequest }]}
+      readApprovalDiff={readApprovalDiff} onDecision={onDecision} />);
+    expect(readApprovalDiff).toHaveBeenCalledTimes(1);
+    const signal = readApprovalDiff.mock.calls[0]![1];
+    view.rerender(<Chat chatId="chat_b" items={[{ id: "cmd_2", runId: "run_second", approval: waiting }]}
+      readApprovalDiff={readApprovalDiff} onDecision={onDecision} />);
+    expect(signal.aborted).toBe(true);
+    await act(async () => { resolveOld(fileDiff); });
+    expect(readApprovalDiff).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("new value")).toBeNull();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeVisible();
+  });
+
   // Fault: every waiting card docked, a newer one took the dock, or settled cards left the transcript.
   it("docks the oldest waiting approval above the composer and keeps a marker in its place", () => {
     const view = render(<Chat items={[
