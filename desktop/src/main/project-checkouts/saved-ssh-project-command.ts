@@ -3,7 +3,6 @@
 export const SAVED_SSH_PROJECT_COMMAND = `
 export LC_ALL=C TZ=UTC
 unset CDPATH
-set -o pipefail
 path=$1
 case "$path" in
   ''|/*|*/|*//*|*\\\\*|*[[:cntrl:]]*) exit 10 ;;
@@ -13,26 +12,35 @@ case "$HOME" in /*) ;; *) exit 15 ;; esac
 cd -P -- "$HOME" 2>/dev/null || exit 13
 root=$(/bin/pwd -P) || exit 15
 [[ "$root" != / ]] || exit 15
-case "$path/" in
-  .ssh/*|.gnupg/*|.password-store/*|.netrc/*|.aws/*|.config/gcloud/*|.kube/*|.docker/config.json/*|\\
-  .config/matrix-node/*|.local/state/matrix-node/*|.local/share/matrix-node/*|.local/state/herdr-core/*|\\
-  .local/share/keyrings/*|.mozilla/*|.config/google-chrome/*|.config/chromium/*|\\
-  .config/BraveSoftware/*|.config/microsoft-edge/*|Library/*|matrixos/*|.git/*|*/.git/*) exit 16 ;;
-esac
-[[ -z "$MATRIX_HOME" || "$root/$path/" != "$MATRIX_HOME/"* ]] || exit 16
+protected() (
+  shopt -s nocasematch
+  case "$1/" in
+    .ssh/*|.gnupg/*|.password-store/*|.netrc/*|.aws/*|.config/gcloud/*|.kube/*|.docker/config.json/*|\\
+    .config/matrix-node/*|.local/state/matrix-node/*|.local/share/matrix-node/*|.local/state/herdr-core/*|\\
+    .local/share/keyrings/*|.mozilla/*|.config/google-chrome/*|.config/chromium/*|\\
+    .config/BraveSoftware/*|.config/microsoft-edge/*|Library/*|matrixos/*) return 0 ;;
+  esac
+  [[ -n "$MATRIX_HOME" && "$root/$1/" = "$MATRIX_HOME/"* ]]
+)
+case "$path/" in .git/*|*/.git/*) exit 16 ;; esac
 
-directory=$root
-remaining=$path
-while [[ -n "$remaining" ]]; do
-  segment="\${remaining%%/*}"
-  case "$remaining" in */*) remaining=\${remaining#*/} ;; *) remaining= ;; esac
-  [[ ! -L "./$segment" ]] || exit 16
-  [[ -d "./$segment" ]] || exit 11
-  cd -P -- "./$segment" 2>/dev/null || exit 13
-  directory="$directory/$segment"
-  [[ "$(/bin/pwd -P)" = "$directory" ]] || exit 16
-done
-[[ -r . && -x . ]] || exit 13
+walk_directory() {
+  local remaining=$1 segment directory=$root
+  protected "$remaining" && return 16
+  cd -P -- "$root" 2>/dev/null || return 13
+  while [[ -n "$remaining" ]]; do
+    segment="\${remaining%%/*}"
+    case "$remaining" in */*) remaining=\${remaining#*/} ;; *) remaining= ;; esac
+    [[ ! -L "./$segment" ]] || return 16
+    [[ -d "./$segment" ]] || return 11
+    cd -P -- "./$segment" 2>/dev/null || return 13
+    directory="$directory/$segment"
+    [[ "$(/bin/pwd -P)" = "$directory" ]] || return 16
+  done
+  [[ -r . && -x . ]] || return 13
+}
+walk_directory "$path" || exit $?
+directory=$root/$path
 
 identity() {
   local value
@@ -42,55 +50,89 @@ identity() {
 }
 dir_id=$(identity .) || exit 15
 
-git_read() {
-  /usr/bin/env -i PATH=/usr/bin:/bin HOME="$root" LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \\
-    GIT_TERMINAL_PROMPT=0 GIT_NO_LAZY_FETCH=1 GIT_CEILING_DIRECTORIES="$root" \\
-    /usr/bin/git --no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@" 2>/dev/null
-}
-git_proof() {
-  local facts top metadata common physical
-  facts=$(git_read rev-parse --path-format=absolute --show-toplevel --absolute-git-dir --git-common-dir) || return 1
-  {
-    IFS= read -r top && IFS= read -r metadata && IFS= read -r common || return 1
-    if IFS= read -r physical; then return 1; fi
-  } <<< "$facts"
-  [[ "$top" = "$directory" && "$metadata" = "$root/"* && "$common" = "$root/"* ]] || return 1
-  for physical in "$metadata" "$common"; do
-    [[ "$(cd -P -- "$physical" 2>/dev/null && /bin/pwd -P)" = "$physical" ]] || return 1
-    identity "$physical" || return 1
-    printf '\\n'
+# Metadata is read directly from verified directory handles. Git configuration,
+# filters and worktree contents never enter an executable Git operation.
+read_leaf() (
+  local name=$1 size line
+  [[ -f "$name" && ! -L "$name" ]] || return 15
+  { exec 3<"$name"; } 2>/dev/null || return 13
+  [[ ! -L "$name" && -f /dev/fd/3 && "$name" -ef /dev/fd/3 ]] || return 16
+  size=$(/usr/bin/stat -Lc '%s' /dev/fd/3 2>/dev/null || /usr/bin/stat -L -f '%z' /dev/fd/3 2>/dev/null) || return 15
+  [[ "$size" =~ ^[0-9]{1,4}$ ]] && ((size > 0 && size <= 1024)) || return 15
+  # The trailing byte preserves the file's line ending and makes NUL removal detectable.
+  line=$(/usr/bin/head -c 1025 <&3 && printf '.') || return 15
+  ((\${#line} == size + 1)) && [[ ! -L "$name" && "$name" -ef /dev/fd/3 ]] || return 17
+  line="\${line%.}"
+  line="\${line%$'\\n'}"
+  case "$line" in ''|*[[:cntrl:]]*) return 15 ;; esac
+  printf '%s' "$line"
+)
+
+# Resolve linked worktree locators lexically before touching their components.
+# Relative commondir values such as ../.. are normal inside the home.
+locator() (
+  local base=$1 raw=$2 candidate part
+  local parts=() valid=()
+  case "$raw" in
+    ''|*\\\\*|*[[:cntrl:]]*) return 15 ;;
+    /*) [[ "$raw" = "$root/"* ]] || return 16; candidate="\${raw#"$root/"}" ;;
+    *) candidate="$base/$raw" ;;
+  esac
+  IFS=/ read -r -a parts <<< "$candidate"
+  for part in "\${parts[@]}"; do
+    case "$part" in
+      ''|.) ;;
+      ..) ((\${#valid[@]})) || return 16; unset "valid[$((\${#valid[@]}-1))]" ;;
+      *) valid+=("$part") ;;
+    esac
   done
-}
+  ((\${#valid[@]})) || return 16
+  IFS=/; printf '%s' "\${valid[*]}"
+)
+
+git_proof() (
+  local marker git_dir common_dir git_id common_id head branch
+  [[ ! -L .git ]] || return 16
+  if [[ -d .git ]]; then
+    git_dir="$path/.git"
+  else
+    marker=$(read_leaf .git) || return $?
+    case "$marker" in 'gitdir: '*) git_dir=$(locator "$path" "\${marker#'gitdir: '}") || return $? ;; *) return 15 ;; esac
+  fi
+  walk_directory "$git_dir" || return $?
+  git_id=$(identity .) || return 15
+  common_dir=$git_dir
+  if [[ -e commondir || -L commondir ]]; then
+    marker=$(read_leaf commondir) || return $?
+    common_dir=$(locator "$git_dir" "$marker") || return $?
+  fi
+  walk_directory "$common_dir" || return $?
+  [[ -d objects && ! -L objects ]] || return 15
+  common_id=$(identity .) || return 15
+
+  walk_directory "$git_dir" || return $?
+  [[ "$(identity .)" = "$git_id" ]] || return 17
+  head=$(read_leaf HEAD) || return $?
+  case "$head" in
+    'ref: refs/heads/'*) branch="\${head#'ref: refs/heads/'}"; [[ -n "$branch" && \${#branch} -le 255 ]] || return 15 ;;
+    *) [[ "$head" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || return 15; branch=- ;;
+  esac
+  printf '%s\\n%s\\n%s' "$git_id" "$common_id" "$branch"
+)
 
 proof=
 branch=
-ahead=
-behind=
 status=not_git
 if [[ -e .git || -L .git ]]; then
-  [[ ! -L .git ]] || exit 16
-  proof=$(git_proof) || exit 15
+  observed=$(git_proof) || exit $?
+  [[ "$(git_proof)" = "$observed" ]] || exit 17
+  branch="\${observed##*$'\\n'}"
+  proof="\${observed%$'\\n'*}"
+  [[ "$branch" != - ]] || branch=
   status=unavailable
-  if lines=$(git_read -c core.quotepath=true status --porcelain=v2 --branch --ignore-submodules=all | /usr/bin/head -c 131073) && ((\${#lines} <= 131072)); then
-    status=clean
-    while IFS= read -r line; do
-      case "$line" in
-        '# branch.head (detached)'|'# branch.head (unknown)') ;;
-        '# branch.head '*) branch="\${line#'# branch.head '}" ;;
-        '# branch.ab '*)
-          if [[ "$line" =~ ^'# branch.ab +'([0-9]+)' -'([0-9]+)$ ]]; then
-            ahead=\${BASH_REMATCH[1]}
-            behind=\${BASH_REMATCH[2]}
-          fi ;;
-        ''|'# '*) ;;
-        *) status=dirty ;;
-      esac
-    done <<< "$lines"
-  fi
-  [[ ! -L .git && "$(git_proof)" = "$proof" ]] || exit 17
 else
   [[ ! -e .git && ! -L .git ]] || exit 17
 fi
 [[ "$(/bin/pwd -P)" = "$directory" && "$(identity .)" = "$dir_id" ]] || exit 17
-printf '%s\\000' mx-saved-checkout-v1 "$path" "$dir_id" "$proof" "$status" "$branch" "$ahead" "$behind"
+printf '%s\\000' mx-saved-checkout-v2 "$path" "$dir_id" "$proof" "$status" "$branch"
 `;

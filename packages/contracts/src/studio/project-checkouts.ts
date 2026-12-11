@@ -39,7 +39,8 @@ export const StudioCheckoutGitSchema = z.strictObject({
   behind: Divergence,
   status: z.enum(["clean", "dirty", "not_git", "unavailable"]),
 }).refine(({ status, branch, ahead, behind }) => {
-  if (status === "not_git" || status === "unavailable") return branch === null && ahead === null && behind === null;
+  if (status === "not_git") return branch === null && ahead === null && behind === null;
+  if (status === "unavailable") return ahead === null && behind === null;
   return (ahead === null) === (behind === null);
 });
 export type StudioCheckoutGit = z.infer<typeof StudioCheckoutGitSchema>;

@@ -33,8 +33,9 @@ describe("Studio V1 checkout wire", () => {
   });
 
   it("round-trips an unknown comparison and rejects false zero divergence", () => {
-    const unknown = { ...mainCheckout, git: { branch: null, ahead: null, behind: null, status: "unavailable" } };
+    const unknown = { ...mainCheckout, git: { branch: "main", ahead: null, behind: null, status: "unavailable" } };
     expect(studio.StudioCheckoutSchema.parse(unknown)).toEqual(unknown);
+    expect(studio.StudioCheckoutSchema.safeParse({ ...unknown, git: { ...unknown.git, status: "not_git" } }).success).toBe(false);
     expect(studio.StudioCheckoutSchema.safeParse({ ...unknown, git: { ...unknown.git, behind: 0 } }).success).toBe(false);
   });
 

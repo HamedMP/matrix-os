@@ -114,8 +114,8 @@ describe("saved SSH Project checkout binding", () => {
     expect(a.path).toBe(path);
     expect(b.path).toBe(path);
     expect(b.checkoutId).not.toBe(a.checkoutId);
-    expect((await port.readProject(a.projectId)).checkouts).toMatchObject([{ ...a, git: { branch: "topic-ci", status: "dirty" } }]);
-    expect((await port.readProject(b.projectId)).checkouts).toMatchObject([{ ...b, git: { branch: "topic-build", status: "clean" } }]);
+    expect((await port.readProject(a.projectId)).checkouts).toMatchObject([{ ...a, git: { branch: "topic-ci", status: "unavailable" } }]);
+    expect((await port.readProject(b.projectId)).checkouts).toMatchObject([{ ...b, git: { branch: "topic-build", status: "unavailable" } }]);
     expect(await port.listProjects()).toEqual({ projects: [] });
     expect(await port.recordCheckoutOpened({ projectId: a.projectId, computerId: a.computerId, checkoutId: a.checkoutId }))
       .toEqual({ projectId: a.projectId, homeComputerId: selected });
@@ -179,5 +179,39 @@ describe("saved SSH Project checkout binding", () => {
     afterNextBinding(() => { machine.bindingId = "reconnected-ci"; });
     await expect(port.readProject(projectId, expectedBinding)).rejects.toMatchObject({ code: "wrong_target" });
     expect(commands()).toBe(before);
+  });
+
+  it("reads linked metadata, leaves working-tree status unknown and refuses protected locators", async () => {
+    const { port, state } = await fixture();
+    const home = state[0]!.root;
+    const folder = join(home, path);
+    const git = (...args: string[]) => exec("/usr/bin/git", ["-C", folder, ...args], { timeout: 5_000 });
+    await writeFile(join(folder, "tracked.txt"), "fixed content\n");
+    await git("add", "tracked.txt");
+    await git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Initial checkout");
+    const checkout = await port.resolveProjectCheckout({ computerId: selected, path });
+    expect((await port.readProject(checkout.projectId)).checkouts).toMatchObject([{ ...checkout, git: {
+      branch: "topic-ci", ahead: null, behind: null, status: "unavailable",
+    } }]);
+
+    const linked = "work/linked";
+    await git("worktree", "add", "-b", "topic-linked", join(home, linked));
+    const linkedCheckout = await port.resolveProjectCheckout({ computerId: selected, path: linked });
+    expect(linkedCheckout.projectId).toBe(checkout.projectId);
+    expect((await port.readProject(checkout.projectId)).checkouts).toContainEqual(expect.objectContaining({
+      ...linkedCheckout, git: { branch: "topic-linked", ahead: null, behind: null, status: "unavailable" },
+    }));
+
+    const excluded = join(home, ".ssh", "excluded");
+    await mkdir(excluded, { recursive: true });
+    await exec("/usr/bin/git", ["init", "--quiet", excluded], { timeout: 5_000 });
+    const protectedDir = "work/protected-dir";
+    await mkdir(join(home, protectedDir));
+    await writeFile(join(home, protectedDir, ".git"), `gitdir: ${excluded}/.git\n`);
+    await expect(port.resolveProjectCheckout({ computerId: selected, path: protectedDir }))
+      .rejects.toMatchObject({ code: "forbidden" });
+    await writeFile(join(folder, ".git", "worktrees", "linked", "commondir"), `${excluded}/.git\n`);
+    await expect(port.resolveProjectCheckout({ computerId: selected, path: linked }))
+      .rejects.toMatchObject({ code: "forbidden" });
   });
 });

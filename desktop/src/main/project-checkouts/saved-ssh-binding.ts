@@ -36,15 +36,16 @@ function parseObservation(path: string, value: unknown) {
     if (error instanceof TypeError) throw new StudioProjectCheckoutError("unavailable");
     throw error;
   }
-  const [version, confirmedPath, directoryIdentity, proof, status, branch, ahead, behind, end] = fields;
-  if (version !== "mx-saved-checkout-v1" || fields.length !== 9 || end !== "" || confirmedPath !== path
+  const [version, confirmedPath, directoryIdentity, proof, status, branch, end] = fields;
+  if (version !== "mx-saved-checkout-v2" || fields.length !== 7 || end !== "" || confirmedPath !== path
     || !Identity.safeParse(directoryIdentity).success) throw new StudioProjectCheckoutError("wrong_target");
+  if (status !== "not_git" && status !== "unavailable") throw new StudioProjectCheckoutError("unavailable");
   const gitIds = proof ? proof.split("\n") : [];
   if (status === "not_git" ? gitIds.length !== 0 : gitIds.length !== 2 || !gitIds.every((id) => Identity.safeParse(id).success)) {
     throw new StudioProjectCheckoutError("unavailable");
   }
   const git = StudioCheckoutGitSchema.safeParse({
-    status, branch: branch || null, ahead: ahead ? Number(ahead) : null, behind: behind ? Number(behind) : null,
+    status, branch: branch || null, ahead: null, behind: null,
   });
   if (!git.success) throw new StudioProjectCheckoutError("unavailable");
   const hash = (value: string) => createHash("sha256").update(value).digest("hex");

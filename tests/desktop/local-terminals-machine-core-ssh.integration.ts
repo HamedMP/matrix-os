@@ -144,7 +144,7 @@ exec /bin/sh -c "$SSH_ORIGINAL_COMMAND"
     if (!boundA) throw new Error("First saved SSH checkout has no verified binding");
     const checkoutPath = "checkouts/same-name";
     const checkoutA = await boundA.inspect(checkoutPath);
-    expect(checkoutA).toMatchObject({ path: checkoutPath, git: { branch: "computer-a", status: "clean" } });
+    expect(checkoutA).toMatchObject({ path: checkoutPath, git: { branch: "computer-a", status: "unavailable" } });
 
     await cli("machine", "rm", "box");
     await pointAt(second);
@@ -159,7 +159,7 @@ exec /bin/sh -c "$SSH_ORIGINAL_COMMAND"
     const boundB = await bindCheckout(request.computerId);
     if (!boundB) throw new Error("Replacement saved SSH checkout has no verified binding");
     const checkoutB = await boundB.inspect(checkoutPath);
-    expect(checkoutB).toMatchObject({ path: checkoutPath, git: { branch: "computer-b", status: "clean" } });
+    expect(checkoutB).toMatchObject({ path: checkoutPath, git: { branch: "computer-b", status: "unavailable" } });
     expect(boundB.authorityId).not.toBe(boundA.authorityId);
     expect(checkoutB.checkoutIdentity).not.toBe(checkoutA.checkoutIdentity);
   } finally {
