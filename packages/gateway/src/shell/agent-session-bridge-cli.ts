@@ -2,8 +2,7 @@ import { lstat, open, mkdir, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { AgentKindSchema, AgentSessionStateStore, type AgentKind } from "./agent-session-state.js";
-import { normalizeAgentBridgeEvents } from "./agent-session-bridges.js";
-import { agentStatusForHookEvent, writeTerminalPaneStatus } from "@matrix-os/terminal-runtime";
+import { codexTerminalHookAction, normalizeAgentBridgeEvents } from "./agent-session-bridges.js";
 import { encodeProgramStatus } from "@matrix-os/contracts/terminal-agent-status";
 import { claudePermissionOutput, localBridgeConnection, notifyPaneResolved, requestApproval } from "../agents/approval-bridge.js";
 
@@ -32,9 +31,10 @@ export async function ingestAgentBridgePayload(options: IngestAgentBridgePayload
   }
   // Canonical workspaces hold many tabs in one zellij session, so the
   // session-keyed store above cannot say which tab is working; the pane can.
-  const status = events.map((event) => agentStatusForHookEvent(event.type)).filter((word) => word !== undefined).at(-1);
-  if (status && paneId && homePath && /^[0-9]{1,9}$/.test(paneId) && /^matrix-(?:w-|rt_)[0-9a-f]{32}$/.test(options.sessionName)) {
-    await writeTerminalPaneStatus({ homePath, sessionName: options.sessionName, paneId, status, source: "hook" });
+  if (events.length && paneId && homePath && /^[0-9]{1,9}$/.test(paneId) && /^matrix-(?:w-|rt_)[0-9a-f]{32}$/.test(options.sessionName)) {
+    const { agentStatusForHookEvent, writeTerminalPaneStatus } = await import("@matrix-os/terminal-runtime");
+    const status = events.map((event) => agentStatusForHookEvent(event.type)).filter((word) => word !== undefined).at(-1);
+    if (status) await writeTerminalPaneStatus({ homePath, sessionName: options.sessionName, paneId, status, source: "hook" });
   }
 }
 
@@ -100,13 +100,17 @@ async function readBoundedStdin(): Promise<Record<string, unknown>> {
  * (spec 2772 agent-status S5). Claude Code speaks 7501 itself; null for it,
  * outside hc, and for hooks that change no state.
  */
-export function programStatusForHook(agent: AgentKind, eventName: string, payload: Record<string, unknown>, env: NodeJS.ProcessEnv): string | null {
+export async function programStatusForHook(agent: AgentKind, eventName: string, payload: Record<string, unknown>, env: NodeJS.ProcessEnv): Promise<string | null> {
   if (agent === "claude" || !env.HC_TERMINAL_ID) return null;
+  const msg = agent === "codex" ? codexTerminalHookAction(eventName, payload) : undefined;
+  if (eventName === "PreToolUse") return msg ? encodeProgramStatus({ state: "working", app: agent, msg }) : null;
   const events = normalizeAgentBridgeEvents({ agent, eventName, sessionName: "herdr", occurredAt: new Date().toISOString(), payload });
+  if (!events.length) return null;
+  const { agentStatusForHookEvent } = await import("@matrix-os/terminal-runtime");
   const state = events.map((event) => agentStatusForHookEvent(event.type)).filter((word) => word !== undefined).at(-1);
   if (!state) return null;
   const kind = state === "blocked" ? (/permission/i.test(eventName) ? "permission" : eventName === "Elicitation" ? "question" : undefined) : undefined;
-  return encodeProgramStatus({ state, ...(kind ? { kind } : {}), app: agent });
+  return encodeProgramStatus({ state, ...(kind ? { kind } : {}), app: agent, ...(msg ? { msg } : {}) });
 }
 
 /** Writes a 7501 report to the controlling terminal; agents capture hook stdout. Best effort, bounded. */
@@ -146,8 +150,9 @@ async function main(): Promise<void> {
     const agent = AgentKindSchema.parse(process.argv[2]);
     const eventName = process.argv[3];
     const sessionName = process.env.ZELLIJ_SESSION_NAME;
+    if (agent === "codex" && eventName === "PreToolUse" && (sessionName || !process.env.HC_TERMINAL_ID)) return;
     if (eventName && !sessionName && process.argv[4] !== "approval") {
-      const sequence = programStatusForHook(agent, eventName, await readBoundedStdin(), process.env);
+      const sequence = await programStatusForHook(agent, eventName, await readBoundedStdin(), process.env);
       if (sequence) await reportToTerminal(sequence);
       return;
     }

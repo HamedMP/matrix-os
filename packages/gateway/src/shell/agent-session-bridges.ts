@@ -204,6 +204,34 @@ function objectValue(value: unknown): JsonObject | undefined {
     : undefined;
 }
 
+const CODEX_TEST_COMMAND = /^(?:(?:pnpm|npm|bun)[ \t]+(?:run[ \t]+)?test|(?:pnpm[ \t]+exec[ \t]+|bun[ \t]+x[ \t]+|npx[ \t]+)?vitest[ \t]+run)(?:[ \t]|$)/;
+const CODEX_PATCH_FILE_LIMIT = 64;
+
+/** Use fixed descriptions so the pane status cannot retain command text or patch paths. */
+export function codexTerminalHookAction(eventName: string, payload: JsonObject): string | undefined {
+  if ((eventName !== "PreToolUse" && eventName !== "PermissionRequest") || payload.hook_event_name !== eventName) return;
+  const command = stringValue(objectValue(payload.tool_input)?.command)?.trim();
+  if (!command) return;
+  const approval = eventName === "PermissionRequest";
+  if (payload.tool_name === "Bash") {
+    if (approval) return "Wants to run a terminal command";
+    return CODEX_TEST_COMMAND.test(command) ? "Running tests" : "Running a terminal command";
+  }
+  if (payload.tool_name !== "apply_patch") return;
+  if (!approval) return "Editing files";
+
+  const lines = command.split(/\r?\n/);
+  if (lines[0] !== "*** Begin Patch" || lines.at(-1) !== "*** End Patch") return;
+  const files = new Set<string>();
+  for (const line of lines) {
+    const path = /^\*\*\* (?:Update|Add|Delete) File: (.+)$/.exec(line)?.[1];
+    if (!path) continue;
+    files.add(path);
+    if (files.size > CODEX_PATCH_FILE_LIMIT) return;
+  }
+  if (files.size > 0) return `Wants to edit ${files.size} ${files.size === 1 ? "file" : "files"}`;
+}
+
 const HookConfigSchema = z.object({
   hooks: z.record(z.string(), z.array(z.record(z.string(), z.unknown()))).optional(),
 }).passthrough();
@@ -298,6 +326,7 @@ export async function registerAgentBridges(
       register: () => registerJsonHooks(join(options.homePath, ".codex", "hooks.json"), "codex", command, [
         "SessionStart",
         "UserPromptSubmit",
+        "PreToolUse",
         "PermissionRequest",
         "PostToolUse",
         "Stop",
@@ -347,11 +376,16 @@ async function registerJsonHooks(
   const hooks = { ...(config.hooks ?? {}) };
   for (const eventName of events) {
     const entries = [...(hooks[eventName] ?? [])];
-    const hookCommand = `${command} ${agent} ${eventName}${variant.suffix}`;
+    const codexPreTool = agent === "codex" && eventName === "PreToolUse";
+    const bridgeCommand = `${command} ${agent} ${eventName}${variant.suffix}`;
+    const hookCommand = codexPreTool
+      ? `/bin/sh -c ${shellQuote('if [ -n "${HC_TERMINAL_ID:-}" ] && [ -z "${ZELLIJ_SESSION_NAME:-}" ]; then ' + bridgeCommand + "; fi")}`
+      : bridgeCommand;
     // Exact command match (quoted), so the blocking variant and the status hook never shadow each other.
     if (!entries.some((entry) => JSON.stringify(entry).includes(JSON.stringify(hookCommand)))) {
+      const matcher = codexPreTool ? "Bash|apply_patch" : eventName.includes("Tool") ? "*" : undefined;
       entries.push({
-        ...(eventName.includes("Tool") ? { matcher: "*" } : {}),
+        ...(matcher ? { matcher } : {}),
         hooks: [{
           type: "command",
           command: hookCommand,
