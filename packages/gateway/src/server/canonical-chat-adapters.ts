@@ -50,7 +50,7 @@ export function createGatewayChatAdapters(options: {
   let nativeClaude: GatewayNativeClaudeChatRuntime | null = null;
   if (options.providers.some(provider => provider.providerId === "claude")) {
     nativeClaude = createGatewayClaudeChatRuntime({
-      homePath, credentialKey: toolOutputKey, ...options.claude,
+      homePath, credentialKey: toolOutputKey, ...options.claude, gatewayPort,
       ...(routineCli ? { routineCli } : {}),
       ...(sharedBrowser ? { sharedBrowser, sharedBrowserGatewayPort: gatewayPort } : {}),
       customMcpApprovalClient: options.customMcpApproval
