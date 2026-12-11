@@ -69,3 +69,17 @@ describe("V1 two-pane scope model", () => {
     expect(model.rows).toMatchObject([{ type: "chat", chat: { id: "canonical-chat" } }, { type: "session", computerId: B, session: { id: "shell" } }]);
   });
 });
+
+it("reads persisted owner pins, including an empty Space, and ignores a retired config pin", () => {
+  const config = { ...DEFAULT_SIDEBAR_CONFIG, pins: [{ kind: "space" as const, id: "user:my-space" }] };
+  const ownerSources = { ...sources, ownerSpaces: { spaces: [
+    { ...workspace, pinned: false },
+    { id: "empty", name: "Empty Space", pinned: true },
+  ] } };
+  const model = buildStudioSidebarV1(config, ownerSources, space);
+  expect(model.sections.find(({ id }) => id === "pinned")?.rows).toMatchObject([
+    { scope: { kind: "space", id: "user:empty" }, label: "Empty Space", pinned: true },
+  ]);
+  const occurrences = model.sections.find(({ id }) => id === "computers")?.rows.flatMap((row) => row.children ?? []);
+  expect(occurrences?.filter((row) => row.scope.id === space.id).map((row) => row.pinned)).toEqual([false, false]);
+});
