@@ -106,6 +106,34 @@ describe("Setup Import OpenCode history", () => {
     await expect(service.createRun(owner, "local", ["opencode"])).rejects.toMatchObject({ code: "invalid_request" });
   });
 
+  it("imports inline OpenCode 1.16 messages alongside older sessions in the same database", async () => {
+    const path = await seedOpenCode(home);
+    using source = new DatabaseSync(path);
+    source.exec(`
+      DELETE FROM part WHERE session_id = 'ses_second';
+      DELETE FROM message WHERE session_id = 'ses_second';
+      CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL,
+        seq INTEGER NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+    `);
+    const insert = source.prepare("INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)");
+    insert.run("msg_inline_answer", "ses_second", "assistant", 7, 2000, 2000, JSON.stringify({ content: [
+      { type: "text", id: "text-a", text: "Inline answer" },
+      { type: "reasoning", id: "reason-a", text: "Private reasoning fixture" },
+    ] }));
+    insert.run("msg_inline_question", "ses_second", "user", 5, 2002, 2002, JSON.stringify({ text: "Inline question", files: [], agents: [], references: [] }));
+
+    const preview = await service.createRun(owner, "local", ["opencode"]);
+    await service.apply(owner, { runId: preview.id, baseRevision: preview.revision });
+    expect(await complete(preview.id)).toMatchObject({ status: "completed", items: [{ summary: "2 imported" }] });
+    const files = await database.selectFrom("setup_import_files").selectAll().execute();
+    expect(files).toHaveLength(2);
+    const histories = await Promise.all(files.map((file) => readFile(file.target_path, "utf8")));
+    expect(histories.some((value) => /ses_first[\s\S]*First question/.test(value))).toBe(true);
+    const inline = histories.find((value) => value.includes("ses_second"));
+    expect(inline).toMatch(/Inline question[\s\S]*Inline answer/);
+    expect(inline).not.toContain("Private reasoning fixture");
+  });
+
   it("reports a mixed batch as partial and retries the unreadable session without duplicating successful history", async () => {
     const path = await seedOpenCode(home);
     using source = new DatabaseSync(path);
