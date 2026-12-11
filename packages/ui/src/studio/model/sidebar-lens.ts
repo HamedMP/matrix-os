@@ -102,7 +102,7 @@ function persistedSpaceGroups(sources: SidebarSources): Map<string, GroupSpec> {
     const placement = space.placement.kind === "computer" ? studioSpaceComputerKey(space.placement.computer) : null;
     const computerId = placement ? computers.find(([, computer]) => studioSpaceComputerKey(computer) === placement)?.[0] : undefined;
     groups.set(id, spec(`g:space:${id}`, "space", space.name, { kind: "space", id, computerId }, {
-      color: space.color ?? spaceColor(id), computerId,
+      color: space.color ?? spaceColor(id),
     }));
   }
   return groups;
@@ -355,7 +355,8 @@ export function pushGroup(ctx: Ctx, b: Builder, group: GroupSpec): boolean {
     : filterItem(ctx, item) ?? []);
   const herdrItems = group.herdrItems ?? [];
   const herdrShown = hit ? herdrItems : herdrItems.flatMap((item) => filterItem(ctx, item) ?? []);
-  if (items.length === 0 && herdrShown.length === 0 && !(group.computer && hit)) return true;
+  const ownerSpace = group.scope.kind === "space" && group.scope.id.startsWith("user:");
+  if (items.length === 0 && herdrShown.length === 0 && !((group.computer || ownerSpace) && hit)) return true;
   const computers = new Set<string>();
   for (const item of items) itemComputers(item, computers);
   const chips = computers.size >= 2;

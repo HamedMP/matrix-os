@@ -46,7 +46,9 @@ export function sidebarStudioSpaceFacts(
 
   for (const chat of sources.chats ?? []) {
     if (facts.length >= MAX_STUDIO_SPACE_MEMBERS) return facts;
-    const computer = computers[chat.computerId ?? chat.ref?.computerId ?? ""];
+    if (chat.ref?.kind === "shared") continue;
+    const computerId = chat.computerId ?? (chat.ref?.kind === "chat" ? chat.ref.computerId : undefined);
+    const computer = computerId ? computers[computerId] : undefined;
     const parsed = StudioSpaceItemSchema.safeParse({ kind: "chat", computer, chatId: chat.id });
     if (parsed.success) facts.push({ rowKey: sidebarChatKey(chat.id), item: parsed.data });
   }
