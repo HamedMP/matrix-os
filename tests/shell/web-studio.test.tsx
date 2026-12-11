@@ -156,6 +156,24 @@ const upperTerminalTab = (title: string) => {
 };
 
 describe("Web Studio", () => {
+  it("retains separate Web Project windows for the same project ID on two hosted runtimes", async () => {
+    const { studioHost } = await import("@matrix-os/ui/studio");
+    const { webWindowRef } = await import("../../shell/src/components/studio/web-studio-model");
+    const first = { kind: "project", computerId: "computer:primary", projectId: "proj_release" } as const;
+    const second = { ...first, computerId: "computer:staging" };
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+
+    act(() => {
+      studioHost.host.openTab(first, { title: "Release" });
+      studioHost.host.openTab(second, { title: "Release" });
+      studioHost.host.openTab(first, { title: "Release" });
+    });
+    const state = useWindowManager.getState();
+    expect(state.windows.map((win) => webWindowRef(win.path, "computer:replacement"))).toEqual([first, second]);
+    expect(state.focusedWindowId).toBe(state.windows[0]?.id);
+  });
+
   it("starts with Computers and Projects expanded and gives the upper pane 45 percent", () => {
     const previousLayout = useWebStudioShell.getState().layout;
     try {
