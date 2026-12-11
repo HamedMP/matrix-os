@@ -20,7 +20,7 @@ import {
   createStudioScopeFolderEditor, createStudioSpacePageInlineActions, openStudioSpacePage, scopePageToken, STUDIO_SPACE_PAGE_PATH,
   studioFolderShareOpener, studioScopeFolderTarget,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
-  useSidebarPrFacts, useStudioSpaceMemberships,
+  useSidebarPrFacts, useSidebarSpaceActions, useStudioSpaceMembershipRead,
   studioTabPanel, useStudioPaneFocus,
 } from "@matrix-os/ui/studio";
 import { invoke } from "../../lib/operator";
@@ -413,7 +413,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   }), [spacesSnapshot.spaces, spacesAuthorityKey, computerId, data.runtimeSlot, deviceId, sshMachines]);
   const spaceItems = useMemo(() => bindNativeSpaceLaunch(sidebarStudioSpaceFacts(baseSidebarSources, ownerSpaces.computers), localFactsById),
     [baseSidebarSources, ownerSpaces.computers, localFactsById]);
-  const memberships = useStudioSpaceMemberships(spacesController, spacesSnapshot, spaceItems);
+  const spaceRead = useStudioSpaceMembershipRead(spacesController, spacesSnapshot, spaceItems);
+  const memberships = spaceRead.memberships;
+  const spaceActions = useSidebarSpaceActions(spacesController, spacesSnapshot, spaceItems, spaceRead, attentionNotify.error);
   const unnamedSidebarSources = useMemo(() => spacesAuthorityKey
     ? withSidebarOwnerSpaces(baseSidebarSources, ownerSpaces, spaceItems, memberships) : baseSidebarSources,
     [spacesAuthorityKey, baseSidebarSources, ownerSpaces, spaceItems, memberships]);
@@ -639,7 +641,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     ownerSpacesController: spacesAuthorityKey ? spacesController : undefined,
     resolveSpaceProjectRepo: spacesAuthorityKey ? resolveDesktopSpaceProjectRepo : undefined,
     sources: placedSources, config: { ...sidebarConfig, thenBy: sidebarThenBy }, onOpen: openRow, attention, notify: attentionNotify,
-    wrapRow: (row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn} folderFor={rowFolderFor}>{element}</RegistryRowMenu>,
+    wrapRow: (row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn} folderFor={rowFolderFor} spaceActions={spaceActions}>{element}</RegistryRowMenu>,
     canOpenFolder: ({ computerId: id }) => id === STUDIO_LOCAL_COMPUTER_ID || id === computerId,
     openFolder: ({ computerId: id, path }, space) => {
       if (id === STUDIO_LOCAL_COMPUTER_ID && path.startsWith("/")) {
@@ -669,7 +671,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         });
       }
     },
-  }), [sessionsLoaded, spacesSnapshot.status, spacesAuthorityKey, spacesController, scopeFolderEditor, deviceId, nativeFolderLaunchReady, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, isFlagOn, rowFolderFor, shareFolder, openScope, computerId, folderHost, inboxHost, createActionsForSpace]);
+  }), [sessionsLoaded, spacesSnapshot.status, spacesAuthorityKey, spacesController, scopeFolderEditor, deviceId, nativeFolderLaunchReady, placedSources, sidebarConfig, sidebarThenBy, openRow, attention, isFlagOn, rowFolderFor, shareFolder, openScope, computerId, folderHost, inboxHost, createActionsForSpace, spaceActions]);
   const openInline = (placeComputerId: string, initialMode: InlineCreateModeId) => setInlineCreate({ place: { computerId: placeComputerId, parentFolder: "" }, initialMode });
   const openInlineSpace = (options?: DesktopInlineSpaceTarget) => {
     if (!spacesAuthorityKey || !spacesReady) return;
@@ -902,7 +904,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             inbox={{ count: inboxCount, selected: inboxSelected, onOpen: () => openInbox() }}
             archivedCount={attention.counts?.archivedTotal} onOpenArchive={() => openInbox("archive")}
             selectedKey={selectedSidebarKey}
-            wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn} folderFor={rowFolderFor}>{element}</RegistryRowMenu>}
+            spaceActions={spaceActions}
+            wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn} folderFor={rowFolderFor} spaceActions={spaceActions}>{element}</RegistryRowMenu>}
             onOpenScope={openScope} canOpenScope={scopeOpener.canOpen}
           />
         )}

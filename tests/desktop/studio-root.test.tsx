@@ -1578,8 +1578,17 @@ describe("Electron Studio root", () => {
       placement: { kind: "all" }, linkedProject: { folder: { computer: { kind: "runtime", runtimeSlot: "primary" }, path: "projects/main/project" }, repoKey },
       pinned: true, source: { kind: "created" }, updatedAt: new Date().toISOString() };
     const get = vi.fn(async () => ({}));
-    const post = vi.fn(async (path: string) => path === "/api/v1/studio.spaces.list" ? { ok: true, result: { spaces: [linked] } }
-      : { ok: true, result: { memberships: [] } });
+    const unrelated = rows[1]!;
+    const item = { kind: "terminal", computer: { kind: "runtime", runtimeSlot }, ...unrelated.ref, incarnation };
+    let added = false;
+    const post = vi.fn(async (path: string, _input?: unknown, _options?: unknown) => {
+      if (path === "/api/v1/studio.spaces.list") return { ok: true, result: { spaces: [linked] } };
+      if (path === "/api/v1/studio.spaces.setMembership") {
+        added = true;
+        return { ok: true, result: { ...linked, revision: 2 } };
+      }
+      return { ok: true, result: { memberships: added ? [{ spaceId: linked.id, item, present: true }] : [] } };
+    });
     const api = { baseUrl: "https://platform.example", get, post, forRuntime: () => ({ get, post }), forSession: () => ({ get, post }) };
     useConnection.setState({ status: "signed-in", userId: "owner", authGeneration: 7, runtimeSlot, platformHost: api.baseUrl, api: api as never });
     expect(events.tabs[`${rows[0]!.ref.workspaceId}:${rows[0]!.ref.tabId}`]?.sidebar?.launchRepoKey).toBe(repoKey);
@@ -1599,6 +1608,15 @@ describe("Electron Studio root", () => {
       expect(within(items).getByText(rows[0]!.name)).toBeVisible();
       expect(within(items).queryByText(rows[1]!.name)).toBeNull();
       expect(within(items).queryByText(rows[2]!.name)).toBeNull();
+      const unrelatedRow = () => screen.getByRole("treeitem", { name: /^Unrelated same-name checkout/ });
+      await waitFor(() => expect(unrelatedRow().closest("[draggable=true]")).not.toBeNull());
+      fireEvent.contextMenu(unrelatedRow());
+      fireEvent.keyDown(await screen.findByRole("menuitem", { name: "Add to space" }), { key: "ArrowRight" });
+      fireEvent.click(await screen.findByRole("menuitem", { name: linked.name }));
+      await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/studio.spaces.setMembership", {
+        id: linked.id, baseRevision: 1, item, present: true,
+      }, expect.anything()));
+      expect(await within(items).findByText(unrelated.name)).toBeVisible();
     } finally { view.unmount(); useConnection.setState(previous); useShellSessions.setState(previousSessions); useTerminalAgentEvents.setState(previousEvents); }
   });
 
