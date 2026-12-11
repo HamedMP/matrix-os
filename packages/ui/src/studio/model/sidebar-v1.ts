@@ -1,3 +1,4 @@
+import { identifyAgent } from "@matrix-os/contracts/terminal-agent-status";
 import type { ComputerColor } from "../computers/computer-identity.js";
 import type { StudioStatusKind } from "../icon-map.js";
 import type { SidebarRow, SidebarScope } from "./session-tree.js";
@@ -69,6 +70,8 @@ type StudioSidebarV1Sources = SidebarSources & {
 export interface StudioSidebarV1Model {
   sections: StudioSidebarV1Section[];
   rows: SidebarRow[];
+  /** Scoped terminal navigation still includes shells even though the lower pane displays agents. */
+  terminalRows: SidebarRow[];
   label: string;
   count: number;
 }
@@ -135,13 +138,17 @@ function includesChat(scope: StudioSidebarV1Scope, chat: Extract<Item, { kind: "
     && (!scope.computerId || computerId === scope.computerId) && chat.projectId === scope.id;
 }
 
-function scopedItems(ctx: Ctx, items: readonly Item[], scope: StudioSidebarV1Scope, computers: ReadonlyMap<string, SidebarComputerSource>): Item[] {
+function scopedItems(ctx: Ctx, items: readonly Item[], scope: StudioSidebarV1Scope, computers: ReadonlyMap<string, SidebarComputerSource>, agentsOnly = false): Item[] {
   const walk = (node: ForestItem): Item[] => {
     const computer = computers.get(node.computerId);
     // Keep a child with its own match reachable even if its parent is outside this scope.
     const children = node.children.flatMap(walk);
     if (!computer || !includesNode(scope, node)) return children;
-    const projected: ForestItem = { ...node, children: children.flatMap((item) => item.kind === "node" ? [item.node] : []) };
+    const agent = identifyAgent(node.terminal?.foregroundAgent);
+    if (agentsOnly && (node.kind === "split" || !agent)) return children;
+    const projected: ForestItem = { ...node, children: children.flatMap((item) => item.kind === "node" ? [item.node] : []),
+      ...(agentsOnly && node.terminal ? { terminal: { ...node.terminal, agent } } : {}),
+    };
     const item: Item = { kind: "node", key: node.key, computer, node: projected, status: node.status, title: node.title, updatedAt: node.updatedAt };
     return isHiddenFromSidebar(ctx, item) ? children : [item];
   };
@@ -306,11 +313,14 @@ export function buildStudioSidebarV1(
   }
   const selectedKey = studioSidebarV1ScopeKey(selection);
   const label = selection.kind === "all" ? "Everything" : [...ownerRows, ...scopes].find(({ scope }) => studioSidebarV1ScopeKey(scope) === selectedKey)?.label ?? selection.id;
-  const items = scopedItems(ctx, [...nodes, ...chats], selection, computers).flatMap((item) => filterItem(ctx, item) ?? []);
+  const items = scopedItems(ctx, [...nodes, ...chats], selection, computers, true).flatMap((item) => filterItem(ctx, item) ?? []);
   const b = builder(state.cap ?? SIDEBAR_ROW_CAP);
   const displayedComputers = new Set<string>();
   items.forEach((item) => itemComputers(item, displayedComputers));
   pushList(ctx, b, items, 0, selectedKey, { chips: displayedComputers.size > 1 });
+  const terminals = builder(state.cap ?? SIDEBAR_ROW_CAP);
+  const terminalItems = scopedItems(ctx, nodes, selection, computers).flatMap((item) => filterItem(ctx, item) ?? []);
+  pushList(ctx, terminals, terminalItems, 0, selectedKey, { chips: false });
   let count = items.filter((item) => item.kind === "chat").length;
   visit(items, (node) => { if (node.kind !== "split") count += 1; });
 
@@ -320,6 +330,6 @@ export function buildStudioSidebarV1(
       { id: "computers", rows: [all, ...unplaced, ...computerRows] },
       { id: "projects", rows: projectRows },
     ],
-    rows: b.rows, label, count,
+    rows: b.rows, terminalRows: terminals.rows, label, count,
   };
 }
