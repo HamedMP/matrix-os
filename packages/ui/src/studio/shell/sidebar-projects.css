@@ -1,14 +1,18 @@
 .st-v1-section[data-section="projects"] .st-v1-section-header {
   height: 40px;
-  padding-inline: 8px;
+  gap: 10px;
+  padding-inline: 8px 10px;
 }
 
 .st-v1-section[data-section="projects"] .st-v1-section-header > button:first-child {
   min-height: 40px;
+  font: var(--studio-text-caption-medium);
 }
 
-.st-v1-projects-open {
+.st-v1-projects-open.st-icon-btn[data-size="sm"] {
   position: relative;
+  width: 20px;
+  height: 20px;
   margin-inline-start: auto;
   transition: background-color 150ms ease-out, color 150ms ease-out;
 }
@@ -16,30 +20,20 @@
 .st-v1-projects-open::after {
   content: "";
   position: absolute;
-  inset: -8px;
+  inset: -10px;
 }
 
 .st-v1-projects-list {
-  min-block-size: 112px;
+  min-block-size: 128px;
 }
 
-.st-v1-projects-list .st-empty {
-  display: grid;
-  grid-template-columns: 20px minmax(0, 1fr);
-  gap: 4px 8px;
-  padding: 8px;
-}
-
-.st-v1-projects-list .st-empty-glyph {
-  width: 20px;
-  height: 20px;
-  border-radius: var(--studio-radius-sm);
-  pointer-events: none;
-}
-
-.st-v1-projects-list .st-empty-glyph svg {
-  width: 14px;
-  height: 14px;
+.st-v1-projects-list .st-empty[data-align="center"] {
+  gap: 6px;
+  max-width: none;
+  margin: 0 6px;
+  padding: 12px;
+  border: 1px dashed var(--studio-border-default);
+  border-radius: var(--studio-radius-md);
 }
 
 .st-v1-projects-list .st-empty-title {
@@ -48,13 +42,27 @@
 }
 
 .st-v1-projects-list .st-empty-desc {
-  margin-top: 2px;
-}
-
-.st-v1-projects-list .st-empty-actions {
-  grid-column: 2;
+  margin-top: 6px;
+  text-align: start;
 }
 
 .st-v1-projects-list .st-empty-actions .st-btn {
-  min-block-size: 40px;
+  position: relative;
+  gap: 6px;
+  min-block-size: 26px;
+  padding-inline: 10px;
+  font: var(--studio-text-small);
+  transition: background-color 150ms ease-out, color 150ms ease-out;
+}
+
+.st-v1-projects-list .st-empty-actions .st-btn::after {
+  content: "";
+  position: absolute;
+  inset-block: -7px;
+  inset-inline: 0;
+}
+
+.st-v1-projects-list .st-empty-actions .st-btn svg {
+  width: 13px;
+  height: 13px;
 }

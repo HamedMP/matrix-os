@@ -143,10 +143,12 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
             </div>
             {projects && expanded ? (
               <div className="st-v1-projects-list">
-                {rows ?? <EmptyState align="start" icon={Folder}
+                {rows ?? <EmptyState
                   title="Open a folder to make it a project"
-                  description="Group tabs and agents."
-                  actions={<Button tone="studio" variant="outline" size="sm" disabled={!onAddProject} onClick={onAddProject}>Open folder</Button>} />}
+                  description="Keep a folder’s tabs and agents together."
+                  actions={<Button tone="studio" variant="outline" size="sm" disabled={!onAddProject} onClick={onAddProject}>
+                    <Folder aria-hidden strokeWidth={1.75} />Open folder…
+                  </Button>} />}
               </div>
             ) : rows}
           </section>

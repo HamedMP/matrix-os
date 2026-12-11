@@ -38,12 +38,14 @@ it.each(hosts)("keeps the Projects open action in $label as the empty list fills
   const openFolder = vi.fn();
   const { onSelect, updateProjectList } = sidebar(host, openFolder);
   const projects = within(screen.getByRole("region", { name: "Projects" }));
-  const plus = projects.getByRole("button", { name: "Open folder…" });
+  const [plus] = projects.getAllByRole("button", { name: "Open folder…" });
   const disclosure = projects.getByRole("button", { name: "Projects" });
   const empty = within(projects.getByRole("region", { name: "Open a folder to make it a project" }));
 
   fireEvent.click(plus);
-  fireEvent.click(empty.getByRole("button", { name: "Open folder" }));
+  const openButton = empty.getByRole("button", { name: "Open folder…" });
+  expect(openButton.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+  fireEvent.click(openButton);
   expect(openFolder).toHaveBeenCalledTimes(2);
   expect(onSelect).not.toHaveBeenCalled();
   fireEvent.click(disclosure);
@@ -65,6 +67,7 @@ it.each(hosts)("keeps the Projects open action in $label as the empty list fills
 it("keeps the Projects controls visible and disabled until the host binds a folder action", () => {
   sidebar(hosts[1]);
   const projects = within(screen.getByRole("region", { name: "Projects" }));
-  expect(projects.getByRole("button", { name: "Open folder…" })).toBeDisabled();
-  expect(projects.getByRole("button", { name: "Open folder" })).toBeDisabled();
+  const actions = projects.getAllByRole("button", { name: "Open folder…" });
+  expect(actions).toHaveLength(2);
+  for (const action of actions) expect(action).toBeDisabled();
 });
