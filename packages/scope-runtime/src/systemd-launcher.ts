@@ -62,6 +62,7 @@ import {
 
 import { resolveManagedPiMountSources } from "./registered-project-preflight.js";
 import { stopSystemdRuntime, type SystemdStopInspection } from "./systemd-stop.js";
+import { createBoundRunStore, sameRuntimeIdentity } from "./bound-run-store.js";
 
 const execFileAsync = promisify(execFile);
 const COMMAND_TIMEOUT_MS = 10_000;
@@ -659,6 +660,10 @@ export function createSystemdScopeRuntimeLauncher(
     return join(paths.stateRoot, "runtimes", handle.slice("runtime_".length), "command", WORKER_SOCKET_FILE);
   }
 
+  const bindings = createBoundRunStore(paths.stateRoot);
+  // A bounded supervisor handles one receipt write per runtime; release on every outcome.
+  const boundStops = new Set<string>();
+
   return {
     async supportedAdapters(profileId?: string) {
       if (piProfileIdentity(profileId)) {
@@ -761,6 +766,9 @@ export function createSystemdScopeRuntimeLauncher(
       // Capability discovery runs before the gateway opens this socket. Only
       // an actual workload launch requires the broker to be listening.
       await validateBrokerSocket(paths.brokerSocket);
+      const binding = request.binding;
+      const identity = { runtimeHandle: request.runtimeHandle, executionGeneration: request.executionGeneration };
+      if (binding) await bindings.reserve(binding, identity, request.profileId ?? SCOPE_RUNTIME_PROFILE_ID);
       const { root, readinessFile, commandDirectory } = await prepareRuntimeRoot(paths.stateRoot, request);
       let submitted = false;
       try {
@@ -791,6 +799,7 @@ export function createSystemdScopeRuntimeLauncher(
           readinessFile,
           request.runtimeHandle,
         );
+        if (binding) await bindings.advance(binding, identity, "launched");
       } catch (error: unknown) {
         const cleaned = !submitted
           || await cleanupSubmittedUnit(runCommand, unitName(request.runtimeHandle));
@@ -809,6 +818,50 @@ export function createSystemdScopeRuntimeLauncher(
         throw new Error("Invalid scope runtime generation");
       }
       return runWorkerBotCommand(commandSocketPath(input.runtimeHandle), input);
+    },
+    async stopBound(binding, known) {
+      const saved = await bindings.read(binding);
+      if (saved.state === "launching" || (known && !sameRuntimeIdentity(saved.identity, known))) {
+        throw new Error("Scope runtime Stop identity unavailable");
+      }
+      const { runtimeHandle, executionGeneration } = saved.identity;
+      if (boundStops.has(runtimeHandle)) throw new Error("Scope runtime Stop already pending");
+      if (saved.state === "stopped") return saved.identity;
+      if (boundStops.size >= 32) throw new Error("Scope runtime Stop capacity unavailable");
+      boundStops.add(runtimeHandle);
+      const runtimesRoot = join(paths.stateRoot, "runtimes");
+      const runtimeRoot = join(runtimesRoot, runtimeHandle.slice("runtime_".length));
+      try {
+        await stopSystemdRuntime({
+          runtimeHandle, expectedGeneration: executionGeneration, runCommand, inspection: input.stopInspection,
+          async readProvenance() {
+            const current = await bindings.read(binding);
+            if (current.state !== "launched" || !sameRuntimeIdentity(current.identity, saved.identity)
+              || current.profileId !== saved.profileId) return undefined;
+            try {
+              await assertPrivateDirectory(runtimesRoot);
+              await assertPrivateDirectory(runtimeRoot);
+            } catch (error: unknown) {
+              if (error instanceof Error && (error as NodeJS.ErrnoException).code === "ENOENT") {
+                // Restart reconciliation or an earlier cleanup can remove the disposable root.
+                return { ...current.identity, profileId: current.profileId };
+              }
+              throw error;
+            }
+            const runtime = await readRuntimeProvenance(runtimeRoot, runtimeHandle);
+            if (runtime && sameRuntimeIdentity(runtime, current.identity)
+              && (runtime.profileId ?? SCOPE_RUNTIME_PROFILE_ID) === current.profileId) {
+              return { ...current.identity, profileId: current.profileId };
+            }
+            return undefined;
+          },
+        });
+        await rm(runtimeRoot, { recursive: true, force: true });
+        await bindings.advance(binding, saved.identity, "stopped");
+        return saved.identity;
+      } finally {
+        boundStops.delete(runtimeHandle);
+      }
     },
     async stop(runtimeHandle: string, expectedGeneration?: string): Promise<void> {
       const handle = RuntimeHandleSchema.parse(runtimeHandle);

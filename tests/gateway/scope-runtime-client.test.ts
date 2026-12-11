@@ -249,6 +249,45 @@ describe("scope runtime client", () => {
     await client.close();
   });
 
+  it("forwards the exact launch binding and accepts only an explicit matching Stop receipt", async () => {
+    const path = await socketPath("matrix-scope-bound-");
+    const binding = {
+      ownerType: "organization" as const, ownerId: "org_fixture",
+      scopeHandle: SCOPE_HANDLE, chatId: "chat_fixture", runId: "run_fixture",
+    };
+    const known = { runtimeHandle: RUNTIME_HANDLE, executionGeneration: "1" };
+    let stopReply: "missing" | "running" | "wrong_generation" | "wrong_handle" | "stopped" = "missing";
+    const server = await listen(path, (frame) => {
+      const request = ScopeRuntimeRequestSchema.parse(frame);
+      if (request.type === "capability.get") return capabilityResponse(request.requestId);
+      const envelope = { version: 1 as const, type: "runtime.result" as const, requestId: request.requestId };
+      if (request.type === "runtime.create") return { ...envelope, ok: true, ...known, state: "running" };
+      expect(request.type).toBe("runtime.stop.bound");
+      if (stopReply === "missing") return { ...envelope, ok: false, error: "runtime_not_found" };
+      return { ...envelope, ok: true,
+        runtimeHandle: stopReply === "wrong_handle" ? `runtime_${"f".repeat(32)}` : known.runtimeHandle,
+        executionGeneration: stopReply === "wrong_generation" ? "2" : known.executionGeneration,
+        state: stopReply === "running" ? "running" : "stopped" };
+    });
+    const client = createScopeRuntimeClient({ socketPath: path, profileCatalog: catalog, timeoutMs: 1_000 });
+    await client.refreshCapability();
+    await client.createRuntime({
+      scopeHandle: SCOPE_HANDLE, workload: "chat_ai", adapterId: "claude-code",
+      harnessVersion: "2.1.301", sandbox: sharedSandbox, binding,
+    });
+    expect(server.frames[1]).toMatchObject({ type: "runtime.create", binding });
+    for (const invalid of ["missing", "running", "wrong_generation", "wrong_handle"] as const) {
+      stopReply = invalid;
+      await expect(client.stopBoundRuntime({ binding, known })).rejects.toMatchObject({ code: "runtime_unavailable" });
+    }
+    stopReply = "stopped";
+    await expect(client.stopBoundRuntime({ binding, known })).resolves.toEqual({ ...known, state: "stopped" });
+    expect(server.frames.at(-1)).toMatchObject({ type: "runtime.stop.bound", binding, known });
+    await expect(client.stopBoundRuntime({ binding })).resolves.toEqual({ ...known, state: "stopped" });
+    expect(server.frames.at(-1)).not.toHaveProperty("known");
+    await client.close();
+  });
+
   it("creates and stops by opaque handle without caller-controlled host configuration", async () => {
     const path = await socketPath("matrix-scope-operations-");
     let stopped = false;
@@ -277,11 +316,12 @@ describe("scope runtime client", () => {
           text: "Scoped response",
         };
       }
-      if (request.type === "runtime.stop" && stopped) {
+      if (request.type !== "runtime.stop") throw new Error("Unexpected scope runtime request");
+      if (stopped) {
         return { version: 1, type: "runtime.result", requestId: request.requestId,
           ok: false, error: "runtime_not_found" };
       }
-      if (request.type === "runtime.stop") stopped = true;
+      stopped = true;
       return {
         version: 1,
         type: "runtime.result",

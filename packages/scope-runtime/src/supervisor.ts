@@ -6,6 +6,8 @@ import {
   type ScopeRuntimeBotCommand,
   type ScopeRuntimeBotWorkerReply,
   type ScopeRuntimeCapabilityProfile,
+  type ScopeRuntimeIdentity,
+  type ScopeRuntimeLaunchBinding,
   type ScopeRuntimeRequest,
   type ScopeRuntimeResponse,
   type ScopeRuntimeSandboxManifest,
@@ -104,6 +106,7 @@ export interface ScopeRuntimeLaunchRequest {
   executionGeneration: string;
   /** S07: present for runs and terminals that act for a collaborator; absent for the owner's own fixed-profile runs. */
   sandbox?: ScopeRuntimeSandboxManifest;
+  binding?: ScopeRuntimeLaunchBinding;
 }
 
 export interface ScopeRuntimeReconciledRuntime {
@@ -133,6 +136,8 @@ export interface ScopeRuntimeLauncher {
     signal?: AbortSignal;
   }): Promise<ScopeRuntimeBotWorkerReply>;
   stop(runtimeHandle: string, expectedGeneration?: string): Promise<void>;
+  /** Hosted launchers must persist binding before starting a bound launch. */
+  stopBound?(binding: ScopeRuntimeLaunchBinding, known?: ScopeRuntimeIdentity): Promise<ScopeRuntimeIdentity>;
 }
 
 function newRuntimeHandle(): string {
@@ -215,8 +220,10 @@ export async function createScopeRuntimeController(options: {
       profileId: value.profileId ?? SCOPE_RUNTIME_PROFILE.profileId,
     });
   }
-  const operations = new Set<Promise<void>>();
-  let reservedCreates = 0;
+  const operations = new Set<Promise<unknown>>();
+  // Both reservations are bounded by maxRuntimes and released in createRuntime's finally.
+  const reservedHandles = new Set<string>();
+  const creatingBindings = new Set<string>();
   let closed = false;
   // Explicit Stop, lease expiry and shutdown share the full proof/removal operation.
   // Bounded by runtime capacity; both successful and failed operations evict themselves.
@@ -284,24 +291,38 @@ export async function createScopeRuntimeController(options: {
     if (request.sandbox && request.sandbox.scopeHandle !== request.scopeHandle) {
       return runtimeFailure(request.requestId, "invalid_request");
     }
-    if (runtimes.size + reservedCreates >= maxRuntimes) await pruneExited();
-    if (runtimes.size + reservedCreates >= maxRuntimes) {
+    const binding = request.binding;
+    if (binding && (!request.sandbox || binding.scopeHandle !== request.scopeHandle
+      || !(profile.profileId === SCOPE_RUNTIME_PROFILE_ID && request.workload === "chat_ai"
+        || profile.profileId === SCOPE_RUNTIME_MANAGED_PI_PROFILE_ID && request.workload === "bot_agent"))) {
+      return runtimeFailure(request.requestId, "invalid_request");
+    }
+    if (binding && !options.launcher.stopBound) return runtimeFailure(request.requestId, "runtime_unavailable");
+    if (runtimes.size + reservedHandles.size >= maxRuntimes) await pruneExited();
+    if (closed) return runtimeFailure(request.requestId, "runtime_unavailable");
+    if (runtimes.size + reservedHandles.size >= maxRuntimes) {
       return runtimeFailure(request.requestId, "capacity_exceeded");
     }
 
+    const bindingKey = binding && JSON.stringify(binding);
+    if (bindingKey && creatingBindings.has(bindingKey)) {
+      return runtimeFailure(request.requestId, "runtime_unavailable");
+    }
     let runtimeHandle: string | undefined;
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const candidate = RuntimeHandleSchema.parse(createRuntimeHandle());
-      if (!runtimes.has(candidate)) {
+      if (!runtimes.has(candidate) && !reservedHandles.has(candidate) && !stopping.has(candidate)) {
         runtimeHandle = candidate;
         break;
       }
     }
     if (!runtimeHandle) return runtimeFailure(request.requestId, "runtime_unavailable");
 
-    reservedCreates += 1;
-    const operation = options.launcher.start({
-      runtimeHandle,
+    reservedHandles.add(runtimeHandle);
+    if (bindingKey) creatingBindings.add(bindingKey);
+    const handle = runtimeHandle;
+    const operation = Promise.resolve().then(() => options.launcher.start({
+      runtimeHandle: handle,
       scopeHandle: request.scopeHandle,
       profileId: profile.profileId,
       workload: request.workload,
@@ -309,7 +330,8 @@ export async function createScopeRuntimeController(options: {
       harnessVersion: request.harnessVersion,
       executionGeneration: options.executionGeneration,
       ...(request.sandbox ? { sandbox: request.sandbox } : {}),
-    });
+      ...(binding ? { binding } : {}),
+    }));
     operations.add(operation);
     try {
       await operation;
@@ -338,7 +360,38 @@ export async function createScopeRuntimeController(options: {
         error instanceof Error ? error.name : "UnknownError");
       return runtimeFailure(request.requestId, "runtime_unavailable");
     } finally {
-      reservedCreates -= 1;
+      reservedHandles.delete(runtimeHandle);
+      if (bindingKey) creatingBindings.delete(bindingKey);
+      operations.delete(operation);
+    }
+  }
+
+  async function stopBoundRuntime(
+    request: Extract<ScopeRuntimeRequest, { type: "runtime.stop.bound" }>,
+  ): Promise<ScopeRuntimeResponse> {
+    const launcher = options.launcher;
+    if (!launcher.stopBound || creatingBindings.has(JSON.stringify(request.binding))) {
+      return runtimeFailure(request.requestId, "runtime_unavailable");
+    }
+    const operation = launcher.stopBound(request.binding, request.known);
+    operations.add(operation);
+    try {
+      const identity = await operation;
+      const current = runtimes.get(identity.runtimeHandle);
+      if (current?.executionGeneration === identity.executionGeneration) {
+        leases.forget(identity.runtimeHandle);
+        runtimes.delete(identity.runtimeHandle);
+        leases.changed();
+      }
+      return ScopeRuntimeResponseSchema.parse({
+        version: 1, type: "runtime.result", requestId: request.requestId,
+        ok: true, ...identity, state: "stopped",
+      });
+    } catch (error: unknown) {
+      console.warn("[scope-runtime] bound runtime stop unconfirmed:",
+        error instanceof Error ? error.name : "UnknownError");
+      return runtimeFailure(request.requestId, "runtime_unavailable");
+    } finally {
       operations.delete(operation);
     }
   }
@@ -482,6 +535,7 @@ export async function createScopeRuntimeController(options: {
         ? ScopeRuntimeResponseSchema.parse({ version: 1, type: "runtime.result", requestId: request.requestId, ok: true,
           runtimeHandle: request.runtimeHandle, executionGeneration: request.executionGeneration, state: "running" })
         : runtimeFailure(request.requestId, "runtime_not_found");
+      if (request.type === "runtime.stop.bound") return stopBoundRuntime(request);
       return stopRuntime(request);
     },
     size(): number {

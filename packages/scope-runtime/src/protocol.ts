@@ -73,6 +73,23 @@ const CapabilityRequestSchema = z.object({
   requestId: RequestIdSchema,
 }).strict();
 
+/** Private supervisor identity for one authorized shared Chat or Matrix Bot turn. */
+export const ScopeRuntimeLaunchBindingSchema = z.object({
+  ownerType: z.enum(["personal", "organization"]),
+  ownerId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/).refine((id) => !id.includes("..")),
+  scopeHandle: ScopeHandleSchema,
+  chatId: z.string().regex(/^chat_[A-Za-z0-9_-]{1,128}$/),
+  runId: BotRunIdSchema,
+}).strict();
+
+export const ScopeRuntimeIdentitySchema = z.object({
+  runtimeHandle: RuntimeHandleSchema,
+  executionGeneration: GenerationSchema,
+}).strict();
+
+export type ScopeRuntimeLaunchBinding = z.infer<typeof ScopeRuntimeLaunchBindingSchema>;
+export type ScopeRuntimeIdentity = z.infer<typeof ScopeRuntimeIdentitySchema>;
+
 const RuntimeCreateRequestSchema = z.object({
   version: z.literal(1),
   type: z.literal("runtime.create"),
@@ -83,6 +100,7 @@ const RuntimeCreateRequestSchema = z.object({
   adapterId: AdapterIdSchema,
   harnessVersion: SemanticVersionSchema,
   sandbox: ScopeRuntimeSandboxManifestSchema.optional(),
+  binding: ScopeRuntimeLaunchBindingSchema.optional(),
 }).strict();
 
 const RuntimeStopRequestSchema = z.object({
@@ -90,6 +108,14 @@ const RuntimeStopRequestSchema = z.object({
   type: z.literal("runtime.stop"),
   requestId: RequestIdSchema,
   runtimeHandle: RuntimeHandleSchema,
+}).strict();
+
+const RuntimeBoundStopRequestSchema = z.object({
+  version: z.literal(1),
+  type: z.literal("runtime.stop.bound"),
+  requestId: RequestIdSchema,
+  binding: ScopeRuntimeLaunchBindingSchema,
+  known: ScopeRuntimeIdentitySchema.optional(),
 }).strict();
 
 /** Only the existing runtime identity can renew a supervisor-owned Pi lease. */
@@ -142,6 +168,7 @@ export const ScopeRuntimeRequestSchema = z.discriminatedUnion("type", [
   CapabilityRequestSchema,
   RuntimeCreateRequestSchema,
   RuntimeStopRequestSchema,
+  RuntimeBoundStopRequestSchema,
   RuntimeRenewRequestSchema,
   RuntimeChatRequestSchema,
   RuntimeBotRequestSchema,
