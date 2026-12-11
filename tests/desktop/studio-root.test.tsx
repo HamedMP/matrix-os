@@ -158,11 +158,14 @@ describe("Electron Studio root", () => {
     }
   });
 
-  it("opens a picked local Project before recording Home and refreshing its sidebar", async () => {
+  it.each(["All", "This computer", "ci"])("opens a picked local Project from %s before recording Home", async (scopeName) => {
     const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const { toast } = await import("sonner");
+    const notice = vi.spyOn(toast, "info").mockImplementation(() => "fixture-toast");
     const previous = useConnection.getState();
     const operator = vi.mocked(invoke);
     const before = operator.getMockImplementation()!;
+    operator.mockClear();
     const ref = { projectId: "proj_picked", checkoutId: "checkout_picked", computerId: "local" };
     const path = "/home/fixture/projects/picked";
     let home = false;
@@ -201,24 +204,78 @@ describe("Electron Studio root", () => {
       const scopes = sidebarScopes();
       const projects = within(scopes.getByRole("region", { name: "Projects" }));
       const picker = projects.getAllByRole("button", { name: "Open folder…" })[0]!;
-      expect(picker).toBeDisabled();
-      fireEvent.click(await scopes.findByRole("button", { name: "ci", exact: true }));
-      expect(picker).toBeDisabled();
-      expect(requests).toEqual(["initial"]);
-      fireEvent.click(scopes.getByRole("button", { name: "This computer", exact: true }));
+      await scopes.findByRole("button", { name: "ci", exact: true });
+      const chooseScope = (name: string) => fireEvent.click(scopes.getByRole("button", { name, exact: true }));
+      chooseScope(scopeName);
       expect(picker).toBeEnabled();
+      expect(requests).toEqual(["initial"]);
       fireEvent.click(picker);
-      fireEvent.click(scopes.getByRole("button", { name: "ci", exact: true }));
+      if (scopeName === "ci") expect(notice).toHaveBeenCalledWith("Opening a folder on This computer.");
+      else expect(notice).not.toHaveBeenCalled();
+      chooseScope(scopeName === "ci" ? "This computer" : "ci");
       await act(async () => { firstPicker.resolve({ status: "selected", path: "projects/picked" }); });
       expect(operator).not.toHaveBeenCalledWith("studio:project-checkout-resolve", expect.anything());
       expect(requests).toEqual(["initial", "pick"]);
       delayPicker = false;
-      fireEvent.click(scopes.getByRole("button", { name: "This computer", exact: true }));
+      chooseScope(scopeName);
       fireEvent.click(picker);
       expect(await screen.findByRole("heading", { name: "Picked repository" })).toBeVisible();
       expect(await screen.findByText("Home: This computer")).toBeVisible();
-      expect(await projects.findByRole("button", { name: "Picked repository", exact: true })).toBeVisible();
+      const project = await projects.findByRole("button", { name: "Picked repository", exact: true });
+      fireEvent.click(project);
+      expect(picker).toBeEnabled();
       expect(requests).toEqual(["initial", "pick", "pick", "accepted", "refresh"]);
+    } finally { view.unmount(); useConnection.setState(previous); operator.mockImplementation(before); notice.mockRestore(); }
+  });
+
+  it("ignores a picker reply after selecting the same owner Space on another computer", async () => {
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const previous = useConnection.getState();
+    const operator = vi.mocked(invoke);
+    const before = operator.getMockImplementation()!;
+    operator.mockClear();
+    const deviceId = "00000000-0000-4000-8000-000000000001";
+    const space = { id: "fe34e9de-c642-4d97-a30b-12075d85f104", name: "Shared release", revision: 1, color: null,
+      placement: { kind: "all" }, linkedProject: null, pinned: false, source: { kind: "created" }, updatedAt: new Date().toISOString() };
+    const createdAtMs = 1712345678900;
+    const terminal = (id: string) => ({ id, title: "Release terminal", terminalName: "Release terminal", createdAtMs,
+      status: "idle", statusAt: null, turn: 0, seenTurn: null, finished: false });
+    const members = [null, "ci"].map((sshHost) => ({ spaceId: space.id, present: true, item: {
+      kind: "native-terminal", computer: { kind: "native", deviceId, sshHost }, address: sshHost ? `${sshHost}/t7` : "t7", createdAtMs,
+    } }));
+    const picked = Promise.withResolvers<{ status: "selected"; path: string }>();
+    operator.mockImplementation(async (method, args) => {
+      if (method === "studio:device-id") return { deviceId } as never;
+      if (method === "local-terminal:watch") return { status: "ready", terminals: [terminal("t7"), terminal("ci/t7")] } as never;
+      if (method === "local-terminal:machines") return { status: "ready", machines: [{ name: "ci", target: "owner@ci", state: "connected" }] } as never;
+      if (method === "studio:project-checkout-list") return { status: "ok", result: { projects: [] } } as never;
+      if (method === "studio:pick-local-project-folder") return picked.promise as never;
+      return before(method, args);
+    });
+    const post = vi.fn(async (path: string) => {
+      if (path === "/api/v1/studio.spaces.list") return { ok: true, result: { spaces: [space] } };
+      if (path === "/api/v1/studio.spaces.members") return { ok: true, result: { memberships: members } };
+      return { ok: false };
+    });
+    const api = { baseUrl: "https://fixture.invalid", get: vi.fn(async () => ({})), post, forRuntime: () => api, forSession: () => api };
+    useConnection.setState({ status: "signed-in", userId: "owner", platformHost: api.baseUrl, runtimeSlot: "primary", authGeneration: 7, api: api as never });
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    try {
+      const scopes = sidebarScopes();
+      const branch = async (label: string) => {
+        fireEvent.click(await scopes.findByRole("button", { name: `Expand ${label}`, exact: true }));
+        return within(scopes.getByRole("button", { name: label, exact: true }).closest("li")!);
+      };
+      const local = await branch("This computer");
+      const remote = await branch("ci");
+      fireEvent.click(await local.findByRole("button", { name: space.name, exact: true }));
+      const projectSection = within(scopes.getByRole("region", { name: "Projects" }));
+      fireEvent.click(projectSection.getAllByRole("button", { name: "Open folder…" })[0]!);
+      expect(operator).toHaveBeenCalledWith("studio:pick-local-project-folder", {});
+      fireEvent.click(await remote.findByRole("button", { name: space.name, exact: true }));
+      await act(async () => { picked.resolve({ status: "selected", path: "projects/late" }); });
+      expect(operator).not.toHaveBeenCalledWith("studio:project-checkout-resolve", expect.anything());
+      expect(operator).not.toHaveBeenCalledWith("studio:project-checkout-opened", expect.anything());
     } finally { view.unmount(); useConnection.setState(previous); operator.mockImplementation(before); }
   });
 

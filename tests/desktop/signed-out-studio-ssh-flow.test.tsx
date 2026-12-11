@@ -177,7 +177,8 @@ it("shows accepted installation Projects without a platform session", async () =
   expect(ipc.invoke).toHaveBeenCalledWith("studio:project-checkout-list", {});
 });
 
-it("picks and opens an exact local Project while preserving the signed-out terminal", async () => {
+it("picks and opens an exact local Project from SSH scope without changing the signed-out terminal", async () => {
+  machines = [machine];
   const before = ipc.invoke.getMockImplementation()!;
   const ref = { projectId: "proj_signed_out", checkoutId: "checkout_signed_out", computerId: "local" };
   const path = "/home/fixture/projects/account-free";
@@ -204,7 +205,7 @@ it("picks and opens an exact local Project while preserving the signed-out termi
   fireEvent.click(await upper.findByRole("button", { name: "Expand This computer" }));
   fireEvent.click(upper.getByRole("button", { name: "Existing local terminal", exact: true }));
   const terminal = await app.findByText("Terminal session local:t7");
-  fireEvent.click(upper.getByRole("button", { name: "This computer", exact: true }));
+  fireEvent.click(await upper.findByRole("button", { name: "linux-fixture", exact: true }));
   const projects = within(upper.getByRole("region", { name: "Projects" }));
   const picker = projects.getAllByRole("button", { name: "Open folder…" })[0]!;
   await waitFor(() => expect(picker).toBeEnabled());
@@ -213,6 +214,7 @@ it("picks and opens an exact local Project while preserving the signed-out termi
   expect(await app.findByText("Home: This computer")).toBeVisible();
   expect(await projects.findByRole("button", { name: "Account-free repository", exact: true })).toBeVisible();
   expect(ipc.invoke).toHaveBeenCalledWith("studio:project-checkout-opened", ref);
+  expect(ipc.invoke).toHaveBeenCalledWith("studio:project-checkout-resolve", { computerId: "local", path: "projects/account-free" });
   expect(terminal).not.toBeVisible();
   fireEvent.click(app.getByRole("tab", { name: /Existing local terminal/ }));
   expect(app.getByText("Terminal session local:t7")).toBe(terminal);
