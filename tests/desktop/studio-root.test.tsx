@@ -333,14 +333,14 @@ describe("Electron Studio root", () => {
     } finally { view.unmount(); releaseLocal(); useConnection.setState(previous); operator.mockImplementation(before); }
   });
 
-  it("browses and creates on the verified Matrix runtime without changing the selected local scope", async () => {
+  it.each(["auth generation", "machine identity", "target refusal"] as const)("browses and creates on the verified Matrix runtime after %s retires a choice, preserving the local scope", async (replacement) => {
     const { CHAT_EXPECTED_TARGET_HEADER, encodeChatExpectedTargetHeader } = await import("@matrix-os/contracts");
     const { createApiClient } = await import("@desktop/renderer/src/lib/api");
     const { useConnection } = await import("@desktop/renderer/src/stores/connection");
     const { useStudioTarget } = await import("@desktop/renderer/src/features/studio/studio-actions");
     const previous = useConnection.getState();
-    const target = { ownerId: "fixture-owner", machineId: "fixture-hosted-machine", runtimeSlot: "primary" };
-    const expected = encodeChatExpectedTargetHeader(target);
+    let target = { ownerId: "fixture-owner", machineId: "fixture-hosted-machine", runtimeSlot: "primary" };
+    const expected = () => encodeChatExpectedTargetHeader(target);
     const projectId = "proj_hosted_browse";
     const checkout = { projectId, checkoutId: "checkout_hosted_browse", computerId: "computer:primary" };
     const createCalls: unknown[] = [];
@@ -351,7 +351,7 @@ describe("Electron Studio root", () => {
       const request = new URL(String(url));
       if (request.pathname === "/api/system/info") return Response.json({ runtime: target });
       if (request.pathname === "/api/files/list" && request.searchParams.get("view") === "folders") {
-        expect(new Headers(init?.headers).get(CHAT_EXPECTED_TARGET_HEADER)).toBe(expected);
+        expect(new Headers(init?.headers).get(CHAT_EXPECTED_TARGET_HEADER)).toBe(expected());
         const computerId = request.searchParams.get("computerId");
         const path = request.searchParams.get("path");
         listCalls.push({ computerId, path });
@@ -361,22 +361,22 @@ describe("Electron Studio root", () => {
           ...(!createCalls.length ? { branch: "hosted-release" } : {}) }] });
       }
       if (request.pathname === "/api/projects/mkdir") {
-        expect(new Headers(init?.headers).get(CHAT_EXPECTED_TARGET_HEADER)).toBe(expected);
+        expect(new Headers(init?.headers).get(CHAT_EXPECTED_TARGET_HEADER)).toBe(expected());
         createCalls.push(JSON.parse(String(init?.body)));
         return Response.json({ path: "projects/new-folder" });
       }
       if (request.pathname === "/api/projects/folder-open") {
-        expect(new Headers(init?.headers).get(CHAT_EXPECTED_TARGET_HEADER)).toBe(expected);
+        expect(new Headers(init?.headers).get(CHAT_EXPECTED_TARGET_HEADER)).toBe(expected());
         openCalls.push(JSON.parse(String(init?.body)));
         return Response.json({ path: "projects/new-folder", projectId, projectSlug: "new-folder" });
       }
       if (request.pathname === "/api/projects/new-folder/files-location") {
         expect(request.searchParams.get("projectId")).toBe(projectId);
-        expect(new Headers(init?.headers).get(CHAT_EXPECTED_TARGET_HEADER)).toBe(expected);
+        expect(new Headers(init?.headers).get(CHAT_EXPECTED_TARGET_HEADER)).toBe(expected());
         return Response.json({ path: "projects/new-folder" });
       }
       if (request.pathname === `/api/projects/${projectId}/studio-checkout`) {
-        expect(new Headers(init?.headers).get(CHAT_EXPECTED_TARGET_HEADER)).toBe(expected);
+        expect(new Headers(init?.headers).get(CHAT_EXPECTED_TARGET_HEADER)).toBe(expected());
         return Response.json({ project: { projectId, name: "Bound Matrix Project", homeComputerId: null, homeState: "unset",
           checkouts: [{ ...checkout, runtimeProjectId: projectId, path: "projects/new-folder", git: { branch: "main", ahead: 0, behind: 0, status: "clean" } }],
           targets: [{ computerId: checkout.computerId, state: { status: "ready", checkouts: [checkout] } }],
@@ -390,20 +390,28 @@ describe("Electron Studio root", () => {
       const sidebar = sidebarScopes();
       fireEvent.click(await sidebar.findByRole("button", { name: "This computer", exact: true }));
       const projects = within(sidebar.getByRole("region", { name: "Projects" }));
-      const browseMain = async () => {
-        fireEvent.click(projects.getAllByRole("button", { name: "Open folder…" })[0]!);
+      const browseMain = async (reselect = false) => {
+        if (!reselect) fireEvent.click(projects.getAllByRole("button", { name: "Open folder…" })[0]!);
         const dialog = within(await screen.findByRole("dialog", { name: "Open folder" }));
         fireEvent.click(await dialog.findByRole("button", { name: /Main computer.*Online/ }));
         fireEvent.submit(dialog.getByRole("button", { name: "Browse Main computer" }).closest("form")!);
         return dialog;
       };
-      await browseMain();
+      const first = await browseMain();
       await waitFor(() => expect(listCalls).toEqual([{ computerId: "computer:primary", path: "" }]));
-      act(() => useConnection.setState({ authGeneration: 15 }));
-      await act(async () => { oldListing.resolve(Response.json({ status: "ok", computerId: "computer:primary", path: "", truncated: false,
-        entries: [{ name: "retired-project", isDir: true, isGitRepo: true }] })); });
-      expect(screen.queryByRole("dialog", { name: "Open folder" })).toBeNull();
-      const dialog = await browseMain();
+      if (replacement === "machine identity") target = { ...target, machineId: "replacement-hosted-machine" };
+      if (replacement === "auth generation") act(() => useConnection.setState({ authGeneration: 15 }));
+      await act(async () => { oldListing.resolve(replacement === "target refusal"
+        ? Response.json({ error: { code: "target_changed" } }, { status: 409 })
+        : Response.json({ status: "ok", computerId: "computer:primary", path: "", truncated: false,
+          entries: [{ name: "retired-project", isDir: true, isGitRepo: true }] })); });
+      if (replacement !== "auth generation") {
+        const chooseAgain = await first.findByRole("button", { name: "Choose computer" });
+        expect(first.queryByText("retired-project")).toBeNull();
+        expect(useConnection.getState().authGeneration).toBe(14);
+        fireEvent.click(chooseAgain);
+      } else expect(screen.queryByRole("dialog", { name: "Open folder" })).toBeNull();
+      const dialog = await browseMain(replacement !== "auth generation");
       expect(await dialog.findByText("hosted-release")).toBeVisible();
       expect(dialog.queryByText("retired-project")).toBeNull();
       expect(dialog.getByRole("button", { name: "New folder" })).toBeDisabled();
