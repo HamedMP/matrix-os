@@ -40,8 +40,14 @@ export function requestTerminalPaneClose(tab: Tab, closeWindow: () => void, desc
     if (!currentTab()) return;
     const now = currentTree();
     if (currentOrigin() !== origin && !(aggregate && now)) return;
-    const leaf = now && leaves(now.root).find((item) => item.terminal === name && (!focus || item.id === focus.id));
-    const next = now && leaf && closePane(now, leaf.id);
+    if (!now) {
+      if (!focus && currentOrigin() === origin) closeWindow();
+      return;
+    }
+    // The target may have been hidden or replaced while End was in flight.
+    const leaf = leaves(now.root).find((item) => item.terminal === name && (!focus || item.id === focus.id));
+    if (!leaf) return;
+    const next = closePane(now, leaf.id);
     if (!next) { if (currentOrigin() === origin) closeWindow(); return; }
     // The tab's root session also identifies it during the periodic gateway reconciliation.
     const nextOrigin = name === origin ? leaves(next.root)[0]!.terminal : origin;

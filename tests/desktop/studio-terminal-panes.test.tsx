@@ -171,6 +171,37 @@ describe("Studio terminal panes", () => {
       expect(useTabs.getState().activeTabId).toBe(restored.id);
     } finally { useStudioTabsView.getState().setMounted(false); }
   });
+
+  it.each(["terminals", "terminal"] as const)("a late End does not close the %s tab after its target pane was hidden", async (kind) => {
+    const restored: Tab = { id: "split-late-end", kind, title: "Terminal", closable: true, ...(kind === "terminal" ? { sessionName: ORIGIN } : {}) };
+    const sibling: ShellSessionSummary = { name: ORIGIN, workspaceId: WS, tabId: ORIGIN.split(":")[1]!, revision: 1, workspaceRevision: 1,
+      cwd: "projects/current", subtitle: "Original shell", visualStatus: "idle" };
+    const busy = { ...sibling, name: session(2), tabId: session(2).split(":")[1]!, subtitle: "Busy shell", agent: "codex" as const, visualStatus: "running" as const };
+    let finishEnd!: (value: boolean) => void;
+    const deletion = vi.fn(() => new Promise<boolean>((resolve) => { finishEnd = resolve; }));
+    useTabs.setState({ tabs: [restored], activeTabId: restored.id });
+    useShellSessions.setState({ sessions: [sibling, busy], deleteSession: deletion });
+    const solo = singlePaneTab(ORIGIN, () => crypto.randomUUID());
+    const split = splitPane(solo, solo.focus, "right", busy.name, () => crypto.randomUUID())!;
+    useStudioPaneTrees.getState().save(restored.id, { origin: ORIGIN, tab: split });
+    useStudioTabsView.getState().setMounted(true);
+    try {
+      const pane = <InStudioPaneContext.Provider value><TabPane tab={restored} active /></InStudioPaneContext.Provider>;
+      const computer = { name: "Main computer", kind: "matrix" as const, connection: "connected" as const };
+      render(kind === "terminals" ? pane : <StudioTerminalPane sharedChrome tabId={restored.id} title={restored.title} computer={computer}
+        describe={(name) => ({ title: name })} onClose={() => useTabs.getState().closeTab(restored.id)}>{pane}</StudioTerminalPane>);
+      const originalNode = within(paneOf(sibling.name)).getByTestId("terminal");
+      act(() => { runStudioShortcut("tabs.close"); });
+      fireEvent.click(within(paneOf(busy.name)).getByRole("button", { name: "End" }));
+      expect(deletion).toHaveBeenCalledWith(api, busy.name);
+      await act$(busy.name, { type: "close" });
+      expect(sessionsShown()).toEqual([sibling.name]);
+      await act(async () => { finishEnd(true); });
+      expect(useTabs.getState().activeTabId).toBe(restored.id);
+      expect(useTabs.getState().tabs.some((tab) => tab.id === restored.id)).toBe(true);
+      expect(screen.getByTestId("terminal")).toBe(originalNode);
+    } finally { useStudioTabsView.getState().setMounted(false); }
+  });
   it.each([
     { selection: "local", machine: undefined, origin: "t1", split: "t2" },
     { selection: "ssh:fixture-box", machine: "fixture-box", origin: "fixture-box/t1", split: "fixture-box/t2" },
