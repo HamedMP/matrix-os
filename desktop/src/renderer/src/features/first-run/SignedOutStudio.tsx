@@ -12,7 +12,7 @@ import TerminalView from "../terminal/TerminalView";
 import { createPaneAttachManager } from "../terminal/terminal-runtime";
 import type { AttachManager } from "../terminal/attach-manager";
 import { localSessionName, useLocalTerminals } from "../terminal-window/use-local-terminals";
-import { useSshMachines } from "../terminal-window/use-ssh-machines";
+import type { SshMachinesState } from "../terminal-window/use-ssh-machines";
 import { useStudioShell } from "../../stores/studio/studio-shell";
 import { desktopTrafficLights, useDesktopFlagLookup } from "../studio/use-desktop-studio-flags";
 import { useDesktopStudioMaterial } from "../window/use-native-window-appearance";
@@ -74,13 +74,34 @@ function LocalPane({ id, active, focused, paneTheme }: { id: string; active: boo
   return <TerminalView sessionName={localSessionName(id)} snapshotKey={id} attachManager={manager} active={active} focused={focused} followAppTheme paneTheme={paneTheme} />;
 }
 
-export interface SignedOutStudioProps { onSignIn: () => void; onAddSsh: () => void }
+export interface SignedOutStudioProps {
+  onSignIn: () => void;
+  onAddSsh: () => void;
+  sshState: SshMachinesState;
+  terminalTabs: ReturnType<typeof useSignedOutTerminalTabs>;
+}
+
+/** Owns terminal selection across Welcome, the SSH dialog and signed-out Studio. */
+export function useSignedOutTerminalTabs() {
+  const [tabs, setTabs] = useState<{ openIds: string[]; activeId: string | null }>({ openIds: [], activeId: null });
+  const observe = useFirstRun((s) => s.observe);
+  const openTerminal = (id: string) => {
+    setTabs((current) => ({ openIds: current.openIds.includes(id) ? current.openIds : [...current.openIds, id].slice(-50), activeId: id }));
+    observe("terminal-opened");
+  };
+  const closeTab = (id: string) => setTabs((current) => {
+    const openIds = current.openIds.filter((openId) => openId !== id);
+    return { openIds, activeId: current.activeId === id ? openIds.at(-1) ?? null : current.activeId };
+  });
+  const setActiveId = (id: string) => setTabs((current) => ({ ...current, activeId: id }));
+  return { ...tabs, openTerminal, closeTab, setActiveId };
+}
 
 /**
  * Signed-out Studio on This Mac (Figma 3a.6 `3041:6024`, 6.6 `3070:23514`, R32): This Mac and SSH
  * machines, a quiet sign-in card, and "Not signed in" in the status bar. No platform call is made here.
  */
-export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
+export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: SignedOutStudioProps) {
   const platform = typeof navigator === "undefined" ? "" : navigator.platform;
   const isFlagOn = useDesktopFlagLookup();
   const showTerminalLooks = isFlagOn("studio_v2_terminals");
@@ -88,11 +109,9 @@ export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
   const layout = useStudioShell((s) => s.layout);
   const setLayout = useStudioShell((s) => s.setLayout);
   const local = useLocalTerminals();
-  const ssh = useSshMachines();
   const observe = useFirstRun((s) => s.observe);
   const checklistFacts = useFirstRun((s) => s.state.facts);
-  const [openIds, setOpenIds] = useState<string[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const { openIds, activeId, openTerminal, closeTab, setActiveId } = terminalTabs;
   const [selection, setSelection] = useState<"all" | string>("all");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState("");
@@ -103,7 +122,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
   useStudioActiveViewMarker(true);
 
   const facts = local.state.status === "ready" ? local.state.facts : NO_FACTS;
-  const machines = ssh.state.status === "ready" ? ssh.state.machines : NO_MACHINES;
+  const machines = sshState.status === "ready" ? sshState.machines : NO_MACHINES;
   const computers = useMemo(() => localStudioComputers(platform, facts, machines), [platform, facts, machines]);
   const rows = useMemo(() => buildSessionTree({ computers, selection, collapsed, filter: search }), [computers, selection, collapsed, search]);
   const byId = useMemo(() => new Map(facts.map((fact) => [fact.id, fact])), [facts]);
@@ -119,11 +138,6 @@ export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
   const firstAgents = useFirstAgents(wantsAgentPrompt);
   const health = fleetHealth(computers.map((c) => ({ id: c.id, label: c.label, connection: c.connection })), false);
 
-  const openTerminal = (id: string) => {
-    setOpenIds((ids) => (ids.includes(id) ? ids : [...ids, id].slice(-50)));
-    setActiveId(id);
-    observe("terminal-opened");
-  };
   const lastMachine = useRef<string | undefined>(undefined);
   const newTerminal = async (machine?: string) => {
     lastMachine.current = machine;
@@ -151,11 +165,6 @@ export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
   const failure = startFailed
     ? { text: startFailed, retry: () => void newTerminal(lastMachine.current) }
     : serviceDown ? { text: "Couldn't reach This computer's terminal service. Try again.", retry: local.retry } : null;
-  const closeTab = (id: string) => {
-    const next = openIds.filter((x) => x !== id);
-    setOpenIds(next);
-    if (activeId === id) setActiveId(next.at(-1) ?? null);
-  };
   const openRow = (row: SidebarRow) => {
     if (row.type === "session") openTerminal(row.session.id);
     else if (row.type === "computer") setSelection(row.computer.id);
@@ -196,13 +205,13 @@ export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
                 <EmptyState
                   icon={Terminal}
                   title={`Matrix is ready on ${computers[0]!.label}`}
-                  description="No account, no email. Terminals, projects and coding agents work right away."
+                  description="Open a local terminal, connect to an SSH server, or run an installed coding agent. No Matrix account needed."
                   actions={<>
                     <Button tone="studio" variant="primary" size="md" onClick={() => void newTerminal()} disabled={local.creating}><Plus aria-hidden />New terminal</Button>
                     <Button tone="studio" variant="outline" size="md" onClick={onAddSsh}>Add an SSH server</Button>
                   </>}
                 />
-                  <SetupChecklist facts={checklistFacts} />
+                  <SetupChecklist facts={checklistFacts.filter((fact) => fact !== "signed-in")} />
                 </div>
               ) : tabs.map((tab) => (
                 <div key={tab.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${tab.id}`} hidden={tab.id !== activeId}

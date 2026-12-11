@@ -43,12 +43,15 @@ vi.mock("@desktop/renderer/src/features/terminal-window/use-local-terminals", ()
     createFailure: local.createFailure,
   }),
 }));
-vi.mock("@desktop/renderer/src/features/terminal-window/use-ssh-machines", () => ({ useSshMachines: () => ({ state: { status: "ready", machines: [] } }) }));
-
-import { SignedOutStudio } from "@desktop/renderer/src/features/first-run/SignedOutStudio";
+import { SignedOutStudio as SignedOutStudioView, useSignedOutTerminalTabs, type SignedOutStudioProps } from "@desktop/renderer/src/features/first-run/SignedOutStudio";
 import { useFirstRun } from "@desktop/renderer/src/features/first-run/first-run-store";
 import { invoke } from "@desktop/renderer/src/lib/operator";
 import { BUILTIN_TERMINAL_THEMES } from "@matrix-os/terminal-themes";
+
+function SignedOutStudio(props: Omit<SignedOutStudioProps, "sshState" | "terminalTabs">) {
+  const terminalTabs = useSignedOutTerminalTabs();
+  return <SignedOutStudioView {...props} sshState={{ status: "ready", machines: [] }} terminalTabs={terminalTabs} />;
+}
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });

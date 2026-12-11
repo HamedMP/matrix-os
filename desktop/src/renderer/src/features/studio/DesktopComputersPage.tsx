@@ -60,7 +60,7 @@ export function DesktopComputersPage(_props: TabSurfaceProps) {
         onReconnect={(id) => desktopComputersStore.reconnect(id)}
         onRemove={(id) => { if (id.startsWith("ssh:")) void ssh.remove(id.slice(4)); }}
       />
-      {addingSsh ? <AddSshServer onClose={() => setAddingSsh(false)} onAdded={() => void ssh.refresh()} /> : null}
+      {addingSsh ? <AddSshServer ssh={ssh} onClose={() => setAddingSsh(false)} /> : null}
     </>
   );
 }

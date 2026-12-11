@@ -1,0 +1,162 @@
+// @vitest-environment jsdom
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { DEFAULT_FIRST_RUN_STATE, type FirstRunStateV1 } from "@matrix-os/contracts/studio";
+import type { LocalMachine, LocalTerminalFact } from "../../desktop/src/shared/local-terminals";
+
+const ipc = vi.hoisted(() => ({ invoke: vi.fn(), onEvent: vi.fn() }));
+vi.mock("@desktop/renderer/src/lib/operator", () => ipc);
+vi.mock("@desktop/renderer/src/features/studio/use-desktop-studio-flags", async (load) => ({
+  ...(await load<object>()), useDesktopStudioFlags: () => ({ shell: true, firstRun: true }),
+}));
+vi.mock("@desktop/renderer/src/features/terminal/terminal-runtime", () => ({
+  createPaneAttachManager: () => ({ dispose: vi.fn() }), setAlternateTerminalSockets: vi.fn(),
+}));
+vi.mock("@desktop/renderer/src/features/terminal/TerminalView", () => ({
+  default: ({ sessionName, focused }: { sessionName: string; focused: boolean }) => (
+    <span data-focused={focused}>{`Terminal session ${sessionName}`}</span>
+  ),
+}));
+
+import FirstRunGate from "@desktop/renderer/src/features/first-run/FirstRunGate";
+import { useFirstRun } from "@desktop/renderer/src/features/first-run/first-run-store";
+
+const dns = "linux.fixture.test";
+const sshUserTarget = `operator@${dns}`;
+const peer = { name: "Linux fixture", dnsName: dns, os: "linux", online: true, tailscaleSsh: true };
+const machine = { name: "linux-fixture", target: sshUserTarget, state: "connected", temporary: false } satisfies LocalMachine;
+const terminal = (id: string, title: string): LocalTerminalFact => ({
+  id, title, status: "idle", statusAt: null, turn: 0, seenTurn: null, finished: false,
+});
+const existingTerminal = terminal("t7", "Existing local terminal");
+const sshTerminal = terminal("t19", "SSH fixture login");
+let savedFirstRun: FirstRunStateV1;
+let machines: LocalMachine[];
+let terminalListener: ((value: { terminals: LocalTerminalFact[] }) => void) | undefined;
+let allowAdd: boolean;
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  HTMLDialogElement.prototype.showModal ??= function () { this.open = true; };
+  HTMLDialogElement.prototype.close ??= function () { this.open = false; };
+  savedFirstRun = { version: 1, completed: true, choice: "this-mac", facts: ["computer-connected"] };
+  machines = [];
+  allowAdd = true;
+  terminalListener = undefined;
+  useFirstRun.setState({ hydrated: false, state: DEFAULT_FIRST_RUN_STATE });
+  ipc.invoke.mockReset().mockImplementation(async (channel: string, args: { key?: string; target?: string }) => {
+    switch (channel) {
+      case "state:get": return { value: args.key === "firstRun" ? savedFirstRun : null };
+      case "state:set": return {};
+      case "local-terminal:watch": return { status: "ready", terminals: [existingTerminal] };
+      case "local-terminal:agents": return { status: "unavailable" };
+      case "local-terminal:create": return { status: "ready", id: existingTerminal.id };
+      case "local-terminal:machines": return { status: "ready", machines: [...machines] };
+      case "local-terminal:tailscale-peers": return { status: "ready", peers: [peer] };
+      case "local-terminal:machine-add":
+        if (!allowAdd || args.target !== sshUserTarget) return { ok: false, reason: "unreachable" };
+        machines = [machine];
+        return { ok: true, machine };
+      case "local-terminal:ssh-login": return { status: "ready", id: sshTerminal.id };
+      default: throw new Error(`Unexpected IPC ${channel}`);
+    }
+  });
+  ipc.onEvent.mockReset().mockImplementation((channel: string, fn: typeof terminalListener) => {
+    if (channel === "local-terminal:facts") terminalListener = fn;
+    return () => { if (terminalListener === fn) terminalListener = undefined; };
+  });
+});
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+const studio = () => screen.findByTestId("signed-out-studio");
+const dialog = () => screen.findByRole("dialog", { name: "Add machine" });
+const status = (count: number) => screen.findByLabelText(new RegExp(`^Computers: ${count} computers? · Not signed in$`));
+
+it("keeps local checklist progress after sign-out and shows the account as optional", async () => {
+  savedFirstRun.facts = ["computer-connected", "terminal-opened", "agent-started", "project-opened", "signed-in"];
+  render(<FirstRunGate />);
+  expect(await status(1)).toBeVisible();
+  const checklist = within(await screen.findByRole("region", { name: "Set up Matrix" }));
+  expect(checklist.getByText("4 of 5")).toBeVisible();
+  expect(checklist.getAllByLabelText("Done")).toHaveLength(4);
+  const account = checklist.getByText("Matrix account").closest("li")!;
+  expect(within(account).getByLabelText("Not done")).toBeInTheDocument();
+  expect(account).toHaveTextContent("Optional: sign in for Matrix computers and your phone.");
+  expect(useFirstRun.getState().state.facts).toEqual(savedFirstRun.facts);
+  expect(ipc.invoke.mock.calls.some(([channel, payload]) => channel === "state:set" && payload.key === "firstRun")).toBe(false);
+});
+
+it.each(["Add an SSH server", "Add a computer"])("opens the account-free SSH form from %s", async (entry) => {
+  render(<FirstRunGate />);
+  const signedOut = within(await studio());
+  fireEvent.click(signedOut.getByRole("button", { name: entry, exact: true }));
+  const form = await dialog();
+  expect(within(form).getByRole("textbox", { name: "ssh address" })).toBeVisible();
+  expect(screen.queryByRole("dialog", { name: "Sign in to Matrix" })).not.toBeInTheDocument();
+  fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+  expect(signedOut.getByText("Open a local terminal, connect to an SSH server, or run an installed coding agent. No Matrix account needed.")).toBeVisible();
+  fireEvent.click(signedOut.getByRole("button", { name: "Sign in", exact: true }));
+  expect(await screen.findByRole("dialog", { name: "Sign in to Matrix" })).toBeVisible();
+});
+
+it("retries a discovered Tailnet peer with an explicit user and retains its transport", async () => {
+  render(<FirstRunGate />);
+  fireEvent.click(within(await studio()).getByRole("button", { name: "Add an SSH server" }));
+  const form = within(await dialog());
+  fireEvent.click(await form.findByRole("button", { name: "Add Linux fixture" }));
+  expect(await form.findByRole("alert")).toHaveTextContent("Couldn't reach it over ssh");
+  expect(ipc.invoke).toHaveBeenCalledWith("local-terminal:machine-add", { target: dns, name: "linux-fixture", ssh: { tailscaleSsh: true } });
+  const address = form.getByRole("textbox", { name: "ssh address" });
+  expect(address).toHaveValue(dns);
+  fireEvent.change(address, { target: { value: sshUserTarget } });
+  fireEvent.click(form.getByRole("button", { name: "Add", exact: true }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add machine" })).not.toBeInTheDocument());
+  expect(ipc.invoke).toHaveBeenCalledWith("local-terminal:machine-add", { target: sshUserTarget, name: "linux-fixture", ssh: { tailscaleSsh: true } });
+  expect(await status(2)).toBeVisible();
+});
+
+it("shows a successfully added SSH machine without a window refocus", async () => {
+  render(<FirstRunGate />);
+  fireEvent.click(within(await studio()).getByRole("button", { name: "Add a computer" }));
+  const form = within(await dialog());
+  fireEvent.change(form.getByRole("textbox", { name: "ssh address" }), { target: { value: sshUserTarget } });
+  fireEvent.click(form.getByRole("button", { name: "Add", exact: true }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add machine" })).not.toBeInTheDocument());
+  expect(await status(2)).toBeVisible();
+  expect(within(screen.getByRole("listbox", { name: "Computers" })).getByRole("option", { name: /linux-fixture/ })).toBeVisible();
+});
+
+it.each(["Studio", "Welcome"])("focuses the exact SSH login terminal after recovery from %s", async (entry) => {
+  allowAdd = false;
+  if (entry === "Welcome") savedFirstRun = DEFAULT_FIRST_RUN_STATE;
+  render(<FirstRunGate />);
+  if (entry === "Studio") {
+    const signedOut = within(await studio());
+    fireEvent.click(signedOut.getByRole("button", { name: "New terminal", exact: true }));
+    expect(await signedOut.findByRole("tab", { name: /Existing local terminal/ })).toHaveAttribute("aria-selected", "true");
+  }
+  const addSshName = entry === "Studio" ? "Add a computer" : /^Add an SSH server/;
+  fireEvent.click(await screen.findByRole("button", { name: addSshName }));
+  const element = await dialog();
+  const form = within(element);
+  if (entry === "Studio") {
+    fireEvent.click(await form.findByRole("button", { name: "Add Linux fixture" }));
+    expect(await form.findByRole("alert")).toHaveTextContent("Couldn't reach it over ssh");
+  }
+  fireEvent.change(form.getByRole("textbox", { name: "ssh address" }), { target: { value: sshUserTarget } });
+  if (entry === "Welcome") fireEvent.change(form.getByRole("textbox", { name: "Port", hidden: true }), { target: { value: "2222" } });
+  fireEvent.click(form.getByRole("button", { name: "Add", exact: true }));
+  expect(await form.findByRole("alert")).toHaveTextContent("Couldn't reach it over ssh");
+  fireEvent.click(form.getByRole("button", { name: "Open in terminal" }));
+  await waitFor(() => expect(element).not.toBeInTheDocument());
+  const ssh = entry === "Studio" ? { tailscaleSsh: true } : { port: 2222 };
+  expect(ipc.invoke).toHaveBeenCalledWith("local-terminal:ssh-login", { target: sshUserTarget, ssh, cols: 100, rows: 30 });
+  expect(await studio()).toBeVisible();
+  act(() => { terminalListener?.({ terminals: [existingTerminal, sshTerminal] }); });
+  expect(await screen.findByRole("tab", { name: /SSH fixture login/ })).toHaveAttribute("aria-selected", "true");
+  expect(await screen.findByText("Terminal session local:t19")).toHaveAttribute("data-focused", "true");
+  expect(screen.queryByRole("dialog", { name: "Sign in to Matrix" })).not.toBeInTheDocument();
+});
