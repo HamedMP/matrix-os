@@ -78,7 +78,7 @@
 .fx-origin .fx-mark { width: 14px; height: 14px; }
 .fx-linked .fx-summary { color: var(--studio-text-primary); font-size: 14px; margin: 12px 0 6px; }
 .fx-model { display: flex; align-items: center; gap: 4px; color: var(--studio-text-faint); font: var(--studio-text-caption); }
-.fx-origin-card { margin-top: 12px; padding: 16px; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); }
+.fx-origin-card { display: grid; gap: 10px; margin-top: 12px; padding: 16px; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); }
 .fx-origin-card header, .fx-origin-card li { display: flex; align-items: center; gap: 8px; }
 .fx-origin-card header .st-pill { margin-left: auto; }
 .fx-origin-card p, .fx-origin-card ol { font: var(--studio-text-small); }
