@@ -60,6 +60,15 @@ describe("Matrix folder browser's mounted Files route", () => {
     expect(await (await f.list()).json()).toEqual({ status: "error", code: "forbidden" });
   });
 
+  it("refuses a contradictory computer label with a verified target before listing", async () => {
+    const f = fixture();
+    const entries = vi.spyOn(PinnedDirectory.prototype, "entries");
+    const response = await f.list({ computerId: "computer:primary" });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ status: "error", code: "target_changed" });
+    expect(entries).not.toHaveBeenCalled();
+  });
+
   it("lists only permitted directories and identifies an exact Git root with its branch", async () => {
     const f = fixture();
     for (const name of ["repo", "plain", ".notes", ".ssh", "system"]) mkdirSync(join(f.home, name));

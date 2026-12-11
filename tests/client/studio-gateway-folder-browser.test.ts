@@ -5,6 +5,21 @@ const target = { computerId: "computer:laptop", ownerId: "user_folder_test", mac
 const location = { computerId: target.computerId, path: "repo" };
 
 describe("bound Matrix folder browser client", () => {
+  it("refuses a contradictory computer label before calling the bound transport", async () => {
+    const selection = { ...location, computerId: "computer:primary" };
+    const request = vi.fn().mockImplementation(() => Promise.resolve(Response.json({
+      status: "ok", ...selection, entries: [], truncated: false,
+    })));
+    const browser = client.createGatewayFolderBrowser({
+      target: { ...target, computerId: selection.computerId }, request, isCurrent: () => true,
+    });
+    const refusal = { status: "error", code: "target_changed" };
+    expect(await browser.listFolders(selection)).toEqual(refusal);
+    expect(await browser.mkdir({ ...selection, name: "folder", requestId: "req_fixture" })).toEqual(refusal);
+    expect(await browser.openFolder(selection)).toEqual(refusal);
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it("uses only the selected binding and drops a late listing after replacement", async () => {
     let active = true;
     let release!: () => void;

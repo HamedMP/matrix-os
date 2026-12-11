@@ -45,7 +45,9 @@ export function registerStudioFolderListingRoute(app: Hono, home: string): void 
       if (!request.success || studioComputerKind(request.data.computerId) !== "matrix") {
         return c.json({ status: "error", code: "invalid_request" }, 400);
       }
-      // The computer ID can be a document alias. Only the authenticated runtime tuple authorizes the operation.
+      if (request.data.computerId !== `computer:${target.runtimeSlot}`) {
+        return c.json({ status: "error", code: "target_changed" }, 409);
+      }
       const key = JSON.stringify([target.ownerId, target.machineId, target.runtimeSlot]);
       const result = await list(request.data, key, c.req.raw.signal);
       const current = authorize(c);
