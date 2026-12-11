@@ -4,6 +4,7 @@ import { startPlatformExternalActionSweep } from './public-api/external-action-l
 import { registerMcpServerOperations, type McpBrokerServer, type RevisionedMcpDiagnostics } from './public-api/mcp-servers.js';
 import { startStudioRail } from './studio-rail/startup.js';
 import { startStudioUi } from './studio-ui/startup.js';
+import { startStudioSpaces } from './studio-spaces/startup.js';
 import { startStudioAttention, startStudioAttentionSweep } from './studio-attention/startup.js';
 import { startComputerIdentities } from './computer-identities/startup.js';
 import { createGoogleQualifiedPlatformRuntime } from './google-qualified-startup.js';
@@ -467,6 +468,7 @@ async function startPlatformServerWithCleanup(
   await db.ready;
   startStudioRail(db);
   startStudioUi(db);
+  startStudioSpaces(db);
   const studioAttention = startStudioAttention(db);
   startComputerIdentities(db);
   const fundedAiConfig = loadAiFundedControlPlaneConfig({
