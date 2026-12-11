@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { StudioViewMenuContext, usePublishStudioViewMenu, useStudioRootAttributes } from "@matrix-os/ui/studio";
 import { useFirstRun } from "../first-run/first-run-store";
 import NativeDesktopShell from "../desktop-shell/NativeDesktopShell";
-import { useClientViewMode, useStudioShell } from "../../stores/studio/studio-shell";
+import { useClientViewMode, useStudioShell, useStudioShellPreferences } from "../../stores/studio/studio-shell";
 import { DesktopStudioRoot } from "./DesktopStudioRoot";
 import { useDesktopStudioGate } from "./use-desktop-studio-flags";
 import { wireDesktopOpenFolderLinks } from "./desktop-folder-open";
@@ -26,16 +26,7 @@ export default function DesktopViewHost({ overlayOpen }: { overlayOpen: boolean 
   usePublishStudioViewMenu(studioAvailable ? openStudio : null);
   useEffect(() => studioAvailable ? wireDesktopOpenFolderLinks() : undefined, [studioAvailable]);
 
-  useEffect(() => {
-    void useStudioShell.getState().load();
-    const flush = () => useStudioShell.getState().flush();
-    window.addEventListener("beforeunload", flush);
-    document.addEventListener("visibilitychange", flush);
-    return () => {
-      window.removeEventListener("beforeunload", flush);
-      document.removeEventListener("visibilitychange", flush);
-    };
-  }, []);
+  useStudioShellPreferences();
 
   useEffect(() => {
     if (!studioAvailable || currentView === "studio") return;

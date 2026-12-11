@@ -10,7 +10,7 @@ import { SignedOutStudio } from "./SignedOutStudio";
 import { useSignedOutTerminalTabs } from "./use-signed-out-terminal-tabs";
 import { Welcome } from "./Welcome";
 import { SignInLater } from "./SignInLater";
-import { useStudioShell } from "../../stores/studio/studio-shell";
+import { useStudioShell, useStudioShellPreferences } from "../../stores/studio/studio-shell";
 import { useSshMachines } from "../terminal-window/use-ssh-machines";
 import { useConnection } from "../../stores/connection";
 import { createFirstRunFeatureFlagSource } from "./first-run-feature-flags";
@@ -39,6 +39,7 @@ function FirstRunEntry({ platformHost }: { platformHost: string | null }) {
   useEffect(() => { if (!approving && flags.firstRun === false) setClassic(true); }, [approving, flags.firstRun]);
 
   useEffect(() => { void useFirstRun.getState().load(); }, []);
+  useStudioShellPreferences(studio && hydrated && firstRun.completed);
   // Welcome, Add SSH and Sign in later use the Studio tokens, which are scoped to [data-studio-v2].
   useStudioRootAttributes(studio, undefined, useDesktopStudioMaterial());
 
