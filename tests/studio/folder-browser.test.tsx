@@ -139,6 +139,23 @@ describe("shared Studio Open folder", () => {
     expect(open()).toBeDisabled();
   });
 
+  it("starts at home when the same computer is chosen after its original binding retires", async () => {
+    const original = binding("local-original");
+    const replacement = binding("local-replacement");
+    const localOnly = computers.slice(0, 1);
+    const { replace } = mount({ computers: localOnly, bindingFor: () => original }, { computerId: "local", path: "old-folder" });
+    expect(await modal().findByText("No folders here.")).toBeVisible();
+    expect(pathField()).toHaveValue("~/old-folder");
+    replace({ computers: localOnly, bindingFor: () => replacement });
+    expect(modal().getByRole("alert")).toHaveTextContent(/connection changed/i);
+    fireEvent.click(modal().getByRole("button", { name: "Choose computer" }));
+    expect(replacement.listFolders).not.toHaveBeenCalled();
+    fireEvent.click(modal().getByRole("button", { name: "Browse This computer" }));
+    expect(await modal().findByText("local-replacement")).toBeVisible();
+    expect(pathField()).toHaveValue("~");
+    expect(replacement.listFolders).toHaveBeenCalledExactlyOnceWith({ computerId: "local", path: "" }, expect.any(AbortSignal));
+  });
+
   it("skips the chooser when the only verified computer arrives after the dialog opens", async () => {
     const remote = binding("ci-release");
     const remoteOnly = computers.filter(({ computerId }) => computerId === "ssh:ci");
