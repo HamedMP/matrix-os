@@ -1,4 +1,7 @@
-import { createFolderInlineMode, createTerminalInlineMode, openFolderPage, type InlineCreateModes } from "@matrix-os/ui/studio";
+import { isHomeRelativeFolderPath } from "@matrix-os/contracts/studio";
+import { createFolderInlineMode, createTerminalInlineMode, openFolderPage, type InlineCreateModes, type SpacePageCreateAction, type StudioSpaceLinkedFolder } from "@matrix-os/ui/studio";
+import { currentDocumentSlot } from "@/lib/agent-terminal-open";
+import { getGatewayUrl } from "@/lib/gateway";
 import { createStudioFolder } from "@/lib/studio-terminal-host";
 import { createWebGitUrlMode } from "@/lib/web-clone-folder";
 import { openWebTerminalInFolder } from "./use-web-studio-terminals";
@@ -23,4 +26,25 @@ export function webInlineCreateModes(thisComputerId: string, thisComputerName: s
     }),
     createWebGitUrlMode({ thisComputerId, thisComputerName }),
   ];
+}
+
+/** Project writes from a persisted Space link use the gateway of this exact Web document. */
+export function createWebSpaceFolderAction(folder: StudioSpaceLinkedFolder, computerId: string, computerLabel: string, isScopeCurrent: () => boolean): SpacePageCreateAction | undefined {
+  if (typeof window === "undefined" || folder.computer.kind !== "runtime" || !folder.path || !isHomeRelativeFolderPath(folder.path)) return;
+  const { runtimeSlot } = folder.computer;
+  const gatewayUrl = getGatewayUrl();
+  const current = () => currentDocumentSlot() === runtimeSlot && getGatewayUrl() === gatewayUrl && isScopeCurrent();
+  if (!current() || (runtimeSlot !== "primary" && !gatewayUrl.endsWith(`/~runtime/${runtimeSlot}`))) return;
+  return {
+    bindingKey: JSON.stringify([gatewayUrl, runtimeSlot, folder.path]),
+    place: { computerId, parentFolder: folder.path },
+    computerLabel,
+    mode: createFolderInlineMode({
+      mkdir: async (input, signal) => {
+        if (!current() || input.computerId !== computerId || input.parentFolder !== folder.path) return { ok: false, code: "other_computer" };
+        return createStudioFolder({ name: input.name, parent: folder.path, requestId: input.requestId }, signal, { gatewayUrl });
+      },
+      onCreated: ({ folder: path }) => { if (current()) openFolderPage({ computerId, path }); },
+    }),
+  };
 }

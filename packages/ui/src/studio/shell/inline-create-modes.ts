@@ -51,12 +51,14 @@ export function createFolderInlineMode(deps: FolderModeDeps): InlineCreateMode {
     validate: (value) => (FOLDER_NAME.test(value.trim()) ? null : INVALID_NAME),
     busyLabel: "Creating…",
     async submit(value, place, signal) {
+      if (signal.aborted) return { ok: false, error: FOLDER_FALLBACK };
       const name = value.trim();
       if (!FOLDER_NAME.test(name)) return { ok: false, error: INVALID_NAME };
       const id = requestId({ url: "mkdir", name, computerId: place.computerId, parentFolder: place.parentFolder });
       try {
         const result = await deps.mkdir({ computerId: place.computerId, parentFolder: place.parentFolder, name, requestId: id }, signal);
         if (!result.ok) return { ok: false, error: folderCreateErrorMessage(result.code) };
+        if (signal.aborted) return { ok: false, error: FOLDER_FALLBACK };
         deps.onCreated?.({ computerId: place.computerId, folder: result.folder });
         return { ok: true, folder: result.folder };
       } catch (error: unknown) {
