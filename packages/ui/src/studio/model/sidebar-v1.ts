@@ -42,6 +42,10 @@ export interface StudioSidebarV1Section {
   collapsed?: boolean;
 }
 
+type StudioSidebarV1Sources = SidebarSources & {
+  ownerSpaces?: { spaces: readonly { id: string; name: string; color?: ComputerColor; pinned: boolean }[] };
+};
+
 export interface StudioSidebarV1Model {
   sections: StudioSidebarV1Section[];
   rows: SidebarRow[];
@@ -135,7 +139,7 @@ function scopeCounts(items: readonly Item[]): ReadonlyMap<string, number> {
 
 export function buildStudioSidebarV1(
   config: SidebarModelConfig,
-  sources: SidebarSources,
+  sources: StudioSidebarV1Sources,
   selection: StudioSidebarV1Scope,
   state: SidebarModelState = {},
 ): StudioSidebarV1Model {
@@ -168,10 +172,20 @@ export function buildStudioSidebarV1(
     return row;
   });
 
+  const ownerSpaces = (sources.ownerSpaces?.spaces ?? []).map((space) => ({
+    row: occurrence({
+      scope: { kind: "space", id: `user:${space.id}` },
+      label: space.name, color: space.color ?? spaceColor(`user:${space.id}`),
+    }, "pinned"),
+    pinned: space.pinned,
+  }));
+  const ownerIds = new Set(ownerSpaces.map(({ row }) => row.scope.id));
+  const ownerRows = ownerSpaces.map(({ row }) => row);
   const scopes = [all, ...computerRows, ...computerRows.flatMap((row) => row.children ?? [])];
-  const pinnedRows: StudioSidebarV1ScopeRow[] = [];
-  const pinnedKeys = new Set<string>();
+  const pinnedRows = ownerSpaces.filter(({ pinned }) => pinned).map(({ row }) => row);
+  const pinnedKeys = new Set(pinnedRows.map(({ scope }) => studioSidebarV1ScopeKey(scope)));
   for (const pin of sidebarPinnedScopes(config)) {
+    if (pin.kind === "space" && ownerIds.has(sidebarSpaceId(pin.id))) continue;
     const matching = scopes.filter(({ scope }) => scope.kind === pin.kind
       && (studioSidebarV1Pin(scope)?.id === pin.id || (pin.kind === "space" && scope.id === sidebarSpaceId(pin.id))
         || (pin.kind === "project" && scope.id === pin.id)));
@@ -190,7 +204,7 @@ export function buildStudioSidebarV1(
     row.count = counts.get(key) ?? 0;
   }
   const selectedKey = studioSidebarV1ScopeKey(selection);
-  const label = selection.kind === "all" ? "Everything" : scopes.find(({ scope }) => studioSidebarV1ScopeKey(scope) === selectedKey)?.label ?? selection.id;
+  const label = selection.kind === "all" ? "Everything" : [...ownerRows, ...scopes].find(({ scope }) => studioSidebarV1ScopeKey(scope) === selectedKey)?.label ?? selection.id;
   const items = scopedItems(ctx, [...nodes, ...chats], selection, computers).flatMap((item) => filterItem(ctx, item) ?? []);
   const b = builder(state.cap ?? SIDEBAR_ROW_CAP);
   const displayedComputers = new Set<string>();
