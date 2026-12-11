@@ -2,6 +2,7 @@
 
 import React, { useEffect, useLayoutEffect } from "react";
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { desktopLinkWorkspaceId } from "@matrix-os/contracts/desktop-link";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@desktop/renderer/src/features/terminal/TerminalView", () => ({
@@ -407,6 +408,27 @@ describe("Terminal window computers", () => {
     expect(useConnection.getState().status).not.toBe("signed-in");
     // Every computer's stream closed with the session.
     expect(FakeWebSocket.all.every((socket) => socket.readyState === 3)).toBe(true);
+  });
+
+  it("does not offer Rename for a terminal on a linked desktop", async () => {
+    fetchMock.mockResolvedValue(json(workspace([])));
+    render(<TerminalWindowApp />);
+    const workspaceId = desktopLinkWorkspaceId("d".repeat(64));
+    await stream("primary", [
+      tabFacts(TAB_1, "linked build", { ref: { workspaceId, tabId: TAB_1 } }),
+      tabFacts(TAB_2, "computer build"),
+    ]);
+    fireEvent.click(await within(sidebar()).findByRole("button", { name: /linked build/ }));
+    expect((await screen.findByTestId("terminal-view")).textContent).toBe(`${workspaceId}:${TAB_1}`);
+
+    act(() => emit("terminal-window:command", { command: "overview" }));
+    const overview = await screen.findByRole("main", { name: "Overview" });
+    expect(within(overview).getByRole("button", { name: "Open linked build" })).toBeTruthy();
+    expect(within(overview).getByRole("button", { name: "Rename computer build" })).toBeTruthy();
+    expect.soft(within(overview).queryByRole("button", { name: "Rename linked build" })).toBeNull();
+
+    act(() => emit("terminal-window:command", { command: "rename" }));
+    expect.soft(screen.queryByRole("dialog", { name: "Rename terminal" })).toBeNull();
   });
 
   it("renames a computer tab with F2 at the revision it was read at", async () => {

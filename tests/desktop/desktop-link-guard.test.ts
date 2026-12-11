@@ -767,6 +767,24 @@ describe("Desktop link guard: the owner's consent", () => {
     expect((decode(allowed.forwarded)[0]!.body as { params: unknown }).params).toEqual({ terminal: "t7" });
   });
 
+  it("checks the selected revision before asking for terminal access and never passes the revision to the core", async () => {
+    let created = 100;
+    const { c, asks } = consent([true]);
+    let autoAnswer = false;
+    const { g } = await wired({ consent: c, script: (method) => autoAnswer && method === "terminal.list" ? list(terminalRecord("t7", created)) : undefined });
+    const [sent] = ids((await settle(await g.push(call(20, "terminal.list", {})))).forwarded);
+    const listing = decode(g.fromCore(reply(sent, list(terminalRecord("t7", created)))))[0]!.body as {
+      result: { terminals: Array<{ selection_revision: string }> };
+    };
+    autoAnswer = true;
+    const params = { terminal: "t7", cols: 80, rows: 24, selection_revision: listing.result.terminals[0]!.selection_revision };
+    const allowed = (await settle(await g.push(call(21, "terminal.attach", params)))).forwarded;
+    expect((decode(allowed)[0]!.body as { params: unknown }).params).toEqual({ terminal: "t7", cols: 80, rows: 24 });
+    created++;
+    expect((await settle(await g.push(call(22, "terminal.attach", params)))).forwarded).toEqual([]);
+    expect(asks).toHaveLength(1);
+  });
+
   it("refuses an approved terminal that became another one while the owner answered", async () => {
     let created = 100;
     const asks: string[] = [];
