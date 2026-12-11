@@ -75,9 +75,9 @@ export function registerLocalTerminalIpc(
       try { return { status: "ready", terminals: await host.list() }; }
       catch (error: unknown) { logFailure("local-terminal:list", error); return unavailable(); }
     },
-    "local-terminal:create": async ({ cols, rows, agent, folder, machine }) => {
+    "local-terminal:create": async ({ cols, rows, agent, install, folder, machine }) => {
       try {
-        const id = await host.create({ cols, rows }, { ...(agent ? { agent } : {}), ...(folder ? { folder } : {}), ...(machine ? { machine } : {}) });
+        const id = await host.create({ cols, rows }, { ...(agent ? { agent } : {}), ...(install ? { install } : {}), ...(folder ? { folder } : {}), ...(machine ? { machine } : {}) });
         return id ? { status: "ready", id } : { status: "rate-limited" };
       } catch (error: unknown) {
         logFailure("local-terminal:create", error);
@@ -89,8 +89,8 @@ export function registerLocalTerminalIpc(
       try { await host.kill(id); return { ok: true }; }
       catch (error: unknown) { logFailure("local-terminal:kill", error); return { ok: false }; }
     },
-    "local-terminal:agents": async () => {
-      try { return { status: "ready", agents: await host.agents() }; }
+    "local-terminal:agents": async (request) => {
+      try { return { status: "ready", agents: await host.agents(request) }; }
       catch (error: unknown) { logFailure("local-terminal:agents", error); return unavailable(); }
     },
     "local-terminal:machines": async () => {

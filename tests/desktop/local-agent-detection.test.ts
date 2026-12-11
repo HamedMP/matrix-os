@@ -2,6 +2,10 @@
 // (Figma 25.1). Fault caught: an agent offered as startable that ends in
 // "command not found" (Pi installed under another fnm Node version).
 import { describe, expect, it, vi } from "vitest";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createLocalAgentDetector } from "@desktop/main/local-terminals/agent-detection";
 
 // A fake home: directory listings and executable files under it.
@@ -50,6 +54,44 @@ describe("This Mac agent detection", () => {
     expect(run).toHaveBeenCalledTimes(2);
   });
 
+  it("reads the installed executable immediately after an installer settles", async () => {
+    const { detect, detector: freshDetect, run } = detector("");
+    expect((await detect()).opencode).toBe(false);
+    run.mockResolvedValueOnce("matrix-agent:opencode\n");
+    await expect(freshDetect({ fresh: true })).resolves.toMatchObject({ agents: { opencode: true } });
+    expect((await detect()).opencode).toBe(true);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it("never promotes a probe that started before the installer settled", async () => {
+    const { detector: detect, run } = detector("");
+    let settleOldProbe!: (stdout: string) => void;
+    run.mockImplementationOnce(() => new Promise((resolve) => { settleOldProbe = resolve; }));
+    const before = detect();
+    run.mockResolvedValueOnce("matrix-agent:opencode\n");
+    const after = detect({ fresh: true });
+    const another = detect({ fresh: true });
+    settleOldProbe("");
+    await expect(before).resolves.toMatchObject({ agents: { opencode: false } });
+    await expect(Promise.all([after, another])).resolves.toEqual([
+      expect.objectContaining({ agents: expect.objectContaining({ opencode: true }) }),
+      expect.objectContaining({ agents: expect.objectContaining({ opencode: true }) }),
+    ]);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it("proves a real executable instead of reporting a login-shell function as installed", async () => {
+    const root = mkdtempSync(join(tmpdir(), "matrix-agent-executable-"));
+    try {
+      writeFileSync(join(root, "opencode"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+      const detect = createLocalAgentDetector({
+        shell: "/bin/sh", env: { PATH: root }, home: root, extraPath: root,
+        run: async (_shell, args, { env }) => execFileSync("/bin/sh", ["-c", `codex() { :; }; ${args[3]}`], { env, encoding: "utf8" }),
+      });
+      expect((await detect({ fresh: true })).agents).toMatchObject({ codex: false, opencode: true });
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   it("shares one shell between concurrent callers", async () => {
     const { detect, run } = detector("matrix-agent:pi\n");
     await Promise.all([detect(), detect(), detect()]);
@@ -77,13 +119,14 @@ describe("This Mac agent detection", () => {
     });
   });
 
-  it("looks only in the allowlisted folders under home", async () => {
+  it("looks only in the app bin and allowlisted folders under home", async () => {
     const home = fakeHome({}, []);
     const { detector: detect } = detector("", { t: 0 }, home);
     await detect();
     const looked = [...home.list.mock.calls.map(([dir]) => dir), ...home.isExecutable.mock.calls.map(([file]) => file)];
     expect(looked.length).toBeGreaterThan(0);
-    for (const path of looked) expect(path.startsWith("/Users/me/")).toBe(true);
+    for (const path of looked) expect(path.startsWith("/Users/me/") || path.startsWith("/app/bin/")).toBe(true);
+    expect(looked).toContain("/app/bin/opencode");
     expect(looked.some((path) => path.includes(".nvm/versions/node"))).toBe(true);
     expect(looked.some((path) => path.includes(".volta/bin"))).toBe(true);
   });

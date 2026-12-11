@@ -182,10 +182,12 @@ export const LOCAL_TERMINAL_INVOKE = {
     request: z.strictObject({
       ...Size,
       agent: LocalTerminalAgentSchema.optional(),
+      install: LocalTerminalAgentSchema.optional(),
       folder: LocalTerminalFolderSchema.optional(),
       // A shell on a machine this core added, instead of this device.
       machine: LocalMachineNameSchema.optional(),
-    }).refine((request) => !request.machine || (!request.agent && !request.folder)),
+    }).refine(({ agent, folder, install, machine }) =>
+      install ? !agent && !machine && !folder : !machine || (!agent && !folder)),
     response: z.discriminatedUnion("status", [
       z.strictObject({ status: z.literal("ready"), id: LocalTerminalAddressSchema }),
       // "rate-limited": too many terminals were started in a short time. `reason`: why a
@@ -231,7 +233,7 @@ export const LOCAL_TERMINAL_INVOKE = {
   },
   // Which coding agents This computer's own login shell can start, for the "+" menu (Figma 25.1).
   "local-terminal:agents": {
-    request: z.strictObject({}),
+    request: z.strictObject({ fresh: z.boolean().optional() }),
     response: z.discriminatedUnion("status", [
       z.strictObject({ status: z.literal("ready"), agents: z.strictObject({ claude: z.boolean(), codex: z.boolean(), opencode: z.boolean(), pi: z.boolean() }) }),
       z.strictObject({ status: Unavailable }),

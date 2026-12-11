@@ -18,12 +18,19 @@ export interface LocalAgentDetection {
   folders: Partial<Record<LocalTerminalAgent, string>>;
 }
 
+export type LocalAgentRead = (request?: { fresh?: boolean }) => Promise<LocalAgentDetection>;
+
 type Run = (shell: string, args: string[], options: { env: Record<string, string>; timeoutMs: number; maxOutputBytes: number }) => Promise<string>;
 
 const AGENTS = LocalTerminalAgentSchema.options;
 const MARKER = "matrix-agent:";
-// Static: no request data reaches the shell. Each found agent prints one marker line.
-const SCRIPT = `for c in ${AGENTS.join(" ")}; do if command -v "$c" >/dev/null 2>&1; then printf '${MARKER}%s\\n' "$c"; fi; done`;
+// Static: no request data reaches the shell. Functions and aliases don't prove an executable is installed.
+const SCRIPT = `for c in ${AGENTS.join(" ")}; do
+  executable=$(command -v "$c" 2>/dev/null) || continue
+  case "$executable" in
+    /*) [ -f "$executable" ] && [ -x "$executable" ] && printf '${MARKER}%s\\n' "$c" ;;
+  esac
+done`;
 const TIMEOUT_MS = 8_000;
 const MAX_OUTPUT_BYTES = 64 * 1024;
 const FRESH_MS = 30_000;
@@ -96,7 +103,7 @@ export function createLocalAgentDetector(options: {
   list?: (dir: string) => Promise<string[]>;
   isExecutable?: (file: string) => Promise<boolean>;
   now?: () => number;
-}): () => Promise<LocalAgentDetection> {
+}): LocalAgentRead {
   const run = options.run ?? defaultRun;
   const list = options.list ?? defaultList;
   const isExecutable = options.isExecutable ?? defaultIsExecutable;
@@ -106,7 +113,8 @@ export function createLocalAgentDetector(options: {
   const env = { ...options.env, PATH: `${options.extraPath}:${options.env.PATH ?? "/usr/bin:/bin:/usr/sbin:/sbin"}` };
 
   async function candidateFolders(): Promise<string[]> {
-    const folders: string[] = [];
+    // Login profiles can replace PATH. The launcher can prepend the installed binary's folder.
+    const folders: string[] = [options.extraPath];
     for (const [dir, bin] of VERSIONED) {
       const root = join(options.home, dir);
       for (const version of newestFirst(await list(root))) folders.push(join(root, version, bin));
@@ -129,11 +137,22 @@ export function createLocalAgentDetector(options: {
     return { agents, folders };
   }
 
-  return () => {
-    if (cached && now() - cached.at < FRESH_MS) return Promise.resolve(cached.value);
+  const probe = () => {
     pending ??= detect()
       .then((value) => { cached = { at: now(), value }; return value; })
       .finally(() => { pending = null; });
     return pending;
+  };
+
+  return async ({ fresh } = {}) => {
+    if (fresh) {
+      // An installer can finish while the ordinary catalog request is already in flight.
+      // Let that observation settle, then use a probe that began after the install.
+      if (pending) await Promise.allSettled([pending]);
+      cached = null;
+    } else if (cached && now() - cached.at < FRESH_MS) {
+      return cached.value;
+    }
+    return probe();
   };
 }

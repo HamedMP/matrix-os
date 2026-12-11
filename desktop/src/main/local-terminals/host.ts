@@ -27,7 +27,8 @@ import {
 } from "./hc-events";
 import { prepareChatTerminalProbe } from "./chat-terminal-probe";
 import { openExistingTerminalReader } from "./existing-terminal";
-import { createLocalAgentDetector, type LocalAgentDetection } from "./agent-detection";
+import { createLocalAgentDetector, type LocalAgentRead } from "./agent-detection";
+import { TERMINAL_AGENT_OPTIONS, terminalAgentVisibleInstallCommand } from "@matrix-os/ui/terminal-launch";
 
 const SESSION = "mx";
 // The longest socket herdr-core creates is `<session>.holder.<8 hex>.sock`.
@@ -52,6 +53,7 @@ const AGENT_COMMANDS: Record<LocalTerminalAgent, string> = {
 // `.zshrc` or `.bashrc` apply as in their own terminal, then leaves that shell
 // open, as Herdr does. `$1` is the shell and `$2` the fixed agent command.
 const AGENT_LAUNCHER = '"$1" -l -i -c "$2"; exec "$1" -l';
+const INSTALL_LAUNCHER = 'exec "$1" -l -i -c "$2"';
 // For an agent found only in a version manager's folder (Pi under a non-default
 // fnm Node): that folder goes first on the agent's PATH. The folder travels in
 // the environment, never in the command text.
@@ -106,7 +108,7 @@ export interface LocalTerminalHostOptions {
   /** Owns the verified update connection (tests replace it). */
   withUpdateConnection?: WithUpdateConnection;
   /** Which agents this computer can start, and from where (tests replace it). */
-  detectAgents?: () => Promise<LocalAgentDetection>;
+  detectAgents?: LocalAgentRead;
 }
 
 export class LocalTerminalUnknownError extends Error {
@@ -386,7 +388,7 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
     status: (): LocalTerminalHostStatus => status,
     list: sessions.list,
     /** Which known agents the user's login shell finds, as the agent terminal would. */
-    agents: async () => (await detectAgents()).agents,
+    agents: async (request?: { fresh?: boolean }) => (await detectAgents(request)).agents,
 
     /**
      * Starts the user's login shell, or one of the known agents in it, at home or
@@ -394,8 +396,9 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
      */
     async create(
       size: { cols: number; rows: number },
-      launch: { agent?: LocalTerminalAgent; folder?: string; machine?: string } = {},
+      launch: { agent?: LocalTerminalAgent; install?: LocalTerminalAgent; folder?: string; machine?: string } = {},
     ): Promise<string | null> {
+      if (launch.install && (launch.agent || launch.folder || launch.machine)) throw new Error("Invalid local installer target");
       if (launch.machine) {
         // That machine's own shell, in its home (spec 2706 layer 7). Its address is `machine/t7`.
         const id = await sessions.run({ on: launch.machine, size, no_parent: true, no_notify: true, wait: false });
@@ -404,18 +407,24 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
       const cwd = launch.folder ? await folderUnderHome(launch.folder) : options.home;
       const unset = CORE_ONLY_ENV.flatMap((name) => ["-u", name]);
       const folder = launch.agent ? await agentFolder(launch.agent) : undefined;
-      const command = launch.agent ? (folder ? withAgentFolder(AGENT_COMMANDS[launch.agent]) : AGENT_COMMANDS[launch.agent]) : undefined;
+      const installer = launch.install ? TERMINAL_AGENT_OPTIONS.find(({ id }) => id === launch.install) : undefined;
+      if (launch.install && !installer?.installPackage) throw new Error("Local agent installer unavailable");
+      let command = launch.agent ? AGENT_COMMANDS[launch.agent] : undefined;
+      if (command && folder) command = withAgentFolder(command);
+      if (installer) command = terminalAgentVisibleInstallCommand(installer);
       // A plain shell is named after the folder it starts in (relative to home), numbered past the names this
       // core's terminals already show; an agent keeps its own label.
-      const title = terminalNameForFolder(launch.folder ?? "", events.facts().filter((fact) => !fact.finished).map((fact) => fact.title));
+      const title = installer ? `Install ${installer.label}`
+        : terminalNameForFolder(launch.folder ?? "", events.facts().filter((fact) => !fact.finished).map((fact) => fact.title));
       return sessions.run({
         argv: command
-          ? ["/usr/bin/env", ...unset, "/bin/sh", "-c", AGENT_LAUNCHER, "matrix-agent", options.shell, command]
+          ? ["/usr/bin/env", ...unset, "/bin/sh", "-c", installer ? INSTALL_LAUNCHER : AGENT_LAUNCHER, "matrix-agent", options.shell, command]
           : ["/usr/bin/env", ...unset, options.shell, "-l"],
         cwd,
-        labels: launch.agent ? { "matrix.agent": launch.agent } : { [TERMINAL_TITLE_LABEL]: title, [TERMINAL_TITLE_SOURCE_LABEL]: "folder" },
+        labels: launch.agent ? { "matrix.agent": launch.agent } : { [TERMINAL_TITLE_LABEL]: title, [TERMINAL_TITLE_SOURCE_LABEL]: installer ? "install" : "folder" },
         env: { TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "MatrixOS",
           PATH: `${join(options.dataDir, "bin")}:${options.env.PATH ?? "/usr/bin:/bin:/usr/sbin:/sbin"}`,
+          ...(installer ? { MATRIX_NODE_PREFIX: options.dataDir } : {}),
           ...(folder ? { MATRIX_AGENT_DIR: folder } : {}) },
         size,
         no_parent: true,

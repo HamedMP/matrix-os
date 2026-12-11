@@ -47,14 +47,14 @@ export function useLocalTerminals() {
     return () => { setAlternateTerminalSockets(null); };
   }, []);
 
-  /** Starts a login shell, or a known agent in one, and returns its id, or null when it could not start. */
-  const create = useCallback(async (launch: { agent?: LocalTerminalAgent; machine?: string } = {}): Promise<string | null> => {
+  /** Starts a shell, known agent or visible installer and returns its local terminal id on success. */
+  const create = useCallback(async (launch: { agent?: LocalTerminalAgent; install?: LocalTerminalAgent; machine?: string } = {}): Promise<string | null> => {
     if (starting.current) return null;
     starting.current = true;
     setCreating(true);
     try {
       const result = await invoke("local-terminal:create", {
-        cols: 100, rows: 30, ...(launch.agent ? { agent: launch.agent } : {}), ...(launch.machine ? { machine: launch.machine } : {}),
+        cols: 100, rows: 30, ...launch,
       });
       if (result.status === "ready") {
         setNotice(null);

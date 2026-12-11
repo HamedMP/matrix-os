@@ -93,6 +93,24 @@ describe("local terminal IPC", () => {
     await expect(invoke("local-terminal:agents", {})).rejects.toThrow("internal error");
   });
 
+  it("routes installer readback to a fresh probe on This computer", async () => {
+    const { host, invoke } = setup();
+    await expect(invoke("local-terminal:agents", { fresh: true })).resolves
+      .toEqual({ status: "ready", agents: { claude: true, codex: true, opencode: true, pi: false } });
+    expect(host.agents).toHaveBeenCalledExactlyOnceWith({ fresh: true });
+  });
+
+  it("admits a visible installer ID for This computer without accepting an SSH alias or command", async () => {
+    const { host, invoke } = setup();
+    const size = { cols: 80, rows: 24 };
+    await expect(invoke("local-terminal:create", { ...size, install: "pi", machine: "ci" })).rejects.toThrow("invalid request");
+    await expect(invoke("local-terminal:create", { ...size, install: "pi", command: "echo fake" })).rejects.toThrow("invalid request");
+    await expect(invoke("local-terminal:create", { ...size, install: "pi", agent: "codex" })).rejects.toThrow("invalid request");
+    expect(host.create).not.toHaveBeenCalled();
+    await expect(invoke("local-terminal:create", { ...size, install: "pi" })).resolves.toEqual({ status: "ready", id: "t2" });
+    expect(host.create).toHaveBeenCalledExactlyOnceWith(size, { install: "pi" });
+  });
+
   // P0 (Studio v2 in the main window): the attachment's port must go to the window
   // that attached, not always to the Terminal window.
   it("opens the attachment's port in the window that asked for it", async () => {

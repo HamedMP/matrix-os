@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, mkdirSync, chmodSync, realpathSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, mkdirSync, chmodSync, realpathSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -9,6 +9,7 @@ import { encodeFrame, HC_FRAME } from "@matrix-os/herdr-core-client/protocol";
 import { fakeCore } from "./fixtures/fake-herdr-core";
 import { createAttachmentSlots, DEFAULT_MAX_ATTACHMENTS } from "@matrix-os/herdr-core-client/sessions";
 import { createLocalTerminalHost, localShellEnv, type LocalTerminalHostOptions } from "@desktop/main/local-terminals/host";
+import { createLocalAgentDetector } from "@desktop/main/local-terminals/agent-detection";
 import { localLoginShell, resolveLocalTerminalRuntime, startLocalTerminalCore } from "@desktop/main/local-terminals/runtime";
 import { LOCAL_TERMINAL_VERSION } from "@desktop/shared/local-terminals";
 
@@ -487,6 +488,23 @@ describe("local terminal host against a scripted core", () => {
     expect(runs).toHaveLength(1);
   });
 
+  it("opens a visible Pi installer in its own local shell with a discoverable user prefix", async () => {
+    const runs: Call[] = [];
+    const { host, opts } = start((core, call) => {
+      if (call.method === "terminal.run") { runs.push(call); core.reply(call.id, { result: { address: "t9" } }); }
+    });
+    await expect(host.create({ cols: 100, rows: 30 }, { install: "pi" })).resolves.toBe("t9");
+    const { argv, env, cwd, labels, on } = runs[0]!.params;
+    expect(cwd).toBe(opts.home);
+    expect(on).toBeUndefined();
+    expect(labels).toMatchObject({ "matrix.title": "Install Pi" });
+    expect(env).toMatchObject({ MATRIX_NODE_PREFIX: opts.dataDir });
+    expect((env as Record<string, string>).PATH.split(":")).toContain(join(opts.dataDir, "bin"));
+    const command = (argv as string[]).at(-1);
+    expect(command).toContain("printf");
+    expect(command).toContain('npm install -g --ignore-scripts --prefix "$MATRIX_NODE_PREFIX" @earendil-works/pi-coding-agent@1.6.0');
+  });
+
   // Fault detected: Pi installed under another fnm Node version opens as "command not found: pi".
   it("starts an agent found only in a version manager's folder with that folder first on its PATH", async () => {
     const runs: Call[] = [];
@@ -895,6 +913,56 @@ if (process.env.MATRIX_DESKTOP_HC_REQUIRED === "1" && !binary) throw new Error(`
     mismatched.dispose();
     expect((await host.list()).map((terminal) => terminal.id)).toEqual([terminalId]);
   }, 30_000);
+
+  it("preserves a real installer exit and discovers the executable after a local retry", async () => {
+    const bin = join(base.dataDir, "bin");
+    const installer = join(bin, "npm");
+    const refusal = join(base.dataDir, "reject-test-install");
+    const executable = join(bin, "pi");
+    const attempts: string[] = [];
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(installer, `#!/bin/sh
+printf '%s\n' 'V1 installer fixture'
+if [ -e "$MATRIX_NODE_PREFIX/reject-test-install" ]; then exit 19; fi
+printf '%s\n' '#!/bin/sh' 'exit 0' > "$MATRIX_NODE_PREFIX/bin/pi"
+chmod 700 "$MATRIX_NODE_PREFIX/bin/pi"
+`, { mode: 0o700, flag: "wx" });
+    writeFileSync(refusal, "", { flag: "wx" });
+    const readTerminal = (id: string) => JSON.parse(execFileSync(binary!, ["get", "--json", id], { env: coreEnv, encoding: "utf8", timeout: 1_000 }));
+    const runInstall = async (code: number) => {
+      const id = await host.create({ cols: 100, rows: 30 }, { install: "pi" });
+      expect(id).toMatch(/^t\d+$/);
+      if (!id) throw new Error("Installer did not start");
+      attempts.push(id);
+      await vi.waitFor(() => {
+        expect(readTerminal(id)).toMatchObject({ address: id, state: "finished", exit_code: code });
+      }, { timeout: 5_000 });
+      return id;
+    };
+    try {
+      const failed = await runInstall(19);
+      expect(existsSync(executable)).toBe(false);
+      rmSync(refusal);
+      const retry = await runInstall(0);
+      expect(retry).not.toBe(failed);
+      expect(statSync(executable).mode & 0o700).toBe(0o700);
+      // Run the production inventory script with a noninteractive shell in the test runner's private home.
+      const detectAgents = createLocalAgentDetector({
+        shell: base.shell, env: { PATH: "/usr/bin:/bin" }, home: root, extraPath: bin,
+        run: async (shell, args, { env }) => execFileSync(shell, ["-c", args[3]!], { env, encoding: "utf8", timeout: 1_000 }),
+      });
+      const reader = createLocalTerminalHost({ ...base, detectAgents }, sink);
+      try { await expect(reader.agents({ fresh: true })).resolves.toMatchObject({ pi: true }); }
+      finally { reader.dispose(); }
+      expect((await host.list()).map(({ id }) => id)).toContain(terminalId);
+    } finally {
+      for (const id of attempts) {
+        if (readTerminal(id).state === "live") await host.kill(id);
+        await host.remove(id);
+      }
+      for (const file of [installer, refusal, executable]) rmSync(file, { force: true });
+    }
+  }, 20_000);
 
   it.skipIf(process.platform !== "darwin")("runs uname in a visible dedicated Mac PTY without changing the existing terminal", async () => {
     const probe = await host.prepareChatTerminalProbe();
