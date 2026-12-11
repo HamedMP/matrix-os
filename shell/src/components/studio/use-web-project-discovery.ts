@@ -7,6 +7,7 @@ import type { WebTerminalSession } from "./web-studio-terminals";
 const BATCH_SIZE = 12;
 const INVENTORY_LIMIT = 2_048;
 const INTERVAL_MS = 5_000;
+const RETRY_DELAY_MS = 60_000;
 const ResponseSchema = z.object({ projects: z.array(z.object({ projectId: z.string().min(1) })).max(BATCH_SIZE) });
 
 function exactTargets(sessions: readonly WebTerminalSession[]) {
@@ -27,17 +28,24 @@ export function useWebProjectDiscovery(binding: HostedWebTerminalBinding | null 
   useEffect(() => {
     if (!binding || !ready || binding.signal.aborted) return;
     const lifetime = new AbortController();
-    const seen = new Set<string>();
+    // At most INVENTORY_LIMIT entries, pruned as terminal births or folders leave the inventory.
+    const probeAfter = new Map<string, number>();
     let active = false;
     let routeUnavailable = false;
     const current = () => !lifetime.signal.aborted && !binding.signal.aborted && ownsBinding(binding);
     const probe = async () => {
       if (!current() || active || routeUnavailable || document.visibilityState === "hidden") return;
       const live = targets();
+      const now = performance.now();
       const liveKeys = new Set(live.map(({ key }) => key));
-      for (const key of seen) if (!liveKeys.has(key)) seen.delete(key);
-      const batch = live.filter(({ key }) => !seen.has(key)).slice(0, BATCH_SIZE);
+      for (const key of probeAfter.keys()) if (!liveKeys.has(key)) probeAfter.delete(key);
+      const batch = live.map((terminal) => {
+        const due = probeAfter.get(terminal.key) ?? now;
+        probeAfter.set(terminal.key, due);
+        return { ...terminal, due };
+      }).filter(({ due }) => due <= now).sort((a, b) => a.due - b.due).slice(0, BATCH_SIZE);
       if (batch.length === 0) return;
+      for (const { key } of batch) probeAfter.set(key, now + RETRY_DELAY_MS);
       active = true;
       try {
         const response = await binding.requestWhen("/api/projects/terminal-discovery", {
@@ -52,7 +60,11 @@ export function useWebProjectDiscovery(binding: HostedWebTerminalBinding | null 
         if (!response.ok) return;
         const confirmed = ResponseSchema.parse(await response.json());
         if (!current()) return;
-        for (const { key } of batch) seen.add(key);
+        // The gateway returns at most one Project per terminal and deduplicates by folder.
+        // Only a full reply proves every terminal matched. A partial reply can't identify which did.
+        if (confirmed.projects.length === batch.length) {
+          for (const { key } of batch) probeAfter.set(key, Infinity);
+        }
         if (confirmed.projects.length > 0) refreshProjects();
       } catch (error: unknown) {
         if (current()) console.warn("[studio] project discovery unavailable:", error instanceof Error ? error.name : "unknown");
