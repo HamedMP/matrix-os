@@ -25,7 +25,7 @@ export type SidebarModelConfig = Pick<SidebarConfig, "groupBy" | "sections" | "p
  * Lenses in the switcher's order (Hamed 14:4x: projects are folders). The Project lens groups by folder; the config's
  * `folder` value stays accepted as its alias but is not offered.
  */
-export const SIDEBAR_GROUP_BY = ["space", "project", "computer", "status"] as const satisfies readonly SidebarConfig["groupBy"][];
+export const SIDEBAR_GROUP_BY = ["workspace", "space", "project", "computer", "status"] as const satisfies readonly SidebarConfig["groupBy"][];
 export type SidebarGroupBy = SidebarConfig["groupBy"];
 
 /** The lens a config value shows: `folder` is Project. */

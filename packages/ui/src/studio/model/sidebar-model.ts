@@ -5,12 +5,13 @@ import type { ComputerColor } from "../computers/computer-identity.js";
 import { sidebarPinnedItemKeys, sidebarPinnedScopes, sidebarZones, type SidebarModelConfig, type SidebarPinnedScope } from "./sidebar-config.js";
 import { SIDEBAR_ROW_CAP, type SidebarRow, type TreeChat, type TreeComputer, type TreeSession } from "./session-tree.js";
 import { sessionMeta, sessionStatus, sessionTitle, type CurrentComputerInput } from "./current-computer.js";
-import { computerForest, type ForestItem, type SidebarAgentSource, type SidebarHerdrSource, type SidebarSplitSource } from "./sidebar-forest.js";
+import { computerForest, type ForestItem, type ForestTerminal, type SidebarAgentSource, type SidebarHerdrSource, type SidebarSplitSource } from "./sidebar-forest.js";
 import {
   builder, filterItem, isShelved, isStaleChat, itemAttention, itemComputers, itemLifecycle, matches, pushHerdrGroups, pushItem, type Builder, type Ctx, type Item,
 } from "./sidebar-items.js";
 import { lensGroups, pushGroup, sidebarFolderLabel } from "./sidebar-lens.js";
 import { projectHomeFolders, sidebarLiveFolder } from "./sidebar-live-folder.js";
+import { workspacePresentation } from "./sidebar-workspace.js";
 import type { SidebarLifecycleFacts, SidebarPrFact } from "./sidebar-shelves.js";
 
 /**
@@ -39,7 +40,7 @@ export const sidebarComputerKey = (computerId: string) => `c:${computerId}`;
 /** Bounds on chats read per build (the hosts already page; this only stops a runaway list). */
 const MAX_CHATS = 5_000;
 
-export interface SidebarTerminalSource {
+export interface SidebarTerminalSource extends Pick<ForestTerminal, "workspaceTab" | "agentSessionTitle" | "foregroundAgent"> {
   /** Canonical `workspaceId:tabId` (Electron This Mac/SSH: the local address). */
   id: string;
   title: string;
@@ -143,7 +144,7 @@ export interface SidebarChatSource extends TreeChat {
   lifecycle?: SidebarLifecycleFacts | null;
 }
 
-export type { SidebarAgentSource, SidebarHerdrSource, SidebarSplitSource } from "./sidebar-forest.js";
+export type { SidebarAgentSource, SidebarHerdrSource, SidebarSplitSource, SidebarWorkspaceTab } from "./sidebar-forest.js";
 
 export interface SidebarSources {
   computers: readonly SidebarComputerSource[];
@@ -169,8 +170,9 @@ export interface SidebarModel {
   settles: SidebarSettleRequest[];
 }
 
-function nodeItems(computer: SidebarComputerSource, agents: readonly SidebarAgentSource[]): Item[] {
-  return computerForest(computer, agents).map((node) => ({ kind: "node", key: node.key, computer, node, title: node.title, status: node.status, updatedAt: node.updatedAt }));
+function nodeItems(computer: SidebarComputerSource, agents: readonly SidebarAgentSource[], workspace: boolean): Item[] {
+  const forest = computerForest(computer, agents, workspace);
+  return (workspace ? forest.map(workspacePresentation) : forest).map((node) => ({ kind: "node", key: node.key, computer, node, title: node.title, status: node.status, updatedAt: node.updatedAt }));
 }
 
 function chatItem(chat: SidebarChatSource): Item {
@@ -295,7 +297,8 @@ export function sidebarItems(config: SidebarModelConfig, sources: SidebarSources
     shelves: new Map(),
     attention: new Map(),
   };
-  const nodes = adoptAcrossComputers(sources.computers.flatMap((computer) => nodeItems(computer, sources.agents ?? [])), config.groupBy === "computer");
+  const workspace = config.groupBy === "workspace";
+  const nodes = adoptAcrossComputers(sources.computers.flatMap((computer) => nodeItems(computer, sources.agents ?? [], workspace)), config.groupBy === "computer" || workspace);
   const chats = (sources.chats ?? []).slice(0, MAX_CHATS).map(chatItem);
   return { ctx, nodes, chats };
 }

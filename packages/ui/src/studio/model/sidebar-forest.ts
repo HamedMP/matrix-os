@@ -84,6 +84,14 @@ export interface SidebarHerdrSource {
   adoptedLoaded: boolean;
 }
 
+/** Verified presentation identity. These ids group rows and never replace the terminal attach key. */
+export interface SidebarWorkspaceTab {
+  workspaceId?: string | null;
+  workspaceName?: string | null;
+  tabId?: string | null;
+  tabName?: string | null;
+}
+
 /** The terminal fields the forest reads (SidebarTerminalSource satisfies it). */
 export interface ForestTerminal {
   id: string;
@@ -104,6 +112,10 @@ export interface ForestTerminal {
   exitCode?: number | null;
   agent?: string | null;
   process?: string | null;
+  workspaceTab?: SidebarWorkspaceTab;
+  agentSessionTitle?: string | null;
+  /** Resolved identity of the foreground process. Null explicitly means shell or an unknown program. */
+  foregroundAgent?: string | null;
   parentTerminalId?: string | null;
   herdrSession?: string | null;
   herdrSpaceId?: string | null;
@@ -126,7 +138,7 @@ export interface ForestComputer {
 }
 
 export interface ForestItem {
-  kind: "terminal" | "agent" | "split" | "pane" | "herdr";
+  kind: "terminal" | "agent" | "split" | "pane" | "herdr" | "tab";
   key: string;
   computerId: string;
   title: string;
@@ -171,14 +183,19 @@ function terminalItem(computerId: string, terminal: ForestTerminal, children: Fo
 }
 
 /** Native terminal relations fill in the rows that splits and agent inventory have not already claimed. */
-function nestNativeTerminals(items: ForestItem[]): ForestItem[] {
+function nestNativeTerminals(items: ForestItem[], includeSplitParents: boolean): ForestItem[] {
   if (!items.some((item) => item.kind === "terminal" && item.terminal?.parentTerminalId)) return items;
   const byId = new Map<string, ForestItem>();
   for (const item of items) {
     if (item.kind === "terminal" && item.terminal) byId.set(item.terminal.id, item);
+    if (includeSplitParents && item.kind === "split") {
+      for (const pane of item.children) {
+        if (pane.anchor) byId.set(pane.anchor.id, pane);
+      }
+    }
   }
   const parentOf = (item: ForestItem) => {
-    const id = item.terminal?.parentTerminalId;
+    const id = item.kind === "terminal" ? item.terminal?.parentTerminalId : null;
     return id ? byId.get(id) : undefined;
   };
   return items.filter((item) => {
@@ -189,13 +206,14 @@ function nestNativeTerminals(items: ForestItem[]): ForestItem[] {
     for (let ancestor: ForestItem | undefined = parent; ancestor; ancestor = parentOf(ancestor)) {
       if (ancestor === item || depth > SIDEBAR_MAX_NESTING) return true;
       depth += 1;
+      if (ancestor.kind === "pane" && depth > SIDEBAR_MAX_NESTING) return true;
     }
     parent.children.push(item);
     return false;
   });
 }
 
-export function computerForest(computer: ForestComputer, agents: readonly SidebarAgentSource[] = []): ForestItem[] {
+export function computerForest(computer: ForestComputer, agents: readonly SidebarAgentSource[] = [], includeSplitParents = false): ForestItem[] {
   const terminals = computer.terminals;
   const byId = new Map(terminals.map((terminal) => [terminal.id, terminal]));
 
@@ -347,7 +365,7 @@ export function computerForest(computer: ForestComputer, agents: readonly Sideba
       });
     }
   }
-  return nestNativeTerminals(out);
+  return nestNativeTerminals(out, includeSplitParents);
 }
 
 /** The project name an agent row reads after its name ("factory · matrix-os"). */
@@ -390,16 +408,18 @@ export function forestRow(item: ForestItem, depth: number, extra: { expanded?: b
         return {
           ...base, terminalKey: sidebarTerminalKey(item.computerId, node.terminalId), node: decoration,
           session: {
-            id: node.terminalId, title: node.title, kind: "agent", status: node.status, agent: node.harness ?? null,
+            id: node.terminalId, title: item.title, kind: "agent", status: node.status, agent: node.harness ?? null,
             ...(node.incarnation ? { incarnation: node.incarnation } : {}), ...(node.meta ? { meta: node.meta } : {}),
           },
         };
       }
       return {
         ...base, inert: true, node: decoration,
-        session: { id: node.nodeId, title: node.title, kind: "agent", status: node.status, ...(node.meta ? { meta: node.meta } : {}), agent: node.harness ?? null },
+        session: { id: node.nodeId, title: item.title, kind: "agent", status: node.status, ...(node.meta ? { meta: node.meta } : {}), agent: node.harness ?? null },
       };
     }
+    case "tab":
+      return { ...base, session: session(t!), inert: true };
     case "split":
       return { ...base, session: session(t!), split: { panes: item.panes ?? item.children.length } };
     case "pane": {

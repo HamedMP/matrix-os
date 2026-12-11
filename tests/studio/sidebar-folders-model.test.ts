@@ -21,7 +21,7 @@ const NOW = Date.parse("2026-12-10T12:00:00Z");
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 const inc = (n: number) => `ti_${String(n).padStart(32, "0")}`;
 
-const config = (patch: Partial<SidebarModelConfig> = {}): SidebarModelConfig => ({ ...DEFAULT_SIDEBAR_CONFIG, ...patch });
+const config = (patch: Partial<SidebarModelConfig> = {}): SidebarModelConfig => ({ ...DEFAULT_SIDEBAR_CONFIG, groupBy: "space", thenBy: "status", ...patch });
 const describeRow = (row: SidebarRow): string => {
   const pad = "  ".repeat(row.depth);
   switch (row.type) {

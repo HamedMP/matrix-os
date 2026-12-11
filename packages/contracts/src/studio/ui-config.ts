@@ -21,7 +21,7 @@ const MAX_PINS = 64;
 const MAX_SEGMENTS = 32;
 
 const SidebarFields = {
-  groupBy: z.enum(["space", "project", "computer", "status", "folder"]),
+  groupBy: z.enum(["workspace", "space", "project", "computer", "status", "folder"]),
   /** Lenses (Figma 97.2): within a group, subheaders by status (Needs you · Running · Idle · Done), by folder, or none. */
   thenBy: z.enum(["status", "folder", "none"]),
   // Zones pinned | live | idle; the earlier ids stay valid so saved configs keep loading.
@@ -52,7 +52,7 @@ export type UiConfig<S extends UiConfigSurface = UiConfigSurface> = z.infer<(typ
 
 const DEFAULTS: { [S in UiConfigSurface]: UiConfig<S> } = {
   sidebar: {
-    version: 1, revision: 0, groupBy: "space", thenBy: "status",
+    version: 1, revision: 0, groupBy: "workspace", thenBy: "none",
     sections: [{ kind: "pinned" }, { kind: "live" }, { kind: "idle" }],
     decorations: { agentIcon: true, status: true, meta: true, badges: true, treeLines: true },
     pins: [], favourites: [], idleShelfDays: SIDEBAR_IDLE_SHELF_DEFAULT_DAYS,
