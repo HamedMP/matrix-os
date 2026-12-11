@@ -116,6 +116,7 @@ import { createComputerCredentialBroker } from "./terminal-window/credential-bro
 import { installTerminalWindowAuth } from "./terminal-window/gateway-auth";
 import { createLocalTerminalHost, type LocalTerminalHost } from "./local-terminals/host";
 import { startDesktopLink, type DesktopLinkService } from "./desktop-link/register";
+import { registerDesktopLinkIpc } from "./desktop-link/ipc";
 import { registerLocalTerminalIpc } from "./local-terminals/ipc";
 import { createLocalTerminalStreams, liveContents, type LocalTerminalStreams } from "./local-terminals/streams";
 import { hasLocalTerminalBackend, localLoginShell, resolveLocalTerminalRuntime, startLocalTerminalCore } from "./local-terminals/runtime";
@@ -816,6 +817,8 @@ if (!gotLock) {
       localTerminals = localTerminalHost;
       desktopLink = startDesktopLink({ userData, home: homedir(), appVersion: app.getVersion(), localTerminals: desktopLinkAvailable ? localTerminalHost : null, pairing: desktopPairing, showDialog: (request) => showMacActivityDialog(mainWindow, request), ...(macActivity ? { activity: (kind) => macActivity.begin(kind) } : {}), computerToken: (slot) => terminalCredentials.token(slot), powerMonitor, quitting: (listener) => app.prependOnceListener("will-quit", listener) });
       { const restored = auth.getStatus(); desktopLink?.seedAccount(restored.signedIn ? { signedIn: true, userId: restored.userId, handle: restored.handle } : { signedIn: false }); }
+      registerDesktopLinkIpc(ipcMain, desktopLink, authorizeSender,
+        (channel, payload) => sendTerminalWindowEvent(channel, payload as never), desktopPairing.open);
       registerLocalTerminalIpc(ipcMain, localTerminalHost, authorizeSender, streams);
       const macTerminalChecks = registerChatMacTerminal(ipcMain, {
         auth,
@@ -1071,6 +1074,7 @@ if (!gotLock) {
       });
       terminalMenu = installAppMenu({
         sendTerminalCommand: (command) => sendTerminalWindowEvent("terminal-window:command", command),
+        ...(desktopLink ? { stopDesktopLink: () => void desktopLink?.disableAll() } : {}),
         mainWindow: () => mainWindow,
         terminalWindow: () => terminalWindowController.current(), appWindow: () => installedApps?.focusedWindow() ?? null,
         thirdPartyNoticesPath: localRuntime.noticesPath, desktopLinkAvailable, shortcuts: shortcuts.service,
