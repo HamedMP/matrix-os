@@ -30,6 +30,7 @@ export function ChatPromptInput({
   onTextareaKeyDown,
   layout = "default",
   sendLabel = "Send",
+  sendTestId,
   sendInline = false,
 }: {
   value: string;
@@ -58,6 +59,7 @@ export function ChatPromptInput({
   onTextareaKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean | void;
   layout?: "default" | "narrow";
   sendLabel?: string;
+  sendTestId?: string;
   // Send ends the editor's row instead of a toolbar row of its own (Figma 18.2 while dictating).
   sendInline?: boolean;
 }) {
@@ -132,6 +134,7 @@ export function ChatPromptInput({
               type="button"
               aria-label={sendLabel}
               data-slot="prompt-input-send"
+              data-testid={sendTestId}
               disabled={!submitEnabled}
               onClick={onSubmit}
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-40"
