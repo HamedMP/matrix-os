@@ -1,5 +1,6 @@
 import { z } from "zod/v4";
 import { GrowthRegionIdSchema, WaitlistEtaSchema, WAITLIST_MAX_ENTRIES_PER_REGION } from "#growth/capacity";
+import { HoldViewSchema } from "#growth/holds";
 
 /**
  * The free-plan waitlist (spec 2793 R-WL-2, R-WL-4; Figma 81.1 `3209:183576`).
@@ -42,6 +43,8 @@ export const WaitlistEntrySchema = z.strictObject({
   position: z.number().int().min(1).max(WAITLIST_MAX_ENTRIES_PER_REGION).optional(),
   eta: WaitlistEtaSchema,
   joinedAt: z.iso.datetime(),
+  /** Present once invited: the in-app path to 81.2 when no email was sent (R-WL-5, Q14). */
+  hold: HoldViewSchema.optional(),
 });
 export type WaitlistEntry = z.infer<typeof WaitlistEntrySchema>;
 

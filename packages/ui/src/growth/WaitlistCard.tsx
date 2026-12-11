@@ -5,6 +5,7 @@ import {
   WAITLIST_USE_CASES,
   WAITLIST_USE_CASE_LABELS,
   type FreeCapacity,
+  type HoldClaimResponse,
   type WaitlistEntry,
   type WaitlistUseCase,
 } from "@matrix-os/contracts/growth";
@@ -14,6 +15,8 @@ import { RecipeRabbit } from "../chat-agents/RecipeRabbit.js";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
 import { GrowthClientError, type GrowthClient } from "./growth-client.js";
 import { deriveWaitlistView, type WaitlistView } from "./waitlist-view.js";
+import { ClaimHoldCard } from "./ClaimHoldCard.js";
+import { useOnline } from "./use-online.js";
 
 /**
  * 81.1 "Free plan at capacity · join the waitlist" (Figma `3209:183576`, spec
@@ -30,6 +33,8 @@ export interface WaitlistCardProps {
   onUpgradeStarter?: () => void;
   /** Reports joins to the host (e.g. to refresh the journey). */
   onJoined?: (entry: WaitlistEntry) => void;
+  /** After an in-app claim (81.2): start the free provisioning (L4.3). */
+  onClaimed?: (result: HoldClaimResponse) => void;
 }
 
 const SKELETON_DELAY_MS = 150;
@@ -56,23 +61,9 @@ const styles = {
     background: "none", border: "none", padding: 0, font: "inherit", fontWeight: 500, color: "var(--matrix-fg)",
     cursor: "pointer", textDecoration: "underline", textUnderlineOffset: 2,
   },
-  skeleton: { display: "inline-block", width: 140, height: 16, borderRadius: 4, background: "var(--matrix-muted, #eee)" },
-  error: { margin: 0, fontSize: "0.8125rem", color: "var(--matrix-destructive, #b42318)" },
+  skeleton: { display: "inline-block", width: 140, height: 16, borderRadius: 4, background: "var(--matrix-muted)" },
+  error: { margin: 0, fontSize: "0.8125rem", color: "var(--matrix-destructive)" },
 } satisfies Record<string, CSSProperties>;
-
-function useOnline(): boolean {
-  const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine !== false));
-  useEffect(() => {
-    const update = () => setOnline(navigator.onLine !== false);
-    window.addEventListener("online", update);
-    window.addEventListener("offline", update);
-    return () => {
-      window.removeEventListener("online", update);
-      window.removeEventListener("offline", update);
-    };
-  }, []);
-  return online;
-}
 
 function errorCodeOf(error: unknown): string {
   return error instanceof GrowthClientError ? error.code : "unavailable";
@@ -104,6 +95,7 @@ function useWaitlistState(client: GrowthClient, region: string | undefined, onJo
     setEntry(null);
     setLoadError(null);
     setJoinError(null);
+    setPending(false);
     const timer = setTimeout(() => { if (!cancelled) setShowSkeleton(true); }, SKELETON_DELAY_MS);
     Promise.all([client.getFreeCapacity(region ? { region } : {}), client.getMyWaitlist()])
       .then(([nextCapacity, mine]) => {
@@ -122,6 +114,34 @@ function useWaitlistState(client: GrowthClient, region: string | undefined, onJo
     return () => { cancelled = true; clearTimeout(timer); };
   }, [client, region, reloadKey]);
 
+  const waitingRegion = entry?.status === "waiting" ? entry.region.id : undefined;
+  const online = useOnline();
+  const wasOnline = useRef(online);
+  useEffect(() => {
+    const reconnected = online && !wasOnline.current;
+    wasOnline.current = online;
+    if (!online || !waitingRegion) return;
+    let active = true;
+    let pending = false;
+    let nextAt = 0;
+    const refresh = async () => {
+      if (pending || document.hidden || Date.now() < nextAt) return;
+      pending = true;
+      nextAt = Date.now() + 10_000;
+      try {
+        const mine = await client.getMyWaitlist();
+        if (active) setEntry(mine.entries.find(item => item.region.id === waitingRegion) ?? null);
+      } catch (error: unknown) {
+        // Keep the joined card visible while a background read is unavailable.
+        if (active && error instanceof GrowthClientError && error.code === "unauthorized") setLoadError(error.code);
+      } finally { pending = false; }
+    };
+    const timer = setInterval(refresh, 60_000);
+    window.addEventListener("focus", refresh);
+    if (reconnected) void refresh();
+    return () => { active = false; clearInterval(timer); window.removeEventListener("focus", refresh); };
+  }, [client, online, region, waitingRegion]);
+
   const join = useCallback(async (useCase: WaitlistUseCase) => {
     if (!capacity || pending) return;
     const startedIn = generation.current;
@@ -133,21 +153,40 @@ function useWaitlistState(client: GrowthClient, region: string | undefined, onJo
       setEntry(joined);
       onJoined?.(joined);
     } catch (error: unknown) {
-      if (mounted.current) setJoinError(errorCodeOf(error));
+      // A join answered for an earlier region or client never touches the current card.
+      if (mounted.current && startedIn === generation.current) setJoinError(errorCodeOf(error));
     } finally {
-      if (mounted.current) setPending(false);
+      // Always settle the flag; a stale join leaves a newer join's flag alone.
+      if (mounted.current) setPending((current) => (startedIn === generation.current ? false : current));
     }
   }, [capacity, client, onJoined, pending]);
 
   return {
+    entry,
     view: deriveWaitlistView({ capacity, entry, errorCode: loadError }),
     joinError, pending, showSkeleton, join, reload: () => setReloadKey((key) => key + 1),
   };
 }
 
-export function WaitlistCard({ client, region, onStartOwnMachines, onUpgradeStarter, onJoined }: WaitlistCardProps) {
+export function WaitlistCard({ client, region, onStartOwnMachines, onUpgradeStarter, onJoined, onClaimed }: WaitlistCardProps) {
   const state = useWaitlistState(client, region, onJoined);
   const titleId = useId();
+  const hold = state.entry?.hold;
+  if (hold && state.entry) {
+    // An invited owner reaches 81.2 in-app even when no invite email was sent (Q14).
+    const { useCase } = state.entry;
+    return (
+      <ClaimHoldCard
+        client={client}
+        hold={hold}
+        claim={{ region: hold.region.id }}
+        onClaimed={(result) => onClaimed?.(result)}
+        onJoinAgain={() => { void state.join(useCase); }}
+        joiningAgain={state.pending}
+        joinAgainError={state.joinError ? joinErrorMessage(state.joinError) : null}
+      />
+    );
+  }
   if (state.view.kind === "open") return null;
   return (
     <section style={styles.card} aria-labelledby={titleId} data-testid="growth-waitlist-card">
@@ -186,7 +225,7 @@ function JoinedBody({ titleId, view }: { titleId: string; view: Extract<Waitlist
   return (
     <>
       <h2 id={titleId} style={styles.title}>You're on the list</h2>
-      <p style={styles.lead}>We'll email you the moment your free computer in {view.regionLabel} is ready.</p>
+      <p style={styles.lead}>We'll let you know here in Matrix the moment your free computer in {view.regionLabel} is ready.</p>
       <div style={styles.position}>
         <div>
           {view.position ? <p style={styles.positionTitle}>You're {view.position}</p> : null}
@@ -229,7 +268,7 @@ function JoinForm({ titleId, view, showSkeleton, pending, joinError, onJoin }: {
       <h2 id={titleId} style={styles.title}>
         {view.kind === "join" ? view.headline : "Free cloud computers are full right now"}
       </h2>
-      <p style={styles.lead}>We add capacity every day. Join the waitlist and we email you the moment yours is ready.</p>
+      <p style={styles.lead}>We add capacity every day. Join the waitlist and we'll let you know here the moment yours is ready.</p>
       <div style={styles.position} aria-live="polite">
         {view.kind === "join" ? (
           <div>
@@ -273,9 +312,11 @@ function JoinForm({ titleId, view, showSkeleton, pending, joinError, onJoin }: {
   );
 }
 
+function joinErrorMessage(code: string): string {
+  if (code === "email_unverified") return "Verify your email address, then join.";
+  return code === "waitlist_full" ? "Waitlist full, check back soon." : "We couldn't add you. Try again.";
+}
+
 function JoinErrorLine({ code }: { code: string }) {
-  const message = code === "email_unverified"
-    ? "Verify your email address, then join."
-    : code === "waitlist_full" ? "Waitlist full, check back soon." : "We couldn't add you. Try again.";
-  return <p role="alert" style={styles.error}>{message}</p>;
+  return <p role="alert" style={styles.error}>{joinErrorMessage(code)}</p>;
 }

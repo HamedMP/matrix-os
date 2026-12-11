@@ -14,7 +14,7 @@ export type GrowthRegionId = z.infer<typeof GrowthRegionIdSchema>;
 /** The region seeded from the current env cap; the only metal region today. */
 export const DEFAULT_FREE_REGION_ID = "eu-de";
 
-/** Below this many claims in the last 7 days the ETA reads "We'll email you" (R-WL-3). */
+/** Below this many claims in the last 7 days the ETA reads "We'll let you know" (R-WL-3). */
 export const WAITLIST_ETA_MIN_SAMPLES = 20;
 /** The waitlist stops taking entries beyond this many per region (spec §11). */
 export const WAITLIST_MAX_ENTRIES_PER_REGION = 10_000;
@@ -66,7 +66,8 @@ export function etaBandForMedianWaitHours(hours: number): WaitlistEtaBand {
 
 /** Human copy for an ETA ("Usually under 3 days · Europe"); never a number without samples. */
 export function describeWaitlistEta(eta: WaitlistEta, regionLabel: string): string {
-  if (eta.kind === "email") return "We'll email you";
+  // Invites arrive in the app (Q14: no mail provider yet), so the copy does not promise email.
+  if (eta.kind === "email") return "We'll let you know";
   const label = {
     under_1_day: "Usually under a day",
     under_3_days: "Usually under 3 days",

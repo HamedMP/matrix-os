@@ -79,6 +79,91 @@ export async function migrateGrowth(db: PlatformMigrationExecutor): Promise<void
       PRIMARY KEY (clerk_user_id, region_id)
     )
   `.execute(db);
+
+  // A2: 48 h holds. A hold counts against its region's cap until it is
+  // claimed (and the owner is admitted) or released. Only the sha256 of the
+  // claim token is stored; it is rotated each time an invite email is sent.
+  await sql`
+    INSERT INTO growth_waitlist_rejoin_positions (clerk_user_id, region_id, seq)
+    SELECT clerk_user_id, region_id, MAX(seq) FROM growth_waitlist_entries
+    WHERE status = 'expired' GROUP BY clerk_user_id, region_id
+    ON CONFLICT (clerk_user_id, region_id) DO UPDATE
+    SET seq = GREATEST(growth_waitlist_rejoin_positions.seq, excluded.seq)
+  `.execute(db);
+  await sql`
+    CREATE TABLE IF NOT EXISTS growth_waitlist_holds (
+      id UUID PRIMARY KEY,
+      entry_id UUID NOT NULL REFERENCES growth_waitlist_entries(id) ON DELETE CASCADE,
+      region_id TEXT NOT NULL REFERENCES growth_free_regions(region_id),
+      clerk_user_id TEXT NOT NULL CHECK (clerk_user_id ~ '^user_[A-Za-z0-9_-]{1,150}$'),
+      token_hash TEXT UNIQUE CHECK (token_hash ~ '^[a-f0-9]{64}$'),
+      expires_at TIMESTAMPTZ NOT NULL,
+      claimed_at TIMESTAMPTZ,
+      released_at TIMESTAMPTZ,
+      revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `.execute(db);
+  // Preview databases used a boolean to mark which hold created an invite.
+  await sql`ALTER TABLE growth_waitlist_holds ADD COLUMN IF NOT EXISTS created_invite BOOLEAN NOT NULL DEFAULT false`.execute(db);
+  await sql`ALTER TABLE free_tier_invites ADD COLUMN IF NOT EXISTS growth_invite_id UUID UNIQUE`.execute(db);
+  await sql`ALTER TABLE growth_waitlist_holds ADD COLUMN IF NOT EXISTS growth_invite_id UUID`.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS growth_waitlist_holds_invite
+    ON growth_waitlist_holds (growth_invite_id) WHERE released_at IS NULL
+  `.execute(db);
+  await sql`
+    WITH migrated AS (
+      UPDATE free_tier_invites i SET growth_invite_id = gen_random_uuid()
+      WHERE i.growth_invite_id IS NULL AND i.invited_by IN ('growth-pacer', 'growth-operator')
+        AND EXISTS (SELECT 1 FROM growth_waitlist_holds h WHERE h.clerk_user_id = i.clerk_user_id AND h.created_invite)
+      RETURNING i.clerk_user_id, i.growth_invite_id
+    )
+    UPDATE growth_waitlist_holds h SET growth_invite_id = migrated.growth_invite_id
+    FROM migrated WHERE h.clerk_user_id = migrated.clerk_user_id AND h.released_at IS NULL
+  `.execute(db);
+  await sql`UPDATE growth_waitlist_holds SET created_invite = false WHERE created_invite`.execute(db);
+  await sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS growth_waitlist_holds_open_entry
+    ON growth_waitlist_holds (entry_id) WHERE released_at IS NULL
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS growth_waitlist_holds_active
+    ON growth_waitlist_holds (region_id, expires_at) WHERE released_at IS NULL
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS growth_waitlist_holds_region_created
+    ON growth_waitlist_holds (region_id, created_at)
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS growth_waitlist_holds_owner ON growth_waitlist_holds (clerk_user_id)
+  `.execute(db);
+
+  // Durable outbox for invite emails: at most 5 attempts; delivered rows are
+  // deleted after 30 days. No address is stored; the sender reads it from
+  // Clerk at send time.
+  await sql`
+    CREATE TABLE IF NOT EXISTS growth_outbox (
+      id UUID PRIMARY KEY,
+      kind TEXT NOT NULL CHECK (kind IN ('waitlist_invite', 'hold_expiring')),
+      hold_id UUID NOT NULL REFERENCES growth_waitlist_holds(id) ON DELETE CASCADE,
+      clerk_user_id TEXT NOT NULL CHECK (clerk_user_id ~ '^user_[A-Za-z0-9_-]{1,150}$'),
+      generation INTEGER NOT NULL DEFAULT 1 CHECK (generation >= 1),
+      attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0 AND attempts <= 5),
+      next_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      sent_at TIMESTAMPTZ,
+      failed_at TIMESTAMPTZ,
+      last_error_code TEXT CHECK (last_error_code ~ '^[a-z_]{1,64}$'),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      UNIQUE (hold_id, kind)
+    )
+  `.execute(db);
+  // Expand: each delivery attempt owns its row through a lease token.
+  await sql`ALTER TABLE growth_outbox ADD COLUMN IF NOT EXISTS lease_token UUID`.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS growth_outbox_due
+    ON growth_outbox (next_at) WHERE sent_at IS NULL AND failed_at IS NULL
+  `.execute(db);
 }
 
 export interface GrowthFreeRegionsTable {
@@ -111,4 +196,33 @@ export interface GrowthWaitlistRejoinPositionsTable {
   clerk_user_id: string;
   region_id: string;
   seq: string;
+}
+
+export interface GrowthWaitlistHoldsTable {
+  id: string;
+  entry_id: string;
+  region_id: string;
+  clerk_user_id: string;
+  token_hash: string | null;
+  expires_at: string;
+  claimed_at: string | null;
+  released_at: string | null;
+  revision: ColumnType<number, number | undefined, number>;
+  growth_invite_id: ColumnType<string | null, string | null | undefined, string | null>;
+  created_at: ColumnType<string, string | undefined, never>;
+}
+
+export interface GrowthOutboxTable {
+  id: string;
+  kind: 'waitlist_invite' | 'hold_expiring';
+  hold_id: string;
+  clerk_user_id: string;
+  generation: ColumnType<number, number | undefined, number>;
+  attempts: ColumnType<number, number | undefined, number>;
+  next_at: ColumnType<string, string | undefined, string>;
+  sent_at: string | null;
+  failed_at: string | null;
+  last_error_code: string | null;
+  lease_token: ColumnType<string | null, string | null | undefined, string | null>;
+  created_at: ColumnType<string, string | undefined, never>;
 }

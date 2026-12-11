@@ -10,6 +10,7 @@ import {
 } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
 import { withAccountDeletionAdmission } from '../account-deletion/admission.js';
+import { getLiveOwnerHold, HOLD_CLAIM_GRACE_MS, releaseExpiredHoldForRejoin, usedHold } from './holds-repository.js';
 
 /**
  * Waitlist entries (spec 2793 R-WL-2, R-WL-3). One active entry per owner and
@@ -29,6 +30,7 @@ export interface WaitlistEntryRecord {
 }
 
 const ACTIVE: WaitlistEntryStatus[] = ['waiting', 'invited'];
+const ENTRY_FIELDS = ['id', 'region_id', 'clerk_user_id', 'use_case', 'status', 'seq', 'created_at'] as const;
 const ETA_WINDOW_MS = 7 * 86_400_000;
 
 function toRecord(row: {
@@ -42,15 +44,27 @@ function toRecord(row: {
 
 export type JoinResult =
   | { kind: 'joined' | 'existing'; entry: WaitlistEntryRecord }
-  | { kind: 'waitlist_full' };
+  | { kind: 'waitlist_full' }
+  | { kind: 'claim_pending'; retryAfterSeconds: number };
 
 export async function joinWaitlist(db: PlatformDB, input: {
   regionId: string; clerkUserId: string; emailHmac: string; useCase: WaitlistUseCase; now: Date;
-  env?: NodeJS.ProcessEnv;
+  env?: NodeJS.ProcessEnv; maxProvisionAttempts?: number;
 }): Promise<JoinResult> {
   // The account-deletion fence first (program lock order): a join that races an
   // account deletion either lands before the erasure or is refused after it.
   return withAccountDeletionAdmission(db, input.clerkUserId, async (trx) => {
+    const hold = await getLiveOwnerHold(trx, { ...input, at: input.now });
+    if (hold?.claimed_at) {
+      const current = await trx.executor.selectFrom('growth_waitlist_entries').select(ENTRY_FIELDS)
+        .where('id', '=', hold.entry_id).executeTakeFirstOrThrow();
+      return { kind: 'existing', entry: toRecord(current) };
+    }
+    if (hold) {
+      const elapsed = input.now.getTime() - new Date(hold.expires_at).getTime();
+      if (elapsed >= 0) return { kind: 'claim_pending', retryAfterSeconds: Math.ceil((HOLD_CLAIM_GRACE_MS - elapsed) / 1000) };
+    }
+    if (!hold) await releaseExpiredHoldForRejoin(trx, { ...input, at: input.now });
     const existing = await getActiveEntry(trx, input.clerkUserId, input.regionId);
     if (existing) return { kind: 'existing', entry: existing };
     // Joins in one region are serialised, so the 10,000-entry cap is exact and
@@ -59,14 +73,19 @@ export async function joinWaitlist(db: PlatformDB, input: {
     const { active } = await countWaitlistEntries(trx, input.regionId);
     if (active >= WAITLIST_MAX_ENTRIES_PER_REGION) return { kind: 'waitlist_full' };
     const at = input.now.toISOString();
+    // R-WL-7 "Join again": an owner whose hold expired keeps their old place.
+    const previous = await trx.executor.selectFrom('growth_waitlist_rejoin_positions').select('seq')
+      .where('clerk_user_id', '=', input.clerkUserId).where('region_id', '=', input.regionId)
+      .executeTakeFirst();
     const inserted = await trx.executor.insertInto('growth_waitlist_entries')
       .values({
         id: randomUUID(), region_id: input.regionId, clerk_user_id: input.clerkUserId, email_hmac: input.emailHmac,
         use_case: input.useCase, created_at: at, updated_at: at,
+        ...(previous ? { seq: String(previous.seq) } : {}),
       })
       .onConflict((oc) => oc.columns(['region_id', 'clerk_user_id'])
         .where('status', 'in', ACTIVE).doNothing())
-      .returning(['id', 'region_id', 'clerk_user_id', 'use_case', 'status', 'seq', 'created_at'])
+      .returning(ENTRY_FIELDS)
       .executeTakeFirst();
     if (inserted) return { kind: 'joined', entry: toRecord(inserted) };
     const winner = await getActiveEntry(trx, input.clerkUserId, input.regionId);
@@ -77,19 +96,40 @@ export async function joinWaitlist(db: PlatformDB, input: {
 
 export async function getActiveEntry(db: PlatformDB, clerkUserId: string, regionId: string): Promise<WaitlistEntryRecord | null> {
   const row = await db.executor.selectFrom('growth_waitlist_entries')
-    .select(['id', 'region_id', 'clerk_user_id', 'use_case', 'status', 'seq', 'created_at'])
+    .select(ENTRY_FIELDS)
     .where('clerk_user_id', '=', clerkUserId).where('region_id', '=', regionId).where('status', 'in', ACTIVE)
     .executeTakeFirst();
   return row ? toRecord(row) : null;
 }
 
-/** The owner's active entries across regions (bounded by the region count). */
-export async function listActiveEntries(db: PlatformDB, clerkUserId: string): Promise<WaitlistEntryRecord[]> {
+const EXPIRED_VISIBLE_MS = 7 * 86_400_000;
+
+/**
+ * The owner's active entries across regions, plus a hold that expired in the
+ * last 7 days where no active entry replaced it (81.2 "Join again", R-WL-7).
+ */
+export async function listActiveEntries(db: PlatformDB, clerkUserId: string, now: Date = new Date()): Promise<WaitlistEntryRecord[]> {
+  const since = new Date(now.getTime() - EXPIRED_VISIBLE_MS).toISOString();
   const rows = await db.executor.selectFrom('growth_waitlist_entries')
-    .select(['id', 'region_id', 'clerk_user_id', 'use_case', 'status', 'seq', 'created_at'])
-    .where('clerk_user_id', '=', clerkUserId).where('status', 'in', ACTIVE)
-    .orderBy('created_at').limit(16).execute();
-  return rows.map(toRecord);
+    .select(['id', 'region_id', 'clerk_user_id', 'use_case', 'status', 'seq', 'created_at', 'updated_at'])
+    .where('clerk_user_id', '=', clerkUserId)
+    .where((eb) => eb.or([
+      eb('status', 'in', ACTIVE),
+      eb.and([eb('status', '=', 'expired'), eb(sql<string>`updated_at::timestamptz`, '>=', sql<string>`${since}::timestamptz`)]),
+      // A redeemed place stays actionable until the matching computer is ready.
+      eb.and([eb('status', '=', 'claimed'), eb.exists(
+        eb.selectFrom('growth_waitlist_holds').select('id')
+          .whereRef('entry_id', '=', 'growth_waitlist_entries.id')
+          .where('released_at', 'is', null).where(sql<boolean>`NOT (${usedHold})`),
+      )]),
+    ]))
+    .orderBy('updated_at', 'desc').limit(32).execute();
+  const byRegion = new Map<string, (typeof rows)[number]>();
+  for (const row of rows) {
+    const current = byRegion.get(row.region_id);
+    if (!current || (current.status === 'expired' && row.status !== 'expired')) byRegion.set(row.region_id, row);
+  }
+  return [...byRegion.values()].map(toRecord);
 }
 
 /** Leaving marks the entry removed (kept for the queue's history, erased on account deletion). */
