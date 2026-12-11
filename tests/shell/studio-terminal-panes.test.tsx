@@ -4,6 +4,8 @@
 // Faults detected: Ctrl+Shift+D / Split right going to the retired server /pane-actions route (toast, no split);
 // a split pane with no terminal behind it; "New terminal" reattaching the last terminal instead of creating one.
 import React, { useContext, useEffect, useRef, useState } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createBindingRequest } from "@matrix-os/ui/computers";
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
@@ -71,6 +73,10 @@ import { drainTerminalLaunchQueue, enqueueTerminalLaunch } from "../../shell/src
 import { useWindowManager } from "../../shell/src/hooks/useWindowManager.js";
 import { openNewWebTerminal } from "../../shell/src/components/studio/use-web-studio-terminals.js";
 import { useWebEndTerminalRequest } from "../../shell/src/components/studio/web-end-terminal";
+import { useWebTerminalClose } from "../../shell/src/components/studio/use-web-terminal-close";
+import { getGatewayUrl } from "../../shell/src/lib/gateway";
+import { webTerminalInventoryKey, type HostedWebTerminalBinding } from "../../shell/src/lib/web-terminal-binding";
+import { useTerminalAgentEvents } from "../../shell/src/stores/terminal-agent-events";
 import { closeStudioFocusedPane, dispatchStudioOpenBeside } from "../../shell/src/components/terminal/studio-client-panes.js";
 import { TerminalSearchBar } from "../../shell/src/components/terminal/TerminalSearchBar.js";
 import { useTerminalFocusRequest } from "../../shell/src/components/terminal/useTerminalFocusRequest.js";
@@ -325,6 +331,68 @@ describe("Studio Terminal tab panes run on the client pane tree", () => {
       act(() => useWindowManager.getState().closeWindow(id));
       expect(canEnd()).toBe(false);
     } finally { useWindowManager.setState(previousWindows); }
+  });
+
+  it.each(["retry", "replacement"] as const)("V1 final pane keeps its attachment while End is pending (%s)", async (scenario) => {
+    const id = "studio-terminal";
+    const ref = { workspaceId: WORKSPACE_ID, tabId: TAB_ID };
+    const incarnation = `ti_${"1".repeat(32)}`;
+    const documentGatewayUrl = getGatewayUrl();
+    const target = { ownerId: "fixture-owner", machineId: "main", runtimeSlot: "primary" };
+    const signal = new AbortController().signal;
+    let settleEnd!: (value: Response) => void;
+    let response = new Promise<Response>((resolve) => { settleEnd = resolve; });
+    const transport = vi.fn(() => response);
+    const request = createBindingRequest({ signal, target, transport });
+    const binding: HostedWebTerminalBinding = { kind: "hosted", computerId: "computer:primary", signal, target,
+      gatewayUrl: `${documentGatewayUrl}/~runtime/primary`, documentGatewayUrl, generation: 1, request,
+      requestWhen: async (path, init, current) => current() ? request(path, init) : null };
+    const previousWindows = useWindowManager.getState();
+    const previousEvents = useTerminalAgentEvents.getState();
+    const observe = (birth: string) => useTerminalAgentEvents.setState({ connected: true,
+      connectedBindingGeneration: binding.generation, connectedGatewayUrl: binding.gatewayUrl, tabs: {
+        [REF_KEY]: { ref, name: "shell", state: "live", cwd: "projects", sidebar: { incarnation: birth, workspaceTab: ref, foreground: { name: "zsh" } } },
+      } });
+    const client = new QueryClient();
+    const listKey = webTerminalInventoryKey("web-studio-terminals", binding);
+    client.setQueryData(listKey, [{ name: REF_KEY, incarnation }]);
+    function BoundTerminal() {
+      const end = useWebTerminalClose(binding);
+      return <StudioPaneChromeContext.Provider value={{ ...chrome, windowId: id, terminalBindingGeneration: binding.generation,
+        endFinalPaneOnClose: true, requestCloseTerminal: (input) => { void end({ ...input, incarnation }); } }}>
+        <TerminalApp launchTargetId={id} embeddedChrome sessionList={false} />
+      </StudioPaneChromeContext.Provider>;
+    }
+    useWindowManager.setState({ windows: [{ id, title: "Terminal", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: id });
+    try {
+      render(<QueryClientProvider client={client}><BoundTerminal /></QueryClientProvider>);
+      await settle();
+      const attachment = document.querySelector(`[data-bound-ref="${REF_KEY}"]`);
+      expect(attachment).toBeInstanceOf(HTMLElement);
+      act(() => { observe(incarnation); closeStudioFocusedPane(id); });
+      if (scenario === "retry") {
+        act(() => closeStudioFocusedPane(id));
+        expect(transport).toHaveBeenCalledOnce();
+        expect(document.querySelector(`[data-bound-ref="${REF_KEY}"]`)).toBe(attachment);
+        await act(async () => { settleEnd(new Response(null, { status: 409 })); });
+        expect(document.querySelector(`[data-bound-ref="${REF_KEY}"]`)).toBe(attachment);
+        response = Promise.resolve(new Response(null, { status: 204 }));
+        await act(async () => { closeStudioFocusedPane(id); });
+        expect(transport).toHaveBeenCalledTimes(2);
+        expect(useWindowManager.getState().windows.some((window) => window.id === id)).toBe(false);
+      } else {
+        expect(transport).toHaveBeenCalledOnce();
+        act(() => observe(`ti_${"2".repeat(32)}`));
+        expect(client.getQueryData(listKey)).toEqual([{ name: REF_KEY, incarnation }]);
+        await act(async () => { settleEnd(new Response(null, { status: 204 })); });
+        expect(client.getQueryData(listKey)).toEqual([]);
+        expect(useWindowManager.getState().windows.some((window) => window.id === id)).toBe(true);
+        expect(document.querySelector(`[data-bound-ref="${REF_KEY}"]`)).toBe(attachment);
+      }
+    } finally {
+      useWindowManager.setState(previousWindows);
+      useTerminalAgentEvents.setState(previousEvents);
+    }
   });
 
   it("routes the pane close button, context menu and End shortcut to the exact terminal", async () => {

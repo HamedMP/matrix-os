@@ -576,6 +576,42 @@ describe("Studio terminal panes", () => {
     } finally { useStudioTabsView.getState().setMounted(false); }
   });
 
+  it("V1 focused Close claims one idle End until it settles and permits retry", async () => {
+    flags.terminalLooks = true;
+    const active: Tab = { ...tab(), id: "v1-final-idle", closable: true };
+    const ref = { workspaceId: WS, tabId: ORIGIN.split(":")[1]! };
+    const incarnation = `ti_${hex(11)}`;
+    const origin: ShellSessionSummary = { ...ref, name: ORIGIN, revision: 1, workspaceRevision: 1, cwd: "projects/current", incarnation };
+    let settleEnd!: (value: Response) => void;
+    let response = new Promise<Response>((resolve) => { settleEnd = resolve; });
+    const deletion = vi.fn(() => response);
+    const previousEvents = useTerminalAgentEvents.getState();
+    useTabs.setState({ tabs: [active], activeTabId: active.id });
+    useConnection.setState({ status: "signed-in", userId: "owner", runtimeSlot: "primary" });
+    useShellSessions.setState({ sessions: [origin] });
+    useTerminalAgentEvents.setState({ connected: true, runtimeSlot: "primary", tabs: {
+      [ORIGIN]: { ref, name: ORIGIN, cwd: origin.cwd, state: "live", sidebar: { incarnation, workspaceTab: ref, foreground: { name: "zsh" } } },
+    } });
+    useStudioTabsView.getState().setMounted(true);
+    try {
+      render(<WithBoundEnd request={deletion}><MountedCloseTab tabId={active.id} /></WithBoundEnd>);
+      const attachment = screen.getByTestId("terminal");
+      act(() => { runStudioShortcut("tabs.close"); });
+      act(() => { runStudioShortcut("tabs.close"); });
+      expect(deletion).toHaveBeenCalledOnce();
+      expect(screen.getByTestId("terminal")).toBe(attachment);
+      await act(async () => { settleEnd(new Response(null, { status: 409 })); });
+      expect(screen.getByTestId("terminal")).toBe(attachment);
+      response = Promise.resolve(new Response(null, { status: 204 }));
+      act(() => { runStudioShortcut("tabs.close"); });
+      await waitFor(() => expect(screen.queryByTestId("terminal")).toBeNull());
+      expect(deletion).toHaveBeenCalledTimes(2);
+    } finally {
+      useStudioTabsView.getState().setMounted(false);
+      useTerminalAgentEvents.setState(previousEvents);
+    }
+  });
+
   it.each(["terminals", "terminal"] as const)("a late End does not close the %s tab after its target pane was hidden", async (kind) => {
     const restored: Tab = { id: "split-late-end", kind, title: "Terminal", closable: true, ...(kind === "terminal" ? { sessionName: ORIGIN } : {}) };
     const sibling: ShellSessionSummary = { name: ORIGIN, workspaceId: WS, tabId: ORIGIN.split(":")[1]!, revision: 1, workspaceRevision: 1,

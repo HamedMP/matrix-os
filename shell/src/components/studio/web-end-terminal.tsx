@@ -2,7 +2,7 @@
 
 import { create } from "zustand";
 import { toast } from "sonner";
-import { matchingTerminalSidebarFacts } from "@matrix-os/ui/terminal-agents";
+import { claimTerminalEnd, matchingTerminalSidebarFacts } from "@matrix-os/ui/terminal-agents";
 import { resolveTerminalAgentStatus } from "@matrix-os/contracts/terminal-agent-status";
 import { PaneEndConfirm } from "@matrix-os/ui/studio";
 import { parseTerminalRefKey } from "@/components/terminal/terminal-session-id";
@@ -60,12 +60,14 @@ export async function requestWebTerminalClose(
     return;
   }
 
-  const end = async (expected: typeof foreground): Promise<"closed" | "changed" | "failed"> => {
+  const end = async (expected: typeof foreground): Promise<"closed" | "changed" | "failed" | "pending"> => {
     const canDispatch = () => {
       const current = foregroundNow();
       return !!current && current.name === expected.name && current.agent === expected.agent;
     };
     if (!canDispatch()) return "changed";
+    const release = claimTerminalEnd(binding.target, exact);
+    if (!release) return "pending";
     try {
       const path = `/api/terminal/workspaces/${ref.workspaceId}/tabs/${ref.tabId}/end?expectedIncarnation=${incarnation}`;
       const response = await binding.requestWhen(path, { method: "DELETE", timeoutMs: 10_000 }, canDispatch);
@@ -76,6 +78,8 @@ export async function requestWebTerminalClose(
     } catch (error) {
       console.warn("[studio] close terminal failed:", error instanceof Error ? error.name : "UnknownError");
       return "failed";
+    } finally {
+      release();
     }
   };
 
@@ -91,7 +95,7 @@ export async function requestWebTerminalClose(
 
   if (askToEnd(foreground)) return;
   const result = await end(foreground);
-  if (result === "closed") return;
+  if (result === "closed" || result === "pending") return;
   const updated = result === "changed" ? foregroundNow() : undefined;
   if (updated && askToEnd(updated)) return;
   toast.error("Couldn't close the terminal. Refresh and try again.");

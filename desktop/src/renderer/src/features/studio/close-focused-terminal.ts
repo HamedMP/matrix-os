@@ -118,11 +118,11 @@ export function requestTerminalPaneClose(tab: Tab, closeWindow: () => void, inte
   const program = hosted?.foreground ? resolveTerminalAgentStatus({ foreground: hosted.foreground }, { nowMs: Date.now() }).program?.name
     : terminalEndProgram(pane, session);
   if (!program) {
-    void end().then((ended) => { if (ended) closeEndedViews(); else toast.error("Couldn't end this terminal."); });
+    void end().then((ended) => { if (ended) closeEndedViews(); else if (ended === false) toast.error("Couldn't end this terminal."); });
     return;
   }
   useEndTerminalRequest.getState().request({
     tabId: tab.id, sessionName: name, program, title: session?.subtitle || pane?.title || tab.title,
-    shortcut: { currentTarget, closeView: closeEndedViews, end },
+    shortcut: { currentTarget, closeView: closeEndedViews, end: async () => (await end()) === true },
   });
 }

@@ -5,10 +5,11 @@ import { toast } from "sonner";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
 import type { PaneTab } from "@matrix-os/ui/terminal-pane-tree";
 import { STUDIO_SPLIT_FOCUSED_PANE } from "@matrix-os/ui/studio";
-import { WEB_TERMINAL_ENDED } from "../studio/use-web-terminal-close";
+import { WEB_TERMINAL_ENDED, type WebTerminalEndedDetail } from "../studio/use-web-terminal-close";
 import { useWebEndTerminalRequest } from "../studio/web-end-terminal";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { getGatewayUrl } from "@/lib/gateway";
+import { useTerminalAgentEvents } from "@/stores/terminal-agent-events";
 import { getAllPaneIds, type PaneNode } from "@/stores/terminal-store";
 import { isHerdrRefKey } from "./herdr-shell-session";
 import { paneRects } from "./pane-grid-layout";
@@ -261,8 +262,13 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
     }
   });
   const terminalEnded = useEffectEvent((event: Event) => {
-    const { terminalRef, generation } = (event as CustomEvent<{ terminalRef: string; generation: number }>).detail;
+    const { terminalRef, generation, gatewayUrl, incarnation } = (event as CustomEvent<WebTerminalEndedDetail>).detail;
     if (!chrome || chrome.terminalBindingGeneration !== generation) return;
+    const events = useTerminalAgentEvents.getState();
+    if (events.connected && events.connectedBindingGeneration === generation && events.connectedGatewayUrl === gatewayUrl) {
+      const live = events.tabs[terminalRef];
+      if (live?.state === "live" && live.sidebar?.incarnation && live.sidebar.incarnation !== incarnation) return;
+    }
     for (const tab of latest.current.tabsRef.current) {
       for (const id of getAllPaneIds(tab.paneTree)) {
         if (findLeaf(tab.paneTree, id)?.sessionId === terminalRef) run(id, { type: "close" });

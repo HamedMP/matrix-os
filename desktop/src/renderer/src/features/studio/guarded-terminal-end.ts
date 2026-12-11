@@ -1,6 +1,7 @@
 import { TerminalRefSchema } from "@matrix-os/contracts";
 import { TerminalFolderSampleSchema } from "@matrix-os/contracts/terminal-agent-status";
 import type { ComputerBinding } from "@matrix-os/ui/computers";
+import { claimTerminalEnd } from "@matrix-os/ui/terminal-agents";
 import { LOCAL_TERMINAL_SESSION_PREFIX, LocalTerminalAddressSchema } from "../../../../shared/local-terminals";
 import { useConnection } from "../../stores/connection";
 import { shellSessionForeground, useShellSessions } from "../../stores/shell-sessions";
@@ -19,7 +20,8 @@ export function bindGuardedTerminalEnd(sessionName: string, binding?: ComputerBi
       }
     };
   }
-  return bindHostedTerminalEnd(sessionName, binding)?.end ?? null;
+  const hosted = bindHostedTerminalEnd(sessionName, binding);
+  return hosted ? async () => (await hosted.end()) === true : null;
 }
 
 export function bindHostedTerminalEnd(sessionName: string, binding?: ComputerBinding, requireForeground = false) {
@@ -47,6 +49,8 @@ export function bindHostedTerminalEnd(sessionName: string, binding?: ComputerBin
       const current = foregroundNow();
       if (!current || !foreground || current.name !== foreground.name || current.agent !== foreground.agent) return false;
     }
+    const release = claimTerminalEnd(binding.target, { ...ref.data, incarnation: incarnation.data });
+    if (!release) return undefined;
     try {
       const response = await binding.request(path, { method: "DELETE", timeoutMs: 10_000 });
       if (response.status !== 204 || !bindingIsCurrent()) return false;
@@ -62,6 +66,8 @@ export function bindHostedTerminalEnd(sessionName: string, binding?: ComputerBin
     } catch (error: unknown) {
       if (!binding.signal.aborted) console.warn("[studio] guarded terminal End failed:", error instanceof Error ? error.name : "UnknownError");
       return false;
+    } finally {
+      release();
     }
   };
   return { end, foreground };
