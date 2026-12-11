@@ -53,7 +53,7 @@ import { serializeFundedOpenAiRequest, workersAiTarget } from "./funded-relay-op
 import { normalizeWorkersAiResponse } from "./funded-relay-workers-response.js";
 import {
   createFundedPlatformClient,
-  FundedControlPlaneError, fundedBusyResponse,
+  FundedControlPlaneError, FundedDailyLimitError, fundedBusyResponse,
   type FundedPlatformClient,
 } from "./funded-relay-platform-client.js";
 import {
@@ -201,6 +201,7 @@ function controlPlaneError(c: Context, error: unknown): Response {
       return response;
     }
     if (error.status === 429) {
+      if (error instanceof FundedDailyLimitError) return error.toResponse();
       const response = errorResponse(c, 429, "rate_limit_error", "AI capacity is temporarily limited");
       // Waiting-state hint for the gateway; correctness never depends on it.
       if (error.priorityReason) response.headers.set("x-matrix-funded-reason", error.priorityReason);

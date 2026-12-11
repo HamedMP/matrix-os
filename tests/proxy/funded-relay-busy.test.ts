@@ -43,6 +43,17 @@ describe("funded relay busy refusals", () => {
     expect(upstream).not.toHaveBeenCalled();
   });
 
+  it("passes the daily limit and its reset through without dispatching upstream", async () => {
+    const dailyLimit = { code: "daily_limit", message: "You've used today's free credit.", resetAt: RETRY_AT };
+    const { response, upstream } = await relayResponse(() => Response.json({ error: dailyLimit }, {
+      status: 429, headers: { "retry-after": "43200" },
+    }));
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("43200");
+    expect(await response.json()).toEqual({ type: "error", error: { type: "rate_limit_error", ...dailyLimit } });
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["an unavailable 503", () => Response.json({ error: { code: "unavailable", message: "Matrix-funded AI is unavailable" } }, { status: 503 })],
     ["busy without Retry-After", () => Response.json(BUSY, { status: 503 })],

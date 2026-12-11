@@ -6,6 +6,8 @@ import { HoldViewSchema, WaitlistEntrySchema } from '../../../packages/contracts
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
 import { createClaimRoutes, type ClaimRouteDeps } from '../../../packages/platform/src/growth/claim-routes.js';
 import { createWaitlistRoutes } from '../../../packages/platform/src/growth/waitlist-routes.js';
+import { createCampaign, patchCampaign } from '../../../packages/platform/src/growth/campaign-repository.js';
+import { patchFreeAiPolicy } from '../../../packages/platform/src/growth/free-ai-policy.js';
 import { loadGrowthConfig } from '../../../packages/platform/src/growth/config.js';
 import { HOLD_DURATION_MS, inviteNext, releaseExpiredHolds, rotateClaimToken } from '../../../packages/platform/src/growth/holds-repository.js';
 import { joinWaitlist } from '../../../packages/platform/src/growth/waitlist-repository.js';
@@ -74,6 +76,37 @@ describe('claim routes', () => {
     expect(entry).toMatchObject({ status: 'invited', hold: { state: 'held', region: { label: 'Europe' } } });
     const claim = await call('/api/growth/waitlist/claim', { method: 'POST', body: JSON.stringify({ region: REGION.id }) });
     expect(await claim.json()).toEqual({ state: 'claimed', region: REGION.id, next: 'provision_free' });
+  });
+
+  it('projects the same starter credit, sleep threshold and server clock from both hold reads', async () => {
+    const config = loadGrowthConfig({ PLATFORM_SECRET: SECRET, MATRIX_FREE_SLEEP_AFTER_MINUTES: '95' });
+    if (!config.ok) throw new Error('config');
+    deps.sleepAfterMinutes = config.config.sleepAfterMinutes;
+    const campaign = await createCampaign(db, {
+      campaignId: 'test-starter', audience: 'free', amountMicrousd: 7_000_000, budgetMicrousd: 70_000_000,
+      maxClaims: 10, updatedBy: 'ops', at: T0,
+    });
+    await patchFreeAiPolicy(db, { baseRevision: 1, starterCampaignId: campaign.campaignId, updatedBy: 'ops', at: T0 });
+    const invited = await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
+    if (invited.kind !== 'invited') throw new Error('unexpected');
+    const token = (await rotateClaimToken(db, invited.holds[0]!.holdId))!;
+    const waitlist = createWaitlistRoutes({ ...deps, config: config.config });
+    const readToken = async () => HoldViewSchema.parse(await (await call(`/api/growth/waitlist/claim/${token}`)).json());
+    const readInApp = async () => {
+      const mine = await (await waitlist.request('/api/growth/waitlist/me', { headers: { 'x-test-user': 'user_a' } })).json();
+      return WaitlistEntrySchema.parse(mine.entries[0]).hold;
+    };
+
+    const tokenView = await readToken();
+    expect(tokenView).toMatchObject({
+      starterCreditMicrousd: 7_000_000, sleepAfterMinutes: 95, serverNow: T0.toISOString(),
+    });
+    expect(await readInApp()).toEqual(tokenView);
+
+    await patchCampaign(db, { campaignId: campaign.campaignId, patch: { baseRevision: campaign.revision, state: 'paused' }, updatedBy: 'ops', at: T0 });
+    const paused = await readToken();
+    expect(paused).not.toHaveProperty('starterCreditMicrousd');
+    expect(await readInApp()).toEqual(paused);
   });
 
   it.each(['ordinary', 'explicit', 'optional'])('reconciles the historical %s handoff only for its invite generation', async (mode) => {

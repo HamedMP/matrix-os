@@ -1,3 +1,4 @@
+import { campaignLedgerEntryId, claimCampaignInTransaction } from "./growth/campaign-claim.js";
 import {
   FundedAiAuthorizationRequestSchema,
   FundedAiTerminalOutcomeRequestSchema, FundedAiExecutionRecoveryBatchRequestSchema,
@@ -13,6 +14,7 @@ import {
   FundedAiPolicyCheckResponseSchema,
   FUNDED_AI_PINNED_BEDROCK_VERSION,
   FundedAiSafeErrorSchema,
+  FUNDED_AI_DAILY_LIMIT_MESSAGE,
   FundedAiReleaseRequestSchema,
   FundedAiRuntimeFundingSummaryResponseSchema,
   FundedAiRuntimeChatFundingSummaryResponseSchema,
@@ -38,7 +40,7 @@ import {
   type FundedAiSafeError,
   IsolatedChatEnvelopeSchema, type IsolatedChatEnvelope,
 } from "@matrix-os/contracts";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
@@ -193,7 +195,7 @@ async function authenticatedRuntimeMachine(
   return timingSafeTokenEquals(token, expected) ? machine : undefined;
 }
 
-function safeError(code: Exclude<FundedAiSafeError["error"]["code"], "busy">): FundedAiSafeError {
+function safeError(code: Exclude<FundedAiSafeError["error"]["code"], "busy" | "daily_limit">): FundedAiSafeError {
   const message = {
     unauthorized: "Unauthorized",
     access_disabled: "Matrix-funded AI is unavailable",
@@ -220,6 +222,13 @@ function policyErrorResponse(c: Context, error: unknown) {
     if (error.code === "not_found") return c.json(safeError("not_found"), 404);
     if (error.code === "rate_limited") {
       return c.json(error.reason ? { error: { ...safeError("rate_limited").error, reason: error.reason } } : safeError("rate_limited"), 429);
+    }
+    if (error.code === "daily_limit") {
+      if (!error.retry) return c.json(safeError("unavailable"), 503);
+      c.header("Retry-After", String(error.retry.afterSeconds));
+      return c.json(FundedAiSafeErrorSchema.parse({
+        error: { code: "daily_limit", message: FUNDED_AI_DAILY_LIMIT_MESSAGE, resetAt: error.retry.at },
+      }), 429);
     }
     if (error.code === "busy" && error.retry) {
       c.header("Retry-After", String(error.retry.afterSeconds));
@@ -345,8 +354,8 @@ export function createAiFundedRuntimeRoutes(options: {
         && summary.policy.enabled
         && summary.policy.allowedModelIds.length > 0
         && options.promotionalGrant.expiresAt > now().toISOString()) {
-        await grantConfiguredPromotion(options.repository, identity, options.promotionalGrant);
-        summary = await options.repository.getRuntimeFundingSummary(identity, body.data);
+        const granted = await grantConfiguredPromotion(options, identity, options.promotionalGrant, now(), "runtime");
+        if (granted) summary = await options.repository.getRuntimeFundingSummary(identity, body.data);
       }
       const upstreamPreference = body.data.includeUpstreamPreference
         ? await options.upstreamPreferences?.getPreferenceView(identity.ownerId, async (modelId) => {
@@ -550,21 +559,33 @@ export function createAiFundedRuntimeRoutes(options: {
   return app;
 }
 
+type PromotionReceipt = Pick<Awaited<ReturnType<AiFundedPolicyRepository["grantCredit"]>>, "amountMicrousd" | "expiresAt" | "createdAt">;
+
 async function grantConfiguredPromotion(
-  repository: AiFundedPolicyRepository,
+  { db, repository }: { db: PlatformDB; repository: AiFundedPolicyRepository },
   identity: { ownerId: string; machineId: string; runtimeSlot: string },
   promotion: Extract<AiFundedPromotionalGrantConfig, { enabled: true }>,
-) {
-  const idempotencyDigest = createHash("sha256")
-    .update(`${promotion.campaignId}\0${identity.ownerId}`)
-    .digest("hex");
-  return repository.grantCredit({
-    entryId: `promotion:${idempotencyDigest}`,
-    identity,
-    kind: "promotional_grant",
-    amountMicrousd: promotion.amountMicrousd,
-    sourceReference: promotion.campaignId,
-    expiresAt: promotion.expiresAt,
+  at: Date,
+  source: "runtime" | "operator",
+): Promise<PromotionReceipt | undefined> {
+  return db.transaction(async trx => {
+    let receipt: PromotionReceipt | undefined;
+    const result = await claimCampaignInTransaction(trx, {
+      campaignId: promotion.campaignId, identity, at, requiredAudience: "free",
+      grant: async (locked, grant, createdAt) => {
+        // The legacy operator receipt requires a timestamp. Reject inside
+        // the transaction so an unrepresentable award cannot consume a place.
+        if (source === "operator" && grant.expiresAt === null) throw new AiFundedPolicyError("access_disabled");
+        receipt = await repository.grantCreditInTransaction(locked, grant, createdAt);
+      },
+    });
+    if (result.kind !== "not_found") return receipt;
+    // Migration/backfill takes the same global policy lock. A legacy grant
+    // commits before backfill or observes the campaign and claims above.
+    return repository.grantCreditInTransaction(trx, {
+      entryId: campaignLedgerEntryId(promotion.campaignId, identity.ownerId), identity, kind: "promotional_grant",
+      amountMicrousd: promotion.amountMicrousd, sourceReference: promotion.campaignId, expiresAt: promotion.expiresAt,
+    });
   });
 }
 
@@ -714,11 +735,8 @@ export function createAiFundedOperatorRoutes(options: {
         machineId: machine.machineId,
         runtimeSlot: machine.runtimeSlot,
       };
-      const grant = await grantConfiguredPromotion(
-        options.repository,
-        identity,
-        options.promotionalGrant,
-      );
+      const grant = await grantConfiguredPromotion(options, identity, options.promotionalGrant, new Date(createdAt), "operator");
+      if (!grant) return c.json(safeError("access_disabled"), 403);
       return c.json(FundedAiPromotionalGrantResponseSchema.parse({
         contractVersion: 1,
         grant: {
