@@ -214,3 +214,34 @@ describe("approval revoke through the client (D16)", () => {
     expect(revokeApproval).toHaveBeenCalledWith("https://app.matrix-os.com/vm/alice", expect.any(Function), "apr_1", expect.objectContaining({ decisionId: "dec_0001", revision: 5 }));
   });
 });
+
+describe("an account with more computers than one list page (Greptile #4134, Native parity)", () => {
+  it("says the computer list was cut, so the Inbox can refuse All caught up", async () => {
+    const client = createMobileMatrixClient(deps({ listInventory: async () => ({ ...inventory, hasMore: true }) }));
+    await client.computers.list();
+    expect(client.computers.incomplete()).toBe(true);
+    const whole = createMobileMatrixClient(deps());
+    await whole.computers.list();
+    expect(whole.computers.incomplete()).toBe(false);
+  });
+});
+
+describe("a rename bound to the gateway it was queued on (Codex run 3 P1-2)", () => {
+  it("refuses to send to another gateway listed under the same computer id", async () => {
+    let url = "https://a.example";
+    const renameTerminal = jest.fn(async (_baseUrl: string, ..._rest: unknown[]) => undefined);
+    const client = createMobileMatrixClient(deps({
+      isHosted: () => false,
+      getConnection: async () => ({ id: "self", url, name: "Box", addedAt: 0, token: "Basic x" }),
+      renameTerminal,
+    }));
+    await client.computers.list();
+    await client.computer("self:primary").sessions.rename({ id: "w:t", revision: 1 }, "one", { gateway: "https://a.example" });
+    url = "https://b.example";
+    await client.computers.list();
+    const { GatewayChangedError } = jest.requireActual("../../lib/client");
+    await expect(client.computer("self:primary").sessions.rename({ id: "w:t", revision: 1 }, "two", { gateway: "https://a.example" })).rejects.toBeInstanceOf(GatewayChangedError);
+    expect(renameTerminal).toHaveBeenCalledTimes(1);
+    expect(renameTerminal.mock.calls[0]![0]).toBe("https://a.example");
+  });
+});

@@ -253,13 +253,16 @@ export function isActionResponse(value: unknown): value is ActionResponse {
  */
 export async function answerPushAction(
   response: ActionResponse,
-  options: { fetchImpl?: typeof fetch; onOutcome?: (outcome: SubmitOutcome) => void } = {},
+  options: { fetchImpl?: typeof fetch; onOutcome?: (outcome: SubmitOutcome) => void; os?: string } = {},
 ): Promise<"submitted" | "open" | "skipped"> {
   const id = response.actionIdentifier;
   if (id !== ACTION_IDS.approve && id !== ACTION_IDS.deny && id !== ACTION_IDS.open) return "skipped";
   if (!firstHandling(`${response.notification.request.identifier}:${id}`)) return "skipped";
   const data = parsePushAction(response.notification.request.content.data);
   if (id === ACTION_IDS.open || !data) return "open";
+  // Android's action path does not enforce the unlock check: an older notification's
+  // Approve/Deny is never signed there; the app opens the Inbox instead.
+  if ((options.os ?? Platform.OS) !== "ios") return "open";
   const outcome = await submitPushAction(data, id === ACTION_IDS.approve ? "approve" : "deny", { fetchImpl: options.fetchImpl });
   // Not delivered (offline, 503): the same button may be pressed again. The gateway applies a token once.
   if (outcome.result === "failed") releaseHandling(`${response.notification.request.identifier}:${id}`);

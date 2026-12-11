@@ -21,7 +21,8 @@ export function WebPushSettingsRow() {
       <span className="min-w-0">
         <span className="block text-base">This browser</span>
         <span className="block text-xs text-muted-foreground">
-          {blocked ? blocked.detail : permission === "granted" ? "Notifications on. Needs-you goes to the Matrix inbox first, then here." : "Not set up yet."}
+          {/* Permission is not delivery: no push subscription is registered yet, so never claim notifications are on. */}
+          {blocked ? blocked.detail : permission === "granted" ? "Allowed in this browser. Push delivery is coming; needs-you shows in the Matrix inbox." : "Not set up yet."}
         </span>
       </span>
       {permission === "undetermined" ? (

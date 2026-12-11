@@ -137,6 +137,16 @@ describe("push actions only where the unlock check holds (Codex P0)", () => {
       expect(action.options).toMatchObject({ opensAppToForeground: true, isAuthenticationRequired: true });
     }
   });
+
+  it("never signs Approve or Deny on Android, even for an older notification (Codex run 2 P0)", async () => {
+    mockStore.set(DEVICE_SECRET_KEY, SECRET.toString("base64url"));
+    const { answerPushAction } = require("../../lib/notifications/mobile-actions");
+    const fetchImpl = jest.fn(async () => new Response(JSON.stringify({ result: "applied" }), { status: 200 }));
+    const action = { v: 1, approvalId: "apr_1", revision: 2, actionToken: TOKEN, diffLines: 3 };
+    const response = { actionIdentifier: "approve", notification: { request: { identifier: "n-android", content: { data: { v: 1, notificationId: "n", handle: "alice", runtimeSlot: "primary", mobileAction: action } } } } };
+    await expect(answerPushAction(response, { fetchImpl, os: "android" })).resolves.toBe("open");
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
 });
 
 describe("the device secret never outlives sign-out (Greptile #4133)", () => {

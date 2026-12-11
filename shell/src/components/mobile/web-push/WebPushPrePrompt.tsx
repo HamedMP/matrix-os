@@ -17,8 +17,9 @@ export function WebPushPrePrompt({ agentStarted, needsYouNow }: { agentStarted: 
   return (
     <section aria-label="Get pinged when an agent needs you" data-testid="web-push-preprompt" className="pointer-events-auto mx-4 mb-3 rounded-[14px] border border-border bg-background p-4 shadow-md">
       <p className="font-semibold">Get pinged when an agent needs you</p>
+      {/* Asks for browser permission only: push delivery to the browser is not wired yet, so promise nothing more. */}
       <p className="mt-1 text-sm text-muted-foreground">
-        Matrix can notify this browser when a child is blocked, a task finishes or a rabbit asks for approval. You choose which ones in Settings · Notifications.
+        Allow notifications for this browser now, so Matrix can ping you here once browser alerts arrive. Until then, needs-you shows in the Matrix inbox.
       </p>
       <div className="mt-3 flex justify-end gap-2">
         <Button variant="ghost" className="min-h-11" onClick={() => { rememberDismissed(Date.now()); setClosed(true); }}>Not now</Button>

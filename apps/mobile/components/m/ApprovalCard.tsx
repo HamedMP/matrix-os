@@ -2,8 +2,12 @@ import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 
 import { Button } from "@/components/ui";
+import { AnalyticsMask } from "@/lib/analytics";
 import type { ApprovalOption, InboxApproval } from "@/lib/inbox/contract";
 import { mTokens } from "@/lib/m-tokens";
+
+// The mask is a View that also hides its contents from session replay; typed as one so it takes a testID.
+const MaskedView = AnalyticsMask as unknown as typeof View;
 
 export interface MApprovalCardProps {
   title: string;
@@ -27,9 +31,12 @@ export function MApprovalCard({ title, who, approval, now, offline, busy, onDeci
   const expired = approval.expiresAt <= now;
   return (
     <View style={styles.card} testID="approval-card">
-      <Text accessibilityRole="header" style={styles.title}>{title}</Text>
-      <Text style={styles.who}>{who}</Text>
-      <Text style={styles.summary}>{approval.actionSummary}</Text>
+      {/* The request can hold commands, paths and URLs: never in session replay. */}
+      <MaskedView testID="approval-private">
+        <Text accessibilityRole="header" style={styles.title}>{title}</Text>
+        <Text style={styles.who}>{who}</Text>
+        <Text style={styles.summary}>{approval.actionSummary}</Text>
+      </MaskedView>
       <Text style={styles.binding} testID="approval-binding">
         {expired
           ? "The agent stopped waiting. Answer in the pane."

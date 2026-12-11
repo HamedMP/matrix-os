@@ -39,8 +39,9 @@ export function shouldShowWebPushPrompt(input: { agentStarted: boolean; needsYou
 }
 
 /**
- * Asks the browser after our pre-prompt's Allow (83.10). The first
- * notification confirms it works on this browser.
+ * Asks the browser after our pre-prompt's Allow (83.10). Permission is not
+ * delivery: nothing confirms "notifications are on" until a push subscription
+ * is registered.
  * swarm-stub: subscribing the browser for delivery needs the gateway Web Push
  * channel and the platform VAPID key (NEEDS-HAMED: key is a secret).
  */
@@ -48,10 +49,5 @@ export async function requestWebPush(): Promise<PushPermission> {
   if (readWebPushPermission() === "unsupported") return "unsupported";
   const result = await window.Notification.requestPermission();
   if (result !== "granted") return result === "denied" ? "denied" : "undetermined";
-  try {
-    new window.Notification("Matrix", { body: "Notifications are on for this browser." });
-  } catch (error: unknown) {
-    console.warn("[web-push] confirmation notification unavailable", error instanceof Error ? error.name : typeof error);
-  }
   return "granted";
 }

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { allSessions, needsYouCount, type StudioSession } from "@matrix-os/contracts/mobile";
 
 import { TerminalApp } from "@/components/terminal/TerminalApp";
+import { parseTerminalRefKey } from "@/components/terminal/terminal-session-id";
 import { getGatewayUrl } from "@/lib/gateway";
 import { useMobileShellStore } from "@/stores/mobile-shell-store";
 import { WebMobileTabBar } from "../m/TabBar";
@@ -49,6 +50,18 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
   const openSessionView = useMobileShellStore((state) => state.openSessionView);
   const gateway = getGatewayUrl();
 
+  // A session tapped in another computer's Studio arrives as ?mobileSession=<workspace:tab>
+  // on this computer's page: open it here, then drop the parameter so a reload does not reopen it.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const ref = url.searchParams.get(SESSION_PARAM);
+    if (ref === null) return;
+    url.searchParams.delete(SESSION_PARAM);
+    window.history.replaceState(window.history.state, "", url.toString());
+    // Only a reference the terminal accepts: anything else would open a blank terminal.
+    if (parseTerminalRefKey(ref)) openSessionView(`here/${ref}`);
+  }, [openSessionView]);
+
   const open = (session: StudioSession) => {
     const computer = data.computers.find((candidate) => candidate.id === session.computerId);
     if (!computer) return;
@@ -82,9 +95,13 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="web-mobile-studio">
+      <div className="relative flex min-h-0 flex-1 flex-col">
       {tab === "studio" ? <StudioTab data={data} now={now} onOpen={open} /> : null}
       {tab === "studio" ? (
-        <WebPushPrePrompt agentStarted={allSessions(data.states).some((session) => Boolean(session.agent))} needsYouNow={needsYouCount(data.inbox) > 0} />
+        // Over Studio, never in its flow: the prompt appears after data loads and must not move the list (UX: no layout shift).
+        <div data-testid="web-push-overlay" className="pointer-events-none absolute inset-x-0 bottom-0 z-10">
+          <WebPushPrePrompt agentStarted={allSessions(data.states).some((session) => Boolean(session.agent))} needsYouNow={needsYouCount(data.inbox) > 0} />
+        </div>
       ) : null}
       {tab === "inbox" ? <InboxTab data={data} decisions={decisions} now={now} onOpenSession={(computerId, sessionRef) => open({ id: sessionRef, computerId } as StudioSession)} /> : null}
       {tab === "rabbits" || tab === "brain" ? (
@@ -108,6 +125,7 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
           ))}
         </div>
       ) : null}
+      </div>
       <WebMobileTabBar active={tab} inboxCount={needsYouCount(data.inbox)} onSelect={setTab} />
     </div>
   );

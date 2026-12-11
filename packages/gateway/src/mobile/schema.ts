@@ -1,4 +1,5 @@
 import { sql, type Generated, type Kysely, type Transaction } from "kysely";
+import type { NotificationPushTokensTable } from "../notifications/schema.js";
 
 /**
  * Owner-Postgres tables for Studio v2 mobile (spec 2794 §5). Own migration
@@ -12,6 +13,7 @@ export interface MobileDeviceCapabilitiesTable {
   device_secret: Buffer;
   app_build: string;
   updated_at: Date;
+  registration_generation: string | null;
 }
 
 export interface MobileActionTokensTable {
@@ -31,6 +33,9 @@ export interface MobileActionTokensTable {
   outcome: string | null;
   outcome_decision: string | null;
   created_at: Date;
+  /** Legacy timestamp binding, retained for bundle rollback. */
+  registration_created_at: Date | null;
+  registration_generation: string | null;
 }
 
 export interface MobileSchemaMigrationsTable {
@@ -44,7 +49,7 @@ export interface MobileDatabase {
   mobile_action_tokens: MobileActionTokensTable;
   mobile_schema_migrations: MobileSchemaMigrationsTable;
   /** Read only, owned by the notification schema (spec 652). */
-  notification_push_tokens: { token: string; owner_id: string; platform: string; created_at: Date; last_seen_at: Date };
+  notification_push_tokens: NotificationPushTokensTable;
 }
 
 interface MobileMigration {
@@ -109,6 +114,25 @@ export const MOBILE_MIGRATIONS: readonly MobileMigration[] = [
       await sql`ALTER TABLE mobile_action_tokens DROP CONSTRAINT IF EXISTS mobile_action_tokens_session_generation_check`.execute(trx);
       await sql`ALTER TABLE mobile_action_tokens ALTER COLUMN session_generation TYPE TEXT USING session_generation::text`.execute(trx);
       await sql`ALTER TABLE mobile_action_tokens ADD CONSTRAINT mobile_action_tokens_session_generation_text CHECK (char_length(session_generation) BETWEEN 1 AND 64)`.execute(trx);
+    },
+  },
+  {
+    // A token is bound to the delivery registration it was minted for. Tokens already
+    // outstanding stay unbound and never claim: the phone falls back to opening the app.
+    version: 4,
+    name: "action_token_registration",
+    async up(trx) {
+      await sql`ALTER TABLE mobile_action_tokens ADD COLUMN IF NOT EXISTS registration_created_at TIMESTAMPTZ NULL`.execute(trx);
+    },
+  },
+  {
+    version: 5,
+    name: "push_registration_generation",
+    async up(trx) {
+      // Existing grants and actions cannot be attributed to an opaque generation.
+      // The next capability sync enables rich pushes on the current registration.
+      await sql`ALTER TABLE mobile_device_capabilities ADD COLUMN registration_generation UUID NULL`.execute(trx);
+      await sql`ALTER TABLE mobile_action_tokens ADD COLUMN registration_generation UUID NULL`.execute(trx);
     },
   },
 ];
