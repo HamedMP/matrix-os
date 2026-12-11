@@ -440,6 +440,54 @@ it("projects bounded native status timestamps without changing local or exact SS
   expect(terminals.find((item) => item.id === "t9")?.updatedAt).toBeUndefined();
 });
 
+it("keeps native folder label hints out of navigable sidebar folder fields", () => {
+  const updatedAt = "2026-12-11T12:00:00.000Z";
+  const facts: LocalTerminalFact[] = [
+    { ...terminal("t7", "1"), folder: "ignored", currentFolder: { cwd: "projects/local-checks", updatedAt }, launch: { cwd: "/home/fixture/projects/start" } },
+    { ...terminal("linux-fixture/t7", "1"), folder: "remote-checks" },
+    { ...terminal("t8", "2"), folder: "ignored", launch: { cwd: "/home/fixture/projects/launch-checks" } },
+  ];
+  const tree = localStudioComputers("linux", facts, [machine]);
+  const sources = localStudioSidebarComputers(tree, new Map(facts.map((fact) => [fact.id, fact])), Date.parse(updatedAt));
+  const [local, ssh] = sources;
+  expect(ssh?.terminals[0]?.currentFolder).toBeUndefined();
+  expect(local?.terminals.find(({ id }) => id === "t8")?.cwd).toBeUndefined();
+  expect(local?.terminals.find(({ id }) => id === "t7")).toMatchObject({ title: "1", agentFolderLabel: "local-checks" });
+  expect(local?.terminals.find(({ id }) => id === "t8")).toMatchObject({ title: "2", agentFolderLabel: "launch-checks" });
+  expect(ssh?.terminals[0]).toMatchObject({ id: "linux-fixture/t7", title: "1", agentFolderLabel: "remote-checks" });
+});
+
+it("shows the saved SSH folder label and reopens its exact Agents pane", async () => {
+  machines = [machine];
+  render(<FirstRunGate />);
+  const app = within(await studio());
+  await status(2);
+  const foreground = { name: "codex", agent: "codex" };
+  act(() => terminalListener?.({ terminals: [
+    { ...terminal("t7", "1"), currentFolder: { cwd: "projects/local-checks", updatedAt: new Date().toISOString() }, foreground },
+    { ...terminal("linux-fixture/t7", "1"), terminalNameSource: "user", space: { id: "sp_night", name: "Night shift" },
+      tab: { id: "tb_review", name: "1" }, folder: "remote-checks", foreground },
+  ] }));
+  const agents = within(app.getByRole("tree", { name: "Sessions" }));
+  const local = agents.getByRole("treeitem", { name: /^local-checks/ });
+  const ssh = agents.getByRole("treeitem", { name: /^remote-checks/ });
+  expect(ssh).toHaveAttribute("id", "st-row-t:ssh:linux-fixture:linux-fixture/t7");
+  expect(local).toHaveAttribute("aria-selected", "false");
+  expandScope(machine.name);
+  fireEvent.click(scopes().getByRole("button", { name: "Expand Night shift" }));
+  expect(terminalTab("1")).toHaveAttribute("title", "linux-fixture/t7");
+  fireEvent.contextMenu(ssh);
+  const menu = within(await screen.findByRole("menu"));
+  expect(menu.getByRole("menuitem", { name: "Close terminal" })).toBeVisible();
+  expect(menu.queryByRole("menuitem", { name: /Open folder/ })).toBeNull();
+  fireEvent.keyDown(menu.getByRole("menuitem", { name: "Close terminal" }), { key: "Escape" });
+  fireEvent.click(ssh);
+  expect(await app.findByText("Terminal session local:linux-fixture/t7")).toHaveAttribute("data-focused", "true");
+  expect(app.getByRole("button", { name: "Close pane 1" })).toBeVisible();
+  expect(ssh).toHaveAttribute("aria-selected", "true");
+  expect(local).toHaveAttribute("aria-selected", "false");
+});
+
 it("keeps the local terminal service idle until a Welcome choice needs it", async () => {
   savedFirstRun = DEFAULT_FIRST_RUN_STATE;
   render(<FirstRunGate />);

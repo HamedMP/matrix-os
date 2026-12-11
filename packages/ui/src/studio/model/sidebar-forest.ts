@@ -116,6 +116,8 @@ export interface ForestTerminal extends Pick<TreeSession, "currentAction" | "git
   process?: string | null;
   workspaceTab?: SidebarWorkspaceTab;
   agentSessionTitle?: string | null;
+  /** Basename for Agents display only. It never identifies a folder the host can open. */
+  agentFolderLabel?: string;
   /** Resolved identity of the foreground process. Null explicitly means shell or an unknown program. */
   foregroundAgent?: string | null;
   parentTerminalId?: string | null;

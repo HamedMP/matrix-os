@@ -168,7 +168,8 @@ function agentTitle(terminal: ForestTerminal) {
   const typed = terminal.workspaceTab?.tabName;
   const topic = named(terminal.agentSessionTitle);
   const title = named(typed === undefined ? terminal.herdrTab : typed) ?? topic
-    ?? named(terminalDisplayName({ cwd: terminal.currentFolder ?? terminal.cwd, paneId: "" })) ?? named(terminal.title) ?? "Agent session";
+    ?? named(terminalDisplayName({ cwd: terminal.currentFolder ?? terminal.cwd, paneId: "" }))
+    ?? named(terminal.agentFolderLabel) ?? named(terminal.title) ?? "Agent session";
   return { title, topic };
 }
 
