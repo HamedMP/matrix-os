@@ -24,7 +24,7 @@ import {
   openFolderPage, scopePageToken, sidebarSelectedFolderKey, STUDIO_COMPUTER_PAGE_PATH, studioScopeOpener, StudioScopePageContext, type StudioScopePageHost,
   studioFolderShareOpener, studioScopeFolderTarget, type SidebarScope,
   renameComputerFromSidebar, sidebarComputerNameChips, useComputerNameTheme, useNamedSidebarSources, withSidebarComputerNames,
-  useSidebarPrFacts,
+  useSidebarPrFacts, useStudioSpaceMemberships,
 } from "@matrix-os/ui/studio";
 import { StudioComputerIdSchema, type ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
@@ -48,6 +48,7 @@ import { useMobileViewport } from "@/hooks/useMobileViewport";
 import { useStudioLifecycleEnabled } from "@/lib/billing";
 import { getGatewayUrl } from "@/lib/gateway";
 import { useWebTerminalBinding, useWebTerminalBindingRequired } from "@/lib/web-terminal-binding";
+import { useWebStudioSpaces } from "./use-web-studio-spaces";
 import { useWebTerminalEvents } from "./use-web-terminal-events";
 import { createGatewayGrowthClient, registerGrowthStudioSurfaces } from "@matrix-os/ui/growth";
 import { useWebStudioStartup, type WebStudioStartupProps } from "./use-web-studio-startup";
@@ -77,7 +78,7 @@ import { webStudioTerminalKey } from "./web-studio-terminal-keys";
 import { setWebTerminalRowMenuState, WEB_TERMINAL_RENAME_EVENT } from "./web-terminal-row-menu";
 import { useWebStudioChatRowMenu } from "./web-chat-row-menu";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
-import { gatewayTerminalPresence, hostedSidebarProjection, studioScopeToken } from "@matrix-os/ui/studio/model";
+import { gatewayTerminalPresence, hostedSidebarProjection, sidebarStudioSpaceFacts, studioScopeToken, withSidebarOwnerSpaces } from "@matrix-os/ui/studio/model";
 import { webTerminalPaneName, webTerminalTitleOf } from "./web-studio-terminals";
 import { toast } from "sonner";
 import { useWebRowTerminalChooser, useWebTerminalChooser } from "./use-web-terminal-chooser";
@@ -151,6 +152,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   useWebChecklistObservation(connected, windows);
   // Figma 3b.13: the sidebar lists this computer's real terminal tabs, grouped by project (as Electron does).
   const terminalBinding = useWebTerminalBinding();
+  const { spacesController, spacesSnapshot, spaceAuthorityKey } = useWebStudioSpaces(startup.cacheScope?.userId, startup.sessionId);
   const bindingRequired = useWebTerminalBindingRequired();
   const terminals = useWebStudioTerminals(terminalBinding, bindingRequired);
   const eventTabs = useWebTerminalEvents(terminalBinding, bindingRequired);
@@ -240,7 +242,17 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // Then by (Status · Folder · Nothing) persists in the sidebar ui-config; an unknown persisted value reads as Status.
   const [sidebarThenBy, setSidebarThenBy] = useSidebarThenBy(sidebarConfig.thenBy, patchSidebarConfig);
   // One set of sources feeds the sidebar and the Inbox (slice 1c), so they never disagree.
-  const unnamedSidebarSources = useMemo(() => ({ computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now() }), [sidebarComputers, chats, sidebarAgents]);
+  const baseSidebarSources = useMemo(() => ({
+    computers: sidebarComputers, chats, agents: sidebarAgents, now: Date.now(),
+  }), [sidebarComputers, chats, sidebarAgents]);
+  const ownerSpaces = useMemo(() => ({
+    spaces: spacesSnapshot.spaces,
+    computers: terminalBinding ? { [COMPUTER_ID]: { kind: "runtime" as const, runtimeSlot: terminalBinding.target.runtimeSlot } } : {},
+  }), [spacesSnapshot.spaces, terminalBinding]);
+  const spaceItems = useMemo(() => sidebarStudioSpaceFacts(baseSidebarSources, ownerSpaces.computers), [baseSidebarSources, ownerSpaces.computers]);
+  const spaceMemberships = useStudioSpaceMemberships(spacesController, spacesSnapshot, spaceItems);
+  const unnamedSidebarSources = useMemo(() => withSidebarOwnerSpaces(baseSidebarSources, ownerSpaces, spaceItems, spaceMemberships),
+    [baseSidebarSources, ownerSpaces, spaceItems, spaceMemberships]);
   // fid-files-office PR facts: this computer's terminals, agents and chats carry their folder's PR (Review, Open PR).
   const prCacheScope = JSON.stringify([startup.cacheScope?.userId ?? null, startup.sessionId ?? null, getGatewayUrl(),
     terminalBinding?.gatewayUrl ?? null, terminalBinding?.generation ?? null]);

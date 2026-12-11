@@ -7,7 +7,7 @@ import { STUDIO_COMPUTER_ICONS, STUDIO_KIND_ICONS, type StudioComputerIconKind, 
 import { Status } from "../primitives/Status.js";
 import { ComputerMark } from "../primitives/ComputerMark.js";
 import type { ComputerColor, ComputerIdentity } from "../computers/computer-identity.js";
-import type { SidebarCurrentAction, SidebarGroupKind, TreeSession } from "../model/session-tree.js";
+import type { SidebarCurrentAction, SidebarGroupKind, SidebarSpaceColor, TreeSession } from "../model/session-tree.js";
 import type { SidebarStatusShelf } from "../model/sidebar-shelves.js";
 import { statusLabel, type MachineConnection } from "../primitives/primitive-model.js";
 import { Menu, type MenuSection } from "./Menu.js";
@@ -489,7 +489,7 @@ export interface GroupRowProps extends RowBase {
   meta?: string;
   indent?: number;
   /** A space's square accent. */
-  color?: ComputerColor;
+  color?: SidebarSpaceColor;
   /** A status shelf or status group: its status glyph leads. */
   shelf?: SidebarStatusShelf;
   dimmed?: boolean;

@@ -1,3 +1,4 @@
+import type { StudioSpace, StudioSpaceComputer } from "@matrix-os/contracts/studio";
 import type { AttentionItemRef, AttentionSettleReason, StudioTabRef } from "@matrix-os/contracts/studio";
 import type { StudioComputerIconKind, StudioStatusKind } from "../icon-map.js";
 import type { MachineConnection } from "../primitives/primitive-model.js";
@@ -48,6 +49,8 @@ export interface SidebarTerminalSource extends Pick<ForestTerminal, "workspaceTa
   meta?: string;
   kind?: TreeSession["kind"];
   incarnation?: string;
+  /** Native core creation time, required for durable Space membership. */
+  createdAtMs?: number;
   ref?: StudioTabRef;
   projectId?: string | null;
   /** Launch folder (relative to home; "" is home; null or absent is unknown). Kept for recovery and as the fallback. */
@@ -123,6 +126,7 @@ export interface SidebarComputerSource {
 }
 
 export interface SidebarChatSource extends TreeChat {
+  spaceIds?: readonly string[] | null;
   /** The computer it ran on, if any; chats have no computer in the Computer lens (their own Chats group). */
   computerId?: string;
   projectId?: string | null;
@@ -146,9 +150,16 @@ export interface SidebarChatSource extends TreeChat {
 
 export type { SidebarAgentSource, SidebarHerdrSource, SidebarSplitSource, SidebarWorkspaceTab } from "./sidebar-forest.js";
 
+export interface SidebarOwnerSpaces {
+  spaces: readonly StudioSpace[];
+  /** A verified mapping from this host's sidebar IDs to the persisted computer identities. */
+  computers: Readonly<Record<string, StudioSpaceComputer>>;
+}
+
 export interface SidebarSources {
   computers: readonly SidebarComputerSource[];
   chats?: readonly SidebarChatSource[];
+  ownerSpaces?: SidebarOwnerSpaces;
   /** WS-4 inventory nodes of every computer (`sidebarAgentsFromNodes`). */
   agents?: readonly SidebarAgentSource[];
   now: number;
@@ -266,7 +277,8 @@ export function sidebarSpaceId(value: string): string {
 export function sidebarSpaceLabel(sources: SidebarSources, id: string): string {
   const [kind, ...rest] = id.split(":");
   const value = rest.join(":");
-  if (kind === "user") return sources.computers.flatMap((computer) => computer.spaces ?? []).find((space) => space.id === value)?.name ?? value;
+  if (kind === "user") return sources.ownerSpaces?.spaces.find((space) => space.id === value)?.name
+    ?? sources.computers.flatMap((computer) => computer.spaces ?? []).find((space) => space.id === value)?.name ?? value;
   if (kind === "proj") return sources.computers.flatMap((computer) => computer.projects).find((project) => project.id === value || project.name.toLowerCase() === value.toLowerCase())?.name ?? value;
   if (kind === "herdr") return rest.at(-1) ?? id;
   return id;
@@ -329,7 +341,11 @@ export function buildSidebarModel(config: SidebarModelConfig, sources: SidebarSo
     if (capped) break;
     if (zone === "pinned") {
       const items = pinKeys.flatMap((key) => filterItem(ctx, byKey.get(key)!) ?? []);
-      const scopes = sidebarPinnedScopes(config).flatMap((pin) => scopeRow(sources, pin) ?? [])
+      const ownerPins = (sources.ownerSpaces?.spaces ?? []).filter((space) => space.pinned)
+        .map((space) => ({ kind: "space" as const, id: `user:${space.id}` }));
+      const ownerIds = new Set(sources.ownerSpaces?.spaces.map((space) => `user:${space.id}`));
+      const saved = sidebarPinnedScopes(config).filter((pin) => pin.kind !== "space" || !ownerIds.has(sidebarSpaceId(pin.id)));
+      const scopes = [...ownerPins, ...saved].flatMap((pin) => scopeRow(sources, pin) ?? [])
         .filter((row) => !ctx.filter || (row.type === "scope" && matches(ctx.filter, row.label)));
       const chips = spans(items);
       const inner = zoneBody(cap - b.rows.length - 1, (z) => {

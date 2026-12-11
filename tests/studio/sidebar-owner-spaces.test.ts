@@ -1,0 +1,70 @@
+import { describe, expect, it } from "vitest";
+import type { StudioSpace, StudioSpaceComputer, StudioSpaceMembership } from "@matrix-os/contracts/studio";
+import { studioSpaceComputerKey } from "@matrix-os/contracts/studio";
+import { DEFAULT_SIDEBAR_CONFIG, buildSidebarModel, buildSpacePageModel, type SidebarOwnerSpaces, type SidebarSources } from "@matrix-os/ui/studio/model";
+import { sidebarStudioSpaceFacts, withSidebarOwnerSpaces } from "../../packages/ui/src/studio/model/sidebar-owner-spaces";
+
+const main = { kind: "runtime", runtimeSlot: "primary" } satisfies StudioSpaceComputer;
+const laptop = { kind: "runtime", runtimeSlot: "owned-laptop" } satisfies StudioSpaceComputer;
+const local = { kind: "native", deviceId: "16be9655-1a71-47d1-80d2-8b97099ea133", sshHost: "ci" } satisfies StudioSpaceComputer;
+const scopeIds = { "computer:main": main, "computer:laptop": laptop, "ssh:ci": local };
+const linkedId = "16be9655-1a71-47d1-80d2-8b97099ea134";
+const manualId = "16be9655-1a71-47d1-80d2-8b97099ea135";
+const workspaceId = `tws_${"1".repeat(32)}`;
+const ref = (n: string) => `${workspaceId}:tt_${n.repeat(32)}`;
+const incarnation = `ti_${"1".repeat(32)}`;
+const now = Date.parse("2026-12-11T12:00:00Z");
+const base = { source: { kind: "created" }, revision: 1, color: null, placement: { kind: "all" }, pinned: false, updatedAt: new Date(now).toISOString() } as const;
+const one: StudioSpace = { ...base, id: linkedId, name: "Release", linkedProject: { folder: { computer: main, path: "projects/release" }, repoKey: "github.com/owner/release" } };
+const two: StudioSpace = { ...base, id: manualId, name: "Investigations", linkedProject: null };
+const ownerSpaces: SidebarOwnerSpaces = { spaces: [one, two], computers: scopeIds };
+const sources: SidebarSources = {
+  now,
+  computers: [
+    { id: "computer:main", label: "Main", kind: "matrix", connection: "connected", projects: [], terminals: [
+      { id: ref("1"), title: "Main release", workspaceTab: { tabName: "Main release" }, status: "idle", incarnation, cwd: "projects/release/sub", currentFolder: "projects/elsewhere" },
+      { id: ref("2"), title: "Moved later", workspaceTab: { tabName: "Moved later" }, status: "idle", incarnation, cwd: "projects/elsewhere", currentFolder: "projects/release" },
+    ] },
+    { id: "computer:laptop", label: "Laptop", kind: "matrix", connection: "connected", projects: [], terminals: [
+      { id: ref("3"), title: "Laptop release", workspaceTab: { tabName: "Laptop release" }, status: "idle", incarnation, cwd: "worktrees/release" },
+    ] },
+    { id: "ssh:ci", label: "CI", kind: "ssh", connection: "connected", projects: [], terminals: [
+      { id: "ci/t2", title: "CI workflow", workspaceTab: { tabName: "CI workflow" }, status: "idle", createdAtMs: now },
+      { id: "t2", title: "Wrong address", workspaceTab: { tabName: "Wrong address" }, status: "idle", createdAtMs: now },
+      { id: "ci/t3", title: "Unknown previous instance", workspaceTab: { tabName: "Unknown previous instance" }, status: "idle" },
+    ] },
+  ],
+  chats: [{ id: "chat_release", title: "Release discussion", status: "working", computerId: "computer:main" }],
+};
+
+describe("Owner space membership", () => {
+  it("uses exact launch and manually added identities across computers, with no stale or cwd assignment", () => {
+    const facts = sidebarStudioSpaceFacts(sources, scopeIds, {
+      [studioSpaceComputerKey(laptop)]: { "worktrees/release": "github.com/owner/release" },
+    });
+    const mainFact = facts.find(({ item }) => item.kind === "terminal" && `${item.workspaceId}:${item.tabId}` === ref("1"))!;
+    const chat = facts.find(({ item }) => item.kind === "chat")!.item;
+    const native = facts.find(({ item }) => item.kind === "native-terminal")!.item;
+    expect(facts.filter(({ item }) => item.kind === "native-terminal")).toEqual([expect.objectContaining({ item: expect.objectContaining({ address: "ci/t2", createdAtMs: now, computer: local }) })]);
+    const memberships: StudioSpaceMembership[] = [
+      { spaceId: manualId, item: mainFact.item, present: true },
+      { spaceId: manualId, item: chat, present: true },
+      { spaceId: manualId, item: native, present: true },
+      { spaceId: linkedId, item: { ...native, createdAtMs: now - 1 } as typeof native, present: true },
+    ];
+    const viewed = withSidebarOwnerSpaces(sources, ownerSpaces, facts, memberships);
+    const config = { ...DEFAULT_SIDEBAR_CONFIG, groupBy: "workspace" as const, thenBy: "none" as const };
+    const linked = buildSpacePageModel(config, viewed, `user:${linkedId}`)!;
+    const manual = buildSpacePageModel(config, viewed, `user:${manualId}`)!;
+    const titles = (rows: typeof linked.rows) => rows.flatMap(row => row.type === "session" ? [row.session.title] : row.type === "chat" ? [row.chat.title] : []);
+    expect(titles(linked.rows).sort()).toEqual(["Laptop release", "Main release"]);
+    expect(titles(manual.rows).sort()).toEqual(["CI workflow", "Main release", "Release discussion"]);
+    const sidebar = buildSidebarModel(config, viewed).rows;
+    expect(titles(sidebar).filter(title => title === "Main release")).toHaveLength(1);
+    expect(titles(sidebar)).toContain("Moved later");
+    expect(sidebar.find(row => row.type === "session" && row.session.id === ref("1"))).toMatchObject({ extraSpaces: 1, computerChip: "Main" });
+
+    const removed = withSidebarOwnerSpaces(sources, ownerSpaces, facts, [...memberships, { spaceId: linkedId, item: mainFact.item, present: false }]);
+    expect(titles(buildSpacePageModel(config, removed, `user:${linkedId}`)!.rows)).toEqual(["Laptop release"]);
+  });
+});

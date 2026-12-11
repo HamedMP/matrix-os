@@ -1,7 +1,6 @@
-import type { StudioTabRef } from "@matrix-os/contracts/studio";
+import type { StudioSpace, StudioTabRef } from "@matrix-os/contracts/studio";
 import type { StudioComputerIconKind, StudioStatusKind } from "../icon-map.js";
 import type { MachineConnection } from "../primitives/primitive-model.js";
-import type { ComputerColor } from "../computers/computer-identity.js";
 import type { SidebarGitProvenance } from "./sidebar-pr-facts.js";
 import type { SidebarStatusShelf } from "./sidebar-shelves.js";
 
@@ -61,6 +60,7 @@ export interface TreeComputer {
 export interface TreeChat { id: string; title: string; status: StudioStatusKind; meta?: string; ref?: StudioTabRef; currentAction?: SidebarCurrentAction | null; git?: SidebarGitProvenance | null }
 
 /** Where a space comes from (sidebar option A): a user space, an adopted Herdr space or a repo-bound project. */
+export type SidebarSpaceColor = NonNullable<StudioSpace["color"]>;
 export type SidebarSpaceKind = "user" | "herdr" | "project";
 
 /**
@@ -163,7 +163,7 @@ export type SidebarRow =
       scope?: SidebarScope;
       shelf?: SidebarStatusShelf;
       /** A space's 10 px square accent. */
-      color?: ComputerColor;
+      color?: SidebarSpaceColor;
       dimmed?: boolean;
     })
   /** A pinned scope (space, project, computer, folder) in the Pinned zone; it opens the scope's page. */
