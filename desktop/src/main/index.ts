@@ -905,7 +905,7 @@ if (!gotLock) {
         chooseFolder: async () => {
           const win = mainWindow;
           if (!win || win.isDestroyed()) throw new Error("Folder picker is unavailable");
-          const picked = await dialog.showOpenDialog(win, { title: "Open folder", properties: ["openDirectory"] });
+          const picked = await dialog.showOpenDialog(win, { title: "Open folder on This computer", properties: ["openDirectory"] });
           return picked.canceled ? null : picked.filePaths[0] ?? null;
         },
       });

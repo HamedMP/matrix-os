@@ -1,4 +1,4 @@
-import { buildStudioSidebarV1, STUDIO_SIDEBAR_ALL, type StudioSidebarV1Scope, sidebarStudioSpaceFacts, terminalDisplayName, withSidebarOwnerSpaces, type SidebarOwnerSpaces } from "@matrix-os/ui/studio/model";
+import { buildStudioSidebarV1, STUDIO_SIDEBAR_ALL, studioSidebarV1ScopeKey, type StudioSidebarV1Scope, sidebarStudioSpaceFacts, terminalDisplayName, withSidebarOwnerSpaces, type SidebarOwnerSpaces } from "@matrix-os/ui/studio/model";
 import { STUDIO_ROW_END_CONFIRM_ID, useDesktopTerminalRowEnd } from "./use-desktop-terminal-row-end";
 import { EndTerminalConfirm } from "./EndTerminalDialog";
 import { StudioUpdateButton } from "../updates/StudioUpdateButton";
@@ -619,7 +619,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     return useTabs.getState().activeTabId === id;
   }, []);
   const nativeProject = useNativeProjectIngress({ deviceId, computerName: localComputers[0]?.label ?? "This computer",
-    localScope: sidebarScope.kind === "computer" && sidebarScope.id === STUDIO_LOCAL_COMPUTER_ID ? sidebarScope.id : undefined,
+    scopeKey: studioSidebarV1ScopeKey(sidebarScope), selectedComputerId: sidebarScopeComputer(sidebarScope),
     foreground: mainTerminal ?? storedActiveId, readForeground: readProjectForeground, readFocusedPane: readProjectFocusedPane, openProject: openNativeProject,
     onAcceptedHome: nativeProjects.onAcceptedHome });
   const nativeProjectFor = useCallback((scope: SidebarScope) => scope.kind === "project" && scope.computerId === STUDIO_LOCAL_COMPUTER_ID

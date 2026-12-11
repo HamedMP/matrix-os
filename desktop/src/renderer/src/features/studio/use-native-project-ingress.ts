@@ -13,7 +13,8 @@ type Foreground = string | { rowKey: string } | null;
 interface Options {
   deviceId?: string;
   computerName: string;
-  localScope?: string;
+  scopeKey: string;
+  selectedComputerId: string;
   foreground: Foreground;
   readForeground?(): Foreground;
   readFocusedPane?(): string | null;
@@ -28,12 +29,12 @@ export function projectFocusedPane(tabId: string | null | undefined): string | n
 }
 
 /** A local picker and Project catalog owned by the current installation profile. */
-export function useNativeProjectIngress({ deviceId, computerName, localScope, foreground, readForeground, readFocusedPane, openProject, onAcceptedHome }: Options) {
+export function useNativeProjectIngress({ deviceId, computerName, scopeKey, selectedComputerId, foreground, readForeground, readFocusedPane, openProject, onAcceptedHome }: Options) {
   const authGeneration = useConnection((state) => state.authGeneration);
   const [authority, setAuthority] = useState<{ deviceId: string; authGeneration: number; signal: AbortSignal }>();
   const [catalogRevision, setCatalogRevision] = useState(0);
   const pending = useRef(false);
-  const view = useRef<{ localScope?: string; foreground: Foreground } | null>(null);
+  const view = useRef<{ scopeKey: string; foreground: Foreground } | null>(null);
 
   useLayoutEffect(() => {
     if (!deviceId) return;
@@ -42,9 +43,9 @@ export function useNativeProjectIngress({ deviceId, computerName, localScope, fo
     return () => controller.abort();
   }, [deviceId, authGeneration]);
   useLayoutEffect(() => {
-    view.current = { localScope, foreground };
+    view.current = { scopeKey, foreground };
     return () => { view.current = null; };
-  }, [localScope, foreground]);
+  }, [scopeKey, foreground]);
 
   const binding = authority?.deviceId === deviceId && authority?.authGeneration === authGeneration ? authority : undefined;
   // Re-read the visible Project after the producer acknowledges the first open.
@@ -72,15 +73,19 @@ export function useNativeProjectIngress({ deviceId, computerName, localScope, fo
   }, [binding, computerName, catalogRevision]);
 
   const catalog = host.catalog;
-  const pick = !binding || !catalog || !localScope ? undefined : () => {
+  const pick = () => {
+    if (!binding || !catalog) { toast.error("Couldn't open a folder on This computer. Try again."); return; }
     const origin = view.current;
     const focusedPane = readFocusedPane?.();
     const authorityCurrent = () => !binding.signal.aborted && useConnection.getState().authGeneration === binding.authGeneration;
-    const current = () => authorityCurrent() && view.current === origin && origin?.localScope === localScope
+    const current = () => authorityCurrent() && view.current === origin && origin?.scopeKey === scopeKey
       && origin.foreground === foreground && (!readForeground || readForeground() === foreground)
       && readFocusedPane?.() === focusedPane;
     if (pending.current || !current()) return;
     pending.current = true;
+    if (selectedComputerId !== "all" && selectedComputerId !== STUDIO_LOCAL_COMPUTER_ID) {
+      toast.info("Opening a folder on This computer.");
+    }
     void (async () => {
       let opened = false;
       try {
