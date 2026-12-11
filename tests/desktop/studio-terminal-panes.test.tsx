@@ -134,6 +134,7 @@ describe("Studio terminal panes", () => {
     const second = { ...first, name: session(2), tabId: session(2).split(":")[1]!, incarnation: `ti_${hex(2)}` };
     useShellSessions.setState({ sessions: [first, second] });
     useConnection.setState({ runtimeSlot: "primary" });
+    useTabs.setState({ tabs: [tab(), tab(second.name, "other")], activeTabId: "tab-1" });
     const mount = render(<WithBoundEnd request={vi.fn()}><StudioTab tab={tab()} slot={document.createElement("div")} /></WithBoundEnd>);
     const split = studioCommands.get("terminal.split-right");
     expect(split?.canRun?.()).toBe(true);
@@ -143,6 +144,16 @@ describe("Studio terminal panes", () => {
     expect(focus?.canRun?.()).toBe(true);
     act(() => focus?.run("left"));
     expect(focusedSession()).toBe(first.name);
+
+    await act(async () => {
+      useTabs.setState({ activeTabId: "other" });
+      expect(split?.canRun?.()).toBe(false);
+      split?.run();
+      focus?.run("right");
+    });
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(focusedSession()).toBe(first.name);
+    act(() => useTabs.setState({ activeTabId: "tab-1" }));
 
     act(() => useConnection.setState({ runtimeSlot: "other", api: null }));
     expect(split?.canRun?.()).toBe(false);
