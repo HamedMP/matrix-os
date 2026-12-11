@@ -138,6 +138,7 @@ export function createClaudeChatProviderAdapter(options: {
     abort: () => void;
     steer: (prompt: string) => Promise<void>;
     submitInput: ReturnType<typeof createClaudeInputController>["submit"];
+    readPendingApprovalFile?: (id: string) => string | undefined;
     submitApproval?: (id: string, decision: CanonicalChatApprovalDecision,
       provenance?: { chatId: string; clientRequestId: string; platformApprovalProof?: string; actionDigest?: string }) => Promise<void>;
   }>();
@@ -369,6 +370,8 @@ export function createClaudeChatProviderAdapter(options: {
       chatId: input.chatId,
       abort: () => { cancellationRequested = true; revokeApproval(); processController.abort(); },
       submitInput: inputControl.submit,
+      ...(input.owner.type === "personal" && !input.sharedScopeId && builtinToolApproval
+        ? { readPendingApprovalFile: (id: string) => processSignal.aborted ? undefined : builtinToolApproval.readFilePath(id) } : {}),
       submitApproval: async (id: string, decision: Parameters<NonNullable<typeof approvalControl>["submit"]>[1], provenance?: Parameters<NonNullable<typeof approvalControl>["submit"]>[2]) => {
         if (gmail.has(id)) return gmail.submit(id, decision, provenance);
         if (integrationApproval?.has(id)) return integrationApproval.submit(id, decision, provenance);
@@ -1011,6 +1014,11 @@ export function createClaudeChatProviderAdapter(options: {
       const active = activeRuns.get(input.runId);
       if (!active || active.ownerId !== input.owner.ownerId || active.ownerType !== input.owner.type || active.chatId !== input.chatId) throw new Error("Input Run unavailable");
       await active.submitInput(input);
+    },
+    readPendingApprovalFile(input) {
+      const active = activeRuns.get(input.runId);
+      if (!active || active.ownerType !== input.owner.type || active.ownerId !== input.owner.ownerId || active.chatId !== input.chatId) return undefined;
+      return active.readPendingApprovalFile?.(input.approvalId);
     },
     async submitApproval(input) {
       const active = activeRuns.get(input.runId);

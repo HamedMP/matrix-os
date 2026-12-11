@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import type { CanonicalChatApprovalDecision } from "@matrix-os/contracts";
-import { supervisedToolApprovalSubject, supervisedToolRetryPrompt, type SupervisedToolApproval } from "@matrix-os/contracts";
+import { supervisedToolApprovalCopy, supervisedToolApprovalSubject, supervisedToolRetryPrompt, type SupervisedToolApproval } from "@matrix-os/contracts";
 import { Kbd } from "../studio/primitives/Kbd.js";
 import {
   approveShortcutAria, captureTranscriptPlace, isApproveShortcut, restoreTranscriptPlace, useChatApprovalDock, useChatApprovalDockSnapshot,
   type ApprovalShortcutOutcome, type ChatApprovalDockStore, type TranscriptPlace,
 } from "./chat-approval-dock.js";
+import { ChatApprovalFilePreview } from "./ChatApprovalFilePreview.js";
 
 const warning = "var(--surface-warning-emphasis, var(--warning, #e0aa52))";
 const ink = "var(--text-primary, #171717)";
@@ -141,6 +142,8 @@ function SettledApproval({
 interface SupervisedToolApprovalCardProps {
   approval: SupervisedToolApproval;
   anchorId?: string;
+  runId?: string;
+  approvalId?: string;
   /** "in <project> · <computer>" beside the actions (Figma 4.2); omitted when the host doesn't know it. */
   context?: string;
   submitting?: boolean;
@@ -175,7 +178,8 @@ function DockableApproval({ store, ...props }: SupervisedToolApprovalCardProps &
   anchorId: string;
   store: ChatApprovalDockStore;
 }) {
-  const { anchorId } = props;
+  const { anchorId, approval, approvalId, runId, onDecision } = props;
+  const { chatId, readApprovalDiff } = useChatApprovalDock() ?? {};
   const slotRef = useRef<HTMLDivElement>(null);
   const place = useRef<TranscriptPlace | null>(null);
   const latest = useRef(props);
@@ -208,7 +212,13 @@ function DockableApproval({ store, ...props }: SupervisedToolApprovalCardProps &
             <span aria-hidden className="st-approval-marker-dot" />
             Waiting for your approval below
           </button>
-          {createPortal(card, dockElement)}
+          {createPortal(<>
+            {chatId && runId && approvalId && readApprovalDiff && onDecision && approval.ask === supervisedToolApprovalCopy("Edit").ask ? (
+              <ChatApprovalFilePreview key={`${chatId}:${runId}:${approvalId}`} chatId={chatId} runId={runId}
+                approvalId={approvalId} readApprovalDiff={readApprovalDiff} />
+            ) : null}
+            {card}
+          </>, dockElement)}
         </>
       ) : card}
     </div>

@@ -22,6 +22,7 @@ type Respond = (value: unknown) => Promise<void>;
 interface Pending {
   nativeId: string;
   input: Record<string, unknown>;
+  filePath?: string;
   respond: Respond;
   timer: ReturnType<typeof setTimeout>;
   deciding?: Promise<void>;
@@ -56,6 +57,13 @@ function toolSubject(input: Record<string, unknown>, homePath: string): string |
 export function claudeBuiltinToolApprovalCopy(toolName: string): { title: string; risk: "low" | "medium" | "high" } {
   const copy = supervisedToolApprovalCopy(toolName);
   return { title: copy.title, risk: copy.risk };
+}
+
+function editedFilePath(tool: string, input: Record<string, unknown>): string | undefined {
+  const field = tool === "NotebookEdit" ? "notebook_path"
+    : ["Edit", "MultiEdit", "Write"].includes(tool) ? "file_path" : undefined;
+  const value = field ? input[field] : undefined;
+  return typeof value === "string" && value.length > 0 && value.length <= 1_024 && !value.includes("\0") ? value : undefined;
 }
 
 export function createClaudeBuiltinToolApprovalControl(options: {
@@ -95,6 +103,10 @@ export function createClaudeBuiltinToolApprovalControl(options: {
 
   return {
     has(id: string) { return pending.has(id); },
+    readFilePath(id: string): string | undefined {
+      const current = pending.get(id);
+      return current && !current.deciding ? current.filePath : undefined;
+    },
     onToolPermission(request: { nativeRequestId: string; toolName: string; input: Record<string, unknown> }, respond: Respond): boolean {
       if (request.toolName.startsWith("mcp__") || request.toolName === "AskUserQuestion") return false;
       const duplicate = [...pending.values()].some(value => value.nativeId === request.nativeRequestId);
@@ -117,6 +129,7 @@ export function createClaudeBuiltinToolApprovalControl(options: {
       const current: Pending = {
         nativeId: request.nativeRequestId,
         input: structuredClone(request.input),
+        filePath: editedFilePath(request.toolName, request.input),
         respond,
         timer: setTimeout(() => {
           if (current.deciding) {

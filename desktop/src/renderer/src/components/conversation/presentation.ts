@@ -101,6 +101,7 @@ export interface ConversationRequestPresentation {
   input?: CanonicalChatInputView;
   requestKind: "approval" | "input";
   requestId: string;
+  runId?: string;
   decision?: CanonicalChatApprovalDecision;
   reason?: "expired";
   state: "waiting" | "resolved";

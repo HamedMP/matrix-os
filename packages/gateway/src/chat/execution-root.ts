@@ -60,6 +60,8 @@ export interface ChatExecutionRootProvenance {
 export interface ResolvedChatExecutionRoot extends ChatExecutionRootProvenance {
   /** Gateway-only derived value. Never persist or project this path to a client. */
   primaryWorkspaceRoot: string;
+  /** Registered project directory behind a linked worktree, for checkout-scoped Git reads. */
+  projectWorkspaceRoot?: string;
   /** Gateway-only legacy workspace Provider key derived from ProjectConfig; absent for bot workspaces. */
   projectSlug?: string;
   projectSetupInterview?: ProjectSetupInterviewProject;
@@ -344,6 +346,7 @@ export function createChatExecutionRootResolver<
     return {
       ref,
       primaryWorkspaceRoot: worktreeRoot,
+      projectWorkspaceRoot: projectRoot,
       projectSlug: finalProject.slug,
       fingerprint: fingerprint({
         owner,

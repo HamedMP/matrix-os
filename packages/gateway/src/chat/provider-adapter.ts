@@ -253,6 +253,8 @@ export interface CanonicalChatProviderAdapter<State = unknown> {
   submitInput?(input: CanonicalSubmitChatInputRequest & { owner: CanonicalOwnerScope; chatId: string; runId: string; requestId: string; state?: State }): Promise<void | "queued">;
   /** Internal acknowledgement only: the user has NOT answered or authorized anything. */
   deferInput?(input: { owner: CanonicalOwnerScope; chatId: string; runId: string; requestId: string }): Promise<void>;
+  /** Server-only file identity from an exact, still-pending approval. */
+  readPendingApprovalFile?(input: { owner: CanonicalOwnerScope; chatId: string; runId: string; approvalId: string }): string | undefined;
   submitApproval?(input: {
     owner: CanonicalOwnerScope;
     chatId: string;

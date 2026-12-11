@@ -172,6 +172,7 @@ interface ChatAppProps {
   ) => void | Promise<boolean>;
   agentClient?: ChatAgentClient;
   browserPermissions?: BrowserPermissionClient;
+  readApprovalDiff?: import("@matrix-os/client").ReadChatApprovalDiff;
   agentSummaryClient?: ChatAgentClient;
   authorityKey?: string;
   gatewayUrl?: string;
@@ -261,7 +262,7 @@ function ChatAppContent({
   executionControls,
   boundProviderInstanceId,
   replyRuns,
-  browserPermissions, agentClient, agentSummaryClient, authorityKey, gatewayUrl, sideChatClient, terminalSessionIds = [], composerIdentity, isCurrentAuthority, botEventRevision,routineOriginEvents,routineOriginChat,navigationTruncated,chatChangeRevision,chatReadStateUpdates,chatRunStatusChange,planAwaitingApproval = false,navigationClassifications,navigationFresh,loadNavigationPage,searchConversations,navigationUpdatedAt, queuedTurns = [], onCancelQueuedTurn, onSteerQueuedTurn, canSteerQueuedTurns = false, canEditQueuedTurns = false, chatProjectId, chatFileScope, projectSkillRootAvailable, onSetChatProject,
+  browserPermissions, readApprovalDiff, agentClient, agentSummaryClient, authorityKey, gatewayUrl, sideChatClient, terminalSessionIds = [], composerIdentity, isCurrentAuthority, botEventRevision,routineOriginEvents,routineOriginChat,navigationTruncated,chatChangeRevision,chatReadStateUpdates,chatRunStatusChange,planAwaitingApproval = false,navigationClassifications,navigationFresh,loadNavigationPage,searchConversations,navigationUpdatedAt, queuedTurns = [], onCancelQueuedTurn, onSteerQueuedTurn, canSteerQueuedTurns = false, canEditQueuedTurns = false, chatProjectId, chatFileScope, projectSkillRootAvailable, onSetChatProject,
   onSubmitApproval,
   onRetryTurn,
   browserRetry,
@@ -888,6 +889,7 @@ function ChatAppContent({
             directBotId={directBotId} projectSetup={projectSetup} setupView={setupView} setupAnswer={setupAnswer} botTranscript={botTranscript}
             routineOrigin={routineOrigin} routineApprovals={routineApprovals} submit={submitWithHermesSetup} onOpenChat={onSwitchConversation}
             openMessageFile={openMessageFile} browserPermissions={browserPermissions} onSubmitInput={onSubmitInput} onSubmitApproval={onSubmitApproval}
+            readApprovalDiff={readApprovalDiff}
             onRetryTurn={onRetryTurn} browserRetry={browserRetry} recoveryFork={recoveryFork} onStartNewChat={() => startComposingChat(chatProjectId ?? (mobile ? undefined : focusedProject?.id))}
             onSelectProvider={composerToolbar ? () => setModelPickerRequest((request) => request + 1) : undefined}
             onOpenPermissionMode={() => setPermissionModeRequest(value => value + 1)}

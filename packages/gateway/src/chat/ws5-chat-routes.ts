@@ -8,6 +8,7 @@ import { createMasterChatRoutes } from "./master-chat-routes.js";
 import { ChatForkRepository } from "./fork-repository.js";
 import { ChatRewindRepository } from "./rewind-repository.js";
 import { createChatBranchingRoutes } from "./branching-routes.js";
+import { createChatApprovalDiffRoutes, type ApprovalDiffOptions } from "./approval-diff-routes.js";
 import { ChatDefaultsRepository } from "./chat-defaults-repository.js";
 import { createChatDefaultsRoutes } from "./chat-defaults-routes.js";
 import { MemoryRepository } from "../memory/repository.js";
@@ -23,6 +24,7 @@ export interface Ws5ChatRouteOptions {
   /** Run cancellation and queue controls for R2 "Stop and rewind". */
   orchestrator: Pick<CanonicalChatOrchestrator, "cancelRun" | "holdQueuedDispatch"> | null;
   recordMemoryUsage?: ChatMemoryContextSource["recordUsage"];
+  approvalDiff?: ApprovalDiffOptions;
   getPrincipal(context: Context): RequestPrincipal;
   /** Flag source for the WS-5 gates; the process environment by default. */
   env?: Readonly<Record<string, string | undefined>>;
@@ -46,6 +48,7 @@ export function registerWs5ChatRoutes(options: Ws5ChatRouteOptions): void {
     execution: orchestrator ?? undefined,
     getPrincipal, env,
   }));
+  app.route("/", createChatApprovalDiffRoutes({ options: options.approvalDiff, getPrincipal, env }));
   const memory = chatRepository ? new MemoryRepository(chatRepository.kysely as never) : null;
   app.route("/", createMemoryRoutes({ repository: memory, getPrincipal, env }));
   app.route("/", createChatDefaultsRoutes({ repository: chatRepository ? new ChatDefaultsRepository(chatRepository.kysely as never) : null,

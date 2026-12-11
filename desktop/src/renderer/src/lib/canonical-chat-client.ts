@@ -1,3 +1,4 @@
+import { readChatApprovalDiff } from "@matrix-os/client";
 import { CanonicalDeleteArchivedChatRequestSchema } from "@matrix-os/contracts";
 import { createBrowserPermissionClient, recoverCanonicalChatAdmission, type CanonicalChatClientAdmission, type BrowserPermissionClient } from "@matrix-os/ui";
 import { markChatNavigation, chatImportSourceVersionUrl } from "@matrix-os/ui";
@@ -8,6 +9,7 @@ import { createChatAgentClient, type ChatAgentClient } from "@matrix-os/ui";
 import { CanonicalSubmitChatInputRequestSchema, CanonicalChatInputSubmissionResponseSchema, type CanonicalSubmitChatInputRequest, type CanonicalChatInputSubmissionResponse } from "@matrix-os/contracts";
 import { BOT_SLACK_REVIEW_POLICY_ACCEPT, botRoutineOriginReadAccept, botSlackReviewPolicyAgentAccept, chatBotCreationVersionUrl, chatFollowUpSuggestionsUrl, chatMessageVersionUrl, chatReadStateVersionUrl } from "@matrix-os/contracts";
 import {
+  CANONICAL_CHAT_APPROVAL_DIFF_MAX_BYTES,
   CanonicalAcknowledgeChatCompletionRequestSchema,
   CanonicalCancelChatRunRequestSchema,
   CanonicalCancelQueuedChatTurnRequestSchema,
@@ -136,6 +138,7 @@ const HiddenChatCredentialResponseSchema = z.object({
 export type ChatCredentialOccurrence = z.infer<typeof ChatCredentialOccurrenceSchema>;
 
 export interface CanonicalChatClient {
+  readApprovalDiff?: import("@matrix-os/client").ReadChatApprovalDiff;
   agents?: ChatAgentClient;
   browserPermissions?: BrowserPermissionClient;
   navigation?(): Promise<CanonicalChatNavigationResponse>;
@@ -255,12 +258,15 @@ export function createCanonicalChatClient(
   };
   const trackEvent = options.trackEvent ?? trackDesktopEvent;
   const sideTransport = options.sideChatSession ? transport.forSession?.(options.sideChatSession) : undefined;
+  const readApprovalDiff: CanonicalChatClient["readApprovalDiff"] = sideTransport ? (ref, signal) => readChatApprovalDiff(
+    (path, active) => sideTransport.get(path, { signal: active, maxBytes: CANONICAL_CHAT_APPROVAL_DIFF_MAX_BYTES }), ref, signal) : undefined;
   const sideRequest = (path: string, body?: unknown, timeoutMs?: number): Promise<unknown> => {
     if (!sideTransport) throw new AppError("unauthorized");
     const versioned = chatImportSourceVersionUrl(chatReadStateVersionUrl(path));
     return body === undefined ? sideTransport.get(versioned) : sideTransport.post(versioned, body, timeoutMs ? { timeoutMs } : undefined);
   };
   const client: CanonicalChatClient = {
+    readApprovalDiff,
     browserPermissions: createBrowserPermissionClient((path, method, body) => method === "GET" ? transport.get(path) : transport.delete(path, body)),
     agents: createChatAgentClient((path, method, body, requestOptions) => {
       const accept = botRoutineOriginReadAccept(path, method) ?? botSlackReviewPolicyAgentAccept(path, method);

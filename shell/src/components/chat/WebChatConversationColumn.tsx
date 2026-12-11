@@ -74,6 +74,7 @@ export interface WebChatConversationColumnProps {
   onOpenChat: (chatId: string) => void;
   openMessageFile: (path: string, ownerRelative?: boolean) => boolean;
   browserPermissions?: BrowserPermissionClient;
+  readApprovalDiff?: import("@matrix-os/client").ReadChatApprovalDiff;
   onSubmitInput?: (runId: string, requestId: string, input: Omit<CanonicalSubmitChatInputRequest, "clientRequestId">) => Promise<boolean>;
   onSubmitApproval?: (runId: string, approvalId: string, decision: CanonicalChatApprovalDecision, browserChoice?: BrowserPermissionChoice) => Promise<boolean>;
   onRetryTurn?: (turnId: string) => Promise<boolean>;
@@ -283,7 +284,8 @@ export function WebChatConversationColumn(props: WebChatConversationColumnProps)
   const [sideDock, setSideDock] = useState<HTMLDivElement | null>(null);
   return (
     // Studio docks the oldest waiting approval above the composer (Figma 4.2); the classic Chat keeps it inline.
-    <ChatApprovalDockProvider studio={Boolean(composerProps.studio)} context={props.approvalContext} agent={props.approvalAgent}>
+    <ChatApprovalDockProvider studio={Boolean(composerProps.studio)} context={props.approvalContext} agent={props.approvalAgent}
+      chatId={sessionId} readApprovalDiff={props.visible ? props.readApprovalDiff : undefined}>
     <div className="relative flex min-h-0 min-w-0 flex-1">
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       {/* The loaded transcript is paged, so its length can stay put after a send: key on the newest message too.

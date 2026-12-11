@@ -52,6 +52,7 @@ export interface ChatState {
   updateReadState?: (chatId: string, input: import("@matrix-os/contracts").CanonicalUpdateChatReadStateRequest) => Promise<boolean>;
   agentClient?: ChatAgentClient;
   browserPermissions?: BrowserPermissionClient;
+  readApprovalDiff?: import("@matrix-os/client").ReadChatApprovalDiff;
   agentSummaryClient?: ChatAgentClient;
   authorityKey?: string;
   gatewayUrl?: string;

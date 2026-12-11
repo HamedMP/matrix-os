@@ -45,3 +45,5 @@ export {
   prepareStudioTeamTerminalShare, prepareTeamTerminal, publishStudioTeamTerminalShare, readTeamTerminalSharePreflight, TeamShareError,
   type TeamTerminalPreparationApi, type TeamTerminalShareResource, type TeamTerminalShareSelection,
 } from "./collaboration/team-terminal-share.js";
+
+export { readChatApprovalDiff, type ChatApprovalDiffRef, type ReadChatApprovalDiff } from "./chat/approval-diff.js";

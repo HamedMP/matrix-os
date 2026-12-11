@@ -104,6 +104,8 @@ function SupervisedToolRequest({
       <SupervisedToolApprovalCard
         approval={tool}
         anchorId={`tool-approval-${request.requestId}`}
+        runId={request.runId}
+        approvalId={request.requestId}
         submitting={pending}
         permissionMode={callbacks.permissionMode}
         onPermissionMode={callbacks.onPermissionMode}
