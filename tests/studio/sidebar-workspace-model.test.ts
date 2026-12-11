@@ -55,7 +55,7 @@ describe("Workspace sidebar", () => {
     }
     const standalone = items.find((row) => row.session.id === "t5")!;
     expect(standalone.depth).toBeLessThan(parent.depth);
-    expect(standalone.session.title).toBe("Terminal");
+    expect(standalone.session.title).toBe("t5");
     expect(standalone.session.agent).toBeUndefined();
     expect(items.every((row) => !row.computerChip && row.session.title !== "user@host:~")).toBe(true);
   });
@@ -89,6 +89,25 @@ describe("Workspace sidebar", () => {
     expect(sessions(rows).filter((row) => row.expanded).map((row) => [row.session.title, row.depth])).toEqual([["alpha", 1], ["beta", 1]]);
   });
 
+  it("uses the current topic, folder or exact pane address when its label is generic", () => {
+    const genericTab = { tabName: " Terminal " };
+    const fixtures = [
+      terminal("ci/t1", { workspaceTab: genericTab, agentSessionTitle: " Fix build ", currentFolder: "~/src" }),
+      terminal("ci/t2", { workspaceTab: genericTab, agentSessionTitle: "terminal", currentFolder: "~/scratchpad/", cwd: "~/src" }),
+      terminal("ci/t3", { workspaceTab: genericTab, currentFolder: "", cwd: "~/src" }),
+      terminal("ci/t4", { workspaceTab: genericTab, agentSessionTitle: " ", currentFolder: "~/Terminal" }),
+      terminal("ci/t5", { workspaceTab: { tabName: "Release prep" }, agentSessionTitle: "Fix build" }),
+    ];
+    const { rows } = buildSidebarModel(config, { now, computers: [computer("ssh:ci", "ci", fixtures)] });
+    expect(Object.fromEntries(sessions(rows).map(({ session }) => [session.id, session.title]))).toEqual({
+      "ci/t1": "Fix build",
+      "ci/t2": "scratchpad",
+      "ci/t3": "Home",
+      "ci/t4": "ci/t4",
+      "ci/t5": "Release prep",
+    });
+  });
+
   it("uses folder fallback and responds to a typed title and foreground update through the same key", () => {
     const base = computer("local", "This computer", [terminal("t1", { currentFolder: "~/src" })]);
     const read = (computer: SidebarComputerSource, filter?: string) => sessions(buildSidebarModel(config, { now, computers: [computer] }, { filter }).rows);
@@ -96,6 +115,7 @@ describe("Workspace sidebar", () => {
     const renamed = { ...base, terminals: [terminal("t1", { workspaceTab, process: "/bin/codex", status: "working" })] };
     expect(read(renamed, "shipping")).toMatchObject([{ key: "t:local:t1", session: { title: "Shipping", status: "working", agent: "codex" } }]);
     expect(read(renamed, "user@host")).toEqual([]);
-    expect(buildSidebarModel({ ...config, thenBy: "status" }, { now, computers: [renamed] }).rows).toContainEqual(expect.objectContaining({ type: "group", group: "shelf", shelf: "working" }));
+    expect(buildSidebarModel({ ...config, thenBy: "status" }, { now, computers: [renamed] }).rows)
+      .toEqual(buildSidebarModel(config, { now, computers: [renamed] }).rows);
   });
 });

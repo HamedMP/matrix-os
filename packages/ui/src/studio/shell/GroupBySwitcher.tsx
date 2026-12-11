@@ -1,15 +1,9 @@
 import type { KeyboardEvent } from "react";
 import { ListFilter } from "lucide-react";
 import { Menu, type MenuSection } from "./Menu.js";
-import { groupByLabel, SIDEBAR_GROUP_BY, SIDEBAR_THEN_BY, sidebarLens, type SidebarGroupBy, type SidebarThenBy } from "../model/sidebar-config.js";
-import { SIDEBAR_STATUS_SHELVES } from "../model/sidebar-shelves.js";
+import { groupByLabel, SIDEBAR_GROUP_BY, sidebarLens, type SidebarGroupBy, type SidebarThenBy } from "../model/sidebar-config.js";
 
-const THEN_BY: Record<SidebarThenBy, { label: string; subtitle?: string }> = {
-  // Figma 97.2: "Status" is subtitled with the shelves it adds, in their order.
-  status: { label: "Status", subtitle: SIDEBAR_STATUS_SHELVES.map((shelf) => shelf.label).join(" · ") },
-  folder: { label: "Folder" },
-  none: { label: "Nothing" },
-};
+const THEN_BY = [{ id: "folder", label: "Folder" }, { id: "none", label: "Nothing" }] as const;
 
 export interface GroupBySwitcherProps {
   value: SidebarGroupBy;
@@ -34,12 +28,12 @@ export function GroupBySwitcher({ value, onChange, groupByOptions = SIDEBAR_GROU
   const lens = workspace && value === "space" ? "workspace" : sidebarLens(value);
   const tabStop = Math.max(0, visible.indexOf(lens));
   const thenByOff = lens === "status" || !onThenByChange;
+  const secondGroup = thenBy === "status" ? "none" : thenBy;
   const sections: MenuSection[] = [
     {
       id: "then-by", label: "Then by", radio: true,
-      items: SIDEBAR_THEN_BY.map((id) => ({
-        id: `then-by-${id}`, label: THEN_BY[id].label, ...(THEN_BY[id].subtitle ? { subtitle: THEN_BY[id].subtitle } : {}),
-        checked: id === thenBy, disabled: thenByOff, onSelect: () => onThenByChange?.(id),
+      items: THEN_BY.map(({ id, label }) => ({
+        id: `then-by-${id}`, label, checked: id === secondGroup, disabled: thenByOff, onSelect: () => onThenByChange?.(id),
       })),
     },
   ];

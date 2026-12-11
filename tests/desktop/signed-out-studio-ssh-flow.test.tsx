@@ -258,7 +258,7 @@ it("groups local and SSH facts in the sidebar and reopens the exact prefixed chi
   expect(screen.getByRole("radio", { name: "Computer" })).toBeChecked();
   expect(lenses().getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["Space", "Computer", "Status"]);
   const sessions = within(screen.getByRole("tree", { name: "Sessions" }));
-  const local = sessions.getByRole("treeitem", { name: "Existing local terminal, zsh" });
+  const local = sessions.getByRole("treeitem", { name: "Existing local terminal, zsh, Idle" });
   expect(within(local).queryByRole("img", { name: "Codex" })).not.toBeInTheDocument();
   const localWorker = sessions.getByRole("treeitem", { name: /^Local worker/ });
   expect(Number(localWorker.getAttribute("aria-level"))).toBe(Number(local.getAttribute("aria-level")) + 1);

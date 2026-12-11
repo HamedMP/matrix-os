@@ -1,10 +1,6 @@
 // @vitest-environment jsdom
-// Sidebar slice 3 visuals (requests/sidebar-option-a.md "Slice 3 visuals"; Figma 97.2 `3617:2` vs QA d8f13809f0):
-// shelf subheaders, item rows, the "Archive N" footer and collapsed rows' roll-ups, through the shared StudioSidebar both
-// hosts render. Faults detected: a shelf subheader that is focusable, collapsible (a chevron) or missing its status
-// glyph; an item row still leading with a status dot or showing its age; the right-side status mark missing or wrong
-// for a status (needs-you, failed, working, review, idle, done); the Archive row shown with no archived items or not
-// reaching the host; a collapsed header whose accessible name hides what it holds.
+// Studio sidebar rows use a right status dot and preserve archive and
+// collapsed-group keyboard behavior.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -51,40 +47,20 @@ function renderSidebar(options: { config?: Partial<SidebarConfig>; collapsed?: R
 
 const row = (name: RegExp) => screen.getAllByRole("treeitem", { name }).find((el) => !el.hasAttribute("data-group"))!;
 
-describe("shelf subheaders (Then by: Status)", () => {
-  it("are quiet labels: no chevron, not focusable, not tree items, with the caption and count", () => {
+describe("sidebar grouping", () => {
+  it("uses a single list even with legacy Then by Status", () => {
     renderSidebar();
-    const shelves = [...document.querySelectorAll<HTMLElement>("[data-shelf-header]")];
-    expect(shelves.map((shelf) => shelf.getAttribute("data-shelf-header"))).toEqual(["needs-you", "review", "working", "idle", "done"]);
-    for (const shelf of shelves) {
-      expect(shelf.querySelector(".st-row-chevron")).toBeNull();
-      const wrapper = shelf.closest('[role="presentation"]')!;
-      expect(wrapper).not.toBeNull();
-      expect(wrapper.hasAttribute("tabindex") || wrapper.querySelector("[tabindex]") !== null).toBe(false);
-      expect(shelf.closest('[role="treeitem"]')).toBeNull();
-    }
-    const needs = shelves[0]!;
-    expect(needs).toHaveTextContent("Needs you");
-    expect(needs.querySelector(".st-group-count")).toHaveTextContent("2");
+    expect(document.querySelector("[data-shelf-header]")).toBeNull();
+    expect(row(/^needs/)).toBeInTheDocument();
+    expect(row(/^working/)).toBeInTheDocument();
   });
 
-  it("lead with the shelf's mark: orange dot, the PR glyph, the spinner, a grey dot, a green dot", () => {
-    renderSidebar();
-    const mark = (shelf: string) => document.querySelector(`[data-shelf-header="${shelf}"]`)!;
-    expect(mark("needs-you").querySelector('.st-status[data-status="needs-you"]')).not.toBeNull();
-    expect(mark("review").querySelector(".st-shelf-review")).not.toBeNull();
-    expect(mark("working").querySelector('.st-status[data-status="working"]')).not.toBeNull();
-    expect(mark("idle").querySelector('.st-status[data-status="idle"]')).not.toBeNull();
-    expect(mark("done").querySelector('.st-status[data-status="done"]')).not.toBeNull();
-  });
-
-  it("arrow keys skip the shelf labels", () => {
+  it("arrow keys move directly between a group and its rows", () => {
     renderSidebar();
     const group = screen.getAllByRole("treeitem", { name: /^factory/ }).find((el) => el.hasAttribute("data-group"))!;
     fireEvent.click(group);
     fireEvent.keyDown(group, { key: "ArrowDown" });
     expect(row(/^needs/)).toHaveFocus();
-    // ← from an item under a shelf goes to its group, not the label.
     fireEvent.keyDown(row(/^needs/), { key: "ArrowLeft" });
     expect(group).toHaveFocus();
   });
@@ -109,7 +85,7 @@ describe("item rows (Figma 97.2)", () => {
     expect(within(row(/^Plan launch week/)).queryByText("19h")).toBeNull();
   });
 
-  it("the status mark follows the status: needs-you, failed, working, review (PR glyph), idle, done", () => {
+  it("the right status dot follows status and announces review separately", () => {
     renderSidebar();
     const status = (name: RegExp) => row(name).querySelector(".st-row-status .st-status")?.getAttribute("data-status");
     expect(status(/^needs/)).toBe("needs-you");
@@ -117,9 +93,11 @@ describe("item rows (Figma 97.2)", () => {
     expect(status(/^working/)).toBe("working");
     expect(status(/^idle/)).toBe("idle");
     expect(status(/^done/)).toBe("done");
-    expect(row(/^review/).querySelector(".st-row-status .st-shelf-review")).not.toBeNull();
+    expect(status(/^review/)).toBe("idle");
+    expect(row(/^working/).querySelector(".st-row-status .st-status-dot")).not.toBeNull();
     // The accessible name still says what the mark shows.
-    expect(row(/^failed/)).toHaveAccessibleName(/failed/);
+    expect(row(/^failed/)).toHaveAccessibleName(/Failed/);
+    expect(row(/^working/)).toHaveAccessibleName(/Working, 5m/);
     expect(row(/^review/)).toHaveAccessibleName(/in review/);
   });
 });

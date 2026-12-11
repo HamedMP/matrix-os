@@ -75,6 +75,7 @@ import { setWebTerminalRowMenuState, WEB_TERMINAL_RENAME_EVENT } from "./web-ter
 import { useWebStudioChatRowMenu } from "./web-chat-row-menu";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { gatewayTerminalPresence, studioScopeToken } from "@matrix-os/ui/studio/model";
+import { webTerminalPaneName, webTerminalTitleOf } from "./web-studio-terminals";
 import { toast } from "sonner";
 import { useWebRowTerminalChooser, useWebTerminalChooser } from "./use-web-terminal-chooser";
 import { StudioPaneChromeContext, type StudioPaneChrome } from "@/components/terminal/studio-pane-chrome";
@@ -202,12 +203,23 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const sidebarComputers = useMemo(() => {
     const current = sidebarComputerSource({ id: COMPUTER_ID, label: COMPUTER_LABEL, kind: "matrix", connection: connected ? "connected" : "offline", projects: terminals.projects, sessions: liveSessions, now: Date.now() },
       (name) => gatewayTerminalPresence(name, eventTabs, Date.now()));
+    const listed = new Map(terminals.sessions.map((session) => [session.name, session]));
+    const named = current.terminals.map((terminal) => {
+      const session = listed.get(terminal.id);
+      const ref = parseTerminalRefKey(terminal.id);
+      const tabName = session?.savedTabName ?? session?.title;
+      return {
+        ...terminal,
+        title: webTerminalPaneName(terminal.id, { tabName, cwd: terminal.currentFolder ?? terminal.cwd }),
+        ...(ref ? { workspaceTab: { ...ref, tabName } } : {}),
+      };
+    });
     // Hamed 16:2x: device names feed default names: "Main computer" for the primary, the platform name for paired nodes.
     return [
-      { ...current, deviceName: COMPUTER_LABEL, machineId: COMPUTER_ID, terminals: [...current.terminals, ...sidebarHerdr.terminals], splits: sidebarSplits, herdr: sidebarHerdr.herdr },
+      { ...current, deviceName: COMPUTER_LABEL, machineId: COMPUTER_ID, terminals: [...named, ...sidebarHerdr.terminals], splits: sidebarSplits, herdr: sidebarHerdr.herdr },
       ...nodeComputers.map((tree) => ({ ...sidebarComputerFromTree(tree), deviceName: tree.label, machineId: tree.id })),
     ];
-  }, [connected, terminals.projects, liveSessions, eventTabs, sidebarSplits, sidebarHerdr, nodeComputers]);
+  }, [connected, terminals.projects, terminals.sessions, liveSessions, eventTabs, sidebarSplits, sidebarHerdr, nodeComputers]);
   // Then by (Status · Folder · Nothing) persists in the sidebar ui-config; an unknown persisted value reads as Status.
   const [sidebarThenBy, setSidebarThenBy] = useSidebarThenBy(sidebarConfig.thenBy, patchSidebarConfig);
   // One set of sources feeds the sidebar and the Inbox (slice 1c), so they never disagree.
@@ -260,6 +272,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       if (project.id) projectNames.set(project.id, project.name);
     }
     const workspaceNames = new Map<string, string>();
+    const importedById = new Map(importedTerminals.map((terminal) => [terminal.id, terminal]));
     for (const session of listedSessions) {
       if (!session.projectId) continue;
       const workspaceId = parseTerminalRefKey(session.name)?.workspaceId;
@@ -272,7 +285,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     }
     return {
       computer: { name: COMPUTER_LABEL, kind: "matrix", connection: paneConnection },
-      titleOf: (sessionId) => (sessionId ? byName.get(sessionId)?.title ?? null : null),
+      titleOf: webTerminalTitleOf(byName, liveByName, importedById),
       workspaceNameOf: (workspaceId) => workspaceNames.get(workspaceId) ?? null,
       // A split's new terminal is named after its folder, numbered past the names the sidebar lists.
       terminalNames: () => listedSessions.flatMap((session) => (session.title ? [session.title] : [])),

@@ -266,8 +266,7 @@ describe("read-only Herdr group", () => {
       "  terminal adopted one",
       "  terminal infra shell (inert)",
       "group factory",
-      "  group Working 1",
-      "    terminal factory",
+      "  terminal factory",
     ]);
     expect(model.rows.find((row) => row.key === "h:computer:main:default:t2")).toMatchObject({ session: { agent: "claude", process: "claude" } });
     expect(model.rows.find((row) => row.key === "t:computer:main:tws_h2:tt_a")).toMatchObject({ session: { incarnation: inc(31) } });
