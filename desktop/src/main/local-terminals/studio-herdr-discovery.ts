@@ -5,7 +5,7 @@ import { z } from "zod/v4";
 import { agentWireFactsFromHc, herdrTerminalLocationFromLabels } from "@matrix-os/contracts/terminal-agent-status";
 import { MachineCoreIdSchema } from "../../shared/local-terminals";
 import {
-  STUDIO_HERDR_DISCOVERY_INVOKE, STUDIO_HERDR_MAX_SESSIONS, STUDIO_HERDR_MAX_TERMINALS,
+  STUDIO_HERDR_DISCOVERY_INVOKE, STUDIO_HERDR_MAX_FINISHED, STUDIO_HERDR_MAX_SESSIONS, STUDIO_HERDR_MAX_TERMINALS,
   StudioHerdrAdoptionOmissionSchema, StudioHerdrDiscoverySessionSchema, StudioHerdrDiscoveryTerminalSchema, StudioHerdrSessionNameSchema,
   type StudioHerdrAdoptionOmission, type StudioHerdrDiscovery,
 } from "../../shared/studio-herdr-discovery";
@@ -96,8 +96,8 @@ function terminal(raw: unknown): { pane?: Terminal; omitted?: StudioHerdrAdoptio
   const parsed = RawTerminal.safeParse(raw);
   if (!parsed.success) return null;
   const { address, state, created_ms, name, title, labels, parent } = parsed.data;
-  if (address.includes("/")) return { omitted: { address, reason: "remote-source" } };
   if (state !== "live") return { omitted: { address, reason: "not-live" } };
+  if (address.includes("/")) return { omitted: { address, reason: "remote-source" } };
   if (!created_ms) return { omitted: { address, reason: "missing-birth" } };
   const { space, tab } = herdrTerminalLocationFromLabels(labels);
   let omitted: StudioHerdrAdoptionOmission | undefined;
@@ -122,11 +122,20 @@ export function createStudioHerdrDiscovery(options: DiscoveryOptions) {
       const core = await connectHc({ open: () => open(path), timeoutMs: CALL_TIMEOUT_MS, accepts: () => true });
       try {
         const { core: { id: coreId } } = Core.parse(await core.call("server.status", {}, CALL_TIMEOUT_MS));
-        const inventory = Inventory.parse(await core.call("terminal.list", { all: false }, CALL_TIMEOUT_MS));
+        const inventory = Inventory.parse(await core.call("terminal.list", { all: true }, CALL_TIMEOUT_MS));
         const terminals: Terminal[] = [];
         const omissions: StudioHerdrAdoptionOmission[] = [];
         let unidentified = 0;
-        for (const raw of inventory.terminals.slice(0, STUDIO_HERDR_MAX_TERMINALS)) {
+        let liveRows = 0;
+        let finishedRows = 0;
+        let truncated = false;
+        for (const raw of inventory.terminals) {
+          const finished = typeof raw === "object" && raw !== null && "state" in raw && raw.state === "finished";
+          const limitReached = finished ? ++finishedRows > STUDIO_HERDR_MAX_FINISHED : ++liveRows > STUDIO_HERDR_MAX_TERMINALS;
+          if (limitReached) {
+            truncated = true;
+            continue;
+          }
           const item = terminal(raw);
           if (!item) unidentified += 1;
           if (item?.pane) terminals.push(item.pane);
@@ -135,7 +144,7 @@ export function createStudioHerdrDiscovery(options: DiscoveryOptions) {
         return { session, coreId, status: "ready", terminals,
           ...(omissions.length > 0 ? { omissions } : {}),
           ...(unidentified > 0 ? { unidentified } : {}),
-          ...(inventory.terminals.length > STUDIO_HERDR_MAX_TERMINALS ? { truncated: true } : {}) };
+          ...(truncated ? { truncated: true } : {}) };
       } finally { core.close(); }
     } catch (error: unknown) {
       console.warn("[studio-herdr] discovery source unavailable", error instanceof Error ? error.name : "UnknownError");
