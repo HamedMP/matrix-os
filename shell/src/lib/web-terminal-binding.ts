@@ -1,6 +1,7 @@
 import { useContext } from "react";
 import { ComputerBindingContext, useComputerBinding, type ComputerBinding, type ComputerRequestInit } from "@matrix-os/ui/computers";
 import { getGatewayUrl } from "./gateway";
+import type { CanonicalShellChatBinding } from "./canonical-chat-client";
 
 export interface HostedWebTerminalBinding extends ComputerBinding {
   readonly kind: "hosted";
@@ -10,6 +11,12 @@ export interface HostedWebTerminalBinding extends ComputerBinding {
   readonly gatewayUrl: string;
   /** A false predicate skips dispatch after identity and credential preflight. */
   requestWhen(path: string, init: ComputerRequestInit, canDispatch: () => boolean): Promise<Response | null>;
+}
+
+export type HostedWebChatBinding = ComputerBinding & CanonicalShellChatBinding;
+
+export function hasHostedWebChatBinding(binding: ComputerBinding): binding is HostedWebChatBinding {
+  return binding.kind === "hosted" && "requestChat" in binding && typeof binding.requestChat === "function";
 }
 
 export function useWebTerminalBinding(): HostedWebTerminalBinding | null {

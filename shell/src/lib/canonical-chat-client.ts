@@ -1,5 +1,6 @@
 import { readChatApprovalDiff } from "@matrix-os/client";
 import { CanonicalDeleteArchivedChatRequestSchema } from "@matrix-os/contracts";
+import type { ComputerBinding } from "@matrix-os/ui/computers";
 import { randomUUID } from "@matrix-os/ui/random-uuid";
 import { isRoutineOriginPath, createBrowserPermissionClient, recoverCanonicalChatAdmission, type CanonicalChatClientAdmission, type BrowserPermissionClient } from "@matrix-os/ui";
 import type { CanonicalSubmitChatApprovalRequest } from "@matrix-os/contracts";
@@ -228,17 +229,29 @@ export async function readShellChatNavigation(request: (path: string, init: Requ
   return CanonicalChatNavigationResponseSchema.parse(JSON.parse(raw));
 }
 
+export type CanonicalShellChatBinding = Pick<ComputerBinding, "signal"> & {
+  requestChat(path: string, init: RequestInit & { signal: AbortSignal }): Promise<Response>;
+};
+
 export function createCanonicalShellChatClient(options: {
-  gatewayUrl: string;
   fetchFn?: typeof fetch;
   createId?: () => string;
   followUpSuggestions?: boolean;
-}): CanonicalShellChatClient {
+} & ({ gatewayUrl: string; binding?: never } | { binding: CanonicalShellChatBinding; gatewayUrl?: never })): CanonicalShellChatClient {
   const fetchFn = options.fetchFn ?? fetch;
+  const fetchResponse = async (path: string, init: RequestInit) => {
+    const binding = options.binding;
+    if (!binding) return fetchFn(options.gatewayUrl + path, init);
+    const signal = init.signal ? AbortSignal.any([binding.signal, init.signal]) : binding.signal;
+    signal.throwIfAborted();
+    const response = await binding.requestChat(path, { ...init, signal });
+    signal.throwIfAborted();
+    return response;
+  };
   const request = (path: string, init: RequestInit = {}, requestOptions?: { timeoutMs?: number; signal?: AbortSignal }) => {
     // Routine origin endpoints reject Chat projection flags; preserve their exact URL and body.
     const negotiateChatResponse = /^\/api\/chats(?:[/?]|$)/.test(path) && !isRoutineOriginPath(path);
-    return fetchFn(`${options.gatewayUrl}${negotiateChatResponse ? chatImportSourceVersionUrl(chatFundingVersionUrl(chatReadStateVersionUrl(path))) : path}`, {
+    return fetchResponse(negotiateChatResponse ? chatImportSourceVersionUrl(chatFundingVersionUrl(chatReadStateVersionUrl(path))) : path, {
       ...init,
       ...(negotiateChatResponse ? {
         headers: { ...Object.fromEntries(new Headers(init.headers)), "X-Matrix-Chat-Metadata": "1" },
@@ -263,8 +276,8 @@ export function createCanonicalShellChatClient(options: {
       cancelRun: (id, runId, requestId) => client.cancelRun(id, runId, requestId),
     }),
     async openEventStream({ cursor, signal }) {
-      const path = chatFollowUpSuggestionsUrl(`${options.gatewayUrl}/api/chats/events`, options.followUpSuggestions === true);
-      const response = await fetchFn(chatImportSourceVersionUrl(chatFundingVersionUrl(chatEventVersionUrl(chatReadStateVersionUrl(chatMessageVersionUrl(path, true)), "2"))), {
+      const path = chatFollowUpSuggestionsUrl("/api/chats/events", options.followUpSuggestions === true);
+      const response = await fetchResponse(chatImportSourceVersionUrl(chatFundingVersionUrl(chatEventVersionUrl(chatReadStateVersionUrl(chatMessageVersionUrl(path, true)), "2"))), {
         method: "GET",
         headers: {
           Accept: "text/event-stream",
@@ -277,7 +290,7 @@ export function createCanonicalShellChatClient(options: {
       if (!response.ok) throw new CanonicalShellChatRequestError(response.status);
       return response;
     },
-    navigation: () => readShellChatNavigation((path, init) => fetchFn(options.gatewayUrl + path, init)),
+    navigation: () => readShellChatNavigation(fetchResponse),
     async navigationPage(input) {
       const parsed = CanonicalChatNavigationPageQuerySchema.parse(input);
       const query = new URLSearchParams({ group: parsed.group, limit: String(parsed.limit) });
