@@ -39,6 +39,7 @@ import {
   DESKTOP_ICON_TILE_PX,
   DesktopBackgroundContextMenu,
   DesktopContextMenu,
+  DesktopIconLabel,
   DesktopFoldersLayer,
   GetInfoDialog,
   NewAppBadge,
@@ -243,12 +244,7 @@ function DesktopDestination({
         style={{ width: tilePx, height: tilePx }}
       />
       {badge ? <NewAppBadge /> : null}
-      <span
-        className="line-clamp-2 max-w-full break-words text-center text-[12px] leading-4 font-medium text-white"
-        style={{ textShadow: "0 1px 2px rgba(0,0,0,.95), 0 0 3px rgba(0,0,0,.8)" }}
-      >
-        {app.name}
-      </span>
+      <DesktopIconLabel>{app.name}</DesktopIconLabel>
       </button>
     </DesktopContextMenu>
   );

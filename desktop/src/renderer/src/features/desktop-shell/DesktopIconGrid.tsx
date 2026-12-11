@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   DESKTOP_ICON_TILE_PX,
   DesktopContextMenu,
+  DesktopIconLabel,
   NewAppBadge,
   buildAppMenuItems,
   openContextMenuFromKeyboard,
@@ -145,16 +146,7 @@ export default function DesktopIconGrid({
                 style={{ borderColor: "var(--border-subtle)", width: tilePx, height: tilePx }}
               />
             )}
-            <span
-              data-desktop-icon-label
-              className="line-clamp-2 max-w-full break-words text-center text-[12px] leading-4 font-medium"
-              style={{
-                color: "#fff",
-                textShadow: "0 1px 2px rgba(0, 0, 0, 0.95), 0 0 3px rgba(0, 0, 0, 0.8)",
-              }}
-            >
-              {destination.name}
-            </span>
+            <DesktopIconLabel>{destination.name}</DesktopIconLabel>
             {badgeFor?.(placement.path) ? <NewAppBadge /> : null}
           </button>
           </DesktopContextMenu>

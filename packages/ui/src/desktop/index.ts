@@ -1,6 +1,7 @@
 export * from "./desktop-menu-model";
 export * from "./DesktopContextMenu";
 export * from "./DesktopDialogs";
+export * from "./DesktopIconLabel";
 export * from "./desktop-extras-client";
 export * from "./use-desktop-extras";
 export * from "./use-desktop-preferences-menu";

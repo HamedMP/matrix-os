@@ -1,9 +1,10 @@
-// swarm-stub: @matrix-os/client/brain onboarding ops (WS-2 package base); same shapes as the requested ops.
+// swarm-stub: Her session operations still use the existing Brain routes.
 import { z } from "zod/v4";
+import { createMatrixClient, httpTransport, type ComputerClient } from "@matrix-os/client";
 import {
   BrainErrorCodeSchema, BrainOnboardingStateSchema, BrainOnboardingSummarySchema, BrainSuggestionSchema, BrainSuggestionsResponseSchema,
   type BrainErrorCode, type BrainNotedChip, type BrainOnboardingStage, type BrainOnboardingState, type BrainOnboardingSummary,
-  type BrainSuggestion, type BrainSuggestionsResponse, BrainEntityListSchema, type BrainEntity,
+  type BrainSuggestion, type BrainSuggestionsResponse, type BrainEntity,
 } from "@matrix-os/contracts/brain";
 import type { BrainFetch } from "../brain/brain-client.js";
 
@@ -36,7 +37,20 @@ export interface OnboardingClient {
 const SessionEnvelope = z.object({ session: BrainOnboardingStateSchema.nullable() });
 const VoiceEnvelope = z.object({ available: z.boolean(), briefId: z.string().regex(/^[a-z0-9-]{1,64}$/).nullable() });
 
-export function createOnboardingClient(fetch: BrainFetch): OnboardingClient {
+export type OnboardingEntityClient = ComputerClient["brain"]["entities"];
+
+/** Use the same selected-computer transport when the generic Brain client supplies only fetch. */
+function entitiesOverFetch(fetch: BrainFetch): OnboardingEntityClient {
+  const auth = { kind: "session" } as const;
+  const gatewayTransport = httpTransport({ baseUrl: "", auth, fetch: (path, init) => fetch(String(path), {
+    method: init?.method ?? "POST",
+    ...(typeof init?.body === "string" ? { body: init.body } : {}),
+    ...(init?.signal ? { signal: init.signal } : {}),
+  }) });
+  return createMatrixClient({ platformUrl: "", auth, gatewayTransport }).brain.entities;
+}
+
+export function createOnboardingClient(fetch: BrainFetch, entities = entitiesOverFetch(fetch)): OnboardingClient {
   async function call<T>(method: string, path: string, parse: (value: unknown) => T, body?: unknown, timeoutMs = 20_000): Promise<T> {
     const response = await fetch(path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(timeoutMs) });
     if (!response.ok) {
@@ -70,16 +84,11 @@ export function createOnboardingClient(fetch: BrainFetch): OnboardingClient {
     complete: (sessionId, baseRevision) => call("POST", `${base}/complete`, session, { sessionId, baseRevision }),
     confirmLearned: (sessionId, baseRevision) => call("POST", `${base}/learned/confirm`, session, { sessionId, baseRevision }),
     learnedEntities: async () => {
-      try {
-        return await call("GET", "/api/brain/entities?status=candidate", (value) => BrainEntityListSchema.parse(value).entities);
-      } catch (error: unknown) {
-        // Personal sources off or not set up yet: C5 simply shows no source groups.
-        if (error instanceof OnboardingRequestError && (error.status === 503 || error.status === 404)) return [];
-        throw error;
-      }
+      const result = await entities.list({ status: "candidate" });
+      return result.state === "disabled" ? [] : result.entities;
     },
     dismissEntity: async (id, baseRevision) => {
-      await call("POST", `/api/brain/entities/${encodeURIComponent(id)}/dismiss`, () => undefined, { baseRevision });
+      await entities.dismiss({ id, baseRevision });
     },
     suggestions: () => call("GET", `${base}/suggestions`, (value) => BrainSuggestionsResponseSchema.parse(value)),
     decide: (id, decision, baseRevision) => call("POST", `${base}/suggestions/${encodeURIComponent(id)}/decision`, (value) => BrainSuggestionSchema.parse(value), { decision, baseRevision }),
