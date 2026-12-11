@@ -77,7 +77,7 @@ describe("StudioSpacePage", () => {
       fireEvent.click(screen.getByRole("button", { name: "Save to Spaces" }));
       await waitFor(() => expect(mapHerdr).toHaveBeenCalledExactlyOnceWith({ source: herdrSource, name: "Factory" }, expect.anything()));
       expect(openTab).toHaveBeenCalledExactlyOnceWith({
-        kind: "builtin", computerId: "computer:main", path: STUDIO_SPACE_PAGE_PATH, params: { space: studioScopeToken(`user:${saved.id}`) },
+        kind: "builtin", computerId: "local", path: STUDIO_SPACE_PAGE_PATH, params: { space: studioScopeToken(`user:${saved.id}`) },
       }, { title: "Saved Factory" });
     } finally { release(); }
   });

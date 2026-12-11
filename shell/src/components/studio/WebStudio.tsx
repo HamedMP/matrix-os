@@ -282,7 +282,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // Automatic settles (idle days, merged PR) reach the Settled history once per item and activity.
   const settleDerived = attention.settleDerived;
   useEffect(() => { settleDerived(sidebar.settles); }, [settleDerived, sidebar.settles]);
-  const sidebarV1 = useWebSidebarV1({ config: sidebarConfig, sources: placedSources, collapsed, filter: search, patch: patchSidebarConfig });
+  const sidebarV1 = useWebSidebarV1({
+    config: sidebarConfig, sources: placedSources, collapsed, filter: search, patch: patchSidebarConfig,
+    ownerSpacesController: spaceAuthorityKey ? spacesController : undefined, onError: attentionNotify.error,
+  });
   const rows = sidebarV1.model.rows;
   const chip = { name: "Main", kind: "matrix" as const, connection: connected ? "connected" as const : "offline" as const };
   // Figma 3b.1: Studio terminal panes carry the shared pane header with this computer and the terminal's name.

@@ -701,6 +701,42 @@ describe("Web Studio", () => {
     }
   });
 
+  it("opens an owner-only empty Space and pins through the owner Space writer", async () => {
+    const { getShellMatrixClient } = await import("../../shell/src/lib/matrix-client");
+    const { StudioSpaceSchema } = await import("@matrix-os/contracts/studio");
+    const { studioScopeToken } = await import("@matrix-os/ui/studio/model");
+    const { webWindowRef } = await import("../../shell/src/components/studio/web-studio-model");
+    const ownerSpace = StudioSpaceSchema.parse({
+      id: "c885cb0f-1aa1-46c8-b5d7-15f9b9fb527a", revision: 1, name: "Release planning",
+      placement: { kind: "all" }, linkedProject: null, color: null, pinned: false,
+      source: { kind: "created" }, updatedAt: "2026-12-11T12:00:00Z",
+    });
+    const spaces = getShellMatrixClient().studio.spaces;
+    const list = vi.spyOn(spaces, "list").mockResolvedValue({ spaces: [ownerSpace] });
+    const update = vi.spyOn(spaces, "update").mockResolvedValue({ ...ownerSpace, revision: 2, pinned: true });
+    const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 404 }));
+    try {
+      useWebStudioShell.setState({ active: true });
+      render(<WebViewHost cacheScope={{ userId: "user_web", runtimeScope: "", storageKey: "v1-space-page" }} sessionId="sess_web" />);
+      fireEvent.click(await screen.findByRole("button", { name: "Open Release planning in tab" }));
+      expect(await screen.findByRole("heading", { name: "Release planning", level: 1 })).toBeVisible();
+      expect(screen.getByText("Nothing live in Release planning")).toBeVisible();
+      const activePath = useWindowManager.getState().windows[0]!.path;
+      const token = studioScopeToken(`user:${ownerSpace.id}`);
+      expect(activePath).toBe(`__space__:${token}`);
+      expect(webWindowRef(activePath, "computer:main")).toMatchObject({ kind: "builtin", path: "__space__", params: { space: token } });
+      fireEvent.click(screen.getByRole("button", { name: "Pin Release planning" }));
+      expect(await screen.findByRole("region", { name: "Pinned" })).toBeVisible();
+      expect(update).toHaveBeenCalledExactlyOnceWith({ id: ownerSpace.id, baseRevision: 1, pinned: true }, expect.anything());
+      expect(within(screen.getByRole("region", { name: "Pinned" })).getByRole("button", { name: "Unpin Release planning" })).toBeVisible();
+      expect(screen.getByText("In the sidebar")).toBeVisible();
+    } finally {
+      list.mockRestore();
+      update.mockRestore();
+      fetcher.mockRestore();
+    }
+  });
+
   it("keeps Older collapsed and attention ordered in the Web Workspace sidebar from a verified runtime snapshot", async () => {
     const workspaceId = `tws_${"1".repeat(32)}`;
     const ref = (digit: string) => `${workspaceId}:tt_${digit.repeat(32)}`;
