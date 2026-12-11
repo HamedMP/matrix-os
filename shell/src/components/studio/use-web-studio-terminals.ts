@@ -5,6 +5,7 @@ import { dispatchStudioOpenBeside, STUDIO_TERMINAL_CREATED_EVENT } from "@/compo
 import { useCallback, useEffect } from "react";
 import { toast } from "sonner";
 import { usePaneThemeDrafts, type PaneThemeNotices } from "@matrix-os/ui/studio";
+import { webTerminalInventoryKey, type HostedWebTerminalBinding } from "@/lib/web-terminal-binding";
 import { getGatewayUrl } from "@/lib/gateway";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { enqueueExistingTerminalRef } from "@/lib/provider-terminal-session";
@@ -19,10 +20,10 @@ const NO_TERMINALS: WebTerminalSession[] = [];
 const THEME_NOTICES: PaneThemeNotices = { message: toast, error: toast.error };
 
 /** This computer's terminal tabs and projects for the Studio sidebar, refreshed while the page is visible. */
-export function useWebStudioTerminals() {
+export function useWebStudioTerminals(binding?: HostedWebTerminalBinding | null) {
   const sessions = useQuery({
-    queryKey: ["web-studio-terminals", getGatewayUrl()],
-    queryFn: async () => webTerminalSessions(await readStudioTerminalWorkspaces()),
+    queryKey: webTerminalInventoryKey("web-studio-terminals", binding),
+    queryFn: async ({ signal }) => webTerminalSessions(await readStudioTerminalWorkspaces(binding, signal)),
     refetchInterval: SESSIONS_REFRESH_MS,
     refetchIntervalInBackground: false,
     retry: 1,

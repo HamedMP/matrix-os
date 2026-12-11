@@ -37,6 +37,10 @@ it("aborts both features on switch and rejects a retained write after disconnect
     session={session}><Consumers /></WebComputerBindingProvider>;
   const view = render(page("first"));
   await waitFor(() => expect(chat?.target.machineId).toBe("first-node"));
+  expect(chat).toMatchObject({
+    documentGatewayUrl: gateway("first"),
+    gatewayUrl: gateway("first") + "/~runtime/primary",
+  });
   const first = settings! as ReturnType<typeof createBoundWebProviderSettingsTransport>;
   const read = first.getSnapshot().catch(() => "aborted");
   await waitFor(() => expect(seen.some(url => url.startsWith(gateway("first") + "/~runtime/primary/api/ai/provider-settings?"))).toBe(true));

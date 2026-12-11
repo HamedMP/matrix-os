@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { parseSidebarHerdr, useSidebarAgents, type SidebarHerdrInventory, type SidebarSplitSource } from "@matrix-os/ui/studio";
 import type { SharedAgentsInbox } from "@matrix-os/ui/agents";
 import { currentDocumentSlot } from "@/lib/agent-terminal-open";
-import { getGatewayUrl } from "@/lib/gateway";
+import { webTerminalInventoryKey, type HostedWebTerminalBinding } from "@/lib/web-terminal-binding";
 import { readStudioHerdrInventory } from "@/lib/studio-terminal-host";
 import { allWebPaneSplits, useWebPaneSnapshots } from "@/lib/studio-host-stores";
 
@@ -51,11 +51,11 @@ export function useWebSidebarSplits(): SidebarSplitSource[] {
 }
 
 /** This computer's Herdr inventory: discovered sessions and adopted workspaces; nothing (no error) while it 404s. */
-export function useWebSidebarHerdr(): SidebarHerdrInventory {
+export function useWebSidebarHerdr(binding?: HostedWebTerminalBinding | null): SidebarHerdrInventory {
   const query = useQuery({
-    queryKey: ["web-studio-herdr", getGatewayUrl()],
-    queryFn: async () => {
-      const { discovered, adopted } = await readStudioHerdrInventory();
+    queryKey: webTerminalInventoryKey("web-studio-herdr", binding),
+    queryFn: async ({ signal }) => {
+      const { discovered, adopted } = await readStudioHerdrInventory(binding, signal);
       return parseSidebarHerdr(discovered, adopted);
     },
     refetchInterval: (state) => (state.state.data?.herdr ? HERDR_REFRESH_MS : false),

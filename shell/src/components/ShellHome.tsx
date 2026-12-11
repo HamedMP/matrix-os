@@ -6,6 +6,7 @@ import { useState, useCallback, useEffect, useLayoutEffect, useRef, useSyncExter
 import { useAuth, useUser } from "@clerk/nextjs";
 import { HostedChatDefaultsSession, useHostedSettingsSession } from "./settings/sections/chat-defaults-session";
 import { WebComputerBindingProvider } from "./settings/sections/WebComputerBindingProvider";
+import { useShellStudioFlags } from "./studio/use-shell-studio-flags";
 import { useWebStudioV2Chat } from "./chat/use-web-studio-v2-chat";
 import { useStudioLifecycleEnabled } from "@/lib/billing";
 import { useTheme } from "@/hooks/useTheme";
@@ -116,9 +117,10 @@ function ClerkShellHome(props: ShellHomeProps) {
   const [gatewayUrl] = useState(getGatewayUrl);
   const studioChat = useWebStudioV2Chat();
   const studioLifecycle = useStudioLifecycleEnabled();
+  const studioShell = useShellStudioFlags().shell;
   const ownerIdentity = user?.primaryEmailAddress?.emailAddress ?? userId ?? "signed-in-user";
   return <HostedChatDefaultsSession userId={userId} sessionId={sessionId}>
-    <WebComputerBindingProvider enabled={studioLifecycle || studioChat === true} gatewayUrl={gatewayUrl} ownerId={userId} session={session}>
+    <WebComputerBindingProvider enabled={studioLifecycle || studioChat === true || studioShell === true} gatewayUrl={gatewayUrl} ownerId={userId} session={session}>
       <ShellHomeContent {...props} userId={userId} sessionId={sessionId} ownerIdentity={ownerIdentity} />
     </WebComputerBindingProvider>
   </HostedChatDefaultsSession>;

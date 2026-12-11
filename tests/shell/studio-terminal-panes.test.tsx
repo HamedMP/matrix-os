@@ -69,12 +69,13 @@ import { useWebTerminalControls } from "../../shell/src/components/terminal/useW
 import { drainTerminalLaunchQueue, enqueueTerminalLaunch } from "../../shell/src/lib/terminal-launch.js";
 import { useWindowManager } from "../../shell/src/hooks/useWindowManager.js";
 import { openNewWebTerminal } from "../../shell/src/components/studio/use-web-studio-terminals.js";
-import { WebEndTerminalConfirm, useWebEndTerminalRequest } from "../../shell/src/components/studio/web-end-terminal";
-import { dispatchStudioOpenBeside } from "../../shell/src/components/terminal/studio-client-panes.js";
+import { useWebEndTerminalRequest } from "../../shell/src/components/studio/web-end-terminal";
+import { closeStudioFocusedPane, dispatchStudioOpenBeside } from "../../shell/src/components/terminal/studio-client-panes.js";
 import { TerminalSearchBar } from "../../shell/src/components/terminal/TerminalSearchBar.js";
 import { useTerminalFocusRequest } from "../../shell/src/components/terminal/useTerminalFocusRequest.js";
 import { TERMINAL_INPUT_EVENT, type TerminalInputEventDetail } from "../../shell/src/components/terminal/terminal-input-event.js";
 import { useTheme } from "../../shell/src/hooks/useTheme.js";
+import { webTerminalSessions, webTerminalTitleOf } from "../../shell/src/components/studio/web-studio-terminals.js";
 
 const WORKSPACE_ID = "tws_00000000000000000000000000000001";
 const TAB_ID = "tt_00000000000000000000000000000001";
@@ -131,6 +132,17 @@ async function renderStudioTerminal(paneChrome: React.ContextType<typeof StudioP
 }
 
 describe("Studio Terminal tab panes run on the client pane tree", () => {
+  it("replaces a generic pane header with the working folder name without changing the attach key", async () => {
+    const [session] = webTerminalSessions({ workspaces: [{ ...workspace, tabs: [{ ...tab(TAB_ID), name: "Terminal", cwd: "projects/scratchpad" }] }] });
+    await renderStudioTerminal({ ...chrome, titleOf: webTerminalTitleOf(new Map([[REF_KEY, session!]]), new Map(), new Map()) });
+    const pane = screen.getByRole("region", { name: "scratchpad" });
+    expect(pane.getAttribute("data-terminal")).toBe(REF_KEY);
+  });
+  it("uses the pane's folder before a missing owner inventory row falls back to the exact ref", async () => {
+    await renderStudioTerminal({ ...chrome, titleOf: webTerminalTitleOf(new Map(), new Map(), new Map()) });
+    const pane = document.querySelector(`[data-terminal="${REF_KEY}"]`)!;
+    expect(pane.getAttribute("aria-label")).toBe("projects");
+  });
   it("masks portalled terminal status explanations and children before and after the tooltip opens", async () => {
     await renderStudioTerminal({ ...chrome, presenceOf: () => ({
       agent: "codex", activity: null, status: "needs-you", explain: ["Synthetic approval detail"],
@@ -269,30 +281,27 @@ describe("Studio Terminal tab panes run on the client pane tree", () => {
     act(() => lastRun()!(first, { type: "split", direction: "right" }));
     await settle();
     const split = lastTree();
-    const focused = grid.props.at(-1)!.focusedPaneId!;
-    render(<WebEndTerminalConfirm terminalRef={NEW_REF_KEY} paneId={focused} windowId={targetId} />);
-    const request = (id: string) => act(() => { window.dispatchEvent(new CustomEvent("matrix:studio-close-focused-pane", { detail: id })); });
+    const request = (id: string) => act(() => closeStudioFocusedPane(id));
     request("background-window");
     expect(lastTree()).toEqual(split);
     request(targetId);
-    if (running) {
-      expect(screen.getByText("vim is still running.")).toBeTruthy();
-      fireEvent.click(screen.getByRole("button", { name: "Keep" }));
-      expect(lastTree()).toEqual(split);
-      expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "DELETE")).toEqual([]);
-      request(targetId);
-      vi.mocked(fetch).mockResolvedValueOnce(json({}, 503));
-      fireEvent.click(screen.getByRole("button", { name: "End" }));
-      await screen.findByText("It could not be ended. Try again.");
-      expect(lastTree()).toEqual(split);
-      fireEvent.click(screen.getByRole("button", { name: "End" }));
-      await settle();
-    }
     expect(lastTree()).toMatchObject({ type: "pane", id: first, sessionId: REF_KEY });
     expect(grid.props.at(-1)!.focusedPaneId).toBe(first);
-    const deletes = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "DELETE");
-    expect(deletes).toHaveLength(running ? 2 : 0);
-    for (const [url] of deletes) expect(String(url)).toMatch(`/workspaces/${WORKSPACE_ID}/tabs/${NEW_TAB_ID}`);
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "DELETE")).toEqual([]);
+  });
+
+  it("routes the pane close button, context menu and End shortcut to the exact terminal", async () => {
+    const requestCloseTerminal = vi.fn();
+    const first = await renderStudioTerminal({ ...chrome, windowId: "studio-terminal", requestCloseTerminal });
+    act(() => lastRun()!(first, { type: "split", direction: "right" }));
+    await settle();
+    const pane = document.querySelector<HTMLElement>(`[data-pane="${first}"]`)!;
+    fireEvent.click(within(pane).getByRole("button", { name: /^Close terminal/ }));
+    fireEvent.contextMenu(pane.querySelector(".st-terminal-pane-body")!, { clientX: 20, clientY: 20, button: 2 });
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Close terminal/ }));
+    act(() => closeStudioFocusedPane("studio-terminal", true));
+    expect(requestCloseTerminal.mock.calls.map(([target]) => target.terminalRef)).toEqual([REF_KEY, REF_KEY, NEW_REF_KEY]);
+    expect(lastTree()).toMatchObject({ type: "split" });
   });
 
   it("closing the last idle setup pane keeps its terminal after the window unmounts", async () => {

@@ -11,6 +11,8 @@ describe("webStudioTerminalKey", () => {
     expect(webStudioTerminalKey(key("f", "KeyF", { metaKey: true }), true)).toBe("find");
     expect(webStudioTerminalKey(key("T", "KeyT", { altKey: true, shiftKey: true }), true)).toBe("new-terminal");
     expect(webStudioTerminalKey(key("W", "KeyW", { altKey: true, shiftKey: true }), false)).toBe("close");
+    expect(webStudioTerminalKey(key("w", "KeyW", { altKey: true, metaKey: true }), true)).toBe("end-terminal");
+    expect(webStudioTerminalKey(key("w", "KeyW", { altKey: true, ctrlKey: true }), false)).toBe("end-terminal");
     expect(webStudioTerminalKey(key("N", "KeyN", { altKey: true, shiftKey: true }), false)).toBe("new-chat");
   });
 

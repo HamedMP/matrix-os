@@ -37,6 +37,11 @@ function location(node: ForestItem): SidebarWorkspaceTab {
   return terminal?.workspaceTab ?? canonicalLocation(terminal?.id ?? node.node?.terminalId ?? undefined) ?? {};
 }
 
+function tabName(node: ForestItem, tab = location(node)): string | undefined {
+  const reported = node.terminal?.workspaceTab;
+  return terminalDisplayLabel(reported ? reported.tabName : tab.tabName);
+}
+
 export function workspaceLabel(item: WorkspaceItem): string {
   const { workspaceId, workspaceName } = location(item.node);
   if (!workspaceId) return "";
@@ -55,7 +60,7 @@ export function workspacePresentation(node: ForestItem): ForestItem {
   const terminal = node.terminal;
   const tab = location(node);
   const title = terminal || node.herdr ? terminalDisplayName({
-    tabName: terminalDisplayLabel(tab.tabName) ?? terminal?.workspaceTab?.tabName,
+    tabName: tabName(node, tab),
     agentSessionTitle: terminalDisplayLabel(terminal?.agentSessionTitle) ?? node.node?.title,
     cwd: terminal?.currentFolder ?? terminal?.cwd ?? node.herdr?.cwd,
     paneId: node.herdr?.address ?? terminal?.id ?? node.key,
@@ -91,7 +96,7 @@ function tabItems(items: readonly WorkspaceItem[], parentKey: string): Workspace
     if (tab[0] !== item) return [];
     const key = `tab:${JSON.stringify([parentKey, id])}`;
     const children = tab.map(({ node }) => node);
-    const named = tab.find(({ node }) => terminalDisplayLabel(location(node).tabName));
+    const named = tab.find(({ node }) => tabName(node));
     const title = named?.title ?? item.title;
     const status = tabStatus(children, item.status);
     const terminal = { id: key, title, status, agent: item.node.terminal?.agent ?? item.node.herdr?.agent };

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { webTerminalSessions, webStudioComputer } from "../../shell/src/components/studio/web-studio-terminals";
+import { webTerminalSessions, webStudioComputer, webTerminalTitleOf } from "../../shell/src/components/studio/web-studio-terminals";
+import { parseTerminalRefKey } from "../../shell/src/components/terminal/terminal-session-id";
+import { DEFAULT_SIDEBAR_CONFIG, buildSidebarModel, sidebarComputerSource } from "@matrix-os/ui/studio/model";
 
 const workspaces = {
   workspaces: [
@@ -18,10 +20,41 @@ const workspaces = {
 };
 
 describe("Web Studio terminals (sidebar shows the computer's real terminal tabs)", () => {
+  it("uses saved names, current folders or exact IDs for owner inventory tabs", () => {
+    const incarnation = `ti_${"a".repeat(32)}`;
+    const body = { workspaces: [{ id: "tws_p", tabs: [
+      { id: "tt_1", name: "Terminal", status: "running", cwd: "projects/scratchpad" },
+      { id: "tt_2", name: "Terminal", status: "running", incarnation, cwd: "projects/old",
+        currentFolder: { cwd: "projects/matrix-os", incarnation, updatedAt: "2026-12-11T12:00:00.000Z" } },
+      { id: "tt_3", name: "Terminal", status: "running" },
+      { id: "tt_4", name: "Build notes", status: "running", cwd: "projects/ignore-this" },
+    ] }] };
+    expect(webTerminalSessions(body).map(({ name, title }) => [name, title])).toEqual([
+      ["tws_p:tt_1", "scratchpad"], ["tws_p:tt_2", "matrix-os"], ["tws_p:tt_3", "tws_p:tt_3"], ["tws_p:tt_4", "Build notes"],
+    ]);
+  });
+  it("uses the same canonical display fallback and attach key in Workspace and pane chrome", () => {
+    const workspaceId = "tws_00000000000000000000000000000001";
+    const tabId = "tt_00000000000000000000000000000001";
+    const ref = `${workspaceId}:${tabId}`;
+    const [session] = webTerminalSessions({ workspaces: [{ id: workspaceId, tabs: [{ id: tabId, name: "Terminal", status: "running" }] }] });
+    const parsedRef = parseTerminalRefKey(session.name);
+    expect(parsedRef).toEqual({ workspaceId, tabId });
+    const computer = sidebarComputerSource({ id: "host", label: "Host", kind: "matrix", connection: "connected", projects: [], sessions: [session], now: 0 });
+    computer.terminals[0] = { ...computer.terminals[0]!, workspaceTab: { ...parsedRef!, tabName: session.savedTabName } };
+    const { rows } = buildSidebarModel({ ...DEFAULT_SIDEBAR_CONFIG, groupBy: "workspace", thenBy: "none" }, { computers: [computer], now: 0 });
+    const row = rows.find(row => row.type === "session");
+    const titleOf = webTerminalTitleOf(new Map([[ref, session]]), new Map(), new Map());
+
+    expect(row).toMatchObject({ session: { id: ref, title: ref } });
+    expect(titleOf(ref)).toBe(ref);
+    expect(titleOf(ref, "projects/scratchpad")).toBe("scratchpad");
+  });
+
   it("lists every owner terminal tab as `workspaceId:tabId`, skipping Chat-owned tabs and malformed entries", () => {
     const sessions = webTerminalSessions(workspaces);
     expect(sessions.map((s) => s.name)).toEqual(["tws_main:tt_a", "tws_main:tt_b", "tws_proj:tt_c"]);
-    expect(sessions[0]).toMatchObject({ title: "Terminal", status: "active", visualStatus: "idle", updatedAt: "2026-12-09T13:00:00.000Z" });
+    expect(sessions[0]).toMatchObject({ title: "tws_main:tt_a", savedTabName: "Terminal", status: "active", visualStatus: "idle", updatedAt: "2026-12-09T13:00:00.000Z" });
     expect(sessions[1]).toMatchObject({ status: "exited", agent: "claude" });
     expect(sessions[2]).toMatchObject({ status: "degraded", projectId: "matrix-os" });
   });
@@ -33,7 +66,7 @@ describe("Web Studio terminals (sidebar shows the computer's real terminal tabs)
       { id: "tt_2", name: "home", status: "running", cwd: "" },
     ] }] };
     const sessions = webTerminalSessions(body);
-    expect(sessions.map((session) => session.cwd ?? null)).toEqual(["projects/fid-team-wt2/repo", null]);
+    expect(sessions.map((session) => session.cwd ?? null)).toEqual(["projects/fid-team-wt2/repo", ""]);
   });
 
   // WS-1 live cwd (`?cwd=live`): a tab carries `currentFolder { cwd, updatedAt, incarnation }`; a malformed one is
@@ -84,7 +117,7 @@ describe("Web Studio terminals (sidebar shows the computer's real terminal tabs)
     expect(computer.connection).toBe("connected");
     expect(computer.projects.map((p) => [p.name, p.sessions.map((s) => s.title)])).toEqual([
       ["matrix-os", ["tests"]],
-      ["Terminals", ["Terminal", "fix-ci · claude"]],
+      ["Terminals", ["tws_main:tt_a", "fix-ci · claude"]],
     ]);
     expect(computer.projects[1]!.sessions[0]).toMatchObject({ id: "tws_main:tt_a", kind: "terminal", status: "idle", meta: "2m" });
   });

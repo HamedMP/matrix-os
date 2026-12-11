@@ -1,6 +1,6 @@
 import { formatShortcut } from "@matrix-os/ui/studio";
 
-export type WebStudioTerminalAction = "rename" | "find" | "new-terminal" | "close" | "new-chat";
+export type WebStudioTerminalAction = "rename" | "find" | "new-terminal" | "close" | "end-terminal" | "new-chat";
 
 interface KeyLike { key: string; code: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }
 
@@ -14,6 +14,7 @@ export function webStudioTerminalKey(event: KeyLike, mac: boolean): WebStudioTer
   if (mac && event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.code === "KeyF") return "find";
   // Off macOS the sheet's Ctrl+Shift+F finds (plain Ctrl+F stays the shell's forward-char).
   if (!mac && event.ctrlKey && event.shiftKey && !event.metaKey && !event.altKey && event.code === "KeyF") return "find";
+  if (event.code === "KeyW" && event.altKey && !event.shiftKey && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) return "end-terminal";
   if (event.altKey && event.shiftKey && !event.metaKey && !event.ctrlKey) {
     if (event.code === "KeyT") return "new-terminal";
     if (event.code === "KeyW") return "close";
