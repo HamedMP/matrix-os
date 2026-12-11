@@ -187,7 +187,7 @@ function belongsUnderOlder(ctx: Ctx, item: Item, activity: ReturnType<typeof ite
     && Number.isFinite(activity.latest) && ctx.now - activity.latest >= ctx.config.idleShelfDays * DAY_MS;
 }
 
-function rankItems(ctx: Ctx, items: readonly Item[]) {
+export function rankItems(ctx: Ctx, items: readonly Item[]) {
   return items.map((item) => {
     const shelf = itemShelf(ctx, item);
     const priority = shelf === "needs-you" ? 0 : shelf === "working" || item.status === "working" ? 1 : 2;
@@ -243,6 +243,7 @@ export interface PushOptions {
   /** Many chats: the scope "Show all" opens, and how many chats the scope holds (all of them, not only recent). */
   chatScope?: SidebarChatScope;
   chatTotal?: number;
+  settled?: true;
 }
 
 /** One item's rows at `depth`: a chat row, or a node with its children, with the span decorations. */
@@ -254,6 +255,7 @@ export function pushItem(ctx: Ctx, b: Builder, item: Item, depth: number, option
     return b.push({
       type: "chat", key: item.key, depth, chat: { id, title, status, ...(meta ? { meta } : {}), ...(ref ? { ref } : {}), ...(currentAction ? { currentAction } : {}), ...(git ? { git } : {}) }, pinned: false,
       ...(status === "failed" ? { failed: true as const } : {}), ...(review ? { review: true as const } : {}),
+      ...(status === "done" && options.settled ? { settled: true as const } : {}),
     });
   }
   let top = true;
@@ -265,6 +267,7 @@ export function pushItem(ctx: Ctx, b: Builder, item: Item, depth: number, option
     const extra: SidebarSpanDecoration = {};
     if (options.chips) extra.computerChip = ctx.labels.get(row.computerId) ?? row.computerId;
     if (row.session.status === "failed") extra.failed = true;
+    if (row.session.status === "done" && options.settled) extra.settled = true;
     if (ctx.offline.has(row.computerId)) extra.offline = true;
     if (isTop && extraSpaces) extra.extraSpaces = extraSpaces;
     if (isTop && item.linkTo) extra.linkTo = item.linkTo;
@@ -310,7 +313,8 @@ export function pushList(ctx: Ctx, b: Builder, items: readonly Item[], depth: nu
   const key = `older:${listKey}`;
   const expanded = expandedFor(ctx, key, true);
   if (!b.push({ type: "group", group: "older", key, depth, label: `Older · ${older.length}`, collapsible: true, expanded })) return false;
-  return !expanded || older.every((item) => pushItem(ctx, b, item, depth + 1, options));
+  const settledOptions = { ...options, settled: true as const };
+  return !expanded || older.every((item) => pushItem(ctx, b, item, depth + 1, settledOptions));
 }
 
 /** Then by: Folder: one sub-group per folder (first-seen order); items with no folder follow directly. */

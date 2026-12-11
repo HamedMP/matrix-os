@@ -1,9 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import { Inbox, Laptop, ListFilter, Pencil, Plus, Server, Terminal } from "lucide-react";
+import { Inbox, Laptop, ListFilter, Plus, Server, Terminal } from "lucide-react";
 import { Button } from "../../Button.js";
 import { IconButton } from "../primitives/IconButton.js";
 import { SidebarSearch } from "../primitives/SidebarSearch.js";
-import { STUDIO_RAIL_ICONS } from "../icon-map.js";
+import { STUDIO_KIND_ICONS, STUDIO_RAIL_ICONS } from "../icon-map.js";
 import type { SidebarRow, TreeComputer } from "../model/session-tree.js";
 import { computerMeta, countRunning } from "../model/session-tree.js";
 import { clampPaneSplit } from "../model/layout.js";
@@ -300,11 +300,10 @@ function StudioSidebarV1(props: StudioSidebarProps & { v1: StudioSidebarV1Props 
         </div>
         <PaneDivider container={container} split={preview ?? split} onPreview={setPreview} onCommit={onSplitChange} label="Resize scopes pane" />
         <div className="st-sidebar-bottom">
-          <SectionHeader label={`Agents${v1.selection.kind === "all" ? "" : ` · ${v1.model.label}`} · ${v1.model.count}`} actions={<>
-            {onNewChat ? <IconButton icon={Pencil} label="New chat" onClick={onNewChat} /> : null}
-          </>} />
+          <SectionHeader section="agents" label={`Agents${v1.selection.kind === "all" ? "" : ` · ${v1.model.label}`} · ${v1.model.count}`}
+            actions={onNewChat ? <IconButton className="st-agents-new-chat" icon={STUDIO_KIND_ICONS.chat} label="New chat" onClick={onNewChat} /> : undefined} />
           {notice}
-          <SidebarTree rows={v1.model.rows} {...tree} label="Sessions" statusDot inlineCreate={inlineSpec(computers, inlineCreate)}
+          <SidebarTree rows={v1.model.rows} {...tree} label="Sessions" agentsPane statusDot inlineCreate={inlineSpec(computers, inlineCreate)}
             onInlineCreateClose={(result) => {
               tree.onInlineCreateClose?.(result);
               const trigger = inlineTrigger.current;

@@ -13,6 +13,7 @@ import { statusLabel, type MachineConnection } from "../primitives/primitive-mod
 import { Menu, type MenuSection } from "./Menu.js";
 import { newMenuExtras } from "./NewMenu.js";
 import { SourcedTerminalChooserMenu, type ComputerTerminalChooser } from "./SourcedTerminalChooser.js";
+import { sidebarSessionDetail } from "./sidebar-session-detail.js";
 
 interface RowBase {
   selected?: boolean;
@@ -279,6 +280,8 @@ export interface SessionRowProps extends RowBase {
   dim?: boolean;
   compact?: boolean;
   statusDot?: boolean;
+  /** V1 Agents pane anatomy. Other tree rows keep their existing presentation. */
+  agentsPane?: boolean;
   /** Replaces the kind glyph (a pinned master chat shows the globe, Figma 5.1). */
   icon?: LucideIcon;
   /** Inline rename: the label becomes a field while editing. */
@@ -309,6 +312,7 @@ export interface SessionRowProps extends RowBase {
   linkTo?: string;
   /** Failed: sits in Needs you with a red mark. */
   failed?: boolean;
+  settled?: boolean;
   /** An open PR (Review): the status mark is the pull-request glyph. */
   review?: boolean;
   /** A collapsed row's roll-up ("1 needs you"), read in its accessible name only. */
@@ -380,12 +384,12 @@ const NEST_STEP = 14;
 const GUIDE_OFFSET = 6;
 
 /** Figma 95.1 tree lines: one vertical hairline per nesting level, under the parent's chevron. */
-function TreeGuides({ lines, indent }: { lines: readonly boolean[]; indent: number }) {
+function TreeGuides({ lines, indent, agentsPane }: { lines: readonly boolean[]; indent: number; agentsPane?: boolean }) {
   const levels = lines.length;
   return (
     <>
       {lines.map((on, index) => (on ? (
-        <span key={index} className="st-tree-line" aria-hidden style={{ left: 8 + indent - (levels - index) * NEST_STEP + GUIDE_OFFSET }} />
+        <span key={index} className="st-tree-line" aria-hidden style={{ left: indent - (levels - index) * NEST_STEP + (agentsPane ? 35 : 8 + GUIDE_OFFSET) }} />
       ) : null))}
     </>
   );
@@ -397,56 +401,55 @@ function TreeGuides({ lines, indent }: { lines: readonly boolean[]; indent: numb
  * left status dot and no age: `meta` ("Needs you", "Failed", "2m") stays in the accessible name only.
  */
 export function SessionRow({
-  title, kind, status, meta, indent = 14, dim, compact, statusDot = compact, icon, editing, onRenameCommit, onRenameCancel,
-  agent, process, agentSessionTitle, currentAction, git, sub, variant, agentLink, lines, onToggleChildren, onOpenTab, computerChip, extraSpaces, linkTo, failed, review, rollup, ...base
+  title, kind, status, meta, indent = 14, dim, compact, statusDot = compact, agentsPane, icon, editing, onRenameCommit, onRenameCancel,
+  agent, process, agentSessionTitle, currentAction, git, sub, variant, agentLink, lines, onToggleChildren, onOpenTab, computerChip, extraSpaces, linkTo, failed, settled, review, rollup, ...base
 }: SessionRowProps) {
   const logo = logoAgent(agent);
   const Icon = icon ?? (kind === "chat" ? STUDIO_KIND_ICONS.chat : compact ? STUDIO_KIND_ICONS.terminal
     : variant === "split" ? Columns2 : variant === "pane" ? Square : kind === "agent" ? STUDIO_KIND_ICONS.bot : STUDIO_KIND_ICONS.terminal);
   // 95.14: an agent's logo while it runs; a shell or other command keeps >_ and its name in grey.
   const grey = sub ?? (!logo || variant === "pane" ? process ?? undefined : agent ?? undefined);
-  const action = currentAction && (status === "working" || status === "needs-you") ? currentAction.text : undefined;
-  const topic = agentSessionTitle === title ? undefined : agentSessionTitle;
-  const checkout = git?.checkout;
-  const worktree = checkout && checkout.root !== checkout.repositoryRoot ? checkout.root.split("/").at(-1) : undefined;
-  const branch = git?.branch ?? (checkout ? "Detached HEAD" : undefined);
-  const detail = [topic, action, worktree === branch ? undefined : worktree, branch].filter(Boolean).join(" · ");
+  const { action, detail } = sidebarSessionDetail({ title, status, agentSessionTitle, currentAction, git });
   const plus = extraSpaces && extraSpaces > 0 ? `+${extraSpaces}` : undefined;
-  const statusText = statusDot ? statusLabel(failed ? "failed" : status) : undefined;
+  const displayedStatus = failed ? "failed" : status;
+  const showStatus = !agentsPane || displayedStatus === "needs-you" || displayedStatus === "working" || displayedStatus === "failed" || (displayedStatus === "done" && !settled);
+  const statusText = statusDot ? statusLabel(displayedStatus) : undefined;
   const accessibleMeta = compact && !failed ? undefined : meta;
   const label = [
-    title, detail, compact ? process : grey, linkTo ? `part of ${linkTo}` : undefined, agentLink ? `linked to ${agentLink.name}` : undefined,
+    title, detail, agentsPane ? agent ?? process : compact ? process : grey, agentsPane && sub ? sub : undefined,
+    linkTo ? `part of ${linkTo}` : undefined, agentLink ? `linked to ${agentLink.name}` : undefined,
     plus ? `in ${extraSpaces} more ${extraSpaces === 1 ? "space" : "spaces"}` : undefined, computerChip ? `on ${computerChip}` : undefined,
     !statusDot && !compact && failed ? "failed" : undefined, review ? "in review" : undefined,
     statusText, accessibleMeta !== statusText ? accessibleMeta : undefined, rollupName(base.expanded, rollup),
   ].filter(Boolean).join(", ");
   const hasChildren = base.expanded !== undefined;
+  const tooltip = agentsPane ? [agent, base.tooltip].filter(Boolean).join(" · ") || undefined : base.tooltip;
+  const chevron = hasChildren ? (
+    <ChevronDown className="st-row-chevron" data-expanded={base.expanded ? "true" : "false"} aria-hidden
+      onClick={onToggleChildren ? (event: MouseEvent<SVGSVGElement>) => { event.stopPropagation(); onToggleChildren(); } : undefined} />
+  ) : null;
   return (
-    <div {...rowProps(base, label)} className={detail ? "st-row ph-no-capture" : "st-row"} data-dim={dim ? "true" : undefined} data-variant={variant} data-failed={failed ? "true" : undefined} style={{ ...base.style, paddingLeft: 8 + indent }}>
-      {lines && lines.length > 0 ? <TreeGuides lines={lines} indent={indent} /> : null}
-      {hasChildren ? (
-        <ChevronDown
-          className="st-row-chevron"
-          data-expanded={base.expanded ? "true" : "false"}
-          aria-hidden
-          onClick={onToggleChildren ? (event: MouseEvent<SVGSVGElement>) => { event.stopPropagation(); onToggleChildren(); } : undefined}
-        />
-      ) : null}
+    <div {...rowProps(base, label)} title={tooltip} className={detail || agentsPane ? "st-row ph-no-capture" : "st-row"}
+      data-agents-row={agentsPane ? "" : undefined} data-dim={dim ? "true" : undefined} data-variant={variant}
+      data-failed={failed ? "true" : undefined} style={{ ...base.style, paddingLeft: 8 + indent }}>
+      {lines && lines.length > 0 ? <TreeGuides lines={lines} indent={indent} agentsPane={agentsPane} /> : null}
+      {agentsPane ? <span className="st-agents-chevron" aria-hidden>{chevron}</span> : chevron}
       {kind !== "chat" && !icon && (compact || logo || !variant) ? <HerdrAgentMark agent={agent} size={14} decorative={!agent} />
         : <Icon aria-hidden strokeWidth={1.75} />}
       {editing && onRenameCommit && onRenameCancel
         ? <RenameField title={title} onCommit={onRenameCommit} onCancel={onRenameCancel} />
         : detail ? <span className="st-row-label st-row-label-with-detail">
           <span className="st-row-title">{title}</span>
-          <span className="st-row-detail" data-action={action ? currentAction?.state : undefined}>{detail}</span>
-        </span> : <span className="st-row-label">{title}{grey && !compact ? <span className="st-row-sub">{` ${grey}`}</span> : null}{linkTo && !compact ? <span className="st-row-sub">{` ↳ ${linkTo}`}</span> : null}</span>}
+          <span className="st-row-detail" data-action={action?.state}>{detail}</span>
+        </span> : <span className="st-row-label">{title}{grey && !compact && !agentsPane ? <span className="st-row-sub">{` ${grey}`}</span> : null}{linkTo && !compact && !agentsPane ? <span className="st-row-sub">{` ↳ ${linkTo}`}</span> : null}</span>}
       {plus && !editing ? <span className="st-row-plus" aria-hidden>{plus}</span> : null}
       {computerChip && !editing ? <span className="st-row-chip" aria-hidden>{computerChip}</span> : null}
       {agentLink && !editing && !compact ? <span className="st-row-link" title={`Agent ${agentLink.name}`} aria-hidden>{logoAgent(agentLink.agent) ? <PaneAgentMark agent={logoAgent(agentLink.agent)} size={12} /> : <STUDIO_KIND_ICONS.bot strokeWidth={1.75} />}</span> : null}
       {onOpenTab && !editing ? <OpenScopeButton label={`${title} in a tab`} onOpen={onOpenTab} /> : null}
       {editing ? null : (
-        <span className="st-row-status" aria-hidden>
-          {review && !failed && !statusDot ? <GitPullRequest className="st-shelf-review" strokeWidth={1.75} /> : <Status status={failed ? "failed" : status} dot={statusDot} />}
+        <span className="st-row-status" aria-hidden={!agentsPane || !showStatus || undefined}>
+          {review && !failed && !statusDot ? <GitPullRequest className="st-shelf-review" strokeWidth={1.75} /> : showStatus ? <Status status={displayedStatus}
+            dot={statusDot} ring={agentsPane && displayedStatus === "needs-you"} label={agentsPane && kind === "chat" && displayedStatus === "done" ? "Unread reply" : undefined} /> : null}
         </span>
       )}
       {base.hoverAction}

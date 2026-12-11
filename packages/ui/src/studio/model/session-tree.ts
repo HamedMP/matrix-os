@@ -91,6 +91,8 @@ export interface SidebarSpanDecoration {
   offline?: true;
   /** An open PR (the Review shelf): the row's status mark is the pull-request glyph (Figma 97.2). */
   review?: true;
+  /** Older completion is settled and does not show the unread dot. */
+  settled?: true;
 }
 
 /**

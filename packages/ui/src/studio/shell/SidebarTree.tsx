@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactElement, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactElement, type ReactNode } from "react";
 import { Globe } from "lucide-react";
 
 type RowElement = ReactElement<{ onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void }>;
@@ -13,10 +13,12 @@ import { INLINE_CREATE_ROWS, SidebarInlineCreate } from "./SidebarInlineCreate.j
 import type { InlineCreateModeId, InlineCreateModes, InlineCreatePlace, InlineCreateResult } from "./inline-create.js";
 import { sidebarFolderLabel } from "../model/sidebar-items.js";
 import type { SidebarSpaceActions, SidebarSpaceDrag } from "./sidebar-space-actions.js";
+import { sidebarSessionDetail } from "./sidebar-session-detail.js";
 
 /** Row pitch: Figma sidebar rows are 28 px tall with a 1 px gap (`3088:43881`: rows at y 29, 58, 87…). */
 export const SIDEBAR_ROW_HEIGHT = 29;
 const COMPACT_ROW_HEIGHT = 24;
+const AGENT_ROW_HEIGHT = 28;
 const SPACE_DRAG_TYPE = "application/x-matrix-studio-space-item";
 
 /** Trees listening for the row menu's Rename (a module emitter, not a window event). */
@@ -63,6 +65,7 @@ export interface SidebarTreeProps {
   rows: readonly SidebarRow[];
   compact?: boolean;
   statusDot?: boolean;
+  agentsPane?: boolean;
   selectedKey?: string | null;
   label?: string;
   onOpen: (row: SidebarRow) => void;
@@ -220,6 +223,11 @@ function parentIndex(rows: readonly TreeRow[], index: number): number {
   return -1;
 }
 
+function agentRowHeight(row: TreeRow): number {
+  const session = row.type === "session" ? row.session : row.type === "chat" ? row.chat : undefined;
+  return session && sidebarSessionDetail(session).detail ? 40 : AGENT_ROW_HEIGHT;
+}
+
 /**
  * The bottom sidebar pane: computers → projects → workspaces → sessions, then Pinned and Chats.
  * Virtualized (≤ 60 rows in the DOM for 10,000), roving tabindex, ↑↓ move, ← collapses or goes to the
@@ -235,9 +243,9 @@ function nearestFocusable(rows: readonly TreeRow[], from: number, direction: 1 |
   return -1;
 }
 
-export function SidebarTree({ rows: sourceRows, compact, statusDot, selectedKey, label = "Computers and chats", onOpen, onOpenTerminalInTab, onToggle, onHover, onNewInComputer, newMenuFor, terminalChooserFor, onRenameSession, onRenameComputer, computerNameChips, wrapRow, spaceActions, sectionActions, initialHeight, onOpenScope, canOpenScope, onShowAllChats, inlineCreate, onInlineCreateClose, archivedCount, onOpenArchive }: SidebarTreeProps) {
+export function SidebarTree({ rows: sourceRows, compact, statusDot, agentsPane, selectedKey, label = "Computers and chats", onOpen, onOpenTerminalInTab, onToggle, onHover, onNewInComputer, newMenuFor, terminalChooserFor, onRenameSession, onRenameComputer, computerNameChips, wrapRow, spaceActions, sectionActions, initialHeight, onOpenScope, canOpenScope, onShowAllChats, inlineCreate, onInlineCreateClose, archivedCount, onOpenArchive }: SidebarTreeProps) {
   const spaceDrag = useRef<SidebarSpaceDrag | null>(null);
-  const rowHeight = compact ? COMPACT_ROW_HEIGHT : SIDEBAR_ROW_HEIGHT;
+  const rowHeight = agentsPane ? AGENT_ROW_HEIGHT : compact ? COMPACT_ROW_HEIGHT : SIDEBAR_ROW_HEIGHT;
   // The row whose "+" was pressed last: the inline create row opens under it and focus returns to its "+".
   const plusKey = useRef<string | null>(null);
   const [editingKey, setEditingKey] = useState<string | null>(null);
@@ -250,6 +258,7 @@ export function SidebarTree({ rows: sourceRows, compact, statusDot, selectedKey,
   const withChips = renameChips.length > 0 && editingKey ? withRenameChipsRow(withInline, editingKey) : withInline;
   // Only when the host can open the archive: a row with nothing behind it would be a dead tree item (ui-review).
   const rows: readonly TreeRow[] = archivedCount && archivedCount > 0 && onOpenArchive ? [...withChips, { type: "archive", key: "archive", depth: 0, count: archivedCount }] : withChips;
+  const rowHeights = useMemo(() => agentsPane ? rows.map(agentRowHeight) : undefined, [agentsPane, rows]);
   const levels = treeLevels(rows);
   const closeInline = (result?: Extract<InlineCreateResult, { ok: true }>, lightDismiss = false) => {
     const fromPlus = anchorKey !== null && plusKey.current === anchorKey;
@@ -276,7 +285,11 @@ export function SidebarTree({ rows: sourceRows, compact, statusDot, selectedKey,
     else if (explicitTab && row.type === "session" && !row.inert && onOpenTerminalInTab) onOpenTerminalInTab(row);
     else if (!(row.type === "session" && row.inert)) onOpen(row);
   };
-  const [focusIndex, setFocusIndex] = useState(0);
+  const [focusPosition, setFocusPosition] = useState<{ index: number; key: string } | null>(null);
+  const setFocusIndex = (index: number) => {
+    const key = rows[index]?.key;
+    if (key) setFocusPosition((previous) => previous?.key === key && previous.index === index ? previous : { index, key });
+  };
   // The row menu's Rename asks by terminal id; only this tree's row for it starts editing.
   useEffect(() => {
     if (!onRenameSession) return;
@@ -294,7 +307,8 @@ export function SidebarTree({ rows: sourceRows, compact, statusDot, selectedKey,
       if (target) setEditingKey(target.key);
     });
   }, [rows, onRenameComputer]);
-  const clampedIndex = Math.min(focusIndex, Math.max(0, rows.length - 1));
+  const keyedIndex = focusPosition ? rows.findIndex(({ key }) => key === focusPosition.key) : -1;
+  const clampedIndex = keyedIndex >= 0 ? keyedIndex : Math.min(focusPosition?.index ?? 0, Math.max(0, rows.length - 1));
   // Headings and the cap message are never focus targets (they have no row id or action).
   const focus = isFocusable(rows[clampedIndex]) ? clampedIndex : Math.max(nearestFocusable(rows, clampedIndex, 1), nearestFocusable(rows, clampedIndex, -1));
 
@@ -345,6 +359,11 @@ export function SidebarTree({ rows: sourceRows, compact, statusDot, selectedKey,
       }
       default:
     }
+  };
+
+  const onFocusCapture = (event: FocusEvent<HTMLDivElement>) => {
+    const target = event.target.closest<HTMLElement>('[role="treeitem"]');
+    if (target && event.currentTarget.contains(target)) setFocusIndex(rows.findIndex(({ key }) => target.id === `st-row-${key}`));
   };
 
   const renderRow = (index: number, style: CSSProperties) => {
@@ -424,8 +443,8 @@ export function SidebarTree({ rows: sourceRows, compact, statusDot, selectedKey,
         const sessionRow = row;
         const renamable = Boolean(onRenameSession) && !row.inert;
         const editing = editingKey === row.key && renamable;
-        element = <SessionRow {...common} level={level} title={row.session.title} kind={row.session.kind} status={row.session.status} meta={row.session.meta} compact={compact} statusDot={statusDot} indent={(row.depth - 1) * 14} dim={row.session.status === "offline" || row.offline === true}
-          computerChip={row.computerChip} extraSpaces={row.extraSpaces} linkTo={row.linkTo?.label} failed={row.failed === true} review={row.review === true} rollup={row.rollup}
+        element = <SessionRow {...common} level={level} title={row.session.title} kind={row.session.kind} status={row.session.status} meta={row.session.meta} compact={compact} statusDot={statusDot} agentsPane={agentsPane} indent={(agentsPane ? row.depth : row.depth - 1) * 14} dim={row.session.status === "offline" || row.offline === true}
+          computerChip={row.computerChip} extraSpaces={row.extraSpaces} linkTo={row.linkTo?.label} failed={row.failed === true} settled={row.settled} review={row.review === true} rollup={row.rollup}
           // The terminal's ID, quietly: hover shows it; the row menu copies it.
           tooltip={row.inert ? undefined : `ID ${row.session.id.split(":").pop() ?? row.session.id}`}
           expanded={row.expanded}
@@ -446,7 +465,7 @@ export function SidebarTree({ rows: sourceRows, compact, statusDot, selectedKey,
       }
       case "chat":
         // Figma 3b.2: a chat row reads like a session row (status, chat glyph, title, meta in the status tint).
-        element = <SessionRow {...common} level={level} title={row.chat.title} kind="chat" status={row.chat.status} meta={row.chat.meta} currentAction={row.chat.currentAction} git={row.chat.git} compact={compact} statusDot={statusDot} indent={(row.depth - 1) * 14} icon={row.pinned ? Globe : undefined} computerChip={row.computerChip} failed={row.failed === true} review={row.review === true} />;
+        element = <SessionRow {...common} level={level} title={row.chat.title} kind="chat" status={row.chat.status} meta={row.chat.meta} currentAction={row.chat.currentAction} git={row.chat.git} compact={compact} statusDot={statusDot} agentsPane={agentsPane} indent={(agentsPane ? row.depth : row.depth - 1) * 14} icon={row.pinned ? Globe : undefined} computerChip={row.computerChip} failed={row.failed === true} settled={row.settled} review={row.review === true} />;
         break;
       case "group": {
         // Slice 3 (Figma 97.2): a shelf is a quiet label one level under its group, never a tree item.
@@ -500,9 +519,11 @@ export function SidebarTree({ rows: sourceRows, compact, statusDot, selectedKey,
     <VirtualList
       count={rows.length}
       rowHeight={rowHeight}
+      rowHeights={rowHeights}
       renderRow={renderRow}
       label={label}
       onKeyDown={onKeyDown}
+      onFocusCapture={agentsPane ? onFocusCapture : undefined}
       scrollToIndex={focus}
       focusIndex={focus}
       initialHeight={initialHeight}
