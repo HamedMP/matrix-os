@@ -420,6 +420,7 @@ export function SidebarTree({ rows: sourceRows, compact, selectedKey, label = "C
           onOpenTab={!row.inert && onOpenTerminalInTab ? () => onOpenTerminalInTab(row) : undefined}
           onToggleChildren={row.expanded !== undefined ? () => onToggle(row.key) : undefined}
           agent={row.session.agent} process={row.session.process} sub={sessionSub(row)} lines={row.lines}
+          agentSessionTitle={row.session.agentSessionTitle} currentAction={row.session.currentAction}
           variant={row.node ? "agent" : row.split ? "split" : row.pane ? "pane" : undefined}
           agentLink={row.pane?.agentLink ? { name: row.pane.agentLink.name, agent: row.pane.agentLink.agent } : undefined}
           editing={editing}
@@ -433,7 +434,7 @@ export function SidebarTree({ rows: sourceRows, compact, selectedKey, label = "C
       }
       case "chat":
         // Figma 3b.2: a chat row reads like a session row (status, chat glyph, title, meta in the status tint).
-        element = <SessionRow {...common} level={level} title={row.chat.title} kind="chat" status={row.chat.status} meta={row.chat.meta} compact={compact} indent={(row.depth - 1) * 14} icon={row.pinned ? Globe : undefined} computerChip={row.computerChip} failed={row.failed === true} review={row.review === true} />;
+        element = <SessionRow {...common} level={level} title={row.chat.title} kind="chat" status={row.chat.status} meta={row.chat.meta} currentAction={row.chat.currentAction} compact={compact} indent={(row.depth - 1) * 14} icon={row.pinned ? Globe : undefined} computerChip={row.computerChip} failed={row.failed === true} review={row.review === true} />;
         break;
       case "group": {
         // Slice 3 (Figma 97.2): a shelf is a quiet label one level under its group, never a tree item.

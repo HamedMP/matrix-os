@@ -93,7 +93,7 @@ export interface SidebarWorkspaceTab {
 }
 
 /** The terminal fields the forest reads (SidebarTerminalSource satisfies it). */
-export interface ForestTerminal {
+export interface ForestTerminal extends Pick<TreeSession, "currentAction"> {
   id: string;
   title: string;
   status: StudioStatusKind;
@@ -392,6 +392,8 @@ export function forestRow(item: ForestItem, depth: number, extra: { expanded?: b
     id: from.id, title: from.title, kind, status: from.status,
     ...(from.incarnation ? { incarnation: from.incarnation } : {}), ...(from.meta ? { meta: from.meta } : {}), ...(from.ref ? { ref: from.ref } : {}),
     ...(from.agent ? { agent: from.agent } : {}), ...(from.process ? { process: from.process } : {}),
+    ...(from.agentSessionTitle ? { agentSessionTitle: from.agentSessionTitle } : {}),
+    ...(from.currentAction ? { currentAction: from.currentAction } : {}),
   });
   switch (item.kind) {
     case "agent": {

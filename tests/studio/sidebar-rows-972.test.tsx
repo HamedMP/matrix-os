@@ -37,9 +37,9 @@ const MAIN: SidebarComputerSource = {
 const CHATS: SidebarChatSource[] = [{ id: "c1", title: "Plan launch week", status: "working", meta: "19h", projectId: "factory", computerId: "computer:main" }];
 const TREE: TreeComputer[] = [{ id: MAIN.id, label: MAIN.label, kind: MAIN.kind, connection: MAIN.connection, projects: [] }];
 
-function renderSidebar(options: { config?: Partial<SidebarConfig>; collapsed?: Record<string, boolean>; archivedCount?: number; onOpenArchive?: () => void } = {}) {
+function renderSidebar(options: { config?: Partial<SidebarConfig>; collapsed?: Record<string, boolean>; archivedCount?: number; onOpenArchive?: () => void; computer?: SidebarComputerSource; chats?: readonly SidebarChatSource[] } = {}) {
   const config = { ...DEFAULT_SIDEBAR_CONFIG, groupBy: "space" as const, thenBy: "status" as const, ...options.config };
-  const model = buildSidebarModel(config, { computers: [MAIN], chats: CHATS, now: NOW }, { collapsed: options.collapsed ?? {} });
+  const model = buildSidebarModel(config, { computers: [options.computer ?? MAIN], chats: options.chats ?? CHATS, now: NOW }, { collapsed: options.collapsed ?? {} });
   const onToggle = vi.fn();
   const onOpen = vi.fn();
   render(
@@ -91,6 +91,24 @@ describe("shelf subheaders (Then by: Status)", () => {
 });
 
 describe("item rows (Figma 97.2)", () => {
+  it("renders a live Chat or terminal action beneath its title without substituting age or topic", () => {
+    const computer = { ...MAIN, terminals: MAIN.terminals.map(terminal => terminal.id === "w:working" ? {
+      ...terminal, title: "Build pipeline", agentSessionTitle: "Stabilize tests",
+      currentAction: { text: "Running tests", state: "working" as const },
+    } : terminal) };
+    renderSidebar({ computer, chats: [{ ...CHATS[0]!, status: "needs-you", currentAction: { text: "Wants to edit 1 file", state: "blocked" } }] });
+    const terminal = row(/^Build pipeline/);
+    const chat = row(/^Plan launch week/);
+    expect(within(terminal).getByText("Build pipeline")).toBeVisible();
+    expect(terminal.querySelector(".st-row-detail")).toHaveTextContent("Stabilize tests · Running tests");
+    expect(chat.querySelector(".st-row-detail")).toHaveTextContent("Wants to edit 1 file");
+    expect(chat).toHaveAccessibleName(/Plan launch week.*Wants to edit 1 file/);
+    expect(chat.querySelector(".st-row-detail")?.closest(".ph-no-capture")).toBe(chat);
+    expect(terminal).not.toHaveTextContent("5m");
+    expect(chat).not.toHaveTextContent("19h");
+    expect(row(/^idle/).querySelector(".st-row-detail")).toBeNull();
+  });
+
   it("lead with the kind or agent icon, show no age or status words, and end with the status mark", () => {
     renderSidebar();
     for (const name of [/^needs/, /^failed/, /^review/, /^working/, /^idle/, /^done/, /^Plan launch week/]) {

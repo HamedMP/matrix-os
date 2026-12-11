@@ -177,6 +177,9 @@
 .st-row:focus-visible { box-shadow: inset 0 0 0 1px var(--studio-focus-color, var(--studio-ring)); }
 .st-row[data-dim="true"] { opacity: 0.6; }
 .st-row-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-row-label-with-detail { display: flex; flex-direction: column; min-width: 0; line-height: 13px; }
+.st-row-title, .st-row-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-row-detail { color: var(--studio-text-muted); font: var(--studio-text-caption); line-height: 11px; }
 .st-row-label[data-weight="medium"] { font: var(--studio-text-body-medium); }
 .st-row-meta { flex: none; font: var(--studio-text-caption); color: var(--studio-text-faint); white-space: nowrap; }
 .st-row-meta[data-tone="needs-you"] { color: var(--studio-tint-text-needs-you); }

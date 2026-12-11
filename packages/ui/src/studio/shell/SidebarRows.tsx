@@ -7,7 +7,7 @@ import { STUDIO_COMPUTER_ICONS, STUDIO_KIND_ICONS, type StudioComputerIconKind, 
 import { Status } from "../primitives/Status.js";
 import { ComputerMark } from "../primitives/ComputerMark.js";
 import type { ComputerColor, ComputerIdentity } from "../computers/computer-identity.js";
-import type { SidebarGroupKind } from "../model/session-tree.js";
+import type { SidebarCurrentAction, SidebarGroupKind } from "../model/session-tree.js";
 import type { SidebarStatusShelf } from "../model/sidebar-shelves.js";
 import { statusLabel, type MachineConnection } from "../primitives/primitive-model.js";
 import { Menu, type MenuSection } from "./Menu.js";
@@ -288,6 +288,8 @@ export interface SessionRowProps extends RowBase {
   /** Live process (Figma 95.14): the agent running in it shows its logo; otherwise the program name is grey. */
   agent?: string | null;
   process?: string | null;
+  agentSessionTitle?: string | null;
+  currentAction?: SidebarCurrentAction | null;
   /** Grey text after the title ("· matrix-os", "subagent", "· 3 panes"); wins over the process name. */
   sub?: string;
   /** Split terminal (columns icon) or one of its panes (square icon). */
@@ -394,23 +396,26 @@ function TreeGuides({ lines, indent }: { lines: readonly boolean[]; indent: numb
  */
 export function SessionRow({
   title, kind, status, meta, indent = 14, dim, compact, icon, editing, onRenameCommit, onRenameCancel,
-  agent, process, sub, variant, agentLink, lines, onToggleChildren, onOpenTab, computerChip, extraSpaces, linkTo, failed, review, rollup, ...base
+  agent, process, agentSessionTitle, currentAction, sub, variant, agentLink, lines, onToggleChildren, onOpenTab, computerChip, extraSpaces, linkTo, failed, review, rollup, ...base
 }: SessionRowProps) {
   const logo = logoAgent(agent);
   const Icon = icon ?? (kind === "chat" ? STUDIO_KIND_ICONS.chat : compact ? STUDIO_KIND_ICONS.terminal
     : variant === "split" ? Columns2 : variant === "pane" ? Square : kind === "agent" ? STUDIO_KIND_ICONS.bot : STUDIO_KIND_ICONS.terminal);
   // 95.14: an agent's logo while it runs; a shell or other command keeps >_ and its name in grey.
   const grey = sub ?? (!logo || variant === "pane" ? process ?? undefined : agent ?? undefined);
+  const action = currentAction && (status === "working" || status === "needs-you") ? currentAction.text : undefined;
+  const topic = agentSessionTitle === title ? undefined : agentSessionTitle;
+  const detail = [topic, action].filter(Boolean).join(" · ");
   const plus = extraSpaces && extraSpaces > 0 ? `+${extraSpaces}` : undefined;
   const label = [
-    title, compact ? process : grey, linkTo ? `part of ${linkTo}` : undefined, agentLink ? `linked to ${agentLink.name}` : undefined,
+    title, detail, compact ? process : grey, linkTo ? `part of ${linkTo}` : undefined, agentLink ? `linked to ${agentLink.name}` : undefined,
     plus ? `in ${extraSpaces} more ${extraSpaces === 1 ? "space" : "spaces"}` : undefined, computerChip ? `on ${computerChip}` : undefined,
     !compact && failed ? "failed" : undefined, review ? "in review" : undefined,
     compact && !(failed && meta) ? statusLabel(status) : meta, rollupName(base.expanded, rollup),
   ].filter(Boolean).join(", ");
   const hasChildren = base.expanded !== undefined;
   return (
-    <div {...rowProps(base, label)} data-dim={dim ? "true" : undefined} data-variant={variant} data-failed={failed ? "true" : undefined} style={{ ...base.style, paddingLeft: 8 + indent }}>
+    <div {...rowProps(base, label)} className={detail ? "st-row ph-no-capture" : "st-row"} data-dim={dim ? "true" : undefined} data-variant={variant} data-failed={failed ? "true" : undefined} style={{ ...base.style, paddingLeft: 8 + indent }}>
       {lines && lines.length > 0 ? <TreeGuides lines={lines} indent={indent} /> : null}
       {hasChildren ? (
         <ChevronDown
@@ -424,7 +429,10 @@ export function SessionRow({
         : <Icon aria-hidden strokeWidth={1.75} />}
       {editing && onRenameCommit && onRenameCancel
         ? <RenameField title={title} onCommit={onRenameCommit} onCancel={onRenameCancel} />
-        : <span className="st-row-label">{title}{grey && !compact ? <span className="st-row-sub">{` ${grey}`}</span> : null}{linkTo && !compact ? <span className="st-row-sub">{` ↳ ${linkTo}`}</span> : null}</span>}
+        : detail ? <span className="st-row-label st-row-label-with-detail">
+          <span className="st-row-title">{title}</span>
+          <span className="st-row-detail" data-action={action ? currentAction?.state : undefined}>{detail}</span>
+        </span> : <span className="st-row-label">{title}{grey && !compact ? <span className="st-row-sub">{` ${grey}`}</span> : null}{linkTo && !compact ? <span className="st-row-sub">{` ↳ ${linkTo}`}</span> : null}</span>}
       {plus && !editing ? <span className="st-row-plus" aria-hidden>{plus}</span> : null}
       {computerChip && !editing ? <span className="st-row-chip" aria-hidden>{computerChip}</span> : null}
       {agentLink && !editing && !compact ? <span className="st-row-link" title={`Agent ${agentLink.name}`} aria-hidden>{logoAgent(agentLink.agent) ? <PaneAgentMark agent={logoAgent(agentLink.agent)} size={12} /> : <STUDIO_KIND_ICONS.bot strokeWidth={1.75} />}</span> : null}

@@ -7,6 +7,11 @@ import type { SidebarStatusShelf } from "./sidebar-shelves.js";
 /** The sidebar model caps here and shows "Showing 10,000 · refine search" (spec 2781 §9). */
 export const SIDEBAR_ROW_CAP = 10_000;
 
+export interface SidebarCurrentAction {
+  text: string;
+  state: "working" | "blocked";
+}
+
 export interface TreeSession {
   incarnation?: string;
   id: string;
@@ -19,6 +24,8 @@ export interface TreeSession {
   /** Live process (Figma 95.14): the agent running in it (its logo shows) and the foreground program ("zsh", "bun"). */
   agent?: string | null;
   process?: string | null;
+  agentSessionTitle?: string | null;
+  currentAction?: SidebarCurrentAction | null;
 }
 
 export interface TreeWorkspace { id: string; name: string; sessions: readonly TreeSession[] }
@@ -49,7 +56,7 @@ export interface TreeComputer {
   projects: readonly TreeProject[];
 }
 
-export interface TreeChat { id: string; title: string; status: StudioStatusKind; meta?: string; ref?: StudioTabRef }
+export interface TreeChat { id: string; title: string; status: StudioStatusKind; meta?: string; ref?: StudioTabRef; currentAction?: SidebarCurrentAction | null }
 
 /** Where a space comes from (sidebar option A): a user space, an adopted Herdr space or a repo-bound project. */
 export type SidebarSpaceKind = "user" | "herdr" | "project";
