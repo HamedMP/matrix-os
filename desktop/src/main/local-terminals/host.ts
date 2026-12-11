@@ -99,6 +99,8 @@ export interface LocalTerminalHostOptions {
   uid: number;
   startCore(binaryPath: string, env: Record<string, string>, timeoutMs: number): Promise<void>;
   openSocket(path: string): HcSocket;
+  /** Main-owned installation identity for saved machine checkout authority. */
+  profileId?(): Promise<string>;
   /** Shared with the window's other hosts, so the attachment budget holds across them. */
   slots?: AttachmentSlots;
   now?: () => number;
@@ -288,7 +290,8 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
     machineQueue.set(name, queued);
     return next;
   };
-  const withSavedSshRead = createSavedSshRead({ ensure, isCurrent: (core) => connection === core, serialize: forMachine });
+  const withSavedSshRead = createSavedSshRead({ ensure, isCurrent: (core) => connection === core, serialize: forMachine,
+    profileId: options.profileId });
   async function addMachineNow(input: { target: string; name?: string; ssh?: SshOptions }): Promise<AddMachineResult> {
     const via = sshVia(input.target, input.ssh, input.ssh?.tailscaleSsh ? findTailscale() : null);
     const result = await addMachine(await ensure(), { target: input.target, ...(input.name ? { name: input.name } : {}), ...(via ? { via } : {}) });

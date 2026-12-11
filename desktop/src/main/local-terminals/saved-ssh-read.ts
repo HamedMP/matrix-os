@@ -6,6 +6,7 @@ import { HcCallError, type HcConnection } from "./hc-client";
 const READ_TIMEOUT_MS = 10_000;
 const COMMAND_TIMEOUT_SECONDS = 4;
 
+const InstallationProfileId = z.uuid();
 const LocalCore = z.object({ core: z.object({ id: MachineCoreIdSchema, name: z.string().max(255) }) });
 const Route = z.object({
   name: LocalMachineNameSchema,
@@ -28,7 +29,10 @@ export class SavedSshReadError extends Error {
 }
 
 export interface SavedSshReadSession {
-  bindingId: string;
+  /** Stable checkout authority for this installation and exact saved enrollment. */
+  readonly authorityId: string;
+  /** The current connection and enrollment for in-flight work and paging. */
+  readonly bindingId: string;
   /** One command from the trusted main-process directory reader, with optional base64 stdin. */
   run(argv: readonly string[], input?: string): Promise<unknown>;
 }
@@ -44,6 +48,7 @@ export function createSavedSshRead(options: {
   ensure(): Promise<HcConnection>;
   isCurrent(core: HcConnection): boolean;
   serialize<T>(name: string, work: () => Promise<T>): Promise<T>;
+  profileId?(): Promise<string>;
 }) {
   const connectionIds = new WeakMap<HcConnection, string>();
   let activeReads = 0;
@@ -82,6 +87,9 @@ export function createSavedSshRead(options: {
       const { core: localCore } = parseReply(LocalCore, await call("server.status"));
 
       async function readBinding(expected?: string) {
+        assertCurrent();
+        // Standalone hosts use their private core ID as the installation scope.
+        const profileId = options.profileId ? parseReply(InstallationProfileId, await options.profileId()) : localCore.id;
         const { machines } = parseReply(MachineList, await call("machine.list"));
         const candidates = machines.filter((machine) => machine.name === alias.data);
         if (candidates.length !== 1) throw new SavedSshReadError("target_changed");
@@ -90,24 +98,27 @@ export function createSavedSshRead(options: {
           || machines.some((machine) => machine !== candidates[0] && (machine.name === route.id || machine.id === route.id))) {
           throw new SavedSshReadError("target_changed");
         }
+        const authorityId = createHash("sha256")
+          .update(JSON.stringify(["saved-ssh-authority-v1", profileId, computerId, route.id, route.target, route.via, route.session]))
+          .digest("base64url");
         const bindingId = createHash("sha256")
-          .update(JSON.stringify([connectionId, computerId, route.id, route.target, route.via, route.session]))
+          .update(JSON.stringify([connectionId, authorityId]))
           .digest("base64url");
         if (expected !== undefined && bindingId !== expected) throw new SavedSshReadError("target_changed");
         if (route.temporary) throw new SavedSshReadError("unavailable");
         if (route.state === "needs_login") throw new SavedSshReadError("ssh_auth_required");
         if (route.state === "unreachable") throw new SavedSshReadError("offline");
         if (route.state !== "connected") throw new SavedSshReadError("unavailable");
-        return { bindingId, coreId: route.id };
+        return { authorityId, bindingId, coreId: route.id };
       }
 
       // Capture the selected route before waiting behind remove/add for this alias.
-      const { bindingId, coreId } = await readBinding();
+      const { authorityId, bindingId, coreId } = await readBinding();
       return options.serialize(alias.data, async () => {
         await readBinding(bindingId);
         let canRun = true;
         try {
-          const result = await read({ bindingId, async run(argv, input) {
+          const result = await read({ authorityId, bindingId, async run(argv, input) {
             if (!canRun) throw new SavedSshReadError("unavailable");
             canRun = false;
             await readBinding(bindingId);
