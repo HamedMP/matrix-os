@@ -27,6 +27,7 @@ export function registerFilesNewFolderAction(options: {
 } = {}): () => void {
   const openFiles = options.openFiles ?? openFilesBuiltin;
   const run = () => {
+    if (studioHost.host.openInlineFolder?.()) return;
     const { computerId, project } = getActiveContext();
     if (!computerId) {
       console.warn("[files] New folder: no active computer");
