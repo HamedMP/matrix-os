@@ -60,6 +60,26 @@ describe("Workspace sidebar", () => {
     expect(items.every((row) => !row.computerChip && row.session.title !== "user@host:~")).toBe(true);
   });
 
+  it("keeps a native child in its own group when the split parent is only a saved placeholder", () => {
+    const child = terminal("t3", { workspaceTab: { workspaceId: "child-space", workspaceName: "Child workspace", tabId: "child" }, parentTerminalId: "t2" });
+    const origin = terminal("t1", { workspaceTab });
+    const split = { id: "split", originTerminalId: "t1", panes: [{ paneId: "left", terminalId: "t1" }, { paneId: "right", terminalId: "t2" }] };
+    const { rows } = buildSidebarModel(config, { now, computers: [computer("local", "This computer", [origin, child], [split])] });
+    const header = rows.find((row) => row.type === "group" && row.label === "Child workspace");
+    expect(header).toBeDefined();
+    expect(sessions(rows).find((row) => row.session.id === "t3")?.depth).toBe(header!.depth + 1);
+  });
+
+  it("keeps the existing Project grouping when a native parent belongs to a split", () => {
+    const child = terminal("t3", { currentFolder: "~/child", parentTerminalId: "t2" });
+    const terminals = [terminal("t1", { currentFolder: "~/split" }), terminal("t2"), child];
+    const split = { id: "split", originTerminalId: "t1", panes: [{ paneId: "left", terminalId: "t1" }, { paneId: "right", terminalId: "t2" }] };
+    const { rows } = buildSidebarModel({ ...config, groupBy: "project" }, { now, computers: [computer("local", "This computer", terminals, [split])] });
+    const header = rows.find((row) => row.type === "group" && row.label === "~/child");
+    expect(header).toBeDefined();
+    expect(sessions(rows).find((row) => row.session.id === "t3")?.depth).toBe(header!.depth + 1);
+  });
+
   it("keeps same-ID imported tabs from different Herdr sessions separate when neither has a space", () => {
     const base = computer("local", "This computer", []);
     const imported = (session: string) => ({ session, terminals: ["t1", "t2"].map((address) => ({
