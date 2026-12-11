@@ -710,8 +710,8 @@ export class TerminalRuntime {
     await this.finishTab(refInput, false, expectedIncarnation);
   }
 
-  async deleteTab(refInput: TerminalRef): Promise<void> {
-    await this.finishTab(refInput, true);
+  async deleteTab(refInput: TerminalRef, expectedIncarnation?: string): Promise<void> {
+    await this.finishTab(refInput, true, expectedIncarnation);
   }
 
   private async finishTab(refInput: TerminalRef, removeCanonicalRecord: boolean, expectedIncarnation?: string): Promise<void> {
@@ -726,7 +726,8 @@ export class TerminalRuntime {
       await this.runWorkspaceMutation(async () => {
         const workspace = await this.requireRuntimeWorkspace(ref.workspaceId);
         const tab = workspace.tabs[ref.tabId];
-        if (!tab || (expectedIncarnation && terminalTabIncarnation(tab) !== expectedIncarnation)) throw new TerminalRuntimeError("not_found");
+        if (!tab || (expectedIncarnation !== undefined && (terminalTabIncarnation(tab) !== expectedIncarnation
+          || (removeCanonicalRecord && tab.accessScope !== "owner")))) throw new TerminalRuntimeError("not_found");
         try { await this.fenceNativeInput(ref, tab); }
         finally { await this.drainTabInput(key); }
         await stopCanonicalNativeHost(this.store, this.nativeHosts, ref);

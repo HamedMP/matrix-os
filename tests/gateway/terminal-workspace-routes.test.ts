@@ -614,6 +614,41 @@ describe("terminal workspace gateway routes", () => {
     expect(deleteTab).toHaveBeenCalledWith({ workspaceId: workspace.id, tabId });
   });
 
+  it("ends only the owner's exact incarnation through the guarded end route", async () => {
+    const ref = { workspaceId: workspace.id, tabId: `tt_${"1".repeat(32)}` };
+    const incarnation = `ti_${"2".repeat(32)}`;
+    const stale = `ti_${"3".repeat(32)}`;
+    const identity = { ownerId: "user_owner", machineId: "machine-laptop", runtimeSlot: "owned-9a7e0001" };
+    const deleteTab = vi.fn(async (_ref: typeof ref, expected?: string) => {
+      if (expected !== incarnation) throw new TerminalRuntimeError("not_found");
+    });
+    const fence = vi.fn();
+    const deleteCanonicalTab = vi.fn(async (_ref: typeof ref, end: () => Promise<void>) => end());
+    const mount = (preview = false) => new Hono().route("/api/terminal", createTerminalWorkspaceRoutes({
+      runtime: { listWorkspaces: async () => [workspace], deleteTab } as never,
+      layoutStore: { deleteCanonicalTab },
+      managedLaunch: { fence } as never,
+      ...ownerOptions,
+      runtimeIdentity: () => identity,
+      ...(preview ? { getPrincipal: () => ({ userId: "user_other", source: "jwt" as const }), getPreviewTerminalOwner: () => "user_owner" } : {}),
+    }));
+    const path = `/api/terminal/workspaces/${ref.workspaceId}/tabs/${ref.tabId}/end`;
+    const end = (app: Hono, query: string, target = identity) => app.request(path + query, {
+      method: "DELETE", headers: { [CHAT_EXPECTED_TARGET_HEADER]: encodeChatExpectedTargetHeader(target) },
+    });
+    expect((await end(mount(true), `?expectedIncarnation=${incarnation}`)).status).toBe(404);
+    expect((await end(mount(), "")).status).toBe(400);
+    expect((await end(mount(), `?expectedIncarnation=${incarnation}&expectedIncarnation=${stale}`)).status).toBe(400);
+    expect((await end(mount(), `?expectedIncarnation=${incarnation}`, { ...identity, machineId: "different" })).status).toBe(409);
+    expect(deleteTab).not.toHaveBeenCalled();
+
+    expect((await end(mount(), `?expectedIncarnation=${stale}`)).status).toBe(404);
+    expect(fence).not.toHaveBeenCalled();
+    expect((await end(mount(), `?expectedIncarnation=${incarnation}`)).status).toBe(204);
+    expect(deleteTab.mock.calls).toEqual([[ref, stale], [ref, incarnation]]);
+    expect(fence).toHaveBeenCalledExactlyOnceWith(ref, incarnation);
+  });
+
   it("binds a Chat terminal by stable workspace/tab ref and cleans up failed bindings", async () => {
     const tab = {
       id: "tt_0123456789abcdef0123456789abcdef",

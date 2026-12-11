@@ -225,8 +225,8 @@ export class TerminalRuntimeSocketClient {
     await this.call("TerminateTab", { ...ref, ...(expectedIncarnation ? { expectedIncarnation } : {}) });
   }
 
-  async deleteTab(ref: { workspaceId: string; tabId: string }): Promise<void> {
-    await this.call("DeleteTab", ref);
+  async deleteTab(ref: { workspaceId: string; tabId: string }, expectedIncarnation?: string): Promise<void> {
+    await this.call("DeleteTab", { ...ref, ...(expectedIncarnation !== undefined ? { expectedIncarnation } : {}) });
   }
 
   async paneAction(ref: { workspaceId: string; tabId: string }, action: TerminalPaneAction): Promise<void> {

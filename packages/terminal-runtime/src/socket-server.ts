@@ -61,7 +61,7 @@ export interface TerminalRuntimeControlApi {
   renameTab(ref: { workspaceId: string; tabId: string }, input: { name: string; baseRevision: number }): Promise<TerminalTab>;
   reorderTabs(workspaceId: string, input: { tabIds: string[]; baseRevision: number }): Promise<TerminalWorkspace>;
   terminateTab(ref: { workspaceId: string; tabId: string }, expectedIncarnation?: string): Promise<void>;
-  deleteTab(ref: { workspaceId: string; tabId: string }): Promise<void>;
+  deleteTab(ref: { workspaceId: string; tabId: string }, expectedIncarnation?: string): Promise<void>;
   paneAction(ref: { workspaceId: string; tabId: string }, action: TerminalPaneAction): Promise<void>;
   writeInput(ref: { workspaceId: string; tabId: string }, data: string, expectedIncarnation?: string): Promise<void>;
   updateTabUiState(ref: { workspaceId: string; tabId: string }, input: TerminalTabUiStatePatch): Promise<TerminalTab>;
@@ -484,7 +484,12 @@ export class TerminalRuntimeSocketServer {
           ? this.options.runtime.terminateTab(ref, request.input.expectedIncarnation)
           : this.options.runtime.terminateTab(ref)).then(() => null);
       }
-      case "DeleteTab": return this.options.runtime.deleteTab(request.input).then(() => null);
+      case "DeleteTab": {
+        const { expectedIncarnation, ...ref } = request.input;
+        return (expectedIncarnation
+          ? this.options.runtime.deleteTab(ref, expectedIncarnation)
+          : this.options.runtime.deleteTab(ref)).then(() => null);
+      }
       case "PaneAction": return this.options.runtime.paneAction(
         { workspaceId: request.input.workspaceId, tabId: request.input.tabId },
         request.input.action,
