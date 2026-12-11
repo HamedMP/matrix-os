@@ -763,10 +763,21 @@
 .st-sidebar-v1 .st-sidebar-inbox { margin-bottom: 6px; }
 .st-v1-panes { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .st-sidebar-v1 .st-sidebar-top { padding-bottom: 1px; }
-.st-sidebar-v1 .st-pane-divider { flex: 0 0 7px; height: auto; margin: 0 -6px; border-top: 1px solid var(--studio-border-default); }
+.st-sidebar-v1 .st-pane-divider { flex: 0 0 8px; height: 8px; box-sizing: border-box; margin: 0 -6px; border-top: 1px solid var(--studio-border-default); }
 .st-sidebar-v1 .st-pane-divider::after { width: 28px; height: 3px; }
 .st-sidebar-v1 .st-pane-divider:focus-visible { outline: 1px solid var(--studio-focus-color); outline-offset: -1px; }
-.st-sidebar-v1 .st-sidebar-bottom .st-section-header { min-height: 32px; }
+.st-sidebar-v1 .st-section-header[data-section="agents"] { flex: 0 0 40px; padding-inline: 8px; }
+.st-section-header[data-section="agents"] .st-section-header-label { font-variant-numeric: tabular-nums; }
+.st-agents-new-chat { position: relative; }
+.st-agents-new-chat::before { content: ""; position: absolute; inset: -8px; }
+.st-row[data-agents-row] { align-items: flex-start; box-sizing: border-box; height: 100%; padding-top: 7px; line-height: 14px; }
+.st-agents-chevron { display: inline-flex; flex: 0 0 12px; height: 14px; align-items: center; }
+.st-row[data-agents-row] .st-tree-line { background: var(--studio-border-strong); }
+.st-row[data-agents-row] .st-row-label-with-detail { gap: 2px; line-height: 14px; }
+.st-row[data-agents-row] .st-row-detail { line-height: 12px; font-variant-numeric: tabular-nums; }
+.st-row[data-agents-row] .st-row-open { position: absolute; top: 2px; right: 25px; background: var(--studio-surface-chrome); }
+.st-row[data-agents-row] .st-row-chip,
+.st-row[data-agents-row] .st-row-plus { line-height: 14px; }
 .st-v1-scopes ul { list-style: none; margin: 0; padding: 0; }
 .st-v1-scopes li ul { margin-left: 14px; padding-left: 3px; border-left: 1px solid var(--studio-border-default); }
 .st-v1-section-header { height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 3px 0 8px; }

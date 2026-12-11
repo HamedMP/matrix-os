@@ -91,6 +91,8 @@ export interface SidebarSpanDecoration {
   offline?: true;
   /** An open PR (the Review shelf): the row's status mark is the pull-request glyph (Figma 97.2). */
   review?: true;
+  /** Older completion is settled and does not show the unread dot. */
+  settled?: true;
 }
 
 /**
@@ -151,7 +153,7 @@ export type SidebarRow =
       inert?: boolean;
     })
   | { type: "section"; key: string; depth: 0; label: string; count: number; section: "pinned" | "chats" }
-  | (Pick<SidebarSpanDecoration, "computerChip" | "failed" | "review"> & { type: "chat"; key: string; depth: number; chat: TreeChat; pinned: boolean })
+  | (Pick<SidebarSpanDecoration, "computerChip" | "failed" | "review" | "settled"> & { type: "chat"; key: string; depth: number; chat: TreeChat; pinned: boolean })
   /** A zone (Pinned, Live): a quiet collapsible label. */
   | { type: "zone"; key: string; depth: 0; zone: "pinned" | "live"; label: string; count: number; expanded: boolean }
   | (SidebarRollupDecoration & {

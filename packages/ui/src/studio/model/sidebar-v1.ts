@@ -4,8 +4,9 @@ import type { StudioStatusKind } from "../icon-map.js";
 import type { SidebarRow, SidebarScope } from "./session-tree.js";
 import { SIDEBAR_ROW_CAP } from "./session-tree.js";
 import { sidebarPinnedScopes, type SidebarModelConfig, type SidebarPinnedScope } from "./sidebar-config.js";
-import type { ForestItem } from "./sidebar-forest.js";
-import { builder, filterItem, isHiddenFromSidebar, isStaleChat, itemComputers, pushList, type Ctx, type Item } from "./sidebar-items.js";
+import type { ForestItem, ForestTerminal } from "./sidebar-forest.js";
+import { builder, filterItem, isHiddenFromSidebar, isStaleChat, itemComputers, pushList, rankItems, type Ctx, type Item } from "./sidebar-items.js";
+import { terminalDisplayLabel, terminalDisplayName } from "./terminal-display-name.js";
 import { sidebarItems, sidebarSpaceId, type SidebarComputerSource, type SidebarModelState, type SidebarSources } from "./sidebar-model.js";
 import { spaceColor } from "./sidebar-lens.js";
 import { studioScopeToken } from "./scope-pages.js";
@@ -158,6 +159,29 @@ function eligibleChat(ctx: Ctx, item: Extract<Item, { kind: "chat" }>): boolean 
   return !isStaleChat(ctx, item) && !isHiddenFromSidebar(ctx, item);
 }
 
+function agentTitle(terminal: ForestTerminal) {
+  const shortId = terminal.id.split(/[:/]/).at(-1);
+  const named = (value?: string | null) => {
+    const label = terminalDisplayLabel(value);
+    return label && !/^\d+$/.test(label) && label !== terminal.id && label !== shortId ? label : undefined;
+  };
+  const typed = terminal.workspaceTab?.tabName;
+  const topic = named(terminal.agentSessionTitle);
+  const title = named(typed === undefined ? terminal.herdrTab : typed) ?? topic
+    ?? named(terminalDisplayName({ cwd: terminal.currentFolder ?? terminal.cwd, paneId: "" })) ?? named(terminal.title) ?? "Agent session";
+  return { title, topic };
+}
+
+function agentPaneChat(item: Extract<Item, { kind: "chat" }>): Item {
+  const { chat } = item;
+  const original = chat.title.trim();
+  if (original && !/^(?:\d+|(?:fork · )?(?:hi|hello|hey)[.!]*)$/i.test(original)) return item;
+  const folder = chat.git?.checkout?.root;
+  const basename = folder ? terminalDisplayName({ cwd: folder, paneId: "" }) : "";
+  const title = basename && !/^\d+$/.test(basename) ? basename : !original || /^\d+$/.test(original) ? "Chat" : original;
+  return title === chat.title ? item : { ...item, title, chat: { ...chat, title } };
+}
+
 function scopedItems(ctx: Ctx, items: readonly Item[], scope: StudioSidebarV1Scope, computers: ReadonlyMap<string, SidebarComputerSource>,
   { agentsOnly = false, unsorted }: { agentsOnly?: boolean; unsorted?: UnsortedSpace } = {},
 ): Item[] {
@@ -169,15 +193,20 @@ function scopedItems(ctx: Ctx, items: readonly Item[], scope: StudioSidebarV1Sco
     const agent = identifyAgent(node.terminal?.foregroundAgent);
     if (agentsOnly && (node.kind === "split" || !agent)) return children;
     const projected: ForestItem = { ...node, children: children.flatMap((item) => item.kind === "node" ? [item.node] : []),
-      ...(agentsOnly && node.terminal ? { terminal: { ...node.terminal, agent } } : {}),
     };
-    const item: Item = { kind: "node", key: node.key, computer, node: projected, status: node.status, title: node.title, updatedAt: node.updatedAt };
+    if (agentsOnly && node.terminal) {
+      const { title, topic } = agentTitle(node.terminal);
+      projected.title = title;
+      projected.terminal = { ...node.terminal, title, agentSessionTitle: topic, agent };
+      projected.children = rankItems(ctx, children).flatMap(({ item }) => item.kind === "node" ? [item.node] : []);
+    }
+    const item: Item = { kind: "node", key: node.key, computer, node: projected, status: node.status, title: projected.title, updatedAt: node.updatedAt };
     return isHiddenFromSidebar(ctx, item) ? children : [item];
   };
   return items.flatMap((item) => {
     if (item.kind === "node") return walk(item.node);
     const matches = unsorted ? chatInUnsorted(unsorted, item.chat) : includesChat(scope, item.chat);
-    return matches && eligibleChat(ctx, item) ? [item] : [];
+    return matches && eligibleChat(ctx, item) ? [agentsOnly ? agentPaneChat(item) : item] : [];
   });
 }
 
