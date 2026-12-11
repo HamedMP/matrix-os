@@ -159,13 +159,17 @@ describe("Electron Studio root", () => {
     }
   });
 
-  it.each(["All", "This computer", "ci"])("opens a browsed local Project from %s before recording Home", async (scopeName) => {
+  it.each([
+    ["local", "All"], ["local", "This computer"], ["local", "ci"], ["ssh:ci", "ci"],
+  ])("opens a browsed %s Project from %s before recording Home", async (target, scopeName) => {
     const { useConnection } = await import("@desktop/renderer/src/stores/connection");
     const previous = useConnection.getState();
     const operator = vi.mocked(invoke);
     const before = operator.getMockImplementation()!;
     operator.mockClear();
-    const ref = { projectId: "proj_picked", checkoutId: "checkout_picked", computerId: "local" };
+    const ref = { projectId: "proj_picked", checkoutId: "checkout_picked", computerId: target };
+    const expectedBinding = { computerId: "ssh:ci", bindingId: "b".repeat(43) };
+    const lease = target === "ssh:ci" ? { expectedBinding } : {};
     const path = "/home/fixture/projects/picked";
     let home = false;
     const firstList = Promise.withResolvers<unknown>();
@@ -175,27 +179,34 @@ describe("Electron Studio root", () => {
       switch (method) {
         case "studio:device-id": return { deviceId: "00000000-0000-4000-8000-000000000001" } as never;
         case "local-terminal:machines": return { status: "ready", machines: [{ name: "ci", target: "owner@ci", state: "connected" }] } as never;
+        case "studio:ssh-folder-inventory": return { status: "ok", bindings: [expectedBinding] } as never;
         case "studio:list-folders": {
-          const { path } = args as { path: string };
+          const { path, computerId, bindingId } = args as { path: string; computerId: string; bindingId?: string };
           requests.push(`list:${path}`);
-          return delayList ? firstList.promise as never : { status: "ok", computerId: "local", path, entries: [], truncated: false } as never;
+          if (!delayList) {
+            expect(computerId).toBe(target);
+            expect(bindingId).toBe(target === "ssh:ci" ? expectedBinding.bindingId : undefined);
+          }
+          return delayList ? firstList.promise as never : { status: "ok", computerId, path, entries: [], truncated: false } as never;
         }
         case "studio:project-checkout-resolve":
-          expect(args).toEqual({ computerId: "local", path: "projects/picked" });
+          expect(args).toEqual({ computerId: target, path: "projects/picked", ...lease });
           return { status: "ok", result: { ...ref, path } } as never;
-        case "studio:project-checkout-read": return { status: "ok", result: { projectId: ref.projectId, name: "Picked repository", homeComputerId: home ? "local" : null, homeState: home ? "ready" : "unset",
-          checkouts: [{ ...ref, path, git: { branch: "main", ahead: 0, behind: 0, status: "clean" } }],
-          targets: [{ computerId: "local", state: { status: "ready", checkouts: [ref] } }],
-        } } as never;
+        case "studio:project-checkout-read":
+          expect(args).toEqual({ projectId: ref.projectId, ...(!home ? lease : {}) });
+          return { status: "ok", result: { projectId: ref.projectId, name: "Picked repository", homeComputerId: home ? target : null, homeState: home ? "ready" : "unset",
+            checkouts: [{ ...ref, path, git: { branch: "main", ahead: 0, behind: 0, status: "clean" } }],
+            targets: [{ computerId: target, state: { status: "ready", checkouts: [ref] } }],
+          } } as never;
         case "studio:project-checkout-opened":
-          expect(args).toEqual(ref);
+          expect(args).toEqual({ ...ref, ...lease });
           expect(useTabs.getState().tabs.find((item) => item.id === useTabs.getState().activeTabId)?.studioRef).toMatchObject({ path: "__project__", instance: ref.projectId });
           requests.push("accepted");
           home = true;
-          return { status: "ok", result: { projectId: ref.projectId, homeComputerId: "local" } } as never;
+          return { status: "ok", result: { projectId: ref.projectId, homeComputerId: target } } as never;
         case "studio:project-checkout-list":
           requests.push(home ? "refresh" : "initial");
-          return { status: "ok", result: { projects: home ? [{ projectId: ref.projectId, name: "Picked repository", homeComputerId: "local" }] : [] } } as never;
+          return { status: "ok", result: { projects: home ? [{ projectId: ref.projectId, name: "Picked repository", homeComputerId: target }] : [] } } as never;
         default: return before(method, args);
       }
     });
@@ -221,9 +232,20 @@ describe("Electron Studio root", () => {
       delayList = false;
       chooseScope(scopeName);
       fireEvent.click(picker);
-      await chooseCurrentLocalFolder("projects/picked");
+      if (target === "ssh:ci") {
+        const dialog = within(await screen.findByRole("dialog", { name: "Open folder" }));
+        const browse = await dialog.findByRole("button", { name: "Browse ci" });
+        await waitFor(() => expect(browse).toBeEnabled());
+        fireEvent.submit(browse.closest("form")!);
+        const field = await dialog.findByRole("textbox", { name: "Folder path" });
+        fireEvent.change(field, { target: { value: "~/projects/picked" } });
+        fireEvent.submit(field.closest("form")!);
+        const open = dialog.getByRole("button", { name: "Open as project" });
+        await waitFor(() => expect(open).toBeEnabled());
+        fireEvent.click(open);
+      } else await chooseCurrentLocalFolder("projects/picked");
       expect(await screen.findByRole("heading", { name: "Picked repository" })).toBeVisible();
-      expect(await screen.findByText("Home: This computer")).toBeVisible();
+      expect(await screen.findByText(target === "ssh:ci" ? "Home: ci" : "Home: This computer")).toBeVisible();
       const project = await projects.findByRole("button", { name: "Picked repository", exact: true });
       fireEvent.click(project);
       expect(picker).toBeEnabled();
