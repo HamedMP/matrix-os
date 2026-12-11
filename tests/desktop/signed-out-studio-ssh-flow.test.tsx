@@ -203,6 +203,7 @@ it("picks and opens an exact local Project from SSH scope without changing the s
   const app = within(await studio());
   const upper = within(app.getByRole("region", { name: "Sidebar scopes" }));
   fireEvent.click(await upper.findByRole("button", { name: "Expand This computer" }));
+  fireEvent.click(upper.getByRole("button", { name: "Expand Unsorted", exact: true }));
   fireEvent.click(upper.getByRole("button", { name: "Existing local terminal", exact: true }));
   const terminal = await app.findByText("Terminal session local:t7");
   fireEvent.click(await upper.findByRole("button", { name: "linux-fixture", exact: true }));
