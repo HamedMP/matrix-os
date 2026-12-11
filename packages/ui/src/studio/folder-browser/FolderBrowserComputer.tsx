@@ -3,9 +3,13 @@ import type { StudioComputerId } from "@matrix-os/contracts/studio";
 import { ComputerMark } from "../primitives/ComputerMark.js";
 import type { StudioFolderBrowserComputer } from "./folder-browser-host.js";
 
-export function computerKind(id: StudioComputerId) {
+function computerKind(id: StudioComputerId) {
   return id === "local" ? { title: "Local", Icon: Laptop } : id.startsWith("ssh:")
     ? { title: "SSH", Icon: Server } : { title: "Matrix VPS", Icon: Cloud };
+}
+
+export function FolderBrowserComputerKind({ id }: { id: StudioComputerId }) {
+  return <>{computerKind(id).title}</>;
 }
 
 export function FolderBrowserComputerMark({ computer }: { computer: StudioFolderBrowserComputer }) {

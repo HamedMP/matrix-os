@@ -24,9 +24,44 @@ export function folderDisplayPath(path: string) {
 }
 
 export function parseFolderPathInput(value: string) {
+  if (value.length > 4096 || value.startsWith("~//")) return null;
   if (value === "~" || value === "~/") return "";
   const path = value.startsWith("~/") ? value.slice(2) : value;
-  return path !== "/" ? path.replace(/\/+$/, "") : path;
+  return path.replace(/\/+$/, "") || (path.startsWith("/") ? "/" : "");
+}
+
+type WriteKind = "opening" | "creating";
+
+export function useFolderBrowserWrite(signalForDirectory: () => AbortSignal, showError: (message: string | null) => void) {
+  const pending = useRef<AbortSignal | null>(null);
+  const [busy, setBusy] = useState<WriteKind | null>(null);
+
+  function run(kind: WriteKind, write: (signal: AbortSignal) => Promise<void>) {
+    if (pending.current) return;
+    const signal = signalForDirectory();
+    if (signal.aborted) return;
+    pending.current = signal;
+    setBusy(kind);
+    showError(null);
+
+    void write(signal).catch((failure: unknown) => {
+      if (signal.aborted) return;
+      console.warn("[studio] Folder action failed:", failure instanceof Error ? failure.name : "UnknownError");
+      showError(folderBrowserError(kind === "opening" ? "register_failed" : "unavailable"));
+    }).finally(() => {
+      if (pending.current !== signal) return;
+      pending.current = null;
+      if (!signal.aborted) setBusy(null);
+    });
+  }
+
+  return {
+    busy, run,
+    reset() {
+      pending.current = null;
+      setBusy(null);
+    },
+  };
 }
 
 export function folderChild(path: string, name: string) {

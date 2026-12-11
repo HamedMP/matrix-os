@@ -7,14 +7,14 @@ import { Switch } from "../primitives/Switch.js";
 import { createFolderInlineMode } from "../shell/inline-create-modes.js";
 import { FolderBrowserComputerMark } from "./FolderBrowserComputer.js";
 import { FolderBrowserList } from "./FolderBrowserList.js";
-import { folderBrowserError, folderChild, folderDisplayPath, folderParent, parseFolderPathInput, useFolderDirectory } from "./folder-browser-directory.js";
+import { folderBrowserError, folderChild, folderDisplayPath, folderParent, parseFolderPathInput, useFolderBrowserWrite, useFolderDirectory } from "./folder-browser-directory.js";
 import type { FolderLocation } from "./folder-browser-directory.js";
 import type { StudioFolderBrowserBinding, StudioFolderBrowserComputer } from "./folder-browser-host.js";
 
 function Breadcrumbs({ path, onBrowse, disabled }: { path: string; onBrowse(path: string): void; disabled: boolean }) {
   const segments = path.split("/").filter(Boolean);
   return <nav className="st-folder-browser-breadcrumbs" aria-label="Folder breadcrumb">
-    <button type="button" onClick={() => onBrowse("")} disabled={disabled || !path} aria-current={!path ? "location" : undefined}>~</button>
+    <button type="button" aria-label="Home folder" onClick={() => onBrowse("")} disabled={disabled || !path} aria-current={!path ? "location" : undefined}>~</button>
     {segments.map((segment, index) => {
       const prefix = segments.slice(0, index + 1).join("/");
       const current = index === segments.length - 1;
@@ -51,8 +51,7 @@ export function FolderBrowserDirectory({ computer, binding, request, initialPath
   const [selected, setSelected] = useState<string | null>(null);
   const [folderName, setFolderName] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<"opening" | "creating" | null>(null);
-  const pendingWrite = useRef<AbortSignal | null>(null);
+  const { busy, run: write, reset: resetWrite } = useFolderBrowserWrite(directory.signal, setError);
   const createTrigger = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const focusListing = useRef(false);
@@ -82,13 +81,12 @@ export function FolderBrowserDirectory({ computer, binding, request, initialPath
 
   function browse(next: FolderLocation) {
     directory.cancel();
-    pendingWrite.current = null;
+    resetWrite();
     setLocation(next);
     setPathDraft(null);
     setSelected(null);
     setError(null);
     setFolderName(null);
-    setBusy(null);
   }
 
   const go = (nextPath: string) => browse({ path: nextPath, includeHidden: location.includeHidden });
@@ -110,7 +108,7 @@ export function FolderBrowserDirectory({ computer, binding, request, initialPath
 
   function navigateFromInput() {
     const next = parseFolderPathInput(pathText);
-    if (!next.startsWith("/") && !isHomeRelativeFolderPath(next)) {
+    if (next === null || (!next.startsWith("/") && !isHomeRelativeFolderPath(next))) {
       setError(folderBrowserError("invalid_path"));
       return;
     }
@@ -123,28 +121,9 @@ export function FolderBrowserDirectory({ computer, binding, request, initialPath
     queueMicrotask(() => createTrigger.current?.focus());
   }
 
-  function write(kind: "opening" | "creating", run: (signal: AbortSignal) => Promise<void>) {
-    if (!canAct || pendingWrite.current) return;
-    const signal = directory.signal();
-    if (signal.aborted) return;
-    pendingWrite.current = signal;
-    setBusy(kind);
-    setError(null);
-
-    void run(signal).catch((failure: unknown) => {
-      if (signal.aborted) return;
-      console.warn("[studio] Folder action failed:", failure instanceof Error ? failure.name : "UnknownError");
-      setError(folderBrowserError(kind === "opening" ? "register_failed" : "unavailable"));
-    }).finally(() => {
-      if (pendingWrite.current !== signal) return;
-      pendingWrite.current = null;
-      if (!signal.aborted) setBusy(null);
-    });
-  }
-
   function openProject() {
     const open = binding.openProject;
-    if (!open || !isHomeRelativeFolderPath(candidate)) return;
+    if (!canAct || !open || !isHomeRelativeFolderPath(candidate)) return;
     write("opening", async (signal) => {
       const result = await open(candidate, signal);
       if (signal.aborted) return;
@@ -154,7 +133,7 @@ export function FolderBrowserDirectory({ computer, binding, request, initialPath
   }
 
   function createFolder() {
-    if (!mode || folderName === null) return;
+    if (!canAct || !mode || folderName === null) return;
     const problem = mode.validate?.(folderName, place);
     if (problem) { setError(problem); return; }
     write("creating", async (signal) => {
@@ -184,7 +163,7 @@ export function FolderBrowserDirectory({ computer, binding, request, initialPath
         event.preventDefault();
         if (!busy) navigateFromInput();
       }}>
-        <Input ref={pathInput} tone="studio" aria-label="Folder path" value={pathText} disabled={!!busy}
+        <Input ref={pathInput} tone="studio" aria-label="Folder path" value={pathText} disabled={!!busy} maxLength={4096}
           spellCheck={false} autoComplete="off" onChange={(event) => { setPathDraft(event.target.value); setError(null); }} />
         <Button type="submit" tone="studio" variant="outline" size="sm" disabled={!!busy}>Go</Button>
       </form>
