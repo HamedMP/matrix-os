@@ -416,6 +416,11 @@ export default function TerminalsTab({
             )}
           />
         ) : shells.length === 0 ? <ShellListEmpty /> : null}
+        {studioTabId ? (
+          <div className="mt-4 flex justify-center">
+            <Button disabled={!api || creating} onClick={() => void createShell()}>New terminal</Button>
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -427,7 +432,9 @@ export default function TerminalsTab({
       return { title: shell ? displayName(shell) : "Terminal", cwd: shell?.cwd, computer };
     };
     return (
-      <StudioTerminalPane sharedChrome title={displayName(headerSession)} computer={computer} describe={describe} onClose={() => closeStudioTab(studioTabId)}>
+      <StudioTerminalPane sharedChrome tabId={studioTabId} title={displayName(headerSession)} computer={computer} describe={describe}
+        closeOrigin={{ current: () => selectedRef.current ?? undefined, replace: setSelectedName }}
+        onClose={() => closeStudioTab(studioTabId)}>
         <StudioTerminalPanes tabId={studioTabId} sessionName={headerSession.name} active={active} visualScale={visualScale} followAppTheme />
       </StudioTerminalPane>
     );

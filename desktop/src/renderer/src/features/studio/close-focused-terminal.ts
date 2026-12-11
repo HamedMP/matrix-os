@@ -8,8 +8,14 @@ import type { StudioPaneDescription } from "./studio-pane-context";
 
 export const STUDIO_CLOSE_TERMINAL_PANE = "matrix:studio-close-terminal-pane";
 
-export function requestTerminalPaneClose(tab: Tab, closeWindow: () => void, describe?: (terminal: string) => StudioPaneDescription) {
-  const origin = tab.sessionName;
+/** Aggregate tabs own their selected session outside the shared tab record. */
+export interface StudioPaneCloseOrigin {
+  current(): string | undefined;
+  replace(sessionName: string): void;
+}
+
+export function requestTerminalPaneClose(tab: Tab, closeWindow: () => void, describe?: (terminal: string) => StudioPaneDescription, aggregate?: StudioPaneCloseOrigin) {
+  const origin = aggregate ? aggregate.current() : tab.sessionName;
   if (!origin) return;
   const generation = captureRuntimeGeneration();
   const currentTree = () => {
@@ -20,22 +26,29 @@ export function requestTerminalPaneClose(tab: Tab, closeWindow: () => void, desc
   const focus = tree && leaves(tree.root).find((leaf) => leaf.id === tree.focus);
   if (tree && !focus) return;
   const name = focus?.terminal ?? origin;
+  const currentTab = () => isCurrentRuntimeGeneration(generation) && useTabs.getState().tabs.find((item) => item.id === tab.id);
+  const currentOrigin = () => {
+    const live = currentTab();
+    return live ? aggregate ? aggregate.current() : live.sessionName : undefined;
+  };
   const currentTarget = () => {
-    if (!isCurrentRuntimeGeneration(generation) || !useTabs.getState().tabs.some((item) => item.id === tab.id && item.sessionName === origin)) return false;
+    if (currentOrigin() !== origin) return false;
     const now = currentTree();
     return now ? leaves(now.root).some((leaf) => leaf.terminal === name && (!focus || leaf.id === focus.id)) : !focus;
   };
   const closeView = () => {
-    if (!currentTarget()) return;
+    if (!currentTab()) return;
     const now = currentTree();
+    if (currentOrigin() !== origin && !(aggregate && now)) return;
     const leaf = now && leaves(now.root).find((item) => item.terminal === name && (!focus || item.id === focus.id));
     const next = now && leaf && closePane(now, leaf.id);
-    if (!next) { closeWindow(); return; }
+    if (!next) { if (currentOrigin() === origin) closeWindow(); return; }
     // The tab's root session also identifies it during the periodic gateway reconciliation.
     const nextOrigin = name === origin ? leaves(next.root)[0]!.terminal : origin;
     useStudioPaneTrees.getState().save(tab.id, { origin: nextOrigin, tab: next });
-    if (nextOrigin !== origin) {
-      useTabs.setState((state) => ({ tabs: state.tabs.map((item) => item.id === tab.id ? { ...item, sessionName: nextOrigin } : item) }));
+    if (nextOrigin !== origin && currentOrigin() === origin) {
+      if (aggregate) aggregate.replace(nextOrigin);
+      else useTabs.setState((state) => ({ tabs: state.tabs.map((item) => item.id === tab.id ? { ...item, sessionName: nextOrigin } : item) }));
     }
   };
 

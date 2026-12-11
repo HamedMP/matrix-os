@@ -194,10 +194,13 @@ export function runStudioShortcut(id: ShortcutActionId): boolean {
   if (id === "tabs.close" || id === "app.close") {
     const active = useTabs.getState().activeTabId;
     const tab = useTabs.getState().tabs.find((candidate) => candidate.id === active);
-    if (id === "tabs.close" && tab?.kind === "terminal" && tab.sessionName && !tab.sharedScopeId) {
+    if (id === "tabs.close" && (tab?.kind === "terminals" || (tab?.kind === "terminal" && tab.sessionName && !tab.sharedScopeId))) {
       // The mounted pane supplies live facts, including those from This computer and SSH.
       const request = new CustomEvent(STUDIO_CLOSE_TERMINAL_PANE, { detail: tab.id, cancelable: true });
-      if (window.dispatchEvent(request)) requestTerminalPaneClose(tab, () => closeStudioTab(tab.id));
+      if (window.dispatchEvent(request)) {
+        if (tab.kind === "terminal") requestTerminalPaneClose(tab, () => closeStudioTab(tab.id));
+        else closeStudioTab(tab.id);
+      }
       return true;
     }
     if (active) closeStudioTab(active);

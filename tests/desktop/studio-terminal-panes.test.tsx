@@ -50,8 +50,9 @@ import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminal
 import { useTabs, type Tab } from "@desktop/renderer/src/stores/tabs";
 import { StudioTerminalPane } from "@desktop/renderer/src/features/studio/StudioTerminalPane";
 import { DesktopStudioRoot } from "@desktop/renderer/src/features/studio/DesktopStudioRoot";
-import { runStudioShortcut, useStudioTabsView, useStudioTarget } from "@desktop/renderer/src/features/studio/studio-actions";
+import { openNewStudioTerminal, runStudioShortcut, useStudioTabsView, useStudioTarget } from "@desktop/renderer/src/features/studio/studio-actions";
 import { studioHost } from "@matrix-os/ui/studio";
+import { singlePaneTab, splitPane } from "@matrix-os/ui/terminal-pane-tree";
 import { AppError } from "../../desktop/src/shared/app-error";
 
 const hex = (n: number) => n.toString(16).padStart(32, "0");
@@ -124,6 +125,51 @@ describe("Studio terminal panes", () => {
     await screen.findByTestId("terminal");
     expect(classic.container.querySelector("[data-terminal-pane-layout]")).toBeNull();
     expect(classic.container.querySelector("[data-terminal-detail]")).toBeInTheDocument();
+  });
+
+  it("retries a failed first terminal creation from the empty Studio aggregate", async () => {
+    const listed = { name: ORIGIN, workspaceId: WS, tabId: ORIGIN.split(":")[1]!, revision: 1, workspaceRevision: 1, cwd: "projects/current", subtitle: "New shell" };
+    useTabs.setState({ tabs: [], activeTabId: null });
+    useStudioTarget.getState().setSelection("all");
+    create.mockResolvedValueOnce(null).mockImplementationOnce(async () => {
+      useShellSessions.setState({ sessions: [listed] });
+      return listed;
+    });
+    await openNewStudioTerminal();
+    const aggregate = useTabs.getState().tabs[0]!;
+    expect(aggregate.kind).toBe("terminals");
+    render(<InStudioPaneContext.Provider value><TabPane tab={aggregate} active /></InStudioPaneContext.Provider>);
+    fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
+    await waitFor(() => expect(sessionsShown()).toEqual([ORIGIN]));
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("terminal").closest("[data-terminal-pane-layout]")).toBeInTheDocument();
+  });
+
+  it("confirms the focused busy restored aggregate pane and leaves its sibling attached", async () => {
+    const restored: Tab = { id: "restored-split", kind: "terminals", title: "Terminal", closable: true };
+    const origin: ShellSessionSummary = { name: ORIGIN, workspaceId: WS, tabId: ORIGIN.split(":")[1]!, revision: 1, workspaceRevision: 1,
+      cwd: "projects/current", subtitle: "Busy shell", agent: "codex", visualStatus: "running" };
+    const sibling = { ...origin, name: session(2), tabId: session(2).split(":")[1]!, subtitle: "Sibling shell", agent: undefined, visualStatus: "idle" as const };
+    const deletion = vi.fn(async () => true);
+    useTabs.setState({ tabs: [restored], activeTabId: restored.id });
+    useShellSessions.setState({ sessions: [origin, sibling], deleteSession: deletion });
+    const solo = singlePaneTab(ORIGIN, () => crypto.randomUUID());
+    const split = splitPane(solo, solo.focus, "right", sibling.name, () => crypto.randomUUID())!;
+    useStudioPaneTrees.getState().save(restored.id, { origin: ORIGIN, tab: { ...split, focus: solo.focus } });
+    useStudioTabsView.getState().setMounted(true);
+    try {
+      render(<InStudioPaneContext.Provider value><TabPane tab={restored} active /></InStudioPaneContext.Provider>);
+      const liveSibling = within(paneOf(sibling.name)).getByTestId("terminal");
+      act(() => { runStudioShortcut("tabs.close"); });
+      const confirm = within(paneOf(ORIGIN)).getByRole("alertdialog");
+      expect(confirm).toHaveTextContent("codex is still running.");
+      expect(deletion).not.toHaveBeenCalled();
+      fireEvent.click(within(confirm).getByRole("button", { name: "End" }));
+      await waitFor(() => expect(sessionsShown()).toEqual([sibling.name]));
+      expect(screen.getByTestId("terminal")).toBe(liveSibling);
+      expect(deletion).toHaveBeenCalledWith(api, ORIGIN);
+      expect(useTabs.getState().activeTabId).toBe(restored.id);
+    } finally { useStudioTabsView.getState().setMounted(false); }
   });
   it.each([
     { selection: "local", machine: undefined, origin: "t1", split: "t2" },

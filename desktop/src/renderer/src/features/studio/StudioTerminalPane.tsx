@@ -4,7 +4,7 @@ import type { MachineConnection } from "@matrix-os/ui/studio";
 import { StudioPaneActionsContext, StudioPaneControlsHostContext, StudioPaneDescribeContext, StudioPaneFindRequestContext, type StudioPaneDescription } from "./studio-pane-context";
 import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
 import { useTabs } from "../../stores/tabs";
-import { requestTerminalPaneClose, STUDIO_CLOSE_TERMINAL_PANE } from "./close-focused-terminal";
+import { requestTerminalPaneClose, STUDIO_CLOSE_TERMINAL_PANE, type StudioPaneCloseOrigin } from "./close-focused-terminal";
 import { EndTerminalConfirm } from "./EndTerminalDialog";
 import { presenceActivity, presenceStale, type TerminalPresence } from "./terminal-presence";
 
@@ -22,6 +22,8 @@ export interface StudioTerminalPaneProps {
   findRequest?: number;
   /** The Studio tab: its Cmd+W "End?" confirm shows in this pane. */
   tabId?: string;
+  /** The restored Terminal aggregate keeps selection in its own session navigator. */
+  closeOrigin?: StudioPaneCloseOrigin;
   /** Herdr presence: the agent's mark, status and what it is doing, in the header. */
   presence?: TerminalPresence | null;
   /** Each terminal's header facts, for split panes (each gets its own header, Figma 3b.1). */
@@ -35,14 +37,14 @@ export interface StudioTerminalPaneProps {
  * terminal's own pane controls portaled into its slot, close) and the Herdr pane keys below. The Studio sidebar
  * stays the session navigator.
  */
-export function StudioTerminalPane({ title, cwd, computer, onClose, onOpenFolder, children, onRename, renameRequest, findRequest = 0, tabId, presence, describe, sharedChrome = false }: StudioTerminalPaneProps) {
+export function StudioTerminalPane({ title, cwd, computer, onClose, onOpenFolder, children, onRename, renameRequest, findRequest = 0, tabId, closeOrigin, presence, describe, sharedChrome = false }: StudioTerminalPaneProps) {
   const [controlsHost, setControlsHost] = useState<HTMLElement | null>(null);
   const handleClose = useEffectEvent((event: Event) => {
     if (!tabId || (event as CustomEvent<unknown>).detail !== tabId) return;
     const tab = useTabs.getState().tabs.find((item) => item.id === tabId);
     if (!tab) return;
     event.preventDefault();
-    requestTerminalPaneClose(tab, onClose, describe);
+    requestTerminalPaneClose(tab, onClose, describe, closeOrigin);
   });
   useEffect(() => {
     const listener = (event: Event) => handleClose(event);
