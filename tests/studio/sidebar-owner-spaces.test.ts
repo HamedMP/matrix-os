@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { StudioSpace, StudioSpaceComputer, StudioSpaceMembership } from "@matrix-os/contracts/studio";
 import { DEFAULT_SIDEBAR_CONFIG, buildSidebarModel, buildSpacePageModel, type SidebarOwnerSpaces, type SidebarSources } from "@matrix-os/ui/studio/model";
 import { sidebarStudioSpaceFacts, withSidebarOwnerSpaces } from "../../packages/ui/src/studio/model/sidebar-owner-spaces";
+import { hostedSidebarProjection } from "../../packages/ui/src/studio/model/hosted-sidebar-projection";
+import { EMPTY_TERMINAL_EVENTS_STATE, reduceTerminalEvents } from "../../packages/ui/src/terminal-agents/events-state";
 
 const main = { kind: "runtime", runtimeSlot: "primary" } satisfies StudioSpaceComputer;
 const laptop = { kind: "runtime", runtimeSlot: "owned-laptop" } satisfies StudioSpaceComputer;
@@ -38,11 +40,24 @@ const sources: SidebarSources = {
 
 describe("Owner space membership", () => {
   it("uses exact launch and manually added identities across computers, with no stale or cwd assignment", () => {
-    const facts = sidebarStudioSpaceFacts(sources, scopeIds).map((fact) =>
-      fact.item.kind === "terminal" && `${fact.item.workspaceId}:${fact.item.tabId}` === ref("3")
-        && fact.item.incarnation === incarnation && fact.launch
-        ? { ...fact, launch: { ...fact.launch, repoKey: "github.com/owner/release" } }
-        : fact);
+    const laptopSource = sources.computers[1]!;
+    const projectLaptop = (observed: string) => {
+      const tabId = ref("3").split(":")[1];
+      const events = reduceTerminalEvents(EMPTY_TERMINAL_EVENTS_STATE, { type: "snapshot", seq: 1, tabs: [{
+        ref: { workspaceId, tabId }, name: "Laptop release", cwd: "unrelated/new-folder", state: "live",
+        sidebar: { incarnation: observed, workspaceTab: { workspaceId, tabId, tabName: "Laptop release" }, launchRepoKey: "github.com/owner/release" },
+      }] });
+      return { ...sources, computers: sources.computers.map((computer) => computer === laptopSource
+        ? { ...computer, terminals: hostedSidebarProjection(computer.terminals, events, now).terminals }
+        : computer) };
+    };
+    const withLaptop = projectLaptop(incarnation);
+    const facts = sidebarStudioSpaceFacts(withLaptop, scopeIds);
+    expect(facts.find(({ rowKey }) => rowKey.endsWith(ref("3")))?.launch).toMatchObject({
+      folder: { computer: laptop, path: "worktrees/release" }, repoKey: "github.com/owner/release",
+    });
+    expect(sidebarStudioSpaceFacts(projectLaptop(`ti_${"2".repeat(32)}`), scopeIds)
+      .find(({ rowKey }) => rowKey.endsWith(ref("3")))?.launch?.repoKey).toBeUndefined();
     const mainFact = facts.find(({ item }) => item.kind === "terminal" && `${item.workspaceId}:${item.tabId}` === ref("1"))!;
     const chat = facts.find(({ item }) => item.kind === "chat")!.item;
     const native = facts.find(({ item }) => item.kind === "native-terminal")!.item;
@@ -53,7 +68,7 @@ describe("Owner space membership", () => {
       { spaceId: manualId, item: native, present: true },
       { spaceId: linkedId, item: { ...native, createdAtMs: now - 1 } as typeof native, present: true },
     ];
-    const viewed = withSidebarOwnerSpaces(sources, ownerSpaces, facts, memberships);
+    const viewed = withSidebarOwnerSpaces(withLaptop, ownerSpaces, facts, memberships);
     const config = { ...DEFAULT_SIDEBAR_CONFIG, groupBy: "workspace" as const, thenBy: "none" as const };
     const linked = buildSpacePageModel(config, viewed, `user:${linkedId}`)!;
     const manual = buildSpacePageModel(config, viewed, `user:${manualId}`)!;
@@ -65,7 +80,7 @@ describe("Owner space membership", () => {
     expect(titles(sidebar)).toContain("Moved later");
     expect(sidebar.find(row => row.type === "session" && row.session.id === ref("1"))).toMatchObject({ extraSpaces: 1, computerChip: "Main" });
 
-    const removed = withSidebarOwnerSpaces(sources, ownerSpaces, facts, [...memberships, { spaceId: linkedId, item: mainFact.item, present: false }]);
+    const removed = withSidebarOwnerSpaces(withLaptop, ownerSpaces, facts, [...memberships, { spaceId: linkedId, item: mainFact.item, present: false }]);
     expect(titles(buildSpacePageModel(config, removed, `user:${linkedId}`)!.rows)).toEqual(["Laptop release"]);
   });
 });

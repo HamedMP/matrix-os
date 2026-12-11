@@ -55,6 +55,8 @@ export interface SidebarTerminalSource extends Pick<ForestTerminal, "workspaceTa
   projectId?: string | null;
   /** Launch folder (relative to home; "" is home; null or absent is unknown). Kept for recovery and as the fallback. */
   cwd?: string | null;
+  /** Repository identity attested at launch for this exact hosted incarnation. */
+  launchRepoKey?: string;
   /**
    * Where it is now (WS-1 live cwd), already matched by the host (incarnation on gateways, native address on This
    * Computer); null or absent = unknown. Folder grouping and folder names prefer it; display only.

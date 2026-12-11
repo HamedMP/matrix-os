@@ -31,7 +31,7 @@ export function sidebarStudioSpaceFacts(
       const rowKey = sidebarTerminalKey(computer.id, terminal.id);
       const path = target.kind === "runtime" && terminal.cwd != null && isHomeRelativeFolderPath(terminal.cwd) ? terminal.cwd : null;
       const fact: SidebarSpaceItemFact = { rowKey, item };
-      if (path != null) fact.launch = { item, folder: { computer: target, path } };
+      if (path != null) fact.launch = { item, folder: { computer: target, path }, ...(terminal.launchRepoKey ? { repoKey: terminal.launchRepoKey } : {}) };
       if (terminal.herdrSession && terminal.herdrSpaceId) {
         fact.herdr = { item, source: { kind: "herdr", computer: target, session: terminal.herdrSession, spaceId: terminal.herdrSpaceId } };
       }
