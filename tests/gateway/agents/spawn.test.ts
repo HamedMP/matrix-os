@@ -187,6 +187,19 @@ describe("spawn (SPN-1)", () => {
     expect(spawned).toEqual([firstParent, first.id, sibling.id, nextParent, replacement.id]);
   });
 
+  it("keeps historical workers under their legacy origin when a verified incarnation becomes available", async () => {
+    const ref = { workspaceId: `tws_${"1".repeat(32)}`, tabId: `tt_${"2".repeat(32)}` };
+    callerPane = ref;
+    const old = SpawnResponseSchema.parse(await (await spawn({ caller: CALLER })).json()).node;
+    const incarnation = `ti_${"5".repeat(32)}`;
+    callerPane = { ...ref, incarnation };
+    const current = SpawnResponseSchema.parse(await (await spawn({ caller: CALLER })).json()).node;
+    expect(old.parentNodeId).toBe(spawnedNodeId("main", ref, "adopted"));
+    expect(current.parentNodeId).toBe(spawnedNodeId("main", ref, incarnation));
+    expect(await services.spawn.children(OWNER, old.parentNodeId!, false)).toEqual([old]);
+    expect(await services.spawn.children(OWNER, current.parentNodeId!, false)).toEqual([current]);
+  });
+
   it("stops fork loops at depth 4 with 422 too_deep", async () => {
     let parentNodeId: string | undefined;
     for (let depth = 0; depth <= 4; depth += 1) {

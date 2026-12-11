@@ -79,7 +79,7 @@ export interface SpawnService {
   /** The node for a terminal tab, if one was spawned or adopted there. */
   forTab(ownerId: string, tab: TabRef): Promise<AgentNode | null>;
   /** Record an actual parent and child observed by the admitted terminal launcher. */
-  recordTerminalLineage(ownerId: string, lineage: TerminalSpawnLineage): Promise<void>;
+  recordTerminalLineage(ownerId: string, lineage: TerminalSpawnLineage, signal: AbortSignal): Promise<void>;
   /** After a restart: ends terminals of spawns that never got a node and frees their request ids. */
   reconcile(ownerId: string): Promise<number>;
   close(): Promise<void>;
@@ -199,9 +199,12 @@ export function createSpawnService(options: {
   }
 
   return {
-    async recordTerminalLineage(ownerId, lineage) {
+    async recordTerminalLineage(ownerId, lineage, signal) {
+      signal.throwIfAborted();
       const at = now();
       const wrote = await db.transaction().execute(async (trx) => {
+        signal.throwIfAborted();
+        await sql`SET LOCAL statement_timeout = '2s'`.execute(trx);
         const base = { ownerId, computerId: options.computerId, at };
         const freshParent = await insertTerminalLineageNode(trx, { ...base, endpoint: lineage.parent, createdBy: "user" });
         const parent = freshParent ?? await latestForTab(ownerId, { ...lineage.parent.ref, incarnation: lineage.parent.incarnation }, trx);
@@ -209,8 +212,10 @@ export function createSpawnService(options: {
         const child = await insertTerminalLineageNode(trx, {
           ...base, endpoint: lineage.child, parent, createdBy: lineage.createdBy, outliveParent: lineage.outliveParent,
         });
+        signal.throwIfAborted();
         if (freshParent) await emitSpawn(trx, ownerId, freshParent, at);
         if (child) await emitSpawn(trx, ownerId, child, at);
+        signal.throwIfAborted();
         return Boolean(freshParent || child);
       });
       if (wrote) changed(ownerId);

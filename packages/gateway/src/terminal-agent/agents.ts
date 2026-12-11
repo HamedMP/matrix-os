@@ -10,6 +10,7 @@ import { terminalRefKey } from "./status-source.js";
 import type { TerminalTemplates } from "./templates.js";
 import { captureTerminalScreen, TERMINAL_SEND_TEXT_MAX_CHARS, TerminalAgentVerbError, type TerminalAgentStatus, type TerminalAgentVerbs } from "./verbs.js";
 import { TerminalWaitCapacityError } from "./wait.js";
+import { createTerminalLineageQueue } from "./lineage-queue.js";
 
 const READY_TIMEOUT_MS = 60_000;
 // Child waits each poll the registry and runtime; bound them like single-tab waits.
@@ -97,6 +98,11 @@ export interface TerminalSpawnLineage {
   outliveParent: boolean;
 }
 
+type TerminalLineageObserver = {
+  record: (lineage: TerminalSpawnLineage, signal: AbortSignal) => Promise<void>;
+  controller: AbortController;
+};
+
 function liveLineageEndpoint(ref: TerminalRef, tab: TerminalTab | undefined): TerminalLineageEndpoint | null {
   if (!tab?.incarnation || tab.accessScope !== "owner" || (tab.status !== "running" && tab.status !== "idle")) return null;
   return { ref, incarnation: tab.incarnation, name: tab.name, harness: tab.agent?.providerId ?? null };
@@ -139,7 +145,7 @@ export function createTerminalAgents(options: {
   const admitWorkspace = options.admitWorkspace ?? (<T>(_workspaceId: string, operation: () => Promise<T>) => operation());
   const sleep = options.sleep ?? ((ms: number) => delay(ms).then(() => undefined));
   let waitObserver: TerminalWaitObserver | null = null;
-  let lineageObserver: ((lineage: TerminalSpawnLineage) => Promise<void>) | null = null;
+  let lineageObserver: TerminalLineageObserver | null = null;
 
   async function findTab(ref: TerminalRef, workspaces?: readonly TerminalWorkspace[]): Promise<TerminalTab | undefined> {
     const workspace = (workspaces ?? await options.runtime.listWorkspaces()).find((candidate) => candidate.id === ref.workspaceId);
@@ -219,6 +225,7 @@ export function createTerminalAgents(options: {
 
   // Closing ends child waits and pending parent notes.
   const closing = new AbortController();
+  const lineageQueue = createTerminalLineageQueue(closing.signal);
   const activeChildWaits = new Set<Promise<unknown>>();
   // How many reports each child has sent; bounded, oldest first out.
   const reportCounts = new Map<string, number>();
@@ -237,6 +244,37 @@ export function createTerminalAgents(options: {
   const childWaits = new Map<string, number>();
   let childWaitTotal = 0;
   const waitForChildren = createChildWaitPoller({ ...options, now, sleep, reportCounts, closing: closing.signal });
+
+  async function startRegisteredTerminal(input: TerminalRunInput, parent: TerminalRef | undefined, template: Awaited<ReturnType<TerminalTemplates["get"]>>) {
+    const workspace = await options.runtime.ensureWorkspace(input.projectId ? { projectId: input.projectId } : {});
+    const command = template ? ["sh", "-lc", template.command] : input.argv;
+    const tab = await options.runtime.createTab(workspace.id, {
+      ...(input.tabId ? { tabId: input.tabId } : {}),
+      name: input.name,
+      cwd: input.cwd,
+      accessScope: "owner",
+      ...(command ? { command } : {}),
+    });
+    const ref = { workspaceId: workspace.id, tabId: tab.id };
+    try {
+      await options.registry.upsert(ref, (current) => ({
+        ...current,
+        ...(tab.incarnation ? { incarnation: tab.incarnation } : {}),
+        labels: { ...current.labels, ...input.labels },
+        ...(parent ? { parent } : {}),
+        outliveParent: input.outliveParent === true,
+        ...(template ? { template: template.name } : {}),
+      }));
+    } catch (error: unknown) {
+      // An unregistered helper would run with no parent or cleanup, and a retry would
+      // start a second copy: end exactly this incarnation, then report the failure.
+      await options.runtime.terminateTab(ref, tab.incarnation).catch((cleanupError: unknown) => {
+        console.warn("[gateway] terminal launch cleanup failed", cleanupError instanceof Error ? cleanupError.name : "unknown_error");
+      });
+      throw error;
+    }
+    return { ref, tab };
+  }
 
   return {
     async run(input: TerminalRunInput, admitFirstMessage?: FirstMessageAdmission): Promise<TerminalRunResult> {
@@ -262,46 +300,23 @@ export function createTerminalAgents(options: {
         ? terminalAgentEnvelope({ tabId: parent.tabId, name: parentTab.name }, task, "matrix shell report when done or stuck")
         : task;
       if (wrapped.length > MAX_FIRST_MESSAGE_CHARS) throw new TerminalAgentVerbError("invalid_request");
-      const workspace = await options.runtime.ensureWorkspace(input.projectId ? { projectId: input.projectId } : {});
-      const command = template ? ["sh", "-lc", template.command] : input.argv;
-      const tab = await options.runtime.createTab(workspace.id, {
-        ...(input.tabId ? { tabId: input.tabId } : {}),
-        name: input.name,
-        cwd: input.cwd,
-        accessScope: "owner",
-        ...(command ? { command } : {}),
-      });
-      const ref = { workspaceId: workspace.id, tabId: tab.id };
-      try {
-        await options.registry.upsert(ref, (current) => ({
-          ...current,
-          ...(tab.incarnation ? { incarnation: tab.incarnation } : {}),
-          labels: { ...current.labels, ...input.labels },
-          ...(parent ? { parent } : {}),
-          outliveParent: input.outliveParent === true,
-          ...(template ? { template: template.name } : {}),
-        }));
-      } catch (error: unknown) {
-        // An unregistered helper would run with no parent or cleanup, and a retry would
-        // start a second copy: end exactly this incarnation, then report the failure.
-        await options.runtime.terminateTab(ref, tab.incarnation).catch((cleanupError: unknown) => {
-          console.warn("[gateway] terminal launch cleanup failed", cleanupError instanceof Error ? cleanupError.name : "unknown_error");
-        });
+      const createdBy = input.lineageOrigin;
+      const finishLineage = lineage ? lineageQueue.reserve() : null;
+      const { ref, tab } = await startRegisteredTerminal(input, parent, template).catch((error: unknown) => {
+        finishLineage?.();
         throw error;
-      }
-      if (lineage && observer && input.lineageOrigin) {
-        try {
+      });
+      if (finishLineage && lineage && observer && createdBy) {
+        finishLineage(async (jobSignal) => {
+          const signal = AbortSignal.any([jobSignal, observer.controller.signal]);
+          if (signal.aborted) return;
           const current = await options.runtime.listWorkspaces();
           const liveParent = liveLineageEndpoint(lineage.ref, await findTab(lineage.ref, current));
           const child = liveLineageEndpoint(ref, await findTab(ref, current));
-          if (liveParent?.incarnation === lineage.incarnation && child?.incarnation === tab.incarnation && child
-            && lineageObserver === observer && !closing.signal.aborted) {
-            await observer({ parent: liveParent, child, createdBy: input.lineageOrigin, outliveParent: input.outliveParent === true });
+          if (liveParent?.incarnation === lineage.incarnation && child && child.incarnation === tab.incarnation && !signal.aborted) {
+            await observer.record({ parent: liveParent, child, createdBy, outliveParent: input.outliveParent === true }, signal);
           }
-        } catch (error: unknown) {
-          // The terminal already exists. An unavailable sidebar projection must not invite a second launch.
-          console.warn("[gateway] terminal lineage unavailable:", error instanceof Error ? error.name : "unknown_error");
-        }
+        });
       }
       try {
         input.onStarted?.({ ref, tab, ...(parent ? { parent } : {}) });
@@ -435,15 +450,20 @@ export function createTerminalAgents(options: {
       return () => { if (waitObserver === observer) waitObserver = null; };
     },
 
-    observeLineage(observer: (lineage: TerminalSpawnLineage) => Promise<void>): () => void {
+    observeLineage(record: TerminalLineageObserver["record"]): () => void {
+      lineageObserver?.controller.abort();
+      const observer = { record, controller: new AbortController() };
       lineageObserver = observer;
-      return () => { if (lineageObserver === observer) lineageObserver = null; };
+      return () => {
+        observer.controller.abort();
+        if (lineageObserver === observer) lineageObserver = null;
+      };
     },
 
     /** Ends child waits (as timeouts) and pending parent notes; resolves once the waits returned. */
     async close(): Promise<void> {
       closing.abort();
-      await Promise.allSettled([...activeChildWaits]);
+      await Promise.allSettled([...activeChildWaits, lineageQueue.settled()]);
     },
 
 
