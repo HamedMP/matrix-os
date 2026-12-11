@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 
 export interface EmptyStateProps {
-  icon: LucideIcon;
+  icon?: LucideIcon;
   title: string;
   description?: string;
   actions?: ReactNode;
@@ -14,7 +14,7 @@ export interface EmptyStateProps {
 export function EmptyState({ icon: Icon, title, description, actions, align = "center", children }: EmptyStateProps) {
   return (
     <section className="st-empty" data-align={align} aria-label={title}>
-      <span className="st-empty-glyph" aria-hidden><Icon strokeWidth={1.75} /></span>
+      {Icon ? <span className="st-empty-glyph" aria-hidden><Icon strokeWidth={1.75} /></span> : null}
       <div>
         <h2 className="st-empty-title">{title}</h2>
         {description ? <p className="st-empty-desc">{description}</p> : null}
