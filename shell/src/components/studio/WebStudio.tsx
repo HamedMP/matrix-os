@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import { MasterChatsChromeProvider, OnboardingChatSlot, useMasterChatCommands, useMasterChatsChrome } from "@matrix-os/ui";
+import { MasterChatsChromeProvider, OnboardingChatSlot, cancelChatComposerFocus, useMasterChatCommands, useMasterChatsChrome } from "@matrix-os/ui";
 import { webWs5ChatClient } from "@/components/chat/web-ws5-chat-client";
 import { useWebMasterChatFirst } from "./web-master-chat";
 import { webRailSessionFallback } from "./web-rail-fallback";
@@ -518,7 +518,16 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       else if (ref.kind === "app") open(options?.title ?? ref.path, ref.path);
       // ENG-767: one window per shared scope; its path carries the ref (a reload restores it), a newer generation updates it.
       else if (ref.kind === "shared") openWebSharedWindow(ref, options?.title ?? "Shared item", open);
-      else if (ref.kind === "chat") { chat?.switchConversation(ref.chatId); open("Chat", "__chat__"); }
+      else if (ref.kind === "chat") {
+        if (options?.composerFocus && (!chat || chat.isCurrentAuthority?.() === false
+          || (ref.computerId !== COMPUTER_ID && ref.computerId !== panelComputerRef.current))) {
+          cancelChatComposerFocus(ref.computerId, ref.chatId);
+          toast.error("That chat's computer is unavailable.");
+          return;
+        }
+        chat?.switchConversation(ref.chatId);
+        open("Chat", "__chat__");
+      }
       else if (ref.kind === "terminal") open("Terminal", "__terminal__");
     },
     openFile(computerId, path) {

@@ -133,7 +133,7 @@ export function StudioAttentionActions({ place, onAction }: { place: StudioAtten
         </>
       );
     }
-    case "snoozed": return <><Button tone="studio" size="sm" variant="outline" onClick={run({ type: "wake" })}><Sun aria-hidden strokeWidth={1.75} />Wake</Button>{archive}</>;
+    case "snoozed": return <><Button tone="studio" size="sm" variant="outline" onClick={run({ type: "wake" })}><Sun aria-hidden strokeWidth={1.75} />Wake now</Button>{archive}</>;
     case "settled": return <><Button tone="studio" size="sm" variant="outline" onClick={run({ type: "unsettle" })}><RotateCcw aria-hidden strokeWidth={1.75} />Unsettle</Button>{archive}</>;
     default: return <Button tone="studio" size="sm" variant="outline" onClick={run({ type: "unarchive" })}><ArchiveRestore aria-hidden strokeWidth={1.75} />Unarchive</Button>;
   }

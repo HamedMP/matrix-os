@@ -69,7 +69,7 @@ describe("StudioInbox with live attention", () => {
     expect(screen.queryByRole("tab", { name: /Archive/ })).toBeNull();
   });
 
-  it("offers Snooze and Archive on waiting rows, Wake on snoozed rows; actions name the row's item", async () => {
+  it("offers Snooze and Archive on waiting rows, Wake now on snoozed rows; actions name the row's item", async () => {
     const onAction = vi.fn();
     render(<StudioInbox model={buildInboxModel(SOURCES)} onOpen={vi.fn()} attention={view({ onAction })} />);
     const alpha = screen.getByRole("listitem", { name: /alpha/ });
@@ -80,7 +80,7 @@ describe("StudioInbox with live attention", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "Until it replies" }));
     expect(onAction).toHaveBeenLastCalledWith(expect.objectContaining({ title: "alpha" }), { type: "snooze", until: "until-reply" });
     const bravo = screen.getByRole("listitem", { name: /bravo/ });
-    fireEvent.click(within(bravo).getByRole("button", { name: "Wake" }));
+    fireEvent.click(within(bravo).getByRole("button", { name: "Wake now" }));
     expect(onAction).toHaveBeenLastCalledWith(expect.objectContaining({ title: "bravo" }), { type: "wake" });
   });
 

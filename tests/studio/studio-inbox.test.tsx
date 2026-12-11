@@ -184,9 +184,9 @@ describe("StudioInboxSurface", () => {
     expect(screen.getByRole("button", { name: /All computers/ })).toBeInTheDocument();
   });
 
-  // Inbox item 5 (WS-5 composerFocus, merged via 19e5a98dfa). Fault: a chat waiting on the person offers no Reply, or
-  // Reply opens the chat without putting the person in its composer (a duplicate of Open), or goes anywhere else.
-  it("a chat that needs you offers Reply, which opens that chat with its composer focused", () => {
+  // Inbox item 5 (WS-5 composerFocus, merged via 19e5a98dfa). Fault: a chat waiting on the person offers no Answer, or
+  // Answer opens the chat without putting the person in its composer (a duplicate of Open), or goes anywhere else.
+  it("a chat that needs you offers Answer, which opens that chat with its composer focused", () => {
     const onOpen = vi.fn();
     const openTab = vi.fn();
     const unbind = studioHost.bind({ openTab, openSettings: vi.fn() });
@@ -194,11 +194,11 @@ describe("StudioInboxSurface", () => {
       const sources: SidebarSources = { ...SOURCES, chats: [{ id: "c1", title: "Plan launch week", status: "needs-you", updatedAt: ago(10), computerId: "computer:main" }] };
       render(<StudioInboxContext.Provider value={{ sources, onOpen }}><StudioInboxSurface /></StudioInboxContext.Provider>);
       const chat = screen.getByRole("listitem", { name: /Plan launch week/ });
-      fireEvent.click(within(chat).getByRole("button", { name: "Reply" }));
+      fireEvent.click(within(chat).getByRole("button", { name: "Answer" }));
       expect(openTab).toHaveBeenCalledWith({ kind: "chat", computerId: "computer:main", chatId: "c1" }, { title: "Plan launch week", focus: true, composerFocus: true });
       expect(onOpen).not.toHaveBeenCalled();
       expect(within(chat).getByRole("button", { name: "Open" })).toBeInTheDocument();
-      expect(within(screen.getByRole("listitem", { name: /fix-flaky/ })).queryByRole("button", { name: "Reply" })).toBeNull();
+      expect(within(screen.getByRole("listitem", { name: /fix-flaky/ })).queryByRole("button", { name: "Answer" })).toBeNull();
     } finally {
       unbind();
     }

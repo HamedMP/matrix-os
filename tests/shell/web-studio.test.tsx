@@ -649,6 +649,22 @@ describe("Web Studio", () => {
 
   // WS-3 react-doctor. Fault: a fresh Inbox or scope page host object on every Studio render (typing in the sidebar
   // search) re-renders every Inbox and scope page consumer and restarts what they key on the host.
+  it("accepts an Inbox composer focus request only for a Chat on this Web computer", async () => {
+    const { studioHost } = await import("@matrix-os/ui/studio");
+    const { takeChatComposerFocus } = await import("@matrix-os/ui");
+    const switchConversation = vi.fn();
+    const chat = { connected: true, conversations: [], messages: [], switchConversation } as unknown as import("../../shell/src/hooks/useChatState").ChatState;
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost chat={chat} />);
+    act(() => studioHost.host.openTab({ kind: "chat", computerId: "computer:other", chatId: "same-ref" }, { composerFocus: true }));
+    expect(switchConversation).not.toHaveBeenCalled();
+    expect(takeChatComposerFocus("same-ref")).toBe(false);
+    act(() => studioHost.host.openTab({ kind: "chat", computerId: "computer:primary", chatId: "same-ref" }, { composerFocus: true }));
+    expect(switchConversation).toHaveBeenCalledExactlyOnceWith("same-ref");
+    expect(takeChatComposerFocus("same-ref")).toBe(true);
+    expect(takeChatComposerFocus("same-ref")).toBe(false);
+  });
+
   it("keeps the Inbox and scope page host objects stable across an unrelated Studio render", () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);

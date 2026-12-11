@@ -48,11 +48,11 @@ function waitingItems(model: InboxModel | null): readonly InboxItem[] {
 
 export function useInboxRowActions(host: StudioInboxHost | null, model: InboxModel | null): InboxRowActions {
   const items = useMemo(() => waitingItems(model), [model]);
-  return useInboxItemActions(host, items);
+  return useInboxItemActions(host, items, "Answer");
 }
 
 /** The same row actions over a given list (a queue page's shelf); `items` are the rows whose approvals are loaded. */
-export function useInboxItemActions(host: StudioInboxHost | null, items: readonly InboxItem[]): InboxRowActions {
+export function useInboxItemActions(host: StudioInboxHost | null, items: readonly InboxItem[], replyLabel = "Reply"): InboxRowActions {
   const hosted = host?.actionsFor;
   const openExternal = host?.openExternal;
   const onOpen = host?.onOpen;
@@ -68,11 +68,11 @@ export function useInboxItemActions(host: StudioInboxHost | null, items: readonl
     actions.push(...terminalActionsFor(item));
     // WS-5 (19e5a98dfa): Reply opens the chat with its composer focused; a plain open never steals focus.
     const reply = replyTarget(item);
-    if (reply) actions.push({ id: "reply", label: "Reply", icon: Reply, primary: true, run: () => studioHost.host.openTab(reply, { title: item.title, focus: true, composerFocus: true }) });
+    if (reply) actions.push({ id: "reply", label: replyLabel, icon: Reply, primary: true, run: () => studioHost.host.openTab(reply, { title: item.title, focus: true, composerFocus: true }) });
     const prUrl = openExternal ? inboxReviewPrUrl(item) : null;
     if (prUrl && openExternal) actions.push({ id: "open-pr", label: "Open PR", icon: GitPullRequest, run: () => openExternal(prUrl) });
     if (actions.length > 0 && !item.inert && onOpen) actions.push({ id: "open", label: "Open", run: () => onOpen(item) });
     return actions;
-  }, [hosted, openExternal, onOpen, approvals, terminalActionsFor]);
+  }, [hosted, openExternal, onOpen, approvals, terminalActionsFor, replyLabel]);
   return useMemo(() => ({ actionsFor, detailFor: approvals.detailFor, panel: terminal.panel }), [actionsFor, approvals.detailFor, terminal.panel]);
 }

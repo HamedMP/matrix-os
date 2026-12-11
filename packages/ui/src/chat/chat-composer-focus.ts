@@ -29,6 +29,13 @@ export function requestChatComposerFocus(computerId: string, chatId: string, now
   changed();
 }
 
+/** Drop a request when its host retires or refuses that exact target. */
+export function cancelChatComposerFocus(computerId: string, chatId: string): void {
+  if (pending?.computerId !== computerId || pending.chatId !== chatId) return;
+  pending = null;
+  changed();
+}
+
 /** Takes the request for `chatId` if it is waiting and fresh; a stale request is dropped. True once per request. */
 export function takeChatComposerFocus(chatId: string, now = Date.now()): boolean {
   if (!pending) return false;
