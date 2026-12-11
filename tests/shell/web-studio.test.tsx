@@ -159,6 +159,37 @@ describe("Web Studio", () => {
     expect(all).toHaveAttribute("aria-pressed", "true");
   });
 
+  it("selects the exact canonical Chat treeitem only while that Chat is active", () => {
+    const fixtureChat = "chat_same_runtime";
+    const otherChat = "chat_other_row";
+    const selected = vi.fn();
+    function Host() {
+      const [sessionId, setSessionId] = React.useState<string>();
+      const chat = { connected: true, sessionId, messages: [], conversations: [
+        { id: fixtureChat, preview: "Release planning", updatedAt: Date.now() },
+        { id: otherChat, preview: "Other Chat", updatedAt: Date.now() },
+      ], switchConversation: (id: string) => { selected(id); setSessionId(id); } } as unknown as import("../../shell/src/hooks/useChatState").ChatState;
+      return <WebViewHost chat={chat} />;
+    }
+    useWebStudioShell.setState({ active: true });
+    useWindowManager.setState({ windows: [{ id: "terminal", title: "Shell", path: "__terminal__", x: 0, y: 0, width: 1,
+      height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "terminal" });
+    render(<Host />);
+
+    const row = () => within(screen.getByRole("tree", { name: "Sessions" })).getByRole("treeitem", { name: /^Release planning/ });
+    expect(row()).toHaveAttribute("id", `st-row-chat:${fixtureChat}`);
+    expect(row()).toHaveAttribute("aria-selected", "false");
+    fireEvent.click(row());
+    expect(selected).toHaveBeenCalledExactlyOnceWith(fixtureChat);
+    expect(row()).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("treeitem", { name: /^Other Chat/ })).toHaveAttribute("aria-selected", "false");
+
+    fireEvent.click(screen.getByRole("tab", { name: /^Shell/ }));
+    expect(row()).toHaveAttribute("aria-selected", "false");
+    fireEvent.click(screen.getByRole("tab", { name: "Chat", exact: true }));
+    expect(row()).toHaveAttribute("aria-selected", "true");
+  });
+
   it("filters the lower V1 pane from the upper scope tree without creating a tab", () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
