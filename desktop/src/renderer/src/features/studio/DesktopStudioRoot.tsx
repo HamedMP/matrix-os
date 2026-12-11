@@ -100,6 +100,10 @@ const closeStudioChatTabs = (chatId: string) => { for (const tab of useTabs.getS
 const openComputersPage = () => studioHost.host.openTab({ kind: "builtin", computerId: "local", path: "__computers__" }, { title: "Computers" });
 /** Shows the tab an open just made active (scope and folder pages open through the bound host). */
 const showActiveTab = () => { const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
+function readProjectForeground() {
+  const id = useTabs.getState().activeTabId;
+  return activeStudioMainTerminal(useStudioMainTerminal.getState().selection, id) ?? id;
+}
 /** D66: read at each call, so the rail follows the signed-in account and survives computer switches. */
 const desktopRailClient = (): RailSdkClient | null => {
   const api = useConnection.getState().api;
@@ -612,7 +616,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   }, []);
   const nativeProject = useNativeProjectIngress({ deviceId, computerName: localComputers[0]?.label ?? "This computer",
     localScope: sidebarScope.kind === "computer" && sidebarScope.id === STUDIO_LOCAL_COMPUTER_ID ? sidebarScope.id : undefined,
-    foreground: activeTabId, openProject: openNativeProject, onAcceptedHome: nativeProjects.onAcceptedHome });
+    foreground: mainTerminal ?? storedActiveId, readForeground: readProjectForeground, openProject: openNativeProject,
+    onAcceptedHome: nativeProjects.onAcceptedHome });
   const nativeProjectFor = useCallback((scope: SidebarScope) => scope.kind === "project" && scope.computerId === STUDIO_LOCAL_COMPUTER_ID
     ? nativeProjects.projects.find(({ projectId }) => projectId === scope.id) : undefined, [nativeProjects.projects]);
   const openScope = useCallback((scope: SidebarScope) => {

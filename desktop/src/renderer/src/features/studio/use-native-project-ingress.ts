@@ -7,22 +7,24 @@ import { useConnection } from "../../stores/connection";
 import { createDesktopProjectPageHost } from "./desktop-project-page-host";
 
 type Project = { projectId: string; title: string };
+type Foreground = string | { rowKey: string } | null;
 interface Options {
   deviceId?: string;
   computerName: string;
   localScope?: string;
-  foreground: string | null;
+  foreground: Foreground;
+  readForeground?(): Foreground;
   openProject(project: Project): boolean;
   onAcceptedHome(checkout: StudioCheckoutRef, home: StudioProjectHome): Promise<void>;
 }
 
 /** A local picker and Project catalog owned by the current installation profile. */
-export function useNativeProjectIngress({ deviceId, computerName, localScope, foreground, openProject, onAcceptedHome }: Options) {
+export function useNativeProjectIngress({ deviceId, computerName, localScope, foreground, readForeground, openProject, onAcceptedHome }: Options) {
   const authGeneration = useConnection((state) => state.authGeneration);
   const [authority, setAuthority] = useState<{ deviceId: string; authGeneration: number; signal: AbortSignal }>();
   const [catalogRevision, setCatalogRevision] = useState(0);
   const pending = useRef(false);
-  const view = useRef<{ localScope?: string; foreground: string | null } | null>(null);
+  const view = useRef<{ localScope?: string; foreground: Foreground } | null>(null);
 
   useLayoutEffect(() => {
     if (!deviceId) return;
@@ -64,7 +66,8 @@ export function useNativeProjectIngress({ deviceId, computerName, localScope, fo
   const pick = !binding || !catalog || !localScope ? undefined : () => {
     const origin = view.current;
     const authorityCurrent = () => !binding.signal.aborted && useConnection.getState().authGeneration === binding.authGeneration;
-    const current = () => authorityCurrent() && view.current === origin && origin?.localScope === localScope && origin.foreground === foreground;
+    const current = () => authorityCurrent() && view.current === origin && origin?.localScope === localScope
+      && origin.foreground === foreground && (!readForeground || readForeground() === foreground);
     if (pending.current || !current()) return;
     pending.current = true;
     void (async () => {
