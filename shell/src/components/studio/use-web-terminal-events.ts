@@ -9,11 +9,11 @@ export function webTerminalEventsMatch(binding: HostedWebTerminalBinding, state:
     && state.connectedBindingGeneration === binding.generation && state.connectedGatewayUrl === binding.gatewayUrl;
 }
 
-export function useWebTerminalEvents(binding: HostedWebTerminalBinding | null) {
+export function useWebTerminalEvents(binding: HostedWebTerminalBinding | null, bindingRequired = false) {
   const retain = useTerminalAgentEvents((state) => state.retain);
-  useEffect(() => retain(binding), [retain, binding]);
+  useEffect(() => (binding || !bindingRequired ? retain(binding) : undefined), [retain, binding, bindingRequired]);
   return useTerminalAgentEvents((state) => (
-    (binding ? webTerminalEventsMatch(binding, state) : state.connectedBindingGeneration === null)
+    (binding ? webTerminalEventsMatch(binding, state) : !bindingRequired && state.connectedBindingGeneration === null)
       ? state.tabs : EMPTY_TERMINAL_EVENTS_STATE.tabs
   ));
 }

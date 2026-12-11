@@ -20,9 +20,11 @@ const NO_TERMINALS: WebTerminalSession[] = [];
 const THEME_NOTICES: PaneThemeNotices = { message: toast, error: toast.error };
 
 /** This computer's terminal tabs and projects for the Studio sidebar, refreshed while the page is visible. */
-export function useWebStudioTerminals(binding?: HostedWebTerminalBinding | null) {
+export function useWebStudioTerminals(binding?: HostedWebTerminalBinding | null, bindingRequired = false) {
+  const enabled = !!binding || !bindingRequired;
   const sessions = useQuery({
     queryKey: webTerminalInventoryKey("web-studio-terminals", binding),
+    enabled,
     queryFn: async ({ signal }) => webTerminalSessions(await readStudioTerminalWorkspaces(binding, signal)),
     refetchInterval: SESSIONS_REFRESH_MS,
     refetchIntervalInBackground: false,
@@ -31,25 +33,27 @@ export function useWebStudioTerminals(binding?: HostedWebTerminalBinding | null)
   // A split's new terminal: refresh now so its pane header and sidebar row get the name (not the 5 s poll).
   const reloadSessions = sessions.refetch;
   useEffect(() => {
+    if (!enabled) return;
     const onCreated = () => { void reloadSessions(); };
     window.addEventListener(STUDIO_TERMINAL_CREATED_EVENT, onCreated);
     return () => window.removeEventListener(STUDIO_TERMINAL_CREATED_EVENT, onCreated);
-  }, [reloadSessions]);
+  }, [enabled, reloadSessions]);
   const projects = useQuery({
-    queryKey: ["web-studio-projects", getGatewayUrl()],
-    queryFn: async () => webProjects(await readStudioProjects()),
+    queryKey: ["web-studio-projects", binding?.gatewayUrl ?? getGatewayUrl(), binding?.generation],
+    enabled,
+    queryFn: async ({ signal }) => webProjects(await readStudioProjects(binding, signal)),
     refetchInterval: PROJECTS_REFRESH_MS,
     refetchIntervalInBackground: false,
     retry: 1,
   });
-  const refresh = useCallback(() => { void reloadSessions(); }, [reloadSessions]);
-  const themes = usePaneThemeDrafts(sessions.data ?? NO_TERMINALS, reloadSessions, writeStudioPaneTheme, THEME_NOTICES);
+  const refresh = useCallback(() => { if (enabled) void reloadSessions(); }, [enabled, reloadSessions]);
+  const themes = usePaneThemeDrafts(enabled ? sessions.data ?? NO_TERMINALS : NO_TERMINALS, reloadSessions, writeStudioPaneTheme, THEME_NOTICES);
   return {
     ...themes,
-    projects: projects.data ?? [],
-    failed: sessions.isError,
+    projects: enabled ? projects.data ?? [] : [],
+    failed: enabled && sessions.isError,
     /** The first list answer (or failure) has arrived: until then a missing terminal or scope is "not loaded yet". */
-    loaded: sessions.isFetched,
+    loaded: enabled && sessions.isFetched,
     refresh,
   };
 }

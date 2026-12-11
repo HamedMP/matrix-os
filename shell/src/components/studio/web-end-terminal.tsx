@@ -58,28 +58,41 @@ export async function requestWebTerminalClose(
     return;
   }
 
-  const end = async () => {
-    const current = foregroundNow();
-    if (!current || current.name !== foreground.name || current.agent !== foreground.agent) return false;
+  const end = async (expected: typeof foreground): Promise<"closed" | "changed" | "failed"> => {
+    const canDispatch = () => {
+      const current = foregroundNow();
+      return !!current && current.name === expected.name && current.agent === expected.agent;
+    };
+    if (!canDispatch()) return "changed";
     try {
       const path = `/api/terminal/workspaces/${ref.workspaceId}/tabs/${ref.tabId}/end?expectedIncarnation=${incarnation}`;
-      const response = await binding.request(path, { method: "DELETE", timeoutMs: 10_000 });
-      if (response.status !== 204) return false;
+      const response = await binding.requestWhen(path, { method: "DELETE", timeoutMs: 10_000 }, canDispatch);
+      if (!response) return "changed";
+      if (response.status !== 204) return "failed";
       if (!binding.signal.aborted && getGatewayUrl() === binding.documentGatewayUrl) onEnded();
-      return true;
+      return "closed";
     } catch (error) {
       console.warn("[studio] close terminal failed:", error instanceof Error ? error.name : "UnknownError");
-      return false;
+      return "failed";
     }
   };
 
-  const program = resolveTerminalAgentStatus({ foreground }, { nowMs: Date.now() }).program;
-  if (program) {
-    useWebEndTerminalRequest.getState().request({ ...target, program: program.name, generation: binding.generation, end });
+  const askToEnd = (current: typeof foreground): boolean => {
+    const program = resolveTerminalAgentStatus({ foreground: current }, { nowMs: Date.now() }).program;
+    if (!program) return false;
+    useWebEndTerminalRequest.getState().request({
+      ...target, program: program.name, generation: binding.generation, end: async () => (await end(current)) === "closed",
+    });
     revealPane?.();
-  } else if (!(await end())) {
-    toast.error("Couldn't close the terminal. Refresh and try again.");
-  }
+    return true;
+  };
+
+  if (askToEnd(foreground)) return;
+  const result = await end(foreground);
+  if (result === "closed") return;
+  const updated = result === "changed" ? foregroundNow() : undefined;
+  if (updated && askToEnd(updated)) return;
+  toast.error("Couldn't close the terminal. Refresh and try again.");
 }
 
 /** Confirm the close in the exact pane that requested it, or in the pane revealed by a sidebar action. */

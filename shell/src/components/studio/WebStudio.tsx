@@ -47,7 +47,7 @@ import { useSettingsNavigation } from "@/hooks/useSettingsNavigation";
 import { useMobileViewport } from "@/hooks/useMobileViewport";
 import { useStudioLifecycleEnabled } from "@/lib/billing";
 import { getGatewayUrl } from "@/lib/gateway";
-import { useWebTerminalBinding } from "@/lib/web-terminal-binding";
+import { useWebTerminalBinding, useWebTerminalBindingRequired } from "@/lib/web-terminal-binding";
 import { useWebTerminalEvents } from "./use-web-terminal-events";
 import { createGatewayGrowthClient, registerGrowthStudioSurfaces } from "@matrix-os/ui/growth";
 import { useWebStudioStartup, type WebStudioStartupProps } from "./use-web-studio-startup";
@@ -151,8 +151,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   useWebChecklistObservation(connected, windows);
   // Figma 3b.13: the sidebar lists this computer's real terminal tabs, grouped by project (as Electron does).
   const terminalBinding = useWebTerminalBinding();
-  const terminals = useWebStudioTerminals(terminalBinding);
-  const eventTabs = useWebTerminalEvents(terminalBinding);
+  const bindingRequired = useWebTerminalBindingRequired();
+  const terminals = useWebStudioTerminals(terminalBinding, bindingRequired);
+  const eventTabs = useWebTerminalEvents(terminalBinding, bindingRequired);
   const closeTerminal = useWebTerminalClose(terminalBinding);
   // WS-1 live cwd: a tab's current folder from the list, overlaid by the events stream once it carries `cwd` events.
   const liveSessions = useMemo(() => mergeTerminalAgentStatus(withEventFolders(terminals.sessions, eventTabs), eventTabs), [terminals.sessions, eventTabs]);
@@ -195,7 +196,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   }, [patchSidebar]);
   // Slice 2: split Terminal tabs with their panes, the read-only Herdr group, and each row's live process (presence).
   const sidebarSplits = useWebSidebarSplits();
-  const sidebarHerdr = useWebSidebarHerdr(terminalBinding);
+  const sidebarHerdr = useWebSidebarHerdr(terminalBinding, bindingRequired);
   // The synchronous row registry builds its menu from the same inventory as the sidebar.
   useMemo(() => setWebTerminalRowMenuState(COMPUTER_ID, liveSessions, terminals.refresh,
     (name) => gatewayTerminalPresence(name, eventTabs, Date.now())?.agent ?? null,

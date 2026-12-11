@@ -39,8 +39,8 @@ export function readStudioTerminalWorkspaces(binding?: ComputerBinding | null, s
 }
 
 /** `GET /api/workspace/projects`: the raw project list (parse with `webProjects`); throws on a failed request. */
-export function readStudioProjects(): Promise<unknown> {
-  return readGatewayJson("/api/workspace/projects");
+export function readStudioProjects(binding?: ComputerBinding | null, signal?: AbortSignal): Promise<unknown> {
+  return readGatewayJson("/api/workspace/projects", binding, signal);
 }
 
 /** A read that is null when the route is absent (404: Herdr import off until MATRIX_HERDR_IMPORT=1); throws otherwise. */

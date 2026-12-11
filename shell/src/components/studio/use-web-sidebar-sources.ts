@@ -51,9 +51,11 @@ export function useWebSidebarSplits(): SidebarSplitSource[] {
 }
 
 /** This computer's Herdr inventory: discovered sessions and adopted workspaces; nothing (no error) while it 404s. */
-export function useWebSidebarHerdr(binding?: HostedWebTerminalBinding | null): SidebarHerdrInventory {
+export function useWebSidebarHerdr(binding?: HostedWebTerminalBinding | null, bindingRequired = false): SidebarHerdrInventory {
+  const enabled = !!binding || !bindingRequired;
   const query = useQuery({
     queryKey: webTerminalInventoryKey("web-studio-herdr", binding),
+    enabled,
     queryFn: async ({ signal }) => {
       const { discovered, adopted } = await readStudioHerdrInventory(binding, signal);
       return parseSidebarHerdr(discovered, adopted);
@@ -62,5 +64,5 @@ export function useWebSidebarHerdr(binding?: HostedWebTerminalBinding | null): S
     refetchIntervalInBackground: false,
     retry: false,
   });
-  return query.data ?? NO_HERDR;
+  return enabled ? query.data ?? NO_HERDR : NO_HERDR;
 }
