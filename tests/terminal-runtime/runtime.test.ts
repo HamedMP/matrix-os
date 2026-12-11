@@ -301,6 +301,7 @@ describe("project-scoped terminal runtime", () => {
     expect(replacement.incarnation).not.toBe(original.incarnation);
     await expect(runtime.writeInput(ref, "stale", original.incarnation)).rejects.toThrow();
     await expect(runtime.terminateTab(ref, original.incarnation)).rejects.toThrow();
+    await expect(runtime.deleteTab(ref, original.incarnation)).rejects.toMatchObject({ code: "not_found" });
     await expect(runtime.attach(ref, { viewerId: "shared-observer", send: () => undefined,
       expectedIncarnation: original.incarnation })).rejects.toThrow();
     expect(zellij.writes).toEqual([]);
@@ -330,6 +331,8 @@ describe("project-scoped terminal runtime", () => {
       expectedIncarnation: original.incarnation })).rejects.toThrow();
     expect(zellij.writes).toEqual([]);
     expect((await runtime.listWorkspaces())[0]?.tabs.find((tab) => tab.id === tabId)?.status).toBe("running");
+    await runtime.deleteTab(ref, replacement.incarnation);
+    expect((await runtime.listWorkspaces())[0]?.tabs.some((tab) => tab.id === tabId)).toBe(false);
     await runtime.shutdown();
   });
 

@@ -116,7 +116,9 @@ export const TerminalRuntimeRequestSchema = z.discriminatedUnion("operation", [
   z.object({ ...RequestBase, operation: z.literal("TerminateTab"), input: TerminalRefSchema.extend({
     expectedIncarnation: z.string().regex(/^ti_[a-f0-9]{32}$/).optional(),
   }).strict() }).strict(),
-  z.object({ ...RequestBase, operation: z.literal("DeleteTab"), input: TerminalRefSchema }).strict(),
+  z.object({ ...RequestBase, operation: z.literal("DeleteTab"), input: TerminalRefSchema.extend({
+    expectedIncarnation: z.string().regex(/^ti_[a-f0-9]{32}$/).optional(),
+  }).strict() }).strict(),
   z.object({
     ...RequestBase,
     operation: z.literal("PaneAction"),

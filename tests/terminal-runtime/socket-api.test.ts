@@ -159,6 +159,8 @@ describe("terminal runtime Unix socket API", () => {
     );
     await client.deleteTab({ workspaceId: workspace.id, tabId: created.id });
     expect(deleteTab).toHaveBeenCalledWith({ workspaceId: workspace.id, tabId: created.id });
+    await client.deleteTab({ workspaceId: workspace.id, tabId: created.id }, created.incarnation);
+    expect(deleteTab).toHaveBeenLastCalledWith({ workspaceId: workspace.id, tabId: created.id }, created.incarnation);
     const servedSnapshot = await client.getSnapshot({ workspaceId: workspace.id, tabId: created.id });
     expect((servedSnapshot as typeof socketSnapshot).ansi).toHaveLength(socketSnapshotAnsi.length);
     expect((servedSnapshot as typeof socketSnapshot).scrollback[0]).toHaveLength(socketSnapshotAnsi.length);

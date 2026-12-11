@@ -241,15 +241,15 @@ export class TerminalWindowLayoutStore {
     });
   }
 
-  async deleteCanonicalTab(refInput: TerminalRef, end: () => Promise<void>): Promise<void> {
+  async deleteCanonicalTab(refInput: TerminalRef, end: () => Promise<void>, options?: { requireCurrent: boolean }): Promise<void> {
     const ref = TerminalRefSchema.parse(refInput);
     const canonical = this.canonical;
     if (!canonical) throw new Error("Canonical terminal inventory unavailable");
     const key = canonicalLayoutKey(ref);
     const names = new Set([key]);
     await this.withLifecycleLock(key, async () => {
-      const completed = await this.withMutationLock(() => canonical.absent(names, "save"));
-      if (!completed.has(key)) await end();
+      const completed = !options?.requireCurrent && await this.withMutationLock(() => canonical.absent(names, "save"));
+      if (!completed || !completed.has(key)) await end();
       await this.withMutationLock(async () => {
         await canonical.remember(ref);
         // A caller can create a replacement with this same public ref while End is returning.

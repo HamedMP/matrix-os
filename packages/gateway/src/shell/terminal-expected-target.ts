@@ -3,15 +3,16 @@ import type { Context, MiddlewareHandler } from "hono";
 import { processRuntimeIdentity, type RuntimeIdentitySource } from "../chat/expected-target.js";
 import type { RequestPrincipal } from "../request-principal.js";
 
-/** Chooser writes carry the exact binding the host used for inventory. Older callers omit the header. */
+/** Match the exact binding the host used for inventory. Legacy routes can allow omission. */
 export function terminalExpectedTargetGuard(
   getPrincipal: (context: Context) => RequestPrincipal,
   runtimeIdentity: RuntimeIdentitySource = processRuntimeIdentity,
+  options?: { required: boolean },
 ): MiddlewareHandler {
   return async (context, next) => {
     const header = parseChatExpectedTargetHeader(context.req.header(CHAT_EXPECTED_TARGET_HEADER));
-    if (header.status === "absent") return next();
-    if (header.status === "invalid") return context.json({ error: "invalid_request" }, 400);
+    if (header.status === "absent" && !options?.required) return next();
+    if (header.status === "absent" || header.status === "invalid") return context.json({ error: "invalid_request" }, 400);
     const runtime = runtimeIdentity();
     if (!runtime.machineId) return context.json({ error: "runtime_unavailable" }, 503);
     const { ownerId, machineId, runtimeSlot } = header.target;

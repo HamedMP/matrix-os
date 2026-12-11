@@ -102,7 +102,7 @@ export interface TerminalWorkspaceRouteRuntime {
   renameTab?(ref: { workspaceId: string; tabId: string }, input: { name: string; baseRevision: number }): Promise<TerminalTab>;
   reorderTabs?(workspaceId: string, input: { tabIds: string[]; baseRevision: number }): Promise<TerminalWorkspace>;
   terminateTab?(ref: { workspaceId: string; tabId: string }): Promise<void>;
-  deleteTab?(ref: { workspaceId: string; tabId: string }): Promise<void>;
+  deleteTab?(ref: { workspaceId: string; tabId: string }, expectedIncarnation?: string): Promise<void>;
   paneAction?(ref: { workspaceId: string; tabId: string }, action: TerminalPaneAction): Promise<void>;
   updateTabUiState?(ref: { workspaceId: string; tabId: string }, input: z.infer<typeof TerminalTabUiStatePatchSchema>): Promise<TerminalTab>;
   deletionImpact(workspaceId: string): Promise<{ runningTabs: number; tabs: TerminalTab[] }>;
@@ -424,6 +424,31 @@ export function createTerminalWorkspaceRoutes(options: {
         options.managedLaunch?.fence(ref);
         if (options.layoutStore) await options.layoutStore.deleteCanonicalTab(ref, () => deleteTab(ref));
         else await deleteTab(ref);
+        return c.body(null, 204);
+      });
+    } catch (error) { return requestFailure(c, error); }
+  });
+
+  // A distinct path keeps old gateways from accepting an unfenced delete.
+  app.delete("/workspaces/:workspaceId/tabs/:tabId/end", deleteLimit, async (c, next) => {
+    if (terminalRuntimeOwnerAccess(options.getPrincipal(c), options.terminalOwnerIds) !== "allowed") {
+      return c.json({ error: "Terminal operation failed" }, 404);
+    }
+    return next();
+  }, terminalExpectedTargetGuard(options.getPrincipal, options.runtimeIdentity, { required: true }), async (c) => {
+    try {
+      const deleteTab = options.runtime.deleteTab?.bind(options.runtime);
+      if (!deleteTab) return c.json({ error: "Terminal operation unavailable" }, 503);
+      const ref = terminalRefFromParams(c.req.param("workspaceId"), c.req.param("tabId"));
+      const [incarnation] = z.tuple([z.string().regex(/^ti_[a-f0-9]{32}$/)]).parse(c.req.queries("expectedIncarnation"));
+      const principal = options.getPrincipal(c);
+      return await projectAdmission.withWorkspace(principal.userId, ref.workspaceId, "run", async () => {
+        const end = async () => {
+          await deleteTab(ref, incarnation);
+          options.managedLaunch?.fence(ref, incarnation);
+        };
+        if (options.layoutStore) await options.layoutStore.deleteCanonicalTab(ref, end, { requireCurrent: true });
+        else await end();
         return c.body(null, 204);
       });
     } catch (error) { return requestFailure(c, error); }
