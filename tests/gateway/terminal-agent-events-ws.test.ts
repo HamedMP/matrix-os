@@ -7,9 +7,11 @@ import { createNodeWebSocket } from "@hono/node-ws";
 import { WebSocket } from "ws";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
 import type { TeamTerminalOwnerEntry, TerminalWorkspace } from "@matrix-os/contracts";
+import type { TerminalAgentFactsEntry } from "@matrix-os/terminal-runtime";
 import type { UpgradeWebSocket } from "hono/ws";
 import { createTerminalEventHub, type TerminalEventHub, type TerminalEventSubscriber } from "../../packages/gateway/src/terminal-agent/events.js";
 import type { TerminalSeenStore } from "../../packages/gateway/src/terminal-agent/seen-store.js";
+import { createTerminalAgentStatusSource } from "../../packages/gateway/src/terminal-agent/status-source.js";
 import { registerTerminalEventWebSocket } from "../../packages/gateway/src/terminal-agent/events-ws.js";
 import { buildTerminalEventsWsUrl } from "../../desktop/src/renderer/src/stores/terminal-agent-events.js";
 
@@ -50,12 +52,20 @@ async function gateway(options: {
   seen?: TerminalSeenStore;
   team?: TeamTerminalOwnerEntry[];
   adopted?: () => TerminalWorkspace;
+  agentFacts?: () => TerminalAgentFactsEntry[];
   nativeTopic?: (ref: { workspaceId: string; tabId: string; incarnation: string }) => Promise<string | null>;
   earlierNativeRows?: number;
   agentStatus?: () => "idle" | "working" | undefined;
 } = {}) {
   const project = workspace(matrixWorkspace, matrixTab, options.tabStatus);
   const topicRef = { workspaceId: matrixWorkspace, tabId: matrixTab, incarnation: project.tabs[0]!.incarnation };
+  const { agentFacts } = options;
+  const statusSource = agentFacts
+    ? createTerminalAgentStatusSource({ runtime: { listAgentFacts: async () => agentFacts() }, ttlMs: 0 })
+    : { get: async () => undefined, list: async () => {
+      const status = options.agentStatus?.();
+      return status ? new Map([[`${matrixWorkspace}:${matrixTab}`, { status }]]) : new Map();
+    } };
   const hub = createTerminalEventHub({
     runtime: {
       listWorkspaces: async () => [
@@ -70,10 +80,7 @@ async function gateway(options: {
         ...(options.adopted ? [options.adopted()] : []),
       ] as never,
     },
-    status: { get: async () => undefined, list: async () => {
-      const status = options.agentStatus?.();
-      return status ? new Map([[`${matrixWorkspace}:${matrixTab}`, { status }]]) : new Map();
-    } },
+    status: statusSource,
     nativeTopic: options.nativeTopic,
     nativeTopicCandidates: options.nativeTopic ? () => [topicRef] : undefined,
     ...(options.seen ? { seen: options.seen } : {}),
@@ -173,18 +180,25 @@ describe("WS /ws/terminal/events", () => {
     expect(nativeTopic.mock.calls.every(([requested]) => requested.tabId === matrixTab)).toBe(true);
   });
 
-  it("streams adopted tab names and renames through the current owner client URL only", async () => {
+  it("streams verified adopted names, foreground and status through the current owner client URL only", async () => {
     const ref = { workspaceId: "tws_0123456789abcdef0123456789abcdea", tabId: "tt_0123456789abcdef0123456789abcdea" };
     const base = workspace(ref.workspaceId, ref.tabId);
+    const incarnation = base.tabs[0]!.incarnation;
     let name = "Native tab";
+    let report: NonNullable<TerminalAgentFactsEntry["facts"]["report"]> = { state: "working", app: "codex", atMs: 1 };
     const { connect, tick } = await gateway({
       adopted: () => ({
         ...base,
         scope: "herdr",
         herdrSession: "fixture",
         herdrSpace: { id: "sp_fixture", name: "Native space" },
-        tabs: [{ ...base.tabs[0], herdrTab: { id: "tb_fixture", name } }],
+        tabs: [{ ...base.tabs[0], name: "owner@shell:~", herdrTab: { id: "tb_fixture", name: "Saved tab" } }],
       }) as TerminalWorkspace,
+      agentFacts: () => [{
+        ref,
+        facts: { report, foreground: { name: "codex", agent: "codex" }, observedAtMs: 2 },
+        sidebarBinding: { incarnation, tab: { id: "tb_fixture", name } },
+      }],
     });
     const params = new URL(buildTerminalEventsWsUrl("https://gateway.test", "primary")).searchParams;
     params.set("user", OWNER);
@@ -193,21 +207,29 @@ describe("WS /ws/terminal/events", () => {
     params.set("user", "user_collaborator");
     params.set("previewOwner", OWNER);
     const preview = await connect(params.toString(), "snapshot");
-    expect(owner.frame.tabs).toContainEqual(expect.objectContaining({ ref, sidebar: {
-      incarnation: `ti_${"a".repeat(32)}`, workspaceTab: {
-        workspaceId: ref.workspaceId, workspaceName: "Native space", tabId: "tb_fixture", tabName: "Native tab",
+    expect(owner.frame.tabs).toContainEqual(expect.objectContaining({
+      ref,
+      agentFacts: expect.objectContaining({ report }),
+      sidebar: {
+        incarnation, workspaceTab: {
+          workspaceId: ref.workspaceId, workspaceName: "Native space", tabId: "tb_fixture", tabName: "Native tab",
+        }, foreground: { name: "codex", agent: "codex" },
       },
-    } }));
+    }));
     for (const other of [legacy, preview]) {
       expect(other.frame.tabs).not.toContainEqual(expect.objectContaining({ ref }));
     }
 
     name = "Native renamed tab";
+    report = { state: "blocked", kind: "permission", app: "codex", atMs: 3 };
     await tick();
     const event = expect.objectContaining({ kind: "sidebar", ref, facts: expect.objectContaining({
       workspaceTab: expect.objectContaining({ tabName: "Native renamed tab" }),
     }) });
     await expect.poll(() => owner.frames).toContainEqual(expect.objectContaining({ type: "event", event }));
+    await expect.poll(() => owner.frames).toContainEqual(expect.objectContaining({ type: "event", event: {
+      kind: "agent", ref, facts: expect.objectContaining({ report }),
+    } }));
     for (const other of [legacy, preview]) {
       other.socket.send(JSON.stringify({ type: "ping" }));
       await expect.poll(() => other.frames.some((frame) => frame.type === "pong")).toBe(true);
