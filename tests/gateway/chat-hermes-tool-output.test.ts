@@ -1,13 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import { createHermesChatProviderAdapter } from "../../packages/gateway/src/chat/hermes-provider-adapter.js";
 import { fakeGateway, baseInput } from "./hermes-test-gateway.js";
+import { useDisposableHermesHome } from "./hermes-test-home.js";
 
 import { openToolOutput } from "../../packages/gateway/src/coding-agents/protected-tool-output.mjs";
 const key = Buffer.alloc(32, 5);
+const HOME = useDisposableHermesHome();
 
 async function runTool(name: string, args: unknown, result: unknown) {
   const gateway = fakeGateway();
-  const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", toolOutputKey: key, spawnFn: gateway.spawnFn });
+  const adapter = createHermesChatProviderAdapter({ homePath: HOME, toolOutputKey: key, spawnFn: gateway.spawnFn });
   const promise = (async () => { const events = []; for await (const event of adapter.start(baseInput)) events.push(event); return events; })();
   await vi.waitFor(() => expect(gateway.requests.some(r => r.method === "prompt.submit")).toBe(true));
   gateway.event("tool.start", { tool_id: "tool_test", name, args });
