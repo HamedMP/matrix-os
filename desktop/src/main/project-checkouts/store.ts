@@ -32,6 +32,7 @@ const Name = z.string().min(1).max(200).regex(/^[^\p{Cc}]+$/u);
 const StoredCheckout = StudioResolvedProjectCheckoutSchema.safeExtend({
   authorityId: VerificationId,
   worktreeFamily: VerificationId.optional(),
+  checkoutIdentity: VerificationId.optional(),
 });
 const StoredProject = z.strictObject({
   projectId: StudioProjectIdSchema,
@@ -120,7 +121,7 @@ export function createNativeProjectCheckoutStore({ directory, profileId }: { dir
     }
   }
 
-  async function save(state: Settings) {
+  async function save(state: Settings, verify?: () => Promise<void>) {
     const data = JSON.stringify(Settings.parse(state));
     if (Buffer.byteLength(data) > MAX_SETTINGS_BYTES) throw new StudioProjectCheckoutError("capacity");
     const temporary = `${file}.${randomUUID()}.tmp`;
@@ -132,20 +133,21 @@ export function createNativeProjectCheckoutStore({ directory, profileId }: { dir
       } finally {
         await handle.close();
       }
+      await verify?.();
       await rename(temporary, file);
     } finally {
       await rm(temporary, { force: true });
     }
   }
 
-  function write<T>(mutate: (state: Settings) => T): Promise<T> {
+  function write<T>(mutate: (state: Settings) => T, verify?: () => Promise<void>): Promise<T> {
     if (pendingWrites >= MAX_PENDING_WRITES) return Promise.reject(new StudioProjectCheckoutError("capacity"));
     pendingWrites++;
     const result = writing.then(async () => {
       const state = await load();
       const changed = mutate(state);
       try {
-        await save(state);
+        await save(state, verify);
       } catch (error: unknown) {
         if (error instanceof StudioProjectCheckoutError) throw error;
         console.warn("[studio-projects] Settings write failed", error instanceof Error ? error.name : "UnknownError");
@@ -167,14 +169,23 @@ export function createNativeProjectCheckoutStore({ directory, profileId }: { dir
       return state.projects.find((project) => project.projectId === projectId) ?? null;
     },
 
-    register(location: { computerId: string; authorityId: string; path: string; name: string; worktreeFamily?: string; recipeKey?: string }) {
+    register(location: {
+      computerId: string; authorityId: string; path: string; name: string;
+      worktreeFamily?: string; recipeKey?: string; checkoutIdentity?: string;
+    }, verify?: () => Promise<void>) {
       const { computerId, path } = StudioResolveProjectCheckoutInputSchema.parse({ computerId: location.computerId, path: location.path });
       requireNativeComputer(computerId);
       const sameComputer = (entry: StoredCheckout) => entry.computerId === computerId && entry.authorityId === location.authorityId;
       return write((state) => {
         const existing = state.projects.flatMap((project) => project.checkouts)
           .find((entry) => sameComputer(entry) && entry.path === path);
-        if (existing) return publicCheckout(existing);
+        if (existing) {
+          if (existing.checkoutIdentity && existing.checkoutIdentity !== location.checkoutIdentity) {
+            throw new StudioProjectCheckoutError("wrong_target");
+          }
+          existing.checkoutIdentity ??= location.checkoutIdentity;
+          return publicCheckout(existing);
+        }
         const relatives = location.worktreeFamily
           ? state.projects.filter((project) => project.checkouts.some((entry) => sameComputer(entry) && entry.worktreeFamily === location.worktreeFamily))
           : [];
@@ -188,26 +199,27 @@ export function createNativeProjectCheckoutStore({ directory, profileId }: { dir
         if (project.checkouts.length >= MAX_PROJECTS) throw new StudioProjectCheckoutError("capacity");
         const checkout: StoredCheckout = {
           projectId: project.projectId, computerId, path, authorityId: location.authorityId,
-          checkoutId: `checkout_${randomUUID()}`, worktreeFamily: location.worktreeFamily,
+          checkoutId: `checkout_${randomUUID()}`, worktreeFamily: location.worktreeFamily, checkoutIdentity: location.checkoutIdentity,
         };
         project.checkouts.push(checkout);
         return publicCheckout(checkout);
-      });
+      }, verify);
     },
 
-    recordOpened(ref: StudioCheckoutRef, authorityId: string) {
+    recordOpened(ref: StudioCheckoutRef, authorityId: string, checkoutIdentity?: string, verify?: () => Promise<void>) {
       const { projectId, checkoutId, computerId } = StudioCheckoutRefSchema.parse({
         projectId: ref.projectId, checkoutId: ref.checkoutId, computerId: ref.computerId,
       });
       return write((state) => {
         const project = requireProject(state, projectId);
         const checkout = project.checkouts.find((item) => item.checkoutId === checkoutId);
-        if (!checkout || checkout.computerId !== computerId || checkout.authorityId !== authorityId) {
+        if (!checkout || checkout.computerId !== computerId || checkout.authorityId !== authorityId
+          || (checkout.checkoutIdentity && checkout.checkoutIdentity !== checkoutIdentity)) {
           throw new StudioProjectCheckoutError("wrong_target");
         }
         project.home ??= { computerId, authorityId };
         return { projectId, homeComputerId: project.home.computerId };
-      });
+      }, verify);
     },
 
     reserveClone(raw: StudioCloneHereInput, verified: VerifiedDestination) {
@@ -245,7 +257,9 @@ export function createNativeProjectCheckoutStore({ directory, profileId }: { dir
       return attempt.result;
     },
 
-    confirmClone(raw: StudioCloneAttempt, verified: VerifiedDestination, git: StudioCheckoutGit): Promise<Confirmed> {
+    confirmClone(raw: StudioCloneAttempt, verified: VerifiedDestination, git: StudioCheckoutGit,
+      checkoutIdentity?: string, verify?: () => Promise<void>,
+    ): Promise<Confirmed> {
       const key = StudioCloneAttemptSchema.parse(raw);
       const destination = VerifiedDestination.parse(verified);
       return write((state) => {
@@ -261,11 +275,11 @@ export function createNativeProjectCheckoutStore({ directory, profileId }: { dir
           projectId: key.projectId, computerId: key.computerId, checkoutId: `checkout_${randomUUID()}`, path: destination.path, git,
         });
         const { projectId, checkoutId, computerId, path } = checkout;
-        project.checkouts.push({ projectId, checkoutId, computerId, path, authorityId: destination.authorityId });
+        project.checkouts.push({ projectId, checkoutId, computerId, path, authorityId: destination.authorityId, checkoutIdentity });
         const confirmed: Confirmed = { ...key, status: "confirmed", checkout };
         attempt.result = confirmed;
         return confirmed;
-      });
+      }, verify);
     },
 
     failClone(raw: StudioCloneAttempt, verified: VerifiedDestination, code: StudioCloneFailureCode) {

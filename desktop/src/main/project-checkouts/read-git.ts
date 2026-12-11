@@ -21,16 +21,19 @@ function gitEnvironment(): NodeJS.ProcessEnv {
   return env;
 }
 
-export async function readNativeCheckoutCommonDirectory(directory: string, signal?: AbortSignal): Promise<string | undefined> {
+export async function readNativeCheckoutProvenance(directory: string, signal?: AbortSignal) {
   try {
-    const { stdout } = await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+    const { stdout } = await exec("git", [
+      "rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir", "--show-toplevel",
+    ], {
       cwd: directory, timeout: 5000, maxBuffer: 8 * 1024, encoding: "utf8", signal, env: gitEnvironment(),
     });
-    return stdout.trim() || undefined;
+    const [gitDirectory, commonDirectory, worktreeRoot, ...extra] = stdout.trimEnd().split("\n");
+    if (!gitDirectory || !commonDirectory || !worktreeRoot || extra.length > 0) return { status: "unavailable" as const };
+    return { status: "git" as const, gitDirectory, commonDirectory, worktreeRoot };
   } catch (error: unknown) {
     signal?.throwIfAborted();
-    console.warn("[studio-projects] Worktree family unavailable", error instanceof Error ? error.name : "UnknownError");
-    return undefined;
+    return { status: isOutsideRepository(error) ? "not_git" as const : "unavailable" as const };
   }
 }
 

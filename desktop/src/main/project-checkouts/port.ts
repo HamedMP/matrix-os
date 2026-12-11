@@ -43,6 +43,8 @@ export interface NativeCheckoutBinding {
     git: StudioCheckoutGit;
     worktreeFamily?: string;
     recipeKey?: string;
+    checkoutIdentity?: string;
+    assertCurrent?(): Promise<void>;
   }>;
   clone?: {
     defaults(recipeKey: string, signal?: AbortSignal): Promise<StudioCloneDestination | undefined>;
@@ -99,18 +101,23 @@ export function createNativeProjectCheckoutPort(options: {
       const observed = [];
       for (const checkout of checkouts) {
         signal.throwIfAborted();
-        const { git } = await inspect(target, checkout.path, signal);
-        observed.push({ checkout, git });
+        const fact = await inspect(target, checkout.path, signal);
+        const registered = stored.checkouts.find(({ checkoutId }) => checkoutId === checkout.checkoutId);
+        if (registered?.checkoutIdentity && registered.checkoutIdentity !== fact.checkoutIdentity) continue;
+        observed.push({ checkout, git: fact.git, assertCurrent: fact.assertCurrent });
       }
       const cloneDestination = stored.recipeKey && target.clone ? await target.clone.defaults(stored.recipeKey, signal) : undefined;
       await revalidate(target, signal);
+      for (const { assertCurrent } of observed) await assertCurrent?.();
+      await revalidate(target, signal);
       for (const { checkout, git } of observed) checkout.git = git;
-      const state: StudioProjectTargetState = {
+      const state: StudioProjectTargetState = observed.length === checkouts.length ? {
         status: "ready",
-        checkouts: checkouts.map(({ projectId, checkoutId }) => ({ projectId, checkoutId, computerId })),
+        checkouts: observed.map(({ checkout: { projectId, checkoutId } }) => ({ projectId, checkoutId, computerId })),
         ...(cloneDestination ? { cloneDestination } : {}),
-      };
-      return { computerId, state, isHome: stored.home?.computerId === computerId && stored.home.authorityId === target.authorityId };
+      } : { status: "unavailable" };
+      const isHome = observed.length > 0 && stored.home?.computerId === computerId && stored.home.authorityId === target.authorityId;
+      return { computerId, state, isHome };
     } catch (error: unknown) {
       const status = error instanceof StudioProjectCheckoutError && error.code === "forbidden" ? "forbidden" : "unavailable";
       if (!signal.aborted && !(error instanceof StudioProjectCheckoutError)) {
@@ -140,7 +147,10 @@ export function createNativeProjectCheckoutPort(options: {
         throw new StudioProjectCheckoutError("wrong_target");
       }
       await revalidate(target, signal);
-      await store.confirmClone(attempt, verified, observation.git);
+      await store.confirmClone(attempt, verified, observation.git, observation.checkoutIdentity, async () => {
+        await revalidate(target, signal);
+        await observation.assertCurrent?.();
+      });
     } catch (error: unknown) {
       // The timeout can follow a remote filesystem commit. Leave that receipt pending for exact recovery.
       if (signal.aborted) return;
@@ -180,9 +190,11 @@ export function createNativeProjectCheckoutPort(options: {
       const { computerId, path } = StudioResolveProjectCheckoutInputSchema.parse(input);
       const target = await bind(computerId, signal);
       // The selected target alone canonicalizes a newly opened folder. Existing checkout and clone actions require an exact path.
-      const { path: canonicalPath, name, worktreeFamily, recipeKey } = await target.inspect(path, signal);
-      await revalidate(target, signal);
-      return store.register({ computerId, authorityId: target.authorityId, path: canonicalPath, name, worktreeFamily, recipeKey });
+      const { path: canonicalPath, name, worktreeFamily, recipeKey, checkoutIdentity, assertCurrent } = await target.inspect(path, signal);
+      return store.register({ computerId, authorityId: target.authorityId, path: canonicalPath, name, worktreeFamily, recipeKey, checkoutIdentity }, async () => {
+        await revalidate(target, signal);
+        await assertCurrent?.();
+      });
     },
 
     async recordCheckoutOpened(raw, signal) {
@@ -192,9 +204,11 @@ export function createNativeProjectCheckoutPort(options: {
       if (!checkout || checkout.computerId !== ref.computerId) throw new StudioProjectCheckoutError("wrong_target");
       const target = await bind(ref.computerId, signal);
       if (target.authorityId !== checkout.authorityId) throw new StudioProjectCheckoutError("wrong_target");
-      await inspect(target, checkout.path, signal);
-      await revalidate(target, signal);
-      return store.recordOpened(ref, target.authorityId);
+      const observation = await inspect(target, checkout.path, signal);
+      return store.recordOpened(ref, target.authorityId, observation.checkoutIdentity, async () => {
+        await revalidate(target, signal);
+        await observation.assertCurrent?.();
+      });
     },
 
     async cloneHere(raw, signal) {
