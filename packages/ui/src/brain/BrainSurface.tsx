@@ -42,8 +42,8 @@ export interface BrainSurfaceProps {
   onOpenApp?: (slug: string, title: string) => void;
   /** Opens the capture overlay once whenever this key changes to a new non-null value (Studio `brain.capture`). */
   openCaptureKey?: string | null;
-  /** Open the Ask view when a host routes here from Her’s completion. */
-  startInAsk?: boolean;
+  /** Each new Her completion request opens Ask on the current Brain surface. */
+  openAskRequest?: object;
   /** Provided by the Studio tab host. Only its active tab supplies the rail pane. */
   studioActive?: boolean;
   /** The host has enabled the Chat Memory surface. */
@@ -245,7 +245,7 @@ function BrainToasts({ store, state, children }: { store: BrainStore; state: Bra
   );
 }
 
-export function BrainSurfaceView({ store, computerName, captureStorage, openCaptureKey, startInAsk, onOpenApp, studioActive, memoryAvailable }: Omit<BrainSurfaceProps, "client"> & { store: BrainStore }) {
+export function BrainSurfaceView({ store, computerName, captureStorage, openCaptureKey, openAskRequest, onOpenApp, studioActive, memoryAvailable }: Omit<BrainSurfaceProps, "client"> & { store: BrainStore }) {
   const state = useBrainState(store, (current) => current);
   const pause = useBrainPause(store.pause);
   const nowMs = useClock();
@@ -267,7 +267,7 @@ export function BrainSurfaceView({ store, computerName, captureStorage, openCapt
     setMeeting((current) => current === currentMeeting ? null : current);
     return true;
   };
-  useEffect(() => { if (startInAsk) store.showAsk(); }, [startInAsk, store]);
+  useEffect(() => { if (openAskRequest) store.showAsk(); }, [openAskRequest, store]);
   const name = state.status?.computerName || computerName;
   const className = rootClass(studioActive);
   const sidebarTarget = useBrainStudioSidebar(studioActive === true);

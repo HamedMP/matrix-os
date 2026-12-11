@@ -10,12 +10,16 @@ import { BRAIN_CAPTURE_SHORTCUT } from "./capture-request.js";
 export const BRAIN_STUDIO_FLAG = "studio_v2_brain";
 export const BRAIN_BUILTIN_PATH = "__brain__";
 
-export function brainAskTabRef(computerId: string): StudioTabRef {
+type BuiltinRef = Extract<StudioTabRef, { kind: "builtin" }>;
+
+export function brainAskTabRef(computerId: string): BuiltinRef {
   return { kind: "builtin", computerId, path: BRAIN_BUILTIN_PATH, params: { view: "ask" } };
 }
 
-export function isBrainAskTab(ref: StudioTabRef | null | undefined): boolean {
-  return ref?.kind === "builtin" && ref.path === BRAIN_BUILTIN_PATH && ref.params?.view === "ask";
+/** Hosts deliver a fresh ref for each invocation of the same stable tab. */
+export function brainAskRequest(ref: StudioTabRef | null | undefined): BuiltinRef | undefined {
+  if (ref?.kind === "builtin" && ref.path === BRAIN_BUILTIN_PATH && ref.params?.view === "ask") return ref;
+  return undefined;
 }
 
 export interface BrainStudioOptions {

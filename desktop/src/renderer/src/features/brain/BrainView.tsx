@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { BrainSurface, useBrainCaptureRequest } from "@matrix-os/ui/brain";
-import { isBrainAskTab } from "@matrix-os/ui/brain-studio";
+import { brainAskRequest } from "@matrix-os/ui/brain-studio";
 import type { TabSurfaceProps } from "@matrix-os/ui/studio";
 import { useConnection } from "../../stores/connection";
 import { createDesktopBrainClient } from "./desktop-brain-client";
@@ -26,7 +26,7 @@ export default function BrainView(props: Partial<TabSurfaceProps>) {
   if (!client) return null;
   return (
     <BrainSurface client={client} computerName={slot === "primary" ? "Main computer" : slot}
-      openCaptureKey={shortcutCapture ?? captureKeyFor(props)} onOpenApp={openApp} startInAsk={isBrainAskTab(props.tabRef)}
+      openCaptureKey={shortcutCapture ?? captureKeyFor(props)} onOpenApp={openApp} openAskRequest={brainAskRequest(props.tabRef)}
       studioActive={props.active} memoryAvailable={isFlagOn("studio_v2_chat")} />
   );
 }
