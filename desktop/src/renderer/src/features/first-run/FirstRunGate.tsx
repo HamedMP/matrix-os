@@ -28,6 +28,7 @@ function FirstRunEntry({ platformHost }: { platformHost: string | null }) {
   const choose = useFirstRun((s) => s.choose);
   const [view, setView] = useState<"auto" | "sign-in" | "sign-up">("auto");
   const [sshOpen, setSshOpen] = useState(false);
+  const [setupOpen, setSetupOpen] = useState(false);
   const [classic, setClassic] = useState(false);
   // Once fallback has mounted, a later positive refresh must not replace its device approval.
   // A new connection/auth generation gets a fresh entry. An already-open Studio approval holds
@@ -67,7 +68,7 @@ function FirstRunEntry({ platformHost }: { platformHost: string | null }) {
       <>
         <Welcome
           platform={typeof navigator === "undefined" ? "" : navigator.platform}
-          onUseThisMac={() => choose("this-mac")}
+          onUseThisMac={() => { choose("this-mac"); setSetupOpen(true); }}
           onAddSsh={() => setSshOpen(true)}
           onGetMatrixComputer={() => { choose("matrix"); startSignIn("sign-up"); }}
           onSignIn={() => startSignIn("sign-in")}
@@ -79,7 +80,8 @@ function FirstRunEntry({ platformHost }: { platformHost: string | null }) {
   }
   return (
     <>
-      <SignedOutStudio sshState={ssh.state} terminalTabs={terminalTabs} onSignIn={() => startSignIn("sign-in")} onAddSsh={() => setSshOpen(true)} />
+      <SignedOutStudio sshState={ssh.state} terminalTabs={terminalTabs} onSignIn={() => startSignIn("sign-in")}
+        onAddSsh={() => setSshOpen(true)} onDismissSetup={setupOpen ? () => setSetupOpen(false) : undefined} />
       {sshDialog}
       {signIn}
     </>

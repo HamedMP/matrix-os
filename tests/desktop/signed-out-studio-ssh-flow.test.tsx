@@ -75,6 +75,43 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const studio = () => screen.findByTestId("signed-out-studio");
+it("skips V1 setup without touching providers and restores the existing account-free terminal", async () => {
+  savedFirstRun = DEFAULT_FIRST_RUN_STATE;
+  const baseInvoke = ipc.invoke.getMockImplementation()!;
+  ipc.invoke.mockImplementation(async (method, args) => {
+    if (method === "local-terminal:agents") return {
+      status: "ready", agents: { claude: true, codex: true, opencode: false, pi: false },
+    };
+    return baseInvoke(method, args);
+  });
+  render(<FirstRunGate />);
+  fireEvent.click(await screen.findByRole("button", { name: /Use this computer/ }));
+  const root = within(await studio());
+  const setup = root.getByRole("tab", { name: "Get started" });
+  expect(setup).toHaveAttribute("aria-selected", "true");
+  expect(await root.findByRole("heading", { name: "Coding agents on This computer" })).toBeVisible();
+  const catalog = within(await root.findByRole("list", { name: "Coding agents" }));
+  expect(catalog.getByText("Claude Code").closest("li")).toHaveTextContent("Installed");
+  expect(catalog.getByText("OpenCode").closest("li")).toHaveTextContent("Missing");
+
+  fireEvent.click(root.getByRole("treeitem", { name: /^Existing local terminal/ }));
+  const pane = await root.findByText("Terminal session local:t7");
+  act(() => terminalListener?.({ terminals: [existingTerminal, terminal("t8", "Other local session")] }));
+  fireEvent.click(root.getByRole("treeitem", { name: /^Other local session/ }));
+  const other = await root.findByText("Terminal session local:t8");
+  fireEvent.click(root.getByRole("tab", { name: /Existing local terminal/ }));
+  expect(pane).toHaveAttribute("data-focused", "true");
+  expect(other).not.toBeVisible();
+  fireEvent.click(setup);
+  expect(pane).not.toBeVisible();
+  fireEvent.click(root.getByRole("button", { name: "Skip setup", exact: true }));
+  expect(setup).not.toBeInTheDocument();
+  expect(pane).toBeVisible();
+  expect(pane).toHaveAttribute("data-focused", "true");
+  expect(ipc.invoke.mock.calls.filter(([method]) => /install|login|adopt|import/i.test(method))).toEqual([]);
+  expect(ipc.invoke).not.toHaveBeenCalledWith("local-terminal:create", expect.anything());
+});
+
 it("ends a signed-out SSH shell from the mounted pane close button and drops its row on the native fact", async () => {
   machines = [machine];
   render(<FirstRunGate />);

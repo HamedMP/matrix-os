@@ -13,6 +13,6 @@ export function useSignedOutTerminalTabs() {
     const openIds = current.openIds.filter((openId) => openId !== id);
     return { openIds, activeId: current.activeId === id ? openIds.at(-1) ?? null : current.activeId };
   });
-  const setActiveId = (id: string) => setTabs((current) => ({ ...current, activeId: id }));
+  const setActiveId = (id: string | null) => setTabs((current) => ({ ...current, activeId: id }));
   return { ...tabs, openTerminal, closeTab, setActiveId };
 }

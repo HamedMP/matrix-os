@@ -64,6 +64,8 @@ export interface TerminalTabBarProps {
   space: ActiveSpaceChip | null;
   /** The overview of every terminal in the space, its own entry in the bar (Cmd+Shift+O). */
   overview?: { open: boolean; onToggle(): void };
+  /** An instructional tab owned by the embedding shell, beside native terminal tabs. */
+  setupTab?: { title: string; selected: boolean; icon: ReactNode; panelId: string; onSelect(): void; onClose(): void };
   tabs: ReadonlyArray<{ id: string; key: string; terminals: readonly string[] }>;
   /** The tab on screen: the one holding the selected terminal. */
   selectedKey: string | null;
@@ -76,7 +78,7 @@ export interface TerminalTabBarProps {
   ControlButton?: TerminalLayoutButton;
 }
 
-export function TerminalTabBar({ space, overview, tabs, selectedKey, row, icon, onSelect, onClose, onNew, shortcutHints, ControlButton = Button }: TerminalTabBarProps) {
+export function TerminalTabBar({ space, overview, setupTab, tabs, selectedKey, row, icon, onSelect, onClose, onNew, shortcutHints, ControlButton = Button }: TerminalTabBarProps) {
   return (
     <div className="flex h-9 shrink-0 items-end gap-1 overflow-x-auto border-b px-1.5 pt-1.5"
       style={{ borderColor: "var(--border-subtle)", background: "var(--bg-sunken)" }}>
@@ -87,39 +89,59 @@ export function TerminalTabBar({ space, overview, tabs, selectedKey, row, icon, 
         style={{ ...COMPACT_ICON_BUTTON, ...(overview.open ? { background: "var(--bg-surface)", color: "var(--text-primary)" } : {}) }}>
         <LayoutGrid size={13} aria-hidden="true" />
       </ControlButton> : null}
-      <div role="tablist" aria-label="Open terminals" className="flex min-w-0 items-end gap-1">
+      <div role="tablist" aria-label={setupTab ? "Studio tabs" : "Open terminals"} className="flex min-w-0 items-end gap-1">
+        {setupTab ? (
+          <TabStripItem {...setupTab} closeTitle={`Close ${setupTab.title}`} ControlButton={ControlButton} />
+        ) : null}
         {tabs.map((tab) => {
           const shown = row(tab.key);
           const title = shown?.name ?? "Terminal";
-          const selected = selectedKey !== null && tab.terminals.includes(selectedKey);
-          const working = tab.terminals.some((key) => row(key)?.status === "working");
-          return (
-            <div key={tab.id} className="group flex h-7 max-w-[220px] min-w-[120px] items-center gap-1 rounded-t-md border border-b-0 pl-2 pr-1 text-[12px]"
-              style={{
-                borderColor: selected ? "var(--border-default)" : "transparent",
-                background: selected ? "var(--bg-surface)" : "transparent",
-              }}>
-              <button type="button" role="tab" aria-selected={selected} title={shown ? `${title} — ${shown.machine.name}` : title}
-                onClick={() => onSelect(tab.key)}
-                className="flex min-w-0 flex-1 items-center gap-1.5 rounded text-left outline-none focus-visible:ring-2 focus-visible:ring-current">
-                {icon(shown)}
-                <span className="min-w-0 truncate" style={selected ? undefined : secondaryText}>{title}</span>
-                {tab.terminals.length > 1 ? <span className="shrink-0 tabular-nums text-[10px]" style={secondaryText}>{tab.terminals.length}</span> : null}
-                {working ? <Loader2 role="img" aria-label="Working" size={11} className="shrink-0 animate-spin" style={{ color: "#3b82f6" }} /> : null}
-              </button>
-              <ControlButton variant="ghost" aria-label={`Close tab ${title}`} title="Close tab (the terminals keep running)"
-                onClick={() => onClose(tab.id)}
-                className={`shrink-0 opacity-60 hover:opacity-100 ${COMPACT_ICON_BUTTON_CLASS}`} style={{ ...COMPACT_ICON_BUTTON, width: 20, height: 20 }}>
-                <X size={11} aria-hidden="true" />
-              </ControlButton>
-            </div>
-          );
+          return <TabStripItem key={tab.id} title={title} tooltip={shown ? `${title} — ${shown.machine.name}` : title}
+            selected={selectedKey !== null && tab.terminals.includes(selectedKey)}
+            working={tab.terminals.some((key) => row(key)?.status === "working")}
+            paneCount={tab.terminals.length} icon={icon(shown)} closeTitle="Close tab (the terminals keep running)"
+            onSelect={() => onSelect(tab.key)} onClose={() => onClose(tab.id)} ControlButton={ControlButton} />;
         })}
       </div>
       {onNew ? <ControlButton variant="ghost" aria-label="New terminal tab" title={shortcutTitle("New terminal", shortcutHints?.newTerminal)} onClick={onNew}
         className={`mb-1 shrink-0 ${COMPACT_ICON_BUTTON_CLASS}`} style={COMPACT_ICON_BUTTON}>
         <Plus size={13} aria-hidden="true" />
       </ControlButton> : null}
+    </div>
+  );
+}
+
+function TabStripItem({ title, tooltip = title, selected, icon, panelId, working, paneCount = 0, closeTitle,
+  onSelect, onClose, ControlButton }: {
+  title: string;
+  tooltip?: string;
+  selected: boolean;
+  icon: ReactNode;
+  panelId?: string;
+  working?: boolean;
+  paneCount?: number;
+  closeTitle: string;
+  onSelect(): void;
+  onClose(): void;
+  ControlButton: TerminalLayoutButton;
+}) {
+  return (
+    <div className="group flex h-7 max-w-[220px] min-w-[120px] items-center gap-1 rounded-t-md border border-b-0 pl-2 pr-1 text-[12px]"
+      style={{
+        borderColor: selected ? "var(--border-default)" : "transparent",
+        background: selected ? "var(--bg-surface)" : "transparent",
+      }}>
+      <button type="button" role="tab" aria-selected={selected} aria-controls={panelId} title={tooltip} onClick={onSelect}
+        className="flex min-w-0 flex-1 items-center gap-1.5 rounded text-left outline-none focus-visible:ring-2 focus-visible:ring-current">
+        {icon}
+        <span className="min-w-0 truncate" style={selected ? undefined : secondaryText}>{title}</span>
+        {paneCount > 1 ? <span className="shrink-0 tabular-nums text-[10px]" style={secondaryText}>{paneCount}</span> : null}
+        {working ? <Loader2 role="img" aria-label="Working" size={11} className="shrink-0 animate-spin" style={{ color: "#3b82f6" }} /> : null}
+      </button>
+      <ControlButton variant="ghost" aria-label={`Close tab ${title}`} title={closeTitle} onClick={onClose}
+        className={`shrink-0 opacity-60 hover:opacity-100 ${COMPACT_ICON_BUTTON_CLASS}`} style={{ ...COMPACT_ICON_BUTTON, width: 20, height: 20 }}>
+        <X size={11} aria-hidden="true" />
+      </ControlButton>
     </div>
   );
 }
