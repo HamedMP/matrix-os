@@ -18,7 +18,10 @@ vi.mock("@desktop/renderer/src/lib/operator", () => ({
   onEvent: vi.fn(() => () => {}),
 }));
 vi.mock("@desktop/renderer/src/features/signin/SignIn", () => ({ default: () => <div>today's sign in</div> }));
-vi.mock("@desktop/renderer/src/features/first-run/SignedOutStudio", () => ({ SignedOutStudio: ({ onSignIn }: { onSignIn: () => void }) => <button type="button" onClick={onSignIn}>signed-out studio</button> }));
+vi.mock("@desktop/renderer/src/features/first-run/SignedOutStudio", async (load) => ({
+  ...(await load<object>()),
+  SignedOutStudio: ({ onSignIn }: { onSignIn: () => void }) => <button type="button" onClick={onSignIn}>signed-out studio</button>,
+}));
 vi.mock("@desktop/renderer/src/features/first-run/AddSshServer", () => ({ AddSshServer: ({ onAdded }: { onAdded: () => void }) => <button type="button" onClick={onAdded}>ssh dialog</button> }));
 vi.mock("@desktop/renderer/src/features/support/desktop-feature-flags", () => ({ createDesktopFeatureFlagSource: () => undefined }));
 
