@@ -1,7 +1,10 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { HcTerminalSchema } from "@matrix-os/herdr-core-client/terminal";
+import { HC_TERMINAL_ADDRESS_PATTERN, HcTerminalSchema } from "@matrix-os/herdr-core-client/terminal";
+import { HerdrSessionIdSchema } from "@matrix-os/contracts/herdr-terminals";
+import { AttentionItemRefSchema, StudioSpaceItemSchema } from "@matrix-os/contracts/studio";
+import { LocalTerminalAddressSchema } from "@desktop/shared/local-terminals";
 
 const PACKAGE_SRC = join(__dirname, "../../packages/herdr-core-client/src");
 // Bidirectional overrides/isolates and zero-width marks render as nothing, so a
@@ -31,5 +34,27 @@ describe("herdr-core terminal status messages", () => {
       expect({ file, invisible: INVISIBLE_CONTROLS.test(readFileSync(join(PACKAGE_SRC, file), "utf8")) })
         .toEqual({ file, invisible: false });
     }
+  });
+});
+
+describe("Herdr native addresses", () => {
+  it.each(["t1j0", "t3m4", "t15j", "t2x4", "mac/t15j", "t6kf3jk5"])("accepts interleaved Herdr address %s through its supported consumers", (address) => {
+    const sshHost = address.includes("/") ? address.split("/")[0]! : null;
+    expect.soft(HC_TERMINAL_ADDRESS_PATTERN.test(address)).toBe(true);
+    expect.soft(LocalTerminalAddressSchema.safeParse(address).success).toBe(true);
+    expect.soft(AttentionItemRefSchema.safeParse({
+      kind: "native-terminal", address, computerId: sshHost ? `ssh:${sshHost}` : "local",
+    }).success).toBe(true);
+    expect.soft(StudioSpaceItemSchema.safeParse({
+      kind: "native-terminal", address, createdAtMs: 1712345678901,
+      computer: { kind: "native", deviceId: "c25c1b02-8e4a-474b-8652-9908a340c220", sshHost },
+    }).success).toBe(true);
+    expect.soft(HerdrSessionIdSchema.safeParse(address).success).toBe(!sshHost);
+    expect.soft(HcTerminalSchema.safeParse({ ...terminal("ready"), id: address }).success).toBe(!sshHost);
+  });
+
+  it.each(["t", "tmp", "t0", "t1a", "t1l", "tA", "t12345678", "../t1j0", "mac/../t1j0", "mac/t1j0\n"])("rejects malformed or oversized addresses %j", (address) => {
+    expect.soft(HerdrSessionIdSchema.safeParse(address).success).toBe(false);
+    expect.soft(LocalTerminalAddressSchema.safeParse(address).success).toBe(false);
   });
 });

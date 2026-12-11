@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { HerdrNativeTerminalAddressSchema } from "#herdr-terminals";
 import { StudioComputerIdSchema } from "#studio/computer-id";
 import { SIDEBAR_IDLE_SHELF_DEFAULT_DAYS } from "#studio/ui-config";
 
@@ -27,8 +28,6 @@ const TerminalTabId = z.string().regex(/^tt_[0-9a-f]{32}$/);
 const TerminalIncarnation = z.string().regex(/^ti_[a-f0-9]{32}$/);
 /** Same rule as `StudioTabRefSchema` chat ids. */
 const ChatId = z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
-/** Same rule as herdr-core-client `HC_TERMINAL_ADDRESS_PATTERN`: `t7` here, `vps/t7` on a machine the core added. */
-const NativeTerminalAddress = z.string().regex(/^(?:[a-z0-9][a-z0-9._-]{0,31}\/)?t[0-9]{1,6}[a-z]{0,2}$/);
 /** This Computer and SSH machines, the computers Electron's local engine serves (gateway computers use `terminal`). */
 const NativeComputerId = StudioComputerIdSchema.refine((id) => id === "local" || id.startsWith("ssh:"), "Not a local-engine computer");
 /** Same rule as agents-orchestration `NodeIdSchema`. */
@@ -51,7 +50,7 @@ export const AttentionItemRefSchema = z.discriminatedUnion("kind", [
    * A This Computer or SSH terminal from Electron's local engine, by its native address (fid-shell). Herdr reports no
    * incarnation, so a reused address inherits the shelf state; a host that sees a terminal end can unarchive or wake it.
    */
-  z.strictObject({ kind: z.literal("native-terminal"), computerId: NativeComputerId, address: NativeTerminalAddress }),
+  z.strictObject({ kind: z.literal("native-terminal"), computerId: NativeComputerId, address: HerdrNativeTerminalAddressSchema }),
 ]);
 export type AttentionItemRef = z.infer<typeof AttentionItemRefSchema>;
 
