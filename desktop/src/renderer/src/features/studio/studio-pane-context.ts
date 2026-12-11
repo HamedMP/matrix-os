@@ -38,6 +38,7 @@ export interface StudioPaneDescription extends Pick<StudioTerminalPresence, "sta
   space?: ActiveSpaceChip;
   cwd?: string | null;
   onOpenFolder?: () => void;
+  onRename?: (name: string) => void;
   computer?: { name: string; kind: import("@matrix-os/ui/studio").StudioComputerIconKind; connection: import("@matrix-os/ui/studio").MachineConnection };
   agent?: string | null;
   status?: import("@matrix-os/ui/studio").StudioStatusKind;

@@ -3,6 +3,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { resolveShortcuts } from "@matrix-os/contracts/keyboard-shortcuts";
 import { ShortcutSheet, registerStudioCommand, useStudioChordKeys } from "@matrix-os/ui/studio";
 
 const commands = [
@@ -10,8 +11,8 @@ const commands = [
   ["studio.tab-n", "Go to tab 1–9", "Meta+1", "Alt+Shift+1"],
   ["studio.tab-close", "Close view", "Meta+W", "Alt+Shift+W"],
   ["terminal.end", "End terminal", "Meta+Alt+W", "Meta+Alt+W"],
-  ["studio.tab-next", "Next tab", "Meta+Shift+]", "Meta+Shift+]"],
-  ["studio.tab-previous", "Previous tab", "Meta+Shift+[", "Meta+Shift+["],
+  ["studio.tab-next", "Next tab", "Meta+Shift+]", "Alt+Shift+]"],
+  ["studio.tab-previous", "Previous tab", "Meta+Shift+[", "Alt+Shift+["],
   ["studio.next-needing-you", "Next item that needs you", "Meta+Shift+J", "Meta+Shift+J"],
   ["studio.new-terminal", "New terminal", "Meta+T", "Alt+Shift+T"],
   ["tabs.new-chat", "New chat", "Meta+N", "Alt+Shift+N"],
@@ -53,9 +54,12 @@ it("uses the registered command for every shown Studio binding on both hosts", (
   try {
     for (const host of ["web", "electron"] as const) {
       const view = render(<Host host={host} />);
-      const sheet = within(screen.getByRole("dialog", { name: "Keyboard shortcuts" }));
-      for (const [id, title, desktop, browser] of commands) {
-        expect(sheet.getByText(title, { exact: true })).toBeVisible();
+      const openSheet = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
+      const sheet = within(openSheet);
+      for (const [, title] of commands) expect(sheet.getByText(title, { exact: true })).toBeVisible();
+      // The visible sheet itself owns inputs. Close it before driving application commands.
+      openSheet.removeAttribute("open");
+      for (const [id, , desktop, browser] of commands) {
         effects.mockClear();
         const key = host === "web" ? browser : desktop;
         expect(press(key)).toBe(false);
@@ -83,5 +87,25 @@ it("uses the registered command for every shown Studio binding on both hosts", (
       }
       view.unmount();
     }
+  } finally { releases.forEach((release) => release()); }
+});
+
+
+it("shows the configured native chords and omits disabled keys from the sheet", () => {
+  HTMLDialogElement.prototype.showModal ??= function () { this.open = true; };
+  HTMLDialogElement.prototype.close ??= function () { this.open = false; };
+  vi.spyOn(window.navigator, "platform", "get").mockReturnValue("MacIntel");
+  const nativeBindings = resolveShortcuts(null, "mac");
+  nativeBindings["tabs.new-context"] = ["Cmd+Alt+Y"];
+  nativeBindings["tabs.close"] = [];
+  const releases = commands.map(([id, title]) => registerStudioCommand({ id, title, group: "Tabs", run: () => undefined }));
+  try {
+    render(<ShortcutSheet host="electron" open onClose={() => undefined} isFlagOn={() => true} nativeBindings={nativeBindings} />);
+    const sheet = within(screen.getByRole("dialog", { name: "Keyboard shortcuts" }));
+    const chat = sheet.getByText("New chat").closest(".st-shortcut-row")!;
+    expect(within(chat as HTMLElement).getByText("Y")).toBeVisible();
+    expect(sheet.queryByText("Close view")).toBeNull();
+    const next = sheet.getByText("Next tab").closest(".st-shortcut-row")!;
+    expect(within(next as HTMLElement).getByText("Tab")).toBeVisible();
   } finally { releases.forEach((release) => release()); }
 });

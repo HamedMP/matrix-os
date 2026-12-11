@@ -1,3 +1,4 @@
+import type { EffectiveShortcuts } from "@matrix-os/contracts/keyboard-shortcuts";
 import type { StudioKeyboardHost } from "../model/keyboard-commands.js";
 import { useState } from "react";
 import { X } from "lucide-react";
@@ -12,6 +13,7 @@ import { isMacPlatform } from "../primitives/primitive-model.js";
 
 export interface ShortcutSheetProps {
   host?: StudioKeyboardHost;
+  nativeBindings?: EffectiveShortcuts;
   open: boolean;
   onClose: () => void;
   isFlagOn: (flag: string) => boolean;
@@ -41,12 +43,12 @@ function Keys({ shortcut }: { shortcut: string }) {
  * Figma 3b.12 Shortcuts `3038:3642`: an 800 px sheet with a search in the header, groups in three columns, and
  * "Customize" in a sunken footer. The same registry feeds the palette and Settings → Shortcuts.
  */
-export function ShortcutSheet({ host: keyboardHost, open, onClose, isFlagOn, onOpenSettings, omitShortcuts, hostShortcuts = [] }: ShortcutSheetProps) {
+export function ShortcutSheet({ host: keyboardHost, open, onClose, isFlagOn, onOpenSettings, omitShortcuts, nativeBindings, hostShortcuts = [] }: ShortcutSheetProps) {
   const [query, setQuery] = useState("");
   const commands = visibleEntries(useRegistry(studioCommands), isFlagOn);
   const q = query.trim().toLowerCase();
   const host = hostShortcuts.filter((entry) => !q || entry.title.toLowerCase().includes(q) || entry.group.toLowerCase().includes(q));
-  const groups = groupShortcuts(withHostShortcuts(shortcutEntries(commands, query, omitShortcuts, undefined, undefined, keyboardHost), host));
+  const groups = groupShortcuts(withHostShortcuts(shortcutEntries(commands, query, omitShortcuts, undefined, undefined, keyboardHost, nativeBindings), host));
   return (
     <Dialog open={open} onClose={onClose} tone="studio" className="st-shortcut-sheet" aria-label="Keyboard shortcuts">
       <div className="st-shortcut-sheet-header">
@@ -63,7 +65,9 @@ export function ShortcutSheet({ host: keyboardHost, open, onClose, isFlagOn, onO
             {entries.map((entry) => (
               <div key={entry.id} className="st-shortcut-row">
                 <span className="st-menu-item-label">{entry.title}</span>
-                <Keys shortcut={entry.shortcut} />
+                <span className="st-shortcut-alternatives">
+                  {[entry.shortcut, ...(entry.alternatives ?? [])].map((shortcut) => <Keys key={shortcut} shortcut={shortcut} />)}
+                </span>
               </div>
             ))}
           </section>

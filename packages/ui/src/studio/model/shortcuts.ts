@@ -1,9 +1,10 @@
-import { studioKeyboardBindings, studioKeyboardDefinition, studioKeyboardShortcut, type StudioCommandArgument, type StudioKeyboardHost } from "./keyboard-commands.js";
+import { studioKeyboardBindings, studioKeyboardDefinition, studioKeyboardPresentation, type StudioCommandArgument, type StudioKeyboardHost } from "./keyboard-commands.js";
+import type { EffectiveShortcuts } from "@matrix-os/contracts/keyboard-shortcuts";
 import { terminalDefaultBindings, terminalKeyboardPlatform, type TerminalCommand } from "@matrix-os/contracts";
 import type { StudioCommand } from "../registry/registries.js";
 import { isMacPlatform } from "../primitives/primitive-model.js";
 
-export interface ShortcutEntry { id: string; title: string; group: string; shortcut: string; /** Off macOS, when it differs (Herdr: Cmd+X → Ctrl+Shift+X). */ otherShortcut?: string }
+export interface ShortcutEntry { id: string; title: string; group: string; shortcut: string; alternatives?: readonly string[]; /** Off macOS, when it differs (Herdr: Cmd+X → Ctrl+Shift+X). */ otherShortcut?: string }
 
 /**
  * Studio's own keys in Figma 3b.12's groups (General, Tabs, Terminal panes), listed alongside every registered
@@ -148,25 +149,28 @@ export function studioCommandForEvent<T extends Pick<StudioCommand, "shortcut" |
 
 export function studioRegisteredKeyboardAction(
   event: ChordEvent, commands: readonly StudioCommand[], host: StudioKeyboardHost,
-  isFlagOn: (flag: string) => boolean, mac: boolean,
+  isFlagOn: (flag: string) => boolean, mac: boolean, deferToNativeCatalog = false,
 ): { command: StudioCommand; argument?: StudioCommandArgument } | null {
   for (const command of commands) {
     const entry = studioKeyboardDefinition(command.id);
     if (!entry || command.flag && !isFlagOn(command.flag)) continue;
-    const binding = studioKeyboardBindings(entry, host, mac).find(({ shortcut }) => matchesShortcut(event, shortcut, mac));
+    const binding = studioKeyboardBindings(entry, host, mac).find(({ shortcut, native }) => (!deferToNativeCatalog || !native) && matchesShortcut(event, shortcut, mac));
     if (binding && command.canRun?.() !== false) return { command, argument: binding.argument };
   }
   return null;
 }
 
 /** Every command with a shortcut, core first; filtered by a case-insensitive query over title and group. */
-export function shortcutEntries(commands: readonly StudioCommand[], query = "", omit: readonly string[] = [], mac = isMacPlatform(), platform = nativePlatform(), host?: StudioKeyboardHost): ShortcutEntry[] {
+export function shortcutEntries(commands: readonly StudioCommand[], query = "", omit: readonly string[] = [], mac = isMacPlatform(), platform = nativePlatform(), host?: StudioKeyboardHost, nativeBindings?: EffectiveShortcuts): ShortcutEntry[] {
   // A command that runs a core key from the palette (Toggle right panel) shares its id and is listed once, as core.
   const coreIds = new Set(STUDIO_CORE_SHORTCUTS.map((entry) => entry.id));
   const omitted = new Set(omit);
   const registered = commands.flatMap((command): ShortcutEntry[] => {
     const keyboard = host ? studioKeyboardDefinition(command.id) : undefined;
-    if (keyboard && host) return [{ id: command.id, title: keyboard.title, group: keyboard.group, shortcut: studioKeyboardShortcut(keyboard, host, mac) }];
+    if (keyboard && host) {
+      const [shortcut, ...alternatives] = studioKeyboardPresentation(keyboard, host, mac, nativeBindings);
+      return shortcut ? [{ id: command.id, title: keyboard.title, group: keyboard.group, shortcut, alternatives }] : [];
+    }
     return command.shortcut && !coreIds.has(command.id) && !omitted.has(command.shortcut)
       ? [{ id: command.id, title: command.title, group: command.group, shortcut: platformShortcut(command.shortcut, mac) }] : [];
   });
@@ -206,4 +210,11 @@ export function isTypingTarget(target: EventTarget | null): boolean {
   if (!target || typeof (target as HTMLElement).tagName !== "string") return false;
   const el = target as HTMLElement;
   return el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || Boolean(el.closest?.(".xterm, [data-terminal]"));
+}
+
+/** A modal or shortcut recorder owns its input while it is active. */
+export function studioKeyboardModalOpen(): boolean {
+  if (typeof document === "undefined") return false;
+  return Array.from(document.querySelectorAll('dialog[open], [role="dialog"][aria-modal="true"]')).some((element) =>
+    !element.closest("[hidden], [inert], [aria-hidden=true]"));
 }

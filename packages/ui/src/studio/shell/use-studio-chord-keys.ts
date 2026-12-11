@@ -1,7 +1,7 @@
 import { studioKeyboardDefinition, type StudioKeyboardHost } from "../model/keyboard-commands.js";
 import { useEffect, useEffectEvent } from "react";
 import { PanelRight } from "lucide-react";
-import { studioChordAction, studioCommandForEvent, studioRegisteredKeyboardAction, type StudioChordAction } from "../model/shortcuts.js";
+import { studioChordAction, studioCommandForEvent, studioRegisteredKeyboardAction, studioKeyboardModalOpen, type StudioChordAction } from "../model/shortcuts.js";
 import { isMacPlatform } from "../primitives/primitive-model.js";
 import { useRegistry } from "../registry/create-registry.js";
 import { registerStudioCommand, studioCommands } from "../registry/registries.js";
@@ -10,6 +10,7 @@ type Run = () => void;
 
 export interface StudioChordHandlers {
   host?: StudioKeyboardHost;
+  deferToNativeCatalog?: boolean;
   /** Omit when the host binds the palette elsewhere (Electron: the menu's catalog key). */
   palette?: Run;
   sidebar: Run;
@@ -29,10 +30,10 @@ export interface StudioChordHandlers {
 export function useStudioChordKeys(handlers: StudioChordHandlers): void {
   const registered = useRegistry(studioCommands);
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented) return;
+    if (event.defaultPrevented || event.isComposing || handlers.host && studioKeyboardModalOpen()) return;
     const mac = isMacPlatform();
     const available = handlers.boundElsewhere ? registered.filter((command) => !handlers.boundElsewhere!(command.id)) : registered;
-    const keyboard = handlers.host && studioRegisteredKeyboardAction(event, available, handlers.host, handlers.isFlagOn, mac);
+    const keyboard = handlers.host && studioRegisteredKeyboardAction(event, available, handlers.host, handlers.isFlagOn, mac, handlers.deferToNativeCatalog);
     if (keyboard) {
       event.preventDefault();
       event.stopPropagation();

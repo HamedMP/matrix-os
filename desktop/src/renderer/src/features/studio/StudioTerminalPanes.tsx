@@ -14,7 +14,7 @@ import {
 } from "@matrix-os/ui/terminal-pane-tree";
 import { terminalDefaultBindings, terminalKeyboardPlatform, type TerminalPaneAction } from "@matrix-os/contracts";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
-import { ContextMenu, formatShortcut, IconButton, isMacPlatform, openSettings, presencePaneAction, STUDIO_SPLIT_FOCUSED_PANE, StudioPaneChildren, StudioPaneStatus, StudioPaneTitle, studioPaneThemeChoices, studioPaneXtermTheme, terminalPaneMenuSections } from "@matrix-os/ui/studio";
+import { ContextMenu, formatShortcut, IconButton, isMacPlatform, openSettings, presencePaneAction, STUDIO_SPLIT_FOCUSED_PANE, StudioPaneChildren, StudioPaneStatus, StudioPaneTitle, studioPaneThemeChoices, studioPaneXtermTheme, terminalPaneMenuSections, useStudioKeyboardCommands } from "@matrix-os/ui/studio";
 import { EndTerminalConfirm } from "./EndTerminalDialog";
 import { StudioPaneActionsContext, StudioPaneDescribeContext } from "./studio-pane-context";
 import { useDesktopFlagLookup } from "./use-desktop-studio-flags";
@@ -25,6 +25,7 @@ import type { AttachManager } from "../terminal/attach-manager";
 import { createComputerTab } from "../terminal-window/computer-terminals";
 import { localSessionName } from "../terminal-window/use-local-terminals";
 import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../../shared/local-terminals";
+import { currentStudioTerminalView } from "./studio-actions";
 import { invoke } from "../../lib/operator";
 import {
   adoptStudioSession, captureRuntimeGeneration, createStudioSession, findStudioSession, isCurrentRuntimeGeneration, studioApi,
@@ -220,6 +221,23 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
   const splitTab = tree.root.type === "split";
   const focusedTerminal = all.find((leaf) => leaf.id === tree.focus)?.terminal ?? sessionName;
   const space = describe?.(focusedTerminal).space;
+  const [renameRequest, setRenameRequest] = useState<{ terminal: string; sequence: number } | null>(null);
+  const renameTarget = () => {
+    const current = latest();
+    const leaf = leaves(current.root).find(({ id }) => id === current.focus);
+    if (!active || !leaf || currentStudioTerminalView()?.id !== tabId) return null;
+    return describe?.(leaf.terminal).onRename || leaf.terminal === sessionName && host?.rename ? leaf.terminal : null;
+  };
+  useStudioKeyboardCommands(active ? {
+    "terminal.rename": {
+      canRun: () => Boolean(renameTarget()),
+      run: () => {
+        const terminal = renameTarget();
+        if (terminal) setRenameRequest((previous) => ({ terminal, sequence: (previous?.sequence ?? 0) + 1 }));
+      },
+    },
+  } : {});
+
   const splitFocused = useEffectEvent(() => onPaneAction(focusedTerminal, { type: "split", direction: "right" }));
   useEffect(() => {
     if (!active) return;
@@ -277,6 +295,9 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
       paneId: leaf.terminal.startsWith(LOCAL_TERMINAL_SESSION_PREFIX) ? leaf.terminal.slice(LOCAL_TERMINAL_SESSION_PREFIX.length) : leaf.terminal,
     });
     const detail = [pane?.computer?.name, pane?.cwd ?? pane?.program?.name].filter(Boolean).join(" · ");
+    const rename = pane?.onRename ?? (leaf.terminal === sessionName ? host?.rename : undefined);
+    const renameTrigger = renameRequest?.terminal === leaf.terminal ? renameRequest.sequence
+      : leaf.terminal === sessionName ? host?.renameRequest : undefined;
     const session = teamSharing ? sessions.find(({ name }) => name === leaf.terminal) : undefined;
     const action = presencePaneAction(pane?.status ? { agent: pane.agent ?? null, status: pane.status, kind: pane.kind } : null);
     return {
@@ -285,7 +306,7 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
         <div className="flex shrink-0 items-center gap-1">
           {pane?.status && (pane.agent || pane.status !== "idle") ? <StudioPaneStatus status={pane.status} statusStale={pane.stale} statusExplain={pane.explain} /> : null}
           <StudioPaneChildren>{pane?.children}</StudioPaneChildren>
-          {leaf.terminal === sessionName && host?.rename ? <StudioPaneTitle title={title} onRename={host.rename} renameRequest={host.renameRequest} editableOnly /> : null}
+          {rename ? <StudioPaneTitle title={title} onRename={rename} renameRequest={renameTrigger} editableOnly /> : null}
           {action ? <Button tone="studio" variant="outline" size="sm" onClick={action.onClick}>{action.label}</Button> : null}
           {pane?.onOpenFolder ? <IconButton icon={Folder} label="Open folder view" onClick={pane.onOpenFolder} /> : null}
           <IconButton icon={Search} label={`Find in ${title}`} onClick={() => { focusLeaf(leaf.id); findInPane(leaf.terminal); }} />

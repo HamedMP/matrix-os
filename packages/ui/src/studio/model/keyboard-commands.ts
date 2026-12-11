@@ -1,4 +1,4 @@
-import type { ShortcutActionId } from "@matrix-os/contracts/keyboard-shortcuts";
+import { resolveShortcuts, type EffectiveShortcuts, type ShortcutActionId } from "@matrix-os/contracts/keyboard-shortcuts";
 
 export type StudioKeyboardHost = "web" | "electron";
 export type StudioCommandArgument = number | "left" | "right" | "up" | "down";
@@ -20,8 +20,8 @@ const CATALOG = [
   { id: "studio.tab-n", title: "Go to tab 1–9", group: "Tabs", mac: "Mod+1–9", web: "Alt+Shift+1–9" },
   { id: "studio.tab-close", title: "Close view", group: "Tabs", mac: "Mod+W", web: "Alt+Shift+W", nativeAction: "tabs.close" },
   { id: "terminal.end", title: "End terminal", group: "Terminal panes", mac: "Mod+Alt+W", nativeAction: "terminal.end" },
-  { id: "studio.tab-next", title: "Next tab", group: "Tabs", mac: "Mod+Shift+]", other: "Ctrl+Shift+]", nativeAction: "app.next", aliases: ["Ctrl+Tab"] },
-  { id: "studio.tab-previous", title: "Previous tab", group: "Tabs", mac: "Mod+Shift+[", other: "Ctrl+Shift+[", nativeAction: "app.previous", aliases: ["Ctrl+Shift+Tab"] },
+  { id: "studio.tab-next", title: "Next tab", group: "Tabs", mac: "Mod+Shift+]", other: "Ctrl+Alt+Shift+]", web: "Alt+Shift+]", nativeAction: "app.next", aliases: ["Ctrl+Tab"] },
+  { id: "studio.tab-previous", title: "Previous tab", group: "Tabs", mac: "Mod+Shift+[", other: "Ctrl+Alt+Shift+[", web: "Alt+Shift+[", nativeAction: "app.previous", aliases: ["Ctrl+Shift+Tab"] },
   { id: "studio.next-needing-you", title: "Next item that needs you", group: "Attention", mac: "Mod+Shift+J", other: "Ctrl+Alt+Shift+J", nativeAction: "chat.new-thread" },
   { id: "studio.new-terminal", title: "New terminal", group: "Tabs", mac: "Mod+T", web: "Alt+Shift+T", nativeAction: "tabs.new" },
   { id: "tabs.new-chat", title: "New chat", group: "Tabs", mac: "Mod+N", web: "Alt+Shift+N", nativeAction: "tabs.new-context" },
@@ -46,15 +46,38 @@ export function studioKeyboardShortcut(entry: CatalogCommand, host: StudioKeyboa
 export function studioKeyboardBindings(entry: CatalogCommand, host: StudioKeyboardHost, mac: boolean) {
   const shortcut = studioKeyboardShortcut(entry, host, mac);
   if (entry.id === "studio.tab-n") {
-    return Array.from({ length: 9 }, (_, index) => ({ shortcut: shortcut.replace("1–9", String(index + 1)), argument: index + 1 }));
+    return Array.from({ length: 9 }, (_, index) => ({ shortcut: shortcut.replace("1–9", String(index + 1)), argument: index + 1, native: host === "electron" }));
   }
   if (entry.id === "terminal.focus") {
     return (["left", "right", "up", "down"] as const).map((direction) => ({
       shortcut: shortcut.replace("←↑↓→", "Arrow" + direction[0]!.toUpperCase() + direction.slice(1)),
-      argument: direction,
+      argument: direction, native: false,
     }));
   }
-  return [shortcut, ...(host === "electron" ? entry.aliases ?? [] : [])].map((key) => ({ shortcut: key, argument: undefined }));
+  const native = host === "electron" && Boolean(entry.nativeAction) && !entry.aliases;
+  return [{ shortcut, argument: undefined, native }, ...(host === "electron" ? (entry.aliases ?? []).map((key) => ({
+    shortcut: key, argument: undefined, native: true,
+  })) : [])];
+}
+
+/** Show the chords that the renderer and the native settings catalog actually own. */
+export function studioKeyboardPresentation(
+  entry: CatalogCommand, host: StudioKeyboardHost, mac: boolean, nativeBindings?: EffectiveShortcuts,
+): readonly string[] {
+  const renderer = studioKeyboardShortcut(entry, host, mac);
+  if (host === "web") return [renderer];
+  const platform = mac ? "mac" : "other";
+  const native = nativeBindings ?? resolveShortcuts(null, platform);
+  if (entry.id === "studio.tab-n") {
+    const keys = Array.from({ length: 9 }, (_, i) => native[`app.switch-${(i + 1) as 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`]);
+    const defaults = studioKeyboardBindings(entry, host, mac);
+    if (keys.every((keysForTab, i) => keysForTab.length === 1 && keysForTab[0] === defaults[i]?.shortcut.replace("Mod", mac ? "Cmd" : "Ctrl"))) {
+      return [renderer];
+    }
+    return keys.flat();
+  }
+  if (!entry.nativeAction) return [renderer];
+  return entry.aliases ? [renderer, ...native[entry.nativeAction]] : native[entry.nativeAction];
 }
 
 export function studioKeyboardNativeCommand(action: ShortcutActionId): { id: string; argument?: StudioCommandArgument } | undefined {

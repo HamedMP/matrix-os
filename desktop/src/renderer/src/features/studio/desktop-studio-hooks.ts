@@ -65,7 +65,7 @@ export function useStudioKeys({ onViewChange, setLayout, openSheet, isFlagOn }: 
   // is the menu's catalog key (nav.palette) and tab N the catalog's, so they are not bound twice here; nor is a
   // registered command whose id the catalog binds (brain.capture), which the catalog already runs.
   useStudioChordKeys({
-    isFlagOn,
+    host: "electron", deferToNativeCatalog: true, isFlagOn,
     boundElsewhere: (commandId) => CATALOG_ACTION_IDS.has(commandId),
     sidebar: () => setLayout({ sidebarCollapsed: !useStudioShell.getState().layout.sidebarCollapsed }),
     rightPanel: () => {

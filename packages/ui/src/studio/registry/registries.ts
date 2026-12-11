@@ -166,6 +166,8 @@ export interface StudioCommand extends Flagged {
   keywords?: readonly string[];
   /** Shown as palette row context ("matrix-os · Main computer"). */
   context?: string;
+  /** The command already has a host palette entry or needs a keyboard argument. */
+  keyboardOnly?: boolean;
   canRun?: () => boolean;
   run: (argument?: import("../model/keyboard-commands.js").StudioCommandArgument) => void;
 }

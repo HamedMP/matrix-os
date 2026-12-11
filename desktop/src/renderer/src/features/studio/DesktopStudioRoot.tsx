@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  activeTabBranch, safeHomeRelativeFolder, splitStudioFocusedPane, studioShortcut, StudioPageBackContext, StudioPalette, studioPaletteActions, studioPaletteInventory, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
+  activeTabBranch, safeHomeRelativeFolder, splitStudioFocusedPane, studioShortcut, StudioPageBackContext, StudioPalette, studioPaletteActions, studioPaletteInventory, useStudioCommandItems, useStudioKeyboardCommands, useStudioSettingsPaletteItems, studioTabPaletteItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
   masterChatTabViews,
   computerIdentityStore, ComputerIdentityEditor, useComputerIdentityState, useComputerIdentitySync, type ComputerIdentityClient,
   useSidebarCollapsed,
@@ -27,7 +27,7 @@ import { desktopInboxTerminalOps } from "./desktop-inbox-terminal-ops";
 import { DesktopStudioSharedProvider } from "../../lib/studio-shared-host";
 import { useDesktopStudioTeamSharing } from "../../lib/studio-team-sharing";
 import { createDesktopFolderPageHost } from "./desktop-folder-page-host";
-import { createWs5ChatClient, MasterChatsChromeProvider, useMasterChatCommands, useMasterChatsChrome } from "@matrix-os/ui";
+import { useNewChatCommand, createWs5ChatClient, MasterChatsChromeProvider, useMasterChatCommands, useMasterChatsChrome } from "@matrix-os/ui";
 import { STUDIO_LOCAL_COMPUTER_ID, type ClientViewMode } from "@matrix-os/contracts/studio";
 import { desktopWs5Request } from "../chat/use-desktop-chat-branching";
 import { useDesktopStudioV2Chat } from "../chat/use-desktop-studio-v2-chat";
@@ -67,11 +67,12 @@ import { useBrowserRunsBinding } from "../chat/use-browser-runs-binding";
 import { InStudioPaneContext, StudioHostedTerminalFactsContext } from "./studio-pane-context";
 import { desktopRestoredPaletteItems, desktopTabScope, desktopTabViews } from "./desktop-tab-views";
 import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
-import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, ensureMasterChatTabFirst, isNativeEmbedTab, isStudioPageTab, openNewStudioTerminal, openStudioChatTab, openStudioRow, resolveNewTerminalTarget, selectStudioRow, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
+import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, currentStudioTerminalView, ensureMasterChatTabFirst, isNativeEmbedTab, isStudioPageTab, openNewStudioTerminal, openStudioChatTab, openStudioRow, resolveNewTerminalTarget, runDesktopStudioAction, selectStudioRow, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
 import { activeStudioMainTerminal, useStudioMainTerminal } from "./studio-main-terminal";
 import { desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import { useDesktopStudioMaterial } from "../window/use-native-window-appearance";
 import { useScopedComputerProjects } from "../../lib/scoped-computer-projects";
+import { useShortcuts } from "../../stores/shortcuts";
 import { useDesktopHostShortcuts } from "../../lib/desktop-host-shortcuts";
 import { useDesktopRowTerminalChooser, useDesktopTerminalChooser } from "./desktop-terminal-chooser";
 import { COMPUTE_NODES_FLAG, useComputeNodeComputers } from "@matrix-os/ui/compute-onboarding";
@@ -258,6 +259,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const [sheetOpen, setSheetOpen] = useState(false);
   // 3b.12: keys Electron binds outside the registry (Settings ⌘, from its own catalog), with the current binding.
   const hostShortcuts = useDesktopHostShortcuts();
+  const nativeBindings = useShortcuts((state) => state.snapshot?.effective);
   const [popoverOpen, setPopoverOpen] = useState(false);
   useStudioRootAttributes(true, undefined, useDesktopStudioMaterial());
   useStudioActiveViewMarker(true);
@@ -467,7 +469,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // Studio palette (3b.9–3b.10): the live terminal/chat inventory and registered Studio commands.
   const paletteOpen = useStudioTabsView((s) => s.paletteOpen);
   const setPaletteOpen = useStudioTabsView((s) => s.setPaletteOpen);
-  const registeredPaletteActions = useStudioCommandItems(isFlagOn);
+  const registeredPaletteActions = useStudioCommandItems(isFlagOn, "electron");
+  const settingsPaletteItems = useStudioSettingsPaletteItems(isFlagOn);
   const newTerminalKey = useDesktopPaletteNewTerminalKey();
   const activeTabEntry = mainTerminal?.tab ?? tabs.find((t) => t.id === activeTabId);
   // D68: a tab whose surface declares a home rail (Discover → Team) selects it on activation.
@@ -548,7 +551,17 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   });
 
   // A new chat opens on a draft (not the Chat index), as the ⌘N new-context shortcut does.
-  const newChat = () => { useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false, chatView: "draft" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
+  const newChat = () => { runDesktopStudioAction("tabs.new-context"); };
+  useNewChatCommand(undefined, newChat);
+  useStudioKeyboardCommands({
+    "studio.palette": { run: () => runDesktopStudioAction("nav.palette") },
+    "studio.tab-n": { run: (index) => { if (typeof index === "number") activateStudioTabByNumber(index); } },
+    "studio.tab-next": { run: () => runDesktopStudioAction("app.next") },
+    "studio.tab-previous": { run: () => runDesktopStudioAction("app.previous") },
+    "studio.tab-close": { run: () => runDesktopStudioAction("tabs.close") },
+    "studio.new-terminal": { run: () => runDesktopStudioAction("tabs.new") },
+    "terminal.end": { canRun: () => Boolean(currentStudioTerminalView()), run: () => runDesktopStudioAction("terminal.end") },
+  });
   const newTerminal = () => { void openNewStudioTerminal(); };
   // Slice 1d (Figma 99.2; Hamed 14:4x: projects are folders): New folder and Open folder… › From a Git URL open the
   // sidebar's inline create row at the place whose "+" was used (the tab-strip New… uses this computer's home).
@@ -699,6 +712,14 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                       computer: view?.computer,
                       space: spaceName && view?.computer ? { label: spaceName, machine: view.computer.name, color: defaultSpaceColor(spaceName) } : undefined,
                       onOpenFolder: terminalFolderAction(terminal),
+                      onRename: tab.sharedScopeId ? undefined : native && !native.finished ? (name) => { void local.rename(native.id, name); }
+                        : session ? (name) => {
+                          const current = useConnection.getState();
+                          if (current.authGeneration === authGeneration && current.runtimeSlot === data.runtimeSlot
+                            && useShellSessions.getState().sessions.some((candidate) => candidate.name === terminal && candidate.incarnation === session.incarnation)) {
+                            renameCurrentComputerTerminal(terminal, name);
+                          }
+                        } : undefined,
                       program: pane?.program, agent: pane?.agent, status: pane?.status, activity: pane?.activity, kind: pane?.kind,
                       stale: presenceStale(pane), explain: pane?.explain, children: pane?.children,
                     };
@@ -838,6 +859,11 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         onOpenChange={setPaletteOpen}
         recent={[...paletteInventory.recent, ...restoredPaletteItems].slice(0, 3)}
         searchItems={[...paletteInventory.searchItems, ...restoredPaletteItems]}
+        destinations={[
+          ...studioTabPaletteItems(tabViews.filter(({ id, kind }) => panelTabs.some((tab) => tab.id === id
+            && (kind !== "terminal" && kind !== "chat" || tab.kind === "terminals" || !tab.sessionName && !tab.chatId && tab.kind !== "work"))), activateStudioTab),
+          ...settingsPaletteItems,
+        ]}
         files={paletteFiles}
         actions={paletteActions}
         computerLabel={data.label}
@@ -849,7 +875,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       />
       {/* Section 89: one Icon and color picker for the sidebar, Settings › Computers and the computer page. */}
       <ComputerIdentityEditor />
-      {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={isFlagOn}
+      {sheetOpen ? <ShortcutSheet host="electron" nativeBindings={nativeBindings} open onClose={() => setSheetOpen(false)} isFlagOn={isFlagOn}
         hostShortcuts={agentsOn || masterChatOn ? [...hostShortcuts, approvalShortcutHint()] : hostShortcuts}
         onOpenSettings={() => { setSheetOpen(false); useUi.getState().requestSettingsSection("shortcuts"); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); }} /> : null}
       {chatDeleteDialog}

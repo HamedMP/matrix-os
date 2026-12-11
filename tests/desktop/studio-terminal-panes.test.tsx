@@ -555,6 +555,7 @@ describe("Studio terminal panes", () => {
         case "local-terminal:watch": return { status: "ready", terminals: facts };
         case "local-terminal:machines": return { status: "ready", machines: machine ? [{ name: machine, target: "operator@fixture.test", state: "connected", temporary: false }] : [] };
         case "local-terminal:agents": return { status: "unavailable" };
+        case "local-terminal:rename": return { ok: true };
         case "local-terminal:create": return { status: "ready", id: creates++ === 0 ? origin : split };
         default: return { value: null };
       }
@@ -579,6 +580,13 @@ describe("Studio terminal panes", () => {
       const originalPane = paneOf(`local:${origin}`);
       const siblingPane = paneOf(`local:${split}`);
       expect(sibling).toHaveAttribute("data-focused", "true");
+      fireEvent.keyDown(sibling, { key: "F2", code: "F2" });
+      const nameEditor = within(siblingPane).getByRole("textbox", { name: "Terminal name" });
+      expect(within(originalPane).queryByRole("textbox", { name: "Terminal name" })).toBeNull();
+      fireEvent.change(nameEditor, { target: { value: "Release prep" } });
+      fireEvent.keyDown(nameEditor, { key: "Enter" });
+      expect(invoke).toHaveBeenCalledWith("local-terminal:rename", { id: split, name: "Release prep" });
+
       expect(vi.mocked(invoke).mock.calls.filter(([channel]) => channel === "local-terminal:create").map(([, request]) => request)).toEqual(
         Array.from({ length: 2 }, () => ({ cols: 100, rows: 30, ...(machine ? { machine } : {}) })),
       );

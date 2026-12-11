@@ -2,8 +2,9 @@ import type { ShortcutActionId } from "@matrix-os/contracts/keyboard-shortcuts";
 import { create } from "zustand";
 import { toast } from "sonner";
 import { useTabs, type Tab } from "../../stores/tabs";
+import { useStudioShell } from "../../stores/studio/studio-shell";
 import { closeApp, focusApp } from "../desktop-shell/app-switching";
-import { agentRowTerminalTarget, sidebarTerminalKey, tabSurfaceMeta, type SidebarRow } from "@matrix-os/ui/studio";
+import { agentRowTerminalTarget, sidebarTerminalKey, studioCommands, studioKeyboardModalOpen, studioKeyboardNativeCommand, tabSurfaceMeta, type SidebarRow } from "@matrix-os/ui/studio";
 import { openAgentTerminal } from "../agents/open-agent-terminal";
 import { localSessionName } from "../terminal-window/use-local-terminals";
 import { openExistingStudioTerminalTab, openLocalTerminalTab, openSingleTerminalTab } from "../terminal/open-single-terminal-tab";
@@ -196,11 +197,33 @@ export function activateStudioTabByNumber(n: number): void {
   if (tab) activateStudioTab(tab.id);
 }
 
+/** Reads the actual current Studio target before React renders the next view. */
+export function currentStudioTerminalView(): Tab | undefined {
+  const { mounted, hidden } = useStudioTabsView.getState();
+  const view = useStudioShell.getState();
+  if (!mounted || view.hydrated && !view.active) return undefined;
+  const { tabs, activeTabId } = useTabs.getState();
+  const main = activeStudioMainTerminal(useStudioMainTerminal.getState().selection, activeTabId);
+  const tab = main?.tab ?? tabs.find(({ id }) => id === activeTabId && !hidden.includes(id));
+  return tab && !tab.sharedScopeId && (tab.kind === "terminal" || tab.kind === "terminals") ? tab : undefined;
+}
+
 /**
  * Studio's take on main-process shortcut actions while Studio is on screen. Returns true when handled;
  * everything else falls through to the Desktop handler (palette, settings, reopen, terminal focus).
  */
 export function runStudioShortcut(id: ShortcutActionId): boolean {
+  if (!useStudioTabsView.getState().mounted) return false;
+  const target = studioKeyboardNativeCommand(id);
+  const command = target && studioCommands.get(target.id);
+  if (command && !command.flag) {
+    if (!studioKeyboardModalOpen() && command.canRun?.() !== false) command.run(target.argument);
+    return true;
+  }
+  return runDesktopStudioAction(id);
+}
+
+export function runDesktopStudioAction(id: ShortcutActionId): boolean {
   if (!useStudioTabsView.getState().mounted) return false;
   if (id === "nav.palette") {
     const view = useStudioTabsView.getState();

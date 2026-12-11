@@ -43,7 +43,7 @@ export function useStudioTerminalKeys(activeTerminalTabId: string | null, action
   const find = useStudioTerminalRequests((state) => state.find);
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     const key = studioTerminalKey(event, isMacPlatform());
-    if (!key) return;
+    if (!key || key === "rename") return; // F2 is dispatched by the Studio command registry.
     if (key === "picker") { event.preventDefault(); event.stopPropagation(); actions.picker(); return; }
     if (!activeTerminalTabId) return;
     event.preventDefault();

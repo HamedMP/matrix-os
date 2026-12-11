@@ -4,6 +4,8 @@ import { File, MessageSquare, Search, Terminal, type LucideIcon } from "lucide-r
 import type { FilesComputer } from "../../files/files-provider.js";
 import { Kbd } from "../primitives/Kbd.js";
 import { paletteMatchScore } from "../model/palette-score.js";
+import { studioKeyboardDefinition, studioKeyboardShortcut, type StudioKeyboardHost } from "../model/keyboard-commands.js";
+import { isMacPlatform } from "../primitives/primitive-model.js";
 import { platformShortcut } from "../model/shortcuts.js";
 import { useRegistry } from "../registry/create-registry.js";
 import { studioCommands, visibleEntries } from "../registry/registries.js";
@@ -11,17 +13,18 @@ import { PaletteRow } from "./PaletteRow.js";
 import { usePaletteFileSearch } from "./use-palette-file-search.js";
 
 /** The registered Studio commands whose owner flag is on, as palette Actions (the same list on both hosts). */
-export function useStudioCommandItems(isFlagOn: (flag: string) => boolean): StudioPaletteItem[] {
+export function useStudioCommandItems(isFlagOn: (flag: string) => boolean, host?: StudioKeyboardHost): StudioPaletteItem[] {
   const registered = useRegistry(studioCommands);
-  return useMemo(() => visibleEntries(registered, isFlagOn).map((command) => ({
-    id: `command:${command.id}`,
-    label: command.title,
-    icon: command.icon,
-    context: command.context,
-    shortcut: command.shortcut ? platformShortcut(command.shortcut) : undefined,
-    keywords: command.keywords,
-    run: () => command.run(),
-  })), [registered, isFlagOn]);
+  return useMemo(() => visibleEntries(registered, isFlagOn).filter((command) => !command.keyboardOnly).map((command) => {
+    const binding = host ? studioKeyboardDefinition(command.id) : undefined;
+    const shortcut = binding && host ? studioKeyboardShortcut(binding, host, isMacPlatform())
+      : command.shortcut ? platformShortcut(command.shortcut) : undefined;
+    return {
+      id: "command:" + command.id, label: command.title, icon: command.icon, context: command.context,
+      shortcut, keywords: command.keywords,
+      run: () => { if (command.canRun?.() !== false) command.run(); },
+    };
+  }), [registered, isFlagOn, host]);
 }
 
 export interface StudioPaletteItem {
@@ -49,6 +52,7 @@ export interface StudioPaletteProps {
   recent: readonly StudioPaletteItem[];
   /** Searchable sessions and chats, including entries without an open tab. */
   searchItems?: readonly StudioPaletteItem[];
+  destinations?: readonly StudioPaletteItem[];
   files?: { computer: FilesComputer; scopeKey?: string | number; openFile(computerId: string, path: string): void } | null;
   actions: readonly StudioPaletteItem[];
   /** Footer, right: the computer the palette acts on. */
@@ -72,7 +76,7 @@ function rank(items: readonly StudioPaletteItem[], query: string): StudioPalette
  * chats, then Actions. Enter opens the highlighted row and ⌘↵ opens a terminal result in a split. Both hosts
  * render this palette while Studio is shown. Desktop and Canvas keep their own palette.
  */
-export function StudioPalette({ open, onOpenChange, recent, searchItems = recent, files, actions, computerLabel, fallback }: StudioPaletteProps) {
+export function StudioPalette({ open, onOpenChange, recent, searchItems = recent, destinations, files, actions, computerLabel, fallback }: StudioPaletteProps) {
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>();
   const listId = useId();
@@ -89,6 +93,8 @@ export function StudioPalette({ open, onOpenChange, recent, searchItems = recent
     const matchedActions = rank(actions, text);
     const result: Group[] = [];
     if (sessions.length) result.push({ label: text ? "Terminals & chats" : "Recent", items: sessions });
+    const matchedDestinations = text && destinations ? rank(destinations, text).slice(0, 20) : [];
+    if (matchedDestinations.length) result.push({ label: "Go to", items: matchedDestinations });
     if (files && fileSearch.hits.length) {
       result.push({ label: "Files", items: fileSearch.hits.map((hit) => ({
         id: `file:${files.computer.id}:${hit.path}`,
@@ -108,7 +114,7 @@ export function StudioPalette({ open, onOpenChange, recent, searchItems = recent
       ] });
     }
     return result;
-  }, [recent, searchItems, files, fileSearch.hits, fileSearch.pending, actions, text, fallback]);
+  }, [recent, searchItems, destinations, files, fileSearch.hits, fileSearch.pending, actions, text, fallback]);
 
   const flat = groups.flatMap((group) => group.items);
   const noMatches = groups.length === 1 && groups[0]!.label === null;

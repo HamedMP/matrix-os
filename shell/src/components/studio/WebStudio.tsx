@@ -1,3 +1,4 @@
+import { useNewChatCommand } from "@matrix-os/ui";
 "use client";
 
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
@@ -13,7 +14,7 @@ import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingW
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSidebarModel, sidebarComputerFromTree, sidebarComputerSource, sidebarTerminalKey, useAccountUiConfigSource, useUiConfig, type UiConfigSdkClient, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, surfaceProjectFor, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useNextNeedingYouCommand, useRailItemOnRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  activeTabBranch, isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, splitStudioFocusedPane, studioShortcut, useStudioChordKeys, useTerminalNavigationKeys, StudioPalette, STUDIO_KIND_ICONS, studioPaletteActions, studioPaletteInventory, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
+  activeTabBranch, isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, matchesShortcut, splitStudioFocusedPane, studioShortcut, useStudioChordKeys, useTerminalNavigationKeys, StudioPalette, STUDIO_KIND_ICONS, studioPaletteActions, studioPaletteInventory, useStudioCommandItems, useStudioKeyboardCommands, useStudioSettingsPaletteItems, studioTabPaletteItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow,
   ComputerIdentityEditor, useComputerIdentitySync, type ComputerIdentityClient,
   masterChatTabViews, withoutMasterChats,
   useSidebarCollapsed,
@@ -511,20 +512,12 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       setSheetOpen(true);
     }
   });
-  // Herdr keys on Web, in the capture phase so they work while a terminal has focus: F2 rename, ⌘F find (macOS),
-  // and ⌥⇧T / ⌥⇧W / ⌥⇧N in place of ⌘T / ⌘W / ⌘N, which the browser keeps (WEB_STUDIO_TERMINAL_KEYS).
+  // Find remains a terminal-specific operation. The Studio keyboard model owns the shared keys.
   const onTerminalKey = useEffectEvent((event: KeyboardEvent) => {
-    const action = webStudioTerminalKey(event, isMacPlatform());
-    if (!action) return;
-    const inTerminal = activeWindow?.path === "__terminal__";
-    if ((action === "rename" || action === "find" || action === "close" || action === "end-terminal") && !inTerminal) return;
+    if (webStudioTerminalKey(event, isMacPlatform()) !== "find" || activeWindow?.path !== "__terminal__") return;
     event.preventDefault();
     event.stopPropagation();
-    if (action === "rename") setRenameRequest((n) => n + 1);
-    else if (action === "find") setFindRequest((n) => n + 1);
-    else if (action === "new-terminal") newTerminal();
-    else if (action === "new-chat") newChat();
-    else if ((action === "close" || action === "end-terminal") && activeWindow && !event.repeat) closeStudioFocusedPane(activeWindow.id, action === "end-terminal");
+    setFindRequest((n) => n + 1);
   });
   useEffect(() => {
     const listener = (event: KeyboardEvent) => onTerminalKey(event);
@@ -633,20 +626,45 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // before a focused terminal (t14m). The hook prevents what it handles, so the shell's global handler (which skips
   // prevented events) never opens the Desktop palette here.
   const [paletteOpen, setPaletteOpen] = useState(false);
+  useNewChatCommand(undefined, newChat);
+  const cycleTab = (direction: 1 | -1) => {
+    const list = useWindowManager.getState().windows;
+    if (list.length === 0) return;
+    const index = list.findIndex(({ id }) => id === activeWindow?.id);
+    const target = list[index < 0 ? direction === 1 ? 0 : list.length - 1 : (index + direction + list.length) % list.length];
+    if (target) activate(target.id);
+  };
+  const focusedTerminal = () => activeWindow?.path === "__terminal__" && !activeWindow.sharedTerminalScopeId ? activeWindow : null;
+  useStudioKeyboardCommands({
+    "studio.palette": { run: () => setPaletteOpen((current) => !current) },
+    "studio.tab-n": { run: (index) => {
+      if (typeof index !== "number") return;
+      const list = useWindowManager.getState().windows;
+      const target = index === 9 ? list.at(-1) : list[index - 1];
+      if (target) activate(target.id);
+    } },
+    "studio.tab-next": { run: () => cycleTab(1) },
+    "studio.tab-previous": { run: () => cycleTab(-1) },
+    "studio.tab-close": { canRun: () => Boolean(activeWindow), run: () => {
+      const terminal = focusedTerminal();
+      if (terminal) closeStudioFocusedPane(terminal.id);
+      else if (activeWindow) close(activeWindow.id);
+    } },
+    "studio.new-terminal": { run: newTerminal },
+    "terminal.end": { canRun: () => Boolean(focusedTerminal()), run: () => {
+      const terminal = focusedTerminal();
+      if (terminal) closeStudioFocusedPane(terminal.id, true);
+    } },
+    "terminal.rename": { canRun: () => Boolean(focusedTerminal()), run: () => setRenameRequest((n) => n + 1) },
+  });
   useStudioChordKeys({
-    isFlagOn: shellFlagLookup,
-    palette: () => setPaletteOpen((current) => !current),
+    host: "web", isFlagOn: shellFlagLookup,
     sidebar: () => setLayout({ sidebarCollapsed: !useWebStudioShell.getState().layout.sidebarCollapsed }),
     rightPanel: () => {
       const rp = useWebStudioShell.getState().layout.rightPanel;
       setLayout({ rightPanel: { ...rp, open: !rp.open } });
     },
     view: onViewChange,
-    tab: (index) => {
-      const list = useWindowManager.getState().windows;
-      const target = index === 9 ? list.at(-1) : list[index - 1];
-      return target ? () => activate(target.id) : null;
-    },
   });
   // Off macOS bare Ctrl+K is a focused terminal's (kill-line). Anywhere else in Studio it still opens Studio's
   // palette, never the Desktop palette that the shell's global handler would open.
@@ -660,7 +678,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     window.addEventListener("keydown", onCapture, true);
     return () => window.removeEventListener("keydown", onCapture, true);
   }, []);
-  const registeredPaletteActions = useStudioCommandItems(shellFlagLookup);
+  const registeredPaletteActions = useStudioCommandItems(shellFlagLookup, "web");
+  const settingsPaletteItems = useStudioSettingsPaletteItems(shellFlagLookup);
   const activePaletteTerminal = activeWindow?.path === "__terminal__" && !activeWindow.sharedTerminalScopeId ? activeWindow.id : null;
   const activePaletteProject = activeProject && panelScope?.computerId === panelComputerId
     ? terminals.projects.find((project) => project.id === activeProject.id || project.slug === activeProject.slug) : null;
@@ -684,12 +703,14 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     chatProject: (id) => chat?.conversations.find((entry) => entry.id === id)?.canonicalRecord?.projectId,
   }), [placedSources, chat?.conversations, openChatRow, setSettingsOpen]);
   // An already open Terminal window may predate the sidebar inventory or have no retained session ref.
-  const openWithoutRef = windows.find((win) => win.path === "__terminal__" && !win.sharedTerminalScopeId
-    && win.terminalPersistence !== "ephemeral" && (!openedTerminal || !paletteInventory.searchItems.some(({ id }) => id === `terminal:${COMPUTER_ID}:${openedTerminal}`)));
-  const paletteWindow = openWithoutRef ? [{
-    id: `window:${openWithoutRef.id}`, label: openWithoutRef.title, icon: STUDIO_KIND_ICONS.terminal,
-    context: COMPUTER_LABEL, run: () => activate(openWithoutRef.id),
-  }] : [];
+  const mountedTerminalListed = openedTerminal && paletteInventory.searchItems.some(({ id }) => id === `terminal:${COMPUTER_ID}:${openedTerminal}`);
+  const paletteWindow = windows.filter((win) => win.path === "__terminal__" && !win.sharedTerminalScopeId
+    && win.terminalPersistence !== "ephemeral" && (!mountedTerminalListed || win.id !== activeWindow?.id)).map((win) => ({
+    id: `window:${win.id}`, label: win.title, icon: STUDIO_KIND_ICONS.terminal,
+    context: COMPUTER_LABEL, run: () => activate(win.id),
+  }));
+  const openTabPaletteItems = studioTabPaletteItems(tabs.filter((tab) => !paletteWindow.some(({ id }) => id === `window:${tab.id}`)
+    && (!mountedTerminalListed || tab.id !== activeWindow?.id || tab.kind !== "terminal")), activate);
   const computerPage = scopePageToken(activeRef, STUDIO_COMPUTER_PAGE_PATH, "computer");
   const fileSearchComputerId = selection === "all" ? panelScope?.computerId : selection === COMPUTER_ID ? panelComputerId : selection;
   const paletteFilesComputer = panelComputerId && fileSearchComputerId === panelComputerId
@@ -812,6 +833,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         onOpenChange={setPaletteOpen}
         recent={[...paletteWindow, ...paletteInventory.recent].slice(0, 3)}
         searchItems={[...paletteWindow, ...paletteInventory.searchItems]}
+        destinations={[...openTabPaletteItems, ...settingsPaletteItems]}
         files={paletteFilesComputer ? {
           computer: paletteFilesComputer,
           scopeKey: growthScope + "\u0000" + (startup.sessionId ?? ""),
@@ -841,7 +863,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       <ShellMatrixAgentHost onboardingContent={<OnboardingChatSlot />} view="studio" showMinimizedRabbit={false} chat={chat} openChat={openMatrixChat} openModelSettings={openMatrixModelSettings} />
       {/* Section 89: one Icon and color picker for the sidebar, Settings › Computers and the computer page. */}
       <ComputerIdentityEditor />
-      {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={shellFlagLookup}
+      {sheetOpen ? <ShortcutSheet host="web" open onClose={() => setSheetOpen(false)} isFlagOn={shellFlagLookup}
         omitShortcuts={BROWSER_RESERVED_SHORTCUTS} hostShortcuts={agentsOn || masterChatOn ? [approvalShortcutHint()] : undefined} /> : null}
       {chatDeleteDialog}
     </div>

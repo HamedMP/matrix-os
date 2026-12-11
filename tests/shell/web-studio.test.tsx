@@ -277,6 +277,37 @@ describe("Web Studio", () => {
     expect(onOpenCommandPalette).not.toHaveBeenCalled();
   });
 
+  it("uses the Studio palette to focus an existing app and open an exact Settings page", async () => {
+    const { registerSettingsPage } = await import("@matrix-os/ui/settings");
+    const unregister = registerSettingsPage({
+      id: "runtime", label: "Computer settings fixture", group: "connect",
+      icon: () => null, load: async () => () => null,
+    });
+    try {
+      useWindowManager.setState({ windows: [
+        { id: "t1", title: "First terminal", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 },
+        { id: "notes", title: "Review notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: true, zIndex: 2 },
+      ], focusedWindowId: "t1" });
+      useWebStudioShell.setState({ active: true });
+      render(<WebViewHost />);
+      const search = (value: string) => {
+        fireEvent.keyDown(document.body, { key: "k", code: "KeyK", ctrlKey: true });
+        const input = screen.getByRole("combobox", { name: "Search terminals, chats, files and actions" });
+        fireEvent.change(input, { target: { value } });
+        return input;
+      };
+      const app = search("Review notes");
+      expect(screen.getByRole("option", { name: /Review notes/ })).toBeVisible();
+      fireEvent.keyDown(app, { key: "Enter" });
+      expect(useWindowManager.getState().focusedWindowId).toBe("notes");
+      const settings = search("Computer settings fixture");
+      expect(screen.getByRole("option", { name: /Computer settings fixture/ })).toBeVisible();
+      fireEvent.keyDown(settings, { key: "Enter" });
+      expect(screen.getByText("section:computers")).toBeVisible();
+      expect(useWindowManager.getState().windows.map(({ id }) => id)).toEqual(["t1", "notes"]);
+    } finally { unregister(); }
+  });
+
   it("shows open windows as tabs: open = tab, minimized = background tab", () => {
     useWindowManager.setState({
       windows: [
@@ -559,8 +590,7 @@ describe("Web Studio", () => {
     const { container } = render(<WebViewHost />);
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
     expect(container.querySelector(".st-page-covered")).not.toHaveAttribute("inert");
-    const mac = /mac/i.test(navigator.platform);
-    fireEvent.keyDown(window, { key: "1", code: "Digit1", metaKey: mac, ctrlKey: !mac });
+    fireEvent.keyDown(window, { key: "1", code: "Digit1", altKey: true, shiftKey: true });
     expect(screen.getByRole("tab", { name: /Notes/ })).toHaveAttribute("aria-selected", "true");
     expect(appsTab()).toHaveAttribute("aria-selected", "false");
   });
@@ -589,7 +619,9 @@ describe("Web Studio", () => {
     expect(within(sheet).getByText("Command palette")).toBeInTheDocument();
     expect(within(sheet).queryByText("Close tab")).toBeNull();
     expect(within(sheet).queryByText("Reopen closed tab")).toBeNull();
-    expect(within(sheet).queryByText("New terminal")).toBeNull();
+    expect(within(sheet).getByText("New terminal")).toBeVisible();
+    expect(within(sheet).getByText("Close view")).toBeVisible();
+    expect(within(sheet).getByText("End terminal")).toBeVisible();
   });
 
   // Fault: with every window minimized Studio showed tabs but no tab body.
@@ -790,6 +822,19 @@ describe("Web Studio", () => {
     expect(appsTab()).toHaveAttribute("aria-selected", "false");
     // New terminal starts a new terminal in the Terminal tab instead of reattaching the last one.
     expect(openNewWebTerminal).toHaveBeenCalledOnce();
+  });
+
+  it("cycles real Web Studio tabs with the browser-safe registered bracket keys", () => {
+    useWindowManager.setState({ windows: [
+      { id: "w1", title: "Notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 },
+      { id: "w2", title: "Files", path: "__file-browser__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 2 },
+    ], focusedWindowId: "w1" });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    fireEvent.keyDown(window, { key: "]", code: "BracketRight", altKey: true, shiftKey: true });
+    expect(useWindowManager.getState().focusedWindowId).toBe("w2");
+    fireEvent.keyDown(window, { key: "[", code: "BracketLeft", altKey: true, shiftKey: true });
+    expect(useWindowManager.getState().focusedWindowId).toBe("w1");
   });
 
   it("Alt+Shift+W sends a pane close to the active terminal without removing its window", () => {
