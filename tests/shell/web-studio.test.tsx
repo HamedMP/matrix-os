@@ -232,20 +232,21 @@ describe("Web Studio", () => {
     expect(JSON.parse(localStorage.getItem("matrix.studio.shell.v1") ?? "{}").state).toMatchObject({ active: false, lastNonStudioView: "canvas" });
   });
 
-  // Fault (integration lead, item 20): Desktop.tsx registers the one notification host, but Web Studio replaces
-  // Desktop, so every ShellNotificationPortal (Chat, Files, agents, terminal attention) rendered its own
-  // fallback stack at the same fixed anchor and concurrent toasts piled on each other.
-  it("is the single notification host while it shows, anchored above the status bar", async () => {
+  // Both portal producers share the document's notification host while Studio is active.
+  it("keeps concurrent Studio portal notices in the document notification stack", async () => {
     const { ShellNotificationPortal } = await import("../../shell/src/components/ShellNotificationPortal");
+    const { Toaster } = await import("../../shell/src/components/ui/sonner");
     useWebStudioShell.setState({ active: true });
     render(<>
       <WebViewHost />
+      <Toaster />
       <ShellNotificationPortal><div>first toast</div></ShellNotificationPortal>
       <ShellNotificationPortal><div>second toast</div></ShellNotificationPortal>
     </>);
     const stacks = screen.getAllByTestId("shell-notification-stack");
     expect(stacks).toHaveLength(1);
-    expect(stacks[0]).toHaveClass("st-toast-stack");
+    expect(document.documentElement).toHaveAttribute("data-studio-active");
+    expect(stacks[0]).toHaveClass("shell-notification-adaptive");
     expect(within(stacks[0]!).getByText("first toast")).toBeInTheDocument();
     expect(within(stacks[0]!).getByText("second toast")).toBeInTheDocument();
   });
