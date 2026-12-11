@@ -1237,6 +1237,9 @@ describe("Electron Studio root", () => {
       const childRow = mark(/^Check tests/, "shell");
       expect(Number(childRow.getAttribute("aria-level"))).toBe(Number(terminal.getAttribute("aria-level")) + 1);
       fireEvent.click(terminal);
+      expect(screen.getByRole("region", { name: "Verified terminal" })).toBeVisible();
+      expect(useTabs.getState().tabs).toEqual([]);
+      fireEvent.click(within(terminal).getByRole("button", { name: "Open Verified terminal in a tab" }));
       expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)?.sessionName).toBe(name);
       expect(screen.getByRole("tab", { name: "Codex Verified terminal" })).toBeInTheDocument();
 
@@ -1312,7 +1315,7 @@ describe("Electron Studio root", () => {
       expect(get).toHaveBeenCalledWith("/api/terminal/workspaces?scopes=herdr");
       expect(screen.queryByText("Previous imported label")).toBeNull();
       expect(row.querySelector('[data-herdr-agent="codex"]')).toBeInTheDocument();
-      fireEvent.click(row);
+      fireEvent.click(within(row).getByRole("button", { name: "Open Review changes in a tab" }));
       expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)?.sessionName).toBe(`${ref.workspaceId}:${ref.tabId}`);
       expect(screen.getByRole("tab", { name: "Codex Review changes" })).toBeInTheDocument();
     } finally {
