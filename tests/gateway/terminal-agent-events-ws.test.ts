@@ -7,9 +7,11 @@ import { createNodeWebSocket } from "@hono/node-ws";
 import { WebSocket } from "ws";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
 import type { TeamTerminalOwnerEntry, TerminalWorkspace } from "@matrix-os/contracts";
+import type { TerminalAgentFactsEntry } from "@matrix-os/terminal-runtime";
 import type { UpgradeWebSocket } from "hono/ws";
 import { createTerminalEventHub, type TerminalEventHub, type TerminalEventSubscriber } from "../../packages/gateway/src/terminal-agent/events.js";
 import type { TerminalSeenStore } from "../../packages/gateway/src/terminal-agent/seen-store.js";
+import { createTerminalAgentStatusSource } from "../../packages/gateway/src/terminal-agent/status-source.js";
 import { registerTerminalEventWebSocket } from "../../packages/gateway/src/terminal-agent/events-ws.js";
 import { buildTerminalEventsWsUrl } from "../../desktop/src/renderer/src/stores/terminal-agent-events.js";
 
@@ -50,6 +52,7 @@ async function gateway(options: {
   seen?: TerminalSeenStore;
   team?: TeamTerminalOwnerEntry[];
   adopted?: () => TerminalWorkspace;
+  agentFacts?: () => TerminalAgentFactsEntry[];
   nativeTopic?: (ref: { workspaceId: string; tabId: string; incarnation: string }) => Promise<string | null>;
   earlierNativeRows?: number;
   launchRepos?: () => Promise<ReadonlyMap<string, string>>;
@@ -58,6 +61,13 @@ async function gateway(options: {
 } = {}) {
   const project = workspace(matrixWorkspace, matrixTab, options.tabStatus);
   const topicRef = { workspaceId: matrixWorkspace, tabId: matrixTab, incarnation: project.tabs[0]!.incarnation };
+  const { agentFacts } = options;
+  const statusSource = agentFacts
+    ? createTerminalAgentStatusSource({ runtime: { listAgentFacts: async () => agentFacts() }, ttlMs: 0 })
+    : { get: async () => undefined, list: async () => {
+      const status = options.agentStatus?.();
+      return status ? new Map([[`${matrixWorkspace}:${matrixTab}`, { status }]]) : new Map();
+    } };
   const hub = createTerminalEventHub({
     runtime: {
       listWorkspaces: async () => [
@@ -74,10 +84,7 @@ async function gateway(options: {
         ...(options.adopted ? [options.adopted()] : []),
       ] as never,
     },
-    status: { get: async () => undefined, list: async () => {
-      const status = options.agentStatus?.();
-      return status ? new Map([[`${matrixWorkspace}:${matrixTab}`, { status }]]) : new Map();
-    } },
+    status: statusSource,
     nativeTopic: options.nativeTopic,
     launchRepos: options.launchRepos,
     nativeTopicCandidates: options.nativeTopic ? () => [topicRef] : undefined,
