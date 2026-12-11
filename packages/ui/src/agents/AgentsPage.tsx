@@ -69,9 +69,10 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, boar
   useEffect(() => {
     if (!command || !onBack) return;
     const filter = command === "working" || command === "needs-you" ? command : null;
+    const activity = command === "activity" || filter === "needs-you";
     setStatusFilter(filter);
-    if (filter) { setScopeId(null); setGrouping("Status"); }
-    setTab(filter === "needs-you" ? "activity" : "running");
+    if (filter || activity) { setScopeId(null); setGrouping("Status"); }
+    setTab(activity ? "activity" : "running");
     setRunningView(command === "space-tree" ? "tree" : command === "swarm-list" ? "list" : "cards");
     setSelecting(command === "send-to-several");
     if (command === "new-task") setTasking(true);

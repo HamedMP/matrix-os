@@ -45,16 +45,27 @@ describe("approvals in the UI (real card, client, routes and service)", () => {
     vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
     const approval = await raise();
     const client = createAgentsClient(gatewayTransport(services));
-    render(<ApprovalCard client={client} approvalId={approval.id} device={device} autoFocus />);
+    const decide = vi.spyOn(client.approvals, "decide");
+    render(<><button type="button">Another task</button><ApprovalCard client={client} approvalId={approval.id} device={device} autoFocus /></>);
     expect(await screen.findByText("Bash: git push origin main")).toBeInTheDocument();
     // The card says a plain expiry; the prompt binding (gen, request, digest) is in its tooltip.
     const expiry = screen.getByTestId("approval-expiry");
     expect(expiry).toHaveTextContent(/^Expires in \d+ (h|min|s)/);
     expect(expiry.title).toMatch(/bound to this exact prompt · gen sess-123 · request [0-9a-f]{8} ·/);
     expect(expiry.title).toContain(`digest ${DIGEST.slice(0, 8)}`);
-    expect(screen.getByRole("button", { name: "Approve" })).toHaveTextContent(shortcut);
-    fireEvent.keyDown(window, { key: "Enter", [modifier]: true });
+    const approve = screen.getByRole("button", { name: "Approve" });
+    expect(approve).toHaveTextContent(shortcut);
+    const otherTask = screen.getByRole("button", { name: "Another task" });
+    otherTask.focus();
+    fireEvent.keyDown(otherTask, { key: "Enter", [modifier]: true });
+    expect(decide).not.toHaveBeenCalled();
+    approve.focus();
+    expect(fireEvent.keyDown(approve, { key: "Enter", [modifier]: true, shiftKey: true })).toBe(false);
+    expect(fireEvent.keyDown(approve, { key: "Enter", [modifier]: true, repeat: true })).toBe(false);
+    expect(decide).not.toHaveBeenCalled();
+    fireEvent.keyDown(approve, { key: "Enter", [modifier]: true });
     expect(await screen.findByTestId("approval-done")).toHaveTextContent(`Approved on ${device}`);
+    expect(decide).toHaveBeenCalledOnce();
     expect((await services.approvals.get(OWNER, approval.id)).decision).toBe("allow_once");
   });
 
