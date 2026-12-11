@@ -150,6 +150,8 @@ const upperTerminalTab = (title: string) => {
   const upper = within(screen.getByRole("region", { name: "Sidebar scopes" }));
   const expand = upper.queryByRole("button", { name: "Expand Main computer" });
   if (expand) fireEvent.click(expand);
+  const unsorted = upper.queryByRole("button", { name: "Expand Unsorted", exact: true });
+  if (unsorted) fireEvent.click(unsorted);
   return upper.getByRole("button", { name: title, exact: true });
 };
 
@@ -225,7 +227,7 @@ describe("Web Studio", () => {
     }
   });
 
-  it("reopens an unassigned terminal through the upper computer without selecting that computer", () => {
+  it("reopens an unassigned terminal through its computer's Unsorted Space without changing selection", () => {
     openWebTerminalRef.mockClear();
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
@@ -234,6 +236,11 @@ describe("Web Studio", () => {
     const all = upper.getByRole("button", { name: "All" });
     expect(upper.queryByRole("button", { name: "api", exact: true })).toBeNull();
     fireEvent.click(upper.getByRole("button", { name: "Expand Main computer" }));
+    expect(upper.queryByRole("button", { name: "api", exact: true })).toBeNull();
+    const unsorted = upper.getByRole("button", { name: "Unsorted", exact: true });
+    expect(unsorted).toHaveAttribute("aria-pressed", "false");
+    expect(upper.queryByRole("button", { name: "Open Unsorted in tab" })).toBeNull();
+    fireEvent.click(upper.getByRole("button", { name: "Expand Unsorted", exact: true }));
     fireEvent.click(upper.getByRole("button", { name: "api", exact: true }));
     expect(openWebTerminalRef).toHaveBeenCalledExactlyOnceWith("tws_a:tt_api");
     expect(all).toHaveAttribute("aria-pressed", "true");
