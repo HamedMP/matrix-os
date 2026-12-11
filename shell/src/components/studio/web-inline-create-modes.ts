@@ -1,9 +1,10 @@
 import { isHomeRelativeFolderPath } from "@matrix-os/contracts/studio";
-import { computerBindingKey, type ComputerBinding } from "@matrix-os/ui/computers";
+import { computerBindingKey } from "@matrix-os/ui/computers";
 import { createFolderInlineMode, createTerminalInlineMode, openFolderPage, type InlineCreateModes, type SpacePageCreateAction, type StudioSpaceLinkedFolder } from "@matrix-os/ui/studio";
 import { getGatewayUrl } from "@/lib/gateway";
 import { createStudioFolder } from "@/lib/studio-terminal-host";
 import { createWebGitUrlMode } from "@/lib/web-clone-folder";
+import type { HostedWebTerminalBinding } from "@/lib/web-terminal-binding";
 import { openWebTerminalInFolder } from "./use-web-studio-terminals";
 
 /**
@@ -30,7 +31,7 @@ export function webInlineCreateModes(thisComputerId: string, thisComputerName: s
 
 /** A persisted Space link can write only through its verified hosted runtime. */
 export function createWebSpaceFolderAction(folder: StudioSpaceLinkedFolder, { binding, ownerId, computerId, computerLabel }: {
-  binding: ComputerBinding | null;
+  binding: HostedWebTerminalBinding | null;
   ownerId: string | null | undefined;
   computerId: string;
   computerLabel: string;
@@ -38,8 +39,7 @@ export function createWebSpaceFolderAction(folder: StudioSpaceLinkedFolder, { bi
   if (!binding || binding.kind !== "hosted" || !ownerId || binding.target.ownerId !== ownerId
     || folder.computer.kind !== "runtime" || folder.computer.runtimeSlot !== binding.target.runtimeSlot
     || !folder.path || !isHomeRelativeFolderPath(folder.path)) return;
-  const documentGatewayUrl = getGatewayUrl();
-  const current = () => !binding.signal.aborted && getGatewayUrl() === documentGatewayUrl && isScopeCurrent();
+  const current = () => !binding.signal.aborted && getGatewayUrl() === binding.documentGatewayUrl && isScopeCurrent();
   if (!current()) return;
   return {
     bindingKey: JSON.stringify([computerBindingKey(binding), computerId, folder.path]),
@@ -48,7 +48,9 @@ export function createWebSpaceFolderAction(folder: StudioSpaceLinkedFolder, { bi
     mode: createFolderInlineMode({
       mkdir: async (input, signal) => {
         if (!current() || input.computerId !== computerId || input.parentFolder !== folder.path) return { ok: false, code: "other_computer" };
-        return createStudioFolder({ name: input.name, parent: folder.path, requestId: input.requestId }, signal, { binding });
+        return createStudioFolder({ name: input.name, parent: folder.path, requestId: input.requestId }, signal, {
+          request: (path, init) => binding.requestWhen(path, init, current),
+        });
       },
       onCreated: ({ folder: path }) => { if (current()) openFolderPage({ computerId, path }); },
     }),

@@ -10,8 +10,8 @@ import { join } from "node:path";
 import { createProjectFolders } from "../../packages/gateway/src/project-folders";
 import { createApiClient } from "@desktop/renderer/src/lib/api";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
-import { useComputerBinding, type ComputerBinding } from "@matrix-os/ui/computers";
 import { WebComputerBindingProvider } from "../../shell/src/components/settings/sections/WebComputerBindingProvider";
+import { useWebTerminalBinding, type HostedWebTerminalBinding } from "../../shell/src/lib/web-terminal-binding";
 import * as desktop from "@desktop/renderer/src/features/studio/desktop-inline-create-modes";
 import * as web from "../../shell/src/components/studio/web-inline-create-modes";
 import {
@@ -36,7 +36,7 @@ afterEach(async () => {
   home = undefined;
 });
 
-async function setup(host: "Web" | "Electron", deferResponse = false) {
+async function setup(host: "Web" | "Electron", { deferResponse = false, deferToken = false } = {}) {
   const fixtureHome = await mkdtemp(join(tmpdir(), "matrix-space-folder-"));
   home = fixtureHome;
   const ownerHome = join(fixtureHome, "main");
@@ -47,6 +47,9 @@ async function setup(host: "Web" | "Electron", deferResponse = false) {
   const otherFolders = createProjectFolders({ homePath: otherHome });
   const ownerId = "owner-step12";
   let cookieTarget = "main";
+  let scopeCurrent = true;
+  const tokenRequested = Promise.withResolvers<void>();
+  const token = Promise.withResolvers<string>();
   let release: () => void = () => undefined;
   let reachedProducer: () => void = () => undefined;
   const producer = new Promise<void>((resolve) => { reachedProducer = resolve; });
@@ -70,10 +73,10 @@ async function setup(host: "Web" | "Electron", deferResponse = false) {
   if (host === "Web") vi.stubGlobal("fetch", request);
   else useConnection.setState({ api: createApiClient({ baseUrl: "https://fixture.invalid", getRuntimeSlot: () => "primary", fetchFn: request }),
     runtimeSlot: "primary", status: "signed-in", userId: ownerId });
-  const resolvedBound = (binding: ComputerBinding | null, runtimeSlot: string, scopeOwner = ownerId) => {
+  const resolvedBound = (binding: HostedWebTerminalBinding | null, runtimeSlot: string, scopeOwner = ownerId) => {
     const folder = { computer: { kind: "runtime" as const, runtimeSlot }, path: parentFolder };
-    return host === "Web" ? web.createWebSpaceFolderAction(folder, { binding, ownerId: scopeOwner, computerId, computerLabel: "Main computer" }, () => true)
-      : desktop.createDesktopSpaceFolderAction(folder, "Main computer", () => true);
+    return host === "Web" ? web.createWebSpaceFolderAction(folder, { binding, ownerId: scopeOwner, computerId, computerLabel: "Main computer" }, () => scopeCurrent)
+      : desktop.createDesktopSpaceFolderAction(folder, "Main computer", () => scopeCurrent);
   };
   const openTab = vi.fn();
   unbind = studioHost.bind({ openTab, openSettings: vi.fn() });
@@ -83,17 +86,19 @@ async function setup(host: "Web" | "Electron", deferResponse = false) {
     config: DEFAULT_SIDEBAR_CONFIG,
     onOpen: vi.fn(),
   };
-  let bound: ComputerBinding | null = null;
+  let bound: HostedWebTerminalBinding | null = null;
   function Page({ active }: { active: boolean }) {
-    const binding = useComputerBinding();
-    bound = binding.status === "bound" ? binding.binding : null;
+    bound = useWebTerminalBinding();
     const folder = resolvedBound(bound, "primary");
     const scopeForPage = { ...scope, createActionsForSpace: (id: string) => id === spaceId && folder ? { folder } : {} };
     return <StudioScopePageContext.Provider value={scopeForPage}>
       <StudioSpacePageSurface tabRef={ref} active={active} />
     </StudioScopePageContext.Provider>;
   }
-  const session = { key: "session-a", isCurrent: () => true, token: async () => "fixture-token" };
+  const session = { key: "session-a", isCurrent: () => true, token: async () => {
+    tokenRequested.resolve();
+    return deferToken ? token.promise : "fixture-token";
+  } };
   const tree = (active: boolean) => host === "Web"
     ? <WebComputerBindingProvider gatewayUrl={window.location.origin} ownerId={ownerId} session={session}><Page active={active} /></WebComputerBindingProvider>
     : <Page active={active} />;
@@ -108,6 +113,9 @@ async function setup(host: "Web" | "Electron", deferResponse = false) {
   return {
     view, tree, trigger, editor, producer, release, openTab, request,
     resolved: (runtimeSlot: string, owner?: string) => resolvedBound(bound, runtimeSlot, owner),
+    tokenRequested: tokenRequested.promise,
+    releaseToken: () => token.resolve("fixture-token"),
+    retireScope: () => { scopeCurrent = false; },
     switchCookie: () => { cookieTarget = "other"; },
     contents: () => readdir(join(ownerHome, parentFolder)),
     otherContents: () => readdir(join(otherHome, parentFolder)),
@@ -141,7 +149,7 @@ describe.each(["Web", "Electron"] as const)("%s Space page folder create", (host
   });
 
   it("does not open a folder from a response that lands after the source page retires", async () => {
-    const fixture = await setup(host, true);
+    const fixture = await setup(host, { deferResponse: true });
     const entered = fixture.editor();
     fireEvent.change(entered, { target: { value: "team-folder" } });
     fireEvent.keyDown(entered, { key: "Enter" });
@@ -166,5 +174,20 @@ it("does not write to another Web computer after the root route cookie changes w
   expect(fixture.request.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
     "/api/system/info",
     "/api/system/info",
+  ]);
+});
+
+it("rechecks the linked Web Space scope after hosted identity and credential preflight", async () => {
+  const fixture = await setup("Web", { deferToken: true });
+  const entered = fixture.editor();
+  fireEvent.change(entered, { target: { value: "obsolete-link" } });
+  fireEvent.keyDown(entered, { key: "Enter" });
+  await fixture.tokenRequested;
+  fixture.retireScope();
+  await act(async () => { fixture.releaseToken(); });
+  expect(await fixture.contents()).toEqual([]);
+  expect(fixture.openTab).not.toHaveBeenCalled();
+  expect(fixture.request.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+    "/api/system/info", "/api/system/info",
   ]);
 });
