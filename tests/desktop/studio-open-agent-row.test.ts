@@ -3,15 +3,16 @@
 // tab by its ref (the pane reports a stale or missing terminal), on another runtime slot through the Agents opener that
 // switches to that computer first. Faults detected: an unlisted agent row doing nothing; another computer's terminal ids
 // opened on this computer; an inert row (no terminal ref) opening anything.
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const openAgentTerminal = vi.hoisted(() => vi.fn(async (
-  _ref: { kind: string; workspaceId: string; tabId: string }, _slot: string, _open?: (name: string) => void,
+  _ref: { kind: string; workspaceId: string; tabId: string }, _slot: string, _open?: (name: string) => void, _signal?: AbortSignal,
 ) => undefined));
 vi.mock("@desktop/renderer/src/features/agents/open-agent-terminal", () => ({ openAgentTerminal }));
 
 import type { SidebarRow } from "@matrix-os/ui/studio";
-import { openStudioRow } from "@desktop/renderer/src/features/studio/studio-actions";
+import { openStudioRow, selectStudioRow, useStudioTabsView } from "@desktop/renderer/src/features/studio/studio-actions";
+import { useStudioMainTerminal } from "@desktop/renderer/src/features/studio/studio-main-terminal";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
 
 const agentRow = (computerId: string, extra: Partial<Extract<SidebarRow, { type: "session" }>> = {}): SidebarRow => ({
@@ -20,12 +21,16 @@ const agentRow = (computerId: string, extra: Partial<Extract<SidebarRow, { type:
   ...extra,
 });
 
-afterEach(() => { openAgentTerminal.mockClear(); });
+beforeEach(() => { useStudioTabsView.getState().setMounted(true); });
+afterEach(() => {
+  useStudioTabsView.getState().setMounted(false);
+  openAgentTerminal.mockClear();
+});
 
 describe("openStudioRow › agent rows (WS-4, D63)", () => {
   it("another computer's agent row opens through the Agents opener on its runtime slot", () => {
     openStudioRow(agentRow("computer:qa"), "computer:primary");
-    expect(openAgentTerminal).toHaveBeenCalledWith({ kind: "terminal", workspaceId: "tws_x", tabId: "tt_y" }, "qa", expect.any(Function));
+    expect(openAgentTerminal).toHaveBeenCalledWith({ kind: "terminal", workspaceId: "tws_x", tabId: "tt_y" }, "qa", expect.any(Function), expect.any(AbortSignal));
     openAgentTerminal.mock.lastCall?.[2]?.("tws_x:tt_y");
     expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)).toMatchObject({ kind: "terminal", sessionName: "tws_x:tt_y" });
     expect(useTabs.getState().tabs.some((tab) => tab.kind === "terminals")).toBe(false);
@@ -40,5 +45,25 @@ describe("openStudioRow › agent rows (WS-4, D63)", () => {
   it("an inert agent row opens nothing", () => {
     openStudioRow(agentRow("computer:qa", { inert: true }), "computer:primary");
     expect(openAgentTerminal).not.toHaveBeenCalled();
+  });
+
+  it("uses the verified remote callback for primary selection without adding a tab or taking over a newer selection", () => {
+    useTabs.setState({ tabs: [], activeTabId: null });
+    useStudioTabsView.getState().setMounted(true);
+    try {
+      selectStudioRow(agentRow("computer:qa"), "computer:primary");
+      const verifiedOpen = openAgentTerminal.mock.lastCall?.[2];
+      expect(openAgentTerminal.mock.lastCall?.[1]).toBe("qa");
+      verifiedOpen?.("tws_x:tt_y");
+      expect(useStudioMainTerminal.getState().selection?.tab.sessionName).toBe("tws_x:tt_y");
+      expect(useTabs.getState().tabs).toEqual([]);
+      selectStudioRow(agentRow("computer:primary", { session: { id: "tws_x:tt_new", title: "Newer", kind: "terminal", status: "idle" } }), "computer:primary");
+      verifiedOpen?.("tws_x:tt_y");
+      expect(useStudioMainTerminal.getState().selection?.tab.sessionName).toBe("tws_x:tt_new");
+      expect(useTabs.getState().tabs).toEqual([]);
+    } finally {
+      useStudioTabsView.getState().setMounted(false);
+      useStudioMainTerminal.setState({ selection: null });
+    }
   });
 });

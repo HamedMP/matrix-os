@@ -220,6 +220,29 @@ describe("AuthService token expiry", () => {
 });
 
 describe("AuthService runtime selection", () => {
+  it("rolls back a Studio navigation cancellation while the selected runtime credential is being saved", async () => {
+    const saveStarted = deferred<void>();
+    const finishSave = deferred<void>();
+    const { auth, getProfile, peekCredential } = makeService({ credential: VALID, profile: PROFILE, now: 10_000,
+      fetchFn: async () => jsonResponse({ accessToken: "r".repeat(64), expiresAt: 1_800_000_000_000, handle: "neo-review", slot: "review" }),
+      beforeSaveCredential: async (credential) => {
+        if (credential.accessToken === VALID.accessToken) return;
+        saveStarted.resolve();
+        await finishSave.promise;
+      },
+    });
+    await auth.init();
+    const controller = new AbortController();
+    const selection = auth.selectRuntime("review", controller.signal);
+    await saveStarted.promise;
+    controller.abort();
+    finishSave.resolve();
+    await expect(selection).rejects.toThrow("Computer switch failed. Try again.");
+    expect(peekCredential()).toEqual(VALID);
+    expect(getProfile()).toEqual(PROFILE);
+    expect(auth.getStatus()).toMatchObject({ signedIn: true, runtimeSlot: "primary" });
+  });
+
   it.each([
     ["missing", null],
     ["another owner's", { ...PROFILE, userId: "previous-owner", platformHost: "https://previous.example" }],

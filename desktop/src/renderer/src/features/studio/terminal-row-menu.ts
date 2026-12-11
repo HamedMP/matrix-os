@@ -11,6 +11,7 @@ import {
 } from "../../lib/studio-terminal-host";
 import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
 import { closeStudioTab, openStudioRow } from "./studio-actions";
+import { activeStudioMainTerminal, useStudioMainTerminal } from "./studio-main-terminal";
 import { endTerminal, runningProgram, useEndTerminalRequest } from "./EndTerminalDialog";
 
 /** The computer whose sessions the menu can rename, stop and end (set by the Studio root). */
@@ -45,7 +46,8 @@ function openRow(ctx: RowMenuContext): string | null {
 
 /** L10.2 "Open to the side": beside the focused pane of the active Studio terminal tab, else in a tab of its own. */
 export function openStudioTerminalBeside(sessionName: string): boolean {
-  const active = activeStudioTab();
+  const primary = activeStudioMainTerminal(useStudioMainTerminal.getState().selection, activeStudioTabId());
+  const active = primary?.tab ?? activeStudioTab();
   if (active?.kind !== "terminal" || !active.sessionName) return false;
   useStudioPaneTrees.getState().requestBeside(active.id, sessionName);
   return true;

@@ -297,9 +297,22 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
   });
 
   handle("runtime:list-computers", () => ctx.auth.listRuntimeComputers());
-  handle("runtime:select", async ({ slot }) => {
-    await ctx.auth.selectRuntime(slot);
-    ctx.onRuntimeChanged(slot);
+  let pendingRuntimeSelection: { id: string; abort: AbortController } | undefined;
+  handle("runtime:select", async ({ slot, selectionId }) => {
+    pendingRuntimeSelection?.abort.abort();
+    const pending = selectionId ? { id: selectionId, abort: new AbortController() } : undefined;
+    pendingRuntimeSelection = pending;
+    try {
+      if (pending) await ctx.auth.selectRuntime(slot, pending.abort.signal);
+      else await ctx.auth.selectRuntime(slot);
+      ctx.onRuntimeChanged(slot);
+      return { ok: true };
+    } finally {
+      if (pendingRuntimeSelection === pending) pendingRuntimeSelection = undefined;
+    }
+  });
+  handle("runtime:cancel-selection", ({ selectionId }) => {
+    if (pendingRuntimeSelection?.id === selectionId) pendingRuntimeSelection.abort.abort();
     return { ok: true };
   });
   handle("runtime:get-summary", () => ctx.fetchRuntimeSummary());
