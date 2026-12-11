@@ -1,0 +1,68 @@
+.st-v1-section[data-section="projects"] .st-v1-section-header {
+  height: 40px;
+  gap: 10px;
+  padding-inline: 8px 10px;
+}
+
+.st-v1-section[data-section="projects"] .st-v1-section-header > button:first-child {
+  min-height: 40px;
+  font: var(--studio-text-caption-medium);
+}
+
+.st-v1-projects-open.st-icon-btn[data-size="sm"] {
+  position: relative;
+  width: 20px;
+  height: 20px;
+  margin-inline-start: auto;
+  transition: background-color 150ms ease-out, color 150ms ease-out;
+}
+
+.st-v1-projects-open::after {
+  content: "";
+  position: absolute;
+  inset: -10px;
+}
+
+.st-v1-projects-list {
+  min-block-size: 128px;
+}
+
+.st-v1-projects-list .st-empty[data-align="center"] {
+  gap: 6px;
+  max-width: none;
+  margin: 0 6px;
+  padding: 12px;
+  border: 1px dashed var(--studio-border-default);
+  border-radius: var(--studio-radius-md);
+}
+
+.st-v1-projects-list .st-empty-title {
+  font: var(--studio-text-small-medium);
+  text-wrap: balance;
+}
+
+.st-v1-projects-list .st-empty-desc {
+  margin-top: 6px;
+  text-align: start;
+}
+
+.st-v1-projects-list .st-empty-actions .st-btn {
+  position: relative;
+  gap: 6px;
+  min-block-size: 26px;
+  padding-inline: 10px;
+  font: var(--studio-text-small);
+  transition: background-color 150ms ease-out, color 150ms ease-out;
+}
+
+.st-v1-projects-list .st-empty-actions .st-btn::after {
+  content: "";
+  position: absolute;
+  inset-block: -7px;
+  inset-inline: 0;
+}
+
+.st-v1-projects-list .st-empty-actions .st-btn svg {
+  width: 13px;
+  height: 13px;
+}

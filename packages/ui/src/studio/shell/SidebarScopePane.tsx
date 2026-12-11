@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowUpRight, Bookmark, ChevronDown, Folder, Plus, Terminal } from "lucide-react";
+import { Button } from "../../Button.js";
 import { STUDIO_COMPUTER_ICONS } from "../icon-map.js";
 import {
   studioSidebarV1ScopeKey, type StudioSidebarV1Model, type StudioSidebarV1Scope, type StudioSidebarV1ScopeRow,
@@ -8,6 +9,7 @@ import { IconButton } from "../primitives/IconButton.js";
 import { Status } from "../primitives/Status.js";
 import { statusLabel } from "../primitives/primitive-model.js";
 import type { StudioSidebarV1Tab } from "../model/sidebar-v1-tabs.js";
+import { EmptyState } from "./EmptyState.js";
 import type { SidebarTreeProps } from "./SidebarTree.js";
 
 export interface StudioSidebarV1Props {
@@ -158,17 +160,33 @@ export function SidebarScopePane({ model, selection, onSelect, onPinScope, onOpe
     <div className="st-v1-scopes" role="region" aria-label="Sidebar scopes" ref={region} tabIndex={-1}>
       {activeSections.map((section) => {
         const expanded = expansion[section.id] ?? !section.collapsed;
-        const add = section.id === "computers" ? onAddComputer : section.id === "projects" ? onAddProject : undefined;
+        const projects = section.id === "projects";
+        const rows = expanded && section.rows.length > 0 ? <ul>{section.rows.map((row) => renderRow(row, null))}</ul> : null;
         return (
-          <section key={section.id} className="st-v1-section" aria-label={SECTION_LABEL[section.id]}>
+          <section key={section.id} className="st-v1-section" data-section={section.id} aria-label={SECTION_LABEL[section.id]}>
             <div className="st-v1-section-header">
               <button type="button" aria-expanded={expanded} onClick={() => toggle(section.id, !expanded)}>
                 <ChevronDown className="st-v1-chevron" data-expanded={expanded} aria-hidden />{SECTION_LABEL[section.id]}
               </button>
-              <span className="st-v1-section-line" />
-              {add ? <IconButton icon={Plus} label={section.id === "computers" ? "Add a computer" : "New project"} onClick={add} /> : null}
+              {projects ? (
+                <IconButton className="st-v1-projects-open" icon={Plus} label="Open folder…" disabled={!onAddProject} onClick={onAddProject} />
+              ) : (
+                <>
+                  <span className="st-v1-section-line" />
+                  {section.id === "computers" && onAddComputer ? <IconButton icon={Plus} label="Add a computer" onClick={onAddComputer} /> : null}
+                </>
+              )}
             </div>
-            {expanded ? <ul>{section.rows.map((row) => renderRow(row, null))}</ul> : null}
+            {projects && expanded ? (
+              <div className="st-v1-projects-list">
+                {rows ?? <EmptyState
+                  title="Open a folder to make it a project"
+                  description="Keep a folder’s tabs and agents together."
+                  actions={<Button tone="studio" variant="outline" size="sm" disabled={!onAddProject} onClick={onAddProject}>
+                    <Folder aria-hidden strokeWidth={1.75} />Open folder…
+                  </Button>} />}
+              </div>
+            ) : rows}
           </section>
         );
       })}

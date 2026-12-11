@@ -842,7 +842,6 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             // The new folder or terminal shows up through the normal refresh.
             onInlineCreateClose={(result) => { setInlineCreate(null); if (result) refreshTerminals(); }}
             onAddComputer={() => open("Computers", "__computers__")}
-            onAddProject={() => openInline(COMPUTER_ID, "folder")}
             inbox={{ count: inboxCount, selected: activeWindow?.path === STUDIO_INBOX_PATH, onOpen: () => openStudioInbox() }}
             archivedCount={attention.counts?.archivedTotal} onOpenArchive={() => openStudioInbox("archive")}
             selectedKey={selectedSidebarKey}

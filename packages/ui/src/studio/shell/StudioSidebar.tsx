@@ -24,6 +24,7 @@ export type { StudioSidebarV1Props } from "./SidebarScopePane.js";
 
 export interface StudioSidebarProps extends Omit<SidebarTreeProps, "rows"> {
   v1?: StudioSidebarV1Props;
+  /** Opens an existing folder on a host-verified computer. Sidebar rows come from the host's confirmed inventory. */
   onAddProject?: () => void;
   computers: readonly TreeComputer[];
   rows: readonly SidebarRow[];
