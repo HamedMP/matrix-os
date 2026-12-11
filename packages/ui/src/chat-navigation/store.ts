@@ -244,11 +244,13 @@ export function createChatNavigationStore(options: {
         listeners.delete(listener);
       };
     },
-    ensure() {
+    ensure({ revalidate = false }: { revalidate?: boolean } = {}) {
       if (disposed) {
         return Promise.resolve();
       }
       void hydrate();
+      // An earlier snapshot may have missed changes while this view was away.
+      if (revalidate) return refresh();
       if (inFlight) {
         return inFlight;
       }

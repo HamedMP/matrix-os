@@ -39,7 +39,12 @@ useConnection.subscribe((current) => {
   }
   previousOwner = owner;
 });
-export function useWorkNavigation(client: CanonicalChatClient | null, eventSource: Pick<CanonicalChatEventSource, "subscribe"> | undefined, active: boolean) {
+export function useWorkNavigation(
+  client: CanonicalChatClient | null,
+  eventSource: Pick<CanonicalChatEventSource, "subscribe"> | undefined,
+  active: boolean,
+  options?: { revalidateOnActivate?: boolean },
+) {
   const userId = useConnection(state => state.userId);
   const host = useConnection(state => state.platformHost);
   const handle = useConnection(state => state.handle);
@@ -117,7 +122,7 @@ export function useWorkNavigation(client: CanonicalChatClient | null, eventSourc
   }, [client]);
   // The no-bridge fallback is used by component harnesses only. Real Electron waits for verified context.
   const scope = fence?.scope ?? (!window.operator && client ? ephemeralScope(client) : null);
-  const navigation = useChatNavigation({ scope, generation: String(generation), load, persistence, eventSource, active: active && Boolean(client) });
+  const navigation = useChatNavigation({ scope, generation: String(generation), load, persistence, eventSource, active: active && Boolean(client), revalidateOnActivate: options?.revalidateOnActivate });
   useLayoutEffect(() => { currentStore.current = navigation.store; }, [navigation.store]);
   return navigation;
 }

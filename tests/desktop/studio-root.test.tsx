@@ -157,6 +157,107 @@ describe("Electron Studio root", () => {
     }
   });
 
+  it.each([false, true])("adds a newly published canonical Chat from the existing Electron event stream (pending old read: %s)", async (pendingOldRead) => {
+    const { NativeChatEventsProvider } = await import("@desktop/renderer/src/features/chat/NativeChatBadge");
+    const { createApiClient } = await import("@desktop/renderer/src/lib/api");
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const { default: DesktopViewHost } = await import("@desktop/renderer/src/features/studio/DesktopViewHost");
+    const { useDesktopStudioGate } = await import("@desktop/renderer/src/features/studio/use-desktop-studio-flags");
+    const previous = useConnection.getState();
+    const previousShell = useStudioShell.getState();
+    const previousGate = useDesktopStudioGate.getState();
+    const beforeInvoke = vi.mocked(invoke).getMockImplementation()!;
+    const createdAt = new Date().toISOString();
+    const id = "chat_from_web";
+    const title = "Published from Web";
+    const row = {
+      chat: { id, title, titleVersion: 1, revision: 1, lifecycle: "active", attention: "none", messageCount: 0, createdAt, updatedAt: createdAt },
+      classification: { kind: "ordinary" }, persistence: "personal",
+      readState: { unread: false, markedUnread: false, version: 0, readThroughSeq: 0, latestIncomingSeq: 0 },
+    };
+    let items: typeof row[] = [];
+    let incoming!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({ start(controller) { incoming = controller; } });
+    const openStream = vi.fn(() => new Response(stream, { headers: { "content-type": "text/event-stream" } }));
+    const navigation = vi.fn<() => Response | Promise<Response>>(() => Response.json({ version: 1, truncated: false, items }));
+    const badgeReads = vi.fn(() => Response.json({ items: [] }));
+    const api = createApiClient({
+      baseUrl: "https://fixture.invalid",
+      getRuntimeSlot: () => "primary",
+      fetchFn: async (url) => {
+        switch (new URL(url).pathname) {
+          case "/api/chats/events": return openStream();
+          case "/api/chat-navigation": return navigation();
+          case "/api/chats": return badgeReads();
+          default: return new Response(null, { status: 404 });
+        }
+      },
+    });
+    vi.stubGlobal("operator", {});
+    vi.mocked(invoke).mockImplementation(async (channel, payload) => {
+      if (channel === "navigation-cache:context") return { scope: `desktop-qa-chat-events:${pendingOldRead}`, authGeneration: 45 } as never;
+      if (channel === "navigation-cache:load") return { snapshot: null } as never;
+      if (channel === "navigation-cache:save" || channel === "badge:set") return {} as never;
+      return beforeInvoke(channel, payload);
+    });
+    useConnection.setState({ status: "signed-in", userId: "owner_event_fixture", platformHost: api.baseUrl, runtimeSlot: "primary", authGeneration: 45, api });
+    useStudioShell.setState({ active: true, hydrated: true });
+    useStudioShell.getState().setView("studio");
+    useDesktopStudioGate.setState({ shell: true });
+    const view = render(<NativeChatEventsProvider><DesktopViewHost overlayOpen={false} /></NativeChatEventsProvider>);
+    try {
+      await waitFor(() => { expect(navigation).toHaveBeenCalledOnce(); expect(openStream).toHaveBeenCalledOnce(); });
+      expect(screen.queryByRole("treeitem", { name: new RegExp(title) })).toBeNull();
+      items = [row];
+      const frames = [
+        { type: "chat.stream.attached" },
+        { type: "chat.replay.end", nextCursor: 1 },
+        { type: "chat.event", event: { cursor: 2, chatId: id, revision: 1, eventType: "chat.created", createdAt } },
+      ];
+      incoming.enqueue(new TextEncoder().encode(frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join("")));
+      const fresh = await screen.findByRole("treeitem", { name: new RegExp(title) });
+      expect(fresh).toHaveAttribute("id", `st-row-chat:${id}`);
+      expect(fresh).toHaveAttribute("aria-selected", "false");
+      expect(navigation).toHaveBeenCalledTimes(2);
+      expect(openStream).toHaveBeenCalledOnce();
+
+      const emit = (event: { cursor: number; chatId: string; revision: number; eventType: "chat.created" }) => {
+        incoming.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type: "chat.event", event: { ...event, createdAt } })}\n\n`));
+      };
+      let releaseRead: (() => void) | undefined;
+      if (pendingOldRead) {
+        const staleResponse = Response.json({ version: 1, truncated: false, items });
+        navigation.mockImplementationOnce(() => new Promise<Response>((resolve) => { releaseRead = () => resolve(staleResponse); }));
+        emit({ cursor: 3, chatId: id, revision: 2, eventType: "chat.created" });
+        await waitFor(() => expect(releaseRead).toBeTypeOf("function"));
+      }
+      act(() => useStudioShell.getState().setView("desktop"));
+      expect(screen.queryByRole("region", { name: "Sidebar scopes" })).toBeNull();
+      const lastBadgeRead = badgeReads.mock.calls.length;
+      const nextId = "chat_published_while_away";
+      items = [{ ...row, chat: { ...row.chat, id: nextId, title: "Published while in Desktop" } }];
+      emit({ cursor: 4, chatId: nextId, revision: 1, eventType: "chat.created" });
+      await waitFor(() => expect(badgeReads.mock.calls.length).toBeGreaterThan(lastBadgeRead));
+      await act(async () => { useStudioShell.getState().setView("studio"); });
+      if (pendingOldRead) {
+        expect(navigation).toHaveBeenCalledTimes(3);
+        await act(async () => { releaseRead?.(); });
+      }
+      const returned = await screen.findByRole("treeitem", { name: /^Published while in Desktop/ });
+      expect(returned).toHaveAttribute("id", `st-row-chat:${nextId}`);
+      expect(screen.queryByRole("treeitem", { name: new RegExp(title) })).toBeNull();
+      expect(navigation).toHaveBeenCalledTimes(pendingOldRead ? 4 : 3);
+      expect(openStream).toHaveBeenCalledOnce();
+    } finally {
+      view.unmount();
+      useConnection.setState(previous);
+      useStudioShell.setState(previousShell);
+      useDesktopStudioGate.setState(previousGate);
+      vi.mocked(invoke).mockImplementation(beforeInvoke);
+      vi.unstubAllGlobals();
+    }
+  });
+
   // WS-16 (requests/ws16-ws3-growth-banner-host.md): growth surfaces bind to the signed-in platform host and reach the
   // selected computer; a new owner or selected computer registers them again. Faults: the side-effect registration's
   // same-origin client (no platform host), a previous computer's client reused after a switch.
