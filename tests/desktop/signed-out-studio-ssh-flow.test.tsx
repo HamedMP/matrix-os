@@ -205,6 +205,25 @@ it("uses verified native space, tab and name facts without merging a matching SS
   expect(screen.getByRole("tab", { name: /Remote build turn/ })).toHaveAttribute("aria-selected", "true");
 });
 
+it("keeps a disconnected SSH terminal on shell until a fresh foreground observation", async () => {
+  machines = [machine];
+  render(<FirstRunGate />);
+  await status(2);
+  const remote = { ...terminal("linux-fixture/t7", "Build shell"), agent: "codex" as const, program: "codex" };
+  const sessions = within(screen.getByRole("tree", { name: "Sessions" }));
+  const row = () => sessions.getByRole("treeitem", { name: /^Build shell/ });
+  act(() => terminalListener?.({ terminals: [remote] }));
+  expect(within(row()).getByRole("img", { name: "Codex" })).toBeVisible();
+  act(() => terminalListener?.({ terminals: [{ ...remote, foreground: null }] }));
+  expect(within(row()).queryByRole("img", { name: "Codex" })).not.toBeInTheDocument();
+  expect(row()).not.toHaveAccessibleName(/codex/i);
+  act(() => terminalListener?.({ terminals: [{ ...remote, foreground: { name: "bash" } }] }));
+  expect(row()).toHaveAccessibleName(/bash/i);
+  expect(within(row()).queryByRole("img", { name: "Codex" })).not.toBeInTheDocument();
+  act(() => terminalListener?.({ terminals: [{ ...remote, foreground: { name: "codex", agent: "codex" } }] }));
+  expect(within(row()).getByRole("img", { name: "Codex" })).toBeVisible();
+});
+
 it("groups local and SSH facts in the sidebar and reopens the exact prefixed child", async () => {
   machines = [machine];
   render(<FirstRunGate />);
