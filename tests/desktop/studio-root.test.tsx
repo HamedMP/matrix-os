@@ -356,6 +356,7 @@ describe("Electron Studio root", () => {
   });
 
   it.each(["auth generation", "machine identity", "target refusal"] as const)("browses and creates on the verified Matrix runtime after %s retires a choice, preserving the local scope", async (replacement) => {
+    vi.mocked(invoke).mockClear();
     const { CHAT_EXPECTED_TARGET_HEADER, encodeChatExpectedTargetHeader } = await import("@matrix-os/contracts");
     const { createApiClient } = await import("@desktop/renderer/src/lib/api");
     const { useConnection } = await import("@desktop/renderer/src/stores/connection");
