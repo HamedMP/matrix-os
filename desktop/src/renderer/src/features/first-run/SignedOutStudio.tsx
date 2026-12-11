@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { localTerminalNoticeText } from "../terminal-window/local-terminal-notices";
-import { Plus, Terminal, X } from "lucide-react";
+import { Plus, Sparkles, Terminal, X } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import { defaultSpaceColor, TerminalTabBar } from "@matrix-os/ui/terminal-pane-layout";
 import { leaves } from "@matrix-os/ui/terminal-pane-tree";
@@ -27,6 +27,7 @@ import { useFirstRun } from "./first-run-store";
 import type { useSignedOutTerminalTabs } from "./use-signed-out-terminal-tabs";
 import { useFirstTerminalLook } from "./use-first-terminal-look";
 import { FirstTerminalLookStep } from "./FirstTerminalLookStep";
+import { FirstRunAgentsStep } from "./FirstRunAgentsStep";
 import { localStudioComputers, localStudioSidebarComputers, nativeTerminalDisplayName } from "./local-studio-model";
 import { LOCAL_TERMINAL_SESSION_PREFIX, type LocalMachine, type LocalTerminalAgent, type LocalTerminalFact } from "../../../../shared/local-terminals";
 
@@ -81,6 +82,7 @@ function useFirstAgents(wanted: boolean): readonly FirstAgentOption[] | null {
 export interface SignedOutStudioProps {
   onSignIn: () => void;
   onAddSsh: () => void;
+  onDismissSetup?: () => void;
   sshState: SshMachinesState;
   terminalTabs: ReturnType<typeof useSignedOutTerminalTabs>;
 }
@@ -89,7 +91,7 @@ export interface SignedOutStudioProps {
  * Signed-out Studio on This Mac (Figma 3a.6 `3041:6024`, 6.6 `3070:23514`, R32): This Mac and SSH
  * machines, a quiet sign-in card, and "Not signed in" in the status bar. No platform call is made here.
  */
-export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: SignedOutStudioProps) {
+export function SignedOutStudio({ onSignIn, onAddSsh, onDismissSetup, sshState, terminalTabs }: SignedOutStudioProps) {
   const platform = typeof navigator === "undefined" ? "" : navigator.platform;
   const isFlagOn = useDesktopFlagLookup();
   const showTerminalLooks = isFlagOn("studio_v2_terminals");
@@ -102,6 +104,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
   const { openIds, activeId, openTerminal, closeTab, setActiveId } = terminalTabs;
   const trees = useStudioPaneTrees((state) => state.trees);
   const mountId = useId();
+  const setupPanelId = `signed-out-setup:${mountId}`;
   const signedOutPaneTabId = (id: string) => `signed-out:${mountId}:${id}`;
   const [selection, setSelection] = useState<"all" | string>("all");
   const [groupBy, setGroupBy] = useState<SidebarGroupBy>("workspace");
@@ -183,8 +186,23 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
       machine: { id: nativeComputerId(nativeAddress(sessionName)), name: pane.computer.name, remote: pane.computer.kind === "ssh" } };
   };
   const wantsLook = showTerminalLooks && lookTerminalId !== null && activeId === lookTerminalId && firstLook.selection === null;
-  const wantsAgentPrompt = !wantsLook && tabs.length > 0 && !agentPromptDismissed && !checklistFacts.includes("agent-started");
-  const firstAgents = useFirstAgents(wantsAgentPrompt);
+  const setupSelected = Boolean(onDismissSetup) && activeId === null;
+  const setupReturnTab = useRef<string | null>(null);
+  const selectSetup = () => {
+    if (activeId !== null) setupReturnTab.current = activeId;
+    setActiveId(null);
+  };
+  const dismissSetup = () => {
+    onDismissSetup?.();
+    if (setupSelected) {
+      const previous = tabs.find(({ id }) => id === setupReturnTab.current);
+      setActiveId(previous?.id ?? tabs.at(-1)?.id ?? null);
+    }
+    setupReturnTab.current = null;
+    setAgentPromptDismissed(true);
+  };
+  const wantsAgentPrompt = !onDismissSetup && !wantsLook && tabs.length > 0 && !agentPromptDismissed && !checklistFacts.includes("agent-started");
+  const firstAgents = useFirstAgents(Boolean(onDismissSetup) || wantsAgentPrompt);
   const health = fleetHealth(computers.map((c) => ({ id: c.id, label: c.label, connection: c.connection })), false);
 
   const lastMachine = useRef<string | undefined>(undefined);
@@ -285,12 +303,19 @@ export function SignedOutStudio({ onSignIn, onAddSsh, sshState, terminalTabs }: 
         main={(
           <>
             <TerminalTabBar tabs={paneTabs} space={space} selectedKey={activeTab?.key ?? null}
+              setupTab={onDismissSetup ? { title: "Get started", icon: <Sparkles size={13} aria-hidden />, selected: setupSelected,
+                panelId: setupPanelId, onSelect: selectSetup, onClose: dismissSetup } : undefined}
               row={tabRow} icon={(row) => <HerdrAgentMark agent={row?.agent} decorative />}
               onSelect={(key) => { const tab = paneTabs.find((item) => item.key === key); if (tab) setActiveId(tab.id); }} onClose={closeTab}
               onNew={tabs.length ? () => newTerminalInComputer(activeSelection) : undefined} />
             <div className="st-tab-panels">
               <EndTerminalConfirm tabId={closeConfirmId} />
-              {tabs.length === 0 ? (
+              {onDismissSetup ? (
+                <div className="st-tab-panel" id={setupPanelId} role="tabpanel" aria-label="Get started" hidden={!setupSelected}>
+                  <FirstRunAgentsStep computerLabel={computers[0]!.label} agents={firstAgents} onSkip={dismissSetup} />
+                </div>
+              ) : null}
+              {tabs.length === 0 && !onDismissSetup ? (
                 <div className="st-empty-with-checklist">
                 <EmptyState
                   icon={Terminal}

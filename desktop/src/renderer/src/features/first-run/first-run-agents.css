@@ -1,0 +1,60 @@
+.st-setup-agents {
+  display: grid;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  padding: clamp(12px, 3vw, 32px);
+  place-items: center;
+}
+
+.st-setup-agents-card {
+  width: min(100%, 560px);
+  padding: clamp(12px, 3vw, 24px);
+  border: 1px solid var(--studio-border-default);
+  border-radius: var(--studio-radius-xl);
+  background: var(--studio-surface-raised);
+  color: var(--studio-text-primary);
+}
+
+.st-setup-agents-header,
+.st-setup-agents-card li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.st-setup-agents-header {
+  justify-content: space-between;
+}
+
+.st-setup-agents-card h1 {
+  margin: 0;
+  font: var(--studio-text-body-strong);
+}
+
+.st-setup-agents-card p {
+  margin: 8px 0 12px;
+  color: var(--studio-text-muted);
+  font: var(--studio-text-small);
+}
+
+.st-setup-agents-card ul {
+  margin: 0;
+  padding: 0;
+}
+
+.st-setup-agents-card li {
+  padding: 12px 0;
+  border-top: 1px solid var(--studio-border-default);
+  font: var(--studio-text-small);
+}
+
+.st-setup-agent-name {
+  flex: 1;
+}
+
+.st-setup-agents-card footer {
+  display: flex;
+  justify-content: end;
+  margin-top: 10px;
+}
