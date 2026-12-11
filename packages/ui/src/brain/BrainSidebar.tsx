@@ -62,7 +62,8 @@ export function BrainSidebar(props: BrainSidebarProps) {
   const { computerName, noteCount, connection, lastSyncAt, nowMs } = props;
   const noteLabel = noteCount === null ? "" : ` · ${noteCount} ${noteCount === 1 ? "note" : "notes"}`;
   return (
-    <aside className="mxb-sidebar" aria-label="Brain">
+    // Studio portals the vault tree outside the replay-blocked Brain surface.
+    <aside className="mxb-sidebar ph-no-capture" aria-label="Brain">
       <nav className="mxb-sidebar__nav" aria-label="Brain views">
         <NavItem active={props.view === "search"} onClick={props.onSearch} title="Search your brain (⌘⇧F or /)" icon={<Search size={15} aria-hidden="true" />} label="Search" kbd="/" />
         <NavItem active={props.view === "daily"} onClick={props.onToday} title="Today's daily note" icon={<CalendarDays size={15} aria-hidden="true" />} label="Today" />

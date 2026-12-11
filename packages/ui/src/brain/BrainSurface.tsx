@@ -65,7 +65,9 @@ export function BrainSurface({ client, ...view }: BrainSurfaceProps) {
   return <BrainSurfaceView store={store} {...view} />;
 }
 
-const rootClass = (studioActive: boolean | undefined) => studioActive === undefined ? "mxb-root" : "mxb-root mxb-root--studio";
+// Brain views can expose private owner content, including note titles in Graph.
+const rootClass = (studioActive: boolean | undefined) =>
+  studioActive === undefined ? "mxb-root ph-no-capture" : "mxb-root mxb-root--studio ph-no-capture";
 
 function useClock(intervalMs = 30_000): number {
   const [now, setNow] = useState(() => Date.now());
