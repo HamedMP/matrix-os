@@ -5,9 +5,13 @@ import {
   type StudioSpaceComputer, type StudioSpaceItem, type StudioSpaceMapHerdrInput,
 } from "@matrix-os/contracts/studio";
 import type { StudioSpacesController } from "./studio-spaces.js";
+import type { SidebarSpaceItemFact } from "../model/sidebar-owner-spaces.js";
+import type { SidebarSources } from "../model/sidebar-model.js";
 
 /** Local unscoped prototype data. The originating host prompts for the destination account before invoking migration. */
 export const LEGACY_STUDIO_SPACES_STORAGE_KEY = "studio-next:sidebar.spaces.v1";
+const LEGACY_WORKSPACE_STORAGE_KEY = "studio-next:workspace.v1";
+const MAX_SAVED_LENGTH = 256 * 1024;
 const LegacyId = z.string().regex(/^us_[A-Za-z0-9]{1,40}$/);
 const OldColor = z.enum(STUDIO_LEGACY_SPACE_COLORS);
 const OldName = z.string().trim().min(1).max(60);
@@ -17,6 +21,11 @@ const Document = z.object({
   members: z.unknown().optional(), colors: z.unknown().optional(), names: z.unknown().optional(),
 });
 const OldKey = /^[\w|:.-]{1,200}$/;
+const LegacyWorkspace = z.object({ tabs: z.array(z.unknown()).max(400) });
+const PinnedSpaceTab = z.object({
+  kind: z.literal("studio-scope"),
+  params: z.object({ scope: z.literal("space"), scopeId: z.string().regex(OldKey), pinned: z.literal(true) }),
+});
 
 function entries(data: unknown, limit: number): [string, unknown][] {
   if (!data || typeof data !== "object" || Array.isArray(data)) return [];
@@ -45,6 +54,61 @@ export interface StudioLegacyMigrationInput {
   items: readonly { key: string; item: StudioSpaceItem }[];
   pinnedIds: readonly string[];
   herdr: readonly { key: string; binding: StudioSpaceMapHerdrInput }[];
+}
+
+export function readLegacyStudioSpaces(storage: Pick<Storage, "getItem">): Pick<StudioLegacyMigrationInput, "raw" | "pinnedIds"> | null {
+  function read(key: string): unknown {
+    try {
+      const value = storage.getItem(key);
+      return value && value.length <= MAX_SAVED_LENGTH ? JSON.parse(value) : null;
+    } catch (error: unknown) {
+      console.warn("[studio-spaces] previous profile data unreadable", error instanceof Error ? error.name : "UnknownError");
+      return null;
+    }
+  }
+  const parsed = Document.safeParse(read(LEGACY_STUDIO_SPACES_STORAGE_KEY));
+  if (!parsed.success) return null;
+  const workspace = LegacyWorkspace.safeParse(read(LEGACY_WORKSPACE_STORAGE_KEY));
+  const pinnedIds = workspace.success ? workspace.data.tabs.flatMap((tab) => {
+    const pinned = PinnedSpaceTab.safeParse(tab);
+    return pinned.success ? [pinned.data.params.scopeId] : [];
+  }) : [];
+  const raw = parsed.data;
+  if (!raw.spaces.length && !entries(raw.names, 1).length && !entries(raw.colors, 1).length && !pinnedIds.length) return null;
+  return { raw, pinnedIds };
+}
+
+export function legacyStudioInventory(sources: SidebarSources, facts: readonly SidebarSpaceItemFact[]): Pick<StudioLegacyMigrationInput, "computers" | "items" | "herdr"> {
+  const targets = sources.ownerSpaces?.computers ?? {};
+  const computers = Object.values(targets).flatMap<{ key: string; computer: StudioSpaceComputer }>((computer) => {
+    if (computer.kind === "runtime") return [{ key: computer.runtimeSlot, computer }];
+    return computer.sshHost === null ? [{ key: "local", computer }] : [];
+  });
+  const items = facts.flatMap<{ key: string; item: StudioSpaceItem }>(({ item }) => {
+    if (item.kind === "chat") return [{ key: `chat:${item.chatId}`, item }];
+    if (item.computer.kind !== "runtime") return [];
+    if (item.kind === "terminal") return [{ key: `${item.computer.runtimeSlot}|${item.workspaceId}:${item.tabId}`, item }];
+    return item.kind === "agent" ? [{ key: `a:${item.computer.runtimeSlot}:${item.nodeId}`, item }] : [];
+  });
+  const hostedComputers = new Map(sources.computers.flatMap((computer) => {
+    const target = targets[computer.id];
+    return target?.kind === "runtime" ? [[target.runtimeSlot, computer] as const] : [];
+  }));
+  const herdrBindings = facts.flatMap((fact) => {
+    const { item } = fact;
+    if (item.kind !== "terminal" || !fact.herdr) return [];
+    const source = fact.herdr.source;
+    const computer = hostedComputers.get(item.computer.runtimeSlot);
+    const terminal = computer?.terminals.find((entry) => entry.id === `${item.workspaceId}:${item.tabId}` && entry.incarnation === item.incarnation);
+    const name = terminal?.workspaceTab?.workspaceName ?? terminal?.herdrSpace;
+    const parsed = StudioSpaceMapHerdrInputSchema.safeParse({ source, name });
+    return parsed.success ? [{ key: `${item.computer.runtimeSlot}:${item.workspaceId}`, binding: parsed.data }] : [];
+  });
+  // Several panes may provide the same verified space. Conflicting sources stay ambiguous in the migration.
+  const herdr = [...new Map(herdrBindings.map((entry) => [
+    JSON.stringify([entry.key, entry.binding.source]), entry,
+  ])).values()];
+  return { computers, items, herdr };
 }
 
 export async function migrateLegacyStudioSpaces(controller: StudioSpacesController, input: StudioLegacyMigrationInput) {
